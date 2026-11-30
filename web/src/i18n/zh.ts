@@ -1569,6 +1569,9 @@ export const zh = {
   arrange: {
     title: '当前安排',
     empty: '没有生效中的安排',
+    count: (n: number) => `${n} 条`,
+    expand: '展开当前安排',
+    collapse: '收起当前安排',
     add: '添加',
     addTitle: '添加当前安排',
     addIntro: '口头交代给会话的临时安排记在这里（如「额度紧，做完这几条就停」「这次可以 push」），接任的会话会自动读到。',

@@ -1,20 +1,23 @@
-import { useState } from 'react'
-import { Pin, Plus } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
+import { ChevronDown, Pin, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Arrangement, Session } from '../api/client'
 import { useArrangements, useProjects } from '../api/queries'
 import { t } from '../i18n'
 import { roleName } from '../i18n/roles'
+import { arrangeStripState, previewTip } from '../lib/arrange'
 import { cx } from '../lib/util'
 import { Button, Segmented, Textarea, Tip } from '../ui/base'
+import { Collapse } from '../ui/motion'
 import { Modal } from '../ui/overlay'
 import { Linkify } from '../ui/refmark'
 import { useActions } from './actions'
 import { DraftField, useDraft } from './draft'
 import { PendingCover, schedule, usePendingMap } from './verdict'
 
-// 当前安排条（R-245）：工作台简报条下方的一条小条，列各项目生效中的安排（用户口头交代的临时安排，如「额度紧，做完这几条就停」「这次可以 push」）。
-//   - 每条一行、固定高度：内容 · 谁记的 · 到期时间 ·「撤销」；撤销走全站统一的 3 秒撤销期（docs/principles.md 第 8 条）
+// 当前安排条（R-245 / R-420）：工作台简报条下方的一条小条，列各项目生效中的安排（用户口头交代的临时安排，如「额度紧，做完这几条就停」「这次可以 push」）。
+//   - 默认折叠为单行（h-9），避免多条安排把下方工作台主内容往下顶；点击整行或右侧箭头平滑展开全部条目
+//   - 展开后每条展示：项目名（跨多项目）、内容（Linkify + Tip）、谁记的 · 到期时间 ·「撤销」；撤销走全站统一的 3 秒撤销期（docs/principles.md 第 8 条）
 //   - 右边「添加」：你在网页上也能记一条，署名是你；接任主调度 / 主助理的会话从纸鸢读到，不靠交接转述
 //   - 留痕不删：撤销 / 到期的不再显示，记录还在
 
@@ -106,12 +109,12 @@ export function ArrangeStrip({ sessions, className }: { sessions: Session[]; cla
   const { revokeArrangement } = useActions()
   const pend = usePendingMap()
   const [adding, setAdding] = useState(false)
-  // 撤销期走完（已提交或在提交）就在本地离开小条，不等重新取数；提交失败时放回
-  const list = (q.data ?? []).filter((a) => {
-    const e = pend.get(arrangeKey(a))
-    return !e || e.phase === 'wait'
-  })
-  const multi = new Set(list.map((a) => a.project_id)).size > 1
+  const [open, setOpen] = useState(false)
+  const panelId = useId()
+  const { list, multi, head, expanded } = arrangeStripState(q.data ?? [], pend, open)
+  useEffect(() => {
+    if (list.length === 0 && open) setOpen(false)
+  }, [list.length, open])
   const revoke = (a: Arrangement) =>
     schedule(arrangeKey(a), {
       act: 'move',
@@ -122,11 +125,20 @@ export function ArrangeStrip({ sessions, className }: { sessions: Session[]; cla
     })
   if (q.isPending) return null
   const add = (
-    <Button size="sm" variant="ghost" className="shrink-0" onClick={() => setAdding(true)}>
+    <Button
+      size="sm"
+      variant="ghost"
+      className="shrink-0"
+      onClick={(e) => {
+        e.stopPropagation()
+        setAdding(true)
+      }}
+    >
       <Plus className="size-3.5" />
       {t.arrange.add}
     </Button>
   )
+  const toggle = () => setOpen((v) => !v)
   return (
     <section aria-label={t.arrange.title} className={cx('min-w-0 overflow-hidden rounded-xl bg-surface shadow-card', className)}>
       {list.length === 0 ? (
@@ -137,30 +149,78 @@ export function ArrangeStrip({ sessions, className }: { sessions: Session[]; cla
           {add}
         </div>
       ) : (
-        <ul className="divide-y divide-line">
-          {list.map((a, i) => (
-            <li key={a.code} className="relative flex h-9 min-w-0 items-center gap-2 pr-1.5 pl-3.5 text-[13px]">
+        <>
+          <div className="flex h-9 min-w-0 items-center gap-1 pr-1.5 pl-3.5 text-[13px]">
+            <button type="button" onClick={toggle} aria-expanded={expanded} aria-controls={panelId} className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left">
               <Pin className="size-3.5 shrink-0 text-accent" />
-              {i === 0 && <span className="shrink-0 font-medium text-fg-2 max-sm:hidden">{t.arrange.title}</span>}
-              {multi && <span className="shrink-0 text-xs text-fg-3 max-sm:hidden">{a.project_name}</span>}
-              <Tip content={a.text} truncated>
-                <span className="min-w-0 flex-1 truncate text-fg">
-                  <Linkify text={a.text} />
+              <span className="flex shrink-0 items-baseline gap-1.5">
+                <span className="font-medium text-fg-2">{t.arrange.title}</span>
+                <span className="text-xs text-fg-3 tabular">
+                  {t.common.sep.trimStart()}
+                  {t.arrange.count(list.length)}
                 </span>
-              </Tip>
-              <span className="shrink-0 text-xs text-fg-3 tabular max-md:hidden">
-                {who(a)}
-                {t.common.sep}
-                {a.expires_at ? t.arrange.until_(fmtAt(a.expires_at)) : t.arrange.forever}
               </span>
-              <Button size="sm" variant="ghost" className="shrink-0" onClick={() => revoke(a)}>
-                {t.arrange.revoke}
-              </Button>
-              {i === 0 && add}
-              <PendingCover k={arrangeKey(a)} />
-            </li>
-          ))}
-        </ul>
+              {!expanded && head ? (
+                <>
+                  {multi && <span className="shrink-0 text-xs text-fg-3 max-sm:hidden">{head.project_name}</span>}
+                  <Tip content={previewTip(head, multi, t.common.sep)} truncated>
+                    <span className="min-w-0 flex-1 truncate text-fg">
+                      <Linkify text={head.text} />
+                    </span>
+                  </Tip>
+                </>
+              ) : (
+                <span className="min-w-0 flex-1" />
+              )}
+            </button>
+            {add}
+            <button
+              type="button"
+              onClick={toggle}
+              aria-expanded={expanded}
+              aria-controls={panelId}
+              aria-label={expanded ? t.arrange.collapse : t.arrange.expand}
+              className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-2 hover:bg-hover/60"
+            >
+              <ChevronDown className={cx('size-4 transition-transform', expanded && 'rotate-180')} />
+            </button>
+          </div>
+          <Collapse show={expanded}>
+            <ul id={panelId} className="divide-y divide-line border-t border-line">
+              {list.map((a) => {
+                const expiry = a.expires_at ? t.arrange.until_(fmtAt(a.expires_at)) : t.arrange.forever
+                return (
+                  <li key={a.code} className="relative flex min-h-9 min-w-0 items-start gap-2 py-2 pr-1.5 pl-3.5 text-[13px] md:h-9 md:items-center md:py-0">
+                    <Pin className="mt-1 size-3.5 shrink-0 text-accent md:mt-0" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-center md:gap-2">
+                      {multi && <span className="hidden shrink-0 text-xs text-fg-3 md:inline">{a.project_name}</span>}
+                      <Tip content={a.text} truncated>
+                        <span className="min-w-0 break-words text-fg md:flex-1 md:truncate">
+                          <Linkify text={a.text} />
+                        </span>
+                      </Tip>
+                      <span className="text-xs text-fg-3 tabular md:shrink-0">
+                        {multi && (
+                          <span className="md:hidden">
+                            {a.project_name}
+                            {t.common.sep}
+                          </span>
+                        )}
+                        {who(a)}
+                        {t.common.sep}
+                        {expiry}
+                      </span>
+                    </div>
+                    <Button size="sm" variant="ghost" className="shrink-0" onClick={() => revoke(a)}>
+                      {t.arrange.revoke}
+                    </Button>
+                    <PendingCover k={arrangeKey(a)} />
+                  </li>
+                )
+              })}
+            </ul>
+          </Collapse>
+        </>
       )}
       <AddArrange open={adding} onClose={() => setAdding(false)} sessions={sessions} />
     </section>
