@@ -475,8 +475,6 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
   const nudgeMin = Math.min(240, Math.max(2, Math.round(Number(nudge)) || 10))
   const [offline, setOffline] = useState(String(projects.data?.projects.find((x) => x.id === p.id)?.idle_offline_minutes || 240))
   const offlineMin = Math.min(1440, Math.max(60, Math.round(Number(offline)) || 240))
-  const [waitMax, setWaitMax] = useState(String(projects.data?.projects.find((x) => x.id === p.id)?.wait_max_minutes || 55))
-  const waitMaxMin = Math.min(55, Math.max(5, Math.round(Number(waitMax)) || 55))
   const { mergeProject } = useActions()
   const confirm = useConfirm()
   const navigate = useNavigate()
@@ -497,7 +495,7 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
       footer={
         <>
           <Button onClick={onClose}>{t.common.cancel}</Button>
-          <Button variant="primary" disabled={!name.trim()} onClick={async () => (await updateProject(p.id, { name: name.trim(), doc_root: doc, workspace_id: ws || undefined, auto_dispatch: auto, hidden, agent_release: release, commit_on_accept: commitOnAccept, model_policy: policy as 'economy' | 'balanced' | 'quality', dev_idle_minutes: idleMin, stall_minutes: stallMin, start_nudge_minutes: nudgeMin, idle_offline_minutes: offlineMin, wait_max_minutes: waitMaxMin })) && onClose()}>
+          <Button variant="primary" disabled={!name.trim()} onClick={async () => (await updateProject(p.id, { name: name.trim(), doc_root: doc, workspace_id: ws || undefined, auto_dispatch: auto, hidden, agent_release: release, commit_on_accept: commitOnAccept, model_policy: policy as 'economy' | 'balanced' | 'quality', dev_idle_minutes: idleMin, stall_minutes: stallMin, start_nudge_minutes: nudgeMin, idle_offline_minutes: offlineMin })) && onClose()}>
             {t.common.save}
           </Button>
         </>
@@ -558,19 +556,11 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>
         </Field>
-        {/* 空等下线（R-272）：常驻会话连续空等累计超过它就写交接下线；单次等待不超过 55 分钟，醒来时提示缓存还在 */}
+        {/* 空等下线（R-272）：常驻会话连续空等累计超过它就写交接下线；单次待命时长已收口到全局设置按工具配置（R-419） */}
         <Field label={t.projects.idleOffline} hint={t.projects.idleOfflineHint}>
           <div className="flex items-center gap-2">
             <div className="w-28 shrink-0">
               <Input type="number" inputMode="numeric" min={60} max={1440} value={offline} onChange={(e) => setOffline(e.target.value)} />
-            </div>
-            <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
-          </div>
-        </Field>
-        <Field label={t.projects.waitMax} hint={t.projects.waitMaxHint}>
-          <div className="flex items-center gap-2">
-            <div className="w-28 shrink-0">
-              <Input type="number" inputMode="numeric" min={5} max={55} value={waitMax} onChange={(e) => setWaitMax(e.target.value)} />
             </div>
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>

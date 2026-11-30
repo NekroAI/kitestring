@@ -792,13 +792,15 @@ func compact(m map[string]any) map[string]any {
 }
 
 // runWait：ks wait——等用户在 Kitestring 上的答复、修改意见或留言，收到后打印出来并退出。
-// Claude Code：后台运行，默认、也最多等 55 分钟（项目设置可调得更短，R-272：醒来时提示缓存还有效），工具超时设得比它长。
+// 单次待命时长由 Hub 全局设置按工具分别配置（R-419）：
+//   - Claude Code：默认 55 分钟（范围 5～720 分钟；≤55 分钟醒来时提示缓存仍有效），后台运行
+//   - Codex：默认 480 分钟（范围 5～1440 分钟），前台运行
+//   - Antigravity（agy）：默认 480 分钟（范围 5～1440 分钟），后台运行
 // 常驻会话连续空等累计超过项目设置的时长（默认 4 小时）后，超时醒来时收到写交接下线的指示，不再续等。
-// Codex：前台运行（它没有后台任务），默认、也最多等 30 分钟，超时后收尾结束本轮（R-74）。
 func runWait(args []string) error {
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
-	timeout := fs.Duration("timeout", 0, "最长等待时间，如 30m。不填：Claude Code 55 分钟（也是上限，项目设置可调得更短），Codex 30 分钟（也是上限）；超过上限按上限截断")
+	timeout := fs.Duration("timeout", 0, "最长等待时间，如 30m。不填按纸鸢全局设置里当前工具的单次待命时长（默认：Claude Code 55 分钟、Codex 480 分钟、Antigravity 480 分钟）；超过该上限按上限截断")
 	on := fs.String("on", "", "还要被哪些项目事件唤醒（R-164）：decision（有人提决策）、review（交验收）、blocked（需求受阻）、stage（阶段交小结）、settings（用户在网页改了项目设置：放行开关、自动派发、授权窗口）、status（用户在网页改了需求状态），逗号分隔；none 不订阅，default 按身份默认（Adv：decision,review,settings；PM：review,blocked,settings；其它不订阅）。不填沿用上次")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
@@ -845,14 +847,14 @@ func runWait(args []string) error {
 	if check.Retired {
 		return nil // 已交接交出身份（R-224）或空等下线（R-272）：不再挂起等待
 	}
-	// 单次等待上限（R-272）：Claude Code 不超过 55 分钟（项目设置可更短），常驻会话最多等到空等下线的时刻
-	codexKey := strings.HasPrefix(key, protocol.ToolCodex+":")
-	if !dsh && !codexKey {
+	// 单次等待上限（R-272、R-419）：按当前会话工具读取 Hub 全局设置的单次待命时长，常驻会话最多等到空等下线的时刻
+	tool, _, _ := strings.Cut(key, ":")
+	if !dsh {
 		maxWait, _ := time.ParseDuration(check.MaxWait)
 		idleLeft, _ := time.ParseDuration(check.IdleLeft)
-		want, limit, clipped := waitTimeout(*timeout, maxWait, idleLeft)
+		want, limit, clipped := waitTimeout(tool, *timeout, maxWait, idleLeft)
 		if clipped {
-			fmt.Printf("[Kitestring] --timeout %s 超过单次等待上限，按 %s 等（醒来时提示缓存还有效；超时后再挂 ks wait 续等即可）。\n", humanDuration(*timeout), humanDuration(limit))
+			fmt.Printf("[Kitestring] --timeout %s 超过当前工具的单次待命上限，按 %s 等（可在纸鸢全局设置里按工具调整；超时后按身份规则决定是否续等）。\n", humanDuration(*timeout), humanDuration(limit))
 		}
 		*timeout = want
 		q.Set("timeout", want.String())
@@ -865,9 +867,10 @@ func runWait(args []string) error {
 	}
 	// daemon 重启（例如部署升级）会断开连接：在截止时间内重连继续等，而不是报错把 Agent 白白唤醒（R-227）。
 	ctx := signalContext()
-	limit := daemon.MaxWait
+	defWait, capWait := protocol.WaitBounds(tool)
+	limit := defWait
 	if *timeout > 0 {
-		limit = min(*timeout, daemon.MaxWait)
+		limit = min(*timeout, capWait)
 	}
 	res := waitLoop(ctx, time.Now().Add(limit), 3*time.Second, func(left time.Duration) (daemon.WaitResult, error) {
 		if *timeout > 0 {
@@ -920,12 +923,14 @@ func runWait(args []string) error {
 	return nil
 }
 
-// waitTimeout 算出 Claude Code 这次 ks wait 实际等多久（R-272）：want 是 --timeout（0 为没给），maxWait 是项目设置的单次上限
-// （0 或超过 55 分钟时按 55 分钟），idleLeft 是离空等下线还剩多久（0 为不适用）。返回实际等待、单次上限，以及 --timeout 是否被截断。
-func waitTimeout(want, maxWait, idleLeft time.Duration) (time.Duration, time.Duration, bool) {
-	limit := daemon.MaxWait
+// waitTimeout 算出这次 ks wait 实际等多久（R-272、R-419）：tool 是当前工具名，want 是 --timeout（0 为没给），
+// maxWait 是 Hub 全局设置下发的该工具单次待命时长（0 时用该工具默认值，超过该工具允许上限时按上限截断），
+// idleLeft 是常驻会话离空等下线还剩多久（0 为不适用）。返回实际等待、单次上限，以及 --timeout 是否被截断。
+func waitTimeout(tool string, want, maxWait, idleLeft time.Duration) (time.Duration, time.Duration, bool) {
+	defWait, capWait := protocol.WaitBounds(tool)
+	limit := defWait
 	if maxWait > 0 {
-		limit = min(maxWait, daemon.MaxWait)
+		limit = min(maxWait, capWait)
 	}
 	clipped := want > limit
 	if want <= 0 || clipped {

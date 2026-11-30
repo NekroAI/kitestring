@@ -97,7 +97,7 @@ export function Callout({ s }: { s: Session }) {
         <div className="min-w-0 flex-1 text-sm">
           <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
             <span className="font-medium text-accent">{t.session.parked}</span>
-            {/* 已等多久、最长等到何时（R-74）：Codex 在前台等，最多 30 分钟 */}
+            {/* 已等多久、最长等到何时（R-74、R-419）：按全局设置里的各工具单次待命时长 */}
             <span className="text-fg-3 tabular">
               {[t.session.parkedFor(duration(s.state_since, now)), s.parked_until && t.session.parkedUntil(shortClock(s.parked_until), duration(new Date(now).toISOString(), Date.parse(s.parked_until)))].filter(Boolean).join(t.common.sep)}
             </span>

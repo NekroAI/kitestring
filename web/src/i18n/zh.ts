@@ -1872,8 +1872,6 @@ export const zh = {
     get idleOfflineHint() {
       return rt`${'pm'}、${'aide'}、${'dev'}待命累计超过这个时长（期间无待处理的事项，你也未发消息）后，写交接并下线。定向消息照常保留，回来后开启新会话接任。默认 240 分钟（4 小时）。`
     },
-    waitMax: '单次待命上限',
-    waitMaxHint: 'Claude Code 会话单次待命的最长时间。不超过 55 分钟时，恢复后可沿用缓存。默认且最多 55 分钟。',
     offlineSeat: (role: string) => rt`${role}已下线`,
     offlineSeatHint: '待命累计超过「空等下线时长」，已写交接并下线。定向消息照常保留；回来后在项目目录运行：',
     devIdle: '开发待命超时',
@@ -2865,6 +2863,30 @@ export const zh = {
         title: '建议压缩的上下文阈值',
         hint: '会话上下文超过阈值时，工作台的圆环变红并标「建议压缩」，点击复制按身份生成的 /compact 命令；达到一半时圆环变黄。不推送，也不进入「待处理」。已知窗口大小的会话（如 Codex）取阈值与窗口 80% 中较小的一个。',
         wan: '阈值（万 token）',
+      },
+      waitMax: {
+        title: '各工具单次待命时长',
+        hint: '按工具分别设置单次待命时长，所有项目共用；常驻会话仍受各项目「空等下线时长」约束。',
+        minutes: '分钟',
+        rangeErr: (min: number, max: number) => `请填写 ${min}～${max} 分钟之间的整数`,
+        tools: {
+          claude: {
+            label: 'Claude Code',
+            hint: '默认 55 分钟，范围 5～720 分钟；不超过 55 分钟可沿用 1 小时提示缓存，可按需调大。',
+          },
+          codex: {
+            label: 'Codex',
+            hint: '默认 480 分钟（8 小时），范围 5～1440 分钟；缓存有效期在 24 小时以上，前台等待占用当前回合。',
+          },
+          agy: {
+            label: 'Antigravity',
+            hint: '默认 480 分钟（8 小时），范围 5～1440 分钟；后台待命零消耗，轻接入可挂满单次时长。',
+          },
+        },
+        dsh: {
+          label: 'DeepSeek Harness（DSH）',
+          note: '由 Host 插件自动静默待命，无需配置。',
+        },
       },
       password: '修改密码',
       oldPassword: '当前密码',

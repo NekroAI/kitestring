@@ -58,19 +58,19 @@ func TestIdleOffline(t *testing.T) {
 		return out
 	}
 
-	// 1. 单次等待上限：默认 55 分钟；--timeout 3h 在 daemon 里也截到 55 分钟；项目设置可调得更短
+	// 1. 单次等待上限（R-419）：默认 Claude 55 分钟；daemon 放行合法长超时（如 3h），超过 Claude 允许上限（12h）才截断；全局设置可调
 	if out := check(false); out.MaxWait != "55m0s" || out.IdleLeft != "4h0m0s" {
 		t.Fatalf("默认单次等待应为 55 分钟、离下线 4 小时：%+v", out)
 	}
 	long := make(chan daemon.WaitResult, 1)
 	go func() {
 		var res daemon.WaitResult
-		_ = c.Do(ctx, "GET", "/wait?session_key=claude:io-pm&timeout=3h", nil, &res)
+		_ = c.Do(ctx, "GET", "/wait?session_key=claude:io-pm&timeout=15h", nil, &res)
 		long <- res
 	}()
 	e.waitFor("挂起等待", func() bool { return e.session("claude:io-pm").Parked })
-	if u := e.session("claude:io-pm").ParkedUntil; u == nil || time.Until(*u) > 56*time.Minute || time.Until(*u) < 50*time.Minute {
-		t.Fatalf("--timeout 3h 应被截到 55 分钟：%v", u)
+	if u := e.session("claude:io-pm").ParkedUntil; u == nil || time.Until(*u) > 721*time.Minute || time.Until(*u) < 715*time.Minute {
+		t.Fatalf("Claude --timeout 15h 应被截到允许上限 12 小时：%v", u)
 	}
 	x := e.session("claude:io-pm")
 	if x.IdleWaitSince == nil {
@@ -80,9 +80,19 @@ func TestIdleOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.call("PUT", "/api/projects/"+pid, map[string]any{"name": p.Name, "doc_root": p.DocRoot, "wait_max_minutes": 30, "idle_offline_minutes": 120}, nil)
+	// 全局设置修改 Claude 单次待命时长为 30 分钟
+	e.call("PUT", "/api/settings", map[string]any{
+		"public_url":       "",
+		"ai":               map[string]any{},
+		"summary_base_url": "",
+		"summary_model":    "",
+		"notify_default":   map[string]any{},
+		"wait_max_by_tool": map[string]int{"claude": 30},
+	}, nil)
+	// 项目设置仅空等下线生效，旧 wait_max_minutes 字段传了不报错也不覆盖全局设置
+	e.call("PUT", "/api/projects/"+pid, map[string]any{"name": p.Name, "doc_root": p.DocRoot, "wait_max_minutes": 15, "idle_offline_minutes": 120}, nil)
 	if out := check(false); out.MaxWait != "30m0s" {
-		t.Fatalf("项目设成 30 分钟后单次等待应为 30 分钟：%+v", out)
+		t.Fatalf("全局设成 30 分钟后单次等待应为 30 分钟：%+v", out)
 	}
 
 	// 2. 有要动手的事（主助理发来团队消息）：等待被叫醒，空等起点清除
@@ -258,5 +268,97 @@ func TestAideOverviewOtherDecisions(t *testing.T) {
 	i := strings.Index(role.Prompt, "别的会话提的、还没答的决策")
 	if i < 0 || !strings.Contains(role.Prompt[i:], d.Code) || !strings.Contains(role.Prompt[i:], "Dev") {
 		t.Fatalf("主助理接手概览应列出别的会话提的决策 %s：%s", d.Code, role.Prompt)
+	}
+}
+
+// R-419：按 Harness（claude / codex / agy）单独配置全局单次待命时长：
+// /wait-check 按会话 tool 下发对应 max_wait；常驻会话保留 idle_left，轻接入不截断；daemon 放行各工具合法长超时。
+func TestWaitMaxByTool(t *testing.T) {
+	e := setup(t)
+	cwd, _ := os.Getwd()
+	c := client.New(30 * time.Second)
+	ctx := context.Background()
+
+	hook(t, "claude", map[string]any{"session_id": "wm-claude", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线", "prompt_id": "p0"})
+	hook(t, "codex", map[string]any{"session_id": "wm-codex", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线", "turn_id": "t0"})
+	hook(t, "agy", map[string]any{"conversation_id": "wm-agy-pm", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线"})
+	hook(t, "agy", map[string]any{"conversation_id": "wm-agy-lite", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线"})
+	e.waitFor("四个会话入库", func() bool {
+		return e.session("claude:wm-claude").ProjectID != "" &&
+			e.session("codex:wm-codex").ProjectID != "" &&
+			e.session("agy:wm-agy-pm").ProjectID != "" &&
+			e.session("agy:wm-agy-lite").ProjectID != ""
+	})
+	if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": "agy:wm-agy-pm", "role": "pm"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": "agy:wm-agy-lite", "role": "lite"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(key string) waitCheckOut {
+		t.Helper()
+		var out waitCheckOut
+		if err := c.Do(ctx, "GET", "/wait/check?session_key="+key, nil, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// 1. 默认值：claude 55m、codex 8h、agy 8h；常驻有 idle_left，轻接入无 idle_left
+	if out := check("claude:wm-claude"); out.MaxWait != "55m0s" || out.IdleLeft != "" {
+		t.Fatalf("claude 默认应为 55m0s 且无 idle_left：%+v", out)
+	}
+	if out := check("codex:wm-codex"); out.MaxWait != "8h0m0s" || out.IdleLeft != "" {
+		t.Fatalf("codex 默认应为 8h0m0s 且无 idle_left：%+v", out)
+	}
+	if out := check("agy:wm-agy-pm"); out.MaxWait != "8h0m0s" || out.IdleLeft != "4h0m0s" {
+		t.Fatalf("agy 常驻默认应为 max_wait=8h0m0s, idle_left=4h0m0s：%+v", out)
+	}
+	if out := check("agy:wm-agy-lite"); out.MaxWait != "8h0m0s" || out.IdleLeft != "" {
+		t.Fatalf("agy 轻接入默认应为 max_wait=8h0m0s 且不受 idle_left 截断：%+v", out)
+	}
+
+	// 2. 调整全局设置后各工具分别生效
+	e.call("PUT", "/api/settings", map[string]any{
+		"public_url":       "",
+		"ai":               map[string]any{},
+		"summary_base_url": "",
+		"summary_model":    "",
+		"notify_default":   map[string]any{},
+		"wait_max_by_tool": map[string]int{"claude": 120, "codex": 600, "agy": 720},
+	}, nil)
+	if out := check("claude:wm-claude"); out.MaxWait != "2h0m0s" {
+		t.Fatalf("claude 更新后应为 2h0m0s：%+v", out)
+	}
+	if out := check("codex:wm-codex"); out.MaxWait != "10h0m0s" {
+		t.Fatalf("codex 更新后应为 10h0m0s：%+v", out)
+	}
+	if out := check("agy:wm-agy-pm"); out.MaxWait != "12h0m0s" || out.IdleLeft != "4h0m0s" {
+		t.Fatalf("agy 常驻更新后应为 max_wait=12h0m0s, idle_left=4h0m0s：%+v", out)
+	}
+	if out := check("agy:wm-agy-lite"); out.MaxWait != "12h0m0s" || out.IdleLeft != "" {
+		t.Fatalf("agy 轻接入更新后应为 max_wait=12h0m0s 且无 idle_left：%+v", out)
+	}
+
+	// 3. Daemon /wait 放行 Codex 10h 与 Agy 12h 长超时，不再截回 55m / 30m
+	wctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		var res daemon.WaitResult
+		_ = c.Do(wctx, "GET", "/wait?session_key=codex:wm-codex&timeout=10h", nil, &res)
+	}()
+	go func() {
+		var res daemon.WaitResult
+		_ = c.Do(wctx, "GET", "/wait?session_key=agy:wm-agy-lite&timeout=12h", nil, &res)
+	}()
+	e.waitFor("codex 和 agy 挂起长待命", func() bool {
+		return e.session("codex:wm-codex").Parked && e.session("agy:wm-agy-lite").Parked
+	})
+	if u := e.session("codex:wm-codex").ParkedUntil; u == nil || time.Until(*u) < 595*time.Minute || time.Until(*u) > 601*time.Minute {
+		t.Fatalf("codex 10h 长超时应被放行：%v", u)
+	}
+	if u := e.session("agy:wm-agy-lite").ParkedUntil; u == nil || time.Until(*u) < 715*time.Minute || time.Until(*u) > 721*time.Minute {
+		t.Fatalf("agy 12h 长超时应被放行：%v", u)
 	}
 }

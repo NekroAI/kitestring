@@ -28,8 +28,8 @@ type waitCheck struct {
 	Hint    string   `json:"hint,omitempty" doc:"要输出给 Agent 的提示；有待处理事项时为空"`
 	Replay  string   `json:"replay,omitempty" doc:"紧接着重挂等待时，上一次等待送来、对应需求还没开始处理的内容（R-278），ks wait 开头输出"`
 	Retired bool     `json:"retired,omitempty" doc:"会话已被接任（R-224、R-229），或已空等下线（R-272）：ks wait 输出 hint 后直接返回，不再等待"`
-	// 空等下线（R-272）
-	MaxWait  string `json:"max_wait,omitempty" doc:"Claude Code 会话这次 ks wait 最长等多久（项目设置，默认 55m，不超过 55m）"`
+	// 空等下线（R-272）与按工具单次待命时长（R-419）
+	MaxWait  string `json:"max_wait,omitempty" doc:"按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419）"`
 	IdleLeft string `json:"idle_left,omitempty" doc:"常驻会话离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点"`
 	Offline  bool   `json:"offline,omitempty" doc:"空等累计到了项目设置的时长：已记为下线，hint 是写交接下线的指示，不再等待"`
 }
@@ -83,25 +83,20 @@ func (h *Hub) checkWait(ctx context.Context, key, text string, afterTimeout bool
 	if err != nil {
 		return waitCheck{}, apiErr(err)
 	}
+	maxWait := h.waitMaxFor(ctx, x.Tool)
 	if x.StoppedAt != nil {
 		// 停下（R-291）：停下提醒还没送达时照常挂起，马上收到提醒；停下中为等答复也可以挂；已下线后不再等待
 		pending, _ := h.store.StopNoticePending(ctx, key)
 		if x.OfflineAt != nil && !pending {
 			return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: stopDoneHint(x.Role, h.handedOff(ctx, x))}, nil
 		}
-		return waitCheck{Items: []string{}, MaxWait: store.WaitMaxDefault.String()}, nil
+		return waitCheck{Items: []string{}, MaxWait: maxWait.String()}, nil
 	}
 	if x.OfflineAt != nil && roles.Member(x.Role) {
 		return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: offlineDoneHint(x.Role, h.handedOff(ctx, x))}, nil
 	}
 	if x.RetiredAt != nil {
 		return waitCheck{Items: []string{}, Retired: true, Hint: "[Kitestring] 你已交出身份（已由新会话接任），不要再挂 ks wait：用一两句话收尾后结束本轮。纸鸢不会再唤醒你。\n"}, nil
-	}
-	maxWait := store.WaitMaxDefault
-	if x.ProjectID != "" {
-		if p, err := h.store.GetProject(ctx, x.ProjectID); err == nil {
-			maxWait = p.WaitMax()
-		}
 	}
 	now := time.Now()
 	idle, limit, idleOK := h.idleState(ctx, x, now)

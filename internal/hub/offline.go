@@ -10,7 +10,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
-// 空等下线（R-272）：Claude 的提示缓存 1 小时有效，ks wait 单次等待不超过 55 分钟（项目设置可调），醒来时缓存还在。
+// 空等下线（R-272）：单次待命时长由 Hub 全局设置按工具配置（R-419）。
 // 常驻会话（主调度 / 主助理 / 开发）连续空等累计超过项目设置的时长（默认 4 小时）后，在那次 ks wait 超时醒来时
 // 纸鸢叫它写交接（handoff_write）、下线：不再挂 ks wait，Stop hook 不拦（身份不再下发给 daemon），订阅事件不再送。
 // 身份保留：点名给它的消息（团队消息、答复、指派）照常入队；你回来后在项目目录运行 ks takeover <身份> 开新会话，

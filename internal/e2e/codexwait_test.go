@@ -12,7 +12,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
-// Codex 在前台运行 ks wait（R-74）：等待开始就算待命（这一轮还在跑命令）；最多等 30 分钟；
+// Codex 在前台运行 ks wait（R-74、R-419）：等待开始就算待命（这一轮还在跑命令）；单次时长按全局设置（默认 8 小时，上限 24 小时）；
 // 交出需求、留言、验收都能把它唤醒。
 func TestCodexWait(t *testing.T) {
 	e := setup(t)
@@ -49,14 +49,14 @@ func TestCodexWait(t *testing.T) {
 		e.waitFor(name+"后不再挂起", func() bool { return !e.session(key).Parked })
 	}
 
-	// 要求等 2 小时，Codex 最多 30 分钟；这一轮还在运行，也显示待命
+	// 要求等 2 小时，Codex 允许最长 24 小时，2 小时应原样放行；这一轮还在运行，也显示待命
 	done := wait("2h")
 	s := e.session(key)
 	if s.State != store.StateParked {
 		t.Fatalf("Codex 前台等待时应显示待命，得到 %s", s.State)
 	}
-	if s.ParkedUntil == nil || time.Until(*s.ParkedUntil) < 29*time.Minute || time.Until(*s.ParkedUntil) > 31*time.Minute {
-		t.Fatalf("Codex 最多等 30 分钟：%v", s.ParkedUntil)
+	if s.ParkedUntil == nil || time.Until(*s.ParkedUntil) < 119*time.Minute || time.Until(*s.ParkedUntil) > 121*time.Minute {
+		t.Fatalf("Codex 2h 等待应放行：%v", s.ParkedUntil)
 	}
 
 	// 交出需求 → 唤醒

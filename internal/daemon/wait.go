@@ -19,15 +19,10 @@ import (
 // 这里返回与 hook 注入相同的文字并结束，Agent 随即被唤醒继续。只因你的人工输入唤醒，不做定时续跑；
 // 超过最长等待时间安静结束。同一会话只保留最新的一个等待。
 
-const (
-	// DefaultWait / MaxWait：Claude Code 的 ks wait 单次等待默认、也最多 55 分钟（R-272）——Claude 的提示缓存 1 小时有效，
-	// 醒来时缓存还在，只重写几百 token；超过 1 小时醒来要把整段上下文重写一遍缓存。项目设置可以调得更短（ks wait 从 Hub 拿）。
-	DefaultWait = 55 * time.Minute
-	MaxWait     = 55 * time.Minute
-	// CodexWait：Codex 在前台运行 ks wait（它没有后台任务），整段等待都占着这一轮；
-	// 默认、也最多等 30 分钟，超时后收尾结束本轮（R-74）。
-	CodexWait = 30 * time.Minute
-)
+// 单次待命时长的默认值与允许上限按工具分别定义在 protocol.WaitLimits（R-419）：
+//   - Claude Code：默认 55 分钟，上限 720 分钟
+//   - Codex：默认 480 分钟（8 小时），上限 1440 分钟
+//   - Antigravity（agy）：默认 480 分钟（8 小时），上限 1440 分钟
 
 // dshWaitText：DSH 的待命由 Host 插件负责，模型自己调 ks wait 时用它说明情况并立即返回。
 const dshWaitText = "[Kitestring] 这个 DSH 会话由纸鸢插件自动待命：结束这一轮即可，插件会在空闲时接住后续消息，不需要运行 ks wait。"
@@ -80,10 +75,7 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(WaitResult{Reason: "disabled", Session: key, Text: dshWaitText})
 		return
 	}
-	timeout, limit := DefaultWait, MaxWait
-	if tool == protocol.ToolCodex {
-		timeout, limit = CodexWait, CodexWait
-	}
+	timeout, limit := protocol.WaitBounds(tool)
 	if v, err := time.ParseDuration(q.Get("timeout")); err == nil && v > 0 {
 		timeout = min(v, limit)
 	}

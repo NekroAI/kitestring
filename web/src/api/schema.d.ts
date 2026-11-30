@@ -6619,7 +6619,7 @@ export interface components {
             start_nudge_minutes?: number;
             /**
              * Format: int64
-             * @description ks wait 单次最长等待的分钟数（5～55，默认 55）
+             * @description 已废弃（R-419）：单次待命时长已收口到全局设置 wait_max_by_tool，保留字段仅做向后兼容
              */
             wait_max_minutes?: number;
             workspace_id?: string;
@@ -7558,6 +7558,10 @@ export interface components {
              * @description 录屏大小上限（MB），0 或留空用默认 50
              */
             upload_video_mb?: number;
+            /** @description 按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440 */
+            wait_max_by_tool?: {
+                [key: string]: number;
+            };
         };
         SettingsView: {
             /** @description 加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用 */
@@ -7604,6 +7608,10 @@ export interface components {
              * @description 录屏大小上限（MB）
              */
             upload_video_mb: number;
+            /** @description 按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480） */
+            wait_max_by_tool: {
+                [key: string]: number;
+            };
         };
         ShareActivity: {
             /** @enum {string} */
@@ -8411,7 +8419,7 @@ export interface components {
             idle_left?: string;
             /** @description 这些事项，如「D-12 待你答复」「R-3 待验收」 */
             items: string[] | null;
-            /** @description Claude Code 会话这次 ks wait 最长等多久（项目设置，默认 55m，不超过 55m） */
+            /** @description 按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419） */
             max_wait?: string;
             /** @description 空等累计到了项目设置的时长：已记为下线，hint 是写交接下线的指示，不再等待 */
             offline?: boolean;

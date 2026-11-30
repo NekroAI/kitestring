@@ -92,6 +92,7 @@ function useSaveSettings() {
             upload_glb_mb: patch.upload_glb_mb ?? s.upload_glb_mb,
             dev_request_minutes: patch.dev_request_minutes ?? s.dev_request_minutes,
             compact_tokens: patch.compact_tokens ?? s.compact_tokens,
+            wait_max_by_tool: patch.wait_max_by_tool ?? s.wait_max_by_tool,
           },
         }),
       )
@@ -1217,6 +1218,106 @@ function CompactLimit() {
   )
 }
 
+// 各工具单次待命时长（R-419）：收口到全局设置，所有项目共用；常驻会话仍受项目「空等下线时长」约束。
+const WAIT_MAX_TOOLS = [
+  { key: 'claude', def: 55, min: 5, max: 720 },
+  { key: 'codex', def: 480, min: 5, max: 1440 },
+  { key: 'agy', def: 480, min: 5, max: 1440 },
+] as const
+
+type WaitMaxKey = (typeof WAIT_MAX_TOOLS)[number]['key']
+
+function WaitMaxLimits() {
+  const q = useSettings()
+  const save = useSaveSettings()
+  const [busy, wrap] = useBusy()
+  const [v, setV] = useState<Record<WaitMaxKey, string>>({ claude: '', codex: '', agy: '' })
+  useEffect(() => {
+    if (!q.data) return
+    const m = q.data.wait_max_by_tool ?? {}
+    setV({
+      claude: String(m.claude ?? 55),
+      codex: String(m.codex ?? 480),
+      agy: String(m.agy ?? 480),
+    })
+  }, [q.data])
+
+  const parsed = (k: WaitMaxKey) => {
+    const raw = v[k].trim()
+    if (!/^\d+$/.test(raw)) return NaN
+    return Number(raw)
+  }
+  const cur = (k: WaitMaxKey, def: number) => q.data?.wait_max_by_tool?.[k] ?? def
+  const invalid = (k: WaitMaxKey, min: number, max: number) => {
+    const n = parsed(k)
+    return !Number.isFinite(n) || n < min || n > max
+  }
+  const allValid = WAIT_MAX_TOOLS.every((x) => !invalid(x.key, x.min, x.max))
+  const dirty = !!q.data && WAIT_MAX_TOOLS.some((x) => parsed(x.key) !== cur(x.key, x.def))
+  const L = t.settings.account.waitMax
+
+  return (
+    <Card className="space-y-4 p-4 sm:p-5" data-testid="wait-max-card">
+      <div>
+        <div className="text-sm font-semibold text-fg">{L.title}</div>
+        <p className="mt-1 text-xs text-fg-3">{L.hint}</p>
+      </div>
+      <div className="space-y-4">
+        {WAIT_MAX_TOOLS.map((x) => {
+          const item = L.tools[x.key]
+          const bad = v[x.key] !== '' && invalid(x.key, x.min, x.max)
+          return (
+            <Field
+              key={x.key}
+              label={item.label}
+              hint={bad ? <span className="text-danger">{L.rangeErr(x.min, x.max)}</span> : item.hint}
+            >
+              <div className="flex items-center gap-2">
+                <div className="w-28 shrink-0">
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min={x.min}
+                    max={x.max}
+                    aria-label={item.label}
+                    value={v[x.key]}
+                    onChange={(e) => setV((prev) => ({ ...prev, [x.key]: e.target.value }))}
+                  />
+                </div>
+                <span className="shrink-0 text-sm text-fg-2">{L.minutes}</span>
+              </div>
+            </Field>
+          )
+        })}
+        <div className="rounded-lg border border-line bg-bg/50 px-3 py-2.5">
+          <div className="text-[13px] font-medium text-fg-2">{L.dsh.label}</div>
+          <p className="mt-0.5 text-xs leading-relaxed text-fg-3">{L.dsh.note}</p>
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <Button
+          variant="primary"
+          loading={busy}
+          disabled={!dirty || !allValid}
+          onClick={() =>
+            wrap(() =>
+              save({
+                wait_max_by_tool: {
+                  claude: parsed('claude'),
+                  codex: parsed('codex'),
+                  agy: parsed('agy'),
+                },
+              }),
+            )
+          }
+        >
+          {t.common.save}
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
 // 加速地址（R-369）：同一个 Hub 的另一条入口，可用时大文件从它加载；下面一行显示本机这次是否经它加载
 function AccelUrl() {
   const q = useSettings()
@@ -1284,6 +1385,7 @@ function Account({ version }: { version: string }) {
       <UploadLimits />
       <DevRequestLimit />
       <CompactLimit />
+      <WaitMaxLimits />
       <Passkeys />
       <Card className="space-y-4 p-4 sm:p-5">
         <div className="text-sm font-semibold text-fg">{t.settings.account.password}</div>

@@ -186,9 +186,6 @@ func projectSettingsChanges(before, after store.Project) []string {
 	if before.IdleOfflineLimit() != after.IdleOfflineLimit() {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「空等下线时长」从 %s 改为 %s。常驻会话连续待命累计超过这个时长，恢复时写交接后下线。", before.Name, humanMinutes(before.IdleOfflineLimit()), humanMinutes(after.IdleOfflineLimit())))
 	}
-	if before.WaitMax() != after.WaitMax() {
-		out = append(out, fmt.Sprintf("用户把项目 %s 的「单次等待上限」从 %d 分钟改为 %d 分钟。之后 ks wait 每次最多等这么久。", before.Name, int(before.WaitMax()/time.Minute), int(after.WaitMax()/time.Minute)))
-	}
 	if before.DevIdleLimit() != after.DevIdleLimit() {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「开发待命超时」从 %d 分钟改为 %d 分钟。开发会话待命超过这个时长、又没有指派的需求时，纸鸢提示结束，不再送订阅事件。", before.Name, int(before.DevIdleLimit()/time.Minute), int(after.DevIdleLimit()/time.Minute)))
 	}

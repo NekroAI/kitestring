@@ -7,25 +7,14 @@ import (
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
-// 空等下线（R-272）：Claude 的提示缓存 1 小时有效，ks wait 单次等待不超过 55 分钟，醒来时缓存还在；
-// 常驻会话连续空等（只是 ks wait 超时续等，期间没有要动手的事、你也没发消息）累计超过项目设置的时长后，
+// 空等下线（R-272）：常驻会话连续空等（只是 ks wait 超时续等，期间没有要动手的事、你也没发消息）累计超过项目设置的时长后，
 // 下一次醒来时纸鸢叫它写交接、下线，不再无限续等。你回来后在项目目录开新会话接任。
+// 单次待命上限已收口到 Hub 全局设置并按工具区分（R-419），projects.wait_max_minutes 仅保留向后兼容。
 
 const (
-	// WaitMaxDefault / WaitMaxCap：Claude Code 的 ks wait 单次最长等待的默认值和上限。
-	WaitMaxDefault = 55 * time.Minute
-	WaitMaxCap     = 55 * time.Minute
 	// IdleOfflineDefault：常驻会话空等累计多久后写交接下线。
 	IdleOfflineDefault = 4 * time.Hour
 )
-
-// WaitMax 是项目设置的 ks wait 单次最长等待；没设时为默认 55 分钟，不超过 55 分钟。
-func (p Project) WaitMax() time.Duration {
-	if p.WaitMaxMinutes > 0 {
-		return min(time.Duration(p.WaitMaxMinutes)*time.Minute, WaitMaxCap)
-	}
-	return WaitMaxDefault
-}
 
 // IdleOfflineLimit 是项目设置的空等下线时长；没设时为默认 4 小时。
 func (p Project) IdleOfflineLimit() time.Duration {

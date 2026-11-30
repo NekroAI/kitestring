@@ -113,10 +113,10 @@ func (d *Daemon) liteEndWait(key, reason string) {
 }
 
 func liteReason(tool string) string {
-	how := "在后台运行 ks wait（Bash 工具设 run_in_background，工具超时设得比 55 分钟长）"
+	how := "在后台运行 ks wait（Bash 工具设 run_in_background，工具超时设得比单次待命时长长）"
 	switch tool {
 	case protocol.ToolCodex:
-		how = "在前台运行 ks wait（最多等 30 分钟）"
+		how = "在前台运行 ks wait"
 	case protocol.ToolAgy:
 		how = "在后台运行 ks wait（run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true）"
 	}
@@ -157,7 +157,7 @@ func residentReason(tool, role string) string {
 	how := "在后台运行 ks wait（Bash 工具设 run_in_background，工具超时设得比等待时间长）"
 	switch tool {
 	case protocol.ToolCodex:
-		how = "运行 ks wait（前台运行，最多等 30 分钟）"
+		how = "在前台运行 ks wait"
 	case protocol.ToolAgy:
 		how = "在后台运行 ks wait（run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true）"
 	}

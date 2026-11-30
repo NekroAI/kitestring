@@ -44,6 +44,8 @@ type Settings struct {
 	DevRequestMinutes int `json:"dev_request_minutes,omitempty"`
 	// CompactTokens：上下文超过它就提示「建议压缩」（R-224），也是会话圆环变红的线、一半处变黄（R-225）；0 = 默认 30 万
 	CompactTokens int `json:"compact_tokens,omitempty"`
+	// WaitMaxByTool：按 Harness 单独配置的 ks wait 单次待命时长（分钟，R-419）；键为 claude / codex / agy，0 或未设用各工具默认值
+	WaitMaxByTool map[string]int `json:"wait_max_by_tool,omitempty"`
 }
 
 const (
@@ -58,6 +60,67 @@ func (s Settings) compactTokens() int {
 		return defaultCompactTokens
 	}
 	return min(max(s.CompactTokens, minCompactTokens), maxCompactTokens)
+}
+
+// waitMaxFor 返回工具 tool 生效的单次待命时长（R-419）。
+func (s Settings) waitMaxFor(tool string) time.Duration {
+	lim, ok := protocol.WaitLimits[tool]
+	if !ok {
+		return protocol.WaitDefault(tool)
+	}
+	if v := s.WaitMaxByTool[tool]; v > 0 {
+		return time.Duration(min(max(v, lim.Min), lim.Max)) * time.Minute
+	}
+	return time.Duration(lim.Default) * time.Minute
+}
+
+// waitMaxByTool 返回补齐默认值的各工具单次待命时长映射（分钟，R-419）。
+func (s Settings) waitMaxByTool() map[string]int {
+	out := protocol.DefaultWaitMaxByTool()
+	for _, tool := range protocol.WaitTools {
+		lim := protocol.WaitLimits[tool]
+		if v := s.WaitMaxByTool[tool]; v > 0 {
+			out[tool] = min(max(v, lim.Min), lim.Max)
+		}
+	}
+	return out
+}
+
+// mergeWaitMaxByTool 校验并合并按工具配置的单次待命时长（R-419）：
+// patch 为 nil 时原样保留 cur；已知 key 值为 0 或未传时保留 cur 中已有值（未设则用默认）；非法超界返回错误。
+func mergeWaitMaxByTool(cur, patch map[string]int) (map[string]int, error) {
+	if patch == nil {
+		return cur, nil
+	}
+	next := make(map[string]int, len(protocol.WaitTools))
+	for _, tool := range protocol.WaitTools {
+		if v := cur[tool]; v > 0 {
+			next[tool] = v
+		}
+	}
+	for tool, v := range patch {
+		lim, ok := protocol.WaitLimits[tool]
+		if !ok {
+			continue
+		}
+		if v == 0 {
+			continue
+		}
+		if v < lim.Min || v > lim.Max {
+			return nil, fmt.Errorf("%s 单次待命时长需在 %d～%d 分钟之间", tool, lim.Min, lim.Max)
+		}
+		next[tool] = v
+	}
+	return next, nil
+}
+
+// waitMaxFor 读取全局设置并返回工具 tool 的单次待命时长。
+func (h *Hub) waitMaxFor(ctx context.Context, tool string) time.Duration {
+	s, err := h.Settings(ctx)
+	if err != nil {
+		return protocol.WaitDefault(tool)
+	}
+	return s.waitMaxFor(tool)
 }
 
 // UploadLimits 附件大小上限（MB），0 表示用默认值（R-72）；FileMB 是图片、录屏以外的文件（R-221）。

@@ -421,8 +421,8 @@ type projectIn struct {
 		StartNudgeMinutes *int `json:"start_nudge_minutes,omitempty" minimum:"2" maximum:"240" doc:"指派送达后未开始处理的提醒分钟数（2～240，默认 10）"`
 		// IdleOfflineMinutes：空等下线（R-272）：常驻会话连续空等累计超过这么多分钟，就写交接下线；不传表示不修改
 		IdleOfflineMinutes *int `json:"idle_offline_minutes,omitempty" minimum:"60" maximum:"1440" doc:"空等下线时长的分钟数（60～1440，默认 240）"`
-		// WaitMaxMinutes：Claude Code 会话 ks wait 单次最长等待（R-272），不超过 55 分钟；不传表示不修改
-		WaitMaxMinutes *int `json:"wait_max_minutes,omitempty" minimum:"5" maximum:"55" doc:"ks wait 单次最长等待的分钟数（5～55，默认 55）"`
+		// WaitMaxMinutes：已收口到全局设置 wait_max_by_tool（R-419），保留入参仅做向后兼容，不再生效
+		WaitMaxMinutes *int `json:"wait_max_minutes,omitempty" doc:"已废弃（R-419）：单次待命时长已收口到全局设置 wait_max_by_tool，保留字段仅做向后兼容"`
 	}
 }
 
@@ -535,6 +535,7 @@ type SettingsView struct {
 	GLBMB         int                `json:"upload_glb_mb" doc:"资源库 GLB 模型大小上限（MB，R-351）"`
 	DevRequestMin int                `json:"dev_request_minutes" doc:"PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝"`
 	CompactTokens int                `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
+	WaitMaxByTool map[string]int     `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
 }
 
 type settingsIn struct {
@@ -553,6 +554,7 @@ type settingsIn struct {
 		GLBMB         int                `json:"upload_glb_mb,omitempty" minimum:"0" maximum:"4096" doc:"资源库 GLB 模型大小上限（MB），0 或留空用默认 50"`
 		DevRequestMin int                `json:"dev_request_minutes,omitempty" minimum:"0" maximum:"1440" doc:"PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30"`
 		CompactTokens int                `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
+		WaitMaxByTool map[string]int     `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
 	}
 }
 
@@ -570,6 +572,7 @@ func (h *Hub) settingsView(ctx context.Context) (*settingsOut, error) {
 		PublicURL: s.PublicURL, AccelURL: s.AccelURL, AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
 		SummaryKeySet: s.Summary.APIKey != "", NotifyDefault: s.NotifyDefault, NotifyEvents: notify.AllEvents,
 		ImageMB: int(img >> 20), VideoMB: int(vid >> 20), FileMB: int(file >> 20), PrototypeMB: int(s.Upload.protoBytes() >> 20), GLBMB: int(s.Upload.glbBytes() >> 20), DevRequestMin: h.devRequestMinutes(ctx, 0), CompactTokens: s.compactTokens(),
+		WaitMaxByTool: s.waitMaxByTool(),
 	}}, nil
 }
 
@@ -1200,6 +1203,11 @@ func (h *Hub) registerWeb(api huma.API) {
 			cur.Upload = UploadLimits{ImageMB: b.ImageMB, VideoMB: b.VideoMB, FileMB: b.FileMB, PrototypeMB: b.PrototypeMB, GLBMB: b.GLBMB}
 			cur.DevRequestMinutes = b.DevRequestMin
 			cur.CompactTokens = b.CompactTokens
+			waitMax, err := mergeWaitMaxByTool(cur.WaitMaxByTool, b.WaitMaxByTool)
+			if err != nil {
+				return nil, huma.Error400BadRequest(err.Error())
+			}
+			cur.WaitMaxByTool = waitMax
 			if err := h.SaveSettings(ctx, cur); err != nil {
 				return nil, err
 			}

@@ -10611,10 +10611,8 @@
             "type": "integer"
           },
           "wait_max_minutes": {
-            "description": "ks wait 单次最长等待的分钟数（5～55，默认 55）",
+            "description": "已废弃（R-419）：单次待命时长已收口到全局设置 wait_max_by_tool，保留字段仅做向后兼容",
             "format": "int64",
-            "maximum": 55,
-            "minimum": 5,
             "type": "integer"
           },
           "workspace_id": {
@@ -13515,6 +13513,14 @@
             "maximum": 4096,
             "minimum": 0,
             "type": "integer"
+          },
+          "wait_max_by_tool": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440",
+            "type": "object"
           }
         },
         "required": [
@@ -13594,6 +13600,14 @@
             "description": "录屏大小上限（MB）",
             "format": "int64",
             "type": "integer"
+          },
+          "wait_max_by_tool": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）",
+            "type": "object"
           }
         },
         "required": [
@@ -13611,7 +13625,8 @@
           "upload_prototype_mb",
           "upload_glb_mb",
           "dev_request_minutes",
-          "compact_tokens"
+          "compact_tokens",
+          "wait_max_by_tool"
         ],
         "type": "object"
       },
@@ -15948,7 +15963,7 @@
             ]
           },
           "max_wait": {
-            "description": "Claude Code 会话这次 ks wait 最长等多久（项目设置，默认 55m，不超过 55m）",
+            "description": "按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419）",
             "type": "string"
           },
           "offline": {
