@@ -12,38 +12,47 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
-// 用量统计与多维聚合接口（R-422）：
-//   - GET /api/usage：按时间范围与设备 / Harness（含配置目录 profile）/ 项目筛选，输出概览、趋势、五维归因与浪费诊断。
-//   - GET /api/usage/drilldown：点击任意归因行，返回该维度下的汇总、模型拆解与高耗会话明细（含主会话 / 子任务拆分）。
+// 用量统计与多维聚合接口（R-422、R-423）：
+//   - GET /api/usage：按时间范围（含 90d / 历史累计 all）与设备 / Harness / 模型 / 项目 / 身份 / 会话范围筛选，输出概览、趋势、8 维归因与浪费诊断。
+//   - GET /api/usage/drilldown：点击任意归因行，返回该维度下的汇总、模型拆解与高耗会话明细（含四项 Token 构成与主会话 / 子任务拆分）。
 // 口径：仅统计已接入纸鸢的会话与子任务；未定价模型不静默按 0 估算，明确标「未定价」并列出未定价 token 量。
 
 const (
-	usageNoneKey = "__none__"
+	usageNoneKey           = "__none__"
+	usageScopeAll          = "all"
+	usageScopeMain         = "main"
+	usageScopeSub          = "subagent"
+	usageMaxGlobalSessions = 500
 )
 
 // ---------- 请求与响应结构 ----------
 
-type usageFilterIn struct {
-	Range     string `query:"range" enum:"today,7d,30d,month,custom" default:"7d" doc:"时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / month 本月 / custom 自定义"`
+// UsageFilterIn 是 /api/usage 与 /api/usage/drilldown 共用的筛选查询参数（必须导出以便 Huma 反射绑定查询参数，R-423）。
+type UsageFilterIn struct {
+	Range     string `query:"range" enum:"today,7d,30d,90d,month,all,custom" default:"7d" doc:"时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义"`
 	From      string `query:"from" doc:"自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用"`
 	To        string `query:"to" doc:"自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用"`
 	TzOffset  int    `query:"tz_offset" default:"0" doc:"浏览器时区相对 UTC 的偏移分钟数（如东八区为 480）"`
 	DeviceID  string `query:"device_id" doc:"按设备 ID 筛选"`
 	Harness   string `query:"harness" doc:"按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh）"`
+	Model     string `query:"model" doc:"按模型筛选"`
 	ProjectID string `query:"project_id" doc:"按项目 ID 筛选（__none__ 表示未归属项目）"`
+	Role      string `query:"role" doc:"按身份筛选（__none__ 表示无身份）"`
+	Scope     string `query:"scope" enum:"all,main,subagent" default:"all" doc:"会话范围：all 全部 / main 仅主会话 / subagent 仅子任务"`
 }
 
 type usageIn struct {
-	usageFilterIn
-	GroupBy string `query:"group_by" enum:"device,harness,model" default:"harness" doc:"趋势图着色分组维度"`
+	UsageFilterIn
+	GroupBy string `query:"group_by" enum:"device,harness,model,project,role,token_kind" default:"harness" doc:"趋势图着色分组维度"`
 }
 
 type usageDrilldownIn struct {
-	usageFilterIn
-	Dim string `query:"dim" enum:"device,harness,model,project,req" required:"true" doc:"下钻维度"`
+	UsageFilterIn
+	Dim string `query:"dim" enum:"device,harness,device_harness,model,project,req,role" required:"true" doc:"下钻维度"`
 	Key string `query:"key" required:"true" doc:"维度条目键"`
 }
 
@@ -65,10 +74,17 @@ type UsageFacetProject struct {
 	Name string `json:"name"`
 }
 
+type UsageFacetRole struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
 type UsageFacets struct {
 	Devices   []UsageFacetDevice  `json:"devices"`
 	Harnesses []UsageFacetHarness `json:"harnesses"`
+	Models    []string            `json:"models"`
 	Projects  []UsageFacetProject `json:"projects"`
+	Roles     []UsageFacetRole    `json:"roles"`
 }
 
 type UsageOverview struct {
@@ -126,43 +142,47 @@ type UsageTrendBucket struct {
 }
 
 type UsageTrend struct {
-	Granularity string             `json:"granularity" enum:"hour,day,week"`
-	GroupBy     string             `json:"group_by" enum:"device,harness,model"`
+	Granularity string             `json:"granularity" enum:"hour,day,week,month"`
+	GroupBy     string             `json:"group_by" enum:"device,harness,model,project,role,token_kind"`
 	Series      []UsageTrendSeries `json:"series"`
 	Buckets     []UsageTrendBucket `json:"buckets"`
 }
 
 type UsageDimRow struct {
-	Key                 string   `json:"key"`
-	Label               string   `json:"label"`
-	SubLabel            string   `json:"sub_label,omitempty"`
-	Tool                string   `json:"tool,omitempty"`
-	Profile             string   `json:"profile,omitempty"`
-	Online              *bool    `json:"online,omitempty"`
-	Priced              bool     `json:"priced"`
-	HasUnpriced         bool     `json:"has_unpriced"`
-	TotalTokens         int64    `json:"total_tokens"`
-	FreshTokens         int64    `json:"fresh_tokens"`
-	InputTokens         int64    `json:"input_tokens"`
-	OutputTokens        int64    `json:"output_tokens"`
-	CacheWriteTokens    int64    `json:"cache_write_tokens"`
-	CacheReadTokens     int64    `json:"cache_read_tokens"`
-	MainFreshTokens     int64    `json:"main_fresh_tokens"`
-	SubFreshTokens      int64    `json:"sub_fresh_tokens"`
-	Requests            int      `json:"requests"`
-	Sessions            int      `json:"sessions"`
-	CacheHitRate        *float64 `json:"cache_hit_rate,omitempty"`
-	EstimatedCost       *float64 `json:"estimated_cost,omitempty"`
-	ColdStarts          int      `json:"cold_starts"`
-	ColdTokens          int64    `json:"cold_tokens"`
+	Key                string   `json:"key"`
+	Label              string   `json:"label"`
+	SubLabel           string   `json:"sub_label,omitempty"`
+	Tool               string   `json:"tool,omitempty"`
+	Profile            string   `json:"profile,omitempty"`
+	Online             *bool    `json:"online,omitempty"`
+	Priced             bool     `json:"priced"`
+	HasUnpriced        bool     `json:"has_unpriced"`
+	TotalTokens        int64    `json:"total_tokens"`
+	FreshTokens        int64    `json:"fresh_tokens"`
+	InputTokens        int64    `json:"input_tokens"`
+	OutputTokens       int64    `json:"output_tokens"`
+	CacheWriteTokens   int64    `json:"cache_write_tokens"`
+	CacheWrite1hTokens int64    `json:"cache_write_1h_tokens"`
+	CacheReadTokens    int64    `json:"cache_read_tokens"`
+	MainFreshTokens    int64    `json:"main_fresh_tokens"`
+	SubFreshTokens     int64    `json:"sub_fresh_tokens"`
+	Requests           int      `json:"requests"`
+	Sessions           int      `json:"sessions"`
+	CacheHitRate       *float64 `json:"cache_hit_rate,omitempty"`
+	EstimatedCost      *float64 `json:"estimated_cost,omitempty"`
+	ColdStarts         int      `json:"cold_starts"`
+	ColdTokens         int64    `json:"cold_tokens"`
 }
 
 type UsageDimensions struct {
-	Device  []UsageDimRow `json:"device"`
-	Harness []UsageDimRow `json:"harness"`
-	Model   []UsageDimRow `json:"model"`
-	Project []UsageDimRow `json:"project"`
-	Req     []UsageDimRow `json:"req"`
+	Device        []UsageDimRow     `json:"device"`
+	Harness       []UsageDimRow     `json:"harness"`
+	DeviceHarness []UsageDimRow     `json:"device_harness"`
+	Model         []UsageDimRow     `json:"model"`
+	Project       []UsageDimRow     `json:"project"`
+	Req           []UsageDimRow     `json:"req"`
+	Role          []UsageDimRow     `json:"role"`
+	Session       []UsageSessionRow `json:"session"`
 }
 
 type UsageColdCauseStat struct {
@@ -238,40 +258,51 @@ type usageOut struct {
 }
 
 type UsageModelBreakdown struct {
-	Model         string   `json:"model"`
-	FreshTokens   int64    `json:"fresh_tokens"`
-	TotalTokens   int64    `json:"total_tokens"`
-	EstimatedCost *float64 `json:"estimated_cost,omitempty"`
-	Priced        bool     `json:"priced"`
+	Model              string   `json:"model"`
+	FreshTokens        int64    `json:"fresh_tokens"`
+	TotalTokens        int64    `json:"total_tokens"`
+	InputTokens        int64    `json:"input_tokens"`
+	OutputTokens       int64    `json:"output_tokens"`
+	CacheWriteTokens   int64    `json:"cache_write_tokens"`
+	CacheWrite1hTokens int64    `json:"cache_write_1h_tokens"`
+	CacheReadTokens    int64    `json:"cache_read_tokens"`
+	EstimatedCost      *float64 `json:"estimated_cost,omitempty"`
+	Priced             bool     `json:"priced"`
 }
 
 type UsageSessionRow struct {
-	SessionKey      string   `json:"session_key"`
-	Title           string   `json:"title"`
-	DeviceID        string   `json:"device_id,omitempty"`
-	DeviceName      string   `json:"device_name,omitempty"`
-	Harness         string   `json:"harness"`
-	Tool            string   `json:"tool"`
-	Profile         string   `json:"profile,omitempty"`
-	ProjectID       string   `json:"project_id,omitempty"`
-	ProjectName     string   `json:"project_name,omitempty"`
-	ReqCode         string   `json:"req_code,omitempty"`
-	Model           string   `json:"model,omitempty"`
-	Models          []string `json:"models"`
-	FreshTokens     int64    `json:"fresh_tokens"`
-	TotalTokens     int64    `json:"total_tokens"`
-	CacheReadTokens int64    `json:"cache_read_tokens"`
-	MainFreshTokens int64    `json:"main_fresh_tokens"`
-	SubFreshTokens  int64    `json:"sub_fresh_tokens"`
-	SubagentCount   int      `json:"subagent_count"`
-	Requests        int      `json:"requests"`
-	CacheHitRate    *float64 `json:"cache_hit_rate,omitempty"`
-	EstimatedCost   *float64 `json:"estimated_cost,omitempty"`
-	Priced          bool     `json:"priced"`
-	HasUnpriced     bool     `json:"has_unpriced"`
-	ColdStarts      int      `json:"cold_starts"`
-	ColdTokens      int64    `json:"cold_tokens"`
-	LastActiveAt    string   `json:"last_active_at,omitempty"`
+	SessionKey         string   `json:"session_key"`
+	Title              string   `json:"title"`
+	DeviceID           string   `json:"device_id,omitempty"`
+	DeviceName         string   `json:"device_name,omitempty"`
+	Harness            string   `json:"harness"`
+	Tool               string   `json:"tool"`
+	Profile            string   `json:"profile,omitempty"`
+	Role               string   `json:"role,omitempty"`
+	RoleLabel          string   `json:"role_label,omitempty"`
+	ProjectID          string   `json:"project_id,omitempty"`
+	ProjectName        string   `json:"project_name,omitempty"`
+	ReqCode            string   `json:"req_code,omitempty"`
+	Model              string   `json:"model,omitempty"`
+	Models             []string `json:"models"`
+	FreshTokens        int64    `json:"fresh_tokens"`
+	TotalTokens        int64    `json:"total_tokens"`
+	InputTokens        int64    `json:"input_tokens"`
+	OutputTokens       int64    `json:"output_tokens"`
+	CacheWriteTokens   int64    `json:"cache_write_tokens"`
+	CacheWrite1hTokens int64    `json:"cache_write_1h_tokens"`
+	CacheReadTokens    int64    `json:"cache_read_tokens"`
+	MainFreshTokens    int64    `json:"main_fresh_tokens"`
+	SubFreshTokens     int64    `json:"sub_fresh_tokens"`
+	SubagentCount      int      `json:"subagent_count"`
+	Requests           int      `json:"requests"`
+	CacheHitRate       *float64 `json:"cache_hit_rate,omitempty"`
+	EstimatedCost      *float64 `json:"estimated_cost,omitempty"`
+	Priced             bool     `json:"priced"`
+	HasUnpriced        bool     `json:"has_unpriced"`
+	ColdStarts         int      `json:"cold_starts"`
+	ColdTokens         int64    `json:"cold_tokens"`
+	LastActiveAt       string   `json:"last_active_at,omitempty"`
 }
 
 type usageDrilldownOut struct {
@@ -295,10 +326,12 @@ type usageDrilldownOut struct {
 
 type usageWindow struct {
 	rangeName   string
+	isAll       bool
 	from        time.Time
 	to          time.Time
+	todayStart  time.Time
 	loc         *time.Location
-	granularity string // hour | day | week
+	granularity string // hour | day | week | month
 	buckets     []usageBucketSpec
 }
 
@@ -308,7 +341,7 @@ type usageBucketSpec struct {
 	label string
 }
 
-func resolveUsageWindow(in usageFilterIn, now time.Time) (usageWindow, error) {
+func resolveUsageWindow(in UsageFilterIn, now time.Time) (usageWindow, error) {
 	tz := in.TzOffset
 	if tz < -12*60 {
 		tz = -12 * 60
@@ -326,6 +359,7 @@ func resolveUsageWindow(in usageFilterIn, now time.Time) (usageWindow, error) {
 		r = "7d"
 	}
 	var from, to time.Time
+	var isAll bool
 	switch r {
 	case "today":
 		from, to = todayStart, tomorrowStart
@@ -333,8 +367,14 @@ func resolveUsageWindow(in usageFilterIn, now time.Time) (usageWindow, error) {
 		from, to = todayStart.AddDate(0, 0, -6), tomorrowStart
 	case "30d":
 		from, to = todayStart.AddDate(0, 0, -29), tomorrowStart
+	case "90d":
+		from, to = todayStart.AddDate(0, 0, -89), tomorrowStart
 	case "month":
 		from = time.Date(localNow.Year(), localNow.Month(), 1, 0, 0, 0, 0, loc)
+		to = tomorrowStart
+	case "all":
+		isAll = true
+		from = todayStart.AddDate(0, 0, -29)
 		to = tomorrowStart
 	case "custom":
 		if strings.TrimSpace(in.From) == "" || strings.TrimSpace(in.To) == "" {
@@ -363,11 +403,57 @@ func resolveUsageWindow(in usageFilterIn, now time.Time) (usageWindow, error) {
 		return usageWindow{}, huma.Error400BadRequest("不支持的时间范围")
 	}
 
+	gran, buckets := buildUsageBuckets(r, from, to, todayStart, loc)
+	return usageWindow{
+		rangeName:   r,
+		isAll:       isAll,
+		from:        from,
+		to:          to,
+		todayStart:  todayStart,
+		loc:         loc,
+		granularity: gran,
+		buckets:     buckets,
+	}, nil
+}
+
+func (w *usageWindow) queryFromMin() int64 {
+	if w.isAll {
+		return 0
+	}
+	return w.from.Unix() / 60
+}
+
+// finalizeAll 在 range=all 读取全量快照后，将起点对齐到最早一条用量记录所在本地日期并重算趋势分桶（R-423）。
+func (w *usageWindow) finalizeAll(snap *store.UsageSnapshot) {
+	if !w.isAll || snap == nil {
+		return
+	}
+	var minMs int64
+	if len(snap.Hours) > 0 {
+		minMs = snap.Hours[0].Minute * 60000
+	}
+	if len(snap.Colds) > 0 && (minMs == 0 || snap.Colds[0].At < minMs) {
+		minMs = snap.Colds[0].At
+	}
+	if minMs <= 0 {
+		return
+	}
+	earliest := time.UnixMilli(minMs).In(w.loc)
+	from := time.Date(earliest.Year(), earliest.Month(), earliest.Day(), 0, 0, 0, 0, w.loc)
+	if from.After(w.todayStart) {
+		from = w.todayStart
+	}
+	w.from = from
+	w.granularity, w.buckets = buildUsageBuckets(w.rangeName, w.from, w.to, w.todayStart, w.loc)
+}
+
+func buildUsageBuckets(rangeName string, from, to, todayStart time.Time, loc *time.Location) (string, []usageBucketSpec) {
 	span := to.Sub(from)
+	crossYear := from.Year() != to.Add(-time.Second).Year()
 	var gran string
 	var buckets []usageBucketSpec
 	switch {
-	case r == "today" || span <= 48*time.Hour:
+	case rangeName == "today" || span <= 48*time.Hour:
 		gran = "hour"
 		step := 2 * time.Hour
 		if span > 24*time.Hour {
@@ -397,25 +483,32 @@ func resolveUsageWindow(in usageFilterIn, now time.Time) (usageWindow, error) {
 			}
 			buckets = append(buckets, usageBucketSpec{start: cur, end: end, label: lbl})
 		}
-	default:
+	case span <= 180*24*time.Hour:
 		gran = "week"
 		for cur := from; cur.Before(to); cur = cur.AddDate(0, 0, 7) {
 			end := cur.AddDate(0, 0, 7)
 			if end.After(to) {
 				end = to
 			}
-			buckets = append(buckets, usageBucketSpec{start: cur, end: end, label: cur.Format("01/02")})
+			lbl := cur.Format("01/02")
+			if crossYear {
+				lbl = cur.Format("06/01/02")
+			}
+			buckets = append(buckets, usageBucketSpec{start: cur, end: end, label: lbl})
+		}
+	default:
+		gran = "month"
+		for cur := from; cur.Before(to); {
+			nextMonth := time.Date(cur.Year(), cur.Month()+1, 1, 0, 0, 0, 0, loc)
+			end := nextMonth
+			if end.After(to) {
+				end = to
+			}
+			buckets = append(buckets, usageBucketSpec{start: cur, end: end, label: cur.Format("2006/01")})
+			cur = nextMonth
 		}
 	}
-
-	return usageWindow{
-		rangeName:   r,
-		from:        from,
-		to:          to,
-		loc:         loc,
-		granularity: gran,
-		buckets:     buckets,
-	}, nil
+	return gran, buckets
 }
 
 func parseUsageBound(raw string, loc *time.Location) (time.Time, bool, error) {
@@ -490,6 +583,42 @@ func toolFromSessionKey(key string) string {
 	return ""
 }
 
+func deviceHarnessKey(deviceID, harnessKey string) string {
+	return deviceID + "|" + harnessKey
+}
+
+func resolveRoleInfo(raw string) (key, label string) {
+	r := strings.TrimSpace(raw)
+	if r == "" || r == usageNoneKey {
+		return usageNoneKey, "无身份"
+	}
+	if name := roles.Name(r); name != "" {
+		return r, name
+	}
+	return r, r
+}
+
+func roleOrderIndex(key string) int {
+	switch key {
+	case roles.Aide:
+		return 0
+	case roles.Advisor:
+		return 1
+	case roles.Reviewer:
+		return 2
+	case roles.PM:
+		return 3
+	case roles.Dev:
+		return 4
+	case roles.Lite:
+		return 5
+	case usageNoneKey:
+		return 99
+	default:
+		return 50
+	}
+}
+
 type resolvedRowMeta struct {
 	sessionKey   string
 	sessionTitle string
@@ -500,6 +629,8 @@ type resolvedRowMeta struct {
 	profile      string
 	harnessKey   string
 	harnessLabel string
+	roleKey      string
+	roleLabel    string
 	projectID    string
 	projectName  string
 	reqCode      string
@@ -513,6 +644,7 @@ func resolveSessionMeta(snap *store.UsageSnapshot, sessionKey, rowDeviceID strin
 		tool = toolFromSessionKey(sessionKey)
 	}
 	hKey, hLabel := harnessInfo(tool, s.Profile)
+	roleKey, roleLabel := resolveRoleInfo(s.Role)
 	devID := rowDeviceID
 	if devID == "" {
 		devID = s.DeviceID
@@ -554,6 +686,8 @@ func resolveSessionMeta(snap *store.UsageSnapshot, sessionKey, rowDeviceID strin
 		profile:      s.Profile,
 		harnessKey:   hKey,
 		harnessLabel: hLabel,
+		roleKey:      roleKey,
+		roleLabel:    roleLabel,
 		projectID:    projID,
 		projectName:  projName,
 		reqCode:      reqCode,
@@ -586,17 +720,48 @@ func latestReqCode(links []store.UsageReqLink) string {
 	return links[len(links)-1].ReqCode
 }
 
-func matchesUsageFilter(m resolvedRowMeta, in usageFilterIn) bool {
+func matchesUsageFilter(m resolvedRowMeta, modelKey, agentID string, in UsageFilterIn) bool {
 	if in.DeviceID != "" && m.deviceID != in.DeviceID {
 		return false
 	}
 	if in.Harness != "" && m.harnessKey != in.Harness {
 		return false
 	}
+	if in.Model != "" && modelKey != in.Model {
+		return false
+	}
 	if in.ProjectID != "" && m.projectID != in.ProjectID {
 		return false
 	}
+	if in.Role != "" && m.roleKey != in.Role {
+		return false
+	}
+	switch in.Scope {
+	case usageScopeMain:
+		if agentID != "" {
+			return false
+		}
+	case usageScopeSub:
+		if agentID == "" {
+			return false
+		}
+	}
 	return true
+}
+
+func calcTokenKindCosts(in, cw, cw1h, cr, out int64, p PriceQuartet) (cIn, cOut, cCW, cCR float64) {
+	if cw1h < 0 {
+		cw1h = 0
+	}
+	if cw1h > cw {
+		cw1h = cw
+	}
+	cw5m := cw - cw1h
+	cIn = float64(in) * p.In / 1e6
+	cOut = float64(out) * p.Out / 1e6
+	cCW = (float64(cw5m)*p.CW + float64(cw1h)*(2*p.In)) / 1e6
+	cCR = float64(cr) * p.CR / 1e6
+	return
 }
 
 func ptrFloat(v float64) *float64 {
@@ -629,6 +794,7 @@ func (a *dimAcc) add(r store.UsageHourRow, priced bool, cost float64) {
 	a.row.InputTokens += r.In
 	a.row.OutputTokens += r.Out
 	a.row.CacheWriteTokens += r.CW
+	a.row.CacheWrite1hTokens += r.CW1h
 	a.row.CacheReadTokens += r.CR
 	if r.AgentID == "" {
 		a.row.MainFreshTokens += fresh
@@ -643,6 +809,147 @@ func (a *dimAcc) add(r store.UsageHourRow, priced bool, cost float64) {
 	} else if total > 0 {
 		a.row.HasUnpriced = true
 	}
+}
+
+type usageSessAcc struct {
+	meta      resolvedRowMeta
+	fresh     int64
+	total     int64
+	in        int64
+	out       int64
+	cw        int64
+	cw1h      int64
+	cr        int64
+	mainFresh int64
+	subFresh  int64
+	subAgents map[string]bool
+	reqs      int
+	cost      float64
+	priced    bool
+	unpriced  bool
+	colds     int
+	coldTok   int64
+	modelTok  map[string]int64
+	lastAt    time.Time
+}
+
+func addUsageSessRow(sessMap map[string]*usageSessAcc, snap *store.UsageSnapshot, meta resolvedRowMeta, r store.UsageHourRow, modelKey string, priced bool, cost float64) {
+	fresh := r.In + r.CW + r.Out
+	total := fresh + r.CR
+	sa := sessMap[r.SessionKey]
+	if sa == nil {
+		var lastAt time.Time
+		if s, ok := snap.Sessions[r.SessionKey]; ok {
+			lastAt = s.LastActiveAt
+		}
+		sa = &usageSessAcc{meta: meta, subAgents: map[string]bool{}, modelTok: map[string]int64{}, lastAt: lastAt}
+		sessMap[r.SessionKey] = sa
+	}
+	sa.fresh += fresh
+	sa.total += total
+	sa.in += r.In
+	sa.out += r.Out
+	sa.cw += r.CW
+	sa.cw1h += r.CW1h
+	sa.cr += r.CR
+	if r.AgentID == "" {
+		sa.mainFresh += fresh
+	} else {
+		sa.subFresh += fresh
+		sa.subAgents[r.AgentID] = true
+	}
+	sa.reqs += r.N
+	sa.modelTok[modelKey] += total
+	if priced {
+		sa.cost += cost
+		sa.priced = true
+	} else if total > 0 {
+		sa.unpriced = true
+	}
+}
+
+func buildUsageSessionRows(sessMap map[string]*usageSessAcc, snap *store.UsageSnapshot, limit int) []UsageSessionRow {
+	sessions := make([]UsageSessionRow, 0, len(sessMap))
+	for _, sa := range sessMap {
+		ms := make([]string, 0, len(sa.modelTok))
+		for m := range sa.modelTok {
+			ms = append(ms, m)
+		}
+		sort.Slice(ms, func(i, j int) bool {
+			if sa.modelTok[ms[i]] != sa.modelTok[ms[j]] {
+				return sa.modelTok[ms[i]] > sa.modelTok[ms[j]]
+			}
+			return ms[i] < ms[j]
+		})
+		primaryModel := ""
+		if len(ms) > 0 {
+			primaryModel = ms[0]
+		}
+		roleRaw := zeroNone(sa.meta.roleKey)
+		roleLabel := ""
+		if roleRaw != "" {
+			roleLabel = sa.meta.roleLabel
+		}
+		row := UsageSessionRow{
+			SessionKey:         sa.meta.sessionKey,
+			Title:              sa.meta.sessionTitle,
+			DeviceID:           zeroNone(sa.meta.deviceID),
+			DeviceName:         sa.meta.deviceName,
+			Harness:            sa.meta.harnessLabel,
+			Tool:               sa.meta.tool,
+			Profile:            sa.meta.profile,
+			Role:               roleRaw,
+			RoleLabel:          roleLabel,
+			ProjectID:          zeroNone(sa.meta.projectID),
+			ProjectName:        sa.meta.projectName,
+			ReqCode:            latestReqCode(snap.ReqLinks[sa.meta.sessionKey]),
+			Model:              primaryModel,
+			Models:             ms,
+			FreshTokens:        sa.fresh,
+			TotalTokens:        sa.total,
+			InputTokens:        sa.in,
+			OutputTokens:       sa.out,
+			CacheWriteTokens:   sa.cw,
+			CacheWrite1hTokens: sa.cw1h,
+			CacheReadTokens:    sa.cr,
+			MainFreshTokens:    sa.mainFresh,
+			SubFreshTokens:     sa.subFresh,
+			SubagentCount:      len(sa.subAgents),
+			Requests:           sa.reqs,
+			CacheHitRate:       calcHitRatePtr(sa.in, sa.cw, sa.cr),
+			Priced:             sa.priced,
+			HasUnpriced:        sa.unpriced,
+			ColdStarts:         sa.colds,
+			ColdTokens:         sa.coldTok,
+		}
+		if sa.priced {
+			row.EstimatedCost = ptrFloat(sa.cost)
+		}
+		if !sa.lastAt.IsZero() {
+			row.LastActiveAt = sa.lastAt.UTC().Format(time.RFC3339)
+		}
+		sessions = append(sessions, row)
+	}
+	sort.Slice(sessions, func(i, j int) bool {
+		ci, cj := -1.0, -1.0
+		if sessions[i].EstimatedCost != nil {
+			ci = *sessions[i].EstimatedCost
+		}
+		if sessions[j].EstimatedCost != nil {
+			cj = *sessions[j].EstimatedCost
+		}
+		if ci != cj {
+			return ci > cj
+		}
+		if sessions[i].TotalTokens != sessions[j].TotalTokens {
+			return sessions[i].TotalTokens > sessions[j].TotalTokens
+		}
+		return sessions[i].SessionKey < sessions[j].SessionKey
+	})
+	if limit > 0 && len(sessions) > limit {
+		sessions = sessions[:limit]
+	}
+	return sessions
 }
 
 func (a *dimAcc) finish() UsageDimRow {
@@ -683,14 +990,15 @@ func sortDimRows(m map[string]*dimAcc) []UsageDimRow {
 
 func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 	now := time.Now()
-	win, err := resolveUsageWindow(in.usageFilterIn, now)
+	win, err := resolveUsageWindow(in.UsageFilterIn, now)
 	if err != nil {
 		return nil, err
 	}
-	snap, err := h.store.UsageData(ctx, win.from.Unix()/60, (win.to.Unix()+59)/60)
+	snap, err := h.store.UsageData(ctx, win.queryFromMin(), (win.to.Unix()+59)/60)
 	if err != nil {
 		return nil, err
 	}
+	win.finalizeAll(snap)
 	resolver, tp, err := h.buildPriceResolver(ctx)
 	if err != nil {
 		return nil, err
@@ -720,10 +1028,12 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 		}
 	}
 	facetHarnessMap := map[string]UsageFacetHarness{}
+	facetModelMap := map[string]bool{}
 	facetProjMap := map[string]UsageFacetProject{}
 	for _, p := range snap.Projects {
 		facetProjMap[p.ID] = UsageFacetProject{ID: p.ID, Name: p.Name}
 	}
+	facetRoleMap := map[string]UsageFacetRole{}
 
 	// 聚合容器
 	ov := UsageOverview{UnpricedModels: []string{}}
@@ -734,9 +1044,12 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 
 	dimDev := map[string]*dimAcc{}
 	dimHar := map[string]*dimAcc{}
+	dimDevHar := map[string]*dimAcc{}
 	dimMod := map[string]*dimAcc{}
 	dimPro := map[string]*dimAcc{}
 	dimReq := map[string]*dimAcc{}
+	dimRole := map[string]*dimAcc{}
+	sessMap := map[string]*usageSessAcc{}
 
 	getAcc := func(m map[string]*dimAcc, key string, init func() UsageDimRow) *dimAcc {
 		if a, ok := m[key]; ok {
@@ -763,8 +1076,41 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 	}
 	seriesMap := map[string]*seriesMeta{}
 	bucketSegs := make([]map[string]*segAcc, len(win.buckets))
+	bucketReqs := make([]int, len(win.buckets))
 	for i := range bucketSegs {
 		bucketSegs[i] = map[string]*segAcc{}
+	}
+	addTrendPoint := func(bi int, key, label, tool string, fresh, total int64, reqs int, priced bool, cost float64) {
+		sm := seriesMap[key]
+		if sm == nil {
+			sm = &seriesMeta{label: label, tool: tool}
+			seriesMap[key] = sm
+		}
+		sm.acc.fresh += fresh
+		sm.acc.total += total
+		sm.acc.reqs += reqs
+		if priced {
+			sm.acc.cost += cost
+			sm.acc.priced = true
+		} else if total > 0 {
+			sm.acc.unprice = true
+		}
+		if bi >= 0 {
+			seg := bucketSegs[bi][key]
+			if seg == nil {
+				seg = &segAcc{}
+				bucketSegs[bi][key] = seg
+			}
+			seg.fresh += fresh
+			seg.total += total
+			seg.reqs += reqs
+			if priced {
+				seg.cost += cost
+				seg.priced = true
+			} else if total > 0 {
+				seg.unprice = true
+			}
+		}
 	}
 
 	// 胖上下文会话累计（仅主会话 agent_id == ""）
@@ -785,6 +1131,10 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 	for _, r := range snap.Hours {
 		atMs := r.Minute * 60000
 		meta := resolveSessionMeta(snap, r.SessionKey, r.DeviceID, atMs+3600000)
+		modelKey := strings.TrimSpace(r.Model)
+		if modelKey == "" {
+			modelKey = "unknown"
+		}
 
 		// 收集筛选器候选项（不受当前筛选条件限制，确保下拉可选全部项）
 		if meta.deviceID != usageNoneKey {
@@ -796,20 +1146,20 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 		if _, ok := facetHarnessMap[meta.harnessKey]; !ok {
 			facetHarnessMap[meta.harnessKey] = UsageFacetHarness{Key: meta.harnessKey, Tool: meta.tool, Profile: meta.profile, Label: meta.harnessLabel}
 		}
+		facetModelMap[modelKey] = true
 		if meta.projectID != usageNoneKey {
 			if _, ok := facetProjMap[meta.projectID]; !ok {
 				facetProjMap[meta.projectID] = UsageFacetProject{ID: meta.projectID, Name: meta.projectName}
 			}
 		}
+		if _, ok := facetRoleMap[meta.roleKey]; !ok {
+			facetRoleMap[meta.roleKey] = UsageFacetRole{Key: meta.roleKey, Label: meta.roleLabel}
+		}
 
-		if !matchesUsageFilter(meta, in.usageFilterIn) {
+		if !matchesUsageFilter(meta, modelKey, r.AgentID, in.UsageFilterIn) {
 			continue
 		}
 
-		modelKey := strings.TrimSpace(r.Model)
-		if modelKey == "" {
-			modelKey = "unknown"
-		}
 		price, priced := resolver.PriceOf(modelKey)
 		var cost float64
 		if priced {
@@ -844,13 +1194,25 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 			ovUnpricedModels[modelKey] = true
 		}
 
-		// 五维归因
+		// 8 维归因（7 聚合维 + 全局会话榜）
 		getAcc(dimDev, meta.deviceID, func() UsageDimRow {
 			return UsageDimRow{Key: meta.deviceID, Label: meta.deviceName, Online: meta.deviceOnline}
 		}).add(r, priced, cost)
 
 		getAcc(dimHar, meta.harnessKey, func() UsageDimRow {
 			return UsageDimRow{Key: meta.harnessKey, Label: harnessToolLabel(meta.tool), Tool: meta.tool, Profile: meta.profile}
+		}).add(r, priced, cost)
+
+		dhKey := deviceHarnessKey(meta.deviceID, meta.harnessKey)
+		getAcc(dimDevHar, dhKey, func() UsageDimRow {
+			return UsageDimRow{
+				Key:      dhKey,
+				Label:    meta.deviceName,
+				SubLabel: harnessToolLabel(meta.tool),
+				Tool:     meta.tool,
+				Profile:  meta.profile,
+				Online:   meta.deviceOnline,
+			}
 		}).add(r, priced, cost)
 
 		getAcc(dimMod, modelKey, func() UsageDimRow {
@@ -869,45 +1231,41 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 			return UsageDimRow{Key: meta.reqCode, Label: meta.reqTitle, SubLabel: sub}
 		}).add(r, priced, cost)
 
+		getAcc(dimRole, meta.roleKey, func() UsageDimRow {
+			return UsageDimRow{Key: meta.roleKey, Label: meta.roleLabel}
+		}).add(r, priced, cost)
+
+		addUsageSessRow(sessMap, snap, meta, r, modelKey, priced, cost)
+
 		// 趋势图分桶
-		var gKey, gLabel, gTool string
-		switch groupBy {
-		case "device":
-			gKey, gLabel = meta.deviceID, meta.deviceName
-		case "model":
-			gKey, gLabel = modelKey, modelKey
-		default:
-			gKey, gLabel, gTool = meta.harnessKey, meta.harnessLabel, meta.tool
+		bi := win.bucketIndex(atMs)
+		if bi >= 0 {
+			bucketReqs[bi] += r.N
 		}
-		sm := seriesMap[gKey]
-		if sm == nil {
-			sm = &seriesMeta{label: gLabel, tool: gTool}
-			seriesMap[gKey] = sm
-		}
-		sm.acc.fresh += fresh
-		sm.acc.total += total
-		sm.acc.reqs += r.N
-		if priced {
-			sm.acc.cost += cost
-			sm.acc.priced = true
-		} else if total > 0 {
-			sm.acc.unprice = true
-		}
-		if bi := win.bucketIndex(atMs); bi >= 0 {
-			seg := bucketSegs[bi][gKey]
-			if seg == nil {
-				seg = &segAcc{}
-				bucketSegs[bi][gKey] = seg
-			}
-			seg.fresh += fresh
-			seg.total += total
-			seg.reqs += r.N
+		if groupBy == "token_kind" {
+			var cIn, cOut, cCW, cCR float64
 			if priced {
-				seg.cost += cost
-				seg.priced = true
-			} else if total > 0 {
-				seg.unprice = true
+				cIn, cOut, cCW, cCR = calcTokenKindCosts(r.In, r.CW, r.CW1h, r.CR, r.Out, price)
 			}
+			addTrendPoint(bi, "input", "输入", "", r.In, r.In, 0, priced, cIn)
+			addTrendPoint(bi, "output", "输出", "", r.Out, r.Out, 0, priced, cOut)
+			addTrendPoint(bi, "cache_write", "写缓存", "", r.CW, r.CW, 0, priced, cCW)
+			addTrendPoint(bi, "cache_read", "读缓存", "", 0, r.CR, 0, priced, cCR)
+		} else {
+			var gKey, gLabel, gTool string
+			switch groupBy {
+			case "device":
+				gKey, gLabel = meta.deviceID, meta.deviceName
+			case "model":
+				gKey, gLabel = modelKey, modelKey
+			case "project":
+				gKey, gLabel = meta.projectID, meta.projectName
+			case "role":
+				gKey, gLabel = meta.roleKey, meta.roleLabel
+			default:
+				gKey, gLabel, gTool = meta.harnessKey, meta.harnessLabel, meta.tool
+			}
+			addTrendPoint(bi, gKey, gLabel, gTool, fresh, total, r.N, priced, cost)
 		}
 
 		// 胖上下文统计（主会话）
@@ -957,7 +1315,11 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 			continue
 		}
 		meta := resolveSessionMeta(snap, c.SessionKey, c.DeviceID, c.At)
-		if !matchesUsageFilter(meta, in.usageFilterIn) {
+		modelKey := strings.TrimSpace(c.Model)
+		if modelKey == "" {
+			modelKey = "unknown"
+		}
+		if !matchesUsageFilter(meta, modelKey, c.AgentID, in.UsageFilterIn) {
 			continue
 		}
 		cause := c.Cause
@@ -976,7 +1338,7 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 			anyColdPriced = true
 		}
 
-		// 回填五维归因里的冷启动次数
+		// 回填 8 维归因里的冷启动次数
 		if a, ok := dimDev[meta.deviceID]; ok {
 			a.row.ColdStarts++
 			a.row.ColdTokens += c.Tokens
@@ -985,9 +1347,9 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 			a.row.ColdStarts++
 			a.row.ColdTokens += c.Tokens
 		}
-		modelKey := strings.TrimSpace(c.Model)
-		if modelKey == "" {
-			modelKey = "unknown"
+		if a, ok := dimDevHar[deviceHarnessKey(meta.deviceID, meta.harnessKey)]; ok {
+			a.row.ColdStarts++
+			a.row.ColdTokens += c.Tokens
 		}
 		if a, ok := dimMod[modelKey]; ok {
 			a.row.ColdStarts++
@@ -1000,6 +1362,14 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 		if a, ok := dimReq[meta.reqCode]; ok {
 			a.row.ColdStarts++
 			a.row.ColdTokens += c.Tokens
+		}
+		if a, ok := dimRole[meta.roleKey]; ok {
+			a.row.ColdStarts++
+			a.row.ColdTokens += c.Tokens
+		}
+		if sa, ok := sessMap[c.SessionKey]; ok {
+			sa.colds++
+			sa.coldTok += c.Tokens
 		}
 
 		ca := coldCauses[cause]
@@ -1160,37 +1530,59 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 
 	// 完成趋势序列与分桶
 	series := make([]UsageTrendSeries, 0, len(seriesMap))
-	for k, sm := range seriesMap {
-		s := UsageTrendSeries{
-			Key:         k,
-			Label:       sm.label,
-			Tool:        sm.tool,
-			FreshTokens: sm.acc.fresh,
-			TotalTokens: sm.acc.total,
-			Requests:    sm.acc.reqs,
-			HasUnpriced: sm.acc.unprice,
+	if groupBy == "token_kind" {
+		order := []string{"input", "output", "cache_write", "cache_read"}
+		for _, k := range order {
+			sm, ok := seriesMap[k]
+			if !ok {
+				continue
+			}
+			s := UsageTrendSeries{
+				Key:         k,
+				Label:       sm.label,
+				FreshTokens: sm.acc.fresh,
+				TotalTokens: sm.acc.total,
+				Requests:    sm.acc.reqs,
+				HasUnpriced: sm.acc.unprice,
+			}
+			if sm.acc.priced {
+				s.Cost = ptrFloat(sm.acc.cost)
+			}
+			series = append(series, s)
 		}
-		if sm.acc.priced {
-			s.Cost = ptrFloat(sm.acc.cost)
+	} else {
+		for k, sm := range seriesMap {
+			s := UsageTrendSeries{
+				Key:         k,
+				Label:       sm.label,
+				Tool:        sm.tool,
+				FreshTokens: sm.acc.fresh,
+				TotalTokens: sm.acc.total,
+				Requests:    sm.acc.reqs,
+				HasUnpriced: sm.acc.unprice,
+			}
+			if sm.acc.priced {
+				s.Cost = ptrFloat(sm.acc.cost)
+			}
+			series = append(series, s)
 		}
-		series = append(series, s)
+		sort.Slice(series, func(i, j int) bool {
+			ci, cj := -1.0, -1.0
+			if series[i].Cost != nil {
+				ci = *series[i].Cost
+			}
+			if series[j].Cost != nil {
+				cj = *series[j].Cost
+			}
+			if ci != cj {
+				return ci > cj
+			}
+			if series[i].TotalTokens != series[j].TotalTokens {
+				return series[i].TotalTokens > series[j].TotalTokens
+			}
+			return series[i].Key < series[j].Key
+		})
 	}
-	sort.Slice(series, func(i, j int) bool {
-		ci, cj := -1.0, -1.0
-		if series[i].Cost != nil {
-			ci = *series[i].Cost
-		}
-		if series[j].Cost != nil {
-			cj = *series[j].Cost
-		}
-		if ci != cj {
-			return ci > cj
-		}
-		if series[i].FreshTokens != series[j].FreshTokens {
-			return series[i].FreshTokens > series[j].FreshTokens
-		}
-		return series[i].Key < series[j].Key
-	})
 
 	buckets := make([]UsageTrendBucket, len(win.buckets))
 	for i, spec := range win.buckets {
@@ -1198,6 +1590,7 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 			StartMs:  spec.start.UnixMilli(),
 			EndMs:    spec.end.UnixMilli(),
 			Label:    spec.label,
+			Requests: bucketReqs[i],
 			Segments: []UsageTrendSegment{},
 		}
 		var bCost float64
@@ -1220,7 +1613,6 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 			}
 			b.FreshTokens += seg.fresh
 			b.TotalTokens += seg.total
-			b.Requests += seg.reqs
 			b.Segments = append(b.Segments, ts)
 		}
 		if bPriced {
@@ -1233,7 +1625,9 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 	facets := UsageFacets{
 		Devices:   make([]UsageFacetDevice, 0, len(facetDevMap)),
 		Harnesses: make([]UsageFacetHarness, 0, len(facetHarnessMap)),
+		Models:    make([]string, 0, len(facetModelMap)),
 		Projects:  make([]UsageFacetProject, 0, len(facetProjMap)),
+		Roles:     make([]UsageFacetRole, 0, len(facetRoleMap)),
 	}
 	for _, d := range facetDevMap {
 		facets.Devices = append(facets.Devices, d)
@@ -1248,10 +1642,24 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 		facets.Harnesses = append(facets.Harnesses, hr)
 	}
 	sort.Slice(facets.Harnesses, func(i, j int) bool { return facets.Harnesses[i].Label < facets.Harnesses[j].Label })
+	for m := range facetModelMap {
+		facets.Models = append(facets.Models, m)
+	}
+	sort.Strings(facets.Models)
 	for _, p := range facetProjMap {
 		facets.Projects = append(facets.Projects, p)
 	}
 	sort.Slice(facets.Projects, func(i, j int) bool { return facets.Projects[i].Name < facets.Projects[j].Name })
+	for _, rl := range facetRoleMap {
+		facets.Roles = append(facets.Roles, rl)
+	}
+	sort.Slice(facets.Roles, func(i, j int) bool {
+		oi, oj := roleOrderIndex(facets.Roles[i].Key), roleOrderIndex(facets.Roles[j].Key)
+		if oi != oj {
+			return oi < oj
+		}
+		return facets.Roles[i].Key < facets.Roles[j].Key
+	})
 
 	out := &usageOut{}
 	out.Body.Range = win.rangeName
@@ -1268,11 +1676,14 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 		Buckets:     buckets,
 	}
 	out.Body.Dimensions = UsageDimensions{
-		Device:  sortDimRows(dimDev),
-		Harness: sortDimRows(dimHar),
-		Model:   sortDimRows(dimMod),
-		Project: sortDimRows(dimPro),
-		Req:     sortDimRows(dimReq),
+		Device:        sortDimRows(dimDev),
+		Harness:       sortDimRows(dimHar),
+		DeviceHarness: sortDimRows(dimDevHar),
+		Model:         sortDimRows(dimMod),
+		Project:       sortDimRows(dimPro),
+		Req:           sortDimRows(dimReq),
+		Role:          sortDimRows(dimRole),
+		Session:       buildUsageSessionRows(sessMap, snap, usageMaxGlobalSessions),
 	}
 	out.Body.Waste = UsageWaste{
 		ColdSummary: UsageColdSummary{
@@ -1292,14 +1703,15 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 
 func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usageDrilldownOut, error) {
 	now := time.Now()
-	win, err := resolveUsageWindow(in.usageFilterIn, now)
+	win, err := resolveUsageWindow(in.UsageFilterIn, now)
 	if err != nil {
 		return nil, err
 	}
-	snap, err := h.store.UsageData(ctx, win.from.Unix()/60, (win.to.Unix()+59)/60)
+	snap, err := h.store.UsageData(ctx, win.queryFromMin(), (win.to.Unix()+59)/60)
 	if err != nil {
 		return nil, err
 	}
+	win.finalizeAll(snap)
 	resolver, _, err := h.buildPriceResolver(ctx)
 	if err != nil {
 		return nil, err
@@ -1311,12 +1723,16 @@ func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usa
 			return m.deviceID == in.Key
 		case "harness":
 			return m.harnessKey == in.Key
+		case "device_harness":
+			return deviceHarnessKey(m.deviceID, m.harnessKey) == in.Key
 		case "model":
 			return modelKey == in.Key
 		case "project":
 			return m.projectID == in.Key
 		case "req":
 			return m.reqCode == in.Key
+		case "role":
+			return m.roleKey == in.Key
 		default:
 			return false
 		}
@@ -1334,6 +1750,11 @@ func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usa
 			label = harnessToolLabel(m.tool)
 			tool = m.tool
 			profile = m.profile
+		case "device_harness":
+			label = m.deviceName
+			subLabel = harnessToolLabel(m.tool)
+			tool = m.tool
+			profile = m.profile
 		case "model":
 			label = modelKey
 		case "project":
@@ -1343,6 +1764,8 @@ func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usa
 			if m.reqCode != usageNoneKey {
 				subLabel = m.reqCode
 			}
+		case "role":
+			label = m.roleLabel
 		}
 	}
 
@@ -1354,41 +1777,26 @@ func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usa
 	type modAcc struct {
 		fresh  int64
 		total  int64
+		in     int64
+		out    int64
+		cw     int64
+		cw1h   int64
+		cr     int64
 		cost   float64
 		priced bool
 	}
 	modMap := map[string]*modAcc{}
-
-	type sessAcc struct {
-		meta      resolvedRowMeta
-		fresh     int64
-		total     int64
-		in        int64
-		cw        int64
-		cr        int64
-		mainFresh int64
-		subFresh  int64
-		subAgents map[string]bool
-		reqs      int
-		cost      float64
-		priced    bool
-		unpriced  bool
-		colds     int
-		coldTok   int64
-		modelTok  map[string]int64
-		lastAt    time.Time
-	}
-	sessMap := map[string]*sessAcc{}
+	sessMap := map[string]*usageSessAcc{}
 
 	for _, r := range snap.Hours {
 		atMs := r.Minute * 60000
 		meta := resolveSessionMeta(snap, r.SessionKey, r.DeviceID, atMs+3600000)
-		if !matchesUsageFilter(meta, in.usageFilterIn) {
-			continue
-		}
 		modelKey := strings.TrimSpace(r.Model)
 		if modelKey == "" {
 			modelKey = "unknown"
+		}
+		if !matchesUsageFilter(meta, modelKey, r.AgentID, in.UsageFilterIn) {
+			continue
 		}
 		if !matchesDim(meta, modelKey) {
 			continue
@@ -1433,39 +1841,17 @@ func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usa
 		}
 		ma.fresh += fresh
 		ma.total += total
+		ma.in += r.In
+		ma.out += r.Out
+		ma.cw += r.CW
+		ma.cw1h += r.CW1h
+		ma.cr += r.CR
 		if priced {
 			ma.cost += cost
 			ma.priced = true
 		}
 
-		sa := sessMap[r.SessionKey]
-		if sa == nil {
-			var lastAt time.Time
-			if s, ok := snap.Sessions[r.SessionKey]; ok {
-				lastAt = s.LastActiveAt
-			}
-			sa = &sessAcc{meta: meta, subAgents: map[string]bool{}, modelTok: map[string]int64{}, lastAt: lastAt}
-			sessMap[r.SessionKey] = sa
-		}
-		sa.fresh += fresh
-		sa.total += total
-		sa.in += r.In
-		sa.cw += r.CW
-		sa.cr += r.CR
-		if r.AgentID == "" {
-			sa.mainFresh += fresh
-		} else {
-			sa.subFresh += fresh
-			sa.subAgents[r.AgentID] = true
-		}
-		sa.reqs += r.N
-		sa.modelTok[modelKey] += fresh
-		if priced {
-			sa.cost += cost
-			sa.priced = true
-		} else if total > 0 {
-			sa.unpriced = true
-		}
+		addUsageSessRow(sessMap, snap, meta, r, modelKey, priced, cost)
 	}
 
 	for _, c := range snap.Colds {
@@ -1473,12 +1859,12 @@ func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usa
 			continue
 		}
 		meta := resolveSessionMeta(snap, c.SessionKey, c.DeviceID, c.At)
-		if !matchesUsageFilter(meta, in.usageFilterIn) {
-			continue
-		}
 		modelKey := strings.TrimSpace(c.Model)
 		if modelKey == "" {
 			modelKey = "unknown"
+		}
+		if !matchesUsageFilter(meta, modelKey, c.AgentID, in.UsageFilterIn) {
+			continue
 		}
 		if !matchesDim(meta, modelKey) {
 			continue
@@ -1510,7 +1896,17 @@ func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usa
 
 	models := make([]UsageModelBreakdown, 0, len(modMap))
 	for m, ma := range modMap {
-		b := UsageModelBreakdown{Model: m, FreshTokens: ma.fresh, TotalTokens: ma.total, Priced: ma.priced}
+		b := UsageModelBreakdown{
+			Model:              m,
+			FreshTokens:        ma.fresh,
+			TotalTokens:        ma.total,
+			InputTokens:        ma.in,
+			OutputTokens:       ma.out,
+			CacheWriteTokens:   ma.cw,
+			CacheWrite1hTokens: ma.cw1h,
+			CacheReadTokens:    ma.cr,
+			Priced:             ma.priced,
+		}
 		if ma.priced {
 			b.EstimatedCost = ptrFloat(ma.cost)
 		}
@@ -1527,70 +1923,10 @@ func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usa
 		if ci != cj {
 			return ci > cj
 		}
-		return models[i].FreshTokens > models[j].FreshTokens
+		return models[i].TotalTokens > models[j].TotalTokens
 	})
 
-	sessions := make([]UsageSessionRow, 0, len(sessMap))
-	for _, sa := range sessMap {
-		ms := make([]string, 0, len(sa.modelTok))
-		for m := range sa.modelTok {
-			ms = append(ms, m)
-		}
-		sort.Slice(ms, func(i, j int) bool { return sa.modelTok[ms[i]] > sa.modelTok[ms[j]] })
-		primaryModel := ""
-		if len(ms) > 0 {
-			primaryModel = ms[0]
-		}
-		row := UsageSessionRow{
-			SessionKey:      sa.meta.sessionKey,
-			Title:           sa.meta.sessionTitle,
-			DeviceID:        zeroNone(sa.meta.deviceID),
-			DeviceName:      sa.meta.deviceName,
-			Harness:         sa.meta.harnessLabel,
-			Tool:            sa.meta.tool,
-			Profile:         sa.meta.profile,
-			ProjectID:       zeroNone(sa.meta.projectID),
-			ProjectName:     sa.meta.projectName,
-			ReqCode:         latestReqCode(snap.ReqLinks[sa.meta.sessionKey]),
-			Model:           primaryModel,
-			Models:          ms,
-			FreshTokens:     sa.fresh,
-			TotalTokens:     sa.total,
-			CacheReadTokens: sa.cr,
-			MainFreshTokens: sa.mainFresh,
-			SubFreshTokens:  sa.subFresh,
-			SubagentCount:   len(sa.subAgents),
-			Requests:        sa.reqs,
-			CacheHitRate:    calcHitRatePtr(sa.in, sa.cw, sa.cr),
-			Priced:          sa.priced,
-			HasUnpriced:     sa.unpriced,
-			ColdStarts:      sa.colds,
-			ColdTokens:      sa.coldTok,
-		}
-		if sa.priced {
-			row.EstimatedCost = ptrFloat(sa.cost)
-		}
-		if !sa.lastAt.IsZero() {
-			row.LastActiveAt = sa.lastAt.UTC().Format(time.RFC3339)
-		}
-		sessions = append(sessions, row)
-	}
-	sort.Slice(sessions, func(i, j int) bool {
-		ci, cj := -1.0, -1.0
-		if sessions[i].EstimatedCost != nil {
-			ci = *sessions[i].EstimatedCost
-		}
-		if sessions[j].EstimatedCost != nil {
-			cj = *sessions[j].EstimatedCost
-		}
-		if ci != cj {
-			return ci > cj
-		}
-		return sessions[i].FreshTokens > sessions[j].FreshTokens
-	})
-	if len(sessions) > 50 {
-		sessions = sessions[:50]
-	}
+	sessions := buildUsageSessionRows(sessMap, snap, 50)
 
 	out := &usageDrilldownOut{}
 	out.Body.Dim = in.Dim
@@ -1653,13 +1989,22 @@ func fallbackDimLabel(snap *store.UsageSnapshot, dim, key string) string {
 			return lbl
 		}
 		return harnessToolLabel(key)
+	case "device_harness":
+		if i := strings.IndexByte(key, '|'); i > 0 {
+			devLbl := fallbackDimLabel(snap, "device", key[:i])
+			harLbl := fallbackDimLabel(snap, "harness", key[i+1:])
+			return devLbl + " · " + harLbl
+		}
+	case "role":
+		_, lbl := resolveRoleInfo(key)
+		return lbl
 	}
 	return key
 }
 
 func (h *Hub) registerUsageWeb(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "get-usage", Method: http.MethodGet, Path: "/api/usage", Tags: []string{"usage"},
-		Summary: "用量统计看板聚合：概览、趋势、五维归因与缓存未命中/胖上下文浪费诊断（R-422）"}, h.getUsage)
+		Summary: "用量统计看板聚合：概览、趋势、8 维归因与缓存未命中/胖上下文浪费诊断（R-422、R-423）"}, h.getUsage)
 	huma.Register(api, huma.Operation{OperationID: "get-usage-drilldown", Method: http.MethodGet, Path: "/api/usage/drilldown", Tags: []string{"usage"},
-		Summary: "用量归因维度下钻：该维度下的模型拆解与高耗会话列表（含主会话与子任务拆分，R-422）"}, h.getUsageDrilldown)
+		Summary: "用量归因维度下钻：该维度下的四项 Token 构成、模型拆解与高耗会话列表（R-422、R-423）"}, h.getUsageDrilldown)
 }

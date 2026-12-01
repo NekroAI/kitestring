@@ -41,6 +41,7 @@ type UsageSessionInfo struct {
 	Title        string
 	Tool         string
 	Profile      string
+	Role         string
 	DeviceID     string
 	ProjectID    string
 	ProjectName  string
@@ -90,8 +91,12 @@ func (s *Store) UsageData(ctx context.Context, fromMin, toMin int64) (*UsageSnap
 		Projects: map[string]UsageProjectInfo{},
 	}
 
-	// lane_token_hours 按整点存储；fromHour 向下对齐到整点，确保跨半小时时区也能覆盖边界
-	fromHour := fromMin / 60 * 60
+	// lane_token_hours 按整点存储；fromHour 向下对齐到整点，确保跨半小时时区也能覆盖边界。
+	// fromMin <= 0 表示查询全部历史累计数据（R-423）。
+	fromHour := int64(0)
+	if fromMin > 0 {
+		fromHour = fromMin / 60 * 60
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT session_key, agent_id, model, minute, device_id, inp, cw, cw1h, cr, out, n
 		FROM lane_token_hours WHERE minute >= ? AND minute < ? ORDER BY minute`, fromHour, toMin)
 	if err != nil {
@@ -104,7 +109,7 @@ func (s *Store) UsageData(ctx context.Context, fromMin, toMin int64) (*UsageSnap
 			rows.Close()
 			return nil, err
 		}
-		if r.Minute+60 <= fromMin {
+		if fromMin > 0 && r.Minute+60 <= fromMin {
 			continue
 		}
 		snap.Hours = append(snap.Hours, r)
@@ -115,8 +120,12 @@ func (s *Store) UsageData(ctx context.Context, fromMin, toMin int64) (*UsageSnap
 		return nil, err
 	}
 
+	fromColdMs := int64(0)
+	if fromMin > 0 {
+		fromColdMs = fromMin * 60000
+	}
 	crows, err := s.db.QueryContext(ctx, `SELECT session_key, agent_id, at_ms, device_id, model, tokens, cause, idle_min, prev_model
-		FROM lane_colds WHERE at_ms >= ? AND at_ms < ? ORDER BY at_ms`, fromMin*60000, toMin*60000)
+		FROM lane_colds WHERE at_ms >= ? AND at_ms < ? ORDER BY at_ms`, fromColdMs, toMin*60000)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +187,7 @@ func (s *Store) UsageData(ctx context.Context, fromMin, toMin int64) (*UsageSnap
 	}
 
 	// 会话元数据
-	srows, err := s.db.QueryContext(ctx, `SELECT s.key, CASE WHEN s.name <> '' THEN s.name ELSE s.title END, s.tool, s.profile, s.device_id,
+	srows, err := s.db.QueryContext(ctx, `SELECT s.key, CASE WHEN s.name <> '' THEN s.name ELSE s.title END, s.tool, s.profile, s.role, s.device_id,
 		COALESCE(s.project_id, ''), COALESCE(p.name, ''), s.turns, s.last_active_at
 		FROM sessions s LEFT JOIN projects p ON p.id = s.project_id`)
 	if err != nil {
@@ -187,7 +196,7 @@ func (s *Store) UsageData(ctx context.Context, fromMin, toMin int64) (*UsageSnap
 	for srows.Next() {
 		var x UsageSessionInfo
 		var active sql.NullString
-		if err := srows.Scan(&x.Key, &x.Title, &x.Tool, &x.Profile, &x.DeviceID, &x.ProjectID, &x.ProjectName, &x.Turns, &active); err != nil {
+		if err := srows.Scan(&x.Key, &x.Title, &x.Tool, &x.Profile, &x.Role, &x.DeviceID, &x.ProjectID, &x.ProjectName, &x.Turns, &active); err != nil {
 			srows.Close()
 			return nil, err
 		}

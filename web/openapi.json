@@ -16228,6 +16228,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "cache_write_1h_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
           "cache_write_tokens": {
             "format": "int64",
             "type": "integer"
@@ -16311,6 +16315,7 @@
           "input_tokens",
           "output_tokens",
           "cache_write_tokens",
+          "cache_write_1h_tokens",
           "cache_read_tokens",
           "main_fresh_tokens",
           "sub_fresh_tokens",
@@ -16325,6 +16330,15 @@
         "additionalProperties": false,
         "properties": {
           "device": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDimRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "device_harness": {
             "items": {
               "$ref": "#/components/schemas/UsageDimRow"
             },
@@ -16368,14 +16382,35 @@
               "array",
               "null"
             ]
+          },
+          "role": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDimRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "session": {
+            "items": {
+              "$ref": "#/components/schemas/UsageSessionRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
           "device",
           "harness",
+          "device_harness",
           "model",
           "project",
-          "req"
+          "req",
+          "role",
+          "session"
         ],
         "type": "object"
       },
@@ -16505,6 +16540,22 @@
         ],
         "type": "object"
       },
+      "UsageFacetRole": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "type": "object"
+      },
       "UsageFacets": {
         "additionalProperties": false,
         "properties": {
@@ -16526,9 +16577,27 @@
               "null"
             ]
           },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "projects": {
             "items": {
               "$ref": "#/components/schemas/UsageFacetProject"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFacetRole"
             },
             "type": [
               "array",
@@ -16539,7 +16608,9 @@
         "required": [
           "devices",
           "harnesses",
-          "projects"
+          "models",
+          "projects",
+          "roles"
         ],
         "type": "object"
       },
@@ -16620,6 +16691,18 @@
       "UsageModelBreakdown": {
         "additionalProperties": false,
         "properties": {
+          "cache_read_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cache_write_1h_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
           "estimated_cost": {
             "format": "double",
             "type": "number"
@@ -16628,8 +16711,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "input_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
           "model": {
             "type": "string"
+          },
+          "output_tokens": {
+            "format": "int64",
+            "type": "integer"
           },
           "priced": {
             "type": "boolean"
@@ -16643,6 +16734,11 @@
           "model",
           "fresh_tokens",
           "total_tokens",
+          "input_tokens",
+          "output_tokens",
+          "cache_write_tokens",
+          "cache_write_1h_tokens",
+          "cache_read_tokens",
           "priced"
         ],
         "type": "object"
@@ -16821,6 +16917,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "cache_write_1h_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
           "cold_starts": {
             "format": "int64",
             "type": "integer"
@@ -16849,6 +16953,10 @@
           "has_unpriced": {
             "type": "boolean"
           },
+          "input_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
           "last_active_at": {
             "type": "string"
           },
@@ -16868,6 +16976,10 @@
               "null"
             ]
           },
+          "output_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
           "priced": {
             "type": "boolean"
           },
@@ -16886,6 +16998,12 @@
           "requests": {
             "format": "int64",
             "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_label": {
+            "type": "string"
           },
           "session_key": {
             "type": "string"
@@ -16917,6 +17035,10 @@
           "models",
           "fresh_tokens",
           "total_tokens",
+          "input_tokens",
+          "output_tokens",
+          "cache_write_tokens",
+          "cache_write_1h_tokens",
           "cache_read_tokens",
           "main_fresh_tokens",
           "sub_fresh_tokens",
@@ -16945,7 +17067,8 @@
             "enum": [
               "hour",
               "day",
-              "week"
+              "week",
+              "month"
             ],
             "type": "string"
           },
@@ -16953,7 +17076,10 @@
             "enum": [
               "device",
               "harness",
-              "model"
+              "model",
+              "project",
+              "role",
+              "token_kind"
             ],
             "type": "string"
           },
@@ -26909,6 +27035,124 @@
         "operationId": "get-usage",
         "parameters": [
           {
+            "description": "时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义",
+            "explode": false,
+            "in": "query",
+            "name": "range",
+            "schema": {
+              "default": "7d",
+              "description": "时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义",
+              "enum": [
+                "today",
+                "7d",
+                "30d",
+                "90d",
+                "month",
+                "all",
+                "custom"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用",
+              "type": "string"
+            }
+          },
+          {
+            "description": "自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用",
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "description": "自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用",
+              "type": "string"
+            }
+          },
+          {
+            "description": "浏览器时区相对 UTC 的偏移分钟数（如东八区为 480）",
+            "explode": false,
+            "in": "query",
+            "name": "tz_offset",
+            "schema": {
+              "default": 0,
+              "description": "浏览器时区相对 UTC 的偏移分钟数（如东八区为 480）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "按设备 ID 筛选",
+            "explode": false,
+            "in": "query",
+            "name": "device_id",
+            "schema": {
+              "description": "按设备 ID 筛选",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh）",
+            "explode": false,
+            "in": "query",
+            "name": "harness",
+            "schema": {
+              "description": "按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按模型筛选",
+            "explode": false,
+            "in": "query",
+            "name": "model",
+            "schema": {
+              "description": "按模型筛选",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按项目 ID 筛选（__none__ 表示未归属项目）",
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "description": "按项目 ID 筛选（__none__ 表示未归属项目）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按身份筛选（__none__ 表示无身份）",
+            "explode": false,
+            "in": "query",
+            "name": "role",
+            "schema": {
+              "description": "按身份筛选（__none__ 表示无身份）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "会话范围：all 全部 / main 仅主会话 / subagent 仅子任务",
+            "explode": false,
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "default": "all",
+              "description": "会话范围：all 全部 / main 仅主会话 / subagent 仅子任务",
+              "enum": [
+                "all",
+                "main",
+                "subagent"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "description": "趋势图着色分组维度",
             "explode": false,
             "in": "query",
@@ -26919,7 +27163,10 @@
               "enum": [
                 "device",
                 "harness",
-                "model"
+                "model",
+                "project",
+                "role",
+                "token_kind"
               ],
               "type": "string"
             }
@@ -26947,7 +27194,7 @@
             "description": "Error"
           }
         },
-        "summary": "用量统计看板聚合：概览、趋势、五维归因与缓存未命中/胖上下文浪费诊断（R-422）",
+        "summary": "用量统计看板聚合：概览、趋势、8 维归因与缓存未命中/胖上下文浪费诊断（R-422、R-423）",
         "tags": [
           "usage"
         ]
@@ -26957,6 +27204,124 @@
       "get": {
         "operationId": "get-usage-drilldown",
         "parameters": [
+          {
+            "description": "时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义",
+            "explode": false,
+            "in": "query",
+            "name": "range",
+            "schema": {
+              "default": "7d",
+              "description": "时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义",
+              "enum": [
+                "today",
+                "7d",
+                "30d",
+                "90d",
+                "month",
+                "all",
+                "custom"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用",
+            "explode": false,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用",
+              "type": "string"
+            }
+          },
+          {
+            "description": "自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用",
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "description": "自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用",
+              "type": "string"
+            }
+          },
+          {
+            "description": "浏览器时区相对 UTC 的偏移分钟数（如东八区为 480）",
+            "explode": false,
+            "in": "query",
+            "name": "tz_offset",
+            "schema": {
+              "default": 0,
+              "description": "浏览器时区相对 UTC 的偏移分钟数（如东八区为 480）",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "按设备 ID 筛选",
+            "explode": false,
+            "in": "query",
+            "name": "device_id",
+            "schema": {
+              "description": "按设备 ID 筛选",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh）",
+            "explode": false,
+            "in": "query",
+            "name": "harness",
+            "schema": {
+              "description": "按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按模型筛选",
+            "explode": false,
+            "in": "query",
+            "name": "model",
+            "schema": {
+              "description": "按模型筛选",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按项目 ID 筛选（__none__ 表示未归属项目）",
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "description": "按项目 ID 筛选（__none__ 表示未归属项目）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按身份筛选（__none__ 表示无身份）",
+            "explode": false,
+            "in": "query",
+            "name": "role",
+            "schema": {
+              "description": "按身份筛选（__none__ 表示无身份）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "会话范围：all 全部 / main 仅主会话 / subagent 仅子任务",
+            "explode": false,
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "default": "all",
+              "description": "会话范围：all 全部 / main 仅主会话 / subagent 仅子任务",
+              "enum": [
+                "all",
+                "main",
+                "subagent"
+              ],
+              "type": "string"
+            }
+          },
           {
             "description": "下钻维度",
             "explode": false,
@@ -26968,9 +27333,11 @@
               "enum": [
                 "device",
                 "harness",
+                "device_harness",
                 "model",
                 "project",
-                "req"
+                "req",
+                "role"
               ],
               "type": "string"
             }
@@ -27009,7 +27376,7 @@
             "description": "Error"
           }
         },
-        "summary": "用量归因维度下钻：该维度下的模型拆解与高耗会话列表（含主会话与子任务拆分，R-422）",
+        "summary": "用量归因维度下钻：该维度下的四项 Token 构成、模型拆解与高耗会话列表（R-422、R-423）",
         "tags": [
           "usage"
         ]

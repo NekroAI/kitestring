@@ -2971,7 +2971,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 用量统计看板聚合：概览、趋势、五维归因与缓存未命中/胖上下文浪费诊断（R-422） */
+        /** 用量统计看板聚合：概览、趋势、8 维归因与缓存未命中/胖上下文浪费诊断（R-422、R-423） */
         get: operations["get-usage"];
         put?: never;
         post?: never;
@@ -2988,7 +2988,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 用量归因维度下钻：该维度下的模型拆解与高耗会话列表（含主会话与子任务拆分，R-422） */
+        /** 用量归因维度下钻：该维度下的四项 Token 构成、模型拆解与高耗会话列表（R-422、R-423） */
         get: operations["get-usage-drilldown"];
         put?: never;
         post?: never;
@@ -8580,6 +8580,8 @@ export interface components {
             /** Format: int64 */
             cache_read_tokens: number;
             /** Format: int64 */
+            cache_write_1h_tokens: number;
+            /** Format: int64 */
             cache_write_tokens: number;
             /** Format: int64 */
             cold_starts: number;
@@ -8614,10 +8616,13 @@ export interface components {
         };
         UsageDimensions: {
             device: components["schemas"]["UsageDimRow"][] | null;
+            device_harness: components["schemas"]["UsageDimRow"][] | null;
             harness: components["schemas"]["UsageDimRow"][] | null;
             model: components["schemas"]["UsageDimRow"][] | null;
             project: components["schemas"]["UsageDimRow"][] | null;
             req: components["schemas"]["UsageDimRow"][] | null;
+            role: components["schemas"]["UsageDimRow"][] | null;
+            session: components["schemas"]["UsageSessionRow"][] | null;
         };
         UsageDrilldownOutBody: {
             currency: string;
@@ -8650,10 +8655,16 @@ export interface components {
             id: string;
             name: string;
         };
+        UsageFacetRole: {
+            key: string;
+            label: string;
+        };
         UsageFacets: {
             devices: components["schemas"]["UsageFacetDevice"][] | null;
             harnesses: components["schemas"]["UsageFacetHarness"][] | null;
+            models: string[] | null;
             projects: components["schemas"]["UsageFacetProject"][] | null;
+            roles: components["schemas"]["UsageFacetRole"][] | null;
         };
         UsageFatSession: {
             /** @enum {string} */
@@ -8680,11 +8691,21 @@ export interface components {
             tool: string;
         };
         UsageModelBreakdown: {
+            /** Format: int64 */
+            cache_read_tokens: number;
+            /** Format: int64 */
+            cache_write_1h_tokens: number;
+            /** Format: int64 */
+            cache_write_tokens: number;
             /** Format: double */
             estimated_cost?: number;
             /** Format: int64 */
             fresh_tokens: number;
+            /** Format: int64 */
+            input_tokens: number;
             model: string;
+            /** Format: int64 */
+            output_tokens: number;
             priced: boolean;
             /** Format: int64 */
             total_tokens: number;
@@ -8751,6 +8772,10 @@ export interface components {
             /** Format: int64 */
             cache_read_tokens: number;
             /** Format: int64 */
+            cache_write_1h_tokens: number;
+            /** Format: int64 */
+            cache_write_tokens: number;
+            /** Format: int64 */
             cold_starts: number;
             /** Format: int64 */
             cold_tokens: number;
@@ -8762,11 +8787,15 @@ export interface components {
             fresh_tokens: number;
             harness: string;
             has_unpriced: boolean;
+            /** Format: int64 */
+            input_tokens: number;
             last_active_at?: string;
             /** Format: int64 */
             main_fresh_tokens: number;
             model?: string;
             models: string[] | null;
+            /** Format: int64 */
+            output_tokens: number;
             priced: boolean;
             profile?: string;
             project_id?: string;
@@ -8774,6 +8803,8 @@ export interface components {
             req_code?: string;
             /** Format: int64 */
             requests: number;
+            role?: string;
+            role_label?: string;
             session_key: string;
             /** Format: int64 */
             sub_fresh_tokens: number;
@@ -8787,9 +8818,9 @@ export interface components {
         UsageTrend: {
             buckets: components["schemas"]["UsageTrendBucket"][] | null;
             /** @enum {string} */
-            granularity: "hour" | "day" | "week";
+            granularity: "hour" | "day" | "week" | "month";
             /** @enum {string} */
-            group_by: "device" | "harness" | "model";
+            group_by: "device" | "harness" | "model" | "project" | "role" | "token_kind";
             series: components["schemas"]["UsageTrendSeries"][] | null;
         };
         UsageTrendBucket: {
@@ -15588,8 +15619,28 @@ export interface operations {
     "get-usage": {
         parameters: {
             query?: {
+                /** @description 时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义 */
+                range?: "today" | "7d" | "30d" | "90d" | "month" | "all" | "custom";
+                /** @description 自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用 */
+                from?: string;
+                /** @description 自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用 */
+                to?: string;
+                /** @description 浏览器时区相对 UTC 的偏移分钟数（如东八区为 480） */
+                tz_offset?: number;
+                /** @description 按设备 ID 筛选 */
+                device_id?: string;
+                /** @description 按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh） */
+                harness?: string;
+                /** @description 按模型筛选 */
+                model?: string;
+                /** @description 按项目 ID 筛选（__none__ 表示未归属项目） */
+                project_id?: string;
+                /** @description 按身份筛选（__none__ 表示无身份） */
+                role?: string;
+                /** @description 会话范围：all 全部 / main 仅主会话 / subagent 仅子任务 */
+                scope?: "all" | "main" | "subagent";
                 /** @description 趋势图着色分组维度 */
-                group_by?: "device" | "harness" | "model";
+                group_by?: "device" | "harness" | "model" | "project" | "role" | "token_kind";
             };
             header?: never;
             path?: never;
@@ -15620,8 +15671,28 @@ export interface operations {
     "get-usage-drilldown": {
         parameters: {
             query: {
+                /** @description 时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义 */
+                range?: "today" | "7d" | "30d" | "90d" | "month" | "all" | "custom";
+                /** @description 自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用 */
+                from?: string;
+                /** @description 自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用 */
+                to?: string;
+                /** @description 浏览器时区相对 UTC 的偏移分钟数（如东八区为 480） */
+                tz_offset?: number;
+                /** @description 按设备 ID 筛选 */
+                device_id?: string;
+                /** @description 按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh） */
+                harness?: string;
+                /** @description 按模型筛选 */
+                model?: string;
+                /** @description 按项目 ID 筛选（__none__ 表示未归属项目） */
+                project_id?: string;
+                /** @description 按身份筛选（__none__ 表示无身份） */
+                role?: string;
+                /** @description 会话范围：all 全部 / main 仅主会话 / subagent 仅子任务 */
+                scope?: "all" | "main" | "subagent";
                 /** @description 下钻维度 */
-                dim: "device" | "harness" | "model" | "project" | "req";
+                dim: "device" | "harness" | "device_harness" | "model" | "project" | "req" | "role";
                 /** @description 维度条目键 */
                 key: string;
             };

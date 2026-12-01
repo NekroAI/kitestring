@@ -385,9 +385,11 @@ export function useCacheHolds() {
   })
 }
 
-export type UsageRange = 'today' | '7d' | '30d' | 'month' | 'custom'
-export type UsageGroupBy = 'device' | 'harness' | 'model'
-export type UsageDim = 'device' | 'harness' | 'model' | 'project' | 'req'
+export type UsageRange = 'today' | '7d' | '30d' | '90d' | 'month' | 'all' | 'custom'
+export type UsageGroupBy = 'device' | 'harness' | 'model' | 'project' | 'role' | 'token_kind'
+export type UsageDim = 'device' | 'harness' | 'device_harness' | 'model' | 'project' | 'req' | 'role' | 'session'
+export type UsageDrilldownDim = Exclude<UsageDim, 'session'>
+export type UsageScope = 'all' | 'main' | 'subagent'
 
 export type UsageQueryParams = {
   range: UsageRange
@@ -395,11 +397,14 @@ export type UsageQueryParams = {
   to?: string
   device_id?: string
   harness?: string
+  model?: string
   project_id?: string
+  role?: string
+  scope?: UsageScope
   group_by?: UsageGroupBy
 }
 
-// 用量统计页聚合（R-422）：概览、趋势、五维归因与浪费诊断
+// 用量统计页聚合（R-422、R-423）：概览、趋势、8 维归因与浪费诊断
 export function useUsage(params: UsageQueryParams) {
   const tzOffset = -new Date().getTimezoneOffset()
   const enabled = params.range !== 'custom' || (!!params.from && !!params.to)
@@ -412,7 +417,10 @@ export function useUsage(params: UsageQueryParams) {
       params.to ?? '',
       params.device_id ?? '',
       params.harness ?? '',
+      params.model ?? '',
       params.project_id ?? '',
+      params.role ?? '',
+      params.scope ?? 'all',
       params.group_by ?? 'harness',
       tzOffset,
     ],
@@ -427,7 +435,10 @@ export function useUsage(params: UsageQueryParams) {
               tz_offset: tzOffset,
               device_id: params.device_id || undefined,
               harness: params.harness || undefined,
+              model: params.model || undefined,
               project_id: params.project_id || undefined,
+              role: params.role || undefined,
+              scope: params.scope || 'all',
               group_by: params.group_by || 'harness',
             },
           },
@@ -438,8 +449,8 @@ export function useUsage(params: UsageQueryParams) {
   })
 }
 
-// 用量归因下钻（R-422）：某维度条目下的模型拆解与高耗会话列表
-export function useUsageDrilldown(params: Omit<UsageQueryParams, 'group_by'>, dim: UsageDim | null, key: string | null) {
+// 用量归因下钻（R-422、R-423）：某维度条目下的四项 Token 构成、模型拆解与高耗会话列表
+export function useUsageDrilldown(params: Omit<UsageQueryParams, 'group_by'>, dim: UsageDrilldownDim | null, key: string | null) {
   const tzOffset = -new Date().getTimezoneOffset()
   const enabled = !!dim && !!key && (params.range !== 'custom' || (!!params.from && !!params.to))
   return useQuery({
@@ -453,7 +464,10 @@ export function useUsageDrilldown(params: Omit<UsageQueryParams, 'group_by'>, di
       params.to ?? '',
       params.device_id ?? '',
       params.harness ?? '',
+      params.model ?? '',
       params.project_id ?? '',
+      params.role ?? '',
+      params.scope ?? 'all',
       tzOffset,
     ],
     queryFn: () =>
@@ -469,7 +483,10 @@ export function useUsageDrilldown(params: Omit<UsageQueryParams, 'group_by'>, di
               tz_offset: tzOffset,
               device_id: params.device_id || undefined,
               harness: params.harness || undefined,
+              model: params.model || undefined,
               project_id: params.project_id || undefined,
+              role: params.role || undefined,
+              scope: params.scope || 'all',
             },
           },
         }),

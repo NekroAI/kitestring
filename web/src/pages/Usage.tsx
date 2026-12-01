@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { BarChart3, ChevronDown, ChevronRight, CircleDollarSign } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, ChevronRight, CircleDollarSign } from 'lucide-react'
 import { type Schemas } from '../api/client'
-import { useUsage, type UsageDim, type UsageGroupBy, type UsageRange } from '../api/queries'
+import {
+  useUsage,
+  type UsageDim,
+  type UsageDrilldownDim,
+  type UsageGroupBy,
+  type UsageRange,
+  type UsageScope,
+} from '../api/queries'
 import { t } from '../i18n'
 import {
+  TOKEN_KIND_COLORS,
   USAGE_SERIES_COLORS,
   defaultCustomDates,
   fmtApproxMoney,
@@ -12,20 +20,26 @@ import {
   fmtInt,
   fmtMoneyValue,
   fmtTokens,
+  fmtTrendBucketRange,
   hitBadgeTone,
+  sortUsageRows,
   splitPercents,
   trendAxisLabelSet,
+  type UsageSortDir,
+  type UsageSortKey,
 } from '../lib/usage'
 import { cx } from '../lib/util'
 import { Badge, Button, Card, Empty, ErrorState, Segmented, Skeleton, Tip } from '../ui/base'
-import { ModelPricingDrawer, ToolMark, UsageDetailDrawer } from '../app/UsageDrawers'
+import { ModelPricingDrawer, TokenMixStrip, ToolMark, UsageDetailDrawer, displayUsageRole } from '../app/UsageDrawers'
 import { useOpenSession } from '../app/nav'
 
-type ChartMetric = 'cost' | 'fresh' | 'reqs'
+type ChartMetric = 'cost' | 'total' | 'fresh' | 'reqs'
 type WasteMode = 'cold' | 'fat'
 
-const RANGES: UsageRange[] = ['today', '7d', '30d', 'month', 'custom']
-const DIMS: UsageDim[] = ['device', 'harness', 'model', 'project', 'req']
+const RANGES: UsageRange[] = ['today', '7d', '30d', '90d', 'month', 'all', 'custom']
+const SCOPES: UsageScope[] = ['all', 'main', 'subagent']
+const DIMS: UsageDim[] = ['device', 'harness', 'device_harness', 'model', 'project', 'req', 'role', 'session']
+const SESSION_PAGE_SIZE = 30
 
 function SelectBox({
   value,
@@ -90,24 +104,42 @@ function TrendPanel({
 
   const series = trend.series ?? []
   const buckets = trend.buckets ?? []
+  const isTokenKind = groupBy === 'token_kind'
+  const unstackedReqs = isTokenKind && metric === 'reqs'
+
+  const seriesLabel = (s: Schemas['UsageTrendSeries']) => {
+    if (groupBy === 'role') return displayUsageRole(s.key, s.label)
+    if (isTokenKind) return U.tokenKind[s.key] ?? s.label
+    return s.label
+  }
+
   const colorMap = useMemo(() => {
     const m = new Map<string, string>()
-    series.forEach((s, i) => m.set(s.key, USAGE_SERIES_COLORS[i % USAGE_SERIES_COLORS.length]))
+    series.forEach((s, i) => {
+      if (isTokenKind && TOKEN_KIND_COLORS[s.key]) {
+        m.set(s.key, TOKEN_KIND_COLORS[s.key])
+      } else {
+        m.set(s.key, USAGE_SERIES_COLORS[i % USAGE_SERIES_COLORS.length])
+      }
+    })
     return m
-  }, [series])
+  }, [series, isTokenKind])
 
   const segValue = (seg: Schemas['UsageTrendSegment']): number => {
     if (metric === 'cost') return seg.cost ?? 0
+    if (metric === 'total') return seg.total_tokens
     if (metric === 'fresh') return seg.fresh_tokens
     return seg.requests
   }
   const bucketTotal = (b: Schemas['UsageTrendBucket']): number => {
     if (metric === 'cost') return b.cost ?? 0
+    if (metric === 'total') return b.total_tokens
     if (metric === 'fresh') return b.fresh_tokens
     return b.requests
   }
   const seriesTotal = (s: Schemas['UsageTrendSeries']): number => {
     if (metric === 'cost') return s.cost ?? 0
+    if (metric === 'total') return s.total_tokens
     if (metric === 'fresh') return s.fresh_tokens
     return s.requests
   }
@@ -131,13 +163,13 @@ function TrendPanel({
       if (v < 1) return `${currency}${v.toFixed(2)}`
       return `${currency}${v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, '')}`
     }
-    if (metric === 'fresh') return fmtTokens(Math.round(v))
+    if (metric === 'total' || metric === 'fresh') return fmtTokens(Math.round(v))
     return String(Math.round(v))
   }
 
   const fmtTipVal = (v: number) => {
     if (metric === 'cost') return fmtApproxMoney(v, currency)
-    if (metric === 'fresh') return fmtTokens(Math.round(v))
+    if (metric === 'total' || metric === 'fresh') return fmtTokens(Math.round(v))
     return U.trend.reqsVal(Math.round(v))
   }
 
@@ -155,6 +187,7 @@ function TrendPanel({
             onChange={onMetric}
             options={[
               { value: 'cost', label: U.trend.metric.cost },
+              { value: 'total', label: U.trend.metric.total },
               { value: 'fresh', label: U.trend.metric.fresh },
               { value: 'reqs', label: U.trend.metric.reqs },
             ]}
@@ -167,6 +200,9 @@ function TrendPanel({
               { value: 'device', label: U.trend.group.device },
               { value: 'harness', label: U.trend.group.harness },
               { value: 'model', label: U.trend.group.model },
+              { value: 'project', label: U.trend.group.project },
+              { value: 'role', label: U.trend.group.role },
+              { value: 'token_kind', label: U.trend.group.token_kind },
             ]}
           />
         </div>
@@ -216,25 +252,38 @@ function TrendPanel({
               const cxPos = padL + stepX * bi + stepX / 2
               const x = cxPos - barW / 2
               let yCursor = padT + plotH
-              const segs = (b.segments ?? []).filter((sg) => segValue(sg) > 0)
+              const segs = unstackedReqs ? [] : (b.segments ?? []).filter((sg) => segValue(sg) > 0)
               return (
                 <g key={b.start_ms}>
-                  {segs.map((sg, si) => {
-                    const val = segValue(sg)
-                    const h = Math.max(1.5, (val / maxVal) * plotH)
-                    yCursor -= h
-                    return (
+                  {unstackedReqs ? (
+                    b.requests > 0 && (
                       <rect
-                        key={sg.key}
                         x={x}
-                        y={yCursor}
+                        y={padT + plotH - Math.max(1.5, (b.requests / maxVal) * plotH)}
                         width={barW}
-                        height={h}
-                        rx={si === segs.length - 1 ? 3 : 0}
-                        fill={colorMap.get(sg.key) ?? USAGE_SERIES_COLORS[0]}
+                        height={Math.max(1.5, (b.requests / maxVal) * plotH)}
+                        rx={3}
+                        fill={USAGE_SERIES_COLORS[0]}
                       />
                     )
-                  })}
+                  ) : (
+                    segs.map((sg, si) => {
+                      const val = segValue(sg)
+                      const h = Math.max(1.5, (val / maxVal) * plotH)
+                      yCursor -= h
+                      return (
+                        <rect
+                          key={sg.key}
+                          x={x}
+                          y={yCursor}
+                          width={barW}
+                          height={h}
+                          rx={si === segs.length - 1 ? 3 : 0}
+                          fill={colorMap.get(sg.key) ?? USAGE_SERIES_COLORS[0]}
+                        />
+                      )
+                    })
+                  )}
                   {labelIndices.has(bi) && (
                     <text x={cxPos} y={svgH - 6} textAnchor="middle" fontSize="10.5" fill="var(--fg-3)" className="tabular">
                       {b.label}
@@ -259,58 +308,64 @@ function TrendPanel({
         {/* 悬停浮窗 */}
         {hover != null && hoveredBucket && (
           <div
-            className="pointer-events-none fixed z-50 min-w-[176px] rounded-xl bg-fg px-3 py-2 text-xs leading-relaxed text-bg shadow-pop tabular"
+            className="pointer-events-none fixed z-50 min-w-[196px] rounded-xl bg-fg px-3 py-2 text-xs leading-relaxed text-bg shadow-pop tabular"
             style={{
-              left: Math.min(hover.x + 14, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 210),
+              left: Math.min(hover.x + 14, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 230),
               top: Math.max(12, hover.y - 24),
             }}
           >
             <div className="mb-1 flex items-center justify-between gap-3 border-b border-bg/20 pb-1 font-semibold">
-              <span>{hoveredBucket.label}</span>
+              <span>{fmtTrendBucketRange(hoveredBucket.start_ms, hoveredBucket.end_ms, trend.granularity, hoveredBucket.label)}</span>
               <span>{fmtTipVal(bucketTotal(hoveredBucket))}</span>
             </div>
-            <div className="space-y-0.5">
-              {(hoveredBucket.segments ?? [])
-                .filter((sg) => segValue(sg) > 0)
-                .map((sg) => {
-                  const s = series.find((x) => x.key === sg.key)
-                  return (
-                    <div key={sg.key} className="flex items-center justify-between gap-3">
-                      <span className="inline-flex min-w-0 items-center gap-1.5">
-                        <span className="size-2 shrink-0 rounded-[2px]" style={{ background: colorMap.get(sg.key) }} />
-                        <span className="max-w-[120px] truncate">{s?.label ?? sg.key}</span>
-                      </span>
-                      <span className="shrink-0">{fmtTipVal(segValue(sg))}</span>
-                    </div>
-                  )
-                })}
-            </div>
+            {!unstackedReqs && (
+              <div className="space-y-0.5">
+                {(hoveredBucket.segments ?? [])
+                  .filter((sg) => segValue(sg) > 0)
+                  .map((sg) => {
+                    const s = series.find((x) => x.key === sg.key)
+                    return (
+                      <div key={sg.key} className="flex items-center justify-between gap-3">
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <span className="size-2 shrink-0 rounded-[2px]" style={{ background: colorMap.get(sg.key) }} />
+                          <span className="max-w-[128px] truncate">{s ? seriesLabel(s) : sg.key}</span>
+                        </span>
+                        <span className="shrink-0">{fmtTipVal(segValue(sg))}</span>
+                      </div>
+                    )
+                  })}
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* 图例 */}
-      {series.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line pt-2.5 text-xs text-fg-2">
-          {series.slice(0, 6).map((s) => {
-            const val = seriesTotal(s)
-            const vText =
-              metric === 'cost'
-                ? s.cost != null
-                  ? fmtApproxMoney(s.cost, currency)
-                  : U.unpriced
-                : metric === 'fresh'
-                  ? fmtTokens(val)
-                  : U.trend.reqsVal(val)
-            return (
-              <span key={s.key} className="inline-flex max-w-full items-center gap-1.5">
-                <span className="size-2 shrink-0 rounded-[2.5px]" style={{ background: colorMap.get(s.key) }} />
-                <span className="max-w-[150px] truncate">{s.label}</span>
-                <span className="text-[11.5px] text-fg-3 tabular">{vText}</span>
-              </span>
-            )
-          })}
-        </div>
+      {unstackedReqs ? (
+        <div className="mt-2.5 flex items-center border-t border-line pt-2.5 text-xs text-fg-3">{U.trend.reqsNoSplit}</div>
+      ) : (
+        series.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line pt-2.5 text-xs text-fg-2">
+            {series.slice(0, 6).map((s) => {
+              const val = seriesTotal(s)
+              const vText =
+                metric === 'cost'
+                  ? s.cost != null
+                    ? fmtApproxMoney(s.cost, currency)
+                    : U.unpriced
+                  : metric === 'total' || metric === 'fresh'
+                    ? fmtTokens(val)
+                    : U.trend.reqsVal(val)
+              return (
+                <span key={s.key} className="inline-flex max-w-full items-center gap-1.5">
+                  <span className="size-2 shrink-0 rounded-[2.5px]" style={{ background: colorMap.get(s.key) }} />
+                  <span className="max-w-[150px] truncate">{seriesLabel(s)}</span>
+                  <span className="text-[11.5px] text-fg-3 tabular">{vText}</span>
+                </span>
+              )
+            })}
+          </div>
+        )
       )}
     </Card>
   )
@@ -454,7 +509,49 @@ function WastePanel({
   )
 }
 
-// ---------- 下部全宽：多维归因表 ----------
+// ---------- 下部全宽：8 维归因与列头排序表 ----------
+
+function SortHeader({
+  label,
+  col,
+  sortKey,
+  sortDir,
+  onSort,
+}: {
+  label: string
+  col: UsageSortKey
+  sortKey: UsageSortKey
+  sortDir: UsageSortDir
+  onSort: (k: UsageSortKey) => void
+}) {
+  const active = sortKey === col
+  return (
+    <th
+      aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      className="px-2.5 py-2.5 text-right font-medium whitespace-nowrap"
+    >
+      <button
+        type="button"
+        onClick={() => onSort(col)}
+        className={cx(
+          'group inline-flex items-center justify-end gap-1 rounded px-1 py-0.5 transition-colors hover:bg-hover hover:text-fg',
+          active ? 'font-semibold text-accent' : 'text-fg-3',
+        )}
+      >
+        <span>{label}</span>
+        {active ? (
+          sortDir === 'asc' ? (
+            <ArrowUp className="size-3 shrink-0" />
+          ) : (
+            <ArrowDown className="size-3 shrink-0" />
+          )
+        ) : (
+          <ArrowUpDown className="size-3 shrink-0 opacity-40 transition-opacity group-hover:opacity-90" />
+        )}
+      </button>
+    </th>
+  )
+}
 
 function DimensionTable({
   dimensions,
@@ -463,18 +560,52 @@ function DimensionTable({
   currency,
   selectedKey,
   onSelect,
+  sortKey,
+  sortDir,
+  onSort,
+  onToggleDir,
+  sessionVisible,
+  onShowMoreSessions,
 }: {
   dimensions: Schemas['UsageDimensions']
   dim: UsageDim
   onDim: (d: UsageDim) => void
   currency: string
   selectedKey: string | null
-  onSelect: (dim: UsageDim, key: string) => void
+  onSelect: (dim: UsageDrilldownDim, key: string) => void
+  sortKey: UsageSortKey
+  sortDir: UsageSortDir
+  onSort: (k: UsageSortKey) => void
+  onToggleDir: () => void
+  sessionVisible: number
+  onShowMoreSessions: () => void
 }) {
   const U = t.usage
-  const rows: Schemas['UsageDimRow'][] = dimensions[dim] ?? []
+  const openSession = useOpenSession()
+  const isSession = dim === 'session'
 
-  const renderName = (r: Schemas['UsageDimRow']) => {
+  const aggRows = useMemo(
+    () => (isSession ? [] : sortUsageRows(dimensions[dim] ?? [], sortKey, sortDir)),
+    [dimensions, dim, isSession, sortKey, sortDir],
+  )
+  const sortedSessions = useMemo(
+    () => (isSession ? sortUsageRows(dimensions.session ?? [], sortKey, sortDir) : []),
+    [dimensions.session, isSession, sortKey, sortDir],
+  )
+  const shownSessions = isSession ? sortedSessions.slice(0, sessionVisible) : []
+
+  const sortOptions: { value: UsageSortKey; label: string }[] = [
+    { value: 'cost', label: U.dim.colCost },
+    { value: 'total', label: U.dim.colTotal },
+    { value: 'fresh', label: U.dim.colFresh },
+    { value: 'input', label: U.dim.colInput },
+    { value: 'output', label: U.dim.colOutput },
+    { value: 'hit_rate', label: U.dim.colHit },
+    { value: 'requests', label: U.dim.colReqs },
+    { value: 'cold_starts', label: U.dim.colCold },
+  ]
+
+  const renderDimName = (r: Schemas['UsageDimRow']) => {
     if (dim === 'device') {
       return (
         <div className="flex min-w-0 items-center gap-2">
@@ -495,6 +626,27 @@ function DimensionTable({
               {r.profile}
             </Badge>
           )}
+        </div>
+      )
+    }
+    if (dim === 'device_harness') {
+      return (
+        <div className="min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className={cx('size-[6px] shrink-0 rounded-full', r.online ? 'bg-run' : 'bg-fg-3/45')} />
+            <Tip truncated content={r.label}>
+              <span className="truncate font-mono text-[12.5px] font-medium text-fg">{r.label}</span>
+            </Tip>
+          </div>
+          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-fg-3">
+            <ToolMark tool={r.tool} className="size-[18px]" />
+            <span className="truncate">{r.sub_label || r.tool}</span>
+            {r.profile && (
+              <Badge tone="outline" mono className="shrink-0 text-[10.5px]">
+                {r.profile}
+              </Badge>
+            )}
+          </div>
         </div>
       )
     }
@@ -526,6 +678,14 @@ function DimensionTable({
         </div>
       )
     }
+    if (dim === 'role') {
+      const lbl = displayUsageRole(r.key, r.label)
+      return (
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium text-fg">{lbl}</span>
+        </div>
+      )
+    }
     return (
       <div className="flex min-w-0 items-center gap-2">
         <Tip truncated content={r.label}>
@@ -535,10 +695,75 @@ function DimensionTable({
     )
   }
 
+  const renderSessionName = (s: Schemas['UsageSessionRow']) => (
+    <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <ToolMark tool={s.tool} className="size-[19px]" />
+        <Tip truncated content={s.title}>
+          <span className="truncate font-medium text-fg">{s.title}</span>
+        </Tip>
+      </div>
+      <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden text-[11px] text-fg-3">
+        {s.device_name && <span className="max-w-[96px] shrink-0 truncate font-mono">{s.device_name}</span>}
+        <span className="max-w-[100px] truncate">{s.harness}</span>
+        {s.role && (
+          <Badge tone="outline" className="shrink-0 text-[10.5px]">
+            {displayUsageRole(s.role, s.role_label)}
+          </Badge>
+        )}
+        {s.req_code && (
+          <span className="shrink-0 rounded border border-line bg-surface-2 px-1 py-px font-mono text-[10.5px] font-medium text-accent">
+            {s.req_code}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+
+  const renderCacheCell = (cw: number, cw1h: number, cr: number) => {
+    const content = (
+      <div className="leading-tight tabular">
+        <div className="text-[12px] text-fg-2">{U.dim.writeShort(fmtTokens(cw))}</div>
+        <div className="text-[11px] text-fg-3">{U.dim.readShort(fmtTokens(cr))}</div>
+      </div>
+    )
+    if (cw1h > 0) {
+      return <Tip content={U.kpi.cw1hHint(fmtTokens(cw1h))}>{content}</Tip>
+    }
+    return content
+  }
+
+  const renderFreshCell = (fresh: number, mainFresh: number, subFresh: number) => {
+    if (subFresh <= 0) {
+      return <span className="text-fg-2 tabular">{fmtTokens(fresh)}</span>
+    }
+    const sp = splitPercents(mainFresh, subFresh)
+    return (
+      <Tip content={U.dim.splitTip(sp.mainPct, sp.subPct)}>
+        <div className="leading-tight tabular">
+          <div className="text-fg-2">{fmtTokens(fresh)}</div>
+          <div className="text-[11px] text-fg-3">{U.dim.subShort(sp.subPct)}</div>
+        </div>
+      </Tip>
+    )
+  }
+
+  const renderCostCell = (priced: boolean, hasUnpriced: boolean, cost?: number | null) => {
+    if (!priced || cost == null) return <Badge tone="wait">{U.unpriced}</Badge>
+    return (
+      <span className="inline-flex items-center gap-1">
+        <span className="font-semibold text-fg">{fmtApproxMoney(cost, currency)}</span>
+        {hasUnpriced && <Badge tone="wait">{U.hasUnpriced}</Badge>}
+      </span>
+    )
+  }
+
+  const isEmpty = isSession ? sortedSessions.length === 0 : aggRows.length === 0
+
   return (
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line bg-surface-2 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <h2 className="font-display text-[15.5px] font-semibold text-fg">{U.dim.title}</h2>
           <Segmented<UsageDim>
             size="sm"
@@ -547,42 +772,180 @@ function DimensionTable({
             options={DIMS.map((d) => ({ value: d, label: U.dim.tabs[d] }))}
           />
         </div>
-        <div className="flex items-center gap-3 text-[11.5px] text-fg-3">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-[2.5px] bg-accent" />
-            {U.dim.mainSession}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-[2.5px] bg-[#a8997c]" />
-            {U.dim.subSession}
-          </span>
-        </div>
+        {isSession && sortedSessions.length > 0 && (
+          <span className="text-[11.5px] text-fg-3 tabular">{U.dim.sessionCount(shownSessions.length, sortedSessions.length)}</span>
+        )}
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[680px] border-collapse text-[13px]">
+      {/* 手机端排序栏 + 纵排卡片列表（390px 无横向溢出） */}
+      <div className="md:hidden">
+        {!isEmpty && (
+          <div className="flex items-center justify-between gap-2 border-b border-line bg-sunken/35 px-3.5 py-2 text-xs">
+            <div className="flex items-center gap-1.5">
+              <span className="text-fg-3">{U.dim.sortBy}</span>
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label={U.dim.sortBy}
+                  value={sortKey}
+                  onChange={(e) => onSort(e.target.value as UsageSortKey)}
+                  className="h-7 appearance-none rounded-lg border border-line bg-surface pr-6 pl-2 text-xs font-medium text-fg focus:border-accent focus:outline-none"
+                >
+                  {sortOptions.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-1.5 size-3 text-fg-3" />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleDir}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-xs font-medium text-fg-2"
+            >
+              {sortDir === 'asc' ? <ArrowUp className="size-3 text-accent" /> : <ArrowDown className="size-3 text-accent" />}
+              <span>{sortDir === 'asc' ? U.dim.sortAsc : U.dim.sortDesc}</span>
+            </button>
+          </div>
+        )}
+        {isEmpty ? (
+          <div className="px-4 py-10 text-center text-sm text-fg-3">{U.dim.empty}</div>
+        ) : isSession ? (
+          <div className="divide-y divide-line">
+            {shownSessions.map((s) => {
+              const tone = hitBadgeTone(s.cache_hit_rate)
+              return (
+                <button
+                  key={s.session_key}
+                  type="button"
+                  onClick={() => openSession(s.session_key)}
+                  className="block w-full px-3.5 py-2.5 text-left transition-colors hover:bg-hover"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">{renderSessionName(s)}</div>
+                    <div className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[13px] tabular">
+                      {renderCostCell(s.priced, s.has_unpriced, s.estimated_cost)}
+                      <ChevronRight className="size-3.5 text-fg-3" />
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-2 tabular">
+                    <span className="font-medium text-fg">{U.detail.totalInline(fmtTokens(s.total_tokens))}</span>
+                    <span className="text-fg-3">{U.detail.freshInline(fmtTokens(s.fresh_tokens))}</span>
+                    <Badge tone={tone} className="text-[10.5px]">
+                      {U.detail.hitInline(fmtHitPct(s.cache_hit_rate))}
+                    </Badge>
+                    <span className="text-fg-3">{U.dim.times(s.requests)}</span>
+                    {s.cold_starts > 0 && <span className="text-fg-3">{U.detail.coldInline(s.cold_starts)}</span>}
+                  </div>
+                  <div className="mt-1 truncate text-[11px] text-fg-3 tabular">
+                    {U.detail.inOutInline(fmtTokens(s.input_tokens), fmtTokens(s.output_tokens))} · {U.detail.cacheInline(fmtTokens(s.cache_write_tokens), fmtTokens(s.cache_read_tokens))}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="divide-y divide-line">
+            {aggRows.map((r) => {
+              const tone = hitBadgeTone(r.cache_hit_rate)
+              const selected = selectedKey === r.key
+              return (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => onSelect(dim, r.key)}
+                  className={cx('block w-full px-3.5 py-2.5 text-left transition-colors', selected ? 'bg-accent-soft/65' : 'hover:bg-hover')}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">{renderDimName(r)}</div>
+                    <div className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[13px] tabular">
+                      {renderCostCell(r.priced, r.has_unpriced, r.estimated_cost)}
+                      <ChevronRight className="size-3.5 text-fg-3" />
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-2 tabular">
+                    <span className="font-medium text-fg">{U.detail.totalInline(fmtTokens(r.total_tokens))}</span>
+                    <span className="text-fg-3">{U.detail.freshInline(fmtTokens(r.fresh_tokens))}</span>
+                    <Badge tone={tone} className="text-[10.5px]">
+                      {U.detail.hitInline(fmtHitPct(r.cache_hit_rate))}
+                    </Badge>
+                    <span className="text-fg-3">{U.dim.times(r.requests)}</span>
+                    {r.cold_starts > 0 && <span className="text-fg-3">{U.detail.coldInline(r.cold_starts)}</span>}
+                  </div>
+                  <div className="mt-1 truncate text-[11px] text-fg-3 tabular">
+                    {U.detail.inOutInline(fmtTokens(r.input_tokens), fmtTokens(r.output_tokens))} · {U.detail.cacheInline(fmtTokens(r.cache_write_tokens), fmtTokens(r.cache_read_tokens))}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 桌面端完整多列可排序表格 */}
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full min-w-[900px] border-collapse text-[12.5px]">
           <thead>
             <tr className="border-b border-line bg-sunken/45 text-left text-[11.5px] font-medium text-fg-3">
               <th className="px-3.5 py-2.5 font-medium">{U.dim.tabs[dim]}</th>
-              <th className="px-3.5 py-2.5 text-right font-medium whitespace-nowrap">{U.dim.colTokens}</th>
-              <th className="px-3.5 py-2.5 text-right font-medium whitespace-nowrap">{U.dim.colHit}</th>
-              <th className="px-3.5 py-2.5 text-right font-medium whitespace-nowrap">{U.dim.colCost}</th>
-              <th className="px-3.5 py-2.5 font-medium whitespace-nowrap">{U.dim.colSplit}</th>
-              <th className="px-3.5 py-2.5 text-right font-medium whitespace-nowrap">{U.dim.colCold}</th>
+              <SortHeader label={U.dim.colTotal} col="total" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+              <SortHeader label={U.dim.colFresh} col="fresh" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+              <SortHeader label={U.dim.colInput} col="input" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+              <SortHeader label={U.dim.colOutput} col="output" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+              <th className="px-2.5 py-2.5 text-right font-medium whitespace-nowrap">{U.dim.colCacheRW}</th>
+              <SortHeader label={U.dim.colHit} col="hit_rate" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+              <SortHeader label={U.dim.colCost} col="cost" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+              <SortHeader label={U.dim.colReqs} col="requests" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+              <SortHeader label={U.dim.colCold} col="cold_starts" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
               <th className="w-7 px-2 py-2.5" />
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 ? (
+            {isEmpty ? (
               <tr>
-                <td colSpan={7} className="h-[76px] text-center text-sm text-fg-3">
+                <td colSpan={11} className="h-[76px] text-center text-sm text-fg-3">
                   {U.dim.empty}
                 </td>
               </tr>
+            ) : isSession ? (
+              shownSessions.map((s) => {
+                const tone = hitBadgeTone(s.cache_hit_rate)
+                return (
+                  <tr
+                    key={s.session_key}
+                    onClick={() => openSession(s.session_key)}
+                    className="cursor-pointer border-b border-line transition-colors last:border-b-0 hover:bg-hover"
+                  >
+                    <td className="h-[56px] max-w-[270px] px-3.5">{renderSessionName(s)}</td>
+                    <td className="h-[56px] px-2.5 text-right font-semibold whitespace-nowrap text-fg tabular">{fmtTokens(s.total_tokens)}</td>
+                    <td className="h-[56px] px-2.5 text-right whitespace-nowrap">
+                      {renderFreshCell(s.fresh_tokens, s.main_fresh_tokens, s.sub_fresh_tokens)}
+                    </td>
+                    <td className="h-[56px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">{fmtTokens(s.input_tokens)}</td>
+                    <td className="h-[56px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">{fmtTokens(s.output_tokens)}</td>
+                    <td className="h-[56px] px-2.5 text-right whitespace-nowrap">
+                      {renderCacheCell(s.cache_write_tokens, s.cache_write_1h_tokens, s.cache_read_tokens)}
+                    </td>
+                    <td className="h-[56px] px-2.5 text-right whitespace-nowrap">
+                      <Badge tone={tone} className="tabular">
+                        {fmtHitPct(s.cache_hit_rate)}
+                      </Badge>
+                    </td>
+                    <td className="h-[56px] px-2.5 text-right whitespace-nowrap tabular">
+                      {renderCostCell(s.priced, s.has_unpriced, s.estimated_cost)}
+                    </td>
+                    <td className="h-[56px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">{fmtInt(s.requests)}</td>
+                    <td className="h-[56px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">{U.dim.times(s.cold_starts)}</td>
+                    <td className="h-[56px] w-7 px-2 text-right text-fg-3">
+                      <ChevronRight className="inline size-3.5" />
+                    </td>
+                  </tr>
+                )
+              })
             ) : (
-              rows.map((r) => {
+              aggRows.map((r) => {
                 const tone = hitBadgeTone(r.cache_hit_rate)
-                const sp = splitPercents(r.main_fresh_tokens, r.sub_fresh_tokens)
                 const selected = selectedKey === r.key
                 return (
                   <tr
@@ -593,39 +956,27 @@ function DimensionTable({
                       selected ? 'bg-accent-soft/65' : 'hover:bg-hover',
                     )}
                   >
-                    <td className="h-12 max-w-[260px] px-3.5">{renderName(r)}</td>
-                    <td className="h-12 px-3.5 text-right whitespace-nowrap tabular">
-                      <span className="text-fg">{fmtTokens(r.fresh_tokens)}</span>{' '}
-                      <span className="text-[11.5px] text-fg-3">/ {U.dim.readShort(fmtTokens(r.cache_read_tokens))}</span>
+                    <td className="h-[52px] max-w-[240px] px-3.5">{renderDimName(r)}</td>
+                    <td className="h-[52px] px-2.5 text-right font-semibold whitespace-nowrap text-fg tabular">{fmtTokens(r.total_tokens)}</td>
+                    <td className="h-[52px] px-2.5 text-right whitespace-nowrap">
+                      {renderFreshCell(r.fresh_tokens, r.main_fresh_tokens, r.sub_fresh_tokens)}
                     </td>
-                    <td className="h-12 px-3.5 text-right whitespace-nowrap">
+                    <td className="h-[52px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">{fmtTokens(r.input_tokens)}</td>
+                    <td className="h-[52px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">{fmtTokens(r.output_tokens)}</td>
+                    <td className="h-[52px] px-2.5 text-right whitespace-nowrap">
+                      {renderCacheCell(r.cache_write_tokens, r.cache_write_1h_tokens, r.cache_read_tokens)}
+                    </td>
+                    <td className="h-[52px] px-2.5 text-right whitespace-nowrap">
                       <Badge tone={tone} className="tabular">
                         {fmtHitPct(r.cache_hit_rate)}
                       </Badge>
                     </td>
-                    <td className="h-12 px-3.5 text-right whitespace-nowrap tabular">
-                      {!r.priced || r.estimated_cost == null ? (
-                        <Badge tone="wait">{U.unpriced}</Badge>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="font-semibold text-fg">{fmtApproxMoney(r.estimated_cost, currency)}</span>
-                          {r.has_unpriced && <Badge tone="wait">{U.hasUnpriced}</Badge>}
-                        </span>
-                      )}
+                    <td className="h-[52px] px-2.5 text-right whitespace-nowrap tabular">
+                      {renderCostCell(r.priced, r.has_unpriced, r.estimated_cost)}
                     </td>
-                    <td className="h-12 px-3.5">
-                      <div className="flex min-w-[126px] items-center gap-2">
-                        <div className="flex h-1.5 flex-1 overflow-hidden rounded-full bg-sunken">
-                          <div className="h-full bg-accent" style={{ width: `${sp.mainPct}%` }} />
-                          <div className="h-full bg-[#a8997c]" style={{ width: `${sp.subPct}%` }} />
-                        </div>
-                        <span className="w-[62px] text-right text-[11.5px] text-fg-3 whitespace-nowrap tabular">
-                          {sp.mainPct}% / {sp.subPct}%
-                        </span>
-                      </div>
-                    </td>
-                    <td className="h-12 px-3.5 text-right whitespace-nowrap text-fg-2 tabular">{U.dim.times(r.cold_starts)}</td>
-                    <td className="h-12 w-7 px-2 text-right text-fg-3">
+                    <td className="h-[52px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">{fmtInt(r.requests)}</td>
+                    <td className="h-[52px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">{U.dim.times(r.cold_starts)}</td>
+                    <td className="h-[52px] w-7 px-2 text-right text-fg-3">
                       <ChevronRight className="inline size-3.5" />
                     </td>
                   </tr>
@@ -635,6 +986,16 @@ function DimensionTable({
           </tbody>
         </table>
       </div>
+
+      {/* 会话维度「展开更多」底栏 */}
+      {isSession && sortedSessions.length > shownSessions.length && (
+        <div className="flex items-center justify-center gap-3 border-t border-line bg-surface-2/60 px-4 py-2.5">
+          <span className="text-xs text-fg-3 tabular">{U.dim.sessionCount(shownSessions.length, sortedSessions.length)}</span>
+          <Button size="sm" variant="secondary" onClick={onShowMoreSessions}>
+            {U.dim.showMore}
+          </Button>
+        </div>
+      )}
     </Card>
   )
 }
@@ -648,12 +1009,18 @@ export default function UsagePage() {
   const [customDates, setCustomDates] = useState(() => defaultCustomDates())
   const [deviceId, setDeviceId] = useState('')
   const [harness, setHarness] = useState('')
+  const [model, setModel] = useState('')
   const [projectId, setProjectId] = useState('')
+  const [role, setRole] = useState('')
+  const [scope, setScope] = useState<UsageScope>('all')
   const [chartMetric, setChartMetric] = useState<ChartMetric>('cost')
   const [chartGroup, setChartGroup] = useState<UsageGroupBy>('harness')
   const [wasteMode, setWasteMode] = useState<WasteMode>('cold')
   const [dim, setDim] = useState<UsageDim>('device')
-  const [detail, setDetail] = useState<{ dim: UsageDim; key: string } | null>(null)
+  const [sortKey, setSortKey] = useState<UsageSortKey>('cost')
+  const [sortDir, setSortDir] = useState<UsageSortDir>('desc')
+  const [sessionVisible, setSessionVisible] = useState(SESSION_PAGE_SIZE)
+  const [detail, setDetail] = useState<{ dim: UsageDrilldownDim; key: string } | null>(null)
 
   const pricingOpen = params.get('pricing') === '1'
   const setPricingOpen = (open: boolean) => {
@@ -670,21 +1037,40 @@ export default function UsagePage() {
       to: range === 'custom' ? customDates.to : undefined,
       device_id: deviceId || undefined,
       harness: harness || undefined,
+      model: model || undefined,
       project_id: projectId || undefined,
+      role: role || undefined,
+      scope,
     }),
-    [range, customDates.from, customDates.to, deviceId, harness, projectId],
+    [range, customDates.from, customDates.to, deviceId, harness, model, projectId, role, scope],
   )
+
+  useEffect(() => {
+    setSessionVisible(SESSION_PAGE_SIZE)
+  }, [filterParams, dim])
 
   const q = useUsage({ ...filterParams, group_by: chartGroup })
   const d = q.data
   const cur = d?.currency || '$'
-  const dirty = range !== '7d' || !!deviceId || !!harness || !!projectId
+  const dirty = range !== '7d' || !!deviceId || !!harness || !!model || !!projectId || !!role || scope !== 'all'
 
   const resetFilters = () => {
     setRange('7d')
     setDeviceId('')
     setHarness('')
+    setModel('')
     setProjectId('')
+    setRole('')
+    setScope('all')
+  }
+
+  const handleSort = (col: UsageSortKey) => {
+    if (col === sortKey) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+    } else {
+      setSortKey(col)
+      setSortDir('desc')
+    }
   }
 
   const ov = d?.overview
@@ -768,6 +1154,14 @@ export default function UsagePage() {
             </option>
           ))}
         </SelectBox>
+        <SelectBox value={model} onChange={setModel} label={U.allModels}>
+          <option value="">{U.allModels}</option>
+          {(d?.facets.models ?? []).map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </SelectBox>
         <SelectBox value={projectId} onChange={setProjectId} label={U.allProjects}>
           <option value="">{U.allProjects}</option>
           {(d?.facets.projects ?? []).map((p) => (
@@ -776,6 +1170,20 @@ export default function UsagePage() {
             </option>
           ))}
         </SelectBox>
+        <SelectBox value={role} onChange={setRole} label={U.allRoles}>
+          <option value="">{U.allRoles}</option>
+          {(d?.facets.roles ?? []).map((rl) => (
+            <option key={rl.key} value={rl.key}>
+              {displayUsageRole(rl.key, rl.label)}
+            </option>
+          ))}
+        </SelectBox>
+        <Segmented<UsageScope>
+          size="sm"
+          value={scope}
+          onChange={setScope}
+          options={SCOPES.map((s) => ({ value: s, label: U.scopeFilter[s] }))}
+        />
         {dirty && (
           <Button size="sm" variant="ghost" onClick={resetFilters}>
             {U.resetFilters}
@@ -785,7 +1193,7 @@ export default function UsagePage() {
 
       {q.isPending && !d ? (
         <div className="space-y-3.5">
-          <Skeleton className="h-[88px] rounded-2xl" />
+          <Skeleton className="h-[132px] rounded-2xl" />
           <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-[minmax(0,1.38fr)_minmax(350px,1fr)]">
             <Skeleton className="h-[290px] rounded-2xl" />
             <Skeleton className="h-[290px] rounded-2xl" />
@@ -800,68 +1208,87 @@ export default function UsagePage() {
         </Card>
       ) : (
         <>
-          {/* 上部：4 格固定高度概览条 */}
-          <section className="grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-card lg:grid-cols-4">
-            <div className="flex min-w-0 flex-col justify-between gap-0.5 border-r border-b border-line px-4 py-3 lg:border-b-0">
-              <div className="flex items-center justify-between gap-1.5 text-xs text-fg-3">
-                <span className="truncate">{U.kpi.fresh}</span>
-                <span className="shrink-0">{U.range[range]}</span>
+          {/* 上部：4 格固定高度概览条 + Token 四项构成条 */}
+          <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <div className="grid grid-cols-2 lg:grid-cols-4">
+              <div className="flex min-w-0 flex-col justify-between gap-0.5 border-r border-b border-line px-4 py-3 lg:border-b-0">
+                <div className="flex items-center justify-between gap-1.5 text-xs text-fg-3">
+                  <span className="truncate">{U.kpi.total}</span>
+                  <span className="shrink-0">{U.range[range]}</span>
+                </div>
+                <div className="truncate text-[22px] leading-tight font-semibold tracking-tight text-fg tabular">
+                  {fmtTokens(ov.total_tokens)}
+                </div>
+                <div className="truncate text-[11.5px] text-fg-3 tabular">{U.kpi.freshSub(fmtTokens(ov.fresh_tokens))}</div>
               </div>
-              <div className="truncate text-[22px] leading-tight font-semibold tracking-tight text-fg tabular">
-                {fmtTokens(ov.fresh_tokens)}
+
+              <div className="flex min-w-0 flex-col justify-between gap-0.5 border-b border-line px-4 py-3 lg:border-r lg:border-b-0">
+                <div className="flex items-center justify-between gap-1.5 text-xs text-fg-3">
+                  <span className="truncate">{U.kpi.cost}</span>
+                  {ov.has_unpriced && <Badge tone="wait">{U.hasUnpriced}</Badge>}
+                </div>
+                <div className="truncate text-[22px] leading-tight font-semibold tracking-tight text-fg tabular">
+                  {ov.total_tokens === 0
+                    ? '—'
+                    : ov.estimated_cost != null
+                      ? fmtApproxMoney(ov.estimated_cost, cur)
+                      : U.unpriced}
+                </div>
+                <div className="truncate text-[11.5px] text-fg-3 tabular">
+                  {ov.has_unpriced && ov.unpriced_fresh_tokens > 0
+                    ? U.kpi.unpricedNote(fmtTokens(ov.unpriced_fresh_tokens))
+                    : U.kpi.pricedNote}
+                </div>
               </div>
-              <div className="truncate text-[11.5px] text-fg-3 tabular">{U.kpi.cacheRead(fmtTokens(ov.cache_read_tokens))}</div>
+
+              <div className="flex min-w-0 flex-col justify-between gap-0.5 border-r border-line px-4 py-3">
+                <div className="flex items-center justify-between gap-1.5 text-xs text-fg-3">
+                  <span className="truncate">{U.kpi.hitRate}</span>
+                  <Badge tone={hitTone}>{U.kpi.hitTone[hitTone]}</Badge>
+                </div>
+                <div
+                  className={cx(
+                    'truncate text-[22px] leading-tight font-semibold tracking-tight tabular',
+                    hitTone === 'run' ? 'text-run' : hitTone === 'wait' ? 'text-wait' : hitTone === 'reply' ? 'text-reply' : 'text-fg',
+                  )}
+                >
+                  {fmtHitPct(ov.cache_hit_rate)}
+                </div>
+                <div className="truncate text-[11.5px] text-fg-3 tabular">{U.kpi.totalReqs(fmtInt(ov.requests))}</div>
+              </div>
+
+              <div className="flex min-w-0 flex-col justify-between gap-0.5 px-4 py-3">
+                <div className="flex items-center justify-between gap-1.5 text-xs text-fg-3">
+                  <span className="truncate">{U.kpi.coldTitle}</span>
+                </div>
+                <div className="truncate text-[22px] leading-tight font-semibold tracking-tight text-fg tabular">
+                  {fmtTokens(ov.cold_tokens)}
+                </div>
+                {(() => {
+                  const coldSubText =
+                    ov.cold_starts === 0
+                      ? U.kpi.coldNone
+                      : ov.cold_extra_cost != null
+                        ? U.kpi.coldSub(U.approx(fmtMoneyValue(ov.cold_extra_cost, cur)), ov.cold_starts)
+                        : U.kpi.coldSubUnpriced(ov.cold_starts)
+                  return (
+                    <Tip truncated content={coldSubText}>
+                      <div className="truncate text-[11.5px] text-fg-3 tabular">{coldSubText}</div>
+                    </Tip>
+                  )
+                })()}
+              </div>
             </div>
 
-            <div className="flex min-w-0 flex-col justify-between gap-0.5 border-b border-line px-4 py-3 lg:border-r lg:border-b-0">
-              <div className="flex items-center justify-between gap-1.5 text-xs text-fg-3">
-                <span className="truncate">{U.kpi.cost}</span>
-                {ov.has_unpriced && <Badge tone="wait">{U.hasUnpriced}</Badge>}
-              </div>
-              <div className="truncate text-[22px] leading-tight font-semibold tracking-tight text-fg tabular">
-                {ov.total_tokens === 0
-                  ? '—'
-                  : ov.estimated_cost != null
-                    ? fmtApproxMoney(ov.estimated_cost, cur)
-                    : U.unpriced}
-              </div>
-              <div className="truncate text-[11.5px] text-fg-3 tabular">
-                {ov.has_unpriced && ov.unpriced_fresh_tokens > 0
-                  ? U.kpi.unpricedNote(fmtTokens(ov.unpriced_fresh_tokens))
-                  : U.kpi.pricedNote}
-              </div>
-            </div>
-
-            <div className="flex min-w-0 flex-col justify-between gap-0.5 border-r border-line px-4 py-3">
-              <div className="flex items-center justify-between gap-1.5 text-xs text-fg-3">
-                <span className="truncate">{U.kpi.hitRate}</span>
-                <Badge tone={hitTone}>{U.kpi.hitTone[hitTone]}</Badge>
-              </div>
-              <div
-                className={cx(
-                  'truncate text-[22px] leading-tight font-semibold tracking-tight tabular',
-                  hitTone === 'run' ? 'text-run' : hitTone === 'wait' ? 'text-wait' : hitTone === 'reply' ? 'text-reply' : 'text-fg',
-                )}
-              >
-                {fmtHitPct(ov.cache_hit_rate)}
-              </div>
-              <div className="truncate text-[11.5px] text-fg-3 tabular">{U.kpi.totalReqs(fmtInt(ov.requests))}</div>
-            </div>
-
-            <div className="flex min-w-0 flex-col justify-between gap-0.5 px-4 py-3">
-              <div className="flex items-center justify-between gap-1.5 text-xs text-fg-3">
-                <span className="truncate">{U.kpi.coldTitle}</span>
-              </div>
-              <div className="truncate text-[22px] leading-tight font-semibold tracking-tight text-fg tabular">
-                {fmtTokens(ov.cold_tokens)}
-              </div>
-              <div className="truncate text-[11.5px] text-fg-3 tabular">
-                {ov.cold_starts === 0
-                  ? U.kpi.coldNone
-                  : ov.cold_extra_cost != null
-                    ? U.kpi.coldSub(U.approx(fmtMoneyValue(ov.cold_extra_cost, cur)), ov.cold_starts)
-                    : U.kpi.coldSubUnpriced(ov.cold_starts)}
-              </div>
+            <div className="border-t border-line bg-surface-2/50 px-4 py-2.5">
+              <TokenMixStrip
+                total={ov.total_tokens}
+                input={ov.input_tokens}
+                output={ov.output_tokens}
+                cacheWrite={ov.cache_write_tokens}
+                cacheWrite1h={ov.cache_write_1h_tokens}
+                cacheRead={ov.cache_read_tokens}
+              />
             </div>
           </section>
 
@@ -878,7 +1305,7 @@ export default function UsagePage() {
             <WastePanel waste={d.waste} currency={cur} mode={wasteMode} onMode={setWasteMode} />
           </section>
 
-          {/* 下部全宽：多维归因表 */}
+          {/* 下部全宽：8 维归因与列头排序表 */}
           <DimensionTable
             dimensions={d.dimensions}
             dim={dim}
@@ -889,6 +1316,12 @@ export default function UsagePage() {
               setPricingOpen(false)
               setDetail({ dim: selectedDim, key })
             }}
+            sortKey={sortKey}
+            sortDir={sortDir}
+            onSort={handleSort}
+            onToggleDir={() => setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+            sessionVisible={sessionVisible}
+            onShowMoreSessions={() => setSessionVisible((prev) => prev + SESSION_PAGE_SIZE)}
           />
         </>
       )}

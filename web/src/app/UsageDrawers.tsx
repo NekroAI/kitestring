@@ -3,9 +3,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas } from '../api/client'
-import { qk, useTokenPrices, useUsageDrilldown, type UsageDim, type UsageQueryParams } from '../api/queries'
+import { qk, useTokenPrices, useUsageDrilldown, type UsageDrilldownDim, type UsageQueryParams } from '../api/queries'
 import { t } from '../i18n'
-import { fmtApproxMoney, fmtHitPct, fmtTokens, hitBadgeTone, splitPercents } from '../lib/usage'
+import { roleName } from '../i18n/roles'
+import { TOKEN_KIND_COLORS, fmtApproxMoney, fmtHitPct, fmtInt, fmtTokens, hitBadgeTone, splitPercents, tokenSharePct } from '../lib/usage'
 import { cx, relTime, useNow } from '../lib/util'
 import { Badge, Button, ErrorState, Input, Skeleton, Tip } from '../ui/base'
 import { AgyGlyph, ClaudeGlyph, CodexGlyph, DshGlyph } from '../ui/brand'
@@ -30,6 +31,102 @@ export function ToolMark({ tool, className }: { tool?: string; className?: strin
   )
 }
 
+export function TokenMixStrip({
+  total,
+  input,
+  output,
+  cacheWrite,
+  cacheWrite1h = 0,
+  cacheRead,
+  layout = 'inline',
+}: {
+  total: number
+  input: number
+  output: number
+  cacheWrite: number
+  cacheWrite1h?: number
+  cacheRead: number
+  layout?: 'inline' | 'grid'
+}) {
+  const U = t.usage
+  const items = [
+    { key: 'input', label: U.tokenKind.input, value: input, color: TOKEN_KIND_COLORS.input },
+    { key: 'output', label: U.tokenKind.output, value: output, color: TOKEN_KIND_COLORS.output },
+    { key: 'cache_write', label: U.tokenKind.cache_write, value: cacheWrite, color: TOKEN_KIND_COLORS.cache_write },
+    { key: 'cache_read', label: U.tokenKind.cache_read, value: cacheRead, color: TOKEN_KIND_COLORS.cache_read },
+  ] as const
+
+  const bar = (
+    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-sunken">
+      {total > 0 &&
+        items.map((it) => {
+          if (it.value <= 0) return null
+          const pct = (it.value / total) * 100
+          return (
+            <div
+              key={it.key}
+              className="h-full"
+              style={{
+                width: `${pct}%`,
+                minWidth: '2px',
+                background: it.color,
+              }}
+            />
+          )
+        })}
+    </div>
+  )
+
+  if (layout === 'grid') {
+    return (
+      <div className="space-y-2.5">
+        {bar}
+        <div className="grid grid-cols-2 gap-2 tabular">
+          {items.map((it) => (
+            <div key={it.key} className="rounded-lg border border-line bg-surface px-2.5 py-2">
+              <div className="flex items-center justify-between gap-1.5 text-[11.5px] text-fg-3">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 shrink-0 rounded-[2.5px]" style={{ background: it.color }} />
+                  <span>{it.label}</span>
+                </span>
+                <span>{tokenSharePct(it.value, total)}</span>
+              </div>
+              <div className="mt-0.5 text-[13.5px] font-semibold text-fg">{fmtTokens(it.value)}</div>
+              {it.key === 'cache_write' && cacheWrite1h > 0 && (
+                <div className="mt-0.5 truncate text-[11px] text-fg-3">{U.kpi.cw1hHint(fmtTokens(cacheWrite1h))}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-2">
+      {bar}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-2 tabular">
+        {items.map((it) => (
+          <span key={it.key} className="inline-flex items-center gap-1.5">
+            <span className="size-2 shrink-0 rounded-[2.5px]" style={{ background: it.color }} />
+            <span className="text-fg-3">{it.label}</span>
+            <span className="font-medium text-fg">{fmtTokens(it.value)}</span>
+            <span className="text-[11px] text-fg-3">{tokenSharePct(it.value, total)}</span>
+            {it.key === 'cache_write' && cacheWrite1h > 0 && (
+              <span className="text-[11px] text-fg-3">（{U.kpi.cw1hHint(fmtTokens(cacheWrite1h))}）</span>
+            )}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function displayUsageRole(key: string, fallback?: string): string {
+  if (!key || key === '__none__') return t.usage.noRole
+  return roleName(key) ?? fallback ?? key
+}
+
 // ---------- 右侧抽屉 1：归因明细抽屉 ----------
 
 export function UsageDetailDrawer({
@@ -38,7 +135,7 @@ export function UsageDetailDrawer({
   filter,
   onClose,
 }: {
-  dim: UsageDim | null
+  dim: UsageDrilldownDim | null
   itemKey: string | null
   filter: Omit<UsageQueryParams, 'group_by'>
   onClose: () => void
@@ -55,12 +152,20 @@ export function UsageDetailDrawer({
 
   const titleNode = d ? (
     <span className="flex min-w-0 items-center gap-2">
-      {d.dim === 'harness' && <ToolMark tool={d.tool} />}
+      {(d.dim === 'harness' || d.dim === 'device_harness') && <ToolMark tool={d.tool} />}
       {d.dim === 'req' && d.sub_label && (
         <span className="shrink-0 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs font-medium text-accent">{d.sub_label}</span>
       )}
-      <span className={cx('truncate', (d.dim === 'device' || d.dim === 'model') && 'font-mono text-base')}>{d.label}</span>
-      {d.dim === 'harness' && d.profile && (
+      <span className={cx('truncate', (d.dim === 'device' || d.dim === 'device_harness' || d.dim === 'model') && 'font-mono text-base')}>
+        {d.dim === 'role' ? displayUsageRole(d.key, d.label) : d.label}
+      </span>
+      {d.dim === 'device_harness' && d.sub_label && (
+        <>
+          <span className="text-fg-3">·</span>
+          <span className="shrink-0 text-sm font-medium text-fg-2">{d.sub_label}</span>
+        </>
+      )}
+      {(d.dim === 'harness' || d.dim === 'device_harness') && d.profile && (
         <Badge tone="outline" mono>
           {d.profile}
         </Badge>
@@ -74,34 +179,41 @@ export function UsageDetailDrawer({
   const hitTone = hitBadgeTone(d?.summary.cache_hit_rate)
   const models = d?.models ?? []
   const sessions = d?.sessions ?? []
-  const maxModelFresh = Math.max(1, ...models.map((m) => m.fresh_tokens))
+  const maxModelTotal = Math.max(1, ...models.map((m) => m.total_tokens))
 
   return (
     <Panel open={open} onClose={onClose} title={titleNode} subtitle={subtitle}>
       {q.isPending ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-2.5">
-            <Skeleton className="h-[68px] rounded-xl" />
-            <Skeleton className="h-[68px] rounded-xl" />
-            <Skeleton className="h-[68px] rounded-xl" />
+          <div className="grid grid-cols-2 gap-2.5">
+            <Skeleton className="h-[72px] rounded-xl" />
+            <Skeleton className="h-[72px] rounded-xl" />
+            <Skeleton className="h-[72px] rounded-xl" />
+            <Skeleton className="h-[72px] rounded-xl" />
           </div>
-          <Skeleton className="h-28 rounded-xl" />
+          <Skeleton className="h-32 rounded-xl" />
           <Skeleton className="h-44 rounded-xl" />
         </div>
       ) : q.isError ? (
         <ErrorState error={q.error} onRetry={() => q.refetch()} />
       ) : !d ? null : (
         <div className="space-y-5">
-          {/* 3 格摘要 */}
-          <div className="grid grid-cols-3 gap-2.5 tabular">
+          {/* 4 格摘要（2×2 固定高度） */}
+          <div className="grid grid-cols-2 gap-2.5 tabular">
             <div className="rounded-xl border border-line bg-surface-2 px-3 py-2.5">
-              <div className="text-[11.5px] text-fg-3">{U.kpi.fresh}</div>
-              <div className="mt-0.5 text-base font-semibold text-fg">{fmtTokens(d.summary.fresh_tokens)}</div>
+              <div className="text-[11.5px] text-fg-3">{U.kpi.total}</div>
+              <div className="mt-0.5 text-base font-semibold text-fg">{fmtTokens(d.summary.total_tokens)}</div>
+              <div className="mt-0.5 truncate text-[11px] text-fg-3">{U.kpi.freshSub(fmtTokens(d.summary.fresh_tokens))}</div>
             </div>
             <div className="rounded-xl border border-line bg-surface-2 px-3 py-2.5">
               <div className="text-[11.5px] text-fg-3">{U.kpi.cost}</div>
               <div className="mt-0.5 truncate text-base font-semibold text-fg">
                 {d.summary.estimated_cost != null ? fmtApproxMoney(d.summary.estimated_cost, cur) : U.unpriced}
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-fg-3">
+                {d.summary.has_unpriced && d.summary.unpriced_fresh_tokens > 0
+                  ? U.kpi.unpricedNote(fmtTokens(d.summary.unpriced_fresh_tokens))
+                  : U.kpi.pricedNote}
               </div>
             </div>
             <div className="rounded-xl border border-line bg-surface-2 px-3 py-2.5">
@@ -114,7 +226,27 @@ export function UsageDetailDrawer({
               >
                 {fmtHitPct(d.summary.cache_hit_rate)}
               </div>
+              <div className="mt-0.5 truncate text-[11px] text-fg-3">{U.kpi.totalReqs(fmtInt(d.summary.requests))}</div>
             </div>
+            <div className="rounded-xl border border-line bg-surface-2 px-3 py-2.5">
+              <div className="text-[11.5px] text-fg-3">{U.kpi.coldTitle}</div>
+              <div className="mt-0.5 text-base font-semibold text-fg">{fmtTokens(d.summary.cold_tokens)}</div>
+              <div className="mt-0.5 truncate text-[11px] text-fg-3">{U.detail.coldInline(d.summary.cold_starts)}</div>
+            </div>
+          </div>
+
+          {/* Token 四项构成明细 */}
+          <div className="rounded-xl border border-line bg-surface-2 px-3 py-3">
+            <div className="mb-2 text-[12.5px] font-semibold text-fg-2">{U.detail.tokenMixTitle}</div>
+            <TokenMixStrip
+              total={d.summary.total_tokens}
+              input={d.summary.input_tokens}
+              output={d.summary.output_tokens}
+              cacheWrite={d.summary.cache_write_tokens}
+              cacheWrite1h={d.summary.cache_write_1h_tokens}
+              cacheRead={d.summary.cache_read_tokens}
+              layout="grid"
+            />
           </div>
 
           {d.summary.has_unpriced && d.summary.unpriced_fresh_tokens > 0 && (
@@ -128,24 +260,33 @@ export function UsageDetailDrawer({
           {models.length > 0 && (
             <div>
               <div className="mb-2 text-[12.5px] font-semibold text-fg-2">{U.detail.modelsTitle}</div>
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {models.map((m) => {
-                  const pct = Math.max(2, Math.round((m.fresh_tokens / maxModelFresh) * 100))
+                  const pct = Math.max(2, Math.round((m.total_tokens / maxModelTotal) * 100))
                   return (
-                    <div key={m.model} className="grid grid-cols-[minmax(0,140px)_minmax(0,1fr)_auto] items-center gap-2.5 text-[12.5px]">
-                      <Tip truncated content={m.model}>
-                        <span className="truncate font-mono text-fg">{m.model}</span>
-                      </Tip>
-                      <div className="h-[7px] overflow-hidden rounded-full bg-sunken">
-                        <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
-                      </div>
-                      <span className="whitespace-nowrap text-right font-medium text-fg tabular">
-                        <span className="font-normal text-fg-3">
-                          {fmtTokens(m.fresh_tokens)}
-                          {t.common.sep}
+                    <div key={m.model} className="space-y-1 text-[12.5px]">
+                      <div className="grid grid-cols-[minmax(0,148px)_minmax(0,1fr)_auto] items-center gap-2.5">
+                        <Tip truncated content={m.model}>
+                          <span className="truncate font-mono text-fg">{m.model}</span>
+                        </Tip>
+                        <div className="h-[7px] overflow-hidden rounded-full bg-sunken">
+                          <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+                        </div>
+                        <span className="whitespace-nowrap text-right font-medium text-fg tabular">
+                          <span className="font-normal text-fg-3">
+                            {U.detail.totalInline(fmtTokens(m.total_tokens))}
+                            {t.common.sep}
+                          </span>
+                          {m.priced && m.estimated_cost != null ? fmtApproxMoney(m.estimated_cost, cur) : <span className="text-wait">{U.unpriced}</span>}
                         </span>
-                        {m.priced && m.estimated_cost != null ? fmtApproxMoney(m.estimated_cost, cur) : <span className="text-wait">{U.unpriced}</span>}
-                      </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-fg-3 tabular">
+                        <span>{U.detail.freshInline(fmtTokens(m.fresh_tokens))}</span>
+                        <span>·</span>
+                        <span>{U.detail.inOutInline(fmtTokens(m.input_tokens), fmtTokens(m.output_tokens))}</span>
+                        <span>·</span>
+                        <span>{U.detail.cacheInline(fmtTokens(m.cache_write_tokens), fmtTokens(m.cache_read_tokens))}</span>
+                      </div>
                     </div>
                   )
                 })}
@@ -190,13 +331,26 @@ export function UsageDetailDrawer({
                         {s.req_code && (
                           <span className="rounded border border-line bg-surface px-1.5 py-px font-mono text-[11px] font-medium text-accent">{s.req_code}</span>
                         )}
-                        {s.model && <span className="max-w-[160px] truncate font-mono">{s.model}</span>}
+                        {s.role && (
+                          <Badge tone="outline" className="text-[11px]">
+                            {displayUsageRole(s.role, s.role_label)}
+                          </Badge>
+                        )}
+                        {s.model && <span className="max-w-[150px] truncate font-mono">{s.model}</span>}
+                        <span className="font-medium text-fg-2">{U.detail.totalInline(fmtTokens(s.total_tokens))}</span>
                         <span>{U.detail.freshInline(fmtTokens(s.fresh_tokens))}</span>
                         <Badge tone={tone} className="text-[11px]">
                           {U.detail.hitInline(fmtHitPct(s.cache_hit_rate))}
                         </Badge>
-                        {s.sub_fresh_tokens > 0 && <span>{U.detail.subInline(Math.max(1, s.subagent_count), sp.subPct)}</span>}
-                        {s.cold_starts > 0 && <span>{U.detail.coldInline(s.cold_starts)}</span>}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-fg-3 tabular">
+                        <span>{U.detail.inOutInline(fmtTokens(s.input_tokens), fmtTokens(s.output_tokens))}</span>
+                        <span>·</span>
+                        <span>{U.detail.cacheInline(fmtTokens(s.cache_write_tokens), fmtTokens(s.cache_read_tokens))}</span>
+                        <span>·</span>
+                        <span>{U.detail.reqsInline(s.requests)}</span>
+                        {s.sub_fresh_tokens > 0 && <span>· {U.detail.subInline(Math.max(1, s.subagent_count), sp.subPct)}</span>}
+                        {s.cold_starts > 0 && <span>· {U.detail.coldInline(s.cold_starts)}</span>}
                       </div>
                     </button>
                   )

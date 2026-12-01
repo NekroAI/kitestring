@@ -89,6 +89,9 @@ func TestUsageDeviceIDPersistAndBackfill(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.SetRole(ctx, "claude:s1", "pm"); err != nil {
+		t.Fatal(err)
+	}
 	m := unixMinute(now)
 	// 1. 显式传入 deviceID
 	if _, _, err := st.ApplyUsageForDevice(ctx, dev2.ID,
@@ -123,6 +126,17 @@ func TestUsageDeviceIDPersistAndBackfill(t *testing.T) {
 	}
 	if gotColdDev["codex:s2"] != dev2.ID || gotColdDev["claude:s1"] != dev1.ID {
 		t.Fatalf("冷启动表 device_id 不对：%+v", gotColdDev)
+	}
+	if snap.Sessions["claude:s1"].Role != "pm" {
+		t.Fatalf("会话身份未返回：got=%q want=pm", snap.Sessions["claude:s1"].Role)
+	}
+	// fromMin=0 查询全量历史累计（R-423）
+	allSnap, err := st.UsageData(ctx, 0, m+60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(allSnap.Hours) != 2 || len(allSnap.Colds) != 2 {
+		t.Fatalf("全量历史查询行数不对：hours=%d colds=%d", len(allSnap.Hours), len(allSnap.Colds))
 	}
 	st.Close()
 
