@@ -28,6 +28,7 @@ type relayCreateResp struct {
 		FromSession string `json:"from_session"`
 		FromTool    string `json:"from_tool"`
 		FromModel   string `json:"from_model"`
+		Cwd         string `json:"cwd"`
 		RelaySeq    int    `json:"relay_seq"`
 	} `json:"handoff"`
 	Reused         bool   `json:"reused"`
@@ -145,12 +146,16 @@ func runRelay(args []string) error {
 	drv := relayDriverFactory(tool)
 	spawnCtx, spawnCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer spawnCancel()
+	cwd := strings.TrimSpace(created.Handoff.Cwd)
+	if cwd == "" {
+		cwd = mustWd()
+	}
 	res, spawnErr := drv.Spawn(spawnCtx, relay.SpawnRequest{
 		HandoffCode: code,
 		FromSession: key,
 		Title:       created.NextTitle,
 		Model:       model,
-		Cwd:         mustWd(),
+		Cwd:         cwd,
 		Prompt:      created.TakeoverPrompt,
 		RelaySeq:    created.Handoff.RelaySeq,
 	})

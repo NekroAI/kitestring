@@ -14,17 +14,32 @@ import (
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
-// AgyDriver 是 Antigravity 的自动拉起驱动（R-426）：
-// 读取 agy 终端 shell 已注入的环境变量 ANTIGRAVITY_LS_ADDRESS、ANTIGRAVITY_CSRF_TOKEN、ANTIGRAVITY_PROJECT_ID，
-// 调用本地 Connect HTTP+JSON 接口 POST http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation
-// 创建继承工作区与精确模型 ID、带规范标题与接班首条 prompt 的新对话。无 LS 环境时优雅降级。
+// AgyDriver 是 Antigravity 的自动拉起驱动（R-426 / R-428）：
+// 读取 agy 终端 shell 已注入的环境变量 ANTIGRAVITY_LS_ADDRESS、ANTIGRAVITY_CSRF_TOKEN、ANTIGRAVITY_PROJECT_ID（缺失时通过
+// GetConversation 从原会话 metadata 补齐 projectId / environmentId），调用本地 Connect HTTP+JSON 接口
+// POST http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation
+// 创建继承项目环境与精确模型 ID、带规范标题与接班首条 prompt 的新对话；
+// 若 CreateConversation 响应未体现规范标题，再以 UpdateConversation 兜底重命名（失败降级不阻断主流程）。无 LS 环境时优雅降级。
 type AgyDriver struct {
-	LSAddress     string
-	CSRFToken     string
-	ProjectID     string
-	EnvironmentID string
-	HTTPClient    *http.Client
-	Getenv        func(string) string
+	LSAddress      string
+	CSRFToken      string
+	ProjectID      string
+	EnvironmentID  string
+	ConversationID string
+	HTTPClient     *http.Client
+	Getenv         func(string) string
+}
+
+type agyConversation struct {
+	ID       string `json:"id"`
+	Metadata struct {
+		ProjectID     string `json:"projectId"`
+		EnvironmentID string `json:"environmentId"`
+	} `json:"metadata"`
+	Annotations struct {
+		Title               string `json:"title"`
+		ConversationGroupID string `json:"conversationGroupId"`
+	} `json:"annotations"`
 }
 
 func (d *AgyDriver) Tool() string            { return protocol.ToolAgy }
@@ -57,6 +72,20 @@ func (d *AgyDriver) resolveConfig() (addr, csrf, projectID, envID string) {
 	return addr, csrf, projectID, envID
 }
 
+func (d *AgyDriver) resolveCallerConvID(fromSession string) string {
+	if cid := strings.TrimSpace(d.ConversationID); cid != "" {
+		return cid
+	}
+	if cid := d.env("ANTIGRAVITY_CONVERSATION_ID"); cid != "" {
+		return cid
+	}
+	fromSession = strings.TrimSpace(fromSession)
+	if i := strings.IndexByte(fromSession, ':'); i >= 0 && i+1 < len(fromSession) {
+		return strings.TrimSpace(fromSession[i+1:])
+	}
+	return ""
+}
+
 func (d *AgyDriver) client() *http.Client {
 	if d.HTTPClient != nil {
 		return d.HTTPClient
@@ -80,6 +109,71 @@ func sanitizeExactModel(model string) string {
 	return model
 }
 
+func (d *AgyDriver) callLS(ctx context.Context, addr, csrf, method string, payload any) (int, []byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, buildLSURL(addr, method), bytes.NewReader(raw))
+	if err != nil {
+		return 0, nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Connect-Protocol-Version", "1")
+	httpReq.Header.Set("x-antigravity-csrf-token", csrf)
+
+	resp, err := d.client().Do(httpReq)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, body, nil
+}
+
+func parseAgyConversation(body []byte) (agyConversation, error) {
+	var wrapped struct {
+		Conversation agyConversation `json:"conversation"`
+		agyConversation
+	}
+	if err := json.Unmarshal(body, &wrapped); err != nil {
+		return agyConversation{}, err
+	}
+	if strings.TrimSpace(wrapped.Conversation.ID) != "" {
+		return wrapped.Conversation, nil
+	}
+	return wrapped.agyConversation, nil
+}
+
+func (d *AgyDriver) getConversation(ctx context.Context, addr, csrf, convID string) (agyConversation, bool) {
+	status, body, err := d.callLS(ctx, addr, csrf, "GetConversation", map[string]any{
+		"conversationId": convID,
+	})
+	if err != nil || status < 200 || status >= 300 {
+		return agyConversation{}, false
+	}
+	conv, err := parseAgyConversation(body)
+	if err != nil {
+		return agyConversation{}, false
+	}
+	return conv, true
+}
+
+func (d *AgyDriver) updateAnnotations(ctx context.Context, addr, csrf, convID string, annotations map[string]any) (agyConversation, error) {
+	status, body, err := d.callLS(ctx, addr, csrf, "UpdateConversation", map[string]any{
+		"conversationId": strings.TrimSpace(convID),
+		"annotations":    annotations,
+	})
+	if err != nil {
+		return agyConversation{}, err
+	}
+	if status < 200 || status >= 300 {
+		return agyConversation{}, fmt.Errorf("UpdateConversation HTTP %d: %s", status, strings.TrimSpace(string(body)))
+	}
+	conv, _ := parseAgyConversation(body)
+	return conv, nil
+}
+
 // Spawn 调用 Antigravity ConversationService/CreateConversation 自动拉起接班新会话。
 func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
 	addr, csrf, projectID, envID := d.resolveConfig()
@@ -91,8 +185,28 @@ func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, e
 		}, nil
 	}
 
+	// 若未注入 ANTIGRAVITY_PROJECT_ID，尝试通过 GetConversation 从原会话 metadata 补齐 projectId / environmentId（失败降级不阻断）。
+	callerGroupID := ""
+	if projectID == "" {
+		if callerID := d.resolveCallerConvID(req.FromSession); callerID != "" {
+			if caller, ok := d.getConversation(ctx, addr, csrf, callerID); ok {
+				if pid := strings.TrimSpace(caller.Metadata.ProjectID); pid != "" {
+					projectID = pid
+				}
+				if envID == "" {
+					envID = strings.TrimSpace(caller.Metadata.EnvironmentID)
+				}
+				callerGroupID = strings.TrimSpace(caller.Annotations.ConversationGroupID)
+			}
+		}
+	}
+
+	tags := []string{"kitestring-relay"}
+	if code := strings.TrimSpace(req.HandoffCode); code != "" {
+		tags = append(tags, code)
+	}
 	payload := map[string]any{
-		"tags": []string{"kitestring-relay", req.HandoffCode},
+		"tags": tags,
 	}
 	if projectID != "" {
 		payload["projectId"] = projectID
@@ -100,8 +214,9 @@ func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, e
 			payload["environmentId"] = envID
 		}
 	}
-	if title := strings.TrimSpace(req.Title); title != "" {
-		payload["title"] = title
+	desiredTitle := strings.TrimSpace(req.Title)
+	if desiredTitle != "" {
+		payload["title"] = desiredTitle
 	}
 	if model := sanitizeExactModel(req.Model); model != "" {
 		payload["model"] = model
@@ -110,19 +225,7 @@ func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, e
 		payload["prompt"] = []map[string]string{{"text": prompt}}
 	}
 
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return SpawnResult{Supported: true, Tool: protocol.ToolAgy}, err
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, buildLSURL(addr, "CreateConversation"), bytes.NewReader(raw))
-	if err != nil {
-		return SpawnResult{Supported: true, Tool: protocol.ToolAgy}, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Connect-Protocol-Version", "1")
-	httpReq.Header.Set("x-antigravity-csrf-token", csrf)
-
-	resp, err := d.client().Do(httpReq)
+	status, body, err := d.callLS(ctx, addr, csrf, "CreateConversation", payload)
 	if err != nil {
 		return SpawnResult{
 			Supported:      false,
@@ -130,39 +233,42 @@ func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, e
 			DegradedReason: fmt.Sprintf("调用本地 Antigravity ConversationService 失败（%v），已降级为手动接力：请在新会话中运行 ks takeover --handoff %s", err, req.HandoffCode),
 		}, err
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if status < 200 || status >= 300 {
 		msg := strings.TrimSpace(string(body))
 		return SpawnResult{
 			Supported:      false,
 			Tool:           protocol.ToolAgy,
-			DegradedReason: fmt.Sprintf("Antigravity CreateConversation 返回 HTTP %d（%s），已降级为手动接力：ks takeover --handoff %s", resp.StatusCode, msg, req.HandoffCode),
-		}, fmt.Errorf("CreateConversation HTTP %d: %s", resp.StatusCode, msg)
+			DegradedReason: fmt.Sprintf("Antigravity CreateConversation 返回 HTTP %d（%s），已降级为手动接力：ks takeover --handoff %s", status, msg, req.HandoffCode),
+		}, fmt.Errorf("CreateConversation HTTP %d: %s", status, msg)
 	}
 
-	var parsed struct {
-		Conversation struct {
-			ID          string `json:"id"`
-			Annotations struct {
-				Title string `json:"title"`
-			} `json:"annotations"`
-		} `json:"conversation"`
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
+	conv, err := parseAgyConversation(body)
+	if err != nil {
 		return SpawnResult{Supported: true, Tool: protocol.ToolAgy}, fmt.Errorf("解析 CreateConversation 响应失败：%w", err)
 	}
-	cid := strings.TrimSpace(parsed.Conversation.ID)
-	if cid == "" {
-		cid = strings.TrimSpace(parsed.ID)
-	}
+	cid := strings.TrimSpace(conv.ID)
 	if cid == "" {
 		return SpawnResult{Supported: true, Tool: protocol.ToolAgy}, fmt.Errorf("CreateConversation 响应缺少 conversation.id")
 	}
-	title := strings.TrimSpace(parsed.Conversation.Annotations.Title)
+
+	// 若 CreateConversation 响应未落入规范标题（或需继承原会话分组），补调一次 UpdateConversation（失败降级不阻断主流程）。
+	title := strings.TrimSpace(conv.Annotations.Title)
+	patch := map[string]any{}
+	if desiredTitle != "" && title != desiredTitle {
+		patch["title"] = desiredTitle
+	}
+	if callerGroupID != "" && strings.TrimSpace(conv.Annotations.ConversationGroupID) != callerGroupID {
+		patch["conversationGroupId"] = callerGroupID
+	}
+	if len(patch) > 0 {
+		if updated, uerr := d.updateAnnotations(ctx, addr, csrf, cid, patch); uerr == nil {
+			if ut := strings.TrimSpace(updated.Annotations.Title); ut != "" {
+				title = ut
+			}
+		}
+	}
 	if title == "" {
-		title = strings.TrimSpace(req.Title)
+		title = desiredTitle
 	}
 	return SpawnResult{
 		Supported:      true,
@@ -172,31 +278,22 @@ func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, e
 	}, nil
 }
 
+// SetTitle 通过 UpdateConversation 设置会话标题（失败返回 error，由调用方决定是否降级）。
+func (d *AgyDriver) SetTitle(ctx context.Context, conversationID, title string) error {
+	addr, csrf, _, _ := d.resolveConfig()
+	if addr == "" || csrf == "" || strings.TrimSpace(conversationID) == "" || strings.TrimSpace(title) == "" {
+		return nil
+	}
+	_, err := d.updateAnnotations(ctx, addr, csrf, conversationID, map[string]any{"title": strings.TrimSpace(title)})
+	return err
+}
+
 // ArchiveConversation 可选地通过 UpdateConversation 将旧会话标记为已归档。
 func (d *AgyDriver) ArchiveConversation(ctx context.Context, conversationID string) error {
 	addr, csrf, _, _ := d.resolveConfig()
 	if addr == "" || csrf == "" || strings.TrimSpace(conversationID) == "" {
 		return nil
 	}
-	raw, _ := json.Marshal(map[string]any{
-		"conversationId": strings.TrimSpace(conversationID),
-		"annotations":    map[string]any{"archived": true},
-	})
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, buildLSURL(addr, "UpdateConversation"), bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Connect-Protocol-Version", "1")
-	httpReq.Header.Set("x-antigravity-csrf-token", csrf)
-	resp, err := d.client().Do(httpReq)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("UpdateConversation HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	return nil
+	_, err := d.updateAnnotations(ctx, addr, csrf, conversationID, map[string]any{"archived": true})
+	return err
 }

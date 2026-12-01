@@ -234,3 +234,117 @@ func TestExpirePendingRelays(t *testing.T) {
 		t.Fatalf("expected persisted expired status, got %+v err=%v", got, err)
 	}
 }
+
+// R-428 回归：新会话（或旧会话）在 sessions 表中 project_id 为 SQL NULL 时，
+// CompleteRelayHandoff 不得因 Scan NULL->string 报错，且应将原会话的 project_id、cwd 与接班标题补齐给新会话。
+func TestCompleteRelayHandoffWithNullProjectID(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "nullproj.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	dev, err := st.CreateDevice(ctx, "mac", "tok-nullproj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projID, err := st.ResolveProject(ctx, dev.ID, "/repo/kitestring", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	oldKey := "agy:aaaaaaaa-1111-2222-3333-000000000001"
+	newKey := "agy:bbbbbbbb-1111-2222-3333-000000000002"
+
+	if err := st.SaveSession(ctx, Session{
+		Key: oldKey, Tool: protocol.ToolAgy, SessionID: "aaaaaaaa-1111-2222-3333-000000000001",
+		DeviceID: dev.ID, ProjectID: projID, Model: "gemini-4-neon-high", Cwd: "/repo/kitestring",
+		State: StateParked, StartedAt: now, StateSince: now, LastActiveAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetRole(ctx, oldKey, roles.PM); err != nil {
+		t.Fatal(err)
+	}
+	oldName, oldNote := "纸鸢主调度", "负责项目排期"
+	if err := st.SetSessionName(ctx, oldKey, &oldName, &oldNote); err != nil {
+		t.Fatal(err)
+	}
+
+	// 显式插入 project_id = NULL、cwd = ''、title = '' 的新会话行（还原线上 agy:c14231b5 现场）
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO sessions(
+		key, tool, session_id, device_id, project_id, cwd, title, state, started_at, last_active_at
+	) VALUES(?, ?, ?, ?, NULL, '', '', ?, ?, ?)`,
+		newKey, protocol.ToolAgy, "bbbbbbbb-1111-2222-3333-000000000002", dev.ID, StateRunning, ts(now), ts(now)); err != nil {
+		t.Fatal(err)
+	}
+
+	hd, _, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID:   projID,
+		FromSession: oldKey,
+		FromRole:    roles.PM,
+		FromName:    oldName,
+		FromNote:    oldNote,
+		FromTitle:   oldName,
+		FromTool:    protocol.ToolAgy,
+		Cwd:         "/repo/kitestring",
+		Doing:       "修复 R-428",
+		RelaySeq:    1,
+		ChainRoot:   oldKey,
+		ExpiresAt:   now.Add(3 * time.Minute),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateRelaySpawn(ctx, hd.Code, RelaySpawnAuto, "bbbbbbbb-1111-2222-3333-000000000002", "纸鸢主调度 · 接班 #1", protocol.ToolAgy); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := st.CompleteRelayHandoff(ctx, hd.Code, newKey, "", "", protocol.ToolAgy, now.Add(10*time.Second))
+	if err != nil {
+		t.Fatalf("CompleteRelayHandoff failed when new session has NULL project_id: %v", err)
+	}
+	if res.Handoff.Status != RelayCompleted || res.Handoff.ToSession != newKey {
+		t.Fatalf("unexpected handoff result: %+v", res.Handoff)
+	}
+
+	newSess, err := st.GetSession(ctx, newKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newSess.ProjectID != projID {
+		t.Fatalf("expected new session project_id=%q, got %q", projID, newSess.ProjectID)
+	}
+	if newSess.Cwd != "/repo/kitestring" {
+		t.Fatalf("expected new session cwd inherited as /repo/kitestring, got %q", newSess.Cwd)
+	}
+	if newSess.Title != "纸鸢主调度 · 接班 #1" {
+		t.Fatalf("expected new session title backfilled, got %q", newSess.Title)
+	}
+	if newSess.Role != roles.PM || newSess.Name != oldName || newSess.Note != oldNote {
+		t.Fatalf("expected transferred role/name/note, got role=%q name=%q note=%q", newSess.Role, newSess.Name, newSess.Note)
+	}
+
+	// 同时覆盖旧会话与新会话均为 project_id = NULL 的无项目换班场景
+	orphanOld := "agy:cccccccc-1111-2222-3333-000000000003"
+	orphanNew := "agy:dddddddd-1111-2222-3333-000000000004"
+	for _, kv := range [][2]string{{orphanOld, "cccccccc-1111-2222-3333-000000000003"}, {orphanNew, "dddddddd-1111-2222-3333-000000000004"}} {
+		if _, err := st.DB().ExecContext(ctx, `INSERT INTO sessions(
+			key, tool, session_id, device_id, project_id, state, started_at, last_active_at
+		) VALUES(?, ?, ?, ?, NULL, ?, ?, ?)`,
+			kv[0], protocol.ToolAgy, kv[1], dev.ID, StateRunning, ts(now), ts(now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hd2, _, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		FromSession: orphanOld, Doing: "无项目接力", ExpiresAt: now.Add(3 * time.Minute),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CompleteRelayHandoff(ctx, hd2.Code, orphanNew, "", "临时会话 · 接班 #1", protocol.ToolAgy, now.Add(15*time.Second)); err != nil {
+		t.Fatalf("CompleteRelayHandoff failed when both sessions have NULL project_id: %v", err)
+	}
+}

@@ -72,9 +72,9 @@ type RelayTransferResult struct {
 	TransferredTo string
 }
 
-const relayCols = `id, seq, project_id, from_session, from_role, from_name, from_note, from_title, from_tool, from_model, cwd,
-	requirements_json, keep_online_until, doing, agreements, caveats, context_tokens, context_max, relay_seq, chain_root,
-	reason, spawn_mode, to_session, to_title, to_tool, to_conv_id, status, created_at, expires_at, completed_at, canceled_at`
+const relayCols = `id, seq, COALESCE(project_id, ''), from_session, COALESCE(from_role, ''), COALESCE(from_name, ''), COALESCE(from_note, ''), COALESCE(from_title, ''), COALESCE(from_tool, ''), COALESCE(from_model, ''), COALESCE(cwd, ''),
+	COALESCE(requirements_json, '[]'), COALESCE(keep_online_until, ''), COALESCE(doing, ''), COALESCE(agreements, ''), COALESCE(caveats, ''), context_tokens, context_max, relay_seq, COALESCE(chain_root, ''),
+	COALESCE(reason, ''), COALESCE(spawn_mode, ''), COALESCE(to_session, ''), COALESCE(to_title, ''), COALESCE(to_tool, ''), COALESCE(to_conv_id, ''), status, created_at, expires_at, COALESCE(completed_at, ''), COALESCE(canceled_at, '')`
 
 func scanRelay(row interface{ Scan(...any) error }) (RelayHandoff, error) {
 	var h RelayHandoff
@@ -113,7 +113,7 @@ func scanRelay(row interface{ Scan(...any) error }) (RelayHandoff, error) {
 func (s *Store) RelayChainInfo(ctx context.Context, sessionKey string) (root string, nextSeq int, err error) {
 	var prevRoot string
 	var prevSeq int
-	err = s.db.QueryRowContext(ctx, `SELECT chain_root, relay_seq FROM relay_handoffs WHERE to_session = ? AND status = ? ORDER BY seq DESC LIMIT 1`,
+	err = s.db.QueryRowContext(ctx, `SELECT COALESCE(chain_root, ''), relay_seq FROM relay_handoffs WHERE to_session = ? AND status = ? ORDER BY seq DESC LIMIT 1`,
 		sessionKey, RelayCompleted).Scan(&prevRoot, &prevSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sessionKey, 1, nil
@@ -292,15 +292,16 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 		}
 
 		// 读取旧会话实时状态（锁定在线可能在建单后被用户续期/取消）与新会话信息
+		// sessions.project_id / keep_online_until 在 schema 中均允许 NULL，统一用 COALESCE / sql.NullString 扫描（R-428）。
 		var oldKeep sql.NullString
-		var oldRole, oldName, oldNote, oldProj string
-		if err := t.QueryRowContext(ctx, `SELECT project_id, role, name, note, keep_online_until FROM sessions WHERE key = ?`, h.FromSession).
-			Scan(&oldProj, &oldRole, &oldName, &oldNote, &oldKeep); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		var oldRole, oldName, oldNote, oldProj, oldCwd string
+		if err := t.QueryRowContext(ctx, `SELECT COALESCE(project_id, ''), COALESCE(role, ''), COALESCE(name, ''), COALESCE(note, ''), COALESCE(cwd, ''), keep_online_until FROM sessions WHERE key = ?`, h.FromSession).
+			Scan(&oldProj, &oldRole, &oldName, &oldNote, &oldCwd, &oldKeep); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		var newSessID, newTool, newTitle, newProj string
-		if err := t.QueryRowContext(ctx, `SELECT session_id, tool, title, project_id FROM sessions WHERE key = ?`, toSession).
-			Scan(&newSessID, &newTool, &newTitle, &newProj); err != nil {
+		var newSessID, newTool, newTitle, newProj, newCwd string
+		if err := t.QueryRowContext(ctx, `SELECT COALESCE(session_id, ''), COALESCE(tool, ''), COALESCE(title, ''), COALESCE(project_id, ''), COALESCE(cwd, '') FROM sessions WHERE key = ?`, toSession).
+			Scan(&newSessID, &newTool, &newTitle, &newProj, &newCwd); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrNotFound
 			}
@@ -331,13 +332,27 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 			}
 		}
 
-		// 确保新会话归属原项目
+		// 确保新会话归属原项目与工作目录，并在新会话尚未有标题时补齐规范接班标题
 		projID := h.ProjectID
 		if projID == "" {
 			projID = oldProj
 		}
 		if projID != "" && newProj == "" {
 			if _, err := t.ExecContext(ctx, `UPDATE sessions SET project_id = ? WHERE key = ?`, projID, toSession); err != nil {
+				return err
+			}
+		}
+		cwd := h.Cwd
+		if cwd == "" {
+			cwd = oldCwd
+		}
+		if cwd != "" && newCwd == "" {
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET cwd = ? WHERE key = ?`, cwd, toSession); err != nil {
+				return err
+			}
+		}
+		if newTitle == "" && toTitle != "" && toTitle != toSession {
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET title = ? WHERE key = ?`, toTitle, toSession); err != nil {
 				return err
 			}
 		}
@@ -549,7 +564,7 @@ func (s *Store) ResolveRelayTarget(ctx context.Context, sessionKey string) (stri
 	var target string
 	for hop := 0; hop < 20; hop++ {
 		var next string
-		err := s.db.QueryRowContext(ctx, `SELECT to_session FROM relay_handoffs WHERE from_session = ? AND status = ? AND to_session <> '' ORDER BY seq DESC LIMIT 1`,
+		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(to_session, '') FROM relay_handoffs WHERE from_session = ? AND status = ? AND to_session <> '' ORDER BY seq DESC LIMIT 1`,
 			cur, RelayCompleted).Scan(&next)
 		if errors.Is(err, sql.ErrNoRows) {
 			break
@@ -615,10 +630,10 @@ func (s *Store) RelaysOfSession(ctx context.Context, key string) ([]RelayHandoff
 func (s *Store) RecentPeerKeys(ctx context.Context, projectID, sessionKey string, since time.Time) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT peer FROM (
-			SELECT assigned_by AS peer FROM decisions WHERE project_id = ? AND kind = ? AND session_key = ? AND assigned_by <> '' AND created_at >= ?
+			SELECT COALESCE(assigned_by, '') AS peer FROM decisions WHERE project_id = ? AND kind = ? AND session_key = ? AND assigned_by <> '' AND created_at >= ?
 			UNION
-			SELECT session_key AS peer FROM decisions WHERE project_id = ? AND kind = ? AND assigned_by = ? AND session_key <> '' AND created_at >= ?
-		) WHERE peer <> ?`,
+			SELECT COALESCE(session_key, '') AS peer FROM decisions WHERE project_id = ? AND kind = ? AND assigned_by = ? AND session_key IS NOT NULL AND session_key <> '' AND created_at >= ?
+		) WHERE peer <> '' AND peer <> ?`,
 		projectID, KindTell, sessionKey, ts(since.UTC()),
 		projectID, KindTell, sessionKey, ts(since.UTC()),
 		sessionKey)

@@ -570,6 +570,9 @@ func (h *Hub) buildRelayCreateOut(x store.Session, hd store.RelayHandoff, reused
 func buildRelayTakeoverPrompt(hd store.RelayHandoff, nextTitle, cmd string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "你是「%s」的接班会话（定向交接单 %s）。请立即执行以下命令完成接棒并读取完整交接上下文：\n\n", nextTitle, hd.Code)
+	if cwd := strings.TrimSpace(hd.Cwd); cwd != "" {
+		fmt.Fprintf(&b, "工作目录：`%s`\n\n", cwd)
+	}
 	fmt.Fprintf(&b, "```bash\n%s\n```\n\n", cmd)
 	b.WriteString("接棒成功后：\n")
 	b.WriteString("1. 仔细阅读命令输出中的身份说明、交接三栏（doing / agreements / caveats）以及近期与同伴的往来消息摘要；\n")
