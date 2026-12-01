@@ -104,6 +104,22 @@ export function ProfileBadge({ s }: { s: { profile?: string; profile_dir?: strin
   )
 }
 
+// ToolGlyph：无底板的小号 Harness 图标（用于通讯页会话胶囊等紧凑行内标签，R-424）。
+export function ToolGlyph({ tool, className }: { tool?: string; className?: string }) {
+  switch (tool) {
+    case 'claude':
+      return <ClaudeGlyph className={className} />
+    case 'dsh':
+      return <DshGlyph className={className} />
+    case 'agy':
+      return <AgyGlyph className={className} />
+    case 'codex':
+      return <CodexGlyph className={className} />
+    default:
+      return null
+  }
+}
+
 // ToolMark：Claude Code / Codex / DSH 的品牌标记，放在统一的柔和底板上。
 export function ToolMark({ tool, size = 'md' }: { tool: string; size?: 'sm' | 'md' | 'lg' }) {
   const box = size === 'sm' ? 'size-5 rounded-md' : size === 'lg' ? 'size-9 rounded-xl' : 'size-8 rounded-[10px]'

@@ -1068,6 +1068,21 @@ export const zh = {
     truncated: '消息较多，仅列出最近的部分。缩短时间范围可查看更早的消息。',
     gone: '会话已结束',
     untitled: (tool: string) => `${tool} 会话（无标题）`,
+    detail: {
+      title: '消息详情',
+      from: '发送方',
+      to: '收件方',
+      toMany: (n: number) => `收件方 · ${n} 个会话`,
+      req: '关联需求',
+      body: '正文',
+      copyBody: '复制正文',
+      rawShow: '查看原文',
+      rawHide: '收起原文',
+      chain: '回复链',
+      ancestors: '回复的原消息',
+      replies: (n: number) => `后续回复 ${n} 条`,
+      missingParent: (code: string) => `未找到原消息 ${code}。`,
+    },
   },
   // 缓存提示（R-207）：只在临近过期和已冷却时出现，短标签 + 悬停详情
   warn: {

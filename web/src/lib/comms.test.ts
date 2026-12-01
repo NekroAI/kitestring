@@ -1,6 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { involves, matches, rangeStart, unsent, type CommsFilter, type CommsMsgLike } from './comms.ts'
+import {
+  involves,
+  matches,
+  peerToolKey,
+  pickDefaultCommsProject,
+  projectActivityTs,
+  rangeStart,
+  sortCommsProjects,
+  unsent,
+  type CommsFilter,
+  type CommsMsgLike,
+  type CommsProjectLike,
+} from './comms.ts'
 
 const msg = (x: Partial<CommsMsgLike> = {}): CommsMsgLike => ({
   system: false,
@@ -49,4 +61,37 @@ test('时间范围：今天从本地零点起，1 周含今天共 7 天，1 小�
   assert.equal(rangeStart('today', now).getTime(), new Date(2026, 10, 1).getTime())
   assert.equal(rangeStart('week', now).getTime(), new Date(2026, 9, 26).getTime())
   assert.equal(rangeStart('h1', now).getTime(), new Date(2026, 10, 1, 15, 40).getTime())
+})
+
+test('项目按最近活跃时间降序排序：最近消息与会话优先，兜底项目更新时间（R-424）', () => {
+  const list: CommsProjectLike[] = [
+    { id: 'p-old', name: 'alpha', created_at: '2026-12-01T08:00:00Z' },
+    { id: 'p-sess', name: 'beta', created_at: '2026-12-01T01:00:00Z', last_session_at: '2026-12-01T10:30:00Z' },
+    { id: 'p-msg', name: 'gamma', created_at: '2026-12-01T01:00:00Z', last_session_at: '2026-12-01T09:00:00Z', last_message_at: '2026-12-01T11:15:00Z' },
+    { id: 'p-brief', name: 'delta', created_at: '2026-12-01T02:00:00Z', brief_at: '2026-12-01T08:30:00Z' },
+  ]
+  const sorted = sortCommsProjects(list)
+  assert.deepEqual(
+    sorted.map((p) => p.id),
+    ['p-msg', 'p-sess', 'p-brief', 'p-old'],
+  )
+  assert.equal(projectActivityTs(list[2]), Date.parse('2026-12-01T11:15:00Z'))
+  // 未显式选择项目时：有待送达优先，否则最近活跃项目
+  assert.equal(pickDefaultCommsProject(list, [{ project_id: 'p-old' }]), 'p-old')
+  assert.equal(pickDefaultCommsProject(list, []), 'p-msg')
+})
+
+test('会话标签 Harness 图标解析：覆盖在线会话、tool_key、会话键前缀与展示名（R-424）', () => {
+  assert.equal(peerToolKey('claude:abc', 'Claude Code', 'claude', 'claude'), 'claude')
+  assert.equal(peerToolKey('claude:abc', 'claude-x', '', ''), 'claude')
+  assert.equal(peerToolKey('codex:123', '', '', ''), 'codex')
+  assert.equal(peerToolKey('agy:uuid-1', 'Antigravity', '', ''), 'agy')
+  assert.equal(peerToolKey('dsh:s1', 'DSH', '', ''), 'dsh')
+  assert.equal(peerToolKey('custom', 'Codex App', '', ''), 'codex')
+  assert.equal(peerToolKey('custom', 'Antigravity IDE', '', ''), 'agy')
+  assert.equal(peerToolKey('unknown', '', '', ''), '')
+})
+
+test('按消息编号搜索命中（R-424）', () => {
+  assert.equal(matches(msg({ code: 'D-5024' }), f({ q: 'd-5024' })), true)
 })

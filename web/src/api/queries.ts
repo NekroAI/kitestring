@@ -517,6 +517,16 @@ export function useCommsPending() {
   })
 }
 
+// 单条团队消息详情与上下文回复链（R-424）：抽屉打开时拉取原消息链与后续回复，超出时间窗也不剪断。
+export function useCommsMessage(code: string | null) {
+  return useQuery({
+    queryKey: ['decisions', 'comms-message', code ?? ''],
+    queryFn: () => unwrap(api.GET('/api/comms/messages/{code}', { params: { path: { code: code! } } })),
+    enabled: !!code,
+    retry: false,
+  })
+}
+
 // 主题 → 需要失效的查询前缀。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
   sessions: [['sessions']],

@@ -65,6 +65,9 @@ func Open(path string) (*Store, error) {
 		`CREATE INDEX IF NOT EXISTS assets_uid ON assets(project_id, uid)`,
 		`CREATE INDEX IF NOT EXISTS assets_parent ON assets(parent_id) WHERE parent_id != ''`,
 		`CREATE INDEX IF NOT EXISTS assets_superseded ON assets(superseded_by) WHERE superseded_by != ''`,
+		// 通讯页按项目算最近消息时间、详情抽屉查回复链（R-424）
+		`CREATE INDEX IF NOT EXISTS decisions_project_tell ON decisions(project_id, kind, created_at)`,
+		`CREATE INDEX IF NOT EXISTS decisions_reply_to ON decisions(reply_to) WHERE reply_to != ''`,
 	} {
 		if _, err := db.Exec(ix); err != nil {
 			db.Close()

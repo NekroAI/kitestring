@@ -2,8 +2,65 @@
 
 export type CommsRange = 'h1' | 'h6' | 'today' | 'week'
 export type CommsKind = 'all' | 'action' | 'fyi' | 'cast'
+export type HarnessToolKey = 'claude' | 'codex' | 'agy' | 'dsh'
+
+export type CommsProjectLike = {
+  id: string
+  name: string
+  last_message_at?: string | null
+  last_session_at?: string | null
+  last_active_at?: string | null
+  brief_at?: string | null
+  need_at?: string | null
+  created_at?: string | null
+}
+
+const isoMs = (v?: string | null): number => {
+  if (!v) return 0
+  const ms = Date.parse(v)
+  return Number.isNaN(ms) || ms <= 0 ? 0 : ms
+}
+
+// projectActivityTs：项目最近活跃时间戳（R-424）。
+// 优先取项目最近团队消息时间与最近活跃会话时间的最新值；都没有时兜底项目自身最近更新时间（last_active_at / 简报 / 增员 / 创建时间）。
+export function projectActivityTs(p: CommsProjectLike): number {
+  const primary = Math.max(isoMs(p.last_message_at), isoMs(p.last_session_at))
+  if (primary > 0) return primary
+  return isoMs(p.last_active_at) || Math.max(isoMs(p.brief_at), isoMs(p.need_at), isoMs(p.created_at))
+}
+
+// sortCommsProjects：按项目最近活跃时间降序排列，活跃时间相同时按名称升序（R-424）。
+export function sortCommsProjects<T extends CommsProjectLike>(list: readonly T[]): T[] {
+  return [...list].sort((a, b) => projectActivityTs(b) - projectActivityTs(a) || a.name.localeCompare(b.name))
+}
+
+// pickDefaultCommsProject：未显式选择项目时的默认落点（R-424）：有待送达的项目优先，其次最近活跃项目。
+export function pickDefaultCommsProject<T extends CommsProjectLike>(list: readonly T[], pending: readonly { project_id: string }[] = []): string {
+  const sorted = sortCommsProjects(list)
+  const visible = new Set(sorted.map((p) => p.id))
+  const pendingHit = pending.find((x) => visible.has(x.project_id))?.project_id || pending[0]?.project_id
+  return pendingHit || sorted[0]?.id || ''
+}
+
+function normToolName(raw?: string | null): HarnessToolKey | '' {
+  const s = (raw ?? '').trim().toLowerCase()
+  if (!s) return ''
+  if (s === 'claude' || s.startsWith('claude')) return 'claude'
+  if (s === 'codex' || s.startsWith('codex')) return 'codex'
+  if (s === 'agy' || s.startsWith('antigravity') || s.startsWith('agy')) return 'agy'
+  if (s === 'dsh' || s.startsWith('dsh')) return 'dsh'
+  return ''
+}
+
+// peerToolKey：解析会话胶囊对应的 Harness 图标代号（R-424）。
+// 依次取：在线会话记录的 tool、后端补齐的 tool_key、会话键前缀（claude: / codex: / agy: / dsh:）、展示用 tool 名称。
+export function peerToolKey(key?: string, tool?: string, toolKey?: string, sessionTool?: string): HarnessToolKey | '' {
+  const fromKey = key && key.includes(':') ? key.slice(0, key.indexOf(':')) : ''
+  return normToolName(sessionTool) || normToolName(toolKey) || normToolName(fromKey) || normToolName(tool)
+}
 
 export type CommsMsgLike = {
+  code?: string
   system: boolean
   broadcast: boolean
   fyi: boolean
@@ -43,7 +100,7 @@ export function matches(m: CommsMsgLike, f: CommsFilter): boolean {
   if (f.unsent && !unsent(m)) return false
   const q = f.q.trim().toLowerCase()
   if (q) {
-    const hay = [m.full, m.text, m.requirement, m.from?.title, m.from?.agent_name, ...rcpts(m).map((r) => r.title)].filter(Boolean).join('\n').toLowerCase()
+    const hay = [m.code, m.full, m.text, m.requirement, m.from?.title, m.from?.agent_name, ...rcpts(m).map((r) => r.title)].filter(Boolean).join('\n').toLowerCase()
     if (!hay.includes(q)) return false
   }
   return true

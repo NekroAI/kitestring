@@ -32,12 +32,30 @@ type Delivery struct {
 	To          string     `json:"to" doc:"收件会话键"`
 	Title       string     `json:"title,omitempty" doc:"收件会话标题"`
 	Role        string     `json:"role,omitempty" doc:"收件会话的身份；空为无身份"`
-	Tool        string     `json:"tool" doc:"收件会话所用工具：Claude Code / claude-x / Codex 终端 / Codex App / DSH"`
+	Tool        string     `json:"tool" doc:"收件会话所用工具：Claude Code / claude-x / Codex 终端 / Codex App / Antigravity / DSH"`
+	ToolKey     string     `json:"tool_key,omitempty" doc:"收件会话所用工具代号：claude / codex / agy / dsh"`
 	Status      string     `json:"status" enum:"delivered,pending_wake,offline" doc:"delivered 已送达；pending_wake 待送达；offline 无法送达"`
 	StatusLabel string     `json:"status_label"`
 	Held        bool       `json:"held,omitempty" doc:"待送达里「只告知、按设计攒着」的：不唤醒对方，等它下次被唤醒时一并送达，不算卡住（R-294）"`
 	Reason      string     `json:"reason" doc:"送达状态的原因：已送达时间、等什么、为什么离线"`
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
+}
+
+// knownToolKey 返回规范工具代号（claude / codex / agy / dsh）；优先取会话记录，缺失时从会话键前缀解析（R-424）。
+func knownToolKey(raw, sessionKey string) string {
+	for _, cand := range []string{raw, toolFromSessionKey(sessionKey)} {
+		switch strings.ToLower(strings.TrimSpace(cand)) {
+		case protocol.ToolClaude:
+			return protocol.ToolClaude
+		case protocol.ToolCodex:
+			return protocol.ToolCodex
+		case protocol.ToolAgy:
+			return protocol.ToolAgy
+		case protocol.ToolDSH:
+			return protocol.ToolDSH
+		}
+	}
+	return ""
 }
 
 // sessionOffline：会话已结束、失联或被用户标为已完成，消息不会被它处理。
@@ -59,6 +77,12 @@ func deliveryOf(d store.Decision, x store.Session, ok bool, at time.Time) Delive
 	out := Delivery{Code: d.Code, To: d.SessionKey}
 	if ok {
 		out.Title, out.Role, out.Tool = shownTitle(x), x.Role, x.Harness()
+		out.ToolKey = knownToolKey(x.Tool, d.SessionKey)
+	} else {
+		out.ToolKey = knownToolKey("", d.SessionKey)
+	}
+	if out.Tool == "" && out.ToolKey != "" {
+		out.Tool = (store.Session{Tool: out.ToolKey}).Harness()
 	}
 	switch {
 	case d.Status == store.DecDelivered:
@@ -245,7 +269,7 @@ func (h *Hub) registerAgentBroadcast(api huma.API) {
 				}
 				if sessionOffline(x) {
 					out.Body.Skipped++
-					out.Body.Recipients = append(out.Body.Recipients, Delivery{To: x.Key, Title: shownTitle(x), Role: x.Role, Tool: x.Harness(),
+					out.Body.Recipients = append(out.Body.Recipients, Delivery{To: x.Key, Title: shownTitle(x), Role: x.Role, Tool: x.Harness(), ToolKey: knownToolKey(x.Tool, x.Key),
 						Status: OfflineSt, StatusLabel: deliveryLabel[OfflineSt], Reason: offlineWhy(x) + "，已跳过"})
 					continue
 				}

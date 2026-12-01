@@ -79,6 +79,11 @@ type Project struct {
 	// BriefHeadline / BriefLook：简报的一句话结论（建议 40 字以内）和要先看的几条（建议 3 条以内，R-212）
 	BriefHeadline string   `json:"brief_headline,omitempty"`
 	BriefLook     []string `json:"brief_look,omitempty"`
+	// LastMessageAt / LastSessionAt / LastActiveAt：项目最近活跃度（R-424），ListProjects 填充。
+	// LastActiveAt 优先取最近团队消息时间与最近活跃会话时间的最新值，都没有时兜底项目自身最近更新时间。
+	LastMessageAt *time.Time `json:"last_message_at,omitempty"`
+	LastSessionAt *time.Time `json:"last_session_at,omitempty"`
+	LastActiveAt  *time.Time `json:"last_active_at,omitempty"`
 }
 
 // NormalizeRemote 把各种写法的 git remote 归一化为 host/owner/repo 小写形式。
@@ -186,9 +191,30 @@ func (s *Store) ResolveProject(ctx context.Context, deviceID, cwd string, git *p
 	return pid, err
 }
 
-// ListProjects 列出全部项目。
+// ListProjects 列出全部项目（单条查询带出最近团队消息时间与最近活跃会话时间，R-424）。
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, agent_release, commit_on_accept, model_policy, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT p.id, p.name, p.remote, COALESCE(p.workspace_id, ''), p.doc_root,
+		       p.auto_dispatch, p.hidden, p.agent_release, p.commit_on_accept,
+		       p.model_policy, p.dev_idle_minutes, p.stall_minutes,
+		       p.start_nudge_minutes, p.idle_offline_minutes, p.wait_max_minutes,
+		       p.created_at, p.need_devs, p.need_reason, p.need_at,
+		       p.brief, p.brief_by, p.brief_at, p.brief_headline, p.brief_look,
+		       COALESCE(m.last_msg, ''), COALESCE(s.last_sess, '')
+		FROM projects p
+		LEFT JOIN (
+			SELECT project_id, MAX(created_at) AS last_msg
+			FROM decisions
+			WHERE kind = ? AND project_id IS NOT NULL AND project_id <> ''
+			GROUP BY project_id
+		) m ON m.project_id = p.id
+		LEFT JOIN (
+			SELECT project_id, MAX(last_active_at) AS last_sess
+			FROM sessions
+			WHERE background = 0 AND project_id IS NOT NULL AND project_id <> ''
+			GROUP BY project_id
+		) s ON s.project_id = p.id
+		ORDER BY p.name`, KindTell)
 	if err != nil {
 		return nil, err
 	}
@@ -196,8 +222,8 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	out := []Project{}
 	for rows.Next() {
 		var p Project
-		var created, needAt, briefAt, briefLook string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook); err != nil {
+		var created, needAt, briefAt, briefLook, lastMsg, lastSess string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = parseTS(created)
@@ -205,6 +231,31 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 		p.BriefAt = optTS(briefAt)
 		if v := blocks.Decode[[]string](briefLook); v != nil {
 			p.BriefLook = *v
+		}
+		p.LastMessageAt = optTS(lastMsg)
+		p.LastSessionAt = optTS(lastSess)
+		var primary *time.Time
+		if p.LastMessageAt != nil {
+			tt := *p.LastMessageAt
+			primary = &tt
+		}
+		if p.LastSessionAt != nil && (primary == nil || p.LastSessionAt.After(*primary)) {
+			tt := *p.LastSessionAt
+			primary = &tt
+		}
+		if primary != nil {
+			p.LastActiveAt = primary
+		} else {
+			fb := p.CreatedAt
+			if p.BriefAt != nil && p.BriefAt.After(fb) {
+				fb = *p.BriefAt
+			}
+			if p.NeedAt != nil && p.NeedAt.After(fb) {
+				fb = *p.NeedAt
+			}
+			if !fb.IsZero() {
+				p.LastActiveAt = &fb
+			}
 		}
 		out = append(out, p)
 	}

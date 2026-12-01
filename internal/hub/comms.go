@@ -28,7 +28,8 @@ type CommsPeer struct {
 	Role      string `json:"role" doc:"身份；空为无身份"`
 	Title     string `json:"title" doc:"会话名（R-416）；没有时用标题"`
 	Note      string `json:"note,omitempty" doc:"会话自报的一句说明（R-416）"`
-	Tool      string `json:"tool,omitempty" doc:"所用工具：Claude Code / claude-x / Codex 终端 / Codex App / DSH"`
+	Tool      string `json:"tool,omitempty" doc:"所用工具：Claude Code / claude-x / Codex 终端 / Codex App / Antigravity / DSH"`
+	ToolKey   string `json:"tool_key,omitempty" doc:"所用工具代号：claude / codex / agy / dsh"`
 	Agent     string `json:"agent,omitempty" doc:"发消息的子任务 agent_id；会话主线程发的为空"`
 	AgentName string `json:"agent_name,omitempty" doc:"子任务的名字"`
 	Ended     bool   `json:"ended,omitempty" doc:"会话已结束、失联或被标为已完成"`
@@ -90,6 +91,15 @@ type commsPendingProj struct {
 	ProjectID string `json:"project_id"`
 	Name      string `json:"name"`
 	Count     int    `json:"count"`
+}
+
+// commsMsgOut 是通讯页消息详情（R-424）：当前消息、向上追溯的原消息链与收到的后续回复。
+type commsMsgOut struct {
+	Body struct {
+		Message   CommsMsg   `json:"message"`
+		Ancestors []CommsMsg `json:"ancestors" doc:"向上追溯的原消息链，最早的在前、直接回复的那条在最后"`
+		Replies   []CommsMsg `json:"replies" doc:"回复这条消息的后续消息，按时间升序"`
+	}
 }
 
 // sysHead 是纸鸢提醒开头的「你订阅的事件（review · 交验收）：」这类前缀。
@@ -321,10 +331,16 @@ func (b *commsBuilder) msg(ctx context.Context, d store.Decision) CommsMsg {
 	} else {
 		p := &CommsPeer{Key: d.AssignedBy, Role: d.FromRole, Agent: d.FromAgent}
 		if x := b.session(ctx, d.AssignedBy); x != nil {
-			p.Title, p.Note, p.Tool, p.Ended = shownTitle(*x), x.Note, x.Harness(), sessionOffline(*x)
+			p.Title, p.Note, p.Tool, p.ToolKey, p.Ended = shownTitle(*x), x.Note, x.Harness(), knownToolKey(x.Tool, d.AssignedBy), sessionOffline(*x)
 			if p.Role == "" {
 				p.Role = x.Role
 			}
+		} else {
+			p.ToolKey = knownToolKey("", d.AssignedBy)
+			p.Ended = true
+		}
+		if p.Tool == "" && p.ToolKey != "" {
+			p.Tool = (store.Session{Tool: p.ToolKey}).Harness()
 		}
 		if d.FromAgent != "" {
 			k := d.AssignedBy + "|" + d.FromAgent
@@ -340,6 +356,30 @@ func (b *commsBuilder) msg(ctx context.Context, d store.Decision) CommsMsg {
 	}
 	m.Text = strings.TrimSpace(shrinkReqs(keyParen.ReplaceAllString(m.Text, "")))
 	return m
+}
+
+// buildGroup 把单条或同一次广播的所有行合成一条 CommsMsg，同时返回组成这条消息的所有决策 ID（查后续回复用）。
+func (b *commsBuilder) buildGroup(ctx context.Context, d store.Decision) (CommsMsg, []string, error) {
+	rows := []store.Decision{d}
+	if d.BroadcastID != "" {
+		got, err := b.h.store.BroadcastTells(ctx, d.BroadcastID)
+		if err != nil {
+			return CommsMsg{}, nil, err
+		}
+		if len(got) > 0 {
+			// BroadcastTells 按 seq 升序；反转成降序交给 build，保证合并后的 Code 为首条编号、Codes / Recipients 按升序。
+			rows = make([]store.Decision, len(got))
+			for i := range got {
+				rows[len(got)-1-i] = got[i]
+			}
+		}
+	}
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	built := b.build(ctx, rows)
+	return built[0], ids, nil
 }
 
 func (h *Hub) registerCommsWeb(api huma.API) {
@@ -508,6 +548,73 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 				out.Body.Projects = append(out.Body.Projects, commsPendingProj{ProjectID: pid, Name: byProj[pid][0].ProjectName, Count: n})
 			}
 			sort.SliceStable(out.Body.Projects, func(i, j int) bool { return out.Body.Projects[i].Count > out.Body.Projects[j].Count })
+			return out, nil
+		})
+
+	huma.Register(api, huma.Operation{OperationID: "get-comms-message", Method: http.MethodGet, Path: "/api/comms/messages/{code}", Tags: tag,
+		Summary:     "按编号读取单条团队消息详情与上下文回复链（R-424）",
+		Description: "返回消息本身（广播自动合并全部收件人与送达状态）、向上追溯的原消息链（ancestors，最早的在前）及收到的后续回复（replies，按时间升序）。超出当前时间窗的原消息也可借此拉取，确保回复链不断链。"},
+		func(ctx context.Context, in *struct {
+			Code string `path:"code" doc:"消息编号（如 D-12）或 ID"`
+		}) (*commsMsgOut, error) {
+			d, err := h.store.GetDecision(ctx, in.Code)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			if d.Kind != store.KindTell {
+				return nil, huma.Error404NotFound("未找到这条团队消息")
+			}
+			b := h.newCommsBuilder()
+			msg, rowIDs, err := b.buildGroup(ctx, d)
+			if err != nil {
+				return nil, err
+			}
+			out := &commsMsgOut{}
+			out.Body.Message = msg
+			out.Body.Ancestors = []CommsMsg{}
+			out.Body.Replies = []CommsMsg{}
+
+			seen := map[string]bool{d.ID: true}
+			for _, id := range rowIDs {
+				seen[id] = true
+			}
+			parentRef := d.ReplyTo
+			for step := 0; step < 20 && parentRef != ""; step++ {
+				if seen[parentRef] {
+					break
+				}
+				p, err := h.store.GetDecision(ctx, parentRef)
+				if err != nil || p.Kind != store.KindTell {
+					break
+				}
+				pm, pIDs, err := b.buildGroup(ctx, p)
+				if err != nil {
+					return nil, err
+				}
+				seen[p.ID] = true
+				for _, id := range pIDs {
+					seen[id] = true
+				}
+				out.Body.Ancestors = append([]CommsMsg{pm}, out.Body.Ancestors...)
+				parentRef = p.ReplyTo
+			}
+
+			replyRows, err := h.store.TellReplies(ctx, rowIDs)
+			if err != nil {
+				return nil, err
+			}
+			if len(replyRows) > 0 {
+				desc := make([]store.Decision, len(replyRows))
+				for i := range replyRows {
+					desc[len(replyRows)-1-i] = replyRows[i]
+				}
+				built := b.build(ctx, desc)
+				replies := make([]CommsMsg, len(built))
+				for i := range built {
+					replies[len(built)-1-i] = built[i]
+				}
+				out.Body.Replies = replies
+			}
 			return out, nil
 		})
 }

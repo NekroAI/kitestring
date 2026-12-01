@@ -1366,6 +1366,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/comms/messages/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 按编号读取单条团队消息详情与上下文回复链（R-424）
+         * @description 返回消息本身（广播自动合并全部收件人与送达状态）、向上追溯的原消息链（ancestors，最早的在前）及收到的后续回复（replies，按时间升序）。超出当前时间窗的原消息也可借此拉取，确保回复链不断链。
+         */
+        get: operations["get-comms-message"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/comms/pending": {
         parameters: {
             query?: never;
@@ -4823,6 +4843,13 @@ export interface components {
             /** @description 正文：去掉了发送方、需求编号这类前缀 */
             text: string;
         };
+        CommsMsgOutBody: {
+            /** @description 向上追溯的原消息链，最早的在前、直接回复的那条在最后 */
+            ancestors: components["schemas"]["CommsMsg"][] | null;
+            message: components["schemas"]["CommsMsg"];
+            /** @description 回复这条消息的后续消息，按时间升序 */
+            replies: components["schemas"]["CommsMsg"][] | null;
+        };
         CommsOutBody: {
             /** @description 只告知、按设计攒着、等对方下次被唤醒时一并送达的消息，新的在前（R-294） */
             held: components["schemas"]["CommsMsg"][] | null;
@@ -4868,8 +4895,10 @@ export interface components {
             role: string;
             /** @description 会话名（R-416）；没有时用标题 */
             title: string;
-            /** @description 所用工具：Claude Code / claude-x / Codex 终端 / Codex App / DSH */
+            /** @description 所用工具：Claude Code / claude-x / Codex 终端 / Codex App / Antigravity / DSH */
             tool?: string;
+            /** @description 所用工具代号：claude / codex / agy / dsh */
+            tool_key?: string;
         };
         CommsPendingOutBody: {
             /**
@@ -5227,8 +5256,10 @@ export interface components {
             title?: string;
             /** @description 收件会话键 */
             to: string;
-            /** @description 收件会话所用工具：Claude Code / claude-x / Codex 终端 / Codex App / DSH */
+            /** @description 收件会话所用工具：Claude Code / claude-x / Codex 终端 / Codex App / Antigravity / DSH */
             tool: string;
+            /** @description 收件会话所用工具代号：claude / codex / agy / dsh */
+            tool_key?: string;
         };
         Device: {
             /** Format: date-time */
@@ -6675,6 +6706,12 @@ export interface components {
             id: string;
             /** Format: int64 */
             idle_offline_minutes: number;
+            /** Format: date-time */
+            last_active_at?: string;
+            /** Format: date-time */
+            last_message_at?: string;
+            /** Format: date-time */
+            last_session_at?: string;
             model_policy: string;
             name: string;
             /** Format: date-time */
@@ -11919,6 +11956,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommsOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-comms-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 消息编号（如 D-12）或 ID */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommsMsgOutBody"];
                 };
             };
             /** @description Error */

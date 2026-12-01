@@ -4932,6 +4932,40 @@
         ],
         "type": "object"
       },
+      "CommsMsgOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ancestors": {
+            "description": "向上追溯的原消息链，最早的在前、直接回复的那条在最后",
+            "items": {
+              "$ref": "#/components/schemas/CommsMsg"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "message": {
+            "$ref": "#/components/schemas/CommsMsg"
+          },
+          "replies": {
+            "description": "回复这条消息的后续消息，按时间升序",
+            "items": {
+              "$ref": "#/components/schemas/CommsMsg"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "message",
+          "ancestors",
+          "replies"
+        ],
+        "type": "object"
+      },
       "CommsOutBody": {
         "additionalProperties": false,
         "properties": {
@@ -5057,7 +5091,11 @@
             "type": "string"
           },
           "tool": {
-            "description": "所用工具：Claude Code / claude-x / Codex 终端 / Codex App / DSH",
+            "description": "所用工具：Claude Code / claude-x / Codex 终端 / Codex App / Antigravity / DSH",
+            "type": "string"
+          },
+          "tool_key": {
+            "description": "所用工具代号：claude / codex / agy / dsh",
             "type": "string"
           }
         },
@@ -6225,7 +6263,11 @@
             "type": "string"
           },
           "tool": {
-            "description": "收件会话所用工具：Claude Code / claude-x / Codex 终端 / Codex App / DSH",
+            "description": "收件会话所用工具：Claude Code / claude-x / Codex 终端 / Codex App / Antigravity / DSH",
+            "type": "string"
+          },
+          "tool_key": {
+            "description": "收件会话所用工具代号：claude / codex / agy / dsh",
             "type": "string"
           }
         },
@@ -10587,6 +10629,18 @@
           "idle_offline_minutes": {
             "format": "int64",
             "type": "integer"
+          },
+          "last_active_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_message_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_session_at": {
+            "format": "date-time",
+            "type": "string"
           },
           "model_policy": {
             "type": "string"
@@ -21956,6 +22010,50 @@
           }
         },
         "summary": "通讯页（R-249）：项目里的在线会话、会话之间的消息与广播、送达状态（只读）",
+        "tags": [
+          "comms"
+        ]
+      }
+    },
+    "/api/comms/messages/{code}": {
+      "get": {
+        "description": "返回消息本身（广播自动合并全部收件人与送达状态）、向上追溯的原消息链（ancestors，最早的在前）及收到的后续回复（replies，按时间升序）。超出当前时间窗的原消息也可借此拉取，确保回复链不断链。",
+        "operationId": "get-comms-message",
+        "parameters": [
+          {
+            "description": "消息编号（如 D-12）或 ID",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "消息编号（如 D-12）或 ID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommsMsgOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "按编号读取单条团队消息详情与上下文回复链（R-424）",
         "tags": [
           "comms"
         ]

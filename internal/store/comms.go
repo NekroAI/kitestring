@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"sort"
 	"time"
 )
 
@@ -63,4 +64,42 @@ func (s *Store) DecisionCodes(ctx context.Context, ids []string) (map[string]str
 		return rows.Err()
 	})
 	return out, err
+}
+
+// TellReplies 列出回复 ids 中任意一条团队消息的后续团队消息（R-424），按编号升序。
+func (s *Store) TellReplies(ctx context.Context, ids []string) ([]Decision, error) {
+	seen := map[string]bool{}
+	var want []string
+	for _, id := range ids {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			want = append(want, id)
+		}
+	}
+	if len(want) == 0 {
+		return []Decision{}, nil
+	}
+	out := []Decision{}
+	err := eachChunk(want, func(ph string, args []any) error {
+		q := decSelect + ` WHERE x.kind = ? AND x.reply_to IN (` + ph + `) ORDER BY x.seq`
+		allArgs := append([]any{KindTell}, args...)
+		got, err := s.queryDecs(ctx, q, allArgs...)
+		if err != nil {
+			return err
+		}
+		out = append(out, got...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool {
+		si, _ := parseRef(out[i].Code, "D")
+		sj, _ := parseRef(out[j].Code, "D")
+		if si != sj {
+			return si < sj
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
+	return out, nil
 }
