@@ -79,9 +79,11 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerCommitsAgent(agentAPI)
 	h.registerOrphansWeb(webAPI)
 	h.registerHandoffWeb(webAPI)
+	h.registerRelayWeb(webAPI)
 	h.registerStopWeb(webAPI)
 	h.registerKeepOnlineWeb(webAPI)
 	h.registerHandoffAgent(agentAPI)
+	h.registerRelayAgent(agentAPI)
 	h.registerArrangeWeb(webAPI)
 	h.registerCommsWeb(webAPI)
 	h.registerAgentArrange(agentAPI)
@@ -193,9 +195,11 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerCommitsAgent(api)
 	h.registerOrphansWeb(api)
 	h.registerHandoffWeb(api)
+	h.registerRelayWeb(api)
 	h.registerStopWeb(api)
 	h.registerKeepOnlineWeb(api)
 	h.registerHandoffAgent(api)
+	h.registerRelayAgent(api)
 	h.registerArrangeWeb(api)
 	h.registerCommsWeb(api)
 	h.registerAgentArrange(api)
@@ -355,6 +359,8 @@ type sessionDetailOut struct {
 		LastReply *store.LastReply `json:"last_reply,omitempty"`
 		// Handoffs：这个会话交出去的和接手的交接（R-224），新的在前
 		Handoffs []store.Handoff `json:"handoffs,omitempty"`
+		// Relays：这个会话的定向换班交接记录（R-426），新的在前（含接班关系与 /resume 指引）
+		Relays []CommsRelay `json:"relays,omitempty"`
 	}
 }
 
@@ -538,8 +544,9 @@ type SettingsView struct {
 	PrototypeMB   int                `json:"upload_prototype_mb" doc:"可交互原型包（zip）大小上限（MB，R-197）"`
 	GLBMB         int                `json:"upload_glb_mb" doc:"资源库 GLB 模型大小上限（MB，R-351）"`
 	DevRequestMin int                `json:"dev_request_minutes" doc:"PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝"`
-	CompactTokens int                `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
-	WaitMaxByTool map[string]int     `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
+	CompactTokens      int                                    `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
+	WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
+	ContextRelayByTool map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 < warn < advise < limit"`
 }
 
 type settingsIn struct {
@@ -557,8 +564,9 @@ type settingsIn struct {
 		PrototypeMB   int                `json:"upload_prototype_mb,omitempty" minimum:"0" maximum:"4096" doc:"可交互原型包（zip）大小上限（MB），0 或留空用默认 20"`
 		GLBMB         int                `json:"upload_glb_mb,omitempty" minimum:"0" maximum:"4096" doc:"资源库 GLB 模型大小上限（MB），0 或留空用默认 50"`
 		DevRequestMin int                `json:"dev_request_minutes,omitempty" minimum:"0" maximum:"1440" doc:"PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30"`
-		CompactTokens int                `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
-		WaitMaxByTool map[string]int     `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
+		CompactTokens      int                                    `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
+		WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
+		ContextRelayByTool map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 < warn < advise < limit"`
 	}
 }
 
@@ -576,7 +584,7 @@ func (h *Hub) settingsView(ctx context.Context) (*settingsOut, error) {
 		PublicURL: s.PublicURL, AccelURL: s.AccelURL, AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
 		SummaryKeySet: s.Summary.APIKey != "", NotifyDefault: s.NotifyDefault, NotifyEvents: notify.AllEvents,
 		ImageMB: int(img >> 20), VideoMB: int(vid >> 20), FileMB: int(file >> 20), PrototypeMB: int(s.Upload.protoBytes() >> 20), GLBMB: int(s.Upload.glbBytes() >> 20), DevRequestMin: h.devRequestMinutes(ctx, 0), CompactTokens: s.compactTokens(),
-		WaitMaxByTool: s.waitMaxByTool(),
+		WaitMaxByTool: s.waitMaxByTool(), ContextRelayByTool: s.contextRelayByTool(),
 	}}, nil
 }
 
@@ -630,7 +638,10 @@ func (h *Hub) registerWeb(api huma.API) {
 			if out.Body.LastReply, err = h.store.GetLastReply(ctx, in.Key); err != nil {
 				return nil, err
 			}
-			out.Body.Handoffs, err = h.store.HandoffsOf(ctx, in.Key)
+			if out.Body.Handoffs, err = h.store.HandoffsOf(ctx, in.Key); err != nil {
+				return nil, err
+			}
+			out.Body.Relays, err = h.sessionRelays(ctx, in.Key)
 			return out, err
 		})
 
@@ -1212,6 +1223,11 @@ func (h *Hub) registerWeb(api huma.API) {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
 			cur.WaitMaxByTool = waitMax
+			ctxRelay, err := mergeContextRelayByTool(cur.ContextRelayByTool, b.ContextRelayByTool)
+			if err != nil {
+				return nil, huma.Error400BadRequest(err.Error())
+			}
+			cur.ContextRelayByTool = ctxRelay
 			if err := h.SaveSettings(ctx, cur); err != nil {
 				return nil, err
 			}

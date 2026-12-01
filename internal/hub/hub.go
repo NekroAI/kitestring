@@ -46,6 +46,8 @@ type Settings struct {
 	CompactTokens int `json:"compact_tokens,omitempty"`
 	// WaitMaxByTool：按 Harness 单独配置的 ks wait 单次待命时长（分钟，R-419）；键为 claude / codex / agy，0 或未设用各工具默认值
 	WaitMaxByTool map[string]int `json:"wait_max_by_tool,omitempty"`
+	// ContextRelayByTool：按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）；键为 claude / codex / agy / dsh
+	ContextRelayByTool map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty"`
 }
 
 const (
@@ -248,7 +250,10 @@ func (h *Hub) SaveSettings(ctx context.Context, s Settings) error {
 }
 
 func (h *Hub) deviceConfig(s Settings) protocol.DeviceConfig {
-	return protocol.DeviceConfig{SendLastReply: s.Summary.Enabled() && s.AI.needsReply()}
+	return protocol.DeviceConfig{
+		SendLastReply: s.Summary.Enabled() && s.AI.needsReply(),
+		ContextRelay:  s.contextRelayByTool(),
+	}
 }
 
 // Start 启动 HTTP 服务，阻塞直到 ctx 结束。
@@ -290,6 +295,7 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.awayLoop(ctx)     // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
 	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查（R-367）
 	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
+	go h.relayWatch(ctx)   // 定向交接单超时自动失效兜底（R-426）
 	srv := &http.Server{Addr: addr, Handler: h.slowRequests(h.Handler(web)), ReadHeaderTimeout: 10 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()

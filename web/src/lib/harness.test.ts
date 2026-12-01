@@ -3,18 +3,23 @@ import assert from 'node:assert/strict'
 import {
   CACHE_HOLD_MAX,
   CACHE_HOLD_MIN,
+  CONTEXT_RELAY_MAX,
   HARNESS_IDS,
   HARNESS_SPECS,
   cacheHoldMapOf,
   extraCacheHoldTools,
   harnessSpecOf,
+  isContextRelayDirty,
   isHarnessCardDirty,
   isHarnessId,
   mergeCacheHolds,
+  mergeContextRelayPatch,
   mergeWaitMaxPatch,
   parseStrictInt,
+  serverContextRelayOf,
   serverWaitMaxOf,
   validateCacheHold,
+  validateContextRelay,
   validateWaitMax,
 } from './harness.ts'
 
@@ -141,4 +146,31 @@ test('isHarnessCardDirty 准确检测改动与非法输入', () => {
 
   assert.equal(isHarnessCardDirty(dsh, { waitMax: '', cacheHold: '45' }, { waitMax: undefined, cacheHold: 45 }), false)
   assert.equal(isHarnessCardDirty(dsh, { waitMax: '', cacheHold: '' }, { waitMax: undefined, cacheHold: 45 }), true)
+})
+
+test('上下文分级换班阈值：默认值、严格递增校验、合并与脏检测（R-426）', () => {
+  const agy = harnessSpecOf('agy')!
+  const claude = harnessSpecOf('claude')!
+  assert.equal(agy.capabilities.contextRelay.autoSpawn, true)
+  assert.equal(claude.capabilities.contextRelay.autoSpawn, false)
+  assert.deepEqual(serverContextRelayOf(agy, undefined), { enabled: true, warn: 240_000, advise: 300_000, limit: 400_000 })
+  assert.deepEqual(serverContextRelayOf(claude, undefined), { enabled: false, warn: 240_000, advise: 300_000, limit: 400_000 })
+
+  assert.deepEqual(validateContextRelay({ enabled: true, warn: '240000', advise: '300000', limit: '400000' }), {
+    ok: true,
+    value: { enabled: true, warn: 240_000, advise: 300_000, limit: 400_000 },
+  })
+  assert.deepEqual(validateContextRelay({ enabled: true, warn: '0', advise: '300000', limit: '400000' }), { ok: false, code: 'positive' })
+  assert.deepEqual(validateContextRelay({ enabled: true, warn: '300000', advise: '300000', limit: '400000' }), { ok: false, code: 'order' })
+  assert.deepEqual(validateContextRelay({ enabled: true, warn: '200000', advise: '420000', limit: '400000' }), { ok: false, code: 'order' })
+  assert.deepEqual(validateContextRelay({ enabled: true, warn: '200000', advise: '300000', limit: String(CONTEXT_RELAY_MAX + 1) }), { ok: false, code: 'max' })
+
+  const merged = mergeContextRelayPatch(undefined, 'claude', { enabled: true, warn: 180_000, advise: 240_000, limit: 320_000 })
+  assert.deepEqual(merged.claude, { enabled: true, warn: 180_000, advise: 240_000, limit: 320_000 })
+  assert.deepEqual(merged.agy, { enabled: true, warn: 240_000, advise: 300_000, limit: 400_000 })
+
+  const server = serverContextRelayOf(agy, undefined)
+  assert.equal(isContextRelayDirty({ enabled: true, warn: '240000', advise: '300000', limit: '400000' }, server), false)
+  assert.equal(isContextRelayDirty({ enabled: false, warn: '240000', advise: '300000', limit: '400000' }, server), true)
+  assert.equal(isContextRelayDirty({ enabled: true, warn: '250000', advise: '300000', limit: '400000' }, server), true)
 })

@@ -161,6 +161,8 @@ func main() {
 		err = runRole(args)
 	case "handoff":
 		err = runHandoff(args)
+	case "relay":
+		err = runRelay(args)
 	case "arrange":
 		err = runArrange(args)
 	case "takeover":

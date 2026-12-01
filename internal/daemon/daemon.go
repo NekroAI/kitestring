@@ -72,6 +72,8 @@ type Daemon struct {
 	orphanKick    chan struct{}
 	usage         *usageScanner // token 用量（R-206）
 	shells        *shellTracker // 后台命令（R-208）
+	liveCtx       map[string]protocol.SessionContext // 实时上下文估算值（R-426）
+	ctxRelayTier  map[string]int                     // 已提醒过的最高上下文档位（1/2/3，按级去重，R-426）
 	assetMu       sync.Mutex    // 资源库推送（R-351）：同一时间只推一批
 	assetKick     chan struct{}
 	agyTurns       map[string]*agyTurnState
@@ -111,7 +113,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
+	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	if d.usage, err = openUsage(q.db); err != nil {
 		q.close()
@@ -122,6 +124,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		return nil, fmt.Errorf("打开后台命令记录失败：%w", err)
 	}
 	d.usage.onLine = d.shells.transcriptLine
+	d.usage.onContext = d.noteContext
 	d.proxy = &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(hub)
@@ -155,6 +158,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	mux.HandleFunc("GET /session", d.handleSessionLookup)
 	mux.HandleFunc("GET /wait", d.handleWait)
 	mux.HandleFunc("GET /wait/check", d.handleWaitCheck)
+	mux.HandleFunc("POST /context/sync", d.handleContextSync)
 	// 插件直接上报的 token 用量（目前是 DSH）：写进同一个 usage_minutes 表，随原有批次发给 Hub。
 	mux.HandleFunc("POST /usage", d.handleUsage)
 	mux.Handle("/agent/", d.watchTools(d.proxy))
@@ -376,7 +380,27 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ev, ok := d.buildEvent(req)
+	rawEvent := req.Event
+	if rawEvent == "" {
+		rawEvent = firstNonEmptyString(req.Payload, "hook_event_name", "hookEventName")
+	}
 	if !ok {
+		// Antigravity 同轮折叠后的 PreInvocation / PostInvocation 也允许注入分级上下文提醒（R-426），避免长轮次未 Stop 时延迟提醒。
+		if req.Tool == protocol.ToolAgy && agyHookAcceptsContext(rawEvent) {
+			cid := firstNonEmptyString(req.Payload, "conversation_id", "conversationId", "session_id", "sessionId")
+			if cid != "" {
+				d.mu.Lock()
+				_, isSub := d.agySubs[cid]
+				d.mu.Unlock()
+				if !isSub {
+					if rem := d.contextRelayReminder(protocol.SessionKey(protocol.ToolAgy, cid), protocol.ToolAgy); rem != "" {
+						w.Header().Set("Content-Type", "application/json")
+						_ = json.NewEncoder(w).Encode(protocol.HookResponse{Context: rem})
+						return
+					}
+				}
+			}
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -435,6 +459,14 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		ev.Time = time.Now().UTC()
 		ev.ID = eventID()
 	}
+	if ev.Name == "Stop" && ev.AgentID == "" && ev.Context > 0 {
+		d.noteContext(protocol.SessionContext{
+			Key:   protocol.SessionKey(ev.Tool, ev.SessionID),
+			Used:  ev.Context,
+			Max:   ev.ContextMax,
+			Model: ev.Model,
+		})
+	}
 	ev.Tools = d.toolsForEvent(protocol.SessionKey(ev.Tool, ev.SessionID))
 	if err := d.q.pushEvent(ev); err != nil {
 		d.log.Warn("事件入队失败", "err", err)
@@ -446,6 +478,11 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 	if ev.Name == "UserPromptSubmit" {
 		if note := d.toolsNote(protocol.SessionKey(ev.Tool, ev.SessionID)); note != "" {
 			resp.Context = note + resp.Context
+		}
+	}
+	if ev.AgentID == "" && hookAcceptsRelayReminder(ev.Tool, rawEvent, ev.Name) {
+		if rem := d.contextRelayReminder(protocol.SessionKey(ev.Tool, ev.SessionID), ev.Tool); rem != "" {
+			resp.Context += rem
 		}
 	}
 	d.wake()

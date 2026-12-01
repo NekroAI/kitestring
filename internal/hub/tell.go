@@ -387,7 +387,7 @@ func (h *Hub) registerAgentTell(api huma.API) {
 			}
 			msg := store.Decision{Kind: store.KindTell, ProjectID: pid, RequirementID: reqID, Question: question, AssignedBy: me.Key, FromRole: me.Role, FromAgent: agent, FYI: in.Body.FYI}
 			from := h.senderName(ctx, me, agent)
-			var toRole, note string
+			var toRole, note, redirectFrom string
 			if ref := strings.TrimSpace(in.Body.ReplyTo); ref != "" {
 				if strings.TrimSpace(in.Body.To) != "" {
 					return nil, huma.Error400BadRequest("回复不用填收件身份：回复会送回发那条消息的一方；要另发给别人请去掉 reply_to")
@@ -410,7 +410,15 @@ func (h *Hub) registerAgentTell(api huma.API) {
 					pid, cross = sx.ProjectID, true
 					msg.ProjectID = pid
 				}
-				if !h.liveIn(ctx, orig.AssignedBy, pid) {
+				// 原发送方若已通过定向交接单换班，自动重定向到最新接班会话（R-426）
+				if target, err := h.store.ResolveRelayTarget(ctx, orig.AssignedBy); err == nil && target != "" && target != orig.AssignedBy && h.liveIn(ctx, target, pid) {
+					redirectFrom = orig.AssignedBy
+					msg.SessionKey = target
+					if tx, err := h.store.GetSession(ctx, target); err == nil {
+						toRole = tx.Role
+					}
+					note = fmt.Sprintf("（原会话 %s 已交班，自动转送给接班会话 %s）", orig.AssignedBy, target)
+				} else if !h.liveIn(ctx, orig.AssignedBy, pid) {
 					// 提问的会话已结束：它当时是主调度 / 主助理的，送给现在接任的那个
 					msg.SessionKey = ""
 					if roles.Unique(orig.FromRole) {
@@ -467,6 +475,11 @@ func (h *Hub) registerAgentTell(api huma.API) {
 					role = r
 				}
 				if ts != "" {
+					// 若目标会话已通过定向交接单交班，自动顺着交班链重定向给接班新会话（R-426）
+					if target, rerr := h.store.ResolveRelayTarget(ctx, ts); rerr == nil && target != "" && target != ts {
+						redirectFrom = ts
+						ts = target
+					}
 					x, err := h.store.GetSession(ctx, ts)
 					switch {
 					case err != nil:
@@ -554,6 +567,9 @@ func (h *Hub) registerAgentTell(api huma.API) {
 			}
 			if note != "" && msg.ReplyTo == "" {
 				out.Body.Message = fmt.Sprintf("本项目现在没有主助理，%s 已退回给主调度 %s，并注明原本要发给主助理；用户不会收到。", d.Code, d.SessionKey)
+			}
+			if redirectFrom != "" {
+				out.Body.Message += fmt.Sprintf("（原会话 %s 已交班，已自动重定向至新会话 %s，后续请改发给新会话键）", redirectFrom, d.SessionKey)
 			}
 			if agent != "" {
 				out.Body.Message += "对方的回复会送到你所属的会话（" + me.Key + "），由它转给你；不用 ks wait 等。"

@@ -87,10 +87,13 @@ type usageScanner struct {
 	codexMains map[string]time.Time      // Codex 主会话记录 → 最近一次看到它变化（据此发现同会话派生的子任务 rollout）
 	codexMeta  map[string]codexMetaProbe // 已探测过的 Codex rollout 首行缓存（避免反复读无关文件）
 	batches    map[string][]usageSent
+	pendingCtx map[string]protocol.SessionContext // 实时上下文估算值变动队列（R-426），随 MsgUsage 同步给 Hub
 	seq        int64
 	sentAt     time.Time
 	// onLine：Claude Code 记录的每一行也给后台命令（R-208）看一眼（结束通知、后台任务编号）
 	onLine func(key, agent string, line []byte, cut time.Time)
+	// onContext：主会话 transcript 扫到新的上下文估算值时实时通知 daemon（R-426）
+	onContext func(sc protocol.SessionContext)
 }
 
 type usageSent struct {
@@ -123,6 +126,7 @@ func openUsage(db *sql.DB) (*usageScanner, error) {
 		codexMains: map[string]time.Time{},
 		codexMeta:  map[string]codexMetaProbe{},
 		batches:    map[string][]usageSent{},
+		pendingCtx: map[string]protocol.SessionContext{},
 	}
 	rows, err := db.Query(`SELECT path, session_key, agent_id, kind, offset, state FROM usage_files`)
 	if err != nil {
@@ -519,6 +523,7 @@ func (u *usageScanner) scanFile(f *usageFile) (int, error) {
 	}
 	r := bufio.NewReaderSize(fh, 64<<10)
 	agg := &usageAgg{minutes: map[[4]string]*protocol.UsageMinute{}}
+	prevCtx, prevModel := f.state.LastCtx, f.state.LastModel
 	off := f.offset
 	cut := u.now().Add(-usageKeep)
 	shellCut := u.now().Add(-shellKeep)
@@ -547,7 +552,21 @@ func (u *usageScanner) scanFile(f *usageFile) (int, error) {
 		return 0, nil
 	}
 	f.offset = off
-	return agg.n, u.saveFile(agg, f)
+	if err := u.saveFile(agg, f); err != nil {
+		return 0, err
+	}
+	if f.agent == "" && f.state.LastCtx > 0 && (f.state.LastCtx != prevCtx || f.state.LastModel != prevModel) {
+		sc := protocol.SessionContext{
+			Key:   f.key,
+			Used:  int(f.state.LastCtx),
+			Model: f.state.LastModel,
+		}
+		if f.kind == usageAgy && sc.Model != "" {
+			sc.Max = agyContextWindow(sc.Model)
+		}
+		u.noteContext(sc)
+	}
+	return agg.n, nil
 }
 
 var (
@@ -880,14 +899,59 @@ func (u *usageScanner) pending() (protocol.Envelope, bool) {
 		}
 	}
 	crows.Close()
-	if len(sent) == 0 {
+	if len(u.pendingCtx) > 0 {
+		env.Contexts = make([]protocol.SessionContext, 0, len(u.pendingCtx))
+		for _, sc := range u.pendingCtx {
+			env.Contexts = append(env.Contexts, sc)
+		}
+		sort.Slice(env.Contexts, func(i, j int) bool { return env.Contexts[i].Key < env.Contexts[j].Key })
+		u.pendingCtx = map[string]protocol.SessionContext{}
+	}
+	if len(sent) == 0 && len(env.Contexts) == 0 {
 		return env, false
 	}
-	u.seq++
-	env.Batch = fmt.Sprintf("u%d-%d", now.UnixNano(), u.seq)
-	u.batches[env.Batch] = sent
-	u.sentAt = now
+	if len(sent) > 0 {
+		u.seq++
+		env.Batch = fmt.Sprintf("u%d-%d", now.UnixNano(), u.seq)
+		u.batches[env.Batch] = sent
+		u.sentAt = now
+	}
 	return env, true
+}
+
+// noteContext 登记主会话最新的上下文估算值，并触发实时回调（R-426）。
+func (u *usageScanner) noteContext(sc protocol.SessionContext) {
+	if sc.Key == "" || sc.Used <= 0 {
+		return
+	}
+	u.mu.Lock()
+	if u.pendingCtx == nil {
+		u.pendingCtx = map[string]protocol.SessionContext{}
+	}
+	u.pendingCtx[sc.Key] = sc
+	cb := u.onContext
+	u.mu.Unlock()
+	if cb != nil {
+		cb(sc)
+	}
+}
+
+// contextFor 返回主会话最近扫描到的实时上下文估算值与模型。
+func (u *usageScanner) contextFor(key string) (protocol.SessionContext, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var best protocol.SessionContext
+	var bestAt int64
+	for _, f := range u.files {
+		if f.key == key && f.agent == "" && f.state.LastCtx > 0 && f.state.LastAt >= bestAt {
+			bestAt = f.state.LastAt
+			best = protocol.SessionContext{Key: key, Used: int(f.state.LastCtx), Model: f.state.LastModel}
+			if f.kind == usageAgy && best.Model != "" {
+				best.Max = agyContextWindow(best.Model)
+			}
+		}
+	}
+	return best, best.Used > 0
 }
 
 // acked 把 Hub 已存下的批次标为已发（发出后又变了的分钟版本号更大，仍算没发）。

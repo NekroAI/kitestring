@@ -476,6 +476,47 @@ CREATE TABLE IF NOT EXISTS handoffs (
 CREATE INDEX IF NOT EXISTS handoffs_project_role ON handoffs(project_id, role);
 CREATE INDEX IF NOT EXISTS handoffs_from ON handoffs(from_session);
 
+-- 定向交接单与自主换班接力（R-426）：支持轻接入（lite）与全身份按会话定向交班（H-<seq>）。
+-- status：pending 待新会话接班；completed 已完成原子过户；expired 超时自动失效；canceled 已取消。
+CREATE TABLE IF NOT EXISTS relay_handoffs (
+	id                TEXT PRIMARY KEY,
+	seq               INTEGER NOT NULL UNIQUE, -- H-<seq>
+	project_id        TEXT NOT NULL DEFAULT '',
+	from_session      TEXT NOT NULL,
+	from_role         TEXT NOT NULL DEFAULT '',
+	from_name         TEXT NOT NULL DEFAULT '',
+	from_note         TEXT NOT NULL DEFAULT '',
+	from_title        TEXT NOT NULL DEFAULT '',
+	from_tool         TEXT NOT NULL DEFAULT '',
+	from_model        TEXT NOT NULL DEFAULT '',
+	cwd               TEXT NOT NULL DEFAULT '',
+	requirements_json TEXT NOT NULL DEFAULT '[]',
+	keep_online_until TEXT NOT NULL DEFAULT '',
+	doing             TEXT NOT NULL DEFAULT '',
+	agreements        TEXT NOT NULL DEFAULT '',
+	caveats           TEXT NOT NULL DEFAULT '',
+	context_tokens    INTEGER NOT NULL DEFAULT 0,
+	context_max       INTEGER NOT NULL DEFAULT 0,
+	relay_seq         INTEGER NOT NULL DEFAULT 1,
+	chain_root        TEXT NOT NULL DEFAULT '',
+	reason            TEXT NOT NULL DEFAULT '',
+	spawn_mode        TEXT NOT NULL DEFAULT '', -- auto | manual
+	to_session        TEXT NOT NULL DEFAULT '',
+	to_title          TEXT NOT NULL DEFAULT '',
+	to_tool           TEXT NOT NULL DEFAULT '',
+	to_conv_id        TEXT NOT NULL DEFAULT '',
+	status            TEXT NOT NULL DEFAULT 'pending',
+	created_at        TEXT NOT NULL,
+	expires_at        TEXT NOT NULL,
+	completed_at      TEXT NOT NULL DEFAULT '',
+	canceled_at       TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS relay_handoffs_from ON relay_handoffs(from_session, status);
+CREATE INDEX IF NOT EXISTS relay_handoffs_to ON relay_handoffs(to_session);
+CREATE INDEX IF NOT EXISTS relay_handoffs_project ON relay_handoffs(project_id, created_at);
+CREATE INDEX IF NOT EXISTS relay_handoffs_chain ON relay_handoffs(chain_root, created_at);
+CREATE INDEX IF NOT EXISTS relay_handoffs_status_exp ON relay_handoffs(status, expires_at);
+
 -- 暂时离开（R-210）：你点「暂时离开」时记一行，起点就是这一刻；只能由你点「结束离开」结束（ended_at）。
 -- expect_minutes 是预估离开多久（0 = 不确定），只用来标「已超过预估」；scope 是给主助理的授权范围（none 不代答 / low / medium），
 -- 开离开时按它给各项目的主助理开授权窗口（grants.away_id 指回这里）；hold_push = 这次离开期间连推送类也先攒着（拿不准的仍推）。

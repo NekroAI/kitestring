@@ -19,11 +19,24 @@ export type CacheHoldSpec = {
   readonly hasNativeTier: boolean
 }
 
+export type ContextRelayPolicy = {
+  readonly enabled: boolean
+  readonly warn: number
+  readonly advise: number
+  readonly limit: number
+}
+
+export type ContextRelaySpec = {
+  readonly autoSpawn: boolean
+  readonly def: ContextRelayPolicy
+}
+
 export type HarnessCapabilities = {
   readonly waitMode: WaitMode
   // 为 null 表示该 Harness 不支持配置单次待命时长（例如 DSH 由插件自动待命）
   readonly waitMax: WaitMaxSpec | null
   readonly cacheHold: CacheHoldSpec
+  readonly contextRelay: ContextRelaySpec
 }
 
 export type HarnessSpec = {
@@ -38,6 +51,9 @@ export type CacheHoldEntry = {
 
 export const CACHE_HOLD_MIN = 1
 export const CACHE_HOLD_MAX = 10080
+export const CONTEXT_RELAY_MAX = 10_000_000
+
+const DEFAULT_RELAY_THRESHOLDS = { warn: 240_000, advise: 300_000, limit: 400_000 } as const
 
 export const HARNESS_SPECS: readonly HarnessSpec[] = [
   {
@@ -46,6 +62,7 @@ export const HARNESS_SPECS: readonly HarnessSpec[] = [
       waitMode: 'background',
       waitMax: { def: 55, min: 5, max: 720 },
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: true },
+      contextRelay: { autoSpawn: false, def: { enabled: false, ...DEFAULT_RELAY_THRESHOLDS } },
     },
   },
   {
@@ -54,6 +71,7 @@ export const HARNESS_SPECS: readonly HarnessSpec[] = [
       waitMode: 'foreground',
       waitMax: { def: 480, min: 5, max: 1440 },
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: false },
+      contextRelay: { autoSpawn: false, def: { enabled: false, ...DEFAULT_RELAY_THRESHOLDS } },
     },
   },
   {
@@ -62,6 +80,7 @@ export const HARNESS_SPECS: readonly HarnessSpec[] = [
       waitMode: 'background',
       waitMax: { def: 480, min: 5, max: 1440 },
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: false },
+      contextRelay: { autoSpawn: true, def: { enabled: true, ...DEFAULT_RELAY_THRESHOLDS } },
     },
   },
   {
@@ -70,6 +89,7 @@ export const HARNESS_SPECS: readonly HarnessSpec[] = [
       waitMode: 'auto',
       waitMax: null,
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: false },
+      contextRelay: { autoSpawn: false, def: { enabled: false, ...DEFAULT_RELAY_THRESHOLDS } },
     },
   },
 ] as const
@@ -181,4 +201,58 @@ export function isHarnessCardDirty(
   const holdRes = validateCacheHold(draft.cacheHold, spec.capabilities.cacheHold)
   if (!holdRes.ok) return true
   return holdRes.value !== curHold
+}
+
+export type ContextRelayDraft = {
+  enabled: boolean
+  warn: string
+  advise: string
+  limit: string
+}
+
+export type ContextRelayValidation =
+  | { ok: true; value: ContextRelayPolicy }
+  | { ok: false; code: 'positive' | 'order' | 'max' }
+
+export function serverContextRelayOf(spec: HarnessSpec, byTool?: Record<string, ContextRelayPolicy>): ContextRelayPolicy {
+  const cur = byTool?.[spec.id]
+  if (cur && cur.warn > 0 && cur.advise > cur.warn && cur.limit > cur.advise) {
+    return { enabled: !!cur.enabled, warn: cur.warn, advise: cur.advise, limit: cur.limit }
+  }
+  return spec.capabilities.contextRelay.def
+}
+
+export function validateContextRelay(draft: ContextRelayDraft): ContextRelayValidation {
+  const warn = parseStrictInt(draft.warn)
+  const advise = parseStrictInt(draft.advise)
+  const limit = parseStrictInt(draft.limit)
+  if (warn == null || advise == null || limit == null || warn <= 0 || advise <= 0 || limit <= 0) {
+    return { ok: false, code: 'positive' }
+  }
+  if (limit > CONTEXT_RELAY_MAX) {
+    return { ok: false, code: 'max' }
+  }
+  if (!(warn < advise && advise < limit)) {
+    return { ok: false, code: 'order' }
+  }
+  return { ok: true, value: { enabled: draft.enabled, warn, advise, limit } }
+}
+
+export function mergeContextRelayPatch(
+  current: Record<string, ContextRelayPolicy> | undefined,
+  id: HarnessId,
+  value: ContextRelayPolicy,
+): Record<string, ContextRelayPolicy> {
+  const next: Record<string, ContextRelayPolicy> = {}
+  for (const spec of HARNESS_SPECS) {
+    next[spec.id] = spec.id === id ? value : serverContextRelayOf(spec, current)
+  }
+  return next
+}
+
+export function isContextRelayDirty(draft: ContextRelayDraft, server: ContextRelayPolicy): boolean {
+  if (draft.enabled !== server.enabled) return true
+  const res = validateContextRelay(draft)
+  if (!res.ok) return true
+  return res.value.warn !== server.warn || res.value.advise !== server.advise || res.value.limit !== server.limit
 }

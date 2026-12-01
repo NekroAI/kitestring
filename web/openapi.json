@@ -5005,6 +5005,16 @@
           "project_name": {
             "type": "string"
           },
+          "relays": {
+            "description": "时间范围内的自主换班交接记录（H-x），新的在前（R-426）",
+            "items": {
+              "$ref": "#/components/schemas/CommsRelay"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "sessions": {
             "description": "待命 → 运行中 → 空闲 → 已结束",
             "items": {
@@ -5050,6 +5060,7 @@
           "project_name",
           "sessions",
           "messages",
+          "relays",
           "waiting",
           "held",
           "offline",
@@ -5149,6 +5160,133 @@
           "project_id",
           "name",
           "count"
+        ],
+        "type": "object"
+      },
+      "CommsRelay": {
+        "additionalProperties": false,
+        "properties": {
+          "agreements": {
+            "description": "口头约定",
+            "type": "string"
+          },
+          "caveats": {
+            "description": "注意事项",
+            "type": "string"
+          },
+          "code": {
+            "description": "定向交接单编号（H-x）",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "context_max": {
+            "description": "上下文窗口上限（未知时为 0）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "context_tokens": {
+            "description": "发起交班时的实测上下文 token 数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "doing": {
+            "description": "做到一半的事",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/CommsPeer",
+            "description": "原会话（交出方）"
+          },
+          "keep_online_until": {
+            "description": "随交接单过户的锁定在线截止时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "keep_window_tip": {
+            "description": "是否需要提示「请勿关闭原终端窗口」（Antigravity 后台接力）",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "交班原因（如 context_warn / context_advise / context_limit / manual）",
+            "type": "string"
+          },
+          "relay_seq": {
+            "description": "同一协作链的交班序号（#1 / #2 …）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requirements": {
+            "description": "随交接单过户的关联需求编号",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "resume_cmd": {
+            "description": "Antigravity 本窗口一键切换命令：/resume \u003c8位短ID\u003e",
+            "type": "string"
+          },
+          "resume_full_cmd": {
+            "description": "Antigravity 另开窗口恢复命令：agy -r \u003c完整ID\u003e",
+            "type": "string"
+          },
+          "spawn_mode": {
+            "description": "拉起方式：auto 自动拉起 / manual 手动接力",
+            "type": "string"
+          },
+          "status": {
+            "description": "pending 待接班 / completed 已接班 / expired 已超时 / canceled 已取消",
+            "enum": [
+              "pending",
+              "completed",
+              "expired",
+              "canceled"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/CommsPeer",
+            "description": "新会话（接班方）"
+          },
+          "to_conv_id": {
+            "description": "接班新会话的完整对话 ID",
+            "type": "string"
+          },
+          "to_short_id": {
+            "description": "接班新会话的前 8 位短 ID（供 /resume 使用）",
+            "type": "string"
+          },
+          "to_title": {
+            "description": "接班新会话标题（如「会话名 · 接班 #1」）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "project_id",
+          "status",
+          "relay_seq",
+          "from",
+          "context_tokens",
+          "context_max",
+          "created_at"
         ],
         "type": "object"
       },
@@ -5280,6 +5418,37 @@
           "wake_why",
           "open",
           "last_active_at"
+        ],
+        "type": "object"
+      },
+      "ContextRelayPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "advise": {
+            "description": "建议线（token）：建议结束当前小步后尽快换班",
+            "format": "int64",
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "是否开启上下文分级提醒与自主换班",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "上限线（token）：强提示在稳妥点立即交班，仍不强杀正在执行的任务",
+            "format": "int64",
+            "type": "integer"
+          },
+          "warn": {
+            "description": "预警线（token）：低于此值不提醒，且服务端硬拒绝自主换班",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "warn",
+          "advise",
+          "limit"
         ],
         "type": "object"
       },
@@ -11014,6 +11183,335 @@
         },
         "type": "object"
       },
+      "RelayCreateInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "agreements": {
+            "description": "口头约定：对话里交代、尚未落成记录的约定",
+            "type": "string"
+          },
+          "caveats": {
+            "description": "注意事项：坑、运行中的进程、别碰的东西",
+            "type": "string"
+          },
+          "doing": {
+            "description": "做到一半的事：需求编号、做到哪、分支 / worktree",
+            "type": "string"
+          },
+          "force": {
+            "description": "人工显式强制换班：跳过低于预警线的硬门禁",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "换班原因说明（可省略，默认按实测上下文档位自动填写）",
+            "type": "string"
+          },
+          "session_key": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "ttl_seconds": {
+            "description": "未接棒超时秒数，默认 180 秒（3 分钟）",
+            "format": "int64",
+            "maximum": 3600,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_key"
+        ],
+        "type": "object"
+      },
+      "RelayCreateOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "handoff": {
+            "$ref": "#/components/schemas/RelayHandoff"
+          },
+          "message": {
+            "type": "string"
+          },
+          "model": {
+            "description": "原会话精确模型 ID（用于新会话继承）",
+            "type": "string"
+          },
+          "next_title": {
+            "description": "推荐给接班新会话设置的规范标题，如「会话名 · 接班 #1」",
+            "type": "string"
+          },
+          "reused": {
+            "description": "同会话已有未过期的 pending 交接单，已幂等复用，不重复拉起新会话",
+            "type": "boolean"
+          },
+          "takeover_cmd": {
+            "description": "新会话接班命令：ks takeover --handoff H-x",
+            "type": "string"
+          },
+          "takeover_prompt": {
+            "description": "供 RelayDriver 投递给新会话的接班首条 prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handoff",
+          "reused",
+          "next_title",
+          "takeover_cmd",
+          "takeover_prompt",
+          "message"
+        ],
+        "type": "object"
+      },
+      "RelayGetOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "relay": {
+            "$ref": "#/components/schemas/CommsRelay"
+          }
+        },
+        "required": [
+          "relay"
+        ],
+        "type": "object"
+      },
+      "RelayHandoff": {
+        "additionalProperties": false,
+        "properties": {
+          "agreements": {
+            "type": "string"
+          },
+          "canceled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "caveats": {
+            "type": "string"
+          },
+          "chain_root": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "context_max": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "context_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "doing": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "from_model": {
+            "type": "string"
+          },
+          "from_name": {
+            "type": "string"
+          },
+          "from_note": {
+            "type": "string"
+          },
+          "from_role": {
+            "type": "string"
+          },
+          "from_session": {
+            "type": "string"
+          },
+          "from_title": {
+            "type": "string"
+          },
+          "from_tool": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keep_online_until": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "relay_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "requirements": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "spawn_mode": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "completed",
+              "expired",
+              "canceled"
+            ],
+            "type": "string"
+          },
+          "to_conv_id": {
+            "type": "string"
+          },
+          "to_session": {
+            "type": "string"
+          },
+          "to_title": {
+            "type": "string"
+          },
+          "to_tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "project_id",
+          "from_session",
+          "from_role",
+          "from_name",
+          "from_note",
+          "from_title",
+          "from_tool",
+          "from_model",
+          "cwd",
+          "requirements",
+          "doing",
+          "agreements",
+          "caveats",
+          "context_tokens",
+          "context_max",
+          "relay_seq",
+          "chain_root",
+          "reason",
+          "spawn_mode",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "RelaySpawnedInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "spawn_mode": {
+            "description": "auto | manual",
+            "type": "string"
+          },
+          "to_conv_id": {
+            "type": "string"
+          },
+          "to_title": {
+            "type": "string"
+          },
+          "to_tool": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "RelayTakeoverInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "conv_id": {
+            "type": "string"
+          },
+          "session_key": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key"
+        ],
+        "type": "object"
+      },
+      "RelayTakeoverOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "already_taken": {
+            "type": "boolean"
+          },
+          "handoff": {
+            "$ref": "#/components/schemas/RelayHandoff"
+          },
+          "keep_online_set": {
+            "type": "boolean"
+          },
+          "linked_reqs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "moved_pending": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notified_peers": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "prompt": {
+            "description": "完整接班指引（身份提示词、接手概览、交接三栏、过户清单与近期同伴消息摘要）",
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handoff",
+          "already_taken",
+          "role",
+          "moved_pending",
+          "linked_reqs",
+          "keep_online_set",
+          "notified_peers",
+          "prompt",
+          "message"
+        ],
+        "type": "object"
+      },
       "Release": {
         "additionalProperties": false,
         "properties": {
@@ -13520,6 +14018,15 @@
           "last_reply": {
             "$ref": "#/components/schemas/LastReply"
           },
+          "relays": {
+            "items": {
+              "$ref": "#/components/schemas/CommsRelay"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "session": {
             "$ref": "#/components/schemas/Session"
           }
@@ -13656,6 +14163,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "context_relay_by_tool": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ContextRelayPolicy"
+            },
+            "description": "按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 \u003c warn \u003c advise \u003c limit",
+            "type": "object"
+          },
           "dev_request_minutes": {
             "description": "PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30",
             "format": "int64",
@@ -13747,6 +14261,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "context_relay_by_tool": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ContextRelayPolicy"
+            },
+            "description": "按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 \u003c warn \u003c advise \u003c limit",
+            "type": "object"
+          },
           "dev_request_minutes": {
             "description": "PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝",
             "format": "int64",
@@ -13826,7 +14347,8 @@
           "upload_glb_mb",
           "dev_request_minutes",
           "compact_tokens",
-          "wait_max_by_tool"
+          "wait_max_by_tool",
+          "context_relay_by_tool"
         ],
         "type": "object"
       },
@@ -19233,6 +19755,231 @@
         ]
       }
     },
+    "/api/agent/relay": {
+      "post": {
+        "operationId": "agent-relay-create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelayCreateInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayCreateOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "发起自主换班定向交接单（H-x，R-426）：校验防早换班硬门禁、活跃子任务、同会话幂等与短时熔断",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/relay/{code}": {
+      "get": {
+        "operationId": "agent-relay-get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayGetOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "查询定向交接单（H-x）当前状态（R-426）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/relay/{code}/cancel": {
+      "post": {
+        "operationId": "agent-relay-cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayGetOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "取消尚未被接班的定向交接单（H-x，R-426）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/relay/{code}/spawned": {
+      "post": {
+        "operationId": "agent-relay-spawned",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelaySpawnedInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayGetOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "回填 RelayDriver 自动拉起的新会话信息或 manual 降级标记（R-426）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/relay/{code}/takeover": {
+      "post": {
+        "operationId": "agent-relay-takeover",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelayTakeoverInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayTakeoverOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "认领定向交接单（H-x）并完成事务原子过户、旧会话退场通知与同伴 fyi 通告（R-426）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/api/agent/requirements": {
       "get": {
         "operationId": "agent-list-requirements",
@@ -22085,6 +22832,49 @@
           }
         },
         "summary": "所有项目里待送达的团队消息数（R-249，导航「通讯」旁的数字）；发给已结束 / 失联会话的不算。projects 按项目分开（R-288）",
+        "tags": [
+          "comms"
+        ]
+      }
+    },
+    "/api/comms/relays/{code}": {
+      "get": {
+        "operationId": "get-comms-relay",
+        "parameters": [
+          {
+            "description": "交接单编号（如 H-1）或 ID",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "交接单编号（如 H-1）或 ID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayGetOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "按编号（H-x）读取定向换班交接单详情（R-426）",
         "tags": [
           "comms"
         ]

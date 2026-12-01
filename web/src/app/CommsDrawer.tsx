@@ -1,19 +1,28 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Check, ChevronDown, ChevronRight, Copy, CornerDownRight, CornerUpLeft, Radio } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ArrowRightLeft, Check, ChevronDown, ChevronRight, Copy, CornerDownRight, CornerUpLeft, Lock, Radio } from 'lucide-react'
+import { toast } from 'sonner'
 import type { Schemas } from '../api/client'
-import { useCommsMessage } from '../api/queries'
+import { useCommsMessage, useCommsRelay } from '../api/queries'
 import { t } from '../i18n'
 import { peerToolKey } from '../lib/comms'
-import { absTime, copyText, cx, duration, relTime, shortDuration } from '../lib/util'
-import { Button, ErrorState, Skeleton, Tip } from '../ui/base'
+import { absTime, copyText, cx, deadlineTime, duration, relTime, shortDuration, wan } from '../lib/util'
+import { Badge, Button, ErrorState, Skeleton, Tip } from '../ui/base'
 import { ToolGlyph } from '../ui/marks'
 import { Panel } from '../ui/overlay'
 import { Linkify, RefChip } from '../ui/refmark'
 import { PeekScope, RefPeek, usePeek } from './peek'
 
 export type CommsMsg = Schemas['CommsMsg']
+export type CommsRelay = Schemas['CommsRelay']
 export type CommsSess = Schemas['CommsSession']
 export type CommsRcpt = Schemas['Delivery']
+
+export const relayStatusTone: Record<string, 'run' | 'wait' | 'neutral' | 'danger'> = {
+  completed: 'run',
+  pending: 'wait',
+  expired: 'neutral',
+  canceled: 'neutral',
+}
 
 export const commsStatusDot: Record<string, string> = { standby: 'bg-run', busy: 'bg-accent', online: 'bg-wait', offline: 'bg-fg-3/50' }
 export const commsDeliverTone: Record<string, string> = { delivered: 'text-run', pending_wake: 'text-wait', offline: 'text-fg-3' }
@@ -424,6 +433,257 @@ export function CommsDrawer({
                     </div>
                   </div>
                 )}
+              </section>
+            )}
+          </div>
+        )}
+      </Panel>
+    </PeekScope>
+  )
+}
+
+// RelayResumeGuide：旧窗口防误关提醒与一键复制 /resume <8位短ID> 指引（D-5068），供交班抽屉与会话详情共用。
+export function RelayResumeGuide({
+  resumeCmd,
+  resumeFullCmd,
+  keepWindowTip,
+  compact = false,
+}: {
+  resumeCmd?: string
+  resumeFullCmd?: string
+  keepWindowTip?: boolean
+  compact?: boolean
+}) {
+  const [copiedKey, setCopiedKey] = useState<'short' | 'full' | null>(null)
+  const R = t.comms.relay
+  if (!resumeCmd && !resumeFullCmd) return null
+
+  const copy = async (which: 'short' | 'full', text: string) => {
+    if (await copyText(text)) {
+      setCopiedKey(which)
+      toast.success(t.common.copied)
+      window.setTimeout(() => setCopiedKey((cur) => (cur === which ? null : cur)), 1600)
+    }
+  }
+
+  return (
+    <div
+      data-relay-resume-guide
+      className={cx(
+        'space-y-2.5 rounded-xl border',
+        keepWindowTip ? 'border-wait/45 bg-wait-soft/65' : 'border-line bg-surface-2/60',
+        compact ? 'p-3' : 'p-3.5',
+      )}
+    >
+      {keepWindowTip && (
+        <div className="flex items-start gap-2">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-wait" />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-[13px] font-semibold text-fg">{R.windowWarnTitle}</div>
+            <p className="text-[12px] leading-relaxed text-fg-2">{R.windowWarnBody}</p>
+          </div>
+        </div>
+      )}
+      {resumeCmd && (
+        <div className="space-y-1">
+          <div className="text-[11.5px] font-medium text-fg-3">{R.resumeHere}</div>
+          <div className="flex items-center gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-[12.5px] font-medium text-fg">
+              {resumeCmd}
+            </code>
+            <Button
+              size="sm"
+              variant="primary"
+              className="shrink-0"
+              icon={copiedKey === 'short' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              onClick={() => void copy('short', resumeCmd)}
+            >
+              {copiedKey === 'short' ? t.common.copied : R.copyResume}
+            </Button>
+          </div>
+        </div>
+      )}
+      {resumeFullCmd && !compact && (
+        <div className="space-y-1">
+          <div className="text-[11.5px] font-medium text-fg-3">{R.resumeOther}</div>
+          <div className="flex items-center gap-2">
+            <code className="min-w-0 flex-1 truncate rounded-lg border border-line bg-surface/80 px-2.5 py-1 font-mono text-[12px] text-fg-2">
+              {resumeFullCmd}
+            </code>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="shrink-0"
+              icon={copiedKey === 'full' ? <Check className="size-3.5 text-run" /> : <Copy className="size-3.5" />}
+              onClick={() => void copy('full', resumeFullCmd)}
+            >
+              {copiedKey === 'full' ? t.common.copied : t.common.copy}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// CommsRelayDrawer：通讯页右侧交班详情抽屉（R-426），查看定向交接单 H-x、新旧会话、上下文占用、三栏交接及 /resume 指引。
+export function CommsRelayDrawer({
+  code,
+  initial,
+  sessions,
+  now,
+  onClose,
+  onPickSession,
+}: {
+  code: string | null
+  initial?: CommsRelay
+  sessions: Map<string, CommsSess>
+  now: number
+  onClose: () => void
+  onPickSession: (k: string) => void
+}) {
+  const peek = usePeek(code, code)
+  const q = useCommsRelay(code)
+  const r = q.data?.relay ?? initial
+  const R = t.comms.relay
+
+  const titleNode = (
+    <span className="flex flex-wrap items-center gap-2">
+      <ArrowRightLeft className="size-4 text-accent" />
+      <span className="font-mono text-[16px] font-semibold text-fg">{r?.code ?? code ?? R.title}</span>
+      {r && (
+        <>
+          <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{R.status[r.status] ?? r.status}</Badge>
+          <Badge tone="accent">{R.seq(r.relay_seq)}</Badge>
+          {r.spawn_mode && <Badge tone="neutral">{R.mode[r.spawn_mode] ?? r.spawn_mode}</Badge>}
+        </>
+      )}
+    </span>
+  )
+
+  const subtitleNode = r ? (
+    <span className="tabular">
+      {absTime(r.created_at)}
+      {t.common.sep}
+      {relTime(r.created_at, now)}
+      {r.reason && R.reason[r.reason] ? `${t.common.sep}${R.reason[r.reason]}` : ''}
+    </span>
+  ) : undefined
+
+  const aside = peek.stack.length > 0 ? <RefPeek peek={peek} from="" mainLabel={r?.code ?? code ?? undefined} /> : undefined
+  const parts = r
+    ? ([
+        { key: 'doing', label: t.handoff.sections.doing, text: r.doing },
+        { key: 'agreements', label: t.handoff.sections.agreements, text: r.agreements },
+        { key: 'caveats', label: t.handoff.sections.caveats, text: r.caveats },
+      ] as const).filter((p) => (p.text ?? '').trim())
+    : []
+
+  return (
+    <PeekScope peek={peek}>
+      <Panel open={!!code} onClose={onClose} wide aside={aside} onAsideClose={peek.close} title={titleNode} subtitle={subtitleNode}>
+        {!r && q.isPending ? (
+          <div className="space-y-4">
+            <Skeleton className="h-28 rounded-xl" />
+            <Skeleton className="h-36 rounded-xl" />
+          </div>
+        ) : !r && q.isError ? (
+          <ErrorState error={q.error} onRetry={() => q.refetch()} />
+        ) : !r ? null : (
+          <div className="space-y-5" data-comms-relay-drawer={r.code}>
+            {/* 新旧会话对照与过户元数据 */}
+            <section className="space-y-3 rounded-xl border border-line bg-surface-2/50 p-3.5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <div className="text-[11.5px] font-medium text-fg-3">{R.from}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <PeerChip
+                      k={r.from.key}
+                      role={r.from.role}
+                      title={r.from.title}
+                      tool={r.from.tool}
+                      toolKey={r.from.tool_key}
+                      sessions={sessions}
+                      onPick={onPickSession}
+                      compact={false}
+                    />
+                  </div>
+                  <div className="text-[12px] text-fg-3">{[roleName(r.from.role) || t.comms.noRole, r.from.tool].filter(Boolean).join(t.common.sep)}</div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="text-[11.5px] font-medium text-fg-3">{R.to}</div>
+                  {r.to ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <PeerChip
+                          k={r.to.key || r.to_conv_id || r.code}
+                          role={r.to.role}
+                          title={r.to_title || r.to.title}
+                          tool={r.to.tool}
+                          toolKey={r.to.tool_key}
+                          sessions={sessions}
+                          onPick={r.to.key ? onPickSession : undefined}
+                          compact={false}
+                        />
+                        {r.to_short_id && <span className="font-mono text-[11.5px] text-fg-3">{r.to_short_id}</span>}
+                      </div>
+                      <div className="text-[12px] text-fg-3">{[roleName(r.to.role) || t.comms.noRole, r.to.tool].filter(Boolean).join(t.common.sep)}</div>
+                    </>
+                  ) : (
+                    <div className="text-[12.5px] text-fg-3">{R.waitingTarget}</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line/70 pt-3 text-[12.5px]">
+                {r.context_tokens > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-fg-3">{R.context}</span>
+                    <span className="font-medium text-fg tabular">
+                      {R.contextVal(wan(r.context_tokens), r.context_max > 0 ? wan(r.context_max) : undefined)}
+                    </span>
+                  </div>
+                )}
+                {r.keep_online_until && (
+                  <div className="flex items-center gap-1.5 text-accent">
+                    <Lock className="size-3.5" />
+                    <span>
+                      {R.keepOnline} · {deadlineTime(r.keep_online_until, now)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {(r.requirements ?? []).length > 0 && (
+                <div className="space-y-1.5 border-t border-line/70 pt-3">
+                  <div className="text-[11.5px] font-medium text-fg-3">{R.reqs}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(r.requirements ?? []).map((reqCode) => (
+                      <RefChip key={reqCode} code={reqCode} />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* D-5068 旧窗口防误关提示与一键复制 /resume 命令 */}
+            <RelayResumeGuide resumeCmd={r.resume_cmd} resumeFullCmd={r.resume_full_cmd} keepWindowTip={r.keep_window_tip} />
+
+            {/* 三栏交接内容 */}
+            {parts.length > 0 && (
+              <section className="space-y-2">
+                <h3 className="text-[12.5px] font-semibold text-fg-2">{R.handoffBody}</h3>
+                <div className="divide-y divide-line/70 overflow-hidden rounded-xl border border-line bg-surface">
+                  {parts.map((p) => (
+                    <div key={p.key} className="space-y-1 p-3.5">
+                      <div className="text-[11.5px] font-medium text-fg-3">{p.label}</div>
+                      <div className="text-[13.5px] leading-relaxed break-words whitespace-pre-wrap text-fg">
+                        <Linkify text={p.text ?? ''} flow />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </section>
             )}
           </div>

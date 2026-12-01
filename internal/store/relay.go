@@ -1,0 +1,672 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/roles"
+)
+
+// 定向交接单与自主换班接力（R-426）：支持轻接入（lite）、无身份与常驻/开发全身份。
+
+const (
+	RelayPending   = "pending"
+	RelayCompleted = "completed"
+	RelayExpired   = "expired"
+	RelayCanceled  = "canceled"
+
+	RelaySpawnAuto   = "auto"
+	RelaySpawnManual = "manual"
+)
+
+func relayCode(seq int) string { return fmt.Sprintf("H-%d", seq) }
+
+// RelayHandoff 是一份定向交接单（H-x）。
+type RelayHandoff struct {
+	ID              string     `json:"id"`
+	Code            string     `json:"code"`
+	ProjectID       string     `json:"project_id"`
+	FromSession     string     `json:"from_session"`
+	FromRole        string     `json:"from_role"`
+	FromName        string     `json:"from_name"`
+	FromNote        string     `json:"from_note"`
+	FromTitle       string     `json:"from_title"`
+	FromTool        string     `json:"from_tool"`
+	FromModel       string     `json:"from_model"`
+	Cwd             string     `json:"cwd"`
+	Requirements    []string   `json:"requirements"`
+	KeepOnlineUntil *time.Time `json:"keep_online_until,omitempty"`
+	Doing           string     `json:"doing"`
+	Agreements      string     `json:"agreements"`
+	Caveats         string     `json:"caveats"`
+	ContextTokens   int        `json:"context_tokens"`
+	ContextMax      int        `json:"context_max"`
+	RelaySeq        int        `json:"relay_seq"`
+	ChainRoot       string     `json:"chain_root"`
+	Reason          string     `json:"reason"`
+	SpawnMode       string     `json:"spawn_mode"`
+	ToSession       string     `json:"to_session,omitempty"`
+	ToTitle         string     `json:"to_title,omitempty"`
+	ToTool          string     `json:"to_tool,omitempty"`
+	ToConvID        string     `json:"to_conv_id,omitempty"`
+	Status          string     `json:"status" enum:"pending,completed,expired,canceled"`
+	CreatedAt       time.Time  `json:"created_at"`
+	ExpiresAt       time.Time  `json:"expires_at"`
+	CompletedAt     *time.Time `json:"completed_at,omitempty"`
+	CanceledAt      *time.Time `json:"canceled_at,omitempty"`
+}
+
+// RelayTransferResult 是完成接棒原子过户后的结果摘要。
+type RelayTransferResult struct {
+	Handoff       RelayHandoff
+	AlreadyTaken  bool
+	MovedPending  int
+	LinkedReqs    int
+	KeepOnlineSet bool
+	TransferredTo string
+}
+
+const relayCols = `id, seq, project_id, from_session, from_role, from_name, from_note, from_title, from_tool, from_model, cwd,
+	requirements_json, keep_online_until, doing, agreements, caveats, context_tokens, context_max, relay_seq, chain_root,
+	reason, spawn_mode, to_session, to_title, to_tool, to_conv_id, status, created_at, expires_at, completed_at, canceled_at`
+
+func scanRelay(row interface{ Scan(...any) error }) (RelayHandoff, error) {
+	var h RelayHandoff
+	var seq int
+	var reqJSON, keepUntil, created, expires, completed, canceled string
+	err := row.Scan(
+		&h.ID, &seq, &h.ProjectID, &h.FromSession, &h.FromRole, &h.FromName, &h.FromNote, &h.FromTitle,
+		&h.FromTool, &h.FromModel, &h.Cwd, &reqJSON, &keepUntil, &h.Doing, &h.Agreements, &h.Caveats,
+		&h.ContextTokens, &h.ContextMax, &h.RelaySeq, &h.ChainRoot, &h.Reason, &h.SpawnMode,
+		&h.ToSession, &h.ToTitle, &h.ToTool, &h.ToConvID, &h.Status, &created, &expires, &completed, &canceled,
+	)
+	if err != nil {
+		return h, err
+	}
+	h.Code = relayCode(seq)
+	h.Requirements = []string{}
+	if reqJSON != "" {
+		_ = json.Unmarshal([]byte(reqJSON), &h.Requirements)
+	}
+	opt := func(s string) *time.Time {
+		if s == "" {
+			return nil
+		}
+		v := parseTS(s)
+		return &v
+	}
+	h.KeepOnlineUntil = opt(keepUntil)
+	h.CreatedAt = parseTS(created)
+	h.ExpiresAt = parseTS(expires)
+	h.CompletedAt = opt(completed)
+	h.CanceledAt = opt(canceled)
+	return h, nil
+}
+
+// RelayChainInfo 返回 sessionKey 所在协作链的链根（首次交班的原会话键）以及下一次交班序号 #N。
+func (s *Store) RelayChainInfo(ctx context.Context, sessionKey string) (root string, nextSeq int, err error) {
+	var prevRoot string
+	var prevSeq int
+	err = s.db.QueryRowContext(ctx, `SELECT chain_root, relay_seq FROM relay_handoffs WHERE to_session = ? AND status = ? ORDER BY seq DESC LIMIT 1`,
+		sessionKey, RelayCompleted).Scan(&prevRoot, &prevSeq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sessionKey, 1, nil
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	if prevRoot == "" {
+		prevRoot = sessionKey
+	}
+	return prevRoot, prevSeq + 1, nil
+}
+
+// PendingRelayFrom 返回会话当前未过期的 pending 交接单；没有返回 ErrNotFound。
+func (s *Store) PendingRelayFrom(ctx context.Context, fromSession string, now time.Time) (RelayHandoff, error) {
+	h, err := scanRelay(s.db.QueryRowContext(ctx,
+		`SELECT `+relayCols+` FROM relay_handoffs WHERE from_session = ? AND status = ? AND expires_at > ? ORDER BY seq DESC LIMIT 1`,
+		fromSession, RelayPending, ts(now.UTC())))
+	if errors.Is(err, sql.ErrNoRows) {
+		return h, ErrNotFound
+	}
+	return h, err
+}
+
+// CreateRelayHandoff 创建定向交接单 H-x；若同会话已有未过期的 pending 交接单则幂等复用（并按需更新三栏内容），reused = true。
+func (s *Store) CreateRelayHandoff(ctx context.Context, in RelayHandoff, now time.Time) (out RelayHandoff, reused bool, err error) {
+	now = now.UTC()
+	if in.ExpiresAt.IsZero() {
+		in.ExpiresAt = now.Add(3 * time.Minute)
+	}
+	if in.Requirements == nil {
+		in.Requirements = []string{}
+	}
+	reqBytes, _ := json.Marshal(in.Requirements)
+	keepStr := ""
+	if in.KeepOnlineUntil != nil && !in.KeepOnlineUntil.IsZero() {
+		keepStr = ts(in.KeepOnlineUntil.UTC())
+	}
+
+	err = s.tx(ctx, func(t *sql.Tx) error {
+		// 先顺带把当前会话已过期的 pending 标为 expired，避免阻挡重开
+		_, _ = t.ExecContext(ctx, `UPDATE relay_handoffs SET status = ? WHERE from_session = ? AND status = ? AND expires_at <= ?`,
+			RelayExpired, in.FromSession, RelayPending, ts(now))
+
+		existing, err := scanRelay(t.QueryRowContext(ctx,
+			`SELECT `+relayCols+` FROM relay_handoffs WHERE from_session = ? AND status = ? AND expires_at > ? ORDER BY seq DESC LIMIT 1`,
+			in.FromSession, RelayPending, ts(now)))
+		if err == nil {
+			reused = true
+			doing, agreements, caveats := existing.Doing, existing.Agreements, existing.Caveats
+			if strings.TrimSpace(in.Doing) != "" {
+				doing = in.Doing
+			}
+			if strings.TrimSpace(in.Agreements) != "" {
+				agreements = in.Agreements
+			}
+			if strings.TrimSpace(in.Caveats) != "" {
+				caveats = in.Caveats
+			}
+			if doing != existing.Doing || agreements != existing.Agreements || caveats != existing.Caveats {
+				if _, err := t.ExecContext(ctx, `UPDATE relay_handoffs SET doing = ?, agreements = ?, caveats = ? WHERE id = ?`,
+					doing, agreements, caveats, existing.ID); err != nil {
+					return err
+				}
+				existing.Doing, existing.Agreements, existing.Caveats = doing, agreements, caveats
+			}
+			out = existing
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
+		var seq int
+		if err := t.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM relay_handoffs`).Scan(&seq); err != nil {
+			return err
+		}
+		id := protocol.NewID()
+		chainRoot := in.ChainRoot
+		if chainRoot == "" {
+			chainRoot = in.FromSession
+		}
+		relaySeq := in.RelaySeq
+		if relaySeq <= 0 {
+			relaySeq = 1
+		}
+		if _, err := t.ExecContext(ctx, `INSERT INTO relay_handoffs(
+			id, seq, project_id, from_session, from_role, from_name, from_note, from_title, from_tool, from_model, cwd,
+			requirements_json, keep_online_until, doing, agreements, caveats, context_tokens, context_max, relay_seq, chain_root,
+			reason, spawn_mode, status, created_at, expires_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, seq, in.ProjectID, in.FromSession, in.FromRole, in.FromName, in.FromNote, in.FromTitle, in.FromTool, in.FromModel, in.Cwd,
+			string(reqBytes), keepStr, in.Doing, in.Agreements, in.Caveats, in.ContextTokens, in.ContextMax, relaySeq, chainRoot,
+			in.Reason, in.SpawnMode, RelayPending, ts(now), ts(in.ExpiresAt.UTC())); err != nil {
+			return err
+		}
+		out, err = scanRelay(t.QueryRowContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE id = ?`, id))
+		return err
+	})
+	return out, reused, err
+}
+
+// GetRelayHandoff 按编号（H-x）或 ID 读取定向交接单。
+func (s *Store) GetRelayHandoff(ctx context.Context, ref string) (RelayHandoff, error) {
+	ref = strings.TrimSpace(ref)
+	var row *sql.Row
+	if seq, ok := parseRef(ref, "H"); ok {
+		row = s.db.QueryRowContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE seq = ?`, seq)
+	} else {
+		row = s.db.QueryRowContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE id = ?`, ref)
+	}
+	h, err := scanRelay(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return h, ErrNotFound
+	}
+	return h, err
+}
+
+// UpdateRelaySpawn 记录由 RelayDriver 自动拉起的新会话信息（或 manual 降级标记）。
+func (s *Store) UpdateRelaySpawn(ctx context.Context, ref, spawnMode, toConvID, toTitle, toTool string) (RelayHandoff, error) {
+	h, err := s.GetRelayHandoff(ctx, ref)
+	if err != nil {
+		return h, err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE relay_handoffs SET
+		spawn_mode = CASE WHEN ? <> '' THEN ? ELSE spawn_mode END,
+		to_conv_id = CASE WHEN ? <> '' THEN ? ELSE to_conv_id END,
+		to_title   = CASE WHEN ? <> '' THEN ? ELSE to_title END,
+		to_tool    = CASE WHEN ? <> '' THEN ? ELSE to_tool END
+		WHERE id = ?`,
+		spawnMode, spawnMode, toConvID, toConvID, toTitle, toTitle, toTool, toTool, h.ID)
+	if err != nil {
+		return h, err
+	}
+	return s.GetRelayHandoff(ctx, h.ID)
+}
+
+// CompleteRelayHandoff 事务原子过户定向交接单 H-x：
+//   - 身份（含 lite 与无身份）
+//   - 会话名与说明（原会话释出名称并标记 retired_at，防重名）
+//   - 锁定在线剩余时长（keep_online_until 过户给新会话并清除旧会话）
+//   - 关联需求（复制活跃关联至新会话）
+//   - 换班间隙发给旧会话的待送达消息与待答决策（MoveUndelivered + CloseDupBroadcasts）
+func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConvID, toTitle, toTool string, now time.Time) (RelayTransferResult, error) {
+	var res RelayTransferResult
+	now = now.UTC()
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		var row *sql.Row
+		if seq, ok := parseRef(strings.TrimSpace(ref), "H"); ok {
+			row = t.QueryRowContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE seq = ?`, seq)
+		} else {
+			row = t.QueryRowContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE id = ?`, strings.TrimSpace(ref))
+		}
+		h, err := scanRelay(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if h.Status == RelayCompleted && h.ToSession == toSession {
+			res.Handoff = h
+			res.AlreadyTaken = true
+			res.TransferredTo = toSession
+			return nil
+		}
+		if h.Status != RelayPending {
+			return fmt.Errorf("交接单 %s 当前状态为 %s，无法接班", h.Code, h.Status)
+		}
+		if !h.ExpiresAt.IsZero() && !now.Before(h.ExpiresAt) {
+			_, _ = t.ExecContext(ctx, `UPDATE relay_handoffs SET status = ? WHERE id = ?`, RelayExpired, h.ID)
+			return fmt.Errorf("交接单 %s 已超时失效", h.Code)
+		}
+		if h.FromSession == toSession {
+			return fmt.Errorf("不能由原会话 %s 自己接班", toSession)
+		}
+
+		// 读取旧会话实时状态（锁定在线可能在建单后被用户续期/取消）与新会话信息
+		var oldKeep sql.NullString
+		var oldRole, oldName, oldNote, oldProj string
+		if err := t.QueryRowContext(ctx, `SELECT project_id, role, name, note, keep_online_until FROM sessions WHERE key = ?`, h.FromSession).
+			Scan(&oldProj, &oldRole, &oldName, &oldNote, &oldKeep); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var newSessID, newTool, newTitle, newProj string
+		if err := t.QueryRowContext(ctx, `SELECT session_id, tool, title, project_id FROM sessions WHERE key = ?`, toSession).
+			Scan(&newSessID, &newTool, &newTitle, &newProj); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+
+		if toConvID == "" {
+			if h.ToConvID != "" {
+				toConvID = h.ToConvID
+			} else {
+				toConvID = newSessID
+			}
+		}
+		if toTool == "" {
+			if h.ToTool != "" {
+				toTool = h.ToTool
+			} else {
+				toTool = newTool
+			}
+		}
+		if toTitle == "" {
+			if h.ToTitle != "" {
+				toTitle = h.ToTitle
+			} else if newTitle != "" {
+				toTitle = newTitle
+			} else {
+				toTitle = toSession
+			}
+		}
+
+		// 确保新会话归属原项目
+		projID := h.ProjectID
+		if projID == "" {
+			projID = oldProj
+		}
+		if projID != "" && newProj == "" {
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET project_id = ? WHERE key = ?`, projID, toSession); err != nil {
+				return err
+			}
+		}
+
+		// 1. 过户身份（含 lite 与常驻身份）：唯一身份（pm/aide）在同项目内清掉其余占有者
+		role := h.FromRole
+		if role == "" {
+			role = oldRole
+		}
+		if role != "" {
+			if roles.Unique(role) && projID != "" {
+				if _, err := t.ExecContext(ctx, `UPDATE sessions SET role = '' WHERE project_id = ? AND role = ? AND key <> ?`, projID, role, toSession); err != nil {
+					return err
+				}
+			}
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET role = ?, retired_at = '', offline_at = '', stopped_at = '', idle_at = '', idle_wait_since = '' WHERE key = ?`, role, toSession); err != nil {
+				return err
+			}
+		} else {
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET retired_at = '', offline_at = '', stopped_at = '' WHERE key = ?`, toSession); err != nil {
+				return err
+			}
+		}
+
+		// 2. 过户会话名与说明（原会话释出原名并标已交接，防重名）
+		transferName := h.FromName
+		if transferName == "" {
+			transferName = oldName
+		}
+		transferNote := h.FromNote
+		if transferNote == "" {
+			transferNote = oldNote
+		}
+		// 先释出原会话名字、清掉原会话身份、标记已交接、清除锁定在线
+		if _, err := t.ExecContext(ctx, `UPDATE sessions SET role = '', name = '', retired_at = ?, keep_online_until = NULL WHERE key = ?`, ts(now), h.FromSession); err != nil {
+			return err
+		}
+		if transferName != "" {
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET name = ? WHERE key = ?`, transferName, toSession); err != nil {
+				return err
+			}
+		}
+		if transferNote != "" {
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET note = ? WHERE key = ?`, transferNote, toSession); err != nil {
+				return err
+			}
+		}
+
+		// 3. 过户锁定在线剩余截止时间
+		var keepUntil *time.Time
+		if oldKeep.Valid && oldKeep.String != "" {
+			if kt := parseTS(oldKeep.String); kt.After(now) {
+				keepUntil = &kt
+			}
+		}
+		if keepUntil == nil && h.KeepOnlineUntil != nil && h.KeepOnlineUntil.After(now) {
+			kt := *h.KeepOnlineUntil
+			keepUntil = &kt
+		}
+		if keepUntil != nil {
+			if _, err := t.ExecContext(ctx, `UPDATE sessions SET keep_online_until = ? WHERE key = ?`, ts(keepUntil.UTC()), toSession); err != nil {
+				return err
+			}
+			res.KeepOnlineSet = true
+		}
+
+		// 4. 过户活跃关联需求
+		reqIDs := map[string]bool{}
+		rows, err := t.QueryContext(ctx, `SELECT r.id FROM requirement_sessions rs JOIN requirements r ON r.id = rs.requirement_id WHERE rs.session_key = ? AND r.status NOT IN (?, ?)`,
+			h.FromSession, ReqDone, ReqShelved)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var rid string
+			if err := rows.Scan(&rid); err != nil {
+				rows.Close()
+				return err
+			}
+			reqIDs[rid] = true
+		}
+		rows.Close()
+		for _, refOrID := range h.Requirements {
+			if refOrID == "" {
+				continue
+			}
+			var rid, st string
+			if seq, ok := parseRef(refOrID, "R"); ok {
+				if err := t.QueryRowContext(ctx, `SELECT id, status FROM requirements WHERE seq = ?`, seq).Scan(&rid, &st); err == nil && st != ReqDone && st != ReqShelved {
+					reqIDs[rid] = true
+				}
+			} else {
+				if err := t.QueryRowContext(ctx, `SELECT id, status FROM requirements WHERE id = ?`, refOrID).Scan(&rid, &st); err == nil && st != ReqDone && st != ReqShelved {
+					reqIDs[rid] = true
+				}
+			}
+		}
+		for rid := range reqIDs {
+			r, err := t.ExecContext(ctx, `INSERT INTO requirement_sessions(requirement_id, session_key, linked_at) VALUES(?, ?, ?) ON CONFLICT DO NOTHING`, rid, toSession, ts(now))
+			if err != nil {
+				return err
+			}
+			if n, _ := r.RowsAffected(); n > 0 {
+				res.LinkedReqs++
+			}
+		}
+
+		// 5. 过户换班间隙发给旧会话的待送达消息与待答决策（排除 kind = role）
+		mv, err := t.ExecContext(ctx, `UPDATE decisions SET session_key = ? WHERE session_key = ? AND status IN (?, ?) AND kind <> ?`,
+			toSession, h.FromSession, DecAnswered, DecPending, KindRole)
+		if err != nil {
+			return err
+		}
+		moved, _ := mv.RowsAffected()
+		dup, err := t.ExecContext(ctx, `UPDATE decisions SET status = ?, close_reason = ? WHERE session_key = ? AND kind = ? AND broadcast_id <> '' AND status = ?
+			AND EXISTS (SELECT 1 FROM decisions y WHERE y.session_key = decisions.session_key AND y.broadcast_id = decisions.broadcast_id AND y.seq < decisions.seq)`,
+			DecClosed, "同一条广播已送给这个会话", toSession, KindTell, DecAnswered)
+		if err != nil {
+			return err
+		}
+		dupN, _ := dup.RowsAffected()
+		res.MovedPending = max(int(moved-dupN), 0)
+
+		// 6. 标记交接单完成
+		if _, err := t.ExecContext(ctx, `UPDATE relay_handoffs SET status = ?, to_session = ?, to_title = ?, to_tool = ?, to_conv_id = ?, completed_at = ? WHERE id = ?`,
+			RelayCompleted, toSession, toTitle, toTool, toConvID, ts(now), h.ID); err != nil {
+			return err
+		}
+		updated, err := scanRelay(t.QueryRowContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE id = ?`, h.ID))
+		if err != nil {
+			return err
+		}
+		res.Handoff = updated
+		res.TransferredTo = toSession
+		return nil
+	})
+	return res, err
+}
+
+// ExpirePendingRelays 把超时的 pending 交接单标为 expired 并返回它们（供 Hub 通知旧会话继续保持在线）。
+func (s *Store) ExpirePendingRelays(ctx context.Context, now time.Time) ([]RelayHandoff, error) {
+	now = now.UTC()
+	var expired []RelayHandoff
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		rows, err := t.QueryContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE status = ? AND expires_at <= ? ORDER BY seq`,
+			RelayPending, ts(now))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			h, err := scanRelay(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			expired = append(expired, h)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(expired) == 0 {
+			return nil
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE relay_handoffs SET status = ? WHERE status = ? AND expires_at <= ?`,
+			RelayExpired, RelayPending, ts(now)); err != nil {
+			return err
+		}
+		for i := range expired {
+			expired[i].Status = RelayExpired
+		}
+		return nil
+	})
+	return expired, err
+}
+
+// CancelRelayHandoff 取消一份 pending 交接单。
+func (s *Store) CancelRelayHandoff(ctx context.Context, ref string, now time.Time) (RelayHandoff, error) {
+	h, err := s.GetRelayHandoff(ctx, ref)
+	if err != nil {
+		return h, err
+	}
+	if h.Status != RelayPending {
+		return h, fmt.Errorf("交接单 %s 当前状态为 %s，无法取消", h.Code, h.Status)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE relay_handoffs SET status = ?, canceled_at = ? WHERE id = ?`,
+		RelayCanceled, ts(now.UTC()), h.ID); err != nil {
+		return h, err
+	}
+	return s.GetRelayHandoff(ctx, h.ID)
+}
+
+// CountRecentRelays 统计同一协作链 chainRoot 在 since 之后发起的交班次数（pending / completed），用于短时频次熔断。
+func (s *Store) CountRecentRelays(ctx context.Context, chainRoot string, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM relay_handoffs WHERE chain_root = ? AND created_at >= ? AND status IN (?, ?)`,
+		chainRoot, ts(since.UTC()), RelayPending, RelayCompleted).Scan(&n)
+	return n, err
+}
+
+// ResolveRelayTarget 顺着已完成交接单链解析旧会话键的最新接班会话键（支持多跳链式解析，防环）。
+// 未发生交班时返回空串。
+func (s *Store) ResolveRelayTarget(ctx context.Context, sessionKey string) (string, error) {
+	cur := strings.TrimSpace(sessionKey)
+	if cur == "" {
+		return "", nil
+	}
+	seen := map[string]bool{cur: true}
+	var target string
+	for hop := 0; hop < 20; hop++ {
+		var next string
+		err := s.db.QueryRowContext(ctx, `SELECT to_session FROM relay_handoffs WHERE from_session = ? AND status = ? AND to_session <> '' ORDER BY seq DESC LIMIT 1`,
+			cur, RelayCompleted).Scan(&next)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if next == "" || seen[next] {
+			break
+		}
+		seen[next] = true
+		cur = next
+		target = next
+	}
+	return target, nil
+}
+
+// ProjectRelays 列出项目在 [since, until) 之间的定向交接单（新的在前），供通讯页时间线展示。
+func (s *Store) ProjectRelays(ctx context.Context, projectID string, since, until time.Time, limit int) ([]RelayHandoff, error) {
+	q := `SELECT ` + relayCols + ` FROM relay_handoffs WHERE project_id = ? AND created_at >= ?`
+	args := []any{projectID, ts(since.UTC())}
+	if !until.IsZero() {
+		q += ` AND created_at < ?`
+		args = append(args, ts(until.UTC()))
+	}
+	q += ` ORDER BY seq DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RelayHandoff{}
+	for rows.Next() {
+		h, err := scanRelay(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// RelaysOfSession 列出会话作为交出方或接班方的定向交接单（新的在前，最多 10 条）。
+func (s *Store) RelaysOfSession(ctx context.Context, key string) ([]RelayHandoff, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE from_session = ? OR to_session = ? ORDER BY seq DESC LIMIT 10`, key, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RelayHandoff{}
+	for rows.Next() {
+		h, err := scanRelay(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// RecentPeerKeys 返回在 since 之后与 sessionKey 直接往来过团队消息（KindTell）的同项目会话键（去重）。
+func (s *Store) RecentPeerKeys(ctx context.Context, projectID, sessionKey string, since time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT peer FROM (
+			SELECT assigned_by AS peer FROM decisions WHERE project_id = ? AND kind = ? AND session_key = ? AND assigned_by <> '' AND created_at >= ?
+			UNION
+			SELECT session_key AS peer FROM decisions WHERE project_id = ? AND kind = ? AND assigned_by = ? AND session_key <> '' AND created_at >= ?
+		) WHERE peer <> ?`,
+		projectID, KindTell, sessionKey, ts(since.UTC()),
+		projectID, KindTell, sessionKey, ts(since.UTC()),
+		sessionKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// RecentPeerTells 返回与 sessionKey 往来的最近 limit 条团队消息（按时间升序，便于新会话接手时快速了解近期沟通）。
+func (s *Store) RecentPeerTells(ctx context.Context, sessionKey string, limit int) ([]Decision, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	q := decSelect + ` WHERE x.kind = ? AND (x.session_key = ? OR x.assigned_by = ?) AND x.assigned_by <> '' ORDER BY x.seq DESC LIMIT ?`
+	desc, err := s.queryDecs(ctx, q, KindTell, sessionKey, sessionKey, limit)
+	if err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(desc)-1; i < j; i, j = i+1, j-1 {
+		desc[i], desc[j] = desc[j], desc[i]
+	}
+	return desc, nil
+}
+
+// UpdateSessionContext 增量更新会话的实时上下文估算值与上下文窗口/模型（R-426）；返回是否有实际变动。
+func (s *Store) UpdateSessionContext(ctx context.Context, key string, used, window int, model string) (bool, error) {
+	if key == "" || used <= 0 {
+		return false, nil
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET
+		context_tokens = ?,
+		context_max = CASE WHEN ? > 0 THEN ? ELSE context_max END,
+		model = CASE WHEN ? <> '' THEN ? ELSE model END
+		WHERE key = ? AND (context_tokens <> ? OR (? > 0 AND context_max <> ?) OR (? <> '' AND model <> ?))`,
+		used, window, window, model, model, key, used, window, window, model, model)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}

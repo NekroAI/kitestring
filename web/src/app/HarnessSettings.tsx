@@ -8,19 +8,25 @@ import { t } from '../i18n'
 import {
   CACHE_HOLD_MAX,
   CACHE_HOLD_MIN,
+  CONTEXT_RELAY_MAX,
   HARNESS_SPECS,
   cacheHoldMapOf,
   extraCacheHoldTools,
+  isContextRelayDirty,
   isHarnessCardDirty,
   mergeCacheHolds,
+  mergeContextRelayPatch,
   mergeWaitMaxPatch,
+  serverContextRelayOf,
   serverWaitMaxOf,
   validateCacheHold,
+  validateContextRelay,
   validateWaitMax,
   type CacheHoldEntry,
   type HarnessSpec,
 } from '../lib/harness'
-import { Badge, Button, Card, ErrorState, Field, Input, Skeleton, Tip } from '../ui/base'
+import { cx, wan } from '../lib/util'
+import { Badge, Button, Card, ErrorState, Field, Input, Skeleton, Switch, Tip } from '../ui/base'
 import { ToolMark } from '../ui/marks'
 import { useBusy } from './actions'
 
@@ -305,6 +311,106 @@ function ExtraCacheHoldsCard({
   )
 }
 
+function ContextRelaySection({ spec, settings, saveSettings }: HarnessSectionContext) {
+  const [busy, wrap] = useBusy()
+  const C = t.settings.harness.contextRelay
+  const name = t.tool[spec.id] ?? spec.id
+  const server = serverContextRelayOf(spec, settings.context_relay_by_tool)
+
+  const [enabled, setEnabled] = useState(server.enabled)
+  const [warn, setWarn] = useState(String(server.warn))
+  const [advise, setAdvise] = useState(String(server.advise))
+  const [limit, setLimit] = useState(String(server.limit))
+
+  const serverSig = `${server.enabled ? 1 : 0}:${server.warn}:${server.advise}:${server.limit}`
+  useEffect(() => {
+    setEnabled(server.enabled)
+    setWarn(String(server.warn))
+    setAdvise(String(server.advise))
+    setLimit(String(server.limit))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverSig])
+
+  const draft = { enabled, warn, advise, limit }
+  const res = validateContextRelay(draft)
+  const dirty = isContextRelayDirty(draft, server)
+  const errText = !res.ok
+    ? res.code === 'positive'
+      ? C.errPositive
+      : res.code === 'max'
+        ? C.errMax(wan(CONTEXT_RELAY_MAX))
+        : C.errOrder
+    : ''
+
+  const save = () =>
+    wrap(async () => {
+      if (!res.ok || !dirty) return
+      await saveSettings({ context_relay_by_tool: mergeContextRelayPatch(settings.context_relay_by_tool, spec.id, res.value) })
+    })
+
+  const preview = (raw: string) => {
+    const n = Number(raw.trim())
+    return Number.isFinite(n) && n > 0 ? `${wan(n)} ${C.tokenUnit}` : C.tokenUnit
+  }
+
+  return (
+    <div className="space-y-3" data-context-relay={spec.id}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-[13.5px] font-semibold text-fg">{C.title}</h4>
+            <Badge tone={spec.capabilities.contextRelay.autoSpawn ? 'accent' : 'neutral'}>
+              {spec.capabilities.contextRelay.autoSpawn ? C.autoSpawn : C.manualOnly}
+            </Badge>
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-fg-3">{spec.capabilities.contextRelay.autoSpawn ? C.introAuto : C.introManual}</p>
+        </div>
+        <div className="shrink-0 pt-0.5">
+          <Switch checked={enabled} onChange={setEnabled} />
+        </div>
+      </div>
+
+      <div className={cx('grid grid-cols-1 gap-3 sm:grid-cols-3', !enabled && 'opacity-65')}>
+        {(
+          [
+            { key: 'warn', label: C.warn, val: warn, set: setWarn },
+            { key: 'advise', label: C.advise, val: advise, set: setAdvise },
+            { key: 'limit', label: C.limit, val: limit, set: setLimit },
+          ] as const
+        ).map((item) => (
+          <Field key={item.key} label={item.label} hint={<span className="tabular">{preview(item.val)}</span>}>
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={CONTEXT_RELAY_MAX}
+              step={10000}
+              aria-label={`${name} ${C.title} ${item.label}`}
+              value={item.val}
+              onChange={(e) => item.set(e.target.value)}
+              className="tabular"
+            />
+          </Field>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className={cx('text-xs', errText ? 'text-danger' : 'text-fg-3')}>{errText || C.hintOrder}</p>
+        <Button variant="primary" size="sm" loading={busy} disabled={!dirty || !res.ok} onClick={save}>
+          {t.common.save}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+const DEFAULT_HARNESS_EXTENSIONS: readonly HarnessExtension[] = [
+  {
+    id: 'context-relay',
+    render: (ctx) => <ContextRelaySection {...ctx} />,
+  },
+]
+
 export function HarnessSettings({
   saveSettings,
   extensions = [],
@@ -312,6 +418,7 @@ export function HarnessSettings({
   saveSettings: SaveSettingsFn
   extensions?: readonly HarnessExtension[]
 }) {
+  const allExtensions = [...DEFAULT_HARNESS_EXTENSIONS, ...extensions]
   const settingsQ = useSettings()
   const holdsQ = useCacheHolds()
 
@@ -353,7 +460,7 @@ export function HarnessSettings({
           existingHolds={existingHolds}
           serverCacheHold={holdMap[spec.id]}
           saveSettings={saveSettings}
-          extensions={extensions}
+          extensions={allExtensions}
         />
       ))}
       {extraTools.length > 0 && <ExtraCacheHoldsCard tools={extraTools} existingHolds={existingHolds} holdMap={holdMap} />}

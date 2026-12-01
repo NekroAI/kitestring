@@ -95,7 +95,7 @@ export function useSessionDetail(key: string | null) {
   return useQuery({
     queryKey: qk.session(key ?? ''),
     queryFn: () => unwrap(api.GET('/api/sessions/{key}', { params: { path: { key: key! } } })),
-    select: (d) => ({ session: normSession(d.session), events: d.events ?? [], lastReply: d.last_reply, handoffs: d.handoffs ?? [] }),
+    select: (d) => ({ session: normSession(d.session), events: d.events ?? [], lastReply: d.last_reply, handoffs: d.handoffs ?? [], relays: d.relays ?? [] }),
     enabled: !!key,
   })
 }
@@ -527,10 +527,21 @@ export function useCommsMessage(code: string | null) {
   })
 }
 
+// 单条定向交班记录详情（R-426）：抽屉打开时拉取完整三栏交接与 /resume 指引。
+export function useCommsRelay(code: string | null) {
+  return useQuery({
+    queryKey: ['decisions', 'comms-relay', code ?? ''],
+    queryFn: () => unwrap(api.GET('/api/comms/relays/{code}', { params: { path: { code: code! } } })),
+    enabled: !!code,
+    retry: false,
+  })
+}
+
 // 主题 → 需要失效的查询前缀。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
   sessions: [['sessions']],
   decisions: [['decisions'], ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets']],
+  comms: [['decisions']],
   grants: [['grants'], ['morning']],
   morning: [['morning']],
   away: [['away'], ['morning'], ['grants']],

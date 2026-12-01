@@ -1,0 +1,236 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/roles"
+)
+
+func TestRelayHandoffLifecycleAndAtomicTransfer(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	dev, err := st.CreateDevice(ctx, "mac", "tok-hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projID, err := st.ResolveProject(ctx, dev.ID, "/repo/kitestring", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := Project{ID: projID}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	oldKey := "agy:11111111-aaaa-bbbb-cccc-000000000001"
+	newKey := "agy:22222222-aaaa-bbbb-cccc-000000000002"
+	thirdKey := "agy:33333333-aaaa-bbbb-cccc-000000000003"
+	peerKey := "claude:peer-001"
+
+	for _, s := range []Session{
+		{Key: oldKey, Tool: protocol.ToolAgy, SessionID: "11111111-aaaa-bbbb-cccc-000000000001", DeviceID: dev.ID, ProjectID: proj.ID, Model: "gemini-4-neon-high", Cwd: "/repo/kitestring", State: StateParked, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: newKey, Tool: protocol.ToolAgy, SessionID: "22222222-aaaa-bbbb-cccc-000000000002", DeviceID: dev.ID, ProjectID: proj.ID, Model: "gemini-4-neon-high", Cwd: "/repo/kitestring", State: StateRunning, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: thirdKey, Tool: protocol.ToolAgy, SessionID: "33333333-aaaa-bbbb-cccc-000000000003", DeviceID: dev.ID, ProjectID: proj.ID, Model: "gemini-4-neon-high", Cwd: "/repo/kitestring", State: StateRunning, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: peerKey, Tool: protocol.ToolClaude, SessionID: "peer-001", DeviceID: dev.ID, ProjectID: proj.ID, Cwd: "/repo/kitestring", State: StateParked, StartedAt: now, StateSince: now, LastActiveAt: now},
+	} {
+		if err := st.SaveSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 轻接入 lite 身份 + 自定义名字/说明 + 锁定在线 + 关联需求 + 待送达消息
+	if _, err := st.SetRole(ctx, oldKey, roles.Lite); err != nil {
+		t.Fatal(err)
+	}
+	oldName, oldNote := "主线研发", "负责上下文接力"
+	if err := st.SetSessionName(ctx, oldKey, &oldName, &oldNote); err != nil {
+		t.Fatal(err)
+	}
+	keepUntil := now.Add(2 * time.Hour)
+	if err := st.SetKeepOnline(ctx, oldKey, &keepUntil); err != nil {
+		t.Fatal(err)
+	}
+	req, err := st.CreateRequirement(ctx, Requirement{ProjectID: proj.ID, Title: "上下文换班", Status: ReqInProgress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LinkSession(ctx, req.ID, oldKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateDecision(ctx, Decision{
+		Kind: KindTell, ProjectID: proj.ID, SessionKey: oldKey, AssignedBy: peerKey, Question: "团队消息", Answer: "同伴发来的待送达消息",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// UpdateSessionContext 实时上下文同步
+	changed, err := st.UpdateSessionContext(ctx, oldKey, 310_000, 1_000_000, "gemini-4-neon-high")
+	if err != nil || !changed {
+		t.Fatalf("expected UpdateSessionContext changed=true, got changed=%v err=%v", changed, err)
+	}
+	changed2, err := st.UpdateSessionContext(ctx, oldKey, 310_000, 1_000_000, "gemini-4-neon-high")
+	if err != nil || changed2 {
+		t.Fatalf("expected duplicate UpdateSessionContext changed=false, got changed=%v err=%v", changed2, err)
+	}
+
+	// 创建定向交接单 H-1
+	root, seq, err := st.RelayChainInfo(ctx, oldKey)
+	if err != nil || root != oldKey || seq != 1 {
+		t.Fatalf("RelayChainInfo got (%q, %d, %v)", root, seq, err)
+	}
+	hd, reused, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID:       proj.ID,
+		FromSession:     oldKey,
+		FromRole:        roles.Lite,
+		FromName:        oldName,
+		FromNote:        oldNote,
+		FromTitle:       oldName,
+		FromTool:        protocol.ToolAgy,
+		FromModel:       "gemini-4-neon-high",
+		Cwd:             "/repo/kitestring",
+		Requirements:    []string{req.Code},
+		KeepOnlineUntil: &keepUntil,
+		Doing:           "完成 R-426 后端与测试",
+		Agreements:      "保持旧窗口防误关提示",
+		Caveats:         "别删演示库",
+		ContextTokens:   310_000,
+		ContextMax:      1_000_000,
+		RelaySeq:        seq,
+		ChainRoot:       root,
+		Reason:          "context_advise",
+		ExpiresAt:       now.Add(3 * time.Minute),
+	}, now)
+	if err != nil || reused || hd.Code != "H-1" || hd.Status != RelayPending {
+		t.Fatalf("CreateRelayHandoff got (%+v, reused=%v, err=%v)", hd, reused, err)
+	}
+
+	// 同会话并发幂等：再次创建复用 H-1
+	hd2, reused2, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID: proj.ID, FromSession: oldKey, Doing: "更新后的 doing", ExpiresAt: now.Add(3 * time.Minute),
+	}, now.Add(5*time.Second))
+	if err != nil || !reused2 || hd2.Code != "H-1" || hd2.Doing != "更新后的 doing" {
+		t.Fatalf("expected idempotent reuse of H-1, got (%+v, reused=%v, err=%v)", hd2, reused2, err)
+	}
+
+	// 记录自动拉起元数据
+	hdSpawn, err := st.UpdateRelaySpawn(ctx, "H-1", RelaySpawnAuto, "22222222-aaaa-bbbb-cccc-000000000002", "主线研发 · 接班 #1", protocol.ToolAgy)
+	if err != nil || hdSpawn.SpawnMode != RelaySpawnAuto || hdSpawn.ToConvID != "22222222-aaaa-bbbb-cccc-000000000002" {
+		t.Fatalf("UpdateRelaySpawn failed: %+v err=%v", hdSpawn, err)
+	}
+
+	// 原子过户接棒
+	res, err := st.CompleteRelayHandoff(ctx, "H-1", newKey, "", "", protocol.ToolAgy, now.Add(20*time.Second))
+	if err != nil {
+		t.Fatalf("CompleteRelayHandoff failed: %v", err)
+	}
+	if res.AlreadyTaken || res.MovedPending != 1 || res.LinkedReqs != 1 || !res.KeepOnlineSet {
+		t.Fatalf("unexpected transfer result: %+v", res)
+	}
+	if res.Handoff.Status != RelayCompleted || res.Handoff.ToSession != newKey {
+		t.Fatalf("unexpected completed handoff: %+v", res.Handoff)
+	}
+
+	// 验证旧会话：身份清空、释出原名、已交接、锁定在线清除
+	oldSess, err := st.GetSession(ctx, oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldSess.Role != "" || oldSess.Name != "" || oldSess.RetiredAt == nil || oldSess.KeepOnlineUntil != nil {
+		t.Fatalf("old session not cleanly retired: role=%q name=%q retired=%v keep=%v", oldSess.Role, oldSess.Name, oldSess.RetiredAt, oldSess.KeepOnlineUntil)
+	}
+
+	// 验证新会话：接手 lite 身份、会话名、说明、锁定在线、关联需求、待送达消息
+	newSess, err := st.GetSession(ctx, newKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newSess.Role != roles.Lite || newSess.Name != oldName || newSess.Note != oldNote || newSess.KeepOnlineUntil == nil {
+		t.Fatalf("new session missing transferred state: role=%q name=%q note=%q keep=%v", newSess.Role, newSess.Name, newSess.Note, newSess.KeepOnlineUntil)
+	}
+	if len(newSess.Requirements) != 1 || newSess.Requirements[0].ID != req.ID {
+		t.Fatalf("new session missing linked requirement: %+v", newSess.Requirements)
+	}
+
+	// 幂等重复接棒
+	resAgain, err := st.CompleteRelayHandoff(ctx, "H-1", newKey, "", "", protocol.ToolAgy, now.Add(25*time.Second))
+	if err != nil || !resAgain.AlreadyTaken {
+		t.Fatalf("expected idempotent CompleteRelayHandoff, got %+v err=%v", resAgain, err)
+	}
+
+	// 第二跳交班（H-2: newKey -> thirdKey）验证链式重定向与序号 #2
+	root2, seq2, err := st.RelayChainInfo(ctx, newKey)
+	if err != nil || root2 != oldKey || seq2 != 2 {
+		t.Fatalf("expected chain root %q seq 2, got (%q, %d, %v)", oldKey, root2, seq2, err)
+	}
+	if _, _, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID: proj.ID, FromSession: newKey, FromRole: roles.Lite, FromName: oldName,
+		Doing: "第二跳", RelaySeq: seq2, ChainRoot: root2, ExpiresAt: now.Add(5 * time.Minute),
+	}, now.Add(30*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CompleteRelayHandoff(ctx, "H-2", thirdKey, "", "", protocol.ToolAgy, now.Add(40*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := st.ResolveRelayTarget(ctx, oldKey)
+	if err != nil || resolved != thirdKey {
+		t.Fatalf("expected chained redirect %q -> %q, got %q (err=%v)", oldKey, thirdKey, resolved, err)
+	}
+
+	// 熔断频次统计
+	cnt, err := st.CountRecentRelays(ctx, oldKey, now.Add(-15*time.Minute))
+	if err != nil || cnt != 2 {
+		t.Fatalf("expected 2 recent relays on chain, got %d (err=%v)", cnt, err)
+	}
+
+	// 近 24 小时互动同伴查询
+	peers, err := st.RecentPeerKeys(ctx, proj.ID, oldKey, now.Add(-24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 注意：原待送达消息已转给 newKey，但再写入一条已送达互动验证查询
+	if _, err := st.CreateDecision(ctx, Decision{
+		Kind: KindTell, ProjectID: proj.ID, SessionKey: peerKey, AssignedBy: oldKey, Question: "团队消息", Answer: "发给同伴",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	peers, err = st.RecentPeerKeys(ctx, proj.ID, oldKey, now.Add(-24*time.Hour))
+	if err != nil || len(peers) != 1 || peers[0] != peerKey {
+		t.Fatalf("expected recent peer [%s], got %v (err=%v)", peerKey, peers, err)
+	}
+}
+
+func TestExpirePendingRelays(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "exp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	hd, _, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID: "p1", FromSession: "agy:exp-1", Doing: "测试超时", ExpiresAt: now.Add(3 * time.Minute),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, err := st.ExpirePendingRelays(ctx, now.Add(2*time.Minute))
+	if err != nil || len(expired) != 0 {
+		t.Fatalf("should not expire early: %+v err=%v", expired, err)
+	}
+	expired, err = st.ExpirePendingRelays(ctx, now.Add(4*time.Minute))
+	if err != nil || len(expired) != 1 || expired[0].Code != hd.Code || expired[0].Status != RelayExpired {
+		t.Fatalf("expected 1 expired handoff, got %+v err=%v", expired, err)
+	}
+	got, err := st.GetRelayHandoff(ctx, hd.Code)
+	if err != nil || got.Status != RelayExpired {
+		t.Fatalf("expected persisted expired status, got %+v err=%v", got, err)
+	}
+}

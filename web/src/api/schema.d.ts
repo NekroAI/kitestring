@@ -462,6 +462,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/relay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发起自主换班定向交接单（H-x，R-426）：校验防早换班硬门禁、活跃子任务、同会话幂等与短时熔断 */
+        post: operations["agent-relay-create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/relay/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询定向交接单（H-x）当前状态（R-426） */
+        get: operations["agent-relay-get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/relay/{code}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消尚未被接班的定向交接单（H-x，R-426） */
+        post: operations["agent-relay-cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/relay/{code}/spawned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 回填 RelayDriver 自动拉起的新会话信息或 manual 降级标记（R-426） */
+        post: operations["agent-relay-spawned"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/relay/{code}/takeover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 认领定向交接单（H-x）并完成事务原子过户、旧会话退场通知与同伴 fyi 通告（R-426） */
+        post: operations["agent-relay-takeover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/requirements": {
         parameters: {
             query?: never;
@@ -1395,6 +1480,23 @@ export interface paths {
         };
         /** 所有项目里待送达的团队消息数（R-249，导航「通讯」旁的数字）；发给已结束 / 失联会话的不算。projects 按项目分开（R-288） */
         get: operations["get-comms-pending"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/comms/relays/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按编号（H-x）读取定向换班交接单详情（R-426） */
+        get: operations["get-comms-relay"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4859,6 +4961,8 @@ export interface components {
             offline: components["schemas"]["CommsMsg"][] | null;
             project_id: string;
             project_name: string;
+            /** @description 时间范围内的自主换班交接记录（H-x），新的在前（R-426） */
+            relays: components["schemas"]["CommsRelay"][] | null;
             /** @description 待命 → 运行中 → 空闲 → 已结束 */
             sessions: components["schemas"]["CommsSession"][] | null;
             /**
@@ -4914,6 +5018,70 @@ export interface components {
             count: number;
             name: string;
             project_id: string;
+        };
+        CommsRelay: {
+            /** @description 口头约定 */
+            agreements?: string;
+            /** @description 注意事项 */
+            caveats?: string;
+            /** @description 定向交接单编号（H-x） */
+            code: string;
+            /** Format: date-time */
+            completed_at?: string;
+            /**
+             * Format: int64
+             * @description 上下文窗口上限（未知时为 0）
+             */
+            context_max: number;
+            /**
+             * Format: int64
+             * @description 发起交班时的实测上下文 token 数
+             */
+            context_tokens: number;
+            /** Format: date-time */
+            created_at: string;
+            /** @description 做到一半的事 */
+            doing?: string;
+            /** Format: date-time */
+            expires_at?: string;
+            /** @description 原会话（交出方） */
+            from: components["schemas"]["CommsPeer"];
+            /**
+             * Format: date-time
+             * @description 随交接单过户的锁定在线截止时间
+             */
+            keep_online_until?: string;
+            /** @description 是否需要提示「请勿关闭原终端窗口」（Antigravity 后台接力） */
+            keep_window_tip?: boolean;
+            project_id: string;
+            /** @description 交班原因（如 context_warn / context_advise / context_limit / manual） */
+            reason?: string;
+            /**
+             * Format: int64
+             * @description 同一协作链的交班序号（#1 / #2 …）
+             */
+            relay_seq: number;
+            /** @description 随交接单过户的关联需求编号 */
+            requirements?: string[] | null;
+            /** @description Antigravity 本窗口一键切换命令：/resume <8位短ID> */
+            resume_cmd?: string;
+            /** @description Antigravity 另开窗口恢复命令：agy -r <完整ID> */
+            resume_full_cmd?: string;
+            /** @description 拉起方式：auto 自动拉起 / manual 手动接力 */
+            spawn_mode?: string;
+            /**
+             * @description pending 待接班 / completed 已接班 / expired 已超时 / canceled 已取消
+             * @enum {string}
+             */
+            status: "pending" | "completed" | "expired" | "canceled";
+            /** @description 新会话（接班方） */
+            to?: components["schemas"]["CommsPeer"];
+            /** @description 接班新会话的完整对话 ID */
+            to_conv_id?: string;
+            /** @description 接班新会话的前 8 位短 ID（供 /resume 使用） */
+            to_short_id?: string;
+            /** @description 接班新会话标题（如「会话名 · 接班 #1」） */
+            to_title?: string;
         };
         CommsSession: {
             client: string;
@@ -4973,6 +5141,25 @@ export interface components {
             wake_now: boolean;
             /** @description 能 / 不能立即送达的原因 */
             wake_why: string;
+        };
+        ContextRelayPolicy: {
+            /**
+             * Format: int64
+             * @description 建议线（token）：建议结束当前小步后尽快换班
+             */
+            advise: number;
+            /** @description 是否开启上下文分级提醒与自主换班 */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description 上限线（token）：强提示在稳妥点立即交班，仍不强杀正在执行的任务
+             */
+            limit: number;
+            /**
+             * Format: int64
+             * @description 预警线（token）：低于此值不提醒，且服务端硬拒绝自主换班
+             */
+            warn: number;
         };
         "Create-deviceRequest": {
             name: string;
@@ -6848,6 +7035,112 @@ export interface components {
             /** @description 附言 */
             note?: string;
         };
+        RelayCreateInBody: {
+            /** @description 口头约定：对话里交代、尚未落成记录的约定 */
+            agreements?: string;
+            /** @description 注意事项：坑、运行中的进程、别碰的东西 */
+            caveats?: string;
+            /** @description 做到一半的事：需求编号、做到哪、分支 / worktree */
+            doing?: string;
+            /** @description 人工显式强制换班：跳过低于预警线的硬门禁 */
+            force?: boolean;
+            /** @description 换班原因说明（可省略，默认按实测上下文档位自动填写） */
+            reason?: string;
+            session_key: string;
+            /**
+             * Format: int64
+             * @description 未接棒超时秒数，默认 180 秒（3 分钟）
+             */
+            ttl_seconds?: number;
+        };
+        RelayCreateOutBody: {
+            handoff: components["schemas"]["RelayHandoff"];
+            message: string;
+            /** @description 原会话精确模型 ID（用于新会话继承） */
+            model?: string;
+            /** @description 推荐给接班新会话设置的规范标题，如「会话名 · 接班 #1」 */
+            next_title: string;
+            /** @description 同会话已有未过期的 pending 交接单，已幂等复用，不重复拉起新会话 */
+            reused: boolean;
+            /** @description 新会话接班命令：ks takeover --handoff H-x */
+            takeover_cmd: string;
+            /** @description 供 RelayDriver 投递给新会话的接班首条 prompt */
+            takeover_prompt: string;
+        };
+        RelayGetOutBody: {
+            relay: components["schemas"]["CommsRelay"];
+        };
+        RelayHandoff: {
+            agreements: string;
+            /** Format: date-time */
+            canceled_at?: string;
+            caveats: string;
+            chain_root: string;
+            code: string;
+            /** Format: date-time */
+            completed_at?: string;
+            /** Format: int64 */
+            context_max: number;
+            /** Format: int64 */
+            context_tokens: number;
+            /** Format: date-time */
+            created_at: string;
+            cwd: string;
+            doing: string;
+            /** Format: date-time */
+            expires_at: string;
+            from_model: string;
+            from_name: string;
+            from_note: string;
+            from_role: string;
+            from_session: string;
+            from_title: string;
+            from_tool: string;
+            id: string;
+            /** Format: date-time */
+            keep_online_until?: string;
+            project_id: string;
+            reason: string;
+            /** Format: int64 */
+            relay_seq: number;
+            requirements: string[] | null;
+            spawn_mode: string;
+            /** @enum {string} */
+            status: "pending" | "completed" | "expired" | "canceled";
+            to_conv_id?: string;
+            to_session?: string;
+            to_title?: string;
+            to_tool?: string;
+        };
+        RelaySpawnedInBody: {
+            /** @description auto | manual */
+            spawn_mode?: string;
+            to_conv_id?: string;
+            to_title?: string;
+            to_tool?: string;
+        };
+        RelayTakeoverInBody: {
+            conv_id?: string;
+            session_key: string;
+            title?: string;
+            tool?: string;
+        };
+        RelayTakeoverOutBody: {
+            already_taken: boolean;
+            handoff: components["schemas"]["RelayHandoff"];
+            keep_online_set: boolean;
+            /** Format: int64 */
+            linked_reqs: number;
+            message: string;
+            /** Format: int64 */
+            moved_pending: number;
+            name?: string;
+            /** Format: int64 */
+            notified_peers: number;
+            /** @description 完整接班指引（身份提示词、接手概览、交接三栏、过户清单与近期同伴消息摘要） */
+            prompt: string;
+            role: string;
+        };
         Release: {
             /** Format: date-time */
             at: string;
@@ -7642,6 +7935,7 @@ export interface components {
             events: components["schemas"]["Event"][] | null;
             handoffs?: components["schemas"]["Handoff"][] | null;
             last_reply?: components["schemas"]["LastReply"];
+            relays?: components["schemas"]["CommsRelay"][] | null;
             session: components["schemas"]["Session"];
         };
         SessionObject: {
@@ -7683,6 +7977,10 @@ export interface components {
              * @description 建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万
              */
             compact_tokens?: number;
+            /** @description 按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 < warn < advise < limit */
+            context_relay_by_tool?: {
+                [key: string]: components["schemas"]["ContextRelayPolicy"];
+            };
             /**
              * Format: int64
              * @description PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30
@@ -7733,6 +8031,10 @@ export interface components {
              * @description 建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）
              */
             compact_tokens: number;
+            /** @description 按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 < warn < advise < limit */
+            context_relay_by_tool: {
+                [key: string]: components["schemas"]["ContextRelayPolicy"];
+            };
             /**
              * Format: int64
              * @description PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝
@@ -10032,6 +10334,171 @@ export interface operations {
             };
         };
     };
+    "agent-relay-create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayCreateInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayCreateOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-relay-get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayGetOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-relay-cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayGetOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-relay-spawned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelaySpawnedInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayGetOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-relay-takeover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayTakeoverInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayTakeoverOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "agent-list-requirements": {
         parameters: {
             query?: {
@@ -12017,6 +12484,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommsPendingOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-comms-relay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 交接单编号（如 H-1）或 ID */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayGetOutBody"];
                 };
             };
             /** @description Error */

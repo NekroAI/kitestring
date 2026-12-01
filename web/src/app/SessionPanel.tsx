@@ -8,13 +8,14 @@ import { t } from '../i18n'
 import { modelShort } from '../lib/model'
 import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/turns'
 import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
-import { Button, ErrorState, Skeleton, Tip } from '../ui/base'
+import { Badge, Button, ErrorState, Skeleton, Tip } from '../ui/base'
 import { Menu, Modal, Panel, type MenuItem } from '../ui/overlay'
 import { displayState, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions } from './actions'
 import { CtxRing, ctxLoad } from './assign'
 import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, keepOnlineActive, offlineOf, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { RelayResumeGuide, relayStatusTone, type CommsRelay } from './CommsDrawer'
 import { canMessage, MessageBox } from './messageBox'
 import { PeekScope, RefPeek, usePeek } from './peek'
 import { NewReqModal } from './requirements'
@@ -333,8 +334,40 @@ function InfoRow({ label, children, mono }: { label: string; children: ReactNode
   )
 }
 
+// SessionRelayBanner：会话面板顶部的换班接力关系条（R-426 / D-5068），展示新旧交班关系、防误关提示与一键复制 /resume 命令。
+function SessionRelayBanner({ s, relays }: { s: Session; relays: CommsRelay[] }) {
+  const R = t.comms.relay
+  const outRelay = relays.find((r) => r.from.key === s.key && (r.status === 'completed' || r.status === 'pending'))
+  const inRelay = !outRelay ? relays.find((r) => r.to?.key === s.key) : undefined
+  const active = outRelay ?? inRelay
+  if (!active) return null
+  const isOut = active.from.key === s.key
+  const targetTitle = active.to_title || active.to?.title || active.to_short_id || active.to?.key || R.waitingTarget
+  const fromTitle = active.from.title || active.from.key
+  const heading = isOut
+    ? active.status === 'completed'
+      ? R.handedTo(targetTitle)
+      : R.pendingTo(targetTitle)
+    : R.takenFrom(fromTitle)
+
+  return (
+    <div className="shrink-0 space-y-2 border-b border-line bg-surface-2/50 px-4 py-2.5 sm:px-5" data-session-relay-banner={active.code}>
+      <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+        <HandoffIcon className="size-3.5 shrink-0 text-accent" />
+        <span className="font-medium text-fg">{heading}</span>
+        <Badge tone={relayStatusTone[active.status] ?? 'neutral'}>{R.status[active.status] ?? active.status}</Badge>
+        <span className="font-mono text-[11.5px] text-fg-3">{active.code}</span>
+        {active.to_short_id && isOut && <span className="font-mono text-[11.5px] text-fg-3">· {active.to_short_id}</span>}
+      </div>
+      {isOut && (active.resume_cmd || active.resume_full_cmd) && (
+        <RelayResumeGuide resumeCmd={active.resume_cmd} resumeFullCmd={active.resume_full_cmd} keepWindowTip={active.keep_window_tip} compact />
+      )}
+    </div>
+  )
+}
+
 // SessionInfo：「会话信息」弹层——设备、工具、模型、上下文、权限、分支、目录、会话 ID、交接。
-function SessionInfo({ s, hs, open, onClose, now }: { s: Session; hs: Handoff[]; open: boolean; onClose: () => void; now: number }) {
+function SessionInfo({ s, hs, relays, open, onClose, now }: { s: Session; hs: Handoff[]; relays: CommsRelay[]; open: boolean; onClose: () => void; now: number }) {
   const c = ctxLoad(s)
   return (
     <Modal open={open} onClose={onClose} title={t.turns.info}>
@@ -371,6 +404,51 @@ function SessionInfo({ s, hs, open, onClose, now }: { s: Session; hs: Handoff[];
           </Button>
         </div>
       </dl>
+      {relays.length > 0 && (
+        <div className="mt-4 space-y-2.5">
+          <div className="text-xs text-fg-3">{t.comms.relay.sessionSection}</div>
+          {relays.slice(0, 3).map((r) => {
+            const R = t.comms.relay
+            const isOut = r.from.key === s.key
+            const label = isOut
+              ? r.status === 'completed'
+                ? R.handedTo(r.to_title || r.to?.title || r.to_short_id || R.waitingTarget)
+                : R.pendingTo(r.to_title || r.to?.title || R.waitingTarget)
+              : R.takenFrom(r.from.title || r.from.key)
+            return (
+              <div key={r.code} className="space-y-2.5 rounded-2xl border border-line bg-surface-2/40 p-3.5" data-session-relay-card={r.code}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <HandoffIcon className="size-4 shrink-0 text-accent" />
+                  <span className="min-w-0 flex-1 text-[13px] font-medium text-fg">{label}</span>
+                  <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{R.status[r.status] ?? r.status}</Badge>
+                  <span className="font-mono text-[11.5px] text-fg-3">{r.code}</span>
+                </div>
+                {isOut && (r.resume_cmd || r.resume_full_cmd) && (
+                  <RelayResumeGuide resumeCmd={r.resume_cmd} resumeFullCmd={r.resume_full_cmd} keepWindowTip={r.keep_window_tip} />
+                )}
+                {(r.doing || r.agreements || r.caveats) && (
+                  <dl className="space-y-1.5 text-[13px] leading-relaxed">
+                    {(
+                      [
+                        ['doing', r.doing],
+                        ['agreements', r.agreements],
+                        ['caveats', r.caveats],
+                      ] as const
+                    )
+                      .filter(([, v]) => (v ?? '').trim())
+                      .map(([k, v]) => (
+                        <div key={k}>
+                          <dt className="text-xs text-fg-3">{t.handoff.sections[k]}</dt>
+                          <dd className="break-words whitespace-pre-wrap text-fg-2">{v}</dd>
+                        </div>
+                      ))}
+                  </dl>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
       {hs.length > 0 && (
         <div className="mt-4 space-y-2">
           <div className="text-xs text-fg-3">{t.turns.handoffs}</div>
@@ -468,6 +546,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   useEffect(() => setKindSel(null), [sessionKey])
   const s: Session | undefined = q.data?.session
   const handoffs = (q.data?.handoffs ?? []) as Handoff[]
+  const relays = (q.data?.relays ?? []) as CommsRelay[]
   const requestHandoff = useRequestHandoff()
   const stop = useStopSession()
   const navigate = useNavigate()
@@ -544,6 +623,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
         ) : (
           <div className="flex min-h-0 flex-1 flex-col" data-session-panel>
             <Head s={s} hs={handoffs} running={displayState(s) === 'done' ? [] : (pages[0]?.running ?? [])} now={now} menu={menu} onClose={onClose} />
+            <SessionRelayBanner s={s} relays={relays} />
             <Index objs={objs} sel={sel} onPick={pick} />
             {sel && (
               <div className="flex shrink-0 items-center gap-1.5 border-b border-accent/20 bg-accent-soft/60 px-4 py-1.5 text-[12.5px] text-accent sm:px-5" data-filter>
@@ -576,7 +656,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
             ) : (
               <div className="shrink-0 border-t border-line px-5 py-3 text-center text-[12.5px] text-fg-3">{t.turns.phEnded}</div>
             )}
-            <SessionInfo s={s} hs={handoffs} open={info} onClose={() => setInfo(false)} now={now} />
+            <SessionInfo s={s} hs={handoffs} relays={relays} open={info} onClose={() => setInfo(false)} now={now} />
             <NewReqModal open={creating} onClose={() => setCreating(false)} defaultSession={s.key} />
           </div>
         )}

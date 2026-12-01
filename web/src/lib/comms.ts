@@ -1,7 +1,7 @@
 // 通讯页（R-249）的筛选：按会话、身份、需求、要动手 / 只告知 / 广播、没送到、关键词过滤消息；纸鸢提醒另由开关控制。
 
 export type CommsRange = 'h1' | 'h6' | 'today' | 'week'
-export type CommsKind = 'all' | 'action' | 'fyi' | 'cast'
+export type CommsKind = 'all' | 'action' | 'fyi' | 'cast' | 'relay'
 export type HarnessToolKey = 'claude' | 'codex' | 'agy' | 'dsh'
 
 export type CommsProjectLike = {
@@ -91,6 +91,7 @@ export const unsent = (m: CommsMsgLike) => rcpts(m).some((r) => r.status !== 'de
 const roleOf = (r: string | undefined) => r || 'none'
 
 export function matches(m: CommsMsgLike, f: CommsFilter): boolean {
+  if (f.kind === 'relay') return false
   if (f.session && !involves(m, f.session)) return false
   if (f.role && roleOf(m.from?.role) !== f.role && !rcpts(m).some((r) => roleOf(r.role) === f.role)) return false
   if (f.req && m.requirement !== f.req) return false
@@ -104,6 +105,53 @@ export function matches(m: CommsMsgLike, f: CommsFilter): boolean {
     if (!hay.includes(q)) return false
   }
   return true
+}
+
+export type CommsRelayLike = {
+  code: string
+  status: string
+  from: { key: string; role: string; title?: string }
+  to?: { key: string; role: string; title?: string } | null
+  to_title?: string
+  to_short_id?: string
+  doing?: string
+  agreements?: string
+  caveats?: string
+  requirements?: string[] | null
+  created_at: string
+}
+
+export function matchesRelay(r: CommsRelayLike, f: CommsFilter): boolean {
+  if (f.unsent) return false
+  if (f.kind !== 'all' && f.kind !== 'relay') return false
+  if (f.session && r.from.key !== f.session && r.to?.key !== f.session) return false
+  if (f.role && roleOf(r.from.role) !== f.role && roleOf(r.to?.role) !== f.role) return false
+  if (f.req && !(r.requirements ?? []).includes(f.req)) return false
+  const q = f.q.trim().toLowerCase()
+  if (q) {
+    const hay = [r.code, r.from.title, r.to?.title, r.to_title, r.to_short_id, r.doing, r.agreements, r.caveats, ...(r.requirements ?? [])]
+      .filter(Boolean)
+      .join('\n')
+      .toLowerCase()
+    if (!hay.includes(q)) return false
+  }
+  return true
+}
+
+export type CommsTimelineEntry<M extends { code: string; created_at: string }, R extends { code: string; created_at: string }> =
+  | { kind: 'msg'; key: string; at: number; msg: M }
+  | { kind: 'relay'; key: string; at: number; relay: R }
+
+export function mergeCommsTimeline<M extends { code: string; created_at: string }, R extends { code: string; created_at: string }>(
+  messages: readonly M[],
+  relays: readonly R[],
+): CommsTimelineEntry<M, R>[] {
+  const out: CommsTimelineEntry<M, R>[] = [
+    ...messages.map((msg) => ({ kind: 'msg' as const, key: `m:${msg.code}`, at: isoMs(msg.created_at), msg })),
+    ...relays.map((relay) => ({ kind: 'relay' as const, key: `r:${relay.code}`, at: isoMs(relay.created_at), relay })),
+  ]
+  out.sort((a, b) => b.at - a.at)
+  return out
 }
 
 // rangeStart：时间范围的起点（本地时间）。1 小时 / 6 小时按整分钟取，免得每次刷新都换一个查询。

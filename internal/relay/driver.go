@@ -1,0 +1,66 @@
+package relay
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
+)
+
+// SpawnRequest 描述 RelayDriver 自动拉起接班新会话所需的参数（R-426）。
+type SpawnRequest struct {
+	HandoffCode string
+	FromSession string
+	Title       string
+	Model       string
+	Cwd         string
+	Prompt      string
+	RelaySeq    int
+}
+
+// SpawnResult 描述 RelayDriver 拉起新会话的结果。
+// Supported 为 false 时表示该 Harness 或当前环境不支持自动拉起，调用方应优雅降级为手动接力提示。
+type SpawnResult struct {
+	Supported      bool
+	ConversationID string
+	Title          string
+	Tool           string
+	DegradedReason string
+}
+
+// Driver 是可插拔的 Harness 换班自动拉起驱动接口（R-426）。
+type Driver interface {
+	Tool() string
+	SupportsAutoSpawn() bool
+	Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error)
+}
+
+// FallbackDriver 用于暂不支持自动拉起的 Harness（如 claude / codex / dsh），预留扩展口并优雅降级。
+type FallbackDriver struct {
+	tool string
+}
+
+func (d FallbackDriver) Tool() string            { return d.tool }
+func (d FallbackDriver) SupportsAutoSpawn() bool { return false }
+
+func (d FallbackDriver) Spawn(_ context.Context, req SpawnRequest) (SpawnResult, error) {
+	name := d.tool
+	if name == "" {
+		name = "当前工具"
+	}
+	return SpawnResult{
+		Supported:      false,
+		Tool:           d.tool,
+		DegradedReason: fmt.Sprintf("%s 暂不支持自动拉起接班会话，已生成定向交接单 %s，请在新会话中运行 ks takeover --handoff %s 完成接力", name, req.HandoffCode, req.HandoffCode),
+	}, nil
+}
+
+// ForTool 返回指定 Harness 对应的 RelayDriver。当前首发支持 Antigravity（agy），其余返回优雅降级驱动。
+func ForTool(tool string) Driver {
+	t := strings.ToLower(strings.TrimSpace(tool))
+	if t == protocol.ToolAgy {
+		return &AgyDriver{}
+	}
+	return FallbackDriver{tool: t}
+}

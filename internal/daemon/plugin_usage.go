@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
 // handleUsage 接收插件直接上报的 token 用量（目前是 DSH）：没有 transcript 可读，
@@ -38,6 +40,11 @@ func (d *Daemon) handleUsage(w http.ResponseWriter, r *http.Request) {
 		if err := d.usage.record(in.SessionKey, in.AgentID, in.Model, at, in.Input, in.CacheWrite, in.CacheRead, in.Output, in.Requests); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if in.AgentID == "" {
+			if ctxUsed := in.Input + in.CacheRead + in.CacheWrite; ctxUsed > 0 {
+				d.usage.noteContext(protocol.SessionContext{Key: in.SessionKey, Used: int(ctxUsed), Model: in.Model})
+			}
 		}
 	}
 	d.wake()

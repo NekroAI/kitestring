@@ -101,7 +101,7 @@
     "asset.clearFilter", "asset.openOne", "asset.review.mode", "asset.review.exit", "asset.multi.enter", "asset.multi.exit", "asset.multi.clear", "asset.multi.pass", "asset.multi.back", "asset.multi.undo", "asset.multi.undoOk", "asset.reviewers.menu",
     "share.inbox.placeAsset", "share.inbox.takeVersion", "share.inbox.takeAttach", "share.inbox.asRework", "share.inbox.asNote", "guest.upload", "guest.download",
     "settings.prices.openUsage", "usage.pricingBtn", "usage.resetFilters", "usage.dim.showMore", "usage.pricing.syncNow", "usage.pricing.edit", "usage.pricing.fill", "usage.pricing.restore", "usage.pricing.addModel",
-    "comms.detail.copyBody", "comms.detail.rawShow", "comms.detail.rawHide"
+    "comms.detail.copyBody", "comms.detail.rawShow", "comms.detail.rawHide", "comms.relay.copyResume"
   ],
   "buttonMax": 6,
   "allow": [

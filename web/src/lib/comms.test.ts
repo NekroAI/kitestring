@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   involves,
   matches,
+  matchesRelay,
+  mergeCommsTimeline,
   peerToolKey,
   pickDefaultCommsProject,
   projectActivityTs,
@@ -12,6 +14,7 @@ import {
   type CommsFilter,
   type CommsMsgLike,
   type CommsProjectLike,
+  type CommsRelayLike,
 } from './comms.ts'
 
 const msg = (x: Partial<CommsMsgLike> = {}): CommsMsgLike => ({
@@ -94,4 +97,37 @@ test('会话标签 Harness 图标解析：覆盖在线会话、tool_key、会话
 
 test('按消息编号搜索命中（R-424）', () => {
   assert.equal(matches(msg({ code: 'D-5024' }), f({ q: 'd-5024' })), true)
+})
+
+test('通讯页交班记录筛选与时间线合并排序（R-426）', () => {
+  const relay: CommsRelayLike = {
+    code: 'H-1',
+    status: 'completed',
+    from: { key: 'agy:old-1', role: 'lite', title: '开发轻接入' },
+    to: { key: 'agy:new-1', role: 'lite', title: '开发轻接入 · 接班 #1' },
+    to_short_id: 'e5f6a7b8',
+    doing: '推进 R-426 上下文换班',
+    requirements: ['R-426'],
+    created_at: '2026-12-01T12:05:00Z',
+  }
+  const baseFilter: CommsFilter = { kind: 'all', unsent: false, q: '' }
+  assert.equal(matchesRelay(relay, baseFilter), true)
+  assert.equal(matchesRelay(relay, { ...baseFilter, kind: 'relay' }), true)
+  assert.equal(matchesRelay(relay, { ...baseFilter, kind: 'fyi' }), false)
+  assert.equal(matchesRelay(relay, { ...baseFilter, session: 'agy:new-1' }), true)
+  assert.equal(matchesRelay(relay, { ...baseFilter, req: 'R-426' }), true)
+  assert.equal(matchesRelay(relay, { ...baseFilter, q: 'e5f6a7b8' }), true)
+  assert.equal(matches(msg(), { ...baseFilter, kind: 'relay' }), false)
+
+  const timeline = mergeCommsTimeline(
+    [
+      { code: 'D-1', created_at: '2026-12-01T12:00:00Z' },
+      { code: 'D-2', created_at: '2026-12-01T12:10:00Z' },
+    ],
+    [relay],
+  )
+  assert.deepEqual(
+    timeline.map((x) => `${x.kind}:${x.kind === 'msg' ? x.msg.code : x.relay.code}`),
+    ['msg:D-2', 'relay:H-1', 'msg:D-1'],
+  )
 })

@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { ArrowRight, BellOff, ChevronDown, ChevronRight, Radio, Search, X } from 'lucide-react'
+import { ArrowRight, ArrowRightLeft, BellOff, ChevronDown, ChevronRight, Radio, Search, X } from 'lucide-react'
 import { useComms, useCommsPending, useProjects } from '../api/queries'
 import { t } from '../i18n'
-import { dayStart, matches, pickDefaultCommsProject, rangeStart, sortCommsProjects, type CommsFilter, type CommsKind, type CommsRange } from '../lib/comms'
-import { cx, duration, relTime, shortDuration, useDesktop, useNow, usePref } from '../lib/util'
-import { Button, Card, ErrorState, Input, PageHeader, Segmented, Skeleton, Tip } from '../ui/base'
+import { dayStart, matches, matchesRelay, mergeCommsTimeline, pickDefaultCommsProject, rangeStart, sortCommsProjects, type CommsFilter, type CommsKind, type CommsRange } from '../lib/comms'
+import { cx, duration, relTime, shortDuration, useDesktop, useNow, usePref, wan } from '../lib/util'
+import { Badge, Button, Card, ErrorState, Input, PageHeader, Segmented, Skeleton, Tip } from '../ui/base'
 import { Menu, type MenuItem } from '../ui/overlay'
 import { ToolMark } from '../ui/marks'
 import { RefChip } from '../ui/refmark'
 import { useFillHeight } from '../app/pool'
-import { CommsDrawer, PeerChip, commsDeliverTone, commsDotOf, commsStatusDot, type CommsMsg, type CommsRcpt, type CommsSess } from '../app/CommsDrawer'
+import { CommsDrawer, CommsRelayDrawer, PeerChip, commsDeliverTone, commsDotOf, commsStatusDot, relayStatusTone, type CommsMsg, type CommsRcpt, type CommsRelay, type CommsSess } from '../app/CommsDrawer'
 
 // 通讯页（R-249，D-1063 方案 B；R-424 全屏双栏独立滚动与消息详情抽屉）：左栏在线会话，右栏按时间列会话之间的消息和广播、送达状态。只看，不发。
 // 纸鸢自动发的提醒默认收起，开关上写条数；打开后按时间插回原位、灰显。
@@ -161,6 +161,76 @@ function Row({
   )
 }
 
+// RelayRow：通讯页时间线中的「交班」记录，固定两行高（原则第 3 条），点击右侧抽屉查看三栏交接与 /resume 指引。
+function RelayRow({
+  r,
+  now,
+  sessions,
+  onPick,
+  onOpen,
+  selected,
+}: {
+  r: CommsRelay
+  now: number
+  sessions: Map<string, Sess>
+  onPick: (k: string) => void
+  onOpen: (r: CommsRelay) => void
+  selected?: boolean
+}) {
+  const R = t.comms.relay
+  const preview = (r.doing || r.caveats || r.agreements || R.emptyDoing).trim()
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-selected={selected}
+      data-comms-relay={r.code}
+      onClick={() => onOpen(r)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onOpen(r)
+        }
+      }}
+      className={cx(
+        'flex h-[58px] min-w-0 cursor-pointer flex-col justify-center gap-1 overflow-hidden border-b border-line/70 px-3 text-left transition-colors outline-none last:border-b-0 focus-visible:bg-hover/70 sm:px-4',
+        selected ? 'bg-accent-soft/75 shadow-[inset_2px_0_0_var(--accent)]' : 'hover:bg-hover/55',
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[12px]">
+        <span className="w-10 shrink-0 text-fg-3 tabular sm:w-11">{when(r.created_at, now)}</span>
+        <span className="inline-flex h-[20px] shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 text-[11px] font-medium whitespace-nowrap text-accent">
+          <ArrowRightLeft className="size-3" />
+          {R.badge} #{r.relay_seq}
+        </span>
+        <PeerChip k={r.from.key} role={r.from.role} title={r.from.title} tool={r.from.tool} toolKey={r.from.tool_key} sessions={sessions} onPick={onPick} />
+        <ArrowRight className="size-3 shrink-0 text-fg-3" />
+        {r.to ? (
+          <PeerChip
+            k={r.to.key || r.to_conv_id || r.code}
+            role={r.to.role}
+            title={r.to_title || r.to.title}
+            tool={r.to.tool}
+            toolKey={r.to.tool_key}
+            sessions={sessions}
+            onPick={r.to.key ? onPick : undefined}
+          />
+        ) : (
+          <span className="truncate text-[11.5px] text-fg-3">{R.waitingTarget}</span>
+        )}
+        {r.context_tokens > 0 && <span className="hidden shrink-0 text-[11.5px] text-fg-3 tabular md:inline">{wan(r.context_tokens)}</span>}
+        <span className="ml-auto flex shrink-0 items-center gap-2 pl-1.5 sm:pl-2">
+          <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{R.status[r.status] ?? r.status}</Badge>
+          <span className="hidden font-mono text-[11px] text-fg-3 sm:inline">{r.code}</span>
+        </span>
+      </div>
+      <Tip content={<span className="whitespace-pre-wrap">{preview}</span>} truncated>
+        <div className="truncate pl-[2.875rem] text-[13.5px] text-fg sm:pl-[3.125rem]">{preview}</div>
+      </Tip>
+    </div>
+  )
+}
+
 function SessionItem({ s, now, active, onClick }: { s: Sess; now: number; active: boolean; onClick: () => void }) {
   const open = s.open ?? []
   return (
@@ -227,6 +297,7 @@ export default function CommsPage() {
   const project = params.get('project') || validPref || fallback
   const session = params.get('session') || ''
   const openMsgCode = params.get('msg') || null
+  const openRelayCode = params.get('relay') || null
   const [range, setRange] = usePref<CommsRange>('ks.comms.range', 'today')
   const [ended, setEnded] = useState(false)
   const [kind, setKind] = useState<CommsKind>('all')
@@ -256,14 +327,35 @@ export default function CommsPage() {
       n.delete('project')
       n.delete('session')
       n.delete('msg')
+      n.delete('relay')
       return n
     })
     setReq('')
   }
   const pickSession = (k: string) => setParam('session', k === session ? '' : k)
-  const openMsg = (m: Msg) => setParam('msg', m.code)
-  const selectMsgCode = (code: string) => setParam('msg', code)
+  const openMsg = (m: Msg) =>
+    setParams((p) => {
+      const n = new URLSearchParams(p)
+      n.delete('relay')
+      n.set('msg', m.code)
+      return n
+    })
+  const openRelay = (r: CommsRelay) =>
+    setParams((p) => {
+      const n = new URLSearchParams(p)
+      n.delete('msg')
+      n.set('relay', r.code)
+      return n
+    })
+  const selectMsgCode = (code: string) =>
+    setParams((p) => {
+      const n = new URLSearchParams(p)
+      n.delete('relay')
+      n.set('msg', code)
+      return n
+    })
   const closeMsg = () => setParam('msg', '')
+  const closeRelay = () => setParam('relay', '')
 
   // 从会话面板进来时带着 project：记住它，之后刷新也停在这个项目
   const fromLink = params.get('project')
@@ -302,6 +394,10 @@ export default function CommsPage() {
     () => (openMsgCode ? localAll.find((m) => m.code === openMsgCode || (m.codes ?? []).includes(openMsgCode)) : undefined),
     [openMsgCode, localAll],
   )
+  const selectedRelayInitial = useMemo(
+    () => (openRelayCode ? (d?.relays ?? []).find((r) => r.code === openRelayCode) : undefined),
+    [openRelayCode, d?.relays],
+  )
 
   const filter: CommsFilter = { session: session || undefined, role: role || undefined, req: req || undefined, kind, unsent: onlyUnsent, q }
   const waitingCodes = useMemo(() => new Set([...(d?.waiting ?? []), ...(d?.held ?? [])].map((m) => m.code)), [d?.waiting, d?.held])
@@ -309,6 +405,8 @@ export default function CommsPage() {
   const scoped = all.filter((m) => matches(m, filter))
   const sysCount = scoped.filter((m) => m.system).length
   const shown = scoped.filter((m) => showSys || !m.system)
+  const shownRelays = (d?.relays ?? []).filter((r) => matchesRelay(r, filter))
+  const timeline = mergeCommsTimeline(shown, shownRelays)
   const waiting = (d?.waiting ?? []).filter((m) => matches(m, { ...filter, unsent: false }))
   const held = (d?.held ?? []).filter((m) => matches(m, { ...filter, unsent: false }))
   const offline = (d?.offline ?? []).filter((m) => matches(m, { ...filter, unsent: false }))
@@ -419,7 +517,7 @@ export default function CommsPage() {
           {/* 右栏：消息流（桌面端筛选栏固定、消息区内部独立滚动） */}
           <section className={cx('flex min-w-0 flex-col', fillH && 'min-h-0 overflow-hidden')}>
             <div className="mb-2.5 flex shrink-0 flex-wrap items-center gap-1.5">
-              <Segmented size="sm" value={kind} onChange={setKind} options={(['all', 'action', 'fyi', 'cast'] as const).map((v) => ({ value: v, label: t.comms.kind[v] }))} />
+              <Segmented size="sm" value={kind} onChange={setKind} options={(['all', 'action', 'fyi', 'cast', 'relay'] as const).map((v) => ({ value: v, label: t.comms.kind[v] }))} />
               <Menu align="start" trigger={<button className={chipBtn(!!role)}>{role ? (role === 'none' ? t.comms.noRole : t.role[role]) : t.comms.role}<ChevronDown className="size-3.5" /></button>} items={roleItems} />
               <Menu align="start" width="min-w-[260px] max-w-[360px]" trigger={<button className={chipBtn(!!req)}>{req || t.comms.req}<ChevronDown className="size-3.5" /></button>} items={reqItems} />
               <button type="button" onClick={() => setOnlyUnsent(!onlyUnsent)} aria-pressed={onlyUnsent} className={chipBtn(onlyUnsent)}>
@@ -496,7 +594,7 @@ export default function CommsPage() {
               <Card className="overflow-hidden p-0">
                 <div className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[13px]">
                   <span className="font-semibold text-fg">{t.comms.rangeHead[range]}</span>
-                  <span className="text-fg-3">{t.comms.listHead(scoped.length - sysCount, sysCount, showSys)}</span>
+                  <span className="text-fg-3">{t.comms.listHead(scoped.length - sysCount + shownRelays.length, sysCount, showSys)}</span>
                   {filtered && (
                     <Button size="sm" variant="ghost" className="ml-auto h-7" onClick={clear}>
                       {t.comms.clear}
@@ -509,10 +607,24 @@ export default function CommsPage() {
                       <Skeleton key={i} className="h-10" />
                     ))}
                   </div>
-                ) : shown.length === 0 ? (
+                ) : timeline.length === 0 ? (
                   <div className="px-4 py-10 text-center text-sm text-fg-3">{filtered || sysCount ? t.comms.emptyFiltered : t.comms.empty}</div>
                 ) : (
-                  shown.map((m) => <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />)
+                  timeline.map((item) =>
+                    item.kind === 'relay' ? (
+                      <RelayRow
+                        key={item.key}
+                        r={item.relay}
+                        now={now}
+                        sessions={sessions}
+                        onPick={pickSession}
+                        onOpen={openRelay}
+                        selected={openRelayCode === item.relay.code}
+                      />
+                    ) : (
+                      <Row key={item.key} m={item.msg} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(item.msg)} />
+                    ),
+                  )
                 )}
                 {d?.truncated && <div className="border-t border-line px-4 py-2 text-xs text-fg-3">{t.comms.truncated}</div>}
               </Card>
@@ -529,6 +641,14 @@ export default function CommsPage() {
         now={now}
         onClose={closeMsg}
         onSelect={selectMsgCode}
+        onPickSession={pickSession}
+      />
+      <CommsRelayDrawer
+        code={openRelayCode}
+        initial={selectedRelayInitial}
+        sessions={sessions}
+        now={now}
+        onClose={closeRelay}
         onPickSession={pickSession}
       />
     </div>

@@ -213,6 +213,8 @@ const (
 type DeviceConfig struct {
 	// SendLastReply 为真时 daemon 在 Stop 事件中附带截断的最后回复，供 Hub 生成摘要（D3 / D7）。
 	SendLastReply bool `json:"send_last_reply"`
+	// ContextRelay 按 Harness 配置的 3 档上下文提醒与换班阈值（R-426）。
+	ContextRelay map[string]ContextRelayPolicy `json:"context_relay,omitempty"`
 }
 
 // Envelope 是 WebSocket 上的统一消息外壳。
@@ -235,9 +237,10 @@ type Envelope struct {
 	GitCheck    *GitCheck         `json:"git_check,omitempty"`
 	GitResult   *GitResult        `json:"git_result,omitempty"`
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
-	Batch string        `json:"batch,omitempty"`
-	Usage []UsageMinute `json:"usage,omitempty"`
-	Colds []ColdStart   `json:"colds,omitempty"`
+	Batch    string           `json:"batch,omitempty"`
+	Usage    []UsageMinute    `json:"usage,omitempty"`
+	Colds    []ColdStart      `json:"colds,omitempty"`
+	Contexts []SessionContext `json:"contexts,omitempty"` // 实时上下文估算值（R-426）
 	// 后台命令（R-208）：Batch 同上，Hub 存好后用 MsgShellsAck 回批次号
 	Shells []ShellCmd `json:"shells,omitempty"`
 }
