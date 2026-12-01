@@ -131,3 +131,33 @@ test('通讯页交班记录筛选与时间线合并排序（R-426）', () => {
     ['msg:D-2', 'relay:H-1', 'msg:D-1'],
   )
 })
+
+test('通讯页按无身份筛选不误命中 pending 交班单（R-427）', () => {
+  const baseFilter: CommsFilter = { kind: 'all', unsent: false, q: '' }
+  const pendingWithRole: CommsRelayLike = {
+    code: 'H-10',
+    status: 'pending',
+    from: { key: 'agy:pm-1', role: 'pm', title: '主调度' },
+    to: null,
+    created_at: '2026-12-01T12:15:00Z',
+  }
+  const pendingNoRole: CommsRelayLike = {
+    code: 'H-11',
+    status: 'pending',
+    from: { key: 'agy:anon-1', role: '', title: '临时会话' },
+    to: undefined,
+    created_at: '2026-12-01T12:16:00Z',
+  }
+  const completedToNoRole: CommsRelayLike = {
+    code: 'H-12',
+    status: 'completed',
+    from: { key: 'agy:pm-2', role: 'pm', title: '主调度' },
+    to: { key: 'agy:new-2', role: '', title: '新会话' },
+    created_at: '2026-12-01T12:17:00Z',
+  }
+
+  assert.equal(matchesRelay(pendingWithRole, { ...baseFilter, role: 'none' }), false)
+  assert.equal(matchesRelay(pendingWithRole, { ...baseFilter, role: 'pm' }), true)
+  assert.equal(matchesRelay(pendingNoRole, { ...baseFilter, role: 'none' }), true)
+  assert.equal(matchesRelay(completedToNoRole, { ...baseFilter, role: 'none' }), true)
+})

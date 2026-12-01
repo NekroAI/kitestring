@@ -17,7 +17,7 @@ import (
 
 const relayUsage = `用法：ks relay [--doing 做到一半的事] [--agreements 口头约定] [--caveats 注意事项] [--file 交接.json|交接.md|-] [--force]
 发起自主换班接力（定向交接单 H-x）：
-  1. 校验防早换班硬门禁（实测上下文须达到预警线，人工显式触发可加 --force）与活跃子任务；
+  1. 校验防早换班硬门禁（实测上下文须达到预警线）与活跃子任务（人工显式触发或确认残留子任务已结束可加 --force 跳过）；
   2. 创建或幂等复用定向交接单 H-x；
   3. Antigravity 下自动调用本地 ConversationService/CreateConversation 拉起新会话并投递接班 prompt（无 LS 或其他 Harness 优雅降级输出手动接力命令）；
   4. 旧会话继续保持在线等待接棒确认，新会话运行 ks takeover --handoff H-x 后原子过户并唤醒旧会话安全退场。`
@@ -31,12 +31,13 @@ type relayCreateResp struct {
 		Cwd         string `json:"cwd"`
 		RelaySeq    int    `json:"relay_seq"`
 	} `json:"handoff"`
-	Reused         bool   `json:"reused"`
-	NextTitle      string `json:"next_title"`
-	Model          string `json:"model"`
-	TakeoverCmd    string `json:"takeover_cmd"`
-	TakeoverPrompt string `json:"takeover_prompt"`
-	Message        string `json:"message"`
+	Reused         bool     `json:"reused"`
+	NextTitle      string   `json:"next_title"`
+	Model          string   `json:"model"`
+	TakeoverCmd    string   `json:"takeover_cmd"`
+	TakeoverPrompt string   `json:"takeover_prompt"`
+	SkippedAgents  []string `json:"skipped_agents"`
+	Message        string   `json:"message"`
 }
 
 type relayContextSyncResp struct {
@@ -52,7 +53,7 @@ func runRelay(args []string) error {
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	file := fs.String("file", "", "交接文件：JSON 或 markdown，- 表示从标准输入读")
-	force := fs.Bool("force", false, "人工显式强制换班：跳过低于预警线的硬门禁")
+	force := fs.Bool("force", false, "人工显式强制换班：跳过低于预警线的硬门禁与残留活跃子任务检查")
 	reason := fs.String("reason", "", "换班原因说明（可省略）")
 	noSpawn := fs.Bool("no-spawn", false, "只创建定向交接单 H-x，不自动拉起新会话")
 	var f handoffFields
@@ -121,6 +122,9 @@ func runRelay(args []string) error {
 		fmt.Printf("[Kitestring] 交接单 %s 已存在（幂等复用，不重复拉起新会话）。\n%s\n", code, created.Message)
 		return nil
 	}
+	if len(created.SkippedAgents) > 0 {
+		fmt.Printf("[Kitestring] 注意：已通过 --force 强制跳过 %d 个残留/活跃子任务检查（%s），请确认它们已结束或无需回收结果。\n", len(created.SkippedAgents), strings.Join(created.SkippedAgents, "、"))
+	}
 
 	tool := created.Handoff.FromTool
 	if tool == "" {
@@ -139,7 +143,7 @@ func runRelay(args []string) error {
 	// 3. 通过可插拔 RelayDriver 自动拉起新会话（不支持或无 LS 环境时优雅降级）
 	if *noSpawn {
 		reportRelaySpawn(code, "manual", "", created.NextTitle, tool)
-		fmt.Printf("[Kitestring] 已创建定向交接单 %s（未自动拉起）。\n请在新会话中运行：%s\n原会话请继续保持在线待命，等待新会话接棒确认后安全退场。\n", code, created.TakeoverCmd)
+		fmt.Printf("[Kitestring] 已创建定向交接单 %s（未自动拉起）。\n请在新会话中运行：%s\n原会话请继续保持在线，等待新会话接棒确认后安全退场。\n", code, created.TakeoverCmd)
 		return nil
 	}
 
@@ -179,7 +183,7 @@ func runRelay(args []string) error {
 	if reasonText == "" && spawnErr != nil {
 		reasonText = spawnErr.Error()
 	}
-	fmt.Printf("[Kitestring] 已创建定向交接单 %s（自动拉起已降级）。\n说明：%s\n接班命令：%s\n请继续保持当前会话在线待命，直到新会话接棒确认或超时失效。\n", code, reasonText, created.TakeoverCmd)
+	fmt.Printf("[Kitestring] 已创建定向交接单 %s（自动拉起已降级）。\n说明：%s\n接班命令：%s\n请继续保持当前会话在线，直到新会话接棒确认或超时失效。\n", code, reasonText, created.TakeoverCmd)
 	return nil
 }
 
@@ -194,10 +198,10 @@ func resolveRelaySession(flagVal string) string {
 }
 
 func syncLocalSessionContext(key string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var out relayContextSyncResp
-	if err := client.New(800*time.Millisecond).Do(ctx, "POST", "/context/sync?session="+url.QueryEscape(key), nil, &out); err != nil {
+	if err := client.New(3*time.Second).Do(ctx, "POST", "/context/sync?session="+url.QueryEscape(key), nil, &out); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(out.Model)

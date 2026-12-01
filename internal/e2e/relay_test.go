@@ -69,25 +69,33 @@ func TestContextRelayE2E(t *testing.T) {
 	}
 	e.call("POST", "/api/sessions/"+oldKey+"/keep-online", map[string]any{"minutes": 180}, nil)
 
-	// 1. 触发一次本地 context sync（160k < 240k）-> Hub 收到实时上下文，但硬门禁拒绝自主换班
-	if err := c.Do(ctx, "POST", "/context/sync?session="+url.QueryEscape(oldKey), nil, nil); err != nil {
+	// 1. 触发一次本地 context sync（160k < 240k）-> 同步确认写入 Hub，无需 waitFor 碰运气，硬门禁立刻拒绝自主换班（R-427）
+	var sync1 struct {
+		Used   int  `json:"used"`
+		Synced bool `json:"synced"`
+	}
+	if err := c.Do(ctx, "POST", "/context/sync?session="+url.QueryEscape(oldKey), nil, &sync1); err != nil {
 		t.Fatal(err)
 	}
-	e.waitFor("Hub 同步到 160k 上下文", func() bool {
-		return e.session(oldKey).ContextTokens == 160_000
-	})
+	if !sync1.Synced || sync1.Used != 160_000 || e.session(oldKey).ContextTokens != 160_000 {
+		t.Fatalf("期望 /context/sync 同步确认 160k 落库，sync=%+v hub=%d", sync1, e.session(oldKey).ContextTokens)
+	}
 	if err := c.Do(ctx, "POST", "/agent/relay", map[string]any{"session_key": oldKey, "doing": "过早换班"}, nil); err == nil || !strings.Contains(err.Error(), "240000") {
 		t.Fatalf("低于预警线应被硬门禁拒绝，收到：%v", err)
 	}
 
-	// 2. 上下文跨过建议线（310k）：同步后 hook 注入建议线提醒（第 2 级），同级去重，永不阻断
+	// 2. 上下文跨过建议线（310k）：同步确认写入 Hub 后无需 waitFor 立刻可过门禁；hook 注入第 2 级建议提醒且同级去重
 	appendAgyStep(2, 20_000, 280_000, 10_000) // 310k
-	if err := c.Do(ctx, "POST", "/context/sync?session="+url.QueryEscape(oldKey), nil, nil); err != nil {
+	var sync2 struct {
+		Used   int  `json:"used"`
+		Synced bool `json:"synced"`
+	}
+	if err := c.Do(ctx, "POST", "/context/sync?session="+url.QueryEscape(oldKey), nil, &sync2); err != nil {
 		t.Fatal(err)
 	}
-	e.waitFor("Hub 同步到 310k 上下文", func() bool {
-		return e.session(oldKey).ContextTokens == 310_000
-	})
+	if !sync2.Synced || sync2.Used != 310_000 || e.session(oldKey).ContextTokens != 310_000 {
+		t.Fatalf("期望 /context/sync 同步确认 310k 落库，sync=%+v hub=%d", sync2, e.session(oldKey).ContextTokens)
+	}
 	hookOut := hookAgy(t, "PostInvocation", map[string]any{"hookEventName": "PostInvocation", "conversationId": oldCID, "workspacePath": cwd})
 	if !strings.Contains(hookOut, "上下文换班建议") {
 		t.Fatalf("达到建议线应注入第 2 级提醒，收到：%s", hookOut)
@@ -96,6 +104,29 @@ func TestContextRelayE2E(t *testing.T) {
 	if strings.Contains(hookOut2, "上下文换班建议") {
 		t.Fatalf("同级提醒应去重，收到：%s", hookOut2)
 	}
+
+	// 2.5 模拟残留子任务拦截与 manage_subagents kill_all 收口恢复（R-427）
+	ghostCID := "99990000-aaaa-bbbb-cccc-000000000099"
+	hookAgy(t, "PostToolUse", map[string]any{
+		"hookEventName": "PostToolUse", "conversationId": oldCID, "workspacePath": cwd,
+		"tool_name":     "invoke_subagent",
+		"tool_input":    map[string]any{"Role": "幽灵排查子任务", "TypeName": "research"},
+		"tool_response": map[string]any{"conversationId": ghostCID},
+	})
+	e.waitFor("Hub 记录子任务运行中", func() bool {
+		return len(e.session(oldKey).Tasks) > 0
+	})
+	if err := c.Do(ctx, "POST", "/agent/relay", map[string]any{"session_key": oldKey, "doing": "应被子任务拦截"}, nil); err == nil || !strings.Contains(err.Error(), "子任务") {
+		t.Fatalf("活跃子任务应拦截普通交班，收到：%v", err)
+	}
+	hookAgy(t, "PostToolUse", map[string]any{
+		"hookEventName": "PostToolUse", "conversationId": oldCID, "workspacePath": cwd,
+		"tool_name":  "manage_subagents",
+		"tool_input": map[string]any{"Action": "kill_all"},
+	})
+	e.waitFor("manage_subagents kill_all 清空 Hub 子任务", func() bool {
+		return len(e.session(oldKey).Tasks) == 0
+	})
 
 	// 3. 发起定向交接单 H-1 成功
 	var created struct {

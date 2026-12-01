@@ -351,15 +351,11 @@ func TestRelayExpiryAndCircuitBreaker(t *testing.T) {
 
 	// 1. 超时自动失效兜底
 	mkSess("agy:exp-1")
-	out, err := h.createRelay(ctx, &relayCreateIn{Body: struct {
-		SessionKey string `json:"session_key" minLength:"1"`
-		Doing      string `json:"doing,omitempty" doc:"做到一半的事：需求编号、做到哪、分支 / worktree"`
-		Agreements string `json:"agreements,omitempty" doc:"口头约定：对话里交代、尚未落成记录的约定"`
-		Caveats    string `json:"caveats,omitempty" doc:"注意事项：坑、运行中的进程、别碰的东西"`
-		Force      bool   `json:"force,omitempty" doc:"人工显式强制换班：跳过低于预警线的硬门禁"`
-		Reason     string `json:"reason,omitempty" doc:"换班原因说明（可省略，默认按实测上下文档位自动填写）"`
-		TTLSeconds int    `json:"ttl_seconds,omitempty" minimum:"0" maximum:"3600" doc:"未接棒超时秒数，默认 180 秒（3 分钟）"`
-	}{SessionKey: "agy:exp-1", Doing: "超时测试", TTLSeconds: 5}})
+	inExp := &relayCreateIn{}
+	inExp.Body.SessionKey = "agy:exp-1"
+	inExp.Body.Doing = "超时测试"
+	inExp.Body.TTLSeconds = 5
+	out, err := h.createRelay(ctx, inExp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,5 +399,219 @@ func TestRelayExpiryAndCircuitBreaker(t *testing.T) {
 	in4.Body.Force = true
 	if _, err := h.createRelay(ctx, in4); err == nil || !strings.Contains(err.Error(), "熔断") {
 		t.Fatalf("expected circuit breaker error on hop %d, got %v", relayCircuitMax+1, err)
+	}
+
+	// 3. 连续超时（expired）交接单也计入 15 分钟熔断，防自动拉起反复刷窗（R-427 #8）
+	mkSess("agy:exp-cb")
+	for i := 0; i < relayCircuitMax; i++ {
+		in := &relayCreateIn{}
+		in.Body.SessionKey = "agy:exp-cb"
+		in.Body.Doing = "超时熔断测试"
+		in.Body.TTLSeconds = 1
+		if _, err := h.createRelay(ctx, in); err != nil {
+			t.Fatalf("exp circuit hop %d failed: %v", i, err)
+		}
+		h.expireRelays(ctx, time.Now().UTC().Add(5*time.Second))
+	}
+	inExpCB := &relayCreateIn{}
+	inExpCB.Body.SessionKey = "agy:exp-cb"
+	inExpCB.Body.Doing = "应被超时熔断拦下"
+	if _, err := h.createRelay(ctx, inExpCB); err == nil || !strings.Contains(err.Error(), "熔断") {
+		t.Fatalf("expected circuit breaker after %d expired relays, got %v", relayCircuitMax, err)
+	}
+}
+
+func TestNotifyRelayPeersFilteringAndChainedRedirect(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "peers.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+
+	dev, _ := st.CreateDevice(ctx, "mac", HashToken("tok"))
+	projID, _ := st.ResolveProject(ctx, dev.ID, "/repo/peers", nil)
+	now := time.Now().UTC()
+	past := now.Add(-5 * time.Minute)
+
+	oldKey := "agy:old-main"
+	newKey := "agy:new-main"
+	livePeer := "claude:live-peer"
+	retiredPeer1 := "agy:peer-ret-1"
+	retiredPeer2 := "agy:peer-ret-2"
+	peerLatest := "agy:peer-latest"
+	retiredDeadOld := "agy:peer-dead-old"
+	retiredDeadNew := "agy:peer-dead-new"
+	offlinePeer := "claude:offline-peer"
+	stoppedPeer := "claude:stopped-peer"
+	bgPeer := "claude:bg-peer"
+
+	for _, s := range []store.Session{
+		{Key: oldKey, Tool: protocol.ToolAgy, SessionID: "old-main", DeviceID: dev.ID, ProjectID: projID, State: store.StateParked, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: newKey, Tool: protocol.ToolAgy, SessionID: "new-main", DeviceID: dev.ID, ProjectID: projID, State: store.StateRunning, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: livePeer, Tool: protocol.ToolClaude, SessionID: "live-peer", DeviceID: dev.ID, ProjectID: projID, State: store.StateParked, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: retiredPeer1, Tool: protocol.ToolAgy, SessionID: "peer-ret-1", DeviceID: dev.ID, ProjectID: projID, State: store.StateIdle, RetiredAt: &past, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: retiredPeer2, Tool: protocol.ToolAgy, SessionID: "peer-ret-2", DeviceID: dev.ID, ProjectID: projID, State: store.StateIdle, RetiredAt: &past, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: peerLatest, Tool: protocol.ToolAgy, SessionID: "peer-latest", DeviceID: dev.ID, ProjectID: projID, State: store.StateParked, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: retiredDeadOld, Tool: protocol.ToolAgy, SessionID: "peer-dead-old", DeviceID: dev.ID, ProjectID: projID, State: store.StateIdle, RetiredAt: &past, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: retiredDeadNew, Tool: protocol.ToolAgy, SessionID: "peer-dead-new", DeviceID: dev.ID, ProjectID: projID, State: store.StateIdle, OfflineAt: &past, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: offlinePeer, Tool: protocol.ToolClaude, SessionID: "offline-peer", DeviceID: dev.ID, ProjectID: projID, State: store.StateIdle, OfflineAt: &past, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: stoppedPeer, Tool: protocol.ToolClaude, SessionID: "stopped-peer", DeviceID: dev.ID, ProjectID: projID, State: store.StateIdle, StoppedAt: &past, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: bgPeer, Tool: protocol.ToolClaude, SessionID: "bg-peer", DeviceID: dev.ID, ProjectID: projID, State: store.StateRunning, Background: true, StartedAt: now, StateSince: now, LastActiveAt: now},
+	} {
+		if err := st.SaveSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 建立同伴的两跳交班链：retiredPeer1 -> retiredPeer2 -> peerLatest，以及 retiredDeadOld -> retiredDeadNew（已下线）
+	linkRelay := func(from, to string) {
+		hd, _, err := st.CreateRelayHandoff(ctx, store.RelayHandoff{
+			ProjectID: projID, FromSession: from, Doing: "peer relay", ExpiresAt: now.Add(5 * time.Minute),
+		}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CompleteRelayHandoff(ctx, hd.Code, to, "", "", protocol.ToolAgy, now.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkRelay(retiredPeer1, retiredPeer2)
+	linkRelay(retiredPeer2, peerLatest)
+	linkRelay(retiredDeadOld, retiredDeadNew)
+	// 用 store API 写入 offline_at / stopped_at（SaveSession 不覆写这些列）
+	if _, err := st.SetOffline(ctx, retiredDeadNew, &past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetOffline(ctx, offlinePeer, &past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetStopped(ctx, stoppedPeer, past); err != nil {
+		t.Fatal(err)
+	}
+
+	oldSess, _ := st.GetSession(ctx, oldKey)
+	newSess, _ := st.GetSession(ctx, newKey)
+	hd := store.RelayHandoff{
+		Code: "H-99", ProjectID: projID, FromSession: oldKey, FromName: "主线", RelaySeq: 1, Doing: "测试同伴过滤",
+	}
+	// prePeers 同时包含 retiredPeer1 和 peerLatest 以验证去重
+	prePeers := []string{livePeer, retiredPeer1, peerLatest, retiredDeadOld, offlinePeer, stoppedPeer, bgPeer, oldKey, newKey}
+	sent := h.notifyRelayPeers(ctx, hd, oldSess, newSess, prePeers, now)
+	if sent != 2 {
+		t.Fatalf("expected exactly 2 notified peers (livePeer + deduped peerLatest), got %d", sent)
+	}
+
+	decs, err := st.ListDecisions(ctx, nil, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, d := range decs {
+		if d.Kind == store.KindTell && d.FYI {
+			got[d.SessionKey]++
+		}
+	}
+	if got[livePeer] != 1 || got[peerLatest] != 1 || len(got) != 2 {
+		t.Fatalf("unexpected notified peers map: %+v", got)
+	}
+}
+
+func TestCreateRelayTOCTOUAndForceSkipSubagentAndPrompt(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "toctou.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+
+	dev, _ := st.CreateDevice(ctx, "mac", HashToken("tok"))
+	projID, _ := st.ResolveProject(ctx, dev.ID, "/repo/toctou", nil)
+	now := time.Now().UTC()
+
+	key := "agy:11112222-3333-4444-5555-666677778888"
+	_ = st.SaveSession(ctx, store.Session{
+		Key: key, Tool: protocol.ToolAgy, SessionID: "11112222-3333-4444-5555-666677778888", DeviceID: dev.ID, ProjectID: projID,
+		State: store.StateParked, StartedAt: now, StateSince: now, LastActiveAt: now,
+	})
+	_, _ = st.UpdateSessionContext(ctx, key, 100_000, 1_000_000, "gemini-4-neon-high") // 低于预警线 240k
+
+	// 1. 创建一份已过期的 pending 记录，模拟并发过期/接棒间隙（R-427 #2）
+	_, _, err = st.CreateRelayHandoff(ctx, store.RelayHandoff{
+		ProjectID: projID, FromSession: key, FromRole: roles.Lite, Doing: "旧待接班",
+		ChainRoot: key, RelaySeq: 1, ExpiresAt: now.Add(-1 * time.Second),
+	}, now.Add(-2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 调用 createRelay（空内容）：原单已过期，UpdatePendingRelay 返回 ErrNotFound，必须回落走完空内容门禁（400）
+	emptyIn := &relayCreateIn{}
+	emptyIn.Body.SessionKey = key
+	if _, err := h.createRelay(ctx, emptyIn); err == nil || !strings.Contains(err.Error(), "交接内容为空") {
+		t.Fatalf("expected 400 empty content guard after pending expired, got %v", err)
+	}
+	// 调用 createRelay（有内容但低于预警线）：必须回落走防早换班硬门禁（409），不得偷偷新建残缺单
+	lowIn := &relayCreateIn{}
+	lowIn.Body.SessionKey = key
+	lowIn.Body.Doing = "低于阈值"
+	if _, err := h.createRelay(ctx, lowIn); err == nil || !strings.Contains(err.Error(), "240000") {
+		t.Fatalf("expected 409 hard gate after pending expired, got %v", err)
+	}
+	// 确认库里没有新增残缺的 pending 单
+	if list, err := st.RelaysOfSession(ctx, key); err != nil || len(list) != 1 {
+		t.Fatalf("expected no malformed handoff inserted, got len=%d err=%v", len(list), err)
+	}
+
+	// 2. 残留/活跃子任务拦截 + --force 跳过并明确提示（R-427 #4）
+	_, _ = st.UpdateSessionContext(ctx, key, 320_000, 1_000_000, "gemini-4-neon-high")
+	if sx, err := st.GetSession(ctx, key); err == nil {
+		sx.Tasks = []store.BgTask{
+			{ID: "ghost-1", Kind: "agent", Label: "R-426 Deep Acceptance Reviewer", StartedAt: now},
+			{ID: "sh-1", Kind: "shell", Label: "go test", StartedAt: now},
+		}
+		_ = st.SaveSession(ctx, sx)
+	}
+	blockIn := &relayCreateIn{}
+	blockIn.Body.SessionKey = key
+	blockIn.Body.Doing = "被幽灵子任务挡住"
+	if _, err := h.createRelay(ctx, blockIn); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("expected 409 subagent guard mentioning --force, got %v", err)
+	}
+	forceIn := &relayCreateIn{}
+	forceIn.Body.SessionKey = key
+	forceIn.Body.Doing = "强制跳过残留子任务"
+	forceIn.Body.Force = true
+	res, err := h.createRelay(ctx, forceIn)
+	if err != nil {
+		t.Fatalf("expected --force to bypass stale subagent guard, got %v", err)
+	}
+	if len(res.Body.SkippedAgents) != 1 || res.Body.SkippedAgents[0] != "R-426 Deep Acceptance Reviewer" {
+		t.Fatalf("expected skipped_agents populated, got %+v", res.Body.SkippedAgents)
+	}
+	if !strings.Contains(res.Body.Message, "强制跳过") || strings.Contains(res.Body.Message, "在线待命") {
+		t.Fatalf("unexpected force relay message: %q", res.Body.Message)
+	}
+
+	// 3. Antigravity 接班 prompt 含 BypassSandbox=true 沙箱提醒，非 agy 不含（R-427 #8）
+	if !strings.Contains(res.Body.TakeoverPrompt, "BypassSandbox=true") {
+		t.Fatalf("expected agy takeover prompt to include BypassSandbox=true reminder, got %q", res.Body.TakeoverPrompt)
+	}
+	claudePrompt := buildRelayTakeoverPrompt(store.RelayHandoff{Code: "H-2", FromTool: protocol.ToolClaude, FromSession: "claude:abc"}, "研发 · 接班 #1", "ks takeover --handoff H-2")
+	if strings.Contains(claudePrompt, "BypassSandbox=true") {
+		t.Fatalf("claude takeover prompt should not contain agy sandbox reminder: %q", claudePrompt)
+	}
+
+	// 4. Hub 收到 SubagentStop(AgentID="*") 清除所有子任务但保留 shell 任务（R-427 #4）
+	sx, _ := st.GetSession(ctx, key)
+	after := applyEvent(&sx, dev.ID, projID, protocol.Event{
+		Tool: protocol.ToolAgy, SessionID: sx.SessionID, Name: "SubagentStop", AgentID: "*", Time: now.Add(time.Second),
+	})
+	if after.Subagents != 0 || len(liveAgents(after)) != 0 {
+		t.Fatalf("expected wildcard SubagentStop to clear all agent tasks, got subagents=%d live=%v", after.Subagents, liveAgents(after))
+	}
+	if len(after.Tasks) != 1 || after.Tasks[0].Kind != "shell" {
+		t.Fatalf("expected shell tasks preserved after wildcard SubagentStop, got %+v", after.Tasks)
 	}
 }

@@ -86,14 +86,23 @@ type usageScanner struct {
 	mains      map[string]time.Time      // Claude 主会话记录 → 最近一次看到它变化（据此决定还列不列子任务目录）
 	codexMains map[string]time.Time      // Codex 主会话记录 → 最近一次看到它变化（据此发现同会话派生的子任务 rollout）
 	codexMeta  map[string]codexMetaProbe // 已探测过的 Codex rollout 首行缓存（避免反复读无关文件）
-	batches    map[string][]usageSent
-	pendingCtx map[string]protocol.SessionContext // 实时上下文估算值变动队列（R-426），随 MsgUsage 同步给 Hub
-	seq        int64
-	sentAt     time.Time
+	batches     map[string][]usageSent
+	pendingCtx  map[string]ctxPending   // 待发送的实时上下文估算值（与 u.batches 解耦，R-427）
+	ctxBatches  map[string][]ctxPending // 已发出、等待 Hub MsgUsageAck 的上下文批次
+	ctxVer      map[string]int64        // 每个会话最新上下文版本号（防止旧批次超时覆盖新值）
+	ctxAckedVer map[string]int64        // Hub 已确认落盘的上下文版本号
+	seq         int64
+	sentAt      time.Time
+	ctxSentAt   time.Time
 	// onLine：Claude Code 记录的每一行也给后台命令（R-208）看一眼（结束通知、后台任务编号）
 	onLine func(key, agent string, line []byte, cut time.Time)
 	// onContext：主会话 transcript 扫到新的上下文估算值时实时通知 daemon（R-426）
 	onContext func(sc protocol.SessionContext)
+}
+
+type ctxPending struct {
+	sc  protocol.SessionContext
+	ver int64
 }
 
 type usageSent struct {
@@ -119,14 +128,17 @@ func openUsage(db *sql.DB) (*usageScanner, error) {
 		return nil, err
 	}
 	u := &usageScanner{
-		db:         db,
-		now:        time.Now,
-		files:      map[string]*usageFile{},
-		mains:      map[string]time.Time{},
-		codexMains: map[string]time.Time{},
-		codexMeta:  map[string]codexMetaProbe{},
-		batches:    map[string][]usageSent{},
-		pendingCtx: map[string]protocol.SessionContext{},
+		db:          db,
+		now:         time.Now,
+		files:       map[string]*usageFile{},
+		mains:       map[string]time.Time{},
+		codexMains:  map[string]time.Time{},
+		codexMeta:   map[string]codexMetaProbe{},
+		batches:     map[string][]usageSent{},
+		pendingCtx:  map[string]ctxPending{},
+		ctxBatches:  map[string][]ctxPending{},
+		ctxVer:      map[string]int64{},
+		ctxAckedVer: map[string]int64{},
 	}
 	rows, err := db.Query(`SELECT path, session_key, agent_id, kind, offset, state FROM usage_files`)
 	if err != nil {
@@ -862,59 +874,97 @@ func (u *usageScanner) prune() {
 	}
 }
 
-// pending 取一批还没发出（或发出后又变了）的分钟和冷启动，组成一条消息；没有要发的返回 false。
-// 上一批发出后 usageAckWait 内没收到回执就不再取（等回执或超时重发）。
+func (u *usageScanner) requeueCtxLocked(items []ctxPending) {
+	if u.pendingCtx == nil {
+		u.pendingCtx = map[string]ctxPending{}
+	}
+	for _, item := range items {
+		if item.ver <= u.ctxAckedVer[item.sc.Key] {
+			continue
+		}
+		if curVer := u.ctxVer[item.sc.Key]; curVer > 0 && item.ver < curVer {
+			continue
+		}
+		if cur, ok := u.pendingCtx[item.sc.Key]; ok && cur.ver >= item.ver {
+			continue
+		}
+		u.pendingCtx[item.sc.Key] = item
+	}
+}
+
+// pending 取一批还没发出（或发出后又变了）的分钟、冷启动与实时上下文，组成一条消息；没有要发的返回 false。
+// 分钟/冷启动在上一批 usageAckWait 内没收到回执时不重取；实时上下文与 u.batches 解耦，不被用量批次阻塞，且未获回执/超时/失败时自动重试（R-427）。
 func (u *usageScanner) pending() (protocol.Envelope, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	now := u.now()
-	if len(u.batches) > 0 && now.Sub(u.sentAt) < usageAckWait {
-		return protocol.Envelope{}, false
-	}
-	u.batches = map[string][]usageSent{}
 	env := protocol.Envelope{Type: protocol.MsgUsage, Usage: []protocol.UsageMinute{}, Colds: []protocol.ColdStart{}}
 	var sent []usageSent
-	rows, err := u.db.Query(`SELECT session_key, agent_id, model, minute, inp, cw, cw1h, cr, out, n, ver FROM usage_minutes WHERE sent < ver ORDER BY minute LIMIT ?`, usageBatch)
-	if err != nil {
-		return env, false
-	}
-	for rows.Next() {
-		var m protocol.UsageMinute
-		var ver int64
-		if rows.Scan(&m.Key, &m.Agent, &m.Model, &m.Minute, &m.Input, &m.CacheW, &m.CacheW1h, &m.CacheR, &m.Output, &m.Requests, &ver) == nil {
-			env.Usage = append(env.Usage, m)
-			sent = append(sent, usageSent{key: m.Key, agent: m.Agent, model: m.Model, minute: m.Minute, ver: ver})
+
+	usageBlocked := len(u.batches) > 0 && now.Sub(u.sentAt) < usageAckWait
+	if !usageBlocked {
+		u.batches = map[string][]usageSent{}
+		rows, err := u.db.Query(`SELECT session_key, agent_id, model, minute, inp, cw, cw1h, cr, out, n, ver FROM usage_minutes WHERE sent < ver ORDER BY minute LIMIT ?`, usageBatch)
+		if err == nil {
+			for rows.Next() {
+				var m protocol.UsageMinute
+				var ver int64
+				if rows.Scan(&m.Key, &m.Agent, &m.Model, &m.Minute, &m.Input, &m.CacheW, &m.CacheW1h, &m.CacheR, &m.Output, &m.Requests, &ver) == nil {
+					env.Usage = append(env.Usage, m)
+					sent = append(sent, usageSent{key: m.Key, agent: m.Agent, model: m.Model, minute: m.Minute, ver: ver})
+				}
+			}
+			rows.Close()
+		}
+		crows, err := u.db.Query(`SELECT session_key, agent_id, at_ms, model, tokens, cause, idle_min, prev_model FROM usage_colds WHERE sent = 0 ORDER BY at_ms LIMIT ?`, usageBatch)
+		if err == nil {
+			for crows.Next() {
+				var c protocol.ColdStart
+				if crows.Scan(&c.Key, &c.Agent, &c.At, &c.Model, &c.Tokens, &c.Cause, &c.IdleMin, &c.PrevModel) == nil {
+					env.Colds = append(env.Colds, c)
+					sent = append(sent, usageSent{key: c.Key, agent: c.Agent, cold: true, at: c.At})
+				}
+			}
+			crows.Close()
 		}
 	}
-	rows.Close()
-	crows, err := u.db.Query(`SELECT session_key, agent_id, at_ms, model, tokens, cause, idle_min, prev_model FROM usage_colds WHERE sent = 0 ORDER BY at_ms LIMIT ?`, usageBatch)
-	if err != nil {
-		return env, false
-	}
-	for crows.Next() {
-		var c protocol.ColdStart
-		if crows.Scan(&c.Key, &c.Agent, &c.At, &c.Model, &c.Tokens, &c.Cause, &c.IdleMin, &c.PrevModel) == nil {
-			env.Colds = append(env.Colds, c)
-			sent = append(sent, usageSent{key: c.Key, agent: c.Agent, cold: true, at: c.At})
+
+	// 实时上下文：先回收超时未获回执的上下文批次，再独立于 u.batches 组装发送
+	if len(u.ctxBatches) > 0 && now.Sub(u.ctxSentAt) >= usageAckWait {
+		for _, items := range u.ctxBatches {
+			u.requeueCtxLocked(items)
 		}
+		u.ctxBatches = map[string][]ctxPending{}
 	}
-	crows.Close()
+	var ctxItems []ctxPending
 	if len(u.pendingCtx) > 0 {
-		env.Contexts = make([]protocol.SessionContext, 0, len(u.pendingCtx))
-		for _, sc := range u.pendingCtx {
-			env.Contexts = append(env.Contexts, sc)
+		ctxItems = make([]ctxPending, 0, len(u.pendingCtx))
+		for _, item := range u.pendingCtx {
+			ctxItems = append(ctxItems, item)
 		}
-		sort.Slice(env.Contexts, func(i, j int) bool { return env.Contexts[i].Key < env.Contexts[j].Key })
-		u.pendingCtx = map[string]protocol.SessionContext{}
+		sort.Slice(ctxItems, func(i, j int) bool { return ctxItems[i].sc.Key < ctxItems[j].sc.Key })
+		env.Contexts = make([]protocol.SessionContext, len(ctxItems))
+		for i, item := range ctxItems {
+			env.Contexts[i] = item.sc
+		}
+		u.pendingCtx = map[string]ctxPending{}
 	}
-	if len(sent) == 0 && len(env.Contexts) == 0 {
+
+	if len(sent) == 0 && len(ctxItems) == 0 {
 		return env, false
 	}
+	u.seq++
+	env.Batch = fmt.Sprintf("u%d-%d", now.UnixNano(), u.seq)
 	if len(sent) > 0 {
-		u.seq++
-		env.Batch = fmt.Sprintf("u%d-%d", now.UnixNano(), u.seq)
 		u.batches[env.Batch] = sent
 		u.sentAt = now
+	}
+	if len(ctxItems) > 0 {
+		if u.ctxBatches == nil {
+			u.ctxBatches = map[string][]ctxPending{}
+		}
+		u.ctxBatches[env.Batch] = ctxItems
+		u.ctxSentAt = now
 	}
 	return env, true
 }
@@ -926,14 +976,50 @@ func (u *usageScanner) noteContext(sc protocol.SessionContext) {
 	}
 	u.mu.Lock()
 	if u.pendingCtx == nil {
-		u.pendingCtx = map[string]protocol.SessionContext{}
+		u.pendingCtx = map[string]ctxPending{}
 	}
-	u.pendingCtx[sc.Key] = sc
+	if u.ctxVer == nil {
+		u.ctxVer = map[string]int64{}
+	}
+	u.ctxVer[sc.Key]++
+	u.pendingCtx[sc.Key] = ctxPending{sc: sc, ver: u.ctxVer[sc.Key]}
 	cb := u.onContext
 	u.mu.Unlock()
 	if cb != nil {
 		cb(sc)
 	}
+}
+
+// markContextSynced 在同步 HTTP 接口确认落库后清理同值待发项，避免冗余重发（有更新值则保留）。
+func (u *usageScanner) markContextSynced(sc protocol.SessionContext) {
+	if sc.Key == "" || sc.Used <= 0 {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.ctxAckedVer == nil {
+		u.ctxAckedVer = map[string]int64{}
+	}
+	if cur, ok := u.pendingCtx[sc.Key]; ok && cur.sc.Used == sc.Used && cur.sc.Max == sc.Max && cur.sc.Model == sc.Model {
+		if cur.ver > u.ctxAckedVer[sc.Key] {
+			u.ctxAckedVer[sc.Key] = cur.ver
+		}
+		delete(u.pendingCtx, sc.Key)
+	}
+}
+
+// requeueBatch 在发往 Hub 的通道已满或发送失败时，把未发出的批次放回待发队列（R-427）。
+func (u *usageScanner) requeueBatch(batch string) {
+	if batch == "" {
+		return
+	}
+	u.mu.Lock()
+	delete(u.batches, batch)
+	if items, ok := u.ctxBatches[batch]; ok {
+		u.requeueCtxLocked(items)
+		delete(u.ctxBatches, batch)
+	}
+	u.mu.Unlock()
 }
 
 // contextFor 返回主会话最近扫描到的实时上下文估算值与模型。
@@ -961,6 +1047,17 @@ func (u *usageScanner) acked(ids []string) {
 	for _, id := range ids {
 		all = append(all, u.batches[id]...)
 		delete(u.batches, id)
+		if items, ok := u.ctxBatches[id]; ok {
+			if u.ctxAckedVer == nil {
+				u.ctxAckedVer = map[string]int64{}
+			}
+			for _, item := range items {
+				if item.ver > u.ctxAckedVer[item.sc.Key] {
+					u.ctxAckedVer[item.sc.Key] = item.ver
+				}
+			}
+			delete(u.ctxBatches, id)
+		}
 	}
 	u.mu.Unlock()
 	if len(all) == 0 {
@@ -981,10 +1078,14 @@ func (u *usageScanner) acked(ids []string) {
 	_ = tx.Commit()
 }
 
-// reset 断线重连后忘掉没回执的批次，马上可以重发。
+// reset 断线重连后忘掉没回执的批次，未获确认的实时上下文也重新排队，马上可以重发。
 func (u *usageScanner) reset() {
 	u.mu.Lock()
 	u.batches = map[string][]usageSent{}
+	for _, items := range u.ctxBatches {
+		u.requeueCtxLocked(items)
+	}
+	u.ctxBatches = map[string][]ctxPending{}
 	u.mu.Unlock()
 }
 
@@ -1031,6 +1132,8 @@ func (d *Daemon) sendUsage() {
 		return
 	}
 	if env, ok := d.usage.pending(); ok {
-		d.sendDirect(env)
+		if !d.sendDirect(env) {
+			d.usage.requeueBatch(env.Batch)
+		}
 	}
 }

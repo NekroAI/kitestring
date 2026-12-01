@@ -348,3 +348,102 @@ func TestCompleteRelayHandoffWithNullProjectID(t *testing.T) {
 		t.Fatalf("CompleteRelayHandoff failed when both sessions have NULL project_id: %v", err)
 	}
 }
+
+func TestRelayUpdatePendingExpiredPersistKeepOnlineAndCircuitCount(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "r427.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	dev, _ := st.CreateDevice(ctx, "mac", "tok")
+	projID, _ := st.ResolveProject(ctx, dev.ID, "/repo/r427", nil)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	oldKey := "agy:aaaa1111-0000-0000-0000-000000000001"
+	newKey := "agy:bbbb2222-0000-0000-0000-000000000002"
+	ghostOld := "agy:cccc3333-0000-0000-0000-000000000003"
+	ghostNew := "agy:dddd4444-0000-0000-0000-000000000004"
+	for _, k := range []string{oldKey, newKey, ghostNew} {
+		_ = st.SaveSession(ctx, Session{
+			Key: k, Tool: protocol.ToolAgy, SessionID: k[4:], DeviceID: dev.ID, ProjectID: projID,
+			State: StateParked, StartedAt: now, StateSince: now, LastActiveAt: now,
+		})
+	}
+
+	// 1. UpdatePendingRelay 原子更新：未过期可更新，已过期返回 ErrNotFound 且不新建残缺单
+	hd, _, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID: projID, FromSession: oldKey, FromRole: roles.Lite, Doing: "初稿", Agreements: "保留约定",
+		ChainRoot: oldKey, RelaySeq: 1, ExpiresAt: now.Add(2 * time.Minute),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upd, err := st.UpdatePendingRelay(ctx, oldKey, "修订稿", "", "新增注意", now.Add(30*time.Second))
+	if err != nil || upd.Code != hd.Code || upd.Doing != "修订稿" || upd.Agreements != "保留约定" || upd.Caveats != "新增注意" {
+		t.Fatalf("UpdatePendingRelay unexpected: %+v err=%v", upd, err)
+	}
+	if _, err := st.UpdatePendingRelay(ctx, oldKey, "超时后更新", "", "", now.Add(3*time.Minute)); err != ErrNotFound {
+		t.Fatalf("expected ErrNotFound on expired pending relay, got %v", err)
+	}
+
+	// 2. CompleteRelayHandoff 超时落盘不被回滚（R-427 #5）
+	if _, err := st.CompleteRelayHandoff(ctx, hd.Code, newKey, "", "", protocol.ToolAgy, now.Add(3*time.Minute)); err == nil {
+		t.Fatal("expected timeout error from CompleteRelayHandoff")
+	}
+	afterExp, err := st.GetRelayHandoff(ctx, hd.Code)
+	if err != nil || afterExp.Status != RelayExpired {
+		t.Fatalf("expected expired status persisted after CompleteRelayHandoff timeout, got %+v err=%v", afterExp, err)
+	}
+
+	// 3. CountRecentRelays 必须计入 expired 单（R-427 #8）
+	cnt, err := st.CountRecentRelays(ctx, oldKey, now.Add(-15*time.Minute))
+	if err != nil || cnt != 1 {
+		t.Fatalf("expected CountRecentRelays to include expired handoff (1), got %d err=%v", cnt, err)
+	}
+
+	// 4. 取消锁定在线后交班不误复活（R-427 #6）
+	keepUntil := now.Add(3 * time.Hour)
+	if err := st.SetKeepOnline(ctx, oldKey, &keepUntil); err != nil {
+		t.Fatal(err)
+	}
+	hd2, _, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID: projID, FromSession: oldKey, FromRole: roles.Lite, KeepOnlineUntil: &keepUntil,
+		Doing: "取消锁定后交班", ChainRoot: oldKey, RelaySeq: 1, ExpiresAt: now.Add(10 * time.Minute),
+	}, now.Add(4*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 用户在网页手动取消了旧会话的锁定在线
+	if err := st.SetKeepOnline(ctx, oldKey, nil); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := st.CompleteRelayHandoff(ctx, hd2.Code, newKey, "", "", protocol.ToolAgy, now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.KeepOnlineSet {
+		t.Fatal("canceled keep_online_until must NOT be resurrected on takeover")
+	}
+	newSess, _ := st.GetSession(ctx, newKey)
+	if newSess.KeepOnlineUntil != nil {
+		t.Fatalf("expected new session KeepOnlineUntil=nil, got %v", newSess.KeepOnlineUntil)
+	}
+
+	// 5. 旧会话行缺失时仍回退读取建单快照
+	hd3, _, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID: projID, FromSession: ghostOld, FromRole: roles.Lite, KeepOnlineUntil: &keepUntil,
+		Doing: "旧行缺失回退快照", ChainRoot: ghostOld, RelaySeq: 1, ExpiresAt: now.Add(10 * time.Minute),
+	}, now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res3, err := st.CompleteRelayHandoff(ctx, hd3.Code, ghostNew, "", "", protocol.ToolAgy, now.Add(6*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res3.KeepOnlineSet {
+		t.Fatal("expected fallback to handoff KeepOnlineUntil snapshot when old session row is missing")
+	}
+}

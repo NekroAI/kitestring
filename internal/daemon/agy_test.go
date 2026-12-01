@@ -910,3 +910,144 @@ func TestAgyLongStep0TranscriptFullAndUsageReattribution(t *testing.T) {
 		t.Fatalf("trackSubagent re-attribution failed: parentIn=%d standaloneIn=%d", parentIn, standaloneIn)
 	}
 }
+
+func TestAgyGhostSubagentCleanup(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	d := newAgyDaemon(t, dir)
+	defer d.q.close()
+	var err error
+	if d.shells, err = openShells(d.q.db); err != nil {
+		t.Fatal(err)
+	}
+
+	parentCID := "aaaaaaaa-1111-2222-3333-444444444444"
+	child1 := "bbbbbbbb-1111-2222-3333-444444444441"
+	child2 := "bbbbbbbb-1111-2222-3333-444444444442"
+	parentKey := protocol.SessionKey(protocol.ToolAgy, parentCID)
+	drainEvents := func() []protocol.Event {
+		evs, _, err := d.q.pending(50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, e := range evs {
+			ids = append(ids, e.ID)
+		}
+		_ = d.q.ack(ids)
+		return evs
+	}
+
+	// 1. 模拟 daemon 重启后内存 d.agySubs 为空，父会话执行 manage_subagents kill_all -> 必须发 SubagentStop(AgentID="*")
+	d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PostToolUse",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"tool_name":      "manage_subagents",
+			"tool_input":     map[string]any{"Action": "kill_all"},
+		},
+	})
+	evs := drainEvents()
+	foundWildcard := false
+	for _, ev := range evs {
+		if ev.Name == "SubagentStop" && ev.SessionID == parentCID && ev.AgentID == "*" {
+			foundWildcard = true
+		}
+	}
+	if !foundWildcard {
+		t.Fatalf("expected wildcard SubagentStop after manage_subagents kill_all, got %+v", evs)
+	}
+
+	// 2. manage_subagents kill 指定 ConversationIds -> 逐个发 SubagentStop(AgentID=cid)
+	d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PostToolUse",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"tool_name":      "manage_subagents",
+			"tool_input":     map[string]any{"Action": "kill", "ConversationIds": []any{child1, child2}},
+		},
+	})
+	evs = drainEvents()
+	killed := map[string]bool{}
+	for _, ev := range evs {
+		if ev.Name == "SubagentStop" && ev.SessionID == parentCID {
+			killed[ev.AgentID] = true
+		}
+	}
+	if !killed[child1] || !killed[child2] {
+		t.Fatalf("expected SubagentStop for both killed subagents, got %+v", evs)
+	}
+
+	// 3. manage_subagents list 返回空 -> 发通配 SubagentStop；若返回含活跃 UUID 则不误清
+	d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PostToolUse",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"tool_name":      "manage_subagents",
+			"tool_input":     map[string]any{"Action": "list"},
+			"tool_response":  "No active direct subagents.",
+		},
+	})
+	evs = drainEvents()
+	if len(evs) != 1 || evs[0].Name != "SubagentStop" || evs[0].AgentID != "*" {
+		t.Fatalf("expected wildcard SubagentStop on empty manage_subagents list, got %+v", evs)
+	}
+	d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PostToolUse",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"tool_name":      "manage_subagents",
+			"tool_input":     map[string]any{"Action": "list"},
+			"tool_response":  "active: " + child1,
+		},
+	})
+	if evs := drainEvents(); len(evs) != 0 {
+		t.Fatalf("non-empty manage_subagents list must not emit SubagentStop, got %+v", evs)
+	}
+
+	// 4. daemon 重启后收到子代理回传唤醒（WakeAgent + childUUID），内存 agySubs 为空也应补发 SubagentStop
+	d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "UserPromptSubmit",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"prompt":         "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-01T14:00:00Z sender=" + child1 + " content=done\n</SYSTEM_MESSAGE>",
+		},
+	})
+	evs = drainEvents()
+	foundWakeStop := false
+	for _, ev := range evs {
+		if ev.Name == "SubagentStop" && ev.SessionID == parentCID && ev.AgentID == child1 {
+			foundWakeStop = true
+		}
+	}
+	if !foundWakeStop {
+		t.Fatalf("expected SubagentStop for post-restart WakeAgent message, got %+v", evs)
+	}
+
+	// 5. 父会话 Stop 上报 fullyIdle=true -> 清理内存残留并补发通配 SubagentStop
+	d.mu.Lock()
+	d.ensureAgyMapsLocked()
+	d.agySubs[child2] = &agySubInfo{parentKey: parentKey, parentSID: parentCID, childCID: child2}
+	d.mu.Unlock()
+	d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "Stop",
+		Payload: map[string]any{"conversationId": parentCID, "fullyIdle": true},
+	})
+	evs = drainEvents()
+	foundIdleStop := false
+	for _, ev := range evs {
+		if ev.Name == "SubagentStop" && ev.SessionID == parentCID && ev.AgentID == "*" {
+			foundIdleStop = true
+		}
+	}
+	if !foundIdleStop {
+		t.Fatalf("expected wildcard SubagentStop on Stop(fullyIdle=true), got %+v", evs)
+	}
+	d.mu.Lock()
+	activeN, _ := d.activeAgySubsLocked(parentKey)
+	d.mu.Unlock()
+	if activeN != 0 {
+		t.Fatalf("expected 0 active memory agySubs after Stop(fullyIdle=true), got %d", activeN)
+	}
+}

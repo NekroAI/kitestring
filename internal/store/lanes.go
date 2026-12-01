@@ -218,7 +218,10 @@ func (t *LaneTracker) Apply(key string, ev protocol.Event) LaneEffect {
 			e.AgentSeen, e.AgentLabel, e.AgentType = true, ev.ToolBrief, ev.AgentType
 		}
 	case "SubagentStop":
-		if ev.AgentID != "" {
+		if ev.AgentID == "*" {
+			e.AllEnd = true
+			e.Spans = t.flush(key, func(p pendingTool) bool { return p.agent != "" }, ev.Time)
+		} else if ev.AgentID != "" {
 			e.AgentEnd = true
 			e.Spans = t.flush(key, func(p pendingTool) bool { return p.agent == ev.AgentID }, ev.Time)
 		}

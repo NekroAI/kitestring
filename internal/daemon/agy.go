@@ -1620,6 +1620,137 @@ func (d *Daemon) findAgySubagentStopLocked(parentKey string, payload map[string]
 	return latest
 }
 
+// markAllAgySubsStoppedLocked 把父会话名下内存里记录的子代理全部标为已停止（R-427）。
+func (d *Daemon) markAllAgySubsStoppedLocked(parentKey string) {
+	for _, info := range d.agySubs {
+		if info.parentKey == parentKey {
+			info.stopped = true
+		}
+	}
+}
+
+// handleAgyManageSubagentsLocked 在父会话成功执行 manage_subagents（kill_all / kill / list 空结果）后
+// 同步收口本机内存与 Hub 侧的子任务状态，避免部署重启或被 kill 的幽灵子任务永久锁死 ks relay（R-427）。
+func (d *Daemon) handleAgyManageSubagentsLocked(parentKey, parentSID string, payload map[string]any) []protocol.Event {
+	in, _ := payload["tool_input"].(map[string]any)
+	if in == nil {
+		return nil
+	}
+	action := strings.ToLower(strings.TrimSpace(firstNonEmptyString(in, "Action", "action")))
+	now := time.Now().UTC()
+	switch action {
+	case "kill_all":
+		d.markAllAgySubsStoppedLocked(parentKey)
+		return []protocol.Event{{
+			ID:        eventID(),
+			Time:      now,
+			Tool:      protocol.ToolAgy,
+			Name:      "SubagentStop",
+			SessionID: parentSID,
+			AgentID:   "*",
+		}}
+	case "kill":
+		ids := extractStringList(in, "ConversationIds", "conversationIds", "conversation_ids")
+		if len(ids) == 0 {
+			return nil
+		}
+		var out []protocol.Event
+		for _, cid := range ids {
+			cid = strings.TrimSpace(cid)
+			if cid == "" || cid == parentSID {
+				continue
+			}
+			if sub := d.agySubs[cid]; sub != nil {
+				sub.stopped = true
+			}
+			out = append(out, protocol.Event{
+				ID:        eventID(),
+				Time:      now,
+				Tool:      protocol.ToolAgy,
+				Name:      "SubagentStop",
+				SessionID: parentSID,
+				AgentID:   cid,
+			})
+		}
+		return out
+	case "list":
+		if agyManageSubagentsListEmpty(payload["tool_response"]) {
+			d.markAllAgySubsStoppedLocked(parentKey)
+			return []protocol.Event{{
+				ID:        eventID(),
+				Time:      now,
+				Tool:      protocol.ToolAgy,
+				Name:      "SubagentStop",
+				SessionID: parentSID,
+				AgentID:   "*",
+			}}
+		}
+	}
+	return nil
+}
+
+func extractStringList(m map[string]any, keys ...string) []string {
+	for _, k := range keys {
+		raw, ok := m[k]
+		if !ok || raw == nil {
+			continue
+		}
+		switch v := raw.(type) {
+		case []string:
+			return v
+		case []any:
+			out := make([]string, 0, len(v))
+			for _, it := range v {
+				if s, ok := it.(string); ok && strings.TrimSpace(s) != "" {
+					out = append(out, strings.TrimSpace(s))
+				}
+			}
+			return out
+		case string:
+			if strings.TrimSpace(v) != "" {
+				return []string{strings.TrimSpace(v)}
+			}
+		}
+	}
+	return nil
+}
+
+// agyManageSubagentsListEmpty 保守判断 manage_subagents list 的响应是否明确表示 0 个活跃子任务。
+func agyManageSubagentsListEmpty(resp any) bool {
+	if resp == nil {
+		return false
+	}
+	switch x := resp.(type) {
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		for _, k := range []string{"subagents", "Subagents", "items", "list"} {
+			if arr, ok := x[k].([]any); ok {
+				return len(arr) == 0
+			}
+		}
+		raw, _ := json.Marshal(x)
+		return agyManageSubagentsListEmptyText(string(raw))
+	case string:
+		return agyManageSubagentsListEmptyText(x)
+	}
+	return false
+}
+
+func agyManageSubagentsListEmptyText(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || agyUUIDRe.MatchString(s) {
+		return false
+	}
+	low := strings.ToLower(s)
+	return low == "[]" ||
+		strings.Contains(low, "no active") ||
+		strings.Contains(low, "no direct") ||
+		strings.Contains(low, "no subagent") ||
+		strings.Contains(low, "0 active") ||
+		strings.Contains(low, `"subagents":[]`)
+}
+
 func agySubagentSummary(sub *agySubInfo, payload map[string]any) string {
 	if reply := firstNonEmptyString(payload, "last_assistant_message", "lastMessage", "summary", "output"); reply != "" {
 		return reply

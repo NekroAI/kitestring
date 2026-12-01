@@ -125,7 +125,7 @@ export function matchesRelay(r: CommsRelayLike, f: CommsFilter): boolean {
   if (f.unsent) return false
   if (f.kind !== 'all' && f.kind !== 'relay') return false
   if (f.session && r.from.key !== f.session && r.to?.key !== f.session) return false
-  if (f.role && roleOf(r.from.role) !== f.role && roleOf(r.to?.role) !== f.role) return false
+  if (f.role && roleOf(r.from.role) !== f.role && !(r.to && roleOf(r.to.role) === f.role)) return false
   if (f.req && !(r.requirements ?? []).includes(f.req)) return false
   const q = f.q.trim().toLowerCase()
   if (q) {

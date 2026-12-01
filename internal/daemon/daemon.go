@@ -661,6 +661,16 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 							LastReply: summary.Truncate(agySubagentSummary(sub, nil), 1500),
 						})
 					}
+				} else {
+					// daemon 重启后内存 agySubs 已丢失：收到子代理回传唤醒消息时仍补发 SubagentStop 收口 Hub 侧残留任务（R-427）
+					extraEvents = append(extraEvents, protocol.Event{
+						ID:        eventID(),
+						Time:      time.Now().UTC(),
+						Tool:      req.Tool,
+						Name:      "SubagentStop",
+						SessionID: sid,
+						AgentID:   ev.WakeNote,
+					})
 				}
 				d.mu.Unlock()
 			}
@@ -703,6 +713,8 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 						d.usage.trackSubagent(key, sub.childCID, sub.transcript)
 					}
 				}
+			} else if ev.ToolName == "manage_subagents" && ev.Name == "PostToolUse" && str(p, "error") == "" {
+				extraEvents = append(extraEvents, d.handleAgyManageSubagentsLocked(key, sid, p)...)
 			}
 			d.mu.Unlock()
 		case "SubagentStop":
@@ -820,21 +832,36 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 	if name == "Stop" {
 		ev.BgTasks, ev.BgBrief = backgroundTasks(p)
 		if ev.BgTasks == 0 && req.Tool == protocol.ToolAgy {
-			if fullyIdle, ok := p["fullyIdle"].(bool); ok && !fullyIdle {
-				shellN, shellBrief := d.shells.runningInfo(key)
-				d.mu.Lock()
-				subN, subBrief := d.activeAgySubsLocked(key)
-				d.mu.Unlock()
-				total := shellN + subN
-				if total == 0 {
-					total = 1
+			if fullyIdle, ok := p["fullyIdle"].(bool); ok {
+				if !fullyIdle {
+					shellN, shellBrief := d.shells.runningInfo(key)
+					d.mu.Lock()
+					subN, subBrief := d.activeAgySubsLocked(key)
+					d.mu.Unlock()
+					total := shellN + subN
+					if total == 0 {
+						total = 1
+					}
+					brief := shellBrief
+					if brief == "" {
+						brief = subBrief
+					}
+					ev.BgTasks = total
+					ev.BgBrief = summary.Truncate(strings.Join(strings.Fields(brief), " "), 80)
+				} else if ev.AgentID == "" {
+					// Antigravity 明确上报 fullyIdle=true：已无在跑的子任务或后台任务，收口本机与 Hub 侧残留幽灵子任务（R-427）
+					d.mu.Lock()
+					d.markAllAgySubsStoppedLocked(key)
+					d.mu.Unlock()
+					extraEvents = append(extraEvents, protocol.Event{
+						ID:        eventID(),
+						Time:      time.Now().UTC(),
+						Tool:      protocol.ToolAgy,
+						Name:      "SubagentStop",
+						SessionID: sid,
+						AgentID:   "*",
+					})
 				}
-				brief := shellBrief
-				if brief == "" {
-					brief = subBrief
-				}
-				ev.BgTasks = total
-				ev.BgBrief = summary.Truncate(strings.Join(strings.Fields(brief), " "), 80)
 			}
 		}
 		if req.Tool == protocol.ToolDSH {

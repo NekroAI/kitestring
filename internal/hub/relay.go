@@ -2,9 +2,12 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -271,7 +274,7 @@ type relayCreateIn struct {
 		Doing      string `json:"doing,omitempty" doc:"做到一半的事：需求编号、做到哪、分支 / worktree"`
 		Agreements string `json:"agreements,omitempty" doc:"口头约定：对话里交代、尚未落成记录的约定"`
 		Caveats    string `json:"caveats,omitempty" doc:"注意事项：坑、运行中的进程、别碰的东西"`
-		Force      bool   `json:"force,omitempty" doc:"人工显式强制换班：跳过低于预警线的硬门禁"`
+		Force      bool   `json:"force,omitempty" doc:"人工显式强制换班：跳过低于预警线的硬门禁与残留活跃子任务检查"`
 		Reason     string `json:"reason,omitempty" doc:"换班原因说明（可省略，默认按实测上下文档位自动填写）"`
 		TTLSeconds int    `json:"ttl_seconds,omitempty" minimum:"0" maximum:"3600" doc:"未接棒超时秒数，默认 180 秒（3 分钟）"`
 	}
@@ -285,6 +288,7 @@ type relayCreateOut struct {
 		Model          string             `json:"model,omitempty" doc:"原会话精确模型 ID（用于新会话继承）"`
 		TakeoverCmd    string             `json:"takeover_cmd" doc:"新会话接班命令：ks takeover --handoff H-x"`
 		TakeoverPrompt string             `json:"takeover_prompt" doc:"供 RelayDriver 投递给新会话的接班首条 prompt"`
+		SkippedAgents  []string           `json:"skipped_agents,omitempty" doc:"使用 --force 强制跳过的残留/活跃子任务名"`
 		Message        string             `json:"message"`
 	}
 }
@@ -422,30 +426,26 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 
 	now := time.Now().UTC()
 
-	// 1. 并发幂等：已有未过期 pending 交接单时直接复用，不重复拉起新会话
-	if pending, err := h.store.PendingRelayFrom(ctx, x.Key, now); err == nil {
-		hd, _, err := h.store.CreateRelayHandoff(ctx, store.RelayHandoff{
-			FromSession: x.Key,
-			Doing:       clip(b.Doing),
-			Agreements:  clip(b.Agreements),
-			Caveats:     clip(b.Caveats),
-		}, now)
-		if err != nil {
-			return nil, err
-		}
-		if hd.ID == "" {
-			hd = pending
-		}
-		return h.buildRelayCreateOut(x, hd, true), nil
+	// 1. 并发幂等：先在原子事务内更新仍为 pending 且未过期的原单；若已过期/被取消/被接棒（ErrNotFound）则回落完整走一遍全部门禁后再建新单（R-427）
+	if hd, err := h.store.UpdatePendingRelay(ctx, x.Key, clip(b.Doing), clip(b.Agreements), clip(b.Caveats), now); err == nil {
+		h.sessionChanged(x.Key)
+		h.broker.publish("sessions", "comms")
+		return h.buildRelayCreateOut(x, hd, true, nil), nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
 	}
 
 	if strings.TrimSpace(b.Doing+b.Agreements+b.Caveats) == "" {
 		return nil, huma.Error400BadRequest("交接内容为空：请至少填写一栏——doing（做到一半的事）、agreements（口头约定）或 caveats（注意事项）")
 	}
 
-	// 2. 活跃子任务阻塞保护（全身份通用，避免子任务变成残留进程）
+	// 2. 活跃子任务阻塞保护（全身份通用，避免子任务变成残留进程；--force 允许显式跳过以防幽灵子任务死锁，R-427）
+	var skippedAgents []string
 	if agents := liveAgents(x); len(agents) > 0 {
-		return nil, huma.Error409Conflict(fmt.Sprintf("当前会话仍有 %d 个运行中的子任务（%s），拒绝发起交班：请等待子任务返回结果后再执行 ks relay", len(agents), strings.Join(agents, "、")))
+		if !b.Force {
+			return nil, huma.Error409Conflict(fmt.Sprintf("当前会话仍有 %d 个运行中的子任务（%s），拒绝发起交班：请等待子任务返回结果后再执行 ks relay（若确认子任务已结束但状态残留，可加 --force 强制跳过）", len(agents), strings.Join(agents, "、")))
+		}
+		skippedAgents = agents
 	}
 
 	// 3. 防过早换班硬门禁（不信模型直觉，严格按 Hub 实测 context_tokens 校验，仅 --force 例外）
@@ -540,10 +540,10 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 	}
 	h.sessionChanged(x.Key)
 	h.broker.publish("sessions", "comms")
-	return h.buildRelayCreateOut(x, hd, reused), nil
+	return h.buildRelayCreateOut(x, hd, reused, skippedAgents), nil
 }
 
-func (h *Hub) buildRelayCreateOut(x store.Session, hd store.RelayHandoff, reused bool) *relayCreateOut {
+func (h *Hub) buildRelayCreateOut(x store.Session, hd store.RelayHandoff, reused bool, skippedAgents []string) *relayCreateOut {
 	base := x.Name
 	if base == "" {
 		base = shownTitle(x)
@@ -559,10 +559,14 @@ func (h *Hub) buildRelayCreateOut(x store.Session, hd store.RelayHandoff, reused
 	out.Body.Model = x.Model
 	out.Body.TakeoverCmd = cmd
 	out.Body.TakeoverPrompt = takeoverPrompt
+	out.Body.SkippedAgents = skippedAgents
 	if reused {
-		out.Body.Message = fmt.Sprintf("已有进行中的交接单 %s（复用原单，不重复拉起新会话）。请保持当前会话在线待命，等待新会话执行 %s 确认接棒；若超时未接棒将自动失效，原会话继续保持在线。", hd.Code, cmd)
+		out.Body.Message = fmt.Sprintf("已有进行中的交接单 %s（复用原单，不重复拉起新会话）。请让当前会话保持在线，等待新会话执行 %s 确认接棒；若超时未接棒将自动失效，原会话继续保持在线。", hd.Code, cmd)
 	} else {
-		out.Body.Message = fmt.Sprintf("已创建定向交接单 %s（接班 #%d）。请保持当前会话在线等待接棒确认，新会话执行 %s 接手后你会收到安全退场通知。", hd.Code, hd.RelaySeq, cmd)
+		out.Body.Message = fmt.Sprintf("已创建定向交接单 %s（接班 #%d）。请让当前会话保持在线等待接棒确认，新会话执行 %s 接手后你会收到安全退场通知。", hd.Code, hd.RelaySeq, cmd)
+	}
+	if len(skippedAgents) > 0 {
+		out.Body.Message += fmt.Sprintf("（注意：已通过 --force 强制跳过 %d 个残留/活跃子任务检查：%s，请确认它们已结束或无需回收结果。）", len(skippedAgents), strings.Join(skippedAgents, "、"))
 	}
 	return out
 }
@@ -574,6 +578,9 @@ func buildRelayTakeoverPrompt(hd store.RelayHandoff, nextTitle, cmd string) stri
 		fmt.Fprintf(&b, "工作目录：`%s`\n\n", cwd)
 	}
 	fmt.Fprintf(&b, "```bash\n%s\n```\n\n", cmd)
+	if knownToolKey(hd.FromTool, hd.FromSession) == protocol.ToolAgy || knownToolKey(hd.ToTool, "") == protocol.ToolAgy {
+		b.WriteString("（Antigravity 提醒：如开启了终端沙箱，运行 `ks takeover`、`ks wait` 等连接本机 daemon 的命令请附带 `BypassSandbox=true`。）\n\n")
+	}
 	b.WriteString("接棒成功后：\n")
 	b.WriteString("1. 仔细阅读命令输出中的身份说明、交接三栏（doing / agreements / caveats）以及近期与同伴的往来消息摘要；\n")
 	b.WriteString("2. 顺着交接内容无缝继续推进工作；若当前无待立即执行的动作，按你的身份规则挂起 ks wait 待命。\n")
@@ -700,7 +707,17 @@ func relayOldSessionExitNote(hd store.RelayHandoff, newSess store.Session, convI
 	return b.String()
 }
 
+func relayPeerReachable(px store.Session, projectID string) bool {
+	return px.ProjectID == projectID &&
+		!sessionOffline(px) &&
+		px.RetiredAt == nil &&
+		px.OfflineAt == nil &&
+		px.StoppedAt == nil &&
+		!px.Background
+}
+
 // notifyRelayPeers 向近 24 小时内与旧会话直接互动过的在线同伴及本项目主调度 / 主助理发 fyi 只告知换班通告。
+// 严格跳过已退场/已下线/已停下/后台会话；若同伴已交班（RetiredAt != nil），经 ResolveRelayTarget 追踪到其最新在线接班会话后再去重发送（R-427）。
 func (h *Hub) notifyRelayPeers(ctx context.Context, hd store.RelayHandoff, oldSess, newSess store.Session, prePeers []string, now time.Time) int {
 	if hd.ProjectID == "" {
 		return 0
@@ -725,6 +742,40 @@ func (h *Hub) notifyRelayPeers(ctx context.Context, hd store.RelayHandoff, oldSe
 		return 0
 	}
 
+	targets := map[string]bool{}
+	for peerKey := range cands {
+		if peerKey == "" || peerKey == hd.FromSession || peerKey == newSess.Key {
+			continue
+		}
+		px, err := h.store.GetSession(ctx, peerKey)
+		if err != nil {
+			continue
+		}
+		if px.RetiredAt != nil {
+			nextKey, rerr := h.store.ResolveRelayTarget(ctx, peerKey)
+			if rerr != nil || nextKey == "" || nextKey == hd.FromSession || nextKey == newSess.Key {
+				continue
+			}
+			px, err = h.store.GetSession(ctx, nextKey)
+			if err != nil {
+				continue
+			}
+			peerKey = nextKey
+		}
+		if !relayPeerReachable(px, hd.ProjectID) {
+			continue
+		}
+		targets[peerKey] = true
+	}
+	if len(targets) == 0 {
+		return 0
+	}
+	ordered := make([]string, 0, len(targets))
+	for k := range targets {
+		ordered = append(ordered, k)
+	}
+	sort.Strings(ordered)
+
 	oldName := hd.FromName
 	if oldName == "" {
 		oldName = hd.FromTitle
@@ -741,11 +792,7 @@ func (h *Hub) notifyRelayPeers(ctx context.Context, hd store.RelayHandoff, oldSe
 		hd.Code, hd.RelaySeq, oldName, hd.FromSession, reasonDesc, newSess.Key, doingBrief)
 
 	sent := 0
-	for peerKey := range cands {
-		px, err := h.store.GetSession(ctx, peerKey)
-		if err != nil || px.ProjectID != hd.ProjectID || sessionOffline(px) {
-			continue
-		}
+	for _, peerKey := range ordered {
 		d, err := h.store.CreateDecision(ctx, store.Decision{
 			Kind:       store.KindTell,
 			ProjectID:  hd.ProjectID,
@@ -897,4 +944,33 @@ func (h *Hub) relayWatch(ctx context.Context) {
 			h.expireRelays(ctx, now)
 		}
 	}
+}
+
+// handleDeviceContextSync 供本机 daemon 在 ks relay 前同步确认写入实测上下文占用，消除异步 WS 竞态误拒（R-427）。
+// 仅挂在 /api/device/context（设备令牌鉴权，不经 daemon /agent/ 代理暴露给模型）。
+func (h *Hub) handleDeviceContextSync(w http.ResponseWriter, r *http.Request) {
+	var sc protocol.SessionContext
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&sc); err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	sc.Key = strings.TrimSpace(sc.Key)
+	if sc.Key == "" || sc.Used <= 0 {
+		http.Error(w, "missing session key or used tokens", http.StatusBadRequest)
+		return
+	}
+	changed, err := h.store.UpdateSessionContext(r.Context(), sc.Key, sc.Used, sc.Max, sc.Model)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if changed {
+		h.sessionChanged(sc.Key)
+		h.broker.publish("sessions")
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"changed": changed,
+	})
 }

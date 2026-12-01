@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
@@ -139,12 +141,35 @@ func hookAcceptsRelayReminder(tool, rawEvent, mappedEvent string) bool {
 	return false
 }
 
-// handleContextSync 供本机 ks relay 在发起换班前触发一次立即扫描并同步最新实测上下文与模型（R-426）。
+// syncContextToHub 通过 Hub 同步接口确认写入会话实测上下文，消除刚跨过预警线立即执行 ks relay 时的异步 WS 竞态（R-427）。
+func (d *Daemon) syncContextToHub(ctx context.Context, sc protocol.SessionContext) error {
+	if strings.TrimSpace(d.cfg.HubURL) == "" || sc.Key == "" || sc.Used <= 0 {
+		return fmt.Errorf("missing hub url or context")
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	var resp struct {
+		OK bool `json:"ok"`
+	}
+	return d.hubJSON(syncCtx, "/api/device/context", sc, &resp)
+}
+
+// handleContextSync 供本机 ks relay 在发起换班前触发一次立即扫描并同步确认写入最新实测上下文与模型到 Hub（R-426、R-427）。
 func (d *Daemon) handleContextSync(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.URL.Query().Get("session"))
+	var transcript string
+	if key != "" {
+		d.mu.Lock()
+		if info := d.sessions[key]; info != nil {
+			transcript = info.transcript
+		}
+		d.mu.Unlock()
+	}
 	if d.usage != nil {
+		if key != "" && transcript != "" {
+			d.usage.track(key, transcript)
+		}
 		d.usage.scan()
-		d.sendUsage()
 	}
 	var out struct {
 		SessionKey string `json:"session_key"`
@@ -152,6 +177,7 @@ func (d *Daemon) handleContextSync(w http.ResponseWriter, r *http.Request) {
 		Max        int    `json:"max,omitempty"`
 		Model      string `json:"model,omitempty"`
 		Transcript string `json:"transcript,omitempty"`
+		Synced     bool   `json:"synced"`
 	}
 	out.SessionKey = key
 	if key != "" {
@@ -166,9 +192,14 @@ func (d *Daemon) handleContextSync(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		d.mu.Unlock()
-		if out.Used == 0 && d.usage != nil {
+		if d.usage != nil {
 			if sc, ok := d.usage.contextFor(key); ok {
-				out.Used, out.Max = sc.Used, sc.Max
+				if out.Used == 0 && sc.Used > 0 {
+					out.Used = sc.Used
+				}
+				if out.Max == 0 && sc.Max > 0 {
+					out.Max = sc.Max
+				}
 				if out.Model == "" {
 					out.Model = sc.Model
 				}
@@ -181,12 +212,26 @@ func (d *Daemon) handleContextSync(w http.ResponseWriter, r *http.Request) {
 				sc := protocol.SessionContext{Key: key, Used: used, Max: maxCtx, Model: out.Model}
 				if d.usage != nil {
 					d.usage.noteContext(sc)
-					d.sendUsage()
 				} else {
 					d.noteContext(sc)
 				}
 			}
 		}
+		if out.Used > 0 {
+			sc := protocol.SessionContext{Key: key, Used: out.Used, Max: out.Max, Model: out.Model}
+			if err := d.syncContextToHub(r.Context(), sc); err == nil {
+				out.Synced = true
+				if d.usage != nil {
+					d.usage.markContextSynced(sc)
+				}
+			} else if d.usage != nil {
+				// 同步接口失败时放回 WS 通道保留重试兜底
+				d.usage.noteContext(sc)
+			}
+		}
+	}
+	if d.usage != nil {
+		d.sendUsage()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)

@@ -25,6 +25,8 @@ const (
 	RelaySpawnManual = "manual"
 )
 
+var errRelayExpired = errors.New("relay handoff expired")
+
 func relayCode(seq int) string { return fmt.Sprintf("H-%d", seq) }
 
 // RelayHandoff 是一份定向交接单（H-x）。
@@ -136,6 +138,44 @@ func (s *Store) PendingRelayFrom(ctx context.Context, fromSession string, now ti
 		return h, ErrNotFound
 	}
 	return h, err
+}
+
+// UpdatePendingRelay 在原子事务内更新会话当前仍为 pending 且未过期的交接单三栏内容（非空字段覆盖）；
+// 若记录不存在、已接班、已取消或已过期，则返回 ErrNotFound（绝不新建残缺交接单）。
+func (s *Store) UpdatePendingRelay(ctx context.Context, fromSession, doing, agreements, caveats string, now time.Time) (RelayHandoff, error) {
+	var out RelayHandoff
+	now = now.UTC()
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		existing, err := scanRelay(t.QueryRowContext(ctx,
+			`SELECT `+relayCols+` FROM relay_handoffs WHERE from_session = ? AND status = ? AND expires_at > ? ORDER BY seq DESC LIMIT 1`,
+			fromSession, RelayPending, ts(now)))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		d, a, c := existing.Doing, existing.Agreements, existing.Caveats
+		if strings.TrimSpace(doing) != "" {
+			d = doing
+		}
+		if strings.TrimSpace(agreements) != "" {
+			a = agreements
+		}
+		if strings.TrimSpace(caveats) != "" {
+			c = caveats
+		}
+		if d != existing.Doing || a != existing.Agreements || c != existing.Caveats {
+			if _, err := t.ExecContext(ctx, `UPDATE relay_handoffs SET doing = ?, agreements = ?, caveats = ? WHERE id = ?`,
+				d, a, c, existing.ID); err != nil {
+				return err
+			}
+			existing.Doing, existing.Agreements, existing.Caveats = d, a, c
+		}
+		out = existing
+		return nil
+	})
+	return out, err
 }
 
 // CreateRelayHandoff 创建定向交接单 H-x；若同会话已有未过期的 pending 交接单则幂等复用（并按需更新三栏内容），reused = true。
@@ -260,6 +300,7 @@ func (s *Store) UpdateRelaySpawn(ctx context.Context, ref, spawnMode, toConvID, 
 func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConvID, toTitle, toTool string, now time.Time) (RelayTransferResult, error) {
 	var res RelayTransferResult
 	now = now.UTC()
+	var expiredID, expiredCode string
 	err := s.tx(ctx, func(t *sql.Tx) error {
 		var row *sql.Row
 		if seq, ok := parseRef(strings.TrimSpace(ref), "H"); ok {
@@ -284,8 +325,8 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 			return fmt.Errorf("交接单 %s 当前状态为 %s，无法接班", h.Code, h.Status)
 		}
 		if !h.ExpiresAt.IsZero() && !now.Before(h.ExpiresAt) {
-			_, _ = t.ExecContext(ctx, `UPDATE relay_handoffs SET status = ? WHERE id = ?`, RelayExpired, h.ID)
-			return fmt.Errorf("交接单 %s 已超时失效", h.Code)
+			expiredID, expiredCode = h.ID, h.Code
+			return errRelayExpired
 		}
 		if h.FromSession == toSession {
 			return fmt.Errorf("不能由原会话 %s 自己接班", toSession)
@@ -295,9 +336,14 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 		// sessions.project_id / keep_online_until 在 schema 中均允许 NULL，统一用 COALESCE / sql.NullString 扫描（R-428）。
 		var oldKeep sql.NullString
 		var oldRole, oldName, oldNote, oldProj, oldCwd string
+		oldFound := true
 		if err := t.QueryRowContext(ctx, `SELECT COALESCE(project_id, ''), COALESCE(role, ''), COALESCE(name, ''), COALESCE(note, ''), COALESCE(cwd, ''), keep_online_until FROM sessions WHERE key = ?`, h.FromSession).
-			Scan(&oldProj, &oldRole, &oldName, &oldNote, &oldCwd, &oldKeep); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			Scan(&oldProj, &oldRole, &oldName, &oldNote, &oldCwd, &oldKeep); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				oldFound = false
+			} else {
+				return err
+			}
 		}
 		var newSessID, newTool, newTitle, newProj, newCwd string
 		if err := t.QueryRowContext(ctx, `SELECT COALESCE(session_id, ''), COALESCE(tool, ''), COALESCE(title, ''), COALESCE(project_id, ''), COALESCE(cwd, '') FROM sessions WHERE key = ?`, toSession).
@@ -401,14 +447,15 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 			}
 		}
 
-		// 3. 过户锁定在线剩余截止时间
+		// 3. 过户锁定在线剩余截止时间：旧会话存在时以其当前数据库值为准（避免复活已取消的锁定）；仅旧会话行缺失时回退建单快照
 		var keepUntil *time.Time
-		if oldKeep.Valid && oldKeep.String != "" {
-			if kt := parseTS(oldKeep.String); kt.After(now) {
-				keepUntil = &kt
+		if oldFound {
+			if oldKeep.Valid && oldKeep.String != "" {
+				if kt := parseTS(oldKeep.String); kt.After(now) {
+					keepUntil = &kt
+				}
 			}
-		}
-		if keepUntil == nil && h.KeepOnlineUntil != nil && h.KeepOnlineUntil.After(now) {
+		} else if h.KeepOnlineUntil != nil && h.KeepOnlineUntil.After(now) {
 			kt := *h.KeepOnlineUntil
 			keepUntil = &kt
 		}
@@ -489,6 +536,11 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 		res.TransferredTo = toSession
 		return nil
 	})
+	if errors.Is(err, errRelayExpired) {
+		// 独立于已回滚的事务之外将超时状态落盘，防止回滚吞掉 expired 写回（R-427）
+		_, _ = s.db.ExecContext(ctx, `UPDATE relay_handoffs SET status = ? WHERE id = ? AND status = ?`, RelayExpired, expiredID, RelayPending)
+		return res, fmt.Errorf("交接单 %s 已超时失效", expiredCode)
+	}
 	return res, err
 }
 
@@ -545,11 +597,11 @@ func (s *Store) CancelRelayHandoff(ctx context.Context, ref string, now time.Tim
 	return s.GetRelayHandoff(ctx, h.ID)
 }
 
-// CountRecentRelays 统计同一协作链 chainRoot 在 since 之后发起的交班次数（pending / completed），用于短时频次熔断。
+// CountRecentRelays 统计同一协作链 chainRoot 在 since 之后发起的交班次数（pending / completed / expired），用于短时频次熔断。
 func (s *Store) CountRecentRelays(ctx context.Context, chainRoot string, since time.Time) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM relay_handoffs WHERE chain_root = ? AND created_at >= ? AND status IN (?, ?)`,
-		chainRoot, ts(since.UTC()), RelayPending, RelayCompleted).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM relay_handoffs WHERE chain_root = ? AND created_at >= ? AND status IN (?, ?, ?)`,
+		chainRoot, ts(since.UTC()), RelayPending, RelayCompleted, RelayExpired).Scan(&n)
 	return n, err
 }
 

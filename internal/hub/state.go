@@ -138,8 +138,13 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 			x.Subagents++
 			x.Tasks = agentStart(x.Tasks, ev)
 		case "SubagentStop":
-			x.Subagents = max(0, x.Subagents-1)
-			x.Tasks = agentStop(x.Tasks, ev)
+			if ev.AgentID == "*" {
+				x.Subagents = 0
+				x.Tasks = clearAgentTasks(x.Tasks)
+			} else {
+				x.Subagents = max(0, x.Subagents-1)
+				x.Tasks = agentStop(x.Tasks, ev)
+			}
 		case "PreCompact":
 			x.Compactions++
 		}
@@ -355,6 +360,16 @@ func agentStop(cur []store.BgTask, ev protocol.Event) []store.BgTask {
 		return cur
 	}
 	return append(cur[:idx:idx], cur[idx+1:]...)
+}
+
+func clearAgentTasks(cur []store.BgTask) []store.BgTask {
+	out := make([]store.BgTask, 0, len(cur))
+	for _, t := range cur {
+		if t.Kind != "agent" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func agentAction(cur []store.BgTask, ev protocol.Event) []store.BgTask {

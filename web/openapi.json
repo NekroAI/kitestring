@@ -11199,7 +11199,7 @@
             "type": "string"
           },
           "force": {
-            "description": "人工显式强制换班：跳过低于预警线的硬门禁",
+            "description": "人工显式强制换班：跳过低于预警线的硬门禁与残留活跃子任务检查",
             "type": "boolean"
           },
           "reason": {
@@ -11243,6 +11243,16 @@
           "reused": {
             "description": "同会话已有未过期的 pending 交接单，已幂等复用，不重复拉起新会话",
             "type": "boolean"
+          },
+          "skipped_agents": {
+            "description": "使用 --force 强制跳过的残留/活跃子任务名",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "takeover_cmd": {
             "description": "新会话接班命令：ks takeover --handoff H-x",

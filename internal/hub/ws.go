@@ -174,11 +174,13 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 	case protocol.MsgOrphans:
 		h.setOrphans(c.dev.ID, e.Orphans)
 	case protocol.MsgUsage:
+		ctxOK := true
 		if len(e.Contexts) > 0 {
 			anyChanged := false
 			for _, sc := range e.Contexts {
 				if changed, err := h.store.UpdateSessionContext(ctx, sc.Key, sc.Used, sc.Max, sc.Model); err != nil {
 					h.log.Warn("同步实时上下文占用失败", "session", sc.Key, "err", err)
+					ctxOK = false
 				} else if changed {
 					h.sessionChanged(sc.Key)
 					anyChanged = true
@@ -188,10 +190,12 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 				h.broker.publish("sessions")
 			}
 		}
-		if len(e.Usage) > 0 || len(e.Colds) > 0 || e.Batch != "" {
-			if h.laneUsage(ctx, c.dev.ID, e.Usage, e.Colds) && e.Batch != "" {
-				c.send(protocol.Envelope{Type: protocol.MsgUsageAck, Ack: []string{e.Batch}})
-			}
+		usageOK := true
+		if len(e.Usage) > 0 || len(e.Colds) > 0 {
+			usageOK = h.laneUsage(ctx, c.dev.ID, e.Usage, e.Colds)
+		}
+		if e.Batch != "" && ctxOK && usageOK {
+			c.send(protocol.Envelope{Type: protocol.MsgUsageAck, Ack: []string{e.Batch}})
 		}
 	case protocol.MsgShells:
 		if h.laneShells(ctx, c.dev.ID, e.Shells) && e.Batch != "" {

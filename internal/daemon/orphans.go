@@ -388,11 +388,13 @@ func (d *Daemon) classifyNow(now time.Time, ps []proc, envs map[int]procEnv) ([]
 	return items, recs
 }
 
-func (d *Daemon) sendDirect(e protocol.Envelope) {
+func (d *Daemon) sendDirect(e protocol.Envelope) bool {
 	select {
 	case d.direct <- e:
+		return true
 	default:
 		d.log.Warn("发给 Hub 的消息排满了，丢弃", "type", e.Type)
+		return false
 	}
 }
 

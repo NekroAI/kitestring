@@ -7042,7 +7042,7 @@ export interface components {
             caveats?: string;
             /** @description 做到一半的事：需求编号、做到哪、分支 / worktree */
             doing?: string;
-            /** @description 人工显式强制换班：跳过低于预警线的硬门禁 */
+            /** @description 人工显式强制换班：跳过低于预警线的硬门禁与残留活跃子任务检查 */
             force?: boolean;
             /** @description 换班原因说明（可省略，默认按实测上下文档位自动填写） */
             reason?: string;
@@ -7062,6 +7062,8 @@ export interface components {
             next_title: string;
             /** @description 同会话已有未过期的 pending 交接单，已幂等复用，不重复拉起新会话 */
             reused: boolean;
+            /** @description 使用 --force 强制跳过的残留/活跃子任务名 */
+            skipped_agents?: string[] | null;
             /** @description 新会话接班命令：ks takeover --handoff H-x */
             takeover_cmd: string;
             /** @description 供 RelayDriver 投递给新会话的接班首条 prompt */
