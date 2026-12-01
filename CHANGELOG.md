@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.3] — 2026-12-02
+
+0.5.2 之后的版本，按 git log 归纳主要变化。
+
+### 上下文预警与自主换班接力
+- 新增通用上下文分级预警与自主换班接力（`ks relay` / `ks takeover --handoff H-x`）：支持按 Harness 与模型识别上下文窗口并分级提醒，支持创建定向交接单 `H-x`、自动拉起或手动接班并原子过户身份（含 `lite` 与无身份）、会话名/说明、锁定在线剩余时长、关联需求与换班间隙待送达消息；支持多跳链式消息重定向、通讯页交接事件展示与频次熔断保护（R-426）。
+- 修复上下文换班多项核心与细节缺陷：过滤已交班/已下线/已停下/后台会话并链式解析在线接班同伴、`UpdatePendingRelay` 原子事务消除并发 TOCTOU、`POST /api/device/context` 与批量上报解耦消除跨线竞态误拒、补齐 Antigravity 残留子任务收口兜底与 `--force` 跳过、修复可空 `project_id` 扫描与 Antigravity 拉起项目/标题传参，以及超时落盘不回滚、取消锁定不复活、熔断计入过期单等修复（R-427、R-428）。
+
+### Antigravity 子任务稳定性
+- 修复 Antigravity 子任务首条带 `prompt` 的 `PreInvocation` 抢跑先于父会话 `PostToolUse` 到达导致泄露为工作台僵尸运行中会话的问题：Daemon 侧结合 `rootConversationId != conversationId` 与待认领子任务双重阻断源头泄露，Hub 侧在 `SubagentStart` 时自动回收同名误建空壳会话，并幂等清理 `hub.db` 中历史已泄露的子任务空壳僵尸会话（R-429）。
+
+### 用量统计、通讯页与 Harness 设置
+- 扩展用量统计页：补齐总 Token 四项构成（输入 / 输出 / 缓存创建 / 缓存命中）拆解、新增历史累计筛选，并将归因表扩展为 8 维可排序指标（R-423）。
+- 改造通讯页：改为全屏独立滚动布局，项目按最近活跃排序，会话标签带 Harness 图标，新增右侧消息详情抽屉（R-424）。
+- 全局设置新增独立「Harness」配置页，统一收口各 Harness 的待命时长、提示缓存时长与上下文换班配置（R-425）。
+
 ## [0.5.2] — 2026-12-01
 
 0.5.1 之后的版本，按 git log 归纳主要变化。
