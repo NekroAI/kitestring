@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] — 2026-12-01
+
+0.5.0 之后的版本，按 git log 归纳主要变化。
+
+### 待命与工作台
+- `ks wait` 单次待命时长改为按工具（`claude` / `codex` / `agy`）在全局「设置」统一配置，移除项目级旧项；默认 Claude Code 55 分钟（5～720 分钟），Codex 与 Antigravity 480 分钟（5～1440 分钟）（R-419）。
+- 工作台顶部「当前安排」条默认折叠，减少多条安排时占用的垂直空间，需要时可展开查看与操作（R-420）。
+
 ## [0.5.0] — 2026-11-25
 
 0.4.0 之后的版本，按 git log 归纳主要变化。
