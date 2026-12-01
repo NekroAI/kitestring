@@ -84,7 +84,7 @@ func (x Session) Harness() string {
 	return x.Tool
 }
 
-// SessionRoster 列出会话（在线会话列表用，R-249）：projectID 为空时列所有项目；withEnded 为假时不列已结束的（失联的照列，显示离线）。
+// SessionRoster 列出会话（在线会话列表用，R-249）：projectID 为空时列所有项目；withEnded 为假时不列已结束与已交班退场的（失联的照列，显示离线，R-430）。
 // 不含桌面应用自己的后台任务（R-179）。按最近活跃排序，最多 limit 个（≤0 不限），另返回符合条件的总数。
 // 只补关联的需求，不补工具动作、活跃度等工作台字段。
 func (s *Store) SessionRoster(ctx context.Context, projectID string, withEnded bool, limit int) ([]Session, int, error) {
@@ -95,7 +95,7 @@ func (s *Store) SessionRoster(ctx context.Context, projectID string, withEnded b
 		args = append(args, projectID)
 	}
 	if !withEnded {
-		where += ` AND s.state <> ?`
+		where += ` AND s.state <> ? AND COALESCE(s.retired_at, '') = ''`
 		args = append(args, StateEnded)
 	}
 	var total int

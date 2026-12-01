@@ -35,6 +35,41 @@ func (s *Store) UnsentTells(ctx context.Context, projectID string, limit int) ([
 	return s.queryDecs(ctx, q, args...)
 }
 
+// WaitingTellCounts 批量统计各会话当前待送达的团队消息数（不含只告知 fyi=1，R-430）。
+func (s *Store) WaitingTellCounts(ctx context.Context, keys []string) (map[string]int, error) {
+	out := map[string]int{}
+	seen := map[string]bool{}
+	var want []string
+	for _, k := range keys {
+		if k != "" && !seen[k] {
+			seen[k] = true
+			want = append(want, k)
+		}
+	}
+	if len(want) == 0 {
+		return out, nil
+	}
+	err := eachChunk(want, func(ph string, args []any) error {
+		q := `SELECT session_key, COUNT(*) FROM decisions WHERE kind = ? AND status NOT IN (?, ?) AND fyi = 0 AND session_key IN (` + ph + `) GROUP BY session_key`
+		allArgs := append([]any{KindTell, DecDelivered, DecClosed}, args...)
+		rows, err := s.db.QueryContext(ctx, q, allArgs...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			var n int
+			if err := rows.Scan(&k, &n); err != nil {
+				return err
+			}
+			out[k] = n
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // DecisionCodes 把决策 ID 换成编号（D-x），查不到的不出现在结果里。
 func (s *Store) DecisionCodes(ctx context.Context, ids []string) (map[string]string, error) {
 	out := map[string]string{}

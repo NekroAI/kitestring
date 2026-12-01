@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -82,12 +83,13 @@ func TestTeamSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ks team sessions 失败：%v\n%s", err, out)
 	}
+	devTag := "test-device (" + runtime.GOOS + "/" + runtime.GOARCH + ")"
 	for _, want := range []string{
 		"4 个没结束的会话（待命 2 · 运行中 1 · 空闲 1）",
-		"（主调度）claude:ts-pm（你） · Claude Code@test-device · 待命 · 能立即送达：后台待命 · 此刻：", "· 手上没有需求",
-		"（开发）claude:ts-dev · Claude Code@test-device · 运行中 · 不能立即送达：运行中，本轮结束后送达 · 此刻：", "· 手上：" + r.Code + "「会话通信」",
-		"）codex:ts-cx · ", "· 待命 · 能立即送达：终端前台待命（至 ",
-		"）codex:ts-cx2 · ", "· 空闲 · 不能立即送达：Codex 无法在后台接收，等用户下次发消息",
+		"（主调度）claude:ts-pm（你） · Claude Code · " + devTag, "· 待命（可立即送达） · 此刻：",
+		"（开发）claude:ts-dev · Claude Code · " + devTag, "· 运行中（本轮结束后送达） · 此刻：", "· 手上：" + r.Code + "「会话通信」",
+		"）codex:ts-cx · ", "· 待命（可立即送达：终端前台待命（至 ",
+		"）codex:ts-cx2 · ", "· 空闲（Codex 无法在后台接收，等用户下次发消息）",
 		"无身份",
 	} {
 		if !strings.Contains(out, want) {

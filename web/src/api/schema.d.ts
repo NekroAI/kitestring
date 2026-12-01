@@ -5084,8 +5084,36 @@ export interface components {
             to_title?: string;
         };
         CommsSession: {
+            /**
+             * Format: int64
+             * @description 运行中的子任务数
+             */
+            active_subagents: number;
+            /** @description 当前 Git 分支 */
+            branch: string;
             client: string;
+            /**
+             * Format: int64
+             * @description 上下文窗口上限；未知时为 0
+             */
+            context_max: number;
+            /**
+             * Format: int64
+             * @description 最近一轮结束时的上下文 token 数
+             */
+            context_tokens: number;
+            /** @description 工作目录 */
+            cwd: string;
+            /** @description 设备名 */
             device: string;
+            /** @description 设备主机名 */
+            device_hostname: string;
+            /** @description 设备 ID */
+            device_id: string;
+            /** @description 设备当前是否在线 */
+            device_online: boolean;
+            /** @description 设备上的 ks 版本 */
+            device_version: string;
             /** @description 所用工具：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity */
             harness: string;
             /**
@@ -5098,10 +5126,17 @@ export interface components {
              * @description 今天收到的会话消息（不含纸鸢提醒）
              */
             in: number;
+            /**
+             * Format: date-time
+             * @description 锁定在线截止时间（未到期时非空，R-421）
+             */
+            keep_online_until?: string;
             key: string;
             last_active_at: string;
             /** @description 就是调用者自己 */
             me?: boolean;
+            /** @description 当前模型（如 gemini-4-neon-high、claude-opus-5-5、gpt-5.4） */
+            model: string;
             /** @description 会话名（R-416）：自报的，没自报时是默认名「目录名-工具」；--to 可填它 */
             name: string;
             /** @description 会话自报的一句说明（R-416） */
@@ -5113,6 +5148,8 @@ export interface components {
              * @description 今天发出的会话消息（一次广播算一条）
              */
             out: number;
+            /** @description 设备系统与架构，如 darwin/arm64、windows/amd64 */
+            platform: string;
             project: string;
             /** @description 身份；空为无身份 */
             role: string;
@@ -5132,6 +5169,11 @@ export interface components {
              * @description 发给该会话、待送达的消息数（不含攒着的只告知）
              */
             waiting: number;
+            /**
+             * Format: int64
+             * @description 待送达的团队消息数（不含只告知）
+             */
+            waiting_messages: number;
             /**
              * Format: date-time
              * @description 最早那条的发送时间
@@ -7525,20 +7567,57 @@ export interface components {
             role: string;
         };
         RosterEntry: {
+            /**
+             * Format: int64
+             * @description 运行中的子任务数
+             */
+            active_subagents: number;
+            /** @description 当前 Git 分支 */
+            branch: string;
             client: string;
+            /**
+             * Format: int64
+             * @description 上下文窗口上限；未知时为 0
+             */
+            context_max: number;
+            /**
+             * Format: int64
+             * @description 最近一轮结束时的上下文 token 数
+             */
+            context_tokens: number;
+            /** @description 工作目录 */
+            cwd: string;
+            /** @description 设备名 */
             device: string;
+            /** @description 设备主机名 */
+            device_hostname: string;
+            /** @description 设备 ID */
+            device_id: string;
+            /** @description 设备当前是否在线 */
+            device_online: boolean;
+            /** @description 设备上的 ks 版本 */
+            device_version: string;
             /** @description 所用工具：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity */
             harness: string;
+            /**
+             * Format: date-time
+             * @description 锁定在线截止时间（未到期时非空，R-421）
+             */
+            keep_online_until?: string;
             key: string;
             last_active_at: string;
             /** @description 就是调用者自己 */
             me?: boolean;
+            /** @description 当前模型（如 gemini-4-neon-high、claude-opus-5-5、gpt-5.4） */
+            model: string;
             /** @description 会话名（R-416）：自报的，没自报时是默认名「目录名-工具」；--to 可填它 */
             name: string;
             /** @description 会话自报的一句说明（R-416） */
             note: string;
             /** @description 手上的需求：待开始、进行中、受阻 */
             open: components["schemas"]["RequirementRef"][] | null;
+            /** @description 设备系统与架构，如 darwin/arm64、windows/amd64 */
+            platform: string;
             project: string;
             /** @description 身份；空为无身份 */
             role: string;
@@ -7553,6 +7632,11 @@ export interface components {
             /** @description 此刻在做什么：模型按最近一轮生成的标题，没有时用最近一条消息 */
             title: string;
             tool: string;
+            /**
+             * Format: int64
+             * @description 待送达的团队消息数（不含只告知）
+             */
+            waiting_messages: number;
             /** @description 现在发消息能否立即送达 */
             wake_now: boolean;
             /** @description 能 / 不能立即送达的原因 */
@@ -9293,15 +9377,48 @@ export interface components {
             reason?: string;
         };
         Worker: {
+            /**
+             * Format: int64
+             * @description 运行中的子任务数
+             */
+            active_subagents: number;
+            /** @description 当前 Git 分支 */
+            branch: string;
             /** Format: int64 */
             context_max: number;
             /** Format: int64 */
             context_tokens: number;
+            /** @description 工作目录 */
+            cwd: string;
+            /** @description 设备名 */
             device: string;
+            /** @description 设备主机名 */
+            device_hostname: string;
+            /** @description 设备 ID */
+            device_id: string;
+            /** @description 设备当前是否在线 */
+            device_online: boolean;
+            /** @description 设备上的 ks 版本 */
+            device_version: string;
+            /** @description 所用工具可读名：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity */
+            harness: string;
+            /**
+             * Format: date-time
+             * @description 锁定在线截止时间（未到期时非空，R-421）
+             */
+            keep_online_until?: string;
             key: string;
             last_active_at: string;
+            /** @description 当前模型 */
+            model: string;
+            /** @description 会话名（R-416） */
+            name: string;
+            /** @description 会话自报的一句说明（R-416） */
+            note: string;
             /** @description 手上的需求：待开始、进行中、受阻 */
             open: components["schemas"]["RequirementRef"][] | null;
+            /** @description 设备系统与架构，如 darwin/arm64、windows/amd64 */
+            platform: string;
             /**
              * @description standby 待命；working 运行中；offline 空闲（没挂 ks wait）
              * @enum {string}
@@ -9310,6 +9427,11 @@ export interface components {
             role: string;
             title: string;
             tool: string;
+            /**
+             * Format: int64
+             * @description 待送达的团队消息数（不含只告知）
+             */
+            waiting_messages: number;
         };
         Workspace: {
             /** Format: date-time */
@@ -11490,7 +11612,7 @@ export interface operations {
                 role?: string;
                 /** @description 列所有项目的会话 */
                 all_projects?: boolean;
-                /** @description 也列已结束的会话（最近活跃的 50 个） */
+                /** @description 也列已结束与已交班退场的会话（最近活跃的 50 个） */
                 all?: boolean;
             };
             header?: never;

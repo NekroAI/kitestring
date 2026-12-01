@@ -394,11 +394,15 @@ func (h *Hub) registerAgentBroadcast(api huma.API) {
 		})
 }
 
-// sentText 取消息正文：去掉开头的「发送方「标题」（会话键） 留言 / 广播 / 回复 D-x：」。会话键里没有全角字符，按它定位，标题里的冒号不影响。
+// sentText 取消息正文：去掉开头的「发送方（会话键） / 发送方会话键 @设备 (系统) 留言 / 广播 / 回复 D-x：」。会话键里没有全角字符，按它定位，标题里的冒号不影响。
 func sentText(answer, key string) string {
 	rest := answer
 	if i := strings.Index(answer, "（"+key+"）"); i >= 0 {
 		rest = answer[i+len("（"+key+"）"):]
+	} else if key != "" {
+		if i := strings.Index(answer, key); i >= 0 {
+			rest = answer[i+len(key):]
+		}
 	}
 	if j := strings.Index(rest, "："); j >= 0 {
 		return rest[j+len("："):]

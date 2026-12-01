@@ -89,6 +89,8 @@ func TestSessionRoster(t *testing.T) {
 	add("claude:b", "p1", StateRunning, false, "2026-11-01T11:00:00Z")
 	add("claude:lost", "p1", StateLost, false, "2026-11-01T09:00:00Z")
 	add("claude:end", "p1", StateEnded, false, "2026-11-01T08:00:00Z")
+	add("claude:ret", "p1", StateWaitReply, false, "2026-11-01T08:30:00Z")
+	exec(`UPDATE sessions SET retired_at = '2026-11-01T08:31:00Z' WHERE key = 'claude:ret'`)
 	add("codex:bg", "p1", StateIdle, true, "2026-11-01T12:00:00Z")
 	add("claude:o", "p2", StateIdle, false, "2026-11-01T07:00:00Z")
 	r, err := s.CreateRequirement(ctx, Requirement{ProjectID: "p1", Title: "会话通信", Status: ReqInProgress, Priority: "P1"})
@@ -110,7 +112,7 @@ func TestSessionRoster(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := keys(l); total != 3 || len(got) != 3 || got[0] != "claude:b" || got[1] != "claude:a" || got[2] != "claude:lost" {
-		t.Fatalf("本项目没结束的会话：%v（共 %d）", got, total)
+		t.Fatalf("本项目没结束的会话（不含已交班退场）：%v（共 %d）", got, total)
 	}
 	if len(l[1].Requirements) != 1 || l[1].Requirements[0].Code != r.Code {
 		t.Fatalf("应带关联需求：%+v", l[1].Requirements)
@@ -119,8 +121,8 @@ func TestSessionRoster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 4 || len(l) != 2 {
-		t.Fatalf("带已结束、上限 2：%v（共 %d）", keys(l), total)
+	if total != 5 || len(l) != 2 {
+		t.Fatalf("带已结束与已退场、上限 2：%v（共 %d）", keys(l), total)
 	}
 	l, total, err = s.SessionRoster(ctx, "", false, 0)
 	if err != nil {

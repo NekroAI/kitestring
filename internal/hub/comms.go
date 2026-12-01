@@ -505,7 +505,7 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 			}
 			out.Body.Sessions = []CommsSession{}
 			for _, x := range list {
-				e := CommsSession{RosterEntry: toRosterEntry(x, "", b.at), In: in1[x.Key], Out: out1[x.Key], Held: heldTo[x.Key]}
+				e := CommsSession{RosterEntry: h.toRosterEntry(x, "", b.at, len(waitingTo[x.Key])), In: in1[x.Key], Out: out1[x.Key], Held: heldTo[x.Key]}
 				if ts := waitingTo[x.Key]; len(ts) > 0 {
 					e.Waiting = len(ts)
 					sort.Slice(ts, func(i, j int) bool { return ts[i].Before(ts[j]) })

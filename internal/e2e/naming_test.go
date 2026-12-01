@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -119,8 +120,8 @@ func TestSessionNames(t *testing.T) {
 		t.Fatalf("--to 按名字应送到主调度：%+v", sent)
 	}
 	text := woke(t, w, "GLB 已推")
-	if !strings.Contains(text, "「美术助手」（轻接入 · 推 GLB 素材）claude:nm-a 留言") {
-		t.Fatalf("发送方应写成「名字」（身份 · 说明）：%s", text)
+	if !strings.Contains(text, "「美术助手」（轻接入 · 推 GLB 素材）claude:nm-a @test-device ("+runtime.GOOS+") 留言") {
+		t.Fatalf("发送方应写成「名字」（身份 · 说明）会话键 @设备 (系统)：%s", text)
 	}
 
 	// 6. 主调度回复：送回轻接入；轻接入再按名字发给另一个轻接入（不分大小写的名字也认），并能回复

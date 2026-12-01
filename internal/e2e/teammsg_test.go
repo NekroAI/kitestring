@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +119,7 @@ func TestTeamP2PBroadcastDelivery(t *testing.T) {
 	if err != nil || !strings.Contains(out, "已送给顾问 claude:adv（Claude Code）") || !strings.Contains(out, "ks team sent D-") {
 		t.Fatalf("发给顾问：%v\n%s", err, out)
 	}
-	woke(t, advWait, "R-249 方案看一眼", "）claude:pm 留言")
+	woke(t, advWait, "R-249 方案看一眼", "）claude:pm @test-device ("+runtime.GOOS+") 留言")
 	var sent sentRes
 	e.waitFor("顾问已送达", func() bool {
 		sent = sentRes{}
@@ -260,9 +261,9 @@ func TestTeamP2PBroadcastDelivery(t *testing.T) {
 	if err := c.Do(ctx, "POST", "/agent/team/broadcast", map[string]any{"session_key": "claude:gone", "text": "x", "fyi": true, "session_claimed": true}, nil); err == nil || !strings.Contains(err.Error(), "没结束") {
 		t.Fatalf("自报已结束的会话不能广播：%v", err)
 	}
-	// 收件人看到的发送方是真实的开发会话
+	// 收件人看到的发送方是真实的开发会话（并附带设备与系统）
 	rows, _ = e.store.SentTells(ctx, "claude:dev", 10)
-	if len(rows) == 0 || rows[0].FromRole != "dev" || !strings.Contains(rows[0].Answer, "「") || !strings.Contains(rows[0].Answer, "（开发）claude:dev 广播：") {
-		t.Fatalf("广播署名应是开发自己：%+v", rows)
+	if len(rows) == 0 || rows[0].FromRole != "dev" || !strings.Contains(rows[0].Answer, "「") || !strings.Contains(rows[0].Answer, "（开发）claude:dev @test-device ("+runtime.GOOS+") 广播：") {
+		t.Fatalf("广播署名应是开发自己：%v", rows)
 	}
 }

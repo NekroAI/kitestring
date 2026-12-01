@@ -28,9 +28,13 @@ type Session struct {
 	Key         string     `json:"key"`
 	Tool        string     `json:"tool"`
 	SessionID   string     `json:"session_id"`
-	DeviceID    string     `json:"device_id"`
-	DeviceName  string     `json:"device_name"`
-	ProjectID   string     `json:"project_id,omitempty"`
+	DeviceID       string     `json:"device_id"`
+	DeviceName     string     `json:"device_name"`
+	DeviceHostname string     `json:"-"` // 从 devices 表联查，供名册 / 工人池使用（R-430），不改变 /api/sessions 既有结构
+	DevicePlatform string     `json:"-"`
+	DeviceVersion  string     `json:"-"`
+	DeviceOnline   bool       `json:"-"`
+	ProjectID      string     `json:"project_id,omitempty"`
 	ProjectName string     `json:"project_name,omitempty"`
 	Client      string     `json:"client"`
 	Profile     string     `json:"profile,omitempty"`     // Claude 配置显示名（R-240）；默认目录为空
@@ -166,7 +170,7 @@ type RequirementRef struct {
 	Status string `json:"status"`
 }
 
-const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, COALESCE(s.project_id, ''), COALESCE(p.name, ''),
+const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, d.hostname, d.platform, d.version, d.online, COALESCE(s.project_id, ''), COALESCE(p.name, ''),
 	s.client, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
@@ -177,7 +181,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var started, active, since, toolAt, doneAt, parkedUntil, tasks, retired, idle, idleWait, offline, stopped string
 	var ended, keepOnlineUntil sql.NullString
-	err := row.Scan(&x.Key, &x.Tool, &x.SessionID, &x.DeviceID, &x.DeviceName, &x.ProjectID, &x.ProjectName,
+	err := row.Scan(&x.Key, &x.Tool, &x.SessionID, &x.DeviceID, &x.DeviceName, &x.DeviceHostname, &x.DevicePlatform, &x.DeviceVersion, &x.DeviceOnline, &x.ProjectID, &x.ProjectName,
 		&x.Client, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,

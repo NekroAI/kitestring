@@ -286,9 +286,12 @@ func (h *Hub) reachable(ctx context.Context, projectID string) string {
 // looksLikeSessionKey：--to 填的是会话键（tool:id）而不是身份（R-249）。
 func looksLikeSessionKey(s string) bool { return strings.Contains(s, ":") }
 
-// senderName 是团队消息里称呼发消息一方的方式（R-416）：「名字」（身份 · 说明），子任务再加「的子任务「名字」（agent_id）」。
+// senderName 是团队消息里称呼发消息一方的方式（R-416、R-430）：「名字」（身份 · 说明）会话键 @设备 (系统)，子任务再加「的子任务「名字」（agent_id）」。
 func (h *Hub) senderName(ctx context.Context, me store.Session, agent string) string {
 	name := whoIs(me) + me.Key // 会话键跟在后面：名字可能被之后的会话重用，键不会
+	if dev := senderDeviceTag(me); dev != "" {
+		name += " " + dev
+	}
 	if agent != "" {
 		name += " 的子任务" + h.agentName(ctx, me.Key, agent)
 	}

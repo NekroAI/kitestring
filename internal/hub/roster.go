@@ -92,24 +92,37 @@ func wakeAbilityAt(x store.Session, at time.Time) (now bool, why string) {
 
 // RosterEntry 是在线会话列表里的一个会话。
 type RosterEntry struct {
-	Key          string                 `json:"key"`
-	Name         string                 `json:"name" doc:"会话名（R-416）：自报的，没自报时是默认名「目录名-工具」；--to 可填它"`
-	Note         string                 `json:"note" doc:"会话自报的一句说明（R-416）"`
-	Title        string                 `json:"title" doc:"此刻在做什么：模型按最近一轮生成的标题，没有时用最近一条消息"`
-	Role         string                 `json:"role" doc:"身份；空为无身份"`
-	RoleName     string                 `json:"role_name" doc:"身份中文名；无身份写「无身份」"`
-	Harness      string                 `json:"harness" doc:"所用工具：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity"`
-	Tool         string                 `json:"tool"`
-	Client       string                 `json:"client"`
-	Device       string                 `json:"device"`
-	Project      string                 `json:"project"`
-	Status       string                 `json:"status" enum:"standby,busy,online,offline" doc:"standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束（含失联）"`
-	StatusLabel  string                 `json:"status_label"`
-	WakeNow      bool                   `json:"wake_now" doc:"现在发消息能否立即送达"`
-	WakeWhy      string                 `json:"wake_why" doc:"能 / 不能立即送达的原因"`
-	Open         []store.RequirementRef `json:"open" doc:"手上的需求：待开始、进行中、受阻"`
-	Me           bool                   `json:"me,omitempty" doc:"就是调用者自己"`
-	LastActiveAt string                 `json:"last_active_at"`
+	Key             string                 `json:"key"`
+	Name            string                 `json:"name" doc:"会话名（R-416）：自报的，没自报时是默认名「目录名-工具」；--to 可填它"`
+	Note            string                 `json:"note" doc:"会话自报的一句说明（R-416）"`
+	Title           string                 `json:"title" doc:"此刻在做什么：模型按最近一轮生成的标题，没有时用最近一条消息"`
+	Role            string                 `json:"role" doc:"身份；空为无身份"`
+	RoleName        string                 `json:"role_name" doc:"身份中文名；无身份写「无身份」"`
+	Harness         string                 `json:"harness" doc:"所用工具：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity"`
+	Tool            string                 `json:"tool"`
+	Client          string                 `json:"client"`
+	Model           string                 `json:"model" doc:"当前模型（如 gemini-4-neon-high、claude-opus-5-5、gpt-5.4）"`
+	DeviceID        string                 `json:"device_id" doc:"设备 ID"`
+	Device          string                 `json:"device" doc:"设备名"`
+	DeviceHostname  string                 `json:"device_hostname" doc:"设备主机名"`
+	Platform        string                 `json:"platform" doc:"设备系统与架构，如 darwin/arm64、windows/amd64"`
+	DeviceVersion   string                 `json:"device_version" doc:"设备上的 ks 版本"`
+	DeviceOnline    bool                   `json:"device_online" doc:"设备当前是否在线"`
+	Project         string                 `json:"project"`
+	ContextTokens   int                    `json:"context_tokens" doc:"最近一轮结束时的上下文 token 数"`
+	ContextMax      int                    `json:"context_max" doc:"上下文窗口上限；未知时为 0"`
+	Branch          string                 `json:"branch" doc:"当前 Git 分支"`
+	Cwd             string                 `json:"cwd" doc:"工作目录"`
+	ActiveSubagents int                    `json:"active_subagents" doc:"运行中的子任务数"`
+	WaitingMessages int                    `json:"waiting_messages" doc:"待送达的团队消息数（不含只告知）"`
+	KeepOnlineUntil *time.Time             `json:"keep_online_until,omitempty" doc:"锁定在线截止时间（未到期时非空，R-421）"`
+	Status          string                 `json:"status" enum:"standby,busy,online,offline" doc:"standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束（含失联）"`
+	StatusLabel     string                 `json:"status_label"`
+	WakeNow         bool                   `json:"wake_now" doc:"现在发消息能否立即送达"`
+	WakeWhy         string                 `json:"wake_why" doc:"能 / 不能立即送达的原因"`
+	Open            []store.RequirementRef `json:"open" doc:"手上的需求：待开始、进行中、受阻"`
+	Me              bool                   `json:"me,omitempty" doc:"就是调用者自己"`
+	LastActiveAt    string                 `json:"last_active_at"`
 }
 
 type rosterOut struct {
@@ -123,10 +136,182 @@ type rosterOut struct {
 	}
 }
 
-func toRosterEntry(x store.Session, me string, at time.Time) RosterEntry {
-	e := RosterEntry{Key: x.Key, Name: x.Name, Note: x.Note, Title: x.Title, Role: x.Role, RoleName: roles.Name(x.Role), Harness: x.Harness(), Tool: x.Tool, Client: x.Client,
-		Device: x.DeviceName, Project: x.ProjectName, Status: x.AvailabilityAt(at), Open: []store.RequirementRef{}, Me: x.Key == me,
-		LastActiveAt: x.LastActiveAt.UTC().Format("2006-01-02T15:04:05Z")}
+// deviceOnline 判断设备当前是否在线：内存里有活跃连接，或数据库 devices.online 为真（R-430）。
+func (h *Hub) deviceOnline(x store.Session) bool {
+	if h != nil && x.DeviceID != "" {
+		h.mu.Lock()
+		_, connected := h.conns[x.DeviceID]
+		h.mu.Unlock()
+		if connected {
+			return true
+		}
+	}
+	return x.DeviceOnline
+}
+
+// activeSubagentCount 统计会话当前活跃子任务数：优先按 LiveTasks 中未超时的 agent 任务数，兜底 Subagents 计数。
+func activeSubagentCount(x store.Session, at time.Time) int {
+	if x.State == store.StateEnded || x.State == store.StateLost {
+		return 0
+	}
+	n := 0
+	for _, t := range store.LiveTasks(x.Tasks, at) {
+		if t.Kind == "agent" {
+			n++
+		}
+	}
+	if n > 0 {
+		return n
+	}
+	if x.Subagents > 0 {
+		return x.Subagents
+	}
+	return 0
+}
+
+// formatCompactTokens 把 token 数缩成紧凑写法（如 118k、1M、1.5M）。
+func formatCompactTokens(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n >= 1_000_000 {
+		if n%1_000_000 == 0 {
+			return fmt.Sprintf("%dM", n/1_000_000)
+		}
+		s := strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1_000_000), ".0")
+		return s + "M"
+	}
+	if n >= 1_000 {
+		k := (n + 500) / 1000
+		if k >= 1000 {
+			return "1M"
+		}
+		return fmt.Sprintf("%dk", k)
+	}
+	return fmt.Sprintf("%d", n)
+}
+
+// formatContextUsage 把上下文占用写成「118k/1M」或「118k」；未记录时返回空串。
+func formatContextUsage(used, max int) string {
+	if used <= 0 {
+		return ""
+	}
+	u := formatCompactTokens(used)
+	if max > 0 {
+		return u + "/" + formatCompactTokens(max)
+	}
+	return u
+}
+
+// formatDeviceTag 拼默认文本里的设备与平台信息（R-430）：如「nexus-win (windows/amd64)」，离线时注明「设备离线」，空值省略。
+func formatDeviceTag(device, platform string, online bool) string {
+	dev, plat := strings.TrimSpace(device), strings.TrimSpace(platform)
+	var meta []string
+	if plat != "" {
+		meta = append(meta, plat)
+	}
+	if !online && (dev != "" || plat != "") {
+		meta = append(meta, "设备离线")
+	}
+	switch {
+	case dev != "" && len(meta) > 0:
+		return dev + " (" + strings.Join(meta, " · ") + ")"
+	case dev != "":
+		return dev
+	case len(meta) > 0:
+		return "(" + strings.Join(meta, " · ") + ")"
+	default:
+		return ""
+	}
+}
+
+// formatDispatchMeta 组装给 Agent 读的核心分发信息片段（空值省略，不含 device_id / hostname / cwd / ks 版本，R-430）。
+func formatDispatchMeta(e RosterEntry) []string {
+	var parts []string
+	if e.Harness != "" {
+		parts = append(parts, e.Harness)
+	}
+	if e.Model != "" {
+		parts = append(parts, e.Model)
+	}
+	if dev := formatDeviceTag(e.Device, e.Platform, e.DeviceOnline); dev != "" {
+		parts = append(parts, dev)
+	}
+	if ctxStr := formatContextUsage(e.ContextTokens, e.ContextMax); ctxStr != "" {
+		parts = append(parts, ctxStr)
+	}
+	if e.Branch != "" {
+		parts = append(parts, "分支 "+e.Branch)
+	}
+	if e.KeepOnlineUntil != nil {
+		parts = append(parts, "锁定至 "+e.KeepOnlineUntil.Local().Format("15:04"))
+	}
+	if e.ActiveSubagents > 0 {
+		parts = append(parts, fmt.Sprintf("子任务 %d", e.ActiveSubagents))
+	}
+	if e.WaitingMessages > 0 {
+		parts = append(parts, fmt.Sprintf("待送达 %d", e.WaitingMessages))
+	}
+	return parts
+}
+
+// formatRosterStatus 把状态与能否立即送达写成紧凑短语：如「待命（可立即送达）」「运行中（本轮结束后送达）」。
+func formatRosterStatus(e RosterEntry) string {
+	if e.WakeNow {
+		if e.WakeWhy == "" || e.WakeWhy == "后台待命" {
+			return e.StatusLabel + "（可立即送达）"
+		}
+		return e.StatusLabel + "（可立即送达：" + e.WakeWhy + "）"
+	}
+	why := e.WakeWhy
+	if strings.HasPrefix(why, e.StatusLabel+"，") {
+		why = strings.TrimPrefix(why, e.StatusLabel+"，")
+	}
+	if why == "" {
+		return e.StatusLabel
+	}
+	return e.StatusLabel + "（" + why + "）"
+}
+
+func (h *Hub) toRosterEntry(x store.Session, me string, at time.Time, waiting int) RosterEntry {
+	var keepUntil *time.Time
+	if x.KeepOnlineActive(at) {
+		t := x.KeepOnlineUntil.UTC()
+		keepUntil = &t
+	}
+	if sessionOffline(x) {
+		waiting = 0
+	}
+	e := RosterEntry{
+		Key:             x.Key,
+		Name:            x.Name,
+		Note:            x.Note,
+		Title:           x.Title,
+		Role:            x.Role,
+		RoleName:        roles.Name(x.Role),
+		Harness:         x.Harness(),
+		Tool:            x.Tool,
+		Client:          x.Client,
+		Model:           x.Model,
+		DeviceID:        x.DeviceID,
+		Device:          x.DeviceName,
+		DeviceHostname:  x.DeviceHostname,
+		Platform:        x.DevicePlatform,
+		DeviceVersion:   x.DeviceVersion,
+		DeviceOnline:    h.deviceOnline(x),
+		Project:         x.ProjectName,
+		ContextTokens:   x.ContextTokens,
+		ContextMax:      x.ContextMax,
+		Branch:          x.Branch,
+		Cwd:             x.Cwd,
+		ActiveSubagents: activeSubagentCount(x, at),
+		WaitingMessages: waiting,
+		KeepOnlineUntil: keepUntil,
+		Status:          x.AvailabilityAt(at),
+		Open:            []store.RequirementRef{},
+		Me:              x.Key == me,
+		LastActiveAt:    x.LastActiveAt.UTC().Format("2006-01-02T15:04:05Z"),
+	}
 	if e.RoleName == "" {
 		e.RoleName = "无身份"
 	}
@@ -144,7 +329,7 @@ func toRosterEntry(x store.Session, me string, at time.Time) RosterEntry {
 }
 
 // roster 列会话。sessionKey 为调用者：不跨项目时用它定项目；跨项目时可以为空。
-// role 为身份（认中文名和别称），none / 无身份 只列没身份的；withEnded 为真时也列已结束的。
+// role 为身份（认中文名和别称），none / 无身份 只列没身份的；withEnded 为真时也列已结束或已交班退场的。
 func (h *Hub) roster(ctx context.Context, sessionKey, role string, allProjects, withEnded bool) (*rosterOut, error) {
 	out := &rosterOut{}
 	out.Body.AllProjects = allProjects
@@ -185,12 +370,22 @@ func (h *Hub) roster(ctx context.Context, sessionKey, role string, allProjects, 
 	}
 	out.Body.Omitted = total - len(list)
 	at := time.Now()
-	out.Body.Sessions = []RosterEntry{}
+	filtered := make([]store.Session, 0, len(list))
+	keys := make([]string, 0, len(list))
 	for _, x := range list {
+		if !withEnded && x.RetiredAt != nil {
+			continue
+		}
 		if (none && x.Role != "") || (filter != "" && x.Role != filter) {
 			continue
 		}
-		out.Body.Sessions = append(out.Body.Sessions, toRosterEntry(x, sessionKey, at))
+		filtered = append(filtered, x)
+		keys = append(keys, x.Key)
+	}
+	waiting, _ := h.store.WaitingTellCounts(ctx, keys)
+	out.Body.Sessions = make([]RosterEntry, 0, len(filtered))
+	for _, x := range filtered {
+		out.Body.Sessions = append(out.Body.Sessions, h.toRosterEntry(x, sessionKey, at, waiting[x.Key]))
 	}
 	sort.SliceStable(out.Body.Sessions, func(i, j int) bool {
 		return availRank[out.Body.Sessions[i].Status] < availRank[out.Body.Sessions[j].Status]
@@ -199,7 +394,7 @@ func (h *Hub) roster(ctx context.Context, sessionKey, role string, allProjects, 
 	return out, nil
 }
 
-// rosterText 把列表写成给 Agent 读的几行字。
+// rosterText 把列表写成给 Agent 读的几行字（R-57、R-430：每人一行、空值省略，只含核心分发信息）。
 func rosterText(out *rosterOut, role string, withEnded bool) string {
 	b := out.Body
 	var sb strings.Builder
@@ -230,7 +425,7 @@ func rosterText(out *rosterOut, role string, withEnded bool) string {
 	}
 	fmt.Fprintf(&sb, "%s：%d 个%s（%s）\n", scope, len(b.Sessions), kind, strings.Join(parts, " · "))
 	for _, e := range b.Sessions {
-		// 名字、身份、说明在前（R-416）：「名字」（身份 · 说明）会话键；此刻在做什么放在后面
+		// 名字、身份、说明在前（R-416）：「名字」（身份 · 说明）会话键；核心分发信息居中，此刻与需求在后
 		name := e.Name
 		if name == "" {
 			name = summary.Truncate(strings.Join(strings.Fields(e.Title), " "), 30)
@@ -247,27 +442,19 @@ func rosterText(out *rosterOut, role string, withEnded bool) string {
 		if e.Me {
 			sb.WriteString("（你）")
 		}
-		sb.WriteString(" · " + e.Harness)
-		if e.Device != "" {
-			sb.WriteString("@" + e.Device)
+		for _, p := range formatDispatchMeta(e) {
+			sb.WriteString(" · " + p)
 		}
 		if b.AllProjects && e.Project != "" {
 			sb.WriteString(" · 项目 " + e.Project)
 		}
-		fmt.Fprintf(&sb, " · %s · ", e.StatusLabel)
-		if e.WakeNow {
-			sb.WriteString("能立即送达：" + e.WakeWhy)
-		} else {
-			sb.WriteString("不能立即送达：" + e.WakeWhy)
-		}
+		sb.WriteString(" · " + formatRosterStatus(e))
 		if e.Name != "" {
 			if t := summary.Truncate(strings.Join(strings.Fields(e.Title), " "), 30); t != "" {
 				sb.WriteString(" · 此刻：" + t)
 			}
 		}
-		if len(e.Open) == 0 {
-			sb.WriteString(" · 手上没有需求")
-		} else {
+		if len(e.Open) > 0 {
 			var rs []string
 			for _, r := range e.Open {
 				rs = append(rs, r.Code+"「"+summary.Truncate(r.Title, 20)+"」")
@@ -286,7 +473,7 @@ type rosterIn struct {
 	SessionKey  string `query:"session_key" doc:"调用者会话键；不跨项目时用它定项目"`
 	Role        string `query:"role" doc:"只看某个身份（aide / advisor / reviewer / pm / dev，也认中文名和别称）；none 只看无身份的会话"`
 	AllProjects bool   `query:"all_projects" doc:"列所有项目的会话"`
-	All         bool   `query:"all" doc:"也列已结束的会话（最近活跃的 50 个）"`
+	All         bool   `query:"all" doc:"也列已结束与已交班退场的会话（最近活跃的 50 个）"`
 }
 
 func (h *Hub) registerAgentRoster(api huma.API) {

@@ -185,23 +185,29 @@ func (h *Hub) onlineSection(ctx context.Context, projectID, me string) ovSection
 		return sec
 	}
 	at := time.Now()
+	keys := make([]string, 0, len(list))
+	for _, x := range list {
+		if presenceOnline(x) {
+			keys = append(keys, x.Key)
+		}
+	}
+	waiting, _ := h.store.WaitingTellCounts(ctx, keys)
 	var withRole, without []string
 	has := map[string]bool{}
 	for _, x := range list {
 		if !presenceOnline(x) {
 			continue
 		}
-		e := toRosterEntry(x, me, at)
+		e := h.toRosterEntry(x, me, at, waiting[x.Key])
 		line := e.RoleName + " " + x.Key
 		if e.Me {
 			line += "（你）"
 		}
-		if t := summary.Truncate(strings.Join(strings.Fields(e.Title), " "), 30); t != "" {
+		if t := summary.Truncate(strings.Join(strings.Fields(shownTitle(x)), " "), 30); t != "" {
 			line += "「" + t + "」"
 		}
-		line += " · " + e.Harness
-		if e.Device != "" {
-			line += "@" + e.Device
+		for _, p := range formatDispatchMeta(e) {
+			line += " · " + p
 		}
 		line += " · " + e.StatusLabel
 		if roles.Member(x.Role) {

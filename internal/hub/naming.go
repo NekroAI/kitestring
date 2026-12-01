@@ -202,12 +202,58 @@ func whoIs(x store.Session) string {
 	return s
 }
 
-// nameNote 是 ks role / ks session name 输出里那一句：本会话现在叫什么、别的会话怎么找到它。
-func nameNote(x store.Session, suffixed bool) string {
-	if x.Name == "" {
+// platformOS 从「os/arch」（如 darwin/arm64、windows/amd64）里取出系统名（darwin、windows、linux）。
+func platformOS(platform string) string {
+	p := strings.TrimSpace(platform)
+	if i := strings.IndexByte(p, '/'); i >= 0 {
+		p = p[:i]
+	}
+	return strings.TrimSpace(p)
+}
+
+// deviceSelfTag 是 ks role 自报行里的设备与系统（R-430）：如「nexus-mini（darwin/arm64）」；空值优雅省略。
+func deviceSelfTag(x store.Session) string {
+	dev, plat := strings.TrimSpace(x.DeviceName), strings.TrimSpace(x.DevicePlatform)
+	switch {
+	case dev != "" && plat != "":
+		return dev + "（" + plat + "）"
+	case dev != "":
+		return dev
+	case plat != "":
+		return plat
+	default:
 		return ""
 	}
+}
+
+// senderDeviceTag 是团队消息送达抬头里的发件方设备与系统（R-430）：如「@nexus-win (windows)」；空值省略。
+func senderDeviceTag(x store.Session) string {
+	dev, osName := strings.TrimSpace(x.DeviceName), platformOS(x.DevicePlatform)
+	switch {
+	case dev != "" && osName != "":
+		return "@" + dev + " (" + osName + ")"
+	case dev != "":
+		return "@" + dev
+	case osName != "":
+		return "(" + osName + ")"
+	default:
+		return ""
+	}
+}
+
+// nameNote 是 ks role / ks session name 输出里那一句：本会话现在叫什么、在哪台设备、别的会话怎么找到它（R-416、R-430）。
+func nameNote(x store.Session, suffixed bool) string {
+	dev := deviceSelfTag(x)
+	if x.Name == "" {
+		if dev == "" {
+			return ""
+		}
+		return "[Kitestring] 设备 " + dev + "。\n"
+	}
 	s := "[Kitestring] 本会话名「" + x.Name + "」"
+	if dev != "" {
+		s += " · 设备 " + dev
+	}
 	if x.Note != "" {
 		s += "，说明：" + x.Note
 	}

@@ -5293,10 +5293,50 @@
       "CommsSession": {
         "additionalProperties": false,
         "properties": {
+          "active_subagents": {
+            "description": "运行中的子任务数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "branch": {
+            "description": "当前 Git 分支",
+            "type": "string"
+          },
           "client": {
             "type": "string"
           },
+          "context_max": {
+            "description": "上下文窗口上限；未知时为 0",
+            "format": "int64",
+            "type": "integer"
+          },
+          "context_tokens": {
+            "description": "最近一轮结束时的上下文 token 数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "cwd": {
+            "description": "工作目录",
+            "type": "string"
+          },
           "device": {
+            "description": "设备名",
+            "type": "string"
+          },
+          "device_hostname": {
+            "description": "设备主机名",
+            "type": "string"
+          },
+          "device_id": {
+            "description": "设备 ID",
+            "type": "string"
+          },
+          "device_online": {
+            "description": "设备当前是否在线",
+            "type": "boolean"
+          },
+          "device_version": {
+            "description": "设备上的 ks 版本",
             "type": "string"
           },
           "harness": {
@@ -5313,6 +5353,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "keep_online_until": {
+            "description": "锁定在线截止时间（未到期时非空，R-421）",
+            "format": "date-time",
+            "type": "string"
+          },
           "key": {
             "type": "string"
           },
@@ -5322,6 +5367,10 @@
           "me": {
             "description": "就是调用者自己",
             "type": "boolean"
+          },
+          "model": {
+            "description": "当前模型（如 gemini-4-neon-high、claude-opus-5-5、gpt-5.4）",
+            "type": "string"
           },
           "name": {
             "description": "会话名（R-416）：自报的，没自报时是默认名「目录名-工具」；--to 可填它",
@@ -5345,6 +5394,10 @@
             "description": "今天发出的会话消息（一次广播算一条）",
             "format": "int64",
             "type": "integer"
+          },
+          "platform": {
+            "description": "设备系统与架构，如 darwin/arm64、windows/amd64",
+            "type": "string"
           },
           "project": {
             "type": "string"
@@ -5382,6 +5435,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "waiting_messages": {
+            "description": "待送达的团队消息数（不含只告知）",
+            "format": "int64",
+            "type": "integer"
+          },
           "waiting_since": {
             "description": "最早那条的发送时间",
             "format": "date-time",
@@ -5410,8 +5468,20 @@
           "harness",
           "tool",
           "client",
+          "model",
+          "device_id",
           "device",
+          "device_hostname",
+          "platform",
+          "device_version",
+          "device_online",
           "project",
+          "context_tokens",
+          "context_max",
+          "branch",
+          "cwd",
+          "active_subagents",
+          "waiting_messages",
           "status",
           "status_label",
           "wake_now",
@@ -12751,14 +12821,59 @@
       "RosterEntry": {
         "additionalProperties": false,
         "properties": {
+          "active_subagents": {
+            "description": "运行中的子任务数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "branch": {
+            "description": "当前 Git 分支",
+            "type": "string"
+          },
           "client": {
             "type": "string"
           },
+          "context_max": {
+            "description": "上下文窗口上限；未知时为 0",
+            "format": "int64",
+            "type": "integer"
+          },
+          "context_tokens": {
+            "description": "最近一轮结束时的上下文 token 数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "cwd": {
+            "description": "工作目录",
+            "type": "string"
+          },
           "device": {
+            "description": "设备名",
+            "type": "string"
+          },
+          "device_hostname": {
+            "description": "设备主机名",
+            "type": "string"
+          },
+          "device_id": {
+            "description": "设备 ID",
+            "type": "string"
+          },
+          "device_online": {
+            "description": "设备当前是否在线",
+            "type": "boolean"
+          },
+          "device_version": {
+            "description": "设备上的 ks 版本",
             "type": "string"
           },
           "harness": {
             "description": "所用工具：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity",
+            "type": "string"
+          },
+          "keep_online_until": {
+            "description": "锁定在线截止时间（未到期时非空，R-421）",
+            "format": "date-time",
             "type": "string"
           },
           "key": {
@@ -12770,6 +12885,10 @@
           "me": {
             "description": "就是调用者自己",
             "type": "boolean"
+          },
+          "model": {
+            "description": "当前模型（如 gemini-4-neon-high、claude-opus-5-5、gpt-5.4）",
+            "type": "string"
           },
           "name": {
             "description": "会话名（R-416）：自报的，没自报时是默认名「目录名-工具」；--to 可填它",
@@ -12788,6 +12907,10 @@
               "array",
               "null"
             ]
+          },
+          "platform": {
+            "description": "设备系统与架构，如 darwin/arm64、windows/amd64",
+            "type": "string"
           },
           "project": {
             "type": "string"
@@ -12820,6 +12943,11 @@
           "tool": {
             "type": "string"
           },
+          "waiting_messages": {
+            "description": "待送达的团队消息数（不含只告知）",
+            "format": "int64",
+            "type": "integer"
+          },
           "wake_now": {
             "description": "现在发消息能否立即送达",
             "type": "boolean"
@@ -12839,8 +12967,20 @@
           "harness",
           "tool",
           "client",
+          "model",
+          "device_id",
           "device",
+          "device_hostname",
+          "platform",
+          "device_version",
+          "device_online",
           "project",
+          "context_tokens",
+          "context_max",
+          "branch",
+          "cwd",
+          "active_subagents",
+          "waiting_messages",
           "status",
           "status_label",
           "wake_now",
@@ -18079,6 +18219,15 @@
       "Worker": {
         "additionalProperties": false,
         "properties": {
+          "active_subagents": {
+            "description": "运行中的子任务数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "branch": {
+            "description": "当前 Git 分支",
+            "type": "string"
+          },
           "context_max": {
             "format": "int64",
             "type": "integer"
@@ -18087,13 +18236,55 @@
             "format": "int64",
             "type": "integer"
           },
+          "cwd": {
+            "description": "工作目录",
+            "type": "string"
+          },
           "device": {
+            "description": "设备名",
+            "type": "string"
+          },
+          "device_hostname": {
+            "description": "设备主机名",
+            "type": "string"
+          },
+          "device_id": {
+            "description": "设备 ID",
+            "type": "string"
+          },
+          "device_online": {
+            "description": "设备当前是否在线",
+            "type": "boolean"
+          },
+          "device_version": {
+            "description": "设备上的 ks 版本",
+            "type": "string"
+          },
+          "harness": {
+            "description": "所用工具可读名：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity",
+            "type": "string"
+          },
+          "keep_online_until": {
+            "description": "锁定在线截止时间（未到期时非空，R-421）",
+            "format": "date-time",
             "type": "string"
           },
           "key": {
             "type": "string"
           },
           "last_active_at": {
+            "type": "string"
+          },
+          "model": {
+            "description": "当前模型",
+            "type": "string"
+          },
+          "name": {
+            "description": "会话名（R-416）",
+            "type": "string"
+          },
+          "note": {
+            "description": "会话自报的一句说明（R-416）",
             "type": "string"
           },
           "open": {
@@ -18105,6 +18296,10 @@
               "array",
               "null"
             ]
+          },
+          "platform": {
+            "description": "设备系统与架构，如 darwin/arm64、windows/amd64",
+            "type": "string"
           },
           "presence": {
             "description": "standby 待命；working 运行中；offline 空闲（没挂 ks wait）",
@@ -18123,17 +18318,35 @@
           },
           "tool": {
             "type": "string"
+          },
+          "waiting_messages": {
+            "description": "待送达的团队消息数（不含只告知）",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "key",
+          "name",
+          "note",
           "role",
           "title",
+          "harness",
           "tool",
+          "model",
+          "device_id",
           "device",
+          "device_hostname",
+          "platform",
+          "device_version",
+          "device_online",
           "presence",
           "context_tokens",
           "context_max",
+          "branch",
+          "cwd",
+          "active_subagents",
+          "waiting_messages",
           "open",
           "last_active_at"
         ],
@@ -21420,12 +21633,12 @@
             }
           },
           {
-            "description": "也列已结束的会话（最近活跃的 50 个）",
+            "description": "也列已结束与已交班退场的会话（最近活跃的 50 个）",
             "explode": false,
             "in": "query",
             "name": "all",
             "schema": {
-              "description": "也列已结束的会话（最近活跃的 50 个）",
+              "description": "也列已结束与已交班退场的会话（最近活跃的 50 个）",
               "type": "boolean"
             }
           }
