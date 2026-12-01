@@ -64,6 +64,8 @@ export function clockTime(iso?: string | null): string {
   return new Date(v).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 }
 
+export { deadlineTime } from './keepOnline'
+
 // useNow：每 interval 毫秒刷新一次的当前时间，所有组件共享一个计时器。
 const nowListeners = new Set<() => void>()
 let nowValue = Date.now()

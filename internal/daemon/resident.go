@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -39,6 +40,12 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	if ev.Tool == protocol.ToolDSH {
 		return ""
 	}
+	// 锁定在线（R-421）：锁定期内无论轻接入、无身份还是常驻身份，统一走 waitGrace + maxStopBlocks（2 次）兜底保护，不拦子代理。
+	if ev.AgentID == "" {
+		if _, locked := d.keepOnlineUntil(key, time.Now()); locked {
+			return d.keepOnlineGuard(ev, key)
+		}
+	}
 	d.mu.Lock()
 	role := d.roles[key]
 	d.mu.Unlock()
@@ -70,6 +77,72 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		d.mu.Unlock()
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// keepOnlineUntil 返回会话 key 当前仍在生效的锁定在线截止时间（R-421）。
+func (d *Daemon) keepOnlineUntil(key string, now time.Time) (time.Time, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.keepOnlineUntilLocked(key, now)
+}
+
+func (d *Daemon) keepOnlineUntilLocked(key string, now time.Time) (time.Time, bool) {
+	until, ok := d.keepOnline[key]
+	if !ok || !until.After(now) {
+		return time.Time{}, false
+	}
+	return until, true
+}
+
+// keepOnlineGuard：锁定在线会话结束一轮时（R-421），未挂 ks wait 统一拦下提示待命，保留连续 2 次放行兜底。
+func (d *Daemon) keepOnlineGuard(ev protocol.Event, key string) string {
+	for deadline := time.Now().Add(waitGrace); ; {
+		now := time.Now()
+		d.mu.Lock()
+		_, parked := d.waiting[key]
+		until, locked := d.keepOnlineUntilLocked(key, now)
+		n := d.stopBlocks[key]
+		if parked || !locked {
+			d.mu.Unlock()
+			return ""
+		}
+		if now.After(deadline) {
+			if n >= maxStopBlocks {
+				delete(d.stopBlocks, key)
+				d.mu.Unlock()
+				d.log.Info("锁定在线会话多次未挂 ks wait，放行结束", "session", key)
+				return ""
+			}
+			d.stopBlocks[key] = n + 1
+			d.mu.Unlock()
+			return keepOnlineReason(ev.Tool, until, now)
+		}
+		d.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func keepOnlineReason(tool string, until, now time.Time) string {
+	how := "在后台运行 ks wait（Bash 工具设 run_in_background，工具超时设得比单次待命时长长）"
+	switch tool {
+	case protocol.ToolCodex:
+		how = "在前台运行 ks wait"
+	case protocol.ToolAgy:
+		how = "在后台运行 ks wait（run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true）"
+	}
+	return "[Kitestring] 用户已将本会话锁定在线（至 " + formatLocalDeadline(until, now) + "）：先" + how + "挂起待命，再结束本轮。用户的需求、答复、留言会在你待命时送达；到期或用户取消锁定后恢复原规则。"
+}
+
+func formatLocalDeadline(until, now time.Time) string {
+	u, n := until.Local(), now.Local()
+	clock := u.Format("15:04")
+	if u.Year() == n.Year() && u.YearDay() == n.YearDay() {
+		return clock
+	}
+	if u.Year() == n.Year() {
+		return fmt.Sprintf("%d 月 %d 日 %s", u.Month(), u.Day(), clock)
+	}
+	return fmt.Sprintf("%d 年 %d 月 %d 日 %s", u.Year(), u.Month(), u.Day(), clock)
 }
 
 // liteGuard：轻接入会话结束一轮时（R-359），没挂着 ks wait 就拦下一次，提示挂一轮再结束；

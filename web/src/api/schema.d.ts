@@ -2413,6 +2413,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{key}/keep-online": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置、续期或取消会话锁定在线（R-421） */
+        post: operations["keep-online-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{key}/replies": {
         parameters: {
             query?: never;
@@ -5877,6 +5894,27 @@ export interface components {
              */
             verdict?: "approved" | "rejected";
         };
+        "Keep-online-sessionRequest": {
+            /** @description 为真时取消锁定在线 */
+            clear?: boolean;
+            /** @description 为真且当前未过期时，在当前截止时间基础上顺延 */
+            extend?: boolean;
+            /**
+             * Format: int64
+             * @description 锁定或顺延的时长（分钟），如 120 / 240 / 480 / 720 / 1440
+             */
+            minutes?: number;
+        };
+        KeepOnlineOutBody: {
+            /**
+             * Format: date-time
+             * @description 更新后的锁定在线截止时间；取消锁定后为空
+             */
+            keep_online_until?: string;
+            /** @description 目标会话当前既未运行也未待命（如待回复、空闲），锁定在下次对话后生效 */
+            next_turn: boolean;
+            session: components["schemas"]["Session"];
+        };
         LaneAgent: {
             a: string;
             /**
@@ -7422,6 +7460,8 @@ export interface components {
             idle_at?: string;
             /** Format: date-time */
             idle_wait_since?: string;
+            /** Format: date-time */
+            keep_online_until?: string;
             key: string;
             /** Format: date-time */
             last_active_at: string;
@@ -8419,6 +8459,8 @@ export interface components {
             idle_left?: string;
             /** @description 这些事项，如「D-12 待你答复」「R-3 待验收」 */
             items: string[] | null;
+            /** @description 会话锁定在线的截止时间（RFC3339），未锁定或已过期为空（R-421） */
+            keep_online_until?: string;
             /** @description 按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419） */
             max_wait?: string;
             /** @description 空等累计到了项目设置的时长：已记为下线，hint 是写交接下线的指示，不再等待 */
@@ -13856,6 +13898,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HandoffOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "keep-online-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Keep-online-sessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeepOnlineOutBody"];
                 };
             };
             /** @description Error */

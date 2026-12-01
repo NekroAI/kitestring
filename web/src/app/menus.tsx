@@ -1,9 +1,9 @@
-import { Palette, Send, Share2, Archive, ArchiveRestore, Check, CircleDot, ClipboardCopy, ExternalLink, Flag, ListTodo, PanelRight, Terminal, Trash2 } from 'lucide-react'
+import { Lock, LockOpen, Palette, Send, Share2, Archive, ArchiveRestore, Check, CircleDot, ClipboardCopy, ExternalLink, Flag, ListTodo, PanelRight, Terminal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { ReqFields, Requirement, Session } from '../api/client'
 import { t } from '../i18n'
-import { copyText } from '../lib/util'
+import { copyText, deadlineTime, useNow } from '../lib/util'
 import { resumeCommand, resumeNeedsLogin } from '../lib/resume'
 import type { CtxItem } from '../ui/contextMenu'
 import { PriorityDot } from '../ui/marks'
@@ -15,7 +15,7 @@ import { useOpenReq, useOpenSession } from './nav'
 import { allStatuses, priorities, toFields, useSetStatus } from './requirements'
 import { ReqGlyph } from '../ui/refmark'
 import { sessionTitle } from './SessionCard'
-import { canHandoff, canStop, HandoffIcon, StopIcon, useRequestHandoff, useStopSession } from './compact'
+import { canHandoff, canKeepOnline, canStop, HandoffIcon, KEEP_ONLINE_PRESETS, keepOnlineActive, StopIcon, useRequestHandoff, useStopSession } from './compact'
 
 const copy = async (text: string) => (await copyText(text)) && toast.success(t.common.copied)
 
@@ -24,16 +24,58 @@ const copy = async (text: string) => (await copyText(text)) && toast.success(t.c
 export function useSessionMenu() {
   const open = useOpenSession()
   const openReq = useOpenReq()
-  const { markDone } = useActions()
+  const now = useNow()
+  const { markDone, keepOnline } = useActions()
   const handoff = useRequestHandoff()
   const stop = useStopSession()
   return (s: Session): CtxItem[] => {
     const reqs = s.requirements.filter((r) => r.status !== 'done' && r.status !== 'shelved')
     const canDone = s.state !== 'ended'
     const busy = s.state === 'running' || s.state === 'background'
+    const locked = keepOnlineActive(s, now)
+    const keepOnlineItems = (): CtxItem[] => {
+      if (!locked) {
+        return KEEP_ONLINE_PRESETS.map((h) => ({
+          label: t.keepOnline.hours(h),
+          trailing: <span className="text-xs text-fg-3 tabular">{t.keepOnline.until(deadlineTime(new Date(now + h * 3600_000).toISOString(), now))}</span>,
+          onSelect: async () => {
+            const res = await keepOnline(s.key, { minutes: h * 60 })
+            if (res?.keep_online_until) {
+              const at = deadlineTime(res.keep_online_until, Date.now())
+              toast.success(res.next_turn ? t.keepOnline.lockedNextTurn(at) : t.keepOnline.locked(at))
+            }
+          },
+        }))
+      }
+      const curMs = Math.max(now, Date.parse(s.keep_online_until!))
+      return [
+        { type: 'label', label: t.keepOnline.untilLabel(deadlineTime(s.keep_online_until, now)) },
+        ...KEEP_ONLINE_PRESETS.map((h) => ({
+          label: t.keepOnline.extendHours(h),
+          trailing: <span className="text-xs text-fg-3 tabular">{t.keepOnline.until(deadlineTime(new Date(curMs + h * 3600_000).toISOString(), now))}</span>,
+          onSelect: async () => {
+            const res = await keepOnline(s.key, { minutes: h * 60, extend: true })
+            if (res?.keep_online_until) {
+              const at = deadlineTime(res.keep_online_until, Date.now())
+              toast.success(res.next_turn ? t.keepOnline.extendedNextTurn(at) : t.keepOnline.extended(at))
+            }
+          },
+        })),
+        { type: 'separator' },
+        {
+          label: t.keepOnline.clear,
+          icon: <LockOpen />,
+          danger: true,
+          onSelect: async () => {
+            if (await keepOnline(s.key, { clear: true })) toast.success(t.keepOnline.cleared)
+          },
+        },
+      ]
+    }
     return [
       { type: 'label', label: sessionTitle(s) },
       { label: t.menu.openSession, icon: <PanelRight />, onSelect: () => open(s.key) },
+      ...(canKeepOnline(s) ? [{ type: 'sub' as const, label: t.keepOnline.action, icon: <Lock />, items: keepOnlineItems() }] : []),
       ...(canDone
         ? [
             s.done_at

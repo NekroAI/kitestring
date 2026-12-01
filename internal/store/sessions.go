@@ -92,6 +92,13 @@ type Session struct {
 	// 用户直接发给它的话照常送达，其他点名消息先排队。写完交接或结束本轮不再待命时记为已下线（OfflineAt），之后只排队，
 	// 新会话接任时转过去。和 OfflineAt 一起清除
 	StoppedAt *time.Time `json:"stopped_at,omitempty"`
+	// KeepOnlineUntil：用户在工作台手动设定的锁定在线截止时间（R-421）；期间统一拦 Stop 要求挂 ks wait、豁免空等下线，停下会话或取消时清除
+	KeepOnlineUntil *time.Time `json:"keep_online_until,omitempty"`
+}
+
+// KeepOnlineActive 表示会话在 now 时刻是否处于锁定在线状态（R-421）。
+func (x Session) KeepOnlineActive(now time.Time) bool {
+	return x.KeepOnlineUntil != nil && x.KeepOnlineUntil.After(now)
 }
 
 // DisplayName 是称呼会话的名字（R-416）：自报的 / 默认的名字优先，没有时用模型生成的标题，都没有时用设备与工具。
@@ -163,18 +170,18 @@ const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, 
 	s.client, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
-	s.started_at, s.last_active_at, s.ended_at
+	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var started, active, since, toolAt, doneAt, parkedUntil, tasks, retired, idle, idleWait, offline, stopped string
-	var ended sql.NullString
+	var ended, keepOnlineUntil sql.NullString
 	err := row.Scan(&x.Key, &x.Tool, &x.SessionID, &x.DeviceID, &x.DeviceName, &x.ProjectID, &x.ProjectName,
 		&x.Client, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
-		&started, &active, &ended)
+		&started, &active, &ended, &keepOnlineUntil)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
 		_ = json.Unmarshal([]byte(tasks), &x.Tasks)
@@ -209,6 +216,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	x.IdleWaitSince, x.OfflineAt, x.StoppedAt = optTS(idleWait), optTS(offline), optTS(stopped)
 	x.LastActiveAt = parseTS(active)
 	x.EndedAt = parseNullTS(ended)
+	x.KeepOnlineUntil = parseNullTS(keepOnlineUntil)
 	x.Requirements = []RequirementRef{}
 	return x, err
 }
@@ -905,6 +913,69 @@ func (s *Store) RolesForDevice(ctx context.Context, deviceID string) (map[string
 			return nil, err
 		}
 		out[k] = r
+	}
+	return out, rows.Err()
+}
+
+// SetKeepOnline 设置或清除会话的锁定在线截止时间（R-421）；until 为 nil 时置为 NULL。
+func (s *Store) SetKeepOnline(ctx context.Context, key string, until *time.Time) error {
+	var v any
+	if until != nil {
+		v = ts(until.UTC())
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET keep_online_until = ? WHERE key = ?`, v, key)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ExtendKeepOnline 在事务内原子计算并更新锁定在线截止时间（R-421）：
+// extend 为真且当前截止时间晚于 now 时在其基础上顺延 d，否则从 now 起算 now + d。
+func (s *Store) ExtendKeepOnline(ctx context.Context, key string, d time.Duration, extend bool, now time.Time) (time.Time, error) {
+	var next time.Time
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		var cur sql.NullString
+		err := t.QueryRowContext(ctx, `SELECT keep_online_until FROM sessions WHERE key = ?`, key).Scan(&cur)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		base := now.UTC()
+		if extend {
+			if curT := parseNullTS(cur); curT != nil && curT.After(base) {
+				base = curT.UTC()
+			}
+		}
+		next = base.Add(d).UTC()
+		_, err = t.ExecContext(ctx, `UPDATE sessions SET keep_online_until = ? WHERE key = ?`, ts(next), key)
+		return err
+	})
+	return next, err
+}
+
+// KeepOnlineForDevice 返回该设备上当前未过期、未结束且未停下的会话锁定在线映射：会话键 → 截止时间（R-421）。
+func (s *Store) KeepOnlineForDevice(ctx context.Context, deviceID string, now time.Time) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, keep_online_until FROM sessions WHERE device_id = ? AND keep_online_until IS NOT NULL AND keep_online_until <> '' AND state <> ? AND stopped_at = '' AND offline_at = ''`, deviceID, StateEnded)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var k string
+		var raw sql.NullString
+		if err := rows.Scan(&k, &raw); err != nil {
+			return nil, err
+		}
+		if until := parseNullTS(raw); until != nil && until.After(now) {
+			out[k] = until.UTC()
+		}
 	}
 	return out, rows.Err()
 }

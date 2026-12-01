@@ -88,7 +88,7 @@ const StopQuestion = protocol.StopQuestion
 // SetStopped 记下用户让会话停下（R-291）：先是「停下中」（stopped_at），写完交接或结束本轮不再待命时再记已下线（SetOffline）。
 // 已下线、已在停下中的不再重记。返回状态是否有变化。
 func (s *Store) SetStopped(ctx context.Context, key string, at time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET stopped_at = ? WHERE key = ? AND offline_at = '' AND stopped_at = ''`, ts(at.UTC()), key)
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET stopped_at = ?, keep_online_until = NULL WHERE key = ? AND offline_at = '' AND stopped_at = ''`, ts(at.UTC()), key)
 	if err != nil {
 		return false, err
 	}

@@ -29,9 +29,10 @@ type waitCheck struct {
 	Replay  string   `json:"replay,omitempty" doc:"紧接着重挂等待时，上一次等待送来、对应需求还没开始处理的内容（R-278），ks wait 开头输出"`
 	Retired bool     `json:"retired,omitempty" doc:"会话已被接任（R-224、R-229），或已空等下线（R-272）：ks wait 输出 hint 后直接返回，不再等待"`
 	// 空等下线（R-272）与按工具单次待命时长（R-419）
-	MaxWait  string `json:"max_wait,omitempty" doc:"按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419）"`
-	IdleLeft string `json:"idle_left,omitempty" doc:"常驻会话离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点"`
-	Offline  bool   `json:"offline,omitempty" doc:"空等累计到了项目设置的时长：已记为下线，hint 是写交接下线的指示，不再等待"`
+	MaxWait         string `json:"max_wait,omitempty" doc:"按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419）"`
+	IdleLeft        string `json:"idle_left,omitempty" doc:"常驻会话离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点"`
+	Offline         bool   `json:"offline,omitempty" doc:"空等累计到了项目设置的时长：已记为下线，hint 是写交接下线的指示，不再等待"`
+	KeepOnlineUntil string `json:"keep_online_until,omitempty" doc:"会话锁定在线的截止时间（RFC3339），未锁定或已过期为空（R-421）"`
 }
 
 // pendingFor 列出会话 key 名下等用户处理的事项。
@@ -99,19 +100,24 @@ func (h *Hub) checkWait(ctx context.Context, key, text string, afterTimeout bool
 		return waitCheck{Items: []string{}, Retired: true, Hint: "[Kitestring] 你已交出身份（已由新会话接任），不要再挂 ks wait：用一两句话收尾后结束本轮。纸鸢不会再唤醒你。\n"}, nil
 	}
 	now := time.Now()
+	locked := x.KeepOnlineActive(now)
+	keepOnlineUntil := ""
+	if locked {
+		keepOnlineUntil = x.KeepOnlineUntil.UTC().Format(time.RFC3339)
+	}
 	idle, limit, idleOK := h.idleState(ctx, x, now)
 	if afterTimeout {
 		if idleOK && idle+idleSlack >= limit {
 			h.goOffline(ctx, x, idle, now)
 			return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: offlineHint(x.Role, idle)}, nil
 		}
-		return waitCheck{Items: []string{}, MaxWait: maxWait.String()}, nil
+		return waitCheck{Items: []string{}, MaxWait: maxWait.String(), KeepOnlineUntil: keepOnlineUntil}, nil
 	}
 	items, err := h.pendingFor(ctx, key)
 	if err != nil {
 		return waitCheck{}, err
 	}
-	out := waitCheck{Pending: len(items), Items: items, MaxWait: maxWait.String(), Replay: h.waitReplay(ctx, key, now)}
+	out := waitCheck{Pending: len(items), Items: items, MaxWait: maxWait.String(), Replay: h.waitReplay(ctx, key, now), KeepOnlineUntil: keepOnlineUntil}
 	if idleOK {
 		out.IdleLeft = max(limit-idle, time.Minute).Round(time.Second).String()
 	}
@@ -130,7 +136,7 @@ func (h *Hub) checkWait(ctx context.Context, key, text string, afterTimeout bool
 	if out.Asking {
 		out.Hint = "[Kitestring] 注意：你最后的回复像是在问用户，但面板上没有你提的待答决策、待验收需求或待批准的计划 / 待验收的阶段——用户在面板上看不到你在等什么。" +
 			"要问用户的事，先用 decision_raise（命令行 ks decision raise）发上去，用户在面板上一答就会唤醒你；对话里的问句不会出现在用户的「待处理」里，用户看不到。本次照常等待。\n"
-	} else if x.Role != roles.Lite { // 轻接入（R-359）每轮本来就挂一轮，等发给它的消息，不用这条提示
+	} else if x.Role != roles.Lite && !locked { // 轻接入（R-359）与锁定在线（R-421）本来就会挂起待命，不用这条提示
 		out.Hint = "[Kitestring] 提示：你名下没有等用户处理的事项（待答决策、待验收需求、待批准的计划或待验收的阶段）。只是待命接收需求的话照常等就行；" +
 			"如果其实在等用户回答，用户在面板上看不到——先用 decision_raise 发上去。\n"
 	}

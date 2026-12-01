@@ -57,9 +57,10 @@ type Daemon struct {
 	dshInst       map[string]map[string]bool
 	latest        map[string]string // 会话键 → 最新终端（R-70）：同一对话在多个终端打开时，只有它领活
 	staleWarn     map[string]bool   // 较早终端 → 是否已提醒过
-	waiting       map[string]int64  // 会话键 → 当前挂起等待的序号（同一会话只保留最新一个）
-	roles         map[string]string // 会话键 → 身份（Hub 下发，R-82）
-	customPrompts map[string]string // 身份 → 用户改写后的提示词正文（Hub 下发，R-98）
+	waiting       map[string]int64     // 会话键 → 当前挂起等待的序号（同一会话只保留最新一个）
+	roles         map[string]string    // 会话键 → 身份（Hub 下发，R-82）
+	keepOnline    map[string]time.Time // 会话键 → 锁定在线截止时间（Hub 下发，R-421）
+	customPrompts map[string]string    // 身份 → 用户改写后的提示词正文（Hub 下发，R-98）
 	stopBlocks    map[string]int    // 会话键 → 连续拦下结束的次数（R-83）；挂上 ks wait 或你发新消息时清零
 	liteRound     map[string]string // 轻接入会话这一轮的等待（R-359）：reminded 已提醒挂一轮 ks wait，timeout 这一轮已等到超时；你发新消息、等到答复时清除
 	heldReply     map[string]string // 会话键 → 被拦下的那次结束时的回复，并到这一轮真正结束时上送（R-109）
@@ -110,7 +111,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
+	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	if d.usage, err = openUsage(q.db); err != nil {
 		q.close()
@@ -328,6 +329,10 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 	case protocol.MsgRoles:
 		d.mu.Lock()
 		d.roles = e.Roles
+		d.mu.Unlock()
+	case protocol.MsgKeepOnline:
+		d.mu.Lock()
+		d.keepOnline = e.KeepOnline
 		d.mu.Unlock()
 	case protocol.MsgRolePrompts:
 		d.mu.Lock()

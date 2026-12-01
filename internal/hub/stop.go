@@ -123,6 +123,7 @@ func (h *Hub) stopSession(ctx context.Context, x store.Session, tellTeam bool) e
 		offlineNow, _ = h.store.SetOffline(ctx, x.Key, &now)
 	}
 	h.pushRoles(ctx, x.DeviceID)
+	h.pushKeepOnline(ctx, x.DeviceID)
 	h.decisionsChanged(ctx, d)
 	h.sessionChanged(x.Key)
 	if tellTeam && roles.Member(x.Role) && x.ProjectID != "" {

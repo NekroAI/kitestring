@@ -196,6 +196,7 @@ const (
 	MsgConfig      = "config"       // hub → daemon：下发给设备的运行配置
 	MsgSessions    = "sessions"     // hub → daemon：本设备上未结束会话的终端实例（daemon 重启后据此继续盯进程，R-204）
 	MsgRoles       = "roles"        // hub → daemon：本设备上有身份的会话全集（覆盖式，R-82）
+	MsgKeepOnline  = "keep_online"  // hub → daemon：本设备上未过期锁定在线的会话全集（覆盖式，R-421）
 	MsgRolePrompts = "role_prompts" // hub → daemon：用户改写过的身份提示词全集（覆盖式，R-98）
 	MsgOrphans     = "orphans"      // daemon → hub：本机会话结束后还在跑（或已脱离 Agent）的后台进程全集（覆盖式，R-209）
 	MsgStopProc    = "stop_proc"    // hub → daemon：停止其中一个（daemon 核对 pid + 启动时间后才发信号）
@@ -222,9 +223,10 @@ type Envelope struct {
 	Ack       []string          `json:"ack,omitempty"`
 	Decisions []Decision        `json:"decisions,omitempty"`
 	Delivered []Delivery        `json:"delivered,omitempty"`
-	Config    *DeviceConfig     `json:"config,omitempty"`
-	Roles     map[string]string `json:"roles,omitempty"` // 会话键 → 身份
-	Sessions  []SessionInstance `json:"sessions,omitempty"`
+	Config     *DeviceConfig        `json:"config,omitempty"`
+	Roles      map[string]string    `json:"roles,omitempty"`       // 会话键 → 身份
+	KeepOnline map[string]time.Time `json:"keep_online,omitempty"` // 会话键 → 锁定在线截止时间（R-421）
+	Sessions   []SessionInstance    `json:"sessions,omitempty"`
 	// RolePrompts：身份 → 用户改写后的提示词正文（只含改写过的；没有的身份用内置默认模板，R-98）。
 	RolePrompts map[string]string `json:"role_prompts,omitempty"`
 	Orphans     []OrphanProc      `json:"orphans,omitempty"`

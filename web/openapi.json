@@ -8279,6 +8279,47 @@
         ],
         "type": "object"
       },
+      "Keep-online-sessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "clear": {
+            "description": "为真时取消锁定在线",
+            "type": "boolean"
+          },
+          "extend": {
+            "description": "为真且当前未过期时，在当前截止时间基础上顺延",
+            "type": "boolean"
+          },
+          "minutes": {
+            "description": "锁定或顺延的时长（分钟），如 120 / 240 / 480 / 720 / 1440",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "KeepOnlineOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "keep_online_until": {
+            "description": "更新后的锁定在线截止时间；取消锁定后为空",
+            "format": "date-time",
+            "type": "string"
+          },
+          "next_turn": {
+            "description": "目标会话当前既未运行也未待命（如待回复、空闲），锁定在下次对话后生效",
+            "type": "boolean"
+          },
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          }
+        },
+        "required": [
+          "session",
+          "next_turn"
+        ],
+        "type": "object"
+      },
       "LaneAgent": {
         "additionalProperties": false,
         "properties": {
@@ -13079,6 +13120,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "keep_online_until": {
+            "format": "date-time",
+            "type": "string"
+          },
           "key": {
             "type": "string"
           },
@@ -15961,6 +16006,10 @@
               "array",
               "null"
             ]
+          },
+          "keep_online_until": {
+            "description": "会话锁定在线的截止时间（RFC3339），未锁定或已过期为空（R-421）",
+            "type": "string"
           },
           "max_wait": {
             "description": "按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419）",
@@ -23888,6 +23937,57 @@
           }
         },
         "summary": "请会话交接（R-224）：通知它用 handoff_write 写交接，返回新会话接任要运行的命令",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/keep-online": {
+      "post": {
+        "operationId": "keep-online-session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Keep-online-sessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeepOnlineOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "设置、续期或取消会话锁定在线（R-421）",
         "tags": [
           "sessions"
         ]

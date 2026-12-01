@@ -1,8 +1,8 @@
-import { ArrowRightLeft, Copy, Hand, PowerOff, TimerOff } from 'lucide-react'
+import { ArrowRightLeft, Copy, Hand, Lock, PowerOff, TimerOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Session } from '../api/client'
 import { t } from '../i18n'
-import { copyText, cx, relTime, wan } from '../lib/util'
+import { copyText, cx, deadlineTime, relTime, wan } from '../lib/util'
 import { Button, Tip } from '../ui/base'
 import { ctxColor, ctxLoad, ctxTip, CtxRing } from './assign'
 import { useQueryClient } from '@tanstack/react-query'
@@ -214,6 +214,30 @@ export const canHandoff = (s: Session) => !!s.role && !!s.project_id && s.state 
 
 // canStop：还没结束、没交接、没下线、没在停下中的会话可以停下（与后端 unstoppable 一致）。
 export const canStop = (s: Session) => s.state !== 'ended' && s.state !== 'lost' && !s.retired_at && !s.offline_at && !s.stopped_at && !s.background
+
+// ---------- 锁定在线（R-421） ----------
+
+export { canKeepOnline, KEEP_ONLINE_PRESETS, keepOnlineActive } from '../lib/keepOnline'
+import { keepOnlineActive } from '../lib/keepOnline'
+
+// KeepOnlineTag：工作台泳道与会话列表上的锁定在线标记（单行不增高，窄处渐进折叠，悬停看完整截止时间）。
+export function KeepOnlineTag({ s, now }: { s: Session; now: number }) {
+  if (!keepOnlineActive(s, now)) return null
+  const until = deadlineTime(s.keep_online_until, now)
+  return (
+    <Tip content={t.keepOnline.tip(until)}>
+      <span
+        data-keep-online
+        className="inline-flex max-w-[12.5rem] shrink-0 items-center gap-1 rounded-full bg-accent-soft px-1.5 py-px text-[11.5px] leading-4 font-medium whitespace-nowrap text-accent tabular"
+        aria-label={t.keepOnline.tagUntil(until)}
+      >
+        <Lock className="size-3 shrink-0" />
+        <span className="shrink-0 @max-[10rem]:hidden">{t.keepOnline.mark}</span>
+        <span className="truncate opacity-85 @max-[13rem]:hidden">{t.keepOnline.until(until)}</span>
+      </span>
+    </Tip>
+  )
+}
 
 export const StopIcon = Hand
 

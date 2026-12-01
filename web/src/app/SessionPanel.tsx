@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, TimerOff, Unlink, X } from 'lucide-react'
+import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, TimerOff, Unlink, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { Schemas, Session } from '../api/client'
@@ -7,14 +7,14 @@ import { useSessionDetail, useSessionTurns } from '../api/queries'
 import { t } from '../i18n'
 import { modelShort } from '../lib/model'
 import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/turns'
-import { absTime, copyText, cx, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
+import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
 import { Button, ErrorState, Skeleton, Tip } from '../ui/base'
 import { Menu, Modal, Panel, type MenuItem } from '../ui/overlay'
 import { displayState, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions } from './actions'
 import { CtxRing, ctxLoad } from './assign'
-import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, offlineOf, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, keepOnlineActive, offlineOf, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
 import { canMessage, MessageBox } from './messageBox'
 import { PeekScope, RefPeek, usePeek } from './peek'
 import { NewReqModal } from './requirements'
@@ -191,6 +191,16 @@ function Head({ s, hs, running, now, menu, onClose }: { s: Session; hs: Handoff[
               {st.detail && <span>{st.detail}</span>}
             </>,
           )}
+          {keepOnlineActive(s, now) &&
+            seg(
+              'keep-online',
+              <Tip content={t.keepOnline.tip(deadlineTime(s.keep_online_until, now))}>
+                <span data-keep-online className="inline-flex items-center gap-1 font-medium text-accent tabular">
+                  <Lock className="size-3.5 shrink-0" />
+                  {t.keepOnline.tagUntil(deadlineTime(s.keep_online_until, now))}
+                </span>
+              </Tip>,
+            )}
           {/* 自报的说明、此刻在做什么（R-416）：名字在标题里，这两项作小字 */}
           {s.note && seg('note', <span className="min-w-0 truncate">{s.note}</span>, 'min-w-0')}
           {sessionNow(s) && seg('now', <span className="min-w-0 truncate">{t.session.now(sessionNow(s))}</span>, 'min-w-0')}
@@ -449,7 +459,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const now = useNow()
   const q = useSessionDetail(sessionKey)
   const tq = useSessionTurns(sessionKey)
-  const { linkReq } = useActions()
+  const { linkReq, keepOnline } = useActions()
   const [creating, setCreating] = useState(false)
   const [info, setInfo] = useState(false)
   const [kindSel, setKindSel] = useState<string | null>(null)
@@ -490,6 +500,18 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
     ? [
         { label: t.turns.info, icon: <Info className="size-3.5" />, onSelect: () => setInfo(true) },
         ...(s.project_id ? [{ label: t.comms.open, icon: <ArrowLeftRight className="size-3.5" />, onSelect: () => navigate(`/comms?project=${encodeURIComponent(s.project_id ?? '')}&session=${encodeURIComponent(s.key)}`) }] : []),
+        ...(keepOnlineActive(s, now)
+          ? [
+              {
+                label: t.keepOnline.clear,
+                icon: <LockOpen className="size-3.5" />,
+                danger: true,
+                onSelect: async () => {
+                  if (await keepOnline(s.key, { clear: true })) toast.success(t.keepOnline.cleared)
+                },
+              },
+            ]
+          : []),
         ...(canHandoff(s) ? [{ label: t.handoff.action, hint: t.menu.handoffHint, icon: <HandoffIcon className="size-3.5" />, onSelect: () => void requestHandoff(s) }] : []),
         ...(canStop(s) ? [{ label: t.stop.action, hint: t.stop.hint, icon: <StopIcon className="size-3.5" />, onSelect: () => void stop(s, sessionTitle(s)) }] : []),
         { label: t.turns.giveNew, icon: <ListChecks className="size-3.5" />, onSelect: () => setCreating(true) },

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/daemon"
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
@@ -49,5 +51,49 @@ func TestWaitTimeout(t *testing.T) {
 		if got != c.got || limit != c.limit || clipped != c.clipped {
 			t.Errorf("%s：得到 %v / %v / %v，应为 %v / %v / %v", c.name, got, limit, clipped, c.got, c.limit, c.clipped)
 		}
+	}
+}
+
+func TestWaitTimeoutMessageKeepOnline(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	sameDay := time.Date(2026, 12, 1, 18, 30, 0, 0, time.Local).UTC().Format(time.RFC3339)
+	nextDay := time.Date(2026, 12, 2, 9, 15, 0, 0, time.Local).UTC().Format(time.RFC3339)
+
+	// 1. Claude 轻接入锁定期内超时：优先要求续挂，不走轻接入结束逻辑
+	msg := waitTimeoutMessage(daemon.WaitResult{
+		Reason: "timeout", Session: "claude:s1", Lite: true, KeepOnlineUntil: sameDay,
+	}, protocol.ToolClaude, "55 分钟", now, nil)
+	if !strings.Contains(msg, "已锁定在线至 18:30") || !strings.Contains(msg, "在后台运行 ks wait") || !strings.Contains(msg, "不要结束本轮") {
+		t.Fatalf("Claude 锁定在线超时提示不对：%s", msg)
+	}
+
+	// 2. Codex 跨天锁定超时：前台运行 ks wait + 跨天格式
+	msg = waitTimeoutMessage(daemon.WaitResult{
+		Reason: "timeout", Session: "codex:s2", KeepOnlineUntil: nextDay,
+	}, protocol.ToolCodex, "8 小时", now, nil)
+	if !strings.Contains(msg, "已锁定在线至 12 月 2 日 09:15") || !strings.Contains(msg, "在前台运行 ks wait") {
+		t.Fatalf("Codex 锁定在线超时提示不对：%s", msg)
+	}
+
+	// 3. Antigravity 锁定超时：带 run_command 后台参数
+	msg = waitTimeoutMessage(daemon.WaitResult{
+		Reason: "timeout", Session: "agy:s3", Resident: true, KeepOnlineUntil: sameDay,
+	}, protocol.ToolAgy, "8 小时", now, func() string { return "SHOULD_NOT_OFFLINE" })
+	if !strings.Contains(msg, "WaitMsBeforeAsync=500") || !strings.Contains(msg, "BypassSandbox=true") || strings.Contains(msg, "SHOULD_NOT_OFFLINE") {
+		t.Fatalf("Antigravity 锁定在线超时提示不对：%s", msg)
+	}
+
+	// 4. 未锁定时恢复原有轻接入 / 常驻规则
+	msg = waitTimeoutMessage(daemon.WaitResult{
+		Reason: "timeout", Session: "claude:s1", Lite: true,
+	}, protocol.ToolClaude, "55 分钟", now, nil)
+	if !strings.Contains(msg, "不要再运行 ks wait 续等") {
+		t.Fatalf("未锁定轻接入应恢复原逻辑：%s", msg)
+	}
+	msg = waitTimeoutMessage(daemon.WaitResult{
+		Reason: "timeout", Session: "claude:pm", Resident: true,
+	}, protocol.ToolClaude, "55 分钟", now, func() string { return "OFFLINE_HINT" })
+	if msg != "OFFLINE_HINT" {
+		t.Fatalf("未锁定常驻超时应走空等下线检查：%s", msg)
 	}
 }

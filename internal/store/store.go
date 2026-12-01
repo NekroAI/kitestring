@@ -282,6 +282,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// 会话自报的名字和说明（R-416）：和模型生成的标题分开存；没自报时 name 是接入项目时定下的默认名
 	{"sessions", "name", "TEXT NOT NULL DEFAULT ''"},
 	{"sessions", "note", "TEXT NOT NULL DEFAULT ''"},
+	// 锁定在线（R-421）：用户在工作台手动设定的在线保活截止时间（RFC3339Nano UTC，可空）
+	{"sessions", "keep_online_until", "TEXT"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

@@ -86,6 +86,8 @@ export function useActions() {
     replySession: (key: string, comment: string, files: string[]) =>
       send(() => unwrap(api.POST('/api/sessions/{key}/reply', { params: { path: { key } }, body: { comment, files } })), ['sessions', 'decisions', 'session-turns'], fail.reply),
     markDone: (key: string, done: boolean) => run(() => unwrap(api.POST('/api/sessions/{key}/done', { params: { path: { key } }, body: { done } })), ['sessions'], fail.markDone),
+    keepOnline: (key: string, body: { minutes?: number; extend?: boolean; clear?: boolean }) =>
+      run(() => unwrap(api.POST('/api/sessions/{key}/keep-online', { params: { path: { key } }, body })), ['sessions'], body.clear ? fail.clearKeepOnline : fail.keepOnline),
     resendDecision: (ref: string) => run(() => unwrap(api.POST('/api/decisions/{ref}/resend', { params: { path: { ref } }, body: {} })), ['decisions'], fail.resend(ref)),
 
     createReq: (body: ReqFields) => send(() => unwrap(api.POST('/api/requirements', { body })), ['requirements'], fail.createReq),

@@ -29,13 +29,14 @@ const dshWaitText = "[Kitestring] 这个 DSH 会话由纸鸢插件自动待命�
 
 // WaitResult 是 /wait 的返回：reason 为 delivered、timeout、replaced、canceled。
 type WaitResult struct {
-	Reason   string `json:"reason"`
-	Text     string `json:"text,omitempty"`
-	Session  string `json:"session_key,omitempty"`
-	Timeout  string `json:"timeout,omitempty"`  // 实际用的最长等待时间
-	Resident bool   `json:"resident,omitempty"` // 会话是 PM / 开发，要求常驻在线：超时后接着等（R-83）
-	Lite     bool   `json:"lite,omitempty"`     // 会话是轻接入（R-359）：超时就结束本轮，不续挂
-	Error    string `json:"error,omitempty"`
+	Reason          string `json:"reason"`
+	Text            string `json:"text,omitempty"`
+	Session         string `json:"session_key,omitempty"`
+	Timeout         string `json:"timeout,omitempty"`           // 实际用的最长等待时间
+	Resident        bool   `json:"resident,omitempty"`          // 会话是 PM / 开发，要求常驻在线：超时后接着等（R-83）
+	Lite            bool   `json:"lite,omitempty"`              // 会话是轻接入（R-359）：超时就结束本轮，不续挂
+	KeepOnlineUntil string `json:"keep_online_until,omitempty"` // 锁定在线截止时间（RFC3339，超时时仍有效才填，R-421）
+	Error           string `json:"error,omitempty"`
 }
 
 func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +128,11 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 	lite := d.roles[key] == roles.Lite
 	d.mu.Unlock()
 	res := WaitResult{Reason: reason, Session: key, Timeout: timeout.String(), Resident: d.resident(key), Lite: lite}
+	if reason == "timeout" {
+		if until, locked := d.keepOnlineUntil(key, time.Now()); locked {
+			res.KeepOnlineUntil = until.UTC().Format(time.RFC3339)
+		}
+	}
 	if reason == "delivered" {
 		res.Text = d.injection(protocol.Event{Name: "UserPromptSubmit", Tool: tool, SessionID: sid, TurnID: "ks-wait"})
 	}
@@ -335,6 +341,7 @@ func (d *Daemon) handleWaitCheck(w http.ResponseWriter, r *http.Request) {
 		// 空等下线（R-272）：不等 Hub 重新下发身份，先在本机去掉，会话写完交接结束本轮时 Stop hook 不再拦
 		d.mu.Lock()
 		delete(d.roles, key)
+		delete(d.keepOnline, key)
 		delete(d.stopBlocks, key)
 		d.mu.Unlock()
 	}

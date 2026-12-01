@@ -886,26 +886,11 @@ func runWait(args []string) error {
 	} else if *timeout > 0 {
 		waited = humanDuration(*timeout)
 	}
-	codex := strings.HasPrefix(res.Session, protocol.ToolCodex+":")
 	switch res.Reason {
 	case "delivered":
 		fmt.Print(res.Text)
 	case "timeout":
-		if res.Resident {
-			// 空等累计到点（R-272）：Hub 记为下线，给出写交接下线的指示，不再续等
-			if hint := offlineCheck(q); hint != "" {
-				fmt.Print(hint)
-				break
-			}
-			fmt.Printf("[Kitestring] 等了 %s，用户没有新的答复。你需要常驻在线：重新运行 ks wait 继续待命%s。\n", waited, map[bool]string{true: "", false: "（在后台运行）"}[codex])
-		} else if res.Lite {
-			// 轻接入（R-359）：一轮只挂一次，超时就收尾
-			fmt.Printf("[Kitestring] 等了 %s，没有发给你的答复或消息。请结束本轮：用一两句话说明做到哪、在等什么；不要再运行 ks wait 续等。之后到的答复，会在用户下次发消息时送达。\n", waited)
-		} else if codex {
-			fmt.Printf("[Kitestring] 等了 %s，用户没有新的答复。请结束本轮：用一两句话说明做到哪、在等用户什么；不要再运行 ks wait 续等。用户在 Kitestring 上答复后，会在下次对话时送达给你。\n", waited)
-		} else {
-			fmt.Printf("[Kitestring] 等了 %s，用户没有新的答复。可以结束本轮；用户回来后会在对话里继续。\n", waited)
-		}
+		fmt.Print(waitTimeoutMessage(res, tool, waited, time.Now(), func() string { return offlineCheck(q) }))
 	case "stale":
 		fmt.Println(res.Text)
 	case "disabled":
@@ -921,6 +906,59 @@ func runWait(args []string) error {
 		}
 	}
 	return nil
+}
+
+// waitTimeoutMessage 构造 ks wait 超时后的提示：优先处理锁定在线（R-421），否则沿用常驻 / 轻接入 / 普通会话逻辑。
+func waitTimeoutMessage(res daemon.WaitResult, fallbackTool, waited string, now time.Time, offlineHint func() string) string {
+	resTool, _, _ := strings.Cut(res.Session, ":")
+	if resTool == "" {
+		resTool = fallbackTool
+	}
+	codex := resTool == protocol.ToolCodex
+	if res.KeepOnlineUntil != "" {
+		untilStr := formatKeepOnlineUntil(res.KeepOnlineUntil, now)
+		how := "在后台运行 ks wait"
+		switch resTool {
+		case protocol.ToolCodex:
+			how = "在前台运行 ks wait"
+		case protocol.ToolAgy:
+			how = "在后台运行 ks wait（run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true）"
+		}
+		return fmt.Sprintf("[Kitestring] 等了 %s，用户没有新的答复。本会话已锁定在线至 %s：请重新%s继续待命，不要结束本轮。\n", waited, untilStr, how)
+	}
+	if res.Resident {
+		// 空等累计到点（R-272）：Hub 记为下线，给出写交接下线的指示，不再续等
+		if offlineHint != nil {
+			if hint := offlineHint(); hint != "" {
+				return hint
+			}
+		}
+		return fmt.Sprintf("[Kitestring] 等了 %s，用户没有新的答复。你需要常驻在线：重新运行 ks wait 继续待命%s。\n", waited, map[bool]string{true: "", false: "（在后台运行）"}[codex])
+	}
+	if res.Lite {
+		// 轻接入（R-359）：一轮只挂一次，超时就收尾
+		return fmt.Sprintf("[Kitestring] 等了 %s，没有发给你的答复或消息。请结束本轮：用一两句话说明做到哪、在等什么；不要再运行 ks wait 续等。之后到的答复，会在用户下次发消息时送达。\n", waited)
+	}
+	if codex {
+		return fmt.Sprintf("[Kitestring] 等了 %s，用户没有新的答复。请结束本轮：用一两句话说明做到哪、在等用户什么；不要再运行 ks wait 续等。用户在 Kitestring 上答复后，会在下次对话时送达给你。\n", waited)
+	}
+	return fmt.Sprintf("[Kitestring] 等了 %s，用户没有新的答复。可以结束本轮；用户回来后会在对话里继续。\n", waited)
+}
+
+func formatKeepOnlineUntil(raw string, now time.Time) string {
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return raw
+	}
+	u, n := t.Local(), now.Local()
+	clock := u.Format("15:04")
+	if u.Year() == n.Year() && u.YearDay() == n.YearDay() {
+		return clock
+	}
+	if u.Year() == n.Year() {
+		return fmt.Sprintf("%d 月 %d 日 %s", u.Month(), u.Day(), clock)
+	}
+	return fmt.Sprintf("%d 年 %d 月 %d 日 %s", u.Year(), u.Month(), u.Day(), clock)
 }
 
 // waitTimeout 算出这次 ks wait 实际等多久（R-272、R-419）：tool 是当前工具名，want 是 --timeout（0 为没给），

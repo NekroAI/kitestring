@@ -77,9 +77,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 	phase          TEXT NOT NULL DEFAULT '', -- 已停用（R-125）：不再让模型猜阶段
 	digest_done    TEXT NOT NULL DEFAULT '',
 	digest_ask     TEXT NOT NULL DEFAULT '',
-	started_at     TEXT NOT NULL,
-	last_active_at TEXT NOT NULL,
-	ended_at       TEXT
+	started_at        TEXT NOT NULL,
+	last_active_at    TEXT NOT NULL,
+	ended_at          TEXT,
+	keep_online_until TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_device ON sessions(device_id);
 

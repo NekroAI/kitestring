@@ -100,6 +100,8 @@ function Sheet({ items, open, onClose }: { items: CtxItem[]; open: boolean; onCl
                         <div key={j} className="px-3 pt-2 pb-1 text-xs text-fg-3">
                           {x.label}
                         </div>
+                      ) : x.type === 'separator' ? (
+                        <div key={j} className="mx-3 my-1 h-px bg-line" />
                       ) : null,
                     )}
                   </div>

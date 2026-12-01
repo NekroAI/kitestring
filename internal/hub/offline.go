@@ -28,7 +28,7 @@ const idleSlack = time.Minute
 
 // trackIdleWait 按事件更新常驻会话的空等起点。prev 是事件前的会话（可能为空），next 是事件后的。
 func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store.Session, ev protocol.Event) {
-	if !roles.Resident(next.Role) || next.ProjectID == "" || next.Tool == protocol.ToolDSH || next.OfflineAt != nil || next.StoppedAt != nil {
+	if !roles.Resident(next.Role) || next.ProjectID == "" || next.Tool == protocol.ToolDSH || next.OfflineAt != nil || next.StoppedAt != nil || next.KeepOnlineActive(ev.Time) {
 		return
 	}
 	var err error
@@ -48,7 +48,7 @@ func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store
 
 // idleState 算出会话现在的累计空等时长和下线时长；不适用（非常驻、没项目、DSH、有在跑的子任务）时 ok 为假。
 func (h *Hub) idleState(ctx context.Context, x store.Session, now time.Time) (idle, limit time.Duration, ok bool) {
-	if !roles.Resident(x.Role) || x.ProjectID == "" || x.Tool == protocol.ToolDSH {
+	if !roles.Resident(x.Role) || x.ProjectID == "" || x.Tool == protocol.ToolDSH || x.KeepOnlineActive(now) {
 		return 0, 0, false
 	}
 	limit = store.IdleOfflineDefault

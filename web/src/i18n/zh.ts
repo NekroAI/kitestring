@@ -1271,6 +1271,8 @@ export const zh = {
     stop: '停止进程',
     stopSession: '停下会话',
     stopAll: '停下全部会话',
+    keepOnline: '锁定在线',
+    clearKeepOnline: '取消锁定在线',
     ignore: '忽略进程',
     compact: '复制压缩命令',
   },
@@ -1548,6 +1550,23 @@ export const zh = {
     stoppingTip: '已发出停下提醒，会话完成当前一步、写好交接后下线。期间决策的答复和直接发送的消息照常送达，其他消息排队',
     stoppingDetail: '已发出停下提醒，等待会话写交接',
     offlineTip: '已按你的要求停下并下线。定向消息照常排队；回来后在项目目录运行接任命令开启新会话，交接、接任概览和排队的消息会一并交给新会话',
+  },
+  // 锁定在线（R-421）：工作台右键为任意非 DSH 会话设置在线保活时段与续期
+  keepOnline: {
+    action: '锁定在线',
+    mark: '锁定在线',
+    clear: '取消锁定',
+    hours: (h: number) => `${h} 小时`,
+    extendHours: (h: number) => `续期 ${h} 小时`,
+    until: (at: string) => `至 ${at}`,
+    untilLabel: (at: string) => `当前锁定至 ${at}`,
+    tagUntil: (at: string) => `锁定在线 · 至 ${at}`,
+    tip: (at: string) => `已锁定在线至 ${at}，期间持续待命并豁免空等下线。`,
+    locked: (at: string) => `已锁定在线至 ${at}。`,
+    lockedNextTurn: (at: string) => `已锁定在线至 ${at}，下次对话后生效。`,
+    extended: (at: string) => `已续期锁定在线至 ${at}。`,
+    extendedNextTurn: (at: string) => `已续期锁定在线至 ${at}，下次对话后生效。`,
+    cleared: '已取消锁定在线。',
   },
   // 会话交接（R-224）
   handoff: {
