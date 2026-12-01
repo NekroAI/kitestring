@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] — 2026-12-01
+
+0.5.1 之后的版本，按 git log 归纳主要变化。
+
+### 用量统计与自动定价
+- 新增独立「用量」单页全览看板（左侧导航入口）：支持时间范围（今日 / 近 7 天 / 近 30 天 / 本月 / 自定义）与设备 / Harness（含配置目录）/ 项目全局筛选，展示 4 格概览、消耗趋势、缓存未命中冷启动与胖上下文高轮次浪费诊断，以及五维归因（设备 / Harness / 模型 / 项目 / 需求）与右侧归因明细下钻抽屉（R-422）。
+- 接入 `models.dev/api.json` 自动价格源（每日后台刷新 + 页面一键同步 + 本地离线缓存），在右侧「模型定价」抽屉按「手动覆盖 > 精确 ID > 归一化匹配」解析四项单价（Claude `cw1h` 按 `2× input` 折算），支持编辑覆盖、恢复同步价与货币符号配置，未定价模型明确标示且不按 0 估算（R-422）。
+- 用量明细持久化 `device_id` 并回填历史会话关联设备，补齐 Codex 子任务 transcript 用量采集，Claude Code / Codex / Antigravity / DSH 四个 Harness 均支持主会话与子任务拆解（R-422）。
+
+### 会话锁定在线
+- 工作台会话右键菜单新增「锁定在线」子菜单，提供 2 / 4 / 8 / 12 / 24 小时档位，已锁定状态支持按档位顺延续期与一键取消锁定，工作台卡片与会话详情显示锁定标记及截止时间（R-421）。
+- 锁定期内通过 Hub 实时同步至设备 daemon，无论轻接入（`lite`）、无身份还是常驻身份，在 Claude Code / Codex / Antigravity 下统一由 Stop hook 兜底待命、豁免项目空等下线并在 `ks wait` 超时后自动提示续挂；到期、取消或停下会话时自动恢复原规则（R-421）。
+
 ## [0.5.1] — 2026-12-01
 
 0.5.0 之后的版本，按 git log 归纳主要变化。
