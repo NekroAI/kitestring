@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.5.4] — 2026-12-02
+
+0.5.3 之后的版本，按 git log 归纳主要变化。
+
+### 团队名册与轻量多设备感知
+- 补齐会话名册与团队查询分发信息：`RosterEntry`（`/api/agent/team/sessions`）与 `Worker`（`/api/agent/team`）新增 `model`、`harness`、`device_id`、`device_hostname`、`platform`、`device_version`、`device_online`、`context_tokens`、`context_max`、`branch`、`cwd`、`active_subagents`、`waiting_messages`、`keep_online_until` 等结构化字段并同步 OpenAPI 与前端 schema；默认文本严守轻量原则单行紧凑展示核心信息，且默认过滤已交班退场会话（`--all` 可见）（R-430）。
+- 补齐跨设备轻感知：`ks role` 接入输出与接手概览自报所在设备与系统平台，团队消息（`team_tell` / `team_broadcast`）送达发件方抬头紧凑附带对方设备名与系统（空时省略）（R-430）。
+
+### 后台待命防漏读、决策回查与测试隔离
+- 修复 Claude Code 后台 `ks wait` 秒退遇 Stop hook 拦截导致答复漏读：识别同轮次内刚经 `ks wait` 投递但尚未被模型消费的答复与消息，在 Stop hook 拦截原因中直接内联带出完整正文并防重复死循环（R-431）。
+- 新增决策回查能力：提供 `ks decision get D-x` / `ks decision list` CLI 与对应 MCP 工具（`decision_get` / `decision_list`）及同项目权限校验接口，支持按编号回查历史决策问题、选项、状态与完整答复（R-431）。
+- 根治 daemon 单测误设无效 `KITESTRING_HOME` 导致假会话写入本机生产 `daemon.db` 的环境隔离问题（R-431）。
+
 ## [0.5.3] — 2026-12-02
 
 0.5.2 之后的版本，按 git log 归纳主要变化。
