@@ -2781,6 +2781,7 @@ export const zh = {
     title: '设置',
     sections: {
       devices: '设备',
+      harness: 'Harness',
       notify: '通知',
       projects: '项目',
       prompts: '身份提示词',
@@ -3013,13 +3014,47 @@ export const zh = {
       empty: '暂无有用量记录的模型。会话运行后，用到的模型会显示在这里。',
     },
 
-    hold: {
-      title: '缓存保留时长（选填）',
-      hint: '会话停止后，泳道按会话记录中的缓存档位（5 分钟 / 1 小时）估算缓存状态。取不到档位的来源（Codex、去掉用量字段的转接）默认不显示；如需显示，在这里填写大致的保留时长，界面会注明「按你设置的时长估算」。取得到档位的会话仍按实际档位计算。',
-      source: '来源',
-      minutes: '保留时长（分钟）',
-      placeholder: '不填则不显示',
-      empty: '暂无有用量记录的来源。会话运行后，用到的来源会显示在这里。',
+    harness: {
+      cmdTitle: '设置 → Harness',
+      intro: '按 Harness 分别配置运行参数，所有项目共用；常驻会话仍受各项目「空等下线时长」约束。',
+      waitMode: {
+        background: '后台待命',
+        foreground: '前台待命',
+        auto: '自动待命',
+      } as Record<string, string>,
+      waitMax: {
+        label: '单次待命时长',
+        hint: (def: number, min: number, max: number) => `默认 ${def} 分钟，范围 ${min}～${max} 分钟。`,
+        hintHours: (def: number, hours: number, min: number, max: number) => `默认 ${def} 分钟（${hours} 小时），范围 ${min}～${max} 分钟。`,
+        rangeErr: (min: number, max: number) => `填写 ${min}～${max} 分钟之间的整数`,
+      },
+      cacheHold: {
+        label: '缓存保留时长（选填）',
+        tip: '会话停止后，泳道按会话记录中的缓存档位估算缓存状态。取不到档位的来源默认不显示；填后按此估算，并注明「按你设置的时长估算」。取得到档位的会话仍按实际档位计算。',
+        placeholderNative: '按记录档位',
+        placeholderManual: '不填则不显示',
+        hintNative: '记录缺失档位时按此估算，范围 1～10080 分钟。',
+        hintManual: '填后泳道按此估算缓存状态，范围 1～10080 分钟。',
+        rangeErr: (min: number, max: number) => `留空或填写 ${min}～${max} 分钟之间的整数`,
+      },
+      extra: {
+        title: '其他来源',
+        hint: '近期出现过或已保存缓存保留时长的其他来源。',
+      },
+      items: {
+        claude: {
+          summary: '不超过 55 分钟时恢复可沿用缓存；会话记录通常自带缓存档位。',
+        },
+        codex: {
+          summary: '待命会占用当前回合；会话记录不含缓存档位。',
+        },
+        agy: {
+          summary: '后台待命不额外消耗额度；会话记录不含缓存档位。',
+        },
+        dsh: {
+          summary: '由插件自动待命，无需设置单次待命时长；会话记录不含缓存档位。',
+        },
+      } as Record<string, { summary: string }>,
     },
 
     account: {
@@ -3067,30 +3102,6 @@ export const zh = {
         title: '建议压缩的上下文阈值',
         hint: '会话上下文超过阈值时，工作台的圆环变红并标「建议压缩」，点击复制按身份生成的 /compact 命令；达到一半时圆环变黄。不推送，也不进入「待处理」。已知窗口大小的会话（如 Codex）取阈值与窗口 80% 中较小的一个。',
         wan: '阈值（万 token）',
-      },
-      waitMax: {
-        title: '各工具单次待命时长',
-        hint: '按工具分别设置单次待命时长，所有项目共用；常驻会话仍受各项目「空等下线时长」约束。',
-        minutes: '分钟',
-        rangeErr: (min: number, max: number) => `请填写 ${min}～${max} 分钟之间的整数`,
-        tools: {
-          claude: {
-            label: 'Claude Code',
-            hint: '默认 55 分钟，范围 5～720 分钟；不超过 55 分钟可沿用 1 小时提示缓存，可按需调大。',
-          },
-          codex: {
-            label: 'Codex',
-            hint: '默认 480 分钟（8 小时），范围 5～1440 分钟；缓存有效期在 24 小时以上，前台等待占用当前回合。',
-          },
-          agy: {
-            label: 'Antigravity',
-            hint: '默认 480 分钟（8 小时），范围 5～1440 分钟；后台待命零消耗，轻接入可挂满单次时长。',
-          },
-        },
-        dsh: {
-          label: 'DeepSeek Harness（DSH）',
-          note: '由 Host 插件自动静默待命，无需配置。',
-        },
       },
       password: '修改密码',
       oldPassword: '当前密码',

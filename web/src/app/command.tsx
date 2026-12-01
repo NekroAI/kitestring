@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { titleOf } from '../lib/waiting'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Dialog as RDialog } from 'radix-ui'
-import { ArrowLeftRight, ArrowRight, BarChart3, Check, FilePlus2, FolderKanban, Keyboard, LayoutDashboard, LayoutGrid, List, ListTodo, Monitor, Moon, Search, Settings2, Sun, Undo2, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BarChart3, Check, Cpu, FilePlus2, FolderKanban, Keyboard, LayoutDashboard, LayoutGrid, List, ListTodo, Monitor, Moon, Search, Settings2, Sun, Undo2, X } from 'lucide-react'
 import { useDecisions, usePlans, useBackgroundSessions, useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { helpGroups, isTyping, resolveKey, type KeyAction } from '../lib/keys'
@@ -180,7 +180,7 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
   const openAsk = useOpenAsk()
   const nav = useNavigate()
   const [, setTheme] = useTheme()
-  const { pathname } = useLocation()
+  const { pathname, search: locSearch } = useLocation()
 
   return useMemo(() => {
     const go = (fn: () => void) => () => {
@@ -205,6 +205,15 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
       if (to !== pathname) cmds.push({ id: `c:${a}`, kind: 'cmd', title: t.cmd.goto(label), keywords: ['go', 'goto', '跳转', '打开'], icon, keys, run: () => onAction(a) })
     if (pathname !== '/usage')
       cmds.push({ id: 'c:go-usage', kind: 'cmd', title: t.cmd.goto(t.nav.usage), keywords: ['usage', 'token', 'cost', 'price', '用量', '费用', '价格'], icon: <BarChart3 />, run: go(() => nav('/usage')) })
+    if (pathname !== '/settings' || new URLSearchParams(locSearch).get('tab') !== 'harness')
+      cmds.push({
+        id: 'c:settings-harness',
+        kind: 'cmd',
+        title: t.cmd.goto(t.settings.harness.cmdTitle),
+        keywords: ['harness', 'claude', 'codex', 'agy', 'antigravity', 'dsh', '待命', '缓存', '设置'],
+        icon: <Cpu />,
+        run: go(() => nav('/settings?tab=harness')),
+      })
     const views: [string, string, ReactNode][] = [
       ['pool', t.pool.view, <LayoutGrid />],
       ['list', t.reqs.viewList, <List />],
@@ -345,7 +354,7 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
           run: go(() => nav(`/projects/${p.id}`)),
         })
     return items
-  }, [cur, reqs, decs, plans, sessions, bgSessions, projects, pathname, onAction, close, openReq, openPlan, openSession, openRef, openAsk, nav, setTheme])
+  }, [cur, reqs, decs, plans, sessions, bgSessions, projects, pathname, locSearch, onAction, close, openReq, openPlan, openSession, openRef, openAsk, nav, setTheme])
 }
 
 type Section = { key: string; label: string; items: Item[] }

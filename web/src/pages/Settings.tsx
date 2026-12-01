@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart3, Bell, BellRing, Box, CheckCircle2, ChevronDown, ChevronRight, Share2, FileText, FolderGit2, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bell, BellRing, Box, CheckCircle2, ChevronDown, ChevronRight, Cpu, Share2, FileText, FolderGit2, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
-import { qk, useDevices, useProjects, useCacheHolds, usePush, useSettings, useTokenPrices, useShareComments } from '../api/queries'
+import { qk, useDevices, useProjects, usePush, useSettings, useTokenPrices, useShareComments } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelConfiguredBase, useAccel } from '../lib/accel'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
@@ -18,12 +18,14 @@ import { Badge, Button, Card, Empty, ErrorState, Field, Input, PageHeader, Segme
 import { Modal, useConfirm } from '../ui/overlay'
 import { useActions, useBusy } from '../app/actions'
 import { DeviceGuide } from '../app/deviceGuide'
+import { HarnessSettings } from '../app/HarnessSettings'
 import { canMaskText, secretInputProps } from '../lib/secrets'
 import { fmtSize } from '../lib/files'
 
-type Tab = 'devices' | 'notify' | 'prompts' | 'ai' | 'appearance' | 'account'
+type Tab = 'devices' | 'harness' | 'notify' | 'prompts' | 'ai' | 'appearance' | 'account'
 const tabs: { id: Tab; icon: LucideIcon }[] = [
   { id: 'devices', icon: Monitor },
+  { id: 'harness', icon: Cpu },
   { id: 'notify', icon: Bell },
   { id: 'prompts', icon: ScrollText },
   { id: 'ai', icon: Sparkles },
@@ -689,69 +691,7 @@ function Appearance() {
       <RoleNamesGroup />
       <AnnotateGroup />
       <TokenPricesGroup />
-      <CacheHoldsGroup />
     </>
-  )
-}
-
-// 缓存保留时长（R-207，选填）：默认不填。拿不到缓存档位的来源（Codex、去掉了用量字段的转接）不显示缓存余温，
-// 在这里填了大概的保留时长才按它估算，界面标「按你设置的时长估算」。取得到档位的会话仍按实际档位算。
-function CacheHoldsGroup() {
-  const q = useCacheHolds()
-  const qc = useQueryClient()
-  const [busy, wrap] = useBusy()
-  const [vals, setVals] = useState<Record<string, string>>({})
-  const L = t.settings.hold
-  const fromServer = () => {
-    const d = q.data
-    const by = new Map((d?.holds ?? []).map((h) => [h.tool, h.minutes]))
-    const names = [...new Set([...(d?.tools ?? []), ...by.keys()])]
-    return Object.fromEntries(names.map((n) => [n, by.has(n) ? String(by.get(n)) : '']))
-  }
-  useEffect(() => {
-    setVals(fromServer())
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q.data])
-  const num = (v: string) => (v.trim() === '' || !Number.isFinite(Number(v)) || Number(v) < 1 ? undefined : Math.min(10080, Math.round(Number(v))))
-  const dirty = JSON.stringify(vals) !== JSON.stringify(fromServer())
-  const names = Object.keys(vals)
-  const save = () =>
-    wrap(async () => {
-      try {
-        await unwrap(api.PUT('/api/cache-holds', { body: { holds: names.filter((n) => num(vals[n]) != null).map((n) => ({ tool: n, minutes: num(vals[n])! })) } }))
-        await qc.invalidateQueries({ queryKey: qk.cacheHolds })
-        toast.success(t.common.saved)
-      } catch (e) {
-        toast.error(errMsg(e, t.fail.save))
-      }
-    })
-  return (
-    <Group title={L.title} hint={L.hint}>
-      <Card className="space-y-3 p-4 sm:p-5" data-cache-holds>
-        {q.isPending ? (
-          <Skeleton className="h-16" />
-        ) : names.length === 0 ? (
-          <p className="text-[13px] text-fg-3">{L.empty}</p>
-        ) : (
-          <div className="space-y-2">
-            {names.map((n) => (
-              <div key={n} className="flex items-center gap-3">
-                <span className="min-w-0 flex-1 truncate text-[13px] text-fg">{t.tool[n] ?? n}</span>
-                <div className="w-40 shrink-0">
-                  <Input type="number" inputMode="numeric" min={1} max={10080} step={1} aria-label={`${t.tool[n] ?? n} ${L.minutes}`} placeholder={L.placeholder} value={vals[n] ?? ''} onChange={(e) => setVals({ ...vals, [n]: e.target.value })} className="h-8 tabular" />
-                </div>
-                <span className="w-8 text-[12px] text-fg-3">{t.common.minuteUnit}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="flex">
-          <Button variant="primary" className="ml-auto" loading={busy} disabled={!dirty} onClick={save}>
-            {t.common.save}
-          </Button>
-        </div>
-      </Card>
-    </Group>
   )
 }
 
@@ -1139,106 +1079,6 @@ function CompactLimit() {
   )
 }
 
-// 各工具单次待命时长（R-419）：收口到全局设置，所有项目共用；常驻会话仍受项目「空等下线时长」约束。
-const WAIT_MAX_TOOLS = [
-  { key: 'claude', def: 55, min: 5, max: 720 },
-  { key: 'codex', def: 480, min: 5, max: 1440 },
-  { key: 'agy', def: 480, min: 5, max: 1440 },
-] as const
-
-type WaitMaxKey = (typeof WAIT_MAX_TOOLS)[number]['key']
-
-function WaitMaxLimits() {
-  const q = useSettings()
-  const save = useSaveSettings()
-  const [busy, wrap] = useBusy()
-  const [v, setV] = useState<Record<WaitMaxKey, string>>({ claude: '', codex: '', agy: '' })
-  useEffect(() => {
-    if (!q.data) return
-    const m = q.data.wait_max_by_tool ?? {}
-    setV({
-      claude: String(m.claude ?? 55),
-      codex: String(m.codex ?? 480),
-      agy: String(m.agy ?? 480),
-    })
-  }, [q.data])
-
-  const parsed = (k: WaitMaxKey) => {
-    const raw = v[k].trim()
-    if (!/^\d+$/.test(raw)) return NaN
-    return Number(raw)
-  }
-  const cur = (k: WaitMaxKey, def: number) => q.data?.wait_max_by_tool?.[k] ?? def
-  const invalid = (k: WaitMaxKey, min: number, max: number) => {
-    const n = parsed(k)
-    return !Number.isFinite(n) || n < min || n > max
-  }
-  const allValid = WAIT_MAX_TOOLS.every((x) => !invalid(x.key, x.min, x.max))
-  const dirty = !!q.data && WAIT_MAX_TOOLS.some((x) => parsed(x.key) !== cur(x.key, x.def))
-  const L = t.settings.account.waitMax
-
-  return (
-    <Card className="space-y-4 p-4 sm:p-5" data-testid="wait-max-card">
-      <div>
-        <div className="text-sm font-semibold text-fg">{L.title}</div>
-        <p className="mt-1 text-xs text-fg-3">{L.hint}</p>
-      </div>
-      <div className="space-y-4">
-        {WAIT_MAX_TOOLS.map((x) => {
-          const item = L.tools[x.key]
-          const bad = v[x.key] !== '' && invalid(x.key, x.min, x.max)
-          return (
-            <Field
-              key={x.key}
-              label={item.label}
-              hint={bad ? <span className="text-danger">{L.rangeErr(x.min, x.max)}</span> : item.hint}
-            >
-              <div className="flex items-center gap-2">
-                <div className="w-28 shrink-0">
-                  <Input
-                    type="number"
-                    inputMode="numeric"
-                    min={x.min}
-                    max={x.max}
-                    aria-label={item.label}
-                    value={v[x.key]}
-                    onChange={(e) => setV((prev) => ({ ...prev, [x.key]: e.target.value }))}
-                  />
-                </div>
-                <span className="shrink-0 text-sm text-fg-2">{L.minutes}</span>
-              </div>
-            </Field>
-          )
-        })}
-        <div className="rounded-lg border border-line bg-bg/50 px-3 py-2.5">
-          <div className="text-[13px] font-medium text-fg-2">{L.dsh.label}</div>
-          <p className="mt-0.5 text-xs leading-relaxed text-fg-3">{L.dsh.note}</p>
-        </div>
-      </div>
-      <div className="flex justify-end">
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={!dirty || !allValid}
-          onClick={() =>
-            wrap(() =>
-              save({
-                wait_max_by_tool: {
-                  claude: parsed('claude'),
-                  codex: parsed('codex'),
-                  agy: parsed('agy'),
-                },
-              }),
-            )
-          }
-        >
-          {t.common.save}
-        </Button>
-      </div>
-    </Card>
-  )
-}
-
 // 加速地址（R-369）：同一个 Hub 的另一条入口，可用时大文件从它加载；下面一行显示本机这次是否经它加载
 function AccelUrl() {
   const q = useSettings()
@@ -1306,7 +1146,6 @@ function Account({ version }: { version: string }) {
       <UploadLimits />
       <DevRequestLimit />
       <CompactLimit />
-      <WaitMaxLimits />
       <Passkeys />
       <Card className="space-y-4 p-4 sm:p-5">
         <div className="text-sm font-semibold text-fg">{t.settings.account.password}</div>
@@ -1336,6 +1175,7 @@ function Account({ version }: { version: string }) {
 
 export default function SettingsPage({ version }: { version: string }) {
   const [params, setParams] = useSearchParams()
+  const saveSettings = useSaveSettings()
   const guests = useShareComments().data?.length ?? 0 // 待收的访客留言（R-281），手机入口旁显示
   const tab = (tabs.find((x) => x.id === params.get('tab'))?.id ?? 'devices') as Tab
   const go = (id: Tab) =>
@@ -1346,6 +1186,7 @@ export default function SettingsPage({ version }: { version: string }) {
     })
   const body: Record<Tab, ReactNode> = {
     devices: <Devices />,
+    harness: <HarnessSettings saveSettings={saveSettings} />,
     notify: <Notify />,
     prompts: <RolePrompts />,
     ai: <AI />,
