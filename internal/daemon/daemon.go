@@ -391,8 +391,10 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 			if cid != "" {
 				d.mu.Lock()
 				_, isSub := d.agySubs[cid]
+				_, isDeferred := d.agyDeferred[cid]
 				d.mu.Unlock()
-				if !isSub {
+				rootCID := extractAgyRootConversationID(req.Payload, req.Env)
+				if !isSub && !isDeferred && (rootCID == "" || rootCID == cid) {
 					if rem := d.contextRelayReminder(protocol.SessionKey(protocol.ToolAgy, cid), protocol.ToolAgy); rem != "" {
 						w.Header().Set("Content-Type", "application/json")
 						_ = json.NewEncoder(w).Encode(protocol.HookResponse{Context: rem})
@@ -578,6 +580,11 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 				agySub.parentInst = childInst
 				d.mu.Unlock()
 			}
+			d.mu.Lock()
+			if pinfo := d.sessions[key]; pinfo != nil && pinfo.cwd != "" {
+				ev.Cwd = pinfo.cwd
+			}
+			d.mu.Unlock()
 			if name == "SubagentStart" {
 				ev.ToolBrief = agySub.label()
 				ev.Source = ""
@@ -808,7 +815,7 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 		info.transcript = tp
 	}
 	transcript := info.transcript
-	if ev.Cwd != "" {
+	if ev.Cwd != "" && ev.AgentID == "" {
 		info.cwd = ev.Cwd
 	}
 	ev.Client = info.client

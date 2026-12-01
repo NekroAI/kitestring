@@ -16,18 +16,70 @@ import (
 // Timeout 是 hook 等待 daemon 的上限。
 const Timeout = 1500 * time.Millisecond
 
-// reportedEnv 是 hook 唯一会上报的环境变量白名单（D13）：CLAUDE_CONFIG_DIR 与 ANTIGRAVITY_APP_DATA_DIR 只是目录路径（R-240）。
+// reportedEnv 是 hook 唯一会上报的环境变量白名单（D13）：CLAUDE_CONFIG_DIR 与 ANTIGRAVITY_APP_DATA_DIR 只是目录路径（R-240），
+// ANTIGRAVITY_ROOT_CONVERSATION_ID 仅是父会话 ID（不含参数与正文，R-429）。
 // ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL / ANTIGRAVITY_CSRF_TOKEN / ANTIGRAVITY_LS_ADDRESS 等凭证与网关地址不在其中，也不得加入。
-var reportedEnv = []string{"CLAUDE_CODE_ENTRYPOINT", "TERM_PROGRAM", "CLAUDE_CONFIG_DIR", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_APP_DATA_DIR"}
+var reportedEnv = []string{"CLAUDE_CODE_ENTRYPOINT", "TERM_PROGRAM", "CLAUDE_CONFIG_DIR", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_APP_DATA_DIR", "ANTIGRAVITY_ROOT_CONVERSATION_ID"}
 
 func collectEnv() map[string]string {
+	return collectEnvForPayload(nil)
+}
+
+func collectEnvForPayload(payload map[string]any) map[string]string {
 	env := map[string]string{}
 	for _, k := range reportedEnv {
 		if v := os.Getenv(k); v != "" {
 			env[k] = v
 		}
 	}
+	if env["ANTIGRAVITY_ROOT_CONVERSATION_ID"] == "" {
+		payloadCID := payloadConversationID(payload)
+		if rootID := extractAgyRootIDFromSourceMetadata(os.Getenv("ANTIGRAVITY_SOURCE_METADATA"), payloadCID); rootID != "" {
+			env["ANTIGRAVITY_ROOT_CONVERSATION_ID"] = rootID
+		}
+	}
 	return env
+}
+
+func payloadConversationID(payload map[string]any) string {
+	for _, k := range []string{"conversationId", "conversation_id", "sessionId", "session_id"} {
+		if s, ok := payload[k].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// extractAgyRootIDFromSourceMetadata 仅从 ANTIGRAVITY_SOURCE_METADATA JSON 提取 rootConversationId（纯 ID，不透传 toolCall 参数等正文，D13 / R-429）。
+// 当 metadata 带 conversationId 且与当前 hook 的 payloadCID 不一致时，说明该环境变量继承自外层子任务 shell（如接班拉起独立 agy 或测试），必须忽略。
+func extractAgyRootIDFromSourceMetadata(raw, payloadCID string) string {
+	if raw == "" {
+		return ""
+	}
+	var meta struct {
+		ConversationID       string `json:"conversationId"`
+		ConversationIDSn     string `json:"conversation_id"`
+		RootConversationID   string `json:"rootConversationId"`
+		RootConversationIDSn string `json:"root_conversation_id"`
+	}
+	if json.Unmarshal([]byte(raw), &meta) != nil {
+		return ""
+	}
+	metaCID := meta.ConversationID
+	if metaCID == "" {
+		metaCID = meta.ConversationIDSn
+	}
+	if payloadCID != "" && metaCID != "" && metaCID != payloadCID {
+		return ""
+	}
+	id := meta.RootConversationID
+	if id == "" {
+		id = meta.RootConversationIDSn
+	}
+	if len(id) > 128 {
+		return ""
+	}
+	return id
 }
 
 // Run 执行 hook，始终返回 0。
@@ -56,7 +108,7 @@ func Run(args []string, stdin io.Reader, stdout io.Writer) int {
 		}
 	}
 	req := protocol.HookRequest{Tool: tool, Event: event, Payload: payload, PPID: os.Getppid(), Env: map[string]string{}}
-	req.Env = collectEnv()
+	req.Env = collectEnvForPayload(payload)
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
 	var resp protocol.HookResponse

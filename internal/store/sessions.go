@@ -1083,3 +1083,110 @@ func (s *Store) BackfillBackground(ctx context.Context, isBg func(tool, prompt s
 	}
 	return n, nil
 }
+
+const leakedSubagentShellWhere = `
+	background = 0
+	AND role = ''
+	AND turns <= 1
+	AND turn_tools = 0
+	AND last_tool = ''
+	AND last_reply = ''
+	AND subagents = 0
+	AND parked = 0
+	AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.session_key = sessions.key)
+	AND NOT EXISTS (SELECT 1 FROM requirement_sessions rs WHERE rs.session_key = sessions.key)
+	AND NOT EXISTS (
+		SELECT 1 FROM events e
+		WHERE e.session_key = sessions.key
+		  AND e.name IN ('PreToolUse', 'PostToolUse', 'Stop', 'Interrupt', 'KsWait', 'PermissionRequest')
+	)`
+
+// ReclaimLeakedSubagentSession 在父会话收到 SubagentStart 时，兜底回收同 ID 误建的顶层空壳会话（R-429）。
+// 仅当目标会话无独立身份、未关联决策/需求、且无任何工具调用/回复/实质交互事件时才回收为 background=1、state='ended'，绝不误伤真实顶层会话。
+func (s *Store) ReclaimLeakedSubagentSession(ctx context.Context, parentKey, tool, agentID string) (string, error) {
+	if tool == "" || agentID == "" || agentID == "*" {
+		return "", nil
+	}
+	childKey := protocol.SessionKey(tool, agentID)
+	if childKey == parentKey {
+		return "", nil
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions
+		SET background = 1,
+		    state = ?,
+		    state_detail = '',
+		    wait_kind = '',
+		    parked = 0,
+		    parked_until = '',
+		    subagents = 0,
+		    tasks = '[]',
+		    ended_at = COALESCE(ended_at, last_active_at)
+		WHERE key = ? AND `+leakedSubagentShellWhere, StateEnded, childKey)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return childKey, nil
+	}
+	return "", nil
+}
+
+// ReclaimLeakedSubagentSessions 幂等清理历史已确认为其他会话子任务但误建为顶层空壳的僵尸会话（R-429）。
+func (s *Store) ReclaimLeakedSubagentSessions(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, session_id, state FROM sessions WHERE `+leakedSubagentShellWhere)
+	if err != nil {
+		return nil, err
+	}
+	type cand struct {
+		key, sid, state string
+	}
+	var cands []cand
+	for rows.Next() {
+		var c cand
+		if err := rows.Scan(&c.key, &c.sid, &c.state); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		cands = append(cands, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var reclaimed []string
+	for _, c := range cands {
+		if c.sid == "" {
+			continue
+		}
+		var matched int
+		err := s.db.QueryRowContext(ctx, `SELECT 1 FROM lane_agents WHERE agent_id = ? AND session_key <> ? LIMIT 1`, c.sid, c.key).Scan(&matched)
+		if errors.Is(err, sql.ErrNoRows) && c.state != StateEnded {
+			// 超过 lane_agents 保留窗但仍卡在非 ended 的历史泄露空壳，回退检查 SubagentStart 事件记录。
+			err = s.db.QueryRowContext(ctx, `SELECT 1 FROM events WHERE name = 'SubagentStart' AND session_key <> ? AND json_extract(payload, '$.agent_id') = ? LIMIT 1`, c.key, c.sid).Scan(&matched)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return reclaimed, err
+		}
+		res, err := s.db.ExecContext(ctx, `UPDATE sessions
+			SET background = 1,
+			    state = ?,
+			    state_detail = '',
+			    wait_kind = '',
+			    parked = 0,
+			    parked_until = '',
+			    subagents = 0,
+			    tasks = '[]',
+			    ended_at = COALESCE(ended_at, last_active_at)
+			WHERE key = ? AND `+leakedSubagentShellWhere, StateEnded, c.key)
+		if err != nil {
+			return reclaimed, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			reclaimed = append(reclaimed, c.key)
+		}
+	}
+	return reclaimed, nil
+}

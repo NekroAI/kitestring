@@ -20,6 +20,8 @@ func TestCollectEnv_AgyWhitelistAndNoSecrets(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", "/tmp/agy-app-data")
 	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "secret-csrf-token")
 	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:42100")
+	t.Setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "")
+	t.Setenv("ANTIGRAVITY_SOURCE_METADATA", `{"conversationId":"child-1","rootConversationId":"parent-root-1","tool":{"toolCall":{"argumentsJson":"secret-arg-payload"}}}`)
 
 	env := collectEnv()
 	if env["ANTIGRAVITY_AGENT"] != "1" {
@@ -28,9 +30,22 @@ func TestCollectEnv_AgyWhitelistAndNoSecrets(t *testing.T) {
 	if env["ANTIGRAVITY_APP_DATA_DIR"] != "/tmp/agy-app-data" {
 		t.Fatalf("expected ANTIGRAVITY_APP_DATA_DIR, got %q", env["ANTIGRAVITY_APP_DATA_DIR"])
 	}
-	for _, forbidden := range []string{"ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_LS_ADDRESS"} {
+	if env["ANTIGRAVITY_ROOT_CONVERSATION_ID"] != "parent-root-1" {
+		t.Fatalf("expected ANTIGRAVITY_ROOT_CONVERSATION_ID=parent-root-1, got %q", env["ANTIGRAVITY_ROOT_CONVERSATION_ID"])
+	}
+	// 当 payload 的 conversationId 与 ANTIGRAVITY_SOURCE_METADATA 里的 conversationId 不匹配时，
+	// 说明该环境变量继承自外层子任务 shell（如接班拉起独立 agy 或测试），必须忽略。
+	mismatchEnv := collectEnvForPayload(map[string]any{"conversationId": "standalone-other-cid"})
+	if mismatchEnv["ANTIGRAVITY_ROOT_CONVERSATION_ID"] != "" {
+		t.Fatalf("mismatched conversationId must ignore inherited source metadata, got %q", mismatchEnv["ANTIGRAVITY_ROOT_CONVERSATION_ID"])
+	}
+	matchEnv := collectEnvForPayload(map[string]any{"conversationId": "child-1"})
+	if matchEnv["ANTIGRAVITY_ROOT_CONVERSATION_ID"] != "parent-root-1" {
+		t.Fatalf("matched conversationId must extract rootConversationId, got %q", matchEnv["ANTIGRAVITY_ROOT_CONVERSATION_ID"])
+	}
+	for _, forbidden := range []string{"ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_SOURCE_METADATA"} {
 		if _, ok := env[forbidden]; ok {
-			t.Fatalf("forbidden secret env %s must not be collected", forbidden)
+			t.Fatalf("forbidden secret/raw env %s must not be collected", forbidden)
 		}
 	}
 }

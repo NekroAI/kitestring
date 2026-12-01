@@ -271,6 +271,11 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	} else if n > 0 {
 		h.log.Info("已把 Codex 后台任务标为后台任务", "count", n)
 	}
+	if keys, err := h.store.ReclaimLeakedSubagentSessions(ctx); err != nil {
+		h.log.Warn("清理历史泄露子任务空壳失败", "err", err)
+	} else if len(keys) > 0 {
+		h.log.Info("已清理历史泄露子任务空壳", "count", len(keys))
+	}
 	// 启动时所有设备视为离线，但给与运行中断线相同的宽限期：daemon 很快重连时会话状态保持不变。
 	devs, err := h.store.ListDevices(ctx)
 	if err != nil {
@@ -350,8 +355,9 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		return err
 	}
 	projectID := ""
-	if ev.Cwd != "" {
+	if ev.Cwd != "" && (ev.AgentID == "" || prev == nil || prev.ProjectID == "") {
 		// 每次都解析：路径映射有缓存，开销小；remote 后补时可按 D16 重新归并。
+		// 子任务（含 share/branch worktree）的 cwd 不能覆盖已有父会话的项目归属（R-429）。
 		if projectID, err = h.store.ResolveProject(ctx, dev.ID, ev.Cwd, ev.Git); err != nil {
 			return err
 		}
@@ -390,6 +396,16 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	}
 	h.ensureName(ctx, next)              // 会话第一次归到项目时定下默认名（R-416），之后不再变
 	defer h.sessionChanged(key)          // 存完工具版本、上下文占用等再推
+	if ev.Name == "SubagentStart" && ev.AgentID != "" && ev.AgentID != "*" {
+		if reclaimed, err := h.store.ReclaimLeakedSubagentSession(ctx, key, ev.Tool, ev.AgentID); err != nil {
+			h.log.Warn("回收泄露子任务空壳失败", "parent", key, "agent_id", ev.AgentID, "err", err)
+		} else if reclaimed != "" {
+			h.mu.Lock()
+			delete(h.dirty, reclaimed)
+			h.mu.Unlock()
+			h.broker.publish("sessions")
+		}
+	}
 	h.trackIdleWait(ctx, prev, next, ev) // 常驻会话的连续空等起点（R-272）
 	h.trackStopped(ctx, next, ev)        // 停下中的会话结束本轮、不再待命时记为已下线（R-291）
 	h.onSessionEnded(ctx, prev, next)    // 有身份的会话结束：只告知本项目其他在线会话（R-319）

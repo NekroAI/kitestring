@@ -30,10 +30,10 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 	stale := prev != nil && ev.Time.Before(prev.LastActiveAt)
 
 	x.DeviceID = deviceID
-	if projectID != "" {
+	if projectID != "" && (ev.AgentID == "" || x.ProjectID == "") {
 		x.ProjectID = projectID
 	}
-	if ev.Cwd != "" {
+	if ev.Cwd != "" && (ev.AgentID == "" || x.Cwd == "") {
 		x.Cwd = ev.Cwd
 	}
 	if ev.Client != "" {
@@ -45,7 +45,7 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 	if ev.Model != "" {
 		x.Model = ev.Model
 	}
-	if ev.Git != nil && ev.Git.Available {
+	if ev.Git != nil && ev.Git.Available && (ev.AgentID == "" || x.Branch == "") {
 		x.Branch = ev.Git.Branch
 		x.Dirty = ev.Git.Dirty
 		x.Worktree = ev.Git.Worktree

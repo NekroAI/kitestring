@@ -143,10 +143,12 @@ type agyUsageSample struct {
 }
 
 var (
-	agyUUIDRe        = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
-	agyUUIDStrictRe  = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	agySysMsgLineRe  = regexp.MustCompile(`(?s)\[Message\][^\n]*?sender=([^\s]+)[^\n]*?content=(.*)$`)
-	agyWinDriveURIRe = regexp.MustCompile(`^/[A-Za-z]:/`)
+	agyUUIDRe               = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`)
+	agyUUIDStrictRe         = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	agySysMsgLineRe         = regexp.MustCompile(`(?s)\[Message\][^\n]*?sender=([^\s]+)[^\n]*?content=(.*)$`)
+	agyWinDriveURIRe        = regexp.MustCompile(`^/[A-Za-z]:/`)
+	agyWorktreeParentRe     = regexp.MustCompile(`(?:^|/)worktrees/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/subagent-`)
+	agySubagentCreatedCIDRe = regexp.MustCompile(`(?i)conversationId["']?\s*[:=]\s*["']?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`)
 )
 
 func fileURIToPath(raw string) string {
@@ -999,13 +1001,13 @@ func (d *Daemon) noteAgySubagentPreLocked(parentKey, parentSID, parentInst strin
 	})
 }
 
-func (d *Daemon) markAgyPendingSubPostLocked(parentSID, toolUseID, roleHint, typeHint, promptHint string, now time.Time) {
+func (d *Daemon) markAgyPendingSubPostLocked(parentSID, toolUseID, roleHint, typeHint, promptHint string, now time.Time) time.Time {
 	if d.agyPendingSubs == nil || parentSID == "" {
-		return
+		return time.Time{}
 	}
 	q := d.pruneAgyPendingSubsLocked(parentSID, now)
 	if len(q) == 0 {
-		return
+		return time.Time{}
 	}
 	idx := -1
 	if toolUseID != "" {
@@ -1043,7 +1045,9 @@ func (d *Daemon) markAgyPendingSubPostLocked(parentSID, toolUseID, roleHint, typ
 	if idx >= 0 {
 		q[idx].postSeen = true
 		q[idx].postAt = now
+		return q[idx].startedAt
 	}
+	return time.Time{}
 }
 
 func (d *Daemon) popPendingAgySubByIDLocked(parentSID, toolUseID, roleHint, typeHint, promptHint string) *agySubInfo {
@@ -1236,18 +1240,160 @@ func (d *Daemon) hasOtherAgySessionOnInstanceLocked(instance, excludeSID string)
 	return false
 }
 
-func (d *Daemon) claimPendingAgySubForChildLocked(childSID, instance, tp string, env map[string]string, now time.Time) *agySubInfo {
+func extractAgyRootConversationID(payload map[string]any, env map[string]string) string {
+	expectedSID := agySID(payload)
+	if payload != nil {
+		if rid := firstNonEmptyString(payload, "rootConversationId", "root_conversation_id", "parentConversationId", "parent_conversation_id"); rid != "" {
+			return rid
+		}
+		for _, k := range []string{"sourceMetadata", "source_metadata"} {
+			switch sm := payload[k].(type) {
+			case map[string]any:
+				metaCID := firstNonEmptyString(sm, "conversationId", "conversation_id")
+				if expectedSID != "" && metaCID != "" && metaCID != expectedSID {
+					continue
+				}
+				if rid := firstNonEmptyString(sm, "rootConversationId", "root_conversation_id", "parentConversationId", "parent_conversation_id"); rid != "" {
+					return rid
+				}
+			case string:
+				if rid := parseAgyRootIDFromJSON(sm, expectedSID); rid != "" {
+					return rid
+				}
+			}
+		}
+	}
+	if env != nil {
+		if rid := strings.TrimSpace(env["ANTIGRAVITY_ROOT_CONVERSATION_ID"]); rid != "" {
+			return rid
+		}
+		if rid := parseAgyRootIDFromJSON(env["ANTIGRAVITY_SOURCE_METADATA"], expectedSID); rid != "" {
+			return rid
+		}
+	}
+	return ""
+}
+
+func parseAgyRootIDFromJSON(raw, expectedSID string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var m struct {
+		ConversationID       string `json:"conversationId"`
+		ConversationIDSn     string `json:"conversation_id"`
+		RootConversationID   string `json:"rootConversationId"`
+		RootConversationIDSn string `json:"root_conversation_id"`
+		ParentConversationID string `json:"parentConversationId"`
+		ParentConversationSn string `json:"parent_conversation_id"`
+	}
+	if json.Unmarshal([]byte(raw), &m) != nil {
+		return ""
+	}
+	metaCID := strings.TrimSpace(m.ConversationID)
+	if metaCID == "" {
+		metaCID = strings.TrimSpace(m.ConversationIDSn)
+	}
+	if expectedSID != "" && metaCID != "" && metaCID != expectedSID {
+		return ""
+	}
+	for _, s := range []string{m.RootConversationID, m.RootConversationIDSn, m.ParentConversationID, m.ParentConversationSn} {
+		if v := strings.TrimSpace(s); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// extractAgyParentFromWorktreeCwd 识别 Antigravity share/branch worktree 模式下的子任务路径：
+// .../worktrees/<parentConversationId>/subagent-...（R-429）。
+func extractAgyParentFromWorktreeCwd(cwd, childSID string) string {
+	p := filepath.ToSlash(fileURIToPath(cwd))
+	if p == "" {
+		return ""
+	}
+	m := agyWorktreeParentRe.FindStringSubmatch(p)
+	if len(m) < 2 {
+		return ""
+	}
+	parentSID := strings.TrimSpace(m[1])
+	if parentSID == "" || parentSID == childSID {
+		return ""
+	}
+	return parentSID
+}
+
+func extractAgyParentFromSystemPrompt(childSID, text string) (parentSID, prompt string) {
+	if text == "" || !strings.Contains(text, "[Message]") {
+		return "", ""
+	}
+	m := agySysMsgLineRe.FindStringSubmatch(text)
+	if m == nil {
+		return "", ""
+	}
+	sender := strings.TrimSpace(m[1])
+	if !agyUUIDStrictRe.MatchString(sender) || sender == childSID {
+		return "", ""
+	}
+	return sender, strings.TrimSpace(strings.TrimSuffix(m[2], "</SYSTEM_MESSAGE>"))
+}
+
+func agyPromptMatchesPending(pendingPrompt, candidate string) bool {
+	np := strings.Join(strings.Fields(pendingPrompt), " ")
+	nc := strings.Join(strings.Fields(candidate), " ")
+	if np == "" || nc == "" {
+		return false
+	}
+	if sameNormText(np, nc) {
+		return len(np) >= 4
+	}
+	if len(np) >= 16 && strings.Contains(nc, np) {
+		return true
+	}
+	if len(nc) >= 16 && strings.Contains(np, nc) {
+		return true
+	}
+	return false
+}
+
+// cleanupLeakedAgyStandaloneLocked 在 childCID 确认为子任务后，清理本地内存中可能因抢跑误建的顶层空壳状态（R-429）。
+func (d *Daemon) cleanupLeakedAgyStandaloneLocked(childCID string) {
+	if childCID == "" {
+		return
+	}
+	childKey := protocol.SessionKey(protocol.ToolAgy, childCID)
+	delete(d.agyDeferred, childCID)
+	delete(d.sessions, childKey)
+	delete(d.agyTurns, childKey)
+	for inst, k := range d.instances {
+		if k == childKey {
+			delete(d.instances, inst)
+		}
+	}
+	for inst, set := range d.dshInst {
+		delete(set, childKey)
+		if len(set) == 0 {
+			delete(d.dshInst, inst)
+		}
+	}
+}
+
+func (d *Daemon) claimPendingAgySubForChildLocked(childSID, instance, tp, promptHint string, env map[string]string, now time.Time) *agySubInfo {
 	if childSID == "" || len(d.agyPendingSubs) == 0 {
 		return nil
 	}
 	type cand struct {
-		pSID string
-		idx  int
-		item *agySubInfo
-		tier int // 0: exact instance match; 1: wildcard instance
+		pSID        string
+		idx         int
+		item        *agySubInfo
+		tier        int // 0: exact instance match; 1: wildcard instance
+		promptMatch bool
 	}
 	var best *cand
 	better := func(a, b cand) bool {
+		if a.promptMatch != b.promptMatch {
+			return a.promptMatch
+		}
 		if a.tier != b.tier {
 			return a.tier < b.tier
 		}
@@ -1277,7 +1423,13 @@ func (d *Daemon) claimPendingAgySubForChildLocked(childSID, instance, tp string,
 			if !(item.postSeen && now.Sub(item.postAt) <= 2*time.Minute) && now.Sub(item.startedAt) > 60*time.Second {
 				continue
 			}
-			c := cand{pSID: pSID, idx: i, item: item, tier: tier}
+			c := cand{
+				pSID:        pSID,
+				idx:         i,
+				item:        item,
+				tier:        tier,
+				promptMatch: promptHint != "" && agyPromptMatchesPending(item.prompt, promptHint),
+			}
 			if best == nil || better(c, *best) {
 				cp := c
 				best = &cp
@@ -1311,8 +1463,11 @@ func (d *Daemon) claimPendingAgySubForChildLocked(childSID, instance, tp string,
 		startedAt:  now,
 		tentative:  true,
 	}
+	if info.prompt == "" && promptHint != "" {
+		info.prompt = promptHint
+	}
 	d.agySubs[childSID] = info
-	delete(d.agyDeferred, childSID)
+	d.cleanupLeakedAgyStandaloneLocked(childSID)
 	return info
 }
 
@@ -1322,18 +1477,32 @@ func (d *Daemon) resolveAgySubagentLocked(sid, instance string, payload map[stri
 	}
 	d.ensureAgyMapsLocked()
 	tp := firstNonEmptyString(payload, "transcript_path")
+	rootCID := extractAgyRootConversationID(payload, env)
+	if rootCID == sid {
+		rootCID = ""
+	}
+	wtParent := extractAgyParentFromWorktreeCwd(firstNonEmptyString(payload, "cwd"), sid)
+
 	if sub := d.agySubs[sid]; sub != nil {
 		if sub.transcript == "" && tp != "" {
 			sub.transcript = tp
 		}
-		if sub.tentative && sub.transcript != "" {
-			if pSID, initPrompt := detectAgyParentFromTranscript(sid, sub.transcript); pSID != "" {
+		if sub.tentative {
+			confirmedParent := rootCID
+			initPrompt := ""
+			if confirmedParent == "" {
+				confirmedParent = wtParent
+			}
+			if confirmedParent == "" && sub.transcript != "" {
+				confirmedParent, initPrompt = detectAgyParentFromTranscript(sid, sub.transcript)
+			}
+			if confirmedParent != "" {
 				sub.tentative = false
 				if sub.prompt == "" && initPrompt != "" {
 					sub.prompt = initPrompt
 				}
 				if !sub.startedSent {
-					rootParent := d.rootAgyParentLocked(pSID)
+					rootParent := d.rootAgyParentLocked(confirmedParent)
 					sub.parentSID = rootParent
 					sub.parentKey = protocol.SessionKey(protocol.ToolAgy, rootParent)
 				}
@@ -1341,26 +1510,74 @@ func (d *Daemon) resolveAgySubagentLocked(sid, instance string, payload map[stri
 		}
 		return sub
 	}
-	if st := d.agyTurns[protocol.SessionKey(protocol.ToolAgy, sid)]; st != nil && st.hasExplicitUser {
-		return nil
+
+	promptText := firstNonEmptyString(payload, "prompt")
+	lastUI := firstNonEmptyString(payload, "last_user_input")
+	parentSID, initPrompt := "", ""
+	definiteChild := false
+
+	// 1. 黄金信号（零竞态）：rootConversationId != conversationId 或 share/branch worktree 路径嵌含父会话 ID（R-429）。
+	if rootCID != "" {
+		parentSID = rootCID
+		definiteChild = true
+	} else if wtParent != "" {
+		parentSID = wtParent
+		definiteChild = true
 	}
-	parentSID, initPrompt := detectAgyParentFromTranscript(sid, tp)
-	if parentSID == "" {
-		parentSID = d.findAgyParentByChildCIDInTranscriptLocked(sid)
+	if definiteChild {
+		if pFromMsg, msgPrompt := extractAgyParentFromSystemPrompt(sid, promptText); pFromMsg != "" && msgPrompt != "" {
+			initPrompt = msgPrompt
+		} else if pFromMsg, msgPrompt := extractAgyParentFromSystemPrompt(sid, lastUI); pFromMsg != "" && msgPrompt != "" {
+			initPrompt = msgPrompt
+		} else if promptText != "" {
+			initPrompt = promptText
+		} else if lastUI != "" {
+			initPrompt = lastUI
+		} else if _, tpPrompt := detectAgyParentFromTranscript(sid, tp); tpPrompt != "" {
+			initPrompt = tpPrompt
+		}
 	}
-	if parentSID == "" {
-		if lastUI := firstNonEmptyString(payload, "last_user_input"); lastUI != "" {
+
+	if !definiteChild {
+		if st := d.agyTurns[protocol.SessionKey(protocol.ToolAgy, sid)]; st != nil && st.hasExplicitUser {
+			return nil
+		}
+		parentSID, initPrompt = detectAgyParentFromTranscript(sid, tp)
+		if parentSID == "" {
+			parentSID = d.findAgyParentByChildCIDInTranscriptLocked(sid)
+		}
+		if parentSID == "" && d.sessions[protocol.SessionKey(protocol.ToolAgy, sid)] == nil && len(d.agyPendingSubs[sid]) == 0 {
+			for _, candidate := range []string{promptText, lastUI} {
+				if p, pr := extractAgyParentFromSystemPrompt(sid, candidate); p != "" {
+					// 仅当 sender 是已知父会话或有待认领子任务时才视为父会话派发；
+					// 防止父会话收到子代理回传的 WakeAgent（sender=childUUID）时反向把父会话认成子任务。
+					if len(d.agyPendingSubs[p]) > 0 || d.sessions[protocol.SessionKey(protocol.ToolAgy, p)] != nil {
+						parentSID, initPrompt = p, pr
+						break
+					}
+				}
+			}
+		}
+		if parentSID == "" {
 			now := time.Now()
-			for pSID := range d.agyPendingSubs {
-				if pSID == sid {
+			for _, candidate := range []string{promptText, lastUI} {
+				if candidate == "" {
 					continue
 				}
-				for _, item := range d.pruneAgyPendingSubsLocked(pSID, now) {
-					if instance != "" && item.parentInst != "" && item.parentInst != instance {
+				for pSID := range d.agyPendingSubs {
+					if pSID == sid {
 						continue
 					}
-					if len(strings.TrimSpace(item.prompt)) >= 10 && sameNormText(item.prompt, lastUI) {
-						parentSID, initPrompt = pSID, item.prompt
+					for _, item := range d.pruneAgyPendingSubsLocked(pSID, now) {
+						if instance != "" && item.parentInst != "" && item.parentInst != instance {
+							continue
+						}
+						if agyPromptMatchesPending(item.prompt, candidate) {
+							parentSID, initPrompt = pSID, item.prompt
+							break
+						}
+					}
+					if parentSID != "" {
 						break
 					}
 				}
@@ -1375,6 +1592,9 @@ func (d *Daemon) resolveAgySubagentLocked(sid, instance string, payload map[stri
 	}
 	parentSID = d.rootAgyParentLocked(parentSID)
 	pending := d.popPendingAgySubLocked(parentSID, "", "", initPrompt)
+	if pending == nil && definiteChild {
+		pending = d.popPendingAgySubLocked(parentSID, "", "", "")
+	}
 	if tp == "" {
 		tp = resolveAgyTranscript(sid, nil, env)
 	}
@@ -1395,7 +1615,7 @@ func (d *Daemon) resolveAgySubagentLocked(sid, instance string, payload map[stri
 		}
 	}
 	d.agySubs[sid] = info
-	delete(d.agyDeferred, sid)
+	d.cleanupLeakedAgyStandaloneLocked(sid)
 	return info
 }
 
@@ -1418,26 +1638,30 @@ func (d *Daemon) routeAgyChildLocked(sid, name, instance string, payload map[str
 					return nil, name, nil, true
 				}
 			case "PreInvocation":
-				noUserInput := firstNonEmptyString(payload, "prompt") == "" &&
-					firstNonEmptyString(payload, "last_user_input") == "" &&
-					readAgyTranscriptMeta(tp).userStep < 0
-				if noUserInput {
-					if claimed := d.claimPendingAgySubForChildLocked(sid, instance, tp, env, now); claimed != nil {
+				promptText := firstNonEmptyString(payload, "prompt")
+				lastUI := firstNonEmptyString(payload, "last_user_input")
+				userStep := readAgyTranscriptMeta(tp).userStep
+				noUserInput := promptText == "" && lastUI == "" && userStep < 0
+				// 子任务首条 PreInvocation 可能携带父会话传入的 prompt 抢跑先于 PostToolUse(invoke_subagent) 到达（R-429）：
+				// 此时 transcript 尚无 USER_EXPLICIT 且同宿主刚发起过 invoke_subagent，优先认领或暂缓，不能仅靠 noUserInput 放行。
+				subPromptRace := userStep < 0 && promptText != "" && (lastUI == "" || lastUI == promptText) && d.hasRecentPendingAgySubLocked(instance, sid, now)
+				if noUserInput || subPromptRace {
+					if claimed := d.claimPendingAgySubForChildLocked(sid, instance, tp, promptText, env, now); claimed != nil {
 						sub = claimed
-					} else if d.agyDeferred[sid] != nil || d.hasOtherAgySessionOnInstanceLocked(instance, sid) {
+					} else if d.agyDeferred[sid] != nil || subPromptRace || d.hasOtherAgySessionOnInstanceLocked(instance, sid) {
 						d.agyDeferred[sid] = &agyDeferredSession{instance: instance, cwd: firstNonEmptyString(payload, "cwd"), transcript: tp, seenAt: now}
 						return nil, name, nil, true
 					}
 				}
 			case "PreToolUse", "PostToolUse", "PostToolUseFailure":
 				if d.agyDeferred[sid] != nil && readAgyTranscriptMeta(tp).userStep < 0 {
-					if claimed := d.claimPendingAgySubForChildLocked(sid, instance, tp, env, now); claimed != nil {
+					if claimed := d.claimPendingAgySubForChildLocked(sid, instance, tp, "", env, now); claimed != nil {
 						sub = claimed
 					}
 				}
 			case "Stop", "Interrupt":
 				if d.agyDeferred[sid] != nil {
-					if claimed := d.claimPendingAgySubForChildLocked(sid, instance, tp, env, now); claimed != nil {
+					if claimed := d.claimPendingAgySubForChildLocked(sid, instance, tp, "", env, now); claimed != nil {
 						sub = claimed
 					} else if readAgyTranscriptMeta(tp).userStep < 0 {
 						delete(d.agyDeferred, sid)
@@ -1518,7 +1742,7 @@ func (d *Daemon) noteAgySubagentToolLocked(parentKey, parentSID, transcriptPath 
 	role, typeName, prompt := extractAgySubInput(payload)
 	toolUseID := firstNonEmptyString(payload, "tool_use_id")
 	now := time.Now()
-	d.markAgyPendingSubPostLocked(parentSID, toolUseID, role, typeName, prompt, now)
+	pendingStartedAt := d.markAgyPendingSubPostLocked(parentSID, toolUseID, role, typeName, prompt, now)
 
 	childCID := extractChildCID(parentSID, payload["tool_response"])
 	if childCID == "" {
@@ -1528,9 +1752,14 @@ func (d *Daemon) noteAgySubagentToolLocked(parentKey, parentSID, transcriptPath 
 		}
 	}
 	// 仅在当前父会话没有多个并发待认领的 invoke_subagent 时才兜底扫父 transcript，
-	// 且跳过所有已认领过的 childCID，防止 PostToolUse 尚未刷盘时把前一个子代理错配给下一个角色。
+	// 严格限定 subagent 创建格式与时间下界（R-429），并跳过所有已认领/已建会话的 UUID，
+	// 防止误抓普通命令输出或重启前的历史子代理 UUID 而提前消费掉当前 pending 槽位。
 	if childCID == "" && transcriptPath != "" && len(d.agyPendingSubs[parentSID]) <= 1 {
-		childCID = extractChildCIDFromTranscript(parentSID, transcriptPath, func(c string) bool {
+		var minTime time.Time
+		if !pendingStartedAt.IsZero() {
+			minTime = pendingStartedAt.Add(-10 * time.Second)
+		}
+		childCID = extractChildCIDFromTranscript(parentSID, transcriptPath, minTime, func(c string) bool {
 			return d.agySubs[c] != nil || d.sessions[protocol.SessionKey(protocol.ToolAgy, c)] != nil
 		})
 	}
@@ -1558,7 +1787,7 @@ func (d *Daemon) noteAgySubagentToolLocked(parentKey, parentSID, transcriptPath 
 	if childTranscript == "" {
 		childTranscript = resolveAgyTranscript(childCID, nil, env)
 	}
-	delete(d.agyDeferred, childCID)
+	d.cleanupLeakedAgyStandaloneLocked(childCID)
 	if prev := d.agySubs[childCID]; prev != nil {
 		if prev.role == "" {
 			prev.role = role
@@ -1786,7 +2015,7 @@ func extractChildCID(parentSID string, resp any) string {
 	}
 }
 
-func extractChildCIDFromTranscript(parentSID, path string, skip func(string) bool) string {
+func extractChildCIDFromTranscript(parentSID, path string, minTime time.Time, skip func(string) bool) string {
 	data := readTailBytes(path, 128<<10)
 	if len(data) == 0 {
 		return ""
@@ -1801,16 +2030,30 @@ func extractChildCIDFromTranscript(parentSID, path string, skip func(string) boo
 		if json.Unmarshal([]byte(line), &s) != nil {
 			continue
 		}
-		if s.Type == "GENERIC" && s.Content != "" && (strings.Contains(s.Content, "subagent") || strings.Contains(s.Content, "conversationId")) {
-			for _, cid := range agyUUIDRe.FindAllString(s.Content, -1) {
-				if cid == parentSID {
-					continue
-				}
-				if skip != nil && skip(cid) {
-					continue
-				}
-				return cid
+		if s.Type != "GENERIC" || s.Content == "" {
+			continue
+		}
+		if !minTime.IsZero() && s.CreatedAt != "" {
+			if st, err := time.Parse(time.RFC3339Nano, s.CreatedAt); err == nil && st.Before(minTime) {
+				continue
 			}
+		}
+		low := strings.ToLower(s.Content)
+		if !strings.Contains(low, "subagent") {
+			continue
+		}
+		for _, m := range agySubagentCreatedCIDRe.FindAllStringSubmatch(s.Content, -1) {
+			if len(m) < 2 {
+				continue
+			}
+			cid := m[1]
+			if cid == parentSID {
+				continue
+			}
+			if skip != nil && skip(cid) {
+				continue
+			}
+			return cid
 		}
 	}
 	return ""

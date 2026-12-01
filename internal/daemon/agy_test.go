@@ -1051,3 +1051,223 @@ func TestAgyGhostSubagentCleanup(t *testing.T) {
 		t.Fatalf("expected 0 active memory agySubs after Stop(fullyIdle=true), got %d", activeN)
 	}
 }
+
+func TestAgySubagentLeakPrevention_R429(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	d := newAgyDaemon(t, dir)
+	defer d.q.close()
+
+	appDir := t.TempDir()
+	parentCID := "5738cdec-7d1c-4c17-b92a-acd63c5eef2e"
+	parentKey := protocol.SessionKey(protocol.ToolAgy, parentCID)
+	parentTP := writeAgyTranscriptFull(t, appDir, parentCID, []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-01T14:00:00Z","content":"主任务"}`,
+	})
+	if _, ok := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "SessionStart",
+		Payload: map[string]any{"conversationId": parentCID, "transcriptPath": parentTP, "cwd": "/repo"},
+	}); !ok {
+		t.Fatal("parent SessionStart failed")
+	}
+
+	// 场景 1：带 rootConversationId != conversationId（通过 ANTIGRAVITY_ROOT_CONVERSATION_ID 或 payload），
+	// 即使没有任何 pending 且首条 PreInvocation 带非空 prompt/lastUserInput，也必须 100% 路由为子任务，绝不建顶层会话。
+	childRoot := "7f9de235-529a-4e96-a2ac-005ba950a773"
+	ev1, ok1 := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "SessionStart",
+		Payload: map[string]any{"conversationId": childRoot, "cwd": "/repo"},
+		Env:     map[string]string{"ANTIGRAVITY_ROOT_CONVERSATION_ID": parentCID},
+	})
+	if !ok1 || ev1.Name != "SubagentStart" || ev1.SessionID != parentCID || ev1.AgentID != childRoot {
+		t.Fatalf("rootConversationId SessionStart must route to SubagentStart, got %+v ok=%v", ev1, ok1)
+	}
+	if ev2, ok2 := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PreInvocation",
+		Payload: map[string]any{
+			"conversationId": childRoot,
+			"prompt":         "完整实现 R-429 修复方案",
+			"lastUserInput":  "完整实现 R-429 修复方案",
+			"cwd":            "/repo",
+		},
+		Env: map[string]string{"ANTIGRAVITY_ROOT_CONVERSATION_ID": parentCID},
+	}); ok2 {
+		t.Fatalf("rootConversationId PreInvocation after SubagentStart must be suppressed, got %+v", ev2)
+	}
+	d.mu.Lock()
+	if d.sessions[protocol.SessionKey(protocol.ToolAgy, childRoot)] != nil {
+		d.mu.Unlock()
+		t.Fatalf("childRoot leaked into top-level d.sessions")
+	}
+	d.mu.Unlock()
+
+	// 场景 2：无 rootConversationId 时，PreToolUse(invoke_subagent) 后子任务 SessionStart + 带非空 prompt 的首条 PreInvocation
+	// 抢跑先于父会话 PostToolUse(invoke_subagent) 到达（含 share/branch worktree 不同 cwd）。
+	childRace := "e37391d9-c08d-4639-a045-4e8be6f5b281"
+	if _, ok := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PreToolUse",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"transcriptPath": parentTP,
+			"cwd":            "/repo",
+			"toolCall": map[string]any{
+				"id":   "call_race_1",
+				"name": "invoke_subagent",
+				"args": map[string]any{
+					"Role":      "R-429 Fixer",
+					"TypeName":  "self",
+					"Workspace": "share",
+					"Prompt":    "排查并修复 Antigravity 子任务泄露问题",
+				},
+			},
+		},
+	}); !ok {
+		t.Fatal("parent invoke_subagent PreToolUse failed")
+	}
+	if ev, ok := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "SessionStart",
+		Payload: map[string]any{"conversationId": childRace, "cwd": "/tmp/custom-worktree-dir"},
+	}); ok {
+		t.Fatalf("racing child SessionStart must be deferred, got %+v", ev)
+	}
+	raceStart, okRace := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PreInvocation",
+		Payload: map[string]any{
+			"conversationId":  childRace,
+			"cwd":             "/tmp/custom-worktree-dir",
+			"prompt":          "排查并修复 Antigravity 子任务泄露问题",
+			"initialNumSteps": float64(1),
+		},
+	})
+	if !okRace || raceStart.Name != "SubagentStart" || raceStart.SessionID != parentCID || raceStart.AgentID != childRace || raceStart.ToolBrief != "R-429 Fixer" {
+		t.Fatalf("racing child PreInvocation with prompt must claim pending SubagentStart, got %+v ok=%v", raceStart, okRace)
+	}
+
+	// 场景 3：无 rootConversationId 且连 prompt 文本也与 pending 不一致（如被包装），但处于 hasRecentPendingAgySubLocked 窗口
+	childRaceWrap := "4fd69785-7096-4589-9329-f0a1c518b636"
+	if _, ok := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PreToolUse",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"transcriptPath": parentTP,
+			"toolCall": map[string]any{
+				"id":   "call_race_2",
+				"name": "invoke_subagent",
+				"args": map[string]any{"Role": "Branch Worker", "TypeName": "self", "Workspace": "branch", "Prompt": "short"},
+			},
+		},
+	}); !ok {
+		t.Fatal("parent invoke_subagent #2 PreToolUse failed")
+	}
+	if ev, ok := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "SessionStart",
+		Payload: map[string]any{"conversationId": childRaceWrap, "cwd": "/tmp/branch-wt"},
+	}); ok {
+		t.Fatalf("racing child #2 SessionStart must be deferred, got %+v", ev)
+	}
+	raceStart2, okRace2 := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PreInvocation",
+		Payload: map[string]any{
+			"conversationId":  childRaceWrap,
+			"cwd":             "/tmp/branch-wt",
+			"prompt":          "Different wrapped system prompt for worker",
+			"initialNumSteps": float64(1),
+		},
+	})
+	if !okRace2 || raceStart2.Name != "SubagentStart" || raceStart2.SessionID != parentCID || raceStart2.AgentID != childRaceWrap || raceStart2.ToolBrief != "Branch Worker" {
+		t.Fatalf("racing child #2 PreInvocation with wrapped prompt must claim pending SubagentStart, got %+v ok=%v", raceStart2, okRace2)
+	}
+
+	// 场景 4：share/branch worktree 路径 .../worktrees/<parentUUID>/subagent-...，即使无 pending 无 rootConversationId 也直接归属父会话
+	childWT := "74ffe9e5-c878-4a68-af0c-d03b32ed3526"
+	wtEv, okWT := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PreInvocation",
+		Payload: map[string]any{
+			"conversationId": childWT,
+			"cwd":            "/Users/test/.gemini/antigravity-cli/worktrees/" + parentCID + "/subagent-Comms-Page-self-abc",
+			"prompt":         "修改通讯页布局",
+		},
+	})
+	if !okWT || wtEv.Name != "SubagentStart" || wtEv.SessionID != parentCID || wtEv.AgentID != childWT {
+		t.Fatalf("worktree subagent cwd must route to SubagentStart on parent, got %+v ok=%v", wtEv, okWT)
+	}
+
+	// 场景 5：父 transcript 含普通命令输出（提到了 "subagent" 和旧顶层会话 UUID）以及 1 小时前的旧 Created subagent 记录，
+	// PostToolUse(invoke_subagent) 无 tool_response 时绝不能误抓旧 UUID 提前消费当前 pending 槽位！
+	oldTopCID := "eb09fa1b-2887-41e3-9057-b3758c5a736d"
+	oldSubCID := "cda345e2-6259-4f00-9f45-3ce87926174f"
+	realNewChild := "610b74c1-cb11-48f1-ba74-07b47c5b0472"
+	oldTime := time.Now().UTC().Add(-45 * time.Minute).Format(time.RFC3339)
+	recentCmdTime := time.Now().UTC().Add(-2 * time.Second).Format(time.RFC3339)
+	writeAgyTranscriptFull(t, appDir, parentCID, []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"` + oldTime + `","content":"主任务"}`,
+		`{"step_index":1,"source":"MODEL","type":"GENERIC","created_at":"` + oldTime + `","content":"Created the following subagent:\n{\n  \"conversationId\": \"` + oldSubCID + `\"\n}"}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","created_at":"` + recentCmdTime + `","content":"Command exited with code 0.\nquery subagent leak: agy:` + oldTopCID + `"}`,
+	})
+	if _, ok := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PreToolUse",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"transcriptPath": parentTP,
+			"toolCall": map[string]any{
+				"id":   "call_fresh_3",
+				"name": "invoke_subagent",
+				"args": map[string]any{"Role": "Fresh Worker", "TypeName": "self", "Prompt": "Fresh work"},
+			},
+		},
+	}); !ok {
+		t.Fatal("fresh invoke_subagent PreToolUse failed")
+	}
+	if _, ok := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PostToolUse",
+		Payload: map[string]any{
+			"conversationId": parentCID,
+			"transcriptPath": parentTP,
+			"toolCall": map[string]any{
+				"id":   "call_fresh_3",
+				"name": "invoke_subagent",
+				"args": map[string]any{"Role": "Fresh Worker", "TypeName": "self", "Prompt": "Fresh work"},
+			},
+		},
+	}); !ok {
+		t.Fatal("fresh invoke_subagent PostToolUse failed")
+	}
+	d.mu.Lock()
+	if d.agySubs[oldTopCID] != nil || d.agySubs[oldSubCID] != nil {
+		d.mu.Unlock()
+		t.Fatalf("PostToolUse must NOT misattribute oldTopCID or stale oldSubCID as new subagent")
+	}
+	if len(d.agyPendingSubs[parentCID]) != 1 {
+		n := len(d.agyPendingSubs[parentCID])
+		d.mu.Unlock()
+		t.Fatalf("pending slot must remain intact for realNewChild, got %d", n)
+	}
+	d.mu.Unlock()
+
+	if ev, ok := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "SessionStart",
+		Payload: map[string]any{"conversationId": realNewChild, "cwd": "/repo"},
+	}); ok {
+		t.Fatalf("realNewChild SessionStart must be deferred, got %+v", ev)
+	}
+	freshStart, okFresh := d.buildEvent(protocol.HookRequest{
+		Tool: protocol.ToolAgy, Event: "PreInvocation",
+		Payload: map[string]any{"conversationId": realNewChild, "cwd": "/repo", "prompt": "Fresh work"},
+	})
+	if !okFresh || freshStart.Name != "SubagentStart" || freshStart.SessionID != parentCID || freshStart.AgentID != realNewChild || freshStart.ToolBrief != "Fresh Worker" {
+		t.Fatalf("realNewChild must claim Fresh Worker, got %+v ok=%v", freshStart, okFresh)
+	}
+
+	// 确认以上所有子任务均未泄露为顶层 d.sessions
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, cid := range []string{childRoot, childRace, childRaceWrap, childWT, realNewChild} {
+		if d.sessions[protocol.SessionKey(protocol.ToolAgy, cid)] != nil {
+			t.Fatalf("child %s leaked into top-level d.sessions", cid)
+		}
+	}
+	if d.sessions[parentKey] == nil {
+		t.Fatal("parent session must remain intact")
+	}
+}

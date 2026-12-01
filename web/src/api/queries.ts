@@ -55,7 +55,9 @@ async function loadSessions(): Promise<RawSessions> {
 }
 function applySessionPatch(qc: QueryClient, rev: number, s: RawSession) {
   if (s.background) {
-    // 后台任务（R-179）不进主列表，只让 ⌘K 里按需拉取的那份重新取
+    // 后台任务（R-179）或回收的泄露空壳（R-429）不进主列表，并清掉已缓存的增量补丁
+    patches.delete(s.key)
+    qc.setQueryData<RawSessions>(qk.sessions, (old) => (old ? { ...old, sessions: (old.sessions ?? []).filter((x) => x.key !== s.key) } : old))
     void qc.invalidateQueries({ queryKey: qk.bgSessions })
     void qc.invalidateQueries({ queryKey: qk.session(s.key), exact: true })
     return
