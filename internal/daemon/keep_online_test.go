@@ -17,7 +17,10 @@ import (
 
 func newKeepOnlineTestDaemon(t *testing.T) *Daemon {
 	t.Helper()
-	t.Setenv("KITESTRING_HOME", t.TempDir())
+	tmp := t.TempDir()
+	t.Setenv("KS_HOME", tmp)
+	t.Setenv("HOME", tmp)
+	t.Setenv("USERPROFILE", tmp)
 	d, err := New(Config{HubURL: "http://127.0.0.1:1", Token: "tok"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)

@@ -690,3 +690,46 @@ func (s *Store) WaitDeliveredSince(ctx context.Context, key string, since time.T
 	return s.queryDecs(ctx, decSelect+` WHERE x.session_key = ? AND x.status = ? AND x.delivered_turn = ? AND x.fyi = 0
 		AND COALESCE(x.requirement_id, '') <> '' AND x.delivered_at >= ? ORDER BY x.seq`, key, DecDelivered, "ks-wait", ts(since))
 }
+
+// DecisionFilter 用于 Agent 按项目查询决策列表（R-431）。
+type DecisionFilter struct {
+	ProjectID     string   // 项目 ID；为空时退回到 SessionKey 自身无项目决策
+	SessionKey    string   // 仅在 ProjectID 为空时兜底限定会话自身
+	Statuses      []string // 可选：pending / answered / delivered / closed
+	RequirementID string   // 可选：按关联需求 ID 过滤
+	Limit         int      // 默认 20，最大 100
+}
+
+// ListProjectDecisions 按项目、状态与关联需求列出决策（kind = decision，编号倒序，R-431）。
+func (s *Store) ListProjectDecisions(ctx context.Context, f DecisionFilter) ([]Decision, error) {
+	where := []string{`(x.kind = ? OR x.kind = '')`}
+	args := []any{KindDecision}
+	if f.ProjectID != "" {
+		where = append(where, `x.project_id = ?`)
+		args = append(args, f.ProjectID)
+	} else if f.SessionKey != "" {
+		where = append(where, `COALESCE(x.project_id, '') = '' AND (x.session_key = ? OR x.origin_session = ?)`)
+		args = append(args, f.SessionKey, f.SessionKey)
+	} else {
+		return []Decision{}, nil
+	}
+	if len(f.Statuses) > 0 {
+		where = append(where, `x.status IN (?`+strings.Repeat(", ?", len(f.Statuses)-1)+`)`)
+		for _, st := range f.Statuses {
+			args = append(args, st)
+		}
+	}
+	if f.RequirementID != "" {
+		where = append(where, `x.requirement_id = ?`)
+		args = append(args, f.RequirementID)
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	args = append(args, limit)
+	return s.queryDecs(ctx, decSelect+` WHERE `+strings.Join(where, " AND ")+` ORDER BY x.seq DESC LIMIT ?`, args...)
+}

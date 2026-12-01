@@ -19390,6 +19390,84 @@
       }
     },
     "/api/agent/decisions": {
+      "get": {
+        "operationId": "agent-list-decisions",
+        "parameters": [
+          {
+            "description": "当前会话键（用于校验同项目权限边界）",
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "description": "当前会话键（用于校验同项目权限边界）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按状态过滤：pending / answered / delivered / closed（可重复或逗号分隔）",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "按状态过滤：pending / answered / delivered / closed（可重复或逗号分隔）",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "按关联需求编号（如 R-12）或 ID 过滤",
+            "explode": false,
+            "in": "query",
+            "name": "requirement",
+            "schema": {
+              "description": "按关联需求编号（如 R-12）或 ID 过滤",
+              "type": "string"
+            }
+          },
+          {
+            "description": "最多返回条数，默认 20，最大 100",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "最多返回条数，默认 20，最大 100",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "列出本项目的决策（按编号倒序，支持按状态、关联需求与条数筛选，R-431）",
+        "tags": [
+          "agent"
+        ]
+      },
       "post": {
         "operationId": "agent-raise-decision",
         "requestBody": {
@@ -19440,6 +19518,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "当前会话键（用于校验同项目权限边界）",
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "description": "当前会话键（用于校验同项目权限边界）",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -19464,6 +19552,7 @@
             "description": "Error"
           }
         },
+        "summary": "查询单条决策详情（带 session_key 时严格校验同项目权限边界，R-431）",
         "tags": [
           "agent"
         ]

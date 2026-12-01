@@ -85,43 +85,77 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.waitSeq++
 	my := d.waitSeq
-	d.waiting[key] = my
 	delete(d.stopBlocks, key) // 已按要求挂上，不再算连续拦下
-	d.toolCond.Broadcast()    // 让同一会话较早的等待退出
-	// 在锁里入队：Stop 的宽限期（stopGuard）一看到挂上就放行并重新打时间戳、取新 ID，
-	// 这样 KsWait 一定先入队、时间更早，Hub 不会把它当成乱序的旧事件丢掉（R-108）。
-	d.reportWait(tool, sid, protocol.EventWait, "", &until, waitOn(q.Get("on")))
-	d.mu.Unlock()
-
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
-	defer cancel()
-	go func() {
-		<-ctx.Done()
-		d.mu.Lock()
-		d.toolCond.Broadcast()
-		d.mu.Unlock()
-	}()
-
+	delete(d.parkedWait, key) // 新的一次等待，尚未经 Stop 放行进入待命
 	reason := ""
-	d.mu.Lock()
-	for reason == "" {
-		switch {
-		case d.waiting[key] != my:
-			reason = "replaced"
-		case d.hasFreshLocked(key):
-			reason = "delivered"
-		case r.Context().Err() != nil:
-			reason = "canceled"
-		case ctx.Err() != nil:
-			reason = "timeout"
-		default:
-			d.toolCond.Wait()
-		}
-	}
-	if d.waiting[key] == my {
+	wasParked := false
+	delivering := false
+	if d.hasFreshLocked(key) {
+		// 连上时已有待送达内容：直接走 delivered，不把 waiting[key] 暴露为“挂着待命”，
+		// 避免并发到达的 Stop hook 误判为已挂上而放行（R-431）。
 		delete(d.waiting, key)
+		d.incWaitDeliveringLocked(key)
+		delivering = true
+		reason = "delivered"
+		d.toolCond.Broadcast() // 让同一会话较早的等待退出（reason="replaced"）
+		d.reportWait(tool, sid, protocol.EventWait, "", &until, waitOn(q.Get("on")))
+		d.mu.Unlock()
+	} else {
+		if d.waiting == nil {
+			d.waiting = map[string]int64{}
+		}
+		delete(d.pendingWaitDelivery, key) // 新的 ks wait 已正常进入挂起等待，不再沿用上一次等待的未消费秒退记录
+		d.waiting[key] = my
+		d.toolCond.Broadcast() // 让同一会话较早的等待退出
+		// 在锁里入队：Stop 的宽限期（stopGuard）一看到挂上就放行并重新打时间戳、取新 ID，
+		// 这样 KsWait 一定先入队、时间更早，Hub 不会把它当成乱序的旧事件丢掉（R-108）。
+		d.reportWait(tool, sid, protocol.EventWait, "", &until, waitOn(q.Get("on")))
+		d.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		go func() {
+			<-ctx.Done()
+			d.mu.Lock()
+			d.toolCond.Broadcast()
+			d.mu.Unlock()
+		}()
+
+		d.mu.Lock()
+		for reason == "" {
+			switch {
+			case d.waiting[key] != my:
+				reason = "replaced"
+			case d.hasFreshLocked(key):
+				reason = "delivered"
+			case r.Context().Err() != nil:
+				reason = "canceled"
+			case ctx.Err() != nil:
+				reason = "timeout"
+			default:
+				d.toolCond.Wait()
+			}
+		}
+		wasParked = d.parkedWait[key] == my
+		if wasParked {
+			delete(d.parkedWait, key)
+		}
+		if d.waiting[key] == my {
+			delete(d.waiting, key)
+		}
+		if reason == "delivered" && !wasParked {
+			d.incWaitDeliveringLocked(key)
+			delivering = true
+		}
+		d.mu.Unlock()
 	}
-	d.mu.Unlock()
+	if delivering {
+		defer func() {
+			if delivering {
+				d.finishWaitDelivery(key, tool, "")
+			}
+		}()
+	}
 
 	d.liteEndWait(key, reason)
 	d.mu.Lock()
@@ -135,6 +169,10 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 	}
 	if reason == "delivered" {
 		res.Text = d.injection(protocol.Event{Name: "UserPromptSubmit", Tool: tool, SessionID: sid, TurnID: "ks-wait"})
+		if delivering {
+			delivering = false
+			d.finishWaitDelivery(key, tool, res.Text)
+		}
 	}
 	if reason != "replaced" {
 		d.reportWait(tool, sid, protocol.EventWaitEnd, reason, nil, "")
@@ -336,13 +374,15 @@ func (d *Daemon) handleWaitCheck(w http.ResponseWriter, r *http.Request) {
 	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var c struct {
 		Offline bool `json:"offline"`
+		Retired bool `json:"retired"`
 	}
-	if json.Unmarshal(out, &c) == nil && c.Offline {
-		// 空等下线（R-272）：不等 Hub 重新下发身份，先在本机去掉，会话写完交接结束本轮时 Stop hook 不再拦
+	if json.Unmarshal(out, &c) == nil && (c.Offline || c.Retired) {
+		// 空等下线（R-272）或已交接（R-224）：不等 Hub 重新下发身份，先在本机去掉，会话写完交接结束本轮时 Stop hook 不再拦
 		d.mu.Lock()
 		delete(d.roles, key)
 		delete(d.keepOnline, key)
 		delete(d.stopBlocks, key)
+		delete(d.pendingWaitDelivery, key)
 		d.mu.Unlock()
 	}
 	_, _ = w.Write(out)

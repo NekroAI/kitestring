@@ -19,15 +19,108 @@ const (
 	maxStopBlocks = 2
 	// waitGrace：Claude Code 刚在后台启动 ks wait 就结束本轮时，等待登记可能比 Stop 晚到一点。
 	waitGrace = time.Second
+	// waitDeliverGrace：后台 ks wait 正在执行投递（injection）时，Stop hook 最多多等这么久拿到正文，确保总耗时低于 hookcli.Timeout。
+	waitDeliverGrace = 300 * time.Millisecond
 )
+
+// incWaitDeliveringLocked 标记某会话正在执行一次未进入待命的 ks wait 投递；调用方持有 d.mu。
+func (d *Daemon) incWaitDeliveringLocked(key string) {
+	if d.waitDelivering == nil {
+		d.waitDelivering = map[string]int{}
+	}
+	d.waitDelivering[key]++
+}
+
+// finishWaitDelivery 结束一次未进入待命的 ks wait 投递，并记录待 Stop hook 内联带出的正文（R-431）。
+// Codex 在前台运行 ks wait（输出直接回到工具返回）、DSH 由插件在回合间待命，均不走 Stop hook 内联。
+func (d *Daemon) finishWaitDelivery(key, tool, text string) {
+	d.mu.Lock()
+	if d.waitDelivering[key] > 0 {
+		d.waitDelivering[key]--
+		if d.waitDelivering[key] == 0 {
+			delete(d.waitDelivering, key)
+		}
+	}
+	if tool != protocol.ToolCodex && tool != protocol.ToolDSH {
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			if d.pendingWaitDelivery == nil {
+				d.pendingWaitDelivery = map[string]string{}
+			}
+			if prev := d.pendingWaitDelivery[key]; prev != "" {
+				trimmed = prev + "\n\n" + trimmed
+			}
+			d.pendingWaitDelivery[key] = summary.Truncate(trimmed, maxInjectChars)
+		}
+	}
+	if d.toolCond != nil {
+		d.toolCond.Broadcast()
+	}
+	d.mu.Unlock()
+}
+
+func (d *Daemon) markWaitParkedLocked(key string, seq int64) {
+	if d.parkedWait == nil {
+		d.parkedWait = map[string]int64{}
+	}
+	d.parkedWait[key] = seq
+}
+
+// popPendingWaitDeliveryLocked 取出并消费本轮内 ks wait 刚送达但尚未被后续新轮次消费的正文；调用方持有 d.mu。
+// 消费后立即清空，确保同一批内容只会在 Stop hook 带出一次，绝不死循环。
+func (d *Daemon) popPendingWaitDeliveryLocked(key string) string {
+	text := d.pendingWaitDelivery[key]
+	if text == "" {
+		return ""
+	}
+	delete(d.pendingWaitDelivery, key)
+	delete(d.stopBlocks, key)
+	return text
+}
+
+// takePendingWaitDelivery 若本轮内有刚送达（或正在投递）的后台 ks wait 内容，等待投递收尾并一次性取出。
+func (d *Daemon) takePendingWaitDelivery(key string, maxWait time.Duration) string {
+	deadline := time.Now().Add(maxWait)
+	for {
+		d.mu.Lock()
+		if text := d.popPendingWaitDeliveryLocked(key); text != "" {
+			d.mu.Unlock()
+			return text
+		}
+		delivering := d.waitDelivering[key] > 0
+		d.mu.Unlock()
+		if !delivering || !time.Now().Before(deadline) {
+			return ""
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (d *Daemon) waitDeliveryStopReason(tool, key, delivered string) string {
+	d.mu.Lock()
+	role := d.roles[key]
+	_, locked := d.keepOnlineUntilLocked(key, time.Now())
+	d.mu.Unlock()
+	needWait := locked || role == roles.Lite || roles.Resident(role)
+	tail := "处理完成后再按需挂起 ks wait 或结束本轮"
+	if needWait {
+		how := "在后台运行 ks wait（Bash 工具设 run_in_background，工具超时设得比等待时间长）"
+		if tool == protocol.ToolAgy {
+			how = "在后台运行 ks wait（run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true）"
+		}
+		tail = "处理完成后再" + how + "挂起待命并结束本轮"
+	}
+	return "[Kitestring] 刚才后台运行的 ks wait 在本轮结束前已收到以下答复/消息并提前退出，请先阅读并按内容处理（无需再去翻读临时 .output 文件），" + tail + "：\n\n" + strings.TrimSpace(delivered)
+}
 
 // stopGuard 返回拦下结束的理由；不需要拦时返回空串。对每个 hook 事件调用。
 func (d *Daemon) stopGuard(ev protocol.Event) string {
 	key := protocol.SessionKey(ev.Tool, ev.SessionID)
-	if ev.Name == "UserPromptSubmit" {
+	if ev.Name == "UserPromptSubmit" || ev.Name == "SessionStart" || ev.Name == "SessionEnd" {
 		d.mu.Lock()
 		delete(d.stopBlocks, key)
-		if ev.Source != protocol.SourceAuto {
+		delete(d.parkedWait, key)
+		delete(d.pendingWaitDelivery, key)
+		if ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto {
 			delete(d.liteRound, key) // 你发了新消息：新的一轮，结束时再挂一轮 ks wait（R-359）；ks wait 结束带来的自动消息不算
 		}
 		d.mu.Unlock()
@@ -36,34 +129,63 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	if ev.Name != "Stop" {
 		return ""
 	}
-	// DSH 的待命在 Host 插件里，不需要（也不能）用 ks wait 证明在线，Stop 一律放行。
-	if ev.Tool == protocol.ToolDSH {
+	// DSH 的待命在 Host 插件里，不需要（也不能）用 ks wait 证明在线，Stop 一律放行；子代理 Stop 也不拦。
+	if ev.Tool == protocol.ToolDSH || ev.AgentID != "" {
 		return ""
 	}
-	// 锁定在线（R-421）：锁定期内无论轻接入、无身份还是常驻身份，统一走 waitGrace + maxStopBlocks（2 次）兜底保护，不拦子代理。
-	if ev.AgentID == "" {
-		if _, locked := d.keepOnlineUntil(key, time.Now()); locked {
-			return d.keepOnlineGuard(ev, key)
+	// 若此刻已有一个新的 ks wait 正在正常挂起等待，直接放行进入待命并清掉旧秒退记录（R-431）。
+	d.mu.Lock()
+	if seq, parked := d.waiting[key]; parked {
+		d.markWaitParkedLocked(key, seq)
+		delete(d.pendingWaitDelivery, key)
+		d.mu.Unlock()
+		return ""
+	}
+	d.mu.Unlock()
+	// 本轮内后台 ks wait 刚收到答复/消息并秒退（当前已无运行中的 ks wait）：直接把正文内联带出，
+	// 避免 Stop hook 只催促重挂 ks wait 导致答复漏读（R-431）。
+	if ev.Tool != protocol.ToolCodex {
+		if text := d.takePendingWaitDelivery(key, waitDeliverGrace); text != "" {
+			return d.waitDeliveryStopReason(ev.Tool, key, text)
 		}
+	}
+	// 锁定在线（R-421）：锁定期内无论轻接入、无身份还是常驻身份，统一走 waitGrace + maxStopBlocks（2 次）兜底保护，不拦子代理。
+	if _, locked := d.keepOnlineUntil(key, time.Now()); locked {
+		return d.keepOnlineGuard(ev, key)
 	}
 	d.mu.Lock()
 	role := d.roles[key]
+	if role != roles.Lite && !roles.Resident(role) {
+		if seq, parked := d.waiting[key]; parked {
+			d.markWaitParkedLocked(key, seq)
+		}
+		d.mu.Unlock()
+		return ""
+	}
 	d.mu.Unlock()
 	if role == roles.Lite {
 		return d.liteGuard(ev, key)
 	}
-	if !roles.Resident(role) {
-		return ""
-	}
-	for deadline := time.Now().Add(waitGrace); ; {
+	deadline := time.Now().Add(waitGrace)
+	deliverCap := deadline.Add(waitDeliverGrace)
+	for {
+		now := time.Now()
 		d.mu.Lock()
-		_, parked := d.waiting[key]
+		if ev.Tool != protocol.ToolCodex {
+			if text := d.popPendingWaitDeliveryLocked(key); text != "" {
+				d.mu.Unlock()
+				return d.waitDeliveryStopReason(ev.Tool, key, text)
+			}
+		}
+		seq, parked := d.waiting[key]
+		delivering := ev.Tool != protocol.ToolCodex && d.waitDelivering[key] > 0
 		n := d.stopBlocks[key]
 		if parked {
+			d.markWaitParkedLocked(key, seq)
 			d.mu.Unlock()
 			return ""
 		}
-		if time.Now().After(deadline) {
+		if now.After(deadline) && (!delivering || !now.Before(deliverCap)) {
 			if n >= maxStopBlocks {
 				delete(d.stopBlocks, key)
 				d.mu.Unlock()
@@ -75,7 +197,11 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 			return residentReason(ev.Tool, role)
 		}
 		d.mu.Unlock()
-		time.Sleep(100 * time.Millisecond)
+		if delivering {
+			time.Sleep(20 * time.Millisecond)
+		} else {
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 }
 
@@ -96,17 +222,31 @@ func (d *Daemon) keepOnlineUntilLocked(key string, now time.Time) (time.Time, bo
 
 // keepOnlineGuard：锁定在线会话结束一轮时（R-421），未挂 ks wait 统一拦下提示待命，保留连续 2 次放行兜底。
 func (d *Daemon) keepOnlineGuard(ev protocol.Event, key string) string {
-	for deadline := time.Now().Add(waitGrace); ; {
+	deadline := time.Now().Add(waitGrace)
+	deliverCap := deadline.Add(waitDeliverGrace)
+	for {
 		now := time.Now()
 		d.mu.Lock()
-		_, parked := d.waiting[key]
+		if ev.Tool != protocol.ToolCodex {
+			if text := d.popPendingWaitDeliveryLocked(key); text != "" {
+				d.mu.Unlock()
+				return d.waitDeliveryStopReason(ev.Tool, key, text)
+			}
+		}
+		seq, parked := d.waiting[key]
+		delivering := ev.Tool != protocol.ToolCodex && d.waitDelivering[key] > 0
 		until, locked := d.keepOnlineUntilLocked(key, now)
 		n := d.stopBlocks[key]
-		if parked || !locked {
+		if parked {
+			d.markWaitParkedLocked(key, seq)
 			d.mu.Unlock()
 			return ""
 		}
-		if now.After(deadline) {
+		if !locked {
+			d.mu.Unlock()
+			return ""
+		}
+		if now.After(deadline) && (!delivering || !now.Before(deliverCap)) {
 			if n >= maxStopBlocks {
 				delete(d.stopBlocks, key)
 				d.mu.Unlock()
@@ -118,7 +258,11 @@ func (d *Daemon) keepOnlineGuard(ev protocol.Event, key string) string {
 			return keepOnlineReason(ev.Tool, until, now)
 		}
 		d.mu.Unlock()
-		time.Sleep(100 * time.Millisecond)
+		if delivering {
+			time.Sleep(20 * time.Millisecond)
+		} else {
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 }
 
@@ -151,21 +295,40 @@ func (d *Daemon) liteGuard(ev protocol.Event, key string) string {
 	if ev.AgentID != "" {
 		return "" // 子任务结束不算这一轮结束
 	}
-	for deadline := time.Now().Add(waitGrace); ; {
+	deadline := time.Now().Add(waitGrace)
+	deliverCap := deadline.Add(waitDeliverGrace)
+	for {
+		now := time.Now()
 		d.mu.Lock()
-		_, parked := d.waiting[key]
+		if ev.Tool != protocol.ToolCodex {
+			if text := d.popPendingWaitDeliveryLocked(key); text != "" {
+				d.mu.Unlock()
+				return d.waitDeliveryStopReason(ev.Tool, key, text)
+			}
+		}
+		seq, parked := d.waiting[key]
+		delivering := ev.Tool != protocol.ToolCodex && d.waitDelivering[key] > 0
 		state := d.liteRound[key]
-		if parked || state != "" {
+		if parked {
+			d.markWaitParkedLocked(key, seq)
 			d.mu.Unlock()
 			return ""
 		}
-		if time.Now().After(deadline) {
+		if state != "" {
+			d.mu.Unlock()
+			return ""
+		}
+		if now.After(deadline) && (!delivering || !now.Before(deliverCap)) {
 			d.liteRound[key] = "reminded"
 			d.mu.Unlock()
 			return liteReason(ev.Tool)
 		}
 		d.mu.Unlock()
-		time.Sleep(100 * time.Millisecond)
+		if delivering {
+			time.Sleep(20 * time.Millisecond)
+		} else {
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 }
 

@@ -1751,10 +1751,71 @@ func (h *Hub) registerAgent(api huma.API) {
 			out.Body.AutoLinked = auto
 			return out, nil
 		})
-	huma.Register(api, huma.Operation{OperationID: "agent-get-decision", Method: http.MethodGet, Path: "/api/agent/decisions/{ref}", Tags: tag},
-		func(ctx context.Context, in *refPath) (*decisionOut, error) {
+	huma.Register(api, huma.Operation{OperationID: "agent-list-decisions", Method: http.MethodGet, Path: "/api/agent/decisions", Tags: tag,
+		Summary: "列出本项目的决策（按编号倒序，支持按状态、关联需求与条数筛选，R-431）"},
+		func(ctx context.Context, in *struct {
+			SessionKey  string   `query:"session_key" doc:"当前会话键（用于校验同项目权限边界）"`
+			Status      []string `query:"status" doc:"按状态过滤：pending / answered / delivered / closed（可重复或逗号分隔）"`
+			Requirement string   `query:"requirement" doc:"按关联需求编号（如 R-12）或 ID 过滤"`
+			Limit       int      `query:"limit" doc:"最多返回条数，默认 20，最大 100"`
+		}) (*decisionsOut, error) {
+			key := strings.TrimSpace(in.SessionKey)
+			if key == "" {
+				return nil, huma.Error400BadRequest("缺少 session_key，无法校验所属项目范围")
+			}
+			x, err := h.store.GetSession(ctx, key)
+			if err != nil {
+				return nil, huma.Error404NotFound("会话尚未上报，无法查询本项目决策")
+			}
+			statuses, err := parseDecisionStatuses(in.Status)
+			if err != nil {
+				return nil, huma.Error400BadRequest(err.Error())
+			}
+			reqID := ""
+			if ref := strings.TrimSpace(in.Requirement); ref != "" {
+				r, err := h.store.GetRequirement(ctx, ref)
+				if err != nil {
+					return nil, huma.Error404NotFound("关联需求不存在：" + ref)
+				}
+				if x.ProjectID != "" && r.ProjectID != "" && r.ProjectID != x.ProjectID {
+					return nil, huma.Error403Forbidden(r.Code + " 不属于你所在的项目，无法查看")
+				}
+				reqID = r.ID
+			}
+			list, err := h.store.ListProjectDecisions(ctx, store.DecisionFilter{
+				ProjectID:     x.ProjectID,
+				SessionKey:    x.Key,
+				Statuses:      statuses,
+				RequirementID: reqID,
+				Limit:         in.Limit,
+			})
+			if err != nil {
+				return nil, err
+			}
+			out := &decisionsOut{}
+			out.Body.Decisions = list
+			return out, nil
+		})
+	huma.Register(api, huma.Operation{OperationID: "agent-get-decision", Method: http.MethodGet, Path: "/api/agent/decisions/{ref}", Tags: tag,
+		Summary: "查询单条决策详情（带 session_key 时严格校验同项目权限边界，R-431）"},
+		func(ctx context.Context, in *struct {
+			Ref        string `path:"ref"`
+			SessionKey string `query:"session_key" doc:"当前会话键（用于校验同项目权限边界）"`
+		}) (*decisionOut, error) {
 			d, err := h.store.GetDecision(ctx, in.Ref)
-			return &decisionOut{Body: d}, apiErr(err)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			if key := strings.TrimSpace(in.SessionKey); key != "" {
+				x, err := h.store.GetSession(ctx, key)
+				if err != nil {
+					return nil, huma.Error404NotFound("会话尚未上报，无法校验所属项目范围")
+				}
+				if err := checkDecisionProjectAccess(x, d); err != nil {
+					return nil, err
+				}
+			}
+			return &decisionOut{Body: d}, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "agent-withdraw-decision", Method: http.MethodPost, Path: "/api/agent/decisions/{ref}/withdraw", Tags: tag, Summary: "Agent 撤回自己提的、还没答复的决策（R-136）"},
 		func(ctx context.Context, in *struct {
@@ -1831,4 +1892,43 @@ func (h *Hub) registerAgent(api huma.API) {
 			}
 			return out, apiErr(err)
 		})
+}
+
+func parseDecisionStatuses(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, item := range raw {
+		for _, part := range strings.Split(item, ",") {
+			st := strings.TrimSpace(part)
+			if st == "" {
+				continue
+			}
+			switch st {
+			case store.DecPending, store.DecAnswered, store.DecDelivered, store.DecClosed:
+			default:
+				return nil, fmt.Errorf("不支持的决策状态 %q（可选：pending / answered / delivered / closed）", st)
+			}
+			if !seen[st] {
+				seen[st] = true
+				out = append(out, st)
+			}
+		}
+	}
+	return out, nil
+}
+
+func checkDecisionProjectAccess(x store.Session, d store.Decision) error {
+	if x.ProjectID != "" {
+		if d.ProjectID != x.ProjectID {
+			return huma.Error403Forbidden(d.Code + " 不属于你所在的项目，无法查看")
+		}
+		return nil
+	}
+	if d.ProjectID != "" || (d.SessionKey != x.Key && d.OriginSession != x.Key) {
+		return huma.Error403Forbidden(d.Code + " 不属于你所在的项目，无法查看")
+	}
+	return nil
 }

@@ -632,14 +632,20 @@ func runAnswer(args []string) error {
 }
 
 func runDecision(args []string) error {
-	if len(args) >= 1 && args[0] == "withdraw" {
-		return runWithdraw(args[1:])
-	}
-	if len(args) >= 1 && args[0] == "answer" {
-		return runAnswer(args[1:])
+	if len(args) >= 1 {
+		switch args[0] {
+		case "get":
+			return runDecisionGet(args[1:])
+		case "list", "ls":
+			return runDecisionList(args[1:])
+		case "withdraw":
+			return runWithdraw(args[1:])
+		case "answer":
+			return runAnswer(args[1:])
+		}
 	}
 	if len(args) < 1 || args[0] != "raise" {
-		return fmt.Errorf("用法：ks decision withdraw <D-编号> [--reason 原因] [--replaced-by D-y]；ks decision answer <D-编号> --answer 答复 --reason 理由 --risk low --hard-check none（Adv 在授权窗口内代答）；ks decision raise --question <问题> [--context 说明] [--option A --option B] [--recommend ...] [--req R-1] [--risk low|medium|high] [--hard 类别] [--from D-x [--overturns]] [--blocks 块.json] [--points 要决策的点.json] [--summary 方案要点] [--option-image 图 | --option-images 图1,图2 每个选项写一次] [--prototype 原型] [--option-prototype 选项的原型]\n%s", decisionGuide)
+		return fmt.Errorf("用法：ks decision get <D-编号> [--json]；ks decision list [--status pending|answered|delivered|closed] [--req R-x] [--limit 20] [--json]；ks decision withdraw <D-编号> [--reason 原因] [--replaced-by D-y]；ks decision answer <D-编号> --answer 答复 --reason 理由 --risk low --hard-check none（Adv 在授权窗口内代答）；ks decision raise --question <问题> [--context 说明] [--option A --option B] [--recommend ...] [--req R-1] [--risk low|medium|high] [--hard 类别] [--from D-x [--overturns]] [--blocks 块.json] [--points 要决策的点.json] [--summary 方案要点] [--option-image 图 | --option-images 图1,图2 每个选项写一次] [--prototype 原型] [--option-prototype 选项的原型]\n%s", decisionGuide)
 	}
 	fs := flag.NewFlagSet("decision raise", flag.ContinueOnError)
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")

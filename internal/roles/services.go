@@ -26,6 +26,7 @@ var Services = []Service{
 - 只要用户点头：加 --approval（批准 / 拒绝，可附言，按附言调整）。
 - 有关联需求加 --req R-x；方案图用 --image。
 - 提错了或要修订：ks decision withdraw D-x --reason 原因，不要并排再提一条。
+- 回查历史决策及完整答复：ks decision get D-x / ks decision list（MCP：decision_get / decision_list）。
 - 提完挂一轮 ks wait，答复送到时自动继续；没等到的，用户下次发消息时会带上。`},
 	{Name: "secret", Aliases: []string{"凭据", "secrets", "token"}, Title: "申请和取用第三方凭据", Text: `凭据（MCP 工具 secret_request / secret_list / secret_amend）：
 - 申请：ks secret request <凭据名> --purpose 用途 --field '环境变量名|显示名|获取方式' [--plain 不敏感的变量名] [--allow '命令 *'] [--days 7]。获取方式按服务写清步骤；用户在纸鸢上填值并授权后结果送到你这里。

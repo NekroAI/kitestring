@@ -267,7 +267,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** 列出本项目的决策（按编号倒序，支持按状态、关联需求与条数筛选，R-431） */
+        get: operations["agent-list-decisions"];
         put?: never;
         post: operations["agent-raise-decision"];
         delete?: never;
@@ -283,6 +284,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** 查询单条决策详情（带 session_key 时严格校验同项目权限边界，R-431） */
         get: operations["agent-get-decision"];
         put?: never;
         post?: never;
@@ -10025,6 +10027,44 @@ export interface operations {
             };
         };
     };
+    "agent-list-decisions": {
+        parameters: {
+            query?: {
+                /** @description 当前会话键（用于校验同项目权限边界） */
+                session_key?: string;
+                /** @description 按状态过滤：pending / answered / delivered / closed（可重复或逗号分隔） */
+                status?: string[] | null;
+                /** @description 按关联需求编号（如 R-12）或 ID 过滤 */
+                requirement?: string;
+                /** @description 最多返回条数，默认 20，最大 100 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionsOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "agent-raise-decision": {
         parameters: {
             query?: never;
@@ -10060,7 +10100,10 @@ export interface operations {
     };
     "agent-get-decision": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 当前会话键（用于校验同项目权限边界） */
+                session_key?: string;
+            };
             header?: never;
             path: {
                 ref: string;

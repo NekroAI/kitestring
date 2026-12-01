@@ -57,8 +57,11 @@ type Daemon struct {
 	dshInst       map[string]map[string]bool
 	latest        map[string]string // 会话键 → 最新终端（R-70）：同一对话在多个终端打开时，只有它领活
 	staleWarn     map[string]bool   // 较早终端 → 是否已提醒过
-	waiting       map[string]int64     // 会话键 → 当前挂起等待的序号（同一会话只保留最新一个）
-	roles         map[string]string    // 会话键 → 身份（Hub 下发，R-82）
+	waiting             map[string]int64     // 会话键 → 当前挂起等待的序号（同一会话只保留最新一个）
+	parkedWait          map[string]int64     // 会话键 → 已被 Stop 放行进入待命的等待序号（区分“已待命唤醒新轮”与“本轮内秒退”，R-431）
+	waitDelivering      map[string]int       // 会话键 → 正在执行未待命 ks wait 投递的并发计数（防止 Stop 在 delete(waiting) 与写入 pendingWaitDelivery 间误判，R-431）
+	pendingWaitDelivery map[string]string    // 会话键 → 本轮内 ks wait 刚送达但尚未被后续新轮次或 Stop 消费的正文（R-431）
+	roles               map[string]string    // 会话键 → 身份（Hub 下发，R-82）
 	keepOnline    map[string]time.Time // 会话键 → 锁定在线截止时间（Hub 下发，R-421）
 	customPrompts map[string]string    // 身份 → 用户改写后的提示词正文（Hub 下发，R-98）
 	stopBlocks    map[string]int    // 会话键 → 连续拦下结束的次数（R-83）；挂上 ks wait 或你发新消息时清零
@@ -113,7 +116,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
+	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	if d.usage, err = openUsage(q.db); err != nil {
 		q.close()

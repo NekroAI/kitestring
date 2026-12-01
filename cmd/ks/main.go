@@ -93,6 +93,8 @@ agent 调用：
   away escalate <D-x> --reason 理由   Aide 把不确定、要用户尽快看的待答复决策推给用户
   plan create|get|submit ...   计划：拆阶段（等用户批准）、查看进度、交阶段小结（只写跨需求的效果和遗留问题）
   decision raise ...     提出决策（一次只问一件事）
+  decision get <D-x> [--json]   查看本项目单条决策详情与完整答复正文（R-431）
+  decision list [--status ...] [--req R-x] [--limit 20] [--json]   列出本项目的决策（按编号倒序，R-431）
   decision withdraw <D-x> [--reason 原因] [--replaced-by D-y]   撤回自己提的、用户还没答复的决策（--replaced-by 的目标须仍待答，已关闭 / 回环会被拒）
   decision answer <D-x> --answer 答复 --reason 理由 --risk low   Aide 在用户的授权窗口内代答（R-163）
   写作规范：证据第一句是结论（40 字以内），再逐条写验收判定；证据超 600 字、决策说明超 400 字时照常保存并提示压缩

@@ -17,9 +17,12 @@ type Config struct {
 	Token  string `json:"token"`
 }
 
-// Home 返回 Kitestring 本机目录，可用 KS_HOME 覆盖（测试与多实例用）。
+// Home 返回 Kitestring 本机目录，可用 KS_HOME（或兼容别名 KITESTRING_HOME）覆盖（测试与多实例用）。
 func Home() string {
 	if h := os.Getenv("KS_HOME"); h != "" {
+		return h
+	}
+	if h := os.Getenv("KITESTRING_HOME"); h != "" {
 		return h
 	}
 	home, _ := os.UserHomeDir()

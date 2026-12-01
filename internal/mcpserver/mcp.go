@@ -895,6 +895,7 @@ func (t *tools) register(s *mcp.Server) {
 			}
 			return text(fmt.Sprintf("%s 阶段 %d 已交小结，等待用户验收。", out.Code, in.Stage) + blockWarnings(out.BlockWarnings)), nil, nil
 		})
+	t.registerDecisionQueries(s)
 }
 
 func text(s string) *mcp.CallToolResult {
