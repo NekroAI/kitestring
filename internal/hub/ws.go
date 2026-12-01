@@ -174,7 +174,7 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 	case protocol.MsgOrphans:
 		h.setOrphans(c.dev.ID, e.Orphans)
 	case protocol.MsgUsage:
-		if h.laneUsage(ctx, e.Usage, e.Colds) && e.Batch != "" {
+		if h.laneUsage(ctx, c.dev.ID, e.Usage, e.Colds) && e.Batch != "" {
 			c.send(protocol.Envelope{Type: protocol.MsgUsageAck, Ack: []string{e.Batch}})
 		}
 	case protocol.MsgShells:

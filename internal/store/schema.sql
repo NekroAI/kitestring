@@ -387,6 +387,7 @@ CREATE TABLE IF NOT EXISTS lane_tokens (
 	agent_id    TEXT NOT NULL DEFAULT '',
 	model       TEXT NOT NULL DEFAULT '',
 	minute      INTEGER NOT NULL,
+	device_id   TEXT NOT NULL DEFAULT '',
 	inp         INTEGER NOT NULL DEFAULT 0,
 	cw          INTEGER NOT NULL DEFAULT 0,
 	cw1h        INTEGER NOT NULL DEFAULT 0,
@@ -401,6 +402,7 @@ CREATE TABLE IF NOT EXISTS lane_token_hours (
 	agent_id    TEXT NOT NULL DEFAULT '',
 	model       TEXT NOT NULL DEFAULT '',
 	minute      INTEGER NOT NULL, -- 整点的 Unix 分钟
+	device_id   TEXT NOT NULL DEFAULT '',
 	inp         INTEGER NOT NULL DEFAULT 0,
 	cw          INTEGER NOT NULL DEFAULT 0,
 	cw1h        INTEGER NOT NULL DEFAULT 0,
@@ -416,6 +418,7 @@ CREATE TABLE IF NOT EXISTS lane_colds (
 	session_key TEXT NOT NULL,
 	agent_id    TEXT NOT NULL DEFAULT '',
 	at_ms       INTEGER NOT NULL,
+	device_id   TEXT NOT NULL DEFAULT '',
 	model       TEXT NOT NULL DEFAULT '',
 	tokens      INTEGER NOT NULL,
 	cause       TEXT NOT NULL,

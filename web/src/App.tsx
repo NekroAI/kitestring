@@ -13,6 +13,7 @@ import CommsPage from './pages/Comms'
 import SharesPage from './pages/Shares'
 import SecretsPage from './pages/Secrets'
 import AssetsPage from './pages/Assets'
+import UsagePage from './pages/Usage'
 
 function Splash() {
   return (
@@ -48,6 +49,7 @@ export default function App() {
         <Route path="projects/:id" element={<ProjectsPage />} />
         <Route path="requirements" element={<RequirementsPage />} />
         <Route path="comms" element={<CommsPage />} />
+        <Route path="usage" element={<UsagePage />} />
         <Route path="shares" element={<SharesPage mode="list" />} />
         <Route path="shares/new" element={<SharesPage mode="new" />} />
         <Route path="shares/:id" element={<SharesPage mode="detail" />} />

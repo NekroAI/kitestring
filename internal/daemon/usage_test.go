@@ -330,3 +330,83 @@ func TestUsageChunked(t *testing.T) {
 		t.Fatalf("读完 = %d", got)
 	}
 }
+
+// Codex 子任务采集（R-422 / D-4843）：
+// 仅发现已接入纸鸢的 Codex 主会话派生的子任务 rollout（含同日、跨日与嵌套子任务），绝不扫描未接入的本机零散会话；重启后续读不重复计。
+func TestUsageCodexSubagents(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	day1 := now.Add(-24 * time.Hour)
+	dayDir1 := filepath.Join(dir, "sessions", day1.Format("2006"), day1.Format("01"), day1.Format("02"))
+	dayDir2 := filepath.Join(dir, "sessions", now.Format("2006"), now.Format("01"), now.Format("02"))
+
+	metaLine := func(id string, sourceJSON string) string {
+		return fmt.Sprintf(`{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"source":%s}}`+"\n", at(0), id, sourceJSON)
+	}
+	turnCtx := func(model string) string {
+		return fmt.Sprintf(`{"timestamp":%q,"type":"turn_context","payload":{"model":%q}}`+"\n", at(0), model)
+	}
+	rec := func(min int, id string, in, cached, out int64) string {
+		return fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"response_id":%q,"usage":{"input_tokens":%d,"cached_input_tokens":%d,"cache_write_input_tokens":0,"output_tokens":%d}}}`+"\n", at(min), id, in, cached, out)
+	}
+
+	mainID := "01a20000-0000-7000-8000-000000000001"
+	sub1ID := "01a20000-0000-7000-8000-000000000002"
+	sub2ID := "01a20000-0000-7000-8000-000000000003"
+	nestedID := "01a20000-0000-7000-8000-000000000004"
+	untrackedMainID := "01a20000-0000-7000-8000-000000000099"
+	untrackedSubID := "01a20000-0000-7000-8000-000000000098"
+
+	mainPath := filepath.Join(dayDir1, "rollout-main-"+mainID+".jsonl")
+	sub1Path := filepath.Join(dayDir1, "rollout-sub1-"+sub1ID+".jsonl")
+	sub2Path := filepath.Join(dayDir2, "rollout-sub2-"+sub2ID+".jsonl")
+	nestedPath := filepath.Join(dayDir2, "rollout-nested-"+nestedID+".jsonl")
+	untrackedMainPath := filepath.Join(dayDir1, "rollout-untracked-"+untrackedMainID+".jsonl")
+	untrackedSubPath := filepath.Join(dayDir1, "rollout-untracked-sub-"+untrackedSubID+".jsonl")
+
+	appendFile(t, mainPath, metaLine(mainID, `"cli"`)+turnCtx("gpt-6.1-sol")+rec(0, "r_main", 5000, 3000, 200))
+	appendFile(t, sub1Path, metaLine(sub1ID, fmt.Sprintf(`{"subagent":{"thread_spawn":{"parent_thread_id":%q,"depth":1}}}`, mainID))+turnCtx("gpt-6.1-sol")+rec(1, "r_sub1", 4000, 1000, 150))
+	appendFile(t, sub2Path, metaLine(sub2ID, fmt.Sprintf(`{"subagent":{"thread_spawn":{"parent_thread_id":%q,"depth":1}}}`, mainID))+turnCtx("gpt-6.2-sol")+rec(2, "r_sub2", 3000, 2000, 90))
+	appendFile(t, nestedPath, metaLine(nestedID, fmt.Sprintf(`{"subagent":{"thread_spawn":{"parent_thread_id":%q,"depth":2}}}`, sub2ID))+turnCtx("gpt-6-luna")+rec(3, "r_nest", 1200, 200, 40))
+	// 未接入纸鸢的本机零散会话及其子任务：严禁采集
+	appendFile(t, untrackedMainPath, metaLine(untrackedMainID, `"cli"`)+turnCtx("gpt-6.1-sol")+rec(0, "r_u1", 9999, 0, 999))
+	appendFile(t, untrackedSubPath, metaLine(untrackedSubID, fmt.Sprintf(`{"subagent":{"thread_spawn":{"parent_thread_id":%q,"depth":1}}}`, untrackedMainID))+turnCtx("gpt-6.1-sol")+rec(1, "r_u2", 8888, 0, 888))
+
+	q, u := newUsage(t, dir)
+	u.now = func() time.Time { return now }
+	key := "codex:" + mainID
+	u.track(key, mainPath)
+	u.scan()
+
+	if got := totals(t, u, key, ""); got != (tot{in: 2000, cr: 3000, out: 200, n: 1}) {
+		t.Fatalf("Codex 主会话 = %+v", got)
+	}
+	if got := totals(t, u, key, sub1ID); got != (tot{in: 3000, cr: 1000, out: 150, n: 1}) {
+		t.Fatalf("Codex 同日子任务 = %+v", got)
+	}
+	if got := totals(t, u, key, sub2ID); got != (tot{in: 1000, cr: 2000, out: 90, n: 1}) {
+		t.Fatalf("Codex 跨日子任务 = %+v", got)
+	}
+	if got := totals(t, u, key, nestedID); got != (tot{in: 1000, cr: 200, out: 40, n: 1}) {
+		t.Fatalf("Codex 嵌套子任务 = %+v", got)
+	}
+	// 确认未接入的零散会话与子任务未被扫描入库
+	var untrackedCount int
+	if err := u.db.QueryRow(`SELECT COUNT(*) FROM usage_minutes WHERE session_key = ? OR agent_id = ?`, "codex:"+untrackedMainID, untrackedSubID).Scan(&untrackedCount); err != nil {
+		t.Fatal(err)
+	}
+	if untrackedCount != 0 {
+		t.Fatalf("未接入的 Codex 会话或子任务被错误采集：%d 行", untrackedCount)
+	}
+
+	// 重启后续读不重复计，且增量追加能继续采集
+	q.close()
+	q, u = newUsage(t, dir)
+	defer q.close()
+	u.now = func() time.Time { return now }
+	appendFile(t, sub1Path, rec(4, "r_sub1_b", 2500, 2000, 60))
+	u.scan()
+	if got := totals(t, u, key, sub1ID); got != (tot{in: 3500, cr: 3000, out: 210, n: 2}) {
+		t.Fatalf("重启后 Codex 子任务 = %+v", got)
+	}
+}

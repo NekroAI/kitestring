@@ -47,8 +47,8 @@ type LanePush struct {
 }
 
 // laneUsage 存下 daemon 上传的一批 token 用量（只有数字），并推给网页。存好了返回真（daemon 据此不再重发）。
-func (h *Hub) laneUsage(ctx context.Context, us []protocol.UsageMinute, cs []protocol.ColdStart) bool {
-	mins, colds, err := h.store.ApplyUsage(ctx, us, cs, time.Now())
+func (h *Hub) laneUsage(ctx context.Context, deviceID string, us []protocol.UsageMinute, cs []protocol.ColdStart) bool {
+	mins, colds, err := h.store.ApplyUsageForDevice(ctx, deviceID, us, cs, time.Now())
 	if err != nil {
 		h.log.Warn("记录 token 用量失败", "err", err)
 		return false
@@ -248,7 +248,9 @@ type TokenPrices struct {
 type tokenPricesOut struct {
 	Body struct {
 		TokenPrices
-		Models []string `json:"models" doc:"近 30 天有用量的模型"`
+		Models   []string             `json:"models" doc:"近 30 天有用量的模型"`
+		Resolved []ResolvedModelPrice `json:"resolved" doc:"按「手动覆盖 > 精确匹配 > 归一化匹配」解析后的模型单价列表（R-422）"`
+		Sync     PriceSyncStatus      `json:"sync" doc:"models.dev 自动同步状态（R-422）"`
 	}
 }
 
@@ -266,7 +268,7 @@ func (h *Hub) tokenPrices(ctx context.Context) (TokenPrices, error) {
 }
 
 func (h *Hub) getTokenPrices(ctx context.Context, _ *struct{}) (*tokenPricesOut, error) {
-	p, err := h.tokenPrices(ctx)
+	res, p, err := h.buildPriceResolver(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -275,6 +277,12 @@ func (h *Hub) getTokenPrices(ctx context.Context, _ *struct{}) (*tokenPricesOut,
 	if out.Body.Models, err = h.store.TokenModels(ctx, time.Now()); err != nil {
 		return nil, err
 	}
+	allModels, err := h.store.AllUsageModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out.Body.Resolved = h.resolvedPricesList(ctx, allModels, p, res)
+	out.Body.Sync = res.syncStatus
 	return out, nil
 }
 
@@ -365,7 +373,9 @@ func (h *Hub) registerLanesWeb(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "get-lanes", Method: http.MethodGet, Path: "/api/lanes", Tags: []string{"sessions"},
 		Summary: "工作台泳道时间线：每个会话、每个子任务每分钟的调用次数，长命令与待命时段，子任务名单（R-205）；token 用量与冷启动（R-206）；后台命令（R-208）"}, h.getLanes)
 	huma.Register(api, huma.Operation{OperationID: "get-token-prices", Method: http.MethodGet, Path: "/api/token-prices", Tags: []string{"settings"},
-		Summary: "各模型每百万 token 的价格（选填，R-206）与近 30 天用过的模型"}, h.getTokenPrices)
+		Summary: "各模型每百万 token 的价格（含 models.dev 同步缓存与手动覆盖，R-206 / R-422）与近 30 天用过的模型"}, h.getTokenPrices)
 	huma.Register(api, huma.Operation{OperationID: "put-token-prices", Method: http.MethodPut, Path: "/api/token-prices", Tags: []string{"settings"},
-		Summary: "保存各模型的价格；四项都填了的模型才显示金额（R-206）"}, h.putTokenPrices)
+		Summary: "保存各模型的手动覆盖单价与货币符号；四项都填了的模型才参与折算（R-206 / R-422）"}, h.putTokenPrices)
+	huma.Register(api, huma.Operation{OperationID: "sync-token-prices", Method: http.MethodPost, Path: "/api/token-prices/sync", Tags: []string{"settings"},
+		Summary: "立即从 models.dev 同步最新模型单价到本地缓存（手动覆盖项不受影响，R-422）"}, h.syncTokenPrices)
 }

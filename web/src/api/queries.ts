@@ -23,6 +23,7 @@ export const qk = {
   tokenPrices: ['settings', 'token-prices'] as const,
   cacheHolds: ['settings', 'cache-holds'] as const,
   rolePrompts: ['role-prompts'] as const,
+  usage: ['usage'] as const,
 }
 
 export function useAuthStatus() {
@@ -384,6 +385,99 @@ export function useCacheHolds() {
   })
 }
 
+export type UsageRange = 'today' | '7d' | '30d' | 'month' | 'custom'
+export type UsageGroupBy = 'device' | 'harness' | 'model'
+export type UsageDim = 'device' | 'harness' | 'model' | 'project' | 'req'
+
+export type UsageQueryParams = {
+  range: UsageRange
+  from?: string
+  to?: string
+  device_id?: string
+  harness?: string
+  project_id?: string
+  group_by?: UsageGroupBy
+}
+
+// 用量统计页聚合（R-422）：概览、趋势、五维归因与浪费诊断
+export function useUsage(params: UsageQueryParams) {
+  const tzOffset = -new Date().getTimezoneOffset()
+  const enabled = params.range !== 'custom' || (!!params.from && !!params.to)
+  return useQuery({
+    queryKey: [
+      'usage',
+      'overview',
+      params.range,
+      params.from ?? '',
+      params.to ?? '',
+      params.device_id ?? '',
+      params.harness ?? '',
+      params.project_id ?? '',
+      params.group_by ?? 'harness',
+      tzOffset,
+    ],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/usage', {
+          params: {
+            query: {
+              range: params.range,
+              from: params.range === 'custom' ? params.from : undefined,
+              to: params.range === 'custom' ? params.to : undefined,
+              tz_offset: tzOffset,
+              device_id: params.device_id || undefined,
+              harness: params.harness || undefined,
+              project_id: params.project_id || undefined,
+              group_by: params.group_by || 'harness',
+            },
+          },
+        }),
+      ),
+    enabled,
+    placeholderData: keepPreviousData,
+  })
+}
+
+// 用量归因下钻（R-422）：某维度条目下的模型拆解与高耗会话列表
+export function useUsageDrilldown(params: Omit<UsageQueryParams, 'group_by'>, dim: UsageDim | null, key: string | null) {
+  const tzOffset = -new Date().getTimezoneOffset()
+  const enabled = !!dim && !!key && (params.range !== 'custom' || (!!params.from && !!params.to))
+  return useQuery({
+    queryKey: [
+      'usage',
+      'drilldown',
+      dim ?? '',
+      key ?? '',
+      params.range,
+      params.from ?? '',
+      params.to ?? '',
+      params.device_id ?? '',
+      params.harness ?? '',
+      params.project_id ?? '',
+      tzOffset,
+    ],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/usage/drilldown', {
+          params: {
+            query: {
+              dim: dim!,
+              key: key!,
+              range: params.range,
+              from: params.range === 'custom' ? params.from : undefined,
+              to: params.range === 'custom' ? params.to : undefined,
+              tz_offset: tzOffset,
+              device_id: params.device_id || undefined,
+              harness: params.harness || undefined,
+              project_id: params.project_id || undefined,
+            },
+          },
+        }),
+      ),
+    enabled,
+  })
+}
+
 // 通讯页（R-249）：项目里的在线会话、消息与广播、送达状态。挂在 decisions 主题下，团队消息一变就重取；
 // 送达状态还跟着会话状态变（会话待命 / 结束），会话推送不走 changed 主题，另外每 30 秒补拉一次。
 export function useComms(projectId: string, since: string, dayStart: string, ended: boolean) {
@@ -419,7 +513,7 @@ const topicKeys: Record<string, readonly (readonly string[])[]> = {
   secrets: [['secrets']],
   devices: [['devices'], ['sessions']],
   projects: [['projects'], ['sessions'], ['requirements'], ['plans'], ['morning'], ['session-turns'], ['activity']],
-  settings: [['settings']],
+  settings: [['settings'], ['usage']],
   orphans: [['orphans']],
   arrangements: [['arrangements']],
   assets: [['assets']],

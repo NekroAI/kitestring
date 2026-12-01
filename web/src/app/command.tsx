@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { titleOf } from '../lib/waiting'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Dialog as RDialog } from 'radix-ui'
-import { ArrowLeftRight, ArrowRight, Check, FilePlus2, FolderKanban, Keyboard, LayoutDashboard, LayoutGrid, List, ListTodo, Monitor, Moon, Search, Settings2, Sun, Undo2, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BarChart3, Check, FilePlus2, FolderKanban, Keyboard, LayoutDashboard, LayoutGrid, List, ListTodo, Monitor, Moon, Search, Settings2, Sun, Undo2, X } from 'lucide-react'
 import { useDecisions, usePlans, useBackgroundSessions, useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { helpGroups, isTyping, resolveKey, type KeyAction } from '../lib/keys'
@@ -203,6 +203,8 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
     ]
     for (const [to, label, a, icon, keys] of pages)
       if (to !== pathname) cmds.push({ id: `c:${a}`, kind: 'cmd', title: t.cmd.goto(label), keywords: ['go', 'goto', '跳转', '打开'], icon, keys, run: () => onAction(a) })
+    if (pathname !== '/usage')
+      cmds.push({ id: 'c:go-usage', kind: 'cmd', title: t.cmd.goto(t.nav.usage), keywords: ['usage', 'token', 'cost', 'price', '用量', '费用', '价格'], icon: <BarChart3 />, run: go(() => nav('/usage')) })
     const views: [string, string, ReactNode][] = [
       ['pool', t.pool.view, <LayoutGrid />],
       ['list', t.reqs.viewList, <List />],

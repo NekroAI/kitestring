@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -61,5 +62,110 @@ func TestApplyUsageIdempotentAndHourly(t *testing.T) {
 	d, _ = st.Lanes(ctx, time.Unix(h*60, 0), now, false)
 	if len(d.Tokens) != 0 || len(d.Colds) != 0 {
 		t.Fatalf("压缩后还有 %+v %+v", d.Tokens, d.Colds)
+	}
+}
+
+// device_id 持久化与旧库迁移回填（R-422）：新写入记下 device_id，旧库缺少该列时迁移并按 sessions.device_id 回填。
+func TestUsageDeviceIDPersistAndBackfill(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dev1, err := st.CreateDevice(ctx, "dev-one", "hash-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev2, err := st.CreateDevice(ctx, "dev-two", "hash-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := st.SaveSession(ctx, Session{
+		Key: "claude:s1", Tool: "claude", SessionID: "s1", DeviceID: dev1.ID,
+		State: "running", StartedAt: now, LastActiveAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := unixMinute(now)
+	// 1. 显式传入 deviceID
+	if _, _, err := st.ApplyUsageForDevice(ctx, dev2.ID,
+		[]protocol.UsageMinute{{Key: "codex:s2", Model: "gpt-6.1-sol", Minute: m, Input: 100, Output: 50, Requests: 1}},
+		[]protocol.ColdStart{{Key: "codex:s2", At: m * 60000, Model: "gpt-6.1-sol", Tokens: 20000, Cause: protocol.ColdIdle}},
+		now,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// 2. 不传 deviceID 时按 sessions.device_id 自动补齐
+	if _, _, err := st.ApplyUsage(ctx,
+		[]protocol.UsageMinute{{Key: "claude:s1", Model: "claude-opus-5-5", Minute: m, Input: 200, Output: 80, Requests: 2}},
+		[]protocol.ColdStart{{Key: "claude:s1", At: m * 60000, Model: "claude-opus-5-5", Tokens: 30000, Cause: protocol.ColdCompact}},
+		now,
+	); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := st.UsageData(ctx, m-60, m+60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotDev := map[string]string{}
+	for _, r := range snap.Hours {
+		gotDev[r.SessionKey] = r.DeviceID
+	}
+	if gotDev["codex:s2"] != dev2.ID || gotDev["claude:s1"] != dev1.ID {
+		t.Fatalf("小时表 device_id 不对：%+v", gotDev)
+	}
+	gotColdDev := map[string]string{}
+	for _, c := range snap.Colds {
+		gotColdDev[c.SessionKey] = c.DeviceID
+	}
+	if gotColdDev["codex:s2"] != dev2.ID || gotColdDev["claude:s1"] != dev1.ID {
+		t.Fatalf("冷启动表 device_id 不对：%+v", gotColdDev)
+	}
+	st.Close()
+
+	// 3. 模拟老库：重建三张无 device_id 列的表并写入历史行，重新 Open 触发迁移与回填
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`DROP TABLE lane_tokens`,
+		`DROP TABLE lane_token_hours`,
+		`DROP TABLE lane_colds`,
+		`CREATE TABLE lane_tokens (session_key TEXT NOT NULL, agent_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', minute INTEGER NOT NULL, inp INTEGER NOT NULL DEFAULT 0, cw INTEGER NOT NULL DEFAULT 0, cw1h INTEGER NOT NULL DEFAULT 0, cr INTEGER NOT NULL DEFAULT 0, out INTEGER NOT NULL DEFAULT 0, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session_key, agent_id, minute, model)) WITHOUT ROWID`,
+		`CREATE TABLE lane_token_hours (session_key TEXT NOT NULL, agent_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', minute INTEGER NOT NULL, inp INTEGER NOT NULL DEFAULT 0, cw INTEGER NOT NULL DEFAULT 0, cw1h INTEGER NOT NULL DEFAULT 0, cr INTEGER NOT NULL DEFAULT 0, out INTEGER NOT NULL DEFAULT 0, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (session_key, agent_id, minute, model)) WITHOUT ROWID`,
+		`CREATE TABLE lane_colds (session_key TEXT NOT NULL, agent_id TEXT NOT NULL DEFAULT '', at_ms INTEGER NOT NULL, model TEXT NOT NULL DEFAULT '', tokens INTEGER NOT NULL, cause TEXT NOT NULL, idle_min INTEGER NOT NULL DEFAULT 0, prev_model TEXT NOT NULL DEFAULT '', PRIMARY KEY (session_key, agent_id, at_ms))`,
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := raw.Exec(`INSERT INTO lane_tokens VALUES('claude:s1','', 'claude-opus-5-5', ?, 10, 0, 0, 0, 5, 1)`, m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO lane_token_hours VALUES('claude:s1','', 'claude-opus-5-5', ?, 10, 0, 0, 0, 5, 1)`, m/60*60); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO lane_colds VALUES('claude:s1','', ?, 'claude-opus-5-5', 25000, 'idle', 10, '')`, m*60000); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	for _, tbl := range []string{"lane_tokens", "lane_token_hours", "lane_colds"} {
+		var did string
+		if err := st2.DB().QueryRow(`SELECT device_id FROM ` + tbl + ` WHERE session_key = 'claude:s1'`).Scan(&did); err != nil {
+			t.Fatalf("表 %s 读取 device_id 失败：%v", tbl, err)
+		}
+		if did != dev1.ID {
+			t.Fatalf("表 %s 回填 device_id = %q，期望 %q", tbl, did, dev1.ID)
+		}
 	}
 }

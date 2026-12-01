@@ -10336,6 +10336,61 @@
         ],
         "type": "object"
       },
+      "PriceQuartet": {
+        "additionalProperties": false,
+        "properties": {
+          "cr": {
+            "format": "double",
+            "minimum": 0,
+            "type": "number"
+          },
+          "cw": {
+            "format": "double",
+            "minimum": 0,
+            "type": "number"
+          },
+          "in": {
+            "format": "double",
+            "minimum": 0,
+            "type": "number"
+          },
+          "out": {
+            "format": "double",
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "in",
+          "out",
+          "cw",
+          "cr"
+        ],
+        "type": "object"
+      },
+      "PriceSyncStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "catalog_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "synced_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "catalog_count"
+        ],
+        "type": "object"
+      },
       "ProcIgnore": {
         "additionalProperties": false,
         "properties": {
@@ -11583,6 +11638,52 @@
           "code",
           "title",
           "status"
+        ],
+        "type": "object"
+      },
+      "ResolvedModelPrice": {
+        "additionalProperties": false,
+        "properties": {
+          "cr": {
+            "format": "double",
+            "type": "number"
+          },
+          "cw": {
+            "format": "double",
+            "type": "number"
+          },
+          "in": {
+            "format": "double",
+            "type": "number"
+          },
+          "matched_id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "out": {
+            "format": "double",
+            "type": "number"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "manual",
+              "synced",
+              "unpriced"
+            ],
+            "type": "string"
+          },
+          "sync_base": {
+            "$ref": "#/components/schemas/PriceQuartet"
+          }
+        },
+        "required": [
+          "model",
+          "source"
         ],
         "type": "object"
       },
@@ -15525,10 +15626,26 @@
               "array",
               "null"
             ]
+          },
+          "resolved": {
+            "description": "按「手动覆盖 \u003e 精确匹配 \u003e 归一化匹配」解析后的模型单价列表（R-422）",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedModelPrice"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sync": {
+            "$ref": "#/components/schemas/PriceSyncStatus",
+            "description": "models.dev 自动同步状态（R-422）"
           }
         },
         "required": [
           "models",
+          "resolved",
+          "sync",
           "currency",
           "prices"
         ],
@@ -15975,6 +16092,1042 @@
         "required": [
           "name",
           "notify"
+        ],
+        "type": "object"
+      },
+      "UsageColdCauseStat": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "type": "string"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "extra_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cause",
+          "count",
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "UsageColdSession": {
+        "additionalProperties": false,
+        "properties": {
+          "cold_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "colds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "extra_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "priced": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "req_code": {
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "top_cause": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "title",
+          "harness",
+          "tool",
+          "colds",
+          "cold_tokens",
+          "top_cause",
+          "priced"
+        ],
+        "type": "object"
+      },
+      "UsageColdSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "by_cause": {
+            "items": {
+              "$ref": "#/components/schemas/UsageColdCauseStat"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "estimated_extra_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "top_cause": {
+            "type": "string"
+          },
+          "total_colds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_colds",
+          "total_tokens",
+          "by_cause"
+        ],
+        "type": "object"
+      },
+      "UsageDimRow": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_hit_rate": {
+            "format": "double",
+            "type": "number"
+          },
+          "cache_read_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cold_starts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cold_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "estimated_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_unpriced": {
+            "type": "boolean"
+          },
+          "input_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "main_fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "output_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "priced": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sessions": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sub_fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sub_label": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "priced",
+          "has_unpriced",
+          "total_tokens",
+          "fresh_tokens",
+          "input_tokens",
+          "output_tokens",
+          "cache_write_tokens",
+          "cache_read_tokens",
+          "main_fresh_tokens",
+          "sub_fresh_tokens",
+          "requests",
+          "sessions",
+          "cold_starts",
+          "cold_tokens"
+        ],
+        "type": "object"
+      },
+      "UsageDimensions": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDimRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "harness": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDimRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "model": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDimRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "project": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDimRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "req": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDimRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "harness",
+          "model",
+          "project",
+          "req"
+        ],
+        "type": "object"
+      },
+      "UsageDrilldownOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "dim": {
+            "type": "string"
+          },
+          "from_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/UsageModelBreakdown"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": "string"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/UsageSessionRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sub_label": {
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/UsageOverview"
+          },
+          "to_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dim",
+          "key",
+          "label",
+          "currency",
+          "from_ms",
+          "to_ms",
+          "summary",
+          "models",
+          "sessions"
+        ],
+        "type": "object"
+      },
+      "UsageFacetDevice": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "online"
+        ],
+        "type": "object"
+      },
+      "UsageFacetHarness": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "tool",
+          "label"
+        ],
+        "type": "object"
+      },
+      "UsageFacetProject": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "UsageFacets": {
+        "additionalProperties": false,
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFacetDevice"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "harnesses": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFacetHarness"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFacetProject"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "devices",
+          "harnesses",
+          "projects"
+        ],
+        "type": "object"
+      },
+      "UsageFatSession": {
+        "additionalProperties": false,
+        "properties": {
+          "advice": {
+            "enum": [
+              "",
+              "compact",
+              "split"
+            ],
+            "type": "string"
+          },
+          "avg_context": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cache_hit_rate": {
+            "format": "double",
+            "type": "number"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "estimated_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "priced": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "req_code": {
+            "type": "string"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "title",
+          "harness",
+          "tool",
+          "avg_context",
+          "requests",
+          "fresh_tokens",
+          "priced"
+        ],
+        "type": "object"
+      },
+      "UsageModelBreakdown": {
+        "additionalProperties": false,
+        "properties": {
+          "estimated_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "priced": {
+            "type": "boolean"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "fresh_tokens",
+          "total_tokens",
+          "priced"
+        ],
+        "type": "object"
+      },
+      "UsageOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "dimensions": {
+            "$ref": "#/components/schemas/UsageDimensions"
+          },
+          "facets": {
+            "$ref": "#/components/schemas/UsageFacets"
+          },
+          "from_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "overview": {
+            "$ref": "#/components/schemas/UsageOverview"
+          },
+          "range": {
+            "type": "string"
+          },
+          "to_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/UsageTrend"
+          },
+          "unpriced_models_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "waste": {
+            "$ref": "#/components/schemas/UsageWaste"
+          }
+        },
+        "required": [
+          "range",
+          "from_ms",
+          "to_ms",
+          "currency",
+          "unpriced_models_count",
+          "facets",
+          "overview",
+          "trend",
+          "dimensions",
+          "waste"
+        ],
+        "type": "object"
+      },
+      "UsageOverview": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_hit_rate": {
+            "format": "double",
+            "type": "number"
+          },
+          "cache_read_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cache_write_1h_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cold_extra_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "cold_starts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cold_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "estimated_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_unpriced": {
+            "type": "boolean"
+          },
+          "input_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "main_fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sessions": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sub_fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "top_cold_cause": {
+            "type": "string"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unpriced_fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unpriced_models": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "unpriced_total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_tokens",
+          "fresh_tokens",
+          "input_tokens",
+          "output_tokens",
+          "cache_write_tokens",
+          "cache_write_1h_tokens",
+          "cache_read_tokens",
+          "main_fresh_tokens",
+          "sub_fresh_tokens",
+          "requests",
+          "sessions",
+          "has_unpriced",
+          "unpriced_fresh_tokens",
+          "unpriced_total_tokens",
+          "unpriced_models",
+          "cold_starts",
+          "cold_tokens"
+        ],
+        "type": "object"
+      },
+      "UsageSessionRow": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_hit_rate": {
+            "format": "double",
+            "type": "number"
+          },
+          "cache_read_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cold_starts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cold_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "estimated_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "harness": {
+            "type": "string"
+          },
+          "has_unpriced": {
+            "type": "boolean"
+          },
+          "last_active_at": {
+            "type": "string"
+          },
+          "main_fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "priced": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "req_code": {
+            "type": "string"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "sub_fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "subagent_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_key",
+          "title",
+          "harness",
+          "tool",
+          "models",
+          "fresh_tokens",
+          "total_tokens",
+          "cache_read_tokens",
+          "main_fresh_tokens",
+          "sub_fresh_tokens",
+          "subagent_count",
+          "requests",
+          "priced",
+          "has_unpriced",
+          "cold_starts",
+          "cold_tokens"
+        ],
+        "type": "object"
+      },
+      "UsageTrend": {
+        "additionalProperties": false,
+        "properties": {
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/UsageTrendBucket"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "granularity": {
+            "enum": [
+              "hour",
+              "day",
+              "week"
+            ],
+            "type": "string"
+          },
+          "group_by": {
+            "enum": [
+              "device",
+              "harness",
+              "model"
+            ],
+            "type": "string"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/UsageTrendSeries"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "granularity",
+          "group_by",
+          "series",
+          "buckets"
+        ],
+        "type": "object"
+      },
+      "UsageTrendBucket": {
+        "additionalProperties": false,
+        "properties": {
+          "cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "end_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/UsageTrendSegment"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "start_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms",
+          "label",
+          "fresh_tokens",
+          "total_tokens",
+          "requests",
+          "segments"
+        ],
+        "type": "object"
+      },
+      "UsageTrendSegment": {
+        "additionalProperties": false,
+        "properties": {
+          "cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "fresh_tokens",
+          "total_tokens",
+          "requests"
+        ],
+        "type": "object"
+      },
+      "UsageTrendSeries": {
+        "additionalProperties": false,
+        "properties": {
+          "cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_unpriced": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "fresh_tokens",
+          "total_tokens",
+          "requests",
+          "has_unpriced"
+        ],
+        "type": "object"
+      },
+      "UsageWaste": {
+        "additionalProperties": false,
+        "properties": {
+          "cold_sessions": {
+            "items": {
+              "$ref": "#/components/schemas/UsageColdSession"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cold_summary": {
+            "$ref": "#/components/schemas/UsageColdSummary"
+          },
+          "fat_sessions": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFatSession"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cold_summary",
+          "cold_sessions",
+          "fat_sessions"
         ],
         "type": "object"
       },
@@ -25675,7 +26828,7 @@
             "description": "Error"
           }
         },
-        "summary": "各模型每百万 token 的价格（选填，R-206）与近 30 天用过的模型",
+        "summary": "各模型每百万 token 的价格（含 models.dev 同步缓存与手动覆盖，R-206 / R-422）与近 30 天用过的模型",
         "tags": [
           "settings"
         ]
@@ -25714,9 +26867,151 @@
             "description": "Error"
           }
         },
-        "summary": "保存各模型的价格；四项都填了的模型才显示金额（R-206）",
+        "summary": "保存各模型的手动覆盖单价与货币符号；四项都填了的模型才参与折算（R-206 / R-422）",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/token-prices/sync": {
+      "post": {
+        "operationId": "sync-token-prices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenPricesOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "立即从 models.dev 同步最新模型单价到本地缓存（手动覆盖项不受影响，R-422）",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/usage": {
+      "get": {
+        "operationId": "get-usage",
+        "parameters": [
+          {
+            "description": "趋势图着色分组维度",
+            "explode": false,
+            "in": "query",
+            "name": "group_by",
+            "schema": {
+              "default": "harness",
+              "description": "趋势图着色分组维度",
+              "enum": [
+                "device",
+                "harness",
+                "model"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "用量统计看板聚合：概览、趋势、五维归因与缓存未命中/胖上下文浪费诊断（R-422）",
+        "tags": [
+          "usage"
+        ]
+      }
+    },
+    "/api/usage/drilldown": {
+      "get": {
+        "operationId": "get-usage-drilldown",
+        "parameters": [
+          {
+            "description": "下钻维度",
+            "explode": false,
+            "in": "query",
+            "name": "dim",
+            "required": true,
+            "schema": {
+              "description": "下钻维度",
+              "enum": [
+                "device",
+                "harness",
+                "model",
+                "project",
+                "req"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "维度条目键",
+            "explode": false,
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "维度条目键",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageDrilldownOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "用量归因维度下钻：该维度下的模型拆解与高耗会话列表（含主会话与子任务拆分，R-422）",
+        "tags": [
+          "usage"
         ]
       }
     },

@@ -284,15 +284,22 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "note", "TEXT NOT NULL DEFAULT ''"},
 	// 锁定在线（R-421）：用户在工作台手动设定的在线保活截止时间（RFC3339Nano UTC，可空）
 	{"sessions", "keep_online_until", "TEXT"},
+	// 用量明细与冷启动持久化设备 ID（R-422）：按会话关联设备回填历史记录
+	{"lane_tokens", "device_id", "TEXT NOT NULL DEFAULT ''"},
+	{"lane_token_hours", "device_id", "TEXT NOT NULL DEFAULT ''"},
+	{"lane_colds", "device_id", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。
 var columnFills = map[string]func(*sql.DB) error{
-	"sessions.wait_kind":   fillWaitKind,
-	"decisions.verdict":    fillVerdict,
-	"decisions.rec_option": fillRecOption,
-	"decisions.fyi":        fillTellFYI,
-	"secrets.seq":          fillSecretSeq,
+	"sessions.wait_kind":        fillWaitKind,
+	"decisions.verdict":         fillVerdict,
+	"decisions.rec_option":      fillRecOption,
+	"decisions.fyi":             fillTellFYI,
+	"secrets.seq":               fillSecretSeq,
+	"lane_tokens.device_id":     fillUsageDeviceID("lane_tokens"),
+	"lane_token_hours.device_id": fillUsageDeviceID("lane_token_hours"),
+	"lane_colds.device_id":      fillUsageDeviceID("lane_colds"),
 }
 
 // sessionSnap 读会话现在的名字（没有时用标题，R-416）与身份，写记录时作为快照存下（R-195）。会话不存在时都为空。

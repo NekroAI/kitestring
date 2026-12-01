@@ -183,6 +183,9 @@ type Hub struct {
 	shareKey    []byte                              // 访客输对密码后的 cookie 签名密钥（R-281），首次用到时生成并存进设置
 	vault       *vault                              // 凭据主密钥与已知值脱敏器（R-295）
 	slowReq     atomic.Int64                        // 慢请求阈值（纳秒，R-374）；0 = 不记
+	pricingMu     sync.Mutex   // 模型价格同步互斥（R-422）
+	pricingURL    string       // 可在测试里覆盖的 models.dev 价格源地址
+	pricingClient *http.Client // 可在测试里覆盖的 HTTP 客户端
 }
 
 // New 创建 Hub。
@@ -286,6 +289,7 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.noticeWatch(ctx)  // 只告知的记录目标会话结束时直接关掉，不进待转交（R-265）
 	go h.awayLoop(ctx)     // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
 	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查（R-367）
+	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
 	srv := &http.Server{Addr: addr, Handler: h.slowRequests(h.Handler(web)), ReadHeaderTimeout: 10 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()

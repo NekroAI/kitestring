@@ -78,11 +78,12 @@ export function prefetchLanes() {
   })
 }
 
-// useLanePrices：把设置里填全了的模型价格交给时间线（R-206）；没填或没填全的模型不算金额。返回货币符号。
+// useLanePrices：把生效的模型价格（含 models.dev 同步价与用户手动覆盖，R-206 / R-422）交给时间线；未定价模型不算金额。
 export function useLanePrices() {
   const q = useTokenPrices()
   useEffect(() => {
     const p: Prices = {}
+    for (const x of q.data?.resolved ?? []) if (priceComplete(x)) p[x.model] = { in: x.in!, out: x.out!, cw: x.cw!, cr: x.cr! }
     for (const x of q.data?.prices ?? []) if (priceComplete(x)) p[x.model] = { in: x.in!, out: x.out!, cw: x.cw!, cr: x.cr! }
     currency = q.data?.currency || '$'
     laneStore.setPrices(p)

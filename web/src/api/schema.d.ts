@@ -2936,10 +2936,61 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 各模型每百万 token 的价格（选填，R-206）与近 30 天用过的模型 */
+        /** 各模型每百万 token 的价格（含 models.dev 同步缓存与手动覆盖，R-206 / R-422）与近 30 天用过的模型 */
         get: operations["get-token-prices"];
-        /** 保存各模型的价格；四项都填了的模型才显示金额（R-206） */
+        /** 保存各模型的手动覆盖单价与货币符号；四项都填了的模型才参与折算（R-206 / R-422） */
         put: operations["put-token-prices"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/token-prices/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 立即从 models.dev 同步最新模型单价到本地缓存（手动覆盖项不受影响，R-422） */
+        post: operations["sync-token-prices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用量统计看板聚合：概览、趋势、五维归因与缓存未命中/胖上下文浪费诊断（R-422） */
+        get: operations["get-usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/usage/drilldown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用量归因维度下钻：该维度下的模型拆解与高耗会话列表（含主会话与子任务拆分，R-422） */
+        get: operations["get-usage-drilldown"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -6541,6 +6592,23 @@ export interface components {
             since: string;
             status: string;
         };
+        PriceQuartet: {
+            /** Format: double */
+            cr: number;
+            /** Format: double */
+            cw: number;
+            /** Format: double */
+            in: number;
+            /** Format: double */
+            out: number;
+        };
+        PriceSyncStatus: {
+            /** Format: int64 */
+            catalog_count: number;
+            last_error?: string;
+            source: string;
+            synced_at?: string;
+        };
         ProcIgnore: {
             /** Format: date-time */
             at: string;
@@ -6942,6 +7010,22 @@ export interface components {
             id: string;
             status: string;
             title: string;
+        };
+        ResolvedModelPrice: {
+            /** Format: double */
+            cr?: number;
+            /** Format: double */
+            cw?: number;
+            /** Format: double */
+            in?: number;
+            matched_id?: string;
+            model: string;
+            /** Format: double */
+            out?: number;
+            provider?: string;
+            /** @enum {string} */
+            source: "manual" | "synced" | "unpriced";
+            sync_base?: components["schemas"]["PriceQuartet"];
         };
         ReviewBody: {
             /** @description 表达块（R-97）：验证结果放一个 checklist，逐条 pass / fail / ask 加一句依据；也可以附 figure / compare 截图。不合法的块丢掉并在 block_warnings 里说明，意见照常保存 */
@@ -8315,6 +8399,10 @@ export interface components {
             /** @description 近 30 天有用量的模型 */
             models: string[] | null;
             prices: components["schemas"]["TokenPrice"][] | null;
+            /** @description 按「手动覆盖 > 精确匹配 > 归一化匹配」解析后的模型单价列表（R-422） */
+            resolved: components["schemas"]["ResolvedModelPrice"][] | null;
+            /** @description models.dev 自动同步状态（R-422） */
+            sync: components["schemas"]["PriceSyncStatus"];
         };
         ToolAct: {
             /** Format: date-time */
@@ -8447,6 +8535,308 @@ export interface components {
         "Update-workspaceRequest": {
             name: string;
             notify: components["schemas"]["NotifyConfig"];
+        };
+        UsageColdCauseStat: {
+            cause: string;
+            /** Format: int64 */
+            count: number;
+            /** Format: double */
+            extra_cost?: number;
+            /** Format: int64 */
+            tokens: number;
+        };
+        UsageColdSession: {
+            /** Format: int64 */
+            cold_tokens: number;
+            /** Format: int64 */
+            colds: number;
+            device_id?: string;
+            device_name?: string;
+            /** Format: double */
+            extra_cost?: number;
+            harness: string;
+            model?: string;
+            priced: boolean;
+            profile?: string;
+            req_code?: string;
+            session_key: string;
+            title: string;
+            tool: string;
+            top_cause: string;
+        };
+        UsageColdSummary: {
+            by_cause: components["schemas"]["UsageColdCauseStat"][] | null;
+            /** Format: double */
+            estimated_extra_cost?: number;
+            top_cause?: string;
+            /** Format: int64 */
+            total_colds: number;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageDimRow: {
+            /** Format: double */
+            cache_hit_rate?: number;
+            /** Format: int64 */
+            cache_read_tokens: number;
+            /** Format: int64 */
+            cache_write_tokens: number;
+            /** Format: int64 */
+            cold_starts: number;
+            /** Format: int64 */
+            cold_tokens: number;
+            /** Format: double */
+            estimated_cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            has_unpriced: boolean;
+            /** Format: int64 */
+            input_tokens: number;
+            key: string;
+            label: string;
+            /** Format: int64 */
+            main_fresh_tokens: number;
+            online?: boolean;
+            /** Format: int64 */
+            output_tokens: number;
+            priced: boolean;
+            profile?: string;
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: int64 */
+            sub_fresh_tokens: number;
+            sub_label?: string;
+            tool?: string;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageDimensions: {
+            device: components["schemas"]["UsageDimRow"][] | null;
+            harness: components["schemas"]["UsageDimRow"][] | null;
+            model: components["schemas"]["UsageDimRow"][] | null;
+            project: components["schemas"]["UsageDimRow"][] | null;
+            req: components["schemas"]["UsageDimRow"][] | null;
+        };
+        UsageDrilldownOutBody: {
+            currency: string;
+            dim: string;
+            /** Format: int64 */
+            from_ms: number;
+            key: string;
+            label: string;
+            models: components["schemas"]["UsageModelBreakdown"][] | null;
+            profile?: string;
+            sessions: components["schemas"]["UsageSessionRow"][] | null;
+            sub_label?: string;
+            summary: components["schemas"]["UsageOverview"];
+            /** Format: int64 */
+            to_ms: number;
+            tool?: string;
+        };
+        UsageFacetDevice: {
+            id: string;
+            name: string;
+            online: boolean;
+        };
+        UsageFacetHarness: {
+            key: string;
+            label: string;
+            profile?: string;
+            tool: string;
+        };
+        UsageFacetProject: {
+            id: string;
+            name: string;
+        };
+        UsageFacets: {
+            devices: components["schemas"]["UsageFacetDevice"][] | null;
+            harnesses: components["schemas"]["UsageFacetHarness"][] | null;
+            projects: components["schemas"]["UsageFacetProject"][] | null;
+        };
+        UsageFatSession: {
+            /** @enum {string} */
+            advice?: "" | "compact" | "split";
+            /** Format: int64 */
+            avg_context: number;
+            /** Format: double */
+            cache_hit_rate?: number;
+            device_id?: string;
+            device_name?: string;
+            /** Format: double */
+            estimated_cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            harness: string;
+            model?: string;
+            priced: boolean;
+            profile?: string;
+            req_code?: string;
+            /** Format: int64 */
+            requests: number;
+            session_key: string;
+            title: string;
+            tool: string;
+        };
+        UsageModelBreakdown: {
+            /** Format: double */
+            estimated_cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            model: string;
+            priced: boolean;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageOutBody: {
+            currency: string;
+            dimensions: components["schemas"]["UsageDimensions"];
+            facets: components["schemas"]["UsageFacets"];
+            /** Format: int64 */
+            from_ms: number;
+            overview: components["schemas"]["UsageOverview"];
+            range: string;
+            /** Format: int64 */
+            to_ms: number;
+            trend: components["schemas"]["UsageTrend"];
+            /** Format: int64 */
+            unpriced_models_count: number;
+            waste: components["schemas"]["UsageWaste"];
+        };
+        UsageOverview: {
+            /** Format: double */
+            cache_hit_rate?: number;
+            /** Format: int64 */
+            cache_read_tokens: number;
+            /** Format: int64 */
+            cache_write_1h_tokens: number;
+            /** Format: int64 */
+            cache_write_tokens: number;
+            /** Format: double */
+            cold_extra_cost?: number;
+            /** Format: int64 */
+            cold_starts: number;
+            /** Format: int64 */
+            cold_tokens: number;
+            /** Format: double */
+            estimated_cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            has_unpriced: boolean;
+            /** Format: int64 */
+            input_tokens: number;
+            /** Format: int64 */
+            main_fresh_tokens: number;
+            /** Format: int64 */
+            output_tokens: number;
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: int64 */
+            sub_fresh_tokens: number;
+            top_cold_cause?: string;
+            /** Format: int64 */
+            total_tokens: number;
+            /** Format: int64 */
+            unpriced_fresh_tokens: number;
+            unpriced_models: string[] | null;
+            /** Format: int64 */
+            unpriced_total_tokens: number;
+        };
+        UsageSessionRow: {
+            /** Format: double */
+            cache_hit_rate?: number;
+            /** Format: int64 */
+            cache_read_tokens: number;
+            /** Format: int64 */
+            cold_starts: number;
+            /** Format: int64 */
+            cold_tokens: number;
+            device_id?: string;
+            device_name?: string;
+            /** Format: double */
+            estimated_cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            harness: string;
+            has_unpriced: boolean;
+            last_active_at?: string;
+            /** Format: int64 */
+            main_fresh_tokens: number;
+            model?: string;
+            models: string[] | null;
+            priced: boolean;
+            profile?: string;
+            project_id?: string;
+            project_name?: string;
+            req_code?: string;
+            /** Format: int64 */
+            requests: number;
+            session_key: string;
+            /** Format: int64 */
+            sub_fresh_tokens: number;
+            /** Format: int64 */
+            subagent_count: number;
+            title: string;
+            tool: string;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageTrend: {
+            buckets: components["schemas"]["UsageTrendBucket"][] | null;
+            /** @enum {string} */
+            granularity: "hour" | "day" | "week";
+            /** @enum {string} */
+            group_by: "device" | "harness" | "model";
+            series: components["schemas"]["UsageTrendSeries"][] | null;
+        };
+        UsageTrendBucket: {
+            /** Format: double */
+            cost?: number;
+            /** Format: int64 */
+            end_ms: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            label: string;
+            /** Format: int64 */
+            requests: number;
+            segments: components["schemas"]["UsageTrendSegment"][] | null;
+            /** Format: int64 */
+            start_ms: number;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageTrendSegment: {
+            /** Format: double */
+            cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            key: string;
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageTrendSeries: {
+            /** Format: double */
+            cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            has_unpriced: boolean;
+            key: string;
+            label: string;
+            /** Format: int64 */
+            requests: number;
+            tool?: string;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageWaste: {
+            cold_sessions: components["schemas"]["UsageColdSession"][] | null;
+            cold_summary: components["schemas"]["UsageColdSummary"];
+            fat_sessions: components["schemas"]["UsageFatSession"][] | null;
         };
         WaitCheck: {
             /** @description 判断依据：最后一条回复的最后一段 */
@@ -15153,6 +15543,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TokenPricesOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "sync-token-prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenPricesOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-usage": {
+        parameters: {
+            query?: {
+                /** @description 趋势图着色分组维度 */
+                group_by?: "device" | "harness" | "model";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-usage-drilldown": {
+        parameters: {
+            query: {
+                /** @description 下钻维度 */
+                dim: "device" | "harness" | "model" | "project" | "req";
+                /** @description 维度条目键 */
+                key: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageDrilldownOutBody"];
                 };
             };
             /** @description Error */

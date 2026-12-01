@@ -58,38 +58,65 @@ type LaneCold struct {
 	PrevModel string `json:"prev_model,omitempty" doc:"换模型时，之前的模型"`
 }
 
-// ApplyUsage 存下一批用量（覆盖同一格），重算涉及的小时，返回要推给网页的格子与冷启动。
-// 太早（分钟级已压缩掉）的格子不收，免得只用剩下的分钟把小时级算少。
+// fillUsageDeviceID 把历史用量明细 / 小时汇总 / 冷启动记录按 sessions.device_id 回填设备 ID（R-422）。
+func fillUsageDeviceID(table string) func(*sql.DB) error {
+	return func(db *sql.DB) error {
+		_, err := db.Exec(`UPDATE ` + table + ` SET device_id = COALESCE((SELECT device_id FROM sessions WHERE sessions.key = ` + table + `.session_key), '') WHERE device_id = ''`)
+		return err
+	}
+}
+
+// ApplyUsage 存下一批用量（不指定设备时按会话表补齐 device_id）。
 func (s *Store) ApplyUsage(ctx context.Context, us []protocol.UsageMinute, cs []protocol.ColdStart, now time.Time) ([]LaneTokMinute, []LaneCold, error) {
+	return s.ApplyUsageForDevice(ctx, "", us, cs, now)
+}
+
+// ApplyUsageForDevice 存下一批用量（覆盖同一格），持久化 device_id，重算涉及的小时，返回要推给网页的格子与冷启动。
+// 太早（分钟级已压缩掉）的格子不收，免得只用剩下的分钟把小时级算少。
+func (s *Store) ApplyUsageForDevice(ctx context.Context, deviceID string, us []protocol.UsageMinute, cs []protocol.ColdStart, now time.Time) ([]LaneTokMinute, []LaneCold, error) {
 	cut := unixMinute(now.Add(-LaneKeep)) + 60
 	var mins []LaneTokMinute
 	var colds []LaneCold
 	err := s.tx(ctx, func(tx *sql.Tx) error {
+		devCache := map[string]string{}
+		resolveDev := func(sessionKey string) string {
+			if deviceID != "" {
+				return deviceID
+			}
+			if d, ok := devCache[sessionKey]; ok {
+				return d
+			}
+			var d string
+			_ = tx.QueryRowContext(ctx, `SELECT device_id FROM sessions WHERE key = ?`, sessionKey).Scan(&d)
+			devCache[sessionKey] = d
+			return d
+		}
 		type hk struct {
 			k, a, model string
 			h           int64
 		}
-		hours := map[hk]bool{}
+		hours := map[hk]string{}
 		for _, u := range us {
 			if u.Key == "" || u.Minute < cut {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO lane_tokens(session_key, agent_id, model, minute, inp, cw, cw1h, cr, out, n) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				u.Key, u.Agent, u.Model, u.Minute, u.Input, u.CacheW, u.CacheW1h, u.CacheR, u.Output, u.Requests); err != nil {
+			dev := resolveDev(u.Key)
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO lane_tokens(session_key, agent_id, model, minute, device_id, inp, cw, cw1h, cr, out, n) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				u.Key, u.Agent, u.Model, u.Minute, dev, u.Input, u.CacheW, u.CacheW1h, u.CacheR, u.Output, u.Requests); err != nil {
 				return err
 			}
-			hours[hk{u.Key, u.Agent, u.Model, u.Minute / 60 * 60}] = true
+			hours[hk{u.Key, u.Agent, u.Model, u.Minute / 60 * 60}] = dev
 			mins = append(mins, LaneTokMinute{Key: u.Key, Agent: u.Agent, Model: u.Model, Minute: u.Minute,
 				Tok: TokVals{In: u.Input, CW: u.CacheW, CW1h: u.CacheW1h, CR: u.CacheR, Out: u.Output, N: u.Requests}})
 		}
 		hv := map[hk]TokVals{}
-		for h := range hours {
+		for h, dev := range hours {
 			var v TokVals
-			if err := tx.QueryRowContext(ctx, `INSERT OR REPLACE INTO lane_token_hours(session_key, agent_id, model, minute, inp, cw, cw1h, cr, out, n)
-				SELECT ?, ?, ?, ?, SUM(inp), SUM(cw), SUM(cw1h), SUM(cr), SUM(out), SUM(n) FROM lane_tokens
+			if err := tx.QueryRowContext(ctx, `INSERT OR REPLACE INTO lane_token_hours(session_key, agent_id, model, minute, device_id, inp, cw, cw1h, cr, out, n)
+				SELECT ?, ?, ?, ?, CASE WHEN ? <> '' THEN ? ELSE COALESCE(MAX(device_id), '') END, SUM(inp), SUM(cw), SUM(cw1h), SUM(cr), SUM(out), SUM(n) FROM lane_tokens
 				WHERE session_key = ? AND agent_id = ? AND model = ? AND minute >= ? AND minute < ?
 				RETURNING inp, cw, cw1h, cr, out, n`,
-				h.k, h.a, h.model, h.h, h.k, h.a, h.model, h.h, h.h+60).Scan(&v.In, &v.CW, &v.CW1h, &v.CR, &v.Out, &v.N); err != nil {
+				h.k, h.a, h.model, h.h, dev, dev, h.k, h.a, h.model, h.h, h.h+60).Scan(&v.In, &v.CW, &v.CW1h, &v.CR, &v.Out, &v.N); err != nil {
 				return err
 			}
 			hv[h] = v
@@ -102,8 +129,9 @@ func (s *Store) ApplyUsage(ctx context.Context, us []protocol.UsageMinute, cs []
 			if c.Key == "" || c.At/60000 < cut {
 				continue
 			}
-			res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO lane_colds(session_key, agent_id, at_ms, model, tokens, cause, idle_min, prev_model) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-				c.Key, c.Agent, c.At, c.Model, c.Tokens, c.Cause, c.IdleMin, c.PrevModel)
+			dev := resolveDev(c.Key)
+			res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO lane_colds(session_key, agent_id, at_ms, device_id, model, tokens, cause, idle_min, prev_model) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				c.Key, c.Agent, c.At, dev, c.Model, c.Tokens, c.Cause, c.IdleMin, c.PrevModel)
 			if err != nil {
 				return err
 			}
@@ -172,6 +200,24 @@ func (s *Store) laneTokens(ctx context.Context, from, to int64, hourly bool) ([]
 // TokenModels 返回近 30 天有用量的模型（设置里按它列出可填价格的模型），按名字排。
 func (s *Store) TokenModels(ctx context.Context, now time.Time) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT model FROM lane_token_hours WHERE minute >= ? AND model <> '' ORDER BY model`, unixMinute(now.Add(-LaneKeep)))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var m string
+		if err := rows.Scan(&m); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// AllUsageModels 返回历史上所有出现过用量的模型，按名字排（供模型定价表展示全部已用模型，R-422）。
+func (s *Store) AllUsageModels(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT model FROM lane_token_hours WHERE model <> '' ORDER BY model`)
 	if err != nil {
 		return nil, err
 	}

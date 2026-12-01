@@ -70,16 +70,25 @@ type usageFile struct {
 	size                   int64 // 上一轮看到的大小（只在内存里）
 }
 
+type codexMetaProbe struct {
+	mtime    int64
+	size     int64
+	id       string
+	parentID string
+}
+
 type usageScanner struct {
 	db  *sql.DB
 	now func() time.Time
 
-	mu      sync.Mutex
-	files   map[string]*usageFile
-	mains   map[string]time.Time // Claude 主会话记录 → 最近一次看到它变化（据此决定还列不列子任务目录）
-	batches map[string][]usageSent
-	seq     int64
-	sentAt  time.Time
+	mu         sync.Mutex
+	files      map[string]*usageFile
+	mains      map[string]time.Time      // Claude 主会话记录 → 最近一次看到它变化（据此决定还列不列子任务目录）
+	codexMains map[string]time.Time      // Codex 主会话记录 → 最近一次看到它变化（据此发现同会话派生的子任务 rollout）
+	codexMeta  map[string]codexMetaProbe // 已探测过的 Codex rollout 首行缓存（避免反复读无关文件）
+	batches    map[string][]usageSent
+	seq        int64
+	sentAt     time.Time
 	// onLine：Claude Code 记录的每一行也给后台命令（R-208）看一眼（结束通知、后台任务编号）
 	onLine func(key, agent string, line []byte, cut time.Time)
 }
@@ -106,7 +115,15 @@ func openUsage(db *sql.DB) (*usageScanner, error) {
 	if err != nil {
 		return nil, err
 	}
-	u := &usageScanner{db: db, now: time.Now, files: map[string]*usageFile{}, mains: map[string]time.Time{}, batches: map[string][]usageSent{}}
+	u := &usageScanner{
+		db:         db,
+		now:        time.Now,
+		files:      map[string]*usageFile{},
+		mains:      map[string]time.Time{},
+		codexMains: map[string]time.Time{},
+		codexMeta:  map[string]codexMetaProbe{},
+		batches:    map[string][]usageSent{},
+	}
 	rows, err := db.Query(`SELECT path, session_key, agent_id, kind, offset, state FROM usage_files`)
 	if err != nil {
 		return nil, err
@@ -123,6 +140,9 @@ func openUsage(db *sql.DB) (*usageScanner, error) {
 		u.files[f.path] = f
 		if f.kind == usageClaude && f.agent == "" {
 			u.mains[f.path] = time.Time{}
+		}
+		if f.kind == usageCodex && f.agent == "" {
+			u.codexMains[f.path] = time.Time{}
 		}
 	}
 	return u, rows.Err()
@@ -143,28 +163,39 @@ func (u *usageScanner) track(key, path string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if _, ok := u.files[path]; ok {
+		if kind == usageClaude {
+			u.mains[path] = u.now()
+		} else if kind == usageCodex {
+			u.codexMains[path] = u.now()
+		}
 		return
 	}
 	u.addLocked(&usageFile{path: path, key: key, kind: kind, size: -1})
 	if kind == usageClaude {
 		u.mains[path] = u.now()
+	} else if kind == usageCodex {
+		u.codexMains[path] = u.now()
 	}
 }
 
 func (u *usageScanner) trackSubagent(key, agent, path string) {
+	u.trackSubagentKind(key, agent, usageAgy, path)
+}
+
+func (u *usageScanner) trackSubagentKind(key, agent, kind, path string) {
 	if path == "" || key == "" || agent == "" || !strings.HasSuffix(path, ".jsonl") {
 		return
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if prev, ok := u.files[path]; ok {
-		if prev.key != key || prev.agent != agent {
-			prev.key, prev.agent = key, agent
-			_, _ = u.db.Exec(`UPDATE usage_files SET session_key = ?, agent_id = ? WHERE path = ?`, key, agent, path)
+		if prev.key != key || prev.agent != agent || prev.kind != kind {
+			prev.key, prev.agent, prev.kind = key, agent, kind
+			_, _ = u.db.Exec(`UPDATE usage_files SET session_key = ?, agent_id = ?, kind = ? WHERE path = ?`, key, agent, kind, path)
 		}
 		return
 	}
-	u.addLocked(&usageFile{path: path, key: key, agent: agent, kind: usageAgy, size: -1})
+	u.addLocked(&usageFile{path: path, key: key, agent: agent, kind: kind, size: -1})
 }
 
 func (u *usageScanner) addLocked(f *usageFile) {
@@ -205,6 +236,203 @@ func (u *usageScanner) subagents() {
 		}
 		u.mu.Unlock()
 	}
+	u.codexSubagents()
+}
+
+var (
+	markCodexSubagent = []byte(`"subagent"`)
+	markCodexParent   = []byte(`"parent_thread_id"`)
+)
+
+// codexSessionsRoot 若 path 形如 <root>/YYYY/MM/DD/<file>.jsonl，返回 <root>。
+func codexSessionsRoot(path string) (string, bool) {
+	dayDir := filepath.Dir(path)
+	monthDir := filepath.Dir(dayDir)
+	yearDir := filepath.Dir(monthDir)
+	day, month, year := filepath.Base(dayDir), filepath.Base(monthDir), filepath.Base(yearDir)
+	isDigits := func(s string, n int) bool {
+		if len(s) != n {
+			return false
+		}
+		for i := 0; i < n; i++ {
+			if s[i] < '0' || s[i] > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	if isDigits(year, 4) && isDigits(month, 2) && isDigits(day, 2) {
+		return filepath.Dir(yearDir), true
+	}
+	return "", false
+}
+
+// probeCodexMeta 只读 Codex rollout 首行（session_meta），提取子任务 ID 与父线程 ID；无子任务标记时不做完整 JSON 解析。
+func (u *usageScanner) probeCodexMeta(path string) (codexMetaProbe, bool) {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() || st.Size() == 0 {
+		return codexMetaProbe{}, false
+	}
+	mtime := st.ModTime().UnixNano()
+	u.mu.Lock()
+	cached, ok := u.codexMeta[path]
+	u.mu.Unlock()
+	if ok && cached.mtime == mtime && cached.size == st.Size() {
+		return cached, true
+	}
+	fh, err := os.Open(path)
+	if err != nil {
+		return codexMetaProbe{}, false
+	}
+	defer fh.Close()
+	r := bufio.NewReaderSize(io.LimitReader(fh, 2<<20), 64<<10)
+	line, err := r.ReadBytes('\n')
+	if err != nil && len(line) == 0 {
+		return codexMetaProbe{}, false
+	}
+	probe := codexMetaProbe{mtime: mtime, size: st.Size()}
+	if bytes.Contains(line, markCodexSubagent) || bytes.Contains(line, markCodexParent) {
+		var meta struct {
+			Type    string `json:"type"`
+			Payload struct {
+				ID             string          `json:"id"`
+				SessionID      string          `json:"session_id"`
+				ParentThreadID string          `json:"parent_thread_id"`
+				Source         json.RawMessage `json:"source"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &meta) == nil && meta.Type == "session_meta" {
+			probe.id = meta.Payload.ID
+			if probe.id == "" {
+				probe.id = meta.Payload.SessionID
+			}
+			probe.parentID = meta.Payload.ParentThreadID
+			if probe.parentID == "" && len(meta.Payload.Source) > 0 && meta.Payload.Source[0] == '{' {
+				var src struct {
+					ParentThreadID string `json:"parent_thread_id"`
+					Subagent       *struct {
+						ParentThreadID string `json:"parent_thread_id"`
+						ThreadSpawn    *struct {
+							ParentThreadID string `json:"parent_thread_id"`
+						} `json:"thread_spawn"`
+					} `json:"subagent"`
+				}
+				if json.Unmarshal(meta.Payload.Source, &src) == nil {
+					if src.Subagent != nil && src.Subagent.ThreadSpawn != nil && src.Subagent.ThreadSpawn.ParentThreadID != "" {
+						probe.parentID = src.Subagent.ThreadSpawn.ParentThreadID
+					} else if src.Subagent != nil && src.Subagent.ParentThreadID != "" {
+						probe.parentID = src.Subagent.ParentThreadID
+					} else if src.ParentThreadID != "" {
+						probe.parentID = src.ParentThreadID
+					}
+				}
+			}
+		}
+	}
+	u.mu.Lock()
+	u.codexMeta[path] = probe
+	u.mu.Unlock()
+	return probe, true
+}
+
+// codexSubagents 仅发现已接入纸鸢的 Codex 主会话派生的子任务 rollout（D-4843），绝不扫描未接入的本机零散会话。
+func (u *usageScanner) codexSubagents() {
+	u.mu.Lock()
+	now := u.now()
+	trackedRoots := map[string]string{}  // codex thread_id -> root session_key
+	knownChildren := map[string]string{} // 已登记子任务 id -> root session_key
+	existing := map[string]bool{}
+	for p, f := range u.files {
+		existing[p] = true
+		if f.kind != usageCodex {
+			continue
+		}
+		if f.agent == "" {
+			if sid := strings.TrimPrefix(f.key, protocol.ToolCodex+":"); sid != "" && sid != f.key {
+				trackedRoots[sid] = f.key
+			}
+		} else {
+			knownChildren[f.agent] = f.key
+		}
+	}
+	dirs := map[string]bool{}
+	for p, seen := range u.codexMains {
+		if f := u.files[p]; f != nil && (seen.IsZero() || now.Sub(seen) < usageSubIdle) {
+			dirs[filepath.Dir(p)] = true
+			if root, ok := codexSessionsRoot(p); ok {
+				dirs[filepath.Join(root, now.Format("2006"), now.Format("01"), now.Format("02"))] = true
+				utc := now.UTC()
+				dirs[filepath.Join(root, utc.Format("2006"), utc.Format("01"), utc.Format("02"))] = true
+			}
+		}
+	}
+	u.mu.Unlock()
+	if len(trackedRoots) == 0 || len(dirs) == 0 {
+		return
+	}
+	type cand struct {
+		path, id, parentID string
+	}
+	var cands []cand
+	byID := map[string]string{} // child_id -> parent_id（支持嵌套子任务沿父链回溯到主会话）
+	for dir := range dirs {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			n := e.Name()
+			if e.IsDir() || !strings.HasSuffix(n, ".jsonl") {
+				continue
+			}
+			p := filepath.Join(dir, n)
+			if existing[p] {
+				continue
+			}
+			probe, ok := u.probeCodexMeta(p)
+			if !ok || probe.parentID == "" {
+				continue
+			}
+			cid := probe.id
+			if cid == "" {
+				cid = strings.TrimSuffix(n, ".jsonl")
+			}
+			cands = append(cands, cand{path: p, id: cid, parentID: probe.parentID})
+			byID[cid] = probe.parentID
+		}
+	}
+	if len(cands) == 0 {
+		return
+	}
+	resolveRoot := func(parentID string) string {
+		cur := parentID
+		for depth := 0; depth < 8 && cur != ""; depth++ {
+			if k, ok := trackedRoots[cur]; ok {
+				return k
+			}
+			if k, ok := knownChildren[cur]; ok {
+				return k
+			}
+			next, ok := byID[cur]
+			if !ok || next == cur {
+				break
+			}
+			cur = next
+		}
+		return ""
+	}
+	u.mu.Lock()
+	for _, c := range cands {
+		if _, ok := u.files[c.path]; ok {
+			continue
+		}
+		rootKey := resolveRoot(c.parentID)
+		if rootKey == "" {
+			continue
+		}
+		u.addLocked(&usageFile{path: c.path, key: rootKey, agent: c.id, kind: usageCodex, size: -1})
+	}
+	u.mu.Unlock()
 }
 
 // scan 读一轮：所有文件的新增部分（每个最多 usageChunk）。返回这一轮写进汇总的回复数。
@@ -261,10 +489,16 @@ func (u *usageScanner) scanFile(f *usageFile) (int, error) {
 	if size == f.size && size == f.offset {
 		return 0, nil
 	}
-	if f.size >= 0 && size != f.size && f.agent == "" && f.kind == usageClaude {
-		u.mu.Lock()
-		u.mains[f.path] = u.now()
-		u.mu.Unlock()
+	if f.size >= 0 && size != f.size && f.agent == "" {
+		if f.kind == usageClaude {
+			u.mu.Lock()
+			u.mains[f.path] = u.now()
+			u.mu.Unlock()
+		} else if f.kind == usageCodex {
+			u.mu.Lock()
+			u.codexMains[f.path] = u.now()
+			u.mu.Unlock()
+		}
 	}
 	f.size = size
 	if size < f.offset {
@@ -604,6 +838,8 @@ func (u *usageScanner) prune() {
 		_, _ = u.db.Exec(`DELETE FROM usage_files WHERE path = ?`, p)
 		delete(u.files, p)
 		delete(u.mains, p)
+		delete(u.codexMains, p)
+		delete(u.codexMeta, p)
 	}
 }
 

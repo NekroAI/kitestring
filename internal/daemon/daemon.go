@@ -849,8 +849,14 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 	}
 	d.noteTaskEvent(key, p, &ev)
 	d.shells.onHook(key, p, &ev)
-	if d.usage != nil && ev.AgentID == "" {
-		d.usage.track(key, transcript)
+	if d.usage != nil {
+		if ev.AgentID == "" {
+			d.usage.track(key, transcript)
+		} else if req.Tool == protocol.ToolCodex {
+			if tp := str(p, "transcript_path"); tp != "" && tp != transcript {
+				d.usage.trackSubagentKind(key, ev.AgentID, usageCodex, tp)
+			}
+		}
 	}
 	return ev, true
 }
