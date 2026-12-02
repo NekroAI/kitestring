@@ -78,7 +78,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
   const askParam = params.get('a')
   const drawerReq = params.get('r') ?? (askParam?.startsWith('r:') ? askParam.slice(2) : null)
   const drawer = !!(params.get('r') || askParam)
-  const otherPanel = !!(params.get('s') || params.get('plan'))
+  const otherPanel = !!(params.get('s') || params.get('plan') || params.get('d'))
   const cur = drawerReq ? reqs?.find((r) => r.code === drawerReq) : undefined
   const defaultProject = pathname.startsWith('/projects/') ? pathname.split('/')[2] : pathname === '/requirements' ? loadPref('ks.reqs.project', '') || undefined : undefined
 

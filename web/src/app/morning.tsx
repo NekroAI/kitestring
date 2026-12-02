@@ -22,16 +22,11 @@ export function ProxyLine({ d, onOpen }: { d: Decision; onOpen?: () => void }) {
   const openAsk = useOpenAsk()
   const openRef = useOpenRef()
   const done = !!d.overridden_at
-  const rc = d.requirement_code
   return (
     <div
-      className={cx(rowCls, rc && 'cursor-pointer hover:bg-hover/60')}
+      className={cx(rowCls, 'cursor-pointer hover:bg-hover/60')}
       title={d.proxy_reason ?? ''}
-      onClick={
-        rc
-          ? () => openRef(rc)
-          : undefined
-      }
+      onClick={() => openRef(d.code)}
     >
       <RefChip code={d.code} status={d.status} link={false} />
       <span className="min-w-0 flex-1 truncate">

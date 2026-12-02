@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext } from 'react'
 import { useSearchParams } from 'react-router'
 
-// 详情面板通过 URL 参数打开（?s=会话键、?r=需求编号、?plan=计划编号、?a=审批条目），任何页面都能打开、链接可分享。
+// 详情面板通过 URL 参数打开（?s=会话键、?r=需求编号、?plan=计划编号、?a=审批条目、?d=决策编号），任何页面都能打开、链接可分享。
 
 export function useOpenSession() {
   const [, setParams] = useSearchParams()
@@ -11,6 +11,8 @@ export function useOpenSession() {
         const n = new URLSearchParams(p)
         n.delete('r')
         n.delete('a')
+        n.delete('d')
+        n.delete('plan')
         n.delete('bk')
         n.set('s', key)
         return n
@@ -24,7 +26,7 @@ export const SideReqContext = createContext<((ref: string) => void) | null>(null
 // PeekContext（R-196）：抽屉里点任何引用（需求 / 决策 / 计划）都在左边那张纸里打开；没有时照旧整个切过去。
 export const PeekContext = createContext<((code: string) => void) | null>(null)
 
-// back：「在这里打开」时记下原来那个抽屉（bk 参数，如 r:R-187、a:r:R-187、plan:P-3、s:会话键），新抽屉顶上出现「‹ 返回」。
+// back：「在这里打开」时记下原来那个抽屉（bk 参数，如 r:R-187、a:r:R-187、plan:P-3、d:D-12、s:会话键），新抽屉顶上出现「‹ 返回」。
 const withBack = (n: URLSearchParams, back?: string) => {
   if (back) n.set('bk', back)
   else n.delete('bk')
@@ -40,6 +42,7 @@ export function useNavReq() {
         const n = new URLSearchParams(p)
         n.delete('s')
         n.delete('a')
+        n.delete('d')
         n.delete('plan')
         n.delete('q')
         n.delete('qp')
@@ -65,6 +68,8 @@ export function useOpenDraftQueue() {
         const n = new URLSearchParams(p)
         n.delete('s')
         n.delete('a')
+        n.delete('d')
+        n.delete('plan')
         n.set('r', ref)
         n.delete('bk')
         n.set('q', 'drafts')
@@ -85,7 +90,23 @@ export function useOpenPlan() {
         n.delete('s')
         n.delete('r')
         n.delete('a')
+        n.delete('d')
         n.set('plan', ref)
+        return withBack(n, back)
+      }),
+    [setParams],
+  )
+}
+
+// useOpenDecision：打开历史决策详情抽屉（?d=D-x，R-432），关掉其它抽屉。
+export function useOpenDecision() {
+  const [, setParams] = useSearchParams()
+  return useCallback(
+    (ref: string, back?: string) =>
+      setParams((p) => {
+        const n = new URLSearchParams(p)
+        for (const k of ['s', 'r', 'plan', 'a', 'q', 'qp']) n.delete(k)
+        n.set('d', ref)
         return withBack(n, back)
       }),
     [setParams],
@@ -102,6 +123,7 @@ export function usePanelParams() {
         n.delete('r')
         n.delete('plan')
         n.delete('a')
+        n.delete('d')
         n.delete('q')
         n.delete('qp')
         n.delete('bk')
@@ -109,8 +131,8 @@ export function usePanelParams() {
       }),
     [setParams],
   )
-  // a：审批抽屉（R-177），值是「要你处理」条目的键（见 app/asks.tsx）
-  return { session: params.get('s'), req: params.get('r'), plan: params.get('plan'), ask: params.get('a'), close }
+  // a：审批抽屉（R-177），值是「要你处理」条目的键（见 app/asks.tsx）；d：历史决策详情抽屉（R-432）
+  return { session: params.get('s'), req: params.get('r'), plan: params.get('plan'), ask: params.get('a'), dec: params.get('d'), close }
 }
 
 // useOpenAsk：打开审批抽屉（?a=键，R-177；键见 app/asks.tsx），关掉其它抽屉。
@@ -120,7 +142,7 @@ export function useOpenAsk() {
     (key: string, back?: string) =>
       setParams((p) => {
         const n = new URLSearchParams(p)
-        for (const k of ['s', 'r', 'plan', 'q', 'qp']) n.delete(k)
+        for (const k of ['s', 'r', 'plan', 'd', 'q', 'qp']) n.delete(k)
         n.set('a', key)
         return withBack(n, back)
       }),
@@ -141,7 +163,7 @@ export function useGoBack() {
         if (i < 0) return n
         const kind = b.slice(0, i)
         const v = b.slice(i + 1)
-        for (const k of ['s', 'r', 'plan', 'a', 'q', 'qp', 'bk']) n.delete(k)
+        for (const k of ['s', 'r', 'plan', 'a', 'd', 'q', 'qp', 'bk']) n.delete(k)
         n.set(kind === 'plan' ? 'plan' : kind, v)
         return n
       }),

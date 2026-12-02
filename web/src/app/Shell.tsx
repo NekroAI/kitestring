@@ -12,7 +12,8 @@ import { usePanelParams } from './nav'
 import { AwayBar } from './brief'
 import { planState, PlanPanel } from './plans'
 import { ApprovalPanel } from './approval'
-import { usePlans } from '../api/queries'
+import { DecisionPanel } from './DecisionPanel'
+import { useDecisions, usePlans, useRequirements } from '../api/queries'
 import { ReqPanel } from './reqDrawer'
 import { SessionPanel } from './SessionPanel'
 import { useDraftSweep } from './draft'
@@ -223,11 +224,21 @@ export function Shell() {
   // 点「通讯」时有待送达就直接落到待送达最多的那个项目、只看未送达（R-288）：数字是全部项目的，通讯页一次看一个项目
   const top = pending?.projects[0]
   const commsTo = top ? `/comms?project=${encodeURIComponent(top.project_id)}&unsent=1` : '/comms'
-  const { session, req, plan, ask, close } = usePanelParams()
+  const { session, req, plan, ask, dec, close } = usePanelParams()
   // 在等你的计划（待批准、待阶段验收）一律在审批抽屉里处理（R-177）：?plan= 打开它时落到审批抽屉
   const plans = usePlans()
+  const decisions = useDecisions()
+  const reqs = useRequirements()
   const px = plan ? (plans.data ?? []).find((x) => x.code === plan) : undefined
   const planAsk = px && planState(px).needsYou ? `${planState(px).tone === 'approve' ? 'p' : 'g'}:${px.code}` : null
+  // 待答复的决策经 ?d= 打开时同样落到审批抽屉；非 pending 历史决策在统一右侧抽屉展示只读详情（R-432）
+  const dx = dec ? (decisions.data ?? []).find((x) => x.code === dec) : undefined
+  const decAsk =
+    dx && dx.status === 'pending'
+      ? dx.requirement_code && (reqs.data ?? []).find((r) => r.code === dx.requirement_code)?.status === 'review'
+        ? `r:${dx.requirement_code}`
+        : `d:${dx.code}`
+      : null
   const [collapsed, setCollapsed] = usePref('ks.sidebar.collapsed', false)
   // 侧边栏宽度给其它固定定位的元素用（如工作台底部的批量操作条）
   useEffect(() => document.documentElement.style.setProperty('--sidebar-w', collapsed ? '4rem' : '232px'), [collapsed])
@@ -264,7 +275,8 @@ export function Shell() {
       <SessionPanel sessionKey={session} onClose={close} />
       <ReqPanel refId={req} onClose={close} />
       <PlanPanel code={planAsk ? null : plan} onClose={close} />
-      <ApprovalPanel askKey={ask ?? planAsk} onClose={close} />
+      <DecisionPanel code={decAsk ? null : dec} onClose={close} />
+      <ApprovalPanel askKey={ask ?? planAsk ?? decAsk} onClose={close} />
     </div>
     </CommandProvider>
     </RefIndexProvider>

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lineOf, whoOf } from './activity.ts'
+import { lineOf, recentTargetCode, whoOf } from './activity.ts'
 
 type A = Parameters<typeof lineOf>[0]
 const a = (x: Partial<A>): A => ({ at: '2026-11-06T07:00:00Z', kind: 'evidence', actor: 'agent', code: 'R-1', ...x }) as A
@@ -41,4 +41,11 @@ test('会话动作与用户动作的句子', () => {
     [{ kind: 'stage', actor: 'user', code: 'P-2', stage_seq: 1, stage_title: '后端' }, '你通过了 P-2 阶段 1：后端'],
   ]
   for (const [x, want] of cases) assert.equal(lineOf(a(x)).text, want)
+})
+
+test('最近动态整行点击目标：决策直接指向 D-x（无论是否关联需求）', () => {
+  assert.equal(recentTargetCode({ code: 'D-9', req_code: 'R-1' }), 'D-9')
+  assert.equal(recentTargetCode({ code: 'D-9' }), 'D-9')
+  assert.equal(recentTargetCode({ code: 'R-1' }), 'R-1')
+  assert.equal(recentTargetCode({ code: 'P-2' }), 'P-2')
 })

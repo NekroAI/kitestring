@@ -18,7 +18,7 @@ import { AskItem, useAsks, useStaying } from '../app/asks'
 import { useWorkbench } from '../app/inbox'
 import { NewReqModal, statusCls } from '../app/requirements'
 import { SessionRow } from '../app/thread'
-import { RefLine, ReqGlyph } from '../ui/refmark'
+import { RefLine, ReqGlyph, useOpenRef } from '../ui/refmark'
 import { useRecent } from '../app/recent'
 import { RecentFilter, showRecentFilter, useRecentMine } from '../app/recentFilter'
 import { reviewHeld } from '../app/verify'
@@ -295,6 +295,7 @@ function ProjectAsks({ id, now }: { id: string; now: number }) {
 
 function Detail({ p, now, back }: { p: Stat; now: number; back?: () => void }) {
   const openReq = useOpenReq()
+  const openRef = useOpenRef()
   const navigate = useNavigate()
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -416,12 +417,24 @@ function Detail({ p, now, back }: { p: Stat; now: number; back?: () => void }) {
         {recent.length ? (
           <Card className="divide-y divide-dashed divide-line px-4 py-1">
             {recent.map((e, i) => (
-              <button key={i} onClick={() => e.code && openReq(e.code)} className="flex w-full items-center gap-3 py-2.5 text-left text-sm text-fg-2 hover:text-fg">
+              <div
+                key={i}
+                role={e.code ? 'button' : undefined}
+                tabIndex={e.code ? 0 : undefined}
+                onClick={() => e.code && openRef(e.code)}
+                onKeyDown={(ev) => {
+                  if (e.code && ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) {
+                    ev.preventDefault()
+                    openRef(e.code)
+                  }
+                }}
+                className={cx('flex w-full items-center gap-3 py-2.5 text-left text-sm text-fg-2 outline-none', e.code && 'cursor-pointer hover:text-fg focus-visible:text-fg')}
+              >
                 <span className="min-w-0 flex-1">
                   <RefLine text={e.text} label={e.stage ? 'code' : 'title'} />
                 </span>
                 <span className="shrink-0 text-xs text-fg-3 tabular">{relTime(e.at, now)}</span>
-              </button>
+              </div>
             ))}
           </Card>
         ) : (

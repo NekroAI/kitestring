@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import type { Decision, Requirement, Session } from '../api/client'
 import { useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
-import { cx, relTime, useNow } from '../lib/util'
+import { absTime, cx, relTime, useNow } from '../lib/util'
 import { Badge, Button, Card, Input, Tip } from '../ui/base'
 import { Menu, useConfirm } from '../ui/overlay'
 import { RoleTag, StatusDot, ToolMark } from '../ui/marks'
@@ -24,11 +24,12 @@ import { useOpenReq, useOpenSession } from './nav'
 import { sessionTitle } from './SessionCard'
 import { targetItems } from './assign'
 import { Md, plainText } from '../ui/markdown'
-import { Linkify, RefChip } from '../ui/refmark'
+import { Linkify, ProjGlyph, RefChip } from '../ui/refmark'
 import { DecisionChain } from './chain'
 import { PendingBar, Seal, usePending, Verdict, verdictKey } from './verdict'
 import { requestLeft } from './asks'
-import { isStatusReq, StatusReqNote } from './statusReq'
+import { isStatusReq, StatusReqNote, VoidedNote } from './statusReq'
+import { Who } from './who'
 import { approvedOf, recOf, titleOf } from '../lib/waiting'
 
 // 推荐内容与某个选项一致时，返回该选项序号。
@@ -516,12 +517,16 @@ export function AnswerBlock({ d }: { d: Decision }) {
     <div className="space-y-2 rounded-xl border border-line bg-surface-2 px-3 py-2.5">
       <div>
         <div className="text-xs font-medium text-fg-3">{d.kind === 'feedback' ? t.review.history : d.kind === 'note' ? t.timeline.note : d.kind === 'assign' ? t.assign.timeline : t.decision.answer}</div>
-        <div className="mt-0.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-fg">{d.answer}</div>
+        <div className="mt-0.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-fg">
+          <Linkify text={d.answer} />
+        </div>
       </div>
       {d.answer_reason && (
         <div>
           <div className="text-xs font-medium text-fg-3">{t.decision.reasonLabel}</div>
-          <div className="mt-0.5 text-sm leading-relaxed break-words text-fg-2">{d.answer_reason}</div>
+          <div className="mt-0.5 text-sm leading-relaxed break-words text-fg-2">
+            <Linkify text={d.answer_reason} />
+          </div>
         </div>
       )}
       <Thumbs files={d.answer_files} size="sm" />
@@ -643,53 +648,178 @@ function OptionRows({ labels, picked, rec }: { labels: string[]; picked: Set<num
   )
 }
 
-// DecisionPeek：引用里点开的决策（R-196，左边那张只读纸）——谁问的、问题、背景、选项（推荐 / 你选的）、答复、后果链。
-export function DecisionPeek({ d }: { d: Decision }) {
+// DecisionPeek：只读决策详情——用于引用预览纸（R-196）与历史决策抽屉（R-432）。
+// 展示完整问答、提问方、背景与附件 / 原型、表达块、多点选择 / 选项、代答记录、作废 / 关闭说明与后果链。
+export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?: boolean; onAnswer?: () => void }) {
   const now = useNow()
   const opts = d.options ?? []
   const rec = recOf(d)
   const picked = pickedOf(d)
+  const ok = !d.proxy_by && !d.voided && !d.timed_out && d.status !== 'closed' ? approvedOf(d) : undefined
   const tone = d.status === 'delivered' ? 'run' : d.status === 'answered' ? 'reply' : d.status === 'pending' ? 'wait' : 'neutral'
+  const ctxImgs = (d.context_files ?? []).filter((f) => isImage(f.mime))
+  const ctxOther = (d.context_files ?? []).filter((f) => !isImage(f.mime))
+  const optProto = (i: number) => d.option_prototypes?.[i]?.[0]
+  const hasVisualOpt = (d.option_files ?? []).some((f) => f?.length) || (d.option_prototypes ?? []).some((p) => p?.length)
+  const showOptions = opts.length > 0 && !d.points?.length && (!d.approval || hasVisualOpt)
+  const stamp = d.answered_at || d.created_at
+  const statusReq = isStatusReq(d)
+  const askerKey = d.origin_session || d.session_key || ''
+
   return (
-    <div className="space-y-3">
+    <div className="space-y-3.5">
       <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3">
+        {!inDrawer && <RefChip code={d.code} status={d.status} link={false} />}
         <Badge tone={tone}>{t.decision.status[d.status]}</Badge>
+        {d.voided && <Badge tone="neutral">{t.ask.status.voided}</Badge>}
+        {ok !== undefined && <Badge tone={ok ? 'run' : 'danger'}>{t.decision.verdict[ok ? 'approved' : 'rejected']}</Badge>}
         {d.requirement_code && <RefChip code={d.requirement_code} title={d.requirement_title} label="title" />}
-        {d.plan_code && <RefChip code={d.plan_code} />}
-        <span className="ml-auto tabular">{relTime(d.answered_at || d.created_at, now)}</span>
+        {d.plan_code && <RefChip code={d.plan_code} label="title" />}
+        <Tip content={absTime(stamp)}>
+          <span className="ml-auto tabular">{relTime(stamp, now)}</span>
+        </Tip>
       </div>
-      <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">
-        <Linkify text={titleOf(d)} />
-      </h3>
-      {titleOf(d) !== d.question && (
-        <p className="text-sm leading-relaxed text-fg-2">
-          <Linkify text={d.question} />
-        </p>
+
+      {(askerKey || d.project_name || d.from_decision) && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
+          {askerKey && <Who actor="agent" session={askerKey} role={d.from_role} title={d.by_title} className="max-w-[18em]" />}
+          {d.project_name && (
+            <span className="inline-flex items-center gap-1">
+              <ProjGlyph />
+              {d.project_name}
+            </span>
+          )}
+          {d.from_decision && (
+            <span className="inline-flex items-center gap-1">
+              <span className={d.overturns ? 'text-danger' : ''}>{d.overturns ? t.chain.overturnsFrom : t.chain.follows}</span>
+              <RefChip code={d.from_decision} label="title" />
+            </span>
+          )}
+        </div>
       )}
-      {d.context && <Context text={d.context} />}
+
+      <div className="space-y-1.5">
+        <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">
+          <Linkify text={titleOf(d)} />
+        </h3>
+        {titleOf(d) !== d.question && (
+          <p className="text-sm leading-relaxed break-words text-fg-2">
+            <Linkify text={d.question} />
+          </p>
+        )}
+      </div>
+
+      {statusReq ? (
+        <StatusReqNote d={d} />
+      ) : (
+        <>
+          {d.voided && <VoidedNote d={d} />}
+          {d.timed_out && (
+            <div className="flex items-start gap-2 rounded-xl border border-line bg-sunken/70 px-3 py-2.5 text-[13px] text-fg-2">
+              <Timer className="mt-0.5 size-4 shrink-0 text-fg-3" />
+              <span>{t.projects.evTimeout(d.code)}</span>
+            </div>
+          )}
+          {d.summary?.length ? (
+            <PlanSummary lines={d.summary} full={d.context ? <Context text={d.context} expanded /> : undefined} />
+          ) : (
+            d.context && <Context text={d.context} expanded={inDrawer} />
+          )}
+        </>
+      )}
+
       <BlockList blocks={d.blocks} />
-      {!!d.points?.length && <DecisionOutcome d={d} />}
-      {opts.length > 0 && (
-        <ol className="space-y-1.5">
-          {opts.map((o, i) => (
-            <li key={i} className={cx('flex items-start gap-2 rounded-lg border px-3 py-2 text-sm leading-relaxed', picked.has(i) ? 'border-accent/50 bg-accent-soft/50 text-fg' : 'border-line bg-surface text-fg-2')}>
-              <span className="mt-px shrink-0 font-mono text-xs text-fg-3 tabular">{i + 1}</span>
-              <span className="min-w-0 flex-1 break-words">
-                <Linkify text={o} />
+
+      {!!ctxImgs.length && (
+        <div className={cx('grid gap-2.5', ctxImgs.length > 1 && 'grid-cols-2')}>
+          {ctxImgs.map((f) => (
+            <div key={f.id} className="group/ctx relative overflow-hidden rounded-xl border border-line bg-sunken">
+              <ThumbImg id={f.id} alt={f.name} loading="lazy" className="max-h-[360px] w-full object-cover object-top" />
+              <span className="absolute top-2 right-2 opacity-0 transition group-hover/ctx:opacity-100 pointer-coarse:opacity-100">
+                <ZoomButton f={f} group={ctxImgs} />
               </span>
-              {i === rec && <Badge tone="neutral">{t.decision.recommended}</Badge>}
-            </li>
+            </div>
           ))}
+        </div>
+      )}
+      {ctxOther.length > 0 && <Thumbs files={ctxOther} />}
+      <ProtoList ps={d.prototypes} />
+
+      {!!d.points?.length && <DecisionOutcome d={d} />}
+
+      {showOptions && (
+        <ol className="space-y-1.5">
+          {opts.map((o, i) => {
+            const on = picked.has(i)
+            const imgs = d.option_files?.[i] ?? []
+            const pr = optProto(i)
+            return (
+              <li key={i} className={cx('overflow-hidden rounded-xl border text-sm leading-relaxed', on ? 'border-accent/50 bg-accent-soft/50 text-fg' : 'border-line bg-surface text-fg-2')}>
+                {pr ? (
+                  <ProtoOpen p={pr} className="border-b border-line">
+                    <ProtoCover p={pr} className="aspect-[16/10]" />
+                  </ProtoOpen>
+                ) : (
+                  imgs.length > 0 && (
+                    <div className="border-b border-line bg-sunken/40 p-2">
+                      <Thumbs files={imgs} size="sm" />
+                    </div>
+                  )
+                )}
+                <div className="flex items-start gap-2.5 px-3 py-2">
+                  <span className={cx('mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold tabular', on ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong text-fg-3')}>
+                    {on ? <Check className="size-2.5" strokeWidth={3} /> : i + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words">
+                    <Linkify text={o} />
+                  </span>
+                  {on && <span className="shrink-0 text-xs font-medium text-accent">{t.decision.picked}</span>}
+                  {i === rec && <Badge tone="neutral">{t.decision.recommended}</Badge>}
+                </div>
+              </li>
+            )
+          })}
         </ol>
       )}
+
       {d.recommendation && rec < 0 && (
         <p className="text-sm leading-relaxed text-fg-2">
           <span className="mr-1.5 text-fg-3">{t.decision.recommendation}</span>
           <Linkify text={d.recommendation} />
         </p>
       )}
-      {d.proxy_by ? <ProxyNote d={d} /> : d.answer ? <AnswerBlock d={d} /> : d.status === 'pending' && <p className="text-[13px] text-fg-3">{t.peek.pending}</p>}
+
+      {d.status === 'closed' && d.close_reason && (
+        <div className="rounded-xl border border-line bg-sunken/70 px-3 py-2.5 text-sm leading-relaxed text-fg-2">
+          <span className="mr-1.5 text-xs font-medium text-fg-3">{t.timeline.withdrawnReason}</span>
+          <Linkify text={d.close_reason} />
+        </div>
+      )}
+
+      {d.proxy_by ? (
+        <ProxyNote d={d} />
+      ) : d.answer && !d.voided ? (
+        <AnswerBlock d={d} />
+      ) : d.status === 'pending' ? (
+        onAnswer ? (
+          <div>
+            <Button size="sm" variant="primary" onClick={onAnswer}>
+              {t.desk.decide}
+            </Button>
+          </div>
+        ) : (
+          <p className="text-[13px] text-fg-3">{t.peek.pending}</p>
+        )
+      ) : null}
+
       {d.kind === 'decision' && <DecisionChain code={d.code} />}
+
+      {inDrawer && (d.delivered_at || d.answered_at) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2.5 text-xs text-fg-3 tabular">
+          {d.answered_at && <span>{t.decision.answeredAt(`${absTime(d.answered_at)} `)}</span>}
+          {d.delivered_at && <span>{t.decision.deliveredAt(`${absTime(d.delivered_at)} `)}</span>}
+        </div>
+      )}
     </div>
   )
 }

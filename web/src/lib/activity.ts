@@ -81,3 +81,8 @@ export function lineOf(a: Activity): { text: string; dot: string } {
   }
   return { text: c, dot: 'bg-line-strong' }
 }
+
+// recentTargetCode：最近动态整行点击的目标编号（R-432）——决策类直接打开该决策，阶段打开计划，需求打开需求。
+export function recentTargetCode(a: Pick<Activity, 'code' | 'req_code'>): string {
+  return a.code || a.req_code || ''
+}

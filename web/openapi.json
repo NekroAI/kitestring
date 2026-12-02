@@ -23285,6 +23285,47 @@
         ]
       }
     },
+    "/api/decisions/{ref}": {
+      "get": {
+        "operationId": "get-decision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decision"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "查询单条决策详情（不受最近 500 条列表上限限制，R-432）",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
     "/api/decisions/{ref}/chain": {
       "get": {
         "operationId": "get-decision-chain",

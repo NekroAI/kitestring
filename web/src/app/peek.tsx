@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChevronLeft, X } from 'lucide-react'
-import { useDecisions, usePlans } from '../api/queries'
+import { useDecision, usePlans } from '../api/queries'
 import { t } from '../i18n'
 import { Button, Tip } from '../ui/base'
 import { AsideStackedContext } from '../ui/overlay'
@@ -100,9 +100,9 @@ function PlanPeek({ code, head }: { code: string; head: ReactNode }) {
 }
 
 function DecPeek({ code, head }: { code: string; head: ReactNode }) {
-  const decisions = useDecisions()
-  const d = (decisions.data ?? []).find((v) => v.code === code)
-  if (!d) return <Missing head={head} loading={decisions.isPending} />
+  const q = useDecision(code)
+  const d = q.data
+  if (!d) return <Missing head={head} loading={q.isPending} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {head}

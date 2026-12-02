@@ -964,6 +964,11 @@ func (h *Hub) registerWeb(api huma.API) {
 			out.Body.Decisions, err = h.store.ListDecisions(ctx, in.Status, 500)
 			return out, err
 		})
+	huma.Register(api, huma.Operation{OperationID: "get-decision", Method: http.MethodGet, Path: "/api/decisions/{ref}", Tags: tag("decisions"), Summary: "查询单条决策详情（不受最近 500 条列表上限限制，R-432）"},
+		func(ctx context.Context, in *refPath) (*decisionOut, error) {
+			d, err := h.store.GetDecision(ctx, in.Ref)
+			return &decisionOut{Body: d}, apiErr(err)
+		})
 	huma.Register(api, huma.Operation{OperationID: "answer-decisions", Method: http.MethodPost, Path: "/api/decisions/answers", Tags: tag("decisions"), Summary: "批量作答"},
 		func(ctx context.Context, in *answersIn) (*decisionsOut, error) {
 			out := &decisionsOut{Body: struct {

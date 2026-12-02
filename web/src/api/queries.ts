@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { CatNames } from '../lib/assets'
-import { api, unwrap, type Plan, type Requirement, type Schemas, type Session } from './client'
+import { api, unwrap, type Decision, type Plan, type Requirement, type Schemas, type Session } from './client'
 
 const normSession = (x: Omit<Session, 'requirements' | 'activity'> & { requirements?: Session['requirements'] | null; activity?: number[] | null }): Session => ({ ...x, requirements: x.requirements ?? [], activity: x.activity ?? [], ticks: x.ticks ?? [] })
 const normReq = (x: Omit<Requirement, 'sessions'> & { sessions?: string[] | null }): Requirement => ({ ...x, sessions: x.sessions ?? [] })
@@ -122,6 +122,23 @@ export function useDecisions() {
     queryKey: ['decisions', 'all'],
     queryFn: () => unwrap(api.GET('/api/decisions')),
     select: (d) => d.decisions ?? [],
+  })
+}
+
+// 单条决策详情（R-432）：不受最近 500 条列表上限限制；列表里已有时先直接用，避免闪烁。
+export function useDecision(ref: string | null) {
+  const qc = useQueryClient()
+  return useQuery({
+    queryKey: ['decisions', 'detail', ref ?? ''],
+    queryFn: () => unwrap(api.GET('/api/decisions/{ref}', { params: { path: { ref: ref! } } })),
+    initialData: () => {
+      if (!ref) return undefined
+      const list = qc.getQueryData<{ decisions?: Decision[] | null }>(['decisions', 'all'])?.decisions
+      return list?.find((x) => x.code === ref || x.id === ref)
+    },
+    initialDataUpdatedAt: () => qc.getQueryState(['decisions', 'all'])?.dataUpdatedAt,
+    enabled: !!ref,
+    retry: false,
   })
 }
 

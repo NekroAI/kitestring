@@ -2,9 +2,10 @@ import { createContext, useContext, useMemo, useState, useSyncExternalStore, typ
 import { titleOf } from '../lib/waiting'
 import { useNavigate } from 'react-router'
 import { useDecisions, usePlans, useRequirements, useSecrets } from '../api/queries'
-import { PeekContext, SideReqContext, useNavReq, useOpenAsk, useOpenPlan } from '../app/nav'
+import { PeekContext, SideReqContext, useNavReq, useOpenAsk, useOpenDecision, useOpenPlan } from '../app/nav'
 import { t } from '../i18n'
 import { cx } from '../lib/util'
+import { buildDecWindow, isHistoricalDecRef, type DecWindow } from '../lib/refdec'
 import { Tip } from './base'
 
 // 印记（R-96）：形状只表示类型（需求 = 折角纸片、计划 = 一根线串起阶段、决策 = 菱形、会话 = 圆、项目 = 页签），
@@ -160,6 +161,8 @@ export type RefInfo = {
 }
 
 export const RefIndexContext = createContext<Map<string, RefInfo> | null>(null)
+// DecWindowContext（R-432）：/api/decisions 仅返回最近 500 条；满 500 条时，序号小于窗口下限的历史 D-x 仍识别为可点击印记，点开后经单条接口拉取。
+const DecWindowContext = createContext<DecWindow | null>(null)
 // DeadRefContext（R-281 访客页）：为真时，索引里没有的编号画成虚线框、不能点（不在分享里的内容只显示编号）。
 export const DeadRefContext = createContext(false)
 
@@ -169,7 +172,7 @@ export function RefIndexProvider({ children }: { children: ReactNode }) {
   const plans = usePlans()
   const decs = useDecisions()
   const secrets = useSecrets()
-  const index = useMemo(() => {
+  const { index, decWindow } = useMemo(() => {
     const m = new Map<string, RefInfo>()
     for (const r of reqs.data ?? [])
       m.set(r.code, {
@@ -195,9 +198,13 @@ export function RefIndexProvider({ children }: { children: ReactNode }) {
         project: d.project_name || undefined,
       })
     for (const x of secrets.data ?? []) if (x.code) m.set(x.code, { kind: 'secret', id: x.id, code: x.code, title: x.name, status: x.status, turn: false, project: x.project_names.join('、') || undefined })
-    return m
+    return { index: m, decWindow: buildDecWindow((decs.data ?? []).map((d) => d.code)) }
   }, [reqs.data, plans.data, decs.data, secrets.data])
-  return <RefIndexContext.Provider value={index}>{children}</RefIndexContext.Provider>
+  return (
+    <RefIndexContext.Provider value={index}>
+      <DecWindowContext.Provider value={decWindow}>{children}</DecWindowContext.Provider>
+    </RefIndexContext.Provider>
+  )
 }
 
 export function useRefInfo(code: string): RefInfo | undefined {
@@ -224,8 +231,8 @@ function useLit(code: string) {
   return useSyncExternalStore(subscribeLit, () => lit === code)
 }
 
-// useOpenRef：点哪个印记都落到同一个地方。在抽屉里（R-196）交给左边那张纸；否则需求开需求抽屉，计划开计划抽屉；
-// 待答的决策开审批抽屉；答过的决策没有自己的面板，落到它挂着的需求（或计划）上，都没有时回工作台。
+// useOpenRef：点哪个印记都落到同一个地方。在抽屉里（R-196）交给左边那张纸；否则需求开需求抽屉，计划开计划抽屉，
+// 待答的决策开审批抽屉，历史决策在右侧抽屉打开完整详情（R-432）。
 export function useOpenRef() {
   const peek = useContext(PeekContext)
   const side = useContext(SideReqContext)
@@ -242,6 +249,7 @@ export function useOpenRef() {
 export function useGoRef() {
   const openReq = useNavReq()
   const openPlan = useOpenPlan()
+  const openDecision = useOpenDecision()
   const nav = useNavigate()
   const openAsk = useOpenAsk()
   const index = useContext(RefIndexContext)
@@ -253,9 +261,9 @@ export function useGoRef() {
     const d = index?.get(code)
     // 还在等你答的决策点开审批抽屉（R-177）；挂在待验收需求上的，落到那件验收
     if (d?.status === 'pending') return openAsk(d.reqCode && index?.get(d.reqCode)?.status === 'review' ? `r:${d.reqCode}` : `d:${code}`, back)
-    if (d?.reqCode) openReq(d.reqCode, back)
-    else if (d?.planCode) openPlan(d.planCode, back)
-    else nav('/')
+    // 历史决策（含超出最近 500 条索引窗口的早期决策）统一在右侧抽屉打开详情（R-432）
+    if (kind === 'dec') return openDecision(code, back)
+    nav('/')
   }
 }
 
@@ -394,13 +402,16 @@ export function RefChip({ code, size = 'inline', status, title, suffix, hint, tu
 // 编号前后不能紧挨字母、数字或连字符（“R-95-D”这类子编号不识别）。
 export const refPattern = /(?<![A-Za-z0-9_-])([RPDS]-\d+)(?![A-Za-z0-9_-])/g
 
-// RefText：文本里认出的一个编号。索引里有这个对象才画成印记，否则原样输出（不误伤）。
+// RefText：文本里认出的一个编号。索引里有这个对象（或超出最近 500 条决策窗口的早期 D-x，R-432）画成印记，否则原样输出（不误伤）。
 // 文本里的编号都是在引用别的对象，默认显示短标题（R-151）。
 export function RefText({ code, label = 'title', flow }: { code: string; label?: 'code' | 'title'; flow?: boolean }) {
   const info = useRefInfo(code)
   const dead = useContext(DeadRefContext)
+  const decWindow = useContext(DecWindowContext)
   if (info) return <RefChip code={code} className="mx-0.5" label={label} flow={flow} />
-  return dead ? <DeadRef code={code} /> : <>{code}</>
+  if (dead) return <DeadRef code={code} />
+  if (isHistoricalDecRef(code, decWindow)) return <RefChip code={code} className="mx-0.5" label={label} flow={flow} />
+  return <>{code}</>
 }
 
 // DeadRef：不在分享里的编号，只显示编号，不能点开。

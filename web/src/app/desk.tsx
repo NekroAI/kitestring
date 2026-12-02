@@ -10,7 +10,7 @@ import { Skeleton, Tip } from '../ui/base'
 import { Item, List, useSettled } from '../ui/motion'
 import { spring } from '../ui/gesture'
 import { displayState } from '../ui/marks'
-import { Linkify, PlanGlyph, shortTitle } from '../ui/refmark'
+import { Linkify, PlanGlyph, shortTitle, useOpenRef } from '../ui/refmark'
 import type { ProjectGroup, useWorkbench } from './inbox'
 import { useOpenPlan } from './nav'
 import { needsApproval, passedWith, planState, StageRail } from './plans'
@@ -175,6 +175,7 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
     calc()
     return () => ro.disconnect()
   }, [box, fill])
+  const openRef = useOpenRef()
   const [mine, setMine] = useRecentMine()
   const { items: recent, loading } = useRecent(undefined, fill && fit ? fit : limit, mine)
   // 首次加载（数据陆续到齐、按栏高算出条数）这段时间里的出现不算进场（R-216）
@@ -182,8 +183,8 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
   return (
     <Panel title={t.desk.recentTitle} fill={fill} className={cx('flex min-h-0 flex-col', className)} right={showRecentFilter(recent.length, mine) && <RecentFilter mine={mine} onChange={setMine} />}>
       {recent.length ? (
-        <ul ref={setBox} className="desk-scroll relative -mr-2 min-h-0 flex-1 overflow-y-auto pr-2">
-          <span aria-hidden className="absolute top-2.5 bottom-2.5 left-[4px] w-px bg-line-strong" />
+        <ul ref={setBox} className="desk-scroll relative -ml-1.5 -mr-2 min-h-0 flex-1 overflow-y-auto pr-2">
+          <span aria-hidden className="absolute top-2.5 bottom-2.5 left-[10px] w-px bg-line-strong" />
           <AnimatePresence initial={false}>
             {recent.map((e) => (
               <motion.li
@@ -194,7 +195,25 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
                 exit={still ? undefined : { height: 0, opacity: 0, overflow: 'hidden' }}
                 transition={spring()}
               >
-                <div className="relative grid grid-cols-[9px_minmax(0,1fr)_auto] items-baseline gap-2.5 py-[5px] text-[12.5px] text-fg-2">
+                <div
+                  role={e.code ? 'button' : undefined}
+                  tabIndex={e.code ? 0 : undefined}
+                  onClick={e.code ? () => openRef(e.code) : undefined}
+                  onKeyDown={
+                    e.code
+                      ? (ev) => {
+                          if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) {
+                            ev.preventDefault()
+                            openRef(e.code)
+                          }
+                        }
+                      : undefined
+                  }
+                  className={cx(
+                    'relative grid grid-cols-[9px_minmax(0,1fr)_auto] items-baseline gap-2.5 rounded-lg px-1.5 py-[5px] text-[12.5px] text-fg-2 transition-colors outline-none',
+                    e.code && 'cursor-pointer hover:bg-hover/60 hover:text-fg focus-visible:bg-hover/60 focus-visible:text-fg',
+                  )}
+                >
                   <span className={cx('size-[9px] translate-y-px rounded-full bg-surface ring-2 ring-inset', ringOf[e.dot] ?? 'ring-line-strong')} />
                   {/* 窄栏里一句放不下时折成两行，印记随句子折行（R-296：会话动作的句子里印记在中间，单行时动词被截掉） */}
                   <p className="line-clamp-2 leading-snug">
