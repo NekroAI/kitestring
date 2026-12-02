@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerNote, currentPicks, hasStructuredPointsAnswer, isApprovalReject, isPointDeviated, normalizePointNotes, picksText, pointNoteAt } from './points.ts'
+import { answerNote, currentPicks, hasStructuredPointsAnswer, hasVisualOptions, isApprovalReject, isPointDeviated, normalizePointNotes, optionsGridClass, picksText, pointNoteAt } from './points.ts'
 
 const samplePoints = [
   {
@@ -103,4 +103,36 @@ test('picksText、pointNoteAt 与 hasStructuredPointsAnswer', () => {
   assert.equal(hasStructuredPointsAnswer({ points: samplePoints, choices: [0, 1] }), true)
   assert.equal(hasStructuredPointsAnswer({ approval: true, verdict: 'rejected', points: samplePoints }), true)
   assert.equal(hasStructuredPointsAnswer({ points: samplePoints }), false)
+})
+
+test('hasVisualOptions 与 optionsGridClass：纯文字单列、视觉最多 2 列、p.approval 双列、Options 块无图/有图', () => {
+  const plainItems = [
+    { label: 'A 退潮', desc: '整层遮罩从左往右退', recommended: true },
+    { label: 'B 底线', desc: '均匀半透明遮罩' },
+    { label: 'C 圆环', desc: '按钮里一圈倒计时圆环' },
+    { label: 'D 按钮即进度', desc: '卡片变灰、按钮底色从满到空' },
+  ]
+  const imgItems = [
+    { label: '方案 A', image: { id: 'img-1' } },
+    { label: '方案 B', desc: '无图混合项' },
+  ]
+  const protoItems = [
+    { label: '原型 A', prototype: { id: 'proto-1' } },
+    { label: '原型 B', prototype: { id: 'proto-2' } },
+  ]
+
+  // 1. 纯文字选项（points 非 approval 与 Options 块无图）：单列竖排
+  assert.equal(hasVisualOptions(null), false)
+  assert.equal(hasVisualOptions([]), false)
+  assert.equal(hasVisualOptions(plainItems), false)
+  assert.equal(optionsGridClass(plainItems), 'grid grid-cols-1 gap-1.5')
+
+  // 2. 视觉选项（含 image 或 prototype）：窄屏 1 列、宽容器最多 2 列
+  assert.equal(hasVisualOptions(imgItems), true)
+  assert.equal(hasVisualOptions(protoItems), true)
+  assert.equal(optionsGridClass(imgItems), 'grid grid-cols-1 gap-2 @md:grid-cols-2')
+  assert.equal(optionsGridClass(protoItems), 'grid grid-cols-1 gap-2 @md:grid-cols-2')
+
+  // 3. p.approval 批准/拒绝子点：保持双列不变
+  assert.equal(optionsGridClass(samplePoints[1].items, { approval: true }), 'grid grid-cols-2 gap-2')
 })

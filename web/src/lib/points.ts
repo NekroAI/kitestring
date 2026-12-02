@@ -6,6 +6,19 @@ export type PointItemLike = {
   desc?: string
   recommended?: boolean
   verdict?: string
+  image?: unknown
+  prototype?: unknown
+}
+
+// hasVisualOptions：选项组里是否包含带效果图或原型的视觉选项。
+export function hasVisualOptions(items?: readonly Pick<PointItemLike, 'image' | 'prototype'>[] | null): boolean {
+  return Boolean(items?.some((o) => Boolean(o.image || o.prototype)))
+}
+
+// optionsGridClass：决策子点与 options 表达块共用的排版类名（无视觉项单列竖排，有视觉项窄屏 1 列、宽容器最多 2 列，批准/拒绝保持双列）。
+export function optionsGridClass(items?: readonly Pick<PointItemLike, 'image' | 'prototype'>[] | null, opts?: { approval?: boolean }): string {
+  if (opts?.approval) return 'grid grid-cols-2 gap-2'
+  return hasVisualOptions(items) ? 'grid grid-cols-1 gap-2 @md:grid-cols-2' : 'grid grid-cols-1 gap-1.5'
 }
 
 export type PointBlockLike = {

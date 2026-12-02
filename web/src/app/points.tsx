@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, MessageSquarePlus, X } from 'lucide-react'
 import type { BlockItem, Decision } from '../api/client'
 import { t } from '../i18n'
-import { currentPicks as currentPicksLib, isApprovalReject, isPointDeviated, pickedOf, picksText as picksTextLib, pointNoteAt } from '../lib/points'
+import { currentPicks as currentPicksLib, hasVisualOptions, isApprovalReject, isPointDeviated, optionsGridClass, pickedOf, picksText as picksTextLib, pointNoteAt } from '../lib/points'
 import { cx } from '../lib/util'
 import { recOf } from '../lib/waiting'
 import { ThumbImg, ZoomButton } from '../ui/attach'
@@ -69,8 +69,10 @@ export function Points({
         const noteOpen = Boolean(openNotes[i]) || hasNote
         const rejected = isApprovalReject(p, picks[i] ?? -1)
         const deviated = isPointDeviated(p, picks[i] ?? -1)
+        const items = p.items ?? []
+        const visual = !p.approval && hasVisualOptions(items)
         return (
-          <fieldset key={p.id || i} className="m-0 grid min-w-0 gap-2 rounded-xl border border-line bg-surface-2 p-3 sm:p-3.5">
+          <fieldset key={p.id || i} className="m-0 grid min-w-0 gap-2 rounded-xl border border-line bg-surface-2 p-3 @container sm:p-3.5">
             <legend className="sr-only">{p.title ?? ''}</legend>
             <div className="flex min-w-0 items-start justify-between gap-2">
               <div className="min-w-0 flex-1 space-y-1">
@@ -108,8 +110,8 @@ export function Points({
             </div>
 
             {p.approval ? (
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={p.title}>
-                {(p.items ?? []).map((o, k) => {
+              <div className={optionsGridClass(items, { approval: true })} role="radiogroup" aria-label={p.title}>
+                {items.map((o, k) => {
                   const on = picks[i] === k
                   const isReject = o.verdict === 'rejected' || (o.verdict !== 'approved' && k === 1)
                   return (
@@ -142,8 +144,8 @@ export function Points({
                 })}
               </div>
             ) : (
-              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={p.title}>
-                {(p.items ?? []).map((o, k) => {
+              <div className={optionsGridClass(items)} role="radiogroup" aria-label={p.title}>
+                {items.map((o, k) => {
                   const on = picks[i] === k
                   return (
                     <div
@@ -155,8 +157,14 @@ export function Points({
                       onClick={() => !disabled && onPick(i, k)}
                       onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), !disabled && onPick(i, k))}
                       className={cx(
-                        'group/pt relative grid min-w-0 flex-[1_1_180px] cursor-pointer content-start gap-0.5 overflow-hidden rounded-[10px] border bg-surface px-3 py-2.5 text-left transition-[border,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-                        on ? 'border-accent shadow-[inset_0_0_0_1px_var(--accent)]' : 'border-line-strong hover:border-fg-3/50',
+                        'group/pt relative grid min-w-0 cursor-pointer content-start gap-0.5 overflow-hidden rounded-xl border px-3 py-2.5 text-left transition-[background,border,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                        visual
+                          ? on
+                            ? 'border-accent bg-surface shadow-xs ring-2 ring-accent/30'
+                            : 'border-line bg-surface hover:border-line-strong hover:shadow-xs'
+                          : on
+                            ? 'border-accent bg-accent-soft text-fg shadow-xs'
+                            : 'border-line bg-surface hover:border-line-strong hover:bg-hover',
                       )}
                     >
                       {o.prototype ? (
@@ -171,15 +179,15 @@ export function Points({
                           </span>
                         </div>
                       )}
-                      <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-fg">
-                        <span className={cx('flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors', on ? 'border-accent bg-accent' : 'border-line-strong')}>
+                      <span className="flex min-w-0 items-start gap-2 text-sm font-semibold text-fg">
+                        <span className={cx('mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors', on ? 'border-accent bg-accent' : 'border-line-strong')}>
                           {on && <span className="size-1.5 rounded-full bg-accent-fg" />}
                         </span>
                         <span className="min-w-0 break-words">{o.label}</span>
-                        {o.recommended && <span className="shrink-0 rounded bg-run-soft px-1.5 py-px text-[11px] font-bold text-run">{t.blocks.recommended}</span>}
+                        {o.recommended && <span className="mt-0.5 shrink-0 rounded bg-run-soft px-1.5 py-px text-[11px] font-bold text-run">{t.blocks.recommended}</span>}
                       </span>
                       {o.desc && (
-                        <span className="pl-5.5 text-[13px] break-words text-fg-3">
+                        <span className="pl-6 text-[13px] leading-relaxed break-words text-fg-3">
                           <Linkify text={o.desc} />
                         </span>
                       )}

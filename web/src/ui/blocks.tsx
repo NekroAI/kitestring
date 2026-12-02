@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
 import { Maximize2 } from 'lucide-react'
 import type { Block, BlockItem } from '../api/client'
 import { t } from '../i18n'
+import { hasVisualOptions, optionsGridClass } from '../lib/points'
 import { cx } from '../lib/util'
 import { fileUrl, ThumbImg, isVideo, Lightbox, ZoomButton, type FileRef, type ViewShot } from './attach'
 import { BoxLayer, BoxLegend, BoxToggle, shotTitle } from './shots'
@@ -233,23 +234,27 @@ export function Scope({ items }: { items: BlockItem[] }) {
 }
 
 // Options：决策的选项（只读展示：标出推荐、可附效果图）。可点选的多点决策在决策卡里做（R-112）。
+// 无图片项时单列多行竖排，含图片项时最多 2 列响应式网格（窄屏 1 列），与决策选项排版保持一致。
 export function Options({ items }: { items: BlockItem[] }) {
+  const visual = hasVisualOptions(items)
   return (
-    <div className="flex flex-wrap gap-2">
-      {items.map((o, k) => (
-        <div key={k} className={cx('grid min-w-0 flex-[1_1_200px] content-start gap-1.5 rounded-[10px] border bg-surface px-3 py-2.5', o.recommended ? 'border-run/50' : 'border-line-strong')}>
-          {o.image && <Media f={o.image} className="max-h-48 object-cover object-top" />}
-          <span className="flex items-center gap-1.5 text-sm font-semibold text-fg">
-            <span className="min-w-0 break-words">{o.label}</span>
-            {o.recommended && <span className="shrink-0 rounded px-1.5 py-px text-[11px] font-bold text-run bg-run-soft">{t.blocks.recommended}</span>}
-          </span>
-          {o.desc && (
-            <span className="text-[13px] break-words text-fg-3">
-              <Linkify text={o.desc} />
+    <div className={cx(visual && '@container')}>
+      <div className={optionsGridClass(items)}>
+        {items.map((o, k) => (
+          <div key={k} className={cx('grid min-w-0 content-start gap-1.5 rounded-xl border bg-surface px-3 py-2.5', o.recommended ? 'border-run/50' : 'border-line-strong')}>
+            {o.image && <Media f={o.image} className="max-h-48 object-cover object-top" />}
+            <span className="flex min-w-0 items-start gap-1.5 text-sm font-semibold text-fg">
+              <span className="min-w-0 break-words">{o.label}</span>
+              {o.recommended && <span className="mt-0.5 shrink-0 rounded bg-run-soft px-1.5 py-px text-[11px] font-bold text-run">{t.blocks.recommended}</span>}
             </span>
-          )}
-        </div>
-      ))}
+            {o.desc && (
+              <span className="text-[13px] leading-relaxed break-words text-fg-3">
+                <Linkify text={o.desc} />
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
