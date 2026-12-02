@@ -81,7 +81,7 @@ func (h *Hub) aiOnPrompt(key, prompt string) {
 	}
 	text, err := summary.Chat(h.aiCtx(ctx, aiTitle), s.Summary, titlePrompt, prompt, 40)
 	if err != nil {
-		h.log.Warn("生成会话标题失败", "session", key, "err", err)
+		h.log.Warn("生成会话标题失败", "session", key, "err", h.redactText(err.Error(), nil))
 		return
 	}
 	if t := summary.Clean(titleNoise.Replace(text), 20); t != "" {
@@ -125,7 +125,7 @@ func (h *Hub) aiOnStop(key, prompt, reply string) {
 	user := fmt.Sprintf("最后一条指令：\n%s\n\n助手最后回复：\n%s", prompt, reply)
 	var out struct{ Summary, Title, Done string }
 	if err := summary.ChatJSON(h.aiCtx(ctx, aiTurn), s.Summary, system, user, 600, &out); err != nil {
-		h.log.Warn("生成会话摘要失败", "session", key, "err", err)
+		h.log.Warn("生成会话摘要失败", "session", key, "err", h.redactText(err.Error(), nil))
 		return
 	}
 	a := store.SessionAI{Summary: summary.Clean(out.Summary, 80), Title: summary.Clean(titleNoise.Replace(out.Title), 20), DigestDone: summary.Clean(out.Done, 80)}
@@ -158,7 +158,7 @@ func (h *Hub) aiOnDecision(d store.Decision) {
 	}
 	text, err := summary.Chat(h.aiCtx(ctx, aiDecisionTitle), s.Summary, decisionTitlePrompt, d.Question, 40)
 	if err != nil {
-		h.log.Warn("生成决策短标题失败", "decision", d.Code, "err", err)
+		h.log.Warn("生成决策短标题失败", "decision", d.Code, "err", h.redactText(err.Error(), nil))
 		return
 	}
 	if t := summary.Clean(titleNoise.Replace(text), 24); t != "" && store.TitleKeepsMeaning(t, d.Question) {

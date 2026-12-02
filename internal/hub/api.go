@@ -1205,10 +1205,11 @@ func (h *Hub) registerWeb(api huma.API) {
 		func(ctx context.Context, _ *empty) (*settingsOut, error) { return h.settingsView(ctx) })
 	huma.Register(api, huma.Operation{OperationID: "update-settings", Method: http.MethodPut, Path: "/api/settings", Tags: tag("settings")},
 		func(ctx context.Context, in *settingsIn) (*settingsOut, error) {
-			cur, err := h.Settings(ctx)
+			ls, err := h.loadSettings(ctx)
 			if err != nil {
 				return nil, err
 			}
+			cur := ls.settings
 			b := in.Body
 			cur.PublicURL = strings.TrimSuffix(strings.TrimSpace(b.PublicURL), "/")
 			if b.AccelURL != nil {
@@ -1221,8 +1222,11 @@ func (h *Hub) registerWeb(api huma.API) {
 			cur.AI = b.AI
 			cur.Summary.BaseURL = strings.TrimSpace(b.SummaryBase)
 			cur.Summary.Model = strings.TrimSpace(b.SummaryModel)
-			if b.SummaryKey != "" {
-				cur.Summary.APIKey = b.SummaryKey
+			preserveRaw := ""
+			if key := strings.TrimSpace(b.SummaryKey); key != "" {
+				cur.Summary.APIKey = key
+			} else if ls.status == summaryKeyUnreadable {
+				preserveRaw = ls.rawKey
 			}
 			cur.NotifyDefault = b.NotifyDefault
 			cur.Upload = UploadLimits{ImageMB: b.ImageMB, VideoMB: b.VideoMB, FileMB: b.FileMB, PrototypeMB: b.PrototypeMB, GLBMB: b.GLBMB}
@@ -1238,7 +1242,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
 			cur.ContextRelayByTool = ctxRelay
-			if err := h.SaveSettings(ctx, cur); err != nil {
+			if err := h.saveSettings(ctx, cur, preserveRaw); err != nil {
 				return nil, err
 			}
 			return h.settingsView(ctx)
@@ -1259,10 +1263,14 @@ func (h *Hub) registerWeb(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "test-summary", Method: http.MethodPost, Path: "/api/settings/test-summary", Tags: tag("settings"),
 		Summary: "用一段固定的示例对话调用摘要模型，验证配置是否可用"},
 		func(ctx context.Context, _ *empty) (*summaryTestOut, error) {
-			s, err := h.Settings(ctx)
+			ls, err := h.loadSettings(ctx)
 			if err != nil {
 				return nil, err
 			}
+			if ls.status == summaryKeyUnreadable {
+				return nil, huma.Error422UnprocessableEntity("摘要模型 API Key 无法解密：主密钥文件缺失或已更换，请在设置页重新填写并保存")
+			}
+			s := ls.settings
 			out := &summaryTestOut{}
 			out.Body.SamplePrompt = summarySamplePrompt
 			out.Body.SampleReply = summarySampleReply
@@ -1270,7 +1278,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			text, err := summary.Generate(h.aiCtx(ctx, aiTest), s.Summary, summarySamplePrompt, summarySampleReply)
 			out.Body.LatencyMS = time.Since(start).Milliseconds()
 			if err != nil {
-				return nil, huma.Error502BadGateway(err.Error())
+				return nil, huma.Error502BadGateway(h.redactText(err.Error(), nil))
 			}
 			out.Body.Summary = text
 			return out, nil

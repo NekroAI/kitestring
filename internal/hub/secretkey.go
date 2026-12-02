@@ -33,8 +33,10 @@ import (
 // 主密钥文件丢失或被换掉后旧值解不开，取用时说明原因，到网页上替换值即可恢复。
 
 const (
-	secretKeyFile  = "secret.key"
-	secretCipherV1 = "v1:"
+	secretKeyFile   = "secret.key"
+	secretCipherV1  = "v1:"
+	summaryKeyAAD   = "hub_settings:summary_api_key"
+	summaryKeyField = "api_key"
 )
 
 // vault 管主密钥和已解密值的缓存（脱敏用）。
@@ -191,7 +193,50 @@ func (h *Hub) openSecret(id, sealed string) (map[string]string, error) {
 	return vals, nil
 }
 
-// refreshRedactor 重新解密全部凭据，重建脱敏器。凭据新建、替换值、授权申请后调用；解不开的跳过并记日志。
+// sealSummaryKey 把 hub_settings 中的摘要模型 API Key 用 secret.key + 固定 AAD 加密成 v1: 密文（R-439）。
+func (h *Hub) sealSummaryKey(plain string) (string, error) {
+	if plain == "" {
+		return "", nil
+	}
+	return h.sealSecret(summaryKeyAAD, map[string]string{summaryKeyField: plain})
+}
+
+// openSummaryKey 解密 hub_settings 中的摘要模型 API Key（R-439）。
+// 非 v1: 前缀的旧明文直接返回并标 legacy=true 以便启动或保存时迁移；v1: 密文解不开或结构损坏时返回错误。
+func (h *Hub) openSummaryKey(raw string) (plain string, legacy bool, err error) {
+	if raw == "" {
+		return "", false, nil
+	}
+	if !strings.HasPrefix(raw, secretCipherV1) {
+		return raw, true, nil
+	}
+	vals, err := h.openSecret(summaryKeyAAD, raw)
+	if err != nil {
+		return "", false, err
+	}
+	v, ok := vals[summaryKeyField]
+	if !ok {
+		return "", false, errSecretUnreadable
+	}
+	return v, false, nil
+}
+
+// summaryKeyForRedactor 读取当前生效的摘要模型 API Key 供全局脱敏器使用（R-439）；
+// 兼容尚未迁移的旧明文，解不开或读取失败时记日志并返回空串（不中断其它凭据脱敏）。
+func (h *Hub) summaryKeyForRedactor(ctx context.Context) string {
+	ls, err := h.loadSettings(ctx)
+	if err != nil {
+		h.log.Warn("读取摘要模型配置失败，摘要 API Key 不参与脱敏", "err", err)
+		return ""
+	}
+	if ls.status == summaryKeyUnreadable {
+		h.log.Warn("摘要模型 API Key 无法解密，不参与脱敏", "err", ls.keyErr)
+		return ""
+	}
+	return ls.settings.Summary.APIKey
+}
+
+// refreshRedactor 重新解密全部凭据与摘要模型 API Key，重建脱敏器。凭据或设置变更时调用；解不开的跳过并记日志。
 func (h *Hub) refreshRedactor(ctx context.Context) {
 	list, err := h.store.ListSecrets(ctx)
 	if err != nil {
@@ -214,6 +259,9 @@ func (h *Hub) refreshRedactor(ctx context.Context) {
 			h.log.Warn("凭据替换掉的旧值无法解密，不参与脱敏", "secret", x.Name, "err", err)
 		}
 		known = append(known, old...)
+	}
+	if key := h.summaryKeyForRedactor(ctx); key != "" {
+		known = append(known, key)
 	}
 	r := newRedactor(known)
 	h.vault.mu.Lock()

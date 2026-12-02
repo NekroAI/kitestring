@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -218,28 +219,96 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 	return h
 }
 
-// Settings 读取配置。
-func (h *Hub) Settings(ctx context.Context) (Settings, error) {
-	var s Settings
-	raw, err := h.store.GetSetting(ctx, settingsKey)
-	if err != nil || raw == "" {
-		return s, err
-	}
-	err = json.Unmarshal([]byte(raw), &s)
-	// 迁移：旧版“在 Hub 上生成摘要”等价于只开启会话摘要；“在各设备上生成”已移除。
-	if s.SummaryMode == "hub" && !s.AI.any() {
-		s.AI.Summary = true
-	}
-	s.SummaryMode = ""
-	return s, err
+type summaryKeyStatus int
+
+const (
+	summaryKeyEmpty summaryKeyStatus = iota
+	summaryKeyOK
+	summaryKeyLegacy     // 旧版明文，读取兼容并在启动/保存时迁移为 v1: 密文
+	summaryKeyUnreadable // v1: 密文解不开（主密钥丢失/更换或密文损坏）
+)
+
+type loadedSettings struct {
+	settings Settings
+	rawKey   string // settings 表中原始的 summary.api_key
+	status   summaryKeyStatus
+	keyErr   error
 }
 
-// SaveSettings 保存配置并把设备相关部分下发给在线 daemon。
+// loadSettings 读取配置并解密 summary.api_key，同时返回原始状态供迁移与接口层判定（R-439）。
+func (h *Hub) loadSettings(ctx context.Context) (loadedSettings, error) {
+	var ls loadedSettings
+	raw, err := h.store.GetSetting(ctx, settingsKey)
+	if err != nil || raw == "" {
+		return ls, err
+	}
+	if err := json.Unmarshal([]byte(raw), &ls.settings); err != nil {
+		return ls, err
+	}
+	// 迁移：旧版“在 Hub 上生成摘要”等价于只开启会话摘要；“在各设备上生成”已移除。
+	if ls.settings.SummaryMode == "hub" && !ls.settings.AI.any() {
+		ls.settings.AI.Summary = true
+	}
+	ls.settings.SummaryMode = ""
+	ls.rawKey = ls.settings.Summary.APIKey
+	if ls.rawKey == "" {
+		ls.status = summaryKeyEmpty
+		return ls, nil
+	}
+	plain, legacy, keyErr := h.openSummaryKey(ls.rawKey)
+	if keyErr != nil {
+		ls.settings.Summary.APIKey = ""
+		ls.status = summaryKeyUnreadable
+		ls.keyErr = keyErr
+		return ls, nil
+	}
+	ls.settings.Summary.APIKey = plain
+	if legacy {
+		ls.status = summaryKeyLegacy
+	} else {
+		ls.status = summaryKeyOK
+	}
+	return ls, nil
+}
+
+// Settings 读取配置（summary.api_key 已解密；旧明文兼容可用；密文无法解密时清空该字段并记告警，不影响其它设置读写）。
+func (h *Hub) Settings(ctx context.Context) (Settings, error) {
+	ls, err := h.loadSettings(ctx)
+	if err != nil {
+		return ls.settings, err
+	}
+	if ls.status == summaryKeyUnreadable {
+		h.log.Warn("摘要模型 API Key 无法解密，请在设置页重新填写", "err", ls.keyErr)
+	}
+	return ls.settings, nil
+}
+
+// SaveSettings 保存配置（summary.api_key 加密落库并刷新全局脱敏器）并把设备相关部分下发给在线 daemon。
 func (h *Hub) SaveSettings(ctx context.Context, s Settings) error {
-	b, _ := json.Marshal(s)
+	return h.saveSettings(ctx, s, "")
+}
+
+// saveSettings 保存配置；preserveRaw 仅在原密文无法解密且本次未改 Key 时由 PUT /api/settings 传入，避免改其它设置破坏已存密文。
+func (h *Hub) saveSettings(ctx context.Context, s Settings, preserveRaw string) error {
+	stored := s
+	switch {
+	case stored.Summary.APIKey != "":
+		sealed, err := h.sealSummaryKey(stored.Summary.APIKey)
+		if err != nil {
+			return err
+		}
+		stored.Summary.APIKey = sealed
+	case preserveRaw != "" && strings.HasPrefix(preserveRaw, secretCipherV1):
+		stored.Summary.APIKey = preserveRaw
+	}
+	b, err := json.Marshal(stored)
+	if err != nil {
+		return err
+	}
 	if err := h.store.SetSetting(ctx, settingsKey, string(b)); err != nil {
 		return err
 	}
+	h.refreshRedactor(ctx)
 	cfg := h.deviceConfig(s)
 	h.mu.Lock()
 	for _, c := range h.conns {
@@ -247,6 +316,31 @@ func (h *Hub) SaveSettings(ctx context.Context, s Settings) error {
 	}
 	h.mu.Unlock()
 	return nil
+}
+
+// migrateSummaryKey 启动时把旧版明文存储的 summary.api_key 迁移为 secret.key 密文，并压缩数据库页清理旧明文残留（R-439）。
+func (h *Hub) migrateSummaryKey(ctx context.Context) {
+	ls, err := h.loadSettings(ctx)
+	if err != nil {
+		h.log.Warn("检查摘要模型配置失败", "err", err)
+		return
+	}
+	switch ls.status {
+	case summaryKeyLegacy:
+		if err := h.saveSettings(ctx, ls.settings, ""); err != nil {
+			h.log.Warn("迁移摘要模型 API Key 为密文失败", "err", err)
+			return
+		}
+		if _, err := h.store.DB().ExecContext(ctx, `VACUUM`); err != nil {
+			h.log.Warn("迁移摘要模型 API Key 后清理数据库空闲页失败", "err", err)
+		}
+		if _, err := h.store.DB().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+			h.log.Warn("迁移摘要模型 API Key 后同步 WAL 失败", "err", err)
+		}
+		h.log.Info("已将旧版明文摘要模型 API Key 迁移为加密存储")
+	case summaryKeyUnreadable:
+		h.log.Warn("摘要模型 API Key 无法解密，请在设置页重新填写", "err", ls.keyErr)
+	}
 }
 
 func (h *Hub) deviceConfig(s Settings) protocol.DeviceConfig {
@@ -276,6 +370,7 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	} else if len(keys) > 0 {
 		h.log.Info("已清理历史泄露子任务空壳", "count", len(keys))
 	}
+	h.migrateSummaryKey(ctx) // R-439：旧版明文摘要模型 API Key 迁移为 secret.key 密文
 	// 启动时所有设备视为离线，但给与运行中断线相同的宽限期：daemon 很快重连时会话状态保持不变。
 	devs, err := h.store.ListDevices(ctx)
 	if err != nil {
