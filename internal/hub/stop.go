@@ -231,6 +231,9 @@ func (h *Hub) stoppedOffline(ctx context.Context, x store.Session) {
 	h.pushDecisions(ctx, x.DeviceID) // 之后只排队：撤下还没送达的其他消息
 	h.sessionChanged(x.Key)
 	h.broker.publish("sessions")
+	if x.ProjectID != "" && x.Role != roles.PM {
+		h.syncPMIdleWait(ctx, x.ProjectID, now)
+	}
 	h.announceStopped(ctx, x)
 }
 

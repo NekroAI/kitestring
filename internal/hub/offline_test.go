@@ -203,3 +203,202 @@ func TestIdleOfflineLiteAndPlainSemantics(t *testing.T) {
 		t.Fatalf("用户发消息后应解除空等下线并清空空等起点：offline=%v idle=%v", after.OfflineAt, after.IdleWaitSince)
 	}
 }
+
+func TestPMIdleOfflineExemptWhileDelegatedInProgress(t *testing.T) {
+	e := newShareEnv(t)
+	ctx := context.Background()
+	dev, err := e.st.CreateDevice(ctx, "dev-r447", "hash-r447")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projID, err := e.st.ResolveProject(ctx, dev.ID, "/tmp/demo-r447", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	save := func(key, role, state string, parked bool) {
+		t.Helper()
+		if err := e.st.SaveSession(ctx, store.Session{
+			Key: key, Tool: protocol.ToolClaude, SessionID: key, DeviceID: dev.ID, ProjectID: projID,
+			State: state, Parked: parked, StartedAt: now, LastActiveAt: now, StateSince: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if role != "" {
+			if _, err := e.st.SetRole(ctx, key, role); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	save("claude:r447-pm", roles.PM, store.StateParked, true)
+	save("claude:r447-dev", roles.Dev, store.StateRunning, false)
+	save("claude:r447-aide", roles.Aide, store.StateParked, true)
+
+	// 创建两条由开发会话处理中的需求（in_progress）
+	r1, err := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: projID, Title: "开发中的卡 1", Status: store.ReqInProgress, Priority: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: projID, Title: "开发中的卡 2", Status: store.ReqInProgress, Priority: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.LinkSession(ctx, r1.ID, "claude:r447-dev"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.LinkSession(ctx, r2.ID, "claude:r447-dev"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 开发在做需求期间，主调度挂 ks wait 不累计空等起点
+	pm, _ := e.st.GetSession(ctx, "claude:r447-pm")
+	e.h.trackIdleWait(ctx, nil, pm, protocol.Event{Name: protocol.EventWait, Time: now})
+	if pmAfter, _ := e.st.GetSession(ctx, "claude:r447-pm"); pmAfter.IdleWaitSince != nil {
+		t.Fatalf("名下有开发进行中需求时，主调度挂 ks wait 不应记录空等起点：%v", pmAfter.IdleWaitSince)
+	}
+
+	// 2. 即使开发做卡超过 4 小时门槛（人工回拨 idle_wait_since 模拟），主调度仍不下线且清除空等起点
+	if err := e.st.ResetIdleWait(ctx, "claude:r447-pm", now.Add(-6*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	pm, _ = e.st.GetSession(ctx, "claude:r447-pm")
+	if _, _, ok := e.h.idleState(ctx, pm, now); ok {
+		t.Fatal("开发做进行中需求期间，主调度 idleState 应返回 ok=false")
+	}
+	wcStart, err := e.h.checkWait(ctx, "claude:r447-pm", "", false)
+	if err != nil || wcStart.IdleLeft != "" || wcStart.Offline {
+		t.Fatalf("开发做进行中需求期间，主调度 checkWait 不应返回 IdleLeft 或 Offline：%+v err=%v", wcStart, err)
+	}
+	if err := e.st.ResetIdleWait(ctx, "claude:r447-pm", now.Add(-6*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	wcTimeout, err := e.h.checkWait(ctx, "claude:r447-pm", "", true)
+	if err != nil || wcTimeout.Offline || wcTimeout.Retired {
+		t.Fatalf("开发做卡超过门槛时，主调度不应空等下线：%+v err=%v", wcTimeout, err)
+	}
+	if pmAfter, _ := e.st.GetSession(ctx, "claude:r447-pm"); pmAfter.OfflineAt != nil || pmAfter.IdleWaitSince != nil {
+		t.Fatalf("主调度不应下线且空等起点应已清空：offline=%v idle=%v", pmAfter.OfflineAt, pmAfter.IdleWaitSince)
+	}
+
+	// 3. 不影响其他角色（主助理 / 开发）正常的空等下线逻辑
+	aide, _ := e.st.GetSession(ctx, "claude:r447-aide")
+	if _, _, ok := e.h.idleState(ctx, aide, now); !ok {
+		t.Fatal("R-447 豁免不应影响主助理正常的空等下线判定")
+	}
+	devSess, _ := e.st.GetSession(ctx, "claude:r447-dev")
+	if _, _, ok := e.h.idleState(ctx, devSess, now); !ok {
+		t.Fatal("R-447 豁免不应影响开发会话正常的空等下线判定")
+	}
+
+	// 4. R-1 交回待验收后，因为还有 R-2 进行中，主调度仍不累计空等
+	if _, err := e.st.SetRequirementStatus(ctx, r1.ID, store.ReqReview); err != nil {
+		t.Fatal(err)
+	}
+	e.h.syncPMIdleWait(ctx, projID, now.Add(time.Minute))
+	if pmAfter, _ := e.st.GetSession(ctx, "claude:r447-pm"); pmAfter.IdleWaitSince != nil {
+		t.Fatalf("仍有 R-2 进行中时，主调度不应开始累计空等：%v", pmAfter.IdleWaitSince)
+	}
+
+	// 5. R-2 搁置后，所有进行中需求都已交回或搁置，主调度照常开始累计空等并在满门槛后下线
+	if _, err := e.st.SetRequirementStatus(ctx, r2.ID, store.ReqShelved); err != nil {
+		t.Fatal(err)
+	}
+	e.h.syncPMIdleWait(ctx, projID, now.Add(2*time.Minute))
+	pmAfter, _ := e.st.GetSession(ctx, "claude:r447-pm")
+	if pmAfter.IdleWaitSince == nil {
+		t.Fatal("需求全部交回或搁置后，待命中的主调度应立即开始累计空等")
+	}
+	if _, _, ok := e.h.idleState(ctx, pmAfter, now.Add(3*time.Minute)); !ok {
+		t.Fatal("需求全部交回或搁置后，主调度 idleState 应恢复为 ok=true")
+	}
+	if err := e.st.ResetIdleWait(ctx, "claude:r447-pm", now.Add(-5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	wcDone, err := e.h.checkWait(ctx, "claude:r447-pm", "", true)
+	if err != nil || !wcDone.Offline || !wcDone.Retired {
+		t.Fatalf("需求全部交回或搁置且空等满门槛后，主调度应照常下线：%+v err=%v", wcDone, err)
+	}
+}
+
+func TestPMIdleOfflineDelegatedEdgeCases(t *testing.T) {
+	e := newShareEnv(t)
+	ctx := context.Background()
+	dev, err := e.st.CreateDevice(ctx, "dev-r447-edge", "hash-r447-edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj1, err := e.st.ResolveProject(ctx, dev.ID, "/tmp/demo-r447-p1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj2, err := e.st.ResolveProject(ctx, dev.ID, "/tmp/demo-r447-p2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	save := func(key, projectID, role, state string, parked bool) {
+		t.Helper()
+		if err := e.st.SaveSession(ctx, store.Session{
+			Key: key, Tool: protocol.ToolClaude, SessionID: key, DeviceID: dev.ID, ProjectID: projectID,
+			State: state, Parked: parked, StartedAt: now, LastActiveAt: now, StateSince: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if role != "" {
+			if _, err := e.st.SetRole(ctx, key, role); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	save("claude:edge-pm", proj1, roles.PM, store.StateParked, true)
+	save("claude:edge-aide", proj1, roles.Aide, store.StateParked, true)
+	save("claude:edge-ended-dev", proj1, roles.Dev, store.StateEnded, false)
+	save("claude:edge-other-dev", proj2, roles.Dev, store.StateRunning, false)
+	save("claude:edge-live-dev", proj1, roles.Dev, store.StateRunning, false)
+
+	// 1. 仅有主助理（创建/放行留下的关联）和主调度自己关联的 in_progress 需求，不算别的会话在做
+	rSelf, _ := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: proj1, Title: "主调度自做", Status: store.ReqInProgress})
+	_ = e.st.LinkSession(ctx, rSelf.ID, "claude:edge-aide")
+	_ = e.st.LinkSession(ctx, rSelf.ID, "claude:edge-pm")
+
+	// 2. 关联已结束开发会话的 in_progress 需求，不算活跃会话在做
+	rEnded, _ := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: proj1, Title: "旧开发已退出", Status: store.ReqInProgress})
+	_ = e.st.LinkSession(ctx, rEnded.ID, "claude:edge-ended-dev")
+
+	// 3. 别的项目的 in_progress 需求，不影响本项目主调度
+	rOther, _ := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: proj2, Title: "他项目需求", Status: store.ReqInProgress})
+	_ = e.st.LinkSession(ctx, rOther.ID, "claude:edge-other-dev")
+
+	// 4. 受阻 / 待开始 / 待验收需求即使关联活跃开发，也不算进行中
+	for _, st := range []string{store.ReqReady, store.ReqBlocked, store.ReqReview} {
+		r, _ := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: proj1, Title: "非进行中-" + st, Status: st})
+		_ = e.st.LinkSession(ctx, r.ID, "claude:edge-live-dev")
+	}
+
+	pm, _ := e.st.GetSession(ctx, "claude:edge-pm")
+	if e.h.pmHasDelegatedInProgress(ctx, pm) {
+		t.Fatal("以上边界情形均不应豁免主调度空等下线")
+	}
+
+	// 5. 当主调度已累计空等，活跃开发把一条需求改为进行中并关联后，立即清空主调度空等起点
+	if err := e.st.MarkIdleWait(ctx, "claude:edge-pm", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	rActive, _ := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: proj1, Title: "开发接手", Status: store.ReqReady})
+	_ = e.st.LinkSession(ctx, rActive.ID, "claude:edge-live-dev")
+	if _, err := e.st.SetRequirementStatus(ctx, rActive.ID, store.ReqInProgress); err != nil {
+		t.Fatal(err)
+	}
+	e.h.syncPMIdleWait(ctx, proj1, now)
+	if pmNow, _ := e.st.GetSession(ctx, "claude:edge-pm"); pmNow.IdleWaitSince != nil {
+		t.Fatalf("开发开工后应立即清除主调度已有空等起点：%v", pmNow.IdleWaitSince)
+	}
+	// 开发会话结束后（SessionEnd），不再有活跃会话处理，主调度恢复累计空等
+	devEnded, _ := e.st.GetSession(ctx, "claude:edge-live-dev")
+	devEnded.State = store.StateEnded
+	_ = e.st.SaveSession(ctx, devEnded)
+	e.h.trackIdleWait(ctx, nil, devEnded, protocol.Event{Name: "SessionEnd", Time: now.Add(time.Minute)})
+	if pmNow, _ := e.st.GetSession(ctx, "claude:edge-pm"); pmNow.IdleWaitSince == nil {
+		t.Fatal("开发会话退出后，待命中的主调度应恢复累计空等")
+	}
+}

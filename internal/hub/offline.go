@@ -21,7 +21,8 @@ import (
 //   - 挂上 ks wait 时没有起点就记下（一段空等开始）；
 //   - ks wait 被要动手的事唤醒（delivered）、你在终端发消息时清除；
 //   - 上一个 ks wait 还挂着就又挂了一个（被子任务交回等唤醒、干了活再挂）时从这次重新算；
-//   - 手上有在跑的子任务时不算空等（主调度在等子任务交回）。
+//   - 手上有在跑的子任务时不算空等（主调度在等子任务交回）；
+//   - 主调度名下还有别的活跃会话在做的进行中需求（没到待验收）时不算空等，不累计空等（R-447）。
 // 只告知的消息（fyi、settings 等）不唤醒，也就不打断空等。
 
 // idleSlack：判断累计空等是否到点时的余量。最后一次等待按剩余时长截短，醒来时差几秒也算到点。
@@ -47,8 +48,18 @@ func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store
 	if next.OfflineAt != nil || next.KeepOnlineActive(ev.Time) {
 		return
 	}
+	// 协作会话结束时，同步本项目主调度的空等起点（R-447）
+	if ev.Name == "SessionEnd" && next.ProjectID != "" && next.Role != roles.PM {
+		h.syncPMIdleWait(ctx, next.ProjectID, ev.Time)
+		return
+	}
 	var err error
 	switch {
+	case ev.Name == protocol.EventWait && h.pmHasDelegatedInProgress(ctx, next):
+		// 主调度名下还有别的会话在做的进行中需求：不累计空等，若此前已有起点则清零（R-447）
+		if next.IdleWaitSince != nil {
+			err = h.store.ResetIdleWait(ctx, next.Key, time.Time{})
+		}
 	case ev.Name == protocol.EventWait && prev != nil && prev.Parked:
 		err = h.store.ResetIdleWait(ctx, next.Key, ev.Time) // 上一个等待没结束就又挂上：中间被别的事唤醒干过活
 	case ev.Name == protocol.EventWait:
@@ -62,7 +73,7 @@ func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store
 	}
 }
 
-// idleState 算出会话现在的累计空等时长和下线时长；不适用（后台任务、DSH、已下线/停下/退场、锁定在线、有在跑的子任务）时 ok 为假。
+// idleState 算出会话现在的累计空等时长和下线时长；不适用（后台任务、DSH、已下线/停下/退场、锁定在线、有在跑的子任务、主调度名下有别的会话在做进行中需求）时 ok 为假。
 func (h *Hub) idleState(ctx context.Context, x store.Session, now time.Time) (idle, limit time.Duration, ok bool) {
 	if x.Background || x.Tool == protocol.ToolDSH || x.OfflineAt != nil || x.StoppedAt != nil || x.RetiredAt != nil || x.KeepOnlineActive(now) {
 		return 0, 0, false
@@ -71,10 +82,109 @@ func (h *Hub) idleState(ctx context.Context, x store.Session, now time.Time) (id
 	if len(liveAgents(x)) > 0 {
 		return 0, limit, false
 	}
+	if h.pmHasDelegatedInProgress(ctx, x) {
+		return 0, limit, false
+	}
 	if x.IdleWaitSince != nil {
 		idle = max(now.Sub(*x.IdleWaitSince), 0)
 	}
 	return idle, limit, true
+}
+
+// pmHasDelegatedInProgress 判断主调度名下是否还有别的活跃会话在做的进行中需求（R-447）：
+// 仅对主调度生效；只认本项目 status = in_progress（不含待验收 / 已完成 / 已搁置 / 受阻）且有除主调度外的
+// 活跃会话在处理的需求。主助理 / 顾问 / 评审仅因创建或放行而关联的不算，除非被显式指派（KindAssign）。
+func (h *Hub) pmHasDelegatedInProgress(ctx context.Context, x store.Session) bool {
+	if x.Role != roles.PM || x.ProjectID == "" {
+		return false
+	}
+	reqs, err := h.store.ListRequirements(ctx, x.ProjectID, []string{store.ReqInProgress})
+	if err != nil || len(reqs) == 0 {
+		return false
+	}
+	keySet := map[string]bool{}
+	var otherKeys []string
+	for _, r := range reqs {
+		for _, sk := range r.Sessions {
+			if sk == "" || sk == x.Key || keySet[sk] {
+				continue
+			}
+			keySet[sk] = true
+			otherKeys = append(otherKeys, sk)
+		}
+	}
+	if len(otherKeys) == 0 {
+		return false
+	}
+	sessions, err := h.store.GetSessions(ctx, otherKeys)
+	if err != nil {
+		return false
+	}
+	for _, r := range reqs {
+		var judging []string
+		for _, sk := range r.Sessions {
+			if sk == "" || sk == x.Key {
+				continue
+			}
+			s := sessions[sk]
+			if s == nil || !presenceOnline(*s) {
+				continue
+			}
+			switch s.Role {
+			case roles.Dev, roles.Lite, "":
+				return true
+			case roles.Aide, roles.Advisor, roles.Reviewer:
+				judging = append(judging, sk)
+			}
+		}
+		if len(judging) > 0 {
+			full, err := h.store.GetRequirement(ctx, r.ID)
+			if err != nil {
+				continue
+			}
+			for _, d := range full.Feedback { // 时间倒序，看最近一次显式指派
+				if d.Kind == store.KindAssign {
+					for _, sk := range judging {
+						if d.SessionKey == sk {
+							return true
+						}
+					}
+					break
+				}
+			}
+		}
+	}
+	return false
+}
+
+// syncPMIdleWait 在需求进入/离开进行中或协作会话状态变化时，同步本项目主调度的空等起点（R-447）：
+//   - 还有别的活跃会话在做的进行中需求时，清除主调度空等起点（不累计空等）；
+//   - 这些需求都交回、搁置或不再有活跃会话处理后，若主调度正挂着 ks wait 且尚未开始计时，照常开始累计。
+func (h *Hub) syncPMIdleWait(ctx context.Context, projectID string, now time.Time) {
+	if projectID == "" {
+		return
+	}
+	pmKey := h.liveRole(ctx, projectID, roles.PM)
+	if pmKey == "" {
+		return
+	}
+	pm, err := h.store.GetSession(ctx, pmKey)
+	if err != nil || pm.Background || pm.Tool == protocol.ToolDSH || pm.OfflineAt != nil || pm.StoppedAt != nil || pm.RetiredAt != nil || pm.KeepOnlineActive(now) {
+		return
+	}
+	if h.pmHasDelegatedInProgress(ctx, pm) {
+		if pm.IdleWaitSince != nil {
+			if err := h.store.ResetIdleWait(ctx, pm.Key, time.Time{}); err != nil {
+				h.log.Warn("清除主调度空等起点失败", "err", err, "session", pm.Key)
+			}
+		}
+		return
+	}
+	if pm.Parked && pm.IdleWaitSince == nil && len(liveAgents(pm)) == 0 {
+		if err := h.store.MarkIdleWait(ctx, pm.Key, now); err != nil {
+			h.log.Warn("恢复主调度空等起点失败", "err", err, "session", pm.Key)
+		}
+	}
 }
 
 // goOffline 记下会话空等下线：身份不再下发给 daemon（Stop hook 不拦），有身份会话同时告诉另一位常驻成员一声（只告知）。
@@ -91,6 +201,9 @@ func (h *Hub) goOffline(ctx context.Context, x store.Session, idle time.Duration
 	h.pushRoles(ctx, x.DeviceID)
 	h.sessionChanged(x.Key)
 	h.broker.publish("sessions")
+	if x.ProjectID != "" && x.Role != roles.PM {
+		h.syncPMIdleWait(ctx, x.ProjectID, now)
+	}
 	// 只告知另一位常驻成员及本项目其他在线会话（R-319）；轻接入 / 无身份不发团队动态
 	if roles.Member(x.Role) && x.ProjectID != "" {
 		to := h.liveRoleExcept(ctx, x.ProjectID, roles.PM, x.Key)

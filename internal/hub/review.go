@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -147,6 +148,7 @@ func (h *Hub) review(ctx context.Context, items []reviewItem) (*reviewOut, error
 			if r, err = h.store.SetRequirementStatus(store.WithActor(ctx, store.Actor{Via: "revise"}), r.ID, store.ReqInProgress); err != nil {
 				return nil, apiErr(err)
 			}
+			h.syncPMIdleWait(ctx, r.ProjectID, time.Now())
 			h.reopenStage(ctx, before, r.Status)
 			d, err := h.store.CreateDecision(ctx, store.Decision{
 				Kind: store.KindFeedback, SessionKey: h.feedbackTarget(ctx, r), ProjectID: r.ProjectID, RequirementID: r.ID,

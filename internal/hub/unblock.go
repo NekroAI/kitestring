@@ -86,6 +86,9 @@ func (h *Hub) unblock(ctx context.Context, r store.Requirement, code string) {
 		h.log.Warn("自动解除受阻失败", "err", err, "req", r.Code)
 		return
 	}
+	if nr.Status == store.ReqInProgress {
+		h.syncPMIdleWait(ctx, nr.ProjectID, time.Now())
+	}
 	h.refreshDelivered(ctx, nr)
 	h.broker.publish("requirements", "sessions", "plans", "decisions")
 	// 通知设为受阻的会话；它已不在线时告诉关联的在线会话和指派的 PM

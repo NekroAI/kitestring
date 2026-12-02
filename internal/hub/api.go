@@ -1144,6 +1144,9 @@ func (h *Hub) registerWeb(api huma.API) {
 			h.broker.publish("requirements", "sessions", "plans")
 			h.kick(ctx, r.ID)
 			if r.Status != cur.Status {
+				if cur.Status == store.ReqInProgress || r.Status == store.ReqInProgress {
+					h.syncPMIdleWait(ctx, r.ProjectID, time.Now())
+				}
 				h.refreshDelivered(ctx, r)
 				var told []string
 				if r.Status == store.ReqDraft && cur.Release != nil {
@@ -1176,6 +1179,9 @@ func (h *Hub) registerWeb(api huma.API) {
 			if err := h.store.DeleteRequirement(ctx, cur.ID); err != nil {
 				return nil, apiErr(err)
 			}
+			if cur.Status == store.ReqInProgress {
+				h.syncPMIdleWait(ctx, cur.ProjectID, time.Now())
+			}
 			h.broker.publish("requirements", "sessions")
 			return ok(), nil
 		})
@@ -1198,6 +1204,9 @@ func (h *Hub) registerWeb(api huma.API) {
 			}
 			if err != nil {
 				return nil, apiErr(err)
+			}
+			if r.Status == store.ReqInProgress {
+				h.syncPMIdleWait(ctx, r.ProjectID, time.Now())
 			}
 			h.broker.publish("requirements", "sessions")
 			if !in.Body.Unlink {
@@ -1538,6 +1547,9 @@ func (h *Hub) registerAgent(api huma.API) {
 			}
 			if in.Body.SessionKey != "" {
 				_ = h.store.LinkSession(ctx, r.ID, in.Body.SessionKey)
+			}
+			if before.Status == store.ReqInProgress || r.Status == store.ReqInProgress {
+				h.syncPMIdleWait(ctx, r.ProjectID, time.Now())
 			}
 			h.refreshDelivered(ctx, r)
 			h.broker.publish("requirements", "sessions", "plans")
@@ -1925,6 +1937,9 @@ func (h *Hub) registerAgent(api huma.API) {
 			h.broker.publish("requirements", "sessions")
 			out.Body.Requirement, err = h.store.GetRequirement(ctx, r.ID)
 			if err == nil {
+				if r.Status == store.ReqInProgress || out.Body.Requirement.Status == store.ReqInProgress {
+					h.syncPMIdleWait(ctx, out.Body.Requirement.ProjectID, time.Now())
+				}
 				h.reqStatusEvent(ctx, out.Body.Requirement, r.Status, x.Key) // 开始做（待开始 → 进行中）也告诉订阅者（R-249 P4）
 			}
 			return out, apiErr(err)

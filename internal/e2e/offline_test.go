@@ -492,3 +492,96 @@ func TestIdleOfflineLiteAndKeepOnline(t *testing.T) {
 		t.Fatalf("激活后挂 ks wait 应照常收到新消息：%+v %v", res, err)
 	}
 }
+
+// R-447：主调度派给开发会话的需求还在进行中时，主调度挂 ks wait 不累计空等、做卡超过门槛也不下线；
+// 需求交回待验收或搁置后，照常开始累计空等并在满门槛后下线。
+func TestPMIdleOfflineWithActiveDevReq(t *testing.T) {
+	e := setup(t)
+	cwd, _ := os.Getwd()
+	c := client.New(30 * time.Second)
+	ctx := context.Background()
+
+	for _, sid := range []string{"pm-wait", "dev-work"} {
+		hook(t, "claude", map[string]any{"session_id": sid, "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线", "prompt_id": "p0"})
+	}
+	e.waitFor("会话入库", func() bool {
+		return e.session("claude:pm-wait").ProjectID != "" && e.session("claude:dev-work").ProjectID != ""
+	})
+	for _, kr := range [][2]string{{"claude:pm-wait", "pm"}, {"claude:dev-work", "dev"}} {
+		if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": kr[0], "role": kr[1]}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 由用户创建待开始需求，主调度指派给开发并由开发置为进行中
+	pid := e.session("claude:pm-wait").ProjectID
+	var req store.Requirement
+	e.call("POST", "/api/requirements", map[string]any{
+		"project_id": pid, "title": "通宵长卡", "status": "ready", "priority": "P1",
+	}, &req)
+	if err := c.Do(ctx, "POST", "/agent/requirements/"+req.Code+"/assign", map[string]any{
+		"session_key": "claude:pm-wait", "to": "claude:dev-work",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(ctx, "POST", "/agent/requirements/"+req.Code+"/status", map[string]any{
+		"session_key": "claude:dev-work", "status": "in_progress",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 先消费掉开发上线通知，再挂起短等待：开发做卡期间超时后不累计空等，超过门槛也不下线
+	var shortRes daemon.WaitResult
+	for i := 0; i < 5; i++ {
+		if err := c.Do(ctx, "GET", "/wait?session_key=claude:pm-wait&timeout=300ms", nil, &shortRes); err != nil {
+			t.Fatal(err)
+		}
+		if shortRes.Reason == "timeout" {
+			break
+		}
+	}
+	if shortRes.Reason != "timeout" {
+		t.Fatalf("主调度短等待应超时：%+v", shortRes)
+	}
+	flushed()
+	if e.session("claude:pm-wait").IdleWaitSince != nil {
+		t.Fatal("开发在做需求期间，主调度挂 ks wait 不应累计空等起点")
+	}
+	if err := e.store.ResetIdleWait(ctx, "claude:pm-wait", time.Now().Add(-5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var out waitCheckOut
+	if err := c.Do(ctx, "GET", "/wait/check?session_key=claude:pm-wait&after=timeout", nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Offline || out.Retired || e.session("claude:pm-wait").OfflineAt != nil {
+		t.Fatalf("开发做卡超过门槛时，主调度不应下线：%+v", out)
+	}
+
+	// 2. 开发交回待验收后，主调度照常开始累计空等并在满门槛后下线
+	if err := c.Do(ctx, "POST", "/agent/requirements/"+req.Code+"/status", map[string]any{
+		"session_key": "claude:dev-work", "status": "review",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// 先消费掉交验收唤醒通知，再重新挂起待命
+	var wakeRes daemon.WaitResult
+	if err := c.Do(ctx, "GET", "/wait?session_key=claude:pm-wait&timeout=5s", nil, &wakeRes); err != nil || wakeRes.Reason != "delivered" {
+		t.Fatalf("开发交验收应唤醒主调度：%+v %v", wakeRes, err)
+	}
+	flushed()
+	if err := c.Do(ctx, "GET", "/wait?session_key=claude:pm-wait&timeout=300ms", nil, &shortRes); err != nil || shortRes.Reason != "timeout" {
+		t.Fatalf("交回后主调度重新挂起短等待应超时：%+v %v", shortRes, err)
+	}
+	flushed()
+	e.waitFor("需求交回后主调度开始累计空等", func() bool { return e.session("claude:pm-wait").IdleWaitSince != nil })
+	if err := e.store.ResetIdleWait(ctx, "claude:pm-wait", time.Now().Add(-5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(ctx, "GET", "/wait/check?session_key=claude:pm-wait&after=timeout", nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.Offline || !out.Retired || e.session("claude:pm-wait").OfflineAt == nil {
+		t.Fatalf("需求交回且空等满门槛后，主调度应照常下线：%+v", out)
+	}
+}
