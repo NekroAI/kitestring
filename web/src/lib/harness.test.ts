@@ -14,12 +14,15 @@ import {
   isHarnessId,
   mergeCacheHolds,
   mergeContextRelayPatch,
+  mergeIdleOfflinePatch,
   mergeWaitMaxPatch,
   parseStrictInt,
   serverContextRelayOf,
+  serverIdleOfflineOf,
   serverWaitMaxOf,
   validateCacheHold,
   validateContextRelay,
+  validateIdleOffline,
   validateWaitMax,
 } from './harness.ts'
 
@@ -30,21 +33,25 @@ test('内置 Harness 列表与能力矩阵符合规格', () => {
   const claude = harnessSpecOf('claude')!
   assert.equal(claude.capabilities.waitMode, 'background')
   assert.deepEqual(claude.capabilities.waitMax, { def: 55, min: 5, max: 720 })
+  assert.deepEqual(claude.capabilities.idleOffline, { def: 240, min: 60, max: 1440 })
   assert.equal(claude.capabilities.cacheHold.hasNativeTier, true)
 
   const codex = harnessSpecOf('codex')!
   assert.equal(codex.capabilities.waitMode, 'foreground')
   assert.deepEqual(codex.capabilities.waitMax, { def: 480, min: 5, max: 1440 })
+  assert.deepEqual(codex.capabilities.idleOffline, { def: 240, min: 60, max: 1440 })
   assert.equal(codex.capabilities.cacheHold.hasNativeTier, false)
 
   const agy = harnessSpecOf('agy')!
   assert.equal(agy.capabilities.waitMode, 'background')
   assert.deepEqual(agy.capabilities.waitMax, { def: 480, min: 5, max: 1440 })
+  assert.deepEqual(agy.capabilities.idleOffline, { def: 240, min: 60, max: 1440 })
   assert.equal(agy.capabilities.cacheHold.hasNativeTier, false)
 
   const dsh = harnessSpecOf('dsh')!
   assert.equal(dsh.capabilities.waitMode, 'auto')
   assert.equal(dsh.capabilities.waitMax, null)
+  assert.equal(dsh.capabilities.idleOffline, null)
   assert.equal(dsh.capabilities.cacheHold.hasNativeTier, false)
 
   assert.equal(isHarnessId('claude'), true)
@@ -173,4 +180,41 @@ test('上下文分级换班阈值：默认值、严格递增校验、合并与�
   assert.equal(isContextRelayDirty({ enabled: true, warn: '240000', advise: '300000', limit: '400000' }, server), false)
   assert.equal(isContextRelayDirty({ enabled: false, warn: '240000', advise: '300000', limit: '400000' }, server), true)
   assert.equal(isContextRelayDirty({ enabled: true, warn: '250000', advise: '300000', limit: '400000' }, server), true)
+})
+
+test('空等下线按工具默认值、范围校验、合并与脏检测（R-436）', () => {
+  const agy = harnessSpecOf('agy')!
+  const dsh = harnessSpecOf('dsh')!
+
+  assert.equal(serverIdleOfflineOf(agy, undefined), 240)
+  assert.equal(serverIdleOfflineOf(agy, { agy: 120 }), 120)
+  assert.equal(serverIdleOfflineOf(agy, { agy: 0 }), 240)
+  assert.equal(serverIdleOfflineOf(dsh, { dsh: 120 }), undefined)
+
+  assert.deepEqual(validateIdleOffline(agy, '60'), { ok: true, value: 60 })
+  assert.deepEqual(validateIdleOffline(agy, '1440'), { ok: true, value: 1440 })
+  assert.deepEqual(validateIdleOffline(agy, '59'), { ok: false, min: 60, max: 1440 })
+  assert.deepEqual(validateIdleOffline(agy, '1441'), { ok: false, min: 60, max: 1440 })
+  assert.deepEqual(validateIdleOffline(agy, ''), { ok: false, min: 60, max: 1440 })
+  assert.equal(validateIdleOffline(dsh, '240'), null)
+
+  assert.deepEqual(mergeIdleOfflinePatch({ claude: 180, codex: 300, agy: 240 }, 'agy', 120), {
+    claude: 180,
+    codex: 300,
+    agy: 120,
+  })
+  assert.deepEqual(mergeIdleOfflinePatch(undefined, 'claude', 180), {
+    claude: 180,
+    codex: 240,
+    agy: 240,
+  })
+
+  assert.equal(
+    isHarnessCardDirty(agy, { waitMax: '480', idleOffline: '240', cacheHold: '' }, { waitMax: 480, idleOffline: 240, cacheHold: undefined }),
+    false,
+  )
+  assert.equal(
+    isHarnessCardDirty(agy, { waitMax: '480', idleOffline: '180', cacheHold: '' }, { waitMax: 480, idleOffline: 240, cacheHold: undefined }),
+    true,
+  )
 })

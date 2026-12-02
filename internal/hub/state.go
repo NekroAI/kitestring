@@ -219,8 +219,8 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 			x.State, x.StateDetail = store.StateParked, ""
 			break
 		}
-		if x.OfflineAt != nil && roles.Member(x.Role) || x.StoppedAt != nil {
-			// 空等交接下线（R-272）或用户让它停下（R-291）后结束这一轮：不是在等你回复，记为空闲、不推送
+		if x.OfflineAt != nil || x.StoppedAt != nil {
+			// 空等下线（R-272、R-436）或用户让它停下（R-291）后结束这一轮：不是在等你回复，记为空闲、不推送
 			x.State, x.StateDetail, x.WaitKind = store.StateIdle, "", ""
 			break
 		}

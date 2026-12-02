@@ -95,6 +95,7 @@ function useSaveSettings() {
             dev_request_minutes: patch.dev_request_minutes ?? s.dev_request_minutes,
             compact_tokens: patch.compact_tokens ?? s.compact_tokens,
             wait_max_by_tool: patch.wait_max_by_tool ?? s.wait_max_by_tool,
+            idle_offline_by_tool: patch.idle_offline_by_tool ?? s.idle_offline_by_tool,
           },
         }),
       )

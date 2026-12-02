@@ -10,7 +10,7 @@ import { displayState } from '../ui/marks'
 import { ReqGlyph } from '../ui/refmark'
 import { useActions, useBusy } from './actions'
 import { useAssign } from './assign'
-import { offlineOf } from './compact'
+import { isMemberRole, offlineOf } from './compact'
 import { DraftField, DraftHint, useDraft } from './draft'
 
 // canMessage：会话面板上能不能直接给它发一句话——没结束、没被接任卸任的会话都能发；
@@ -20,7 +20,7 @@ export const canMessage = (s: Session) => s.state !== 'ended' && !s.retired_at
 // sendHint：输入框里写的「发出后会怎样」，按会话现在的状态（只认记录：待命 / 在跑 / 已下线）。
 export function sendHint(s: Session): string {
   if (!canMessage(s)) return t.turns.phEnded
-  if (offlineOf(s)) return t.turns.phOffline
+  if (offlineOf(s)) return isMemberRole(s.role) ? t.turns.phOffline : t.turns.phOfflinePlain
   const ds = displayState(s)
   if (ds === 'parked') return t.turns.phParked
   if (ds === 'running' || ds === 'background' || ds === 'waiting_approval' || ds === 'waiting_answer') return t.turns.phBusy

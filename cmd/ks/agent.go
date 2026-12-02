@@ -922,7 +922,8 @@ func runWait(args []string) error {
 	return nil
 }
 
-// waitTimeoutMessage 构造 ks wait 超时后的提示：优先处理锁定在线（R-421），否则沿用常驻 / 轻接入 / 普通会话逻辑。
+// waitTimeoutMessage 构造 ks wait 超时后的提示：优先处理锁定在线（R-421、D-5932），
+// 否则统一复查空等下线（R-272、R-436，覆盖常驻 / 轻接入 / 无身份），未满门槛时沿用各身份逻辑。
 func waitTimeoutMessage(res daemon.WaitResult, fallbackTool, waited string, now time.Time, offlineHint func() string) string {
 	resTool, _, _ := strings.Cut(res.Session, ":")
 	if resTool == "" {
@@ -940,13 +941,13 @@ func waitTimeoutMessage(res daemon.WaitResult, fallbackTool, waited string, now 
 		}
 		return fmt.Sprintf("[Kitestring] 等了 %s，用户没有新的答复。本会话已锁定在线至 %s：请重新%s继续待命，不要结束本轮。\n", waited, untilStr, how)
 	}
-	if res.Resident {
-		// 空等累计到点（R-272）：Hub 记为下线，给出写交接下线的指示，不再续等
-		if offlineHint != nil {
-			if hint := offlineHint(); hint != "" {
-				return hint
-			}
+	// 空等累计到点（R-272、R-436）：所有非锁定在线会话统一复查，到点由 Hub 记为下线并返回对应下线指示
+	if offlineHint != nil {
+		if hint := offlineHint(); hint != "" {
+			return hint
 		}
+	}
+	if res.Resident {
 		return fmt.Sprintf("[Kitestring] 等了 %s，用户没有新的答复。你需要常驻在线：重新运行 ks wait 继续待命%s。\n", waited, map[bool]string{true: "", false: "（在后台运行）"}[codex])
 	}
 	if res.Lite {

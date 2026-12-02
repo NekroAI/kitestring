@@ -14,7 +14,7 @@ import { displayState, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions } from './actions'
 import { CtxRing, ctxLoad } from './assign'
-import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, keepOnlineActive, offlineOf, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
 import { RelayResumeGuide, relayStatusTone, type CommsRelay } from './CommsDrawer'
 import { canMessage, MessageBox } from './messageBox'
 import { PeekScope, RefPeek, usePeek } from './peek'
@@ -35,7 +35,7 @@ const offlineHanded = (s: Session, hs: Handoff[]) => hs.some((h) => h.from_sessi
 // stateLine：头部那一行状态——「待命 · 在等纸鸢的消息，最多等到 17:26」。只认记录（状态、ks wait 截止、下线时间）。
 function stateLine(s: Session, hs: Handoff[], now: number): { dot: string; label: string; detail: string } {
   const off = offlineOf(s)
-  if (off) return { dot: 'ended', label: t.turns.st.offline, detail: offlineHanded(s, hs) ? t.turns.offlineHanded(hm(off)) : t.turns.offlineBare(hm(off)) }
+  if (off) return { dot: 'ended', label: t.turns.st.offline, detail: isMemberRole(s.role) && offlineHanded(s, hs) ? t.turns.offlineHanded(hm(off)) : t.turns.offlineBare(hm(off)) }
   if (stoppingOf(s)) return { dot: displayState(s), label: t.turns.st.stopping, detail: t.stop.stoppingDetail }
   if (s.retired_at) return { dot: 'ended', label: t.turns.st.retired, detail: t.turns.retiredBy }
   const ds = displayState(s)

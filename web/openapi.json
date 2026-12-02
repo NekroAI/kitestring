@@ -11028,10 +11028,10 @@
             "type": "boolean"
           },
           "idle_offline_minutes": {
-            "description": "空等下线时长的分钟数（60～1440，默认 240）",
+            "description": "空等下线时长项目级覆盖（分钟，60～1440；0 表示清空覆盖并沿用全局按工具默认，默认 240）",
             "format": "int64",
             "maximum": 1440,
-            "minimum": 60,
+            "minimum": 0,
             "type": "integer"
           },
           "model_policy": {
@@ -14389,6 +14389,14 @@
             "minimum": 0,
             "type": "integer"
           },
+          "idle_offline_by_tool": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "按工具设置的全局默认空等下线时长（分钟，R-436）：0 或未填保持当前/默认；范围 claude / codex / agy 均为 60～1440",
+            "type": "object"
+          },
           "notify_default": {
             "$ref": "#/components/schemas/NotifyConfig"
           },
@@ -14492,6 +14500,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "idle_offline_by_tool": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "按工具设置的全局默认空等下线时长（分钟，R-436）：claude / codex / agy 均支持 60～1440，默认 240；项目可单独覆盖",
+            "type": "object"
+          },
           "notify_default": {
             "$ref": "#/components/schemas/NotifyConfig"
           },
@@ -14572,6 +14588,7 @@
           "dev_request_minutes",
           "compact_tokens",
           "wait_max_by_tool",
+          "idle_offline_by_tool",
           "context_relay_by_tool",
           "tell_coalesce_seconds"
         ],
@@ -18074,7 +18091,7 @@
             "type": "string"
           },
           "idle_left": {
-            "description": "常驻会话离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点",
+            "description": "离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点",
             "type": "string"
           },
           "items": {
@@ -18096,7 +18113,7 @@
             "type": "string"
           },
           "offline": {
-            "description": "空等累计到了项目设置的时长：已记为下线，hint 是写交接下线的指示，不再等待",
+            "description": "空等累计到了配置的时长：已记为下线，hint 是下线指示，不再等待",
             "type": "boolean"
           },
           "pending": {

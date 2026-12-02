@@ -183,8 +183,14 @@ func projectSettingsChanges(before, after store.Project) []string {
 	if before.StartNudgeLimit() != after.StartNudgeLimit() {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「指派后未开始处理」从 %d 分钟改为 %d 分钟。指派送达后这么久没开始处理，纸鸢再提醒接收方一次；再过同样时长仍没开始，进用户的「待处理」。", before.Name, int(before.StartNudgeLimit()/time.Minute), int(after.StartNudgeLimit()/time.Minute)))
 	}
-	if before.IdleOfflineLimit() != after.IdleOfflineLimit() {
-		out = append(out, fmt.Sprintf("用户把项目 %s 的「空等下线时长」从 %s 改为 %s。常驻会话连续待命累计超过这个时长，恢复时写交接后下线。", before.Name, humanMinutes(before.IdleOfflineLimit()), humanMinutes(after.IdleOfflineLimit())))
+	if before.IdleOfflineMinutes != after.IdleOfflineMinutes {
+		fmtIdle := func(m int) string {
+			if m <= 0 {
+				return "沿用全局默认（按工具设置，默认 4 小时）"
+			}
+			return humanMinutes(time.Duration(m) * time.Minute)
+		}
+		out = append(out, fmt.Sprintf("用户把项目 %s 的「空等下线时长」从 %s 改为 %s。会话连续待命累计超过这个时长后自动下线（有身份会话写交接后下线）。", before.Name, fmtIdle(before.IdleOfflineMinutes), fmtIdle(after.IdleOfflineMinutes)))
 	}
 	if before.DevIdleLimit() != after.DevIdleLimit() {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「开发待命超时」从 %d 分钟改为 %d 分钟。开发会话待命超过这个时长、又没有指派的需求时，纸鸢提示结束，不再送订阅事件。", before.Name, int(before.DevIdleLimit()/time.Minute), int(after.DevIdleLimit()/time.Minute)))

@@ -10,11 +10,12 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
-// 空等下线（R-272）：单次待命时长由 Hub 全局设置按工具配置（R-419）。
-// 常驻会话（主调度 / 主助理 / 开发）连续空等累计超过项目设置的时长（默认 4 小时）后，在那次 ks wait 超时醒来时
-// 纸鸢叫它写交接（handoff_write）、下线：不再挂 ks wait，Stop hook 不拦（身份不再下发给 daemon），订阅事件不再送。
-// 身份保留：点名给它的消息（团队消息、答复、指派）照常入队；你回来后在项目目录运行 ks takeover <身份> 开新会话，
-// 新会话接任时拿到交接和接手概览，积压的消息转给新会话。
+// 空等下线（R-272、R-436）：单次待命时长由 Hub 全局设置按工具配置（R-419），空等下线时长按
+// 「项目级覆盖 > 全局按工具默认（默认 4 小时）」分层配置，覆盖常驻身份、轻接入（lite）与无身份会话（DSH 除外）。
+// 锁定在线（KeepOnlineActive，D-5932）仍豁免空等下线。
+// 连续空等累计超过阈值后，在那次 ks wait 超时醒来时：
+//   - 有身份会话（Member）：纸鸢叫它写交接（handoff_write）并下线，不再挂 ks wait，Stop hook 不拦；点名给它的消息照常入队，新会话 ks takeover <身份> 接任时转交。
+//   - 轻接入 / 无身份会话：不再要求 handoff_write，提示停止挂 ks wait 并直接结束本轮下线（有未完工作可按需 ks relay）；下线期间的消息照常入队，待下次激活或接班时送达。
 //
 // 「连续空等」的起点记在 sessions.idle_wait_since：
 //   - 挂上 ks wait 时没有起点就记下（一段空等开始）；
@@ -26,9 +27,24 @@ import (
 // idleSlack：判断累计空等是否到点时的余量。最后一次等待按剩余时长截短，醒来时差几秒也算到点。
 const idleSlack = time.Minute
 
-// trackIdleWait 按事件更新常驻会话的空等起点。prev 是事件前的会话（可能为空），next 是事件后的。
+// trackIdleWait 按事件更新会话的空等起点；用户在终端重新发消息给空等下线的会话时清除下线标记恢复在线（R-436）。
+// prev 是事件前的会话（可能为空），next 是事件后的。
 func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store.Session, ev protocol.Event) {
-	if !roles.Resident(next.Role) || next.ProjectID == "" || next.Tool == protocol.ToolDSH || next.OfflineAt != nil || next.StoppedAt != nil || next.KeepOnlineActive(ev.Time) {
+	if next.Background || next.Tool == protocol.ToolDSH || next.StoppedAt != nil || next.RetiredAt != nil {
+		return
+	}
+	// 空等下线的会话收到用户主动发的新消息：解除下线状态、重推身份并清零空等起点（R-436）
+	if ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto && next.OfflineAt != nil {
+		if changed, err := h.store.SetOffline(ctx, next.Key, nil); err != nil {
+			h.log.Warn("清除会话空等下线状态失败", "err", err, "session", next.Key)
+		} else if changed {
+			h.pushRoles(ctx, next.DeviceID)
+			h.sessionChanged(next.Key)
+			h.broker.publish("sessions")
+		}
+		return
+	}
+	if next.OfflineAt != nil || next.KeepOnlineActive(ev.Time) {
 		return
 	}
 	var err error
@@ -46,15 +62,12 @@ func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store
 	}
 }
 
-// idleState 算出会话现在的累计空等时长和下线时长；不适用（非常驻、没项目、DSH、有在跑的子任务）时 ok 为假。
+// idleState 算出会话现在的累计空等时长和下线时长；不适用（后台任务、DSH、已下线/停下/退场、锁定在线、有在跑的子任务）时 ok 为假。
 func (h *Hub) idleState(ctx context.Context, x store.Session, now time.Time) (idle, limit time.Duration, ok bool) {
-	if !roles.Resident(x.Role) || x.ProjectID == "" || x.Tool == protocol.ToolDSH || x.KeepOnlineActive(now) {
+	if x.Background || x.Tool == protocol.ToolDSH || x.OfflineAt != nil || x.StoppedAt != nil || x.RetiredAt != nil || x.KeepOnlineActive(now) {
 		return 0, 0, false
 	}
-	limit = store.IdleOfflineDefault
-	if p, err := h.store.GetProject(ctx, x.ProjectID); err == nil {
-		limit = p.IdleOfflineLimit()
-	}
+	limit = h.idleOfflineFor(ctx, x.Tool, x.ProjectID)
 	if len(liveAgents(x)) > 0 {
 		return 0, limit, false
 	}
@@ -64,7 +77,7 @@ func (h *Hub) idleState(ctx context.Context, x store.Session, now time.Time) (id
 	return idle, limit, true
 }
 
-// goOffline 记下会话空等下线：身份不再下发给 daemon（Stop hook 不拦），告诉另一位常驻成员一声（只告知）。
+// goOffline 记下会话空等下线：身份不再下发给 daemon（Stop hook 不拦），有身份会话同时告诉另一位常驻成员一声（只告知）。
 func (h *Hub) goOffline(ctx context.Context, x store.Session, idle time.Duration, now time.Time) {
 	changed, err := h.store.SetOffline(ctx, x.Key, &now)
 	if err != nil {
@@ -74,29 +87,33 @@ func (h *Hub) goOffline(ctx context.Context, x store.Session, idle time.Duration
 	if !changed {
 		return
 	}
-	h.log.Info("常驻会话空等到时，交接下线", "session", x.Key, "idle", idle.String())
+	h.log.Info("会话空等到时，自动下线", "session", x.Key, "role", x.Role, "tool", x.Tool, "idle", idle.String())
 	h.pushRoles(ctx, x.DeviceID)
 	h.sessionChanged(x.Key)
 	h.broker.publish("sessions")
-	// 只告知另一位常驻成员：主助理 / 开发下线告诉主调度，主调度下线告诉主助理
-	to := h.liveRoleExcept(ctx, x.ProjectID, roles.PM, x.Key)
-	if x.Role == roles.PM {
-		to = h.liveRoleExcept(ctx, x.ProjectID, roles.Aide, x.Key)
-	}
-	// 本项目其他在线会话也收到同一条（R-319）；都是只告知，不唤醒
-	if roles.Member(x.Role) {
+	// 只告知另一位常驻成员及本项目其他在线会话（R-319）；轻接入 / 无身份不发团队动态
+	if roles.Member(x.Role) && x.ProjectID != "" {
+		to := h.liveRoleExcept(ctx, x.ProjectID, roles.PM, x.Key)
+		if x.Role == roles.PM {
+			to = h.liveRoleExcept(ctx, x.ProjectID, roles.Aide, x.Key)
+		}
 		text := fmt.Sprintf("%s%s 已连续待命 %s，按项目设置写交接后下线。点名给这个会话的消息照常排队，用户开新会话（%s）接任时转给新会话。", roles.Name(x.Role), sessionName(x), humanMinutes(idle), takeoverCmd(x.Role))
 		h.announcePresence(ctx, x, x.Role, presenceDown, text, []string{to}, nil)
 	}
 }
 
-// offlineHint：叫会话写交接下线的指示（ks wait 超时醒来时输出）。
+// offlineHint：叫会话下线的指示（ks wait 超时醒来时输出）。
+// 有身份会话要求先 handoff_write 写交接再下线；轻接入 / 无身份会话禁止调用 handoff_write，直接提示停挂 ks wait 结束本轮（R-436）。
 func offlineHint(role string, idle time.Duration) string {
+	if !roles.Member(role) {
+		return fmt.Sprintf("[Kitestring] 你已连续空等 %s（期间没有要动手的事，用户也没发消息），已达到空等下线时长。请停止挂 ks wait，用一两句话收尾后直接结束本轮下线；结束时纸鸢不会再拦你。\n"+
+			"下线期间发给你的消息会照常入队保留，待下次激活或接班时送达；如有未完工作需要交班继续，可按需运行 ks relay。\n", humanMinutes(idle))
+	}
 	pm := ""
 	if role == roles.PM {
 		pm = "（子任务都交完了才能写；还有在跑的就等它们交回）"
 	}
-	return fmt.Sprintf("[Kitestring] 你已连续空等 %s（期间没有要动手的事，用户也没发消息），按项目设置交接下线——再续等，每次醒来都要重写一遍上下文缓存。请按顺序做：\n"+
+	return fmt.Sprintf("[Kitestring] 你已连续空等 %s（期间没有要动手的事，用户也没发消息），按设置交接下线——再续等，每次醒来都要重写一遍上下文缓存。请按顺序做：\n"+
 		"1）用 handoff_write 写交接%s，只写纸鸢里没有的三栏，几行即可：doing 做到一半的事、agreements 口头约定、caveats 注意事项；没有 handoff_write 工具时用命令 ks handoff --doing … --caveats …；\n"+
 		"2）用一两句话说明已交接下线，然后结束本轮。不要再运行 ks wait；结束时纸鸢不会再拦你。\n"+
 		"下线后点名给你的消息照常入队；用户回来后在项目目录运行 %s 开新会话接任，交接、接手概览和积压的消息都会交给新会话。\n", humanMinutes(idle), pm, takeoverCmd(role))
@@ -104,6 +121,9 @@ func offlineHint(role string, idle time.Duration) string {
 
 // offlineDoneHint：已经下线的会话又运行 ks wait 时的提示。
 func offlineDoneHint(role string, handed bool) string {
+	if !roles.Member(role) {
+		return "[Kitestring] 你已空等下线，不要再挂 ks wait：用一两句话收尾后直接结束本轮（如有未完工作需要交班，可按需运行 ks relay）。下线期间的消息会入队保留，待下次激活或接班时送达。\n"
+	}
 	if handed {
 		return "[Kitestring] 你已交接下线，不要再挂 ks wait：用一两句话收尾后结束本轮。用户回来后会运行 " + takeoverCmd(role) + " 开新会话接任。\n"
 	}

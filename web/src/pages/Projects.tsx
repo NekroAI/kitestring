@@ -486,8 +486,12 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
   const stallMin = Math.min(2880, Math.max(30, Math.round(Number(stall)) || 120))
   const [nudge, setNudge] = useState(String(projects.data?.projects.find((x) => x.id === p.id)?.start_nudge_minutes || 10))
   const nudgeMin = Math.min(240, Math.max(2, Math.round(Number(nudge)) || 10))
-  const [offline, setOffline] = useState(String(projects.data?.projects.find((x) => x.id === p.id)?.idle_offline_minutes || 240))
-  const offlineMin = Math.min(1440, Math.max(60, Math.round(Number(offline)) || 240))
+  const rawOffline = projects.data?.projects.find((x) => x.id === p.id)?.idle_offline_minutes ?? 0
+  const [offline, setOffline] = useState(rawOffline > 0 ? String(rawOffline) : '')
+  const offlineTrim = offline.trim()
+  const offlineNum = offlineTrim === '' ? 0 : Math.round(Number(offlineTrim))
+  const offlineBad = offlineTrim !== '' && (!Number.isFinite(offlineNum) || !/^\d+$/.test(offlineTrim) || offlineNum < 60 || offlineNum > 1440)
+  const offlineMin = offlineTrim === '' ? 0 : offlineNum
   const { mergeProject } = useActions()
   const confirm = useConfirm()
   const navigate = useNavigate()
@@ -508,7 +512,7 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
       footer={
         <>
           <Button onClick={onClose}>{t.common.cancel}</Button>
-          <Button variant="primary" disabled={!name.trim()} onClick={async () => (await updateProject(p.id, { name: name.trim(), doc_root: doc, workspace_id: ws || undefined, auto_dispatch: auto, hidden, agent_release: release, commit_on_accept: commitOnAccept, model_policy: policy as 'economy' | 'balanced' | 'quality', dev_idle_minutes: idleMin, stall_minutes: stallMin, start_nudge_minutes: nudgeMin, idle_offline_minutes: offlineMin })) && onClose()}>
+          <Button variant="primary" disabled={!name.trim() || offlineBad} onClick={async () => (await updateProject(p.id, { name: name.trim(), doc_root: doc, workspace_id: ws || undefined, auto_dispatch: auto, hidden, agent_release: release, commit_on_accept: commitOnAccept, model_policy: policy as 'economy' | 'balanced' | 'quality', dev_idle_minutes: idleMin, stall_minutes: stallMin, start_nudge_minutes: nudgeMin, idle_offline_minutes: offlineMin })) && onClose()}>
             {t.common.save}
           </Button>
         </>
@@ -569,11 +573,11 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>
         </Field>
-        {/* 空等下线（R-272）：常驻会话连续空等累计超过它就写交接下线；单次待命时长已收口到全局设置按工具配置（R-419） */}
-        <Field label={t.projects.idleOffline} hint={t.projects.idleOfflineHint}>
+        {/* 空等下线项目级覆盖（R-272、R-436）：留空（0）沿用全局按工具默认 */}
+        <Field label={t.projects.idleOffline} hint={offlineBad ? <span className="text-danger">{t.projects.idleOfflineRangeErr}</span> : t.projects.idleOfflineHint}>
           <div className="flex items-center gap-2">
-            <div className="w-28 shrink-0">
-              <Input type="number" inputMode="numeric" min={60} max={1440} value={offline} onChange={(e) => setOffline(e.target.value)} />
+            <div className="w-36 shrink-0">
+              <Input type="number" inputMode="numeric" min={60} max={1440} placeholder={t.projects.idleOfflinePlaceholder} value={offline} onChange={(e) => setOffline(e.target.value)} />
             </div>
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>

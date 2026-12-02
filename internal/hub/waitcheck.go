@@ -28,10 +28,10 @@ type waitCheck struct {
 	Hint    string   `json:"hint,omitempty" doc:"要输出给 Agent 的提示；有待处理事项时为空"`
 	Replay  string   `json:"replay,omitempty" doc:"紧接着重挂等待时，上一次等待送来、对应需求还没开始处理的内容（R-278），ks wait 开头输出"`
 	Retired bool     `json:"retired,omitempty" doc:"会话已被接任（R-224、R-229），或已空等下线（R-272）：ks wait 输出 hint 后直接返回，不再等待"`
-	// 空等下线（R-272）与按工具单次待命时长（R-419）
+	// 空等下线（R-272、R-436）与按工具单次待命时长（R-419）
 	MaxWait         string `json:"max_wait,omitempty" doc:"按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419）"`
-	IdleLeft        string `json:"idle_left,omitempty" doc:"常驻会话离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点"`
-	Offline         bool   `json:"offline,omitempty" doc:"空等累计到了项目设置的时长：已记为下线，hint 是写交接下线的指示，不再等待"`
+	IdleLeft        string `json:"idle_left,omitempty" doc:"离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点"`
+	Offline         bool   `json:"offline,omitempty" doc:"空等累计到了配置的时长：已记为下线，hint 是下线指示，不再等待"`
 	KeepOnlineUntil string `json:"keep_online_until,omitempty" doc:"会话锁定在线的截止时间（RFC3339），未锁定或已过期为空（R-421）"`
 }
 
@@ -93,7 +93,7 @@ func (h *Hub) checkWait(ctx context.Context, key, text string, afterTimeout bool
 		}
 		return waitCheck{Items: []string{}, MaxWait: maxWait.String()}, nil
 	}
-	if x.OfflineAt != nil && roles.Member(x.Role) {
+	if x.OfflineAt != nil {
 		return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: offlineDoneHint(x.Role, h.handedOff(ctx, x))}, nil
 	}
 	if x.RetiredAt != nil {

@@ -305,40 +305,41 @@ func TestWaitMaxByTool(t *testing.T) {
 		return out
 	}
 
-	// 1. 默认值：claude 55m、codex 8h、agy 8h；常驻有 idle_left，轻接入无 idle_left
-	if out := check("claude:wm-claude"); out.MaxWait != "55m0s" || out.IdleLeft != "" {
-		t.Fatalf("claude 默认应为 55m0s 且无 idle_left：%+v", out)
+	// 1. 默认值：claude 55m、codex 8h、agy 8h；R-436 起所有非 DSH 会话（含轻接入与无身份）均按默认 4h 返回 idle_left
+	if out := check("claude:wm-claude"); out.MaxWait != "55m0s" || out.IdleLeft != "4h0m0s" {
+		t.Fatalf("claude 默认应为 max_wait=55m0s, idle_left=4h0m0s：%+v", out)
 	}
-	if out := check("codex:wm-codex"); out.MaxWait != "8h0m0s" || out.IdleLeft != "" {
-		t.Fatalf("codex 默认应为 8h0m0s 且无 idle_left：%+v", out)
+	if out := check("codex:wm-codex"); out.MaxWait != "8h0m0s" || out.IdleLeft != "4h0m0s" {
+		t.Fatalf("codex 默认应为 max_wait=8h0m0s, idle_left=4h0m0s：%+v", out)
 	}
 	if out := check("agy:wm-agy-pm"); out.MaxWait != "8h0m0s" || out.IdleLeft != "4h0m0s" {
 		t.Fatalf("agy 常驻默认应为 max_wait=8h0m0s, idle_left=4h0m0s：%+v", out)
 	}
-	if out := check("agy:wm-agy-lite"); out.MaxWait != "8h0m0s" || out.IdleLeft != "" {
-		t.Fatalf("agy 轻接入默认应为 max_wait=8h0m0s 且不受 idle_left 截断：%+v", out)
+	if out := check("agy:wm-agy-lite"); out.MaxWait != "8h0m0s" || out.IdleLeft != "4h0m0s" {
+		t.Fatalf("agy 轻接入默认应为 max_wait=8h0m0s, idle_left=4h0m0s：%+v", out)
 	}
 
-	// 2. 调整全局设置后各工具分别生效
+	// 2. 调整全局单次待命时长与按工具空等下线时长后各工具分别生效
 	e.call("PUT", "/api/settings", map[string]any{
-		"public_url":       "",
-		"ai":               map[string]any{},
-		"summary_base_url": "",
-		"summary_model":    "",
-		"notify_default":   map[string]any{},
-		"wait_max_by_tool": map[string]int{"claude": 120, "codex": 600, "agy": 720},
+		"public_url":           "",
+		"ai":                   map[string]any{},
+		"summary_base_url":     "",
+		"summary_model":        "",
+		"notify_default":       map[string]any{},
+		"wait_max_by_tool":     map[string]int{"claude": 120, "codex": 600, "agy": 720},
+		"idle_offline_by_tool": map[string]int{"claude": 180, "codex": 600, "agy": 720},
 	}, nil)
-	if out := check("claude:wm-claude"); out.MaxWait != "2h0m0s" {
-		t.Fatalf("claude 更新后应为 2h0m0s：%+v", out)
+	if out := check("claude:wm-claude"); out.MaxWait != "2h0m0s" || out.IdleLeft != "3h0m0s" {
+		t.Fatalf("claude 更新后应为 max_wait=2h0m0s, idle_left=3h0m0s：%+v", out)
 	}
-	if out := check("codex:wm-codex"); out.MaxWait != "10h0m0s" {
-		t.Fatalf("codex 更新后应为 10h0m0s：%+v", out)
+	if out := check("codex:wm-codex"); out.MaxWait != "10h0m0s" || out.IdleLeft != "10h0m0s" {
+		t.Fatalf("codex 更新后应为 max_wait=10h0m0s, idle_left=10h0m0s：%+v", out)
 	}
-	if out := check("agy:wm-agy-pm"); out.MaxWait != "12h0m0s" || out.IdleLeft != "4h0m0s" {
-		t.Fatalf("agy 常驻更新后应为 max_wait=12h0m0s, idle_left=4h0m0s：%+v", out)
+	if out := check("agy:wm-agy-pm"); out.MaxWait != "12h0m0s" || out.IdleLeft != "12h0m0s" {
+		t.Fatalf("agy 常驻更新后应为 max_wait=12h0m0s, idle_left=12h0m0s：%+v", out)
 	}
-	if out := check("agy:wm-agy-lite"); out.MaxWait != "12h0m0s" || out.IdleLeft != "" {
-		t.Fatalf("agy 轻接入更新后应为 max_wait=12h0m0s 且无 idle_left：%+v", out)
+	if out := check("agy:wm-agy-lite"); out.MaxWait != "12h0m0s" || out.IdleLeft != "12h0m0s" {
+		t.Fatalf("agy 轻接入更新后应为 max_wait=12h0m0s, idle_left=12h0m0s：%+v", out)
 	}
 
 	// 3. Daemon /wait 放行 Codex 10h 与 Agy 12h 长超时，不再截回 55m / 30m
@@ -360,5 +361,134 @@ func TestWaitMaxByTool(t *testing.T) {
 	}
 	if u := e.session("agy:wm-agy-lite").ParkedUntil; u == nil || time.Until(*u) < 715*time.Minute || time.Until(*u) > 721*time.Minute {
 		t.Fatalf("agy 12h 长超时应被放行：%v", u)
+	}
+}
+
+// R-436：agy 轻接入会话空等满门槛后正常下线，下线提示不要求 handoff_write、不误报 ks takeover，
+// 后续送达消息正确入队保留并在下次激活后送达；开启锁定在线的会话不被空等下线（D-5932）。
+func TestIdleOfflineLiteAndKeepOnline(t *testing.T) {
+	e := setup(t)
+	cwd, _ := os.Getwd()
+	c := client.New(30 * time.Second)
+	ctx := context.Background()
+
+	hook(t, "agy", map[string]any{"conversation_id": "io-agy-lite", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线"})
+	hook(t, "agy", map[string]any{"conversation_id": "io-agy-locked", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线"})
+	hook(t, "claude", map[string]any{"session_id": "io-sender", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线", "prompt_id": "p0"})
+	e.waitFor("三个会话入库", func() bool {
+		return e.session("agy:io-agy-lite").ProjectID != "" &&
+			e.session("agy:io-agy-locked").ProjectID != "" &&
+			e.session("claude:io-sender").ProjectID != ""
+	})
+	for _, key := range []string{"agy:io-agy-lite", "agy:io-agy-locked"} {
+		if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": key, "role": "lite"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. 全局设置 agy 空等下线时长为 120 分钟（2 小时），确认轻接入会话收到 idle_left=2h0m0s
+	e.call("PUT", "/api/settings", map[string]any{
+		"public_url":           "",
+		"ai":                   map[string]any{},
+		"summary_base_url":     "",
+		"summary_model":        "",
+		"notify_default":       map[string]any{},
+		"idle_offline_by_tool": map[string]int{"agy": 120},
+	}, nil)
+
+	check := func(key string, after bool) waitCheckOut {
+		t.Helper()
+		q := "/wait/check?session_key=" + key
+		if after {
+			q += "&after=timeout"
+		}
+		var out waitCheckOut
+		if err := c.Do(ctx, "GET", q, nil, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := check("agy:io-agy-lite", false); out.IdleLeft != "2h0m0s" {
+		t.Fatalf("agy 轻接入应读取全局 2 小时空等下线时长：%+v", out)
+	}
+
+	// 2. 开启锁定在线的轻接入会话豁免空等下线（D-5932）
+	e.call("POST", "/api/sessions/agy:io-agy-locked/keep-online", map[string]any{"minutes": 240}, nil)
+	if err := e.store.ResetIdleWait(ctx, "agy:io-agy-locked", time.Now().Add(-3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out := check("agy:io-agy-locked", true); out.Offline || out.Retired {
+		t.Fatalf("开启锁定在线的轻接入会话不应空等下线：%+v", out)
+	}
+	if e.session("agy:io-agy-locked").OfflineAt != nil {
+		t.Fatal("锁定在线会话 OfflineAt 应保持为空")
+	}
+
+	// 3. agy 轻接入会话挂短 wait 记下空等起点，满 2 小时门槛后超时复查正常下线
+	var shortRes daemon.WaitResult
+	if err := c.Do(ctx, "GET", "/wait?session_key=agy:io-agy-lite&timeout=300ms", nil, &shortRes); err != nil || shortRes.Reason != "timeout" {
+		t.Fatalf("短等待应超时：%+v %v", shortRes, err)
+	}
+	flushed()
+	e.waitFor("轻接入挂起后记下空等起点", func() bool { return e.session("agy:io-agy-lite").IdleWaitSince != nil })
+
+	if err := e.store.ResetIdleWait(ctx, "agy:io-agy-lite", time.Now().Add(-2*time.Hour-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	out := check("agy:io-agy-lite", true)
+	if !out.Offline || !out.Retired {
+		t.Fatalf("agy 轻接入满门槛应下线：%+v", out)
+	}
+	if strings.Contains(out.Hint, "handoff_write") || strings.Contains(out.Hint, "ks takeover") {
+		t.Fatalf("轻接入下线提示不应要求 handoff_write 或 ks takeover：%s", out.Hint)
+	}
+	if !strings.Contains(out.Hint, "ks wait") || !strings.Contains(out.Hint, "ks relay") {
+		t.Fatalf("轻接入下线提示应指导停止 ks wait 并提及 ks relay：%s", out.Hint)
+	}
+	if e.session("agy:io-agy-lite").OfflineAt == nil {
+		t.Fatal("agy 轻接入应记下 OfflineAt")
+	}
+	// Stop hook 不再拦，结束本轮记为空闲
+	if stopOut := hook(t, "agy", map[string]any{"conversation_id": "io-agy-lite", "cwd": cwd, "hook_event_name": "Stop"}); strings.Contains(stopOut, "block") {
+		t.Fatalf("下线后 Stop 不应再拦：%s", stopOut)
+	}
+	e.waitFor("下线后记为空闲", func() bool { return e.session("agy:io-agy-lite").State == store.StateIdle })
+
+	// 4. 下线后发给该轻接入会话的 team_tell 正常入队保留，不误报 ks takeover
+	var told struct {
+		Delivered  bool   `json:"delivered"`
+		To         string `json:"to"`
+		Recipients []struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		} `json:"recipients"`
+	}
+	if err := c.Do(ctx, "POST", "/agent/team/tell", map[string]any{
+		"session_key": "claude:io-sender", "to": "agy:io-agy-lite", "text": "下线期间给轻接入的留言",
+	}, &told); err != nil {
+		t.Fatal(err)
+	}
+	if !told.Delivered || told.To != "agy:io-agy-lite" || len(told.Recipients) != 1 ||
+		told.Recipients[0].Status != "pending_wake" || !strings.Contains(told.Recipients[0].Reason, "已下线") ||
+		strings.Contains(told.Recipients[0].Reason, "ks takeover") {
+		t.Fatalf("下线后给轻接入发消息应正常入队且不误报 ks takeover：%+v", told)
+	}
+
+	// 5. 用户下次激活该会话（Antigravity 的 PreInvocation hook）后解除下线，下线期间排队的消息随激活送达
+	var activateOut string
+	e.waitFor("排队消息下发到后台服务并随激活送达", func() bool {
+		activateOut = hook(t, "agy", map[string]any{"conversation_id": "io-agy-lite", "cwd": cwd, "hook_event_name": "PreInvocation", "prompt": "回来继续"})
+		return strings.Contains(activateOut, "下线期间给轻接入的留言")
+	})
+	e.waitFor("用户激活后解除下线", func() bool { return e.session("agy:io-agy-lite").OfflineAt == nil })
+	// 激活后再收到新消息时，ks wait 照常立即唤醒
+	if err := c.Do(ctx, "POST", "/agent/team/tell", map[string]any{
+		"session_key": "claude:io-sender", "to": "agy:io-agy-lite", "text": "激活后的新消息",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var res daemon.WaitResult
+	if err := c.Do(ctx, "GET", "/wait?session_key=agy:io-agy-lite&timeout=5s", nil, &res); err != nil || res.Reason != "delivered" || !strings.Contains(res.Text, "激活后的新消息") {
+		t.Fatalf("激活后挂 ks wait 应照常收到新消息：%+v %v", res, err)
 	}
 }

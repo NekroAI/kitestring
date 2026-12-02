@@ -96,4 +96,18 @@ func TestWaitTimeoutMessageKeepOnline(t *testing.T) {
 	if msg != "OFFLINE_HINT" {
 		t.Fatalf("未锁定常驻超时应走空等下线检查：%s", msg)
 	}
+
+	// 5. R-436：未锁定的轻接入与无身份会话超时同样复查空等下线
+	msg = waitTimeoutMessage(daemon.WaitResult{
+		Reason: "timeout", Session: "agy:lite1", Lite: true,
+	}, protocol.ToolAgy, "4 小时", now, func() string { return "LITE_OFFLINE_HINT" })
+	if msg != "LITE_OFFLINE_HINT" {
+		t.Fatalf("未锁定轻接入超时满门槛应返回空等下线提示：%s", msg)
+	}
+	msg = waitTimeoutMessage(daemon.WaitResult{
+		Reason: "timeout", Session: "agy:plain1",
+	}, protocol.ToolAgy, "4 小时", now, func() string { return "PLAIN_OFFLINE_HINT" })
+	if msg != "PLAIN_OFFLINE_HINT" {
+		t.Fatalf("未锁定无身份超时满门槛应返回空等下线提示：%s", msg)
+	}
 }

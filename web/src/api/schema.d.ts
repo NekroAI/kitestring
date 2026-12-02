@@ -7006,7 +7006,7 @@ export interface components {
             hidden?: boolean;
             /**
              * Format: int64
-             * @description 空等下线时长的分钟数（60～1440，默认 240）
+             * @description 空等下线时长项目级覆盖（分钟，60～1440；0 表示清空覆盖并沿用全局按工具默认，默认 240）
              */
             idle_offline_minutes?: number;
             /**
@@ -8108,6 +8108,10 @@ export interface components {
              * @description PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30
              */
             dev_request_minutes?: number;
+            /** @description 按工具设置的全局默认空等下线时长（分钟，R-436）：0 或未填保持当前/默认；范围 claude / codex / agy 均为 60～1440 */
+            idle_offline_by_tool?: {
+                [key: string]: number;
+            };
             notify_default: components["schemas"]["NotifyConfig"];
             public_url: string;
             /** @description 留空表示不修改 */
@@ -8167,6 +8171,10 @@ export interface components {
              * @description PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝
              */
             dev_request_minutes: number;
+            /** @description 按工具设置的全局默认空等下线时长（分钟，R-436）：claude / codex / agy 均支持 60～1440，默认 240；项目可单独覆盖 */
+            idle_offline_by_tool: {
+                [key: string]: number;
+            };
             notify_default: components["schemas"]["NotifyConfig"];
             notify_events: string[] | null;
             public_url: string;
@@ -9347,7 +9355,7 @@ export interface components {
             asking: boolean;
             /** @description 要输出给 Agent 的提示；有待处理事项时为空 */
             hint?: string;
-            /** @description 常驻会话离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点 */
+            /** @description 离空等下线还剩多久：ks wait 最多等这么久，醒来时正好到点 */
             idle_left?: string;
             /** @description 这些事项，如「D-12 待你答复」「R-3 待验收」 */
             items: string[] | null;
@@ -9355,7 +9363,7 @@ export interface components {
             keep_online_until?: string;
             /** @description 按当前会话工具的全局设置算出的本次 ks wait 单次待命时长（R-419） */
             max_wait?: string;
-            /** @description 空等累计到了项目设置的时长：已记为下线，hint 是写交接下线的指示，不再等待 */
+            /** @description 空等累计到了配置的时长：已记为下线，hint 是下线指示，不再等待 */
             offline?: boolean;
             /**
              * Format: int64

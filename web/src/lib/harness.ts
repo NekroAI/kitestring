@@ -12,6 +12,12 @@ export type WaitMaxSpec = {
   readonly max: number
 }
 
+export type IdleOfflineSpec = {
+  readonly def: number
+  readonly min: number
+  readonly max: number
+}
+
 export type CacheHoldSpec = {
   readonly min: number
   readonly max: number
@@ -35,6 +41,8 @@ export type HarnessCapabilities = {
   readonly waitMode: WaitMode
   // 为 null 表示该 Harness 不支持配置单次待命时长（例如 DSH 由插件自动待命）
   readonly waitMax: WaitMaxSpec | null
+  // 为 null 表示该 Harness 不适用空等下线（例如 DSH 由插件自动待命，R-436）
+  readonly idleOffline: IdleOfflineSpec | null
   readonly cacheHold: CacheHoldSpec
   readonly contextRelay: ContextRelaySpec
 }
@@ -55,12 +63,15 @@ export const CONTEXT_RELAY_MAX = 10_000_000
 
 const DEFAULT_RELAY_THRESHOLDS = { warn: 240_000, advise: 300_000, limit: 400_000 } as const
 
+const DEFAULT_IDLE_OFFLINE: IdleOfflineSpec = { def: 240, min: 60, max: 1440 } as const
+
 export const HARNESS_SPECS: readonly HarnessSpec[] = [
   {
     id: 'claude',
     capabilities: {
       waitMode: 'background',
       waitMax: { def: 55, min: 5, max: 720 },
+      idleOffline: DEFAULT_IDLE_OFFLINE,
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: true },
       contextRelay: { autoSpawn: false, def: { enabled: false, ...DEFAULT_RELAY_THRESHOLDS } },
     },
@@ -70,6 +81,7 @@ export const HARNESS_SPECS: readonly HarnessSpec[] = [
     capabilities: {
       waitMode: 'foreground',
       waitMax: { def: 480, min: 5, max: 1440 },
+      idleOffline: DEFAULT_IDLE_OFFLINE,
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: false },
       contextRelay: { autoSpawn: false, def: { enabled: false, ...DEFAULT_RELAY_THRESHOLDS } },
     },
@@ -79,6 +91,7 @@ export const HARNESS_SPECS: readonly HarnessSpec[] = [
     capabilities: {
       waitMode: 'background',
       waitMax: { def: 480, min: 5, max: 1440 },
+      idleOffline: DEFAULT_IDLE_OFFLINE,
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: false },
       contextRelay: { autoSpawn: true, def: { enabled: true, ...DEFAULT_RELAY_THRESHOLDS } },
     },
@@ -88,6 +101,7 @@ export const HARNESS_SPECS: readonly HarnessSpec[] = [
     capabilities: {
       waitMode: 'auto',
       waitMax: null,
+      idleOffline: null,
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: false },
       contextRelay: { autoSpawn: false, def: { enabled: false, ...DEFAULT_RELAY_THRESHOLDS } },
     },
@@ -122,6 +136,16 @@ export function validateWaitMax(spec: HarnessSpec, raw: string): WaitMaxValidati
   return { ok: true, value: n }
 }
 
+export type IdleOfflineValidation = { ok: true; value: number } | { ok: false; min: number; max: number }
+
+export function validateIdleOffline(spec: HarnessSpec, raw: string): IdleOfflineValidation | null {
+  const lim = spec.capabilities.idleOffline
+  if (!lim) return null
+  const n = parseStrictInt(raw)
+  if (n == null || n < lim.min || n > lim.max) return { ok: false, min: lim.min, max: lim.max }
+  return { ok: true, value: n }
+}
+
 export type CacheHoldValidation = { ok: true; value: number | undefined } | { ok: false; min: number; max: number }
 
 export function validateCacheHold(raw: string, spec: CacheHoldSpec = { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: false }): CacheHoldValidation {
@@ -135,6 +159,13 @@ export function serverWaitMaxOf(spec: HarnessSpec, waitMaxByTool?: Record<string
   const lim = spec.capabilities.waitMax
   if (!lim) return undefined
   const v = waitMaxByTool?.[spec.id]
+  return typeof v === 'number' && v > 0 ? v : lim.def
+}
+
+export function serverIdleOfflineOf(spec: HarnessSpec, idleOfflineByTool?: Record<string, number>): number | undefined {
+  const lim = spec.capabilities.idleOffline
+  if (!lim) return undefined
+  const v = idleOfflineByTool?.[spec.id]
   return typeof v === 'number' && v > 0 ? v : lim.def
 }
 
@@ -187,15 +218,30 @@ export function mergeWaitMaxPatch(current: Record<string, number> | undefined, i
   return next
 }
 
+// 构造提交给 PUT /api/settings 的 idle_offline_by_tool，保留其他支持工具的当前/默认值（R-436）。
+export function mergeIdleOfflinePatch(current: Record<string, number> | undefined, id: HarnessId, value: number): Record<string, number> {
+  const next: Record<string, number> = {}
+  for (const spec of HARNESS_SPECS) {
+    if (!spec.capabilities.idleOffline) continue
+    next[spec.id] = spec.id === id ? value : (serverIdleOfflineOf(spec, current) ?? spec.capabilities.idleOffline.def)
+  }
+  return next
+}
+
 export function isHarnessCardDirty(
   spec: HarnessSpec,
-  draft: { waitMax: string; cacheHold: string },
-  server: { waitMax?: number; cacheHold?: number },
+  draft: { waitMax: string; idleOffline?: string; cacheHold: string },
+  server: { waitMax?: number; idleOffline?: number; cacheHold?: number },
 ): boolean {
   if (spec.capabilities.waitMax) {
     const curWait = server.waitMax ?? spec.capabilities.waitMax.def
     const parsedWait = parseStrictInt(draft.waitMax)
     if (parsedWait !== curWait) return true
+  }
+  if (spec.capabilities.idleOffline && draft.idleOffline !== undefined) {
+    const curIdle = server.idleOffline ?? spec.capabilities.idleOffline.def
+    const parsedIdle = parseStrictInt(draft.idleOffline)
+    if (parsedIdle !== curIdle) return true
   }
   const curHold = server.cacheHold
   const holdRes = validateCacheHold(draft.cacheHold, spec.capabilities.cacheHold)

@@ -16,11 +16,14 @@ import {
   isHarnessCardDirty,
   mergeCacheHolds,
   mergeContextRelayPatch,
+  mergeIdleOfflinePatch,
   mergeWaitMaxPatch,
   serverContextRelayOf,
+  serverIdleOfflineOf,
   serverWaitMaxOf,
   validateCacheHold,
   validateContextRelay,
+  validateIdleOffline,
   validateWaitMax,
   type CacheHoldEntry,
   type HarnessSpec,
@@ -85,9 +88,12 @@ function HarnessCard({
   const L = t.settings.harness
   const name = t.tool[spec.id] ?? spec.id
   const waitLim = spec.capabilities.waitMax
+  const idleLim = spec.capabilities.idleOffline
   const serverWait = serverWaitMaxOf(spec, settings.wait_max_by_tool)
+  const serverIdle = serverIdleOfflineOf(spec, settings.idle_offline_by_tool)
 
   const [waitInput, setWaitInput] = useState(serverWait != null ? String(serverWait) : '')
+  const [idleInput, setIdleInput] = useState(serverIdle != null ? String(serverIdle) : '')
   const [holdInput, setHoldInput] = useState(serverCacheHold != null ? String(serverCacheHold) : '')
 
   // 仅在本卡片对应的服务端值变化时同步，避免保存另一张卡片时冲掉当前卡片未保存的输入。
@@ -96,24 +102,42 @@ function HarnessCard({
   }, [serverWait])
 
   useEffect(() => {
+    setIdleInput(serverIdle != null ? String(serverIdle) : '')
+  }, [serverIdle])
+
+  useEffect(() => {
     setHoldInput(serverCacheHold != null ? String(serverCacheHold) : '')
   }, [serverCacheHold])
 
   const waitRes = validateWaitMax(spec, waitInput)
+  const idleRes = validateIdleOffline(spec, idleInput)
   const holdRes = validateCacheHold(holdInput, spec.capabilities.cacheHold)
   const waitBad = waitRes != null && !waitRes.ok
+  const idleBad = idleRes != null && !idleRes.ok
   const holdBad = !holdRes.ok
-  const valid = !waitBad && !holdBad
-  const dirty = isHarnessCardDirty(spec, { waitMax: waitInput, cacheHold: holdInput }, { waitMax: serverWait, cacheHold: serverCacheHold })
+  const valid = !waitBad && !idleBad && !holdBad
+  const dirty = isHarnessCardDirty(
+    spec,
+    { waitMax: waitInput, idleOffline: idleLim ? idleInput : undefined, cacheHold: holdInput },
+    { waitMax: serverWait, idleOffline: serverIdle, cacheHold: serverCacheHold },
+  )
 
   const save = () =>
     wrap(async () => {
       if (!valid || !dirty) return
       const waitChanged = waitRes != null && waitRes.ok && waitRes.value !== serverWait
+      const idleChanged = idleRes != null && idleRes.ok && idleRes.value !== serverIdle
       const holdChanged = holdRes.ok && holdRes.value !== serverCacheHold
 
-      if (waitChanged && waitRes?.ok) {
-        const ok = await saveSettings({ wait_max_by_tool: mergeWaitMaxPatch(settings.wait_max_by_tool, spec.id, waitRes.value) }, false)
+      if ((waitChanged && waitRes?.ok) || (idleChanged && idleRes?.ok)) {
+        const patch: Partial<SettingsView> = {}
+        if (waitChanged && waitRes?.ok) {
+          patch.wait_max_by_tool = mergeWaitMaxPatch(settings.wait_max_by_tool, spec.id, waitRes.value)
+        }
+        if (idleChanged && idleRes?.ok) {
+          patch.idle_offline_by_tool = mergeIdleOfflinePatch(settings.idle_offline_by_tool, spec.id, idleRes.value)
+        }
+        const ok = await saveSettings(patch, false)
         if (!ok) return
       }
 
@@ -168,6 +192,36 @@ function HarnessCard({
                   aria-label={`${name} ${L.waitMax.label}`}
                   value={waitInput}
                   onChange={(e) => setWaitInput(e.target.value)}
+                  className="tabular"
+                />
+              </div>
+              <span className="shrink-0 text-sm text-fg-2">{t.common.minuteUnit}</span>
+            </div>
+          </Field>
+        )}
+
+        {idleLim && (
+          <Field
+            label={L.idleOffline.label}
+            hint={
+              idleBad ? (
+                <span className="text-danger">{L.idleOffline.rangeErr(idleLim.min, idleLim.max)}</span>
+              ) : (
+                L.idleOffline.hint(idleLim.def, idleLim.def / 60, idleLim.min, idleLim.max)
+              )
+            }
+          >
+            <div className="flex items-center gap-2">
+              <div className="w-36 shrink-0">
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={idleLim.min}
+                  max={idleLim.max}
+                  step={1}
+                  aria-label={`${name} ${L.idleOffline.label}`}
+                  value={idleInput}
+                  onChange={(e) => setIdleInput(e.target.value)}
                   className="tabular"
                 />
               </div>

@@ -97,8 +97,12 @@ func deliveryOf(d store.Decision, x store.Session, ok bool, at time.Time) Delive
 		out.Status, out.Reason = OfflineSt, "收件会话不存在"
 	case x.StoppedAt != nil && roles.Member(x.Role):
 		out.Status, out.Reason = PendingWakeSt, "会话已停下，消息照常排队，用户开启新会话接任（"+takeoverCmd(x.Role)+"）时转交"
+	case x.StoppedAt != nil:
+		out.Status, out.Reason = PendingWakeSt, "会话已停下，消息照常排队，待下次激活或接班时送达"
 	case x.OfflineAt != nil && roles.Member(x.Role):
 		out.Status, out.Reason = PendingWakeSt, "会话已下线，消息照常排队，用户开启新会话接任（"+takeoverCmd(x.Role)+"）时转交"
+	case x.OfflineAt != nil:
+		out.Status, out.Reason = PendingWakeSt, "会话已下线，消息照常排队，待下次激活或接班时送达"
 	case sessionOffline(x):
 		out.Status, out.Reason = OfflineSt, offlineWhy(x)+"；会话恢复后才会收到"
 	default:

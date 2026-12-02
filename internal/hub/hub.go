@@ -53,6 +53,8 @@ type Settings struct {
 	CompactTokens int `json:"compact_tokens,omitempty"`
 	// WaitMaxByTool：按 Harness 单独配置的 ks wait 单次待命时长（分钟，R-419）；键为 claude / codex / agy，0 或未设用各工具默认值
 	WaitMaxByTool map[string]int `json:"wait_max_by_tool,omitempty"`
+	// IdleOfflineByTool：按 Harness 全局配置的空等下线默认时长（分钟，R-436）；键为 claude / codex / agy，0 或未设用各工具默认值（240 分钟）
+	IdleOfflineByTool map[string]int `json:"idle_offline_by_tool,omitempty"`
 	// ContextRelayByTool：按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）；键为 claude / codex / agy / dsh
 	ContextRelayByTool map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty"`
 	// TellCoalesceSeconds：普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）；nil = 默认 20 秒，0 = 立即唤醒不合并，范围 0～120
@@ -147,6 +149,73 @@ func (h *Hub) waitMaxFor(ctx context.Context, tool string) time.Duration {
 		return protocol.WaitDefault(tool)
 	}
 	return s.waitMaxFor(tool)
+}
+
+// idleOfflineFor 返回工具 tool 生效的全局默认空等下线时长（R-436）。
+func (s Settings) idleOfflineFor(tool string) time.Duration {
+	lim, ok := protocol.IdleOfflineLimits[tool]
+	if !ok {
+		return protocol.IdleOfflineDefault(tool)
+	}
+	if v := s.IdleOfflineByTool[tool]; v > 0 {
+		return time.Duration(min(max(v, lim.Min), lim.Max)) * time.Minute
+	}
+	return time.Duration(lim.Default) * time.Minute
+}
+
+// idleOfflineByTool 返回补齐默认值的各工具全局空等下线时长映射（分钟，R-436）。
+func (s Settings) idleOfflineByTool() map[string]int {
+	out := protocol.DefaultIdleOfflineByTool()
+	for _, tool := range protocol.IdleOfflineTools {
+		lim := protocol.IdleOfflineLimits[tool]
+		if v := s.IdleOfflineByTool[tool]; v > 0 {
+			out[tool] = min(max(v, lim.Min), lim.Max)
+		}
+	}
+	return out
+}
+
+// mergeIdleOfflineByTool 校验并合并按工具配置的全局空等下线时长（R-436）：
+// patch 为 nil 时原样保留 cur；已知 key 值为 0 或未传时保留 cur 中已有值（未设则用默认）；非法超界返回错误。
+func mergeIdleOfflineByTool(cur, patch map[string]int) (map[string]int, error) {
+	if patch == nil {
+		return cur, nil
+	}
+	next := make(map[string]int, len(protocol.IdleOfflineTools))
+	for _, tool := range protocol.IdleOfflineTools {
+		if v := cur[tool]; v > 0 {
+			next[tool] = v
+		}
+	}
+	for tool, v := range patch {
+		lim, ok := protocol.IdleOfflineLimits[tool]
+		if !ok {
+			continue
+		}
+		if v == 0 {
+			continue
+		}
+		if v < lim.Min || v > lim.Max {
+			return nil, fmt.Errorf("%s 空等下线时长需在 %d～%d 分钟之间", tool, lim.Min, lim.Max)
+		}
+		next[tool] = v
+	}
+	return next, nil
+}
+
+// idleOfflineFor 按「项目级覆盖 > 全局按工具默认（默认 4 小时）」分层返回空等下线时长（R-436）。
+// 无项目归属或项目未单独覆盖（idle_offline_minutes == 0）时走全局按工具默认。
+func (h *Hub) idleOfflineFor(ctx context.Context, tool, projectID string) time.Duration {
+	if projectID != "" {
+		if p, err := h.store.GetProject(ctx, projectID); err == nil && p.IdleOfflineMinutes > 0 {
+			return time.Duration(p.IdleOfflineMinutes) * time.Minute
+		}
+	}
+	s, err := h.Settings(ctx)
+	if err != nil {
+		return protocol.IdleOfflineDefault(tool)
+	}
+	return s.idleOfflineFor(tool)
 }
 
 // UploadLimits 附件大小上限（MB），0 表示用默认值（R-72）；FileMB 是图片、录屏以外的文件（R-221）。
@@ -527,7 +596,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 			h.broker.publish("sessions")
 		}
 	}
-	h.trackIdleWait(ctx, prev, next, ev) // 常驻会话的连续空等起点（R-272）
+	h.trackIdleWait(ctx, prev, next, ev) // 会话连续空等起点与用户激活恢复（R-272、R-436）
 	h.trackStopped(ctx, next, ev)        // 停下中的会话结束本轮、不再待命时记为已下线（R-291）
 	h.onSessionEnded(ctx, prev, next)    // 有身份的会话结束：只告知本项目其他在线会话（R-319）
 	if ev.Name == "Stop" && reply != "" {

@@ -121,16 +121,17 @@ export function IdleRow({ s, now }: { s: Session; now: number }) {
   )
 }
 
-// ---------- 空等下线（R-272） ----------
+// ---------- 空等下线（R-272、R-436） ----------
 
-// 常驻会话连续空等累计超过项目设置的时长：Hub 记下 offline_at（明确记录），身份还在、等新会话接任。
+// 会话连续空等累计超过配置时长：Hub 记下 offline_at（明确记录）；有身份会话保留身份等接任，轻接入/无身份会话待下次激活或接班。
 // 停下（R-291）：用户让会话停下后先是「停下中」（stopped_at），写完交接或结束本轮不再待命时才记 offline_at。
-export const offlineOf = (s: Session) => (s.offline_at && (s.role || s.stopped_at) ? s.offline_at : '')
+export const isMemberRole = (role?: string) => !!role && role !== 'lite'
+export const offlineOf = (s: Session) => (s.offline_at ? s.offline_at : '')
 export const stoppingOf = (s: Session) => (s.stopped_at && !s.offline_at ? s.stopped_at : '')
 
 export const takeoverCommand = (role: string) => `ks takeover ${role}`
 
-// OfflineTag：泳道状态标后面的「已交接下线」；窄处只留图标。
+// OfflineTag：泳道状态标后面的「已下线」；窄处只留图标。
 export function OfflineTag({ s }: { s: Session }) {
   if (stoppingOf(s))
     return (
@@ -142,8 +143,10 @@ export function OfflineTag({ s }: { s: Session }) {
       </Tip>
     )
   if (!offlineOf(s)) return null
+  const member = isMemberRole(s.role)
+  const tip = s.stopped_at ? (member ? t.stop.offlineTip : t.stop.offlineTipPlain) : member ? t.session.offlineTip : t.session.offlineTipPlain
   return (
-    <Tip content={s.stopped_at ? t.stop.offlineTip : t.session.offlineTip}>
+    <Tip content={tip}>
       <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] leading-4 font-medium whitespace-nowrap text-fg-3" aria-label={t.session.offline}>
         <PowerOff className="size-3.5" />
         <span className="@max-[12rem]:hidden">{t.session.offline}</span>
@@ -166,22 +169,29 @@ export function OfflineCmd({ role }: { role: string }) {
   )
 }
 
-// OfflineRow：会话面板顶部一行「主调度已空等交接下线」+ 说明 + 接任命令。
+// OfflineRow：会话面板顶部一行下线状态；有身份会话展示交接与接任命令，轻接入 / 无身份不展示接任命令（R-436）。
 export function OfflineRow({ s, now, handed }: { s: Session; now: number; handed: boolean }) {
   if (!offlineOf(s)) return null
+  const member = isMemberRole(s.role)
   return (
     <div className="flex items-start gap-2.5 rounded-xl bg-sunken px-3 py-2.5">
       <PowerOff className="mt-0.5 size-4 shrink-0 text-fg-2" />
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex items-baseline gap-2">
-          <span className="min-w-0 flex-1 text-[13px] font-medium text-fg">{t.session.offlineLine(s.role)}</span>
+          <span className="min-w-0 flex-1 text-[13px] font-medium text-fg">{member ? t.session.offlineLine(s.role) : t.session.offlineLinePlain}</span>
           <span className="shrink-0 text-[11.5px] text-fg-3 tabular">{t.session.offlineSince(relTime(s.offline_at, now))}</span>
         </div>
         <div className="text-[12px] leading-relaxed text-fg-2">
-          {t.session.offlineTip}
-          {!handed && <span className="text-wait">{'。' + t.session.offlineNoHandoff}</span>}
+          {member ? (
+            <>
+              {t.session.offlineTip}
+              {!handed && <span className="text-wait">{'。' + t.session.offlineNoHandoff}</span>}
+            </>
+          ) : (
+            t.session.offlineTipPlain
+          )}
         </div>
-        <OfflineCmd role={s.role} />
+        {member && <OfflineCmd role={s.role} />}
       </div>
     </div>
   )
@@ -208,7 +218,7 @@ export function useRequestHandoff() {
   }
 }
 
-export const canHandoff = (s: Session) => !!s.role && !!s.project_id && s.state !== 'ended' && !s.retired_at && !s.offline_at && !s.stopped_at
+export const canHandoff = (s: Session) => isMemberRole(s.role) && !!s.project_id && s.state !== 'ended' && !s.retired_at && !s.offline_at && !s.stopped_at
 
 // ---------- 停下（R-291） ----------
 

@@ -1691,11 +1691,13 @@ export const zh = {
     idleLine: '待命超时，且无指派的需求，建议结束会话',
     idleSince: (when: string) => `${when}标记`,
     idleTip: '近期没有可指派的需求时，到会话所在的终端结束会话。纸鸢已停止发送订阅提醒；指派和定向消息照常送达，指派后自动恢复',
-    // 空等下线（R-272）：常驻会话待命累计超过项目设置的时长，写交接后下线；你回来后开新会话接任
+    // 空等下线（R-272、R-436）：待命累计超过配置时长后下线；有身份会话写交接等接任，轻接入/无身份待下次激活或接班
     offline: '已下线',
     offlineLine: (role: string) => rt`${role}已写交接并下线`,
+    offlineLinePlain: '会话已空等下线',
     offlineSince: (when: string) => `${when}下线`,
-    offlineTip: '待命累计超过项目设置的「空等下线时长」，已写交接并下线。定向消息照常排队；回来后在项目目录运行下方命令开启新会话接任，交接、接任概览和排队的消息会一并交给新会话',
+    offlineTip: '待命累计超过「空等下线时长」，已写交接并下线。定向消息照常排队；回来后在项目目录运行下方命令开启新会话接任，交接、接任概览和排队的消息会一并交给新会话',
+    offlineTipPlain: '待命累计超过「空等下线时长」，已停止待命并下线。定向消息照常排队，待下次激活或接班时送达',
     offlineNoHandoff: '尚未写交接：新会话接任时仍会收到接任概览和排队的消息',
     toolsStaleTip: (v: string) => `会话的纸鸢工具是旧版本（${v}），无法使用新功能。重启会话，或在终端输入 /mcp 重新连接 kitestring 后生效。`,
     sessionId: '会话 ID',
@@ -1771,6 +1773,7 @@ export const zh = {
     stoppingTip: '已发出停下提醒，会话完成当前一步、写好交接后下线。期间决策的答复和直接发送的消息照常送达，其他消息排队',
     stoppingDetail: '已发出停下提醒，等待会话写交接',
     offlineTip: '已按你的要求停下并下线。定向消息照常排队；回来后在项目目录运行接任命令开启新会话，交接、接任概览和排队的消息会一并交给新会话',
+    offlineTipPlain: '已按你的要求停下并下线。定向消息照常排队，待下次激活或接班时送达',
   },
   // 锁定在线（R-421）：工作台右键为任意非 DSH 会话设置在线保活时段与续期
   keepOnline: {
@@ -2115,8 +2118,10 @@ export const zh = {
     },
     modelPolicy: '子任务模型策略',
     idleOffline: '空等下线时长',
+    idleOfflinePlaceholder: '沿用全局默认',
+    idleOfflineRangeErr: '留空或填写 60～1440 分钟之间的整数',
     get idleOfflineHint() {
-      return rt`${'pm'}、${'aide'}、${'dev'}待命累计超过这个时长（期间无待处理的事项，你也未发消息）后，写交接并下线。定向消息照常保留，回来后开启新会话接任。默认 240 分钟（4 小时）。`
+      return '覆盖全局按工具设置的空等下线时长，适用于本项目的全部会话（含轻接入与无身份）。留空则沿用「设置 → Harness」中的全局默认（默认 240 分钟）。'
     },
     offlineSeat: (role: string) => rt`${role}已下线`,
     offlineSeatHint: '待命累计超过「空等下线时长」，已写交接并下线。定向消息照常保留；回来后在项目目录运行：',
@@ -2807,6 +2812,7 @@ export const zh = {
     phParked: '会话待命，发送后立即送达',
     phBusy: '会话运行中，消息在本轮结束后送达',
     phOffline: '会话已下线，需先接任',
+    phOfflinePlain: '会话已下线，消息会排队，待下次激活或接班时送达',
     phIdle: '本轮已结束，消息在你下次在终端发消息时送达',
     phEnded: '会话已结束，无法发送消息',
     send: '发送',
@@ -3060,7 +3066,7 @@ export const zh = {
 
     harness: {
       cmdTitle: '设置 → Harness',
-      intro: '按 Harness 分别配置运行参数，所有项目共用；常驻会话仍受各项目「空等下线时长」约束。',
+      intro: '按 Harness 分别配置运行参数，所有项目共用；项目单独设置「空等下线时长」时优先按项目配置生效。',
       waitMode: {
         background: '后台待命',
         foreground: '前台待命',
@@ -3070,6 +3076,11 @@ export const zh = {
         label: '单次待命时长',
         hint: (def: number, min: number, max: number) => `默认 ${def} 分钟，范围 ${min}～${max} 分钟。`,
         hintHours: (def: number, hours: number, min: number, max: number) => `默认 ${def} 分钟（${hours} 小时），范围 ${min}～${max} 分钟。`,
+        rangeErr: (min: number, max: number) => `填写 ${min}～${max} 分钟之间的整数`,
+      },
+      idleOffline: {
+        label: '空等下线时长',
+        hint: (def: number, hours: number, min: number, max: number) => `连续待命超过此时长自动下线，项目可单独覆盖。默认 ${def} 分钟（${hours} 小时），范围 ${min}～${max} 分钟。`,
         rangeErr: (min: number, max: number) => `填写 ${min}～${max} 分钟之间的整数`,
       },
       cacheHold: {
