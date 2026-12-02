@@ -29,7 +29,7 @@ func startFakeDaemonSock(t *testing.T, handler http.HandlerFunc) {
 	})
 }
 
-func captureStdout(t *testing.T, fn func() error) (string, error) {
+func captureStdout(t *testing.T, fn func() error) (out string, runErr error) {
 	t.Helper()
 	orig := os.Stdout
 	r, w, err := os.Pipe()
@@ -37,13 +37,26 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 		t.Fatal(err)
 	}
 	os.Stdout = w
-	err = fn()
-	_ = w.Close()
-	os.Stdout = orig
+
 	var buf bytes.Buffer
-	_, _ = io.Copy(&buf, r)
-	_ = r.Close()
-	return buf.String(), err
+	done := make(chan error, 1)
+	go func() {
+		_, copyErr := io.Copy(&buf, r)
+		done <- copyErr
+	}()
+
+	defer func() {
+		os.Stdout = orig
+		_ = w.Close()
+		if copyErr := <-done; copyErr != nil && runErr == nil {
+			runErr = copyErr
+		}
+		_ = r.Close()
+		out = buf.String()
+	}()
+
+	runErr = fn()
+	return "", runErr
 }
 
 func TestCLIDecisionGetAndList(t *testing.T) {
