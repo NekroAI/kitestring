@@ -3,9 +3,10 @@ import { ArrowRightLeft, Ban } from 'lucide-react'
 import type { Decision } from '../api/client'
 import { useRequirement } from '../api/queries'
 import { t } from '../i18n'
+import { firstLine, hasExtraStatusDetail } from '../lib/fold'
 import { cx } from '../lib/util'
 import { Badge } from '../ui/base'
-import { Md, plainText } from '../ui/markdown'
+import { Md } from '../ui/markdown'
 import { Linkify, RefChip } from '../ui/refmark'
 
 // Agent 申请改需求状态（R-188）：请求类审批（request_kind = status）。「要你处理」的卡片和审批抽屉都要让你一眼看到
@@ -25,12 +26,7 @@ export const statusTone: Record<string, 'neutral' | 'accent' | 'run' | 'wait' | 
 
 export const isStatusReq = (d?: Decision | null) => d?.request_kind === 'status'
 
-// firstLine：一句话说明——需求描述的第一行（去掉 Markdown）。
-export const firstLine = (s?: string) =>
-  plainText(s ?? '')
-    .split('\n')
-    .map((x) => x.trim())
-    .find(Boolean) ?? ''
+export { firstLine }
 
 // StatusArrow：「草稿 → 待开始」两枚小标签。
 export function StatusArrow({ from, to, className }: { from?: string; to?: string; className?: string }) {
@@ -67,6 +63,7 @@ export function StatusReqNote({ d }: { d: Decision }) {
   const r = q.data
   const [open, setOpen] = useState(false)
   const brief = firstLine(r?.detail)
+  const hasMore = !!r && hasExtraStatusDetail(r.detail, r.acceptance)
   const from = t.reqStatus[d.request_from ?? ''] ?? d.request_from
   const to = t.reqStatus[d.request_to ?? ''] ?? d.request_to
   return (
@@ -77,9 +74,9 @@ export function StatusReqNote({ d }: { d: Decision }) {
           <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fg">{r?.title ?? d.requirement_title}</span>
         </div>
         {r && <p className="text-sm leading-relaxed text-fg-2">{brief || t.ask.status.noDetail}</p>}
-        {r && (r.detail || r.acceptance) && (
+        {hasMore && (
           <div>
-            <button type="button" onClick={() => setOpen(!open)} className="text-[13px] font-medium text-accent hover:underline">
+            <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-[13px] font-medium text-accent hover:underline">
               {open ? t.ask.status.hideFull : t.ask.status.showFull}
             </button>
             {open && (

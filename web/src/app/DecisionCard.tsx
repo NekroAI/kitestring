@@ -24,7 +24,8 @@ import { currentPicks, DecisionOutcome, picksText, PlanSummary, Points } from '.
 import { useOpenReq, useOpenSession } from './nav'
 import { sessionTitle } from './SessionCard'
 import { targetItems } from './assign'
-import { Md, plainText } from '../ui/markdown'
+import { Md } from '../ui/markdown'
+import { OverflowFold } from '../ui/fold'
 import { Linkify, ProjGlyph, RefChip } from '../ui/refmark'
 import { DecisionChain } from './chain'
 import { PendingBar, Seal, usePending, Verdict, verdictKey } from './verdict'
@@ -115,24 +116,24 @@ export function AskerLine({ d }: { d: Decision }) {
   )
 }
 
+// Context：决策背景（R-434）。折叠态与展开态统一渲染 Markdown，按真实 DOM 高度（约 3 行）实测溢出；
+// 宽屏、含长 URL 或空行时若未截断，不显示「展开」按钮。
+const CONTEXT_MAX_HEIGHT = 76
 function Context({ text, expanded }: { text: string; expanded?: boolean }) {
-  const [open, setOpen] = useState(!!expanded)
-  const long = !expanded && (text.length > 140 || text.split('\n').length > 3)
   return (
-    <div className="text-sm leading-relaxed text-fg-2">
-      {open || !long ? (
-        <Md text={text} className="break-words" />
-      ) : (
-        <div className="line-clamp-3 break-words whitespace-pre-wrap">
-          <Linkify text={plainText(text)} />
-        </div>
-      )}
-      {long && (
-        <button onClick={() => setOpen(!open)} className="mt-0.5 text-[13px] font-medium text-accent hover:underline">
-          {open ? t.common.collapse : t.common.showAll}
-        </button>
-      )}
-    </div>
+    <OverflowFold
+      mode="height"
+      maxHeight={CONTEXT_MAX_HEIGHT}
+      disabled={!!expanded}
+      contentKey={text}
+      fade
+      className="text-sm leading-relaxed text-fg-2"
+      buttonClassName="mt-0.5 text-[13px] font-medium text-accent hover:underline"
+      moreLabel={t.common.showAll}
+      lessLabel={t.common.collapse}
+    >
+      <Md text={text} className="break-words" />
+    </OverflowFold>
   )
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Decision, Requirement, StatusChange } from '../api/client'
@@ -10,6 +10,7 @@ import { Badge, Button, Tip } from '../ui/base'
 import { Thumbs } from '../ui/attach'
 import { BlockList } from '../ui/blocks'
 import { Md } from '../ui/markdown'
+import { OverflowFold } from '../ui/fold'
 import { Item, List } from '../ui/motion'
 import { Linkify, RefChip } from '../ui/refmark'
 import { answerNote, DecisionComposer, DecisionOutcome } from './DecisionCard'
@@ -81,27 +82,23 @@ function Bubble({ cls, head, at, now, children }: { cls: string; head: ReactNode
   )
 }
 
-// ReviewBody：审查意见正文（Markdown）。长意见先收起到一屏左右，点“展开全部”看完整内容。
+// ReviewBody：审查意见正文（Markdown）。长意见先收起到一屏左右，点「展开全部」看完整内容。
+const REVIEW_MAX_HEIGHT = 320
 function ReviewBody({ text }: { text: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [open, setOpen] = useState(false)
-  const [long, setLong] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el) setLong(el.scrollHeight > el.clientHeight + 4)
-  }, [text])
   return (
-    <div className="rounded-xl border border-wait/25 bg-wait-soft/40 text-sm leading-relaxed break-words text-fg">
-      <div ref={ref} className={cx('relative px-3 py-2', !open && 'max-h-80 overflow-hidden')}>
-        <Md text={text} />
-        {long && !open && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-wait-soft to-transparent" />}
-      </div>
-      {long && (
-        <button onClick={() => setOpen(!open)} className="w-full border-t border-wait/20 px-3 py-1.5 text-left text-xs font-medium text-wait transition hover:opacity-80">
-          {open ? t.reviewer.less : t.reviewer.more}
-        </button>
-      )}
-    </div>
+    <OverflowFold
+      mode="height"
+      maxHeight={REVIEW_MAX_HEIGHT}
+      contentKey={text}
+      className="rounded-xl border border-wait/25 bg-wait-soft/40 text-sm leading-relaxed break-words text-fg"
+      bodyClassName="px-3 py-2"
+      fade={<span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-wait-soft to-transparent" />}
+      buttonClassName="w-full border-t border-wait/20 px-3 py-1.5 text-left text-xs font-medium text-wait transition hover:opacity-80"
+      moreLabel={t.reviewer.more}
+      lessLabel={t.reviewer.less}
+    >
+      <Md text={text} />
+    </OverflowFold>
   )
 }
 

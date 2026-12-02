@@ -12,6 +12,7 @@ import { Button, Checkbox, Segmented } from '../ui/base'
 import { presence, RoleTag } from '../ui/marks'
 import { AsideStackedContext, Modal } from '../ui/overlay'
 import { Linkify, RefChip, useOpenRef } from '../ui/refmark'
+import { OverflowFold } from '../ui/fold'
 import { useActions } from './actions'
 import type { Ask } from './asks'
 import { PeekScope, RefPeek, usePeek } from './peek'
@@ -175,7 +176,7 @@ function Row({ children, onClick }: { children: ReactNode; onClick?: () => void 
 }
 
 function ItemRow({ x, now }: { x: Item; now: number }) {
-  const [full, setFull] = useState(false)
+  const hasBody = !!x.text && x.text.trim() !== x.head.trim()
   return (
     <div className="space-y-1 rounded-xl bg-surface px-3.5 py-2.5 shadow-xs">
       <div className="flex min-w-0 items-center gap-2">
@@ -198,15 +199,18 @@ function ItemRow({ x, now }: { x: Item; now: number }) {
           ))}
         </ul>
       )}
-      {x.text && x.text !== x.head && (
-        <p className={cx('text-[13px] leading-relaxed text-fg-3', !full && 'line-clamp-2')}>
+      {hasBody && (
+        <OverflowFold
+          mode="clamp"
+          lines={2}
+          contentKey={x.text}
+          bodyClassName="text-[13px] leading-relaxed text-fg-3"
+          buttonClassName="mt-1 text-xs text-fg-3 hover:text-fg-2"
+          moreLabel={t.brief.textMore}
+          lessLabel={t.brief.textLess}
+        >
           <Linkify text={x.text} />
-        </p>
-      )}
-      {x.text && x.text !== x.head && x.text.length > 90 && (
-        <button onClick={() => setFull(!full)} className="text-xs text-fg-3 hover:text-fg-2">
-          {full ? t.brief.textLess : t.brief.textMore}
-        </button>
+        </OverflowFold>
       )}
     </div>
   )

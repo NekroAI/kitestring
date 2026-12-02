@@ -5,6 +5,7 @@ import type { Schemas } from '../api/client'
 import { useCommsMessage, useCommsRelay } from '../api/queries'
 import { t } from '../i18n'
 import { peerToolKey } from '../lib/comms'
+import { hasDistinctRaw } from '../lib/fold'
 import { absTime, copyText, cx, deadlineTime, duration, relTime, shortDuration, wan } from '../lib/util'
 import { Badge, Button, ErrorState, Skeleton, Tip } from '../ui/base'
 import { ToolGlyph } from '../ui/marks'
@@ -375,7 +376,7 @@ export function CommsDrawer({
               <div className="rounded-xl border border-line bg-surface p-3.5 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap text-fg">
                 <Linkify text={m.text} flow />
               </div>
-              {m.full && (
+              {hasDistinctRaw(m.text, m.full) && (
                 <div>
                   <button
                     type="button"

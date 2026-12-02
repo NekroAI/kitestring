@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowRightLeft, BellRing, ChevronRight, Copy, FileText, Globe, GitBranch, HelpCircle, Hourglass, Layers, ListChecks, MessageSquare, SquareTerminal } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Schemas } from '../api/client'
@@ -9,6 +9,7 @@ import { absTime, copyText, cx, shortDuration } from '../lib/util'
 import { Badge, Tip } from '../ui/base'
 import { RoleTag } from '../ui/marks'
 import { Md } from '../ui/markdown'
+import { OverflowFold } from '../ui/fold'
 import { DecGlyph, Linkify, RefChip, ReqGlyph } from '../ui/refmark'
 import { statusTone } from './statusReq'
 
@@ -260,25 +261,23 @@ function Rail({ children }: { children: ReactNode }) {
 
 // Reply：它的回复，长的收起；只有摘要用的前一段或没有记录时写明。
 const FOLD = 360
+const FOLD_TOLERANCE = 60
 function Reply({ text, note, quiet }: { text: string; note: boolean; quiet?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [long, setLong] = useState(false)
-  const [open, setOpen] = useState(false)
-  useLayoutEffect(() => {
-    if (ref.current) setLong(ref.current.scrollHeight > FOLD + 60)
-  }, [text])
-  const folded = long && !open
   return (
     <div>
-      <div ref={ref} className={cx('relative leading-relaxed', quiet ? 'text-[13px] text-fg-2' : 'text-[14px]')} style={folded ? { maxHeight: FOLD, overflow: 'hidden' } : undefined}>
+      <OverflowFold
+        mode="height"
+        maxHeight={FOLD}
+        tolerance={FOLD_TOLERANCE}
+        contentKey={text}
+        bodyClassName={cx('leading-relaxed', quiet ? 'text-[13px] text-fg-2' : 'text-[14px]')}
+        fade={<div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-linear-to-t from-surface to-transparent" />}
+        buttonClassName="mt-0.5 text-[12.5px] font-medium text-accent hover:underline"
+        moreLabel={t.turns.expand}
+        lessLabel={t.turns.fold}
+      >
         <Md text={text} />
-        {folded && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-linear-to-t from-surface to-transparent" />}
-      </div>
-      {long && (
-        <button onClick={() => setOpen(!open)} className="mt-0.5 text-[12.5px] font-medium text-accent hover:underline">
-          {open ? t.turns.fold : t.turns.expand}
-        </button>
-      )}
+      </OverflowFold>
       {note && <p className="mt-1 text-[11.5px] text-fg-3">{t.turns.briefReply}</p>}
     </div>
   )

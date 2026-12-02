@@ -10,6 +10,7 @@ import { criteriaOf, ResultIcon, Score } from '../ui/blocks'
 import { shotTitle } from '../ui/shots'
 import { ProtoList } from '../ui/proto'
 import { Md } from '../ui/markdown'
+import { OverflowFold } from '../ui/fold'
 import { Linkify } from '../ui/refmark'
 import { evidenceKind } from './review'
 import { Who } from './who'
@@ -220,31 +221,27 @@ function Fold({ title, children }: { title: ReactNode; children: ReactNode }) {
 }
 
 // LegacyBody：老格式证据的正文。第一句当结论，其余正文太长时收起到几行，「展开全文」看完。
+const LEGACY_MAX_HEIGHT = 152
 function LegacyBody({ text }: { text: string }) {
   const { first, rest } = splitLegacy(text)
-  const ref = useRef<HTMLDivElement>(null)
-  const [open, setOpen] = useState(false)
-  const [long, setLong] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el && !open) setLong(el.scrollHeight > el.clientHeight + 4)
-  }, [rest, open])
   return (
     <div>
       <p className="font-display text-[17px] leading-normal font-semibold text-balance break-words text-fg @min-[521px]:text-[19px]">
         <Linkify text={first} />
       </p>
       {rest && (
-        <>
-          <div ref={ref} className={cx('relative mt-1.5', !open && 'max-h-[9.5em] overflow-hidden', !open && long && '[mask-image:linear-gradient(#000_70%,transparent)]')}>
-            <Md text={rest} className="text-[13.5px] leading-relaxed text-fg-2" />
-          </div>
-          {long && (
-            <button type="button" onClick={() => setOpen((v) => !v)} className="mt-1 text-[12.5px] text-accent hover:underline">
-              {open ? t.proof.less : t.proof.more}
-            </button>
-          )}
-        </>
+        <OverflowFold
+          mode="height"
+          maxHeight={LEGACY_MAX_HEIGHT}
+          contentKey={rest}
+          className="mt-1.5"
+          fade
+          buttonClassName="mt-1 text-[12.5px] text-accent hover:underline"
+          moreLabel={t.proof.more}
+          lessLabel={t.proof.less}
+        >
+          <Md text={rest} className="text-[13.5px] leading-relaxed text-fg-2" />
+        </OverflowFold>
       )}
     </div>
   )
