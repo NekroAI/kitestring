@@ -25,12 +25,12 @@ var Services = []Service{
 - 标题一句话（60 字内）；单项用 --option + --recommend，只要点头加 --approval。
 - 同话题或同批相关事项有多个待拍板点时，优先用 --points 打包成一条一次提出，不要连发多条；仅完全无关的独立议题才拆开。
 - --points 示例：[{"question":"选哪套","desc":"说明","options":[{"label":"A","recommended":true},{"label":"B"}]},{"question":"清理旧数据","desc":"不可逆","approval":true}]（2～6 项，approval: true 自动批准/拒绝，可混排）。
-- 关联需求 --req R-x，方案图 --image；修订先 ks decision withdraw D-x；回查 get / list；提完挂 ks wait。`},
+- 关联需求 --req R-x，方案图 --image；修订先 ks decision withdraw D-x；回查 get / list；提完挂 ks wait。完整参数与硬规则见 ks help decision detail。`},
 	{Name: "secret", Aliases: []string{"凭据", "secrets", "token"}, Title: "申请和取用第三方凭据", Text: `凭据（MCP 工具 secret_request / secret_list / secret_amend）：
 - 申请：ks secret request <凭据名> --purpose 用途 --field '环境变量名|显示名|获取方式' [--plain 不敏感的变量名] [--allow '命令 *'] [--days 7]。获取方式按服务写清步骤；用户在纸鸢上填值并授权后结果送到你这里。
 - 取用：ks secret run S-x -- <命令>，值只作为这条命令的环境变量出现；命令里写编号 S-x，ks secret list 看能用的。
 - 被拒（命令不在范围、到期、没授权写盘）或要换 Token：ks secret amend S-x --reason 理由（--add-allow、--replace 等）。
-- 不要打印、回显值，不要让用户在终端里输入或粘贴凭据。完整用法：ks secret help。`},
+- 不要打印、回显值，不要让用户在终端里输入或粘贴凭据。完整用法见 ks secret help 或 ks help secret detail。`},
 	{Name: "asset", Aliases: []string{"资源库", "素材", "assets"}, Title: "把素材、音效、字体推进资源库给用户审核", Text: `资源库（ks asset push，MCP 工具 asset_push）：用户网页审核。
 - ks asset push asset.json [--dry-run]：id 带命名空间，写法见 ks asset help；有错整批不推（--skip-invalid）。
 - 重推同一 id 记新版本；没连 Hub 先排队。已在用的旧素材加 --baseline（批准后整批过）。
@@ -48,7 +48,7 @@ var Services = []Service{
 - Codex：在前台运行 ks wait（时长按纸鸢全局设置，默认 480 分钟；shell 工具超时设得比等待时间长），运行期间一直等它结束，不要中断、不要重复运行。
 - Antigravity（agy）：run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true 后台运行 ks wait，然后结束本轮。
 - 醒来后按输出继续做；超时就用一两句话说明做到哪，然后结束本轮，不再挂 ks wait。
-- 不订阅别的会话的事件，不用常驻，也不用写交接。`},
+- 不订阅别的会话事件，不用常驻，也不用写交接；完整身份的 --on 订阅与空等下线规则见 ks help wait detail。`},
 	{Name: "role", Aliases: []string{"身份", "roles", "lite", "轻接入"}, Title: "轻接入与完整身份之间切换", Text: `身份：ks role <身份> 切换，输出提示词，照它工作。
 - 轻接入：ks role lite（也认 轻接入、轻接入纸鸢、轻量），不占唯一位，可多个会话同时轻接入。
 - 完整身份：ks role aide（主助理）、advisor（顾问）、reviewer（评审）、pm（主调度）、dev（开发）；担任后按身份提示词走需求、验收证据、团队消息等流程。

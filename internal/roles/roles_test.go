@@ -76,3 +76,95 @@ func TestPromptPointsUnified(t *testing.T) {
 		t.Fatalf("decision 服务帮助未统一 points 引导：\n%s", svc.Text)
 	}
 }
+
+// R-440：身份提示词完整 Compose 下发体积回归上限（PM ≤ 15 KB，其余完整身份同步压降）。
+func TestPromptSizeBudget(t *testing.T) {
+	limits := map[string]int{
+		PM:       15 * 1024, // 15360 bytes（优化前 30927 bytes）
+		Dev:      12 * 1024, // 12288 bytes（优化前 24531 bytes）
+		Aide:     12 * 1024, // 12288 bytes（优化前 22815 bytes）
+		Advisor:  11 * 1024, // 11264 bytes（优化前 17788 bytes）
+		Reviewer: 11 * 1024, // 11264 bytes（优化前 17354 bytes）
+		Lite:     2 * 1024,  // 2048 bytes（优化前 1304 bytes）
+	}
+	for role, maxBytes := range limits {
+		got := len(Compose(role, ""))
+		if got > maxBytes {
+			t.Errorf("%s Compose 体积 %d bytes（%.2f KB）超过上限 %d bytes（%.2f KB）",
+				role, got, float64(got)/1024, maxBytes, float64(maxBytes)/1024)
+		}
+	}
+}
+
+// R-440：精简后全部核心状态机、硬门禁与 R-435/R-436/R-437/R-438/R-447 关键规则均须保留。
+func TestPromptHardGatesRetained(t *testing.T) {
+	commonMust := []string{
+		"session_link_req", "不得自行标 done", "ks wait", "Claude Code", "Codex", "Antigravity",
+		"WaitMsBeforeAsync=500", "BypassSandbox=true",
+		"decision_raise", "points", "approval: true", "hard", "irreversible",
+		"req_request_status", "req_edit", "approval = D-x",
+		"nice -n 10", "-p 4",
+		"--fyi", "不累计空等", "R-447", "handoff_write", "ks arrange add",
+		"ks relay --fresh", "ks relay exempt", "ks relay defer", "仅写交接不自动开新会话",
+		"secret_request", "ks secret run", "严禁打印",
+		"docs/copywriting.md", "真实数据", "ks help",
+	}
+	for _, r := range All {
+		p := Prompt(r)
+		for _, want := range commonMust {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s 提示词缺失核心门禁关键词 %q", r, want)
+			}
+		}
+	}
+	roleMust := map[string][]string{
+		PM:       {"cherry-pick -x", "绝不擅自 push", "ks relay auth", "dev_recommend", "brief_set", "stage_submit", "evidence_void"},
+		Dev:      {"Dev 不能放行草稿", "commit_link", "copy.test.ts", "ks relay defer"},
+		Aide:     {"decision_answer", "hard_check", "away_escalate", "away_set", "evidence_void"},
+		Advisor:  {"默认不常驻", "不用常驻", "option_images"},
+		Reviewer: {"review_submit", "ks req review", "只读代码未实测写 ask", "不改代码"},
+	}
+	for r, wants := range roleMust {
+		p := Prompt(r)
+		for _, want := range wants {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s 专属提示词缺失 %q", r, want)
+			}
+		}
+	}
+}
+
+// R-440：下沉到 ks help <主题> 的完整身份手册齐全、可按名称与别称查找且控制字数。
+func TestGuidesAndHelpIndex(t *testing.T) {
+	wantGuides := []string{"evidence", "blocks", "req", "relay", "team", "plan", "away"}
+	idx := GuideIndex()
+	for _, name := range wantGuides {
+		g, ok := FindGuide(name)
+		if !ok || g.Name != name {
+			t.Fatalf("FindGuide(%q) 应找到手册", name)
+		}
+		if got, ok := FindHelp(name); !ok || got.Name != name {
+			t.Fatalf("FindHelp(%q) 应找到手册", name)
+		}
+		if !strings.Contains(idx, "ks help "+name) {
+			t.Errorf("GuideIndex 缺 ks help %s", name)
+		}
+		if n := len([]rune(g.Text)); n == 0 || n > GuideMax {
+			t.Errorf("ks help %s 字数 %d 不在 (0, %d] 范围内", name, n, GuideMax)
+		}
+		for _, a := range g.Aliases {
+			if got, ok := FindHelp(a); !ok || got.Name != name {
+				t.Errorf("FindHelp(%q) 应映射到 %s", a, name)
+			}
+		}
+	}
+	for label, text := range map[string]string{
+		"DecisionDetailHelp": DecisionDetailHelp,
+		"SecretDetailHelp":   SecretDetailHelp,
+		"WaitDetailHelp":     WaitDetailHelp,
+	} {
+		if n := len([]rune(text)); n == 0 || n > GuideMax {
+			t.Errorf("%s 字数 %d 不在 (0, %d] 范围内", label, n, GuideMax)
+		}
+	}
+}

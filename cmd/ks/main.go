@@ -103,7 +103,7 @@ agent 调用：
                          lite 是轻接入（R-359）：不担任身份，只用决策、凭据等服务，打印几行短说明
                          --name / --note 顺带自报名字（20 字内）和说明（40 字内，R-416），和模型标题分开存；不写用默认名「目录名-工具」
   session name <名字> [--note 一句说明]   任务换了时改本会话的名字和说明（R-416；重名自动加 -2）；ks session 查看现在的名字
-  help [服务]            不带参数打印本帮助；带服务名（decision / secret / ask / wait / role）只打印这项服务的用法（轻接入按需取用）
+  help [服务|主题]       不带参数打印本帮助与主题清单；带服务/主题名（decision / secret / asset / ask / wait / role / evidence / blocks / req / relay / team / plan / away）打印对应按需手册
   takeover <身份> [--tool claude|codex|agy] [--print]
                          交接（R-224）：在项目目录启动新会话并带接任提示，新会话声明身份时自动读到上一任的交接
   handoff [--doing 做到一半的事] [--agreements 口头约定] [--caveats 注意事项] | --file 交接.json|.md

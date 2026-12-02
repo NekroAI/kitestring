@@ -8,7 +8,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/NekroAI/kitestring/internal/blocks"
-	"github.com/NekroAI/kitestring/internal/writing"
 )
 
 // 审查意见（R-88）：审查员会话用 review_submit 把审查意见挂到需求上，不改需求状态。
@@ -17,15 +16,15 @@ import (
 
 type reviewIn struct {
 	Ref     string           `json:"ref" jsonschema:"需求编号（如 R-12）或 ID"`
-	Verdict string           `json:"verdict,omitempty" jsonschema:"一句结论，40 字以内（例如：4 条验收点 3 条通过，空表时表头没冻结）"`
-	Blocks  []map[string]any `json:"blocks,omitempty" jsonschema:"表达块：验证结果放一个 checklist，按验收标准逐条给 result（pass / fail / ask）和 why（一句依据：怎么验的、看到了什么），用 see 指向证明它的截图块；也可以放 figure / compare 截图。字段同 evidence_attach"`
-	Summary string           `json:"summary,omitempty" jsonschema:"审查意见正文（可用 Markdown）：结论在前，问题按严重程度排序，每条写清依据（文件:行号、复现步骤）和建议；确认过的和推测的分开写。给了 verdict 和 blocks 时可以不写"`
-	Details string           `json:"details,omitempty" jsonschema:"怎么验的：跑了哪些测试、演示环境怎么起的（默认折叠）"`
-	Images  []any            `json:"images,omitempty" jsonschema:"截图：{path: 本机路径, title: 一句话标题, boxes: [{x, y, w, h, label, criterion}]}，boxes 框出问题或改动处，坐标是图片原始尺寸的比例（0～1）；只写路径字符串也行"`
+	Verdict string           `json:"verdict,omitempty" jsonschema:"一句结论（≤40 字）"`
+	Blocks  []map[string]any `json:"blocks,omitempty" jsonschema:"表达块（验证结果放 checklist 逐条 pass / fail / ask + why + see，可附 figure / compare），字段见 ks help blocks"`
+	Summary string           `json:"summary,omitempty" jsonschema:"审查意见正文（结论在前、按严重度排序、实测与推测分开）；给了 verdict 与 blocks 可不写"`
+	Details string           `json:"details,omitempty" jsonschema:"怎么验的（测试命令、演示环境），默认折叠"`
+	Images  []any            `json:"images,omitempty" jsonschema:"截图：{path, title, boxes?:[{x,y,w,h,label,criterion?}]}（0～1 比例坐标）或路径字符串"`
 }
 
 func (t *tools) registerReview(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{Name: "review_submit", Description: "评审（Rev）用：把审查意见和验证结果挂到需求上（用户在需求详情和验收卡上看到，标明「评审」）。验证结果推荐结构化地交：verdict 一句结论，blocks 里放一个 checklist 按验收标准逐条 pass / fail / ask 加一句依据，images 附截图（每张写标题、用 boxes 框出问题处）。只验证：不改代码、不改需求状态；有不通过的纸鸢自动通知主调度，验收由用户决定。只有身份为评审（ks role reviewer）的会话能交，任意工具的会话都能担任评审；这个工具没有 blocks / images 字段时（旧版 MCP），用命令行 ks req review <R-编号> --verdict … --blocks 清单.json --image 截图.png。\n" + writing.BlocksGuide},
+	mcp.AddTool(s, &mcp.Tool{Name: "review_submit", Description: "评审（Rev）提交审查与验证结果（不改代码和需求状态，仅评审会话可用）：推荐 verdict + checklist（只读代码未实测写 ask）+ images（标题 + boxes）+ details；有 fail 纸鸢自动通知主调度；旧版 MCP 无 blocks/images 时用 ks req review 兜底。\n" + blocksShortGuide + "详见 ks help evidence。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reviewIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			if key == "" {
