@@ -38,7 +38,7 @@ func TestWebGetDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	early, err = e.st.AnswerDecisionPoints(e.ctx, early.Code, "按此方案实现", nil, []int{0}, "", "")
+	early, err = e.st.AnswerDecisionPoints(e.ctx, early.Code, "按此方案实现", nil, []int{0}, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
