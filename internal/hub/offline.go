@@ -276,7 +276,9 @@ func (h *Hub) takeOverOffline(ctx context.Context, from store.Session, to store.
 	}
 	if n > 0 {
 		h.pushDecisions(ctx, to.DeviceID)
-		h.pushDecisions(ctx, from.DeviceID)
+		if from.DeviceID != "" && from.DeviceID != to.DeviceID {
+			h.pushDecisions(ctx, from.DeviceID)
+		}
 		h.broker.publish("decisions")
 	}
 	return n

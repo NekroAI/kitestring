@@ -43,11 +43,12 @@ type Daemon struct {
 	kick    chan struct{}
 	proxy   *httputil.ReverseProxy
 
-	mu        sync.Mutex
-	connected bool
-	devCfg    protocol.DeviceConfig
-	decisions []protocol.Decision
-	sessions  map[string]*sessionInfo
+	mu           sync.Mutex
+	connected    bool
+	devCfg       protocol.DeviceConfig
+	decisions    []protocol.Decision
+	decisionsSeq int64
+	sessions     map[string]*sessionInfo
 	toolUses  map[string]toolUse  // tool_use_id → 发起调用的会话（用于 MCP 调用识别会话）
 	toolCond  *sync.Cond          // 工具调用登记、决策下发时广播（MCP 识别会话、ks wait 都在等它）
 	seeded    map[string][]string // 终端实例 → Hub 记着的会话键（重启后据此继续盯进程，R-204）
@@ -322,6 +323,7 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 		}
 		d.mu.Lock()
 		d.decisions = e.Decisions
+		d.decisionsSeq++
 		d.toolCond.Broadcast() // 唤醒挂起等待的 ks wait
 		d.mu.Unlock()
 	case protocol.MsgSessions:
@@ -377,7 +379,14 @@ func (d *Daemon) wake() {
 
 func (d *Daemon) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	d.mu.Lock()
-	st := map[string]any{"connected": d.connected, "hub": d.cfg.HubURL, "queue": d.q.size(), "decisions": len(d.decisions), "version": version.Version}
+	st := map[string]any{
+		"connected":     d.connected,
+		"hub":           d.cfg.HubURL,
+		"queue":         d.q.size(),
+		"decisions":     len(d.decisions),
+		"decisions_seq": d.decisionsSeq,
+		"version":       version.Version,
+	}
 	d.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(st)
@@ -1201,9 +1210,13 @@ func (d *Daemon) injection(ev protocol.Event) string {
 		}
 	}
 	text := summary.Truncate(b.String(), maxInjectChars)
-	now := time.Now().UTC()
-	for _, dec := range fresh {
-		if err := d.q.pushDelivery(protocol.Delivery{DecisionID: dec.ID, SessionKey: key, TurnID: ev.TurnID, Time: now}); err != nil {
+	if len(fresh) > 0 {
+		now := time.Now().UTC()
+		ds := make([]protocol.Delivery, 0, len(fresh))
+		for _, dec := range fresh {
+			ds = append(ds, protocol.Delivery{DecisionID: dec.ID, SessionKey: key, TurnID: ev.TurnID, Time: now})
+		}
+		if err := d.q.pushDeliveries(ds); err != nil {
 			d.log.Warn("记录决策送达失败", "err", err)
 		}
 	}

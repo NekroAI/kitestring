@@ -519,10 +519,12 @@ func (d *Daemon) stopNotice(ev protocol.Event) string {
 		return ""
 	}
 	now := time.Now().UTC()
+	ds := make([]protocol.Delivery, 0, len(hit))
 	for _, dec := range hit {
-		if err := d.q.pushDelivery(protocol.Delivery{DecisionID: dec.ID, SessionKey: key, TurnID: "stop-hook", Time: now}); err != nil {
-			d.log.Warn("记录停下提醒送达失败", "err", err)
-		}
+		ds = append(ds, protocol.Delivery{DecisionID: dec.ID, SessionKey: key, TurnID: "stop-hook", Time: now})
+	}
+	if err := d.q.pushDeliveries(ds); err != nil {
+		d.log.Warn("记录停下提醒送达失败", "err", err)
 	}
 	d.wake()
 	return "[Kitestring] " + hit[len(hit)-1].Answer

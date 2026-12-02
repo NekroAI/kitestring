@@ -402,3 +402,84 @@ func TestPMIdleOfflineDelegatedEdgeCases(t *testing.T) {
 		t.Fatal("开发会话退出后，待命中的主调度应恢复累计空等")
 	}
 }
+
+func TestTakeOverOfflineSameDeviceDedup(t *testing.T) {
+	e := newShareEnv(t)
+	ctx := context.Background()
+	dev1, err := e.st.CreateDevice(ctx, "dev-same-1", "tok-same-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev2, err := e.st.CreateDevice(ctx, "dev-other-2", "tok-other-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projID, err := e.st.ResolveProject(ctx, dev1.ID, "/tmp/demo-r448", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ch1 := make(chan protocol.Envelope, 8)
+	ch2 := make(chan protocol.Envelope, 8)
+	e.h.mu.Lock()
+	e.h.conns[dev1.ID] = &deviceConn{dev: dev1, out: ch1}
+	e.h.conns[dev2.ID] = &deviceConn{dev: dev2, out: ch2}
+	e.h.mu.Unlock()
+
+	now := time.Now().UTC()
+	offlineAt := now.Add(-10 * time.Minute)
+	save := func(key, devID, role string, off *time.Time) store.Session {
+		t.Helper()
+		s := store.Session{
+			Key: key, Tool: protocol.ToolClaude, SessionID: key, DeviceID: devID, ProjectID: projID,
+			Role: role, State: store.StateIdle, StartedAt: now, LastActiveAt: now, StateSince: now,
+		}
+		if err := e.st.SaveSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if off != nil {
+			if _, err := e.st.SetOffline(ctx, key, off); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := e.st.GetSession(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// 1. 同设备接任：只应向 dev1 推送一次 MsgDecisions
+	fromSame := save("claude:old-same", dev1.ID, roles.Aide, &offlineAt)
+	toSame := save("claude:new-same", dev1.ID, roles.Aide, nil)
+	if _, err := e.st.CreateDecision(ctx, store.Decision{
+		Kind: store.KindTell, SessionKey: fromSame.Key, ProjectID: projID, Question: "积压消息", Answer: "请接手处理",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.h.takeOverOffline(ctx, fromSame, toSame); n != 1 {
+		t.Fatalf("同设备接任应转交 1 条消息，实际 %d", n)
+	}
+	if len(ch1) != 1 {
+		t.Fatalf("同设备接任应只推送 1 次 MsgDecisions，实际 %d 次", len(ch1))
+	}
+	env1 := <-ch1
+	if env1.Type != protocol.MsgDecisions || len(env1.Decisions) != 1 || env1.Decisions[0].SessionKey != toSame.Key {
+		t.Fatalf("推送内容应为转交后的新会话决策：%#v", env1)
+	}
+
+	// 2. 跨设备接任：仍应分别向新旧两台设备各推送 1 次 MsgDecisions
+	fromCross := save("claude:old-cross", dev1.ID, roles.PM, &offlineAt)
+	toCross := save("claude:new-cross", dev2.ID, roles.PM, nil)
+	if _, err := e.st.CreateDecision(ctx, store.Decision{
+		Kind: store.KindTell, SessionKey: fromCross.Key, ProjectID: projID, Question: "跨设备积压", Answer: "转交新设备",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.h.takeOverOffline(ctx, fromCross, toCross); n != 1 {
+		t.Fatalf("跨设备接任应转交 1 条消息，实际 %d", n)
+	}
+	if len(ch1) != 1 || len(ch2) != 1 {
+		t.Fatalf("跨设备接任应分别推送 1 次给新旧设备，实际 dev1=%d dev2=%d", len(ch1), len(ch2))
+	}
+}

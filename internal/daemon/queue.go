@@ -19,7 +19,7 @@ type queue struct {
 }
 
 func openQueue(path string) (*queue, error) {
-	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(3000)", path))
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(3000)&_pragma=synchronous(NORMAL)", path))
 	if err != nil {
 		return nil, err
 	}
@@ -65,13 +65,39 @@ func (q *queue) pushEvent(ev protocol.Event) error {
 }
 
 func (q *queue) pushDelivery(d protocol.Delivery) error {
-	b, _ := json.Marshal(d)
-	_, err := q.db.Exec(`INSERT OR IGNORE INTO outbox(id, kind, payload) VALUES(?, 'delivered', ?)`, "delivered:"+d.DecisionID, string(b))
+	return q.pushDeliveries([]protocol.Delivery{d})
+}
+
+// pushDeliveries 在单个事务内批量写入 outbox 与 delivered（R-448），避免逐条刷盘争用。
+func (q *queue) pushDeliveries(ds []protocol.Delivery) error {
+	if len(ds) == 0 {
+		return nil
+	}
+	tx, err := q.db.Begin()
 	if err != nil {
 		return err
 	}
-	_, err = q.db.Exec(`INSERT OR IGNORE INTO delivered(decision_id, session_key, time) VALUES(?, ?, ?)`, d.DecisionID, d.SessionKey, d.Time.Format("2006-01-02T15:04:05.999999999Z07:00"))
-	return err
+	defer tx.Rollback()
+	outStmt, err := tx.Prepare(`INSERT OR IGNORE INTO outbox(id, kind, payload) VALUES(?, 'delivered', ?)`)
+	if err != nil {
+		return err
+	}
+	defer outStmt.Close()
+	delStmt, err := tx.Prepare(`INSERT OR IGNORE INTO delivered(decision_id, session_key, time) VALUES(?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer delStmt.Close()
+	for _, d := range ds {
+		b, _ := json.Marshal(d)
+		if _, err := outStmt.Exec("delivered:"+d.DecisionID, string(b)); err != nil {
+			return err
+		}
+		if _, err := delStmt.Exec(d.DecisionID, d.SessionKey, d.Time.Format("2006-01-02T15:04:05.999999999Z07:00")); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // pending 返回待发送的一批消息（按 ID 排序；事件 ID 为 ULID，天然按时间排序）。

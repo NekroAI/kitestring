@@ -53,12 +53,23 @@ func TestPresenceNotice(t *testing.T) {
 	type roleOut struct {
 		Prompt string `json:"prompt"`
 	}
+	decisionsSeq := func() int64 {
+		t.Helper()
+		var st map[string]any
+		if err := c.Do(ctx, "GET", "/status", nil, &st); err != nil {
+			t.Fatal(err)
+		}
+		n, _ := st["decisions_seq"].(float64)
+		return int64(n)
+	}
 	setRole := func(key, role string) string {
 		t.Helper()
+		before := decisionsSeq()
 		var out roleOut
 		if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": key, "role": role}, &out); err != nil {
 			t.Fatal(err)
 		}
+		e.waitFor("daemon 应用最新 MsgDecisions", func() bool { return decisionsSeq() > before })
 		return out.Prompt
 	}
 	// pr-pm2 / pr-aide2 / pr-x 先结束本轮再说（接任前它们是无身份会话；pr-x 后面用来测无身份会话结束不通知）
