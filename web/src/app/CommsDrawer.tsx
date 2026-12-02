@@ -556,6 +556,11 @@ export function CommsRelayDrawer({
         <>
           <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{R.status[r.status] ?? r.status}</Badge>
           <Badge tone="accent">{R.seq(r.relay_seq)}</Badge>
+          {r.reason === 'card_boundary' ? (
+            <Badge tone="accent">{R.cardBoundaryBadge}</Badge>
+          ) : (
+            r.fresh && <Badge tone="neutral">{R.freshBadge}</Badge>
+          )}
           {r.spawn_mode && <Badge tone="neutral">{R.mode[r.spawn_mode] ?? r.spawn_mode}</Badge>}
         </>
       )}
@@ -654,6 +659,14 @@ export function CommsRelayDrawer({
                     </span>
                   </div>
                 )}
+                {(r.auth_code || r.authorized_by) && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-fg-2">
+                    <span className="text-fg-3">{R.auth}</span>
+                    <span>{r.auth_role === 'user' ? R.authByUser : r.authorized_by ? R.authByPM(r.authorized_by) : R.cardBoundaryBadge}</span>
+                    {r.auth_code && <span className="font-mono text-[11.5px] text-fg-3">{r.auth_code}</span>}
+                    {r.auth_reason && <span className="text-fg-3">· {r.auth_reason}</span>}
+                  </div>
+                )}
               </div>
 
               {(r.requirements ?? []).length > 0 && (
@@ -670,6 +683,16 @@ export function CommsRelayDrawer({
 
             {/* D-5068 旧窗口防误关提示与一键复制 /resume 命令 */}
             <RelayResumeGuide resumeCmd={r.resume_cmd} resumeFullCmd={r.resume_full_cmd} keepWindowTip={r.keep_window_tip} />
+
+            {/* 干净换班附带新任务 */}
+            {r.task && (
+              <section className="space-y-2">
+                <h3 className="text-[12.5px] font-semibold text-fg-2">{R.task}</h3>
+                <div className="rounded-xl border border-line bg-surface p-3.5 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap text-fg">
+                  <Linkify text={r.task} flow />
+                </div>
+              </section>
+            )}
 
             {/* 三栏交接内容 */}
             {parts.length > 0 && (

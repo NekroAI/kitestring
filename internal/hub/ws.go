@@ -149,6 +149,7 @@ func (h *Hub) deviceHello(ctx context.Context, c *deviceConn) {
 	h.pushDecisions(ctx, c.dev.ID)
 	h.pushRoles(ctx, c.dev.ID)
 	h.pushKeepOnline(ctx, c.dev.ID)
+	h.pushRelayExempt(ctx, c.dev.ID)
 	h.pushInstances(ctx, c.dev.ID)
 	h.pushRolePrompts(ctx, c)
 }

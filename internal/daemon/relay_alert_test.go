@@ -50,19 +50,19 @@ func TestUsageScannerRealtimeContextAndTieredReminder(t *testing.T) {
 
 	d.usage.track(key, tp)
 
-	// 1. 低于预警线（200k < 240k）：实时同步 context，但不注入提醒
-	writeStep(1, 50_000, 140_000, 10_000)
+	// 1. 低于预警线（120k < 150k）：实时同步 context，但不注入提醒
+	writeStep(1, 30_000, 80_000, 10_000)
 	d.usage.scan()
 	env, ok := d.usage.pending()
-	if !ok || len(env.Contexts) != 1 || env.Contexts[0].Used != 200_000 || env.Contexts[0].Model != "gemini-4-neon-high" {
-		t.Fatalf("expected realtime context 200000, got ok=%v contexts=%+v", ok, env.Contexts)
+	if !ok || len(env.Contexts) != 1 || env.Contexts[0].Used != 120_000 || env.Contexts[0].Model != "gemini-4-neon-high" {
+		t.Fatalf("expected realtime context 120000, got ok=%v contexts=%+v", ok, env.Contexts)
 	}
 	if rem := d.contextRelayReminder(key, protocol.ToolAgy); rem != "" {
 		t.Fatalf("below warn must not remind, got %q", rem)
 	}
 
-	// 2. 跨入预警线（250k）：发第 1 级温和提醒，且同级去重
-	writeStep(2, 50_000, 190_000, 10_000)
+	// 2. 跨入预警线（160k >= 150k）：发第 1 级温和提醒，且同级去重
+	writeStep(2, 50_000, 100_000, 10_000)
 	d.usage.scan()
 	rem1 := d.contextRelayReminder(key, protocol.ToolAgy)
 	if !strings.Contains(rem1, "上下文预警") || !strings.Contains(rem1, "ks relay") {
@@ -116,10 +116,53 @@ func TestUsageScannerRealtimeContextAndTieredReminder(t *testing.T) {
 	if rem := d.contextRelayReminder(key, protocol.ToolAgy); rem != "" {
 		t.Fatalf("expected no reminder after drop, got %q", rem)
 	}
-	writeStep(6, 50_000, 190_000, 10_000)
+	writeStep(6, 50_000, 110_000, 10_000)
 	d.usage.scan()
 	if rem := d.contextRelayReminder(key, protocol.ToolAgy); !strings.Contains(rem, "上下文预警") {
 		t.Fatalf("expected tier 1 reminder again after reset, got %q", rem)
+	}
+
+	// 6. 长任务豁免期间不发任何换班催促（含上限线 450k），解除或过期后恢复提醒（R-437 / D-5932）
+	d.handleHubMsg(protocol.Envelope{
+		Type:        protocol.MsgRelayExempt,
+		RelayExempt: map[string]time.Time{key: time.Now().Add(2 * time.Hour)},
+	})
+	writeStep(7, 30_000, 410_000, 10_000)
+	d.usage.scan()
+	if rem := d.contextRelayReminder(key, protocol.ToolAgy); rem != "" {
+		t.Fatalf("relay exempt session must not receive tier reminders, got %q", rem)
+	}
+	// 取消豁免后立刻恢复上限线提醒
+	d.handleHubMsg(protocol.Envelope{
+		Type:        protocol.MsgRelayExempt,
+		RelayExempt: map[string]time.Time{},
+	})
+	if rem := d.contextRelayReminder(key, protocol.ToolAgy); !strings.Contains(rem, "上下文达上限强提示") {
+		t.Fatalf("expected tier 3 reminder after exempt cleared, got %q", rem)
+	}
+}
+
+func TestFreshStandbyLightweightStopGuard(t *testing.T) {
+	t.Setenv("KS_HOME", t.TempDir())
+	d, err := New(Config{HubURL: "http://127.0.0.1:19999", Token: "tok"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.q.close()
+
+	key := "agy:fresh-plain-001"
+	rec := httptest.NewRecorder()
+	d.handleRelayStandby(rec, httptest.NewRequest(http.MethodPost, "/relay/standby?session="+key, nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", rec.Code)
+	}
+	ev := protocol.Event{Tool: protocol.ToolAgy, SessionID: "fresh-plain-001", Name: "Stop"}
+	if block := d.stopGuard(ev); !strings.Contains(block, "--fresh") || !strings.Contains(block, "ks wait") {
+		t.Fatalf("expected lightweight first-turn stop hint for fresh plain session, got %q", block)
+	}
+	// 仅首轮提醒一次，第二次 Stop 必须放行
+	if block := d.stopGuard(ev); block != "" {
+		t.Fatalf("expected second stop allowed after one-shot hint, got %q", block)
 	}
 }
 

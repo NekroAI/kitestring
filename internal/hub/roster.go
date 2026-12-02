@@ -121,7 +121,9 @@ type RosterEntry struct {
 	Cwd             string                 `json:"cwd" doc:"工作目录"`
 	ActiveSubagents int                    `json:"active_subagents" doc:"运行中的子任务数"`
 	WaitingMessages int                    `json:"waiting_messages" doc:"待送达的团队消息数（不含只告知）"`
-	KeepOnlineUntil *time.Time             `json:"keep_online_until,omitempty" doc:"锁定在线截止时间（未到期时非空，R-421）"`
+	KeepOnlineUntil   *time.Time             `json:"keep_online_until,omitempty" doc:"锁定在线截止时间（未到期时非空，R-421）"`
+	RelayExemptUntil  *time.Time             `json:"relay_exempt_until,omitempty" doc:"长任务换班豁免截止时间（未到期时非空，R-437）"`
+	RelayExemptReason string                 `json:"relay_exempt_reason,omitempty" doc:"长任务换班豁免理由（R-437）"`
 	Status          string                 `json:"status" enum:"standby,busy,online,offline" doc:"standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束（含失联）"`
 	StatusLabel     string                 `json:"status_label"`
 	WakeNow         bool                   `json:"wake_now" doc:"现在发消息能否立即送达"`
@@ -252,6 +254,9 @@ func formatDispatchMeta(e RosterEntry) []string {
 	if e.KeepOnlineUntil != nil {
 		parts = append(parts, "锁定至 "+e.KeepOnlineUntil.Local().Format("15:04"))
 	}
+	if e.RelayExemptUntil != nil {
+		parts = append(parts, "长任务豁免至 "+e.RelayExemptUntil.Local().Format("15:04"))
+	}
 	if e.ActiveSubagents > 0 {
 		parts = append(parts, fmt.Sprintf("子任务 %d", e.ActiveSubagents))
 	}
@@ -285,6 +290,13 @@ func (h *Hub) toRosterEntry(x store.Session, me string, at time.Time, waiting in
 		t := x.KeepOnlineUntil.UTC()
 		keepUntil = &t
 	}
+	var exemptUntil *time.Time
+	var exemptReason string
+	if x.RelayExemptActive(at) {
+		t := x.RelayExemptUntil.UTC()
+		exemptUntil = &t
+		exemptReason = x.RelayExemptReason
+	}
 	if sessionOffline(x) {
 		waiting = 0
 	}
@@ -311,8 +323,10 @@ func (h *Hub) toRosterEntry(x store.Session, me string, at time.Time, waiting in
 		Branch:          x.Branch,
 		Cwd:             x.Cwd,
 		ActiveSubagents: activeSubagentCount(x, at),
-		WaitingMessages: waiting,
-		KeepOnlineUntil: keepUntil,
+		WaitingMessages:   waiting,
+		KeepOnlineUntil:   keepUntil,
+		RelayExemptUntil:  exemptUntil,
+		RelayExemptReason: exemptReason,
 		Status:          x.AvailabilityAt(at),
 		Open:            []store.RequirementRef{},
 		Me:              x.Key == me,

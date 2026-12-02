@@ -108,6 +108,8 @@ agent 调用：
                          交接（R-224）：在项目目录启动新会话并带接任提示，新会话声明身份时自动读到上一任的交接
   handoff [--doing 做到一半的事] [--agreements 口头约定] [--caveats 注意事项] | --file 交接.json|.md
                          交接（R-224、R-245）：没有 handoff_write 工具（MCP 是旧版）时用它写交接，只写纸鸢里没有的三栏；接任时纸鸢自动列出要接手的事
+  relay [--fresh [--auth RA-x] [--task 新任务]] [--doing …] [--agreements …] [--caveats …] [--force]
+                         自主换班接力（R-426、R-437）：支持 --fresh 干净换班并校验未提交改动；主调度可用 ks relay auth / exempt 签发卡边界授权或长任务豁免
   arrange add <安排> [--until 2h|日期] | list [--all] | revoke N-x
                          当前安排（R-245）：用户口头交代的临时安排（如「额度紧，做完这几条就停」「这次可以 push」）记在项目上，接任的会话自动读到
   wait [--timeout 1h] [--on decision,review,blocked,stage,settings,status]

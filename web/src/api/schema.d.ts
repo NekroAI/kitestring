@@ -473,8 +473,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 发起自主换班定向交接单（H-x，R-426）：校验防早换班硬门禁、活跃子任务、同会话幂等与短时熔断 */
+        /** 发起自主换班定向交接单（H-x，R-426 / R-437）：支持 --fresh 干净换班、卡边界授权门禁、活跃子任务、同会话幂等与短时熔断 */
         post: operations["agent-relay-create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/relay/auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 由主调度签发同项目会话的卡边界换班授权单（RA-x，R-437 / R-438 共用） */
+        post: operations["agent-relay-auth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/relay/exempt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 由主调度批准或取消同项目会话的长任务换班豁免（R-437 / D-5932） */
+        post: operations["agent-relay-exempt"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2571,6 +2605,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{key}/relay-auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在无主调度项目由用户在网页发起卡边界干净换班授权（R-437，与 R-244 共用下行通道） */
+        post: operations["session-relay-auth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{key}/relay-exempt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置、续期或取消会话的长任务换班豁免（R-437 / D-5932） */
+        post: operations["relay-exempt-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{key}/replies": {
         parameters: {
             query?: never;
@@ -3433,6 +3501,40 @@ export interface components {
             session_key: string;
             /** @description 开了做什么：哪些需求（写编号） */
             work?: string;
+        };
+        "Agent-relay-authRequest": {
+            /** @description 是否授权 --fresh 干净换班（默认 true） */
+            fresh?: boolean;
+            /** @description 授权换班的理由（如 R-437 验收通过） */
+            reason?: string;
+            /** @description 发起授权的主调度会话键 */
+            session_key: string;
+            /** @description 被授权换班的目标会话键或会话名 */
+            target_session: string;
+            /** @description 可选附带给新会话的新任务 */
+            task?: string;
+            /**
+             * Format: int64
+             * @description 授权有效分钟数，默认 30 分钟
+             */
+            ttl_minutes?: number;
+        };
+        "Agent-relay-exemptRequest": {
+            /** @description 为真时取消长任务豁免 */
+            clear?: boolean;
+            /** @description 为真且未过期时顺延 */
+            extend?: boolean;
+            /**
+             * Format: int64
+             * @description 豁免或顺延的时长（分钟），默认 240（4 小时）
+             */
+            minutes?: number;
+            /** @description 长任务豁免理由 */
+            reason?: string;
+            /** @description 批准人（主调度）会话键 */
+            session_key: string;
+            /** @description 目标会话键或会话名 */
+            target_session: string;
         };
         "Agent-request-statusRequest": {
             /** @description 一句理由：为什么现在可以改（用户在审批里看到） */
@@ -5045,6 +5147,14 @@ export interface components {
         CommsRelay: {
             /** @description 口头约定 */
             agreements?: string;
+            /** @description 卡边界换班授权单号（RA-x） */
+            auth_code?: string;
+            /** @description 换班授权理由 */
+            auth_reason?: string;
+            /** @description 换班授权发起人身份（pm / user） */
+            auth_role?: string;
+            /** @description 换班授权发起人（会话名或「你」） */
+            authorized_by?: string;
             /** @description 注意事项 */
             caveats?: string;
             /** @description 定向交接单编号（H-x） */
@@ -5067,6 +5177,8 @@ export interface components {
             doing?: string;
             /** Format: date-time */
             expires_at?: string;
+            /** @description 是否为 --fresh 干净换班（无文字总结，仅带身份、结构化状态与新任务） */
+            fresh?: boolean;
             /** @description 原会话（交出方） */
             from: components["schemas"]["CommsPeer"];
             /**
@@ -5077,7 +5189,7 @@ export interface components {
             /** @description 是否需要提示「请勿关闭原终端窗口」（Antigravity 后台接力） */
             keep_window_tip?: boolean;
             project_id: string;
-            /** @description 交班原因（如 context_warn / context_advise / context_limit / manual） */
+            /** @description 交班原因（如 context_warn / context_advise / context_limit / card_boundary / manual） */
             reason?: string;
             /**
              * Format: int64
@@ -5097,6 +5209,8 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "completed" | "expired" | "canceled";
+            /** @description 干净换班附带的新任务 */
+            task?: string;
             /** @description 新会话（接班方） */
             to?: components["schemas"]["CommsPeer"];
             /** @description 接班新会话的完整对话 ID */
@@ -5174,6 +5288,13 @@ export interface components {
             /** @description 设备系统与架构，如 darwin/arm64、windows/amd64 */
             platform: string;
             project: string;
+            /** @description 长任务换班豁免理由（R-437） */
+            relay_exempt_reason?: string;
+            /**
+             * Format: date-time
+             * @description 长任务换班豁免截止时间（未到期时非空，R-437）
+             */
+            relay_exempt_until?: string;
             /** @description 身份；空为无身份 */
             role: string;
             /** @description 身份中文名；无身份写「无身份」 */
@@ -7113,18 +7234,70 @@ export interface components {
             /** @description 附言 */
             note?: string;
         };
+        "Relay-exempt-sessionRequest": {
+            /** @description 为真时取消长任务豁免 */
+            clear?: boolean;
+            /** @description 为真且当前未过期时，在当前截止时间基础上顺延 */
+            extend?: boolean;
+            /**
+             * Format: int64
+             * @description 豁免或顺延的时长（分钟），默认 240（4 小时），上限 7 天
+             */
+            minutes?: number;
+            /** @description 长任务豁免理由（可选） */
+            reason?: string;
+        };
+        RelayAuth: {
+            code: string;
+            /** Format: date-time */
+            created_at: string;
+            decision_id?: string;
+            /** Format: date-time */
+            expires_at: string;
+            fresh: boolean;
+            handoff_code?: string;
+            id: string;
+            /** @enum {string} */
+            issuer_kind: "pm" | "user";
+            issuer_role?: string;
+            issuer_session?: string;
+            project_id: string;
+            reason?: string;
+            /** @enum {string} */
+            status: "active" | "used" | "expired" | "revoked";
+            target_session: string;
+            task?: string;
+            /** Format: date-time */
+            used_at?: string;
+        };
+        RelayAuthOutBody: {
+            auth: components["schemas"]["RelayAuth"];
+            /** @description 供目标会话执行的换班命令 */
+            command: string;
+            message: string;
+        };
         RelayCreateInBody: {
             /** @description 口头约定：对话里交代、尚未落成记录的约定 */
             agreements?: string;
+            /** @description 主调度或网页签发的换班授权单号（RA-x）；带有效授权且满足卡边界条件时免过防早换班预警线门禁 */
+            auth?: string;
             /** @description 注意事项：坑、运行中的进程、别碰的东西 */
             caveats?: string;
             /** @description 做到一半的事：需求编号、做到哪、分支 / worktree */
             doing?: string;
-            /** @description 人工显式强制换班：跳过低于预警线的硬门禁与残留活跃子任务检查 */
+            /** @description 人工显式强制换班：跳过低于预警线的硬门禁、未提交改动与残留活跃子任务检查 */
             force?: boolean;
-            /** @description 换班原因说明（可省略，默认按实测上下文档位自动填写） */
+            /** @description 无总结干净换班（R-437）：跳过三栏总结与近期同伴消息，要求 doing 为空且工作区干净 */
+            fresh?: boolean;
+            /** @description 本地实时 git status --porcelain 检测结果（true=干净或非 git 目录，false=有未提交改动） */
+            git_clean?: boolean;
+            /** @description 存在未提交改动时的摘要说明 */
+            git_dirty_summary?: string;
+            /** @description 换班原因说明（可省略，默认按卡边界或实测上下文档位自动填写） */
             reason?: string;
             session_key: string;
+            /** @description 干净换班附带的新任务（可选） */
+            task?: string;
             /**
              * Format: int64
              * @description 未接棒超时秒数，默认 180 秒（3 分钟）
@@ -7147,11 +7320,27 @@ export interface components {
             /** @description 供 RelayDriver 投递给新会话的接班首条 prompt */
             takeover_prompt: string;
         };
+        RelayExemptOutBody: {
+            /** @description 长任务豁免批准人 */
+            relay_exempt_by?: string;
+            /** @description 长任务豁免理由 */
+            relay_exempt_reason?: string;
+            /**
+             * Format: date-time
+             * @description 长任务豁免截止时间；取消豁免后为空
+             */
+            relay_exempt_until?: string;
+            session: components["schemas"]["Session"];
+        };
         RelayGetOutBody: {
             relay: components["schemas"]["CommsRelay"];
         };
         RelayHandoff: {
             agreements: string;
+            auth_code?: string;
+            auth_reason?: string;
+            auth_role?: string;
+            authorized_by?: string;
             /** Format: date-time */
             canceled_at?: string;
             caveats: string;
@@ -7169,6 +7358,7 @@ export interface components {
             doing: string;
             /** Format: date-time */
             expires_at: string;
+            fresh?: boolean;
             from_model: string;
             from_name: string;
             from_note: string;
@@ -7187,6 +7377,7 @@ export interface components {
             spawn_mode: string;
             /** @enum {string} */
             status: "pending" | "completed" | "expired" | "canceled";
+            task?: string;
             to_conv_id?: string;
             to_session?: string;
             to_title?: string;
@@ -7217,9 +7408,11 @@ export interface components {
             name?: string;
             /** Format: int64 */
             notified_peers: number;
-            /** @description 完整接班指引（身份提示词、接手概览、交接三栏、过户清单与近期同伴消息摘要） */
+            /** @description 完整接班指引（普通换班含三栏与同伴摘要；--fresh 仅含身份提示词、纸鸢结构化状态与附带新任务） */
             prompt: string;
             role: string;
+            /** @description 无身份会话在无新任务的 --fresh 接棒后，提示本机 daemon 首轮轻量提醒挂起 ks wait */
+            standby_hint?: boolean;
         };
         Release: {
             /** Format: date-time */
@@ -7655,6 +7848,13 @@ export interface components {
             /** @description 设备系统与架构，如 darwin/arm64、windows/amd64 */
             platform: string;
             project: string;
+            /** @description 长任务换班豁免理由（R-437） */
+            relay_exempt_reason?: string;
+            /**
+             * Format: date-time
+             * @description 长任务换班豁免截止时间（未到期时非空，R-437）
+             */
+            relay_exempt_until?: string;
             /** @description 身份；空为无身份 */
             role: string;
             /** @description 身份中文名；无身份写「无身份」 */
@@ -8023,6 +8223,10 @@ export interface components {
             project_id?: string;
             project_name?: string;
             recent_tools: components["schemas"]["ToolAct"][] | null;
+            relay_exempt_by?: string;
+            relay_exempt_reason?: string;
+            /** Format: date-time */
+            relay_exempt_until?: string;
             requirements: components["schemas"]["RequirementRef"][] | null;
             /** Format: date-time */
             retired_at?: string;
@@ -8052,6 +8256,19 @@ export interface components {
             /** @enum {string} */
             wait_kind: "" | "approval" | "question";
             worktree: boolean;
+        };
+        "Session-relay-authRequest": {
+            /** @description 是否授权干净换班（默认 true） */
+            fresh?: boolean;
+            /** @description 换班理由（可选） */
+            reason?: string;
+            /** @description 可选附带给新会话的新任务 */
+            task?: string;
+            /**
+             * Format: int64
+             * @description 授权有效分钟数，默认 30 分钟
+             */
+            ttl_minutes?: number;
         };
         SessionDetailOutBody: {
             events: components["schemas"]["Event"][] | null;
@@ -9478,6 +9695,13 @@ export interface components {
              * @enum {string}
              */
             presence: "standby" | "working" | "offline";
+            /** @description 长任务换班豁免理由（R-437） */
+            relay_exempt_reason?: string;
+            /**
+             * Format: date-time
+             * @description 长任务换班豁免截止时间（未到期时非空，R-437）
+             */
+            relay_exempt_until?: string;
             role: string;
             title: string;
             tool: string;
@@ -10573,6 +10797,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RelayCreateOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-relay-auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-relay-authRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayAuthOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-relay-exempt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-relay-exemptRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayExemptOutBody"];
                 };
             };
             /** @description Error */
@@ -15172,6 +15462,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeepOnlineOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "session-relay-auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Session-relay-authRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayAuthOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "relay-exempt-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Relay-exempt-sessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayExemptOutBody"];
                 };
             };
             /** @description Error */

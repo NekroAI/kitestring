@@ -293,6 +293,17 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"lane_colds", "device_id", "TEXT NOT NULL DEFAULT ''"},
 	// 多点决策逐点附言（R-433）：JSON []string，与 points 索引对应，老记录为空
 	{"decisions", "point_notes", "TEXT NOT NULL DEFAULT ''"},
+	// 长任务豁免换班催促（R-437 / D-5932）：主调度或用户批准的长任务豁免截止时间、理由与批准人
+	{"sessions", "relay_exempt_until", "TEXT"},
+	{"sessions", "relay_exempt_reason", "TEXT NOT NULL DEFAULT ''"},
+	{"sessions", "relay_exempt_by", "TEXT NOT NULL DEFAULT ''"},
+	// 干净换班（R-437）：--fresh 标记、附带新任务与卡边界换班授权留痕（便于 R-438 复用）
+	{"relay_handoffs", "fresh", "INTEGER NOT NULL DEFAULT 0"},
+	{"relay_handoffs", "task", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_handoffs", "auth_code", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_handoffs", "authorized_by", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_handoffs", "auth_role", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_handoffs", "auth_reason", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

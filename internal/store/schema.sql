@@ -77,10 +77,13 @@ CREATE TABLE IF NOT EXISTS sessions (
 	phase          TEXT NOT NULL DEFAULT '', -- 已停用（R-125）：不再让模型猜阶段
 	digest_done    TEXT NOT NULL DEFAULT '',
 	digest_ask     TEXT NOT NULL DEFAULT '',
-	started_at        TEXT NOT NULL,
-	last_active_at    TEXT NOT NULL,
-	ended_at          TEXT,
-	keep_online_until TEXT
+	started_at          TEXT NOT NULL,
+	last_active_at      TEXT NOT NULL,
+	ended_at            TEXT,
+	keep_online_until   TEXT,
+	relay_exempt_until  TEXT,
+	relay_exempt_reason TEXT NOT NULL DEFAULT '',
+	relay_exempt_by     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS sessions_device ON sessions(device_id);
 
@@ -509,13 +512,42 @@ CREATE TABLE IF NOT EXISTS relay_handoffs (
 	created_at        TEXT NOT NULL,
 	expires_at        TEXT NOT NULL,
 	completed_at      TEXT NOT NULL DEFAULT '',
-	canceled_at       TEXT NOT NULL DEFAULT ''
+	canceled_at       TEXT NOT NULL DEFAULT '',
+	fresh             INTEGER NOT NULL DEFAULT 0,
+	task              TEXT NOT NULL DEFAULT '',
+	auth_code         TEXT NOT NULL DEFAULT '',
+	authorized_by     TEXT NOT NULL DEFAULT '',
+	auth_role         TEXT NOT NULL DEFAULT '',
+	auth_reason       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS relay_handoffs_from ON relay_handoffs(from_session, status);
 CREATE INDEX IF NOT EXISTS relay_handoffs_to ON relay_handoffs(to_session);
 CREATE INDEX IF NOT EXISTS relay_handoffs_project ON relay_handoffs(project_id, created_at);
 CREATE INDEX IF NOT EXISTS relay_handoffs_chain ON relay_handoffs(chain_root, created_at);
 CREATE INDEX IF NOT EXISTS relay_handoffs_status_exp ON relay_handoffs(status, expires_at);
+
+-- 换班授权与指令记录（R-437 / R-438 共用）：由主调度（pm）或无主调度项目由用户在网页（user）签发，
+-- 编号 RA-<seq>；目标会话携带 --auth RA-<seq> 且满足卡边界条件时合法免过防早换班预警线门禁。
+CREATE TABLE IF NOT EXISTS relay_auths (
+	id             TEXT PRIMARY KEY,
+	seq            INTEGER NOT NULL UNIQUE, -- RA-<seq>
+	project_id     TEXT NOT NULL DEFAULT '',
+	target_session TEXT NOT NULL,
+	issuer_kind    TEXT NOT NULL, -- pm | user
+	issuer_session TEXT NOT NULL DEFAULT '',
+	issuer_role    TEXT NOT NULL DEFAULT '',
+	fresh          INTEGER NOT NULL DEFAULT 1,
+	task           TEXT NOT NULL DEFAULT '',
+	reason         TEXT NOT NULL DEFAULT '',
+	decision_id    TEXT NOT NULL DEFAULT '',
+	handoff_code   TEXT NOT NULL DEFAULT '',
+	status         TEXT NOT NULL DEFAULT 'active', -- active | used | expired | revoked
+	created_at     TEXT NOT NULL,
+	expires_at     TEXT NOT NULL,
+	used_at        TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS relay_auths_target ON relay_auths(target_session, status, expires_at);
+CREATE INDEX IF NOT EXISTS relay_auths_project ON relay_auths(project_id, created_at);
 
 -- 暂时离开（R-210）：你点「暂时离开」时记一行，起点就是这一刻；只能由你点「结束离开」结束（ended_at）。
 -- expect_minutes 是预估离开多久（0 = 不确定），只用来标「已超过预估」；scope 是给主助理的授权范围（none 不代答 / low / medium），

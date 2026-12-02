@@ -7,7 +7,7 @@ func TestContextRelayPolicyDefaultsAndValidation(t *testing.T) {
 	if !defs[ToolAgy].Enabled {
 		t.Fatal("expected agy context relay enabled by default")
 	}
-	if defs[ToolAgy].Warn != 240_000 || defs[ToolAgy].Advise != 300_000 || defs[ToolAgy].Limit != 400_000 {
+	if defs[ToolAgy].Warn != 150_000 || defs[ToolAgy].Advise != 300_000 || defs[ToolAgy].Limit != 400_000 {
 		t.Fatalf("unexpected agy defaults: %+v", defs[ToolAgy])
 	}
 	for _, tool := range []string{ToolClaude, ToolCodex, ToolDSH} {

@@ -11,10 +11,11 @@ import (
 // 低于预警线不提醒，且 Hub 服务端硬门禁拒绝自主换班（仅 --force 例外）。
 
 const (
-	ContextRelayWarnDefault   = 240_000
-	ContextRelayAdviseDefault = 300_000
-	ContextRelayLimitDefault  = 400_000
-	ContextRelayMaxTokens     = 10_000_000
+	ContextRelayWarnDefault    = 240_000
+	ContextRelayAgyWarnDefault = 150_000
+	ContextRelayAdviseDefault  = 300_000
+	ContextRelayLimitDefault   = 400_000
+	ContextRelayMaxTokens      = 10_000_000
 )
 
 // ContextRelayTools 是支持配置上下文分级换班阈值的 Harness 列表（按展示顺序）。
@@ -34,11 +35,16 @@ func ContextRelayAutoSpawn(tool string) bool {
 }
 
 // DefaultContextRelayPolicy 返回指定 Harness 的默认上下文分级策略。
-// Antigravity 默认开启并预置建议值（240k / 300k / 400k）；其余 Harness 预留配置位，默认关闭。
+// Antigravity 默认开启并预置建议值（150k / 300k / 400k，D-5932 只降预警线，后两档维持）；其余 Harness 预留配置位，默认关闭。
 func DefaultContextRelayPolicy(tool string) ContextRelayPolicy {
+	isAgy := strings.ToLower(strings.TrimSpace(tool)) == ToolAgy
+	warn := ContextRelayWarnDefault
+	if isAgy {
+		warn = ContextRelayAgyWarnDefault
+	}
 	return ContextRelayPolicy{
-		Enabled: strings.ToLower(strings.TrimSpace(tool)) == ToolAgy,
-		Warn:    ContextRelayWarnDefault,
+		Enabled: isAgy,
+		Warn:    warn,
 		Advise:  ContextRelayAdviseDefault,
 		Limit:   ContextRelayLimitDefault,
 	}

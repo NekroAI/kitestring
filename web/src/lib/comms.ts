@@ -117,6 +117,10 @@ export type CommsRelayLike = {
   doing?: string
   agreements?: string
   caveats?: string
+  fresh?: boolean
+  task?: string
+  auth_code?: string
+  auth_reason?: string
   requirements?: string[] | null
   created_at: string
 }
@@ -129,7 +133,7 @@ export function matchesRelay(r: CommsRelayLike, f: CommsFilter): boolean {
   if (f.req && !(r.requirements ?? []).includes(f.req)) return false
   const q = f.q.trim().toLowerCase()
   if (q) {
-    const hay = [r.code, r.from.title, r.to?.title, r.to_title, r.to_short_id, r.doing, r.agreements, r.caveats, ...(r.requirements ?? [])]
+    const hay = [r.code, r.from.title, r.to?.title, r.to_title, r.to_short_id, r.doing, r.agreements, r.caveats, r.task, r.auth_code, r.auth_reason, ...(r.requirements ?? [])]
       .filter(Boolean)
       .join('\n')
       .toLowerCase()

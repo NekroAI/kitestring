@@ -69,8 +69,9 @@ func runRelayTakeover(code, sessionFlag string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var out struct {
-		Prompt  string `json:"prompt"`
-		Message string `json:"message"`
+		Prompt      string `json:"prompt"`
+		Message     string `json:"message"`
+		StandbyHint bool   `json:"standby_hint"`
 	}
 	if err := client.New(20*time.Second).Do(ctx, "POST", "/agent/relay/"+url.PathEscape(code)+"/takeover", map[string]any{
 		"session_key": key,
@@ -78,6 +79,11 @@ func runRelayTakeover(code, sessionFlag string) error {
 		"tool":        tool,
 	}, &out); err != nil {
 		return err
+	}
+	if out.StandbyHint {
+		hintCtx, hintCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = client.New(2*time.Second).Do(hintCtx, "POST", "/relay/standby?session="+url.QueryEscape(key), nil, nil)
+		hintCancel()
 	}
 	if strings.TrimSpace(out.Prompt) != "" {
 		fmt.Print(out.Prompt)

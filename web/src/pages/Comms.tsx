@@ -178,7 +178,7 @@ function RelayRow({
   selected?: boolean
 }) {
   const R = t.comms.relay
-  const preview = (r.doing || r.caveats || r.agreements || R.emptyDoing).trim()
+  const preview = (r.task || r.doing || r.caveats || r.agreements || (r.fresh ? R.emptyFresh : R.emptyDoing)).trim()
   return (
     <div
       role="button"
@@ -220,6 +220,11 @@ function RelayRow({
         )}
         {r.context_tokens > 0 && <span className="hidden shrink-0 text-[11.5px] text-fg-3 tabular md:inline">{wan(r.context_tokens)}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-2 pl-1.5 sm:pl-2">
+          {r.reason === 'card_boundary' ? (
+            <Badge tone="accent">{R.cardBoundaryBadge}</Badge>
+          ) : (
+            r.fresh && <Badge tone="neutral">{R.freshBadge}</Badge>
+          )}
           <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{R.status[r.status] ?? r.status}</Badge>
           <span className="hidden font-mono text-[11px] text-fg-3 sm:inline">{r.code}</span>
         </span>

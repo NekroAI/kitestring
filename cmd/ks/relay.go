@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -16,11 +18,14 @@ import (
 )
 
 const relayUsage = `用法：ks relay [--doing 做到一半的事] [--agreements 口头约定] [--caveats 注意事项] [--file 交接.json|交接.md|-] [--force]
+      ks relay --fresh [--auth RA-x] [--task 新任务] [--force]
+      ks relay auth --to <会话> [--fresh=true] [--task 新任务] [--reason 理由] [--ttl 30]
+      ks relay exempt --to <会话> [--minutes 240] [--extend] [--reason 理由] [--clear]
 发起自主换班接力（定向交接单 H-x）：
-  1. 校验防早换班硬门禁（实测上下文须达到预警线）与活跃子任务（人工显式触发或确认残留子任务已结束可加 --force 跳过）；
-  2. 创建或幂等复用定向交接单 H-x；
+  1. 普通换班：须填写三栏之一，校验防早换班硬门禁（实测上下文须达到预警线）与活跃子任务（人工显式触发或确认残留子任务已结束可加 --force 跳过）；
+  2. --fresh 干净换班：跳过三栏文字总结与近期同伴消息，仅保留身份提示词、纸鸢结构化状态与附带新任务；实时运行 git status --porcelain 校验工作区干净且 doing 为空；带主调度授权（--auth RA-x）或无主调度项目由用户在网页发起时免过预警线门禁并记为「卡边界换班」（仍受 15 分钟短时熔断保护）；
   3. Antigravity 下自动调用本地 ConversationService/CreateConversation 拉起新会话并投递接班 prompt（无 LS 或其他 Harness 优雅降级输出手动接力命令）；
-  4. 旧会话继续保持在线等待接棒确认，新会话运行 ks takeover --handoff H-x 后原子过户并唤醒旧会话安全退场。`
+  4. 旧会话继续保持在线等待接棒确认，新会话运行 ks takeover --handoff H-x 后原子过户（含锁定在线剩余时长）并唤醒旧会话安全退场。`
 
 type relayCreateResp struct {
 	Handoff struct {
@@ -49,11 +54,100 @@ type relayContextSyncResp struct {
 // relayDriverFactory 可在单测中替换为 mock 驱动。
 var relayDriverFactory = relay.ForTool
 
+type localGitStatus struct {
+	Checked        bool
+	Clean          bool
+	TrackedCount   int
+	UntrackedCount int
+	Summary        string
+}
+
+// checkLocalGitStatus 在本地实时运行 git status --porcelain（不依赖 15s 异步缓存的 gitCache）校验未提交改动。
+// 非 git 目录或 dir 为空时静默跳过，返回 Checked=false, Clean=true。
+func checkLocalGitStatus(dir string) localGitStatus {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return localGitStatus{Checked: false, Clean: true}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	probe := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree")
+	var probeOut bytes.Buffer
+	probe.Stdout = &probeOut
+	if err := probe.Run(); err != nil || strings.TrimSpace(probeOut.String()) != "true" {
+		return localGitStatus{Checked: false, Clean: true}
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		return localGitStatus{Checked: false, Clean: true}
+	}
+	raw := strings.TrimRight(out.String(), "\r\n")
+	if raw == "" {
+		return localGitStatus{Checked: true, Clean: true}
+	}
+	var tracked, untracked int
+	var samples []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if len(line) < 3 {
+			continue
+		}
+		pathPart := strings.TrimSpace(line[2:])
+		if strings.HasPrefix(line, "??") {
+			untracked++
+		} else {
+			tracked++
+		}
+		if len(samples) < 5 && pathPart != "" {
+			samples = append(samples, pathPart)
+		}
+	}
+	if tracked == 0 && untracked == 0 {
+		return localGitStatus{Checked: true, Clean: true}
+	}
+	var parts []string
+	if tracked > 0 {
+		parts = append(parts, fmt.Sprintf("已修改/暂存 %d 个", tracked))
+	}
+	if untracked > 0 {
+		parts = append(parts, fmt.Sprintf("未跟踪 %d 个", untracked))
+	}
+	summary := strings.Join(parts, "、")
+	if len(samples) > 0 {
+		tail := ""
+		if tracked+untracked > len(samples) {
+			tail = " 等"
+		}
+		summary += "：" + strings.Join(samples, ", ") + tail
+	}
+	return localGitStatus{
+		Checked:        true,
+		Clean:          false,
+		TrackedCount:   tracked,
+		UntrackedCount: untracked,
+		Summary:        summary,
+	}
+}
+
 func runRelay(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "auth":
+			return runRelayAuth(args[1:])
+		case "exempt":
+			return runRelayExempt(args[1:])
+		}
+	}
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	file := fs.String("file", "", "交接文件：JSON 或 markdown，- 表示从标准输入读")
-	force := fs.Bool("force", false, "人工显式强制换班：跳过低于预警线的硬门禁与残留活跃子任务检查")
+	fresh := fs.Bool("fresh", false, "无总结干净换班：跳过三栏文字总结与近期同伴消息，要求 doing 为空且 git 工作区干净")
+	task := fs.String("task", "", "可选附带给新会话的新任务内容")
+	auth := fs.String("auth", "", "主调度或网页签发的换班授权单号（如 RA-1），带有效授权且满足卡边界条件时免过预警线门禁")
+	cwdFlag := fs.String("cwd", "", "本地 git 脏检查目录；默认当前工作目录")
+	force := fs.Bool("force", false, "人工显式强制换班：跳过低于预警线的硬门禁、未提交改动与残留活跃子任务检查")
 	reason := fs.String("reason", "", "换班原因说明（可省略）")
 	noSpawn := fs.Bool("no-spawn", false, "只创建定向交接单 H-x，不自动拉起新会话")
 	var f handoffFields
@@ -91,9 +185,27 @@ func runRelay(args []string) error {
 			f.Caveats = ff.Notes
 		}
 	}
-	if strings.TrimSpace(f.Doing+f.Agreements+f.Caveats) == "" {
-		return fmt.Errorf("交接内容为空：至少填写一栏（--doing / --agreements / --caveats）\n%s", relayUsage)
+
+	var gitStatus localGitStatus
+	if *fresh {
+		if strings.TrimSpace(f.Doing) != "" {
+			return fmt.Errorf("--fresh 干净换班要求 doing 为空（当前任务须已收尾）；如仍有做到一半的工作，请改用普通换班：ks relay --doing \"…\"")
+		}
+		checkDir := strings.TrimSpace(*cwdFlag)
+		if checkDir == "" {
+			checkDir = mustWd()
+		}
+		gitStatus = checkLocalGitStatus(checkDir)
+		if gitStatus.Checked && !gitStatus.Clean {
+			if !*force {
+				return fmt.Errorf("工作区存在未提交改动（%s），拒绝 --fresh 干净换班：请先提交或清理改动（含未跟踪文件），或改用普通换班 ks relay --doing \"…\"（若确认这些文件无需交接，可加 --force 强制跳过）", gitStatus.Summary)
+			}
+			fmt.Printf("[Kitestring] 注意：已通过 --force 跳过未提交改动检查（%s）。\n", gitStatus.Summary)
+		}
+	} else if strings.TrimSpace(f.Doing+f.Agreements+f.Caveats) == "" {
+		return fmt.Errorf("交接内容为空：至少填写一栏（--doing / --agreements / --caveats）；若已完成单卡并需干净换班请使用 --fresh\n%s", relayUsage)
 	}
+
 	key := resolveRelaySession(*session)
 	if key == "" {
 		return fmt.Errorf("认不出当前会话：请在 Antigravity / Claude Code / Codex / DSH 对话里运行，或用 --session tool:id 指定")
@@ -105,15 +217,25 @@ func runRelay(args []string) error {
 	// 2. 向 Hub 申请创建或幂等复用定向交接单 H-x
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	var created relayCreateResp
-	if err := client.New(20*time.Second).Do(ctx, "POST", "/agent/relay", map[string]any{
+	payload := map[string]any{
 		"session_key": key,
 		"doing":       f.Doing,
 		"agreements":  f.Agreements,
 		"caveats":     f.Caveats,
+		"fresh":       *fresh,
+		"task":        strings.TrimSpace(*task),
+		"auth":        strings.TrimSpace(*auth),
 		"force":       *force,
 		"reason":      strings.TrimSpace(*reason),
-	}, &created); err != nil {
+	}
+	if *fresh {
+		payload["git_clean"] = gitStatus.Clean
+		if gitStatus.Summary != "" {
+			payload["git_dirty_summary"] = gitStatus.Summary
+		}
+	}
+	var created relayCreateResp
+	if err := client.New(20*time.Second).Do(ctx, "POST", "/agent/relay", payload, &created); err != nil {
 		return err
 	}
 
@@ -216,4 +338,95 @@ func reportRelaySpawn(code, mode, convID, title, tool string) {
 		"to_title":   title,
 		"to_tool":    tool,
 	}, nil)
+}
+
+func runRelayAuth(args []string) error {
+	fs := flag.NewFlagSet("relay auth", flag.ContinueOnError)
+	session := fs.String("session", "", "发起授权的主调度会话键；默认自动识别当前对话")
+	to := fs.String("to", "", "被授权换班的目标会话键或会话名（必填）")
+	fresh := fs.Bool("fresh", true, "是否授权 --fresh 干净换班（默认 true）")
+	task := fs.String("task", "", "可选附带给新会话的新任务")
+	reason := fs.String("reason", "", "换班授权理由")
+	ttl := fs.Int("ttl", 30, "授权有效分钟数（默认 30 分钟，最大 240 分钟）")
+	if err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	target := strings.TrimSpace(*to)
+	if target == "" {
+		return fmt.Errorf("用法：ks relay auth --to <会话键|会话名> [--fresh=true] [--task 新任务] [--reason 理由] [--ttl 30]")
+	}
+	key := resolveRelaySession(*session)
+	if key == "" {
+		return fmt.Errorf("认不出当前主调度会话：请在对话里运行或用 --session tool:id 指定")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var resp struct {
+		Auth struct {
+			Code string `json:"code"`
+		} `json:"auth"`
+		Command string `json:"command"`
+		Message string `json:"message"`
+	}
+	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/relay/auth", map[string]any{
+		"session_key":    key,
+		"target_session": target,
+		"fresh":          *fresh,
+		"task":           strings.TrimSpace(*task),
+		"reason":         strings.TrimSpace(*reason),
+		"ttl_minutes":    *ttl,
+	}, &resp); err != nil {
+		return err
+	}
+	if resp.Message != "" {
+		fmt.Println("[Kitestring]", resp.Message)
+	} else {
+		fmt.Printf("[Kitestring] 已签发换班授权 %s：%s\n", resp.Auth.Code, resp.Command)
+	}
+	return nil
+}
+
+func runRelayExempt(args []string) error {
+	fs := flag.NewFlagSet("relay exempt", flag.ContinueOnError)
+	session := fs.String("session", "", "批准人（主调度）会话键；默认自动识别当前对话")
+	to := fs.String("to", "", "目标会话键或会话名（必填）")
+	minutes := fs.Int("minutes", 240, "豁免时长（分钟，默认 240 即 4 小时）")
+	extend := fs.Bool("extend", false, "当前已豁免时顺延时长")
+	reason := fs.String("reason", "", "长任务豁免理由")
+	clear := fs.Bool("clear", false, "取消目标会话的长任务豁免")
+	if err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	target := strings.TrimSpace(*to)
+	if target == "" {
+		return fmt.Errorf("用法：ks relay exempt --to <会话键|会话名> [--minutes 240] [--extend] [--reason 理由] [--clear]")
+	}
+	key := resolveRelaySession(*session)
+	if key == "" {
+		return fmt.Errorf("认不出当前主调度会话：请在对话里运行或用 --session tool:id 指定")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var resp struct {
+		RelayExemptUntil  *time.Time `json:"relay_exempt_until"`
+		RelayExemptReason string     `json:"relay_exempt_reason"`
+	}
+	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/relay/exempt", map[string]any{
+		"session_key":    key,
+		"target_session": target,
+		"minutes":        *minutes,
+		"extend":         *extend,
+		"reason":         strings.TrimSpace(*reason),
+		"clear":          *clear,
+	}, &resp); err != nil {
+		return err
+	}
+	if *clear {
+		fmt.Printf("[Kitestring] 已取消「%s」的长任务换班豁免。\n", target)
+	} else if resp.RelayExemptUntil != nil {
+		fmt.Printf("[Kitestring] 已批准「%s」的长任务换班豁免至 %s。\n", target, resp.RelayExemptUntil.Local().Format("01-02 15:04"))
+	} else {
+		fmt.Printf("[Kitestring] 已更新「%s」的长任务换班豁免状态。\n", target)
+	}
+	return nil
 }

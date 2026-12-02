@@ -98,11 +98,21 @@ type Session struct {
 	StoppedAt *time.Time `json:"stopped_at,omitempty"`
 	// KeepOnlineUntil：用户在工作台手动设定的锁定在线截止时间（R-421）；期间统一拦 Stop 要求挂 ks wait、豁免空等下线，停下会话或取消时清除
 	KeepOnlineUntil *time.Time `json:"keep_online_until,omitempty"`
+	// RelayExemptUntil / Reason / By：主调度或用户批准的长任务豁免换班催促截止时间、理由与批准人（R-437 / D-5932）；
+	// 豁免期间不发 1/2/3 档上下文换班催促，仅保留工具自身自动压缩。
+	RelayExemptUntil  *time.Time `json:"relay_exempt_until,omitempty"`
+	RelayExemptReason string     `json:"relay_exempt_reason,omitempty"`
+	RelayExemptBy     string     `json:"relay_exempt_by,omitempty"`
 }
 
 // KeepOnlineActive 表示会话在 now 时刻是否处于锁定在线状态（R-421）。
 func (x Session) KeepOnlineActive(now time.Time) bool {
 	return x.KeepOnlineUntil != nil && x.KeepOnlineUntil.After(now)
+}
+
+// RelayExemptActive 表示会话在 now 时刻是否处于长任务豁免换班催促状态（R-437）。
+func (x Session) RelayExemptActive(now time.Time) bool {
+	return x.RelayExemptUntil != nil && x.RelayExemptUntil.After(now)
 }
 
 // DisplayName 是称呼会话的名字（R-416）：自报的 / 默认的名字优先，没有时用模型生成的标题，都没有时用设备与工具。
@@ -174,18 +184,18 @@ const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, 
 	s.client, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
-	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until
+	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, '')
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var started, active, since, toolAt, doneAt, parkedUntil, tasks, retired, idle, idleWait, offline, stopped string
-	var ended, keepOnlineUntil sql.NullString
+	var ended, keepOnlineUntil, relayExemptUntil sql.NullString
 	err := row.Scan(&x.Key, &x.Tool, &x.SessionID, &x.DeviceID, &x.DeviceName, &x.DeviceHostname, &x.DevicePlatform, &x.DeviceVersion, &x.DeviceOnline, &x.ProjectID, &x.ProjectName,
 		&x.Client, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
-		&started, &active, &ended, &keepOnlineUntil)
+		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
 		_ = json.Unmarshal([]byte(tasks), &x.Tasks)
@@ -221,6 +231,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	x.LastActiveAt = parseTS(active)
 	x.EndedAt = parseNullTS(ended)
 	x.KeepOnlineUntil = parseNullTS(keepOnlineUntil)
+	x.RelayExemptUntil = parseNullTS(relayExemptUntil)
 	x.Requirements = []RequirementRef{}
 	return x, err
 }
@@ -966,6 +977,82 @@ func (s *Store) ExtendKeepOnline(ctx context.Context, key string, d time.Duratio
 // KeepOnlineForDevice 返回该设备上当前未过期、未结束且未停下的会话锁定在线映射：会话键 → 截止时间（R-421）。
 func (s *Store) KeepOnlineForDevice(ctx context.Context, deviceID string, now time.Time) (map[string]time.Time, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT key, keep_online_until FROM sessions WHERE device_id = ? AND keep_online_until IS NOT NULL AND keep_online_until <> '' AND state <> ? AND stopped_at = '' AND offline_at = ''`, deviceID, StateEnded)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var k string
+		var raw sql.NullString
+		if err := rows.Scan(&k, &raw); err != nil {
+			return nil, err
+		}
+		if until := parseNullTS(raw); until != nil && until.After(now) {
+			out[k] = until.UTC()
+		}
+	}
+	return out, rows.Err()
+}
+
+// SetRelayExempt 设置或清除会话的长任务豁免换班催促状态（R-437 / D-5932）；until 为 nil 时清除。
+func (s *Store) SetRelayExempt(ctx context.Context, key string, until *time.Time, reason, by string) error {
+	var v any
+	if until != nil {
+		v = ts(until.UTC())
+	} else {
+		reason, by = "", ""
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET relay_exempt_until = ?, relay_exempt_reason = ?, relay_exempt_by = ? WHERE key = ?`,
+		v, strings.TrimSpace(reason), strings.TrimSpace(by), key)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ExtendRelayExempt 在事务内原子计算并更新长任务豁免截止时间（R-437）：
+// extend 为真且当前截止时间晚于 now 时在其基础上顺延 d，否则从 now 起算 now + d；reason 非空时覆盖，空则保留原理由。
+func (s *Store) ExtendRelayExempt(ctx context.Context, key string, d time.Duration, extend bool, reason, by string, now time.Time) (time.Time, error) {
+	var next time.Time
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		var cur sql.NullString
+		var curReason, curBy string
+		err := t.QueryRowContext(ctx, `SELECT relay_exempt_until, COALESCE(relay_exempt_reason, ''), COALESCE(relay_exempt_by, '') FROM sessions WHERE key = ?`, key).Scan(&cur, &curReason, &curBy)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		base := now.UTC()
+		if extend {
+			if curT := parseNullTS(cur); curT != nil && curT.After(base) {
+				base = curT.UTC()
+			}
+		}
+		next = base.Add(d).UTC()
+		r := strings.TrimSpace(reason)
+		if r == "" && extend {
+			r = curReason
+		}
+		b := strings.TrimSpace(by)
+		if b == "" {
+			b = curBy
+		}
+		_, err = t.ExecContext(ctx, `UPDATE sessions SET relay_exempt_until = ?, relay_exempt_reason = ?, relay_exempt_by = ? WHERE key = ?`,
+			ts(next), r, b, key)
+		return err
+	})
+	return next, err
+}
+
+// RelayExemptForDevice 返回该设备上当前未过期、未结束且未停下的长任务豁免会话映射：会话键 → 截止时间（R-437）。
+func (s *Store) RelayExemptForDevice(ctx context.Context, deviceID string, now time.Time) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, relay_exempt_until FROM sessions WHERE device_id = ? AND relay_exempt_until IS NOT NULL AND relay_exempt_until <> '' AND state <> ? AND stopped_at = '' AND offline_at = '' AND retired_at = ''`, deviceID, StateEnded)
 	if err != nil {
 		return nil, err
 	}

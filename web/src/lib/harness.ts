@@ -62,6 +62,7 @@ export const CACHE_HOLD_MAX = 10080
 export const CONTEXT_RELAY_MAX = 10_000_000
 
 const DEFAULT_RELAY_THRESHOLDS = { warn: 240_000, advise: 300_000, limit: 400_000 } as const
+const DEFAULT_AGY_RELAY_THRESHOLDS = { warn: 150_000, advise: 300_000, limit: 400_000 } as const
 
 const DEFAULT_IDLE_OFFLINE: IdleOfflineSpec = { def: 240, min: 60, max: 1440 } as const
 
@@ -93,7 +94,7 @@ export const HARNESS_SPECS: readonly HarnessSpec[] = [
       waitMax: { def: 480, min: 5, max: 1440 },
       idleOffline: DEFAULT_IDLE_OFFLINE,
       cacheHold: { min: CACHE_HOLD_MIN, max: CACHE_HOLD_MAX, hasNativeTier: false },
-      contextRelay: { autoSpawn: true, def: { enabled: true, ...DEFAULT_RELAY_THRESHOLDS } },
+      contextRelay: { autoSpawn: true, def: { enabled: true, ...DEFAULT_AGY_RELAY_THRESHOLDS } },
     },
   },
   {

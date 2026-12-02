@@ -23,11 +23,17 @@ const (
 
 	RelaySpawnAuto   = "auto"
 	RelaySpawnManual = "manual"
+
+	RelayAuthActive  = "active"
+	RelayAuthUsed    = "used"
+	RelayAuthExpired = "expired"
+	RelayAuthRevoked = "revoked"
 )
 
 var errRelayExpired = errors.New("relay handoff expired")
 
-func relayCode(seq int) string { return fmt.Sprintf("H-%d", seq) }
+func relayCode(seq int) string     { return fmt.Sprintf("H-%d", seq) }
+func relayAuthCode(seq int) string { return fmt.Sprintf("RA-%d", seq) }
 
 // RelayHandoff 是一份定向交接单（H-x）。
 type RelayHandoff struct {
@@ -47,6 +53,12 @@ type RelayHandoff struct {
 	Doing           string     `json:"doing"`
 	Agreements      string     `json:"agreements"`
 	Caveats         string     `json:"caveats"`
+	Fresh           bool       `json:"fresh,omitempty"`
+	Task            string     `json:"task,omitempty"`
+	AuthCode        string     `json:"auth_code,omitempty"`
+	AuthorizedBy    string     `json:"authorized_by,omitempty"`
+	AuthRole        string     `json:"auth_role,omitempty"`
+	AuthReason      string     `json:"auth_reason,omitempty"`
 	ContextTokens   int        `json:"context_tokens"`
 	ContextMax      int        `json:"context_max"`
 	RelaySeq        int        `json:"relay_seq"`
@@ -64,6 +76,26 @@ type RelayHandoff struct {
 	CanceledAt      *time.Time `json:"canceled_at,omitempty"`
 }
 
+// RelayAuth 是一条换班授权记录（RA-x，R-437 / R-438 共用）。
+type RelayAuth struct {
+	ID            string     `json:"id"`
+	Code          string     `json:"code"`
+	ProjectID     string     `json:"project_id"`
+	TargetSession string     `json:"target_session"`
+	IssuerKind    string     `json:"issuer_kind" enum:"pm,user"`
+	IssuerSession string     `json:"issuer_session,omitempty"`
+	IssuerRole    string     `json:"issuer_role,omitempty"`
+	Fresh         bool       `json:"fresh"`
+	Task          string     `json:"task,omitempty"`
+	Reason        string     `json:"reason,omitempty"`
+	DecisionID    string     `json:"decision_id,omitempty"`
+	HandoffCode   string     `json:"handoff_code,omitempty"`
+	Status        string     `json:"status" enum:"active,used,expired,revoked"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	UsedAt        *time.Time `json:"used_at,omitempty"`
+}
+
 // RelayTransferResult 是完成接棒原子过户后的结果摘要。
 type RelayTransferResult struct {
 	Handoff       RelayHandoff
@@ -75,22 +107,26 @@ type RelayTransferResult struct {
 }
 
 const relayCols = `id, seq, COALESCE(project_id, ''), from_session, COALESCE(from_role, ''), COALESCE(from_name, ''), COALESCE(from_note, ''), COALESCE(from_title, ''), COALESCE(from_tool, ''), COALESCE(from_model, ''), COALESCE(cwd, ''),
-	COALESCE(requirements_json, '[]'), COALESCE(keep_online_until, ''), COALESCE(doing, ''), COALESCE(agreements, ''), COALESCE(caveats, ''), context_tokens, context_max, relay_seq, COALESCE(chain_root, ''),
+	COALESCE(requirements_json, '[]'), COALESCE(keep_online_until, ''), COALESCE(doing, ''), COALESCE(agreements, ''), COALESCE(caveats, ''),
+	COALESCE(fresh, 0), COALESCE(task, ''), COALESCE(auth_code, ''), COALESCE(authorized_by, ''), COALESCE(auth_role, ''), COALESCE(auth_reason, ''),
+	context_tokens, context_max, relay_seq, COALESCE(chain_root, ''),
 	COALESCE(reason, ''), COALESCE(spawn_mode, ''), COALESCE(to_session, ''), COALESCE(to_title, ''), COALESCE(to_tool, ''), COALESCE(to_conv_id, ''), status, created_at, expires_at, COALESCE(completed_at, ''), COALESCE(canceled_at, '')`
 
 func scanRelay(row interface{ Scan(...any) error }) (RelayHandoff, error) {
 	var h RelayHandoff
-	var seq int
+	var seq, freshInt int
 	var reqJSON, keepUntil, created, expires, completed, canceled string
 	err := row.Scan(
 		&h.ID, &seq, &h.ProjectID, &h.FromSession, &h.FromRole, &h.FromName, &h.FromNote, &h.FromTitle,
 		&h.FromTool, &h.FromModel, &h.Cwd, &reqJSON, &keepUntil, &h.Doing, &h.Agreements, &h.Caveats,
+		&freshInt, &h.Task, &h.AuthCode, &h.AuthorizedBy, &h.AuthRole, &h.AuthReason,
 		&h.ContextTokens, &h.ContextMax, &h.RelaySeq, &h.ChainRoot, &h.Reason, &h.SpawnMode,
 		&h.ToSession, &h.ToTitle, &h.ToTool, &h.ToConvID, &h.Status, &created, &expires, &completed, &canceled,
 	)
 	if err != nil {
 		return h, err
 	}
+	h.Fresh = freshInt != 0
 	h.Code = relayCode(seq)
 	h.Requirements = []string{}
 	if reqJSON != "" {
@@ -140,9 +176,9 @@ func (s *Store) PendingRelayFrom(ctx context.Context, fromSession string, now ti
 	return h, err
 }
 
-// UpdatePendingRelay 在原子事务内更新会话当前仍为 pending 且未过期的交接单三栏内容（非空字段覆盖）；
+// UpdatePendingRelay 在原子事务内更新会话当前仍为 pending 且未过期的交接单三栏及新任务内容（非空字段覆盖）；
 // 若记录不存在、已接班、已取消或已过期，则返回 ErrNotFound（绝不新建残缺交接单）。
-func (s *Store) UpdatePendingRelay(ctx context.Context, fromSession, doing, agreements, caveats string, now time.Time) (RelayHandoff, error) {
+func (s *Store) UpdatePendingRelay(ctx context.Context, fromSession, doing, agreements, caveats, task string, now time.Time) (RelayHandoff, error) {
 	var out RelayHandoff
 	now = now.UTC()
 	err := s.tx(ctx, func(t *sql.Tx) error {
@@ -155,7 +191,7 @@ func (s *Store) UpdatePendingRelay(ctx context.Context, fromSession, doing, agre
 		if err != nil {
 			return err
 		}
-		d, a, c := existing.Doing, existing.Agreements, existing.Caveats
+		d, a, c, tk := existing.Doing, existing.Agreements, existing.Caveats, existing.Task
 		if strings.TrimSpace(doing) != "" {
 			d = doing
 		}
@@ -165,12 +201,15 @@ func (s *Store) UpdatePendingRelay(ctx context.Context, fromSession, doing, agre
 		if strings.TrimSpace(caveats) != "" {
 			c = caveats
 		}
-		if d != existing.Doing || a != existing.Agreements || c != existing.Caveats {
-			if _, err := t.ExecContext(ctx, `UPDATE relay_handoffs SET doing = ?, agreements = ?, caveats = ? WHERE id = ?`,
-				d, a, c, existing.ID); err != nil {
+		if strings.TrimSpace(task) != "" {
+			tk = task
+		}
+		if d != existing.Doing || a != existing.Agreements || c != existing.Caveats || tk != existing.Task {
+			if _, err := t.ExecContext(ctx, `UPDATE relay_handoffs SET doing = ?, agreements = ?, caveats = ?, task = ? WHERE id = ?`,
+				d, a, c, tk, existing.ID); err != nil {
 				return err
 			}
-			existing.Doing, existing.Agreements, existing.Caveats = d, a, c
+			existing.Doing, existing.Agreements, existing.Caveats, existing.Task = d, a, c, tk
 		}
 		out = existing
 		return nil
@@ -240,15 +279,34 @@ func (s *Store) CreateRelayHandoff(ctx context.Context, in RelayHandoff, now tim
 		if relaySeq <= 0 {
 			relaySeq = 1
 		}
+		freshVal := 0
+		if in.Fresh {
+			freshVal = 1
+		}
 		if _, err := t.ExecContext(ctx, `INSERT INTO relay_handoffs(
 			id, seq, project_id, from_session, from_role, from_name, from_note, from_title, from_tool, from_model, cwd,
-			requirements_json, keep_online_until, doing, agreements, caveats, context_tokens, context_max, relay_seq, chain_root,
+			requirements_json, keep_online_until, doing, agreements, caveats, fresh, task, auth_code, authorized_by, auth_role, auth_reason,
+			context_tokens, context_max, relay_seq, chain_root,
 			reason, spawn_mode, status, created_at, expires_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, seq, in.ProjectID, in.FromSession, in.FromRole, in.FromName, in.FromNote, in.FromTitle, in.FromTool, in.FromModel, in.Cwd,
-			string(reqBytes), keepStr, in.Doing, in.Agreements, in.Caveats, in.ContextTokens, in.ContextMax, relaySeq, chainRoot,
+			string(reqBytes), keepStr, in.Doing, in.Agreements, in.Caveats, freshVal, in.Task, in.AuthCode, in.AuthorizedBy, in.AuthRole, in.AuthReason,
+			in.ContextTokens, in.ContextMax, relaySeq, chainRoot,
 			in.Reason, in.SpawnMode, RelayPending, ts(now), ts(in.ExpiresAt.UTC())); err != nil {
 			return err
+		}
+		if authRef := strings.TrimSpace(in.AuthCode); authRef != "" {
+			hCode := relayCode(seq)
+			if authSeq, ok := parseRef(authRef, "RA"); ok {
+				res, err := t.ExecContext(ctx, `UPDATE relay_auths SET status = ?, handoff_code = ?, used_at = ? WHERE seq = ? AND target_session = ? AND status = ? AND expires_at > ?`,
+					RelayAuthUsed, hCode, ts(now), authSeq, in.FromSession, RelayAuthActive, ts(now))
+				if err != nil {
+					return err
+				}
+				if n, _ := res.RowsAffected(); n == 0 {
+					return fmt.Errorf("换班授权 %s 已被使用、已过期或不匹配当前会话", authRef)
+				}
+			}
 		}
 		out, err = scanRelay(t.QueryRowContext(ctx, `SELECT `+relayCols+` FROM relay_handoffs WHERE id = ?`, id))
 		return err
@@ -432,8 +490,8 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 		if transferNote == "" {
 			transferNote = oldNote
 		}
-		// 先释出原会话名字、清掉原会话身份、标记已交接、清除锁定在线
-		if _, err := t.ExecContext(ctx, `UPDATE sessions SET role = '', name = '', retired_at = ?, keep_online_until = NULL WHERE key = ?`, ts(now), h.FromSession); err != nil {
+		// 先释出原会话名字、清掉原会话身份、标记已交接、清除锁定在线与长任务豁免
+		if _, err := t.ExecContext(ctx, `UPDATE sessions SET role = '', name = '', retired_at = ?, keep_online_until = NULL, relay_exempt_until = NULL, relay_exempt_reason = '', relay_exempt_by = '' WHERE key = ?`, ts(now), h.FromSession); err != nil {
 			return err
 		}
 		if transferName != "" {
@@ -736,4 +794,117 @@ func (s *Store) UpdateSessionContext(ctx context.Context, key string, used, wind
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+const relayAuthCols = `id, seq, COALESCE(project_id, ''), target_session, issuer_kind, COALESCE(issuer_session, ''), COALESCE(issuer_role, ''),
+	COALESCE(fresh, 1), COALESCE(task, ''), COALESCE(reason, ''), COALESCE(decision_id, ''), COALESCE(handoff_code, ''), status, created_at, expires_at, COALESCE(used_at, '')`
+
+func scanRelayAuth(row interface{ Scan(...any) error }) (RelayAuth, error) {
+	var a RelayAuth
+	var seq, freshInt int
+	var created, expires, used string
+	err := row.Scan(
+		&a.ID, &seq, &a.ProjectID, &a.TargetSession, &a.IssuerKind, &a.IssuerSession, &a.IssuerRole,
+		&freshInt, &a.Task, &a.Reason, &a.DecisionID, &a.HandoffCode, &a.Status, &created, &expires, &used,
+	)
+	if err != nil {
+		return a, err
+	}
+	a.Code = relayAuthCode(seq)
+	a.Fresh = freshInt != 0
+	a.CreatedAt = parseTS(created)
+	a.ExpiresAt = parseTS(expires)
+	if used != "" {
+		t := parseTS(used)
+		a.UsedAt = &t
+	}
+	return a, nil
+}
+
+// CreateRelayAuth 签发一条换班授权（RA-x，R-437 / R-438 共用）。
+func (s *Store) CreateRelayAuth(ctx context.Context, in RelayAuth, now time.Time) (RelayAuth, error) {
+	var out RelayAuth
+	now = now.UTC()
+	if in.ExpiresAt.IsZero() {
+		in.ExpiresAt = now.Add(30 * time.Minute)
+	}
+	freshVal := 0
+	if in.Fresh {
+		freshVal = 1
+	}
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		var seq int
+		if err := t.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM relay_auths`).Scan(&seq); err != nil {
+			return err
+		}
+		id := protocol.NewID()
+		if _, err := t.ExecContext(ctx, `INSERT INTO relay_auths(
+			id, seq, project_id, target_session, issuer_kind, issuer_session, issuer_role,
+			fresh, task, reason, decision_id, handoff_code, status, created_at, expires_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
+			id, seq, in.ProjectID, in.TargetSession, in.IssuerKind, in.IssuerSession, in.IssuerRole,
+			freshVal, in.Task, in.Reason, in.DecisionID, RelayAuthActive, ts(now), ts(in.ExpiresAt.UTC())); err != nil {
+			return err
+		}
+		var err error
+		out, err = scanRelayAuth(t.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE id = ?`, id))
+		return err
+	})
+	return out, err
+}
+
+// GetRelayAuth 按编号（RA-x）或 ID 读取换班授权记录。
+func (s *Store) GetRelayAuth(ctx context.Context, ref string) (RelayAuth, error) {
+	ref = strings.TrimSpace(ref)
+	var row *sql.Row
+	if seq, ok := parseRef(ref, "RA"); ok {
+		row = s.db.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE seq = ?`, seq)
+	} else {
+		row = s.db.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE id = ?`, ref)
+	}
+	a, err := scanRelayAuth(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	return a, err
+}
+
+// SetRelayAuthDecision 回填关联的下行通知决策 ID（R-437 网页发起 / R-438 共用）。
+func (s *Store) SetRelayAuthDecision(ctx context.Context, id, decisionID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET decision_id = ? WHERE id = ?`, decisionID, id)
+	return err
+}
+
+// RevokeRelayAuth 撤回一条尚未使用的换班授权。
+func (s *Store) RevokeRelayAuth(ctx context.Context, ref string) (RelayAuth, error) {
+	a, err := s.GetRelayAuth(ctx, ref)
+	if err != nil {
+		return a, err
+	}
+	if a.Status != RelayAuthActive {
+		return a, fmt.Errorf("换班授权 %s 当前状态为 %s，无法撤回", a.Code, a.Status)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET status = ? WHERE id = ?`, RelayAuthRevoked, a.ID); err != nil {
+		return a, err
+	}
+	return s.GetRelayAuth(ctx, a.ID)
+}
+
+// ActiveRelayAuthsForSession 列出目标会话当前仍在有效期内的换班授权。
+func (s *Store) ActiveRelayAuthsForSession(ctx context.Context, targetSession string, now time.Time) ([]RelayAuth, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE target_session = ? AND status = ? AND expires_at > ? ORDER BY seq DESC`,
+		targetSession, RelayAuthActive, ts(now.UTC()))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RelayAuth{}
+	for rows.Next() {
+		a, err := scanRelayAuth(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }

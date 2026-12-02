@@ -66,7 +66,13 @@ func (d *Daemon) noteContext(sc protocol.SessionContext) {
 	}
 }
 
+func (d *Daemon) relayExemptActiveLocked(key string, now time.Time) bool {
+	until, ok := d.relayExempt[key]
+	return ok && until.After(now)
+}
+
 // contextRelayReminder 计算本次 hook 是否需要附带上下文分级提醒（按级去重，永不强杀任务）。
+// 长任务豁免期间（R-437 / D-5932）不发任何换班催促，仅保留工具自身自动压缩。
 func (d *Daemon) contextRelayReminder(key, tool string) string {
 	if key == "" {
 		return ""
@@ -76,6 +82,9 @@ func (d *Daemon) contextRelayReminder(key, tool string) string {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.relayExemptActiveLocked(key, time.Now()) {
+		return ""
+	}
 	sc, ok := d.liveCtx[key]
 	if !ok || sc.Used <= 0 {
 		return ""
@@ -235,4 +244,18 @@ func (d *Daemon) handleContextSync(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// handleRelayStandby 记录无身份会话刚完成无新任务的 --fresh 接棒，首轮结束未挂 ks wait 时给一次轻量提示（R-437）。
+func (d *Daemon) handleRelayStandby(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.URL.Query().Get("session"))
+	if key != "" {
+		d.mu.Lock()
+		if d.freshStandby == nil {
+			d.freshStandby = map[string]bool{}
+		}
+		d.freshStandby[key] = true
+		d.mu.Unlock()
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

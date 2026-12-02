@@ -160,12 +160,12 @@ test('上下文分级换班阈值：默认值、严格递增校验、合并与�
   const claude = harnessSpecOf('claude')!
   assert.equal(agy.capabilities.contextRelay.autoSpawn, true)
   assert.equal(claude.capabilities.contextRelay.autoSpawn, false)
-  assert.deepEqual(serverContextRelayOf(agy, undefined), { enabled: true, warn: 240_000, advise: 300_000, limit: 400_000 })
+  assert.deepEqual(serverContextRelayOf(agy, undefined), { enabled: true, warn: 150_000, advise: 300_000, limit: 400_000 })
   assert.deepEqual(serverContextRelayOf(claude, undefined), { enabled: false, warn: 240_000, advise: 300_000, limit: 400_000 })
 
-  assert.deepEqual(validateContextRelay({ enabled: true, warn: '240000', advise: '300000', limit: '400000' }), {
+  assert.deepEqual(validateContextRelay({ enabled: true, warn: '150000', advise: '300000', limit: '400000' }), {
     ok: true,
-    value: { enabled: true, warn: 240_000, advise: 300_000, limit: 400_000 },
+    value: { enabled: true, warn: 150_000, advise: 300_000, limit: 400_000 },
   })
   assert.deepEqual(validateContextRelay({ enabled: true, warn: '0', advise: '300000', limit: '400000' }), { ok: false, code: 'positive' })
   assert.deepEqual(validateContextRelay({ enabled: true, warn: '300000', advise: '300000', limit: '400000' }), { ok: false, code: 'order' })
@@ -174,11 +174,11 @@ test('上下文分级换班阈值：默认值、严格递增校验、合并与�
 
   const merged = mergeContextRelayPatch(undefined, 'claude', { enabled: true, warn: 180_000, advise: 240_000, limit: 320_000 })
   assert.deepEqual(merged.claude, { enabled: true, warn: 180_000, advise: 240_000, limit: 320_000 })
-  assert.deepEqual(merged.agy, { enabled: true, warn: 240_000, advise: 300_000, limit: 400_000 })
+  assert.deepEqual(merged.agy, { enabled: true, warn: 150_000, advise: 300_000, limit: 400_000 })
 
   const server = serverContextRelayOf(agy, undefined)
-  assert.equal(isContextRelayDirty({ enabled: true, warn: '240000', advise: '300000', limit: '400000' }, server), false)
-  assert.equal(isContextRelayDirty({ enabled: false, warn: '240000', advise: '300000', limit: '400000' }, server), true)
+  assert.equal(isContextRelayDirty({ enabled: true, warn: '150000', advise: '300000', limit: '400000' }, server), false)
+  assert.equal(isContextRelayDirty({ enabled: false, warn: '150000', advise: '300000', limit: '400000' }, server), true)
   assert.equal(isContextRelayDirty({ enabled: true, warn: '250000', advise: '300000', limit: '400000' }, server), true)
 })
 

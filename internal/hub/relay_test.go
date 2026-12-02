@@ -556,7 +556,7 @@ func TestCreateRelayTOCTOUAndForceSkipSubagentAndPrompt(t *testing.T) {
 	lowIn := &relayCreateIn{}
 	lowIn.Body.SessionKey = key
 	lowIn.Body.Doing = "低于阈值"
-	if _, err := h.createRelay(ctx, lowIn); err == nil || !strings.Contains(err.Error(), "240000") {
+	if _, err := h.createRelay(ctx, lowIn); err == nil || !strings.Contains(err.Error(), "150000") {
 		t.Fatalf("expected 409 hard gate after pending expired, got %v", err)
 	}
 	// 确认库里没有新增残缺的 pending 单
@@ -613,5 +613,194 @@ func TestCreateRelayTOCTOUAndForceSkipSubagentAndPrompt(t *testing.T) {
 	}
 	if len(after.Tasks) != 1 || after.Tasks[0].Kind != "shell" {
 		t.Fatalf("expected shell tasks preserved after wildcard SubagentStop, got %+v", after.Tasks)
+	}
+}
+
+func TestRelayFreshAuthGatesOutputKeepOnlineAndExempt(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "r437.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	dev, err := st.CreateDevice(ctx, "mac-r437", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projID, err := st.ResolveProject(ctx, dev.ID, "/repo/r437", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	soloProjID, err := st.ResolveProject(ctx, dev.ID, "/repo/solo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+
+	pmKey := "agy:pm-r437"
+	devKey := "agy:dev-r437"
+	newKey := "agy:new-r437"
+	soloKey := "agy:solo-r437"
+	soloNewKey := "agy:solo-new-r437"
+	for _, s := range []store.Session{
+		{Key: pmKey, Tool: protocol.ToolAgy, SessionID: "pm-r437", DeviceID: dev.ID, ProjectID: projID, Name: "主调度", State: store.StateParked, Parked: true, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: devKey, Tool: protocol.ToolAgy, SessionID: "dev-r437", DeviceID: dev.ID, ProjectID: projID, Name: "开发-1", State: store.StateParked, Parked: true, ContextTokens: 90_000, ContextMax: 1_000_000, Model: "gemini-4-neon-high", StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: newKey, Tool: protocol.ToolAgy, SessionID: "new-r437", DeviceID: dev.ID, ProjectID: projID, State: store.StateRunning, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: soloKey, Tool: protocol.ToolAgy, SessionID: "solo-r437", DeviceID: dev.ID, ProjectID: soloProjID, Name: "独立会话", State: store.StateParked, Parked: true, ContextTokens: 60_000, ContextMax: 1_000_000, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: soloNewKey, Tool: protocol.ToolAgy, SessionID: "solo-new-r437", DeviceID: dev.ID, ProjectID: soloProjID, State: store.StateRunning, StartedAt: now, StateSince: now, LastActiveAt: now},
+	} {
+		if err := st.SaveSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.SetRole(ctx, pmKey, roles.PM); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetRole(ctx, devKey, roles.Dev); err != nil {
+		t.Fatal(err)
+	}
+	// 创建需求、待答决策与历史同伴消息，检验 --fresh 保留结构化状态且跳过近期同伴消息
+	req, err := st.CreateRequirement(ctx, store.Requirement{ProjectID: projID, Title: "测试干净换班", Status: store.ReqInProgress, Priority: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.LinkSession(ctx, req.ID, devKey)
+	_, _ = st.CreateDecision(ctx, store.Decision{Kind: store.KindTell, ProjectID: projID, SessionKey: devKey, AssignedBy: pmKey, Question: "团队消息", Answer: "这是一条旧同伴聊天记录不应出现在fresh输出中"})
+	keepUntil := now.Add(3 * time.Hour)
+	_ = st.SetKeepOnline(ctx, devKey, &keepUntil)
+
+	gitCleanTrue := true
+	gitCleanFalse := false
+
+	// 1. 会话自己无授权发起 --fresh 且低于 150k 预警线：必须被防早换班门禁拒绝
+	selfFresh := &relayCreateIn{}
+	selfFresh.Body.SessionKey = devKey
+	selfFresh.Body.Fresh = true
+	selfFresh.Body.GitClean = &gitCleanTrue
+	if _, err := h.createRelay(ctx, selfFresh); err == nil || !strings.Contains(err.Error(), "150000") || !strings.Contains(err.Error(), "授权") {
+		t.Fatalf("expected self --fresh below 150k blocked by gate, got %v", err)
+	}
+
+	// 2. 非 PM 会话不能签发换班授权
+	if _, err := h.issueRelayAuthPM(ctx, devKey, pmKey, true, "", "越权", 30); err == nil {
+		t.Fatal("non-PM must not be allowed to issue relay auth")
+	}
+	// 有在线主调度的项目，网页不能直接跳过主调度给开发签发卡边界换班授权
+	if _, err := h.issueRelayAuthWeb(ctx, devKey, true, "", "网页越过主调度", 30); err == nil || !strings.Contains(err.Error(), "主调度") {
+		t.Fatalf("expected web relay-auth blocked when project has live PM, got %v", err)
+	}
+
+	// 3. 主调度签发换班授权 RA-1
+	authOut, err := h.issueRelayAuthPM(ctx, pmKey, devKey, true, "接手 R-438 需求", "R-437 验收通过", 30)
+	if err != nil {
+		t.Fatalf("issueRelayAuthPM failed: %v", err)
+	}
+	if authOut.Body.Auth.Code != "RA-1" || !strings.Contains(authOut.Body.Command, "--fresh --auth RA-1") {
+		t.Fatalf("unexpected authOut: %+v", authOut.Body)
+	}
+
+	// 4. 带授权但工作区脏（git_clean=false）且无 --force：必须拒绝
+	dirtyFresh := &relayCreateIn{}
+	dirtyFresh.Body.SessionKey = devKey
+	dirtyFresh.Body.Fresh = true
+	dirtyFresh.Body.Auth = authOut.Body.Auth.Code
+	dirtyFresh.Body.GitClean = &gitCleanFalse
+	dirtyFresh.Body.GitDirtySummary = "已修改/暂存 1 个：a.go"
+	if _, err := h.createRelay(ctx, dirtyFresh); err == nil || !strings.Contains(err.Error(), "未提交改动") {
+		t.Fatalf("expected dirty workspace rejected for --fresh, got %v", err)
+	}
+
+	// 5. 带授权但 doing 非空：必须拒绝
+	doingFresh := &relayCreateIn{}
+	doingFresh.Body.SessionKey = devKey
+	doingFresh.Body.Fresh = true
+	doingFresh.Body.Auth = authOut.Body.Auth.Code
+	doingFresh.Body.Doing = "还有一半没做完"
+	doingFresh.Body.GitClean = &gitCleanTrue
+	if _, err := h.createRelay(ctx, doingFresh); err == nil || !strings.Contains(err.Error(), "doing 为空") {
+		t.Fatalf("expected non-empty doing rejected for --fresh, got %v", err)
+	}
+
+	// 6. 带主调度授权 + --fresh + doing 空 + git 干净：无需 --force 合法免门禁，记为 card_boundary
+	okFresh := &relayCreateIn{}
+	okFresh.Body.SessionKey = devKey
+	okFresh.Body.Fresh = true
+	okFresh.Body.Auth = authOut.Body.Auth.Code
+	okFresh.Body.GitClean = &gitCleanTrue
+	created, err := h.createRelay(ctx, okFresh)
+	if err != nil {
+		t.Fatalf("expected authorized card-boundary --fresh relay allowed without --force, got %v", err)
+	}
+	hd := created.Body.Handoff
+	if !hd.Fresh || hd.Reason != "card_boundary" || hd.AuthCode != "RA-1" || hd.Task != "接手 R-438 需求" {
+		t.Fatalf("unexpected card_boundary handoff: %+v", hd)
+	}
+
+	// 7. 接棒输出验证：跳过三栏和近期同伴消息，保留身份、结构化状态与新任务，且过户锁定在线
+	takeIn := &relayTakeoverIn{Code: hd.Code}
+	takeIn.Body.SessionKey = newKey
+	takeIn.Body.Tool = protocol.ToolAgy
+	taken, err := h.takeoverRelay(ctx, takeIn)
+	if err != nil {
+		t.Fatalf("takeoverRelay failed: %v", err)
+	}
+	if !taken.Body.KeepOnlineSet {
+		t.Fatal("expected KeepOnlineSet=true on --fresh takeover")
+	}
+	if strings.Contains(taken.Body.Prompt, "近期与同伴往来消息摘要") || strings.Contains(taken.Body.Prompt, "旧同伴聊天记录") {
+		t.Fatalf("--fresh takeover output must skip RecentPeerTells, got:\n%s", taken.Body.Prompt)
+	}
+	if strings.Contains(taken.Body.Prompt, "做到一半的事（doing）") {
+		t.Fatalf("--fresh takeover output must skip 3-section handoff summary, got:\n%s", taken.Body.Prompt)
+	}
+	if !strings.Contains(taken.Body.Prompt, "接手 R-438 需求") || !strings.Contains(taken.Body.Prompt, req.Code) {
+		t.Fatalf("--fresh takeover output must keep new task and structured state, got:\n%s", taken.Body.Prompt)
+	}
+	oldAfter, _ := st.GetSession(ctx, devKey)
+	newAfter, _ := st.GetSession(ctx, newKey)
+	if oldAfter.KeepOnlineUntil != nil || newAfter.KeepOnlineUntil == nil {
+		t.Fatalf("keep_online_until must transfer from old to new: old=%v new=%v", oldAfter.KeepOnlineUntil, newAfter.KeepOnlineUntil)
+	}
+
+	// 8. 无主调度项目由用户在网页发起干净换班（无新任务）-> 新无身份会话接棒返回 StandbyHint=true 且 prompt 引导挂起 ks wait
+	webAuth, err := h.issueRelayAuthWeb(ctx, soloKey, true, "", "用户卡边界换班", 30)
+	if err != nil {
+		t.Fatalf("issueRelayAuthWeb for project without PM failed: %v", err)
+	}
+	soloIn := &relayCreateIn{}
+	soloIn.Body.SessionKey = soloKey
+	soloIn.Body.Fresh = true
+	soloIn.Body.Auth = webAuth.Body.Auth.Code
+	soloIn.Body.GitClean = &gitCleanTrue
+	soloCreated, err := h.createRelay(ctx, soloIn)
+	if err != nil {
+		t.Fatalf("solo web-authorized --fresh relay failed: %v", err)
+	}
+	if !strings.Contains(soloCreated.Body.TakeoverPrompt, "ks wait") {
+		t.Fatalf("fresh prompt without task must guide ks wait, got:\n%s", soloCreated.Body.TakeoverPrompt)
+	}
+	soloTakeIn := &relayTakeoverIn{Code: soloCreated.Body.Handoff.Code}
+	soloTakeIn.Body.SessionKey = soloNewKey
+	soloTakeIn.Body.Tool = protocol.ToolAgy
+	soloTaken, err := h.takeoverRelay(ctx, soloTakeIn)
+	if err != nil {
+		t.Fatalf("solo takeover failed: %v", err)
+	}
+	if !soloTaken.Body.StandbyHint || !strings.Contains(soloTaken.Body.Prompt, "ks wait") {
+		t.Fatalf("expected StandbyHint=true and ks wait guidance for plain session fresh takeover without task, got hint=%v prompt=%s", soloTaken.Body.StandbyHint, soloTaken.Body.Prompt)
+	}
+
+	// 9. 长任务豁免权限与名册展示校验
+	if _, err := h.setRelayExemptPM(ctx, newKey, soloKey, 120, false, "非主调度越权", false); err == nil {
+		t.Fatal("non-PM must not be allowed to grant relay exempt")
+	}
+	exOut, err := h.setRelayExemptPM(ctx, pmKey, newKey, 180, false, "跨模块大型重构", false)
+	if err != nil || exOut.Body.RelayExemptUntil == nil || exOut.Body.RelayExemptReason != "跨模块大型重构" {
+		t.Fatalf("setRelayExemptPM failed: %+v err=%v", exOut, err)
+	}
+	entry := h.toRosterEntry(exOut.Body.Session, pmKey, time.Now().UTC(), 0)
+	if entry.RelayExemptUntil == nil || !strings.Contains(strings.Join(formatDispatchMeta(entry), " "), "长任务豁免") {
+		t.Fatalf("expected roster entry to expose relay exempt, got %+v", entry)
 	}
 }

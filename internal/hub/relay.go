@@ -30,10 +30,14 @@ import (
 //   - 通讯页与会话详情的交班展示结构（CommsRelay）。
 
 var (
-	relayDefaultTTL    = 3 * time.Minute
-	relayCircuitWindow = 15 * time.Minute
-	relayCircuitMax    = 3
-	relayWatchEvery    = 15 * time.Second
+	relayDefaultTTL       = 3 * time.Minute
+	relayCircuitWindow    = 15 * time.Minute
+	relayCircuitMax       = 3
+	relayWatchEvery       = 15 * time.Second
+	relayAuthDefaultTTL   = 30 * time.Minute
+	relayAuthMaxMinutes   = 240
+	relayExemptMaxMinutes = 7 * 24 * 60
+	relayExemptDefMinutes = 240
 )
 
 var relayTitleSuffixRe = regexp.MustCompile(`\s*·\s*接班\s*#\d+$`)
@@ -84,13 +88,19 @@ func mergeContextRelayByTool(cur, patch map[string]protocol.ContextRelayPolicy) 
 	return next, nil
 }
 
-// CommsRelay 是通讯页时间线、右侧交班抽屉与会话详情共用的定向交班视图（R-426）。
+// CommsRelay 是通讯页时间线、右侧交班抽屉与会话详情共用的定向交班视图（R-426、R-437）。
 type CommsRelay struct {
 	Code            string     `json:"code" doc:"定向交接单编号（H-x）"`
 	ProjectID       string     `json:"project_id"`
 	Status          string     `json:"status" enum:"pending,completed,expired,canceled" doc:"pending 待接班 / completed 已接班 / expired 已超时 / canceled 已取消"`
 	RelaySeq        int        `json:"relay_seq" doc:"同一协作链的交班序号（#1 / #2 …）"`
-	Reason          string     `json:"reason,omitempty" doc:"交班原因（如 context_warn / context_advise / context_limit / manual）"`
+	Reason          string     `json:"reason,omitempty" doc:"交班原因（如 context_warn / context_advise / context_limit / card_boundary / manual）"`
+	Fresh           bool       `json:"fresh,omitempty" doc:"是否为 --fresh 干净换班（无文字总结，仅带身份、结构化状态与新任务）"`
+	Task            string     `json:"task,omitempty" doc:"干净换班附带的新任务"`
+	AuthCode        string     `json:"auth_code,omitempty" doc:"卡边界换班授权单号（RA-x）"`
+	AuthorizedBy    string     `json:"authorized_by,omitempty" doc:"换班授权发起人（会话名或「你」）"`
+	AuthRole        string     `json:"auth_role,omitempty" doc:"换班授权发起人身份（pm / user）"`
+	AuthReason      string     `json:"auth_reason,omitempty" doc:"换班授权理由"`
 	SpawnMode       string     `json:"spawn_mode,omitempty" doc:"拉起方式：auto 自动拉起 / manual 手动接力"`
 	From            CommsPeer  `json:"from" doc:"原会话（交出方）"`
 	To              *CommsPeer `json:"to,omitempty" doc:"新会话（接班方）"`
@@ -214,6 +224,15 @@ func (b *commsBuilder) buildRelay(ctx context.Context, r store.RelayHandoff) Com
 		keepWindow = knownToolKey(r.FromTool, r.FromSession) == protocol.ToolAgy
 	}
 
+	authBy := r.AuthorizedBy
+	if r.AuthRole == "user" {
+		authBy = "你"
+	} else if authBy != "" {
+		if ax := b.session(ctx, authBy); ax != nil {
+			authBy = shownTitle(*ax)
+		}
+	}
+
 	exp := r.ExpiresAt
 	out := CommsRelay{
 		Code:            r.Code,
@@ -221,6 +240,12 @@ func (b *commsBuilder) buildRelay(ctx context.Context, r store.RelayHandoff) Com
 		Status:          r.Status,
 		RelaySeq:        r.RelaySeq,
 		Reason:          r.Reason,
+		Fresh:           r.Fresh,
+		Task:            r.Task,
+		AuthCode:        r.AuthCode,
+		AuthorizedBy:    authBy,
+		AuthRole:        r.AuthRole,
+		AuthReason:      r.AuthReason,
 		SpawnMode:       r.SpawnMode,
 		From:            fromPeer,
 		To:              toPeer,
@@ -270,13 +295,18 @@ func (h *Hub) sessionRelays(ctx context.Context, key string) ([]CommsRelay, erro
 
 type relayCreateIn struct {
 	Body struct {
-		SessionKey string `json:"session_key" minLength:"1"`
-		Doing      string `json:"doing,omitempty" doc:"做到一半的事：需求编号、做到哪、分支 / worktree"`
-		Agreements string `json:"agreements,omitempty" doc:"口头约定：对话里交代、尚未落成记录的约定"`
-		Caveats    string `json:"caveats,omitempty" doc:"注意事项：坑、运行中的进程、别碰的东西"`
-		Force      bool   `json:"force,omitempty" doc:"人工显式强制换班：跳过低于预警线的硬门禁与残留活跃子任务检查"`
-		Reason     string `json:"reason,omitempty" doc:"换班原因说明（可省略，默认按实测上下文档位自动填写）"`
-		TTLSeconds int    `json:"ttl_seconds,omitempty" minimum:"0" maximum:"3600" doc:"未接棒超时秒数，默认 180 秒（3 分钟）"`
+		SessionKey      string `json:"session_key" minLength:"1"`
+		Doing           string `json:"doing,omitempty" doc:"做到一半的事：需求编号、做到哪、分支 / worktree"`
+		Agreements      string `json:"agreements,omitempty" doc:"口头约定：对话里交代、尚未落成记录的约定"`
+		Caveats         string `json:"caveats,omitempty" doc:"注意事项：坑、运行中的进程、别碰的东西"`
+		Fresh           bool   `json:"fresh,omitempty" doc:"无总结干净换班（R-437）：跳过三栏总结与近期同伴消息，要求 doing 为空且工作区干净"`
+		Task            string `json:"task,omitempty" doc:"干净换班附带的新任务（可选）"`
+		Auth            string `json:"auth,omitempty" doc:"主调度或网页签发的换班授权单号（RA-x）；带有效授权且满足卡边界条件时免过防早换班预警线门禁"`
+		GitClean        *bool  `json:"git_clean,omitempty" doc:"本地实时 git status --porcelain 检测结果（true=干净或非 git 目录，false=有未提交改动）"`
+		GitDirtySummary string `json:"git_dirty_summary,omitempty" doc:"存在未提交改动时的摘要说明"`
+		Force           bool   `json:"force,omitempty" doc:"人工显式强制换班：跳过低于预警线的硬门禁、未提交改动与残留活跃子任务检查"`
+		Reason          string `json:"reason,omitempty" doc:"换班原因说明（可省略，默认按卡边界或实测上下文档位自动填写）"`
+		TTLSeconds      int    `json:"ttl_seconds,omitempty" minimum:"0" maximum:"3600" doc:"未接棒超时秒数，默认 180 秒（3 分钟）"`
 	}
 }
 
@@ -323,7 +353,8 @@ type relayTakeoverOut struct {
 		LinkedReqs    int                `json:"linked_reqs"`
 		KeepOnlineSet bool               `json:"keep_online_set"`
 		NotifiedPeers int                `json:"notified_peers"`
-		Prompt        string             `json:"prompt" doc:"完整接班指引（身份提示词、接手概览、交接三栏、过户清单与近期同伴消息摘要）"`
+		StandbyHint   bool               `json:"standby_hint,omitempty" doc:"无身份会话在无新任务的 --fresh 接棒后，提示本机 daemon 首轮轻量提醒挂起 ks wait"`
+		Prompt        string             `json:"prompt" doc:"完整接班指引（普通换班含三栏与同伴摘要；--fresh 仅含身份提示词、纸鸢结构化状态与附带新任务）"`
 		Message       string             `json:"message"`
 	}
 }
@@ -331,6 +362,23 @@ type relayTakeoverOut struct {
 type relayGetOut struct {
 	Body struct {
 		Relay CommsRelay `json:"relay"`
+	}
+}
+
+type relayAuthOut struct {
+	Body struct {
+		Auth    store.RelayAuth `json:"auth"`
+		Command string          `json:"command" doc:"供目标会话执行的换班命令"`
+		Message string          `json:"message"`
+	}
+}
+
+type relayExemptOut struct {
+	Body struct {
+		Session           store.Session `json:"session"`
+		RelayExemptUntil  *time.Time    `json:"relay_exempt_until,omitempty" doc:"长任务豁免截止时间；取消豁免后为空"`
+		RelayExemptReason string        `json:"relay_exempt_reason,omitempty" doc:"长任务豁免理由"`
+		RelayExemptBy     string        `json:"relay_exempt_by,omitempty" doc:"长任务豁免批准人"`
 	}
 }
 
@@ -348,13 +396,79 @@ func (h *Hub) registerRelayWeb(api huma.API) {
 			out.Body.Relay = h.newCommsBuilder().buildRelay(ctx, r)
 			return out, nil
 		})
+
+	huma.Register(api, huma.Operation{OperationID: "relay-exempt-session", Method: http.MethodPost, Path: "/api/sessions/{key}/relay-exempt", Tags: []string{"sessions"},
+		Summary: "设置、续期或取消会话的长任务换班豁免（R-437 / D-5932）"},
+		func(ctx context.Context, in *struct {
+			Key  string `path:"key"`
+			Body struct {
+				Minutes int    `json:"minutes,omitempty" doc:"豁免或顺延的时长（分钟），默认 240（4 小时），上限 7 天"`
+				Extend  bool   `json:"extend,omitempty" doc:"为真且当前未过期时，在当前截止时间基础上顺延"`
+				Reason  string `json:"reason,omitempty" doc:"长任务豁免理由（可选）"`
+				Clear   bool   `json:"clear,omitempty" doc:"为真时取消长任务豁免"`
+			}
+		}) (*relayExemptOut, error) {
+			return h.setRelayExempt(ctx, in.Key, in.Body.Minutes, in.Body.Extend, in.Body.Reason, "user", in.Body.Clear, false)
+		})
+
+	huma.Register(api, huma.Operation{OperationID: "session-relay-auth", Method: http.MethodPost, Path: "/api/sessions/{key}/relay-auth", Tags: []string{"sessions"},
+		Summary: "在无主调度项目由用户在网页发起卡边界干净换班授权（R-437，与 R-244 共用下行通道）"},
+		func(ctx context.Context, in *struct {
+			Key  string `path:"key"`
+			Body struct {
+				Fresh      *bool  `json:"fresh,omitempty" doc:"是否授权干净换班（默认 true）"`
+				Task       string `json:"task,omitempty" doc:"可选附带给新会话的新任务"`
+				Reason     string `json:"reason,omitempty" doc:"换班理由（可选）"`
+				TTLMinutes int    `json:"ttl_minutes,omitempty" minimum:"0" maximum:"240" doc:"授权有效分钟数，默认 30 分钟"`
+			}
+		}) (*relayAuthOut, error) {
+			fresh := true
+			if in.Body.Fresh != nil {
+				fresh = *in.Body.Fresh
+			}
+			return h.issueRelayAuthWeb(ctx, in.Key, fresh, in.Body.Task, in.Body.Reason, in.Body.TTLMinutes)
+		})
 }
 
 func (h *Hub) registerRelayAgent(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "agent-relay-create", Method: http.MethodPost, Path: "/api/agent/relay", Tags: []string{"agent"},
-		Summary: "发起自主换班定向交接单（H-x，R-426）：校验防早换班硬门禁、活跃子任务、同会话幂等与短时熔断"},
+		Summary: "发起自主换班定向交接单（H-x，R-426 / R-437）：支持 --fresh 干净换班、卡边界授权门禁、活跃子任务、同会话幂等与短时熔断"},
 		func(ctx context.Context, in *relayCreateIn) (*relayCreateOut, error) {
 			return h.createRelay(ctx, in)
+		})
+
+	huma.Register(api, huma.Operation{OperationID: "agent-relay-auth", Method: http.MethodPost, Path: "/api/agent/relay/auth", Tags: []string{"agent"},
+		Summary: "由主调度签发同项目会话的卡边界换班授权单（RA-x，R-437 / R-438 共用）"},
+		func(ctx context.Context, in *struct {
+			Body struct {
+				SessionKey    string `json:"session_key" minLength:"1" doc:"发起授权的主调度会话键"`
+				TargetSession string `json:"target_session" minLength:"1" doc:"被授权换班的目标会话键或会话名"`
+				Fresh         *bool  `json:"fresh,omitempty" doc:"是否授权 --fresh 干净换班（默认 true）"`
+				Task          string `json:"task,omitempty" doc:"可选附带给新会话的新任务"`
+				Reason        string `json:"reason,omitempty" doc:"授权换班的理由（如 R-437 验收通过）"`
+				TTLMinutes    int    `json:"ttl_minutes,omitempty" minimum:"0" maximum:"240" doc:"授权有效分钟数，默认 30 分钟"`
+			}
+		}) (*relayAuthOut, error) {
+			fresh := true
+			if in.Body.Fresh != nil {
+				fresh = *in.Body.Fresh
+			}
+			return h.issueRelayAuthPM(ctx, in.Body.SessionKey, in.Body.TargetSession, fresh, in.Body.Task, in.Body.Reason, in.Body.TTLMinutes)
+		})
+
+	huma.Register(api, huma.Operation{OperationID: "agent-relay-exempt", Method: http.MethodPost, Path: "/api/agent/relay/exempt", Tags: []string{"agent"},
+		Summary: "由主调度批准或取消同项目会话的长任务换班豁免（R-437 / D-5932）"},
+		func(ctx context.Context, in *struct {
+			Body struct {
+				SessionKey    string `json:"session_key" minLength:"1" doc:"批准人（主调度）会话键"`
+				TargetSession string `json:"target_session" minLength:"1" doc:"目标会话键或会话名"`
+				Minutes       int    `json:"minutes,omitempty" doc:"豁免或顺延的时长（分钟），默认 240（4 小时）"`
+				Extend        bool   `json:"extend,omitempty" doc:"为真且未过期时顺延"`
+				Reason        string `json:"reason,omitempty" doc:"长任务豁免理由"`
+				Clear         bool   `json:"clear,omitempty" doc:"为真时取消长任务豁免"`
+			}
+		}) (*relayExemptOut, error) {
+			return h.setRelayExemptPM(ctx, in.Body.SessionKey, in.Body.TargetSession, in.Body.Minutes, in.Body.Extend, in.Body.Reason, in.Body.Clear)
 		})
 
 	huma.Register(api, huma.Operation{OperationID: "agent-relay-spawned", Method: http.MethodPost, Path: "/api/agent/relay/{code}/spawned", Tags: []string{"agent"},
@@ -425,9 +539,30 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 	}
 
 	now := time.Now().UTC()
+	taskText := clip(strings.TrimSpace(b.Task))
+
+	// --fresh 前置基本校验：doing 必须为空，且 git 工作区须干净（除非 --force 逃生口）
+	gitDirty := false
+	if b.GitClean != nil {
+		gitDirty = !*b.GitClean
+	} else if x.Dirty > 0 {
+		gitDirty = true
+	}
+	if b.Fresh {
+		if strings.TrimSpace(b.Doing) != "" {
+			return nil, huma.Error400BadRequest("--fresh 干净换班要求 doing 为空（当前任务须已收尾）；如仍有做到一半的工作，请改用普通换班：ks relay --doing \"…\"")
+		}
+		if gitDirty && !b.Force {
+			detail := strings.TrimSpace(b.GitDirtySummary)
+			if detail != "" {
+				return nil, huma.Error409Conflict(fmt.Sprintf("工作区存在未提交改动（%s），拒绝 --fresh 干净换班：请先提交或清理改动，或改用普通换班（ks relay --doing \"…\"）；若确认无需交接可加 --force 强制跳过", detail))
+			}
+			return nil, huma.Error409Conflict("工作区存在未提交改动，拒绝 --fresh 干净换班：请先提交或清理改动，或改用普通换班（ks relay --doing \"…\"）；若确认无需交接可加 --force 强制跳过")
+		}
+	}
 
 	// 1. 并发幂等：先在原子事务内更新仍为 pending 且未过期的原单；若已过期/被取消/被接棒（ErrNotFound）则回落完整走一遍全部门禁后再建新单（R-427）
-	if hd, err := h.store.UpdatePendingRelay(ctx, x.Key, clip(b.Doing), clip(b.Agreements), clip(b.Caveats), now); err == nil {
+	if hd, err := h.store.UpdatePendingRelay(ctx, x.Key, clip(b.Doing), clip(b.Agreements), clip(b.Caveats), taskText, now); err == nil {
 		h.sessionChanged(x.Key)
 		h.broker.publish("sessions", "comms")
 		return h.buildRelayCreateOut(x, hd, true, nil), nil
@@ -435,11 +570,39 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 		return nil, err
 	}
 
-	if strings.TrimSpace(b.Doing+b.Agreements+b.Caveats) == "" {
-		return nil, huma.Error400BadRequest("交接内容为空：请至少填写一栏——doing（做到一半的事）、agreements（口头约定）或 caveats（注意事项）")
+	if !b.Fresh && strings.TrimSpace(b.Doing+b.Agreements+b.Caveats) == "" {
+		return nil, huma.Error400BadRequest("交接内容为空：请至少填写一栏——doing（做到一半的事）、agreements（口头约定）或 caveats（注意事项）；若已完成单卡并需干净换班请使用 --fresh")
 	}
 
-	// 2. 活跃子任务阻塞保护（全身份通用，避免子任务变成残留进程；--force 允许显式跳过以防幽灵子任务死锁，R-427）
+	// 2. 校验换班授权（如传入 --auth RA-x，供卡边界换班免门禁与 R-438 复用）
+	var auth *store.RelayAuth
+	if authRef := strings.TrimSpace(b.Auth); authRef != "" {
+		a, aerr := h.store.GetRelayAuth(ctx, authRef)
+		if aerr != nil {
+			if errors.Is(aerr, store.ErrNotFound) {
+				return nil, huma.Error403Forbidden(fmt.Sprintf("换班授权 %s 不存在或已失效", authRef))
+			}
+			return nil, aerr
+		}
+		if a.Status != store.RelayAuthActive {
+			return nil, huma.Error409Conflict(fmt.Sprintf("换班授权 %s 当前状态为 %s，无法重复使用", a.Code, a.Status))
+		}
+		if !a.ExpiresAt.IsZero() && !now.Before(a.ExpiresAt) {
+			return nil, huma.Error409Conflict(fmt.Sprintf("换班授权 %s 已过期，请重新获取主调度或网页授权", a.Code))
+		}
+		if a.TargetSession != x.Key {
+			return nil, huma.Error403Forbidden(fmt.Sprintf("换班授权 %s 不属于当前会话（目标为 %s）", a.Code, a.TargetSession))
+		}
+		if a.IssuerKind == "pm" && a.ProjectID != "" && x.ProjectID != "" && a.ProjectID != x.ProjectID {
+			return nil, huma.Error403Forbidden(fmt.Sprintf("换班授权 %s 与当前会话不属于同一项目", a.Code))
+		}
+		if taskText == "" && strings.TrimSpace(a.Task) != "" {
+			taskText = clip(strings.TrimSpace(a.Task))
+		}
+		auth = &a
+	}
+
+	// 3. 活跃子任务阻塞保护（全身份通用，避免子任务变成残留进程；--force 允许显式跳过以防幽灵子任务死锁，R-427）
 	var skippedAgents []string
 	if agents := liveAgents(x); len(agents) > 0 {
 		if !b.Force {
@@ -448,22 +611,28 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 		skippedAgents = agents
 	}
 
-	// 3. 防过早换班硬门禁（不信模型直觉，严格按 Hub 实测 context_tokens 校验，仅 --force 例外）
+	// 4. 防过早换班硬门禁（不信模型直觉，严格按 Hub 实测 context_tokens 校验）
+	// 卡边界合法免门禁（R-437 / D-5932）：仅当带有主调度授权（或无主调度项目由用户网页发起）、--fresh、doing 为空且 git 工作区干净时免过预警线门禁，无需 --force。
+	// 会话自己无授权发起的 --fresh 仍受防早换班预警线门禁约束，避免开发做完未验收私自下班。
+	cardBoundary := auth != nil && b.Fresh && strings.TrimSpace(b.Doing) == "" && !gitDirty
 	settings, err := h.Settings(ctx)
 	if err != nil {
 		return nil, err
 	}
 	policy := settings.contextRelayFor(x.Tool)
-	if !b.Force {
+	if !b.Force && !cardBoundary {
 		if !policy.Enabled {
 			return nil, huma.Error409Conflict(fmt.Sprintf("当前 Harness（%s）未开启上下文分级换班；如需人工显式触发请加 --force，或在「设置 → Harness」中开启", x.Tool))
 		}
 		if x.ContextTokens < policy.Warn {
+			if b.Fresh {
+				return nil, huma.Error409Conflict(fmt.Sprintf("未达到换班门槛且缺少主调度换班授权（防早换班硬门禁拒绝）：当前实测上下文 %d token，低于 %s 预警线 %d token；卡边界干净换班须由主调度验收后签发授权（--auth RA-x）或在无主调度项目由用户在网页发起，会话不可私自提前换班", x.ContextTokens, x.Tool, policy.Warn))
+			}
 			return nil, huma.Error409Conflict(fmt.Sprintf("未达到换班门槛（防早换班硬门禁拒绝）：当前实测上下文 %d token，低于 %s 预警线 %d token，请继续推进当前任务避免过早换班浪费缓存；人工显式触发才可使用 --force", x.ContextTokens, x.Tool, policy.Warn))
 		}
 	}
 
-	// 4. 短时频次熔断保护（同一协作线 15 分钟内超限则熔断并告警用户）
+	// 5. 短时频次熔断保护（同一协作线 15 分钟内超限则熔断并告警用户；卡边界换班与 --force 同样受保护）
 	chainRoot, relaySeq, err := h.store.RelayChainInfo(ctx, x.Key)
 	if err != nil {
 		return nil, err
@@ -477,10 +646,12 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 		return nil, huma.Error429TooManyRequests(fmt.Sprintf("触发换班熔断保护：同一协作线 %d 分钟内已连续发起 %d 次换班（上限 %d 次），已暂停换班并告警用户，请排查是否存在异常循环", int(relayCircuitWindow.Minutes()), recentCount, relayCircuitMax))
 	}
 
-	// 5. 组装交接单快照
+	// 6. 组装交接单快照
 	reason := strings.TrimSpace(b.Reason)
 	if reason == "" {
-		if b.Force {
+		if cardBoundary {
+			reason = "card_boundary"
+		} else if b.Force {
 			reason = "manual"
 		} else {
 			switch protocol.ContextTier(x.ContextTokens, policy) {
@@ -513,6 +684,25 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 		keepUntil = &ku
 	}
 
+	doingText, agreementsText, caveatsText := clip(b.Doing), clip(b.Agreements), clip(b.Caveats)
+	if b.Fresh {
+		// --fresh 干净换班不携带三栏文字总结
+		doingText, agreementsText, caveatsText = "", "", ""
+	}
+	var authCode, authBy, authRole, authReason string
+	if auth != nil {
+		authCode = auth.Code
+		authBy = auth.IssuerSession
+		if auth.IssuerKind == "user" {
+			authBy = "user"
+		}
+		authRole = auth.IssuerRole
+		if authRole == "" {
+			authRole = auth.IssuerKind
+		}
+		authReason = auth.Reason
+	}
+
 	hd, reused, err := h.store.CreateRelayHandoff(ctx, store.RelayHandoff{
 		ProjectID:       x.ProjectID,
 		FromSession:     x.Key,
@@ -525,9 +715,15 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 		Cwd:             x.Cwd,
 		Requirements:    reqCodes,
 		KeepOnlineUntil: keepUntil,
-		Doing:           clip(b.Doing),
-		Agreements:      clip(b.Agreements),
-		Caveats:         clip(b.Caveats),
+		Doing:           doingText,
+		Agreements:      agreementsText,
+		Caveats:         caveatsText,
+		Fresh:           b.Fresh,
+		Task:            taskText,
+		AuthCode:        authCode,
+		AuthorizedBy:    authBy,
+		AuthRole:        authRole,
+		AuthReason:      authReason,
 		ContextTokens:   x.ContextTokens,
 		ContextMax:      x.ContextMax,
 		RelaySeq:        relaySeq,
@@ -536,6 +732,9 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 		ExpiresAt:       now.Add(ttl),
 	}, now)
 	if err != nil {
+		if auth != nil && strings.Contains(err.Error(), "换班授权") {
+			return nil, huma.Error409Conflict(err.Error())
+		}
 		return nil, err
 	}
 	h.sessionChanged(x.Key)
@@ -573,13 +772,33 @@ func (h *Hub) buildRelayCreateOut(x store.Session, hd store.RelayHandoff, reused
 
 func buildRelayTakeoverPrompt(hd store.RelayHandoff, nextTitle, cmd string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "你是「%s」的接班会话（定向交接单 %s）。请立即执行以下命令完成接棒并读取完整交接上下文：\n\n", nextTitle, hd.Code)
+	isAgy := knownToolKey(hd.FromTool, hd.FromSession) == protocol.ToolAgy || knownToolKey(hd.ToTool, "") == protocol.ToolAgy
+	if hd.Fresh {
+		fmt.Fprintf(&b, "你是「%s」的干净接班会话（定向交接单 %s，--fresh 模式）。请立即执行以下命令完成接棒：\n\n", nextTitle, hd.Code)
+	} else {
+		fmt.Fprintf(&b, "你是「%s」的接班会话（定向交接单 %s）。请立即执行以下命令完成接棒并读取完整交接上下文：\n\n", nextTitle, hd.Code)
+	}
 	if cwd := strings.TrimSpace(hd.Cwd); cwd != "" {
 		fmt.Fprintf(&b, "工作目录：`%s`\n\n", cwd)
 	}
 	fmt.Fprintf(&b, "```bash\n%s\n```\n\n", cmd)
-	if knownToolKey(hd.FromTool, hd.FromSession) == protocol.ToolAgy || knownToolKey(hd.ToTool, "") == protocol.ToolAgy {
+	if isAgy {
 		b.WriteString("（Antigravity 提醒：如开启了终端沙箱，运行 `ks takeover`、`ks wait` 等连接本机 daemon 的命令请附带 `BypassSandbox=true`。）\n\n")
+	}
+	if hd.Fresh {
+		b.WriteString("接棒成功后：\n")
+		if strings.TrimSpace(hd.Task) != "" {
+			b.WriteString("1. 阅读命令输出中的身份提示词、纸鸢结构化状态与附带的新任务；\n")
+			b.WriteString("2. 直接按新任务开始推进，无需翻读旧会话历史。\n")
+		} else {
+			b.WriteString("1. 阅读命令输出中的身份提示词与纸鸢结构化状态；\n")
+			if isAgy {
+				b.WriteString("2. 本次换班未附带新任务，请直接调用后台 `ks wait`（`run_command` 设 `WaitMsBeforeAsync=500` 且 `BypassSandbox=true`）挂起待命，然后结束本轮等待调度。\n")
+			} else {
+				b.WriteString("2. 本次换班未附带新任务，请直接挂起 `ks wait` 待命，然后结束本轮等待调度。\n")
+			}
+		}
+		return b.String()
 	}
 	b.WriteString("接棒成功后：\n")
 	b.WriteString("1. 仔细阅读命令输出中的身份说明、交接三栏（doing / agreements / caveats）以及近期与同伴的往来消息摘要；\n")
@@ -635,6 +854,7 @@ func (h *Hub) takeoverRelay(ctx context.Context, in *relayTakeoverIn) (*relayTak
 			}
 			h.pushRoles(ctx, dev)
 			h.pushKeepOnline(ctx, dev)
+			h.pushRelayExempt(ctx, dev)
 			h.pushDecisions(ctx, dev)
 		}
 
@@ -676,6 +896,10 @@ func (h *Hub) takeoverRelay(ctx context.Context, in *relayTakeoverIn) (*relayTak
 	out.Body.LinkedReqs = res.LinkedReqs
 	out.Body.KeepOnlineSet = res.KeepOnlineSet
 	out.Body.NotifiedPeers = notifiedPeers
+	// 无身份会话接手无新任务的 --fresh 干净换班时，提示本机 daemon 首轮轻量提醒挂起 ks wait（R-437）。
+	if hd.Fresh && strings.TrimSpace(hd.Task) == "" && newSess.Role == "" && !res.KeepOnlineSet && newSess.Tool != protocol.ToolDSH {
+		out.Body.StandbyHint = true
+	}
 	out.Body.Prompt = prompt
 	if res.AlreadyTaken {
 		out.Body.Message = fmt.Sprintf("交接单 %s 已由当前会话完成接班。", hd.Code)
@@ -785,7 +1009,13 @@ func (h *Hub) notifyRelayPeers(ctx context.Context, hd store.RelayHandoff, oldSe
 	}
 	doingBrief := oneLineClip(hd.Doing, 80)
 	if doingBrief == "" {
-		doingBrief = "继续推进当前任务"
+		if hd.Fresh && strings.TrimSpace(hd.Task) != "" {
+			doingBrief = oneLineClip(hd.Task, 80)
+		} else if hd.Fresh {
+			doingBrief = "干净换班待命"
+		} else {
+			doingBrief = "继续推进当前任务"
+		}
 	}
 	reasonDesc := relayReasonText(hd.Reason, hd.ContextTokens)
 	body := fmt.Sprintf("换班通告（%s · 接班 #%d，只告知）：「%s」（%s）因%s已交班给新会话 %s，当前正在推进：%s。后续消息发往旧会话键也会自动重定向到新会话；不必回复。",
@@ -819,6 +1049,8 @@ func relayReasonText(reason string, tokens int) string {
 		tok = fmt.Sprintf("（约 %.1f 万 token）", float64(tokens)/10000)
 	}
 	switch reason {
+	case "card_boundary":
+		return "卡边界换班" + tok
 	case "context_limit":
 		return "上下文达到上限" + tok
 	case "context_advise":
@@ -843,6 +1075,60 @@ func (h *Hub) buildRelayTakeoverOutput(ctx context.Context, hd store.RelayHandof
 			b.WriteString(h.roleNotes(ctx, newSess.Key))
 			b.WriteString(h.overview(ctx, newSess, newSess.Role, overviewHead, gitWaitQuick))
 		}
+	}
+
+	if hd.Fresh {
+		if !roles.Member(newSess.Role) {
+			// 非常驻成员（轻接入/无身份）在 --fresh 模式下也补充纸鸢结构化状态（关联需求与待答决策）
+			b.WriteString(h.freshStructuredState(ctx, newSess, hd))
+		}
+		titleTag := "干净换班交接单"
+		if hd.Reason == "card_boundary" {
+			titleTag = "卡边界干净换班交接单"
+		}
+		fmt.Fprintf(&b, "\n## %s %s（接班 #%d，来自 %s）\n\n", titleTag, hd.Code, hd.RelaySeq, hd.FromSession)
+		if hd.FromName != "" {
+			fmt.Fprintf(&b, "- 已承接会话名：「%s」", hd.FromName)
+			if hd.FromNote != "" {
+				fmt.Fprintf(&b, "（%s）", hd.FromNote)
+			}
+			b.WriteByte('\n')
+		}
+		if newSess.Role != "" {
+			fmt.Fprintf(&b, "- 已承接身份：%s\n", roles.Display(newSess.Role))
+		}
+		if res.KeepOnlineSet && newSess.KeepOnlineUntil != nil {
+			fmt.Fprintf(&b, "- 已承接锁定在线至：%s\n", newSess.KeepOnlineUntil.Local().Format("01-02 15:04"))
+		}
+		if len(hd.Requirements) > 0 {
+			fmt.Fprintf(&b, "- 已承接关联需求：%s\n", strings.Join(hd.Requirements, "、"))
+		}
+		if hd.AuthCode != "" {
+			fmt.Fprintf(&b, "- 换班授权：%s", hd.AuthCode)
+			if hd.AuthReason != "" {
+				fmt.Fprintf(&b, "（%s）", oneLineClip(hd.AuthReason, 80))
+			}
+			b.WriteByte('\n')
+		}
+		if res.MovedPending > 0 {
+			fmt.Fprintf(&b, "- 换班间隙发给旧会话的 %d 条待送达消息已转交给你，稍后随下一轮或 ks wait 送达。\n", res.MovedPending)
+		}
+		b.WriteByte('\n')
+
+		if task := strings.TrimSpace(hd.Task); task != "" {
+			fmt.Fprintf(&b, "### 新任务\n%s\n\n", task)
+			b.WriteString("旧会话已收到安全退场通知。本次为 --fresh 干净换班（不含旧会话三栏总结与历史消息），请立即开始推进上述新任务。\n")
+		} else {
+			how := "在后台运行 `ks wait`"
+			switch newSess.Tool {
+			case protocol.ToolCodex:
+				how = "在前台运行 `ks wait`"
+			case protocol.ToolAgy:
+				how = "在后台运行 `ks wait`（`run_command` 设 `WaitMsBeforeAsync=500` 且 `BypassSandbox=true`）"
+			}
+			fmt.Fprintf(&b, "旧会话已收到安全退场通知。本次为 --fresh 干净换班且未附带新任务：请直接%s挂起待命，然后结束本轮等待调度。\n", how)
+		}
+		return b.String()
 	}
 
 	fmt.Fprintf(&b, "\n## 定向交接单 %s（接班 #%d，来自 %s）\n\n", hd.Code, hd.RelaySeq, hd.FromSession)
@@ -876,6 +1162,9 @@ func (h *Hub) buildRelayTakeoverOutput(ctx context.Context, hd store.RelayHandof
 			fmt.Fprintf(&b, "### %s\n%s\n\n", sec.k, strings.TrimSpace(sec.v))
 		}
 	}
+	if task := strings.TrimSpace(hd.Task); task != "" {
+		fmt.Fprintf(&b, "### 新任务\n%s\n\n", task)
+	}
 
 	// 附带近期与同伴的最后几条往来消息摘要
 	recent := preTells
@@ -895,6 +1184,38 @@ func (h *Hub) buildRelayTakeoverOutput(ctx context.Context, hd store.RelayHandof
 	}
 
 	b.WriteString("旧会话已收到安全退场通知。请立即顺着上述交接单继续推进工作。\n")
+	return b.String()
+}
+
+// freshStructuredState 为轻接入或无身份会话生成精简的纸鸢结构化状态（需求与待答决策），供 --fresh 接班输出使用。
+func (h *Hub) freshStructuredState(ctx context.Context, newSess store.Session, hd store.RelayHandoff) string {
+	var lines []string
+	for _, r := range newSess.Requirements {
+		if r.Status == store.ReqDone || r.Status == store.ReqShelved {
+			continue
+		}
+		st := reqStatusZh[r.Status]
+		if st == "" {
+			st = r.Status
+		}
+		lines = append(lines, fmt.Sprintf("- 需求 %s「%s」（%s）", r.Code, oneLineClip(r.Title, 40), st))
+	}
+	if decs, err := h.store.ListDecisions(ctx, []string{store.DecPending}, 50); err == nil {
+		for _, d := range decs {
+			if d.SessionKey != newSess.Key && d.SessionKey != hd.FromSession {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf("- 待答决策 %s：%s", d.Code, oneLineClip(d.Question, 60)))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n### 纸鸢结构化状态\n")
+	for _, l := range lines {
+		b.WriteString(l + "\n")
+	}
 	return b.String()
 }
 
@@ -973,4 +1294,276 @@ func (h *Hub) handleDeviceContextSync(w http.ResponseWriter, r *http.Request) {
 		"ok":      true,
 		"changed": changed,
 	})
+}
+
+func formatRelayAuthCommand(a store.RelayAuth) string {
+	var parts []string
+	parts = append(parts, "ks relay")
+	if a.Fresh {
+		parts = append(parts, "--fresh")
+	}
+	parts = append(parts, "--auth", a.Code)
+	if tk := strings.TrimSpace(a.Task); tk != "" {
+		parts = append(parts, fmt.Sprintf("--task %q", oneLineClip(tk, 120)))
+	}
+	return strings.Join(parts, " ")
+}
+
+// resolveProjectTargetSession 按会话键或同项目会话名解析目标会话（供主调度签发授权 / 长任务豁免使用）。
+func (h *Hub) resolveProjectTargetSession(ctx context.Context, projectID, ref string) (store.Session, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return store.Session{}, huma.Error400BadRequest("缺少目标会话")
+	}
+	if x, err := h.store.GetSession(ctx, ref); err == nil {
+		if projectID != "" && x.ProjectID != "" && x.ProjectID != projectID {
+			return store.Session{}, huma.Error403Forbidden("目标会话不属于当前项目")
+		}
+		return x, nil
+	}
+	if projectID == "" {
+		return store.Session{}, apiErr(store.ErrNotFound)
+	}
+	list, err := h.store.ListSessions(ctx, 0, false)
+	if err != nil {
+		return store.Session{}, err
+	}
+	var matched []store.Session
+	for _, x := range list {
+		if x.ProjectID != projectID {
+			continue
+		}
+		if x.State == store.StateEnded || x.State == store.StateLost || x.DoneAt != nil || x.RetiredAt != nil {
+			continue
+		}
+		if strings.EqualFold(x.Name, ref) || strings.EqualFold(x.Title, ref) || strings.EqualFold(x.SessionID, ref) {
+			matched = append(matched, x)
+		}
+	}
+	if len(matched) == 1 {
+		return matched[0], nil
+	}
+	if len(matched) > 1 {
+		return store.Session{}, huma.Error409Conflict(fmt.Sprintf("项目内有 %d 个同名活跃会话匹配「%s」，请改用完整会话键（tool:id）指定", len(matched), ref))
+	}
+	return store.Session{}, apiErr(store.ErrNotFound)
+}
+
+func (h *Hub) issueRelayAuthPM(ctx context.Context, issuerKey, targetRef string, fresh bool, task, reason string, ttlMin int) (*relayAuthOut, error) {
+	issuer, err := h.store.GetSession(ctx, strings.TrimSpace(issuerKey))
+	if err != nil {
+		return nil, apiErr(err)
+	}
+	if issuer.Role != roles.PM || issuer.RetiredAt != nil || issuer.State == store.StateEnded {
+		return nil, huma.Error403Forbidden("仅在线主调度（pm）可签发换班授权")
+	}
+	target, err := h.resolveProjectTargetSession(ctx, issuer.ProjectID, targetRef)
+	if err != nil {
+		return nil, err
+	}
+	if target.State == store.StateEnded || target.State == store.StateLost || target.DoneAt != nil {
+		return nil, huma.Error409Conflict("目标会话已结束或不可用，无法签发换班授权")
+	}
+	if target.RetiredAt != nil {
+		return nil, huma.Error409Conflict("目标会话已完成交接退场，无需再换班")
+	}
+	if target.Key == issuer.Key {
+		return nil, huma.Error403Forbidden("主调度不能为自己签发卡边界换班授权")
+	}
+	if target.Tool == protocol.ToolDSH {
+		return nil, huma.Error400BadRequest("DSH 会话由插件管理上下文，暂不支持此换班授权")
+	}
+	ttl := relayAuthDefaultTTL
+	if ttlMin > 0 {
+		if ttlMin > relayAuthMaxMinutes {
+			ttlMin = relayAuthMaxMinutes
+		}
+		ttl = time.Duration(ttlMin) * time.Minute
+	}
+	now := time.Now().UTC()
+	auth, err := h.store.CreateRelayAuth(ctx, store.RelayAuth{
+		ProjectID:     target.ProjectID,
+		TargetSession: target.Key,
+		IssuerKind:    "pm",
+		IssuerSession: issuer.Key,
+		IssuerRole:    roles.PM,
+		Fresh:         fresh,
+		Task:          clip(strings.TrimSpace(task)),
+		Reason:        clip(strings.TrimSpace(reason)),
+		ExpiresAt:     now.Add(ttl),
+	}, now)
+	if err != nil {
+		return nil, err
+	}
+	cmd := formatRelayAuthCommand(auth)
+	out := &relayAuthOut{}
+	out.Body.Auth = auth
+	out.Body.Command = cmd
+	out.Body.Message = fmt.Sprintf("已为「%s」（%s）签发换班授权 %s（有效期 %d 分钟），目标会话可执行：%s",
+		shownTitle(target), target.Key, auth.Code, int(ttl.Minutes()), cmd)
+	return out, nil
+}
+
+// issueRelayAuthWeb 允许用户在无主调度项目（或目标即为主调度自身/无项目会话）从网页直接发起卡边界干净换班授权，
+// 与 R-244 共用 KindRole 通知通道送达目标会话。
+func (h *Hub) issueRelayAuthWeb(ctx context.Context, targetKey string, fresh bool, task, reason string, ttlMin int) (*relayAuthOut, error) {
+	target, err := h.store.GetSession(ctx, strings.TrimSpace(targetKey))
+	if err != nil {
+		return nil, apiErr(err)
+	}
+	if target.State == store.StateEnded || target.State == store.StateLost || target.DoneAt != nil {
+		return nil, huma.Error409Conflict("会话已结束或不可用，无法发起换班")
+	}
+	if target.RetiredAt != nil {
+		return nil, huma.Error409Conflict("会话已完成交接退场")
+	}
+	if target.StoppedAt != nil || target.OfflineAt != nil {
+		return nil, huma.Error409Conflict("会话已停下或下线，无法发起换班")
+	}
+	if target.Tool == protocol.ToolDSH {
+		return nil, huma.Error400BadRequest("DSH 会话暂不支持发起换班")
+	}
+	if target.ProjectID != "" && target.Role != roles.PM {
+		if pmKey := h.liveRole(ctx, target.ProjectID, roles.PM); pmKey != "" {
+			return nil, huma.Error409Conflict("当前项目已有在线主调度，卡边界换班由主调度验收后授权发起")
+		}
+	}
+	ttl := relayAuthDefaultTTL
+	if ttlMin > 0 {
+		if ttlMin > relayAuthMaxMinutes {
+			ttlMin = relayAuthMaxMinutes
+		}
+		ttl = time.Duration(ttlMin) * time.Minute
+	}
+	now := time.Now().UTC()
+	auth, err := h.store.CreateRelayAuth(ctx, store.RelayAuth{
+		ProjectID:     target.ProjectID,
+		TargetSession: target.Key,
+		IssuerKind:    "user",
+		IssuerRole:    "user",
+		Fresh:         fresh,
+		Task:          clip(strings.TrimSpace(task)),
+		Reason:        clip(strings.TrimSpace(reason)),
+		ExpiresAt:     now.Add(ttl),
+	}, now)
+	if err != nil {
+		return nil, err
+	}
+	cmd := formatRelayAuthCommand(auth)
+	var notice strings.Builder
+	fmt.Fprintf(&notice, "用户在网页发起了卡边界干净换班授权（%s）。请在确认当前改动均已提交、工作区干净后执行以下命令完成换班：%s。", auth.Code, cmd)
+	if r := strings.TrimSpace(auth.Reason); r != "" {
+		fmt.Fprintf(&notice, "理由：%s。", r)
+	}
+	if tk := strings.TrimSpace(auth.Task); tk != "" {
+		fmt.Fprintf(&notice, "附带新任务：%s。", tk)
+	}
+	if d, derr := h.store.CreateDecision(ctx, store.Decision{
+		Kind:       store.KindRole,
+		SessionKey: target.Key,
+		ProjectID:  target.ProjectID,
+		Question:   "用户发起了换班授权 " + auth.Code,
+		Answer:     notice.String(),
+	}); derr == nil {
+		_ = h.store.SetRelayAuthDecision(ctx, auth.ID, d.ID)
+		auth.DecisionID = d.ID
+		h.decisionsChanged(ctx, d)
+	}
+	h.sessionChanged(target.Key)
+	h.broker.publish("sessions", "comms")
+
+	out := &relayAuthOut{}
+	out.Body.Auth = auth
+	out.Body.Command = cmd
+	out.Body.Message = fmt.Sprintf("已向「%s」发送换班授权 %s。", shownTitle(target), auth.Code)
+	return out, nil
+}
+
+func (h *Hub) setRelayExemptPM(ctx context.Context, issuerKey, targetRef string, minutes int, extend bool, reason string, clear bool) (*relayExemptOut, error) {
+	issuer, err := h.store.GetSession(ctx, strings.TrimSpace(issuerKey))
+	if err != nil {
+		return nil, apiErr(err)
+	}
+	if issuer.Role != roles.PM || issuer.RetiredAt != nil || issuer.State == store.StateEnded {
+		return nil, huma.Error403Forbidden("仅在线主调度（pm）可批准或取消长任务换班豁免")
+	}
+	target, err := h.resolveProjectTargetSession(ctx, issuer.ProjectID, targetRef)
+	if err != nil {
+		return nil, err
+	}
+	return h.setRelayExempt(ctx, target.Key, minutes, extend, reason, issuer.Key, clear, true)
+}
+
+func (h *Hub) setRelayExempt(ctx context.Context, key string, minutes int, extend bool, reason, by string, clear, notifyTarget bool) (*relayExemptOut, error) {
+	x, err := h.store.GetSession(ctx, strings.TrimSpace(key))
+	if err != nil {
+		return nil, apiErr(err)
+	}
+	if x.State == store.StateEnded {
+		return nil, huma.Error409Conflict("会话已结束，无法设置长任务豁免")
+	}
+	if x.Tool == protocol.ToolDSH {
+		return nil, huma.Error400BadRequest("DSH 会话无需设置长任务豁免")
+	}
+	now := time.Now().UTC()
+	if clear {
+		if err := h.store.SetRelayExempt(ctx, x.Key, nil, "", ""); err != nil {
+			return nil, apiErr(err)
+		}
+	} else {
+		if x.StoppedAt != nil || x.OfflineAt != nil || x.RetiredAt != nil {
+			return nil, huma.Error409Conflict("会话已停下或退场，无法设置长任务豁免")
+		}
+		if minutes == 0 {
+			minutes = relayExemptDefMinutes
+		}
+		if minutes < 1 || minutes > relayExemptMaxMinutes {
+			return nil, huma.Error400BadRequest("长任务豁免时长须在 1 分钟至 7 天之间")
+		}
+		if _, err := h.store.ExtendRelayExempt(ctx, x.Key, time.Duration(minutes)*time.Minute, extend, clip(strings.TrimSpace(reason)), by, now); err != nil {
+			return nil, apiErr(err)
+		}
+	}
+	h.pushRelayExempt(ctx, x.DeviceID)
+	h.sessionChanged(x.Key)
+	h.broker.publish("sessions")
+	updated, err := h.store.GetSession(ctx, x.Key)
+	if err != nil {
+		return nil, apiErr(err)
+	}
+	if notifyTarget && x.Key != by {
+		msg := "主调度已取消你的长任务换班豁免，恢复按上下文阈值提醒换班。"
+		if !clear && updated.RelayExemptUntil != nil {
+			msg = fmt.Sprintf("主调度已批准你的长任务换班豁免（至 %s），期间不会催促换班，仅保留工具自身自动压缩。", updated.RelayExemptUntil.Local().Format("01-02 15:04"))
+			if updated.RelayExemptReason != "" {
+				msg += "理由：" + updated.RelayExemptReason + "。"
+			}
+		}
+		_, _ = h.tellQuiet(ctx, x.Key, x.ProjectID, "", msg)
+	}
+	out := &relayExemptOut{}
+	out.Body.Session = updated
+	out.Body.RelayExemptUntil = updated.RelayExemptUntil
+	out.Body.RelayExemptReason = updated.RelayExemptReason
+	out.Body.RelayExemptBy = updated.RelayExemptBy
+	return out, nil
+}
+
+// pushRelayExempt 把设备上当前未过期的长任务豁免会话全集下发给 daemon（R-437 / D-5932）。
+func (h *Hub) pushRelayExempt(ctx context.Context, deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	h.mu.Lock()
+	c := h.conns[deviceID]
+	h.mu.Unlock()
+	if c == nil {
+		return
+	}
+	m, err := h.store.RelayExemptForDevice(ctx, deviceID, time.Now().UTC())
+	if err != nil {
+		h.log.Warn("查询会话长任务豁免状态失败", "err", err)
+		return
+	}
+	c.send(protocol.Envelope{Type: protocol.MsgRelayExempt, RelayExempt: m})
 }

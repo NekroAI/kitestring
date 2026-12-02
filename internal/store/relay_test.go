@@ -380,11 +380,11 @@ func TestRelayUpdatePendingExpiredPersistKeepOnlineAndCircuitCount(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	upd, err := st.UpdatePendingRelay(ctx, oldKey, "修订稿", "", "新增注意", now.Add(30*time.Second))
+	upd, err := st.UpdatePendingRelay(ctx, oldKey, "修订稿", "", "新增注意", "", now.Add(30*time.Second))
 	if err != nil || upd.Code != hd.Code || upd.Doing != "修订稿" || upd.Agreements != "保留约定" || upd.Caveats != "新增注意" {
 		t.Fatalf("UpdatePendingRelay unexpected: %+v err=%v", upd, err)
 	}
-	if _, err := st.UpdatePendingRelay(ctx, oldKey, "超时后更新", "", "", now.Add(3*time.Minute)); err != ErrNotFound {
+	if _, err := st.UpdatePendingRelay(ctx, oldKey, "超时后更新", "", "", "", now.Add(3*time.Minute)); err != ErrNotFound {
 		t.Fatalf("expected ErrNotFound on expired pending relay, got %v", err)
 	}
 
@@ -445,5 +445,108 @@ func TestRelayUpdatePendingExpiredPersistKeepOnlineAndCircuitCount(t *testing.T)
 	}
 	if !res3.KeepOnlineSet {
 		t.Fatal("expected fallback to handoff KeepOnlineUntil snapshot when old session row is missing")
+	}
+}
+
+func TestRelayFreshAuthKeepOnlineAndExempt(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	dev, err := st.CreateDevice(ctx, "dev-r437", "tok-r437")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projID, err := st.ResolveProject(ctx, dev.ID, "/repo/r437", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	oldKey := "agy:fresh-old-001"
+	newKey := "agy:fresh-new-002"
+	for _, k := range []string{oldKey, newKey} {
+		_ = st.SaveSession(ctx, Session{
+			Key: k, Tool: protocol.ToolAgy, SessionID: k[4:], DeviceID: dev.ID, ProjectID: projID,
+			State: StateParked, StartedAt: now, StateSince: now, LastActiveAt: now,
+		})
+	}
+
+	// 1. 设置锁定在线 + 长任务豁免
+	keepUntil := now.Add(4 * time.Hour)
+	if err := st.SetKeepOnline(ctx, oldKey, &keepUntil); err != nil {
+		t.Fatal(err)
+	}
+	exemptUntil, err := st.ExtendRelayExempt(ctx, oldKey, 3*time.Hour, false, "大型跨模块重构", "agy:pm-001", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exemptMap, err := st.RelayExemptForDevice(ctx, dev.ID, now)
+	if err != nil || !exemptMap[oldKey].Equal(exemptUntil) {
+		t.Fatalf("expected active relay exempt in device map, got %+v err=%v", exemptMap, err)
+	}
+
+	// 2. 签发换班授权 RA-1 并由 --fresh 交接单原子消费
+	auth, err := st.CreateRelayAuth(ctx, RelayAuth{
+		ProjectID:     projID,
+		TargetSession: oldKey,
+		IssuerKind:    "pm",
+		IssuerSession: "agy:pm-001",
+		IssuerRole:    roles.PM,
+		Fresh:         true,
+		Task:          "开始推进 R-438",
+		Reason:        "R-437 验收通过",
+		ExpiresAt:     now.Add(30 * time.Minute),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth.Code != "RA-1" || auth.Status != RelayAuthActive {
+		t.Fatalf("unexpected auth: %+v", auth)
+	}
+
+	hd, reused, err := st.CreateRelayHandoff(ctx, RelayHandoff{
+		ProjectID:       projID,
+		FromSession:     oldKey,
+		FromRole:        roles.Dev,
+		KeepOnlineUntil: &keepUntil,
+		Fresh:           true,
+		Task:            auth.Task,
+		AuthCode:        auth.Code,
+		AuthorizedBy:    auth.IssuerSession,
+		AuthRole:        auth.IssuerRole,
+		AuthReason:      auth.Reason,
+		Reason:          "card_boundary",
+		ChainRoot:       oldKey,
+		RelaySeq:        1,
+		ExpiresAt:       now.Add(5 * time.Minute),
+	}, now)
+	if err != nil || reused || !hd.Fresh || hd.Task != "开始推进 R-438" || hd.AuthCode != "RA-1" {
+		t.Fatalf("unexpected fresh handoff: %+v reused=%v err=%v", hd, reused, err)
+	}
+	usedAuth, err := st.GetRelayAuth(ctx, auth.Code)
+	if err != nil || usedAuth.Status != RelayAuthUsed || usedAuth.HandoffCode != hd.Code {
+		t.Fatalf("expected auth marked used with handoff code, got %+v err=%v", usedAuth, err)
+	}
+
+	// 3. 接棒：锁定在线过户给新会话并从旧会话解除；长任务豁免从旧会话清除且不继承给新会话
+	res, err := st.CompleteRelayHandoff(ctx, hd.Code, newKey, "fresh-new-002", "开发 · 接班 #1", protocol.ToolAgy, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.KeepOnlineSet {
+		t.Fatal("expected keep_online_until transferred on --fresh relay")
+	}
+	oldAfter, _ := st.GetSession(ctx, oldKey)
+	newAfter, _ := st.GetSession(ctx, newKey)
+	if oldAfter.KeepOnlineUntil != nil {
+		t.Fatalf("expected old session KeepOnlineUntil cleared, got %v", oldAfter.KeepOnlineUntil)
+	}
+	if newAfter.KeepOnlineUntil == nil || !newAfter.KeepOnlineUntil.Equal(keepUntil) {
+		t.Fatalf("expected new session KeepOnlineUntil=%v, got %v", keepUntil, newAfter.KeepOnlineUntil)
+	}
+	if oldAfter.RelayExemptUntil != nil || newAfter.RelayExemptUntil != nil {
+		t.Fatalf("expected relay exempt cleared on old and not inherited by new: old=%v new=%v", oldAfter.RelayExemptUntil, newAfter.RelayExemptUntil)
 	}
 }

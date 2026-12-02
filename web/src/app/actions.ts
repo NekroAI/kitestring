@@ -88,6 +88,10 @@ export function useActions() {
     markDone: (key: string, done: boolean) => run(() => unwrap(api.POST('/api/sessions/{key}/done', { params: { path: { key } }, body: { done } })), ['sessions'], fail.markDone),
     keepOnline: (key: string, body: { minutes?: number; extend?: boolean; clear?: boolean }) =>
       run(() => unwrap(api.POST('/api/sessions/{key}/keep-online', { params: { path: { key } }, body })), ['sessions'], body.clear ? fail.clearKeepOnline : fail.keepOnline),
+    relayExempt: (key: string, body: { minutes?: number; extend?: boolean; reason?: string; clear?: boolean }) =>
+      run(() => unwrap(api.POST('/api/sessions/{key}/relay-exempt', { params: { path: { key } }, body })), ['sessions'], body.clear ? fail.clearRelayExempt : fail.relayExempt),
+    freshRelayAuth: (key: string, body: { fresh?: boolean; task?: string; reason?: string; ttl_minutes?: number }) =>
+      run(() => unwrap(api.POST('/api/sessions/{key}/relay-auth', { params: { path: { key } }, body })), ['sessions', 'decisions', 'comms'], fail.freshRelay),
     resendDecision: (ref: string) => run(() => unwrap(api.POST('/api/decisions/{ref}/resend', { params: { path: { ref } }, body: {} })), ['decisions'], fail.resend(ref)),
 
     createReq: (body: ReqFields) => send(() => unwrap(api.POST('/api/requirements', { body })), ['requirements'], fail.createReq),

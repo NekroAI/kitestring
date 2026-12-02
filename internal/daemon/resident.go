@@ -120,6 +120,9 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		delete(d.stopBlocks, key)
 		delete(d.parkedWait, key)
 		delete(d.pendingWaitDelivery, key)
+		if ev.Name == "SessionEnd" || (ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto) {
+			delete(d.freshStandby, key)
+		}
 		if ev.Name == "SessionEnd" && d.waiting[key] != 0 {
 			delete(d.waiting, key)
 			delete(d.waitCtx, key)
@@ -145,6 +148,7 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	if seq, parked := d.activeWaitLocked(key); parked {
 		d.markWaitParkedLocked(key, seq)
 		delete(d.pendingWaitDelivery, key)
+		delete(d.freshStandby, key)
 		d.mu.Unlock()
 		return ""
 	}
@@ -162,9 +166,17 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	}
 	d.mu.Lock()
 	role := d.roles[key]
+	freshStandby := d.freshStandby[key]
 	if role != roles.Lite && !roles.Resident(role) {
 		if seq, parked := d.activeWaitLocked(key); parked {
 			d.markWaitParkedLocked(key, seq)
+			delete(d.freshStandby, key)
+			d.mu.Unlock()
+			return ""
+		}
+		if freshStandby {
+			d.mu.Unlock()
+			return d.freshStandbyGuard(ev, key)
 		}
 		d.mu.Unlock()
 		return ""
@@ -364,6 +376,40 @@ func liteReason(tool string) string {
 		how = "在后台运行 ks wait（run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true）"
 	}
 	return "[Kitestring] 轻接入：结束本轮前" + how + "，挂一轮等发给你的答复和消息（你提的决策被答复、发给你的团队消息），然后结束本轮。到了会唤醒你继续；超时就结束本轮，不再续挂。"
+}
+
+// freshStandbyGuard：无身份会话刚完成无新任务的 --fresh 接棒，首轮结束未挂 ks wait 时轻量提醒一次后即放行（R-437）。
+func (d *Daemon) freshStandbyGuard(ev protocol.Event, key string) string {
+	deadline := time.Now().Add(waitGrace)
+	for {
+		now := time.Now()
+		d.mu.Lock()
+		seq, parked := d.activeWaitLocked(key)
+		if parked {
+			d.markWaitParkedLocked(key, seq)
+			delete(d.freshStandby, key)
+			d.mu.Unlock()
+			return ""
+		}
+		if !d.freshStandby[key] {
+			d.mu.Unlock()
+			return ""
+		}
+		if now.After(deadline) {
+			delete(d.freshStandby, key)
+			d.mu.Unlock()
+			how := "在后台运行 ks wait"
+			switch ev.Tool {
+			case protocol.ToolCodex:
+				how = "在前台运行 ks wait"
+			case protocol.ToolAgy:
+				how = "在后台运行 ks wait（run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true）"
+			}
+			return "[Kitestring] 本次为无新任务的干净换班（--fresh），请先" + how + "挂起待命再结束本轮等待调度（仅首轮提醒一次）。"
+		}
+		d.mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // holdReply 留下被拦下的那次结束时的回复（R-109）。

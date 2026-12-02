@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Copy, Hand, Lock, PowerOff, TimerOff } from 'lucide-react'
+import { ArrowRightLeft, Copy, Hand, Lock, PowerOff, ShieldCheck, TimerOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Session } from '../api/client'
 import { t } from '../i18n'
@@ -244,6 +244,30 @@ export function KeepOnlineTag({ s, now }: { s: Session; now: number }) {
         <Lock className="size-3 shrink-0" />
         <span className="shrink-0 @max-[10rem]:hidden">{t.keepOnline.mark}</span>
         <span className="truncate opacity-85 @max-[13rem]:hidden">{t.keepOnline.until(until)}</span>
+      </span>
+    </Tip>
+  )
+}
+
+// ---------- 长任务换班豁免（R-437 / D-5932） ----------
+
+export { canRelayExempt, canWebFreshRelay, RELAY_EXEMPT_PRESETS, relayExemptActive } from '../lib/relayExempt'
+import { relayExemptActive } from '../lib/relayExempt'
+
+// RelayExemptTag：工作台泳道与会话列表上的长任务豁免标记（单行不增高，窄处渐进折叠，悬停看完整截止时间与理由）。
+export function RelayExemptTag({ s, now }: { s: Session; now: number }) {
+  if (!relayExemptActive(s, now)) return null
+  const until = deadlineTime(s.relay_exempt_until, now)
+  return (
+    <Tip content={t.relayExempt.tip(until, s.relay_exempt_reason)}>
+      <span
+        data-relay-exempt
+        className="inline-flex max-w-[12.5rem] shrink-0 items-center gap-1 rounded-full bg-run-soft px-1.5 py-px text-[11.5px] leading-4 font-medium whitespace-nowrap text-run tabular"
+        aria-label={t.relayExempt.tagUntil(until)}
+      >
+        <ShieldCheck className="size-3 shrink-0" />
+        <span className="shrink-0 @max-[10rem]:hidden">{t.relayExempt.mark}</span>
+        <span className="truncate opacity-85 @max-[13rem]:hidden">{t.relayExempt.until(until)}</span>
       </span>
     </Tip>
   )
