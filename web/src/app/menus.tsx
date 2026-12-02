@@ -120,13 +120,27 @@ export function useSessionMenu() {
       ...(canWebFreshRelay(s, hasLivePM)
         ? [
             {
+              type: 'sub' as const,
               label: t.freshRelay.action,
-              hint: t.freshRelay.hint,
               icon: <HandoffIcon />,
-              onSelect: async () => {
-                const res = await freshRelayAuth(s.key, { fresh: true })
-                if (res?.auth?.code) toast.success(t.freshRelay.sent(res.auth.code))
-              },
+              items: [
+                {
+                  label: t.freshRelay.modeFresh,
+                  hint: t.freshRelay.modeFreshHint,
+                  onSelect: async () => {
+                    const res = await freshRelayAuth(s.key, { fresh: true })
+                    if (res?.auth?.code) toast.success(t.freshRelay.sent(res.auth.code))
+                  },
+                },
+                {
+                  label: t.freshRelay.modeNormal,
+                  hint: t.freshRelay.modeNormalHint,
+                  onSelect: async () => {
+                    const res = await freshRelayAuth(s.key, { fresh: false })
+                    if (res?.auth?.code) toast.success(t.freshRelay.sent(res.auth.code))
+                  },
+                },
+              ],
             },
           ]
         : []),

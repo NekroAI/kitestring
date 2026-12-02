@@ -120,7 +120,7 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		delete(d.stopBlocks, key)
 		delete(d.parkedWait, key)
 		delete(d.pendingWaitDelivery, key)
-		if ev.Name == "SessionEnd" || (ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto) {
+		if ev.Name == "SessionEnd" || (ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto && ev.Source != protocol.SourceRelay) {
 			delete(d.freshStandby, key)
 		}
 		if ev.Name == "SessionEnd" && d.waiting[key] != 0 {
@@ -130,8 +130,8 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 				d.toolCond.Broadcast()
 			}
 		}
-		if ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto {
-			delete(d.liteRound, key) // 你发了新消息：新的一轮，结束时再挂一轮 ks wait（R-359）；ks wait 结束带来的自动消息不算
+		if ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto && ev.Source != protocol.SourceRelay {
+			delete(d.liteRound, key) // 你发了新消息：新的一轮，结束时再挂一轮 ks wait（R-359）；ks wait 结束带来的自动消息与换班自动拉起首轮不算
 		}
 		d.mu.Unlock()
 		return ""
@@ -500,8 +500,8 @@ func (d *Daemon) staleNote(inst string) string {
 	return staleText + "\n"
 }
 
-// stopNotice：会话这一轮结束（Stop）时，如果有还没送达的停下提醒（R-291），拦下结束并把提醒作为理由送达，返回提醒文字；
-// 没有时返回空串。运行中的会话就这样在本轮结束时收到，不论身份；DSH 由插件待命接住，不在这里拦。
+// stopNotice：会话这一轮结束（Stop）时，如果有还没送达的停下提醒（R-291）或换班指令（R-438），
+// 拦下结束并把提醒作为理由送达，返回提醒文字；没有时返回空串。运行中的会话就这样在本轮结束时收到，不论身份；DSH 由插件待命接住，不在这里拦。
 func (d *Daemon) stopNotice(ev protocol.Event) string {
 	if ev.Name != "Stop" || ev.Tool == protocol.ToolDSH || ev.AgentID != "" {
 		return ""
@@ -510,7 +510,7 @@ func (d *Daemon) stopNotice(ev protocol.Event) string {
 	d.mu.Lock()
 	var hit []protocol.Decision
 	for _, dec := range d.decisions {
-		if dec.SessionKey == key && dec.Kind == "role" && dec.Question == protocol.StopQuestion && !dec.Delivered && !d.q.wasDelivered(dec.ID, key) {
+		if dec.SessionKey == key && dec.Kind == "role" && (dec.Question == protocol.StopQuestion || protocol.IsRelayDirectiveQuestion(dec.Question)) && !dec.Delivered && !d.q.wasDelivered(dec.ID, key) {
 			hit = append(hit, dec)
 		}
 	}
@@ -524,7 +524,7 @@ func (d *Daemon) stopNotice(ev protocol.Event) string {
 		ds = append(ds, protocol.Delivery{DecisionID: dec.ID, SessionKey: key, TurnID: "stop-hook", Time: now})
 	}
 	if err := d.q.pushDeliveries(ds); err != nil {
-		d.log.Warn("记录停下提醒送达失败", "err", err)
+		d.log.Warn("记录停下或换班提醒送达失败", "err", err)
 	}
 	d.wake()
 	return "[Kitestring] " + hit[len(hit)-1].Answer

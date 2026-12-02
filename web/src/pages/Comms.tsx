@@ -10,7 +10,7 @@ import { Menu, type MenuItem } from '../ui/overlay'
 import { ToolMark } from '../ui/marks'
 import { RefChip } from '../ui/refmark'
 import { useFillHeight } from '../app/pool'
-import { CommsDrawer, CommsRelayDrawer, PeerChip, commsDeliverTone, commsDotOf, commsStatusDot, relayStatusTone, type CommsMsg, type CommsRcpt, type CommsRelay, type CommsSess } from '../app/CommsDrawer'
+import { CommsDrawer, CommsRelayDrawer, PeerChip, commsDeliverTone, commsDotOf, commsStatusDot, relayStatusLabel, relayStatusTone, type CommsMsg, type CommsRcpt, type CommsRelay, type CommsSess } from '../app/CommsDrawer'
 
 // 通讯页（R-249，D-1063 方案 B；R-424 全屏双栏独立滚动与消息详情抽屉）：左栏在线会话，右栏按时间列会话之间的消息和广播、送达状态。只看，不发。
 // 纸鸢自动发的提醒默认收起，开关上写条数；打开后按时间插回原位、灰显。
@@ -161,7 +161,7 @@ function Row({
   )
 }
 
-// RelayRow：通讯页时间线中的「交班」记录，固定两行高（原则第 3 条），点击右侧抽屉查看三栏交接与 /resume 指引。
+// RelayRow：通讯页时间线中的「交班 / 指令」记录，固定两行高（原则第 3 条），展示发起人与理由，点击右侧抽屉查看详情。
 function RelayRow({
   r,
   now,
@@ -178,7 +178,17 @@ function RelayRow({
   selected?: boolean
 }) {
   const R = t.comms.relay
-  const preview = (r.task || r.doing || r.caveats || r.agreements || (r.fresh ? R.emptyFresh : R.emptyDoing)).trim()
+  const isDirective = !!r.directive_kind && r.directive_kind !== 'handoff'
+  const kindLabel = r.directive_kind ? (R.directiveKind[r.directive_kind] ?? R.badge) : R.badge
+  const issuerLabel = r.auth_role === 'user' ? R.authByUser : r.authorized_by ? R.authByPM(r.authorized_by) : ''
+  const previewParts = [
+    r.auth_reason ? R.reasonPrefix(r.auth_reason) : '',
+    r.defer_reason ? `${R.deferReason}：${r.defer_reason}` : '',
+    r.reject_reason ? `${R.rejectReason}：${r.reject_reason}` : '',
+    r.timeout_outcome ? `${R.timeoutFallback}：${R.timeoutOutcome[r.timeout_outcome] ?? r.timeout_outcome}` : '',
+    r.task || r.doing || r.caveats || r.agreements || '',
+  ].filter(Boolean)
+  const preview = (previewParts.join(t.common.sep) || (isDirective ? R.emptyDirective : r.fresh ? R.emptyFresh : R.emptyDoing)).trim()
   return (
     <div
       role="button"
@@ -201,31 +211,38 @@ function RelayRow({
         <span className="w-10 shrink-0 text-fg-3 tabular sm:w-11">{when(r.created_at, now)}</span>
         <span className="inline-flex h-[20px] shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 text-[11px] font-medium whitespace-nowrap text-accent">
           <ArrowRightLeft className="size-3" />
-          {R.badge} #{r.relay_seq}
+          {isDirective ? kindLabel : `${R.badge} #${r.relay_seq}`}
         </span>
         <PeerChip k={r.from.key} role={r.from.role} title={r.from.title} tool={r.from.tool} toolKey={r.from.tool_key} sessions={sessions} onPick={onPick} />
-        <ArrowRight className="size-3 shrink-0 text-fg-3" />
-        {r.to ? (
-          <PeerChip
-            k={r.to.key || r.to_conv_id || r.code}
-            role={r.to.role}
-            title={r.to_title || r.to.title}
-            tool={r.to.tool}
-            toolKey={r.to.tool_key}
-            sessions={sessions}
-            onPick={r.to.key ? onPick : undefined}
-          />
-        ) : (
-          <span className="truncate text-[11.5px] text-fg-3">{R.waitingTarget}</span>
+        {!isDirective && (
+          <>
+            <ArrowRight className="size-3 shrink-0 text-fg-3" />
+            {r.to ? (
+              <PeerChip
+                k={r.to.key || r.to_conv_id || r.code}
+                role={r.to.role}
+                title={r.to_title || r.to.title}
+                tool={r.to.tool}
+                toolKey={r.to.tool_key}
+                sessions={sessions}
+                onPick={r.to.key ? onPick : undefined}
+              />
+            ) : (
+              <span className="truncate text-[11.5px] text-fg-3">{R.waitingTarget}</span>
+            )}
+          </>
         )}
+        {issuerLabel && <span className="hidden truncate text-[11.5px] text-fg-2 lg:inline">{issuerLabel}</span>}
         {r.context_tokens > 0 && <span className="hidden shrink-0 text-[11.5px] text-fg-3 tabular md:inline">{wan(r.context_tokens)}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-2 pl-1.5 sm:pl-2">
           {r.reason === 'card_boundary' ? (
             <Badge tone="accent">{R.cardBoundaryBadge}</Badge>
-          ) : (
-            r.fresh && <Badge tone="neutral">{R.freshBadge}</Badge>
-          )}
-          <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{R.status[r.status] ?? r.status}</Badge>
+          ) : r.fresh ? (
+            <Badge tone="neutral">{R.freshBadge}</Badge>
+          ) : r.directive_kind === 'relay' ? (
+            <Badge tone="neutral">{R.normalBadge}</Badge>
+          ) : null}
+          <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{relayStatusLabel(r)}</Badge>
           <span className="hidden font-mono text-[11px] text-fg-3 sm:inline">{r.code}</span>
         </span>
       </div>

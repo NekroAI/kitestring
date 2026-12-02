@@ -437,7 +437,11 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			out.Body.Relays = b.buildRelays(ctx, relayRows)
+			authRows, err := h.store.ProjectRelayAuths(ctx, p.ID, since, until, 200)
+			if err != nil {
+				return nil, err
+			}
+			out.Body.Relays = b.buildRelaysWithDirectives(ctx, relayRows, authRows)
 
 			unsent, err := h.store.UnsentTells(ctx, p.ID, 500)
 			if err != nil {

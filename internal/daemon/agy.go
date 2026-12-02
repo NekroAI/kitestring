@@ -743,7 +743,7 @@ func (d *Daemon) foldAgyPreInvocationLocked(key, instance string, payload map[st
 		return agyFoldResult{event: "UserPromptSubmit", source: "compact", prompt: prompt, emitCompact: true}
 	}
 
-	if src == "resume" || srcHint == "resume" {
+	if src == "resume" || srcHint == "resume" || strings.HasPrefix(strings.TrimSpace(checkSlash), "/resume") {
 		st.inTurn = true
 		st.firstUserSeen = true
 		if meta.userStep >= 0 {
@@ -796,6 +796,9 @@ func (d *Daemon) foldAgyPreInvocationLocked(key, instance string, payload map[st
 	}
 	if lastUI != "" {
 		st.lastUserInput = lastUI
+	}
+	if src == "" && protocol.IsRelaySpawnPrompt(prompt) {
+		src = protocol.SourceRelay
 	}
 	return agyFoldResult{event: "UserPromptSubmit", source: src, prompt: prompt}
 }

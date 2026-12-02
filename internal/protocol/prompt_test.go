@@ -27,6 +27,24 @@ func TestCleanPrompt(t *testing.T) {
 	}
 }
 
+func TestIsRelaySpawnPrompt(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"你是「开发-1 · 接班 #1」的干净接班会话（定向交接单 H-12，--fresh 模式）。请立即执行以下命令完成接棒：\nks takeover --handoff H-12", true},
+		{"你是「主调度 · 接班 #2」的接班会话（定向交接单 H-13）。请立即执行以下命令完成接棒并读取完整交接上下文：", true},
+		{"<USER_REQUEST>\n你是「轻接入 · 接班 #1」的干净接班会话（定向交接单 H-5，--fresh 模式）。请立即执行以下命令完成接棒：\n</USER_REQUEST>", true},
+		{"请帮我看看这个接口为什么报错", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := IsRelaySpawnPrompt(c.in); got != c.want {
+			t.Errorf("IsRelaySpawnPrompt(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
 // R-179：Codex 桌面版「项目建议」后台任务只认第一条提示词的固定开头。
 func TestIsBackgroundPrompt(t *testing.T) {
 	cases := []struct {

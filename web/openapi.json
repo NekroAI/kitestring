@@ -711,11 +711,11 @@
         "additionalProperties": false,
         "properties": {
           "fresh": {
-            "description": "是否授权 --fresh 干净换班（默认 true）",
+            "description": "是否授权 --fresh 干净换班（默认 true）；false 表示普通换班",
             "type": "boolean"
           },
           "reason": {
-            "description": "授权换班的理由（如 R-437 验收通过）",
+            "description": "换班指令理由（如 R-437 验收通过）",
             "type": "string"
           },
           "session_key": {
@@ -733,7 +733,7 @@
             "type": "string"
           },
           "ttl_minutes": {
-            "description": "授权有效分钟数，默认 30 分钟",
+            "description": "指令/授权有效分钟数，默认 30 分钟；超时未执行将回报主调度或进待处理",
             "format": "int64",
             "maximum": 240,
             "minimum": 0,
@@ -743,6 +743,30 @@
         "required": [
           "session_key",
           "target_session"
+        ],
+        "type": "object"
+      },
+      "Agent-relay-deferRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "description": "换班指令编号（RA-x）；留空时自动匹配本会话最新一条待执行换班指令",
+            "type": "string"
+          },
+          "reason": {
+            "description": "延后执行的理由（如正在执行长任务构建/迁移）",
+            "minLength": 1,
+            "type": "string"
+          },
+          "session_key": {
+            "description": "目标会话键",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "reason"
         ],
         "type": "object"
       },
@@ -5261,19 +5285,19 @@
             "type": "string"
           },
           "auth_code": {
-            "description": "卡边界换班授权单号（RA-x）",
+            "description": "换班指令 / 授权单号（RA-x）",
             "type": "string"
           },
           "auth_reason": {
-            "description": "换班授权理由",
+            "description": "换班指令理由",
             "type": "string"
           },
           "auth_role": {
-            "description": "换班授权发起人身份（pm / user）",
+            "description": "换班指令发起人身份（pm / user）",
             "type": "string"
           },
           "authorized_by": {
-            "description": "换班授权发起人（会话名或「你」）",
+            "description": "换班指令发起人（会话名或「你」）",
             "type": "string"
           },
           "caveats": {
@@ -5281,11 +5305,15 @@
             "type": "string"
           },
           "code": {
-            "description": "定向交接单编号（H-x）",
+            "description": "定向交接单编号（H-x）或统一指令编号（RA-x）",
             "type": "string"
           },
           "completed_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "confirm_code": {
+            "description": "关联的网页待处理决策编号（D-x：防打断确认或超时兜底）",
             "type": "string"
           },
           "context_max": {
@@ -5302,6 +5330,25 @@
             "format": "date-time",
             "type": "string"
           },
+          "defer_reason": {
+            "description": "目标会话延后执行换班指令的理由（R-438）",
+            "type": "string"
+          },
+          "deferred_at": {
+            "description": "目标会话延后执行的时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "directive_kind": {
+            "description": "记录类别：handoff 定向交接单 / relay 换班指令 / role_handoff 交接指令 / stop 停下指令",
+            "enum": [
+              "handoff",
+              "relay",
+              "role_handoff",
+              "stop"
+            ],
+            "type": "string"
+          },
           "doing": {
             "description": "做到一半的事",
             "type": "string"
@@ -5316,7 +5363,11 @@
           },
           "from": {
             "$ref": "#/components/schemas/CommsPeer",
-            "description": "原会话（交出方）"
+            "description": "原会话（交出方 / 指令目标会话）"
+          },
+          "issuer_key": {
+            "description": "指令发起会话键（主调度发起时填写）",
+            "type": "string"
           },
           "keep_online_until": {
             "description": "随交接单过户的锁定在线截止时间",
@@ -5331,11 +5382,15 @@
             "type": "string"
           },
           "reason": {
-            "description": "交班原因（如 context_warn / context_advise / context_limit / card_boundary / manual）",
+            "description": "交班原因（如 context_warn / context_advise / context_limit / card_boundary / authorized / manual）",
+            "type": "string"
+          },
+          "reject_reason": {
+            "description": "防打断确认被拒绝时的附言",
             "type": "string"
           },
           "relay_seq": {
-            "description": "同一协作链的交班序号（#1 / #2 …）",
+            "description": "同一协作链的交班序号（#1 / #2 …）；指令未生成交接单时为 0",
             "format": "int64",
             "type": "integer"
           },
@@ -5362,17 +5417,26 @@
             "type": "string"
           },
           "status": {
-            "description": "pending 待接班 / completed 已接班 / expired 已超时 / canceled 已取消",
+            "description": "交班或指令状态",
             "enum": [
               "pending",
               "completed",
               "expired",
-              "canceled"
+              "canceled",
+              "confirm_pending",
+              "active",
+              "deferred",
+              "rejected",
+              "revoked"
             ],
             "type": "string"
           },
           "task": {
             "description": "干净换班附带的新任务",
+            "type": "string"
+          },
+          "timeout_outcome": {
+            "description": "超时未执行后的兜底落点：pm_notified 已回报主调度 / user_inbox 已转入用户待处理",
             "type": "string"
           },
           "to": {
@@ -6038,7 +6102,9 @@
             "enum": [
               "devs",
               "status",
-              "secret"
+              "secret",
+              "relay_confirm",
+              "relay_timeout"
             ],
             "type": "string"
           },
@@ -6486,7 +6552,9 @@
             "enum": [
               "devs",
               "status",
-              "secret"
+              "secret",
+              "relay_confirm",
+              "relay_timeout"
             ],
             "type": "string"
           },
@@ -11453,11 +11521,21 @@
           "code": {
             "type": "string"
           },
+          "confirm_decision_id": {
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
           },
           "decision_id": {
+            "type": "string"
+          },
+          "defer_reason": {
+            "type": "string"
+          },
+          "deferred_at": {
+            "format": "date-time",
             "type": "string"
           },
           "expires_at": {
@@ -11486,17 +11564,31 @@
           "issuer_session": {
             "type": "string"
           },
+          "kind": {
+            "enum": [
+              "relay",
+              "handoff",
+              "stop"
+            ],
+            "type": "string"
+          },
           "project_id": {
             "type": "string"
           },
           "reason": {
             "type": "string"
           },
+          "reject_reason": {
+            "type": "string"
+          },
           "status": {
             "enum": [
+              "confirm_pending",
               "active",
+              "deferred",
               "used",
               "expired",
+              "rejected",
               "revoked"
             ],
             "type": "string"
@@ -11505,6 +11597,16 @@
             "type": "string"
           },
           "task": {
+            "type": "string"
+          },
+          "timeout_decision_id": {
+            "type": "string"
+          },
+          "timeout_notified_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "timeout_outcome": {
             "type": "string"
           },
           "used_at": {
@@ -11535,8 +11637,20 @@
             "description": "供目标会话执行的换班命令",
             "type": "string"
           },
+          "confirm_code": {
+            "description": "防打断保护生成的待确认决策编号（D-x）",
+            "type": "string"
+          },
+          "delivered": {
+            "description": "是否已通过下行通道立即下发给目标会话",
+            "type": "boolean"
+          },
           "message": {
             "type": "string"
+          },
+          "needs_confirm": {
+            "description": "目标会话近 10 分钟内有用户亲手输入，已转入网页「待处理」待确认",
+            "type": "boolean"
           }
         },
         "required": [
@@ -11652,6 +11766,22 @@
           "next_title",
           "takeover_cmd",
           "takeover_prompt",
+          "message"
+        ],
+        "type": "object"
+      },
+      "RelayDeferOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/RelayAuth"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "auth",
           "message"
         ],
         "type": "object"
@@ -14310,6 +14440,10 @@
             "type": "string"
           },
           "last_tool_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_user_input_at": {
             "format": "date-time",
             "type": "string"
           },
@@ -20586,7 +20720,48 @@
             "description": "Error"
           }
         },
-        "summary": "由主调度签发同项目会话的卡边界换班授权单（RA-x，R-437 / R-438 共用）",
+        "summary": "由主调度向同项目在线会话（含轻接入与无身份）下发带授权的换班指令（RA-x，R-437 / R-438 共用）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/relay/defer": {
+      "post": {
+        "operationId": "agent-relay-defer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-relay-deferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayDeferOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "目标会话正在执行长任务时延后换班指令并立即告知发起方（R-438）",
         "tags": [
           "agent"
         ]
@@ -23679,12 +23854,12 @@
         "operationId": "get-comms-relay",
         "parameters": [
           {
-            "description": "交接单编号（如 H-1）或 ID",
+            "description": "交接单编号（如 H-1）、指令编号（如 RA-1）或 ID",
             "in": "path",
             "name": "code",
             "required": true,
             "schema": {
-              "description": "交接单编号（如 H-1）或 ID",
+              "description": "交接单编号（如 H-1）、指令编号（如 RA-1）或 ID",
               "type": "string"
             }
           }
@@ -23711,7 +23886,7 @@
             "description": "Error"
           }
         },
-        "summary": "按编号（H-x）读取定向换班交接单详情（R-426）",
+        "summary": "按编号（H-x 或 RA-x）读取定向换班交接单或统一换班/交接/停下指令详情（R-426 / R-438）",
         "tags": [
           "comms"
         ]

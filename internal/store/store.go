@@ -68,6 +68,9 @@ func Open(path string) (*Store, error) {
 		// 通讯页按项目算最近消息时间、详情抽屉查回复链（R-424）
 		`CREATE INDEX IF NOT EXISTS decisions_project_tell ON decisions(project_id, kind, created_at)`,
 		`CREATE INDEX IF NOT EXISTS decisions_reply_to ON decisions(reply_to) WHERE reply_to != ''`,
+		// 换班指令防打断确认与超时兜底反查（R-438）
+		`CREATE INDEX IF NOT EXISTS relay_auths_confirm ON relay_auths(confirm_decision_id) WHERE confirm_decision_id != ''`,
+		`CREATE INDEX IF NOT EXISTS relay_auths_timeout ON relay_auths(timeout_decision_id) WHERE timeout_decision_id != ''`,
 	} {
 		if _, err := db.Exec(ix); err != nil {
 			db.Close()
@@ -304,6 +307,16 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"relay_handoffs", "authorized_by", "TEXT NOT NULL DEFAULT ''"},
 	{"relay_handoffs", "auth_role", "TEXT NOT NULL DEFAULT ''"},
 	{"relay_handoffs", "auth_reason", "TEXT NOT NULL DEFAULT ''"},
+	// R-438 / D-5932：用户亲手输入时间（防打断保护）与 R-244 统一换班/交接/停下指令记录
+	{"sessions", "last_user_input_at", "TEXT"},
+	{"relay_auths", "kind", "TEXT NOT NULL DEFAULT 'relay'"},
+	{"relay_auths", "defer_reason", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_auths", "deferred_at", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_auths", "confirm_decision_id", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_auths", "timeout_notified_at", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_auths", "timeout_outcome", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_auths", "timeout_decision_id", "TEXT NOT NULL DEFAULT ''"},
+	{"relay_auths", "reject_reason", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

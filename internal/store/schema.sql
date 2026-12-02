@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 	keep_online_until   TEXT,
 	relay_exempt_until  TEXT,
 	relay_exempt_reason TEXT NOT NULL DEFAULT '',
-	relay_exempt_by     TEXT NOT NULL DEFAULT ''
+	relay_exempt_by     TEXT NOT NULL DEFAULT '',
+	last_user_input_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_device ON sessions(device_id);
 
@@ -526,25 +527,33 @@ CREATE INDEX IF NOT EXISTS relay_handoffs_project ON relay_handoffs(project_id, 
 CREATE INDEX IF NOT EXISTS relay_handoffs_chain ON relay_handoffs(chain_root, created_at);
 CREATE INDEX IF NOT EXISTS relay_handoffs_status_exp ON relay_handoffs(status, expires_at);
 
--- 换班授权与指令记录（R-437 / R-438 共用）：由主调度（pm）或无主调度项目由用户在网页（user）签发，
--- 编号 RA-<seq>；目标会话携带 --auth RA-<seq> 且满足卡边界条件时合法免过防早换班预警线门禁。
+-- 换班授权与指令记录（R-437 / R-438 与 R-244 统一模型）：由主调度（pm）或用户（user）发起，
+-- 编号 RA-<seq>；覆盖换班指令（relay）、角色交接（handoff）与停下（stop）三类指令。
 CREATE TABLE IF NOT EXISTS relay_auths (
-	id             TEXT PRIMARY KEY,
-	seq            INTEGER NOT NULL UNIQUE, -- RA-<seq>
-	project_id     TEXT NOT NULL DEFAULT '',
-	target_session TEXT NOT NULL,
-	issuer_kind    TEXT NOT NULL, -- pm | user
-	issuer_session TEXT NOT NULL DEFAULT '',
-	issuer_role    TEXT NOT NULL DEFAULT '',
-	fresh          INTEGER NOT NULL DEFAULT 1,
-	task           TEXT NOT NULL DEFAULT '',
-	reason         TEXT NOT NULL DEFAULT '',
-	decision_id    TEXT NOT NULL DEFAULT '',
-	handoff_code   TEXT NOT NULL DEFAULT '',
-	status         TEXT NOT NULL DEFAULT 'active', -- active | used | expired | revoked
-	created_at     TEXT NOT NULL,
-	expires_at     TEXT NOT NULL,
-	used_at        TEXT NOT NULL DEFAULT ''
+	id                  TEXT PRIMARY KEY,
+	seq                 INTEGER NOT NULL UNIQUE, -- RA-<seq>
+	kind                TEXT NOT NULL DEFAULT 'relay', -- relay | handoff | stop
+	project_id          TEXT NOT NULL DEFAULT '',
+	target_session      TEXT NOT NULL,
+	issuer_kind         TEXT NOT NULL, -- pm | user
+	issuer_session      TEXT NOT NULL DEFAULT '',
+	issuer_role         TEXT NOT NULL DEFAULT '',
+	fresh               INTEGER NOT NULL DEFAULT 1,
+	task                TEXT NOT NULL DEFAULT '',
+	reason              TEXT NOT NULL DEFAULT '',
+	decision_id         TEXT NOT NULL DEFAULT '',
+	handoff_code        TEXT NOT NULL DEFAULT '',
+	status              TEXT NOT NULL DEFAULT 'active', -- confirm_pending | active | deferred | used | expired | rejected | revoked
+	defer_reason        TEXT NOT NULL DEFAULT '',
+	deferred_at         TEXT NOT NULL DEFAULT '',
+	confirm_decision_id TEXT NOT NULL DEFAULT '',
+	timeout_notified_at TEXT NOT NULL DEFAULT '',
+	timeout_outcome     TEXT NOT NULL DEFAULT '', -- pm_notified | user_inbox
+	timeout_decision_id TEXT NOT NULL DEFAULT '',
+	reject_reason       TEXT NOT NULL DEFAULT '',
+	created_at          TEXT NOT NULL,
+	expires_at          TEXT NOT NULL,
+	used_at             TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS relay_auths_target ON relay_auths(target_session, status, expires_at);
 CREATE INDEX IF NOT EXISTS relay_auths_project ON relay_auths(project_id, created_at);

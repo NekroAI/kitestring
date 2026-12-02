@@ -21,8 +21,21 @@ export type CommsRcpt = Schemas['Delivery']
 export const relayStatusTone: Record<string, 'run' | 'wait' | 'neutral' | 'danger'> = {
   completed: 'run',
   pending: 'wait',
-  expired: 'neutral',
+  active: 'wait',
+  confirm_pending: 'wait',
+  deferred: 'wait',
+  expired: 'danger',
+  rejected: 'danger',
   canceled: 'neutral',
+  revoked: 'neutral',
+}
+
+export function relayStatusLabel(r: Pick<CommsRelay, 'status' | 'directive_kind'>): string {
+  const S = t.comms.relay.status
+  if (r.status === 'completed' && (r.directive_kind === 'stop' || r.directive_kind === 'role_handoff')) {
+    return S.done ?? S.completed
+  }
+  return S[r.status] ?? r.status
 }
 
 export const commsStatusDot: Record<string, string> = { standby: 'bg-run', busy: 'bg-accent', online: 'bg-wait', offline: 'bg-fg-3/50' }
@@ -548,19 +561,28 @@ export function CommsRelayDrawer({
   const r = q.data?.relay ?? initial
   const R = t.comms.relay
 
+  const isDirective = !!r && !!r.directive_kind && r.directive_kind !== 'handoff'
+  const kindLabel = r?.directive_kind ? (R.directiveKind[r.directive_kind] ?? R.badge) : R.badge
+
   const titleNode = (
     <span className="flex flex-wrap items-center gap-2">
       <ArrowRightLeft className="size-4 text-accent" />
       <span className="font-mono text-[16px] font-semibold text-fg">{r?.code ?? code ?? R.title}</span>
       {r && (
         <>
-          <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{R.status[r.status] ?? r.status}</Badge>
-          <Badge tone="accent">{R.seq(r.relay_seq)}</Badge>
+          <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{relayStatusLabel(r)}</Badge>
+          {isDirective ? (
+            <Badge tone="accent">{kindLabel}</Badge>
+          ) : (
+            <Badge tone="accent">{R.seq(r.relay_seq)}</Badge>
+          )}
           {r.reason === 'card_boundary' ? (
             <Badge tone="accent">{R.cardBoundaryBadge}</Badge>
-          ) : (
-            r.fresh && <Badge tone="neutral">{R.freshBadge}</Badge>
-          )}
+          ) : r.fresh ? (
+            <Badge tone="neutral">{R.freshBadge}</Badge>
+          ) : r.directive_kind === 'relay' ? (
+            <Badge tone="neutral">{R.normalBadge}</Badge>
+          ) : null}
           {r.spawn_mode && <Badge tone="neutral">{R.mode[r.spawn_mode] ?? r.spawn_mode}</Badge>}
         </>
       )}
@@ -661,13 +683,44 @@ export function CommsRelayDrawer({
                 )}
                 {(r.auth_code || r.authorized_by) && (
                   <div className="flex flex-wrap items-center gap-1.5 text-fg-2">
-                    <span className="text-fg-3">{R.auth}</span>
-                    <span>{r.auth_role === 'user' ? R.authByUser : r.authorized_by ? R.authByPM(r.authorized_by) : R.cardBoundaryBadge}</span>
-                    {r.auth_code && <span className="font-mono text-[11.5px] text-fg-3">{r.auth_code}</span>}
-                    {r.auth_reason && <span className="text-fg-3">· {r.auth_reason}</span>}
+                    <span className="text-fg-3">{isDirective ? R.issuer : R.auth}</span>
+                    <span className="font-medium text-fg">
+                      {r.auth_role === 'user' ? R.authByUser : r.authorized_by ? R.authByPM(r.authorized_by) : R.cardBoundaryBadge}
+                    </span>
+                    {r.auth_code && r.auth_code !== r.code && <span className="font-mono text-[11.5px] text-fg-3">{r.auth_code}</span>}
+                    {r.auth_reason && <span className="text-fg-2">· {R.reasonPrefix(r.auth_reason)}</span>}
+                  </div>
+                )}
+                {r.timeout_outcome && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-danger">
+                    <span className="text-fg-3">{R.timeoutFallback}</span>
+                    <span className="font-medium">{R.timeoutOutcome[r.timeout_outcome] ?? r.timeout_outcome}</span>
+                  </div>
+                )}
+                {r.confirm_code && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-fg-3">{R.confirmRef}</span>
+                    <RefChip code={r.confirm_code} />
                   </div>
                 )}
               </div>
+
+              {r.defer_reason && (
+                <div className="space-y-1 border-t border-line/70 pt-3 text-[12.5px]">
+                  <div className="flex items-center gap-2 text-[11.5px] font-medium text-wait">
+                    <span>{R.deferReason}</span>
+                    {r.deferred_at && <span className="text-fg-3 tabular">{absTime(r.deferred_at)}</span>}
+                  </div>
+                  <div className="break-words whitespace-pre-wrap text-fg-2">{r.defer_reason}</div>
+                </div>
+              )}
+
+              {r.reject_reason && (
+                <div className="space-y-1 border-t border-line/70 pt-3 text-[12.5px]">
+                  <div className="text-[11.5px] font-medium text-danger">{R.rejectReason}</div>
+                  <div className="break-words whitespace-pre-wrap text-fg-2">{r.reject_reason}</div>
+                </div>
+              )}
 
               {(r.requirements ?? []).length > 0 && (
                 <div className="space-y-1.5 border-t border-line/70 pt-3">

@@ -24,10 +24,20 @@ const (
 	RelaySpawnAuto   = "auto"
 	RelaySpawnManual = "manual"
 
-	RelayAuthActive  = "active"
-	RelayAuthUsed    = "used"
-	RelayAuthExpired = "expired"
-	RelayAuthRevoked = "revoked"
+	RelayAuthConfirmPending = "confirm_pending"
+	RelayAuthActive         = "active"
+	RelayAuthDeferred       = "deferred"
+	RelayAuthUsed           = "used"
+	RelayAuthExpired        = "expired"
+	RelayAuthRejected       = "rejected"
+	RelayAuthRevoked        = "revoked"
+
+	RelayDirectiveRelay   = "relay"
+	RelayDirectiveHandoff = "handoff"
+	RelayDirectiveStop    = "stop"
+
+	RelayTimeoutPMNotified = "pm_notified"
+	RelayTimeoutUserInbox  = "user_inbox"
 )
 
 var errRelayExpired = errors.New("relay handoff expired")
@@ -76,24 +86,32 @@ type RelayHandoff struct {
 	CanceledAt      *time.Time `json:"canceled_at,omitempty"`
 }
 
-// RelayAuth 是一条换班授权记录（RA-x，R-437 / R-438 共用）。
+// RelayAuth 是一条换班授权与指令记录（RA-x，R-437 / R-438 与 R-244 交接/停下指令统一模型）。
 type RelayAuth struct {
-	ID            string     `json:"id"`
-	Code          string     `json:"code"`
-	ProjectID     string     `json:"project_id"`
-	TargetSession string     `json:"target_session"`
-	IssuerKind    string     `json:"issuer_kind" enum:"pm,user"`
-	IssuerSession string     `json:"issuer_session,omitempty"`
-	IssuerRole    string     `json:"issuer_role,omitempty"`
-	Fresh         bool       `json:"fresh"`
-	Task          string     `json:"task,omitempty"`
-	Reason        string     `json:"reason,omitempty"`
-	DecisionID    string     `json:"decision_id,omitempty"`
-	HandoffCode   string     `json:"handoff_code,omitempty"`
-	Status        string     `json:"status" enum:"active,used,expired,revoked"`
-	CreatedAt     time.Time  `json:"created_at"`
-	ExpiresAt     time.Time  `json:"expires_at"`
-	UsedAt        *time.Time `json:"used_at,omitempty"`
+	ID                string     `json:"id"`
+	Code              string     `json:"code"`
+	Kind              string     `json:"kind,omitempty" enum:"relay,handoff,stop"`
+	ProjectID         string     `json:"project_id"`
+	TargetSession     string     `json:"target_session"`
+	IssuerKind        string     `json:"issuer_kind" enum:"pm,user"`
+	IssuerSession     string     `json:"issuer_session,omitempty"`
+	IssuerRole        string     `json:"issuer_role,omitempty"`
+	Fresh             bool       `json:"fresh"`
+	Task              string     `json:"task,omitempty"`
+	Reason            string     `json:"reason,omitempty"`
+	DecisionID        string     `json:"decision_id,omitempty"`
+	HandoffCode       string     `json:"handoff_code,omitempty"`
+	Status            string     `json:"status" enum:"confirm_pending,active,deferred,used,expired,rejected,revoked"`
+	DeferReason       string     `json:"defer_reason,omitempty"`
+	DeferredAt        *time.Time `json:"deferred_at,omitempty"`
+	ConfirmDecisionID string     `json:"confirm_decision_id,omitempty"`
+	TimeoutNotifiedAt *time.Time `json:"timeout_notified_at,omitempty"`
+	TimeoutOutcome    string     `json:"timeout_outcome,omitempty"`
+	TimeoutDecisionID string     `json:"timeout_decision_id,omitempty"`
+	RejectReason      string     `json:"reject_reason,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	ExpiresAt         time.Time  `json:"expires_at"`
+	UsedAt            *time.Time `json:"used_at,omitempty"`
 }
 
 // RelayTransferResult 是完成接棒原子过户后的结果摘要。
@@ -298,8 +316,8 @@ func (s *Store) CreateRelayHandoff(ctx context.Context, in RelayHandoff, now tim
 		if authRef := strings.TrimSpace(in.AuthCode); authRef != "" {
 			hCode := relayCode(seq)
 			if authSeq, ok := parseRef(authRef, "RA"); ok {
-				res, err := t.ExecContext(ctx, `UPDATE relay_auths SET status = ?, handoff_code = ?, used_at = ? WHERE seq = ? AND target_session = ? AND status = ? AND expires_at > ?`,
-					RelayAuthUsed, hCode, ts(now), authSeq, in.FromSession, RelayAuthActive, ts(now))
+				res, err := t.ExecContext(ctx, `UPDATE relay_auths SET status = ?, handoff_code = ?, used_at = ? WHERE seq = ? AND target_session = ? AND COALESCE(kind, 'relay') = ? AND status IN (?, ?) AND expires_at > ?`,
+					RelayAuthUsed, hCode, ts(now), authSeq, in.FromSession, RelayDirectiveRelay, RelayAuthActive, RelayAuthDeferred, ts(now))
 				if err != nil {
 					return err
 				}
@@ -796,24 +814,39 @@ func (s *Store) UpdateSessionContext(ctx context.Context, key string, used, wind
 	return n > 0, nil
 }
 
-const relayAuthCols = `id, seq, COALESCE(project_id, ''), target_session, issuer_kind, COALESCE(issuer_session, ''), COALESCE(issuer_role, ''),
-	COALESCE(fresh, 1), COALESCE(task, ''), COALESCE(reason, ''), COALESCE(decision_id, ''), COALESCE(handoff_code, ''), status, created_at, expires_at, COALESCE(used_at, '')`
+const relayAuthCols = `id, seq, COALESCE(kind, 'relay'), COALESCE(project_id, ''), target_session, issuer_kind, COALESCE(issuer_session, ''), COALESCE(issuer_role, ''),
+	COALESCE(fresh, 1), COALESCE(task, ''), COALESCE(reason, ''), COALESCE(decision_id, ''), COALESCE(handoff_code, ''), status,
+	COALESCE(defer_reason, ''), COALESCE(deferred_at, ''), COALESCE(confirm_decision_id, ''), COALESCE(timeout_notified_at, ''), COALESCE(timeout_outcome, ''), COALESCE(timeout_decision_id, ''), COALESCE(reject_reason, ''),
+	created_at, expires_at, COALESCE(used_at, '')`
 
 func scanRelayAuth(row interface{ Scan(...any) error }) (RelayAuth, error) {
 	var a RelayAuth
 	var seq, freshInt int
-	var created, expires, used string
+	var deferredAt, timeoutNotifiedAt, created, expires, used string
 	err := row.Scan(
-		&a.ID, &seq, &a.ProjectID, &a.TargetSession, &a.IssuerKind, &a.IssuerSession, &a.IssuerRole,
-		&freshInt, &a.Task, &a.Reason, &a.DecisionID, &a.HandoffCode, &a.Status, &created, &expires, &used,
+		&a.ID, &seq, &a.Kind, &a.ProjectID, &a.TargetSession, &a.IssuerKind, &a.IssuerSession, &a.IssuerRole,
+		&freshInt, &a.Task, &a.Reason, &a.DecisionID, &a.HandoffCode, &a.Status,
+		&a.DeferReason, &deferredAt, &a.ConfirmDecisionID, &timeoutNotifiedAt, &a.TimeoutOutcome, &a.TimeoutDecisionID, &a.RejectReason,
+		&created, &expires, &used,
 	)
 	if err != nil {
 		return a, err
+	}
+	if a.Kind == "" {
+		a.Kind = RelayDirectiveRelay
 	}
 	a.Code = relayAuthCode(seq)
 	a.Fresh = freshInt != 0
 	a.CreatedAt = parseTS(created)
 	a.ExpiresAt = parseTS(expires)
+	if deferredAt != "" {
+		t := parseTS(deferredAt)
+		a.DeferredAt = &t
+	}
+	if timeoutNotifiedAt != "" {
+		t := parseTS(timeoutNotifiedAt)
+		a.TimeoutNotifiedAt = &t
+	}
 	if used != "" {
 		t := parseTS(used)
 		a.UsedAt = &t
@@ -821,16 +854,28 @@ func scanRelayAuth(row interface{ Scan(...any) error }) (RelayAuth, error) {
 	return a, nil
 }
 
-// CreateRelayAuth 签发一条换班授权（RA-x，R-437 / R-438 共用）。
+// CreateRelayAuth 签发一条换班授权或指令记录（RA-x，R-437 / R-438 与 R-244 统一模型）。
 func (s *Store) CreateRelayAuth(ctx context.Context, in RelayAuth, now time.Time) (RelayAuth, error) {
 	var out RelayAuth
 	now = now.UTC()
+	if in.Kind == "" {
+		in.Kind = RelayDirectiveRelay
+	}
+	if in.Status == "" {
+		in.Status = RelayAuthActive
+	}
 	if in.ExpiresAt.IsZero() {
 		in.ExpiresAt = now.Add(30 * time.Minute)
 	}
 	freshVal := 0
 	if in.Fresh {
 		freshVal = 1
+	}
+	usedStr := ""
+	if in.UsedAt != nil && !in.UsedAt.IsZero() {
+		usedStr = ts(in.UsedAt.UTC())
+	} else if in.Status == RelayAuthUsed {
+		usedStr = ts(now)
 	}
 	err := s.tx(ctx, func(t *sql.Tx) error {
 		var seq int
@@ -839,11 +884,11 @@ func (s *Store) CreateRelayAuth(ctx context.Context, in RelayAuth, now time.Time
 		}
 		id := protocol.NewID()
 		if _, err := t.ExecContext(ctx, `INSERT INTO relay_auths(
-			id, seq, project_id, target_session, issuer_kind, issuer_session, issuer_role,
-			fresh, task, reason, decision_id, handoff_code, status, created_at, expires_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
-			id, seq, in.ProjectID, in.TargetSession, in.IssuerKind, in.IssuerSession, in.IssuerRole,
-			freshVal, in.Task, in.Reason, in.DecisionID, RelayAuthActive, ts(now), ts(in.ExpiresAt.UTC())); err != nil {
+			id, seq, kind, project_id, target_session, issuer_kind, issuer_session, issuer_role,
+			fresh, task, reason, decision_id, handoff_code, status, confirm_decision_id, created_at, expires_at, used_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
+			id, seq, in.Kind, in.ProjectID, in.TargetSession, in.IssuerKind, in.IssuerSession, in.IssuerRole,
+			freshVal, in.Task, in.Reason, in.DecisionID, in.Status, in.ConfirmDecisionID, ts(now), ts(in.ExpiresAt.UTC()), usedStr); err != nil {
 			return err
 		}
 		var err error
@@ -853,7 +898,7 @@ func (s *Store) CreateRelayAuth(ctx context.Context, in RelayAuth, now time.Time
 	return out, err
 }
 
-// GetRelayAuth 按编号（RA-x）或 ID 读取换班授权记录。
+// GetRelayAuth 按编号（RA-x）或 ID 读取换班授权/指令记录。
 func (s *Store) GetRelayAuth(ctx context.Context, ref string) (RelayAuth, error) {
 	ref = strings.TrimSpace(ref)
 	var row *sql.Row
@@ -869,9 +914,204 @@ func (s *Store) GetRelayAuth(ctx context.Context, ref string) (RelayAuth, error)
 	return a, err
 }
 
+// GetRelayAuthByConfirmDecision 按防打断待确认决策 ID 反查换班指令记录（R-438）。
+func (s *Store) GetRelayAuthByConfirmDecision(ctx context.Context, decisionID string) (RelayAuth, error) {
+	a, err := scanRelayAuth(s.db.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE confirm_decision_id = ? LIMIT 1`, decisionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	return a, err
+}
+
+// GetRelayAuthByTimeoutDecision 按超时兜底待处理决策 ID 反查换班指令记录（R-438）。
+func (s *Store) GetRelayAuthByTimeoutDecision(ctx context.Context, decisionID string) (RelayAuth, error) {
+	a, err := scanRelayAuth(s.db.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE timeout_decision_id = ? LIMIT 1`, decisionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	return a, err
+}
+
 // SetRelayAuthDecision 回填关联的下行通知决策 ID（R-437 网页发起 / R-438 共用）。
 func (s *Store) SetRelayAuthDecision(ctx context.Context, id, decisionID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET decision_id = ? WHERE id = ?`, decisionID, id)
+	return err
+}
+
+// SetRelayAuthConfirmDecision 回填防打断待确认决策 ID（R-438 / D-5932）。
+func (s *Store) SetRelayAuthConfirmDecision(ctx context.Context, id, decisionID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET confirm_decision_id = ? WHERE id = ?`, decisionID, id)
+	return err
+}
+
+// ActivateRelayAuth 在用户确认防打断弹窗后激活换班指令（confirm_pending -> active）并刷新执行有效期（R-438）。
+func (s *Store) ActivateRelayAuth(ctx context.Context, id, decisionID string, expiresAt time.Time) (RelayAuth, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET status = ?, decision_id = CASE WHEN ? <> '' THEN ? ELSE decision_id END, expires_at = ? WHERE id = ? AND status = ?`,
+		RelayAuthActive, decisionID, decisionID, ts(expiresAt.UTC()), id, RelayAuthConfirmPending)
+	if err != nil {
+		return RelayAuth{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return RelayAuth{}, ErrNotFound
+	}
+	return s.GetRelayAuth(ctx, id)
+}
+
+// RejectRelayAuth 在用户拒绝或关闭防打断确认后拒绝换班指令（confirm_pending -> rejected，R-438）。
+func (s *Store) RejectRelayAuth(ctx context.Context, id, reason string) (RelayAuth, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET status = ?, reject_reason = ? WHERE id = ? AND status = ?`,
+		RelayAuthRejected, reason, id, RelayAuthConfirmPending)
+	if err != nil {
+		return RelayAuth{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return RelayAuth{}, ErrNotFound
+	}
+	return s.GetRelayAuth(ctx, id)
+}
+
+// DeferRelayAuth 记录目标会话因正在执行长任务而延后换班指令（active -> deferred，R-438）。
+// ref 为空时自动匹配该会话最新一条有效的 active 换班指令。
+func (s *Store) DeferRelayAuth(ctx context.Context, ref, targetSession, reason string, now time.Time) (RelayAuth, error) {
+	now = now.UTC()
+	var out RelayAuth
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		var row *sql.Row
+		ref = strings.TrimSpace(ref)
+		if ref != "" {
+			if seq, ok := parseRef(ref, "RA"); ok {
+				row = t.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE seq = ?`, seq)
+			} else {
+				row = t.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE id = ?`, ref)
+			}
+		} else {
+			row = t.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE target_session = ? AND COALESCE(kind, 'relay') = ? AND status = ? AND expires_at > ? ORDER BY seq DESC LIMIT 1`,
+				targetSession, RelayDirectiveRelay, RelayAuthActive, ts(now))
+		}
+		a, err := scanRelayAuth(row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if a.Kind != RelayDirectiveRelay {
+			return fmt.Errorf("指令 %s 不是换班指令，无法延后", a.Code)
+		}
+		if a.TargetSession != targetSession {
+			return fmt.Errorf("换班指令 %s 不属于当前会话", a.Code)
+		}
+		if a.Status != RelayAuthActive {
+			return fmt.Errorf("换班指令 %s 当前状态为 %s，无法延后", a.Code, a.Status)
+		}
+		if !a.ExpiresAt.IsZero() && !now.Before(a.ExpiresAt) {
+			return fmt.Errorf("换班指令 %s 已超时失效", a.Code)
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE relay_auths SET status = ?, defer_reason = ?, deferred_at = ? WHERE id = ?`,
+			RelayAuthDeferred, reason, ts(now), a.ID); err != nil {
+			return err
+		}
+		out, err = scanRelayAuth(t.QueryRowContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE id = ?`, a.ID))
+		return err
+	})
+	return out, err
+}
+
+// ExpirePendingRelayAuths 原子扫描并失效超时未执行的 active 换班指令（R-438），供 Hub 执行超时兜底回报或转待处理。
+func (s *Store) ExpirePendingRelayAuths(ctx context.Context, now time.Time) ([]RelayAuth, error) {
+	now = now.UTC()
+	var expired []RelayAuth
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		rows, err := t.QueryContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths
+			WHERE COALESCE(kind, 'relay') = ? AND status = ? AND expires_at <= ? AND COALESCE(timeout_notified_at, '') = '' ORDER BY seq`,
+			RelayDirectiveRelay, RelayAuthActive, ts(now))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			a, err := scanRelayAuth(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			expired = append(expired, a)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(expired) == 0 {
+			return nil
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE relay_auths SET status = ?, timeout_notified_at = ?
+			WHERE COALESCE(kind, 'relay') = ? AND status = ? AND expires_at <= ? AND COALESCE(timeout_notified_at, '') = ''`,
+			RelayAuthExpired, ts(now), RelayDirectiveRelay, RelayAuthActive, ts(now)); err != nil {
+			return err
+		}
+		for i := range expired {
+			expired[i].Status = RelayAuthExpired
+			tCopy := now
+			expired[i].TimeoutNotifiedAt = &tCopy
+		}
+		return nil
+	})
+	return expired, err
+}
+
+// SetRelayAuthTimeoutResult 记下超时兜底落点（pm_notified / user_inbox）与对应通知/决策 ID。
+func (s *Store) SetRelayAuthTimeoutResult(ctx context.Context, id, outcome, decisionID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET timeout_outcome = ?, timeout_decision_id = ? WHERE id = ?`, outcome, decisionID, id)
+	return err
+}
+
+// MarkRelayAuthFulfilledByHandoff 在 Claude/Codex 写交接（handoff_write）或 R-224 交接完成后，将目标会话待执行的换班/交接指令标为已完成。
+func (s *Store) MarkRelayAuthFulfilledByHandoff(ctx context.Context, targetSession, handoffRef string, includeRelay bool, now time.Time) ([]RelayAuth, error) {
+	now = now.UTC()
+	var fulfilled []RelayAuth
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		q := `SELECT ` + relayAuthCols + ` FROM relay_auths WHERE target_session = ? AND status IN (?, ?) AND COALESCE(kind, 'relay') = ?`
+		args := []any{targetSession, RelayAuthActive, RelayAuthDeferred, RelayDirectiveHandoff}
+		if includeRelay {
+			q = `SELECT ` + relayAuthCols + ` FROM relay_auths WHERE target_session = ? AND status IN (?, ?) AND COALESCE(kind, 'relay') IN (?, ?)`
+			args = []any{targetSession, RelayAuthActive, RelayAuthDeferred, RelayDirectiveHandoff, RelayDirectiveRelay}
+		}
+		rows, err := t.QueryContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			a, err := scanRelayAuth(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			fulfilled = append(fulfilled, a)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for i := range fulfilled {
+			if _, err := t.ExecContext(ctx, `UPDATE relay_auths SET status = ?, handoff_code = CASE WHEN handoff_code = '' THEN ? ELSE handoff_code END, used_at = ? WHERE id = ?`,
+				RelayAuthUsed, handoffRef, ts(now), fulfilled[i].ID); err != nil {
+				return err
+			}
+			fulfilled[i].Status = RelayAuthUsed
+			if fulfilled[i].HandoffCode == "" {
+				fulfilled[i].HandoffCode = handoffRef
+			}
+			u := now
+			fulfilled[i].UsedAt = &u
+		}
+		return nil
+	})
+	return fulfilled, err
+}
+
+// MarkStopDirectivesDone 在停下中的会话下线后，将其统一指令记录标为已完成（R-244 / R-291）。
+func (s *Store) MarkStopDirectivesDone(ctx context.Context, targetSession string, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET status = ?, used_at = ? WHERE target_session = ? AND kind = ? AND status = ?`,
+		RelayAuthUsed, ts(now.UTC()), targetSession, RelayDirectiveStop, RelayAuthActive)
 	return err
 }
 
@@ -881,7 +1121,7 @@ func (s *Store) RevokeRelayAuth(ctx context.Context, ref string) (RelayAuth, err
 	if err != nil {
 		return a, err
 	}
-	if a.Status != RelayAuthActive {
+	if a.Status != RelayAuthActive && a.Status != RelayAuthConfirmPending && a.Status != RelayAuthDeferred {
 		return a, fmt.Errorf("换班授权 %s 当前状态为 %s，无法撤回", a.Code, a.Status)
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET status = ? WHERE id = ?`, RelayAuthRevoked, a.ID); err != nil {
@@ -892,8 +1132,55 @@ func (s *Store) RevokeRelayAuth(ctx context.Context, ref string) (RelayAuth, err
 
 // ActiveRelayAuthsForSession 列出目标会话当前仍在有效期内的换班授权。
 func (s *Store) ActiveRelayAuthsForSession(ctx context.Context, targetSession string, now time.Time) ([]RelayAuth, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE target_session = ? AND status = ? AND expires_at > ? ORDER BY seq DESC`,
-		targetSession, RelayAuthActive, ts(now.UTC()))
+	rows, err := s.db.QueryContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE target_session = ? AND COALESCE(kind, 'relay') = ? AND status = ? AND expires_at > ? ORDER BY seq DESC`,
+		targetSession, RelayDirectiveRelay, RelayAuthActive, ts(now.UTC()))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RelayAuth{}
+	for rows.Next() {
+		a, err := scanRelayAuth(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ProjectRelayAuths 列出项目在 [since, until) 之间的换班/交接/停下统一指令记录（新的在前），供通讯页时间线展示（R-438 / R-244）。
+func (s *Store) ProjectRelayAuths(ctx context.Context, projectID string, since, until time.Time, limit int) ([]RelayAuth, error) {
+	q := `SELECT ` + relayAuthCols + ` FROM relay_auths WHERE project_id = ? AND created_at >= ?`
+	args := []any{projectID, ts(since.UTC())}
+	if !until.IsZero() {
+		q += ` AND created_at < ?`
+		args = append(args, ts(until.UTC()))
+	}
+	q += ` ORDER BY seq DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RelayAuth{}
+	for rows.Next() {
+		a, err := scanRelayAuth(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// RelayAuthsOfSession 列出会话作为目标或发起方的最近指令记录（新的在前，最多 limit 条，R-438）。
+func (s *Store) RelayAuthsOfSession(ctx context.Context, key string, limit int) ([]RelayAuth, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths WHERE target_session = ? ORDER BY seq DESC LIMIT ?`, key, limit)
 	if err != nil {
 		return nil, err
 	}

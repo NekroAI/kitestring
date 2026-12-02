@@ -632,7 +632,7 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 			} else {
 				name = fold.event
 				ev.Name = name
-				if fold.source != "" && ev.Source == "" {
+				if fold.source != "" {
 					ev.Source = fold.source
 				}
 				if fold.prompt != "" && str(p, "prompt") == "" {
@@ -663,6 +663,9 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 		raw := str(p, "prompt")
 		text, auto := protocol.CleanPrompt(raw)
 		ev.Prompt = summary.Truncate(text, 200)
+		if !auto && ev.Source == "" && (protocol.IsRelaySpawnPrompt(text) || protocol.IsRelaySpawnPrompt(raw)) {
+			ev.Source = protocol.SourceRelay
+		}
 		if auto || ev.Source == protocol.SourceAuto {
 			ev.Source = protocol.SourceAuto
 			w, wn := protocol.AutoKind(raw)

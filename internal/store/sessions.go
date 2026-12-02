@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -103,6 +104,9 @@ type Session struct {
 	RelayExemptUntil  *time.Time `json:"relay_exempt_until,omitempty"`
 	RelayExemptReason string     `json:"relay_exempt_reason,omitempty"`
 	RelayExemptBy     string     `json:"relay_exempt_by,omitempty"`
+	// LastUserInputAt：真实的用户亲手输入时间（排除 SourceAuto、resume、compact 与 relay 自动拉起首轮，R-438 / D-5932），
+	// 用于换班指令防打断保护（近 10 分钟内有用户输入转入网页「待处理」待确认）。
+	LastUserInputAt *time.Time `json:"last_user_input_at,omitempty"`
 }
 
 // KeepOnlineActive 表示会话在 now 时刻是否处于锁定在线状态（R-421）。
@@ -184,18 +188,18 @@ const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, 
 	s.client, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
-	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, '')
+	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var started, active, since, toolAt, doneAt, parkedUntil, tasks, retired, idle, idleWait, offline, stopped string
-	var ended, keepOnlineUntil, relayExemptUntil sql.NullString
+	var ended, keepOnlineUntil, relayExemptUntil, lastUserInputAt sql.NullString
 	err := row.Scan(&x.Key, &x.Tool, &x.SessionID, &x.DeviceID, &x.DeviceName, &x.DeviceHostname, &x.DevicePlatform, &x.DeviceVersion, &x.DeviceOnline, &x.ProjectID, &x.ProjectName,
 		&x.Client, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
-		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy)
+		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
 		_ = json.Unmarshal([]byte(tasks), &x.Tasks)
@@ -232,6 +236,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	x.EndedAt = parseNullTS(ended)
 	x.KeepOnlineUntil = parseNullTS(keepOnlineUntil)
 	x.RelayExemptUntil = parseNullTS(relayExemptUntil)
+	x.LastUserInputAt = parseNullTS(lastUserInputAt)
 	x.Requirements = []RequirementRef{}
 	return x, err
 }
@@ -530,19 +535,24 @@ func (s *Store) SaveSession(ctx context.Context, x Session) error {
 		b, _ := json.Marshal(x.Tasks)
 		tasks = string(b)
 	}
+	var lastUserInput any
+	if x.LastUserInputAt != nil && !x.LastUserInputAt.IsZero() {
+		lastUserInput = ts(*x.LastUserInputAt)
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(key, tool, session_id, device_id, project_id, client, profile, profile_dir, launcher, model, cwd, branch, dirty, state, state_detail, wait_kind, last_prompt, summary,
-			state_since, turns, turn_tools, last_tool, last_tool_at, subagents, perm_mode, compactions, worktree, instance, prev_instance, done_at, parked, parked_until, tasks, background, started_at, last_active_at, ended_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			state_since, turns, turn_tools, last_tool, last_tool_at, subagents, perm_mode, compactions, worktree, instance, prev_instance, done_at, parked, parked_until, tasks, background, started_at, last_active_at, ended_at, last_user_input_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(key) DO UPDATE SET device_id = excluded.device_id, project_id = excluded.project_id, client = excluded.client, profile = excluded.profile, profile_dir = excluded.profile_dir, launcher = excluded.launcher, model = excluded.model,
 			cwd = excluded.cwd, branch = excluded.branch, dirty = excluded.dirty, state = excluded.state, state_detail = excluded.state_detail, wait_kind = excluded.wait_kind,
 			last_prompt = excluded.last_prompt, summary = excluded.summary, state_since = excluded.state_since, turns = excluded.turns,
 			turn_tools = excluded.turn_tools, last_tool = excluded.last_tool, last_tool_at = excluded.last_tool_at, subagents = excluded.subagents,
 			perm_mode = excluded.perm_mode, compactions = excluded.compactions, worktree = excluded.worktree,
 			instance = excluded.instance, prev_instance = excluded.prev_instance, done_at = excluded.done_at, parked = excluded.parked, parked_until = excluded.parked_until, tasks = excluded.tasks, background = excluded.background,
-			last_active_at = excluded.last_active_at, ended_at = excluded.ended_at`,
+			last_active_at = excluded.last_active_at, ended_at = excluded.ended_at,
+			last_user_input_at = COALESCE(excluded.last_user_input_at, sessions.last_user_input_at)`,
 		x.Key, x.Tool, x.SessionID, x.DeviceID, nullStr(x.ProjectID), x.Client, x.Profile, x.ProfileDir, x.Launcher, x.Model, x.Cwd, x.Branch, x.Dirty, x.State, x.StateDetail, x.WaitKind,
 		x.LastPrompt, x.Summary, since, x.Turns, x.TurnTools, x.LastTool, toolAt, x.Subagents, x.PermMode, x.Compactions, x.Worktree,
-		x.Instance, x.PrevInstance, doneAt, x.Parked, parkedUntil, tasks, x.Background, ts(x.StartedAt), ts(x.LastActiveAt), ended)
+		x.Instance, x.PrevInstance, doneAt, x.Parked, parkedUntil, tasks, x.Background, ts(x.StartedAt), ts(x.LastActiveAt), ended, lastUserInput)
 	return err
 }
 
@@ -1280,4 +1290,56 @@ func (s *Store) ReclaimLeakedSubagentSessions(ctx context.Context) ([]string, er
 		}
 	}
 	return reclaimed, nil
+}
+
+// SessionBelongsToProject 判断会话 x 是否归属项目 projectID（R-438 / D-6015）：
+//   - 已记录 project_id 时严格相等校验；
+//   - 尚未归属项目（project_id 为空）的无身份会话，仅当其 cwd 命中该项目在同设备登记的路径或其子目录时视为归属本项目，
+//     避免误控无归属项目或其它目录的会话。
+func (s *Store) SessionBelongsToProject(ctx context.Context, x Session, projectID string) (bool, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return false, nil
+	}
+	if x.ProjectID != "" {
+		return x.ProjectID == projectID, nil
+	}
+	cwd := cleanPathForMatch(x.Cwd)
+	if cwd == "" {
+		return false, nil
+	}
+	q := `SELECT path FROM project_paths WHERE project_id = ?`
+	args := []any{projectID}
+	if x.DeviceID != "" {
+		q += ` AND device_id = ?`
+		args = append(args, x.DeviceID)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return false, err
+		}
+		base := cleanPathForMatch(p)
+		if base == "" {
+			continue
+		}
+		if cwd == base || strings.HasPrefix(cwd, base+"/") {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func cleanPathForMatch(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = filepath.ToSlash(filepath.Clean(p))
+	return strings.TrimRight(p, "/")
 }

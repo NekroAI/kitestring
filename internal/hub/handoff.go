@@ -10,6 +10,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 	"github.com/NekroAI/kitestring/internal/writing"
@@ -85,9 +86,25 @@ func (h *Hub) requestHandoff(ctx context.Context, key string) (*handoffOut, erro
 		if err != nil {
 			return nil, err
 		}
+		now := time.Now().UTC()
+		if _, aerr := h.store.CreateRelayAuth(ctx, store.RelayAuth{
+			Kind:          store.RelayDirectiveHandoff,
+			ProjectID:     x.ProjectID,
+			TargetSession: key,
+			IssuerKind:    "user",
+			IssuerRole:    "user",
+			Fresh:         false,
+			Reason:        "请会话交接",
+			DecisionID:    d.ID,
+			Status:        store.RelayAuthActive,
+			ExpiresAt:     now.Add(24 * time.Hour),
+		}, now); aerr != nil {
+			h.log.Warn("记录交接统一指令失败", "session", key, "err", aerr)
+		}
 		h.decisionsChanged(ctx, d)
 	}
 	h.sessionChanged(key)
+	h.broker.publish("comms")
 	return out, nil
 }
 
@@ -192,10 +209,14 @@ func (h *Hub) writeHandoff(ctx context.Context, in *handoffWriteIn) (string, err
 	if err != nil {
 		return "", err
 	}
-	_ = hd
+	// Claude / Codex 收到换班指令后只写交接不自动开新会话（R-438）；此处同时将挂起的交接/换班指令标为已完成并回报主调度。
+	includeRelay := x.Tool == protocol.ToolClaude || x.Tool == protocol.ToolCodex
+	if fulfilled, ferr := h.store.MarkRelayAuthFulfilledByHandoff(ctx, x.Key, "handoff:"+hd.ID, includeRelay, time.Now().UTC()); ferr == nil && len(fulfilled) > 0 {
+		h.notifyHandoffOnlyRelayDone(ctx, x, fulfilled)
+	}
 	h.stoppedOffline(ctx, x) // 停下中的会话写完交接：记为已下线（R-291）
 	h.sessionChanged(x.Key)
-	h.broker.publish("sessions")
+	h.broker.publish("sessions", "comms")
 	msg := fmt.Sprintf("交接已存，用户在你的会话时间线上能看到。用户会在项目目录运行 %s 开新会话；新会话声明%s时自动读到这份交接和纸鸢生成的接手概览，你随即交出身份。在那之前照常待命；要补充就再调一次 handoff_write（覆盖这一份）。", takeoverCmd(x.Role), roles.Display(x.Role))
 	if x.StoppedAt != nil { // 用户让它停下（R-291）：写完交接就结束本轮，不再待命
 		msg = fmt.Sprintf("交接已存，已记为下线。用一两句话说明已停下，然后结束本轮，不要再运行 ks wait。用户回来后会在项目目录运行 %s 开新会话接任。", takeoverCmd(x.Role))

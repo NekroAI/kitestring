@@ -196,9 +196,11 @@ export function decisionKind(d: Decision): AskKind {
   return d.approval ? 'approve' : 'decide'
 }
 
-// askKindLabel：条目的类型词；改状态申请（R-188）叫「申请」。
+// askKindLabel：条目的类型词；改状态申请（R-188）叫「申请」，防打断确认 / 超时兜底（R-438）叫「换班确认 / 换班超时」。
 export function askKindLabel(a: Ask) {
   if (a.kind === 'request' && isSecretReq(a.d)) return t.secret.kind // 凭据申请（R-295）
+  if (a.kind === 'request' && a.d?.request_kind === 'relay_confirm') return t.ask.relay.confirmKind
+  if (a.kind === 'request' && a.d?.request_kind === 'relay_timeout') return t.ask.relay.timeoutKind
   return a.kind === 'request' && isStatusReq(a.d) ? t.ask.status.kind : t.ask.kind[a.kind]
 }
 
@@ -291,6 +293,7 @@ function statusLine(a: Ask, now: number): React.ReactNode {
     case 'request':
       if (isStatusReq(d)) return d?.context ?? ''
       if (d && isSecretReq(d)) return <SecretReqLine d={d} />
+      if (d?.request_kind === 'relay_confirm' || d?.request_kind === 'relay_timeout') return firstLine(d.context) || t.desk.approval
       return d ? [t.ask.request.what(d.request_count ?? 1), requestLeft(d, now)].filter(Boolean).join(t.common.sep) : t.desk.approval
     case 'plan': {
       const n = a.plan!.stages.reduce((k, st) => k + st.requirements.length, 0)

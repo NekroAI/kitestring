@@ -109,6 +109,7 @@ export function matches(m: CommsMsgLike, f: CommsFilter): boolean {
 
 export type CommsRelayLike = {
   code: string
+  directive_kind?: string
   status: string
   from: { key: string; role: string; title?: string }
   to?: { key: string; role: string; title?: string } | null
@@ -120,7 +121,13 @@ export type CommsRelayLike = {
   fresh?: boolean
   task?: string
   auth_code?: string
+  issuer_key?: string
+  authorized_by?: string
   auth_reason?: string
+  defer_reason?: string
+  reject_reason?: string
+  confirm_code?: string
+  timeout_outcome?: string
   requirements?: string[] | null
   created_at: string
 }
@@ -128,12 +135,29 @@ export type CommsRelayLike = {
 export function matchesRelay(r: CommsRelayLike, f: CommsFilter): boolean {
   if (f.unsent) return false
   if (f.kind !== 'all' && f.kind !== 'relay') return false
-  if (f.session && r.from.key !== f.session && r.to?.key !== f.session) return false
+  if (f.session && r.from.key !== f.session && r.to?.key !== f.session && r.issuer_key !== f.session) return false
   if (f.role && roleOf(r.from.role) !== f.role && !(r.to && roleOf(r.to.role) === f.role)) return false
   if (f.req && !(r.requirements ?? []).includes(f.req)) return false
   const q = f.q.trim().toLowerCase()
   if (q) {
-    const hay = [r.code, r.from.title, r.to?.title, r.to_title, r.to_short_id, r.doing, r.agreements, r.caveats, r.task, r.auth_code, r.auth_reason, ...(r.requirements ?? [])]
+    const hay = [
+      r.code,
+      r.from.title,
+      r.to?.title,
+      r.to_title,
+      r.to_short_id,
+      r.doing,
+      r.agreements,
+      r.caveats,
+      r.task,
+      r.auth_code,
+      r.authorized_by,
+      r.auth_reason,
+      r.defer_reason,
+      r.reject_reason,
+      r.confirm_code,
+      ...(r.requirements ?? []),
+    ]
       .filter(Boolean)
       .join('\n')
       .toLowerCase()

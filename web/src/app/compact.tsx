@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'react'
 import { ArrowRightLeft, Copy, Hand, Lock, PowerOff, ShieldCheck, TimerOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Session } from '../api/client'
 import { t } from '../i18n'
 import { copyText, cx, deadlineTime, relTime, wan } from '../lib/util'
-import { Button, Tip } from '../ui/base'
+import { Button, Input, Segmented, Textarea, Tip } from '../ui/base'
+import { Modal } from '../ui/overlay'
 import { ctxColor, ctxLoad, ctxTip, CtxRing } from './assign'
 import { useQueryClient } from '@tanstack/react-query'
 import { schedule } from './verdict'
@@ -352,5 +354,81 @@ export function HandoffCard({ h, me }: { h: Handoff; me: string }) {
         </dl>
       )}
     </div>
+  )
+}
+
+// RelayDirectiveModal：无主调度项目由用户在网页发起带授权换班指令的弹窗（R-437 / R-438，与 R-244 统一模型）。
+export function RelayDirectiveModal({
+  open,
+  onClose,
+  onSubmit,
+}: {
+  open: boolean
+  onClose: () => void
+  onSubmit: (body: { fresh: boolean; reason?: string; task?: string }) => Promise<boolean>
+}) {
+  const [mode, setMode] = useState<'fresh' | 'normal'>('fresh')
+  const [reason, setReason] = useState('')
+  const [task, setTask] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setMode('fresh')
+    setReason('')
+    setTask('')
+    setBusy(false)
+  }, [open])
+
+  const submit = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const ok = await onSubmit({
+        fresh: mode === 'fresh',
+        reason: reason.trim() || undefined,
+        task: task.trim() || undefined,
+      })
+      if (ok) onClose()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title={t.freshRelay.title}>
+      <div className="space-y-4">
+        <p className="text-[13px] leading-relaxed text-fg-2">{t.freshRelay.intro}</p>
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium text-fg-2">{t.freshRelay.mode}</div>
+          <Segmented
+            size="sm"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'fresh', label: t.freshRelay.modeFresh },
+              { value: 'normal', label: t.freshRelay.modeNormal },
+            ]}
+          />
+          <p className="text-xs text-fg-3">{mode === 'fresh' ? t.freshRelay.modeFreshHint : t.freshRelay.modeNormalHint}</p>
+        </div>
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-fg-2">{t.freshRelay.reason}</label>
+          <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t.freshRelay.reasonPlaceholder} />
+        </div>
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-fg-2">{t.freshRelay.task}</label>
+          <Textarea rows={3} value={task} onChange={(e) => setTask(e.target.value)} placeholder={t.freshRelay.taskPlaceholder} />
+        </div>
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            {t.common.cancel}
+          </Button>
+          <Button onClick={() => void submit()} disabled={busy}>
+            {t.freshRelay.submit}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   )
 }

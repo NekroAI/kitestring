@@ -139,8 +139,23 @@ function Context({ text, expanded }: { text: string; expanded?: boolean }) {
 
 // DecisionComposer：待决策，像回复消息一样作答。
 // drawer：在审批抽屉里（R-177）——正文在抽屉中部滚动，附言与判断按钮固定在抽屉底部；打开时焦点放进来，⌘↵ / 数字键直接可用。
-// RequestNote：Agent 的限时请求（R-169，PM 推荐开 Dev 会话）——开几个、还剩多久；到点没批按规则视为不开。
+// RequestNote：Agent 的限时请求（R-169，PM 推荐开 Dev 会话）或换班防打断确认 / 超时兜底（R-438 / D-5932）。
 function RequestNote({ d, now }: { d: Decision; now: number }) {
+  if (d.request_kind === 'relay_confirm' || d.request_kind === 'relay_timeout') {
+    const isConfirm = d.request_kind === 'relay_confirm'
+    return (
+      <div
+        data-relay-request-note={d.request_kind}
+        className="flex items-start gap-2.5 rounded-xl border border-wait/30 bg-wait-soft/70 px-3 py-2.5 text-sm"
+      >
+        <Timer className="mt-0.5 size-4 shrink-0 text-wait" />
+        <div className="min-w-0 flex-1 leading-relaxed">
+          <div className="font-medium text-fg">{isConfirm ? t.ask.relay.confirmTitle : t.ask.relay.timeoutTitle}</div>
+          <div className="text-[13px] text-fg-2">{isConfirm ? t.ask.relay.confirmRule : t.ask.relay.timeoutRule}</div>
+        </div>
+      </div>
+    )
+  }
   const left = requestLeft(d, now)
   return (
     <div className="flex items-start gap-2.5 rounded-xl border border-wait/25 bg-wait-soft/60 px-3 py-2.5 text-sm">

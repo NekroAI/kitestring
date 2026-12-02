@@ -80,8 +80,13 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 		if ev.Source == protocol.SourceAuto {
 			break // 后台任务通知等自动消息：继续运行，但不算你的一轮，也不覆盖你最后说的话
 		}
-		if x.Turns == 0 && protocol.IsBackgroundPrompt(x.Tool, ev.Prompt) {
+		isBg := x.Turns == 0 && protocol.IsBackgroundPrompt(x.Tool, ev.Prompt)
+		if isBg {
 			x.Background = true // 第一条提示词是桌面应用自己的后台任务（R-179）
+		}
+		if !isBg && isRealUserInput(ev) {
+			t := ev.Time
+			x.LastUserInputAt = &t
 		}
 		x.Turns++
 		x.TurnTools = 0
@@ -271,7 +276,7 @@ func fromLatestTerminal(x *store.Session, ev protocol.Event) bool {
 			x.Instance = ev.Instance
 		}
 		return true
-	case ev.Name == "SessionStart" || (ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto):
+	case ev.Name == "SessionStart" || (ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto && ev.Source != protocol.SourceRelay):
 		x.PrevInstance, x.Instance = x.Instance, ev.Instance
 		return true
 	default:
@@ -280,6 +285,26 @@ func fromLatestTerminal(x *store.Session, ev protocol.Event) bool {
 		}
 		return false
 	}
+}
+
+// isRealUserInput 判断一条事件是否为真实的用户亲手输入（R-438 / D-5932）：
+// 严格排除 SourceAuto、resume、compact、SourceRelay、/compact、/resume 与 ks relay 自动拉起首轮接班 prompt。
+func isRealUserInput(ev protocol.Event) bool {
+	if ev.Name != "UserPromptSubmit" || ev.AgentID != "" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(ev.Source)) {
+	case protocol.SourceAuto, "resume", "compact", protocol.SourceRelay:
+		return false
+	}
+	p := strings.TrimSpace(ev.Prompt)
+	if protocol.IsRelaySpawnPrompt(p) {
+		return false
+	}
+	if strings.HasPrefix(p, "/compact") || strings.HasPrefix(p, "/resume") {
+		return false
+	}
+	return true
 }
 
 // bgDetail 生成后台任务说明，例如 “2 · 等待 CI 构建”。

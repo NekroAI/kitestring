@@ -14,8 +14,8 @@ import { displayState, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions } from './actions'
 import { CtxRing, ctxLoad } from './assign'
-import { canHandoff, canRelayExempt, canStop, canWebFreshRelay, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, relayExemptActive, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
-import { RelayResumeGuide, relayStatusTone, type CommsRelay } from './CommsDrawer'
+import { canHandoff, canRelayExempt, canStop, canWebFreshRelay, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, RelayDirectiveModal, relayExemptActive, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { RelayResumeGuide, relayStatusLabel, relayStatusTone, type CommsRelay } from './CommsDrawer'
 import { canMessage, MessageBox } from './messageBox'
 import { PeekScope, RefPeek, usePeek } from './peek'
 import { NewReqModal } from './requirements'
@@ -344,37 +344,66 @@ function InfoRow({ label, children, mono }: { label: string; children: ReactNode
   )
 }
 
-// SessionRelayBanner：会话面板顶部的换班接力关系条（R-426 / D-5068），展示新旧交班关系、防误关提示与一键复制 /resume 命令。
+// SessionRelayBanner：会话面板顶部的换班接力与指令关系条（R-426 / R-438 / D-5068），
+// 展示定向交班或换班/交接/停下指令的发起人、理由、延后/超时状态、防误关提示与一键复制 /resume 命令。
 function SessionRelayBanner({ s, relays }: { s: Session; relays: CommsRelay[] }) {
   const R = t.comms.relay
   const outRelay = relays.find((r) => r.from.key === s.key && (r.status === 'completed' || r.status === 'pending'))
-  const inRelay = !outRelay ? relays.find((r) => r.to?.key === s.key) : undefined
-  const active = outRelay ?? inRelay
+  const directive = !outRelay
+    ? relays.find(
+        (r) =>
+          r.from.key === s.key &&
+          r.directive_kind &&
+          r.directive_kind !== 'handoff' &&
+          (r.status === 'confirm_pending' || r.status === 'active' || r.status === 'deferred' || r.status === 'expired' || r.status === 'rejected'),
+      )
+    : undefined
+  const inRelay = !outRelay && !directive ? relays.find((r) => r.to?.key === s.key) : undefined
+  const active = outRelay ?? directive ?? inRelay
   if (!active) return null
+  const isDirective = !!active.directive_kind && active.directive_kind !== 'handoff'
   const isOut = active.from.key === s.key
   const targetTitle = active.to_title || active.to?.title || active.to_short_id || active.to?.key || R.waitingTarget
   const fromTitle = active.from.title || active.from.key
-  const heading = isOut
-    ? active.status === 'completed'
-      ? R.handedTo(targetTitle)
-      : R.pendingTo(targetTitle)
-    : R.takenFrom(fromTitle)
+  const issuerLabel = active.auth_role === 'user' ? R.authByUser : active.authorized_by ? R.authByPM(active.authorized_by) : ''
+  const kindLabel = active.directive_kind ? (R.directiveKind[active.directive_kind] ?? R.badge) : R.badge
+  const heading = isDirective
+    ? R.directiveBanner(active.auth_role === 'user' ? '你' : active.authorized_by || '主调度', kindLabel)
+    : isOut
+      ? active.status === 'completed'
+        ? R.handedTo(targetTitle)
+        : R.pendingTo(targetTitle)
+      : R.takenFrom(fromTitle)
 
   return (
-    <div className="shrink-0 space-y-2 border-b border-line bg-surface-2/50 px-4 py-2.5 sm:px-5" data-session-relay-banner={active.code}>
+    <div className="shrink-0 space-y-1.5 border-b border-line bg-surface-2/50 px-4 py-2.5 sm:px-5" data-session-relay-banner={active.code}>
       <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
         <HandoffIcon className="size-3.5 shrink-0 text-accent" />
         <span className="font-medium text-fg">{heading}</span>
-        <Badge tone={relayStatusTone[active.status] ?? 'neutral'}>{R.status[active.status] ?? active.status}</Badge>
+        <Badge tone={relayStatusTone[active.status] ?? 'neutral'}>{relayStatusLabel(active)}</Badge>
         {active.reason === 'card_boundary' ? (
           <Badge tone="accent">{R.cardBoundaryBadge}</Badge>
-        ) : (
-          active.fresh && <Badge tone="neutral">{R.freshBadge}</Badge>
-        )}
+        ) : active.fresh ? (
+          <Badge tone="neutral">{R.freshBadge}</Badge>
+        ) : active.directive_kind === 'relay' ? (
+          <Badge tone="neutral">{R.normalBadge}</Badge>
+        ) : null}
         <span className="font-mono text-[11.5px] text-fg-3">{active.code}</span>
-        {active.to_short_id && isOut && <span className="font-mono text-[11.5px] text-fg-3">· {active.to_short_id}</span>}
+        {active.to_short_id && isOut && !isDirective && <span className="font-mono text-[11.5px] text-fg-3">· {active.to_short_id}</span>}
+        {active.confirm_code && <RefChip code={active.confirm_code} />}
       </div>
-      {isOut && (active.resume_cmd || active.resume_full_cmd) && (
+      {(issuerLabel || active.auth_reason || active.defer_reason || active.reject_reason || active.timeout_outcome) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-fg-2">
+          {!isDirective && issuerLabel && <span>{issuerLabel}</span>}
+          {active.auth_reason && <span>{R.reasonPrefix(active.auth_reason)}</span>}
+          {active.defer_reason && <span className="text-wait">{`${R.deferReason}：${active.defer_reason}`}</span>}
+          {active.reject_reason && <span className="text-danger">{`${R.rejectReason}：${active.reject_reason}`}</span>}
+          {active.timeout_outcome && (
+            <span className="text-danger">{`${R.timeoutFallback}：${R.timeoutOutcome[active.timeout_outcome] ?? active.timeout_outcome}`}</span>
+          )}
+        </div>
+      )}
+      {isOut && !isDirective && (active.resume_cmd || active.resume_full_cmd) && (
         <RelayResumeGuide resumeCmd={active.resume_cmd} resumeFullCmd={active.resume_full_cmd} keepWindowTip={active.keep_window_tip} compact />
       )}
     </div>
@@ -438,26 +467,40 @@ function SessionInfo({ s, hs, relays, open, onClose, now }: { s: Session; hs: Ha
           <div className="text-xs text-fg-3">{t.comms.relay.sessionSection}</div>
           {relays.slice(0, 3).map((r) => {
             const R = t.comms.relay
+            const isDirective = !!r.directive_kind && r.directive_kind !== 'handoff'
             const isOut = r.from.key === s.key
-            const label = isOut
-              ? r.status === 'completed'
-                ? R.handedTo(r.to_title || r.to?.title || r.to_short_id || R.waitingTarget)
-                : R.pendingTo(r.to_title || r.to?.title || R.waitingTarget)
-              : R.takenFrom(r.from.title || r.from.key)
+            const issuerLabel = r.auth_role === 'user' ? R.authByUser : r.authorized_by ? R.authByPM(r.authorized_by) : ''
+            const kindLabel = r.directive_kind ? (R.directiveKind[r.directive_kind] ?? R.badge) : R.badge
+            const label = isDirective
+              ? R.directiveBanner(r.auth_role === 'user' ? '你' : r.authorized_by || '主调度', kindLabel)
+              : isOut
+                ? r.status === 'completed'
+                  ? R.handedTo(r.to_title || r.to?.title || r.to_short_id || R.waitingTarget)
+                  : R.pendingTo(r.to_title || r.to?.title || R.waitingTarget)
+                : R.takenFrom(r.from.title || r.from.key)
             return (
               <div key={r.code} className="space-y-2.5 rounded-2xl border border-line bg-surface-2/40 p-3.5" data-session-relay-card={r.code}>
                 <div className="flex flex-wrap items-center gap-2">
                   <HandoffIcon className="size-4 shrink-0 text-accent" />
                   <span className="min-w-0 flex-1 text-[13px] font-medium text-fg">{label}</span>
-                  <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{R.status[r.status] ?? r.status}</Badge>
+                  <Badge tone={relayStatusTone[r.status] ?? 'neutral'}>{relayStatusLabel(r)}</Badge>
                   {r.reason === 'card_boundary' ? (
                     <Badge tone="accent">{R.cardBoundaryBadge}</Badge>
-                  ) : (
-                    r.fresh && <Badge tone="neutral">{R.freshBadge}</Badge>
-                  )}
+                  ) : r.fresh ? (
+                    <Badge tone="neutral">{R.freshBadge}</Badge>
+                  ) : r.directive_kind === 'relay' ? (
+                    <Badge tone="neutral">{R.normalBadge}</Badge>
+                  ) : null}
                   <span className="font-mono text-[11.5px] text-fg-3">{r.code}</span>
                 </div>
-                {isOut && (r.resume_cmd || r.resume_full_cmd) && (
+                {(issuerLabel || r.auth_reason || r.defer_reason) && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-fg-2">
+                    {!isDirective && issuerLabel && <span>{issuerLabel}</span>}
+                    {r.auth_reason && <span>{R.reasonPrefix(r.auth_reason)}</span>}
+                    {r.defer_reason && <span className="text-wait">{`${R.deferReason}：${r.defer_reason}`}</span>}
+                  </div>
+                )}
+                {isOut && !isDirective && (r.resume_cmd || r.resume_full_cmd) && (
                   <RelayResumeGuide resumeCmd={r.resume_cmd} resumeFullCmd={r.resume_full_cmd} keepWindowTip={r.keep_window_tip} />
                 )}
                 {r.task && (
@@ -580,6 +623,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const allSessions = useSessions().data?.sessions ?? []
   const { linkReq, keepOnline, relayExempt, freshRelayAuth } = useActions()
   const [creating, setCreating] = useState(false)
+  const [relayModal, setRelayModal] = useState(false)
   const [info, setInfo] = useState(false)
   const [kindSel, setKindSel] = useState<string | null>(null)
   // 点需求 / 决策在会话抽屉左边再展开一张纸（R-196）
@@ -661,10 +705,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
                 label: t.freshRelay.action,
                 hint: t.freshRelay.hint,
                 icon: <HandoffIcon className="size-3.5" />,
-                onSelect: async () => {
-                  const res = await freshRelayAuth(s.key, { fresh: true })
-                  if (res?.auth?.code) toast.success(t.freshRelay.sent(res.auth.code))
-                },
+                onSelect: () => setRelayModal(true),
               },
             ]
           : []),
@@ -734,6 +775,18 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
               <div className="shrink-0 border-t border-line px-5 py-3 text-center text-[12.5px] text-fg-3">{t.turns.phEnded}</div>
             )}
             <SessionInfo s={s} hs={handoffs} relays={relays} open={info} onClose={() => setInfo(false)} now={now} />
+            <RelayDirectiveModal
+              open={relayModal}
+              onClose={() => setRelayModal(false)}
+              onSubmit={async (body) => {
+                const res = await freshRelayAuth(s.key, body)
+                if (res?.auth?.code) {
+                  toast.success(t.freshRelay.sent(res.auth.code))
+                  return true
+                }
+                return false
+              }}
+            />
             <NewReqModal open={creating} onClose={() => setCreating(false)} defaultSession={s.key} />
           </div>
         )}

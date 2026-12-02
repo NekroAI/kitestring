@@ -17,15 +17,16 @@ import (
 	"github.com/NekroAI/kitestring/internal/relay"
 )
 
-const relayUsage = `用法：ks relay [--doing 做到一半的事] [--agreements 口头约定] [--caveats 注意事项] [--file 交接.json|交接.md|-] [--force]
+const relayUsage = `用法：ks relay [--doing 做到一半的事] [--agreements 口头约定] [--caveats 注意事项] [--auth RA-x] [--file 交接.json|交接.md|-] [--force]
       ks relay --fresh [--auth RA-x] [--task 新任务] [--force]
-      ks relay auth --to <会话> [--fresh=true] [--task 新任务] [--reason 理由] [--ttl 30]
+      ks relay auth|send --to <会话> [--fresh=true|false] [--task 新任务] [--reason 理由] [--ttl 30]
+      ks relay defer [--auth RA-x] --reason <延后理由>
       ks relay exempt --to <会话> [--minutes 240] [--extend] [--reason 理由] [--clear]
-发起自主换班接力（定向交接单 H-x）：
-  1. 普通换班：须填写三栏之一，校验防早换班硬门禁（实测上下文须达到预警线）与活跃子任务（人工显式触发或确认残留子任务已结束可加 --force 跳过）；
-  2. --fresh 干净换班：跳过三栏文字总结与近期同伴消息，仅保留身份提示词、纸鸢结构化状态与附带新任务；实时运行 git status --porcelain 校验工作区干净且 doing 为空；带主调度授权（--auth RA-x）或无主调度项目由用户在网页发起时免过预警线门禁并记为「卡边界换班」（仍受 15 分钟短时熔断保护）；
-  3. Antigravity 下自动调用本地 ConversationService/CreateConversation 拉起新会话并投递接班 prompt（无 LS 或其他 Harness 优雅降级输出手动接力命令）；
-  4. 旧会话继续保持在线等待接棒确认，新会话运行 ks takeover --handoff H-x 后原子过户（含锁定在线剩余时长）并唤醒旧会话安全退场。`
+发起自主换班接力与带授权换班指令（定向交接单 H-x / 换班指令 RA-x）：
+  1. 普通换班：须填写三栏之一；无授权时校验防早换班硬门禁（实测上下文须达到预警线），带主调度或网页签发的普通换班授权（--auth RA-x）合法免门禁；
+  2. --fresh 干净换班：跳过三栏文字总结与近期同伴消息，实时运行 git status --porcelain 校验工作区干净且 doing 为空；带主调度授权（--auth RA-x）或无主调度项目由用户在网页发起时免过预警线门禁（仍受 15 分钟短时熔断保护）；
+  3. 主调度下发换班指令（ks relay auth/send）：直接经下行通道送达本项目在线会话（含轻接入与无身份）；目标会话近 10 分钟内有用户亲手输入时自动转入网页「待处理」待确认；超时未执行将回报主调度或进待处理；
+  4. 目标会话执行长任务时可用 ks relay defer 回复延后并立即告知发起方；Antigravity 自动拉起新会话并过户锁定在线剩余时长，Claude Code / Codex 只写交接不自动开新会话。`
 
 type relayCreateResp struct {
 	Handoff struct {
@@ -134,8 +135,10 @@ func checkLocalGitStatus(dir string) localGitStatus {
 func runRelay(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
-		case "auth":
+		case "auth", "send":
 			return runRelayAuth(args[1:])
+		case "defer":
+			return runRelayDefer(args[1:])
 		case "exempt":
 			return runRelayExempt(args[1:])
 		}
@@ -262,10 +265,14 @@ func runRelay(args []string) error {
 		model = localModel
 	}
 
-	// 3. 通过可插拔 RelayDriver 自动拉起新会话（不支持或无 LS 环境时优雅降级）
-	if *noSpawn {
+	// 3. 通过可插拔 RelayDriver 自动拉起新会话（Claude/Codex 只写交接不自动拉起，无 LS 时优雅降级）
+	if *noSpawn || tool == protocol.ToolClaude || tool == protocol.ToolCodex {
 		reportRelaySpawn(code, "manual", "", created.NextTitle, tool)
-		fmt.Printf("[Kitestring] 已创建定向交接单 %s（未自动拉起）。\n请在新会话中运行：%s\n原会话请继续保持在线，等待新会话接棒确认后安全退场。\n", code, created.TakeoverCmd)
+		if tool == protocol.ToolClaude || tool == protocol.ToolCodex {
+			fmt.Printf("[Kitestring] 已创建定向交接单 %s（%s 会话只写交接，不自动开新会话）。\n请在新会话中运行：%s\n原会话请继续保持在线，等待新会话接棒确认后安全退场。\n", code, tool, created.TakeoverCmd)
+		} else {
+			fmt.Printf("[Kitestring] 已创建定向交接单 %s（未自动拉起）。\n请在新会话中运行：%s\n原会话请继续保持在线，等待新会话接棒确认后安全退场。\n", code, created.TakeoverCmd)
+		}
 		return nil
 	}
 
@@ -363,10 +370,14 @@ func runRelayAuth(args []string) error {
 	defer cancel()
 	var resp struct {
 		Auth struct {
-			Code string `json:"code"`
+			Code   string `json:"code"`
+			Status string `json:"status"`
 		} `json:"auth"`
-		Command string `json:"command"`
-		Message string `json:"message"`
+		Command      string `json:"command"`
+		Delivered    bool   `json:"delivered"`
+		NeedsConfirm bool   `json:"needs_confirm"`
+		ConfirmCode  string `json:"confirm_code"`
+		Message      string `json:"message"`
 	}
 	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/relay/auth", map[string]any{
 		"session_key":    key,
@@ -380,8 +391,49 @@ func runRelayAuth(args []string) error {
 	}
 	if resp.Message != "" {
 		fmt.Println("[Kitestring]", resp.Message)
+	} else if resp.NeedsConfirm {
+		fmt.Printf("[Kitestring] 换班指令 %s 已触发防打断保护并转入网页「待处理」（%s）待用户确认。\n", resp.Auth.Code, resp.ConfirmCode)
 	} else {
-		fmt.Printf("[Kitestring] 已签发换班授权 %s：%s\n", resp.Auth.Code, resp.Command)
+		fmt.Printf("[Kitestring] 已下发换班指令 %s：%s\n", resp.Auth.Code, resp.Command)
+	}
+	return nil
+}
+
+func runRelayDefer(args []string) error {
+	fs := flag.NewFlagSet("relay defer", flag.ContinueOnError)
+	session := fs.String("session", "", "当前会话键；默认自动识别当前对话")
+	auth := fs.String("auth", "", "要延后的换班指令编号（如 RA-1）；留空自动匹配本会话最新待执行指令")
+	reason := fs.String("reason", "", "延后理由（必填，如正在执行长任务构建）")
+	if err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	r := strings.TrimSpace(*reason)
+	if r == "" {
+		return fmt.Errorf("用法：ks relay defer [--auth RA-x] --reason <延后理由>")
+	}
+	key := resolveRelaySession(*session)
+	if key == "" {
+		return fmt.Errorf("认不出当前会话：请在对话里运行或用 --session tool:id 指定")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var resp struct {
+		Auth struct {
+			Code string `json:"code"`
+		} `json:"auth"`
+		Message string `json:"message"`
+	}
+	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/relay/defer", map[string]any{
+		"session_key": key,
+		"auth":        strings.TrimSpace(*auth),
+		"reason":      r,
+	}, &resp); err != nil {
+		return err
+	}
+	if resp.Message != "" {
+		fmt.Println("[Kitestring]", resp.Message)
+	} else {
+		fmt.Printf("[Kitestring] 已延后换班指令 %s。\n", resp.Auth.Code)
 	}
 	return nil
 }

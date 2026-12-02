@@ -1027,6 +1027,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.applyStatusRequest(ctx, d)                             // 批准改状态申请 → 纸鸢改状态（R-188）
 				h.applyAssetBaseline(ctx, d)                             // 申请标为已在用：批准 → 整批通过，拒绝 → 普通待审（R-393）
 				h.afterSecretRequest(ctx, d, answerNote(d.Answer, "拒绝")) // 拒绝凭据申请 → 没填过值的凭据删除（R-295）
+				h.applyRelayConfirm(ctx, d)                              // 防打断换班确认 / 超时兜底确认（R-438 / D-5932）
 				h.watchDecisionAnswered(ctx, d, "")                      // 关联决策被作答，告诉订阅了这条需求的会话（R-249 P4）
 				out.Body.Decisions = append(out.Body.Decisions, d)
 				if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
@@ -1075,7 +1076,8 @@ func (h *Hub) registerWeb(api huma.API) {
 	decisionAction("close-decision", "close", func(ctx context.Context, ref string, b map[string]string) (store.Decision, error) {
 		d, err := h.store.CloseDecision(ctx, ref, b["reason"], b["replaced_by"])
 		if err == nil {
-			h.afterSecretRequest(ctx, d, "") // 关闭凭据申请：没填过值的凭据随之删除（R-295）
+			h.afterSecretRequest(ctx, d, "")      // 关闭凭据申请：没填过值的凭据随之删除（R-295）
+			h.afterRelayConfirmClose(ctx, d, b["reason"]) // 关闭防打断换班确认 → 同步取消待确认换班指令（R-438）
 		}
 		return d, err
 	})

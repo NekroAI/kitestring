@@ -490,8 +490,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 由主调度签发同项目会话的卡边界换班授权单（RA-x，R-437 / R-438 共用） */
+        /** 由主调度向同项目在线会话（含轻接入与无身份）下发带授权的换班指令（RA-x，R-437 / R-438 共用） */
         post: operations["agent-relay-auth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/relay/defer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 目标会话正在执行长任务时延后换班指令并立即告知发起方（R-438） */
+        post: operations["agent-relay-defer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1531,7 +1548,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 按编号（H-x）读取定向换班交接单详情（R-426） */
+        /** 按编号（H-x 或 RA-x）读取定向换班交接单或统一换班/交接/停下指令详情（R-426 / R-438） */
         get: operations["get-comms-relay"];
         put?: never;
         post?: never;
@@ -3503,9 +3520,9 @@ export interface components {
             work?: string;
         };
         "Agent-relay-authRequest": {
-            /** @description 是否授权 --fresh 干净换班（默认 true） */
+            /** @description 是否授权 --fresh 干净换班（默认 true）；false 表示普通换班 */
             fresh?: boolean;
-            /** @description 授权换班的理由（如 R-437 验收通过） */
+            /** @description 换班指令理由（如 R-437 验收通过） */
             reason?: string;
             /** @description 发起授权的主调度会话键 */
             session_key: string;
@@ -3515,9 +3532,17 @@ export interface components {
             task?: string;
             /**
              * Format: int64
-             * @description 授权有效分钟数，默认 30 分钟
+             * @description 指令/授权有效分钟数，默认 30 分钟；超时未执行将回报主调度或进待处理
              */
             ttl_minutes?: number;
+        };
+        "Agent-relay-deferRequest": {
+            /** @description 换班指令编号（RA-x）；留空时自动匹配本会话最新一条待执行换班指令 */
+            auth?: string;
+            /** @description 延后执行的理由（如正在执行长任务构建/迁移） */
+            reason: string;
+            /** @description 目标会话键 */
+            session_key: string;
         };
         "Agent-relay-exemptRequest": {
             /** @description 为真时取消长任务豁免 */
@@ -5147,20 +5172,22 @@ export interface components {
         CommsRelay: {
             /** @description 口头约定 */
             agreements?: string;
-            /** @description 卡边界换班授权单号（RA-x） */
+            /** @description 换班指令 / 授权单号（RA-x） */
             auth_code?: string;
-            /** @description 换班授权理由 */
+            /** @description 换班指令理由 */
             auth_reason?: string;
-            /** @description 换班授权发起人身份（pm / user） */
+            /** @description 换班指令发起人身份（pm / user） */
             auth_role?: string;
-            /** @description 换班授权发起人（会话名或「你」） */
+            /** @description 换班指令发起人（会话名或「你」） */
             authorized_by?: string;
             /** @description 注意事项 */
             caveats?: string;
-            /** @description 定向交接单编号（H-x） */
+            /** @description 定向交接单编号（H-x）或统一指令编号（RA-x） */
             code: string;
             /** Format: date-time */
             completed_at?: string;
+            /** @description 关联的网页待处理决策编号（D-x：防打断确认或超时兜底） */
+            confirm_code?: string;
             /**
              * Format: int64
              * @description 上下文窗口上限（未知时为 0）
@@ -5173,14 +5200,28 @@ export interface components {
             context_tokens: number;
             /** Format: date-time */
             created_at: string;
+            /** @description 目标会话延后执行换班指令的理由（R-438） */
+            defer_reason?: string;
+            /**
+             * Format: date-time
+             * @description 目标会话延后执行的时间
+             */
+            deferred_at?: string;
+            /**
+             * @description 记录类别：handoff 定向交接单 / relay 换班指令 / role_handoff 交接指令 / stop 停下指令
+             * @enum {string}
+             */
+            directive_kind?: "handoff" | "relay" | "role_handoff" | "stop";
             /** @description 做到一半的事 */
             doing?: string;
             /** Format: date-time */
             expires_at?: string;
             /** @description 是否为 --fresh 干净换班（无文字总结，仅带身份、结构化状态与新任务） */
             fresh?: boolean;
-            /** @description 原会话（交出方） */
+            /** @description 原会话（交出方 / 指令目标会话） */
             from: components["schemas"]["CommsPeer"];
+            /** @description 指令发起会话键（主调度发起时填写） */
+            issuer_key?: string;
             /**
              * Format: date-time
              * @description 随交接单过户的锁定在线截止时间
@@ -5189,11 +5230,13 @@ export interface components {
             /** @description 是否需要提示「请勿关闭原终端窗口」（Antigravity 后台接力） */
             keep_window_tip?: boolean;
             project_id: string;
-            /** @description 交班原因（如 context_warn / context_advise / context_limit / card_boundary / manual） */
+            /** @description 交班原因（如 context_warn / context_advise / context_limit / card_boundary / authorized / manual） */
             reason?: string;
+            /** @description 防打断确认被拒绝时的附言 */
+            reject_reason?: string;
             /**
              * Format: int64
-             * @description 同一协作链的交班序号（#1 / #2 …）
+             * @description 同一协作链的交班序号（#1 / #2 …）；指令未生成交接单时为 0
              */
             relay_seq: number;
             /** @description 随交接单过户的关联需求编号 */
@@ -5205,12 +5248,14 @@ export interface components {
             /** @description 拉起方式：auto 自动拉起 / manual 手动接力 */
             spawn_mode?: string;
             /**
-             * @description pending 待接班 / completed 已接班 / expired 已超时 / canceled 已取消
+             * @description 交班或指令状态
              * @enum {string}
              */
-            status: "pending" | "completed" | "expired" | "canceled";
+            status: "pending" | "completed" | "expired" | "canceled" | "confirm_pending" | "active" | "deferred" | "rejected" | "revoked";
             /** @description 干净换班附带的新任务 */
             task?: string;
+            /** @description 超时未执行后的兜底落点：pm_notified 已回报主调度 / user_inbox 已转入用户待处理 */
+            timeout_outcome?: string;
             /** @description 新会话（接班方） */
             to?: components["schemas"]["CommsPeer"];
             /** @description 接班新会话的完整对话 ID */
@@ -5463,7 +5508,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout";
             /** @description 改状态申请（R-188）：申请改成的状态 */
             request_to?: string;
             requirement_code?: string;
@@ -5584,7 +5629,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout";
             /** @description 改状态申请（R-188）：申请改成的状态 */
             request_to?: string;
             requirement_code?: string;
@@ -7249,9 +7294,13 @@ export interface components {
         };
         RelayAuth: {
             code: string;
+            confirm_decision_id?: string;
             /** Format: date-time */
             created_at: string;
             decision_id?: string;
+            defer_reason?: string;
+            /** Format: date-time */
+            deferred_at?: string;
             /** Format: date-time */
             expires_at: string;
             fresh: boolean;
@@ -7261,12 +7310,19 @@ export interface components {
             issuer_kind: "pm" | "user";
             issuer_role?: string;
             issuer_session?: string;
+            /** @enum {string} */
+            kind?: "relay" | "handoff" | "stop";
             project_id: string;
             reason?: string;
+            reject_reason?: string;
             /** @enum {string} */
-            status: "active" | "used" | "expired" | "revoked";
+            status: "confirm_pending" | "active" | "deferred" | "used" | "expired" | "rejected" | "revoked";
             target_session: string;
             task?: string;
+            timeout_decision_id?: string;
+            /** Format: date-time */
+            timeout_notified_at?: string;
+            timeout_outcome?: string;
             /** Format: date-time */
             used_at?: string;
         };
@@ -7274,7 +7330,13 @@ export interface components {
             auth: components["schemas"]["RelayAuth"];
             /** @description 供目标会话执行的换班命令 */
             command: string;
+            /** @description 防打断保护生成的待确认决策编号（D-x） */
+            confirm_code?: string;
+            /** @description 是否已通过下行通道立即下发给目标会话 */
+            delivered?: boolean;
             message: string;
+            /** @description 目标会话近 10 分钟内有用户亲手输入，已转入网页「待处理」待确认 */
+            needs_confirm?: boolean;
         };
         RelayCreateInBody: {
             /** @description 口头约定：对话里交代、尚未落成记录的约定 */
@@ -7319,6 +7381,10 @@ export interface components {
             takeover_cmd: string;
             /** @description 供 RelayDriver 投递给新会话的接班首条 prompt */
             takeover_prompt: string;
+        };
+        RelayDeferOutBody: {
+            auth: components["schemas"]["RelayAuth"];
+            message: string;
         };
         RelayExemptOutBody: {
             /** @description 长任务豁免批准人 */
@@ -8205,6 +8271,8 @@ export interface components {
             last_tool: string;
             /** Format: date-time */
             last_tool_at?: string;
+            /** Format: date-time */
+            last_user_input_at?: string;
             launcher?: string;
             model: string;
             name: string;
@@ -10843,6 +10911,39 @@ export interface operations {
             };
         };
     };
+    "agent-relay-defer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-relay-deferRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayDeferOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "agent-relay-exempt": {
         parameters: {
             query?: never;
@@ -13011,7 +13112,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 交接单编号（如 H-1）或 ID */
+                /** @description 交接单编号（如 H-1）、指令编号（如 RA-1）或 ID */
                 code: string;
             };
             cookie?: never;

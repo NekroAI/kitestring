@@ -76,6 +76,12 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestStatus {
 		return statusRequestWhat(d)
 	}
+	if d.RequestKind == store.RequestRelayConfirm {
+		return "这条换班指令"
+	}
+	if d.RequestKind == store.RequestRelayTimeout {
+		return "重新下发换班指令"
+	}
 	return "这个请求"
 }
 
@@ -91,6 +97,12 @@ func requestText(d store.Decision) string {
 	}
 	if d.RequestKind == store.RequestSecret {
 		return secretRequestText(d)
+	}
+	if d.RequestKind == store.RequestRelayConfirm {
+		return relayConfirmRequestText(d)
+	}
+	if d.RequestKind == store.RequestRelayTimeout {
+		return relayTimeoutRequestText(d)
 	}
 	what := requestWhat(d)
 	devs := d.RequestKind == store.RequestDevs

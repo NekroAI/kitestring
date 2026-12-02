@@ -26,6 +26,25 @@ var (
 // SourceAuto 标记由 agent 自动注入（非用户输入）的 UserPromptSubmit。
 const SourceAuto = "auto"
 
+// SourceRelay 标记由 ks relay 自动拉起新会话时投递的首轮接班 prompt（非用户亲手输入，R-438 / D-5932）。
+const SourceRelay = "relay"
+
+// relaySpawnPromptRe 匹配 ks relay 自动拉起新会话时由 buildRelayTakeoverPrompt 生成的首轮接班 prompt。
+var relaySpawnPromptRe = regexp.MustCompile(`^你是「[^」]+」的(?:干净)?接班会话（定向交接单 H-\d+`)
+
+// IsRelaySpawnPrompt 判断一条 prompt 是否为 ks relay 自动拉起新会话时投递的首轮接班提示词（非用户亲手输入）。
+func IsRelaySpawnPrompt(p string) bool {
+	s := strings.TrimSpace(p)
+	if s == "" {
+		return false
+	}
+	if relaySpawnPromptRe.MatchString(s) {
+		return true
+	}
+	cleaned, _ := CleanPrompt(s)
+	return relaySpawnPromptRe.MatchString(strings.TrimSpace(cleaned))
+}
+
 // 自动注入消息的来源（R-287），记在 UserPromptSubmit 的 Event.Wake 上：
 // WakeBg 后台命令结束、监视有输出；WakeAgent 子任务交回结果；WakeOutput 终端 ! 命令 / 斜杠命令的输出。
 // 「纸鸢送达」「待命到时」不在这里判：ks wait 本身也是后台命令，要靠 KsWaitEnd 记录（Hub 拼轮时判）。

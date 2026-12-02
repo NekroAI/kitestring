@@ -3,6 +3,7 @@ package protocol
 
 import (
 	"crypto/rand"
+	"strings"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -178,6 +179,17 @@ type Decision struct {
 
 // StopQuestion 是停下提醒（R-291）的标题：kind = role。会话运行中时，daemon 在它这一轮结束（Stop）时拦下结束并送达这条提醒。
 const StopQuestion = "用户请你停下"
+
+// RelayDirectiveQuestion 是带授权换班指令（R-438）的下行标题前缀：kind = role。
+// 待命会话经 ks wait 唤醒；运行中的会话由 daemon 在 Stop hook 拦截提示并喂入换班指引（不提前置 stopped_at / offline_at）。
+const RelayDirectiveQuestion = "换班指令"
+
+// IsRelayDirectiveQuestion 判断一条 KindRole 下行记录是否为换班指令（含 R-437 网页发起兼容前缀）。
+func IsRelayDirectiveQuestion(q string) bool {
+	return q == RelayDirectiveQuestion ||
+		strings.HasPrefix(q, RelayDirectiveQuestion+" ") ||
+		strings.HasPrefix(q, "用户发起了换班授权 ")
+}
 
 // File 是随决策下行的附件（图片或录屏）引用；daemon 下载到本地后在送达文字里给出路径。
 type File struct {

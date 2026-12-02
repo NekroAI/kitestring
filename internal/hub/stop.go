@@ -122,11 +122,31 @@ func (h *Hub) stopSession(ctx context.Context, x store.Session, tellTeam bool) e
 	if x.AvailabilityAt(now) == store.AvailOnline {
 		offlineNow, _ = h.store.SetOffline(ctx, x.Key, &now)
 	}
+	// R-244 / R-438 统一指令留痕：停下指令写入共用 relay_auths 记录，供通讯页与会话详情统一展示
+	dirStatus := store.RelayAuthActive
+	if offlineNow {
+		dirStatus = store.RelayAuthUsed
+	}
+	if _, aerr := h.store.CreateRelayAuth(ctx, store.RelayAuth{
+		Kind:          store.RelayDirectiveStop,
+		ProjectID:     x.ProjectID,
+		TargetSession: x.Key,
+		IssuerKind:    "user",
+		IssuerRole:    "user",
+		Fresh:         false,
+		Reason:        "让会话停下",
+		DecisionID:    d.ID,
+		Status:        dirStatus,
+		ExpiresAt:     now.UTC().Add(24 * time.Hour),
+	}, now.UTC()); aerr != nil {
+		h.log.Warn("记录停下统一指令失败", "session", x.Key, "err", aerr)
+	}
 	h.pushRoles(ctx, x.DeviceID)
 	h.pushKeepOnline(ctx, x.DeviceID)
 	h.pushRelayExempt(ctx, x.DeviceID)
 	h.decisionsChanged(ctx, d)
 	h.sessionChanged(x.Key)
+	h.broker.publish("comms")
 	if tellTeam && roles.Member(x.Role) && x.ProjectID != "" {
 		to := h.liveRoleExcept(ctx, x.ProjectID, roles.PM, x.Key)
 		if x.Role == roles.PM {
@@ -229,9 +249,10 @@ func (h *Hub) stoppedOffline(ctx context.Context, x store.Session) {
 		return
 	}
 	h.log.Info("会话停下后下线", "session", x.Key)
+	_ = h.store.MarkStopDirectivesDone(ctx, x.Key, now.UTC())
 	h.pushDecisions(ctx, x.DeviceID) // 之后只排队：撤下还没送达的其他消息
 	h.sessionChanged(x.Key)
-	h.broker.publish("sessions")
+	h.broker.publish("sessions", "comms")
 	if x.ProjectID != "" && x.Role != roles.PM {
 		h.syncPMIdleWait(ctx, x.ProjectID, now)
 	}

@@ -91,7 +91,7 @@
     "decision.reassign", "decision.closeIt", "decision.resend", "decision.useRecommendation", "decision.pointNote", "decision.pointNoteFold",
     "orphans.stop", "orphans.confirmOk", "orphans.forceOk", "orphans.ignoreAct", "orphans.unignore",
     "desk.replySend", "desk.review", "desk.decide", "desk.view", "desk.handle", "desk.reply",
-    "menu.openSession", "menu.openReq", "menu.openPlan", "menu.markDone", "menu.markStopped", "menu.undoDone", "menu.copyResume", "menu.copySessionId", "menu.handoff", "stop.action", "stop.all", "keepOnline.action", "keepOnline.clear", "relayExempt.action", "relayExempt.clear", "freshRelay.action",
+    "menu.openSession", "menu.openReq", "menu.openPlan", "menu.markDone", "menu.markStopped", "menu.undoDone", "menu.copyResume", "menu.copySessionId", "menu.handoff", "stop.action", "stop.all", "keepOnline.action", "keepOnline.clear", "relayExempt.action", "relayExempt.clear", "freshRelay.action", "freshRelay.submit",
     "menu.status", "menu.priority", "menu.copyCode", "menu.copyLink", "ask.open", "ask.prev", "ask.next", "ask.openSession", "session.give", "session.message",
     "turns.give", "turns.send", "orphans.ignore", "handoff.copyCmd", "brief.reportOpen", "away.start", "away.confirm", "away.end", "morning.withdraw",
     "share.create", "share.menu", "share.enable", "share.revoke", "share.revokeOk", "share.preview", "share.copyLink", "share.revokeLink", "share.restoreLink",

@@ -161,3 +161,26 @@ test('通讯页按无身份筛选不误命中 pending 交班单（R-427）', () 
   assert.equal(matchesRelay(pendingNoRole, { ...baseFilter, role: 'none' }), true)
   assert.equal(matchesRelay(completedToNoRole, { ...baseFilter, role: 'none' }), true)
 })
+
+test('通讯页统一换班/停下指令筛选与搜索命中发起人、理由、延后理由与确认单（R-438）', () => {
+  const baseFilter: CommsFilter = { kind: 'all', unsent: false, q: '' }
+  const directive: CommsRelayLike = {
+    code: 'RA-8',
+    directive_kind: 'relay',
+    status: 'deferred',
+    from: { key: 'agy:lite-1', role: 'lite', title: '前端轻接入' },
+    issuer_key: 'agy:pm-1',
+    authorized_by: '项目主调度',
+    auth_reason: 'R-437 验收通过切干净会话',
+    defer_reason: '正在跑端到端构建',
+    confirm_code: 'D-901',
+    created_at: '2026-12-02T10:30:00Z',
+  }
+  assert.equal(matchesRelay(directive, { ...baseFilter, kind: 'relay' }), true)
+  assert.equal(matchesRelay(directive, { ...baseFilter, session: 'agy:pm-1' }), true)
+  assert.equal(matchesRelay(directive, { ...baseFilter, session: 'agy:lite-1' }), true)
+  assert.equal(matchesRelay(directive, { ...baseFilter, q: '项目主调度' }), true)
+  assert.equal(matchesRelay(directive, { ...baseFilter, q: '验收通过' }), true)
+  assert.equal(matchesRelay(directive, { ...baseFilter, q: '端到端构建' }), true)
+  assert.equal(matchesRelay(directive, { ...baseFilter, q: 'D-901' }), true)
+})
