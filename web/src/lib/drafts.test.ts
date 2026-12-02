@@ -107,14 +107,20 @@ test('编辑已有内容：只清文字；文字已空时清空隐藏', () => {
   assert.equal(clearPlan({ text: '' }, true, { text: '' }).can, false)
 })
 
-test('决策卡清空：只清附言、附件和理由，保留已选的选项', () => {
-  const v = { choice: 1, picks: [0, 2], noteOpen: true, note: '附言', files: [{ id: 'f1' }], reason: '不选推荐的理由' }
+test('决策卡清空：只清附言、逐点附言、附件和理由，保留已选的选项', () => {
+  const v = { choice: 1, picks: [0, 2], pointNotes: ['', '第 2 点补充'], noteOpen: true, note: '附言', files: [{ id: 'f1' }], reason: '不选推荐的理由' }
   const p = clearPlan(v, true, DEC_CLEAR)
   assert.equal(p.can, true)
   assert.equal(p.files, true)
-  assert.deepEqual(p.next, { choice: 1, picks: [0, 2], noteOpen: true, note: '', files: [], reason: '' })
-  // 只选了选项、没写附言：没有可清的，清空隐藏（不会把选项清掉）
-  assert.equal(clearPlan({ choice: 0, note: '' }, true, DEC_CLEAR).can, false)
+  assert.deepEqual(p.next, { choice: 1, picks: [0, 2], pointNotes: [], noteOpen: true, note: '', files: [], reason: '' })
+  // 只选了选项、没写附言和逐点附言：没有可清的，清空隐藏（不会把选项清掉）
+  assert.equal(clearPlan({ choice: 0, note: '', pointNotes: ['', '  '] }, true, DEC_CLEAR).can, false)
+  // 只写了逐点附言时可清空，且清完后仍保留已选 picks
+  const p2 = clearPlan({ choice: null, picks: [0, 1], note: '', pointNotes: ['先试一周', ''] }, true, DEC_CLEAR)
+  assert.equal(p2.can, true)
+  assert.equal(p2.files, false)
+  assert.deepEqual(p2.next?.pointNotes, [])
   // 清完仍有选项，草稿还在（选项不丢）
   assert.equal(hasContent(p.next), true)
+  assert.equal(hasContent({ choice: null, note: '', pointNotes: ['', '   '] }), false)
 })

@@ -407,6 +407,16 @@
             "description": "硬规则核对（必填，R-210）：none = 核对过，不属于硬规则；填 product / design / semantics / permission / gate / irreversible / acceptance 中的一类表示属于它，会被拒绝",
             "type": "string"
           },
+          "point_notes": {
+            "description": "要决策的点：逐点附言（R-433）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "reason": {
             "description": "为什么这样答、为什么不必等用户（必填）",
             "type": "string"
@@ -1364,7 +1374,7 @@
             "type": "boolean"
           },
           "points": {
-            "description": "要决策的点（R-112）：[{question, options:[{label, desc, recommended, image}]}]，用户逐点选择；不合法的点丢掉并在 block_warnings 里说明",
+            "description": "要决策的点（R-112、R-433）：[{question, desc?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；不合法的点丢掉并在 block_warnings 里说明",
             "items": {},
             "type": [
               "array",
@@ -4218,6 +4228,10 @@
             "$ref": "#/components/schemas/File",
             "description": "compare：改之后"
           },
+          "approval": {
+            "description": "options（要决策的点）：批准/拒绝型子点，自动生成「批准 / 拒绝」两项（R-433）",
+            "type": "boolean"
+          },
           "before": {
             "$ref": "#/components/schemas/File",
             "description": "compare：改之前"
@@ -5835,6 +5849,16 @@
           "plan_id": {
             "type": "string"
           },
+          "point_notes": {
+            "description": "多点决策的逐点附言（R-433）：与 points 索引对应，空串表示该点无附言",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "points": {
             "items": {
               "$ref": "#/components/schemas/Block"
@@ -6272,6 +6296,16 @@
           },
           "plan_id": {
             "type": "string"
+          },
+          "point_notes": {
+            "description": "多点决策的逐点附言（R-433）：与 points 索引对应，空串表示该点无附言",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "points": {
             "items": {
@@ -8499,6 +8533,14 @@
             "description": "metrics：数值",
             "type": "string"
           },
+          "verdict": {
+            "description": "options（批准型子点）：approved 批准 / rejected 拒绝（R-433）",
+            "enum": [
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          },
           "why": {
             "description": "checklist：一句依据",
             "type": "string"
@@ -8526,6 +8568,16 @@
           },
           "files": {
             "description": "附件 ID（图片、录屏或任意文件）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "point_notes": {
+            "description": "逐点附言（R-433）：与决策的 points 一一对应，空串表示该点无附言",
             "items": {
               "type": "string"
             },
@@ -9989,6 +10041,16 @@
           },
           "files": {
             "description": "附件 ID",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "point_notes": {
+            "description": "要决策的点：逐点附言（R-433）",
             "items": {
               "type": "string"
             },

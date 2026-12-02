@@ -54,3 +54,25 @@ func TestPromptWaitOn(t *testing.T) {
 		}
 	}
 }
+
+// R-433：全部角色提示词与轻接入决策帮助统一引导多点决策（points），消除「只问一件事 / 拆成单独决策」矛盾引导。
+func TestPromptPointsUnified(t *testing.T) {
+	for _, r := range []string{PM, Dev, Aide, Advisor, Reviewer} {
+		p := Prompt(r)
+		if !strings.Contains(p, "points") || !strings.Contains(p, "approval: true") {
+			t.Fatalf("%s 提示词应包含 points 与 approval: true 引导", r)
+		}
+		for _, bad := range []string{"每次只问一件事", "一次只问一件事", "只问一件事", "拆成单独的决策"} {
+			if strings.Contains(p, bad) {
+				t.Fatalf("%s 提示词不应再包含矛盾引导 %q", r, bad)
+			}
+		}
+	}
+	svc, ok := FindService("decision")
+	if !ok {
+		t.Fatal("应存在 decision 服务帮助")
+	}
+	if !strings.Contains(svc.Text, "--points") || !strings.Contains(svc.Text, `"approval":true`) || strings.Contains(svc.Text, "一次只问一件事") {
+		t.Fatalf("decision 服务帮助未统一 points 引导：\n%s", svc.Text)
+	}
+}

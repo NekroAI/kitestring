@@ -50,6 +50,7 @@ type decisionView struct {
 	Recommendation   string         `json:"recommendation"`
 	Points           []blocks.Block `json:"points"`
 	Choices          []int          `json:"choices"`
+	PointNotes       []string       `json:"point_notes"`
 	Answer           string         `json:"answer"`
 	AnswerReason     string         `json:"answer_reason"`
 	AnswerFiles      []fileView     `json:"answer_files"`
@@ -282,7 +283,14 @@ func (d decisionView) detail() string {
 			if title == "" {
 				title = fmt.Sprintf("分点 %d", pi+1)
 			}
-			fmt.Fprintf(&b, "  %d）%s\n", pi+1, title)
+			suffix := ""
+			if pt.Approval {
+				suffix = "［批准 / 拒绝］"
+			}
+			fmt.Fprintf(&b, "  %d）%s%s\n", pi+1, title, suffix)
+			if caption := strings.TrimSpace(pt.Caption); caption != "" {
+				fmt.Fprintf(&b, "     说明：%s\n", caption)
+			}
 			for oi, it := range pt.Items {
 				var flags []string
 				if oi == chosen {
@@ -300,6 +308,11 @@ func (d decisionView) detail() string {
 					desc = " — " + it.Desc
 				}
 				fmt.Fprintf(&b, "     - %s%s%s\n", it.Label, tag, desc)
+			}
+			if pi < len(d.PointNotes) {
+				if pn := strings.TrimSpace(d.PointNotes[pi]); pn != "" {
+					fmt.Fprintf(&b, "     附言：%s\n", pn)
+				}
 			}
 		}
 	}

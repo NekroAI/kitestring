@@ -787,6 +787,8 @@ export const zh = {
     asked: '提出决策',
     answer: '答复',
     proxy: '代答',
+    picked: '已选',
+    verdict: { approved: '已批准', rejected: '已拒绝' } as Record<string, string>,
     noted: '留言',
     revised: '退回修改',
     voided: (n: number) => `已作废的证据 ${n} 条`,
@@ -1881,6 +1883,9 @@ export const zh = {
     picked: '你选的',
     verdict: { approved: '你批准了', rejected: '你拒绝了' } as Record<string, string>,
     noteLabel: '附言',
+    pointNote: '补充说明',
+    pointNoteFold: '收起说明',
+    pointNotePlaceholder: '补充说明，选填',
     asker: {
       working: '处理中',
       delivered: '最近完成',

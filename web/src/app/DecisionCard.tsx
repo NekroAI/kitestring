@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowRightLeft, Check, ChevronRight, Keyboard, PenLine, RotateCcw, Sparkles, Timer } from 'lucide-react'
+import { ArrowRightLeft, ChevronRight, Keyboard, PenLine, RotateCcw, Sparkles, Timer } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Decision, Requirement, Session } from '../api/client'
 import { useRequirements, useSessions } from '../api/queries'
@@ -19,7 +19,8 @@ import { useActions, useBusy } from './actions'
 import { composeAnswer, decDraftKey, decKey, emptyDraft, useOutbox, type Draft } from './outbox'
 import { DraftHint, useDraft } from './draft'
 import { DEC_CLEAR } from '../lib/drafts'
-import { currentPicks, picksText, PlanSummary, Points } from './points'
+import { answerNote, hasStructuredPointsAnswer, normalizePointNotes, pickedOf } from '../lib/points'
+import { currentPicks, DecisionOutcome, picksText, PlanSummary, Points } from './points'
 import { useOpenReq, useOpenSession } from './nav'
 import { sessionTitle } from './SessionCard'
 import { targetItems } from './assign'
@@ -219,8 +220,10 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
     if (approval && !multi) return send([{ code: d.code, answer: composeAnswer({ ...draft, choice: 0 }, options), files, act: 'pass', scene }])
     if (!answer) return
     const act = approval ? 'pass' : 'answer'
-    if (multi) send([{ code: d.code, answer: draft.note.trim(), files, choices: picks, reason: reason || undefined, act, scene }])
-    else send([{ code: d.code, answer, files, reason: reason || undefined, act, scene }])
+    if (multi) {
+      const pointNotes = normalizePointNotes(d.points?.length ?? 0, draft.pointNotes)
+      send([{ code: d.code, answer: draft.note.trim(), files, choices: picks, pointNotes, reason: reason || undefined, act, scene }])
+    } else send([{ code: d.code, answer, files, reason: reason || undefined, act, scene }])
   }
   const back = () => {
     if (busyUpload()) return
@@ -268,7 +271,19 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
         {ctxOther.length > 0 && <Thumbs files={ctxOther} />}
         <ProtoList ps={d.prototypes} />
 
-        {multi && <Points d={d} picks={picks} onPick={(i, k) => setDraft(d.code, { picks: picks.map((c, j) => (j === i ? k : c)) })} />}
+        {multi && (
+          <Points
+            d={d}
+            picks={picks}
+            onPick={(i, k) => setDraft(d.code, { picks: picks.map((c, j) => (j === i ? k : c)) })}
+            pointNotes={draft.pointNotes}
+            onPointNote={(i, v) => {
+              const len = d.points?.length ?? 0
+              const next = Array.from({ length: len }, (_, j) => (j === i ? v : (draft.pointNotes?.[j] ?? '')))
+              setDraft(d.code, { pointNotes: next.some((s) => s !== '') ? next : [] })
+            }}
+          />
+        )}
 
         {options.length > 0 && visual && (
           <div className="grid grid-cols-1 gap-2.5 @md:grid-cols-2" role="radiogroup">
@@ -534,6 +549,39 @@ export function AnswerBlock({ d }: { d: Decision }) {
   )
 }
 
+// PointsAnswerSummary：结构化多点决策在 DecisionRow / DecisionPeek 中的整条结论与附言（逐点选项与逐点附言已由 DecisionOutcome 展示）。
+function PointsAnswerSummary({ d }: { d: Decision }) {
+  const ok = d.status !== 'closed' ? approvedOf(d) : undefined
+  const note = answerNote(d)
+  if (ok === undefined && !note && !d.answer_reason && !d.answer_files?.length) return null
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-surface-2 px-3 py-2.5">
+      {ok !== undefined && (
+        <div>
+          <Badge tone={ok ? 'run' : 'danger'}>{t.decision.verdict[ok ? 'approved' : 'rejected']}</Badge>
+        </div>
+      )}
+      {note && (
+        <div>
+          <div className="text-xs font-medium text-fg-3">{t.decision.noteLabel}</div>
+          <div className="mt-0.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-fg">
+            <Linkify text={note} />
+          </div>
+        </div>
+      )}
+      {d.answer_reason && (
+        <div>
+          <div className="text-xs font-medium text-fg-3">{t.decision.reasonLabel}</div>
+          <div className="mt-0.5 text-sm leading-relaxed break-words text-fg-2">
+            <Linkify text={d.answer_reason} />
+          </div>
+        </div>
+      )}
+      <Thumbs files={d.answer_files} size="sm" />
+    </div>
+  )
+}
+
 // DecisionRow：决策记录里的一行，点击展开。
 export function DecisionRow({ d }: { d: Decision }) {
   const now = useNow()
@@ -541,6 +589,7 @@ export function DecisionRow({ d }: { d: Decision }) {
   const [open, setOpen] = useState(false)
   const tone = d.status === 'delivered' ? 'run' : d.status === 'answered' ? 'reply' : d.status === 'pending' ? 'wait' : 'neutral'
   const when = d.status === 'delivered' ? t.decision.deliveredAt(relTime(d.delivered_at, now)) : d.status === 'answered' ? t.decision.answeredAt(relTime(d.answered_at, now)) : relTime(d.created_at, now)
+  const structuredPts = hasStructuredPointsAnswer(d)
   return (
     <div className="border-b border-line last:border-0">
       <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left hover:bg-hover/60">
@@ -563,7 +612,8 @@ export function DecisionRow({ d }: { d: Decision }) {
           {titleOf(d) !== d.question && <p className="text-sm text-fg-2">{d.question}</p>}
           {d.context && <Context text={d.context} />}
           <BlockList blocks={d.blocks} />
-          {d.proxy_by ? <ProxyNote d={d} /> : d.answer && <AnswerBlock d={d} />}
+          {!!d.points?.length && <DecisionOutcome d={d} />}
+          {d.proxy_by ? <ProxyNote d={d} /> : structuredPts ? <PointsAnswerSummary d={d} /> : d.answer && <AnswerBlock d={d} />}
           {d.kind === 'decision' && <DecisionChain code={d.code} />}
           <div className="flex items-center justify-between text-xs text-fg-3">
             <span>{when}</span>
@@ -579,74 +629,7 @@ export function DecisionRow({ d }: { d: Decision }) {
   )
 }
 
-// pickedOf：你选的是哪几个选项。批准类读结论字段 verdict（R-239）；选项类用 choices，没有时按答复开头的选项文字认（答复就是所选选项的原文）
-function pickedOf(d: Decision): Set<number> {
-  const opts = d.options ?? []
-  const ans = (d.answer || '').trim()
-  const byAns = opts.findIndex((o) => !!o.trim() && ans.startsWith(o.trim()))
-  const ok = approvedOf(d)
-  return new Set(d.approval ? (ok === undefined ? [] : [ok ? 0 : 1]) : d.choices?.length ? d.choices : byAns >= 0 ? [byAns] : [])
-}
-
-// answerNote：答复里除去所选选项之外你另写的话（附言）。多点决策的答复是「按以下选择：…\n附言：…」，选项类是「选项；附言」。
-export function answerNote(d: Decision): string {
-  const ans = (d.answer || '').trim()
-  if (!ans) return ''
-  if (d.points?.length) {
-    if (/^(批准，)?按以下选择：/.test(ans)) {
-      const i = ans.indexOf('\n附言：')
-      return i >= 0 ? ans.slice(i + 4).trim() : ''
-    }
-    return ans.replace(/^(批准|拒绝)[：:]?/, '').trim()
-  }
-  const opts = d.options ?? []
-  const hit = [...pickedOf(d)].map((i) => opts[i]?.trim() ?? '').find((o) => o && ans.startsWith(o))
-  if (hit) return ans.slice(hit.length).replace(/^[；;：:，,\s]+/, '').trim()
-  return ans
-}
-
-// DecisionOutcome（R-241）：答完的决策当时的选项和你选的那个（标出推荐）。多点决策逐点列；批准类不列「批准 / 拒绝」两个按钮，结论写在头上。
-export function DecisionOutcome({ d }: { d: Decision }) {
-  const pts = d.points ?? []
-  if (pts.length) {
-    const ch = d.choices ?? []
-    return (
-      <ol className="space-y-2">
-        {pts.map((p, i) => (
-          <li key={p.id || i} className="space-y-1">
-            <p className="text-[13px] leading-snug break-words text-fg-2">
-              <span className="mr-1 text-fg-3 tabular">{i + 1}.</span>
-              <Linkify text={p.title ?? ''} />
-            </p>
-            <OptionRows labels={(p.items ?? []).map((o) => o.label ?? '')} picked={new Set(ch[i] != null && ch[i] >= 0 ? [ch[i]] : [])} rec={(p.items ?? []).findIndex((o) => o.recommended)} />
-          </li>
-        ))}
-      </ol>
-    )
-  }
-  if (d.approval || !(d.options ?? []).length) return null
-  return <OptionRows labels={d.options ?? []} picked={pickedOf(d)} rec={recOf(d)} />
-}
-
-function OptionRows({ labels, picked, rec }: { labels: string[]; picked: Set<number>; rec: number }) {
-  return (
-    <ul className="space-y-1">
-      {labels.map((o, i) => {
-        const on = picked.has(i)
-        return (
-          <li key={i} className={cx('flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[13px] leading-relaxed', on ? 'border-accent/50 bg-accent-soft/50 text-fg' : 'border-line/70 text-fg-3')}>
-            <span className={cx('mt-[3px] flex size-3.5 shrink-0 items-center justify-center rounded-full border', on ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong')}>{on && <Check className="size-2.5" strokeWidth={3} />}</span>
-            <span className="min-w-0 flex-1 break-words">
-              <Linkify text={o} />
-            </span>
-            {on && <span className="shrink-0 text-xs font-medium text-accent">{t.decision.picked}</span>}
-            {i === rec && <Badge tone="neutral">{t.decision.recommended}</Badge>}
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
+export { answerNote, DecisionOutcome }
 
 // DecisionPeek：只读决策详情——用于引用预览纸（R-196）与历史决策抽屉（R-432）。
 // 展示完整问答、提问方、背景与附件 / 原型、表达块、多点选择 / 选项、代答记录、作废 / 关闭说明与后果链。
@@ -665,7 +648,7 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
   const stamp = d.answered_at || d.created_at
   const statusReq = isStatusReq(d)
   const askerKey = d.origin_session || d.session_key || ''
-
+  const structuredPts = hasStructuredPointsAnswer(d)
   return (
     <div className="space-y-3.5">
       <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3">
@@ -729,7 +712,6 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
       )}
 
       <BlockList blocks={d.blocks} />
-
       {!!ctxImgs.length && (
         <div className={cx('grid gap-2.5', ctxImgs.length > 1 && 'grid-cols-2')}>
           {ctxImgs.map((f) => (
@@ -788,7 +770,6 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
           <Linkify text={d.recommendation} />
         </p>
       )}
-
       {d.status === 'closed' && d.close_reason && (
         <div className="rounded-xl border border-line bg-sunken/70 px-3 py-2.5 text-sm leading-relaxed text-fg-2">
           <span className="mr-1.5 text-xs font-medium text-fg-3">{t.timeline.withdrawnReason}</span>
@@ -798,6 +779,8 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
 
       {d.proxy_by ? (
         <ProxyNote d={d} />
+      ) : structuredPts && !d.voided ? (
+        <PointsAnswerSummary d={d} />
       ) : d.answer && !d.voided ? (
         <AnswerBlock d={d} />
       ) : d.status === 'pending' ? (
@@ -811,7 +794,6 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
           <p className="text-[13px] text-fg-3">{t.peek.pending}</p>
         )
       ) : null}
-
       {d.kind === 'decision' && <DecisionChain code={d.code} />}
 
       {inDrawer && (d.delivered_at || d.answered_at) && (

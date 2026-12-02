@@ -450,13 +450,14 @@ type decisionOut struct {
 type answersIn struct {
 	Body struct {
 		Answers []struct {
-			Ref     string   `json:"ref"`
-			Answer  string   `json:"answer" doc:"答复；有要决策的点（points）时是附言，可空"`
-			Files   []string `json:"files,omitempty" doc:"附件 ID（图片、录屏或任意文件）"`
-			Choices []int    `json:"choices,omitempty" doc:"逐点的选择（R-112）：与决策的 points 一一对应，填选项序号"`
-			Reject  bool     `json:"reject,omitempty" doc:"批准类的多点决策：拒绝（此时不要求逐点选择）"`
-			Reason  string   `json:"reason,omitempty" doc:"可选的一句话理由（R-157）：没选推荐项时说为什么；会随答复送给提问的 Agent，并记在决策上"`
-			Verdict string   `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：用户点的是批准还是拒绝（R-239），存成字段，放行检查和界面只读它"`
+			Ref        string   `json:"ref"`
+			Answer     string   `json:"answer" doc:"答复；有要决策的点（points）时是附言，可空"`
+			Files      []string `json:"files,omitempty" doc:"附件 ID（图片、录屏或任意文件）"`
+			Choices    []int    `json:"choices,omitempty" doc:"逐点的选择（R-112）：与决策的 points 一一对应，填选项序号"`
+			PointNotes []string `json:"point_notes,omitempty" doc:"逐点附言（R-433）：与决策的 points 一一对应，空串表示该点无附言"`
+			Reject     bool     `json:"reject,omitempty" doc:"批准类的多点决策：拒绝（此时不要求逐点选择）"`
+			Reason     string   `json:"reason,omitempty" doc:"可选的一句话理由（R-157）：没选推荐项时说为什么；会随答复送给提问的 Agent，并记在决策上"`
+			Verdict    string   `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：用户点的是批准还是拒绝（R-239），存成字段，放行检查和界面只读它"`
 		} `json:"answers" minItems:"1"`
 	}
 }
@@ -980,7 +981,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				if err != nil {
 					return nil, err
 				}
-				answer, choices := a.Answer, []int(nil)
+				answer, choices, pointNotes := a.Answer, []int(nil), []string(nil)
 				d0, err := h.store.GetDecision(ctx, a.Ref)
 				if err != nil {
 					return nil, apiErr(err)
@@ -997,15 +998,18 @@ func (h *Hub) registerWeb(api huma.API) {
 					continue
 				}
 				if len(a.Choices) > 0 || a.Reject {
-					// 多点决策：hub 把逐点的选择拼成答复，注入给 Agent 的内容不依赖网页怎么写
+					// 多点决策：hub 把逐点的选择与逐点附言拼成答复，注入给 Agent 的内容不依赖网页怎么写
 					if len(d0.Points) > 0 {
-						if answer, err = pointsAnswer(d0, a.Choices, a.Answer, a.Reject); err != nil {
+						if answer, err = pointsAnswer(d0, a.Choices, a.PointNotes, a.Answer, a.Reject); err != nil {
 							return nil, huma.Error400BadRequest(err.Error())
 						}
-						choices = a.Choices
+						if !a.Reject {
+							choices = a.Choices
+							pointNotes = a.PointNotes
+						}
 					}
 				}
-				d, err := h.store.AnswerDecisionPoints(ctx, a.Ref, answer, files, choices, a.Reason, answerVerdict(a.Verdict, a.Reject))
+				d, err := h.store.AnswerDecisionPoints(ctx, a.Ref, answer, files, choices, pointNotes, a.Reason, answerVerdict(a.Verdict, a.Reject))
 				if err != nil {
 					return nil, apiErr(err)
 				}
@@ -1317,7 +1321,7 @@ type agentDecisionIn struct {
 		Prototypes        []string   `json:"prototypes,omitempty" doc:"问题附带的可交互原型 ID（R-197），先传到 /api/agent/prototypes"`
 		OptionPrototypes  []string   `json:"option_prototypes,omitempty" doc:"每个选项的可交互原型 ID（与 options 一一对应，可留空，R-197）"`
 		Blocks            []any      `json:"blocks,omitempty" doc:"表达块（R-97），同证据；决策常用 options / compare / table / flow。不合法的块丢掉并在 block_warnings 里说明"`
-		Points            []any      `json:"points,omitempty" doc:"要决策的点（R-112）：[{question, options:[{label, desc, recommended, image}]}]，用户逐点选择；不合法的点丢掉并在 block_warnings 里说明"`
+		Points            []any      `json:"points,omitempty" doc:"要决策的点（R-112、R-433）：[{question, desc?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；不合法的点丢掉并在 block_warnings 里说明"`
 		Summary           []string   `json:"summary,omitempty" doc:"方案要点，每条一行（以需求编号开头）；有它时网页把完整说明折叠起来"`
 		Recommendation    string     `json:"recommendation,omitempty"`
 		RecommendedOption *int       `json:"recommended_option,omitempty" doc:"推荐的是第几个选项（从 0 开始，R-239）；不填时只有 recommendation 与某个选项文字完全相同才算推荐，不做模糊匹配"`

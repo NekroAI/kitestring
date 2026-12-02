@@ -573,7 +573,7 @@ func (h *Hub) authorize(ctx context.Context, x store.Secret, in secretAuthIn) (s
 		if note != "" {
 			answer += "\n附言：" + note
 		}
-		d, err := h.store.AnswerDecisionPoints(ctx, x.RequestID, answer, nil, nil, "", store.VerdictApproved)
+		d, err := h.store.AnswerDecisionPoints(ctx, x.RequestID, answer, nil, nil, nil, "", store.VerdictApproved)
 		if err != nil {
 			return saved, apiErr(err)
 		}
@@ -597,7 +597,7 @@ func (h *Hub) rejectSecretRequest(ctx context.Context, x store.Secret, note stri
 	if note = h.redactText(strings.TrimSpace(note), sensitiveValues(x, vals)); note != "" {
 		answer += "；" + note
 	}
-	d, err := h.store.AnswerDecisionPoints(ctx, x.RequestID, answer, nil, nil, "", store.VerdictRejected)
+	d, err := h.store.AnswerDecisionPoints(ctx, x.RequestID, answer, nil, nil, nil, "", store.VerdictRejected)
 	if err != nil {
 		return d, apiErr(err)
 	}

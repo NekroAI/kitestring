@@ -167,3 +167,47 @@ func TestParsePoints(t *testing.T) {
 		t.Fatalf("提示不对：\n%s", all)
 	}
 }
+
+// R-433：points 支持子点说明（desc / context → Caption，上限 300 字）、approval: true 批准型子点混排、以及普通子点最多 6 个选项。
+func TestParsePointsEnhanced(t *testing.T) {
+	longDesc := strings.Repeat("背", MaxText+20)
+	raw := decode(t, `[
+	 {
+	  "question":"缓存过期策略选哪套？",
+	  "desc":"`+longDesc+`",
+	  "options":[{"label":"A","recommended":true},{"label":"B"},{"label":"C"},{"label":"D"},{"label":"E"},{"label":"F"}]
+	 },
+	 {
+	  "question":"同步清理历史冷数据？",
+	  "context":"预计释放 40% 磁盘空间",
+	  "approval":true
+	 },
+	 {
+	  "question":"超过 6 个选项截断",
+	  "options":[{"label":"1"},{"label":"2"},{"label":"3"},{"label":"4"},{"label":"5"},{"label":"6"},{"label":"7"}]
+	 }
+	]`)
+	ps, warns := ParsePoints(raw, known)
+	if len(ps) != 3 {
+		t.Fatalf("应保存 3 个点，得到 %d（warns=%v）", len(ps), warns)
+	}
+	if len([]rune(ps[0].Caption)) != MaxText || !strings.HasSuffix(ps[0].Caption, "…") {
+		t.Fatalf("子点 desc 应截断到 %d 字：%d", MaxText, len([]rune(ps[0].Caption)))
+	}
+	if len(ps[0].Items) != 6 || ps[0].Approval {
+		t.Fatalf("普通子点应允许 6 个选项且 Approval=false：%+v", ps[0])
+	}
+	if !ps[1].Approval || ps[1].Caption != "预计释放 40% 磁盘空间" || len(ps[1].Items) != 2 {
+		t.Fatalf("批准型子点解析不对：%+v", ps[1])
+	}
+	if ps[1].Items[0].Label != "批准" || !ps[1].Items[0].Recommended || ps[1].Items[0].Verdict != "approved" ||
+		ps[1].Items[1].Label != "拒绝" || ps[1].Items[1].Recommended || ps[1].Items[1].Verdict != "rejected" {
+		t.Fatalf("批准型子点自动选项不对：%+v", ps[1].Items)
+	}
+	if len(ps[2].Items) != 6 {
+		t.Fatalf("超过 6 个选项应截到 6 个，得到 %d", len(ps[2].Items))
+	}
+	if !strings.Contains(strings.Join(warns, "\n"), "最多 6 个选项") {
+		t.Fatalf("超出 6 个选项应给提示：%v", warns)
+	}
+}

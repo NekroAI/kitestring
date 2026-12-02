@@ -212,12 +212,13 @@ func (h *Hub) registerGrantWeb(api huma.API) {
 		func(ctx context.Context, in *struct {
 			Ref  string `path:"ref"`
 			Body struct {
-				Answer  string   `json:"answer" doc:"你的答复；有要决策的点时是附言，可空"`
-				Files   []string `json:"files,omitempty" doc:"附件 ID"`
-				Choices []int    `json:"choices,omitempty" doc:"要决策的点：逐点选第几个（从 0 开始）"`
-				Reject  bool     `json:"reject,omitempty"`
-				Reason  string   `json:"reason,omitempty" doc:"可选的一句话理由（R-157）"`
-				Verdict string   `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：批准还是拒绝（R-239）"`
+				Answer     string   `json:"answer" doc:"你的答复；有要决策的点时是附言，可空"`
+				Files      []string `json:"files,omitempty" doc:"附件 ID"`
+				Choices    []int    `json:"choices,omitempty" doc:"要决策的点：逐点选第几个（从 0 开始）"`
+				PointNotes []string `json:"point_notes,omitempty" doc:"要决策的点：逐点附言（R-433）"`
+				Reject     bool     `json:"reject,omitempty"`
+				Reason     string   `json:"reason,omitempty" doc:"可选的一句话理由（R-157）"`
+				Verdict    string   `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：批准还是拒绝（R-239）"`
 			}
 		}) (*decisionOut, error) {
 			d0, err := h.store.GetDecision(ctx, in.Ref)
@@ -234,14 +235,17 @@ func (h *Hub) registerGrantWeb(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			answer, choices := in.Body.Answer, []int(nil)
+			answer, choices, pointNotes := in.Body.Answer, []int(nil), []string(nil)
 			if len(d0.Points) > 0 && (len(in.Body.Choices) > 0 || in.Body.Reject) {
-				if answer, err = pointsAnswer(d0, in.Body.Choices, in.Body.Answer, in.Body.Reject); err != nil {
+				if answer, err = pointsAnswer(d0, in.Body.Choices, in.Body.PointNotes, in.Body.Answer, in.Body.Reject); err != nil {
 					return nil, huma.Error400BadRequest(err.Error())
 				}
-				choices = in.Body.Choices
+				if !in.Body.Reject {
+					choices = in.Body.Choices
+					pointNotes = in.Body.PointNotes
+				}
 			}
-			d, err := h.store.AnswerDecisionPoints(ctx, d0.ID, answer, files, choices, in.Body.Reason, answerVerdict(in.Body.Verdict, in.Body.Reject))
+			d, err := h.store.AnswerDecisionPoints(ctx, d0.ID, answer, files, choices, pointNotes, in.Body.Reason, answerVerdict(in.Body.Verdict, in.Body.Reject))
 			if err != nil {
 				return nil, apiErr(err)
 			}
@@ -303,9 +307,10 @@ func (h *Hub) registerAgentGrant(api huma.API) {
 				Answer     string `json:"answer,omitempty" doc:"答复；有要决策的点时是附言，可空"`
 				Reason     string `json:"reason" doc:"为什么这样答、为什么不必等用户（必填）"`
 				Risk       string `json:"risk" doc:"你自己的风险判断：low / medium / high（必填）；取它和提问方标的中更高的一档"`
-				Choices    []int  `json:"choices,omitempty" doc:"要决策的点：逐点选第几个（从 0 开始）"`
-				Verdict    string `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：代答批准还是拒绝（R-239）；不填时按答复开头的「批准 / 拒绝」记一次"`
-				HardCheck  string `json:"hard_check,omitempty" doc:"硬规则核对（必填，R-210）：none = 核对过，不属于硬规则；填 product / design / semantics / permission / gate / irreversible / acceptance 中的一类表示属于它，会被拒绝"`
+				Choices    []int    `json:"choices,omitempty" doc:"要决策的点：逐点选第几个（从 0 开始）"`
+				PointNotes []string `json:"point_notes,omitempty" doc:"要决策的点：逐点附言（R-433）"`
+				Verdict    string   `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：代答批准还是拒绝（R-239）；不填时按答复开头的「批准 / 拒绝」记一次"`
+				HardCheck  string   `json:"hard_check,omitempty" doc:"硬规则核对（必填，R-210）：none = 核对过，不属于硬规则；填 product / design / semantics / permission / gate / irreversible / acceptance 中的一类表示属于它，会被拒绝"`
 			}
 		}) (*decisionOut, error) {
 			d0, err := h.store.GetDecision(ctx, in.Ref)
@@ -317,17 +322,18 @@ func (h *Hub) registerAgentGrant(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			answer, choices := strings.TrimSpace(b.Answer), []int(nil)
+			answer, choices, pointNotes := strings.TrimSpace(b.Answer), []int(nil), []string(nil)
 			if len(d0.Points) > 0 {
-				if answer, err = pointsAnswer(d0, b.Choices, b.Answer, false); err != nil {
+				if answer, err = pointsAnswer(d0, b.Choices, b.PointNotes, b.Answer, false); err != nil {
 					return nil, huma.Error400BadRequest(err.Error() + "（代答逐点决策要用 choices 每点选一个，从 0 开始）")
 				}
 				choices = b.Choices
+				pointNotes = b.PointNotes
 			}
 			if answer == "" {
 				return nil, huma.Error400BadRequest("答复不能为空")
 			}
-			d, err := h.store.ProxyAnswerDecision(ctx, d0.ID, x.Key, answer, b.Reason, eff, choices, b.Verdict)
+			d, err := h.store.ProxyAnswerDecision(ctx, d0.ID, x.Key, answer, b.Reason, eff, choices, pointNotes, b.Verdict)
 			if err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
 			}

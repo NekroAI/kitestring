@@ -46,7 +46,7 @@ export function useActions() {
   }, [run])
 
   return {
-    answer: (answers: { ref: string; answer: string; files?: string[]; choices?: number[]; reject?: boolean; reason?: string; verdict?: 'approved' | 'rejected' }[]) =>
+    answer: (answers: { ref: string; answer: string; files?: string[]; choices?: number[]; point_notes?: string[]; reject?: boolean; reason?: string; verdict?: 'approved' | 'rejected' }[]) =>
       send(() => unwrap(api.POST('/api/decisions/answers', { body: { answers } })), ['decisions', 'sessions', 'requirements'], fail.answer(answers.map((a) => a.ref))),
     reassign: (ref: string, sessionKey: string) =>
       run(() => unwrap(api.POST('/api/decisions/{ref}/reassign', { params: { path: { ref } }, body: { session_key: sessionKey } })), ['decisions', 'sessions'], fail.reassign(ref)),

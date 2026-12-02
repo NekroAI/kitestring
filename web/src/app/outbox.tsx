@@ -14,8 +14,8 @@ import { verdictOf } from '../lib/waiting'
 
 import type { FileRef } from '../ui/attach'
 
-// picks：多点决策（R-112）逐点的选择，与 points 一一对应（-1 = 没选）
-export type Draft = { choice: number | 'other' | null; note: string; noteOpen?: boolean; files?: FileRef[]; picks?: number[]; reason?: string }
+// picks：多点决策（R-112）逐点的选择，与 points 一一对应（-1 = 没选）；pointNotes：逐点附言（R-433）
+export type Draft = { choice: number | 'other' | null; note: string; noteOpen?: boolean; files?: FileRef[]; picks?: number[]; pointNotes?: string[]; reason?: string }
 export const emptyDraft: Draft = { choice: null, note: '' }
 // decDraftKey：决策答复草稿的键（useDraft）
 export const decDraftKey = (code: string) => `dec:${code}`
@@ -35,12 +35,21 @@ export function composeAnswer(d: Draft | undefined, options: string[]): string {
 // decKey：决策答复在撤销期里的键
 export const decKey = (code: string) => `dec:${code}`
 
-// SendItem：一条答复。多点决策时 answer 是附言，choices 是逐点的选择，reject 表示整体拒绝；act / scene 决定撤销条和印章的用词。
+// SendItem：一条答复。多点决策时 answer 是附言，choices 是逐点的选择，pointNotes 是逐点附言，reject 表示整体拒绝；act / scene 决定撤销条和印章的用词。
 // after：提交成功后再做（例如清掉列表左滑拒绝时写的理由草稿）
-type SendItem = { code: string; answer: string; files?: string[]; choices?: number[]; reject?: boolean; reason?: string; act: Act; scene: Scene; after?: () => void }
+type SendItem = { code: string; answer: string; files?: string[]; choices?: number[]; pointNotes?: string[]; reject?: boolean; reason?: string; act: Act; scene: Scene; after?: () => void }
 
 // 批准类决策随答复带上结论 verdict（按用户点的按钮，R-239），Hub 存成字段，放行检查和界面只读它
-const toBody = (it: SendItem) => ({ ref: it.code, answer: it.answer, files: it.files, choices: it.choices, reject: it.reject, reason: it.reason, verdict: verdictOf(it.scene, it.act) })
+const toBody = (it: SendItem) => ({
+  ref: it.code,
+  answer: it.answer,
+  files: it.files,
+  choices: it.choices,
+  point_notes: it.pointNotes,
+  reject: it.reject,
+  reason: it.reason,
+  verdict: verdictOf(it.scene, it.act),
+})
 
 type Ctx = {
   send: (items: SendItem[]) => void

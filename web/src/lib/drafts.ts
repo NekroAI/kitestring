@@ -26,7 +26,7 @@ export const TTL_MS = 7 * 86_400_000 // 7 天没动的清掉
 export function hasContent(v: unknown): boolean {
   if (typeof v === 'string') return v.trim() !== ''
   if (typeof v === 'number') return true
-  if (Array.isArray(v)) return v.length > 0
+  if (Array.isArray(v)) return v.some(hasContent)
   if (v && typeof v === 'object') return Object.values(v).some(hasContent)
   return false
 }
@@ -149,5 +149,5 @@ export function clearPlan<T extends DraftData>(value: T, dirty: boolean, empty?:
   return { can, files, next: empty ? ({ ...value, ...empty } as T) : undefined }
 }
 
-// DEC_CLEAR：决策答复（dec:D-8）的清空只清附言、附件和理由，已选的选项（choice / picks）保留（R-317）。
-export const DEC_CLEAR = { note: '', files: [], reason: '' }
+// DEC_CLEAR：决策答复（dec:D-8）的清空只清附言、逐点附言、附件和理由，已选的选项（choice / picks）保留（R-317、R-433）。
+export const DEC_CLEAR = { note: '', files: [], reason: '', pointNotes: [] }

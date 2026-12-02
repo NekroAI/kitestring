@@ -65,9 +65,10 @@ type Decision struct {
 	Prototypes       []Prototype    `json:"prototypes,omitempty"`
 	OptionPrototypes [][]Prototype  `json:"option_prototypes,omitempty"`
 	Blocks           []blocks.Block `json:"blocks,omitempty"` // 说明里附的表达块（R-97）
-	// 要决策的点（R-112）：每个点是一个 options 块，标题是问题；用户逐点选择，Choices 与之一一对应（-1 = 没选）。
-	Points  []blocks.Block `json:"points,omitempty"`
-	Choices []int          `json:"choices,omitempty"`
+	// 要决策的点（R-112、R-433）：每个点是一个 options 块，标题是问题；用户逐点选择，Choices 与 PointNotes 均与之一一对应（Choices 为 -1 表示没选）。
+	Points     []blocks.Block `json:"points,omitempty"`
+	Choices    []int          `json:"choices,omitempty"`
+	PointNotes []string       `json:"point_notes,omitempty" doc:"多点决策的逐点附言（R-433）：与 points 索引对应，空串表示该点无附言"`
 	// Summary 是方案要点，每条一行（通常以需求编号开头）；有它时网页把完整说明折叠起来。
 	Summary          []string   `json:"summary,omitempty"`
 	Recommendation   string     `json:"recommendation"`
@@ -161,7 +162,7 @@ const decSelect = `SELECT x.id, x.seq, COALESCE(x.session_key, ''), COALESCE(x.o
 	x.question, x.context, x.blocks, x.points, x.summary, x.choices, x.options, x.option_files, x.approval, x.context_files, x.recommendation, x.short_title, x.kind, x.answer_files, x.status, x.answer, x.created_at, x.answered_at, x.delivered_at, x.delivered_turn,
 	COALESCE(x.plan_id, ''), COALESCE(pl.seq, 0), x.assigned_by, x.close_reason, x.replaced_by,
 	x.risk, x.proxy_by, x.proxy_reason, x.proxy_risk, x.proxy_answer, x.proxy_at, x.overridden_at, x.from_decision, x.overturns, x.answer_reason,
-	x.request_kind, x.request_count, x.expires_at, x.timed_out, x.request_from, x.request_to, x.request_voided, x.by_title, x.from_role, x.from_agent, x.reply_to, x.verdict, x.rec_option, x.hard, x.fyi, x.broadcast_id, x.guest, x.prototypes, x.option_prototypes, x.about_key, x.about_role
+	x.request_kind, x.request_count, x.expires_at, x.timed_out, x.request_from, x.request_to, x.request_voided, x.by_title, x.from_role, x.from_agent, x.reply_to, x.verdict, x.rec_option, x.hard, x.fyi, x.broadcast_id, x.guest, x.prototypes, x.option_prototypes, x.about_key, x.about_role, x.point_notes
 	FROM decisions x
 	LEFT JOIN sessions s ON s.key = x.session_key
 	LEFT JOIN devices dv ON dv.id = s.device_id
@@ -172,14 +173,14 @@ const decSelect = `SELECT x.id, x.seq, COALESCE(x.session_key, ''), COALESCE(x.o
 func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 	var d Decision
 	var seq, rseq, pseq int
-	var options, optFiles, ctxFiles, created, files, bs, points, summary, choices string
+	var options, optFiles, ctxFiles, created, files, bs, points, summary, choices, pointNotes string
 	var answered, delivered sql.NullString
 	var proxyAt, overAt, expires, guest, protos, optProtos string
 	err := row.Scan(&d.ID, &seq, &d.SessionKey, &d.OriginSession, &d.SessionState, &d.DeviceName, &d.ProjectID, &d.ProjectName, &d.RequirementID, &rseq, &d.RequirementTitle,
 		&d.Question, &d.Context, &bs, &points, &summary, &choices, &options, &optFiles, &d.Approval, &ctxFiles, &d.Recommendation, &d.ShortTitle, &d.Kind, &files, &d.Status, &d.Answer, &created, &answered, &delivered, &d.DeliveredTurn,
 		&d.PlanID, &pseq, &d.AssignedBy, &d.CloseReason, &d.ReplacedBy,
 		&d.Risk, &d.ProxyBy, &d.ProxyReason, &d.ProxyRisk, &d.ProxyAnswer, &proxyAt, &overAt, &d.FromDecision, &d.Overturns, &d.AnswerReason,
-		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole)
+		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole, &pointNotes)
 	d.Prototypes = parseProtos(protos)
 	if x := blocks.Decode[[][]Prototype](optProtos); x != nil {
 		d.OptionPrototypes = *x
@@ -214,6 +215,9 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 	}
 	if c := blocks.Decode[[]int](choices); c != nil {
 		d.Choices = *c
+	}
+	if pn := blocks.Decode[[]string](pointNotes); pn != nil {
+		d.PointNotes = *pn
 	}
 	d.CreatedAt = parseTS(created)
 	d.AnsweredAt = parseNullTS(answered)
@@ -364,14 +368,33 @@ func (s *Store) queryDecs(ctx context.Context, q string, args ...any) ([]Decisio
 
 // AnswerDecision 记录用户答复，状态进入“已决策待接收”。已接收的决策允许改答，会重新进入待接收。
 func (s *Store) AnswerDecision(ctx context.Context, ref, answer string, files []FileRef) (Decision, error) {
-	return s.AnswerDecisionPoints(ctx, ref, answer, files, nil, "", "")
+	return s.AnswerDecisionPoints(ctx, ref, answer, files, nil, nil, "", "")
 }
 
-// AnswerDecisionPoints 作答；choices 是逐点的选择（R-112），没有要决策的点时为 nil；
+// normPointNotes 规整逐点附言（R-433）：与 points 索引对应、去首尾空白；全空时返回 nil。
+func normPointNotes(n int, in []string) []string {
+	if n <= 0 || len(in) == 0 {
+		return nil
+	}
+	out := make([]string, n)
+	has := false
+	for i := 0; i < n && i < len(in); i++ {
+		if s := strings.TrimSpace(in[i]); s != "" {
+			out[i] = s
+			has = true
+		}
+	}
+	if !has {
+		return nil
+	}
+	return out
+}
+
+// AnswerDecisionPoints 作答；choices 是逐点的选择（R-112），pointNotes 是逐点附言（R-433），没有要决策的点时为 nil；
 // reason 是可选的一句话理由（R-157），去空白、最多 200 字，改答时以最新一次为准。
 // verdict 是批准类决策的结论（VerdictApproved / VerdictRejected，R-239），由作答方明确给出；
 // 旧客户端没给时按所选选项（答复开头的「批准 / 拒绝」）定一次并存下。非批准类决策忽略。
-func (s *Store) AnswerDecisionPoints(ctx context.Context, ref, answer string, files []FileRef, choices []int, reason, verdict string) (Decision, error) {
+func (s *Store) AnswerDecisionPoints(ctx context.Context, ref, answer string, files []FileRef, choices []int, pointNotes []string, reason, verdict string) (Decision, error) {
 	d, err := s.GetDecision(ctx, ref)
 	if err != nil {
 		return d, err
@@ -389,8 +412,9 @@ func (s *Store) AnswerDecisionPoints(ctx context.Context, ref, answer string, fi
 	n := now()
 	_, reason = NormShelveReason("", reason)
 	verdict = answerVerdict(d, answer, verdict)
-	_, err = s.db.ExecContext(ctx, `UPDATE decisions SET status = ?, answer = ?, answer_reason = ?, answer_files = ?, choices = ?, answered_at = ?, delivered_at = NULL, delivered_turn = '', verdict = ?,
-		overridden_at = CASE WHEN proxy_by <> '' THEN ? ELSE overridden_at END WHERE id = ?`, DecAnswered, answer, reason, filesJSON(files), blocks.Encode(choices), n, verdict, n, d.ID)
+	pnotes := normPointNotes(len(d.Points), pointNotes)
+	_, err = s.db.ExecContext(ctx, `UPDATE decisions SET status = ?, answer = ?, answer_reason = ?, answer_files = ?, choices = ?, point_notes = ?, answered_at = ?, delivered_at = NULL, delivered_turn = '', verdict = ?,
+		overridden_at = CASE WHEN proxy_by <> '' THEN ? ELSE overridden_at END WHERE id = ?`, DecAnswered, answer, reason, filesJSON(files), blocks.Encode(choices), blocks.Encode(pnotes), n, verdict, n, d.ID)
 	if err != nil {
 		return d, err
 	}

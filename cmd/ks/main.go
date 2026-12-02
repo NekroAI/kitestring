@@ -92,7 +92,7 @@ agent 调用：
   away report [A-x]      离开报告（默认最近一次）：代答了什么、放行、交付、等待用户处理的、用户在各设备上处理了什么
   away escalate <D-x> --reason 理由   Aide 把不确定、要用户尽快看的待答复决策推给用户
   plan create|get|submit ...   计划：拆阶段（等用户批准）、查看进度、交阶段小结（只写跨需求的效果和遗留问题）
-  decision raise ...     提出决策（一次只问一件事）
+  decision raise ...     提出决策（同话题多个待拍板事项优先用 --points 打包一次提出）
   decision get <D-x> [--json]   查看本项目单条决策详情与完整答复正文（R-431）
   decision list [--status ...] [--req R-x] [--limit 20] [--json]   列出本项目的决策（按编号倒序，R-431）
   decision withdraw <D-x> [--reason 原因] [--replaced-by D-y]   撤回自己提的、用户还没答复的决策（--replaced-by 的目标须仍待答，已关闭 / 回环会被拒）

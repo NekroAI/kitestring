@@ -13,8 +13,11 @@ import { Md } from '../ui/markdown'
 import { displayState, RoleTag, StatusPill } from '../ui/marks'
 import { DecGlyph, Linkify, PlanGlyph, RefChip, ReqGlyph, ReqStatus, statusCls } from '../ui/refmark'
 import { EvidenceBody } from '../app/evidence'
+import { DecisionOutcome } from '../app/points'
 import { hm, ItemNode, wakeSummary, type TurnItem } from '../app/sessionTurns'
+import { answerNote, hasStructuredPointsAnswer } from '../lib/points'
 import { groupWakes, wakeKind } from '../lib/turns'
+import { approvedOf } from '../lib/waiting'
 import { useGuestPlan, useGuestReq, useGuestSession, useMyComments, type GuestItem, type GuestOverview, type GuestSession, type GuestTurn, type ShareActivity } from './data'
 import { CommentSlot, Compose, MyComments } from './slots'
 
@@ -305,6 +308,10 @@ function EvidenceItem({ e, r, review, now }: { e: Evidence; r: Requirement; revi
 
 function DecisionItem({ d, now }: { d: Decision; now: number }) {
   const answered = !!d.answer && d.status !== 'pending'
+  const hasPts = !!d.points?.length
+  const structuredPts = hasStructuredPointsAnswer(d)
+  const ok = d.status !== 'closed' ? approvedOf(d) : undefined
+  const overallNote = structuredPts ? answerNote(d) : ''
   return (
     <Card id={d.code}>
       <Byline role={d.from_role || undefined} title={d.by_title} at={d.created_at} now={now} right={<CommentSlot target={{ kind: 'dec', ref: d.code, req: d.requirement_code, label: d.code }} />}>
@@ -313,10 +320,12 @@ function DecisionItem({ d, now }: { d: Decision; now: number }) {
           {d.code}
         </span>
         <Badge tone={d.status === 'pending' ? 'reply' : 'neutral'}>{t.decision.status[d.status] ?? d.status}</Badge>
+        {answered && ok !== undefined && !d.proxy_by && <Badge tone={ok ? 'run' : 'danger'}>{t.guest.verdict[ok ? 'approved' : 'rejected']}</Badge>}
       </Byline>
       <Md text={d.question} className="text-[14px] font-semibold" />
       {d.context && d.context !== 'aide' && <Md text={d.context} className="mt-1 text-[13px] text-fg-2" />}
-      {!!d.options?.length && (
+      {hasPts && <DecisionOutcome d={d} guest className="mt-2.5" />}
+      {!!d.options?.length && !(hasPts && d.approval) && (
         <ol className="mt-2 grid gap-1 text-[13px] text-fg-2">
           {d.options.map((o, i) => (
             <li key={i} className="flex gap-2">
@@ -342,9 +351,25 @@ function DecisionItem({ d, now }: { d: Decision; now: number }) {
             {d.proxy_by ? t.guest.proxy : t.guest.answer}
             <Rel at={d.answered_at} now={now} />
           </div>
-          <span className="break-words whitespace-pre-wrap">
-            <Linkify text={d.answer} />
-          </span>
+          {structuredPts && !d.proxy_by ? (
+            <>
+              {overallNote && (
+                <div className="break-words whitespace-pre-wrap">
+                  <span className="mr-1 text-fg-3">{t.decision.noteLabel}：</span>
+                  <Linkify text={overallNote} />
+                </div>
+              )}
+              {d.answer_reason && (
+                <div className="mt-1 text-[13px] break-words text-fg-2">
+                  <Linkify text={d.answer_reason} />
+                </div>
+              )}
+            </>
+          ) : (
+            <span className="break-words whitespace-pre-wrap">
+              <Linkify text={d.answer} />
+            </span>
+          )}
           {!!d.answer_files?.length && (
             <div className="mt-1.5">
               <Thumbs files={d.answer_files} size="sm" />

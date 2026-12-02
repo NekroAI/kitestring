@@ -48,13 +48,13 @@ func mergeFiles(files []store.FileRef, extra []blocks.File) []store.FileRef {
 	return files
 }
 
-// pointsAnswer 把多点决策的逐点选择拼成答复文本（R-112），逐点注入 Agent 的上下文：
+// pointsAnswer 把多点决策的逐点选择与逐点附言拼成答复文本（R-112、R-433），逐点注入 Agent 的上下文：
 //
 //	批准，按以下选择：
-//	1. 旧 PM 被接管后变成什么？ → 无身份
+//	1. 旧 PM 被接管后变成什么？ → 无身份（附言：交接要留痕）
 //	2. 每轮拦几次就放行？ → 2 次
 //	附言：……
-func pointsAnswer(d store.Decision, choices []int, note string, reject bool) (string, error) {
+func pointsAnswer(d store.Decision, choices []int, pointNotes []string, note string, reject bool) (string, error) {
 	note = strings.TrimSpace(note)
 	if reject {
 		if note != "" {
@@ -71,12 +71,18 @@ func pointsAnswer(d store.Decision, choices []int, note string, reject bool) (st
 	} else {
 		b.WriteString("按以下选择：")
 	}
+	inline := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 	for i, p := range d.Points {
 		c := choices[i]
 		if c < 0 || c >= len(p.Items) {
 			return "", fmt.Errorf("第 %d 个点「%s」还没选", i+1, p.Title)
 		}
 		fmt.Fprintf(&b, "\n%d. %s → %s", i+1, p.Title, p.Items[c].Label)
+		if i < len(pointNotes) {
+			if pn := strings.TrimSpace(inline.Replace(pointNotes[i])); pn != "" {
+				fmt.Fprintf(&b, "（附言：%s）", pn)
+			}
+		}
 	}
 	if note != "" {
 		b.WriteString("\n附言：" + note)

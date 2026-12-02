@@ -291,6 +291,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"lane_tokens", "device_id", "TEXT NOT NULL DEFAULT ''"},
 	{"lane_token_hours", "device_id", "TEXT NOT NULL DEFAULT ''"},
 	{"lane_colds", "device_id", "TEXT NOT NULL DEFAULT ''"},
+	// 多点决策逐点附言（R-433）：JSON []string，与 points 索引对应，老记录为空
+	{"decisions", "point_notes", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

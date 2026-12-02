@@ -3337,6 +3337,8 @@ export interface components {
             choices?: number[] | null;
             /** @description 硬规则核对（必填，R-210）：none = 核对过，不属于硬规则；填 product / design / semantics / permission / gate / irreversible / acceptance 中的一类表示属于它，会被拒绝 */
             hard_check?: string;
+            /** @description 要决策的点：逐点附言（R-433） */
+            point_notes?: string[] | null;
             /** @description 为什么这样答、为什么不必等用户（必填） */
             reason: string;
             /** @description 你自己的风险判断：low / medium / high（必填）；取它和提问方标的中更高的一档 */
@@ -3650,7 +3652,7 @@ export interface components {
             options?: string[] | null;
             /** @description 为 true 表示这条决策要推翻 from_decision 的结论（需同时给 from_decision） */
             overturns?: boolean;
-            /** @description 要决策的点（R-112）：[{question, options:[{label, desc, recommended, image}]}]，用户逐点选择；不合法的点丢掉并在 block_warnings 里说明 */
+            /** @description 要决策的点（R-112、R-433）：[{question, desc?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；不合法的点丢掉并在 block_warnings 里说明 */
             points?: unknown[] | null;
             /** @description 问题附带的可交互原型 ID（R-197），先传到 /api/agent/prototypes */
             prototypes?: string[] | null;
@@ -4722,6 +4724,8 @@ export interface components {
         Block: {
             /** @description compare：改之后 */
             after?: components["schemas"]["File"];
+            /** @description options（要决策的点）：批准/拒绝型子点，自动生成「批准 / 拒绝」两项（R-433） */
+            approval?: boolean;
             /** @description compare：改之前 */
             before?: components["schemas"]["File"];
             /** @description 图注 / 说明 */
@@ -5311,6 +5315,8 @@ export interface components {
             overturns?: boolean;
             plan_code?: string;
             plan_id?: string;
+            /** @description 多点决策的逐点附言（R-433）：与 points 索引对应，空串表示该点无附言 */
+            point_notes?: string[] | null;
             points?: components["schemas"]["Block"][] | null;
             project_id?: string;
             project_name?: string;
@@ -5430,6 +5436,8 @@ export interface components {
             overturns?: boolean;
             plan_code?: string;
             plan_id?: string;
+            /** @description 多点决策的逐点附言（R-433）：与 points 索引对应，空串表示该点无附言 */
+            point_notes?: string[] | null;
             points?: components["schemas"]["Block"][] | null;
             project_id?: string;
             project_name?: string;
@@ -6203,6 +6211,11 @@ export interface components {
             unit?: string;
             /** @description metrics：数值 */
             value?: string;
+            /**
+             * @description options（批准型子点）：approved 批准 / rejected 拒绝（R-433）
+             * @enum {string}
+             */
+            verdict?: "approved" | "rejected";
             /** @description checklist：一句依据 */
             why?: string;
         };
@@ -6213,6 +6226,8 @@ export interface components {
             choices?: number[] | null;
             /** @description 附件 ID（图片、录屏或任意文件） */
             files?: string[] | null;
+            /** @description 逐点附言（R-433）：与决策的 points 一一对应，空串表示该点无附言 */
+            point_notes?: string[] | null;
             /** @description 可选的一句话理由（R-157）：没选推荐项时说为什么；会随答复送给提问的 Agent，并记在决策上 */
             reason?: string;
             ref: string;
@@ -6673,6 +6688,8 @@ export interface components {
             choices?: number[] | null;
             /** @description 附件 ID */
             files?: string[] | null;
+            /** @description 要决策的点：逐点附言（R-433） */
+            point_notes?: string[] | null;
             /** @description 可选的一句话理由（R-157） */
             reason?: string;
             reject?: boolean;

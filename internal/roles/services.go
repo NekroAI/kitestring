@@ -21,13 +21,11 @@ type Service struct {
 
 // Services 是 ks help <服务> 认的全部服务，按展示顺序。
 var Services = []Service{
-	{Name: "decision", Aliases: []string{"决策", "decisions"}, Title: "要用户定的事提到纸鸢上", Text: `决策（ks decision raise，MCP 工具 decision_raise）：要用户定的事提到纸鸢上，用户在网页或手机上答复。
-- 一次只问一件事：--question 一句话（60 字以内），--option 选项（可重复），--recommend 推荐及理由，--context 背景（400 字以内）。
-- 只要用户点头：加 --approval（批准 / 拒绝，可附言，按附言调整）。
-- 有关联需求加 --req R-x；方案图用 --image。
-- 提错了或要修订：ks decision withdraw D-x --reason 原因，不要并排再提一条。
-- 回查历史决策及完整答复：ks decision get D-x / ks decision list（MCP：decision_get / decision_list）。
-- 提完挂一轮 ks wait，答复送到时自动继续；没等到的，用户下次发消息时会带上。`},
+	{Name: "decision", Aliases: []string{"决策", "decisions"}, Title: "要用户定的事提到纸鸢上", Text: `决策（ks decision raise，MCP：decision_raise）：要用户定的事提到纸鸢上答复。
+- 标题一句话（60 字内）；单项用 --option + --recommend，只要点头加 --approval。
+- 同话题或同批相关事项有多个待拍板点时，优先用 --points 打包成一条一次提出，不要连发多条；仅完全无关的独立议题才拆开。
+- --points 示例：[{"question":"选哪套","desc":"说明","options":[{"label":"A","recommended":true},{"label":"B"}]},{"question":"清理旧数据","desc":"不可逆","approval":true}]（2～6 项，approval: true 自动批准/拒绝，可混排）。
+- 关联需求 --req R-x，方案图 --image；修订先 ks decision withdraw D-x；回查 get / list；提完挂 ks wait。`},
 	{Name: "secret", Aliases: []string{"凭据", "secrets", "token"}, Title: "申请和取用第三方凭据", Text: `凭据（MCP 工具 secret_request / secret_list / secret_amend）：
 - 申请：ks secret request <凭据名> --purpose 用途 --field '环境变量名|显示名|获取方式' [--plain 不敏感的变量名] [--allow '命令 *'] [--days 7]。获取方式按服务写清步骤；用户在纸鸢上填值并授权后结果送到你这里。
 - 取用：ks secret run S-x -- <命令>，值只作为这条命令的环境变量出现；命令里写编号 S-x，ks secret list 看能用的。

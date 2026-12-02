@@ -42,7 +42,7 @@ const (
 	MaxChecks      = 12
 	MaxMetrics     = 4
 	MaxScope       = 10
-	MaxOptions     = 4
+	MaxOptions     = 6
 	MaxColumns     = 6
 	MaxRows        = 20
 	MaxMermaid     = 4000
@@ -80,17 +80,19 @@ type Item struct {
 	Count       int        `json:"count,omitempty" doc:"scope：改动数"`
 	Desc        string     `json:"desc,omitempty" doc:"options：一句说明"`
 	Recommended bool       `json:"recommended,omitempty" doc:"options：是否推荐"`
+	Verdict     string     `json:"verdict,omitempty" enum:"approved,rejected" doc:"options（批准型子点）：approved 批准 / rejected 拒绝（R-433）"`
 	Image       *File      `json:"image,omitempty" doc:"options：效果图"`
 	Prototype   *Prototype `json:"prototype,omitempty" doc:"options（要决策的点）：这个选项的可交互原型（R-197）"`
 }
 
 // Block 是一个表达块。
 type Block struct {
-	ID      string     `json:"id"`
-	Type    string     `json:"type" enum:"checklist,compare,figure,flow,metrics,scope,options,table"`
-	Title   string     `json:"title,omitempty" doc:"块的小标题"`
-	Caption string     `json:"caption,omitempty" doc:"图注 / 说明"`
-	Items   []Item     `json:"items,omitempty"`
+	ID       string     `json:"id"`
+	Type     string     `json:"type" enum:"checklist,compare,figure,flow,metrics,scope,options,table"`
+	Title    string     `json:"title,omitempty" doc:"块的小标题"`
+	Caption  string     `json:"caption,omitempty" doc:"图注 / 说明"`
+	Approval bool       `json:"approval,omitempty" doc:"options（要决策的点）：批准/拒绝型子点，自动生成「批准 / 拒绝」两项（R-433）"`
+	Items    []Item     `json:"items,omitempty"`
 	Image   *File      `json:"image,omitempty" doc:"figure：截图或录屏"`
 	Before  *File      `json:"before,omitempty" doc:"compare：改之前"`
 	After   *File      `json:"after,omitempty" doc:"compare：改之后"`
@@ -374,10 +376,14 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 			return b, false
 		}
 	case Options:
+		b.Approval = truthy(m["approval"])
 		items := list(m, "items", "options")
 		for j, x := range items {
 			o, _ := x.(map[string]any)
 			it := Item{Label: clip(firstStr(o, "label", "title", "name"), 40), Desc: clip(firstStr(o, "desc", "description"), 120), Recommended: truthy(o["recommended"])}
+			if v := strings.ToLower(str(o["verdict"])); v == "approved" || v == "rejected" {
+				it.Verdict = v
+			}
 			if it.Label == "" {
 				p.warn(fmt.Sprintf("%s第 %d 项缺少 label，没有保存", at, j+1))
 				continue
@@ -682,8 +688,9 @@ func FromMaps(in []map[string]any) []any {
 	return out
 }
 
-// PointsToRaw 把决策里“要决策的点”（[{question, options:[{label, desc, recommended, image}]}]）转成 options 块（R-112），
+// PointsToRaw 把决策里“要决策的点”（[{question, desc/context?, approval?, options:[{label, desc, recommended, image}]}]）转成 options 块（R-112、R-433），
 // 之后与其它块一样走 Parse / Localize：每个点就是一个标题为问题的 options 块。
+// 支持 desc / context 映射到 Block.Caption（上限 MaxText = 300 字）；approval: true 自动生成固定「批准（推荐）/ 拒绝」两项并保留批准语义标记。
 func PointsToRaw(points []any) []any {
 	out := make([]any, 0, len(points))
 	for _, p := range points {
@@ -696,7 +703,18 @@ func PointsToRaw(points []any) []any {
 		if id := str(m["id"]); id != "" {
 			b["id"] = id
 		}
-		b["items"] = list(m, "options", "items")
+		if cap := firstStr(m, "desc", "context", "caption"); cap != "" {
+			b["caption"] = cap
+		}
+		if truthy(m["approval"]) {
+			b["approval"] = true
+			b["items"] = []any{
+				map[string]any{"label": "批准", "recommended": true, "verdict": "approved"},
+				map[string]any{"label": "拒绝", "verdict": "rejected"},
+			}
+		} else {
+			b["items"] = list(m, "options", "items")
+		}
 		out = append(out, b)
 	}
 	return out

@@ -45,6 +45,9 @@ func hardOf(d store.Decision) string {
 		}
 	}
 	for _, p := range d.Points {
+		if p.Approval {
+			return "批准方案 / 计划只由用户操作"
+		}
 		for _, it := range p.Items {
 			if it.Image != nil {
 				return "设计选型（要决策的点带效果图）只由用户决策"
@@ -61,9 +64,9 @@ func unsureOf(d store.Decision) string {
 	}
 	texts := append([]string{d.Question}, d.Options...)
 	for _, p := range d.Points {
-		texts = append(texts, p.Title)
+		texts = append(texts, p.Title, p.Caption)
 		for _, it := range p.Items {
-			texts = append(texts, it.Label)
+			texts = append(texts, it.Label, it.Desc)
 		}
 	}
 	all := strings.ToLower(strings.Join(texts, "\n"))

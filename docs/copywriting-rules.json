@@ -88,7 +88,7 @@
     "proto.open", "proto.newTab", "proto.download", "proto.close",
     "common.undo", "common.retry", "common.copy", "common.more", "common.showAll", "common.collapse",
     "verdict.undo", "verdict.undoAll", "verdict.startPlan", "verdict.revokeGrant", "verdict.withdrawRelease", "verdict.backByAdvice",
-    "decision.reassign", "decision.closeIt", "decision.resend", "decision.useRecommendation",
+    "decision.reassign", "decision.closeIt", "decision.resend", "decision.useRecommendation", "decision.pointNote", "decision.pointNoteFold",
     "orphans.stop", "orphans.confirmOk", "orphans.forceOk", "orphans.ignoreAct", "orphans.unignore",
     "desk.replySend", "desk.review", "desk.decide", "desk.view", "desk.handle", "desk.reply",
     "menu.openSession", "menu.openReq", "menu.openPlan", "menu.markDone", "menu.markStopped", "menu.undoDone", "menu.copyResume", "menu.copySessionId", "menu.handoff", "stop.action", "stop.all", "keepOnline.action", "keepOnline.clear",

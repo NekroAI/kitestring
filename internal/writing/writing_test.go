@@ -55,8 +55,8 @@ func TestDecisionHint(t *testing.T) {
 	if h := DecisionHint(strings.Repeat("问", QuestionMax+1), ""); !strings.Contains(h, "问题") {
 		t.Fatalf("问题超长应提示：%s", h)
 	}
-	if h := DecisionHint("要不要做？", strings.Repeat("说", DecisionContextMax+1)); !strings.Contains(h, "说明") || strings.Contains(h, "问题 ") {
-		t.Fatalf("说明超长应只提示说明：%s", h)
+	if h := DecisionHint("要不要做？", strings.Repeat("说", DecisionContextMax+1)); !strings.Contains(h, "说明") || strings.Contains(h, "问题 ") || !strings.Contains(h, "points") || strings.Contains(h, "拆成单独的决策") {
+		t.Fatalf("说明超长提示应引导 points 且去掉拆决策矛盾文案：%s", h)
 	}
 	if h := DecisionHint("要不要做？", strings.Repeat("说", DecisionContextMax)); h != "" {
 		t.Fatalf("说明正好 %d 字不应提示：%s", DecisionContextMax, h)

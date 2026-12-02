@@ -327,8 +327,8 @@ type decisionWithdrawIn struct {
 }
 
 type decisionIn struct {
-	Question          string           `json:"question" jsonschema:"需要用户决策的问题：一句话，只问一件事，脱离对话也能读懂——用户没看过你们的对话，不要写「刚才那个」「按上面说的」，把要定的事和它会带来什么写进这一句（建议 60 字以内）"`
-	Context           string           `json:"context,omitempty" jsonschema:"说明，按“结论 / 依据 / 细节”三段写：结论是你的判断，依据是为什么，细节放最后。不要在这里埋别的要决策的点，那些另开决策。建议 400 字以内"`
+	Question          string           `json:"question" jsonschema:"需要用户决策的问题：一句话说清主题或核心问题，脱离对话也能读懂——用户没看过你们的对话，不要写「刚才那个」「按上面说的」，把要定的事和它会带来什么写进这一句（建议 60 字以内）；同话题多个待拍板事项用 points 打包一次提出"`
+	Context           string           `json:"context,omitempty" jsonschema:"说明，按“结论 / 依据 / 细节”三段写：结论是你的判断，依据是为什么，细节放最后。不要把待拍板的点埋在说明文字里，放进 points 逐点列出；仅完全无关的独立议题才另开决策。建议 400 字以内"`
 	Options           []string         `json:"options,omitempty" jsonschema:"候选选项"`
 	OptionImages      []string         `json:"option_images,omitempty" jsonschema:"每个选项的效果图（本机图片路径，与 options 一一对应，没有的留空字符串）。比较设计方案时用，用户会看图点选。一个选项要放多张（如桌面 / 手机、浅色 / 深色）用 option_image_sets"`
 	OptionImageSets   [][]string       `json:"option_image_sets,omitempty" jsonschema:"每个选项的多张效果图（本机图片路径；外层与 options 一一对应，内层是该选项的图，按给的顺序排，没有的留空数组）。用户在决策卡上看首图和张数，点开可左右切换逐张看；与 option_images 同时给时该选项里 option_images 那张排最前"`
@@ -340,7 +340,7 @@ type decisionIn struct {
 	RecommendedOption int              `json:"recommended_option,omitempty" jsonschema:"推荐的是第几个选项（从 1 开始，对应 options）；界面上这个选项标「推荐」，用户没选它时会问一句为什么。不填时只有 recommendation 与某个选项文字完全相同才标"`
 	Requirement       string           `json:"requirement,omitempty" jsonschema:"关联需求编号（如 R-12）：问题是哪条需求推进中冒出来的就写哪条，用户会在这条需求的时间线上看着来龙去脉作答。不写时本会话只关联一条没完成的需求就自动挂上；和在做的需求无关的临时问题（如「做完这些要不要上线」）写 none"`
 	Blocks            []map[string]any `json:"blocks,omitempty" jsonschema:"表达块（可选），放在说明下面帮用户看懂：方案对比用 table 或 compare，流程用 flow；类型和字段见工具说明"`
-	Points            []map[string]any `json:"points,omitempty" jsonschema:"要决策的点（可选）：一个方案里有几个点要用户分别选时用它，[{question: 一句话问题, options: [{label, desc: 一句说明, recommended: true/false, image: 本机效果图路径, prototype: 可交互原型（写法同 prototypes，可选）}]}]，每点 2～4 个选项、标出推荐，用户逐点选择，答复会逐点注入。和 approval = true 一起用就是“按以下选择批准 / 拒绝”。不用再在 options 里重复"`
+	Points            []map[string]any `json:"points,omitempty" jsonschema:"要决策的点（可选，推荐）：同一话题、同一方案或同一批相关事项里有多个要用户拍板的点时，优先用它在一条决策里打包一次提出，不要连发多条独立决策。示例：[{question: \"缓存过期策略选哪套？\", desc: \"当前峰值每小时刷新 3 万次，内存上限 512MB\", options: [{label: \"滑动 30 分钟\", desc: \"热点命中高\", recommended: true}, {label: \"固定 1 小时\", desc: \"实现简单\"}]}, {question: \"同步清理历史冷数据？\", desc: \"预计释放 40% 磁盘，不可逆\", approval: true}]。字段：question 一句话问题；desc（也认 context）可选背景说明（上限 300 字）；approval: true 批准/拒绝型子点（无需写 options，后端自动生成「批准（推荐）/ 拒绝」两项，可与普通选项子点混排）；options 每点 2～6 个选项（{label, desc?, recommended?, image?, prototype?}），标出推荐。用户可逐点选择并附逐点说明，答复会逐点注入。和顶层 approval = true 一起用就是“按以下选择批准 / 拒绝”。不用再在顶层 options 里重复"`
 	Summary           []string         `json:"summary,omitempty" jsonschema:"方案要点（可选），每条一行、以需求编号开头，如“R-82 新命令 ks role，提示词压缩后由 hook 补发”；有它时完整说明（context）会折叠起来"`
 	FromDecision      string           `json:"from_decision,omitempty" jsonschema:"来源决策（如 D-142）：这条是接着哪条决策往下问的，或要推翻哪条决策的结论；决策详情里会连成后果链"`
 	Overturns         bool             `json:"overturns,omitempty" jsonschema:"为 true 表示这条要推翻 from_decision 那条的结论（例如用户之前选了 B，现在要改回 A）；接着往下问时不填"`
@@ -699,7 +699,7 @@ func (t *tools) register(s *mcp.Server) {
 			}
 			return text(fmt.Sprintf("%s 的证据 %s 已作废（还有效的证据 %d 条）", out.Code, in.Evidence, out.evidenceCount())), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "decision_raise", Description: "向用户提出一个需要用户回答的决策，进入用户的决策收件箱并推送通知。只用于要用户回答的问题；要告诉 PM 的事用 pm_notify，不要发成决策。写法：问题一句话，每次只问一件事，脱离对话也能读懂（用户看不到你们的对话）；在做某条需求时带上 requirement，决策会挂在这条需求的时间线上，用户看着需求的来龙去脉作答；互不相关的问题拆成几个决策，不要埋在说明里；说明按“结论 / 依据 / 细节”写，能用表达块（blocks）说清的就不写长文。一个方案里有几个点要用户分别决策时，用 points 逐点给选项（每点标出推荐），不要把它们埋在说明里；方案较长时用 summary 每条需求一行，完整说明会被折叠。" + writing.DecisionTableGuide + "要用户回答才能推进的问题，先用它发到面板再等，终端里的话用户不一定看得到。超过字数阈值照常保存，返回里会提示压缩。用户作答后，答复会在用户下一次发消息时自动注入本会话上下文；在此之前可以继续推进不受影响的工作。\n" + writing.BlocksGuide},
+	mcp.AddTool(s, &mcp.Tool{Name: "decision_raise", Description: "向用户提出需要用户回答的决策，进入用户的决策收件箱并推送通知。只用于要用户回答的问题；要告诉 PM 的事用 pm_notify，不要发成决策。写法：标题一句话说清主题，脱离对话也能读懂（用户看不到你们的对话）；在做某条需求时带上 requirement，决策会挂在这条需求的时间线上，用户看着需求的来龙去脉作答；同一话题、同一方案或同一批相关事项里有多个要拍板的点时，优先在一条决策里用 points 打包一次提出（每点可配 desc 背景说明、2～6 个选项并标出推荐，或设 approval: true 生成批准/拒绝子点，可混排），不要连发多条独立决策，也不要把待拍板的点埋在说明文字里；仅完全无关的独立议题才拆成单独决策；说明按“结论 / 依据 / 细节”写，能用表达块（blocks）说清的就不写长文；方案较长时用 summary 每条需求一行，完整说明会被折叠。" + writing.DecisionTableGuide + "要用户回答才能推进的问题，先用它发到面板再等，终端里的话用户不一定看得到。超过字数阈值照常保存，返回里会提示压缩。用户作答后，答复会在用户下一次发消息时自动注入本会话上下文；在此之前可以继续推进不受影响的工作。\n" + writing.BlocksGuide},
 		func(ctx context.Context, req *mcp.CallToolRequest, in decisionIn) (*mcp.CallToolResult, any, error) {
 			body := map[string]any{"question": in.Question, "context": in.Context, "options": in.Options, "recommendation": in.Recommendation, "requirement": in.Requirement, "risk": in.Risk, "hard": in.Hard, "from_decision": in.FromDecision, "session_key": t.sessionKey(ctx, req)}
 			dropEmpty(body)

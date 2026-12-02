@@ -102,4 +102,60 @@ func TestDecisionPoints(t *testing.T) {
 	if !strings.Contains(out, "用户答复：蓝") {
 		t.Fatalf("旧决策应照常注入：\n%s", out)
 	}
+
+	// R-433：新格式 points（子点说明 desc/context + 最多 6 个选项 + approval: true 混排 + 逐点附言 point_notes）
+	var d5 store.Decision
+	if err := c.Do(ctx, "POST", "/agent/decisions", map[string]any{
+		"question": "发布前多项确认", "session_key": key,
+		"points": []any{
+			map[string]any{
+				"question": "灰度比例选哪档？",
+				"desc":     "当前日活 2 万，首轮建议小流量观察",
+				"options": []any{
+					map[string]any{"label": "5%", "recommended": true},
+					map[string]any{"label": "10%"},
+					map[string]any{"label": "20%"},
+					map[string]any{"label": "30%"},
+					map[string]any{"label": "50%"},
+				},
+			},
+			map[string]any{
+				"question": "顺带清理旧缓存索引？",
+				"context":  "清理耗时约 10 秒，期间短暂降级",
+				"approval": true,
+			},
+		},
+	}, &d5); err != nil {
+		t.Fatal(err)
+	}
+	if len(d5.Points) != 2 || d5.Points[0].Caption != "当前日活 2 万，首轮建议小流量观察" || len(d5.Points[0].Items) != 5 ||
+		!d5.Points[1].Approval || d5.Points[1].Caption != "清理耗时约 10 秒，期间短暂降级" || len(d5.Points[1].Items) != 2 {
+		t.Fatalf("新格式 points 保存不对：%+v", d5.Points)
+	}
+	e.call("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{
+			"ref":         d5.Code,
+			"answer":      "灰度稳定后再全量",
+			"choices":     []int{1, 1},
+			"point_notes": []string{"首小时盯错误率", "等低峰期再清"},
+		}},
+	}, nil)
+	e.waitFor("带逐点附言的多点答复送达", func() bool { out = prompt("p5"); return strings.Contains(out, d5.Code) })
+	for _, want := range []string{
+		"用户答复：按以下选择：",
+		"    1. 灰度比例选哪档？ → 10%（附言：首小时盯错误率）",
+		"    2. 顺带清理旧缓存索引？ → 拒绝（附言：等低峰期再清）",
+		"    附言：灰度稳定后再全量",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("带逐点附言的注入缺少「%s」：\n%s", want, out)
+		}
+	}
+	var got5 store.Decision
+	if err := c.Do(ctx, "GET", "/agent/decisions/"+d5.Code, nil, &got5); err != nil {
+		t.Fatal(err)
+	}
+	if len(got5.PointNotes) != 2 || got5.PointNotes[0] != "首小时盯错误率" || got5.PointNotes[1] != "等低峰期再清" {
+		t.Fatalf("逐点附言应持久化：%v", got5.PointNotes)
+	}
 }
