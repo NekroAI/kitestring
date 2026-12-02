@@ -79,11 +79,11 @@ func TestWaitCheck(t *testing.T) {
 		t.Fatalf("回复后不应再按上一轮的问句提醒：%+v", got)
 	}
 
-	// 3. 只是汇报、继续待命 → 轻提示，不说“像是在问用户”
+	// 3. 只是汇报、继续待命 → 默认不输出无意义样板提示（R-435）
 	turn("继续", "已提交 a1b2c3。我继续待命，有新需求派给我就行。", nil)
 	got = run()
-	if got.Asking || got.Hint == "" || strings.Contains(got.Hint, "像是在问用户") || !strings.Contains(got.Hint, "只是待命") {
-		t.Fatalf("单纯待命应轻提示：%+v", got)
+	if got.Asking || got.Hint != "" {
+		t.Fatalf("单纯待命默认不应输出样板提示：%+v", got)
 	}
 
 	// 4. 后台挂 ks wait 时这一轮还没结束：以对话记录里最新的回复为准

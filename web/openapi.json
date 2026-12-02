@@ -14405,6 +14405,13 @@
           "summary_model": {
             "type": "string"
           },
+          "tell_coalesce_seconds": {
+            "description": "普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：不传保持当前，0 表示立即唤醒不合并，默认 20，范围 0～120",
+            "format": "int64",
+            "maximum": 120,
+            "minimum": 0,
+            "type": "integer"
+          },
           "upload_file_mb": {
             "description": "其它文件大小上限（MB），0 或留空用默认 20",
             "format": "int64",
@@ -14509,6 +14516,11 @@
           "summary_model": {
             "type": "string"
           },
+          "tell_coalesce_seconds": {
+            "description": "普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：0 表示立即唤醒不合并，默认 20，范围 0～120",
+            "format": "int64",
+            "type": "integer"
+          },
           "upload_file_mb": {
             "description": "其它文件（图片、录屏以外）大小上限（MB）",
             "format": "int64",
@@ -14560,7 +14572,8 @@
           "dev_request_minutes",
           "compact_tokens",
           "wait_max_by_tool",
-          "context_relay_by_tool"
+          "context_relay_by_tool",
+          "tell_coalesce_seconds"
         ],
         "type": "object"
       },

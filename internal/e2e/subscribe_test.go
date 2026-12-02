@@ -18,11 +18,13 @@ func parkWaitOn(t *testing.T, e *env, c *client.Client, key, on string) chan dae
 	if on == "" {
 		return parkWait(t, e, c, key)
 	}
+	wctx, finish := e.trackWait(key)
 	prev := e.session(key).ParkedUntil
 	done := make(chan daemon.WaitResult, 1)
 	go func() {
+		defer finish()
 		var res daemon.WaitResult
-		_ = c.Do(context.Background(), "GET", "/wait?session_key="+key+"&timeout=20s&on="+on, nil, &res)
+		_ = c.Do(wctx, "GET", "/wait?session_key="+key+"&timeout=20s&on="+on, nil, &res)
 		done <- res
 	}()
 	waitParked(e, key, prev, done)

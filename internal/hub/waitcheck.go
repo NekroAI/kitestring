@@ -133,12 +133,11 @@ func (h *Hub) checkWait(ctx context.Context, key, text string, afterTimeout bool
 	if out.Pending > 0 {
 		return out, nil
 	}
+	// 默认不输出「名下没有等用户处理的事项…」等无意义样板提示（R-435），
+	// 仅在最后回复像在问用户时保留防漏提决策的告警行。
 	if out.Asking {
 		out.Hint = "[Kitestring] 注意：你最后的回复像是在问用户，但面板上没有你提的待答决策、待验收需求或待批准的计划 / 待验收的阶段——用户在面板上看不到你在等什么。" +
 			"要问用户的事，先用 decision_raise（命令行 ks decision raise）发上去，用户在面板上一答就会唤醒你；对话里的问句不会出现在用户的「待处理」里，用户看不到。本次照常等待。\n"
-	} else if x.Role != roles.Lite && !locked { // 轻接入（R-359）与锁定在线（R-421）本来就会挂起待命，不用这条提示
-		out.Hint = "[Kitestring] 提示：你名下没有等用户处理的事项（待答决策、待验收需求、待批准的计划或待验收的阶段）。只是待命接收需求的话照常等就行；" +
-			"如果其实在等用户回答，用户在面板上看不到——先用 decision_raise 发上去。\n"
 	}
 	return out, nil
 }

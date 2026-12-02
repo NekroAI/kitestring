@@ -120,6 +120,21 @@ func Run(args []string, stdin io.Reader, stdout io.Writer) int {
 		writeAgyResponse(stdout, event, resp)
 		return 0
 	}
+	if resp.Deny != "" {
+		// PreToolUse hook 直接拒绝本次工具调用（如重复 ks wait，R-435）：Claude Code / Codex 均认 hookSpecificOutput.permissionDecision=deny
+		name, _ := payload["hook_event_name"].(string)
+		if name == "" {
+			name = event
+		}
+		_ = json.NewEncoder(stdout).Encode(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":            name,
+				"permissionDecision":       "deny",
+				"permissionDecisionReason": resp.Deny,
+			},
+		})
+		return 0
+	}
 	if resp.Block != "" {
 		// Stop hook 拦下结束：Claude Code 与 Codex 都认 decision=block，reason 交给 Agent 继续处理（R-83）
 		_ = json.NewEncoder(stdout).Encode(map[string]any{"decision": "block", "reason": resp.Block})
@@ -158,6 +173,14 @@ func agySupportsInjectSteps(event string) bool {
 }
 
 func writeAgyResponse(stdout io.Writer, event string, resp protocol.HookResponse) {
+	if resp.Deny != "" && event == "PreToolUse" {
+		// Antigravity 的 PreToolUse hook 使用 decision=deny + reason 硬拦截工具调用（R-435）。
+		_ = json.NewEncoder(stdout).Encode(map[string]any{
+			"decision": "deny",
+			"reason":   resp.Deny,
+		})
+		return
+	}
 	if resp.Block != "" && event == "Stop" {
 		// Antigravity 的 Stop hook 使用 decision=continue + reason 拦下结束并继续执行。
 		_ = json.NewEncoder(stdout).Encode(map[string]any{

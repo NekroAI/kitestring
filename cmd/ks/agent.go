@@ -830,18 +830,30 @@ func runWait(args []string) error {
 	}
 	// DSH 的待命由 Host 插件负责：这里只是被模型误调时的兜底，不欢迎语、不挂起，直接拿 daemon 的说明。
 	dsh := strings.HasPrefix(key, protocol.ToolDSH+":")
-	// 先自查（R-117）：名下没有用户能在面板上推进的事时先提示，再照常等待；查不到时不提示
+	// 先自查（R-117）：名下没有用户能在面板上推进的事且最后回复像在问用户时给出防漏告警；
+	// 已有存活的长连接等待时直接退出并沿用旧等待（R-435 / D-5913）。
 	var check struct {
-		Hint     string `json:"hint"`
-		Replay   string `json:"replay"` // 紧接着重挂等待时重列上一次等待送来、还没开始处理的内容（R-278）
-		Ask      string `json:"ask"`
-		Retired  bool   `json:"retired"`
-		MaxWait  string `json:"max_wait"`
-		IdleLeft string `json:"idle_left"`
+		Hint           string `json:"hint"`
+		Replay         string `json:"replay"` // 紧接着重挂等待时重列上一次等待送来、还没开始处理的内容（R-278）
+		Ask            string `json:"ask"`
+		Retired        bool   `json:"retired"`
+		AlreadyWaiting bool   `json:"already_waiting"`
+		MaxWait        string `json:"max_wait"`
+		IdleLeft       string `json:"idle_left"`
 	}
 	if !dsh {
+		cq := url.Values{}
+		for k, vs := range q {
+			cq[k] = append([]string(nil), vs...)
+		}
+		cq.Set("dedupe", "1")
 		cctx, ccancel := context.WithTimeout(context.Background(), 8*time.Second)
-		if err := client.New(8*time.Second).Do(cctx, "GET", "/wait/check?"+q.Encode(), nil, &check); err == nil {
+		if err := client.New(8*time.Second).Do(cctx, "GET", "/wait/check?"+cq.Encode(), nil, &check); err == nil {
+			if check.AlreadyWaiting {
+				ccancel()
+				fmt.Println("[Kitestring] 本会话已有运行中的 ks wait，沿用旧等待。")
+				return nil
+			}
 			fmt.Print(check.Replay)
 			if check.Hint != "" {
 				fmt.Print(check.Hint)
@@ -864,12 +876,6 @@ func runWait(args []string) error {
 		}
 		*timeout = want
 		q.Set("timeout", want.String())
-	}
-	if !dsh {
-		fmt.Fprintln(os.Stderr, "[Kitestring] 正在等用户在 Kitestring 上答复、验收或留言；命令运行期间请一直等着，不要中断。")
-		if v := q.Get("on"); v != "" && v != protocol.OnNone && v != protocol.OnDefault {
-			fmt.Fprintf(os.Stderr, "[Kitestring] 另外订阅了本项目的事件：%s；发生时也会唤醒你。\n", v)
-		}
 	}
 	// daemon 重启（例如部署升级）会断开连接：在截止时间内重连继续等，而不是报错把 Agent 白白唤醒（R-227）。
 	ctx := signalContext()
@@ -902,6 +908,8 @@ func runWait(args []string) error {
 	case "disabled":
 		// DSH 的等待由 Host 插件负责：直接把说明交给模型，不占回合。
 		fmt.Println(res.Text)
+	case "already_waiting":
+		fmt.Println("[Kitestring] 本会话已有运行中的 ks wait，沿用旧等待。")
 	case "replaced":
 		fmt.Println("[Kitestring] 同一对话有新的 ks wait 接替等待，本次结束。")
 	case "canceled":

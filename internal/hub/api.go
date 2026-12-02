@@ -548,7 +548,8 @@ type SettingsView struct {
 	DevRequestMin int                `json:"dev_request_minutes" doc:"PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝"`
 	CompactTokens      int                                    `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
 	WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
-	ContextRelayByTool map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 < warn < advise < limit"`
+	ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 < warn < advise < limit"`
+	TellCoalesceSeconds int                                    `json:"tell_coalesce_seconds" doc:"普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：0 表示立即唤醒不合并，默认 20，范围 0～120"`
 }
 
 type settingsIn struct {
@@ -568,7 +569,8 @@ type settingsIn struct {
 		DevRequestMin int                `json:"dev_request_minutes,omitempty" minimum:"0" maximum:"1440" doc:"PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30"`
 		CompactTokens      int                                    `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
 		WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
-		ContextRelayByTool map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 < warn < advise < limit"`
+		ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 < warn < advise < limit"`
+		TellCoalesceSeconds *int                                   `json:"tell_coalesce_seconds,omitempty" minimum:"0" maximum:"120" doc:"普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：不传保持当前，0 表示立即唤醒不合并，默认 20，范围 0～120"`
 	}
 }
 
@@ -586,7 +588,7 @@ func (h *Hub) settingsView(ctx context.Context) (*settingsOut, error) {
 		PublicURL: s.PublicURL, AccelURL: s.AccelURL, AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
 		SummaryKeySet: s.Summary.APIKey != "", NotifyDefault: s.NotifyDefault, NotifyEvents: notify.AllEvents,
 		ImageMB: int(img >> 20), VideoMB: int(vid >> 20), FileMB: int(file >> 20), PrototypeMB: int(s.Upload.protoBytes() >> 20), GLBMB: int(s.Upload.glbBytes() >> 20), DevRequestMin: h.devRequestMinutes(ctx, 0), CompactTokens: s.compactTokens(),
-		WaitMaxByTool: s.waitMaxByTool(), ContextRelayByTool: s.contextRelayByTool(),
+		WaitMaxByTool: s.waitMaxByTool(), ContextRelayByTool: s.contextRelayByTool(), TellCoalesceSeconds: s.tellCoalesceSeconds(),
 	}}, nil
 }
 
@@ -1242,6 +1244,13 @@ func (h *Hub) registerWeb(api huma.API) {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
 			cur.ContextRelayByTool = ctxRelay
+			if b.TellCoalesceSeconds != nil {
+				v := *b.TellCoalesceSeconds
+				if v < 0 || v > maxTellCoalesceSeconds {
+					return nil, huma.Error400BadRequest(fmt.Sprintf("tell_coalesce_seconds 需在 0～%d 秒之间", maxTellCoalesceSeconds))
+				}
+				cur.TellCoalesceSeconds = &v
+			}
 			if err := h.saveSettings(ctx, cur, preserveRaw); err != nil {
 				return nil, err
 			}

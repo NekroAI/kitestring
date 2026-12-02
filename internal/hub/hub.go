@@ -27,6 +27,12 @@ const (
 	lostGrace = 45 * time.Second
 	// redeliverWindow 是恢复 / 压缩时补注入的已接收决策时间窗（D15）。
 	redeliverWindow = 24 * time.Hour
+	// unlinkedRedeliverWindow 是未关联需求的已送达旧决策/会话回复补发时间窗（R-435）。
+	unlinkedRedeliverWindow = 6 * time.Hour
+	// unlinkedRedeliverLimit 是单个会话未关联需求的已送达旧决策/会话回复在恢复/压缩时最多保留的条数（R-435）。
+	unlinkedRedeliverLimit = 5
+	// maxFeedbackAdviceChars 是退回通知里主助理验收建议的下行截断上限（字符，R-435）。
+	maxFeedbackAdviceChars = 200
 	// recentWindow 是工作台展示的会话活跃时间窗。
 	recentWindow = 24 * time.Hour
 )
@@ -49,13 +55,30 @@ type Settings struct {
 	WaitMaxByTool map[string]int `json:"wait_max_by_tool,omitempty"`
 	// ContextRelayByTool：按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）；键为 claude / codex / agy / dsh
 	ContextRelayByTool map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty"`
+	// TellCoalesceSeconds：普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）；nil = 默认 20 秒，0 = 立即唤醒不合并，范围 0～120
+	TellCoalesceSeconds *int `json:"tell_coalesce_seconds,omitempty"`
 }
 
 const (
-	defaultCompactTokens = 300_000
-	minCompactTokens     = 50_000
-	maxCompactTokens     = 2_000_000
+	defaultCompactTokens       = 300_000
+	minCompactTokens           = 50_000
+	maxCompactTokens           = 2_000_000
+	defaultTellCoalesceSeconds = 20
+	maxTellCoalesceSeconds     = 120
 )
+
+// tellCoalesceSeconds 返回生效的非 fyi 团队消息合并窗口（秒，R-435）。
+func (s Settings) tellCoalesceSeconds() int {
+	if s.TellCoalesceSeconds == nil {
+		return defaultTellCoalesceSeconds
+	}
+	return min(max(*s.TellCoalesceSeconds, 0), maxTellCoalesceSeconds)
+}
+
+// tellCoalesceDelay 返回生效的非 fyi 团队消息合并窗口时长（R-435）。
+func (s Settings) tellCoalesceDelay() time.Duration {
+	return time.Duration(s.tellCoalesceSeconds()) * time.Second
+}
 
 // compactTokens 返回生效的建议压缩阈值。
 func (s Settings) compactTokens() int {
@@ -172,9 +195,11 @@ type Hub struct {
 	mu          sync.Mutex
 	conns       map[string]*deviceConn // deviceID → 连接
 	lostTmr     map[string]*time.Timer
-	notified    map[string]time.Time   // 通知去重键 → 上次发送时间
-	kicks       map[string]*time.Timer // 会话 → 待送达的整批需求（攒几秒再送，R-66）
-	dirty       map[string]bool        // 待推送最新数据的会话（R-56，300ms 内合并）
+	notified          map[string]time.Time   // 通知去重键 → 上次发送时间
+	kicks             map[string]*time.Timer // 会话 → 待送达的整批需求（攒几秒再送，R-66）与延迟合并定时器
+	tellHold          map[string]time.Time   // 会话 → 正在攒批的非 fyi 团队消息首条入窗时间（R-435）
+	tellDelayOverride *time.Duration         // 测试可覆盖的非 fyi 团队消息合并窗口（R-435）
+	dirty             map[string]bool        // 待推送最新数据的会话（R-56，300ms 内合并）
 	dirtyTmr    *time.Timer
 	orphans     map[string]deviceOrphans            // deviceID → daemon 上报的残留进程 / 已脱离进程（R-209，只在内存里，daemon 连上就重报）
 	stops       map[string]chan protocol.StopResult // 停止请求 → 等 daemon 回结果
@@ -203,6 +228,7 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		lostTmr:     map[string]*time.Timer{},
 		notified:    map[string]time.Time{},
 		kicks:       map[string]*time.Timer{},
+		tellHold:    map[string]time.Time{},
 		dirty:       map[string]bool{},
 		orphans:     map[string]deviceOrphans{},
 		stops:       map[string]chan protocol.StopResult{},
@@ -630,6 +656,7 @@ func (h *Hub) pushDecisions(ctx context.Context, deviceID string) {
 	if err != nil {
 		h.log.Warn("查询已停下的会话失败", "err", err)
 	}
+	heldTell := h.snapshotTellHold()
 	out := make([]protocol.Decision, 0, len(list))
 	for _, d := range list {
 		if stale[d.ID] {
@@ -639,11 +666,15 @@ func (h *Hub) pushDecisions(ctx context.Context, deviceID string) {
 		if x, ok := stopped[d.SessionKey]; ok && d.Status != store.DecDelivered && !stoppedPasses(x, d) {
 			continue
 		}
+		// 正在短窗口攒批合并中的普通非 fyi 团队消息 / 系统自动通知暂不下发，避免同设备其它事件提前打断攒批（R-435）
+		if d.Status == store.DecAnswered && isCoalescableTell(d) && heldTell[d.SessionKey] {
+			continue
+		}
 		pd := protocol.Decision{ID: d.ID, Code: d.Code, SessionKey: d.SessionKey, Question: d.Question, Answer: proxyText(d), Delivered: d.Status == store.DecDelivered,
 			Kind: d.Kind, ReqCode: d.RequirementCode, ReqTitle: d.RequirementTitle, Quiet: store.QuietKind(d.Kind) && d.FYI,
 			Replyable: d.Kind == store.KindTell && d.AssignedBy != ""}
 		if d.Kind == store.KindFeedback {
-			pd.Advice = d.Context
+			pd.Advice = summary.Truncate(strings.Join(strings.Fields(d.Context), " "), maxFeedbackAdviceChars)
 		}
 		if d.Guest != nil {
 			pd.Answer = guestNoteText(d) // 放入的访客留言（R-281）：写明来自谁、经哪个分享、针对什么
@@ -702,6 +733,8 @@ func (h *Hub) staleDelivered(ctx context.Context, list []store.Decision) map[str
 			}
 		}
 	}
+	now := time.Now()
+	unlinkedBySession := map[string][]string{}
 	for _, d := range list {
 		if d.Status != store.DecDelivered {
 			continue
@@ -719,6 +752,16 @@ func (h *Hub) staleDelivered(ctx context.Context, list []store.Decision) map[str
 			continue
 		}
 		if d.RequirementID == "" {
+			// 未关联需求的旧决策/工作台回复增加时间窗与条数收口上限，避免 24h 内越滚越多（R-435）
+			refTime := d.DeliveredAt
+			if refTime == nil {
+				refTime = d.AnsweredAt
+			}
+			if refTime != nil && now.Sub(*refTime) > unlinkedRedeliverWindow {
+				stale[d.ID] = true
+				continue
+			}
+			unlinkedBySession[d.SessionKey] = append(unlinkedBySession[d.SessionKey], d.ID)
 			continue
 		}
 		if d.Kind == store.KindReviewTask {
@@ -736,7 +779,67 @@ func (h *Hub) staleDelivered(ctx context.Context, list []store.Decision) map[str
 			stale[d.ID] = true
 		}
 	}
+	for _, ids := range unlinkedBySession {
+		if len(ids) > unlinkedRedeliverLimit {
+			for _, id := range ids[:len(ids)-unlinkedRedeliverLimit] {
+				stale[id] = true
+			}
+		}
+	}
 	return stale
+}
+
+// isCoalescableTell 判断一条记录是否属于可短窗口合并的普通非 fyi 团队消息或系统自动通知（R-435）。
+// 用户答复、留言、退回、停下以及带 reply_to 的裁定回复均返回 false（维持 0 延迟立刻唤醒）。
+func isCoalescableTell(d store.Decision) bool {
+	return d.Kind == store.KindTell && !d.FYI && d.ReplyTo == ""
+}
+
+// SetTellCoalesceDelay 覆盖本 Hub 实例的非 fyi 团队消息合并窗口（测试用，R-435）。
+func (h *Hub) SetTellCoalesceDelay(d time.Duration) {
+	h.mu.Lock()
+	h.tellDelayOverride = &d
+	h.mu.Unlock()
+}
+
+func (h *Hub) tellCoalesceDelay(ctx context.Context) time.Duration {
+	h.mu.Lock()
+	override := h.tellDelayOverride
+	h.mu.Unlock()
+	if override != nil {
+		return *override
+	}
+	s, err := h.Settings(ctx)
+	if err != nil {
+		return time.Duration(defaultTellCoalesceSeconds) * time.Second
+	}
+	return s.tellCoalesceDelay()
+}
+
+func (h *Hub) snapshotTellHold() map[string]bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.tellHold) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(h.tellHold))
+	for k := range h.tellHold {
+		out[k] = true
+	}
+	return out
+}
+
+// flushTellHold 在 0 延迟事件即将立刻唤醒 sessionKey 时，取消其正在等待的 tell 合并定时器并解除暂存，
+// 让攒着的普通非 fyi 团队消息随本次 0 延迟唤醒一并送达，避免额外再唤醒一次（R-435）。
+func (h *Hub) flushTellHold(sessionKey string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.tellHold, sessionKey)
+	key := "tell|" + sessionKey
+	if t := h.kicks[key]; t != nil {
+		t.Stop()
+		delete(h.kicks, key)
+	}
 }
 
 // decisionsChanged 在决策变化后刷新相关设备的下行缓存并通知 Web。
@@ -749,12 +852,61 @@ func (h *Hub) decisionsChanged(ctx context.Context, d store.Decision) {
 		h.deferAssetReview(d)
 		return
 	}
+	if d.Status == store.DecAnswered && isCoalescableTell(d) {
+		if delay := h.tellCoalesceDelay(ctx); delay > 0 {
+			h.deferTell(d, delay)
+			return
+		}
+	}
 	if !(store.QuietKind(d.Kind) && d.FYI) {
 		h.clearIdle(ctx, d.SessionKey) // 点名给它的（指派、答复、指名消息）照常唤醒，同时恢复待命超时的开发（R-229）
+		h.flushTellHold(d.SessionKey)
 	}
 	if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
 		h.pushDecisions(ctx, x.DeviceID)
 	}
+}
+
+// deferTell 将普通非 fyi 团队消息与系统自动通知在短窗口内攒批合并为一次唤醒（R-435）。
+// 连续到达时顺延防抖，但单批最长不超过 2 倍窗口，防止持续消息流饿死。
+func (h *Hub) deferTell(d store.Decision, delay time.Duration) {
+	key := "tell|" + d.SessionKey
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.tellHold == nil {
+		h.tellHold = map[string]time.Time{}
+	}
+	now := time.Now()
+	firstAt, exists := h.tellHold[d.SessionKey]
+	if !exists {
+		firstAt = now
+		h.tellHold[d.SessionKey] = firstAt
+	}
+	maxCap := delay * 2
+	remain := firstAt.Add(maxCap).Sub(now)
+	if t := h.kicks[key]; t != nil {
+		if remain > 0 {
+			t.Reset(min(delay, remain))
+		}
+		return
+	}
+	wait := delay
+	if remain > 0 && remain < wait {
+		wait = remain
+	}
+	sessionKey := d.SessionKey
+	h.kicks[key] = time.AfterFunc(wait, func() {
+		h.mu.Lock()
+		delete(h.kicks, key)
+		delete(h.tellHold, sessionKey)
+		h.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		h.clearIdle(ctx, sessionKey)
+		if x, err := h.store.GetSession(ctx, sessionKey); err == nil {
+			h.pushDecisions(ctx, x.DeviceID)
+		}
+	})
 }
 
 // assetReviewDelay：连着审多件素材时攒一攒（R-391）。返工意见一条条产生，每条都会唤醒待命的会话，

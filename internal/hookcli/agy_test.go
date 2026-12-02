@@ -203,6 +203,44 @@ func TestRun_AgyDaemonResponses(t *testing.T) {
 		t.Fatalf("expected PreToolUse decision=allow, got %#v", preOut)
 	}
 
+	// 3b. PreToolUse Deny -> agy decision=deny + reason; Claude hookSpecificOutput.permissionDecision=deny (R-435)
+	nextResp = protocol.HookResponse{Deny: "已有运行中的 ks wait，沿用旧等待"}
+	out.Reset()
+	code = Run([]string{protocol.ToolAgy, "PreToolUse"}, strings.NewReader(`{"conversationId":"c1","toolCall":{"name":"run_command","args":{"CommandLine":"ks wait"}}}`), &out)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d", code)
+	}
+	if strings.Contains(out.String(), "injectSteps") {
+		t.Fatalf("PreToolUse deny must not emit injectSteps, got: %s", out.String())
+	}
+	var agyDenyOut map[string]any
+	if err := json.Unmarshal(out.Bytes(), &agyDenyOut); err != nil {
+		t.Fatal(err)
+	}
+	if agyDenyOut["decision"] != "deny" || agyDenyOut["reason"] != "已有运行中的 ks wait，沿用旧等待" {
+		t.Fatalf("expected agy PreToolUse decision=deny + reason, got %#v", agyDenyOut)
+	}
+	out.Reset()
+	code = Run([]string{protocol.ToolClaude, "PreToolUse"}, strings.NewReader(`{"hook_event_name":"PreToolUse","session_id":"s1","tool_name":"Bash","tool_input":{"command":"ks wait"}}`), &out)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d", code)
+	}
+	var claudeDenyOut struct {
+		HookSpecificOutput struct {
+			HookEventName            string `json:"hookEventName"`
+			PermissionDecision       string `json:"permissionDecision"`
+			PermissionDecisionReason string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &claudeDenyOut); err != nil {
+		t.Fatal(err)
+	}
+	if claudeDenyOut.HookSpecificOutput.HookEventName != "PreToolUse" ||
+		claudeDenyOut.HookSpecificOutput.PermissionDecision != "deny" ||
+		claudeDenyOut.HookSpecificOutput.PermissionDecisionReason != "已有运行中的 ks wait，沿用旧等待" {
+		t.Fatalf("expected Claude PreToolUse permissionDecision=deny, got %+v", claudeDenyOut)
+	}
+
 	// 4. SessionStart accepts injectSteps when daemon returns Context
 	nextResp = protocol.HookResponse{Context: "欢迎回来"}
 	out.Reset()

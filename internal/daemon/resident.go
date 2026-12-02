@@ -120,6 +120,13 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		delete(d.stopBlocks, key)
 		delete(d.parkedWait, key)
 		delete(d.pendingWaitDelivery, key)
+		if ev.Name == "SessionEnd" && d.waiting[key] != 0 {
+			delete(d.waiting, key)
+			delete(d.waitCtx, key)
+			if d.toolCond != nil {
+				d.toolCond.Broadcast()
+			}
+		}
 		if ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto {
 			delete(d.liteRound, key) // 你发了新消息：新的一轮，结束时再挂一轮 ks wait（R-359）；ks wait 结束带来的自动消息不算
 		}
@@ -135,7 +142,7 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	}
 	// 若此刻已有一个新的 ks wait 正在正常挂起等待，直接放行进入待命并清掉旧秒退记录（R-431）。
 	d.mu.Lock()
-	if seq, parked := d.waiting[key]; parked {
+	if seq, parked := d.activeWaitLocked(key); parked {
 		d.markWaitParkedLocked(key, seq)
 		delete(d.pendingWaitDelivery, key)
 		d.mu.Unlock()
@@ -156,7 +163,7 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	d.mu.Lock()
 	role := d.roles[key]
 	if role != roles.Lite && !roles.Resident(role) {
-		if seq, parked := d.waiting[key]; parked {
+		if seq, parked := d.activeWaitLocked(key); parked {
 			d.markWaitParkedLocked(key, seq)
 		}
 		d.mu.Unlock()
@@ -177,7 +184,7 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 				return d.waitDeliveryStopReason(ev.Tool, key, text)
 			}
 		}
-		seq, parked := d.waiting[key]
+		seq, parked := d.activeWaitLocked(key)
 		delivering := ev.Tool != protocol.ToolCodex && d.waitDelivering[key] > 0
 		n := d.stopBlocks[key]
 		if parked {
@@ -233,7 +240,7 @@ func (d *Daemon) keepOnlineGuard(ev protocol.Event, key string) string {
 				return d.waitDeliveryStopReason(ev.Tool, key, text)
 			}
 		}
-		seq, parked := d.waiting[key]
+		seq, parked := d.activeWaitLocked(key)
 		delivering := ev.Tool != protocol.ToolCodex && d.waitDelivering[key] > 0
 		until, locked := d.keepOnlineUntilLocked(key, now)
 		n := d.stopBlocks[key]
@@ -306,7 +313,7 @@ func (d *Daemon) liteGuard(ev protocol.Event, key string) string {
 				return d.waitDeliveryStopReason(ev.Tool, key, text)
 			}
 		}
-		seq, parked := d.waiting[key]
+		seq, parked := d.activeWaitLocked(key)
 		delivering := ev.Tool != protocol.ToolCodex && d.waitDelivering[key] > 0
 		state := d.liteRound[key]
 		if parked {

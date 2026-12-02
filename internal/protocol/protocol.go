@@ -407,6 +407,8 @@ type HookResponse struct {
 	Context string `json:"context,omitempty"`
 	// Block 非空时 hook 拦下这次结束（Stop），并把它作为理由交给 Agent 继续处理（R-83）
 	Block string `json:"block,omitempty"`
+	// Deny 非空时 PreToolUse hook 直接拒绝本次工具调用，并把理由交给 Agent（R-435）
+	Deny string `json:"deny,omitempty"`
 }
 
 // 附件类型（R-221）：只有这几种图片、录屏在页面里直接显示；其它文件（包括 SVG、HTML）一律按下载返回，不在页面里打开。

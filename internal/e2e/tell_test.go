@@ -12,14 +12,62 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
+// closePrevWait 关闭测试里上一条尚未结束的模拟 parkWait（例如 asleep / drainQuiet 之后重开新等待时），
+// 避免触发 R-435 同会话存活长连接防踢兜底。
+func (e *env) closePrevWait(key string) {
+	e.waitsMu.Lock()
+	prev := e.waits[key]
+	delete(e.waits, key)
+	e.waitsMu.Unlock()
+	if prev == nil {
+		return
+	}
+	select {
+	case <-prev.done:
+		return
+	default:
+	}
+	prev.cancel()
+	<-prev.done
+	// 等 daemon 侧收到连接关闭并清理 waiting 映射（通过 dedupe /wait/check 确认）
+	c := client.New(2 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var chk struct {
+			AlreadyWaiting bool `json:"already_waiting"`
+		}
+		if err := c.Do(context.Background(), "GET", "/wait/check?session_key="+key+"&dedupe=1", nil, &chk); err == nil && !chk.AlreadyWaiting {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (e *env) trackWait(key string) (context.Context, func()) {
+	e.closePrevWait(key)
+	wctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	tw := &activeTestWait{cancel: cancel, done: done}
+	e.waitsMu.Lock()
+	e.waits[key] = tw
+	e.waitsMu.Unlock()
+	e.t.Cleanup(cancel)
+	return wctx, func() {
+		cancel()
+		close(done)
+	}
+}
+
 // parkWait 让会话挂上 ks wait，返回结果通道。
 func parkWait(t *testing.T, e *env, c *client.Client, key string) chan daemon.WaitResult {
 	t.Helper()
+	wctx, finish := e.trackWait(key)
 	prev := e.session(key).ParkedUntil
 	done := make(chan daemon.WaitResult, 1)
 	go func() {
+		defer finish()
 		var res daemon.WaitResult
-		_ = c.Do(context.Background(), "GET", "/wait?session_key="+key+"&timeout=20s", nil, &res)
+		_ = c.Do(wctx, "GET", "/wait?session_key="+key+"&timeout=20s", nil, &res)
 		done <- res
 	}()
 	waitParked(e, key, prev, done) // 已有消息时会立刻返回

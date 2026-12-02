@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,10 @@ import (
 // dshWaitText：DSH 的待命由 Host 插件负责，模型自己调 ks wait 时用它说明情况并立即返回。
 const dshWaitText = "[Kitestring] 这个 DSH 会话由纸鸢插件自动待命：结束这一轮即可，插件会在空闲时接住后续消息，不需要运行 ks wait。"
 
-// WaitResult 是 /wait 的返回：reason 为 delivered、timeout、replaced、canceled。
+// duplicateWaitDenyReason：同会话已有活跃 ks wait 时，PreToolUse hook 拦截重复调用并提示沿用旧等待（R-435）。
+const duplicateWaitDenyReason = "[Kitestring] 本会话已有运行中的 ks wait 后台等待，已沿用该等待，无需重复运行；直接结束本轮即可，有新消息时会通过原有等待唤醒你。"
+
+// WaitResult 是 /wait 的返回：reason 为 delivered、timeout、replaced、canceled、already_waiting。
 type WaitResult struct {
 	Reason          string `json:"reason"`
 	Text            string `json:"text,omitempty"`
@@ -83,6 +87,22 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 	until := time.Now().Add(timeout).UTC()
 
 	d.mu.Lock()
+	if d.hasActiveWaitLocked(key) {
+		// 兜底（R-435 / D-5913）：同对话已有存活的长连接等待时，绝不踢掉旧等待；
+		// 新调用立刻返回 already_waiting 沿用旧等待。仅旧连接已断时才走下面的接替逻辑，
+		// 避免引发「被新等待接替」空唤醒，同时不破坏 D-1192 补列逻辑。
+		delete(d.stopBlocks, key)
+		lite := d.roles[key] == roles.Lite
+		d.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(WaitResult{
+			Reason:   "already_waiting",
+			Session:  key,
+			Timeout:  timeout.String(),
+			Resident: d.resident(key),
+			Lite:     lite,
+		})
+		return
+	}
 	d.waitSeq++
 	my := d.waitSeq
 	delete(d.stopBlocks, key) // 已按要求挂上，不再算连续拦下
@@ -94,6 +114,7 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 		// 连上时已有待送达内容：直接走 delivered，不把 waiting[key] 暴露为“挂着待命”，
 		// 避免并发到达的 Stop hook 误判为已挂上而放行（R-431）。
 		delete(d.waiting, key)
+		delete(d.waitCtx, key)
 		d.incWaitDeliveringLocked(key)
 		delivering = true
 		reason = "delivered"
@@ -104,9 +125,13 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 		if d.waiting == nil {
 			d.waiting = map[string]int64{}
 		}
+		if d.waitCtx == nil {
+			d.waitCtx = map[string]context.Context{}
+		}
 		delete(d.pendingWaitDelivery, key) // 新的 ks wait 已正常进入挂起等待，不再沿用上一次等待的未消费秒退记录
 		d.waiting[key] = my
-		d.toolCond.Broadcast() // 让同一会话较早的等待退出
+		d.waitCtx[key] = r.Context()
+		d.toolCond.Broadcast() // 让同一会话较早的已断等待退出
 		// 在锁里入队：Stop 的宽限期（stopGuard）一看到挂上就放行并重新打时间戳、取新 ID，
 		// 这样 KsWait 一定先入队、时间更早，Hub 不会把它当成乱序的旧事件丢掉（R-108）。
 		d.reportWait(tool, sid, protocol.EventWait, "", &until, waitOn(q.Get("on")))
@@ -142,6 +167,7 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 		}
 		if d.waiting[key] == my {
 			delete(d.waiting, key)
+			delete(d.waitCtx, key)
 		}
 		if reason == "delivered" && !wasParked {
 			d.incWaitDeliveringLocked(key)
@@ -344,13 +370,21 @@ func (d *Daemon) handleWaitCheck(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("{}"))
 		return
 	}
+	after := q.Get("after") == "timeout" // ks wait 超时醒来后的复查（R-272）：空等累计到点时 Hub 记为下线
+	dedupe := q.Get("dedupe") == "1"     // ks wait 启动前自查带 dedupe=1（R-435）：已有存活等待时直接返回，不消耗 Hub 的 waitReplay
 	d.mu.Lock()
+	if !after && dedupe && d.hasActiveWaitLocked(key) {
+		delete(d.stopBlocks, key)
+		d.mu.Unlock()
+		// 已有存活的长连接等待（R-435 / D-5913）：直接通知 ks wait 退出沿用旧等待，不消耗 Hub 的 waitReplay（保护 D-1192）。
+		_, _ = w.Write([]byte(`{"already_waiting":true}`))
+		return
+	}
 	tp := ""
 	if info := d.sessions[key]; info != nil {
 		tp = info.transcript
 	}
 	d.mu.Unlock()
-	after := q.Get("after") == "timeout" // ks wait 超时醒来后的复查（R-272）：空等累计到点时 Hub 记为下线
 	body, _ := json.Marshal(map[string]any{"text": latestReply(tp), "after_timeout": after})
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -449,4 +483,255 @@ func latestReply(path string) string {
 		}
 	}
 	return ""
+}
+
+// activeWaitLocked 返回会话 key 当前是否已有存活的 ks wait 长连接及序号（R-435）。调用方持有 d.mu。
+func (d *Daemon) activeWaitLocked(key string) (int64, bool) {
+	seq := d.waiting[key]
+	if seq == 0 {
+		return 0, false
+	}
+	if c := d.waitCtx[key]; c != nil && c.Err() != nil {
+		return 0, false
+	}
+	return seq, true
+}
+
+// hasActiveWaitLocked 判断会话 key 是否已有存活的 ks wait 长连接（R-435）。调用方持有 d.mu。
+func (d *Daemon) hasActiveWaitLocked(key string) bool {
+	_, ok := d.activeWaitLocked(key)
+	return ok
+}
+
+// duplicateWaitDeny 在 PreToolUse hook 检测同会话重复调用 ks wait（R-435）：
+// 仅当本次 shell 命令直接运行 ks wait（且未显式指定其他会话、非 --help），且 daemon 上同会话已有存活长连接时拦截。
+func (d *Daemon) duplicateWaitDeny(ev protocol.Event, payload map[string]any) string {
+	if ev.Name != "PreToolUse" || ev.AgentID != "" || !isShellTool(ev.ToolName) {
+		return ""
+	}
+	in, ok := payload["tool_input"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	targetSession, isWait := parseDirectWaitCommand(shellCommand(in))
+	if !isWait {
+		return ""
+	}
+	key := protocol.SessionKey(ev.Tool, ev.SessionID)
+	if targetSession != "" && targetSession != key {
+		return ""
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.hasActiveWaitLocked(key) {
+		return ""
+	}
+	delete(d.stopBlocks, key)
+	return duplicateWaitDenyReason
+}
+
+// parseDirectWaitCommand 严格判断一条 shell 命令是否为直接执行 ks wait（允许前置 cd / 环境变量 / 重定向，
+// 避免误拦 rg "ks wait"、git commit -m "... ks wait ..." 或含其他业务动作的复合命令）。
+// 返回显式 --session 值（未传则为空）与是否命中。
+func parseDirectWaitCommand(cmd string) (string, bool) {
+	stmts := splitShellStatements(cmd)
+	if len(stmts) == 0 {
+		return "", false
+	}
+	foundWait := false
+	targetSession := ""
+	for _, stmt := range stmts {
+		tokens, hasPipe := splitShellTokens(stmt)
+		if hasPipe || len(tokens) == 0 {
+			return "", false
+		}
+		// 跳过行首的 KEY=VAL 环境变量赋值
+		i := 0
+		for i < len(tokens) && isEnvAssignToken(tokens[i]) {
+			i++
+		}
+		if i == len(tokens) {
+			continue // 纯环境变量赋值语句
+		}
+		tokens = tokens[i:]
+		// 允许前置 cd / export 语句
+		if tokens[0] == "cd" || tokens[0] == "export" {
+			continue
+		}
+		// 跳过常见的薄包装命令（env / exec / nice [-n N]）
+		for len(tokens) > 0 {
+			switch tokens[0] {
+			case "env":
+				tokens = tokens[1:]
+				for len(tokens) > 0 && (isEnvAssignToken(tokens[0]) || strings.HasPrefix(tokens[0], "-")) {
+					tokens = tokens[1:]
+				}
+			case "exec":
+				tokens = tokens[1:]
+			case "nice":
+				tokens = tokens[1:]
+				if len(tokens) >= 2 && tokens[0] == "-n" {
+					tokens = tokens[2:]
+				} else if len(tokens) >= 1 && strings.HasPrefix(tokens[0], "-n") {
+					tokens = tokens[1:]
+				}
+			default:
+				goto doneWrap
+			}
+		}
+	doneWrap:
+		if len(tokens) < 2 {
+			return "", false
+		}
+		base := strings.TrimSuffix(strings.ToLower(filepath.Base(tokens[0])), ".exe")
+		if base != "ks" || tokens[1] != "wait" {
+			return "", false
+		}
+		if foundWait {
+			return "", false
+		}
+		foundWait = true
+		for j := 2; j < len(tokens); j++ {
+			tok := tokens[j]
+			switch {
+			case tok == "-h" || tok == "--help" || tok == "-help":
+				return "", false
+			case (tok == "--session" || tok == "-session") && j+1 < len(tokens):
+				targetSession = tokens[j+1]
+				j++
+			case strings.HasPrefix(tok, "--session="):
+				targetSession = strings.TrimPrefix(tok, "--session=")
+			case strings.HasPrefix(tok, "-session="):
+				targetSession = strings.TrimPrefix(tok, "-session=")
+			}
+		}
+	}
+	return targetSession, foundWait
+}
+
+func isEnvAssignToken(tok string) bool {
+	eq := strings.IndexByte(tok, '=')
+	if eq <= 0 {
+		return false
+	}
+	for i := 0; i < eq; i++ {
+		c := tok[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9' && i > 0) || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// splitShellStatements 按顶层命令分隔符（&&、||、;、换行）切分，忽略引号内部内容。
+func splitShellStatements(s string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' && i+1 < len(s) {
+				cur.WriteByte(c)
+				i++
+				cur.WriteByte(s[i])
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '\\' && i+1 < len(s) {
+			cur.WriteByte(c)
+			i++
+			cur.WriteByte(s[i])
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			cur.WriteByte(c)
+			continue
+		}
+		if c == ';' || c == '\n' {
+			if seg := strings.TrimSpace(cur.String()); seg != "" {
+				out = append(out, seg)
+			}
+			cur.Reset()
+			continue
+		}
+		if (c == '&' || c == '|') && i+1 < len(s) && s[i+1] == c {
+			if seg := strings.TrimSpace(cur.String()); seg != "" {
+				out = append(out, seg)
+			}
+			cur.Reset()
+			i++
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	if seg := strings.TrimSpace(cur.String()); seg != "" {
+		out = append(out, seg)
+	}
+	return out
+}
+
+// splitShellTokens 对单条简单语句做基础分词（支持单双引号与反斜杠），遇到顶层管道返回 hasPipe=true。
+func splitShellTokens(s string) ([]string, bool) {
+	var out []string
+	var cur strings.Builder
+	inTok := false
+	var quote byte
+	flush := func() {
+		if inTok {
+			out = append(out, cur.String())
+			cur.Reset()
+			inTok = false
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+				continue
+			}
+			if c == quote {
+				quote = 0
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '\\':
+			if i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+				inTok = true
+			}
+		case '\'', '"':
+			quote = c
+			inTok = true
+		case ' ', '\t', '\r':
+			flush()
+		case '|':
+			return nil, true
+		case '&':
+			// 忽略尾部后台符号 &，以及 2>&1 中的 >&
+			if i > 0 && s[i-1] == '>' {
+				cur.WriteByte(c)
+				inTok = true
+			} else {
+				flush()
+			}
+		default:
+			cur.WriteByte(c)
+			inTok = true
+		}
+	}
+	flush()
+	return out, false
 }

@@ -8116,6 +8116,11 @@ export interface components {
             summary_model: string;
             /**
              * Format: int64
+             * @description 普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：不传保持当前，0 表示立即唤醒不合并，默认 20，范围 0～120
+             */
+            tell_coalesce_seconds?: number;
+            /**
+             * Format: int64
              * @description 其它文件大小上限（MB），0 或留空用默认 20
              */
             upload_file_mb?: number;
@@ -8168,6 +8173,11 @@ export interface components {
             summary_api_key_set: boolean;
             summary_base_url: string;
             summary_model: string;
+            /**
+             * Format: int64
+             * @description 普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：0 表示立即唤醒不合并，默认 20，范围 0～120
+             */
+            tell_coalesce_seconds: number;
             /**
              * Format: int64
              * @description 其它文件（图片、录屏以外）大小上限（MB）

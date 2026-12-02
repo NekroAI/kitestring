@@ -57,8 +57,9 @@ type Daemon struct {
 	dshInst       map[string]map[string]bool
 	latest        map[string]string // 会话键 → 最新终端（R-70）：同一对话在多个终端打开时，只有它领活
 	staleWarn     map[string]bool   // 较早终端 → 是否已提醒过
-	waiting             map[string]int64     // 会话键 → 当前挂起等待的序号（同一会话只保留最新一个）
-	parkedWait          map[string]int64     // 会话键 → 已被 Stop 放行进入待命的等待序号（区分“已待命唤醒新轮”与“本轮内秒退”，R-431）
+	waiting             map[string]int64           // 会话键 → 当前挂起等待的序号（同一会话只保留最新一个）
+	waitCtx             map[string]context.Context // 会话键 → 当前挂起等待长连接的请求上下文（用于判活，R-435）
+	parkedWait          map[string]int64           // 会话键 → 已被 Stop 放行进入待命的等待序号（区分“已待命唤醒新轮”与“本轮内秒退”，R-431）
 	waitDelivering      map[string]int       // 会话键 → 正在执行未待命 ks wait 投递的并发计数（防止 Stop 在 delete(waiting) 与写入 pendingWaitDelivery 间误判，R-431）
 	pendingWaitDelivery map[string]string    // 会话键 → 本轮内 ks wait 刚送达但尚未被后续新轮次或 Stop 消费的正文（R-431）
 	roles               map[string]string    // 会话键 → 身份（Hub 下发，R-82）
@@ -116,7 +117,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
+	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	if d.usage, err = openUsage(q.db); err != nil {
 		q.close()
@@ -430,6 +431,12 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(protocol.HookResponse{Context: ctxNote})
+		return
+	}
+	if deny := d.duplicateWaitDeny(ev, req.Payload); deny != "" {
+		// 同会话已有存活的 ks wait：在 PreToolUse 直接拦截重复调用，沿用旧等待，避免踢掉旧等待造成空唤醒（R-435）。
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(protocol.HookResponse{Deny: deny})
 		return
 	}
 	block := d.stopNotice(ev) // 用户让它停下（R-291）：运行中的会话在这一轮结束时收到停下提醒
@@ -1181,11 +1188,9 @@ func (d *Daemon) injection(ev protocol.Event) string {
 		}
 	}
 	if len(again) > 0 {
-		b.WriteString("[Kitestring] 提醒：以下是此前已收到、仍然有效的用户答复与意见（会话恢复或上下文压缩后补充；每条只列要点，完整内容用 req_get 查看），继续遵循：\n")
+		b.WriteString("[Kitestring] 提醒：以下此前答复与意见仍有效（恢复/上下文压缩摘要，按需用 ks decision get <D-x> 或 req_get <R-x> 查看完整内容）：\n")
 		for _, dec := range again {
-			dec.Answer = summary.Truncate(strings.Join(strings.Fields(dec.Answer), " "), 120)
-			dec.Question = summary.Truncate(dec.Question, 80)
-			d.writeItem(&b, dec)
+			writeRedeliverSummary(&b, dec)
 		}
 	}
 	text := summary.Truncate(b.String(), maxInjectChars)
@@ -1257,6 +1262,69 @@ func (d *Daemon) stateNote(key, source string) string {
 		return ""
 	}
 	return "\n" + out.Message
+}
+
+const (
+	// redeliverAnswerMax 是恢复 / 上下文压缩摘要中每条结论的字数上限（40～60 字，R-435）。
+	redeliverAnswerMax = 55
+	// redeliverAdviceMax 是恢复 / 上下文压缩摘要中退回建议的字数上限（R-435）。
+	redeliverAdviceMax = 45
+)
+
+// writeRedeliverSummary 输出恢复 / 压缩时的单行紧凑摘要：编号 + 短结论，不展开全文与附件（R-435）。
+func writeRedeliverSummary(b *strings.Builder, dec protocol.Decision) {
+	ans := summary.Truncate(strings.Join(strings.Fields(dec.Answer), " "), redeliverAnswerMax)
+	switch dec.Kind {
+	case "feedback":
+		ref := formatRedeliverRef(dec.ReqCode, dec.Code)
+		if dec.Advice != "" {
+			adv := summary.Truncate(strings.Join(strings.Fields(dec.Advice), " "), redeliverAdviceMax)
+			fmt.Fprintf(b, "- %s 退回：%s（建议：%s）\n", ref, ans, adv)
+		} else {
+			fmt.Fprintf(b, "- %s 退回：%s\n", ref, ans)
+		}
+	case "note":
+		if dec.ReqCode != "" {
+			fmt.Fprintf(b, "- %s 留言：%s\n", formatRedeliverRef(dec.ReqCode, dec.Code), ans)
+		} else {
+			ref := dec.Code
+			if ref == "" {
+				ref = "用户回复"
+			}
+			fmt.Fprintf(b, "- %s 回复：%s\n", ref, ans)
+		}
+	case "plan":
+		fmt.Fprintf(b, "- %s 计划：%s\n", formatRedeliverRef(dec.ReqCode, dec.Code), ans)
+	case "queue":
+		fmt.Fprintf(b, "- %s 待开始：%s\n", formatRedeliverRef(dec.ReqCode, dec.Code), ans)
+	case "assign":
+		fmt.Fprintf(b, "- %s 指派：%s\n", formatRedeliverRef(dec.ReqCode, dec.Code), ans)
+	case "review_task":
+		fmt.Fprintf(b, "- %s 审查：%s\n", formatRedeliverRef(dec.ReqCode, dec.Code), ans)
+	case "asset_review":
+		ref := dec.Code
+		if ref == "" {
+			ref = "素材"
+		}
+		fmt.Fprintf(b, "- %s 素材审核：%s\n", ref, ans)
+	default:
+		ref := formatRedeliverRef(dec.Code, dec.ReqCode)
+		if ref == "" {
+			ref = "决策"
+		}
+		fmt.Fprintf(b, "- %s：%s\n", ref, ans)
+	}
+}
+
+func formatRedeliverRef(primary, secondary string) string {
+	switch {
+	case primary != "" && secondary != "":
+		return primary + "（" + secondary + "）"
+	case primary != "":
+		return primary
+	default:
+		return secondary
+	}
 }
 
 // writeItem 写一条答复或修改意见；附件给出本地路径，agent 可直接读取。

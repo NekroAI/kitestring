@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,11 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
+type activeTestWait struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
 type env struct {
 	t      *testing.T
 	srv    *httptest.Server
@@ -33,6 +39,8 @@ type env struct {
 	cancel context.CancelFunc
 	store  *store.Store // 直接读写库，用来模拟上线前的旧数据
 	hub    *hub.Hub
+	waitsMu sync.Mutex
+	waits   map[string]*activeTestWait
 }
 
 func setup(t *testing.T) *env {
@@ -51,12 +59,13 @@ func setup(t *testing.T) *env {
 	t.Cleanup(func() { st.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := hub.New(st, log)
+	h.SetTellCoalesceDelay(0) // 既有 e2e 用例测即时送达；R-435 专门测试显式验证非零防抖合并窗口
 	h.SetFilesDir(dir + "/files")
 	srv := httptest.NewServer(h.Handler(nil))
 	t.Cleanup(srv.Close)
 
 	jar, _ := cookiejar.New(nil)
-	e := &env{t: t, srv: srv, web: &http.Client{Jar: jar}, store: st, hub: h}
+	e := &env{t: t, srv: srv, web: &http.Client{Jar: jar}, store: st, hub: h, waits: map[string]*activeTestWait{}}
 	e.call("POST", "/api/auth/setup", map[string]any{"password": "password123"}, nil)
 
 	var dev struct {
