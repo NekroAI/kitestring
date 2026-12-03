@@ -212,22 +212,40 @@ func TestSpacesAPIAndMultiProjectQueries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SetAssetCategoryNames(ctx, p1, map[string]protocol.AssetCategoryName{"ui": {Name: "界面A"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAssetCategoryNames(ctx, p3, map[string]protocol.AssetCategoryName{"ui": {Name: "界面C"}}); err != nil {
+		t.Fatal(err)
+	}
 	var assetsRes AssetListView
 	call("GET", "/api/assets?project_id="+p1, nil, &assetsRes, 200)
 	if assetsRes.Total != 1 || len(assetsRes.Assets) != 1 || assetsRes.Assets[0].ProjectID != p1 {
 		t.Fatalf("/api/assets?project_id=p1 expected 1 asset, got %+v", assetsRes)
 	}
+	if got := assetsRes.Facets.CategoryNamesByProject[p1]["ui"].Name; got != "界面A" || len(assetsRes.Facets.CategoryNamesByProject) != 1 {
+		t.Fatalf("single project category_names_by_project unexpected: %+v", assetsRes.Facets.CategoryNamesByProject)
+	}
+	assetsRes = AssetListView{}
 	call("GET", "/api/assets?space_id="+sp1.ID, nil, &assetsRes, 200)
 	if assetsRes.Total != 1 {
 		t.Fatalf("/api/assets?space_id=sp1 expected 1 asset, got %d", assetsRes.Total)
 	}
+	if _, hasP3 := assetsRes.Facets.CategoryNamesByProject[p3]; hasP3 || assetsRes.Facets.CategoryNamesByProject[p1]["ui"].Name != "界面A" {
+		t.Fatalf("space category_names_by_project should only include space members: %+v", assetsRes.Facets.CategoryNamesByProject)
+	}
+	assetsRes = AssetListView{}
 	call("GET", "/api/assets?space_id="+spEmpty.ID, nil, &assetsRes, 200)
-	if assetsRes.Total != 0 || len(assetsRes.Assets) != 0 {
+	if assetsRes.Total != 0 || len(assetsRes.Assets) != 0 || len(assetsRes.Facets.CategoryNamesByProject) != 0 {
 		t.Fatalf("/api/assets?space_id=empty expected 0, got %+v", assetsRes)
 	}
+	assetsRes = AssetListView{}
 	call("GET", "/api/assets?project_ids="+p1+","+p3, nil, &assetsRes, 200)
 	if assetsRes.Total != 2 {
 		t.Fatalf("/api/assets?project_ids=p1,p3 expected 2, got %d", assetsRes.Total)
+	}
+	if assetsRes.Facets.CategoryNamesByProject[p1]["ui"].Name != "界面A" || assetsRes.Facets.CategoryNamesByProject[p3]["ui"].Name != "界面C" {
+		t.Fatalf("multi-project category_names_by_project should preserve per-project names: %+v", assetsRes.Facets.CategoryNamesByProject)
 	}
 	var countsRes struct {
 		Counts    map[string]int `json:"counts"`

@@ -4395,6 +4395,12 @@ export interface components {
             category_names?: {
                 [key: string]: components["schemas"]["AssetCategoryName"];
             };
+            /** @description R-510：按项目分开的类别 / 细类中文名（project_id → category → 中文名），供多项目分段视图使用 */
+            category_names_by_project?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["AssetCategoryName"];
+                };
+            };
             /** @description 各状态的素材数 */
             counts: {
                 [key: string]: number;

@@ -2801,6 +2801,16 @@
             "description": "R-411：项目配置里写的类别 / 细类中文名（key 是类别）；没写的类别不在表里",
             "type": "object"
           },
+          "category_names_by_project": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/AssetCategoryName"
+              },
+              "type": "object"
+            },
+            "description": "R-510：按项目分开的类别 / 细类中文名（project_id → category → 中文名），供多项目分段视图使用",
+            "type": "object"
+          },
           "counts": {
             "additionalProperties": {
               "format": "int64",
