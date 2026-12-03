@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Decision, Requirement, Session } from '../api/client'
 import { useDecisions, usePlans, useProjects, useRequirements, useSessions, useShareComments } from '../api/queries'
 import { attention, stallLimit } from '../lib/waiton'
-import { displayState } from '../ui/marks'
+import { displayState, isSessionEnded } from '../ui/marks'
 import { usePlanTodo } from './plans'
 import { reviewHeld } from './verify'
 
@@ -102,10 +102,10 @@ export function useWorkbench() {
     }
     // 自身在等你的会话（授权 / 提问 / 回复）
     for (const s of ss) {
-      if (s.state !== 'ended' && sessionUrgency(s) < 9) thread(s.key, projectOf(s), s)
+      if (!isSessionEnded(s) && sessionUrgency(s) < 9) thread(s.key, projectOf(s), s)
     }
     for (const th of threads.values()) {
-      th.items = th.decisions.length + th.reviews.length + th.orphans.length + (th.s && th.s.state !== 'ended' && sessionUrgency(th.s) < 9 ? 1 : 0)
+      th.items = th.decisions.length + th.reviews.length + th.orphans.length + (th.s && !isSessionEnded(th.s) && sessionUrgency(th.s) < 9 ? 1 : 0)
     }
 
     // 组装项目
@@ -123,7 +123,7 @@ export function useWorkbench() {
       const g = group(projectOf(s), s.project_name ?? "")
       if (s.last_active_at > g.lastActive) g.lastActive = s.last_active_at
       if (threads.has(s.key)) continue
-      if (s.state === 'ended' || displayState(s) === 'done') g.ended.push(s)
+      if (isSessionEnded(s)) g.ended.push(s)
       else g.active.push(s)
     }
     for (const th of threads.values()) {
@@ -156,7 +156,10 @@ export function useWorkbench() {
       decisions: ds,
       projects,
       threads: all,
-      running: ss.filter((s) => s.state === 'running' || s.state === 'background'),
+      running: ss.filter((s) => {
+        const ds = displayState(s)
+        return ds === 'running' || ds === 'background'
+      }),
       plans, // 在等你的计划：待批准、待阶段验收
       attention: att,
       reqs: rs,

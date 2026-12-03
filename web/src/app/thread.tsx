@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { MessageSquare, Monitor } from 'lucide-react'
 import type { Session } from '../api/client'
 import { cx, relTime } from '../lib/util'
-import { displayState, RoleBadge, StatusPill, ToolMark } from '../ui/marks'
+import { displayState, isSessionEnded, RoleBadge, StatusPill, ToolMark } from '../ui/marks'
 import { useOpenSession } from './nav'
 import { sessionTitle, toolIcon } from './SessionCard'
 import { Ticker } from './liveFeed'
@@ -31,7 +31,7 @@ export function SessionRow({ s, now, showProject }: { s: Session; now: number; s
   const menu = useSessionMenu()
   const ds = displayState(s)
   const a = activity(s)
-  const ended = s.state === 'ended'
+  const ended = isSessionEnded(s)
   const fade = ended && 'opacity-60 transition-opacity group-hover:opacity-100'
   return (
     <Ctx items={menu(s)} className="rounded-xl">

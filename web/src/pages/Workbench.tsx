@@ -8,7 +8,7 @@ import { t } from '../i18n'
 import { cx, loadPref, relTime, savePref, useNow, usePref } from '../lib/util'
 import { Button, Card, Empty, ErrorState, Input, Kbd, Skeleton, Tip } from '../ui/base'
 import { ShapeSkeleton, useShape, type Shape } from '../ui/shape'
-import { displayState } from '../ui/marks'
+import { isSessionEnded } from '../ui/marks'
 import { ProjGlyph } from '../ui/refmark'
 import { useWorkbench } from '../app/inbox'
 import { RecapPanel } from '../app/Recap'
@@ -77,7 +77,7 @@ function useDesk(wb: ReturnType<typeof useWorkbench>, asks: Ask[], k: string, no
     const place = (s: Session, pk: string, name: string) => {
       if (seen.has(s.key) || !match(s, k)) return
       seen.add(s.key)
-      if (s.state === 'ended' || displayState(s) === 'done') ended.push(s)
+      if (isSessionEnded(s)) ended.push(s)
       else lanes.push({ s, pk, name, tone: laneTone(s), you: youOf(s.key), pend: mine.get(s.key) })
     }
     for (const g of wb.projects) {

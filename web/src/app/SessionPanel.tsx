@@ -10,7 +10,7 @@ import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/
 import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
 import { Badge, Button, ErrorState, Skeleton, Tip } from '../ui/base'
 import { Menu, Modal, Panel, type MenuItem } from '../ui/overlay'
-import { displayState, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
+import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions } from './actions'
 import { CtxRing, ctxLoad } from './assign'
@@ -37,7 +37,7 @@ function stateLine(s: Session, hs: Handoff[], now: number): { dot: string; label
   const off = offlineOf(s)
   if (off) return { dot: 'ended', label: t.turns.st.offline, detail: isMemberRole(s.role) && offlineHanded(s, hs) ? t.turns.offlineHanded(hm(off)) : t.turns.offlineBare(hm(off)) }
   if (stoppingOf(s)) return { dot: displayState(s), label: t.turns.st.stopping, detail: t.stop.stoppingDetail }
-  if (s.retired_at) return { dot: 'ended', label: t.turns.st.retired, detail: t.turns.retiredBy }
+  if (s.retired_at && (s.state === 'ended' || isRetiredQuiet(s))) return { dot: 'ended', label: t.turns.st.retired, detail: t.turns.retiredBy }
   const ds = displayState(s)
   const label = t.turns.st[ds] ?? t.state[ds] ?? ds
   if (ds === 'parked') return { dot: ds, label, detail: s.parked_until ? t.turns.parkedUntil(hm(s.parked_until)) : t.turns.parkedPlain }
