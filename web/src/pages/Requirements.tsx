@@ -5,11 +5,11 @@ import { usePlans, usePool, useProjects, useRequirements } from '../api/queries'
 import { t } from '../i18n'
 import { ReqView } from '../app/reqDrawer'
 import { DesignBadge } from '../app/design'
-import { PlanBadge, PlanEditor, PlansView, needsApproval } from '../app/plans'
+import { PlanBadge, PlansView, needsApproval } from '../app/plans'
 import { OwnBadge, useOwnership } from '../app/ownership'
 import { Ctx } from '../ui/contextMenu'
 import { useReqMenu } from '../app/menus'
-import { useOpenDraftQueue } from '../app/nav'
+import { useOpenDraftQueue, useParamPage } from '../app/nav'
 import { Collapse, Item, List as MotionList } from '../ui/motion'
 import { cx, relTime, useMedia, useNow, usePref } from '../lib/util'
 import { useTouchDrag } from '../ui/touchDrag'
@@ -17,7 +17,7 @@ import { Button, Card, CardSkeleton, Empty, ErrorState, Input, PageHeader, Segme
 import { GhostSkeleton, useGhost } from '../ui/shape'
 import { PriorityTag } from '../ui/marks'
 import { Menu, type MenuItem } from '../ui/overlay'
-import { allStatuses, NewReqModal, ReleaseBadge, StatusMenu, useSetStatus } from '../app/requirements'
+import { allStatuses, ReleaseBadge, StatusMenu, useSetStatus } from '../app/requirements'
 import { PlanGlyph, ProjGlyph, RefChip, ReqGlyph, statusCls, TurnSeal } from '../ui/refmark'
 import { nextView, useKsEvent } from '../app/command'
 import { Flights } from '../app/flight'
@@ -320,8 +320,9 @@ export default function RequirementsPage() {
   const [search, setSearch] = useState('')
   const [phoneSearch, setPhoneSearch] = useState(false)
   const [statsOpen, setStatsOpen] = usePref('ks.reqs.stats', false)
-  const [creating, setCreating] = useState(false)
-  const [creatingPlan, setCreatingPlan] = useState(false)
+  // 新建需求 / 计划的面板挂在全站一份（app/command.tsx），这里只打开网址参数（R-510）
+  const openNewReq = useParamPage('new')[1]
+  const openNewPlan = useParamPage('newplan')[1]
   const searchRef = useRef<HTMLInputElement>(null)
   const pool = usePool(sc.query)
   const phone = width > 0 && width < PHONE
@@ -331,7 +332,7 @@ export default function RequirementsPage() {
   const loading = q.isPending || (view !== 'plans' && pool.isPending) || !width
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null)
   const ghost = useGhost(`ks.skel.pool.${view}.${phone ? 'p' : 'd'}`, contentEl, !loading && !search)
-  const newItem = () => (view === 'plans' ? setCreatingPlan(true) : setCreating(true))
+  const newItem = () => (view === 'plans' ? openNewPlan() : openNewReq())
 
   // V / 命令面板切换视图（R-127）
   useKsEvent('ks:reqs-view', (v) => setView((v === 'next' ? nextView(view) : v) as View))
@@ -544,14 +545,14 @@ export default function RequirementsPage() {
       ) : loading ? (
         ghost ? <GhostSkeleton ghost={ghost} /> : <CardSkeleton rows={2} />
       ) : view === 'plans' ? (
-        <PlansView project={project || undefined} showClosed={closedPlans} onNew={() => setCreatingPlan(true)} />
+        <PlansView project={project || undefined} showClosed={closedPlans} onNew={() => openNewPlan()} />
       ) : !all.length ? (
         <Card>
           <Empty
             icon={<ListPlus />}
             title={t.reqs.emptyAll}
             action={
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
+              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => openNewReq()}>
                 {t.reqs.new}
               </Button>
             }
@@ -622,8 +623,6 @@ export default function RequirementsPage() {
         </button>
       )}
       {td?.layer}
-      <NewReqModal open={creating} onClose={() => setCreating(false)} defaultProject={project || undefined} />
-      <PlanEditor open={creatingPlan} onClose={() => setCreatingPlan(false)} defaultProject={project || undefined} />
     </div>
   )
 }

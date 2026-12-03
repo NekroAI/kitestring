@@ -13,7 +13,7 @@ import { Button, Tip } from '../ui/base'
 import { FullSheet } from '../ui/overlay'
 import { RoleTag, StatusDot, displayState, presence } from '../ui/marks'
 import { PlanGlyph, ProjGlyph, RefChip, ReqStatus, TurnSeal, useOpenRef } from '../ui/refmark'
-import { useOpenPlan, useOpenReq, useOpenSession } from './nav'
+import { useOpenPlan, useOpenReq, useOpenSession, useParamPage } from './nav'
 import { useOpenAsk } from './asks'
 import { NewReqModal } from './requirements'
 import { PlanEditor } from './plans'
@@ -68,8 +68,13 @@ const viewOrder = ['pool', 'list', 'plans'] as const
 export function CommandProvider({ children }: { children: ReactNode }) {
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
-  const [newReq, setNewReq] = useState(false)
-  const [newPlan, setNewPlan] = useState(false)
+  // 新建需求 / 新建计划接进网址（?new=、?newplan=，R-510）：手机上是全屏页，浏览器返回键能关；全站只在这里挂一份，
+  // 需求页、会话详情的「新建」都打开这里。?new=s:会话键 表示从会话详情新建（交给该会话、建完留在会话详情）
+  const [newParam, openNewReq, closeNewReq, swapNewReq] = useParamPage('new')
+  const [newPlanParam, openNewPlan, closeNewPlan, swapNewPlan] = useParamPage('newplan')
+  const newReq = !!newParam
+  const newPlan = !!newPlanParam
+  const newFor = newParam?.startsWith('s:') ? newParam.slice(2) : undefined
   const nav = useNavigate()
   const { pathname } = useLocation()
   const sc = useScope()
@@ -95,7 +100,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
         case 'help':
           return setHelp(true)
         case 'new-req':
-          return setNewReq(true)
+          return openNewReq()
         case 'go-home':
           return nav(sc.to())
         case 'go-projects':
@@ -121,7 +126,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
           return emit('ks:reqs-view', 'next')
       }
     },
-    [nav, drawerReq, drawer, otherPanel, sc],
+    [nav, drawerReq, drawer, otherPanel, sc, openNewReq],
   )
 
   useEffect(() => {
@@ -156,13 +161,13 @@ export function CommandProvider({ children }: { children: ReactNode }) {
         onAction={(a) => {
           setPalette(false)
           // 等面板关掉、焦点回到页面后再执行，抽屉里的输入框才能拿到焦点
-          window.setTimeout(() => (a === 'new-plan' ? setNewPlan(true) : run(a)), 60)
+          window.setTimeout(() => (a === 'new-plan' ? openNewPlan() : run(a)), 60)
         }}
         cur={cur ? { code: cur.code, status: cur.status } : undefined}
       />
       <HelpSheet open={help} onClose={() => setHelp(false)} />
-      <NewReqModal open={newReq} onClose={() => setNewReq(false)} defaultProject={defaultProject} />
-      <PlanEditor open={newPlan} onClose={() => setNewPlan(false)} defaultProject={defaultProject} />
+      <NewReqModal open={newReq} onClose={closeNewReq} defaultProject={defaultProject} defaultSession={newFor} onCreated={(code) => swapNewReq({ r: code })} />
+      <PlanEditor open={newPlan} onClose={closeNewPlan} defaultProject={defaultProject} onCreated={(code) => swapNewPlan({ plan: code })} />
     </CommandCtx.Provider>
   )
 }

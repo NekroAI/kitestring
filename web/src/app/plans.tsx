@@ -15,7 +15,7 @@ import { displayState, StatusDot } from '../ui/marks'
 import { useActions, useBusy, type PlanBody } from './actions'
 import { targetGroup, targetItems, targetLabel } from './assign'
 import { sessionTitle } from './SessionCard'
-import { PeekContext, useGoBack, useOpenPlan, useOpenReq } from './nav'
+import { PeekContext, useGoBack, useOpenPlan, useOpenReq, useParamPage } from './nav'
 import { PeekScope, RefPeek, usePeek } from './peek'
 import { BackButton, ReqView } from './reqDrawer'
 import { Md } from '../ui/markdown'
@@ -557,7 +557,9 @@ export function PlanPanel({ code, onClose }: { code: string | null; onClose: () 
   const to = useScopedTo()
   const { deletePlan } = useActions()
   const confirm = useConfirm()
-  const [editing, setEditing] = useState(false)
+  // 编辑计划接进网址（?pe=，R-510）：手机上是全屏页，浏览器返回键回到计划详情
+  const [pe, openEdit, closeEdit] = useParamPage('pe')
+  const editing = !!code && !!pe
   const x = (plans.data ?? []).find((p) => p.code === code)
   // 选中的需求 / 点开的引用在左边再展开一张纸（R-196，和需求、审批、会话抽屉同一张纸）
   const peek = usePeek(code, code)
@@ -566,7 +568,7 @@ export function PlanPanel({ code, onClose }: { code: string | null; onClose: () 
 
   const menu: MenuItem[] = x
     ? [
-        { label: t.plan.edit, icon: <Pencil />, onSelect: () => setEditing(true) },
+        { label: t.plan.edit, icon: <Pencil />, onSelect: () => openEdit() },
         { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(to('shares/new', `with=${encodeURIComponent(x.code)}`)) },
         { type: 'separator' },
         {
@@ -619,7 +621,7 @@ export function PlanPanel({ code, onClose }: { code: string | null; onClose: () 
         )}
       </Panel>
       </PeekScope>
-      <PlanEditor open={editing} onClose={() => setEditing(false)} plan={x} />
+      <PlanEditor open={editing} onClose={closeEdit} plan={x} />
     </>
   )
 }
@@ -744,7 +746,7 @@ type PlanForm = { title: string; goal: string; project: string; owner: string; s
 // planSig：比较时不看阶段 / 需求的临时键
 const planSig = (v: PlanForm) => JSON.stringify([v.title.trim(), v.goal.trim(), v.project, v.owner, v.stages.map((st) => [st.title.trim(), st.reqs.map((r) => r.ref ?? r.title)])])
 
-export function PlanEditor({ open, onClose, plan, defaultProject }: { open: boolean; onClose: () => void; plan?: Plan; defaultProject?: string }) {
+export function PlanEditor({ open, onClose, plan, defaultProject, onCreated }: { open: boolean; onClose: () => void; plan?: Plan; defaultProject?: string; onCreated?: (code: string) => void }) {
   const projects = useProjects()
   const sessions = useSessions()
   const reqs = useRequirements()
@@ -814,6 +816,7 @@ export function PlanEditor({ open, onClose, plan, defaultProject }: { open: bool
       if (project) rememberProject(project)
       toast.success(start ? t.plan.started(x.code) : t.plan.created(x.code))
       dr.drop()
+      if (onCreated) return onCreated(x.code) // 网址里原地换成新计划（R-510）
       onClose()
       openPlan(x.code)
     })

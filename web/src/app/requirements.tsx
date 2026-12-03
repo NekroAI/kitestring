@@ -283,7 +283,7 @@ function EditableMdInput({ v, onChange, onDone, focus, placeholder, className }:
 // “仅新建”只建需求并关联选中的会话（随时可以开工）；“新建并交出”立刻把它交给会话开工。
 type NewReq = Omit<ReqFields, 'files'> & { refs: FileRef[] }
 
-export function NewReqModal({ open, onClose, defaultProject, defaultSession }: { open: boolean; onClose: () => void; defaultProject?: string; defaultSession?: string }) {
+export function NewReqModal({ open, onClose, defaultProject, defaultSession, onCreated }: { open: boolean; onClose: () => void; defaultProject?: string; defaultSession?: string; onCreated?: (code: string) => void }) {
   const projects = useProjects()
   const sessions = useSessions()
   const { createReq, linkReq } = useActions()
@@ -342,8 +342,13 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
       dr.drop()
       if (more) setSticky({ project_id: f.project_id, status: f.status, priority: f.priority, kind: f.kind })
       else {
-        onClose()
-        if (!defaultSession) openReq(r.code) // 从会话详情新建时留在会话详情，新需求出现在它的需求里
+        // 从会话详情新建时留在会话详情，新需求出现在它的需求里；否则直接打开这条（onCreated：网址里原地换成它，R-510）
+        if (defaultSession) onClose()
+        else if (onCreated) onCreated(r.code)
+        else {
+          onClose()
+          openReq(r.code)
+        }
       }
     })
   const desktop = useDesktop()

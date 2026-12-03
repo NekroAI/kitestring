@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
 import { useScope } from '../app/scope'
 import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, ChevronRight, CircleDollarSign } from 'lucide-react'
 import { type Schemas } from '../api/client'
@@ -32,7 +31,7 @@ import {
 import { cx } from '../lib/util'
 import { Badge, Button, Card, Empty, ErrorState, Segmented, Skeleton, Tip } from '../ui/base'
 import { ModelPricingDrawer, TokenMixStrip, ToolMark, UsageDetailDrawer, displayUsageRole } from '../app/UsageDrawers'
-import { useOpenSession } from '../app/nav'
+import { useOpenSession, useParamPage } from '../app/nav'
 
 type ChartMetric = 'cost' | 'total' | 'fresh' | 'reqs'
 type WasteMode = 'cold' | 'fat'
@@ -1005,7 +1004,6 @@ function DimensionTable({
 
 export default function UsagePage() {
   const U = t.usage
-  const [params, setParams] = useSearchParams()
   const [range, setRange] = useState<UsageRange>('7d')
   const [customDates, setCustomDates] = useState(() => defaultCustomDates())
   const [deviceId, setDeviceId] = useState('')
@@ -1024,15 +1022,17 @@ export default function UsagePage() {
   const [sortKey, setSortKey] = useState<UsageSortKey>('cost')
   const [sortDir, setSortDir] = useState<UsageSortDir>('desc')
   const [sessionVisible, setSessionVisible] = useState(SESSION_PAGE_SIZE)
-  const [detail, setDetail] = useState<{ dim: UsageDrilldownDim; key: string } | null>(null)
 
-  const pricingOpen = params.get('pricing') === '1'
-  const setPricingOpen = (open: boolean) => {
-    const next = new URLSearchParams(params)
-    if (open) next.set('pricing', '1')
-    else next.delete('pricing')
-    setParams(next, { replace: true })
-  }
+  // 定价、归因明细接进网址（?pricing=、?ud=维度:键，R-510）：手机上是全屏页，浏览器返回键能关
+  const [pricingP, openPricing, closePricing] = useParamPage('pricing')
+  const pricingOpen = pricingP === '1'
+  const setPricingOpen = (open: boolean) => (open ? openPricing() : closePricing())
+  const [udP, openUd, closeUd] = useParamPage('ud')
+  const detail = useMemo(() => {
+    const i = udP ? udP.indexOf(':') : -1
+    return udP && i > 0 ? { dim: udP.slice(0, i) as UsageDrilldownDim, key: udP.slice(i + 1) } : null
+  }, [udP])
+  const setDetail = (d: { dim: UsageDrilldownDim; key: string } | null) => (d ? openUd(`${d.dim}:${d.key}`) : closeUd())
 
   const filterParams = useMemo(
     () => ({

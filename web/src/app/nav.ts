@@ -127,7 +127,7 @@ export function useOpenDecision() {
 
 // useParamPage：页面自己用网址参数开的手机全屏页 / 面板（通讯的对话页 ?chat=、新建需求 ?new=、编辑计划 ?pe= 等，R-510），
 // 关掉的办法和详情页同一套（lib/detailNav.ts closeMode）：手机上退回打开前那条记录，浏览器返回键也能关；直接进来时原地去掉参数。
-// 返回 [当前值, 打开, 关闭]。
+// 返回 [当前值, 打开, 关闭, 换成别的详情]。
 export function useParamPage(key: string) {
   const [params, setParams] = useSearchParams()
   const { pathname, search } = useLocation()
@@ -155,7 +155,22 @@ export function useParamPage(key: string) {
       { replace: mode === 'replace' },
     )
   }, [setParams, pathname, search, navigate, desktop, key])
-  return [params.get(key), open, close] as const
+  // swap：关掉这一层、原地换成别的详情（新建需求建好后直接打开它）：替换当前记录，不新加，返回键回到打开前
+  const swap = useCallback(
+    (set: Record<string, string>) =>
+      setParams(
+        (p) => {
+          const n = new URLSearchParams(p)
+          n.delete(key)
+          for (const k of PANEL_KEYS) n.delete(k)
+          for (const [k, v] of Object.entries(set)) n.set(k, v)
+          return n
+        },
+        { replace: true },
+      ),
+    [setParams, key],
+  )
+  return [params.get(key), open, close, swap] as const
 }
 
 export function usePanelParams() {

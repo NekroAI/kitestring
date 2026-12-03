@@ -18,11 +18,11 @@ import { canHandoff, canRelayExempt, canStop, canWebFreshRelay, compactCommand, 
 import { RelayResumeGuide, relayStatusLabel, relayStatusTone, type CommsRelay } from './CommsDrawer'
 import { canMessage, MessageBox } from './messageBox'
 import { PeekScope, RefPeek, usePeek } from './peek'
-import { NewReqModal } from './requirements'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
 import { hm, PendingWeb, TurnList, type Hit } from './sessionTurns'
 import { scopedPath } from '../lib/scope'
 import { ProjectMark } from './scopeJump'
+import { useParamPage } from './nav'
 
 // 会话详情页（R-273，D-1145 选 B）：顶部一处状态 + 对象索引 + 按轮的对话时间线 + 底部输入框。
 // 状态只在头部出现一次（设计原则第 5 条）；模型概括标明是概括（第 11 条）；健康提醒是细条，没有时不占位。
@@ -625,7 +625,8 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const tq = useSessionTurns(sessionKey)
   const allSessions = useSessions().data?.sessions ?? []
   const { linkReq, keepOnline, relayExempt, freshRelayAuth } = useActions()
-  const [creating, setCreating] = useState(false)
+  // 新建需求挂在全站一份（app/command.tsx，?new=s:会话键，R-510）
+  const openNewReq = useParamPage('new')[1]
   const [relayModal, setRelayModal] = useState(false)
   const [info, setInfo] = useState(false)
   const [kindSel, setKindSel] = useState<string | null>(null)
@@ -714,7 +715,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
           : []),
         ...(canHandoff(s) ? [{ label: t.handoff.action, hint: t.menu.handoffHint, icon: <HandoffIcon className="size-3.5" />, onSelect: () => void requestHandoff(s) }] : []),
         ...(canStop(s) ? [{ label: t.stop.action, hint: t.stop.hint, icon: <StopIcon className="size-3.5" />, onSelect: () => void stop(s, sessionTitle(s)) }] : []),
-        { label: t.turns.giveNew, icon: <ListChecks className="size-3.5" />, onSelect: () => setCreating(true) },
+        { label: t.turns.giveNew, icon: <ListChecks className="size-3.5" />, onSelect: () => openNewReq(`s:${s.key}`) },
         ...((s.requirements ?? []).filter((r) => r.status !== 'done' && r.status !== 'shelved').length
           ? [
               { type: 'separator' as const },
@@ -775,7 +776,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
               <Timeline s={s} pages={pages} more={!!tq.hasNextPage} loadingOlder={tq.isFetchingNextPage} loadOlder={loadOlder} hit={hit} filterKey={sel} models={models} now={now} />
             )}
             {canMessage(s) ? (
-              <MessageBox s={s} who={s.role && t.role[s.role] ? t.role[s.role] : t.turns.self} onNew={() => setCreating(true)} />
+              <MessageBox s={s} who={s.role && t.role[s.role] ? t.role[s.role] : t.turns.self} onNew={() => openNewReq(`s:${s.key}`)} />
             ) : (
               <div className="shrink-0 border-t border-line px-5 py-3 text-center text-[12.5px] text-fg-3">{t.turns.phEnded}</div>
             )}
@@ -792,7 +793,6 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
                 return false
               }}
             />
-            <NewReqModal open={creating} onClose={() => setCreating(false)} defaultSession={s.key} />
           </div>
         )}
       </Panel>

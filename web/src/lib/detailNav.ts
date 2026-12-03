@@ -1,8 +1,8 @@
 // 详情页的网址与返回（R-510）。详情（需求、会话、计划、审批、决策）都用网址参数打开：?r=、?s=、?plan=、?a=、?d=，
-// 外加 bk（「‹ 返回 R-x」要回去的那一件）和 q / qp（逐条确认草稿的队列）。任何页面都能打开，链接可分享。
+// 外加 bk（「‹ 返回 R-x」要回去的那一件）、q / qp（逐条确认草稿的队列）和 pe（计划详情上开着的编辑页）。任何页面都能打开，链接可分享。
 // 桌面是右侧抽屉；手机上是一层全屏页面，「‹」和浏览器返回键都回到打开前的样子。这里只放纯函数，hook 见 app/nav.ts。
 
-export const PANEL_KEYS = ['s', 'r', 'plan', 'a', 'd', 'q', 'qp', 'bk'] as const
+export const PANEL_KEYS = ['s', 'r', 'plan', 'a', 'd', 'q', 'qp', 'bk', 'pe'] as const
 
 // 打开详情的参数（不含 bk / q / qp 这类附属参数）
 const OPEN_KEYS = ['s', 'r', 'plan', 'a', 'd'] as const

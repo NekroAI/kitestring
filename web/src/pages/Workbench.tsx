@@ -28,7 +28,7 @@ import { OrphanProcs } from '../app/orphans'
 import { Collapse, Item, List, useSettled } from '../ui/motion'
 import { SpotLinks, useSpotlight, type SpotTarget } from '../app/spotlight'
 import { useScope } from '../app/scope'
-import { useOpenSession } from '../app/nav'
+import { useOpenSession, useParamPage } from '../app/nav'
 import { RoleBadge } from '../ui/marks'
 import { GroupCard, GroupHead, groupDivide, SegTabs } from '../ui/group'
 import { scopedPath } from '../lib/scope'
@@ -301,7 +301,9 @@ export default function WorkbenchPage() {
   const [showOlder, setShowOlder] = usePref('ks.home.ended', false)
   const [tab, setTab] = usePref<Tab>('ks.home.tab', 'ask')
   const [q, setQ] = useState('')
-  const [recap, setRecap] = useState(false)
+  // 回顾面板接进网址（?recap=，R-510）：手机上是全屏页，浏览器返回键能关
+  const [recapP, openRecap, closeRecap] = useParamPage('recap')
+  const recap = !!recapP
   const k = q.trim().toLowerCase()
   const recapOn = !!settings.data?.ai?.recap
   const [zoomPref, setZoom] = usePref<Zoom>('ks.home.zoom', 'h1')
@@ -652,7 +654,7 @@ export default function WorkbenchPage() {
                 {sc.project && <StopAll id={sc.project.id} name={sc.project.name} sessions={wb.sessions} />}
                 {showRecap && (
                   <Tip content={t.home.recap}>
-                    <Button size="icon-sm" variant="ghost" aria-label={t.home.recap} disabled={!recapOn} onClick={() => setRecap(true)}>
+                    <Button size="icon-sm" variant="ghost" aria-label={t.home.recap} disabled={!recapOn} onClick={() => openRecap()}>
                       <History className="size-4" />
                     </Button>
                   </Tip>
@@ -675,7 +677,7 @@ export default function WorkbenchPage() {
                 ]}
               />
               {showRecap && (
-                <Button size="icon" variant="ghost" className="tap size-11 shrink-0 rounded-field" aria-label={t.home.recap} disabled={!recapOn} onClick={() => setRecap(true)}>
+                <Button size="icon" variant="ghost" className="tap size-11 shrink-0 rounded-field" aria-label={t.home.recap} disabled={!recapOn} onClick={() => openRecap()}>
                   <History className="size-5" />
                 </Button>
               )}
@@ -683,7 +685,7 @@ export default function WorkbenchPage() {
           )}
         </div>
         <div className={cx('flex min-h-0 min-w-0 flex-1 flex-col', !connected && 'desk-offline')}>{body}</div>
-        {recapOn && <RecapPanel open={recap} onClose={() => setRecap(false)} />}
+        {recapOn && <RecapPanel open={recap} onClose={closeRecap} />}
       </div>
     </div>
   )
