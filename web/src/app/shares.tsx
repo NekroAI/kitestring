@@ -5,7 +5,7 @@ import { Box as BoxIcon, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, Imag
 import { api, errMsg, unwrap } from '../api/client'
 import { useProjects, useShareCandidates, type Share, type ShareLinkView } from '../api/queries'
 import { t } from '../i18n'
-import { copyText, cx, relTime, useNow, usePref } from '../lib/util'
+import { copyText, cx, relTime, useDesktop, useNow, usePref } from '../lib/util'
 import { buildTree, counts, expiryAt, graph, isAssetKind, keyOf, linkURL, missing, resolve, setAuto, tidy, toggle, type ExpiryChoice, type ShareItem, type ShareKind, type ShareNode, type ShareTree } from '../lib/share'
 import { Button, Card, Empty, Input, Segmented, Skeleton, Switch, Tip } from '../ui/base'
 import { ThumbImg } from '../ui/attach'
@@ -188,6 +188,44 @@ function Inbox({ x }: { x: Share }) {
   )
 }
 
+// ShareCard：手机上的分享卡片（R-510）：上面 16:9 缩略图，下面名称、访客数和到期，访客留言用藤黄角标。
+// 缩略图：范围里有素材封面时用封面；没有时用第一个计划 / 需求的标题做一张纸面封面（分享本身没有封面图）。
+function ShareCard({ x }: { x: Share }) {
+  const to = useScopedTo()
+  const on = x.status === 'active'
+  const nodes = x.scope.nodes
+  const cover = nodes.find((n) => n.cover)?.cover
+  const lead = nodes.find((n) => n.kind === 'plan') ?? nodes.find((n) => n.kind === 'req') ?? nodes[0]
+  const guests = x.links.filter((l) => !l.revoked_at).length
+  const when = on ? (x.expires_at ? t.share.until(dayText(x.expires_at)) : t.share.forever) : x.status === 'revoked' ? t.share.revokedAt(dayText(x.revoked_at)) : t.share.expiredAt(dayText(x.expires_at))
+  return (
+    <Link to={to(`shares/${x.id}`)} className={cx('press block min-w-0 overflow-hidden rounded-card bg-surface shadow-sh1 active:scale-[.98]', !on && 'opacity-70')}>
+      <div className="relative aspect-video overflow-hidden bg-surface-2">
+        {cover ? (
+          <ThumbImg id={cover} alt="" loading="lazy" className="size-full object-cover" />
+        ) : (
+          <div className="flex size-full flex-col justify-between bg-[linear-gradient(135deg,var(--accent-soft),transparent_70%)] p-2.5">
+            <span className="text-accent">{lead?.kind === 'plan' ? <PlanGlyph className="size-4" /> : lead?.kind === 'req' ? <ReqGlyph status={lead.status ?? 'draft'} /> : <Share2 className="size-4" />}</span>
+            <span className="line-clamp-2 font-display text-[14px] leading-snug text-fg-2">{lead?.title ?? x.name}</span>
+          </div>
+        )}
+        {x.pending > 0 && <span className="absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-wait px-1.5 text-[12px] font-semibold text-bg tabular shadow-sh1">{x.pending}</span>}
+        {x.has_password && (
+          <span className="absolute bottom-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-surface/85 text-fg-3" aria-label={t.share.locked}>
+            <Lock className="size-3" />
+          </span>
+        )}
+      </div>
+      <div className="px-3 pt-2 pb-2.5">
+        <div className="truncate text-[15px] font-semibold text-fg">{x.name}</div>
+        <div className="mt-0.5 truncate text-caption text-fg-3 tabular">
+          {[t.share.guests(guests), on ? when : t.share.status[x.status]].join(t.common.sep)}
+        </div>
+      </div>
+    </Link>
+  )
+}
+
 function ShareRow({ x }: { x: Share }) {
   const to = useScopedTo()
   const on = x.status === 'active'
@@ -232,19 +270,33 @@ export function SharesList({ shares, loading }: { shares: Share[]; loading: bool
   const [showOff, setShowOff] = usePref('ks.shares.showOff', false)
   const on = shares.filter((x) => x.status === 'active')
   const off = shares.filter((x) => x.status !== 'active')
+  const phone = !useDesktop()
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3 lg:mb-6">
-        <div className="min-w-0">
-          <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.share.title}</h1>
-          <p className="mt-1 text-sm text-fg-3">{t.share.subtitle}</p>
+      {phone ? (
+        // 手机（R-510）：文楷标题一行，新建放右侧；不放说明文字，首屏留给分享卡片
+        <div className="mb-4 flex min-w-0 items-center gap-3">
+          <h1 className="shrink-0 font-display text-h-page text-fg">{t.share.title}</h1>
+          <span className="flex-1" />
+          <Link to={to('shares/new')}>
+            <Button variant="primary" size="sm" icon={<Plus className="size-4" />}>
+              {t.share.create}
+            </Button>
+          </Link>
         </div>
-        <Link to={to('shares/new')}>
-          <Button variant="primary" icon={<Plus className="size-4" />}>
-            {t.share.create}
-          </Button>
-        </Link>
-      </div>
+      ) : (
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3 lg:mb-6">
+          <div className="min-w-0">
+            <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.share.title}</h1>
+            <p className="mt-1 text-sm text-fg-3">{t.share.subtitle}</p>
+          </div>
+          <Link to={to('shares/new')}>
+            <Button variant="primary" icon={<Plus className="size-4" />}>
+              {t.share.create}
+            </Button>
+          </Link>
+        </div>
+      )}
       {loading ? (
         <div className="grid gap-2">
           <Skeleton className="h-[76px] rounded-2xl" />
@@ -264,11 +316,19 @@ export function SharesList({ shares, loading }: { shares: Share[]; loading: bool
                 {t.share.status.active}
                 <span className="tabular">{on.length}</span>
               </h2>
-              <div className="grid gap-2">
-                {on.map((x) => (
-                  <ShareRow key={x.id} x={x} />
-                ))}
-              </div>
+              {phone ? (
+                <div className="grid grid-cols-2 gap-3">
+                  {on.map((x) => (
+                    <ShareCard key={x.id} x={x} />
+                  ))}
+                </div>
+              ) : (
+                <div className="grid gap-2">
+                  {on.map((x) => (
+                    <ShareRow key={x.id} x={x} />
+                  ))}
+                </div>
+              )}
             </>
           )}
           {off.length > 0 && (
@@ -278,13 +338,20 @@ export function SharesList({ shares, loading }: { shares: Share[]; loading: bool
                 {t.share.offHead}
                 <span className="tabular">{off.length}</span>
               </button>
-              {showOff && (
-                <div className="grid gap-2">
-                  {off.map((x) => (
-                    <ShareRow key={x.id} x={x} />
-                  ))}
-                </div>
-              )}
+              {showOff &&
+                (phone ? (
+                  <div className="grid grid-cols-2 gap-3">
+                    {off.map((x) => (
+                      <ShareCard key={x.id} x={x} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid gap-2">
+                    {off.map((x) => (
+                      <ShareRow key={x.id} x={x} />
+                    ))}
+                  </div>
+                ))}
             </>
           )}
         </>
