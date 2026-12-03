@@ -1519,6 +1519,7 @@ export const zh = {
     paneLanes: '会话',
     paneWind: '风向',
     tabRun: '运行中',
+    runAll: '全部', // 手机「待处理」页签下「运行中」分组卡右上角，点进「运行中」页签（R-510）
     laneSub: (run: number, park: number, quiet: number) => [`运行中 ${run}`, park && `待命 ${park}`, quiet && `长时间未回复 ${quiet}`].filter(Boolean).join(' · '),
     laneSubShort: (run: number, total: number) => `运行中 ${run} / 共 ${total}`,
     groupSub: (run: number, park: number) => [run && `运行中 ${run}`, park && `待命 ${park}`].filter(Boolean).join(' · '),

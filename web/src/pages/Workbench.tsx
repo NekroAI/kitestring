@@ -12,14 +12,14 @@ import { isSessionEnded } from '../ui/marks'
 import { ProjGlyph } from '../ui/refmark'
 import { useWorkbench } from '../app/inbox'
 import { RecapPanel } from '../app/Recap'
-import { sessionTitle } from '../app/SessionCard'
+import { sessionNow, sessionTitle } from '../app/SessionCard'
 import { SessionRow } from '../app/thread'
 import { AskItem, askLine, useAsks, useOpenAsk, useStaying, type Ask } from '../app/asks'
 import { BriefStrip } from '../app/brief'
 import { PlanChips, PlansRail, RecentRail, TeamRail, useHandled } from '../app/desk'
 import { NeedDevs, StopAll } from '../app/team'
 import { ProgressRail } from '../app/progress'
-import { EndedLane, Lane, LaneAxis, laneTone, setLaneZoom, setOffline, ZoomSwitch, type LaneMode, type Tone } from '../app/lanes'
+import { EndedLane, lampColor, Lane, LaneAxis, laneTone, setLaneZoom, setOffline, workReq, youLine, ZoomSwitch, type LaneMode, type Tone } from '../app/lanes'
 import { ensureZoom, laneStore, prefetchLanes, useLaneHolds, useLanePrices, useLaneSnap } from '../app/laneFeed'
 import { coarse, makeAxis, ZOOMS, type SessionMeta, type Zoom } from '../lib/lanedata'
 import { serverNow, usePlans, useRequirements } from '../api/queries'
@@ -28,6 +28,9 @@ import { OrphanProcs } from '../app/orphans'
 import { Collapse, Item, List, useSettled } from '../ui/motion'
 import { SpotLinks, useSpotlight, type SpotTarget } from '../app/spotlight'
 import { useScope } from '../app/scope'
+import { useOpenSession } from '../app/nav'
+import { RoleBadge } from '../ui/marks'
+import { GroupCard, GroupHead, groupDivide, SegTabs } from '../ui/group'
 import { scopedPath } from '../lib/scope'
 
 // 工作台（R-170，D-228 原型；R-170 返工按真实运行截图改）：一屏驾驶舱，整页不滚动，各栏在区域内滚动。
@@ -238,6 +241,49 @@ const askFallback: Shape = [
 const laneFallback: Shape = [{ h: 20 }, { h: 110, card: true }, { h: 74, card: true }]
 const sideFallback: Shape = [{ h: 150, card: true }, { h: 92, card: true }, { h: 0, card: true, fill: true }]
 
+// RunPreview：手机「待处理」页签下的「运行中」分组卡（R-510，workbench.png）：在跑和等你的会话各一行，固定 60px；
+// 件数只写在分段控件上（原则 5），这里不再重复；「全部」进「运行中」页签看完整泳道。
+const runPreviewMax = 4
+function RunPreview({ rows, now, onAll }: { rows: LaneRow[]; now: number; onAll: () => void }) {
+  const open = useOpenSession()
+  const list = rows.filter((r) => r.tone === 'you' || r.tone === 'run' || r.tone === 'bg').slice(0, runPreviewMax)
+  if (!list.length) return null
+  return (
+    <section>
+      <GroupHead
+        right={
+          <button onClick={onAll} className="tap flex shrink-0 items-center text-meta text-accent">
+            {t.desk.runAll}
+            <ChevronRight className="size-4" />
+          </button>
+        }
+      >
+        {t.desk.tabRun}
+      </GroupHead>
+      <GroupCard className="mt-1.5" inset={44}>
+        {list.map(({ s, tone, you }) => {
+          const req = workReq(s)
+          const line = tone === 'you' ? youLine(s, you) : sessionNow(s) || req?.title || s.summary || s.last_prompt || sessionTitle(s)
+          return (
+            <button key={s.key} onClick={() => open(s.key)} className="press flex h-[60px] w-full min-w-0 items-center gap-3 bg-surface px-3.5 text-left active:scale-100">
+              <i className="desk-lamp mx-1 shrink-0" style={{ ['--lamp' as string]: lampColor[tone] }} />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className={cx('truncate text-[15px] leading-5', tone === 'you' ? 'text-reply' : 'text-fg')}>{line}</span>
+                <span className="flex min-w-0 items-center gap-1.5 text-meta leading-5 text-fg-3">
+                  <RoleBadge s={s} />
+                  <span className="min-w-0 truncate">{sessionTitle(s)}</span>
+                  {req && <span className="shrink-0 font-mono text-[12px]">{`${t.common.sep.trimStart()}${req.code}`}</span>}
+                </span>
+              </span>
+              <span className="shrink-0 text-meta text-fg-3 tabular">{relTime(s.state_since || s.last_active_at, now)}</span>
+            </button>
+          )
+        })}
+      </GroupCard>
+    </section>
+  )
+}
+
 type Tab = 'ask' | 'run' | 'side'
 
 export default function WorkbenchPage() {
@@ -383,9 +429,31 @@ export default function WorkbenchPage() {
       {!phone && (
         <PaneHead title={t.desk.paneAsk} n={wb.loading || asks.length ? <Held k="ks.skel.askN" text={String(todo.length)} loading={wb.loading} /> : undefined} />
       )}
-      <motion.div layoutScroll ref={setAskBox} className={cx('desk-scroll flex min-h-0 flex-col gap-2', !phone && 'flex-1 overflow-y-auto overscroll-contain p-0.5 pr-1.5')}>
+      <motion.div layoutScroll ref={setAskBox} className={cx('desk-scroll flex min-h-0 flex-col', phone ? 'gap-4' : 'flex-1 gap-2 overflow-y-auto overscroll-contain p-0.5 pr-1.5')}>
         {wb.loading ? (
           <ShapeSkeleton shape={askShape} />
+        ) : phone ? (
+          <>
+            {needDevs.map((p) => (
+              <NeedDevs key={p.id} p={p} now={now} showName={sc.scope.kind !== 'project'} />
+            ))}
+            {/* 手机（R-510）：待处理合成一张分组卡，每行固定高度；运行中、常驻身份各一张 */}
+            {asks.length ? (
+              <GroupCard inset={62}>
+                <List className={groupDivide}>
+                  {asks.map((a) => (
+                    <Item key={a.key} layout fluid still={still}>
+                      <AskItem a={a} now={now} onOpen={openAsk} active={openKey === a.key} showProject={multiAsk} flat />
+                    </Item>
+                  ))}
+                </List>
+              </GroupCard>
+            ) : (
+              <AllClear run={run} park={park} now={now} />
+            )}
+            <RunPreview rows={desk.lanes} now={now} onAll={() => setTab('run')} />
+            <TeamRail groups={wb.projects} now={now} flat />
+          </>
         ) : (
           <>
             {needDevs.map((p) => (
@@ -474,6 +542,7 @@ export default function WorkbenchPage() {
     <section className={cx('flex min-h-0 min-w-0 flex-col gap-2.5', phone && tab !== 'run' && 'hidden')}>
       <PaneHead title={phone ? '' : t.desk.paneLanes} n={<Held k={`ks.skel.laneN.${mode === 'full' ? 'f' : 's'}`} text={mode === 'full' ? t.desk.laneSub(run, park, quiet) : t.desk.laneSubShort(run, desk.lanes.length)} loading={laneLoading} />}>
         <ZoomSwitch zoom={zoom} onChange={pickZoom} short={mode !== 'full'} />
+        {phone && sc.project && <StopAll id={sc.project.id} name={sc.project.name} sessions={wb.sessions} />}
         <span className="flex-1" />
         <div className={cx('relative min-w-[5.5rem] shrink', mode === 'full' ? 'w-56' : 'w-36')}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" />
@@ -570,8 +639,9 @@ export default function WorkbenchPage() {
     <div ref={setEl} style={fillH ? { height: fillH } : undefined} className="min-w-0" {...spotHandlers}>
       <div style={{ height: fillH }} className={cx('flex min-w-0 flex-col', phone ? 'gap-3' : 'gap-3.5')}>
         {/* 顶栏：标题与件数 · 简报位（背后的风，最多两行）；不放状态图例（R-187） */}
-        <div className={cx('grid min-w-0 items-start gap-x-4 gap-y-2.5', phone ? 'grid-cols-1' : 'grid-cols-[auto_minmax(0,1fr)]')}>
-          <div className="flex min-w-0 items-baseline gap-3 pt-2">
+        <div className={cx('grid min-w-0 items-start gap-x-4', phone ? 'grid-cols-1 gap-y-4' : 'grid-cols-[auto_minmax(0,1fr)] gap-y-2.5')}>
+          {/* 手机（R-510）不放页面大标题：底部导航已指明当前页，件数在分段控件上；回顾挪到分段控件右边，「全部停下」挪进「运行中」页签 */}
+          {!phone && <div className="flex min-w-0 items-baseline gap-3 pt-2">
             <h1 className="shrink-0 font-display text-2xl leading-none font-bold tracking-wider text-fg">{t.home.title}</h1>
             <span className="truncate text-[13px] whitespace-nowrap text-fg-3 tabular">
               <Held k="ks.skel.sum" text={t.desk.sumLine(todo.length, run)} loading={laneLoading} />
@@ -589,33 +659,26 @@ export default function WorkbenchPage() {
                 )}
               </span>
             )}
-          </div>
+          </div>}
           <BriefStrip sessions={wb.sessions} now={now} zoom={zoom} />
           {!rail && <PlanChips className={cx(!phone && 'col-span-2')} />}
           {phone && (
-            <div role="tablist" className="flex gap-1.5">
-              {(
-                [
-                  ['ask', t.desk.paneAsk, todo.length],
-                  ['run', t.desk.tabRun, run],
-                  ['side', t.desk.paneWind, 0],
-                ] as const
-              ).map(([v, label, n]) => (
-                <button
-                  key={v}
-                  role="tab"
-                  aria-selected={tab === v}
-                  onClick={() => setTab(v)}
-                  className={cx('rounded-full border px-3.5 py-1.5 text-[13px] transition-colors', tab === v ? 'border-line-strong bg-surface text-fg shadow-card' : 'border-line text-fg-3')}
-                >
-                  {label}
-                  {(n > 0 || (wb.loading && v !== 'side')) && (
-                    <span className="ml-1.5 text-xs text-fg-3 tabular">
-                      <Held k={`ks.skel.tab.${v}`} text={String(n)} loading={wb.loading} />
-                    </span>
-                  )}
-                </button>
-              ))}
+            <div className="flex min-w-0 items-center gap-2">
+              <SegTabs
+                className="min-w-0 flex-1"
+                value={tab}
+                onChange={setTab}
+                items={[
+                  { v: 'ask', label: t.desk.paneAsk, n: todo.length || (wb.loading ? <Held k="ks.skel.tab.ask" text="0" loading /> : undefined), hot: todo.length > 0 },
+                  { v: 'run', label: t.desk.tabRun, n: run || (wb.loading ? <Held k="ks.skel.tab.run" text="0" loading /> : undefined) },
+                  { v: 'side', label: t.desk.paneWind },
+                ]}
+              />
+              {showRecap && (
+                <Button size="icon" variant="ghost" className="tap size-11 shrink-0 rounded-field" aria-label={t.home.recap} disabled={!recapOn} onClick={() => setRecap(true)}>
+                  <History className="size-5" />
+                </Button>
+              )}
             </div>
           )}
         </div>

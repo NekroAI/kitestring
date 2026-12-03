@@ -672,7 +672,7 @@ const pill: Record<string, string> = {
   park: 'bg-accent-soft text-accent',
   idle: 'text-fg-3 ring-1 ring-inset ring-line',
 }
-const lampColor: Record<string, string> = { run: 'var(--run)', bg: 'var(--run)', you: 'var(--reply)', park: 'var(--accent)', idle: 'transparent' }
+export const lampColor: Record<string, string> = { run: 'var(--run)', bg: 'var(--run)', you: 'var(--reply)', park: 'var(--accent)', idle: 'transparent' }
 
 // Lamp：状态灯。主会话每次调用工具闪一下（只闪一次，不常驻）；等你时呼吸。
 function Lamp({ tone, k }: { tone: Tone; k: string }) {
@@ -729,7 +729,7 @@ export function lastWords(s: Session) {
 
 // youLine：等你的会话在等什么——写「要你处理」里那条明确记录本身（you，由工作台按条目给出，R-239）；
 // 没给时按会话自己的等待类型（等授权 / 提问工具）。不从对话或模型摘要里猜。
-function youLine(s: Session, you?: string) {
+export function youLine(s: Session, you?: string) {
   if (you) return you
   const ds = displayState(s)
   if (ds === 'waiting_approval') return t.desk.lane.approve(s.state_detail)

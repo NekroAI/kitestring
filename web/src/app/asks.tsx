@@ -14,7 +14,7 @@ import { isWorkingStyleReq, WorkingStyleReqLine } from './workingStyleReq'
 import { isSecretReq } from '../lib/secrets'
 import { SecretReqLine } from './secrets'
 import { DraftMark, dropDraft } from './draft'
-import { Check, Hourglass, Snowflake, Undo2 } from 'lucide-react'
+import { Check, CirclePause, Flag, Hourglass, Inbox, KeyRound, Map as MapIcon, MessageCircleQuestionMark, MessageSquareText, OctagonAlert, Shuffle, Snowflake, Stamp, Timer, Undo2, UserCheck } from 'lucide-react'
 import { SwipeRow, type RowAction } from '../ui/gesture'
 import { useAskReason } from '../ui/overlay'
 import { composeAnswer, decKey, useOutbox } from './outbox'
@@ -258,6 +258,25 @@ const kindTone: Record<AskKind, string> = {
   proxy: 'text-accent',
 }
 
+// 手机分组卡里每行左侧的色块图标（R-510）：验收用朱砂印章，决策用靛蓝问号……与 kindTone 同一套颜色
+const kindIcon: Record<AskKind, [typeof Stamp, string]> = {
+  review: [Stamp, 'bg-reply-soft text-seal'],
+  decide: [MessageCircleQuestionMark, 'bg-accent-soft text-accent'],
+  approve: [Check, 'bg-wait-soft text-wait'],
+  request: [Shuffle, 'bg-wait-soft text-wait'],
+  plan: [MapIcon, 'bg-accent-soft text-accent'],
+  stage: [Flag, 'bg-reply-soft text-seal'],
+  orphan: [Inbox, 'bg-sunken text-fg-2'],
+  blocked: [OctagonAlert, 'bg-danger-soft text-danger'],
+  waited: [Hourglass, 'bg-wait-soft text-wait'],
+  stalled: [Timer, 'bg-reply-soft text-reply'],
+  unstarted: [CirclePause, 'bg-wait-soft text-wait'],
+  guest: [MessageSquareText, 'bg-accent-soft text-accent'],
+  permit: [KeyRound, 'bg-wait-soft text-wait'],
+  question: [MessageCircleQuestionMark, 'bg-reply-soft text-reply'],
+  proxy: [UserCheck, 'bg-accent-soft text-accent'],
+}
+
 const firstLine = (s?: string) => plainText(s ?? '').split('\n').map((x) => x.trim()).find(Boolean) ?? ''
 
 // ReviewLine：验收条目的一行状态——达标数 + 最近一份证据的结论。
@@ -449,6 +468,7 @@ function useAskActions(a: Ask): RowAction[] {
 // 触屏上验收、批准类决策可以左滑露出「通过 / 退回」（swipe = false 时不给，例如会话面板里）。
 export function AskItem(props: Parameters<typeof AskCard>[0] & { swipe?: boolean }) {
   const { swipe = true, ...rest } = props
+  const flat = props.flat
   const actions = useAskActions(props.a)
   const key = swipeKey(props.a)
   const pend = usePending(key)
@@ -456,17 +476,26 @@ export function AskItem(props: Parameters<typeof AskCard>[0] & { swipe?: boolean
   const gk = props.a.kind === 'guest' || isSecretReq(props.a.d) ? pendingKeyOf(props.a) : undefined
   if (gk)
     return (
-      <div className="relative shrink-0 rounded-[14px]">
+      <div className={cx('relative shrink-0', !flat && 'rounded-[14px]')}>
         <AskCard {...rest} spotKey={props.a.s?.key ?? ''} />
         <PendingCover k={gk} />
       </div>
     )
   if (!swipe || !actions.length) return <AskCard {...rest} spotKey={props.a.s?.key ?? ''} />
   return (
-    <SwipeRow actions={actions} disabled={!!pend} className="shrink-0">
+    <SwipeRow actions={actions} disabled={!!pend} flat={flat} className="shrink-0">
       <AskCard {...rest} spotKey={props.a.s?.key ?? ''} />
       {key && <PendingCover k={key} />}
     </SwipeRow>
+  )
+}
+
+function FlatIcon({ a, rows }: { a: Ask; rows: number }) {
+  const [Icon, tone] = kindIcon[a.kind]
+  return (
+    <span aria-hidden style={{ gridRow: `1 / span ${rows}` }} className={cx('col-start-1 flex size-9 items-center justify-center self-center rounded-[10px]', tone)}>
+      <Icon className="size-[18px]" />
+    </span>
   )
 }
 
@@ -479,6 +508,7 @@ function AskCard({
   className,
   spotKey,
   showShare = true,
+  flat,
 }: {
   a: Ask
   now: number
@@ -488,6 +518,7 @@ function AskCard({
   className?: string
   spotKey?: string
   showShare?: boolean // 访客留言写经哪个分享；分享详情页里不写
+  flat?: boolean // 手机：合进分组卡的一行（R-510），不再各自描边和圆角
 }) {
   const s = a.s
   const g = a.gc
@@ -503,13 +534,19 @@ function AskCard({
       onClick={() => onOpen(a.key)}
       data-spot-key={spotKey}
       className={cx(
-        'group grid w-full shrink-0 content-center gap-y-0.5 overflow-hidden rounded-[14px] border bg-surface px-3.5 text-left shadow-card transition-[border,box-shadow,background] duration-200 hover:border-line-strong hover:shadow-pop',
-        sr ? 'h-[106px] grid-rows-4' : 'h-[86px] grid-rows-3',
-        a.counted ? 'border-reply/25' : 'border-line',
-        active && 'border-accent/60 ring-2 ring-accent/25',
+        'group grid w-full shrink-0 content-center gap-y-0.5 overflow-hidden bg-surface px-3.5 text-left',
+        flat
+          ? cx('press grid-cols-[36px_minmax(0,1fr)] gap-x-3 active:scale-100', sr ? 'h-[106px] grid-rows-4' : 'h-[80px] grid-rows-3', active && 'bg-accent-soft/60')
+          : cx(
+              'rounded-[14px] border shadow-card transition-[border,box-shadow,background] duration-200 hover:border-line-strong hover:shadow-pop',
+              sr ? 'h-[106px] grid-rows-4' : 'h-[86px] grid-rows-3',
+              a.counted ? 'border-reply/25' : 'border-line',
+              active && 'border-accent/60 ring-2 ring-accent/25',
+            ),
         className,
       )}
     >
+      {flat && <FlatIcon a={a} rows={sr ? 4 : 3} />}
       <span className="flex min-w-0 items-center gap-2 text-[11.5px] leading-5 text-fg-3">
         <b className={cx('shrink-0 font-semibold tracking-wider', kindTone[a.kind])}>{askKindLabel(a)}</b>
         {s && <RoleBadge s={s} />}

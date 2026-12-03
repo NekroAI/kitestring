@@ -7,6 +7,7 @@ import { t } from '../i18n'
 import type { Scene } from '../i18n/zh'
 import { cx, loadPref, relTime, savePref } from '../lib/util'
 import { Skeleton, Tip } from '../ui/base'
+import { GroupCard, GroupHead } from '../ui/group'
 import { useSettled } from '../ui/motion'
 import { spring } from '../ui/gesture'
 import { displayState } from '../ui/marks'
@@ -241,9 +242,39 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
 const groupSessions = (g: ProjectGroup) => [...g.active, ...g.threads.map((th) => th.s).filter((x): x is Session => !!x), ...offlineSeats(g.ended)]
 
 // TeamRail：左栏「待处理」下方的「常驻身份」（R-506）：每个项目一行；主调度 / 主助理空等下线时下面接接任命令（原项目页，R-510 搬来）。
-export function TeamRail({ groups, now, className }: { groups: ProjectGroup[]; now: number; className?: string }) {
+export function TeamRail({ groups, now, className, flat }: { groups: ProjectGroup[]; now: number; className?: string; flat?: boolean }) {
   const rows = groups.filter((g) => groupSessions(g).some((s) => s.role === 'pm' || s.role === 'dev' || s.role === 'aide'))
   if (!rows.length) return null
+  // 手机（R-510）：小标题 + 一张分组卡，每个项目一行（项目名在左、各身份在右），下线身份的接任命令接在该行下面
+  if (flat)
+    return (
+      <section className={className}>
+        <GroupHead>{t.desk.teamTitle}</GroupHead>
+        <GroupCard className="mt-1.5">
+          {rows.map((g) => {
+            const ss = groupSessions(g)
+            const off = offlineSeats(ss)
+            return (
+              <div key={g.key} className="px-3.5 py-3">
+                <div className="flex min-h-6 min-w-0 items-center gap-3">
+                  <span className="min-w-0 shrink truncate text-[15px] text-fg">{g.name}</span>
+                  <span className="ml-auto flex min-w-0 justify-end">
+                    <Team sessions={ss} />
+                  </span>
+                </div>
+                {off.length > 0 && (
+                  <div className="mt-2 space-y-1.5">
+                    {off.map((s) => (
+                      <OfflineSeat key={s.key} s={s} now={now} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </GroupCard>
+      </section>
+    )
   return (
     <Panel title={t.desk.teamTitle} className={className}>
       <div className="space-y-2">
