@@ -95,18 +95,19 @@ test('旧链接跳转', () => {
   assert.equal(legacyTarget('/all', '', fb), null)
 })
 
-test('最近活跃的项目：置顶在前，其余按最近活跃，隐藏的不列', () => {
+test('最近活跃的项目：沿用后端顺序取前几个，置顶的全列，隐藏的不列', () => {
+  // 后端已排好：置顶在前，其余按最近活跃
   const list = [
-    { id: 'a', name: 'A', last_active_at: '2026-12-01T00:00:00Z' },
-    { id: 'b', name: 'B', last_active_at: '2026-12-03T00:00:00Z' },
-    { id: 'c', name: 'C', last_active_at: '2026-12-02T00:00:00Z', hidden: true },
-    { id: 'd', name: 'D', last_active_at: '2026-11-01T00:00:00Z' },
-    { id: 'e', name: 'E' },
+    { id: 'p1', name: 'P1', pinned: true },
+    { id: 'p2', name: 'P2', pinned: true },
+    { id: 'b', name: 'B' },
+    { id: 'c', name: 'C', hidden: true },
+    { id: 'a', name: 'A' },
   ]
-  assert.deepEqual(recentProjects(list, [], 5).map((p) => p.id), ['b', 'a', 'd', 'e'])
-  assert.deepEqual(recentProjects(list, ['d'], 2).map((p) => p.id), ['d', 'b'])
-  assert.deepEqual(recentProjects(list, [], 5, 'c').map((p) => p.id), ['b', 'c', 'a', 'd', 'e'])
-  assert.deepEqual(recentProjects(list, ['gone'], 1).map((p) => p.id), ['b'])
+  assert.deepEqual(recentProjects(list, 5).map((p) => p.id), ['p1', 'p2', 'b', 'a'])
+  assert.deepEqual(recentProjects(list, 1).map((p) => p.id), ['p1', 'p2'])
+  assert.deepEqual(recentProjects(list, 3).map((p) => p.id), ['p1', 'p2', 'b'])
+  assert.deepEqual(recentProjects(list, 5, 'c').map((p) => p.id), ['p1', 'p2', 'b', 'c', 'a'])
 })
 
 test('全部项目搜索：含隐藏项目，隐藏的排后', () => {

@@ -165,24 +165,21 @@ export function legacyTarget(pathname: string, search: string, fallback: Scope):
 
 // ---------- 最近活跃的项目 ----------
 
-export type ProjectLite = { id: string; name: string; hidden?: boolean; last_active_at?: string | null; created_at?: string }
+export type ProjectLite = { id: string; name: string; hidden?: boolean; pinned?: boolean }
 
-// recentProjects：范围切换器里的「最近活跃」——置顶的在前（按置顶顺序），其余按后端算的最近活跃时间（ListProjects 的 last_active_at），
-// 隐藏的项目不列（当前范围的项目除外）。
-export function recentProjects<P extends ProjectLite>(list: readonly P[], pins: readonly string[], n = 5, current?: string): P[] {
+// 项目顺序一律用后端 ListProjects 给的：置顶在前（按置顶先后），其余按最近活跃时间降序，再按名称（R-510）。前端不再自己排。
+
+// recentProjects：范围切换器里的「最近活跃」——取后端顺序的前 n 个，置顶的全列；隐藏的项目不列（当前范围的项目除外）。
+export function recentProjects<P extends ProjectLite>(list: readonly P[], n = 5, current?: string): P[] {
   const visible = list.filter((p) => !p.hidden || p.id === current)
-  const pinned = pins.map((id) => visible.find((p) => p.id === id)).filter((p): p is P => !!p)
-  const rest = visible
-    .filter((p) => !pins.includes(p.id))
-    .sort((a, b) => (b.last_active_at ?? b.created_at ?? '').localeCompare(a.last_active_at ?? a.created_at ?? '') || a.name.localeCompare(b.name))
-  return [...pinned, ...rest].slice(0, Math.max(n, pinned.length))
+  return visible.slice(0, Math.max(n, visible.filter((p) => p.pinned).length))
 }
 
-// searchProjects：「查看全部项目」里的搜索，名称或远程地址包含关键词（不分大小写）；隐藏的排在后面。
+// searchProjects：「查看全部项目」里的搜索，名称或远程地址包含关键词（不分大小写）；保持后端顺序，隐藏的排在后面。
 export function searchProjects<P extends ProjectLite & { remote?: string }>(list: readonly P[], q: string): P[] {
   const k = q.trim().toLowerCase()
   const hit = list.filter((p) => !k || p.name.toLowerCase().includes(k) || (p.remote ?? '').toLowerCase().includes(k))
-  return [...hit].sort((a, b) => Number(!!a.hidden) - Number(!!b.hidden) || (b.last_active_at ?? '').localeCompare(a.last_active_at ?? '') || a.name.localeCompare(b.name))
+  return [...hit].sort((a, b) => Number(!!a.hidden) - Number(!!b.hidden))
 }
 
 // countByProject：待处理条目按项目计数（侧栏角标、范围切换器）。

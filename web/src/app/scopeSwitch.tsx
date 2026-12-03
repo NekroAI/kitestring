@@ -46,7 +46,7 @@ export function ScopeSwitch({ byProject, total, outside: others, compact, classN
   const go = useGoScope()
   const nav = useNavigate()
   const list = projects.data?.projects ?? []
-  const recent = recentProjects(list, pins, 5, scope.kind === 'project' ? scope.id : undefined)
+  const recent = recentProjects(list, 5, scope.kind === 'project' ? scope.id : undefined)
   const items: MenuItem[] = [
     { label: t.scope.all, icon: <Globe />, checked: scope.kind === 'all', trailing: <PendCount n={total} />, onSelect: () => go({ kind: 'all' }) },
     { type: 'label', label: t.scope.recent },
