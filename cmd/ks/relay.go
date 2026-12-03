@@ -35,6 +35,7 @@ type relayCreateResp struct {
 		FromTool    string `json:"from_tool"`
 		FromModel   string `json:"from_model"`
 		Cwd         string `json:"cwd"`
+		Doing       string `json:"doing"`
 		RelaySeq    int    `json:"relay_seq"`
 	} `json:"handoff"`
 	Reused         bool     `json:"reused"`
@@ -283,6 +284,10 @@ func runRelay(args []string) error {
 	if cwd == "" {
 		cwd = mustWd()
 	}
+	doing := strings.TrimSpace(created.Handoff.Doing)
+	if doing == "" && !*fresh {
+		doing = strings.TrimSpace(f.Doing)
+	}
 	res, spawnErr := drv.Spawn(spawnCtx, relay.SpawnRequest{
 		HandoffCode: code,
 		FromSession: key,
@@ -290,6 +295,7 @@ func runRelay(args []string) error {
 		Model:       model,
 		Cwd:         cwd,
 		Prompt:      created.TakeoverPrompt,
+		Doing:       doing,
 		RelaySeq:    created.Handoff.RelaySeq,
 	})
 	if spawnErr == nil && res.Supported && res.ConversationID != "" {

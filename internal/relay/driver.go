@@ -8,7 +8,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
-// SpawnRequest 描述 RelayDriver 自动拉起接班新会话所需的参数（R-426）。
+// SpawnRequest 描述 RelayDriver 自动拉起接班新会话所需的参数（R-426 / R-469）。
 type SpawnRequest struct {
 	HandoffCode string
 	FromSession string
@@ -16,6 +16,7 @@ type SpawnRequest struct {
 	Model       string
 	Cwd         string
 	Prompt      string
+	Doing       string
 	RelaySeq    int
 }
 

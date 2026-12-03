@@ -804,3 +804,211 @@ func TestRelayFreshAuthGatesOutputKeepOnlineAndExempt(t *testing.T) {
 		t.Fatalf("expected roster entry to expose relay exempt, got %+v", entry)
 	}
 }
+
+func TestRelayDoingPromptAndTakeoverOutputBranches(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "r469.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	dev, err := st.CreateDevice(ctx, "mac-r469", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projID, err := st.ResolveProject(ctx, dev.ID, "/repo/r469", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+
+	// 1. doing 非空且含需求编号（R-466、R-467）：接棒提示词与 ks takeover 输出均显式点名需求编号、引用 doing、不给待命出口
+	t.Run("doing_with_req_codes", func(t *testing.T) {
+		oldKey := "agy:old-r469-req"
+		newKey := "agy:new-r469-req"
+		for _, s := range []store.Session{
+			{Key: oldKey, Tool: protocol.ToolAgy, SessionID: "old-r469-req", DeviceID: dev.ID, ProjectID: projID, Name: "开发-req", State: store.StateRunning, ContextTokens: 320_000, ContextMax: 1_000_000, Model: "gemini-4-neon-high", StartedAt: now, StateSince: now, LastActiveAt: now},
+			{Key: newKey, Tool: protocol.ToolAgy, SessionID: "new-r469-req", DeviceID: dev.ID, ProjectID: projID, State: store.StateRunning, StartedAt: now, StateSince: now, LastActiveAt: now},
+		} {
+			if err := st.SaveSession(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := st.UpdateSessionContext(ctx, oldKey, 320_000, 1_000_000, "gemini-4-neon-high"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.SetRole(ctx, oldKey, roles.Dev); err != nil {
+			t.Fatal(err)
+		}
+
+		in := &relayCreateIn{}
+		in.Body.SessionKey = oldKey
+		in.Body.Doing = "正在推进 R-466 实现，并顺手核对 R-467 边界用例，分支 feat/r466"
+		in.Body.Caveats = "勿重启线上 daemon"
+		created, err := h.createRelay(ctx, in)
+		if err != nil {
+			t.Fatalf("createRelay failed: %v", err)
+		}
+		tp := created.Body.TakeoverPrompt
+		if !protocol.IsRelaySpawnPrompt(tp) {
+			t.Fatalf("takeover prompt must match IsRelaySpawnPrompt, got:\n%s", tp)
+		}
+		for _, want := range []string{"待继续需求：R-466、R-467", "交接进度（doing）：正在推进 R-466", "继续推进 R-466、R-467", "不要停在待命状态", "BypassSandbox=true"} {
+			if !strings.Contains(tp, want) {
+				t.Fatalf("takeover prompt missing %q, got:\n%s", want, tp)
+			}
+		}
+		for _, forbid := range []string{"ks wait", "若当前无待立即执行的动作"} {
+			if strings.Contains(tp, forbid) {
+				t.Fatalf("takeover prompt must not contain standby exit %q when doing is non-empty, got:\n%s", forbid, tp)
+			}
+		}
+
+		takeIn := &relayTakeoverIn{Code: created.Body.Handoff.Code}
+		takeIn.Body.SessionKey = newKey
+		takeIn.Body.Tool = protocol.ToolAgy
+		taken, err := h.takeoverRelay(ctx, takeIn)
+		if err != nil {
+			t.Fatalf("takeoverRelay failed: %v", err)
+		}
+		idx := strings.Index(taken.Body.Prompt, "## 定向交接单")
+		if idx < 0 {
+			t.Fatalf("takeover output missing handoff section:\n%s", taken.Body.Prompt)
+		}
+		handoffSection := taken.Body.Prompt[idx:]
+		for _, want := range []string{"【立即行动】", "进行中需求 R-466、R-467", "正在推进 R-466 实现", "继续推进 R-466、R-467", "不要结束本轮进入待命"} {
+			if !strings.Contains(handoffSection, want) {
+				t.Fatalf("takeover output handoff section missing %q, got:\n%s", want, handoffSection)
+			}
+		}
+		if strings.Contains(handoffSection, "ks wait") {
+			t.Fatalf("takeover output handoff section must not offer ks wait standby when doing is non-empty, got:\n%s", handoffSection)
+		}
+	})
+
+	// 2. doing 非空但不含需求号：显式引用 doing 并要求先推进，不给待命出口
+	t.Run("doing_without_req_code", func(t *testing.T) {
+		oldKey := "agy:old-r469-noreq"
+		newKey := "agy:new-r469-noreq"
+		for _, s := range []store.Session{
+			{Key: oldKey, Tool: protocol.ToolAgy, SessionID: "old-r469-noreq", DeviceID: dev.ID, ProjectID: projID, Name: "开发-noreq", State: store.StateRunning, ContextTokens: 320_000, ContextMax: 1_000_000, Model: "gemini-4-neon-high", StartedAt: now, StateSince: now, LastActiveAt: now},
+			{Key: newKey, Tool: protocol.ToolAgy, SessionID: "new-r469-noreq", DeviceID: dev.ID, ProjectID: projID, State: store.StateRunning, StartedAt: now, StateSince: now, LastActiveAt: now},
+		} {
+			if err := st.SaveSession(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := st.UpdateSessionContext(ctx, oldKey, 320_000, 1_000_000, "gemini-4-neon-high"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.SetRole(ctx, oldKey, roles.Dev); err != nil {
+			t.Fatal(err)
+		}
+
+		in := &relayCreateIn{}
+		in.Body.SessionKey = oldKey
+		in.Body.Doing = "修复构建脚本超时并补跑回归测试"
+		created, err := h.createRelay(ctx, in)
+		if err != nil {
+			t.Fatalf("createRelay failed: %v", err)
+		}
+		tp := created.Body.TakeoverPrompt
+		if strings.Contains(tp, "待继续需求：") {
+			t.Fatalf("should not fabricate req codes when doing has none, got:\n%s", tp)
+		}
+		for _, want := range []string{"交接进度（doing）：修复构建脚本超时并补跑回归测试", "继续推进交接中的未完成事项", "不要停在待命状态"} {
+			if !strings.Contains(tp, want) {
+				t.Fatalf("takeover prompt missing %q, got:\n%s", want, tp)
+			}
+		}
+		if strings.Contains(tp, "ks wait") {
+			t.Fatalf("takeover prompt must not offer ks wait when doing is non-empty, got:\n%s", tp)
+		}
+
+		takeIn := &relayTakeoverIn{Code: created.Body.Handoff.Code}
+		takeIn.Body.SessionKey = newKey
+		takeIn.Body.Tool = protocol.ToolAgy
+		taken, err := h.takeoverRelay(ctx, takeIn)
+		if err != nil {
+			t.Fatalf("takeoverRelay failed: %v", err)
+		}
+		idx := strings.Index(taken.Body.Prompt, "## 定向交接单")
+		handoffSection := taken.Body.Prompt[idx:]
+		for _, want := range []string{"【立即行动】", "doing：修复构建脚本超时并补跑回归测试", "先继续推进上述事项", "不要结束本轮进入待命"} {
+			if !strings.Contains(handoffSection, want) {
+				t.Fatalf("takeover output missing %q, got:\n%s", want, handoffSection)
+			}
+		}
+		if strings.Contains(handoffSection, "ks wait") {
+			t.Fatalf("takeover output must not offer ks wait standby when doing is non-empty, got:\n%s", handoffSection)
+		}
+	})
+
+	// 3. doing 为空（仅填 caveats / agreements，无 task）：允许待命并给出 ks wait 指引
+	t.Run("doing_empty_allows_standby", func(t *testing.T) {
+		oldKey := "agy:old-r469-empty"
+		newKey := "agy:new-r469-empty"
+		for _, s := range []store.Session{
+			{Key: oldKey, Tool: protocol.ToolAgy, SessionID: "old-r469-empty", DeviceID: dev.ID, ProjectID: projID, Name: "开发-empty", State: store.StateRunning, ContextTokens: 320_000, ContextMax: 1_000_000, Model: "gemini-4-neon-high", StartedAt: now, StateSince: now, LastActiveAt: now},
+			{Key: newKey, Tool: protocol.ToolAgy, SessionID: "new-r469-empty", DeviceID: dev.ID, ProjectID: projID, State: store.StateRunning, StartedAt: now, StateSince: now, LastActiveAt: now},
+		} {
+			if err := st.SaveSession(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := st.UpdateSessionContext(ctx, oldKey, 320_000, 1_000_000, "gemini-4-neon-high"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.SetRole(ctx, oldKey, roles.Dev); err != nil {
+			t.Fatal(err)
+		}
+
+		in := &relayCreateIn{}
+		in.Body.SessionKey = oldKey
+		in.Body.Agreements = "用户交代今天只做 P1 需求"
+		in.Body.Caveats = "勿改动 prod 配置"
+		created, err := h.createRelay(ctx, in)
+		if err != nil {
+			t.Fatalf("createRelay failed: %v", err)
+		}
+		tp := created.Body.TakeoverPrompt
+		for _, want := range []string{"doing 为空", "ks wait", "WaitMsBeforeAsync=500", "BypassSandbox=true"} {
+			if !strings.Contains(tp, want) {
+				t.Fatalf("empty doing prompt should allow standby with %q, got:\n%s", want, tp)
+			}
+		}
+		if strings.Contains(tp, "待继续需求：") {
+			t.Fatalf("empty doing prompt should not include doing target, got:\n%s", tp)
+		}
+
+		takeIn := &relayTakeoverIn{Code: created.Body.Handoff.Code}
+		takeIn.Body.SessionKey = newKey
+		takeIn.Body.Tool = protocol.ToolAgy
+		taken, err := h.takeoverRelay(ctx, takeIn)
+		if err != nil {
+			t.Fatalf("takeoverRelay failed: %v", err)
+		}
+		idx := strings.Index(taken.Body.Prompt, "## 定向交接单")
+		handoffSection := taken.Body.Prompt[idx:]
+		for _, want := range []string{"doing 为空", "ks wait", "WaitMsBeforeAsync=500", "BypassSandbox=true", "挂起待命"} {
+			if !strings.Contains(handoffSection, want) {
+				t.Fatalf("empty doing takeover output should allow standby with %q, got:\n%s", want, handoffSection)
+			}
+		}
+		if strings.Contains(handoffSection, "【立即行动】") {
+			t.Fatalf("empty doing takeover output should not emit immediate action block, got:\n%s", handoffSection)
+		}
+
+		// Claude 非 agy 工具 doing 为空时同样允许待命但不带 BypassSandbox
+		claudeEmpty := buildRelayTakeoverPrompt(store.RelayHandoff{
+			Code:        "H-99",
+			FromTool:    protocol.ToolClaude,
+			FromSession: "claude:empty-1",
+			Caveats:     "注意端口",
+		}, "研发 · 接班 #1", "ks takeover --handoff H-99")
+		if !strings.Contains(claudeEmpty, "doing 为空") || !strings.Contains(claudeEmpty, "ks wait") || strings.Contains(claudeEmpty, "BypassSandbox=true") {
+			t.Fatalf("unexpected claude empty doing prompt:\n%s", claudeEmpty)
+		}
+	})
+}

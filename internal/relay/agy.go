@@ -174,6 +174,64 @@ func (d *AgyDriver) updateAnnotations(ctx context.Context, addr, csrf, convID st
 	return conv, nil
 }
 
+func oneLineClip(s string, maxRunes int) string {
+	s = strings.TrimSpace(strings.Join(strings.Fields(s), " "))
+	if maxRunes <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes]) + "…"
+}
+
+const legacyStandbyClause = "；若当前无待立即执行的动作，按你的身份规则挂起 ks wait 待命"
+
+// buildSpawnPrompt 组装投递给 Antigravity CreateConversation 的首条拉起提示词（R-469）：
+// 当 req.Doing 非空且原提示词尚未覆盖 doing 里的需求编号与进度内容时，显式点名需求编号、引用 doing 并封住待命出口；
+// 当 req.Doing 为空时保持原提示词不变（允许按原提示词待命）。
+func buildSpawnPrompt(req SpawnRequest) string {
+	prompt := strings.TrimSpace(req.Prompt)
+	doing := strings.TrimSpace(req.Doing)
+	if doing == "" {
+		return prompt
+	}
+	doingBrief := oneLineClip(doing, 200)
+	reqs := protocol.ReqCodesIn(doing)
+	if prompt != "" && promptCoversDoing(prompt, doingBrief, reqs) {
+		return prompt
+	}
+	// 兼容旧版 Hub 下发的提示词：doing 非空时剔除条件待命出口，避免与继续推进指引冲突。
+	prompt = strings.ReplaceAll(prompt, legacyStandbyClause, "")
+	var note string
+	if len(reqs) > 0 {
+		reqList := strings.Join(reqs, "、")
+		note = fmt.Sprintf("【接棒后立即继续】交接单中有进行中需求 %s（doing：%s）。执行 ks takeover 后请立即在本轮继续推进 %s，先动手执行下一步动作，不要停在待命状态。", reqList, doingBrief, reqList)
+	} else {
+		note = fmt.Sprintf("【接棒后立即继续】交接单中有进行中事项（doing：%s）。执行 ks takeover 后请立即在本轮先继续推进上述事项，不要停在待命状态。", doingBrief)
+	}
+	if prompt == "" {
+		return note
+	}
+	return prompt + "\n\n" + note
+}
+
+func promptCoversDoing(prompt, doingBrief string, reqs []string) bool {
+	if strings.Contains(prompt, "若当前无待立即执行的动作") {
+		return false
+	}
+	if !strings.Contains(prompt, doingBrief) {
+		return false
+	}
+	for _, r := range reqs {
+		if !strings.Contains(prompt, r) {
+			return false
+		}
+	}
+	return true
+}
+
 // Spawn 调用 Antigravity ConversationService/CreateConversation 自动拉起接班新会话。
 func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
 	addr, csrf, projectID, envID := d.resolveConfig()
@@ -221,7 +279,7 @@ func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, e
 	if model := sanitizeExactModel(req.Model); model != "" {
 		payload["model"] = model
 	}
-	if prompt := strings.TrimSpace(req.Prompt); prompt != "" {
+	if prompt := buildSpawnPrompt(req); prompt != "" {
 		payload["prompt"] = []map[string]string{{"text": prompt}}
 	}
 

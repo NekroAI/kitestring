@@ -970,6 +970,10 @@ func (h *Hub) buildRelayCreateOut(x store.Session, hd store.RelayHandoff, reused
 func buildRelayTakeoverPrompt(hd store.RelayHandoff, nextTitle, cmd string) string {
 	var b strings.Builder
 	isAgy := knownToolKey(hd.FromTool, hd.FromSession) == protocol.ToolAgy || knownToolKey(hd.ToTool, "") == protocol.ToolAgy
+	doing := strings.TrimSpace(hd.Doing)
+	task := strings.TrimSpace(hd.Task)
+	allowStandby := (hd.Fresh && task == "") || (!hd.Fresh && doing == "" && task == "")
+
 	if hd.Fresh {
 		fmt.Fprintf(&b, "你是「%s」的干净接班会话（定向交接单 %s，--fresh 模式）。请立即执行以下命令完成接棒：\n\n", nextTitle, hd.Code)
 	} else {
@@ -980,13 +984,21 @@ func buildRelayTakeoverPrompt(hd store.RelayHandoff, nextTitle, cmd string) stri
 	}
 	fmt.Fprintf(&b, "```bash\n%s\n```\n\n", cmd)
 	if isAgy {
-		b.WriteString("（Antigravity 提醒：如开启了终端沙箱，运行 `ks takeover`、`ks wait` 等连接本机 daemon 的命令请附带 `BypassSandbox=true`。）\n\n")
+		if allowStandby {
+			b.WriteString("（Antigravity 提醒：如开启了终端沙箱，运行 `ks takeover`、`ks wait` 等连接本机 daemon 的命令请附带 `BypassSandbox=true`。）\n\n")
+		} else {
+			b.WriteString("（Antigravity 提醒：如开启了终端沙箱，运行 `ks takeover` 等连接本机 daemon 的命令请附带 `BypassSandbox=true`。）\n\n")
+		}
 	}
 	if hd.Fresh {
 		b.WriteString("接棒成功后：\n")
-		if strings.TrimSpace(hd.Task) != "" {
+		if task != "" {
 			b.WriteString("1. 阅读命令输出中的身份提示词、纸鸢结构化状态与附带的新任务；\n")
-			b.WriteString("2. 直接按新任务开始推进，无需翻读旧会话历史。\n")
+			if reqs := protocol.ReqCodesIn(task); len(reqs) > 0 {
+				fmt.Fprintf(&b, "2. 立即在本轮开始推进 %s（新任务：%s），无需翻读旧会话历史，不要停在待命状态。\n", strings.Join(reqs, "、"), oneLineClip(task, 200))
+			} else {
+				fmt.Fprintf(&b, "2. 立即在本轮按新任务（%s）开始推进，无需翻读旧会话历史，不要停在待命状态。\n", oneLineClip(task, 200))
+			}
 		} else {
 			b.WriteString("1. 阅读命令输出中的身份提示词与纸鸢结构化状态；\n")
 			if isAgy {
@@ -997,9 +1009,45 @@ func buildRelayTakeoverPrompt(hd store.RelayHandoff, nextTitle, cmd string) stri
 		}
 		return b.String()
 	}
+
+	if doing != "" {
+		doingBrief := oneLineClip(doing, 200)
+		reqs := protocol.ReqCodesIn(doing)
+		if len(reqs) > 0 {
+			reqList := strings.Join(reqs, "、")
+			fmt.Fprintf(&b, "待继续需求：%s\n", reqList)
+			fmt.Fprintf(&b, "交接进度（doing）：%s\n\n", doingBrief)
+			b.WriteString("接棒成功后：\n")
+			b.WriteString("1. 仔细阅读命令输出中的身份说明、交接三栏（doing / agreements / caveats）以及近期与同伴的往来消息摘要；\n")
+			fmt.Fprintf(&b, "2. 立即在本轮继续推进 %s（doing：%s），先动手执行下一步动作，不要停在待命状态。\n", reqList, doingBrief)
+		} else {
+			fmt.Fprintf(&b, "交接进度（doing）：%s\n\n", doingBrief)
+			b.WriteString("接棒成功后：\n")
+			b.WriteString("1. 仔细阅读命令输出中的身份说明、交接三栏（doing / agreements / caveats）以及近期与同伴的往来消息摘要；\n")
+			fmt.Fprintf(&b, "2. 立即在本轮继续推进交接中的未完成事项（doing：%s），先动手执行下一步动作，不要停在待命状态。\n", doingBrief)
+		}
+		return b.String()
+	}
+
+	if task != "" {
+		taskBrief := oneLineClip(task, 200)
+		b.WriteString("接棒成功后：\n")
+		b.WriteString("1. 仔细阅读命令输出中的身份说明、交接内容（agreements / caveats / 新任务）以及近期与同伴的往来消息摘要；\n")
+		if reqs := protocol.ReqCodesIn(task); len(reqs) > 0 {
+			fmt.Fprintf(&b, "2. 立即在本轮开始推进 %s（新任务：%s），先动手执行下一步动作，不要停在待命状态。\n", strings.Join(reqs, "、"), taskBrief)
+		} else {
+			fmt.Fprintf(&b, "2. 立即在本轮开始推进附带新任务（%s），先动手执行下一步动作，不要停在待命状态。\n", taskBrief)
+		}
+		return b.String()
+	}
+
 	b.WriteString("接棒成功后：\n")
-	b.WriteString("1. 仔细阅读命令输出中的身份说明、交接三栏（doing / agreements / caveats）以及近期与同伴的往来消息摘要；\n")
-	b.WriteString("2. 顺着交接内容无缝继续推进工作；若当前无待立即执行的动作，按你的身份规则挂起 ks wait 待命。\n")
+	b.WriteString("1. 仔细阅读命令输出中的身份说明、交接内容（agreements / caveats）以及近期与同伴的往来消息摘要；\n")
+	if isAgy {
+		b.WriteString("2. 本次交接未填写进行中事项（doing 为空），确认上下文无误后，请直接调用后台 `ks wait`（`run_command` 设 `WaitMsBeforeAsync=500` 且 `BypassSandbox=true`）挂起待命，然后结束本轮等待调度。\n")
+	} else {
+		b.WriteString("2. 本次交接未填写进行中事项（doing 为空），确认上下文无误后，请按你的身份规则挂起 `ks wait` 待命，然后结束本轮等待调度。\n")
+	}
 	return b.String()
 }
 
@@ -1389,7 +1437,37 @@ func (h *Hub) buildRelayTakeoverOutput(ctx context.Context, hd store.RelayHandof
 		b.WriteByte('\n')
 	}
 
-	b.WriteString("旧会话已收到安全退场通知。请立即顺着上述交接单继续推进工作。\n")
+	doing := strings.TrimSpace(hd.Doing)
+	task := strings.TrimSpace(hd.Task)
+	if doing != "" {
+		doingBrief := oneLineClip(doing, 200)
+		reqs := protocol.ReqCodesIn(doing)
+		if len(reqs) > 0 {
+			reqList := strings.Join(reqs, "、")
+			fmt.Fprintf(&b, "旧会话已收到安全退场通知。\n【立即行动】交接单中有进行中需求 %s（doing：%s）。请立即在本轮继续推进 %s，先动手执行下一步具体工作，不要结束本轮进入待命。\n", reqList, doingBrief, reqList)
+		} else {
+			fmt.Fprintf(&b, "旧会话已收到安全退场通知。\n【立即行动】交接单中有进行中事项（doing：%s）。请立即在本轮先继续推进上述事项，不要结束本轮进入待命。\n", doingBrief)
+		}
+		return b.String()
+	}
+	if task != "" {
+		taskBrief := oneLineClip(task, 200)
+		if reqs := protocol.ReqCodesIn(task); len(reqs) > 0 {
+			reqList := strings.Join(reqs, "、")
+			fmt.Fprintf(&b, "旧会话已收到安全退场通知。\n【立即行动】交接单附带新任务 %s（%s）。请立即在本轮开始推进 %s，不要结束本轮进入待命。\n", reqList, taskBrief, reqList)
+		} else {
+			fmt.Fprintf(&b, "旧会话已收到安全退场通知。\n【立即行动】交接单附带新任务（%s）。请立即在本轮开始推进上述新任务，不要结束本轮进入待命。\n", taskBrief)
+		}
+		return b.String()
+	}
+	how := "在后台运行 `ks wait`"
+	switch newSess.Tool {
+	case protocol.ToolCodex:
+		how = "在前台运行 `ks wait`"
+	case protocol.ToolAgy:
+		how = "在后台运行 `ks wait`（`run_command` 设 `WaitMsBeforeAsync=500` 且 `BypassSandbox=true`）"
+	}
+	fmt.Fprintf(&b, "旧会话已收到安全退场通知。本次交接未填写进行中事项（doing 为空）：确认上述约定与注意事项无误后，请直接%s挂起待命，然后结束本轮等待调度。\n", how)
 	return b.String()
 }
 

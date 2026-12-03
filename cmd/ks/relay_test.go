@@ -240,3 +240,142 @@ func TestRunRelayFreshGitCheckAndSubcommands(t *testing.T) {
 		t.Fatalf("unexpected exempt payload: %+v", gotExemptBody)
 	}
 }
+
+func TestRunRelayDoingPropagationAndTakeoverOutput(t *testing.T) {
+	var lsPrompt string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /context/sync", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"used": 310000, "model": "gemini-4-neon-high"})
+	})
+	mux.HandleFunc("POST /agent/relay", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		doing, _ := body["doing"].(string)
+		code := "H-21"
+		prompt := "请运行 ks takeover --handoff H-21"
+		if doing == "" {
+			code = "H-22"
+			prompt = "请运行 ks takeover --handoff H-22；本次交接未填写进行中事项（doing 为空），请挂起 ks wait 待命。"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"handoff": map[string]any{
+				"code":         code,
+				"from_session": "agy:old-r469",
+				"from_tool":    "agy",
+				"from_model":   "gemini-4-neon-high",
+				"doing":        doing,
+				"relay_seq":    1,
+			},
+			"next_title":      "开发 · 接班 #1",
+			"model":           "gemini-4-neon-high",
+			"takeover_cmd":    "ks takeover --handoff " + code,
+			"takeover_prompt": prompt,
+			"message":         "ok",
+		})
+	})
+	mux.HandleFunc("POST /agent/relay/H-21/spawned", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"relay": map[string]any{"code": "H-21"}})
+	})
+	mux.HandleFunc("POST /agent/relay/H-22/spawned", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"relay": map[string]any{"code": "H-22"}})
+	})
+	mux.HandleFunc("POST /agent/relay/H-21/takeover", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"prompt":  "## 定向交接单 H-21\n【立即行动】交接单中有进行中需求 R-466（doing：继续实现 R-466）。请立即在本轮继续推进 R-466，不要结束本轮进入待命。\n",
+			"message": "done",
+		})
+	})
+	mux.HandleFunc("POST /agent/relay/H-22/takeover", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"prompt":  "## 定向交接单 H-22\n旧会话已收到安全退场通知。本次交接未填写进行中事项（doing 为空）：请直接挂起 ks wait 待命。\n",
+			"message": "done",
+		})
+	})
+	startRelayFakeDaemon(t, mux)
+
+	lsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if prompts, ok := body["prompt"].([]any); ok && len(prompts) > 0 {
+			if item, ok := prompts[0].(map[string]any); ok {
+				lsPrompt, _ = item["text"].(string)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"conversation": map[string]any{
+				"id":          "r469conv-0000-1111-2222-333333333333",
+				"annotations": map[string]any{"title": "开发 · 接班 #1"},
+			},
+		})
+	}))
+	defer lsSrv.Close()
+
+	t.Setenv("ANTIGRAVITY_LS_ADDRESS", strings.TrimPrefix(lsSrv.URL, "http://"))
+	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "csrf-r469")
+	t.Setenv("ANTIGRAVITY_PROJECT_ID", "proj-r469")
+
+	origFactory := relayDriverFactory
+	relayDriverFactory = relay.ForTool
+	defer func() { relayDriverFactory = origFactory }()
+
+	// 1. doing 非空：ks relay 透传 Doing 至 AgyDriver，拉起 prompt 显式点名 R-466 且无待命出口
+	if err := runRelay([]string{"--session", "agy:old-r469", "--doing", "继续实现 R-466 接棒提示"}); err != nil {
+		t.Fatalf("runRelay with doing failed: %v", err)
+	}
+	if !strings.Contains(lsPrompt, "R-466") || !strings.Contains(lsPrompt, "继续实现 R-466 接棒提示") || strings.Contains(lsPrompt, "ks wait") {
+		t.Fatalf("expected LS CreateConversation prompt to name R-466 without ks wait, got:\n%s", lsPrompt)
+	}
+
+	// 2. doing 为空（仅 caveats）：拉起 prompt 保留待命指引
+	lsPrompt = ""
+	if err := runRelay([]string{"--session", "agy:old-r469", "--caveats", "勿停 5199"}); err != nil {
+		t.Fatalf("runRelay with empty doing failed: %v", err)
+	}
+	if !strings.Contains(lsPrompt, "doing 为空") || !strings.Contains(lsPrompt, "ks wait") {
+		t.Fatalf("expected LS CreateConversation prompt to allow standby when doing is empty, got:\n%s", lsPrompt)
+	}
+
+	// 3. 验证 ks takeover --handoff stdout 分别输出两种分支内容
+	captureTakeover := func(handoff string) string {
+		t.Helper()
+		origStdout := os.Stdout
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stdout = w
+		done := make(chan string, 1)
+		go func() {
+			var buf strings.Builder
+			b := make([]byte, 4096)
+			for {
+				n, rerr := r.Read(b)
+				if n > 0 {
+					buf.Write(b[:n])
+				}
+				if rerr != nil {
+					break
+				}
+			}
+			done <- buf.String()
+		}()
+		runErr := runTakeover([]string{"--handoff", handoff, "--session", "agy:r469conv-0000-1111-2222-333333333333"})
+		_ = w.Close()
+		os.Stdout = origStdout
+		out := <-done
+		_ = r.Close()
+		if runErr != nil {
+			t.Fatalf("runTakeover %s failed: %v", handoff, runErr)
+		}
+		return out
+	}
+
+	outWithDoing := captureTakeover("H-21")
+	if !strings.Contains(outWithDoing, "R-466") || !strings.Contains(outWithDoing, "不要结束本轮进入待命") || strings.Contains(outWithDoing, "ks wait") {
+		t.Fatalf("unexpected ks takeover stdout for non-empty doing:\n%s", outWithDoing)
+	}
+	outEmptyDoing := captureTakeover("H-22")
+	if !strings.Contains(outEmptyDoing, "doing 为空") || !strings.Contains(outEmptyDoing, "ks wait") {
+		t.Fatalf("unexpected ks takeover stdout for empty doing:\n%s", outEmptyDoing)
+	}
+}

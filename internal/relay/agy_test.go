@@ -202,3 +202,112 @@ func TestFallbackDrivers(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyDriverSpawnPromptDoingBranches(t *testing.T) {
+	runSpawn := func(t *testing.T, req SpawnRequest) string {
+		t.Helper()
+		var gotPrompt string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if prompts, ok := body["prompt"].([]any); ok && len(prompts) > 0 {
+				if item, ok := prompts[0].(map[string]any); ok {
+					gotPrompt, _ = item["text"].(string)
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"conversation":{"id":"conv-r469","annotations":{"title":"开发 · 接班 #1"}}}`))
+		}))
+		defer srv.Close()
+
+		drv := &AgyDriver{
+			LSAddress: strings.TrimPrefix(srv.URL, "http://"),
+			CSRFToken: "csrf-r469",
+			ProjectID: "proj-r469",
+		}
+		res, err := drv.Spawn(context.Background(), req)
+		if err != nil || !res.Supported {
+			t.Fatalf("Spawn failed: res=%+v err=%v", res, err)
+		}
+		return gotPrompt
+	}
+
+	t.Run("doing_with_req_code", func(t *testing.T) {
+		got := runSpawn(t, SpawnRequest{
+			HandoffCode: "H-11",
+			Title:       "开发 · 接班 #1",
+			Prompt:      "请运行 ks takeover --handoff H-11",
+			Doing:       "正在实现 R-466 换班续做逻辑，分支 feat/r466",
+		})
+		for _, want := range []string{"ks takeover --handoff H-11", "R-466", "正在实现 R-466 换班续做逻辑", "不要停在待命状态"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("spawn prompt missing %q, got:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "ks wait") {
+			t.Fatalf("spawn prompt with doing must not offer ks wait standby, got:\n%s", got)
+		}
+	})
+
+	t.Run("doing_without_req_code", func(t *testing.T) {
+		got := runSpawn(t, SpawnRequest{
+			HandoffCode: "H-12",
+			Title:       "开发 · 接班 #1",
+			Prompt:      "请运行 ks takeover --handoff H-12",
+			Doing:       "修复编译超时并复跑单测",
+		})
+		for _, want := range []string{"doing：修复编译超时并复跑单测", "先继续推进上述事项", "不要停在待命状态"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("spawn prompt missing %q, got:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "ks wait") {
+			t.Fatalf("spawn prompt with doing must not offer ks wait standby, got:\n%s", got)
+		}
+	})
+
+	t.Run("doing_strips_legacy_standby_clause", func(t *testing.T) {
+		legacy := "你是「开发 · 接班 #1」的接班会话（定向交接单 H-13）。请立即执行以下命令完成接棒：\n```bash\nks takeover --handoff H-13\n```\n2. 顺着交接内容无缝继续推进工作；若当前无待立即执行的动作，按你的身份规则挂起 ks wait 待命。"
+		got := runSpawn(t, SpawnRequest{
+			HandoffCode: "H-13",
+			Title:       "开发 · 接班 #1",
+			Prompt:      legacy,
+			Doing:       "继续做 R-466",
+		})
+		if !protocol.IsRelaySpawnPrompt(got) {
+			t.Fatalf("enriched prompt must still match IsRelaySpawnPrompt, got:\n%s", got)
+		}
+		if strings.Contains(got, "ks wait") || strings.Contains(got, "若当前无待立即执行的动作") {
+			t.Fatalf("legacy standby clause must be stripped when doing is non-empty, got:\n%s", got)
+		}
+		if !strings.Contains(got, "R-466") || !strings.Contains(got, "继续做 R-466") {
+			t.Fatalf("enriched prompt must name R-466 and doing, got:\n%s", got)
+		}
+	})
+
+	t.Run("doing_already_covered_no_duplication", func(t *testing.T) {
+		already := "你是「开发 · 接班 #1」的接班会话（定向交接单 H-14）。\n待继续需求：R-466\n交接进度（doing）：继续做 R-466\n2. 立即在本轮继续推进 R-466（doing：继续做 R-466），先动手执行下一步动作，不要停在待命状态。"
+		got := runSpawn(t, SpawnRequest{
+			HandoffCode: "H-14",
+			Title:       "开发 · 接班 #1",
+			Prompt:      already,
+			Doing:       "继续做 R-466",
+		})
+		if got != already {
+			t.Fatalf("expected prompt already covering doing to remain unchanged, got:\n%s", got)
+		}
+	})
+
+	t.Run("doing_empty_preserves_standby_prompt", func(t *testing.T) {
+		emptyPrompt := "请运行 ks takeover --handoff H-15；本次交接未填写进行中事项（doing 为空），确认后挂起 ks wait 待命。"
+		got := runSpawn(t, SpawnRequest{
+			HandoffCode: "H-15",
+			Title:       "开发 · 接班 #1",
+			Prompt:      emptyPrompt,
+			Doing:       "",
+		})
+		if got != emptyPrompt {
+			t.Fatalf("empty doing should keep original standby prompt unchanged, got:\n%s", got)
+		}
+	})
+}
