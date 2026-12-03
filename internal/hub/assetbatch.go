@@ -211,7 +211,7 @@ func (h *Hub) reviewAssetBatch(ctx context.Context, in AssetBatchIn, projectID s
 	if projectID != "" {
 		f.ProjectID = projectID
 	}
-	if len(in.Assets) == 0 && f == (store.AssetFilter{ProjectID: f.ProjectID}) {
+	if len(in.Assets) == 0 && f.Batch == "" && f.Category == "" && f.Status == "" && f.Kind == "" && f.ID == "" && f.Q == "" {
 		return out, huma.Error400BadRequest("要指定素材或筛选条件（批次、类别、状态、类型、素材 id）")
 	}
 	xs, err := h.store.AssetTargets(ctx, projectID, in.Assets, f)

@@ -40,9 +40,13 @@ type UsageFilterIn struct {
 	DeviceID  string `query:"device_id" doc:"按设备 ID 筛选"`
 	Harness   string `query:"harness" doc:"按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh）"`
 	Model     string `query:"model" doc:"按模型筛选"`
-	ProjectID string `query:"project_id" doc:"按项目 ID 筛选（__none__ 表示未归属项目）"`
-	Role      string `query:"role" doc:"按身份筛选（__none__ 表示无身份）"`
-	Scope     string `query:"scope" enum:"all,main,subagent" default:"all" doc:"会话范围：all 全部 / main 仅主会话 / subagent 仅子任务"`
+	ProjectID  string `query:"project_id" doc:"按项目 ID 筛选（__none__ 表示未归属项目）"`
+	ProjectIDs string `query:"project_ids" doc:"按多个项目 ID 筛选（逗号分隔，R-510）"`
+	SpaceID    string `query:"space_id" doc:"按工作空间 ID 筛选（R-510）"`
+	Role       string `query:"role" doc:"按身份筛选（__none__ 表示无身份）"`
+	Scope      string `query:"scope" enum:"all,main,subagent" default:"all" doc:"会话范围：all 全部 / main 仅主会话 / subagent 仅子任务"`
+	projSet    map[string]bool
+	projLimit  bool
 }
 
 type usageIn struct {
@@ -730,7 +734,11 @@ func matchesUsageFilter(m resolvedRowMeta, modelKey, agentID string, in UsageFil
 	if in.Model != "" && modelKey != in.Model {
 		return false
 	}
-	if in.ProjectID != "" && m.projectID != in.ProjectID {
+	if in.projLimit {
+		if !in.projSet[m.projectID] {
+			return false
+		}
+	} else if in.ProjectID != "" && m.projectID != in.ProjectID {
 		return false
 	}
 	if in.Role != "" && m.roleKey != in.Role {
@@ -988,7 +996,28 @@ func sortDimRows(m map[string]*dimAcc) []UsageDimRow {
 
 // ---------- GET /api/usage ----------
 
+func (h *Hub) resolveUsageProjects(ctx context.Context, in *UsageFilterIn) error {
+	if in.SpaceID == "" && in.ProjectIDs == "" {
+		return nil
+	}
+	pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+	if err != nil {
+		return err
+	}
+	if restricted {
+		in.projLimit = true
+		in.projSet = make(map[string]bool, len(pids))
+		for _, id := range pids {
+			in.projSet[id] = true
+		}
+	}
+	return nil
+}
+
 func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
+	if err := h.resolveUsageProjects(ctx, &in.UsageFilterIn); err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	win, err := resolveUsageWindow(in.UsageFilterIn, now)
 	if err != nil {
@@ -1702,6 +1731,9 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 // ---------- GET /api/usage/drilldown ----------
 
 func (h *Hub) getUsageDrilldown(ctx context.Context, in *usageDrilldownIn) (*usageDrilldownOut, error) {
+	if err := h.resolveUsageProjects(ctx, &in.UsageFilterIn); err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	win, err := resolveUsageWindow(in.UsageFilterIn, now)
 	if err != nil {

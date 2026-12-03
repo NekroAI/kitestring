@@ -271,15 +271,30 @@ func (h *Hub) commentView(ctx context.Context, c store.ShareComment) ShareCommen
 
 func (h *Hub) registerShareComments(api huma.API) {
 	tag := []string{"shares"}
-	huma.Register(api, huma.Operation{OperationID: "list-share-comments", Method: http.MethodGet, Path: "/api/share-comments", Tags: tag, Summary: "待收的访客留言（全部分享）"},
-		func(ctx context.Context, _ *empty) (*shareCommentsOut, error) {
-			cs, err := h.store.PendingShareComments(ctx)
+	huma.Register(api, huma.Operation{OperationID: "list-share-comments", Method: http.MethodGet, Path: "/api/share-comments", Tags: tag, Summary: "待收的访客留言（支持按项目 / 工作空间过滤，R-510）"},
+		func(ctx context.Context, in *struct {
+			ProjectID  string `query:"project_id"`
+			ProjectIDs string `query:"project_ids"`
+			SpaceID    string `query:"space_id"`
+		}) (*shareCommentsOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
 			if err != nil {
 				return nil, err
 			}
 			out := &shareCommentsOut{}
 			out.Body.Comments = []ShareCommentView{}
+			if restricted && len(pids) == 0 {
+				return out, nil
+			}
+			cs, err := h.store.PendingShareComments(ctx)
+			if err != nil {
+				return nil, err
+			}
+			allow := toIDSet(pids)
 			for _, c := range cs {
+				if restricted && !allow[c.ProjectID] {
+					continue
+				}
 				out.Body.Comments = append(out.Body.Comments, h.commentView(ctx, c))
 			}
 			return out, nil

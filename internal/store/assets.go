@@ -411,10 +411,11 @@ func jsonOrEmpty[T any](v []T) string {
 
 // AssetFilter 是素材列表的筛选条件，空字段不限。
 type AssetFilter struct {
-	ProjectID string
-	Batch     string
-	Category  string
-	Status    string
+	ProjectID  string
+	ProjectIDs []string
+	Batch      string
+	Category   string
+	Status     string
 	Kind      string
 	Q         string // R-400：关键字，按素材 id、key、中文名找（不分大小写）
 	ID        string // R-376：素材 id（uid）或编号 A-x；末尾带 * 时按 id 前缀查（如 core:weapon.*）
@@ -582,7 +583,19 @@ const assetCatNameMatch = `(EXISTS (SELECT 1 FROM asset_configs c, json_each(c.c
 func assetWhere(f AssetFilter) (string, []any) {
 	var where []string
 	var args []any
-	for _, c := range []struct{ col, v string }{{"a.project_id", f.ProjectID}, {"a.category", f.Category}, {"a.status", f.Status}, {"a.kind", f.Kind}} {
+	pids := cleanIDs(f.ProjectIDs)
+	if len(pids) == 0 && f.ProjectID != "" {
+		pids = []string{f.ProjectID}
+	}
+	if len(pids) == 1 {
+		where = append(where, "a.project_id = ?")
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		where = append(where, "a.project_id IN ("+ph+")")
+		args = append(args, pArgs...)
+	}
+	for _, c := range []struct{ col, v string }{{"a.category", f.Category}, {"a.status", f.Status}, {"a.kind", f.Kind}} {
 		if c.v != "" {
 			where = append(where, c.col+" = ?")
 			args = append(args, c.v)
@@ -850,14 +863,27 @@ func (s *Store) AssetCategoryNames(ctx context.Context, projectIDs ...string) (m
 
 // ListAssetFacets 统计项目里素材的批次、类别和各状态数量；projectID 为空时统计全部。
 func (s *Store) ListAssetFacets(ctx context.Context, projectID string) (AssetFacets, error) {
+	if projectID == "" {
+		return s.ListAssetFacetsIn(ctx, nil)
+	}
+	return s.ListAssetFacetsIn(ctx, []string{projectID})
+}
+
+// ListAssetFacetsIn 按多个项目（空切片 = 全部项目）汇总素材筛选面板数据（R-510）。
+func (s *Store) ListAssetFacetsIn(ctx context.Context, projectIDs []string) (AssetFacets, error) {
 	f := AssetFacets{Batches: []string{}, Categories: []string{}, Counts: map[string]int{}, CategoryCounts: map[string]int{}}
 	for _, st := range AssetStatuses {
 		f.Counts[st] = 0
 	}
 	q, args := `SELECT batch, batches, category, status FROM assets`, []any{}
-	if projectID != "" {
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
 		q += ` WHERE project_id = ?`
-		args = append(args, projectID)
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` WHERE project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -887,9 +913,11 @@ func (s *Store) ListAssetFacets(ctx context.Context, projectID string) (AssetFac
 	if err := rows.Err(); err != nil {
 		return f, err
 	}
-	var ids []string
-	ids = append(ids, projectID)
-	f.CategoryNames, err = s.AssetCategoryNames(ctx, ids...)
+	if len(pids) == 0 {
+		f.CategoryNames, err = s.AssetCategoryNames(ctx, "")
+	} else {
+		f.CategoryNames, err = s.AssetCategoryNames(ctx, pids...)
+	}
 	return f, err
 }
 

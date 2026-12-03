@@ -88,11 +88,24 @@ func (x Session) Harness() string {
 // 不含桌面应用自己的后台任务（R-179）。按最近活跃排序，最多 limit 个（≤0 不限），另返回符合条件的总数。
 // 只补关联的需求，不补工具动作、活跃度等工作台字段。
 func (s *Store) SessionRoster(ctx context.Context, projectID string, withEnded bool, limit int) ([]Session, int, error) {
+	if projectID == "" {
+		return s.SessionRosterIn(ctx, nil, withEnded, limit)
+	}
+	return s.SessionRosterIn(ctx, []string{projectID}, withEnded, limit)
+}
+
+// SessionRosterIn 列出指定多个项目（空切片 = 全部项目）的会话列表（R-510）。
+func (s *Store) SessionRosterIn(ctx context.Context, projectIDs []string, withEnded bool, limit int) ([]Session, int, error) {
 	where := ` WHERE s.background = 0`
 	args := []any{}
-	if projectID != "" {
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
 		where += ` AND s.project_id = ?`
-		args = append(args, projectID)
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		where += ` AND s.project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	if !withEnded {
 		where += ` AND s.state <> ? AND COALESCE(s.retired_at, '') = ''`

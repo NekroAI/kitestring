@@ -52,12 +52,17 @@ type Pool struct {
 func openStatus(s string) bool { return s != ReqDone && s != ReqShelved }
 
 // statusSince 取每条需求最近一次进入当前状态的时间（R-153 起才有记录）。
-func (s *Store) statusSince(ctx context.Context, projectID string) (map[string]time.Time, error) {
+func (s *Store) statusSince(ctx context.Context, projectIDs []string) (map[string]time.Time, error) {
 	q := `SELECT r.id, (SELECT MAX(c.at) FROM status_changes c WHERE c.requirement_id = r.id AND c.to_status = r.status) FROM requirements r`
 	var args []any
-	if projectID != "" {
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
 		q += ` WHERE r.project_id = ?`
-		args = append(args, projectID)
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` WHERE r.project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -80,11 +85,19 @@ func (s *Store) statusSince(ctx context.Context, projectID string) (map[string]t
 
 // RequirementPool 算出需求池盘面指标；loc 决定「昨天」「近 7 天」按哪个时区的自然日算。
 func (s *Store) RequirementPool(ctx context.Context, projectID string, now time.Time, loc *time.Location) (Pool, error) {
-	reqs, err := s.ListRequirements(ctx, projectID, nil)
+	if projectID == "" {
+		return s.RequirementPoolIn(ctx, nil, now, loc)
+	}
+	return s.RequirementPoolIn(ctx, []string{projectID}, now, loc)
+}
+
+// RequirementPoolIn 算出多个项目（空切片 = 全部项目）的需求池盘面指标（R-510）。
+func (s *Store) RequirementPoolIn(ctx context.Context, projectIDs []string, now time.Time, loc *time.Location) (Pool, error) {
+	reqs, err := s.ListRequirementsIn(ctx, projectIDs, nil)
 	if err != nil {
 		return Pool{}, err
 	}
-	since, err := s.statusSince(ctx, projectID)
+	since, err := s.statusSince(ctx, projectIDs)
 	if err != nil {
 		return Pool{}, err
 	}

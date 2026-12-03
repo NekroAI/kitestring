@@ -1236,7 +1236,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 全部项目各状态的素材数（侧边栏的待审数） */
+        /** 各状态的素材数（支持按项目 / 工作空间过滤，另附各项目待审数，R-510） */
         get: operations["asset-counts"];
         put?: never;
         post?: never;
@@ -1568,7 +1568,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 所有项目里用户能处理的卡住消息数（R-478，导航「通讯」旁的数字）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288） */
+        /** 用户能处理的卡住消息数（R-478，支持按项目 / 工作空间过滤，R-510）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288） */
         get: operations["get-comms-pending"];
         put?: never;
         post?: never;
@@ -2134,6 +2134,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 置顶或取消置顶项目（R-510） */
+        post: operations["pin-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/stop": {
         parameters: {
             query?: never;
@@ -2434,6 +2451,23 @@ export interface paths {
         post?: never;
         /** 恢复某个身份的默认提示词（R-98） */
         delete: operations["reset-role-prompt"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scopes/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 各项目与工作空间的待处理角标计数汇总（范围切换器与「其他范围还有 N 项」用，R-510） */
+        get: operations["scopes-pending"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2801,7 +2835,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 待收的访客留言（全部分享） */
+        /** 待收的访客留言（支持按项目 / 工作空间过滤，R-510） */
         get: operations["list-share-comments"];
         put?: never;
         post?: never;
@@ -3026,7 +3060,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 分享列表 */
+        /** 分享列表（支持按项目 / 工作空间过滤，R-510） */
         get: operations["list-shares"];
         put?: never;
         /** 新建分享 */
@@ -3153,6 +3187,76 @@ export interface paths {
         /** 撤回分享：所有链接下一次访问即拒绝 */
         post: operations["revoke-share"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出全部工作空间及其包含的项目（R-510） */
+        get: operations["list-spaces"];
+        put?: never;
+        /** 新建工作空间（R-510） */
+        post: operations["create-space"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spaces/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新工作空间名称、说明或成员项目（R-510） */
+        put: operations["update-space"];
+        post?: never;
+        /** 删除工作空间（不影响项目本身，R-510） */
+        delete: operations["delete-space"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spaces/{id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 向工作空间添加项目（R-510） */
+        post: operations["add-space-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spaces/{id}/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 从工作空间移除项目（R-510） */
+        delete: operations["remove-space-project"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4183,7 +4287,11 @@ export interface components {
             variant?: string;
         };
         AssetCountsOutBody: {
-            /** @description 全部项目各状态的素材数 */
+            /** @description 各项目的待审素材数（status = pending，R-510） */
+            by_project?: {
+                [key: string]: number;
+            };
+            /** @description 范围内各状态的素材数 */
             counts: {
                 [key: string]: number;
             };
@@ -5141,6 +5249,8 @@ export interface components {
             full: string;
             /** @description 只告知；否则要动手 */
             fyi: boolean;
+            project_id?: string;
+            project_name?: string;
             /** @description 收件人与各自的送达状态 */
             recipients: components["schemas"]["Delivery"][] | null;
             /** @description 回复的是哪条（D-x） */
@@ -5289,6 +5399,7 @@ export interface components {
             /** @description 是否需要提示「请勿关闭原终端窗口」（Antigravity 后台接力） */
             keep_window_tip?: boolean;
             project_id: string;
+            project_name?: string;
             /** @description 交班原因（如 context_warn / context_advise / context_limit / card_boundary / authorized / manual） */
             reason?: string;
             /** @description 防打断确认被拒绝时的附言 */
@@ -5392,6 +5503,8 @@ export interface components {
             /** @description 设备系统与架构，如 darwin/arm64、windows/amd64 */
             platform: string;
             project: string;
+            project_id?: string;
+            project_name?: string;
             /** @description 长任务换班豁免理由（R-437） */
             relay_exempt_reason?: string;
             /**
@@ -6950,6 +7063,9 @@ export interface components {
             /** @description 一句结论（40 字以内） */
             verdict?: string;
         };
+        "Pin-projectRequest": {
+            pinned: boolean;
+        };
         PlaceInBody: {
             /** @description 附言（可选） */
             addend?: string;
@@ -7214,6 +7330,9 @@ export interface components {
             /** Format: int64 */
             need_devs: number;
             need_reason: string;
+            pinned: boolean;
+            /** Format: date-time */
+            pinned_at?: string;
             remote: string;
             /** Format: int64 */
             stall_minutes: number;
@@ -7257,6 +7376,7 @@ export interface components {
              */
             model_policy?: "economy" | "balanced" | "quality";
             name: string;
+            pinned?: boolean;
             /**
              * Format: int64
              * @description 进行中需求停滞的分钟数（30～2880，默认 120）
@@ -8053,6 +8173,64 @@ export interface components {
             started_at: string;
             /** @description 子任务类型（Explore 等）或后台命令的类别（build / deploy / service / poll / other） */
             type?: string;
+        };
+        ScopePendingProject: {
+            /**
+             * Format: int64
+             * @description 待审素材数（同资源库黄标）
+             */
+            assets_pending: number;
+            /**
+             * Format: int64
+             * @description 卡住的团队消息数（同通讯黄标）
+             */
+            comms_stuck: number;
+            /** Format: int64 */
+            decisions: number;
+            /** Format: int64 */
+            guests: number;
+            name: string;
+            /** Format: int64 */
+            plans: number;
+            project_id: string;
+            /** Format: int64 */
+            reviews: number;
+            /**
+             * Format: int64
+             * @description 需要用户处理的事项总数（决策 + 待验收 + 等待授权/回答会话 + 待审批计划 + 待收访客留言）
+             */
+            todo: number;
+            /** Format: int64 */
+            waiting_sessions: number;
+        };
+        ScopePendingSpace: {
+            /** Format: int64 */
+            assets_pending: number;
+            /** Format: int64 */
+            comms_stuck: number;
+            name: string;
+            space_id: string;
+            /** Format: int64 */
+            todo: number;
+        };
+        ScopesPendingOutBody: {
+            /**
+             * Format: int64
+             * @description 全部范围待审素材总数
+             */
+            assets_pending: number;
+            /**
+             * Format: int64
+             * @description 全部范围卡住的团队消息总数
+             */
+            comms_stuck: number;
+            projects: components["schemas"]["ScopePendingProject"][] | null;
+            spaces: components["schemas"]["ScopePendingSpace"][] | null;
+            /**
+             * Format: int64
+             * @description 全部范围的待处理总数
+             */
+            total: number;
         };
         Secret: {
             /** @description 允许的命令；空 = 不限命令 */
@@ -8994,6 +9172,38 @@ export interface components {
             status: "running" | "ok" | "failed" | "stopped" | "ended" | "lost";
             tid?: string;
         };
+        Space: {
+            /** Format: date-time */
+            created_at: string;
+            description: string;
+            id: string;
+            name: string;
+            project_ids: string[] | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SpaceAddProjectInBody: {
+            project_id: string;
+        };
+        SpaceCreateInBody: {
+            /** @description 简短说明 */
+            description?: string;
+            /** @description 工作空间名称 */
+            name: string;
+            /** @description 包含的项目 ID 列表 */
+            project_ids?: string[] | null;
+        };
+        SpaceUpdateInBody: {
+            /** @description 简短说明 */
+            description?: string;
+            /** @description 工作空间名称 */
+            name: string;
+            /** @description 传入时替换工作空间内的项目列表；不传保持不变 */
+            project_ids?: string[];
+        };
+        SpacesOutBody: {
+            spaces: components["schemas"]["Space"][] | null;
+        };
         Stage: {
             id: string;
             /** Format: date-time */
@@ -9894,6 +10104,10 @@ export interface operations {
             query?: {
                 /** @description 只看某个项目；空 = 全部项目 */
                 project_id?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
                 /** @description 只看你做的 */
                 mine?: boolean;
                 /** @description 最多几条，默认 20，最多 200 */
@@ -10097,6 +10311,10 @@ export interface operations {
             query?: {
                 /** @description 项目 ID；不写列出全部项目 */
                 project?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
                 batch?: string;
                 category?: string;
                 status?: "wip" | "pending" | "approved" | "rework" | "";
@@ -10147,6 +10365,10 @@ export interface operations {
             query?: {
                 /** @description 项目 ID；不写列出全部项目 */
                 project?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
                 batch?: string;
                 category?: string;
                 status?: "wip" | "pending" | "approved" | "rework" | "";
@@ -12348,6 +12570,10 @@ export interface operations {
             query?: {
                 /** @description 只列这个项目的；不填列全部项目 */
                 project_id?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
                 /** @description true = 连已到期、已撤销的也列出（最近 50 条） */
                 all?: boolean;
             };
@@ -12509,7 +12735,11 @@ export interface operations {
     };
     "asset-counts": {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -12605,6 +12835,10 @@ export interface operations {
             query?: {
                 /** @description 项目 ID；不写列出全部项目 */
                 project?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
                 batch?: string;
                 category?: string;
                 status?: "wip" | "pending" | "approved" | "rework" | "";
@@ -13132,8 +13366,13 @@ export interface operations {
     };
     "get-comms": {
         parameters: {
-            query: {
-                project_id: string;
+            query?: {
+                /** @description 单个项目 ID；与 project_ids / space_id 均不传时返回全部项目 */
+                project_id?: string;
+                /** @description 多个项目 ID（逗号分隔），用于多项目合并查看（R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID，合并查看该工作空间内全部项目（R-510） */
+                space_id?: string;
                 /** @description 开始时间（RFC3339），不填为 24 小时前 */
                 since?: string;
                 /** @description 结束时间（RFC3339），不填为现在 */
@@ -13235,7 +13474,11 @@ export interface operations {
     };
     "get-comms-pending": {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13298,6 +13541,9 @@ export interface operations {
         parameters: {
             query?: {
                 status?: ("pending" | "answered" | "delivered" | "closed")[] | null;
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
             };
             header?: never;
             path?: never;
@@ -13695,6 +13941,10 @@ export interface operations {
             query?: {
                 /** @description 只看这个项目；不填为全部 */
                 project_id?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
             };
             header?: never;
             path?: never;
@@ -13827,6 +14077,10 @@ export interface operations {
             query?: {
                 /** @description 只看这个项目；不填为全部（隐藏的项目除外） */
                 project_id?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
             };
             header?: never;
             path?: never;
@@ -14115,6 +14369,8 @@ export interface operations {
         parameters: {
             query?: {
                 project_id?: string;
+                project_ids?: string;
+                space_id?: string;
             };
             header?: never;
             path?: never;
@@ -14544,6 +14800,41 @@ export interface operations {
             };
         };
     };
+    "pin-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Pin-projectRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "stop-project": {
         parameters: {
             query?: never;
@@ -14743,6 +15034,10 @@ export interface operations {
             query?: {
                 /** @description 只看某个项目；空 = 全部项目 */
                 project_id?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
                 /** @description 浏览器时区相对 UTC 的分钟数（东八区 = 480），决定「昨天」「近 7 天」按哪天算；不填按 Hub 所在时区 */
                 tz_offset?: string;
             };
@@ -14776,6 +15071,8 @@ export interface operations {
         parameters: {
             query?: {
                 project_id?: string;
+                project_ids?: string;
+                space_id?: string;
                 status?: string[] | null;
             };
             header?: never;
@@ -15268,6 +15565,35 @@ export interface operations {
             };
         };
     };
+    "scopes-pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopesPendingOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-secrets": {
         parameters: {
             query?: never;
@@ -15572,6 +15898,9 @@ export interface operations {
             query?: {
                 /** @description 为 true 时只列后台任务（桌面应用自己发起的，如 Codex 项目建议）；默认不含它们（R-179） */
                 background?: boolean;
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
             };
             header?: never;
             path?: never;
@@ -16027,7 +16356,11 @@ export interface operations {
     };
     "list-share-comments": {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16500,7 +16833,11 @@ export interface operations {
     };
     "list-shares": {
         parameters: {
-            query?: never;
+            query?: {
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16891,6 +17228,201 @@ export interface operations {
             };
         };
     };
+    "list-spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpacesOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-space": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceCreateInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-space": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceUpdateInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-space": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "add-space-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceAddProjectInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "remove-space-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-status-changes": {
         parameters: {
             query?: {
@@ -17069,6 +17601,10 @@ export interface operations {
                 model?: string;
                 /** @description 按项目 ID 筛选（__none__ 表示未归属项目） */
                 project_id?: string;
+                /** @description 按多个项目 ID 筛选（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 按工作空间 ID 筛选（R-510） */
+                space_id?: string;
                 /** @description 按身份筛选（__none__ 表示无身份） */
                 role?: string;
                 /** @description 会话范围：all 全部 / main 仅主会话 / subagent 仅子任务 */
@@ -17121,6 +17657,10 @@ export interface operations {
                 model?: string;
                 /** @description 按项目 ID 筛选（__none__ 表示未归属项目） */
                 project_id?: string;
+                /** @description 按多个项目 ID 筛选（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 按工作空间 ID 筛选（R-510） */
+                space_id?: string;
                 /** @description 按身份筛选（__none__ 表示无身份） */
                 role?: string;
                 /** @description 会话范围：all 全部 / main 仅主会话 / subagent 仅子任务 */

@@ -326,6 +326,9 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// 项目工作方式的最近一次修改（R-493）：何时改的、依据哪条决策（空 = 用户在项目设置中修改）
 	{"projects", "working_style_at", "TEXT NOT NULL DEFAULT ''"},
 	{"projects", "working_style_ref", "TEXT NOT NULL DEFAULT ''"},
+	// R-510：项目置顶（范围切换器优先展示）
+	{"projects", "pinned", "INTEGER NOT NULL DEFAULT 0"},
+	{"projects", "pinned_at", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

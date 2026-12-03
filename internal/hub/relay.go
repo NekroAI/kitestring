@@ -97,6 +97,7 @@ type CommsRelay struct {
 	Code            string     `json:"code" doc:"定向交接单编号（H-x）或统一指令编号（RA-x）"`
 	DirectiveKind   string     `json:"directive_kind,omitempty" enum:"handoff,relay,role_handoff,stop" doc:"记录类别：handoff 定向交接单 / relay 换班指令 / role_handoff 交接指令 / stop 停下指令"`
 	ProjectID       string     `json:"project_id"`
+	ProjectName     string     `json:"project_name,omitempty"`
 	Status          string     `json:"status" enum:"pending,completed,expired,canceled,confirm_pending,active,deferred,rejected,revoked" doc:"交班或指令状态"`
 	RelaySeq        int        `json:"relay_seq" doc:"同一协作链的交班序号（#1 / #2 …）；指令未生成交接单时为 0"`
 	Reason          string     `json:"reason,omitempty" doc:"交班原因（如 context_warn / context_advise / context_limit / card_boundary / authorized / manual）"`
@@ -255,6 +256,7 @@ func (b *commsBuilder) buildRelay(ctx context.Context, r store.RelayHandoff) Com
 		Code:            r.Code,
 		DirectiveKind:   "handoff",
 		ProjectID:       r.ProjectID,
+		ProjectName:     b.projectName(ctx, r.ProjectID),
 		Status:          r.Status,
 		RelaySeq:        r.RelaySeq,
 		Reason:          r.Reason,
@@ -367,6 +369,7 @@ func (b *commsBuilder) buildRelayAuth(ctx context.Context, a store.RelayAuth) Co
 		Code:           a.Code,
 		DirectiveKind:  dirKind,
 		ProjectID:      a.ProjectID,
+		ProjectName:    b.projectName(ctx, a.ProjectID),
 		Status:         status,
 		Reason:         reason,
 		Fresh:          a.Fresh,
