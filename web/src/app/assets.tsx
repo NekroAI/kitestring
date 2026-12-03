@@ -10,7 +10,7 @@ import { toast } from 'sonner'
 import { copyText, cx, relTime, useDesktop, useMedia, useNow, usePref } from '../lib/util'
 import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable } from '../lib/assets'
 import { Badge, Button, Card, Empty, ErrorState, Input, Segmented, Skeleton, Tip } from '../ui/base'
-import { Menu, Panel } from '../ui/overlay'
+import { Menu, Panel, PanelBack } from '../ui/overlay'
 import { fileUrl, Lightbox, ThumbImg, Thumbs, type ViewShot } from '../ui/attach'
 import { ReviewBar, ReviewHistory, ReviewNav } from './assetReview'
 import { AssetLinks, DeleteAsset } from './assetLinks'
@@ -1174,7 +1174,8 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
   )
 
   const head = (
-    <div className="flex items-start gap-3 border-b border-line px-5 py-4 max-lg:pt-1">
+    <div className="flex items-start gap-3 border-b border-line px-5 py-4 max-lg:px-3 max-lg:pt-1">
+      {!onStage && <PanelBack onClose={onClose} className="-my-1" />}
       <div className="min-w-0 flex-1">
         <div className="truncate font-display text-[17px] font-semibold text-fg" title={a.key}>
           {a.latest?.name ? titleOf(a) : a.key}

@@ -7,7 +7,7 @@ import { useAway, useDecisions, useMorning, usePlans, usePrefetchReqs, useSessio
 import { t } from '../i18n'
 import { cx } from '../lib/util'
 import { Button, Skeleton, Tip } from '../ui/base'
-import { Panel } from '../ui/overlay'
+import { NotInPage, Panel, PanelBack } from '../ui/overlay'
 import { Pager } from '../ui/gesture'
 import { RoleBadge } from '../ui/marks'
 import { Md } from '../ui/markdown'
@@ -223,7 +223,8 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
     const a = find(key)
     const n = navOf(key)
     return (
-      <div className="flex shrink-0 items-center gap-1 px-3 pt-3 pb-1 sm:px-4">
+      <div className="flex shrink-0 items-center gap-1 px-3 pt-3 pb-1 max-lg:pt-1 sm:px-4">
+        <PanelBack onClose={onClose} />
         {goBack ? <BackButton back={goBack} /> : loading && !n.inQ ? (
           // 加载中先占住前后切换的位置（R-211）
           <span aria-hidden className="flex items-center gap-1">
@@ -260,9 +261,11 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
             </>
           )}
         </span>
-        <button className={navBtn} aria-label={t.common.close} onClick={onClose}>
-          <X className="size-[18px]" />
-        </button>
+        <NotInPage>
+          <button className={navBtn} aria-label={t.common.close} onClick={onClose}>
+            <X className="size-[18px]" />
+          </button>
+        </NotInPage>
       </div>
     )
   }

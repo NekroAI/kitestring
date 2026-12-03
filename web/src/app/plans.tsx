@@ -9,7 +9,7 @@ import { t } from '../i18n'
 import { cx, relTime, useNow } from '../lib/util'
 import { type FileRef } from '../ui/attach'
 import { Button, Card, Empty, Textarea, Tip } from '../ui/base'
-import { Menu, Panel, useConfirm, type MenuItem } from '../ui/overlay'
+import { Menu, Panel, PanelBack, PanelX, useConfirm, type MenuItem } from '../ui/overlay'
 import { Collapse, Item, List } from '../ui/motion'
 import { displayState, StatusDot } from '../ui/marks'
 import { useActions, useBusy, type PlanBody } from './actions'
@@ -595,7 +595,8 @@ export function PlanPanel({ code, onClose }: { code: string | null; onClose: () 
             sel={shown}
             onPick={peek.open}
             top={
-              <div className="flex shrink-0 items-center gap-2 px-5 pt-4">
+              <div className="flex shrink-0 items-center gap-2 px-5 pt-4 max-lg:px-3 max-lg:pt-1">
+                <PanelBack onClose={onClose} />
                 {goBack && <BackButton back={goBack} />}
                 <RefChip code={x.code} status={x.status} link={false} />
                 <PlanChip x={x} />
@@ -609,9 +610,7 @@ export function PlanPanel({ code, onClose }: { code: string | null; onClose: () 
                   }
                   items={menu}
                 />
-                <Button size="icon-sm" variant="ghost" aria-label={t.common.close} onClick={onClose}>
-                  <X className="size-4" />
-                </Button>
+                <PanelX onClose={onClose} />
               </div>
             }
           />
@@ -822,15 +821,14 @@ export function PlanEditor({ open, onClose, plan, defaultProject }: { open: bool
   return (
     <Panel open={open} onClose={onClose} wide bare title={plan ? t.plan.edit : t.plan.new}>
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2">
+        <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2 max-lg:px-3 max-lg:pt-1">
+          <PanelBack onClose={onClose} />
           <h2 className="flex items-center gap-2 font-display text-lg text-fg">
             {plan ? t.plan.edit : t.plan.new}
             {plan && <RefChip code={plan.code} status={plan.status} link={false} />}
           </h2>
           <span className="flex-1" />
-          <Button size="icon-sm" variant="ghost" aria-label={t.common.close} onClick={onClose}>
-            <X className="size-4" />
-          </Button>
+          <PanelX onClose={onClose} />
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 pt-2 pb-5">
           <input autoFocus={!plan} value={title} placeholder={t.plan.titlePlaceholder} onChange={(e) => setTitle(e.target.value)} className="w-full bg-transparent font-display text-[22px] text-fg outline-none placeholder:text-fg-3" />

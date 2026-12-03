@@ -10,7 +10,7 @@ import { t } from '../i18n'
 import { cx, relTime, useNow } from '../lib/util'
 import { addCommand, amendKind, canMaskText, secretInputProps, secretRun, authDiff, logNote, missingReplace, replaceFields, replaceLabels, changedPlain, diffEmpty, isAmend, isSecretReq, DEFAULT_TTL, KEEP_TTL, expiryOf, filledValues, filterSecrets, groupByDay, missingValues, envFromLabel, envOK, plainMap, shownValues, splitRedacted, statusCounts, timeLeft, TTL_DAYS, unionCommands, valueHint } from '../lib/secrets'
 import { Button, Card, Empty, Input, Segmented, Skeleton, Switch, Textarea, Tip } from '../ui/base'
-import { Menu, Modal, Panel } from '../ui/overlay'
+import { Menu, Modal, NotInPage, Panel, PanelBack } from '../ui/overlay'
 import { Md } from '../ui/markdown'
 import { RefChip } from '../ui/refmark'
 import { displayState, RoleBadge, RoleTag, StatusPill as SessionPill } from '../ui/marks'
@@ -991,12 +991,16 @@ function SecretDetail({ id, onClose, onDialog }: { id: string | null; onClose: (
         <div className="flex min-h-0 flex-1 flex-col">
           <header className="shrink-0 border-b border-line px-5 pt-4 pb-4 sm:px-6">
             <div className="flex items-center gap-2">
+              <PanelBack onClose={onClose} />
               <SecretStatusPill status={x.status} />
               <CodeChip code={x.code} />
               <span className="text-[13px] text-fg-3 tabular">{left}</span>
-              <button aria-label={t.common.close} onClick={onClose} className="ml-auto flex size-8 items-center justify-center rounded-lg text-fg-2 transition hover:bg-hover">
-                <X className="size-[18px]" />
-              </button>
+              <span className="flex-1" />
+              <NotInPage>
+                <button aria-label={t.common.close} onClick={onClose} className="flex size-8 items-center justify-center rounded-lg text-fg-2 transition hover:bg-hover">
+                  <X className="size-[18px]" />
+                </button>
+              </NotInPage>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <NameTitle x={x} />

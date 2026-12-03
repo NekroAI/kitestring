@@ -1,7 +1,19 @@
-import { createContext, useCallback, useContext } from 'react'
-import { useSearchParams } from 'react-router'
+import { createContext, useCallback, useContext, useEffect } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { closeMode, HistoryLog, PANEL_KEYS } from '../lib/detailNav'
+import { useDesktop } from '../lib/util'
 
 // 详情面板通过 URL 参数打开（?s=会话键、?r=需求编号、?plan=计划编号、?a=审批条目、?d=决策编号），任何页面都能打开、链接可分享。
+// 桌面是右侧抽屉；手机上是一层全屏页面（R-510），关掉时按 lib/detailNav.ts 的 closeMode 退回打开前的那条记录。
+
+const historyLog = new HistoryLog()
+const histIdx = (): number | null => (window.history.state as { idx?: number } | null)?.idx ?? null
+
+// useHistoryLog：外壳里装一次，记下每条历史记录的网址
+export function useHistoryLog() {
+  const { pathname, search } = useLocation()
+  useEffect(() => historyLog.record(histIdx(), { pathname, search }), [pathname, search])
+}
 
 export function useOpenSession() {
   const [, setParams] = useSearchParams()
@@ -115,22 +127,21 @@ export function useOpenDecision() {
 
 export function usePanelParams() {
   const [params, setParams] = useSearchParams()
-  const close = useCallback(
-    () =>
-      setParams((p) => {
+  const { pathname, search } = useLocation()
+  const navigate = useNavigate()
+  const desktop = useDesktop()
+  const close = useCallback(() => {
+    const mode = closeMode({ pathname, search }, historyLog.prev(histIdx()), !desktop)
+    if (mode === 'pop') return void navigate(-1)
+    setParams(
+      (p) => {
         const n = new URLSearchParams(p)
-        n.delete('s')
-        n.delete('r')
-        n.delete('plan')
-        n.delete('a')
-        n.delete('d')
-        n.delete('q')
-        n.delete('qp')
-        n.delete('bk')
+        for (const k of PANEL_KEYS) n.delete(k)
         return n
-      }),
-    [setParams],
-  )
+      },
+      { replace: mode === 'replace' },
+    )
+  }, [setParams, pathname, search, navigate, desktop])
   // a：审批抽屉（R-177），值是「要你处理」条目的键（见 app/asks.tsx）；d：历史决策详情抽屉（R-432）
   return { session: params.get('s'), req: params.get('r'), plan: params.get('plan'), ask: params.get('a'), dec: params.get('d'), close }
 }

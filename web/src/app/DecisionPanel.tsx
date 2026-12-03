@@ -1,10 +1,9 @@
-import { X } from 'lucide-react'
 import { ApiError } from '../api/client'
 import { useDecision, useRequirements } from '../api/queries'
 import { t } from '../i18n'
 import { titleOf } from '../lib/waiting'
-import { Button, ErrorState, Skeleton } from '../ui/base'
-import { Panel } from '../ui/overlay'
+import { ErrorState, Skeleton } from '../ui/base'
+import { Panel, PanelBack, PanelX } from '../ui/overlay'
 import { RefChip } from '../ui/refmark'
 import { DecisionPeek } from './DecisionCard'
 import { useGoBack, useOpenAsk } from './nav'
@@ -43,15 +42,14 @@ export function DecisionPanel({ code, onClose }: { code: string | null; onClose:
         onAsideClose={peek.close}
         title={d ? `${d.code} ${titleOf(d)}` : (code ?? t.ask.kind.decide)}
       >
-        <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1.5 sm:px-5">
+        <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1.5 max-lg:px-3 max-lg:pt-1 sm:px-5">
+          <PanelBack onClose={onClose} />
           {goBack && <BackButton back={goBack} />}
           {mainCode && <RefChip code={mainCode} status={d?.status} link={false} />}
           {/* 所属项目（R-510）：来源行已写项目名时（有提问的会话）只给切换 */}
           {d && (d.session_key ? <ScopeJump projectId={d.project_id} /> : <ProjectMark projectId={d.project_id} projectName={d.project_name} className="text-xs" />)}
           <span className="flex-1" />
-          <Button size="icon-sm" variant="ghost" aria-label={t.common.close} onClick={onClose}>
-            <X className="size-4" />
-          </Button>
+          <PanelX onClose={onClose} />
         </div>
 
         {q.isError && q.error instanceof ApiError && q.error.status === 404 ? (

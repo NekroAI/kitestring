@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, TimerOff, Unlink, X } from 'lucide-react'
+import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, TimerOff, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { Schemas, Session } from '../api/client'
@@ -9,7 +9,7 @@ import { modelShort } from '../lib/model'
 import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/turns'
 import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
 import { Badge, Button, ErrorState, Skeleton, Tip } from '../ui/base'
-import { Menu, Modal, Panel, type MenuItem } from '../ui/overlay'
+import { Menu, Modal, Panel, PanelBack, PanelX, type MenuItem } from '../ui/overlay'
 import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions } from './actions'
@@ -167,6 +167,7 @@ function Head({ s, hs, running, now, menu, onClose }: { s: Session; hs: Handoff[
   return (
     <div className="shrink-0 border-b border-line px-4 pt-2.5 pb-2 sm:px-5 sm:pt-3.5 sm:pb-3">
       <div className="flex items-center gap-2">
+        <PanelBack onClose={onClose} />
         <RoleBadge s={s} />
         <h2 className="min-w-0 flex-1 truncate font-display text-[17px] font-semibold text-fg">{sessionTitle(s)}</h2>
         <Menu
@@ -178,9 +179,7 @@ function Head({ s, hs, running, now, menu, onClose }: { s: Session; hs: Handoff[
           }
           items={menu}
         />
-        <Button size="icon-sm" variant="ghost" aria-label={t.common.close} onClick={onClose}>
-          <X className="size-4" />
-        </Button>
+        <PanelX onClose={onClose} />
       </div>
       <div className="mt-1.5 -ml-1 overflow-x-clip pl-1">
         <div className="-ml-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-fg-3" data-state-line>
@@ -734,10 +733,12 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
       <Panel open={!!sessionKey} aside={aside} onAsideClose={peek.close} onClose={onClose} wide bare title={s ? sessionTitle(s) : t.session.timeline}>
         {q.isError ? (
           <div className="p-5">
+            <PanelBack onClose={onClose} className="mb-2" />
             <ErrorState error={q.error} onRetry={() => q.refetch()} />
           </div>
         ) : !s ? (
           <div className="space-y-3 p-5">
+            <PanelBack onClose={onClose} />
             <Skeleton className="h-6 w-48" />
             <Skeleton className="h-16" />
             <Skeleton className="h-32" />

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialog as RDialog, DropdownMenu } from 'radix-ui'
 import { AnimatePresence, motion, useMotionValue, useTransform, type AnimationPlaybackControls, type MotionValue } from 'motion/react'
-import { Check, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { cx, useDesktop, useMedia } from '../lib/util'
 import { t } from '../i18n'
 import { Button, Input, Textarea } from './base'
@@ -98,6 +98,8 @@ function usePanelDrag(
     close: () => XDrag | null
     pull?: (s: DragStart) => { move: (dy: number) => void; end: (vy: number, cancel: boolean) => void } | null
     resume?: () => void
+    // 手机全屏详情页（R-510）：主屏应用里没有浏览器的边缘返回手势，从左缘往右拖就是返回
+    edgeBack?: () => XDrag | null
   },
 ) {
   type S = { p: DragStart; grab: boolean; inAside: boolean; scroller: HTMLElement | null; d0?: number; x?: XDrag | null; y?: ReturnType<NonNullable<typeof o.pull>> }
@@ -118,7 +120,10 @@ function usePanelDrag(
         return !!s.y
       }
       s.d0 = dx
-      if (s.p.touch && s.p.x0 < G.edge) return false
+      if (s.p.touch && s.p.x0 < G.edge) {
+        s.x = dx > 0 && o.edgeBack ? o.edgeBack() : null
+        return !!s.x
+      }
       // 手指下能横向滚动的代码块、表格、流程图：照常横滚
       if (s.p.touch && scrollsX(s.p.target, -dx, el)) return false
       if (!s.p.touch) {
@@ -137,7 +142,8 @@ function usePanelDrag(
     early: (s, dx, dy) => {
       if (!s.p.touch) return false
       if (Math.abs(dx) >= 3 && Math.abs(dx) > Math.abs(dy) * G.ratio) {
-        if (s.p.x0 < G.edge || scrollsX(s.p.target, -dx, el)) return false
+        if (s.p.x0 < G.edge) return dx > 0 && !!o.edgeBack
+        if (scrollsX(s.p.target, -dx, el)) return false
         return s.inAside || (!o.sheet && s.grab) ? dx > 0 : !!o.pager.current || (!o.sheet && dx > 0)
       }
       if (o.pull && dy >= 3 && dy > Math.abs(dx) * G.ratio) return s.grab || !s.scroller || s.scroller.scrollTop <= 0
@@ -167,7 +173,102 @@ function useAsideDrag(onAsideClose?: () => void) {
   return { x, el, make }
 }
 
-// Panel：详情面板。桌面端从右侧滑出，移动端为可下拉关闭的底部抽屉。
+// ---------- 手机全屏详情页（R-510）----------
+// 手机上点开需求、决策、会话、计划等，进入一层全屏页面（网址参数打开，可分享；「‹」和浏览器返回键都回到打开前，见 lib/detailNav.ts），
+// 不再用底部弹出抽屉；只有操作少、内容少的明确行为（长按菜单、确认、单项选择）还用底部弹层。桌面保持右侧抽屉。
+
+// PageModeContext：内容是不是画在手机全屏页里。自己画顶栏的详情（bare）据此把右上角的 ✕ 换成左上角的「‹」
+export const PageModeContext = createContext(false)
+export const usePageMode = () => useContext(PageModeContext)
+
+const backCls = 'press tap -ml-1 flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2'
+
+// PanelBack：全屏页顶栏左侧的返回；抽屉里不画
+export function PanelBack({ onClose, className }: { onClose: () => void; className?: string }) {
+  if (!usePageMode()) return null
+  return (
+    <button onClick={onClose} aria-label={t.common.back} className={cx(backCls, className)}>
+      <ChevronLeft className="size-6" strokeWidth={2} />
+    </button>
+  )
+}
+
+// PanelX：抽屉右上角的关闭；全屏页里不画（返回在左上角）
+export function PanelX({ onClose, className }: { onClose: () => void; className?: string }) {
+  if (usePageMode()) return null
+  return (
+    <Button size="icon-sm" variant="ghost" aria-label={t.common.close} onClick={onClose} className={className}>
+      <X className="size-4" />
+    </Button>
+  )
+}
+
+// NotInPage：只在抽屉里画（全屏页里不画），给各自样式的 ✕ 按钮用
+export function NotInPage({ children }: { children: ReactNode }) {
+  return usePageMode() ? null : children
+}
+
+// 主屏应用（standalone）里才接管左缘右拖：浏览器里这个手势归浏览器自己的返回，两边都接会退两次
+const standalone = () =>
+  typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true)
+
+// MobilePage：全屏详情页的容器。从右侧推入，关掉时滑回右侧；内容区左右拖交给里面的 Pager 翻上一件 / 下一件。
+function MobilePage({ open, onClose, title, extend, extra, children }: { open: boolean; onClose: () => void; title: ReactNode; extend?: (o: DragOpts) => DragOpts; extra?: ReactNode; children: ReactNode }) {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  const x = useMotionValue(0)
+  const anim = useRef<AnimationPlaybackControls | null>(null)
+  useEffect(() => {
+    if (open) {
+      anim.current?.stop()
+      x.set(0)
+    }
+  }, [open, x])
+  const pagerNone = useRef<PagerHandle | null>(null)
+  const base: DragOpts = {
+    sheet: true,
+    pager: pagerNone,
+    aside: () => null,
+    close: () => null,
+    edgeBack: standalone()
+      ? () => {
+          anim.current?.stop()
+          return closeDrag(x, (vx) => {
+            anim.current = springTo(x, (el?.offsetWidth ?? 400) + 24, vx, onClose)
+          }, anim)
+        }
+      : undefined,
+  }
+  usePanelDrag(el, extend ? extend(base) : base)
+  return (
+    <RDialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
+      <AnimatePresence>
+        {open && (
+          <RDialog.Portal forceMount>
+            <RDialog.Content forceMount asChild aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()} {...keepForDock}>
+              <motion.div
+                initial={{ x: '100%' }}
+                animate={{ x: 0 }}
+                exit={{ x: '100%', transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
+                transition={{ duration: 0.34, ease: [0.2, 0.8, 0.2, 1] }}
+                className="fixed inset-0 z-50 outline-none"
+              >
+                <motion.div ref={setEl} style={{ x }} className="flex h-full flex-col overflow-hidden bg-surface pt-(--safe-t) shadow-sh3">
+                  <RDialog.Title className="sr-only">{title}</RDialog.Title>
+                  <PageModeContext value>
+                    {children}
+                    {extra}
+                  </PageModeContext>
+                </motion.div>
+              </motion.div>
+            </RDialog.Content>
+          </RDialog.Portal>
+        )}
+      </AnimatePresence>
+    </RDialog.Root>
+  )
+}
+
+// Panel：详情面板。桌面端从右侧滑出；手机上是全屏详情页（R-510，MobilePage）。
 // bare：内容自己负责标题栏与滚动（例如需求抽屉：顶部固定、中间滚动、底部输入），title 只给读屏用。
 // aside：宽屏时在面板左侧并排再开一层（例如计划里选中的需求），和面板同属一个对话框，焦点与点外关闭都按一层算。
 // 手机键盘（R-72）：不跟着键盘重新排版，底部抽屉交给 iOS 原生处理（随键盘一次平滑上移、收起时回落）；
@@ -318,32 +419,32 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
   }
   return (
     <PagerBind value={bindPager}>
-      <BottomSheet
+      <MobilePage
         open={open}
         onClose={onClose}
         title={title}
-        className={cx('rounded-t-3xl border-t border-line bg-surface', bare ? 'h-[92dvh]' : 'max-h-[92dvh]')}
         extend={(o) => ({ ...o, pager, aside: () => (aside ? ax.make() : null) })}
         extra={
-          // 手机上左边那张纸盖满整个抽屉（R-196），顶上「‹ 返回 R-x」回去
-          <AsideStackedContext value>{asidePaper('absolute inset-0 z-10 flex flex-col overflow-hidden rounded-t-3xl bg-surface', '100%')}</AsideStackedContext>
+          // 左边那张纸盖满整个页面（R-196），顶上「‹ 返回 R-x」回去
+          <AsideStackedContext value>{asidePaper('absolute inset-0 z-10 flex flex-col overflow-hidden bg-surface pt-(--safe-t)', '100%')}</AsideStackedContext>
         }
       >
         {bare ? (
           body
         ) : (
           <>
-            <div className="flex items-start gap-3 px-5 pt-2 pb-3">
+            <div className="flex min-h-(--target) shrink-0 items-center gap-1.5 px-2 py-1">
+              <PanelBack onClose={onClose} />
               <div className="min-w-0 flex-1">
-                <div className="text-base font-semibold text-fg">{title}</div>
-                {subtitle && <div className="mt-1 text-[13px] text-fg-3">{subtitle}</div>}
+                <div className="truncate text-title text-fg">{title}</div>
+                {subtitle && <div className="truncate text-caption text-fg-3">{subtitle}</div>}
               </div>
               {actions}
             </div>
-            <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">{children}</div>
+            <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-[max(1.5rem,var(--safe-b))]">{children}</div>
           </>
         )}
-      </BottomSheet>
+      </MobilePage>
     </PagerBind>
   )
 }
@@ -635,6 +736,46 @@ export type MenuItem =
   | { type?: 'item'; label: ReactNode; icon?: ReactNode; onSelect: () => void; danger?: boolean; checked?: boolean; hint?: ReactNode; trailing?: ReactNode; disabled?: boolean }
   | { type: 'separator' }
   | { type: 'label'; label: ReactNode }
+  | { type: 'sub'; label: ReactNode; icon?: ReactNode; items: MenuItem[]; disabled?: boolean; width?: string }
+
+const itemCls = 'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-hover pointer-coarse:py-2.5'
+const contentCls = 'menu-pop z-50 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pop'
+
+function MenuItems({ items }: { items: MenuItem[] }) {
+  return items.map((it, i) =>
+    it.type === 'separator' ? (
+      <DropdownMenu.Separator key={i} className="my-1 h-px bg-line" />
+    ) : it.type === 'label' ? (
+      <DropdownMenu.Label key={i} className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-fg-3">
+        {it.label}
+      </DropdownMenu.Label>
+    ) : it.type === 'sub' ? (
+      // 子菜单（R-510）：手机详情页把次要操作收进 ⋯，指派、邀请评审、改项目这类带候选列表的操作放进子菜单
+      <DropdownMenu.Sub key={i}>
+        <DropdownMenu.SubTrigger disabled={it.disabled} className={cx(itemCls, 'text-fg data-[state=open]:bg-hover')}>
+          {it.icon && <span className="flex size-4 shrink-0 items-center justify-center text-fg-3 [&_svg]:size-4">{it.icon}</span>}
+          <span className="min-w-0 flex-1 truncate">{it.label}</span>
+          <ChevronRight className="size-4 shrink-0 text-fg-3" />
+        </DropdownMenu.SubTrigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.SubContent sideOffset={4} collisionPadding={8} className={cx(contentCls, 'max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))]', it.width ?? 'min-w-[220px] max-w-[min(320px,calc(100vw-16px))]')}>
+            <MenuItems items={it.items} />
+          </DropdownMenu.SubContent>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Sub>
+    ) : (
+      <DropdownMenu.Item key={i} disabled={it.disabled} onSelect={it.onSelect} className={cx(itemCls, it.danger ? 'text-danger' : 'text-fg')}>
+        {it.icon && <span className="flex size-4 shrink-0 items-center justify-center text-fg-3 [&_svg]:size-4">{it.icon}</span>}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{it.label}</span>
+          {it.hint && <span className="block truncate text-xs text-fg-3">{it.hint}</span>}
+        </span>
+        {it.trailing && <span className="flex shrink-0 items-center gap-1.5">{it.trailing}</span>}
+        {it.checked && <Check className="size-4 shrink-0 text-accent" />}
+      </DropdownMenu.Item>
+    ),
+  )
+}
 
 export function Menu({ trigger, items, align = 'end', width }: { trigger: ReactNode; items: MenuItem[]; align?: 'start' | 'end' | 'center'; width?: string }) {
   return (
@@ -645,35 +786,9 @@ export function Menu({ trigger, items, align = 'end', width }: { trigger: ReactN
           align={align}
           sideOffset={6}
           collisionPadding={8}
-          className={cx('menu-pop z-50 max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pop', width ?? 'min-w-[200px]')}
+          className={cx(contentCls, 'max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))]', width ?? 'min-w-[200px]')}
         >
-          {items.map((it, i) =>
-            it.type === 'separator' ? (
-              <DropdownMenu.Separator key={i} className="my-1 h-px bg-line" />
-            ) : it.type === 'label' ? (
-              <DropdownMenu.Label key={i} className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-fg-3">
-                {it.label}
-              </DropdownMenu.Label>
-            ) : (
-              <DropdownMenu.Item
-                key={i}
-                disabled={it.disabled}
-                onSelect={it.onSelect}
-                className={cx(
-                  'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-hover',
-                  it.danger ? 'text-danger' : 'text-fg',
-                )}
-              >
-                {it.icon && <span className="flex size-4 shrink-0 items-center justify-center text-fg-3 [&_svg]:size-4">{it.icon}</span>}
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{it.label}</span>
-                  {it.hint && <span className="block truncate text-xs text-fg-3">{it.hint}</span>}
-                </span>
-                {it.trailing && <span className="flex shrink-0 items-center gap-1.5">{it.trailing}</span>}
-                {it.checked && <Check className="size-4 shrink-0 text-accent" />}
-              </DropdownMenu.Item>
-            ),
-          )}
+          <MenuItems items={items} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

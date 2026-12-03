@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { ChevronDown, LockOpen, Palette, Plus, Send, X, Zap } from 'lucide-react'
+import { ChevronDown, LockOpen, Palette, Plus, Send, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ReqFields, Requirement } from '../api/client'
 import { Md } from '../ui/markdown'
@@ -10,7 +10,7 @@ import { t } from '../i18n'
 import { cx, useDesktop, usePref } from '../lib/util'
 import { rememberProject, useWriteTarget } from './scope'
 import { Badge, Button, Switch, Textarea, Tip } from '../ui/base'
-import { FullSheet, Menu, Panel, useAskReason, type MenuItem } from '../ui/overlay'
+import { FullSheet, Menu, Panel, PanelBack, PanelX, useAskReason, type MenuItem } from '../ui/overlay'
 import { done, schedule, usePendingMap, useReqVerdict } from './verdict'
 import { displayState, presence, PriorityDot, RoleTag, StatusDot } from '../ui/marks'
 import { useActions, useBusy } from './actions'
@@ -137,7 +137,7 @@ export function StatusMenu({ r, size = 'sm' }: { r: Requirement; size?: 'sm' | '
       width="min-w-[240px]"
       align="start"
       trigger={
-        <button onClick={(e) => e.stopPropagation()} className={cx('inline-flex items-center gap-1 rounded-md font-medium transition hover:brightness-95', size === 'sm' ? 'px-1.5 py-0.5 text-xs' : 'px-2.5 py-1 text-sm', statusCls[r.status]?.pill)}>
+        <button onClick={(e) => e.stopPropagation()} className={cx('inline-flex shrink-0 items-center gap-1 rounded-md font-medium whitespace-nowrap transition hover:brightness-95', size === 'sm' ? 'px-1.5 py-0.5 text-xs' : 'px-2.5 py-1 text-sm', statusCls[r.status]?.pill)}>
           {t.reqStatus[r.status]}
           <ChevronDown className="size-3 opacity-70" />
         </button>
@@ -497,12 +497,11 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
   return (
     <Panel open={open} onClose={onClose} wide bare title={t.reqs.newTitle}>
       <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
-        <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2">
+        <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2 max-lg:px-3 max-lg:pt-1">
+          <PanelBack onClose={onClose} />
           <h2 className="font-display text-lg text-fg">{t.reqs.newTitle}</h2>
           {moreToggle}
-          <Button size="icon-sm" variant="ghost" aria-label={t.common.close} onClick={onClose}>
-            <X className="size-4" />
-          </Button>
+          <PanelX onClose={onClose} />
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 pt-2 pb-5">
           {titleInput}
