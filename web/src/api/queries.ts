@@ -75,11 +75,19 @@ function applySessionPatch(qc: QueryClient, rev: number, s: RawSession) {
   void qc.invalidateQueries({ queryKey: qk.turns(s.key) }) // 按轮的时间线（R-273）
 }
 
+// select 一律放在模块级（R-531）：写在调用处时每次渲染都是新函数，react-query 会对每个用到它的组件重新跑一遍 select
+// 再做一次深比较（需求列表约 1MB），实时推送一来主线程就卡上百毫秒；函数不变时只在数据变了才重算。
+const selSessions = (d: RawSessions) => ({ sessions: (d.sessions ?? []).map(normSession), devices: d.devices ?? [] })
+const fetchBgSessions = () => unwrap(api.GET('/api/sessions', { params: { query: { background: true } } }))
+const selBgSessions = (d: Awaited<ReturnType<typeof fetchBgSessions>>) => (d.sessions ?? []).map(normSession)
+const fetchSessionDetail = (key: string) => unwrap(api.GET('/api/sessions/{key}', { params: { path: { key } } }))
+const selSessionDetail = (d: Awaited<ReturnType<typeof fetchSessionDetail>>) => ({ session: normSession(d.session), events: d.events ?? [], lastReply: d.last_reply, handoffs: d.handoffs ?? [], relays: d.relays ?? [] })
+
 export function useSessions() {
   return useQuery({
     queryKey: qk.sessions,
     queryFn: loadSessions,
-    select: (d) => ({ sessions: (d.sessions ?? []).map(normSession), devices: d.devices ?? [] }),
+    select: selSessions,
   })
 }
 
@@ -87,8 +95,8 @@ export function useSessions() {
 export function useBackgroundSessions(enabled: boolean) {
   return useQuery({
     queryKey: qk.bgSessions,
-    queryFn: () => unwrap(api.GET('/api/sessions', { params: { query: { background: true } } })),
-    select: (d) => (d.sessions ?? []).map(normSession),
+    queryFn: fetchBgSessions,
+    select: selBgSessions,
     enabled,
   })
 }
@@ -101,8 +109,8 @@ export function usePush() {
 export function useSessionDetail(key: string | null) {
   return useQuery({
     queryKey: qk.session(key ?? ''),
-    queryFn: () => unwrap(api.GET('/api/sessions/{key}', { params: { path: { key: key! } } })),
-    select: (d) => ({ session: normSession(d.session), events: d.events ?? [], lastReply: d.last_reply, handoffs: d.handoffs ?? [], relays: d.relays ?? [] }),
+    queryFn: () => fetchSessionDetail(key!),
+    select: selSessionDetail,
     enabled: !!key,
   })
 }
@@ -122,11 +130,13 @@ export function useSessionTurns(key: string | null) {
 export type DecisionStatus = 'pending' | 'answered' | 'delivered' | 'closed'
 
 // 全部决策一次取回，在前端按状态分组（单用户场景数量很小）。
+const fetchDecisions = () => unwrap(api.GET('/api/decisions'))
+const selDecisions = (d: Awaited<ReturnType<typeof fetchDecisions>>) => d.decisions ?? []
 export function useDecisions() {
   return useQuery({
     queryKey: ['decisions', 'all'],
-    queryFn: () => unwrap(api.GET('/api/decisions')),
-    select: (d) => d.decisions ?? [],
+    queryFn: fetchDecisions,
+    select: selDecisions,
   })
 }
 
@@ -148,29 +158,35 @@ export function useDecision(ref: string | null) {
 }
 
 // 参谋授权窗口与代答记录（R-163），projectId 为空时为全部项目。
+const fetchGrants = (projectId?: string) => unwrap(api.GET('/api/grants', { params: { query: { project_id: projectId || undefined } } }))
+const selGrants = (d: Awaited<ReturnType<typeof fetchGrants>>) => ({ grants: d.grants ?? [], proxied: d.proxied ?? [] })
 export function useGrants(projectId?: string) {
   return useQuery({
     queryKey: ['grants', projectId ?? ''],
-    queryFn: () => unwrap(api.GET('/api/grants', { params: { query: { project_id: projectId || undefined } } })),
-    select: (d) => ({ grants: d.grants ?? [], proxied: d.proxied ?? [] }),
+    queryFn: () => fetchGrants(projectId),
+    select: selGrants,
   })
 }
 
 // 当前安排（R-245）：各项目生效中的安排，新的在前。
+const fetchArrangements = () => unwrap(api.GET('/api/arrangements', { params: { query: {} } }))
+const selArrangements = (d: Awaited<ReturnType<typeof fetchArrangements>>) => d.arrangements ?? []
 export function useArrangements() {
   return useQuery({
     queryKey: ['arrangements'],
-    queryFn: () => unwrap(api.GET('/api/arrangements', { params: { query: {} } })),
-    select: (d) => d.arrangements ?? [],
+    queryFn: fetchArrangements,
+    select: selArrangements,
   })
 }
 
 // 离开期间小结（R-165）：各项目离开期间的汇总、待验收需求上的参谋建议、参谋没代答的原因。
+const fetchMorning = () => unwrap(api.GET('/api/morning'))
+const selMorning = (d: Awaited<ReturnType<typeof fetchMorning>>) => ({ reports: d.reports ?? [], advice: d.advice ?? [], holds: d.holds ?? [] })
 export function useMorning() {
   return useQuery({
     queryKey: ['morning'],
-    queryFn: () => unwrap(api.GET('/api/morning')),
-    select: (d) => ({ reports: d.reports ?? [], advice: d.advice ?? [], holds: d.holds ?? [] }),
+    queryFn: fetchMorning,
+    select: selMorning,
   })
 }
 
@@ -193,32 +209,38 @@ export function useAwayReport(enabled: boolean) {
 
 // 最近动态（R-296）：后端按时间线记录取最近 limit 条；mine 只看你做的。需求、决策、计划一变就刷新，
 // 条数随栏高变化时保留上一份，不闪空。
+const fetchActivity = (q: ScopeQuery, limit: number, mine: boolean) => unwrap(api.GET('/api/activity', { params: { query: { ...q, limit, mine: mine || undefined } } }))
+const selActivity = (d: Awaited<ReturnType<typeof fetchActivity>>) => d.items ?? []
 export function useActivity(scope: ScopeArg, limit: number, mine: boolean) {
   const q = sq(scope)
   return useQuery({
     queryKey: ['activity', q.project_id ?? '', q.space_id ?? '', limit, mine],
-    queryFn: () => unwrap(api.GET('/api/activity', { params: { query: { ...q, limit, mine: mine || undefined } } })),
-    select: (d) => d.items ?? [],
+    queryFn: () => fetchActivity(q, limit, mine),
+    select: selActivity,
     placeholderData: keepPreviousData,
   })
 }
 
+const fetchRequirements = () => unwrap(api.GET('/api/requirements'))
+const selRequirements = (d: Awaited<ReturnType<typeof fetchRequirements>>) => (d.requirements ?? []).map(normReq)
 export function useRequirements() {
   return useQuery({
     queryKey: qk.requirements,
-    queryFn: () => unwrap(api.GET('/api/requirements')),
-    select: (d) => (d.requirements ?? []).map(normReq),
+    queryFn: fetchRequirements,
+    select: selRequirements,
   })
 }
 
 // 需求池盘面指标（R-133）：各状态条数、昨天新增 / 完成、草稿积压、近 7 天每日完成、每条进入当前状态的时间。
 // 挂在 requirements 主题下，需求一变就跟着刷新；按浏览器时区算「昨天」。
+const fetchPool = (q: ScopeQuery) => unwrap(api.GET('/api/requirement-pool', { params: { query: { ...q, tz_offset: String(-new Date().getTimezoneOffset()) } } }))
+const selPool = (d: Awaited<ReturnType<typeof fetchPool>>) => ({ ...d, items: d.items ?? [], done_daily: d.done_daily ?? [] })
 export function usePool(scope?: ScopeArg) {
   const q = sq(scope)
   return useQuery({
     queryKey: ['requirements', 'pool', q.project_id ?? '', q.space_id ?? ''],
-    queryFn: () => unwrap(api.GET('/api/requirement-pool', { params: { query: { ...q, tz_offset: String(-new Date().getTimezoneOffset()) } } })),
-    select: (d) => ({ ...d, items: d.items ?? [], done_daily: d.done_daily ?? [] }),
+    queryFn: () => fetchPool(q),
+    select: selPool,
   })
 }
 
@@ -228,13 +250,15 @@ export type TodaySummary = Schemas['TodaySummary']
 export type TodayAccepted = Schemas['TodayAccepted']
 export type TodayCommit = Schemas['TodayCommit']
 
+const fetchToday = (q: ScopeQuery, tzOffset: number) => unwrap(api.GET('/api/today', { params: { query: { ...q, tz_offset: tzOffset, limit: 12 } } }))
+const selToday = (d: Awaited<ReturnType<typeof fetchToday>>) => ({ ...d, accepted: d.accepted ?? [], commits: (d.commits ?? []).map((c) => ({ ...c, req_codes: c.req_codes ?? [] })) })
 export function useToday(scope?: ScopeArg, enabled = true) {
   const q = sq(scope)
   const tzOffset = -new Date().getTimezoneOffset()
   return useQuery({
     queryKey: ['requirements', 'today', q.project_id ?? '', q.space_id ?? '', tzOffset],
-    queryFn: () => unwrap(api.GET('/api/today', { params: { query: { ...q, tz_offset: tzOffset, limit: 12 } } })),
-    select: (d) => ({ ...d, accepted: d.accepted ?? [], commits: (d.commits ?? []).map((c) => ({ ...c, req_codes: c.req_codes ?? [] })) }),
+    queryFn: () => fetchToday(q, tzOffset),
+    select: selToday,
     enabled,
     placeholderData: keepPreviousData,
   })
@@ -262,11 +286,13 @@ export function usePrefetchReqs(codes: (string | undefined)[]) {
   }, [key, qc])
 }
 
+const fetchPlans = () => unwrap(api.GET('/api/plans'))
+const selPlans = (d: Awaited<ReturnType<typeof fetchPlans>>) => (d.plans ?? []).map(normPlan)
 export function usePlans() {
   return useQuery({
     queryKey: qk.plans,
-    queryFn: () => unwrap(api.GET('/api/plans')),
-    select: (d) => (d.plans ?? []).map(normPlan),
+    queryFn: fetchPlans,
+    select: selPlans,
   })
 }
 
@@ -277,12 +303,14 @@ const normShare = (x: ShareView) => ({ ...x, items: x.items ?? [], links: x.link
 export type Share = ReturnType<typeof normShare>
 
 // 分享列表按范围过滤（R-510）
+const fetchShares = (q: ScopeQuery) => unwrap(api.GET('/api/shares', { params: { query: q } }))
+const selShares = (d: Awaited<ReturnType<typeof fetchShares>>) => (d.shares ?? []).map(normShare)
 export function useShares(scope?: ScopeArg) {
   const q = sq(scope)
   return useQuery({
     queryKey: ['shares', 'list', q.project_id ?? '', q.space_id ?? ''],
-    queryFn: () => unwrap(api.GET('/api/shares', { params: { query: q } })),
-    select: (d) => (d.shares ?? []).map(normShare),
+    queryFn: () => fetchShares(q),
+    select: selShares,
   })
 }
 
@@ -301,11 +329,13 @@ export type SecretLog = Schemas['SecretLog']
 const normSecret = (x: Secret) => ({ ...x, fields: x.fields ?? [], projects: x.projects ?? [], project_names: x.project_names ?? [], allowed: x.allowed ?? [] })
 export type SecretView = ReturnType<typeof normSecret>
 
+const fetchSecrets = () => unwrap(api.GET('/api/secrets'))
+const selSecrets = (d: Awaited<ReturnType<typeof fetchSecrets>>) => (d.secrets ?? []).map(normSecret)
 export function useSecrets() {
   return useQuery({
     queryKey: ['secrets', 'list'],
-    queryFn: () => unwrap(api.GET('/api/secrets')),
-    select: (d) => (d.secrets ?? []).map(normSecret),
+    queryFn: fetchSecrets,
+    select: selSecrets,
   })
 }
 
@@ -322,11 +352,13 @@ export function useSecret(ref: string | undefined) {
 
 // 待收的访客留言（R-281 第 4 段）：全部分享的，早的在前；进「待处理」，侧边栏「分享」的数字也数它。
 export type ShareComment = Schemas['ShareCommentView']
+const fetchShareComments = () => unwrap(api.GET('/api/share-comments'))
+const selShareComments = (d: Awaited<ReturnType<typeof fetchShareComments>>) => (d.comments ?? []).map((c) => ({ ...c, choices: c.choices ?? [] }))
 export function useShareComments() {
   return useQuery({
     queryKey: ['shares', 'comments'],
-    queryFn: () => unwrap(api.GET('/api/share-comments')),
-    select: (d) => (d.comments ?? []).map((c) => ({ ...c, choices: c.choices ?? [] })),
+    queryFn: fetchShareComments,
+    select: selShareComments,
   })
 }
 
@@ -345,17 +377,19 @@ export type Asset = Schemas['Asset']
 export type AssetVersion = Schemas['AssetVersion']
 export const normVersion = (v: AssetVersion) => ({ ...v, previews: v.previews ?? [], size: v.size ?? [], pixels: v.pixels ?? [] })
 
+const fetchAssets = () => unwrap(api.GET('/api/assets'))
+// byProject（R-510）：各项目自己的类别 / 细类中文名，资源库分段和单项目浏览用它；categoryNames 是全部项目合在一起的（同名类别取先读到的项目）
+const selAssets = (d: Awaited<ReturnType<typeof fetchAssets>>) => ({
+  assets: (d.assets ?? []).map((a) => ({ ...a, latest: a.latest ? normVersion(a.latest) : undefined })),
+  statuses: d.statuses ?? [],
+  categoryNames: (d.facets?.category_names ?? {}) as CatNames,
+  byProject: (d.facets?.category_names_by_project ?? {}) as Record<string, CatNames | undefined>,
+})
 export function useAssets() {
   return useQuery({
     queryKey: ['assets', 'list'],
-    queryFn: () => unwrap(api.GET('/api/assets')),
-    // byProject（R-510）：各项目自己的类别 / 细类中文名，资源库分段和单项目浏览用它；categoryNames 是全部项目合在一起的（同名类别取先读到的项目）
-    select: (d) => ({
-      assets: (d.assets ?? []).map((a) => ({ ...a, latest: a.latest ? normVersion(a.latest) : undefined })),
-      statuses: d.statuses ?? [],
-      categoryNames: (d.facets?.category_names ?? {}) as CatNames,
-      byProject: (d.facets?.category_names_by_project ?? {}) as Record<string, CatNames | undefined>,
-    }),
+    queryFn: fetchAssets,
+    select: selAssets,
   })
 }
 
@@ -396,19 +430,23 @@ export function useAssetCounts() {
   })
 }
 
+const fetchDevices = () => unwrap(api.GET('/api/devices'))
+const selDevices = (d: Awaited<ReturnType<typeof fetchDevices>>) => d.devices ?? []
 export function useDevices() {
   return useQuery({
     queryKey: qk.devices,
-    queryFn: () => unwrap(api.GET('/api/devices')),
-    select: (d) => d.devices ?? [],
+    queryFn: fetchDevices,
+    select: selDevices,
   })
 }
 
+const fetchProjects = () => unwrap(api.GET('/api/projects'))
+const selProjects = (d: Awaited<ReturnType<typeof fetchProjects>>) => ({ projects: d.projects ?? [], workspaces: d.workspaces ?? [] })
 export function useProjects() {
   return useQuery({
     queryKey: qk.projects,
-    queryFn: () => unwrap(api.GET('/api/projects')),
-    select: (d) => ({ projects: d.projects ?? [], workspaces: d.workspaces ?? [] }),
+    queryFn: fetchProjects,
+    select: selProjects,
   })
 }
 
