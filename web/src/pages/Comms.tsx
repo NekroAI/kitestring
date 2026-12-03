@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { useSearchParams } from 'react-router'
 import { ArrowRight, ArrowRightLeft, BellOff, ChevronDown, ChevronRight, Radio, Search, X } from 'lucide-react'
 import { useComms, useCommsPending, useProjects } from '../api/queries'
+import { api, unwrap } from '../api/client'
 import { t } from '../i18n'
 import { dayStart, matches, matchesRelay, mergeCommsTimeline, pickDefaultCommsProject, rangeStart, sortCommsProjects, type CommsFilter, type CommsKind, type CommsRange } from '../lib/comms'
 import { cx, duration, relTime, shortDuration, useDesktop, useNow, usePref, wan } from '../lib/util'
@@ -300,6 +303,42 @@ function SessionItem({ s, now, active, onClick }: { s: Sess; now: number; active
   )
 }
 
+// 卡住的消息（R-478，D-6576）：常驻会话超过 30 分钟没收到别人发的消息，用户能处理——打开会话让它接着做，或标「不用送了」。
+function StuckRows({ list, now, sessions, onPick, onOpen, onOpenSession, isSelected }: { list: Msg[]; now: number; sessions: Map<string, Sess>; onPick: (k: string) => void; onOpen: (m: Msg) => void; onOpenSession: (k: string) => void; isSelected: (m: Msg) => boolean }) {
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState('')
+  const dismiss = async (code: string) => {
+    setBusy(code)
+    try {
+      await unwrap(api.POST('/api/comms/deliveries/{code}/dismiss', { params: { path: { code } } }))
+      await qc.invalidateQueries({ queryKey: ['decisions'] })
+      toast.success(t.comms.stuck.dismissed)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <>
+      {list.map((m) => (
+        <div key={m.code}>
+          <Row m={m} now={now} sessions={sessions} onPick={onPick} onOpen={onOpen} selected={isSelected(m)} />
+          {(m.recipients ?? []).filter((r) => r.stuck).map((r) => (
+            <div key={r.code ?? r.to} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2.5 pl-8 text-[12.5px]">
+              <span className="min-w-0 truncate text-fg-2">{t.comms.stuck.line(roleName(r.role) || r.title || r.to, shortDuration(m.created_at, now))}</span>
+              <span className="flex items-center gap-1.5">
+                <Button size="sm" variant="primary" onClick={() => onOpenSession(r.to)}>{t.comms.stuck.open}</Button>
+                <Button size="sm" disabled={busy === r.code} onClick={() => r.code && void dismiss(r.code)}>{t.comms.stuck.dismiss}</Button>
+              </span>
+            </div>
+          ))}
+        </div>
+      ))}
+    </>
+  )
+}
+
 export default function CommsPage() {
   const now = useNow()
   const desktop = useDesktop()
@@ -429,7 +468,9 @@ export default function CommsPage() {
   const shown = scoped.filter((m) => showSys || !m.system)
   const shownRelays = (d?.relays ?? []).filter((r) => matchesRelay(r, filter))
   const timeline = mergeCommsTimeline(shown, shownRelays)
-  const waiting = (d?.waiting ?? []).filter((m) => matches(m, { ...filter, unsent: false }))
+  const isStuck = (m: Msg) => (m.recipients ?? []).some((r) => r.stuck)
+  const stuck = (d?.waiting ?? []).filter((m) => isStuck(m) && matches(m, { ...filter, unsent: false }))
+  const waiting = (d?.waiting ?? []).filter((m) => !isStuck(m) && matches(m, { ...filter, unsent: false }))
   const held = (d?.held ?? []).filter((m) => matches(m, { ...filter, unsent: false }))
   const offline = (d?.offline ?? []).filter((m) => matches(m, { ...filter, unsent: false }))
   const reqs = useMemo(() => {
@@ -567,35 +608,45 @@ export default function CommsPage() {
 
             <div data-comms-feed="" className={cx('min-w-0', fillH && 'min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-1')}>
               {/* 没送到：还在等对方醒来的置顶；对方已结束的折叠 */}
-              {(waiting.length > 0 || offline.length > 0) && (
+              {/* 卡住的：用户能处理的，置顶并写明能做什么（R-478） */}
+              {stuck.length > 0 && (
                 <Card className="mb-3 overflow-hidden border-wait/40 bg-wait-soft/60 p-0">
-                  {waiting.length > 0 && (
-                    <>
-                      <div className="flex items-center gap-2 px-4 pt-2.5 pb-1 text-[13px]">
-                        <span className="font-semibold text-wait">{t.comms.waiting}</span>
-                        <span className="text-fg-3">{t.comms.waitingHint(waiting.length)}</span>
-                      </div>
-                      {waiting.map((m) => (
-                        <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
+                  <div className="flex flex-wrap items-center gap-x-2 px-4 pt-2.5 pb-1 text-[13px]">
+                    <span className="font-semibold text-wait">{t.comms.stuck.title(stuck.length)}</span>
+                    <span className="text-fg-3">{t.comms.stuck.hint}</span>
+                  </div>
+                  <StuckRows list={stuck} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} onOpenSession={(k) => setParam('s', k)} isSelected={isSelected} />
+                </Card>
+              )}
+
+              {/* 待送达：只是排队等对方下次接收，不需要你处理，灰色 */}
+              {waiting.length > 0 && (
+                <Card className="mb-3 overflow-hidden p-0">
+                  <div className="flex items-center gap-2 px-4 pt-2.5 pb-1 text-[13px]">
+                    <span className="font-semibold text-fg-2">{t.comms.waiting}</span>
+                    <span className="text-fg-3">{t.comms.waitingHint(waiting.length)}</span>
+                  </div>
+                  {waiting.map((m) => (
+                    <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
+                  ))}
+                </Card>
+              )}
+
+              {/* 无法送达：默认收起，发给已结束会话的上线 / 下线等系统广播不列入 */}
+              {offline.length > 0 && (
+                <Card className="mb-3 overflow-hidden p-0">
+                  <Tip content={t.comms.offlineHint}>
+                    <button type="button" onClick={() => setOffOpen(!offOpen)} aria-expanded={offOpen} className="flex w-full items-center gap-1.5 px-4 py-2 text-left text-[12.5px] text-fg-3 hover:text-fg-2">
+                      {offOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                      {t.comms.offline(offline.length)}
+                    </button>
+                  </Tip>
+                  {offOpen && (
+                    <div className="border-t border-line bg-surface/50 lg:max-h-[348px] lg:overflow-y-auto">
+                      {offline.map((m) => (
+                        <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} muted />
                       ))}
-                    </>
-                  )}
-                  {offline.length > 0 && (
-                    <>
-                      <Tip content={t.comms.offlineHint}>
-                        <button type="button" onClick={() => setOffOpen(!offOpen)} aria-expanded={offOpen} className={cx('flex w-full items-center gap-1.5 px-4 py-2 text-left text-[12.5px] text-fg-3 hover:text-fg-2', waiting.length > 0 && 'border-t border-wait/25')}>
-                          {offOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                          {t.comms.offline(offline.length)}
-                        </button>
-                      </Tip>
-                      {offOpen && (
-                        <div className="border-t border-wait/25 bg-surface/50 lg:max-h-[348px] lg:overflow-y-auto">
-                          {offline.map((m) => (
-                            <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} muted />
-                          ))}
-                        </div>
-                      )}
-                    </>
+                    </div>
                   )}
                 </Card>
               )}

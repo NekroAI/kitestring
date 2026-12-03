@@ -76,7 +76,8 @@ func TestInboxText(t *testing.T) {
 	}
 }
 
-// R-288：导航上的待送达数按项目分开，点数字进条数最多的项目；发给已结束会话的不算。
+// R-288、R-478：导航上的数字按项目分开，点数字进条数最多的项目；只数用户能处理的卡住消息，
+// 发给已结束会话的、待命的、不是常驻身份的、刚发不久的、系统通知、只告知的都不算。
 func TestCommsPendingByProject(t *testing.T) {
 	e := newShareEnv(t)
 	d, err := e.st.CreateDevice(e.ctx, "mac2", "h2")
@@ -92,8 +93,8 @@ func TestCommsPendingByProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for _, x := range [][3]string{{"claude:a1", pa, "parked"}, {"claude:b1", pb, "parked"}, {"claude:b2", pb, "ended"}} {
-		if _, err := e.st.DB().Exec(`INSERT INTO sessions(key, tool, session_id, device_id, project_id, state, cwd, started_at, last_active_at) VALUES(?, 'claude', ?, ?, ?, ?, '/repo', ?, ?)`, x[0], x[0], d.ID, x[1], x[2], now, now); err != nil {
+	for _, x := range [][4]string{{"claude:a1", pa, "wait_reply", "pm"}, {"claude:b1", pb, "wait_reply", "dev"}, {"claude:b2", pb, "ended", "pm"}, {"claude:b3", pb, "parked", "pm"}, {"claude:b4", pb, "wait_reply", ""}} {
+		if _, err := e.st.DB().Exec(`INSERT INTO sessions(key, tool, session_id, device_id, project_id, state, role, cwd, started_at, last_active_at) VALUES(?, 'claude', ?, ?, ?, ?, ?, '/repo', ?, ?)`, x[0], x[0], d.ID, x[1], x[2], x[3], now, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,6 +107,16 @@ func TestCommsPendingByProject(t *testing.T) {
 	tell("claude:b1", pb)
 	tell("claude:b1", pb)
 	tell("claude:b2", pb) // 收件会话已结束：无法送达，不算
+	tell("claude:b3", pb) // 待命：下一次就会收到，不算
+	tell("claude:b4", pb) // 没有身份的会话：不算
+	old := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	if _, err := e.st.DB().Exec(`UPDATE decisions SET created_at = ? WHERE kind = ?`, old, store.KindTell); err != nil {
+		t.Fatal(err)
+	}
+	tell("claude:a1", pa) // 刚发不久：排队等对方接收，不算
+	if _, err := e.st.CreateDecision(e.ctx, store.Decision{Kind: store.KindTell, SessionKey: "claude:b1", ProjectID: pb, Question: "q", Answer: "你关联的需求有变化（status · x）：y", FYI: true}); err != nil {
+		t.Fatal(err) // 纸鸢自动发的系统通知：不算
+	}
 	// R-294：只告知、按设计攒着的不算进导航黄标
 	if _, err := e.st.CreateDecision(e.ctx, store.Decision{Kind: store.KindTell, SessionKey: "claude:a1", ProjectID: pa, Question: "q", Answer: "fyi", AssignedBy: e.pm, FYI: true}); err != nil {
 		t.Fatal(err)
@@ -120,6 +131,18 @@ func TestCommsPendingByProject(t *testing.T) {
 	}
 	if out.Projects[0].ProjectID != pb || out.Projects[0].Count != 2 || out.Projects[0].Name != "beta" || out.Projects[1].Count != 1 {
 		t.Fatalf("按项目分开不对：%+v", out.Projects)
+	}
+
+	// 「不用送了」：关闭这一行后不再算，已关闭的不能重复标
+	var code string
+	if err := e.st.DB().QueryRow(`SELECT 'D-' || seq FROM decisions WHERE session_key = 'claude:a1' AND kind = ? AND created_at < ?`, store.KindTell, time.Now().Add(-30*time.Minute).UTC().Format(time.RFC3339Nano)).Scan(&code); err != nil {
+		t.Fatal(err)
+	}
+	e.do(e.owner, "POST", "/api/comms/deliveries/"+code+"/dismiss", nil, nil, 200)
+	e.do(e.owner, "POST", "/api/comms/deliveries/"+code+"/dismiss", nil, nil, 409)
+	e.do(e.owner, "GET", "/api/comms/pending", nil, &out, 200)
+	if out.Count != 2 || len(out.Projects) != 1 {
+		t.Fatalf("标不用送了之后 count=%d projects=%+v", out.Count, out.Projects)
 	}
 }
 
@@ -322,4 +345,35 @@ func TestCommsMessageDetailAndToolFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.do(e.owner, "GET", "/api/comms/messages/"+dec.Code, nil, nil, 404)
+}
+
+// R-478：stuckFor 只在用户能处理时为真。
+func TestStuckFor(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	stopped := now.Add(-2 * time.Hour)
+	tell := store.Decision{AssignedBy: "claude:x", CreatedAt: old}
+	cases := []struct {
+		name string
+		d    store.Decision
+		x    store.Session
+		want bool
+	}{
+		{"主调度空闲没待命超 30 分钟", tell, store.Session{Role: "pm", State: store.StateWaitReply}, true},
+		{"开发已停下", tell, store.Session{Role: "dev", State: store.StateWaitReply, StoppedAt: &stopped}, true},
+		{"主助理已下线", tell, store.Session{Role: "aide", State: store.StateWaitReply, OfflineAt: &stopped}, true},
+		{"才发 10 分钟", store.Decision{AssignedBy: "claude:x", CreatedAt: now.Add(-10 * time.Minute)}, store.Session{Role: "pm", State: store.StateWaitReply}, false},
+		{"待命中", tell, store.Session{Role: "pm", State: store.StateParked, Parked: true}, false},
+		{"忙着", tell, store.Session{Role: "pm", State: store.StateRunning}, false},
+		{"顾问不是常驻身份", tell, store.Session{Role: "advisor", State: store.StateWaitReply}, false},
+		{"无身份", tell, store.Session{State: store.StateWaitReply}, false},
+		{"系统通知", store.Decision{CreatedAt: old}, store.Session{Role: "pm", State: store.StateWaitReply}, false},
+		{"只告知", store.Decision{AssignedBy: "claude:x", CreatedAt: old, FYI: true}, store.Session{Role: "pm", State: store.StateWaitReply}, false},
+		{"会话已结束", tell, store.Session{Role: "pm", State: store.StateEnded}, false},
+	}
+	for _, c := range cases {
+		if got := stuckFor(c.d, c.x, true, now); got != c.want {
+			t.Errorf("%s：得到 %v，应为 %v", c.name, got, c.want)
+		}
+	}
 }

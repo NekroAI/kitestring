@@ -1504,6 +1504,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/comms/deliveries/{code}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 用户标一条发给某个会话、还没送到的团队消息「不用送了」（R-478）
+         * @description 按这一行的编号（Delivery.code）关闭，之后不再送给对方，通讯页和导航角标都不再算它。已送达或已关闭的不能再标。
+         */
+        post: operations["dismiss-comms-delivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/comms/messages/{code}": {
         parameters: {
             query?: never;
@@ -1531,7 +1551,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 所有项目里待送达的团队消息数（R-249，导航「通讯」旁的数字）；发给已结束 / 失联会话的不算。projects 按项目分开（R-288） */
+        /** 所有项目里用户能处理的卡住消息数（R-478，导航「通讯」旁的数字）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288） */
         get: operations["get-comms-pending"];
         put?: never;
         post?: never;
@@ -5159,7 +5179,7 @@ export interface components {
         CommsPendingOutBody: {
             /**
              * Format: int64
-             * @description 所有项目里要对方动手却还没送到的消息数（导航上的数字；一次广播算一条；只告知而攒着的不算，R-294）
+             * @description 所有项目里用户能处理的卡住消息数（导航上的数字，R-478）：常驻身份收不到别人发的要动手的消息超过 30 分钟、空闲没待命或已停下 / 下线；排队等对方接收的、系统通知、只告知的不算
              */
             count: number;
             /** @description 按项目分的待送达条数，多的在前（同样多时最近有新消息的在前）；点导航数字时进第一个项目（R-288） */
@@ -5676,6 +5696,8 @@ export interface components {
              */
             status: "delivered" | "pending_wake" | "offline";
             status_label: string;
+            /** @description 用户能处理的卡住（R-478）：常驻身份（主调度 / 主助理 / 开发）收不到别人发的要动手的消息超过 30 分钟，且它空闲没待命或已停下 / 下线；用户可打开会话唤醒，或标「不用送了」。只是排队等对方接收、系统通知、只告知都不算 */
+            stuck?: boolean;
             /** @description 收件会话标题 */
             title?: string;
             /** @description 收件会话键 */
@@ -5705,6 +5727,7 @@ export interface components {
         DevicesOutBody: {
             devices: components["schemas"]["Device"][] | null;
         };
+        "Dismiss-comms-deliveryResponse": Record<string, never>;
         EditInBody: {
             /** @description 新验收标准；进行中之后改要带 approval；不传表示不改 */
             acceptance?: string;
@@ -13041,6 +13064,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommsOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "dismiss-comms-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 这一行消息的编号（D-x） */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dismiss-comms-deliveryResponse"];
                 };
             };
             /** @description Error */

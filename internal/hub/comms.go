@@ -82,7 +82,7 @@ type commsOut struct {
 
 type commsPendingOut struct {
 	Body struct {
-		Count    int                `json:"count" doc:"所有项目里要对方动手却还没送到的消息数（导航上的数字；一次广播算一条；只告知而攒着的不算，R-294）"`
+		Count    int                `json:"count" doc:"所有项目里用户能处理的卡住消息数（导航上的数字，R-478）：常驻身份收不到别人发的要动手的消息超过 30 分钟、空闲没待命或已停下 / 下线；排队等对方接收的、系统通知、只告知的不算"`
 		Projects []commsPendingProj `json:"projects" doc:"按项目分的待送达条数，多的在前（同样多时最近有新消息的在前）；点导航数字时进第一个项目（R-288）"`
 	}
 }
@@ -469,7 +469,8 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 					out.Body.Waiting = append(out.Body.Waiting, m)
 				} else if h {
 					out.Body.Held = append(out.Body.Held, m)
-				} else if off {
+				} else if off && !(m.System && (m.Broadcast || m.FYI)) {
+					// 发给已结束会话的上线 / 下线等系统广播用户处理不了，不列入（R-478）
 					out.Body.Offline = append(out.Body.Offline, m)
 				}
 			}
@@ -525,7 +526,7 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 		})
 
 	huma.Register(api, huma.Operation{OperationID: "get-comms-pending", Method: http.MethodGet, Path: "/api/comms/pending", Tags: tag,
-		Summary: "所有项目里待送达的团队消息数（R-249，导航「通讯」旁的数字）；发给已结束 / 失联会话的不算。projects 按项目分开（R-288）"},
+		Summary: "所有项目里用户能处理的卡住消息数（R-478，导航「通讯」旁的数字）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288）"},
 		func(ctx context.Context, _ *struct{}) (*commsPendingOut, error) {
 			unsent, err := h.store.UnsentTells(ctx, "", 1000)
 			if err != nil {
@@ -546,7 +547,7 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 				n := 0
 				for _, m := range b.build(ctx, byProj[pid]) {
 					for _, r := range m.Recipients {
-						if r.Status == PendingWakeSt && !r.Held {
+						if r.Status == PendingWakeSt && !r.Held && r.Stuck {
 							n++
 							break
 						}
@@ -560,6 +561,30 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 			}
 			sort.SliceStable(out.Body.Projects, func(i, j int) bool { return out.Body.Projects[i].Count > out.Body.Projects[j].Count })
 			return out, nil
+		})
+
+	huma.Register(api, huma.Operation{OperationID: "dismiss-comms-delivery", Method: http.MethodPost, Path: "/api/comms/deliveries/{code}/dismiss", Tags: tag,
+		Summary:     "用户标一条发给某个会话、还没送到的团队消息「不用送了」（R-478）",
+		Description: "按这一行的编号（Delivery.code）关闭，之后不再送给对方，通讯页和导航角标都不再算它。已送达或已关闭的不能再标。"},
+		func(ctx context.Context, in *struct {
+			Code string `path:"code" doc:"这一行消息的编号（D-x）"`
+		}) (*struct{ Body struct{} }, error) {
+			d, err := h.store.GetDecision(ctx, in.Code)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			if d.Kind != store.KindTell {
+				return nil, huma.Error404NotFound("未找到这条团队消息")
+			}
+			if d.Status == store.DecDelivered || d.Status == store.DecClosed {
+				return nil, huma.Error409Conflict("这条消息已送达或已关闭，不能再标「不用送了」")
+			}
+			d, err = h.store.CloseDecision(ctx, d.ID, "用户确认不用送了", "")
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			h.decisionsChanged(ctx, d)
+			return &struct{ Body struct{} }{}, nil
 		})
 
 	huma.Register(api, huma.Operation{OperationID: "get-comms-message", Method: http.MethodGet, Path: "/api/comms/messages/{code}", Tags: tag,

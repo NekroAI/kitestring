@@ -37,6 +37,7 @@ type Delivery struct {
 	Status      string     `json:"status" enum:"delivered,pending_wake,offline" doc:"delivered 已送达；pending_wake 待送达；offline 无法送达"`
 	StatusLabel string     `json:"status_label"`
 	Held        bool       `json:"held,omitempty" doc:"待送达里「只告知、按设计攒着」的：不唤醒对方，等它下次被唤醒时一并送达，不算卡住（R-294）"`
+	Stuck       bool       `json:"stuck,omitempty" doc:"用户能处理的卡住（R-478）：常驻身份（主调度 / 主助理 / 开发）收不到别人发的要动手的消息超过 30 分钟，且它空闲没待命或已停下 / 下线；用户可打开会话唤醒，或标「不用送了」。只是排队等对方接收、系统通知、只告知都不算"`
 	Reason      string     `json:"reason" doc:"送达状态的原因：已送达时间、等什么、为什么离线"`
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
 }
@@ -120,8 +121,25 @@ func deliveryOf(d store.Decision, x store.Session, ok bool, at time.Time) Delive
 			out.Reason = why
 		}
 	}
+	out.Stuck = out.Status == PendingWakeSt && stuckFor(d, x, ok, at)
 	out.StatusLabel = deliveryLabel[out.Status]
 	return out
+}
+
+// stuckAfter：常驻身份收不到消息多久后才算用户该出手的卡住（R-478，D-6576）。
+const stuckAfter = 30 * time.Minute
+
+// stuckFor 判断待送达的消息 d 是否算「用户能处理」的卡住（R-478，D-6576 方案 A）：
+// 收件人是常驻身份（主调度 / 主助理 / 开发），发件人是会话（不是纸鸢自动发的），要动手（不是只告知），
+// 等了超过 30 分钟，且收件会话空闲没待命、或已停下 / 下线（忙着的、待命的本轮结束或下一次就会收到，用户无事可做）。
+func stuckFor(d store.Decision, x store.Session, ok bool, at time.Time) bool {
+	if !ok || d.AssignedBy == "" || d.FYI || !roles.Resident(x.Role) || x.RetiredAt != nil || sessionOffline(x) {
+		return false
+	}
+	if at.Sub(d.CreatedAt) < stuckAfter {
+		return false
+	}
+	return x.StoppedAt != nil || x.OfflineAt != nil || x.AvailabilityAt(at) == store.AvailOnline
 }
 
 // deliveries 逐条推出消息的送达状态（按收件会话查一次记录）。

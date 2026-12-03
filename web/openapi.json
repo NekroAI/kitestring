@@ -5239,7 +5239,7 @@
         "additionalProperties": false,
         "properties": {
           "count": {
-            "description": "所有项目里要对方动手却还没送到的消息数（导航上的数字；一次广播算一条；只告知而攒着的不算，R-294）",
+            "description": "所有项目里用户能处理的卡住消息数（导航上的数字，R-478）：常驻身份收不到别人发的要动手的消息超过 30 分钟、空闲没待命或已停下 / 下线；排队等对方接收的、系统通知、只告知的不算",
             "format": "int64",
             "type": "integer"
           },
@@ -6710,6 +6710,10 @@
           "status_label": {
             "type": "string"
           },
+          "stuck": {
+            "description": "用户能处理的卡住（R-478）：常驻身份（主调度 / 主助理 / 开发）收不到别人发的要动手的消息超过 30 分钟，且它空闲没待命或已停下 / 下线；用户可打开会话唤醒，或标「不用送了」。只是排队等对方接收、系统通知、只告知都不算",
+            "type": "boolean"
+          },
           "title": {
             "description": "收件会话标题",
             "type": "string"
@@ -6813,6 +6817,10 @@
         "required": [
           "devices"
         ],
+        "type": "object"
+      },
+      "Dismiss-comms-deliveryResponse": {
+        "additionalProperties": false,
         "type": "object"
       },
       "EditInBody": {
@@ -23792,6 +23800,50 @@
         ]
       }
     },
+    "/api/comms/deliveries/{code}/dismiss": {
+      "post": {
+        "description": "按这一行的编号（Delivery.code）关闭，之后不再送给对方，通讯页和导航角标都不再算它。已送达或已关闭的不能再标。",
+        "operationId": "dismiss-comms-delivery",
+        "parameters": [
+          {
+            "description": "这一行消息的编号（D-x）",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "这一行消息的编号（D-x）",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dismiss-comms-deliveryResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "用户标一条发给某个会话、还没送到的团队消息「不用送了」（R-478）",
+        "tags": [
+          "comms"
+        ]
+      }
+    },
     "/api/comms/messages/{code}": {
       "get": {
         "description": "返回消息本身（广播自动合并全部收件人与送达状态）、向上追溯的原消息链（ancestors，最早的在前）及收到的后续回复（replies，按时间升序）。超出当前时间窗的原消息也可借此拉取，确保回复链不断链。",
@@ -23861,7 +23913,7 @@
             "description": "Error"
           }
         },
-        "summary": "所有项目里待送达的团队消息数（R-249，导航「通讯」旁的数字）；发给已结束 / 失联会话的不算。projects 按项目分开（R-288）",
+        "summary": "所有项目里用户能处理的卡住消息数（R-478，导航「通讯」旁的数字）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288）",
         "tags": [
           "comms"
         ]
