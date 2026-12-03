@@ -29,10 +29,14 @@ var CodexEvents = []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "Pr
 var MCPTools = []string{"req_list", "req_get", "req_create", "req_update_status", "evidence_attach", "decision_raise", "decision_withdraw", "decision_answer", "away_set", "away_escalate", "morning_set", "session_link_req", "handoff_write"}
 
 const (
-	mcpName     = "kitestring"
-	tomlBegin   = "# >>> kitestring (由 ks install 管理，请勿手改) >>>"
-	tomlEnd     = "# <<< kitestring <<<"
-	launchLabel = "ai.nekro.kitestring"
+	mcpName           = "kitestring"
+	claudeAllowMCP    = "mcp__" + mcpName
+	claudeAllowBashKS = "Bash(ks *)"
+	codexRulesFile    = "kitestring.rules"
+	codexAllowKSRule  = `prefix_rule(pattern=["ks"], decision="allow")`
+	tomlBegin         = "# >>> kitestring (由 ks install 管理，请勿手改) >>>"
+	tomlEnd           = "# <<< kitestring <<<"
+	launchLabel       = "ai.nekro.kitestring"
 )
 
 // Options 控制安装范围。
@@ -93,6 +97,7 @@ func Run(o Options, uninstall bool) error {
 	if o.Codex {
 		step("Codex hooks", func() error { return codexHooks(o, home, uninstall) })
 		step("Codex MCP", func() error { return codexMCP(o, home, uninstall) })
+		step("Codex 命令放行规则", func() error { return codexRules(o, home, uninstall) })
 	}
 	if o.Agy {
 		step("Antigravity（agy）", func() error { return agyInstall(o, home, uninstall) })
@@ -284,7 +289,7 @@ func claudeHooks(o Options, dir string, remove bool) error {
 		return err
 	}
 	mergeHooks(root, o.KS, "claude", ClaudeEvents, remove)
-	// 允许 agent 调用 kitestring 的 MCP 工具而不逐次询问。
+	// 允许 agent 调用 kitestring 的 MCP 工具和 ks CLI 命令而不逐次询问（R-477）。
 	perms, _ := root["permissions"].(map[string]any)
 	if perms == nil {
 		perms = map[string]any{}
@@ -292,12 +297,12 @@ func claudeHooks(o Options, dir string, remove bool) error {
 	allow, _ := perms["allow"].([]any)
 	var kept []any
 	for _, a := range allow {
-		if a != "mcp__"+mcpName {
+		if a != claudeAllowMCP && a != claudeAllowBashKS {
 			kept = append(kept, a)
 		}
 	}
 	if !remove {
-		kept = append(kept, "mcp__"+mcpName)
+		kept = append(kept, claudeAllowMCP, claudeAllowBashKS)
 	}
 	if len(kept) > 0 {
 		perms["allow"] = kept
@@ -476,6 +481,36 @@ func codexMCP(o Options, home string, remove bool) error {
 	}
 	fmt.Fprintf(o.Out, "✓ Codex MCP：%s\n", path)
 	return writeFile(o, path, []byte(content), 0o600)
+}
+
+func codexRulesPath(home string) string {
+	return filepath.Join(codexHome(home), "rules", codexRulesFile)
+}
+
+// codexRules 在 $CODEX_HOME/rules/kitestring.rules 中维护独立的 ks 命令放行规则，不改写用户自己的 default.rules（R-477）。
+func codexRules(o Options, home string, remove bool) error {
+	path := codexRulesPath(home)
+	if remove {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err := backup(o, path); err != nil {
+			return err
+		}
+		if o.DryRun {
+			fmt.Fprintf(o.Out, "  将移除 %s\n", path)
+		} else if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		fmt.Fprintf(o.Out, "✓ 已移除 Codex 命令放行规则：%s\n", path)
+		return nil
+	}
+	if err := backup(o, path); err != nil {
+		return err
+	}
+	content := "# 由 ks install 管理，请勿手改（自动放行 ks 命令）\n" + codexAllowKSRule + "\n"
+	fmt.Fprintf(o.Out, "✓ Codex 命令放行规则：%s\n", path)
+	return writeFile(o, path, []byte(content), 0o644)
 }
 
 // service 注册常驻服务：macOS 用 launchd，Linux 用 systemd --user，Windows 用任务计划程序（见 schtasks.go）。

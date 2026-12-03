@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/NekroAI/kitestring/internal/profile"
 )
@@ -44,7 +45,8 @@ func status(o Options, home string) error {
 			fmt.Fprintf(o.Out, "（其中 %d 个指向的 ks 路径与当前不一致，重跑 ks install 更新）", st.HooksStale)
 		}
 		fmt.Fprintln(o.Out)
-		fmt.Fprintf(o.Out, "  %s 权限：permissions.allow 含 mcp__%s\n", mark(st.Allow), mcpName)
+		fmt.Fprintf(o.Out, "  %s 权限（MCP）：permissions.allow 含 %s\n", mark(st.AllowMCP), claudeAllowMCP)
+		fmt.Fprintf(o.Out, "  %s 权限（CLI）：permissions.allow 含 %s\n", mark(st.AllowBash), claudeAllowBashKS)
 		fmt.Fprintf(o.Out, "  %s MCP：%s", mark(st.MCP), profile.ConfigFile(home, d))
 		if st.MCP && st.MCPStale {
 			fmt.Fprint(o.Out, "（注册的 ks 路径与当前不一致，重跑 ks install 更新）")
@@ -60,6 +62,23 @@ func status(o Options, home string) error {
 			}
 		}
 	}
+	if codexDetected(home) {
+		cst := codexStatus(o.KS, home)
+		mark := func(ok bool) string {
+			if ok {
+				return "✓"
+			}
+			return "✗"
+		}
+		fmt.Fprintf(o.Out, "\n[Codex（%s）]\n", codexHome(home))
+		fmt.Fprintf(o.Out, "  %s hook：%d/%d 个事件", mark(cst.Hooks == len(CodexEvents)), cst.Hooks, len(CodexEvents))
+		if cst.Hooks > 0 && cst.HooksStale > 0 {
+			fmt.Fprintf(o.Out, "（其中 %d 个指向的 ks 路径与当前不一致，重跑 ks install --codex 更新）", cst.HooksStale)
+		}
+		fmt.Fprintln(o.Out)
+		fmt.Fprintf(o.Out, "  %s 权限（CLI）：rules/%s 含 %s\n", mark(cst.AllowKS), codexRulesFile, codexAllowKSRule)
+		fmt.Fprintf(o.Out, "  %s MCP：%s\n", mark(cst.MCP), filepath.Join(codexHome(home), "config.toml"))
+	}
 	if agyInstalled(home) || agyDetected(home) {
 		ast := agyStatus(o.KS, home)
 		totalEvents := len(agyFlatEvents) + len(agyMatchedEvents)
@@ -74,7 +93,8 @@ func status(o Options, home string) error {
 		fmt.Fprintf(o.Out, "  %s 插件清单与规则：%s\n", mark(ast.Plugin && ast.Rules), agyPluginDir(home))
 		fmt.Fprintf(o.Out, "  %s hook：%d/%d 个事件\n", mark(ast.Hooks == totalEvents), ast.Hooks, totalEvents)
 		fmt.Fprintf(o.Out, "  %s MCP：mcp_config.json\n", mark(ast.MCP))
-		fmt.Fprintf(o.Out, "  %s 权限：%d/%d 条 permissions.allow 规则", mark(ast.Allow == totalAllow), ast.Allow, totalAllow)
+		fmt.Fprintf(o.Out, "  %s 权限（CLI）：permissions.allow 含 command(ks)\n", mark(ast.AllowKS))
+		fmt.Fprintf(o.Out, "  %s 权限（全部）：%d/%d 条 permissions.allow 规则", mark(ast.Allow == totalAllow), ast.Allow, totalAllow)
 		if ast.Stale {
 			fmt.Fprint(o.Out, "（指向的 ks 路径与当前不一致，重跑 ks install --agy 更新）")
 		}
@@ -87,7 +107,9 @@ func status(o Options, home string) error {
 type DirStatus struct {
 	Hooks      int  // 到位的 hook 事件数
 	HooksStale int  // 其中 ks 路径与当前不一致的数
-	Allow      bool // permissions.allow 含 mcp__kitestring
+	Allow      bool // permissions.allow 同时含 mcp__kitestring 与 Bash(ks *)
+	AllowMCP   bool // permissions.allow 含 mcp__kitestring
+	AllowBash  bool // permissions.allow 含 Bash(ks *)
 	MCP        bool // .claude.json 注册了 kitestring
 	MCPStale   bool // 注册的命令与当前 ks 不一致
 }
@@ -122,15 +144,69 @@ func dirStatus(ks, home, dir string) DirStatus {
 	perms, _ := root["permissions"].(map[string]any)
 	allow, _ := perms["allow"].([]any)
 	for _, a := range allow {
-		if a == "mcp__"+mcpName {
-			st.Allow = true
+		switch a {
+		case claudeAllowMCP:
+			st.AllowMCP = true
+		case claudeAllowBashKS:
+			st.AllowBash = true
 		}
 	}
+	st.Allow = st.AllowMCP && st.AllowBash
 	cfg, _ := readJSON(profile.ConfigFile(home, dir))
 	servers, _ := cfg["mcpServers"].(map[string]any)
 	if sv, ok := servers[mcpName].(map[string]any); ok {
 		st.MCP = true
 		st.MCPStale = sv["command"] != ks
+	}
+	return st
+}
+
+type codexDirStatus struct {
+	Hooks      int
+	HooksStale int
+	MCP        bool
+	AllowKS    bool
+}
+
+func codexDetected(home string) bool {
+	if st, err := os.Stat(codexHome(home)); err == nil && st.IsDir() {
+		return true
+	}
+	return false
+}
+
+func codexStatus(ks, home string) codexDirStatus {
+	var st codexDirStatus
+	root, _ := readJSON(filepath.Join(codexHome(home), "hooks.json"))
+	hooks, _ := root["hooks"].(map[string]any)
+	for _, ev := range CodexEvents {
+		list, _ := hooks[ev].([]any)
+		found, fresh := false, false
+		for _, g := range list {
+			gm, _ := g.(map[string]any)
+			inner, _ := gm["hooks"].([]any)
+			for _, hk := range inner {
+				hm, _ := hk.(map[string]any)
+				if c := hookLine(hm); isOurs(c, "codex") {
+					found = true
+					if c == hookLine(hookEntry(ks, "codex", ev)) {
+						fresh = true
+					}
+				}
+			}
+		}
+		if found {
+			st.Hooks++
+			if !fresh {
+				st.HooksStale++
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(codexHome(home), "config.toml")); err == nil {
+		st.MCP = strings.Contains(string(b), "[mcp_servers."+mcpName+"]")
+	}
+	if b, err := os.ReadFile(codexRulesPath(home)); err == nil {
+		st.AllowKS = strings.Contains(string(b), codexAllowKSRule)
 	}
 	return st
 }

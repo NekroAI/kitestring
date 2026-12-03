@@ -257,12 +257,13 @@ func agyUpdateSettings(o Options, settingsPath string, remove bool) (int, error)
 }
 
 type agyDirStatus struct {
-	Plugin bool
-	Hooks  int
-	MCP    bool
-	Rules  bool
-	Allow  int
-	Stale  bool
+	Plugin  bool
+	Hooks   int
+	MCP     bool
+	Rules   bool
+	Allow   int
+	AllowKS bool
+	Stale   bool
 }
 
 func agyStatus(ks, home string) agyDirStatus {
@@ -319,6 +320,9 @@ func agyStatus(ks, home string) agyDirStatus {
 				for _, item := range allow {
 					if s, ok := item.(string); ok && slices.Contains(required, s) {
 						st.Allow++
+						if s == "command(ks)" {
+							st.AllowKS = true
+						}
 					}
 				}
 			}

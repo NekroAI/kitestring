@@ -63,8 +63,13 @@ func runInstall(args []string, uninstall bool) error {
 			posTargets["daemon"] = true
 		case "hub":
 			posTargets["hub"] = true
+		case "status":
+			if uninstall {
+				return fmt.Errorf("不支持的接入目标：%s（可选：claude、codex、agy、daemon、hub）", arg)
+			}
+			*status = true
 		default:
-			return fmt.Errorf("不支持的接入目标：%s（可选：claude、codex、agy、daemon、hub）", arg)
+			return fmt.Errorf("不支持的接入目标：%s（可选：claude、codex、agy、daemon、hub、status）", arg)
 		}
 	}
 	set := map[string]bool{}

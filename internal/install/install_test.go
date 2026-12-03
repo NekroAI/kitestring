@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -219,5 +220,209 @@ func TestRelativeDirRejected(t *testing.T) {
 	o, _ := opts(profile.Dir{Path: "rel/dir"})
 	if err := Run(o, false); err == nil {
 		t.Fatal("相对路径应报错")
+	}
+}
+
+func readAllowStrings(t *testing.T, settingsPath string) []string {
+	t.Helper()
+	root, err := readJSON(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perms, _ := root["permissions"].(map[string]any)
+	raw, _ := perms["allow"].([]any)
+	out := make([]string, 0, len(raw))
+	for _, a := range raw {
+		if s, ok := a.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func countEntry(list []string, target string) int {
+	n := 0
+	for _, s := range list {
+		if s == target {
+			n++
+		}
+	}
+	return n
+}
+
+// R-477：Claude Code 安装/重装/卸载权限白名单（mcp__kitestring + Bash(ks *)）与 ks install status 分项展示。
+func TestClaudeAllowRulesInstallReinstallUninstallAndStatus(t *testing.T) {
+	home := setup(t)
+	defDir := filepath.Join(home, ".claude")
+	settingsPath := filepath.Join(defDir, "settings.json")
+	if err := os.MkdirAll(defDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 预先写入用户自定义规则 + 手动加过的 Bash(ks *)（模拟本机场景）
+	initCfg := map[string]any{
+		"model": "opus",
+		"permissions": map[string]any{
+			"allow": []string{"Bash(git status)", "Bash(ks *)", "Read(/tmp/**)"},
+		},
+	}
+	if err := os.WriteFile(settingsPath, marshal(initCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 首次安装前，status 应分别显示 mcp__kitestring 未到位（✗）、Bash(ks *) 已到位（✓）
+	var stOut bytes.Buffer
+	if err := Run(Options{KS: "/opt/ks", Status: true, Out: &stOut}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stOut.String(), "✗ 权限（MCP）：permissions.allow 含 mcp__kitestring") ||
+		!strings.Contains(stOut.String(), "✓ 权限（CLI）：permissions.allow 含 Bash(ks *)") {
+		t.Fatalf("status 未分别准确显示两条规则（安装前）：\n%s", stOut.String())
+	}
+
+	// 2. 安装：两条规则均存在且不重复，原有规则与其它配置原样保留
+	o, _ := opts()
+	if err := Run(o, false); err != nil {
+		t.Fatal(err)
+	}
+	allow := readAllowStrings(t, settingsPath)
+	if countEntry(allow, "mcp__kitestring") != 1 || countEntry(allow, "Bash(ks *)") != 1 {
+		t.Fatalf("安装后应各含一条 mcp__kitestring 与 Bash(ks *)：%v", allow)
+	}
+	if countEntry(allow, "Bash(git status)") != 1 || countEntry(allow, "Read(/tmp/**)") != 1 || len(allow) != 4 {
+		t.Fatalf("安装后应原样保留其他规则：%v", allow)
+	}
+	root, _ := readJSON(settingsPath)
+	if root["model"] != "opus" {
+		t.Fatalf("安装后不应破坏其他设置项：%v", root)
+	}
+
+	// 3. 重复安装：幂等，不重复写入
+	if err := Run(o, false); err != nil {
+		t.Fatal(err)
+	}
+	allow2 := readAllowStrings(t, settingsPath)
+	if len(allow2) != 4 || countEntry(allow2, "mcp__kitestring") != 1 || countEntry(allow2, "Bash(ks *)") != 1 {
+		t.Fatalf("重复安装后出现重复或缺失：%v", allow2)
+	}
+
+	// 4. 安装后 status：两条规则均显示 ✓
+	stOut.Reset()
+	if err := Run(Options{KS: "/opt/ks", Status: true, Out: &stOut}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stOut.String(), "✓ 权限（MCP）：permissions.allow 含 mcp__kitestring") ||
+		!strings.Contains(stOut.String(), "✓ 权限（CLI）：permissions.allow 含 Bash(ks *)") {
+		t.Fatalf("status 未分别显示两条规则均到位：\n%s", stOut.String())
+	}
+
+	// 5. 仅含 mcp__kitestring 缺 Bash(ks *)（模拟旧版已装用户）-> status 分别标出 ✓ 和 ✗
+	oldCfg := map[string]any{
+		"permissions": map[string]any{
+			"allow": []string{"mcp__kitestring", "Bash(git status)"},
+		},
+	}
+	if err := os.WriteFile(settingsPath, marshal(oldCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stOut.Reset()
+	if err := Run(Options{KS: "/opt/ks", Status: true, Out: &stOut}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stOut.String(), "✓ 权限（MCP）：permissions.allow 含 mcp__kitestring") ||
+		!strings.Contains(stOut.String(), "✗ 权限（CLI）：permissions.allow 含 Bash(ks *)") {
+		t.Fatalf("status 未分别显示旧版缺 Bash(ks *)：\n%s", stOut.String())
+	}
+
+	// 6. 再装回完整版，然后卸载：两条均移除，原有其他规则原样保留
+	if err := Run(o, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(o, true); err != nil {
+		t.Fatal(err)
+	}
+	afterUninstall := readAllowStrings(t, settingsPath)
+	if countEntry(afterUninstall, "mcp__kitestring") != 0 || countEntry(afterUninstall, "Bash(ks *)") != 0 {
+		t.Fatalf("卸载后两条规则应全部移除：%v", afterUninstall)
+	}
+	if len(afterUninstall) != 1 || afterUninstall[0] != "Bash(git status)" {
+		t.Fatalf("卸载后应仅保留用户原有规则：%v", afterUninstall)
+	}
+	stOut.Reset()
+	if err := Run(Options{KS: "/opt/ks", Status: true, Out: &stOut}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stOut.String(), "✗ 权限（MCP）：permissions.allow 含 mcp__kitestring") ||
+		!strings.Contains(stOut.String(), "✗ 权限（CLI）：permissions.allow 含 Bash(ks *)") {
+		t.Fatalf("卸载后 status 应分别显示两条均未到位：\n%s", stOut.String())
+	}
+}
+
+// R-477：Codex 规则文件（rules/kitestring.rules）安装、重装、卸载、不碰用户 default.rules 及 status 展示。
+func TestCodexRulesInstallReinstallUninstallAndStatus(t *testing.T) {
+	home := setup(t)
+	rulesDir := filepath.Join(codexHome(home), "rules")
+	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userRulesPath := filepath.Join(rulesDir, "default.rules")
+	userRulesBody := "prefix_rule(pattern=[\"npm\", \"test\"], decision=\"allow\")\n"
+	if err := os.WriteFile(userRulesPath, []byte(userRulesBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	co := Options{KS: "/opt/ks", Codex: true, Out: &out}
+	if err := Run(co, false); err != nil {
+		t.Fatalf("codex install failed: %v\n%s", err, out.String())
+	}
+	ksRulesPath := codexRulesPath(home)
+	b, err := os.ReadFile(ksRulesPath)
+	if err != nil {
+		t.Fatalf("expected codex kitestring.rules created: %v", err)
+	}
+	if !strings.Contains(string(b), codexAllowKSRule) {
+		t.Fatalf("unexpected kitestring.rules content: %q", string(b))
+	}
+	// 如果本机装了 codex CLI，直接用官方 execpolicy check 验证规则合法且放行 ks 命令
+	if codexBin, err := exec.LookPath("codex"); err == nil {
+		chkOut, err := exec.Command(codexBin, "execpolicy", "check", "--rules", ksRulesPath, "--", "ks", "wait").CombinedOutput()
+		if err != nil || !strings.Contains(string(chkOut), `"decision":"allow"`) {
+			t.Fatalf("codex execpolicy check failed: err=%v out=%s", err, string(chkOut))
+		}
+	}
+
+	// 重装幂等，且用户的 default.rules 原封不动
+	if err := Run(co, false); err != nil {
+		t.Fatal(err)
+	}
+	gotUser, _ := os.ReadFile(userRulesPath)
+	if string(gotUser) != userRulesBody {
+		t.Fatalf("codex default.rules must remain untouched: got %q", string(gotUser))
+	}
+	var stOut bytes.Buffer
+	if err := Run(Options{KS: "/opt/ks", Status: true, Out: &stOut}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stOut.String(), "[Codex") || !strings.Contains(stOut.String(), "✓ 权限（CLI）：rules/kitestring.rules") {
+		t.Fatalf("expected codex CLI rule in status output:\n%s", stOut.String())
+	}
+
+	// 卸载移除 kitestring.rules，保留 default.rules
+	if err := Run(co, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ksRulesPath); !os.IsNotExist(err) {
+		t.Fatalf("expected kitestring.rules removed after uninstall, stat err=%v", err)
+	}
+	gotUser2, _ := os.ReadFile(userRulesPath)
+	if string(gotUser2) != userRulesBody {
+		t.Fatalf("codex default.rules must remain untouched after uninstall: got %q", string(gotUser2))
+	}
+	stOut.Reset()
+	if err := Run(Options{KS: "/opt/ks", Status: true, Out: &stOut}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stOut.String(), "✗ 权限（CLI）：rules/kitestring.rules") {
+		t.Fatalf("expected codex CLI rule marked missing after uninstall:\n%s", stOut.String())
 	}
 }
