@@ -1360,7 +1360,7 @@ type agentDecisionIn struct {
 		Prototypes        []string   `json:"prototypes,omitempty" doc:"问题附带的可交互原型 ID（R-197），先传到 /api/agent/prototypes"`
 		OptionPrototypes  []string   `json:"option_prototypes,omitempty" doc:"每个选项的可交互原型 ID（与 options 一一对应，可留空，R-197）"`
 		Blocks            []any      `json:"blocks,omitempty" doc:"表达块（R-97），同证据；决策常用 options / compare / table / flow。不合法的块丢掉并在 block_warnings 里说明"`
-		Points            []any      `json:"points,omitempty" doc:"要决策的点（R-112、R-433）：[{question, desc?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；不合法的点丢掉并在 block_warnings 里说明"`
+		Points            []any      `json:"points,omitempty" doc:"要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；不合法的点丢掉并在 block_warnings 里说明"`
 		Summary           []string   `json:"summary,omitempty" doc:"方案要点，每条一行（以需求编号开头）；有它时网页把完整说明折叠起来"`
 		Recommendation    string     `json:"recommendation,omitempty"`
 		RecommendedOption *int       `json:"recommended_option,omitempty" doc:"推荐的是第几个选项（从 0 开始，R-239）；不填时只有 recommendation 与某个选项文字完全相同才算推荐，不做模糊匹配"`
@@ -1765,18 +1765,37 @@ func (h *Hub) registerAgent(api huma.API) {
 					b.Requirement, auto = ids[0], true
 				}
 			}
+			var topReq store.Requirement
 			if b.Requirement != "" {
 				r, err := h.store.GetRequirement(ctx, b.Requirement)
 				if err != nil {
 					return nil, huma.Error400BadRequest("关联需求不存在：" + b.Requirement)
 				}
+				topReq = r
 				d.RequirementID = r.ID
 				if d.ProjectID == "" {
 					d.ProjectID = r.ProjectID
 				}
-				if b.SessionKey != "" {
-					_ = h.store.LinkSession(ctx, r.ID, b.SessionKey)
+			}
+			for i := range d.Points {
+				ref := strings.TrimSpace(d.Points[i].Requirement)
+				if ref == "" {
+					continue
 				}
+				pr, err := h.store.GetRequirement(ctx, ref)
+				if err != nil {
+					return nil, huma.Error400BadRequest(fmt.Sprintf("第 %d 个要决策的点的关联需求不存在：%s", i+1, ref))
+				}
+				if d.ProjectID != "" && pr.ProjectID != d.ProjectID {
+					return nil, huma.Error403Forbidden(fmt.Sprintf("第 %d 个要决策的点的关联需求 %s 不属于当前项目", i+1, pr.Code))
+				}
+				if d.ProjectID == "" && pr.ProjectID != "" {
+					d.ProjectID = pr.ProjectID
+				}
+				d.Points[i].Requirement = pr.Code
+			}
+			if topReq.ID != "" && b.SessionKey != "" {
+				_ = h.store.LinkSession(ctx, topReq.ID, b.SessionKey)
 			}
 			if d.RequirementID != "" {
 				// 原型交上来时可能还不知道挂哪条需求（自动挂上的），补记，访客页据此判断能不能看（R-197）

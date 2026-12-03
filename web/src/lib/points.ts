@@ -26,17 +26,28 @@ export type PointBlockLike = {
   title?: string
   caption?: string
   approval?: boolean
+  requirement?: string
   items?: PointItemLike[] | null
 }
 
 export type PointsDecisionLike = {
   approval?: boolean
   verdict?: string
+  requirement_code?: string
   options?: string[] | null
   points?: PointBlockLike[] | null
   choices?: number[] | null
   point_notes?: string[] | null
   answer?: string
+}
+
+// pointReqCode：子点显式指向的需求编号（如 R-468）；未填或与顶层决策关联需求相同时返回空串（避免重复展示）。
+export function pointReqCode(p: Pick<PointBlockLike, 'requirement'>, decisionReqCode?: string): string {
+  const req = (p.requirement ?? '').trim().toUpperCase()
+  if (!req) return ''
+  const top = (decisionReqCode ?? '').trim().toUpperCase()
+  if (top && req === top) return ''
+  return req
 }
 
 // isApprovalReject：批准型子点当前是否选了「拒绝」。

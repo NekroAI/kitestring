@@ -63,7 +63,7 @@ var Guides = []Service{
   · 放行草稿（ready）：仅主调度/主助理在项目开放行时可用，必写 reason；没开放行或 Dev/顾问申请改状态用 req_request_status（ks req request R-x ready|draft --reason 理由）；
   · 受阻（blocked）：等别的需求或决策时必写 waiting_on（R-x/D-x）与 reason，完成后纸鸢自动解除受阻恢复原状态；自己正在做的不设受阻；
   · 搁置（shelved）：必写 reason，可写 reason_kind（duplicate/changed/dropped/other）。
-- 修改需求（req_edit）：需求演进时在原需求上改（写 reason），不另建替代；仅关联会话及 PM/Aide/Adv 可改，已完成/已搁置不可改；**进行中/受阻/待验收后改验收标准，须先 decision_raise（approval=true）获批，再填 approval=D-x**。
+- 修改需求（req_edit）：需求演进时在原需求上改（写 reason），不另建替代；仅关联会话及 PM/Aide/Adv 可改，已完成/已搁置不可改；**进行中/受阻/待验收后改验收标准，须先 decision_raise（单点 approval=true 或多点指向该需求的批准子点）获批，再填 approval=D-x**。
 - 留言与订阅：细节先写 req_comment（先结论分条 ≤600 字，可附 images/blocks）；关联或在做需求默认订阅变动，跟进其他用 req_watch（mode=all|action，off=true 退订），req_watching 查清单。
 - 提交关联（commit_link / ks commit）：提交标题末尾写（R-x）自动从本地 git log 关联并认 revert；补关联或上报 CI（pending/success/failure）用 commit_link；纸鸢只记录不执行 git。`,
 	},
@@ -131,8 +131,8 @@ const DecisionDetailHelp = `决策详细用法（MCP：decision_raise/decision_w
   · requirement：关联需求 R-x（会话仅做 1 条未完成需求时自动挂上；无关临时问题写 none）；
   · approval=true：单方案求点头，固定「批准 / 拒绝」两项（可附 images/prototypes）。
 - 多点决策 points（强烈推荐）：同话题/同批多个拍板点打包成一条，不要连发多条：
-  [{"question":"缓存过期策略？","desc":"峰值每小时 3 万次，上限 512MB","options":[{"label":"滑动 30 分钟","desc":"命中高","recommended":true},{"label":"固定 1 小时","desc":"实现简单"}]},{"question":"同步清理冷数据？","desc":"不可逆，释放 40% 磁盘","approval":true}]
-  · 每点 2～6 选项或 approval:true（自动生成「批准(推荐)/拒绝」），可混排；选项可附 image/prototype；与顶层 approval=true 合用表示「按以下选择批准/拒绝」。
+  [{"question":"缓存过期策略？","desc":"峰值每小时 3 万次，上限 512MB","options":[{"label":"滑动 30 分钟","desc":"命中高","recommended":true},{"label":"固定 1 小时","desc":"实现简单"}]},{"question":"批准改 R-12 验收标准？","desc":"追加超时重试","requirement":"R-12","approval":true}]
+  · 每点 2～6 选项或 approval:true（自动生成「批准(推荐)/拒绝」），可混排；选项可附 image/prototype；跨需求打包时子点写 requirement="R-x"（同项目校验，未填继承顶层需求），批准类子点获批后可直接作为该需求 req_edit 的 approval 依据；与顶层 approval=true 合用表示「按以下选择批准/拒绝」。
 - 设计选型与后果链：
   · 多套方案图：option_images（每项 1 张，与 options 对齐）或 option_image_sets（每项多张如明暗/双端）；可交互原型用 option_prototypes；
   · 涉及多条需求时用 table 块列「这条要做什么 / 建议 / 为什么」，每行一条、需求编号放句末；

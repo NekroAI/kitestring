@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { answerNote, currentPicks, hasStructuredPointsAnswer, hasVisualOptions, isApprovalReject, isPointDeviated, normalizePointNotes, optionsGridClass, picksText, pointNoteAt } from './points.ts'
+import { answerNote, currentPicks, hasStructuredPointsAnswer, hasVisualOptions, isApprovalReject, isPointDeviated, normalizePointNotes, optionsGridClass, picksText, pointNoteAt, pointReqCode } from './points.ts'
 
 const samplePoints = [
   {
@@ -135,4 +135,14 @@ test('hasVisualOptions 与 optionsGridClass：纯文字单列、视觉最多 2 �
 
   // 3. p.approval 批准/拒绝子点：保持双列不变
   assert.equal(optionsGridClass(samplePoints[1].items, { approval: true }), 'grid grid-cols-2 gap-2')
+})
+
+test('pointReqCode：仅在子点显式指向且与顶层需求不同时返回规范编号', () => {
+  assert.equal(pointReqCode({}, 'R-464'), '')
+  assert.equal(pointReqCode({ requirement: '  ' }, 'R-464'), '')
+  assert.equal(pointReqCode({ requirement: 'R-464' }, 'R-464'), '')
+  assert.equal(pointReqCode({ requirement: 'r-464' }, 'R-464'), '')
+  assert.equal(pointReqCode({ requirement: 'r-468' }, 'R-464'), 'R-468')
+  assert.equal(pointReqCode({ requirement: ' R-468 ' }, ''), 'R-468')
+  assert.equal(pointReqCode({ requirement: 'R-468' }, undefined), 'R-468')
 })

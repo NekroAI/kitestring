@@ -3779,7 +3779,7 @@ export interface components {
             options?: string[] | null;
             /** @description 为 true 表示这条决策要推翻 from_decision 的结论（需同时给 from_decision） */
             overturns?: boolean;
-            /** @description 要决策的点（R-112、R-433）：[{question, desc?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；不合法的点丢掉并在 block_warnings 里说明 */
+            /** @description 要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；不合法的点丢掉并在 block_warnings 里说明 */
             points?: unknown[] | null;
             /** @description 问题附带的可交互原型 ID（R-197），先传到 /api/agent/prototypes */
             prototypes?: string[] | null;
@@ -4865,6 +4865,8 @@ export interface components {
             items?: components["schemas"]["Item"][] | null;
             /** @description flow：mermaid 源码 */
             mermaid?: string;
+            /** @description options（要决策的点）：关联的需求编号（如 R-x），未填时继承顶层决策的关联需求（R-471） */
+            requirement?: string;
             /** @description table：行 */
             rows?: (string[] | null)[] | null;
             /** @description 块的小标题 */
@@ -5706,7 +5708,7 @@ export interface components {
         EditInBody: {
             /** @description 新验收标准；进行中之后改要带 approval；不传表示不改 */
             acceptance?: string;
-            /** @description 进行中 / 受阻 / 待验收时改验收标准必填：这条需求上用户已批准的批准类决策编号（D-x） */
+            /** @description 进行中 / 受阻 / 待验收时改验收标准必填：用户已批准的批准类决策编号（D-x），或包含指向该需求的已批准子点的多点决策编号（R-471） */
             approval?: string;
             /** @description 新描述；不传表示不改 */
             detail?: string;

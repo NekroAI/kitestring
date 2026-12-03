@@ -77,7 +77,11 @@ func pointsAnswer(d store.Decision, choices []int, pointNotes []string, note str
 		if c < 0 || c >= len(p.Items) {
 			return "", fmt.Errorf("第 %d 个点「%s」还没选", i+1, p.Title)
 		}
-		fmt.Fprintf(&b, "\n%d. %s → %s", i+1, p.Title, p.Items[c].Label)
+		title := p.Title
+		if p.Requirement != "" {
+			title = "[" + p.Requirement + "] " + title
+		}
+		fmt.Fprintf(&b, "\n%d. %s → %s", i+1, title, p.Items[c].Label)
 		if i < len(pointNotes) {
 			if pn := strings.TrimSpace(inline.Replace(pointNotes[i])); pn != "" {
 				fmt.Fprintf(&b, "（附言：%s）", pn)

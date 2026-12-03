@@ -283,9 +283,16 @@ func (d decisionView) detail() string {
 			if title == "" {
 				title = fmt.Sprintf("分点 %d", pi+1)
 			}
-			suffix := ""
+			var ptTags []string
+			if pt.Requirement != "" {
+				ptTags = append(ptTags, pt.Requirement)
+			}
 			if pt.Approval {
-				suffix = "［批准 / 拒绝］"
+				ptTags = append(ptTags, "批准 / 拒绝")
+			}
+			suffix := ""
+			if len(ptTags) > 0 {
+				suffix = "［" + strings.Join(ptTags, " · ") + "］"
 			}
 			fmt.Fprintf(&b, "  %d）%s%s\n", pi+1, title, suffix)
 			if caption := strings.TrimSpace(pt.Caption); caption != "" {

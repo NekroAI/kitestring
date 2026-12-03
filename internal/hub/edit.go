@@ -9,6 +9,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/NekroAI/kitestring/internal/blocks"
 	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 )
@@ -31,7 +32,7 @@ type editIn struct {
 		Priority   *string `json:"priority,omitempty" enum:"P0,P1,P2,P3" doc:"新优先级；不传表示不改"`
 		Kind       *string `json:"kind,omitempty" enum:"feature,design" doc:"新类型：design = 设计类，feature = 普通；不传表示不改"`
 		Reason     string  `json:"reason,omitempty" doc:"为什么改（建议写，会显示在时间线上）"`
-		Approval   string  `json:"approval,omitempty" doc:"进行中 / 受阻 / 待验收时改验收标准必填：这条需求上用户已批准的批准类决策编号（D-x）"`
+		Approval   string  `json:"approval,omitempty" doc:"进行中 / 受阻 / 待验收时改验收标准必填：用户已批准的批准类决策编号（D-x），或包含指向该需求的已批准子点的多点决策编号（R-471）"`
 		// R-241：这次修改依据的决策，时间线上连在那条决策下面（因此改了…）；带了 approval 时就是它，可不写
 		FromDecision string `json:"from_decision,omitempty" doc:"这次修改是按哪条决策的答复改的（D-x）：时间线上连在那条决策下面；带了 approval 时默认就是它"`
 	}
@@ -39,8 +40,8 @@ type editIn struct {
 
 // editApprovalHint 是进行中之后改验收标准被拒时给的下一步。
 func editApprovalHint(r store.Requirement) string {
-	return fmt.Sprintf(`先请用户批准新的验收标准，批准后带上决策编号再改。示例（MCP）：decision_raise {"requirement": "%s", "approval": true, "question": "%s 的验收标准要改成下面这样，批准吗？", "context": "原验收标准：……\n新验收标准：……\n为什么改：……"}；用户批准后：req_edit {"ref": "%s", "acceptance": "……", "approval": "D-x"}（ks：ks req edit %s --acceptance ... --approval D-x）`,
-		r.Code, r.Code, r.Code, r.Code)
+	return fmt.Sprintf(`先请用户批准新的验收标准，批准后带上决策编号再改。可用单点批准决策（MCP）：decision_raise {"requirement": "%s", "approval": true, "question": "%s 的验收标准要改成下面这样，批准吗？", "context": "原验收标准：……\n新验收标准：……\n为什么改：……"}；也可用多点打包决策的批准子点（跨需求打包时在子点写 "requirement": "%s"，未填则继承顶层需求）：points: [{"question": "批准修改 %s 验收标准？", "approval": true, "requirement": "%s"}]。用户批准后：req_edit {"ref": "%s", "acceptance": "……", "approval": "D-x"}（ks：ks req edit %s --acceptance ... --approval D-x）`,
+		r.Code, r.Code, r.Code, r.Code, r.Code, r.Code, r.Code)
 }
 
 // editCheck 检查 callerKey 能不能改 r，返回调用者会话。
@@ -64,7 +65,31 @@ func (h *Hub) editCheck(ctx context.Context, r store.Requirement, callerKey stri
 	return x, huma.Error403Forbidden(fmt.Sprintf("只有关联了 %s 的会话（创建者、在做的会话）或项目主调度 / 主助理 / 顾问能改它；你没有关联这条需求。要改请告诉主调度（pm_notify），或先 session_link_req 接手", r.Code))
 }
 
-// editApproved 检查 ref 是不是 r 上一条用户已批准的批准类决策。
+// pointTargetsReq 判断多点决策的子点 p 是否指向需求 r（R-471，D-6551 方案 A）：
+// 子点显式填了 requirement 时只认该编号；未填时继承顶层决策的关联需求。
+func pointTargetsReq(d store.Decision, p blocks.Block, r store.Requirement) bool {
+	if req := strings.TrimSpace(p.Requirement); req != "" {
+		return strings.EqualFold(req, r.Code)
+	}
+	return d.RequirementID != "" && d.RequirementID == r.ID
+}
+
+// pointChoiceVerdict 返回第 i 个子点被用户选中的结论（approved / rejected）；未选或无结论返回空。
+func pointChoiceVerdict(d store.Decision, i int, p blocks.Block) string {
+	if i < 0 || i >= len(d.Choices) {
+		return ""
+	}
+	c := d.Choices[i]
+	if c < 0 || c >= len(p.Items) {
+		return ""
+	}
+	return p.Items[c].Verdict
+}
+
+// editApproved 检查 ref 是不是可用于放行 r 修改验收标准的用户已批准决策（R-134、R-471）：
+//   - 单点决策（无 points）：要求挂在 r 上、approval = true 且用户本人批准（d.Verdict == approved）；
+//   - 多点决策（含 points）：要求整条决策已答复、未关闭/失效、非主助理代答、未被整条拒绝，
+//     且所有指向 r 的批准类子点（p.Approval == true）中无一被拒绝、至少有一个被明确选为批准。
 func (h *Hub) editApproved(ctx context.Context, r store.Requirement, ref string) error {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -74,19 +99,73 @@ func (h *Hub) editApproved(ctx context.Context, r store.Requirement, ref string)
 	if err != nil {
 		return huma.Error400BadRequest(fmt.Sprintf("找不到决策 %s。%s", ref, editApprovalHint(r)))
 	}
-	switch {
-	case d.RequirementID != r.ID:
-		return huma.Error403Forbidden(fmt.Sprintf("%s 不是 %s 上的决策，不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
-	case d.Kind != store.KindDecision || !d.Approval:
+	if d.Kind != store.KindDecision {
 		return huma.Error403Forbidden(fmt.Sprintf("%s 不是批准类决策（approval = true）。%s", d.Code, editApprovalHint(r)))
+	}
+	if r.ProjectID != "" && d.ProjectID != "" && d.ProjectID != r.ProjectID {
+		return huma.Error403Forbidden(fmt.Sprintf("%s 不属于 %s 所在的项目，不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
+	}
+	if len(d.Points) == 0 {
+		switch {
+		case d.RequirementID != r.ID:
+			return huma.Error403Forbidden(fmt.Sprintf("%s 不是 %s 上的决策，不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
+		case !d.Approval:
+			return huma.Error403Forbidden(fmt.Sprintf("%s 不是批准类决策（approval = true）。%s", d.Code, editApprovalHint(r)))
+		case d.Status == store.DecPending:
+			return huma.Error403Forbidden(fmt.Sprintf("%s 用户还没答复，等用户批准后再改", d.Code))
+		case d.Status == store.DecClosed || d.TimedOut || d.Voided:
+			return huma.Error403Forbidden(fmt.Sprintf("%s 已关闭或失效，不能用来批准改验收标准。%s", d.Code, editApprovalHint(r)))
+		case d.ProxyBy != "" && d.OverriddenAt == nil:
+			return huma.Error403Forbidden(fmt.Sprintf("%s 是主助理代答的，改验收标准要用户本人批准。%s", d.Code, editApprovalHint(r)))
+		case d.Verdict != store.VerdictApproved: // 读结论字段，不看答复文字（R-239）
+			return huma.Error403Forbidden(fmt.Sprintf("用户没有批准 %s（答复：%s），不能改验收标准", d.Code, brief(d.Answer, 60)))
+		}
+		return nil
+	}
+	switch {
 	case d.Status == store.DecPending:
 		return huma.Error403Forbidden(fmt.Sprintf("%s 用户还没答复，等用户批准后再改", d.Code))
+	case d.Status == store.DecClosed || d.TimedOut || d.Voided:
+		return huma.Error403Forbidden(fmt.Sprintf("%s 已关闭或失效，不能用来批准改验收标准。%s", d.Code, editApprovalHint(r)))
 	case d.ProxyBy != "" && d.OverriddenAt == nil:
-		return huma.Error403Forbidden(fmt.Sprintf("%s 是 主助理代答的，改验收标准要用户本人批准。%s", d.Code, editApprovalHint(r)))
-	case d.Verdict != store.VerdictApproved: // 读结论字段，不看答复文字（R-239）
+		return huma.Error403Forbidden(fmt.Sprintf("%s 是主助理代答的，改验收标准要用户本人批准。%s", d.Code, editApprovalHint(r)))
+	case d.Verdict == store.VerdictRejected:
 		return huma.Error403Forbidden(fmt.Sprintf("用户没有批准 %s（答复：%s），不能改验收标准", d.Code, brief(d.Answer, 60)))
 	}
-	return nil
+	var matchedAny, matchedApproval bool
+	var approvedCount int
+	var rejectedTitle string
+	for i, p := range d.Points {
+		if !pointTargetsReq(d, p, r) {
+			continue
+		}
+		matchedAny = true
+		if !p.Approval {
+			continue
+		}
+		matchedApproval = true
+		switch pointChoiceVerdict(d, i, p) {
+		case store.VerdictRejected:
+			if rejectedTitle == "" {
+				rejectedTitle = p.Title
+			}
+		case store.VerdictApproved:
+			approvedCount++
+		}
+	}
+	if rejectedTitle != "" {
+		return huma.Error403Forbidden(fmt.Sprintf("%s 中指向 %s 的批准子点「%s」已被用户拒绝，不能改验收标准", d.Code, r.Code, brief(rejectedTitle, 40)))
+	}
+	if approvedCount > 0 {
+		return nil
+	}
+	if matchedApproval {
+		return huma.Error403Forbidden(fmt.Sprintf("%s 中指向 %s 的批准子点尚未获用户批准，不能改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
+	}
+	if matchedAny {
+		return huma.Error403Forbidden(fmt.Sprintf("%s 中指向 %s 的子点不是批准类（approval = true），不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
+	}
+	return huma.Error403Forbidden(fmt.Sprintf("%s 中没有指向 %s 的批准类子点，不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
 }
 
 var editLabels = map[string]string{"title": "标题", "detail": "描述", "acceptance": "验收标准", "priority": "优先级", "kind": "类型"}

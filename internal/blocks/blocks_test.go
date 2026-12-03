@@ -211,3 +211,24 @@ func TestParsePointsEnhanced(t *testing.T) {
 		t.Fatalf("超出 6 个选项应给提示：%v", warns)
 	}
 }
+
+// R-471：points 支持 requirement / req 字段并规范为 R-x 编号；非数字写法保留供 Hub 校验。
+func TestParsePointsRequirement(t *testing.T) {
+	raw := decode(t, `[
+	 {"question":"批准追加验收？","requirement":" r-468 ","approval":true},
+	 {"question":"兼容短键 req","req":"469","approval":true},
+	 {"question":"纯数字规范","requirement":"012","options":[{"label":"A"},{"label":"B"}]},
+	 {"question":"保留内部 ID 或非法值给 Hub 校验","requirement":"bad-ref","approval":true},
+	 {"question":"未填继承顶层","approval":true}
+	]`)
+	ps, warns := ParsePoints(raw, known)
+	if len(warns) != 0 || len(ps) != 5 {
+		t.Fatalf("解析失败：len=%d warns=%v", len(ps), warns)
+	}
+	wants := []string{"R-468", "R-469", "R-12", "bad-ref", ""}
+	for i, want := range wants {
+		if ps[i].Requirement != want {
+			t.Errorf("第 %d 个子点 Requirement = %q，want %q", i+1, ps[i].Requirement, want)
+		}
+	}
+}

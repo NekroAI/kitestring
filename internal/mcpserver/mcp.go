@@ -299,7 +299,7 @@ type reqEditIn struct {
 	Priority     *string `json:"priority,omitempty" jsonschema:"新优先级 P0 到 P3；不传不改"`
 	Kind         *string `json:"kind,omitempty" jsonschema:"新类型：design / feature；不传不改"`
 	Reason       string  `json:"reason,omitempty" jsonschema:"修改理由，一句话显示在时间线上"`
-	Approval     string  `json:"approval,omitempty" jsonschema:"进行中后改验收标准必填：用户已批准的批准类决策编号（D-x）"`
+	Approval     string  `json:"approval,omitempty" jsonschema:"进行中后改验收标准必填：用户已批准的批准类决策编号（D-x），或包含指向该需求的已批准子点的多点决策编号"`
 	FromDecision string  `json:"from_decision,omitempty" jsonschema:"依据哪条决策修改（D-x）；带 approval 时默认就是它"`
 }
 
@@ -343,7 +343,7 @@ type decisionIn struct {
 	RecommendedOption int              `json:"recommended_option,omitempty" jsonschema:"推荐第几个选项（从 1 开始，对应 options）"`
 	Requirement       string           `json:"requirement,omitempty" jsonschema:"关联需求 R-x（仅做 1 条未完成需求时自动挂上；无关临时问题写 none）"`
 	Blocks            []map[string]any `json:"blocks,omitempty" jsonschema:"表达块（如多需求对比用 table），字段见 ks help blocks"`
-	Points            []map[string]any `json:"points,omitempty" jsonschema:"多点决策（推荐，同话题多个拍板点打包一次提）：[{question, desc?(≤300字), approval?:true(批准/拒绝子点), options?:[{label, desc?, recommended?, image?, prototype?}](2～6项)}]，可混排；示例见 ks help decision"`
+	Points            []map[string]any `json:"points,omitempty" jsonschema:"多点决策（推荐，同话题多个拍板点打包一次提）：[{question, desc?(≤300字), requirement?(本项目 R-x，未填继承顶层需求), approval?:true(批准/拒绝子点), options?:[{label, desc?, recommended?, image?, prototype?}](2～6项)}]，可混排；示例见 ks help decision"`
 	Summary           []string         `json:"summary,omitempty" jsonschema:"方案要点（每条一行、以需求编号开头）；提供时 context 自动折叠"`
 	FromDecision      string           `json:"from_decision,omitempty" jsonschema:"来源决策（D-x），延续或推翻时填"`
 	Overturns         bool             `json:"overturns,omitempty" jsonschema:"true 表示推翻 from_decision 的结论"`
@@ -602,7 +602,7 @@ func (t *tools) register(s *mcp.Server) {
 			b, _ := json.MarshalIndent(out, "", "  ")
 			return text(string(b)), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "req_edit", Description: "在原需求上修改标题、描述、验收标准、优先级或类型（写 reason；仅关联会话及 PM / Aide / Adv 可改，已完成 / 已搁置不可改）。进行中 / 受阻 / 待验收改验收标准须先 decision_raise（approval = true）获批并填 approval = D-x。详见 ks help req。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "req_edit", Description: "在原需求上修改标题、描述、验收标准、优先级或类型（写 reason；仅关联会话及 PM / Aide / Adv 可改，已完成 / 已搁置不可改）。进行中 / 受阻 / 待验收改验收标准须先 decision_raise（单点 approval = true 或多点指向该需求的批准子点）获批并填 approval = D-x。详见 ks help req。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqEditIn) (*mcp.CallToolResult, any, error) {
 			body := map[string]any{"session_key": t.sessionKey(ctx, req), "reason": in.Reason, "approval": in.Approval, "from_decision": in.FromDecision}
 			dropEmpty(body)

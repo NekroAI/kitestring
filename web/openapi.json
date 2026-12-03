@@ -1474,7 +1474,7 @@
             "type": "boolean"
           },
           "points": {
-            "description": "要决策的点（R-112、R-433）：[{question, desc?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；不合法的点丢掉并在 block_warnings 里说明",
+            "description": "要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；不合法的点丢掉并在 block_warnings 里说明",
             "items": {},
             "type": [
               "array",
@@ -4370,6 +4370,10 @@
             "description": "flow：mermaid 源码",
             "type": "string"
           },
+          "requirement": {
+            "description": "options（要决策的点）：关联的需求编号（如 R-x），未填时继承顶层决策的关联需求（R-471）",
+            "type": "string"
+          },
           "rows": {
             "description": "table：行",
             "items": {
@@ -6817,7 +6821,7 @@
             "type": "string"
           },
           "approval": {
-            "description": "进行中 / 受阻 / 待验收时改验收标准必填：这条需求上用户已批准的批准类决策编号（D-x）",
+            "description": "进行中 / 受阻 / 待验收时改验收标准必填：用户已批准的批准类决策编号（D-x），或包含指向该需求的已批准子点的多点决策编号（R-471）",
             "type": "string"
           },
           "detail": {

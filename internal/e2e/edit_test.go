@@ -225,3 +225,235 @@ func TestEditRequirement(t *testing.T) {
 		t.Fatalf("被拒的修改不应留痕：%d", n)
 	}
 }
+
+// R-471（D-6551 方案 A）：多点打包决策子点显式 requirement（未填继承顶层需求）与验收标准修改门禁。
+// 覆盖：跨需求子点批准、同需求继承批准、顶层批准多点但子点被拒拦截、整条拒绝拦截、
+// 指向同一需求的多个批准子点其一被拒拦截、非批准子点/不指向该需求的子点拦截、
+// 关闭决策拦截、以及 decision_raise 时越界/无效/跨项目 requirement 校验。
+func TestEditRequirementMultiPointApproval(t *testing.T) {
+	e := setup(t)
+	cwd, _ := os.Getwd()
+	c := client.New(10 * time.Second)
+	ctx := context.Background()
+	for _, sid := range []string{"mp-pm", "mp-dev"} {
+		hook(t, "claude", map[string]any{"session_id": sid, "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "上线", "prompt_id": "p0"})
+	}
+	e.waitFor("会话入库", func() bool { return e.session("claude:mp-dev").ProjectID != "" })
+	for k, r := range map[string]string{"claude:mp-pm": "pm", "claude:mp-dev": "dev"} {
+		if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": k, "role": r}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createInProgress := func(title string) store.Requirement {
+		var r store.Requirement
+		if err := c.Do(ctx, "POST", "/agent/requirements", map[string]any{"title": title, "detail": "说明", "acceptance": "1. 原验收", "session_key": "claude:mp-dev"}, &r); err != nil {
+			t.Fatal(err)
+		}
+		e.call("PUT", "/api/requirements/"+r.Code, map[string]any{"project_id": r.ProjectID, "title": r.Title, "detail": r.Detail, "acceptance": r.Acceptance, "status": "ready"}, nil)
+		if err := c.Do(ctx, "POST", "/agent/sessions/claude:mp-dev/link", map[string]any{"requirement": r.Code}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	edit := func(ref string, body map[string]any) (store.Requirement, error) {
+		var r store.Requirement
+		body["session_key"] = "claude:mp-dev"
+		err := c.Do(ctx, "POST", "/agent/requirements/"+ref+"/edit", body, &r)
+		return r, err
+	}
+	raise := func(body map[string]any) (store.Decision, error) {
+		var d store.Decision
+		body["session_key"] = "claude:mp-dev"
+		err := c.Do(ctx, "POST", "/agent/decisions", body, &d)
+		return d, err
+	}
+	mustFail := func(err error, want, what string) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s：应报「%s」，实际 %v", what, want, err)
+		}
+	}
+
+	r1 := createInProgress("主需求 R1")
+	r2 := createInProgress("关联需求 R2")
+	r3 := createInProgress("无关需求 R3")
+
+	// 1. decision_raise 校验子点 requirement：不存在、非法写法、跨项目均应拦截；内部 ID 自动规范成 R-x
+	_, err := raise(map[string]any{
+		"question":    "校验不存在的编号",
+		"requirement": r1.Code,
+		"points": []any{
+			map[string]any{"question": "批准？", "approval": true, "requirement": "R-999999"},
+		},
+	})
+	mustFail(err, "关联需求不存在", "子点指向不存在的需求")
+
+	_, err = raise(map[string]any{
+		"question":    "校验非法编号",
+		"requirement": r1.Code,
+		"points": []any{
+			map[string]any{"question": "批准？", "approval": true, "requirement": "bad-req"},
+		},
+	})
+	mustFail(err, "关联需求不存在", "子点填非法需求编号")
+
+	// 建另一个项目下的需求，校验跨项目子点拦截
+	otherDir := t.TempDir()
+	hook(t, "claude", map[string]any{"session_id": "mp-other", "cwd": otherDir, "hook_event_name": "UserPromptSubmit", "prompt": "上线", "prompt_id": "p0"})
+	e.waitFor("另一个项目会话入库", func() bool {
+		s := e.session("claude:mp-other")
+		return s.ProjectID != "" && s.ProjectID != e.session("claude:mp-dev").ProjectID
+	})
+	var rOther store.Requirement
+	if err := c.Do(ctx, "POST", "/agent/requirements", map[string]any{"title": "跨项目需求", "session_key": "claude:mp-other"}, &rOther); err != nil {
+		t.Fatal(err)
+	}
+	_, err = raise(map[string]any{
+		"question":    "校验跨项目拦截",
+		"requirement": r1.Code,
+		"points": []any{
+			map[string]any{"question": "批准跨项目？", "approval": true, "requirement": rOther.Code},
+		},
+	})
+	mustFail(err, "不属于当前项目", "子点跨项目引用需求")
+
+	// 2. 跨需求混合打包决策（顶层 approval = false，挂在 r1 上）：
+	//    点 1：普通选项子点（继承 r1）
+	//    点 2：批准子点（显式小写 r-x 指向 r2，兼容 req 别名）
+	//    点 3：普通选项子点（显式传内部 ID 指向 r3，应规范为 r3.Code）
+	dCross, err := raise(map[string]any{
+		"question":    "合并发布前多项拍板",
+		"requirement": r1.Code,
+		"points": []any{
+			map[string]any{"question": "主需求方案选哪套？", "options": []any{map[string]any{"label": "A", "recommended": true}, map[string]any{"label": "B"}}},
+			map[string]any{"question": "批准 R2 追加验收？", "approval": true, "req": strings.ToLower(r2.Code)},
+			map[string]any{"question": "R3 导出格式？", "requirement": r3.ID, "options": []any{map[string]any{"label": "CSV", "recommended": true}, map[string]any{"label": "JSON"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("合法多点决策提交失败：%v", err)
+	}
+	if len(dCross.Points) != 3 || dCross.Points[0].Requirement != "" || dCross.Points[1].Requirement != r2.Code || dCross.Points[2].Requirement != r3.Code {
+		t.Fatalf("子点 requirement 规范化不对：%+v", dCross.Points)
+	}
+	// 未答复前修改 r2 应拒绝
+	_, err = edit(r2.Code, map[string]any{"acceptance": "1. 改后", "approval": dCross.Code})
+	mustFail(err, "还没答复", "多点未答复")
+
+	// 用户作答：点 1 选 A，点 2 批准，点 3 选 CSV
+	e.call("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{"ref": dCross.Code, "answer": "", "choices": []int{0, 0, 0}}},
+	}, nil)
+
+	// 跨需求子点已批准 -> 放行 r2 修改验收标准
+	gotR2, err := edit(r2.Code, map[string]any{"acceptance": "1. R2 新验收", "approval": dCross.Code, "reason": "跨需求打包获批"})
+	if err != nil {
+		t.Fatalf("跨需求批准子点应放行 r2：%v", err)
+	}
+	if gotR2.Acceptance != "1. R2 新验收" {
+		t.Fatalf("r2 验收标准未更新：%q", gotR2.Acceptance)
+	}
+	// 同一决策不能放行 r1（指向 r1 的子点是非批准类，且点 2 显式指向 r2 不继承 r1）
+	_, err = edit(r1.Code, map[string]any{"acceptance": "1. R1 偷改", "approval": dCross.Code})
+	mustFail(err, "不是批准类", "指向 r1 的子点非批准类")
+	// 同一决策不能放行 r3（指向 r3 的子点是非批准类）
+	_, err = edit(r3.Code, map[string]any{"acceptance": "1. R3 偷改", "approval": dCross.Code})
+	mustFail(err, "不是批准类", "指向 r3 的子点非批准类")
+
+	// 3. 同需求继承批准：顶层挂在 r1 上，子点未填 requirement，继承 r1
+	dInherit, err := raise(map[string]any{
+		"question":    "R1 调整确认",
+		"requirement": r1.Code,
+		"points": []any{
+			map[string]any{"question": "批准放宽 R1 响应阈值？", "approval": true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.call("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{"ref": dInherit.Code, "answer": "", "choices": []int{0}}},
+	}, nil)
+	if _, err := edit(r1.Code, map[string]any{"acceptance": "1. R1 继承批准新验收", "approval": dInherit.Code}); err != nil {
+		t.Fatalf("同需求继承批准子点应放行 r1：%v", err)
+	}
+	// 不指向 r3 -> 拒绝
+	_, err = edit(r3.Code, map[string]any{"acceptance": "1. R3 无关", "approval": dInherit.Code})
+	mustFail(err, "没有指向 "+r3.Code+" 的批准类子点", "子点不指向该需求")
+
+	// 4. 顶层 approval = true 的多点决策：堵住顶层 verdict 掩盖子点拒绝的漏洞
+	dTopApp, err := raise(map[string]any{
+		"question":    "整批变更审批",
+		"requirement": r1.Code,
+		"approval":    true,
+		"points": []any{
+			map[string]any{"question": "批准改 R2 验收？", "approval": true, "requirement": r2.Code},
+			map[string]any{"question": "批准改 R1 验收？", "approval": true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 顶层批准，但点 1（R2）选批准、点 2（R1）选拒绝
+	e.call("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{"ref": dTopApp.Code, "answer": "", "verdict": store.VerdictApproved, "choices": []int{0, 1}}},
+	}, nil)
+	// R2 子点被批准 -> 放行
+	if _, err := edit(r2.Code, map[string]any{"acceptance": "1. R2 二次更新", "approval": dTopApp.Code}); err != nil {
+		t.Fatalf("顶层批准且 R2 子点批准应放行：%v", err)
+	}
+	// R1 子点被拒绝 -> 即使顶层 verdict = approved 也必须拒绝
+	_, err = edit(r1.Code, map[string]any{"acceptance": "1. R1 强改", "approval": dTopApp.Code})
+	mustFail(err, "已被用户拒绝", "顶层批准但指向 R1 的子点被拒绝")
+
+	// 5. 顶层 approval = true 整条被拒绝（reject = true）：所有子点一律拒绝
+	dWholeReject, err := raise(map[string]any{
+		"question":    "整批否决测试",
+		"requirement": r1.Code,
+		"approval":    true,
+		"points": []any{
+			map[string]any{"question": "批准改 R2？", "approval": true, "requirement": r2.Code},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.call("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{"ref": dWholeReject.Code, "answer": "整体先不做", "reject": true}},
+	}, nil)
+	_, err = edit(r2.Code, map[string]any{"acceptance": "1. 不该过", "approval": dWholeReject.Code})
+	mustFail(err, "没有批准", "整条多点决策被拒绝")
+
+	// 6. 同一需求存在两个批准子点，一个批准一个拒绝 -> 必须拒绝
+	dConflict, err := raise(map[string]any{
+		"question":    "R2 两项变更审批",
+		"requirement": r2.Code,
+		"points": []any{
+			map[string]any{"question": "变更一", "approval": true},
+			map[string]any{"question": "变更二", "approval": true, "requirement": r2.Code},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.call("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{"ref": dConflict.Code, "answer": "", "choices": []int{0, 1}}},
+	}, nil)
+	_, err = edit(r2.Code, map[string]any{"acceptance": "1. 冲突不该过", "approval": dConflict.Code})
+	mustFail(err, "已被用户拒绝", "同需求任一批准子点被拒应拦截")
+
+	// 7. 已关闭/撤回的多点决策应拒绝
+	dClosed, err := raise(map[string]any{
+		"question":    "已撤回测试",
+		"requirement": r2.Code,
+		"points": []any{
+			map[string]any{"question": "批准？", "approval": true},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.call("POST", "/api/decisions/"+dClosed.Code+"/close", map[string]any{"reason": "不再需要"}, nil)
+	_, err = edit(r2.Code, map[string]any{"acceptance": "1. 关闭不该过", "approval": dClosed.Code})
+	mustFail(err, "已关闭或失效", "已关闭的多点决策")
+}

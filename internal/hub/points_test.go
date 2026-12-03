@@ -79,3 +79,27 @@ func TestHardRuleChecksPointCaptionAndApproval(t *testing.T) {
 		t.Fatal("包含 approval 子点的决策应命中硬规则，不允许代答")
 	}
 }
+
+func TestPointsAnswerWithPointRequirement(t *testing.T) {
+	d := store.Decision{
+		Code: "D-100",
+		Points: []blocks.Block{
+			{
+				ID:          "b1",
+				Type:        blocks.Options,
+				Title:       "批准追加验收标准？",
+				Approval:    true,
+				Requirement: "R-468",
+				Items:       []blocks.Item{{Label: "批准", Recommended: true, Verdict: "approved"}, {Label: "拒绝", Verdict: "rejected"}},
+			},
+		},
+	}
+	got, err := pointsAnswer(d, []int{0}, nil, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "按以下选择：\n1. [R-468] 批准追加验收标准？ → 批准"
+	if got != want {
+		t.Fatalf("带 requirement 的 pointsAnswer 输出不对：\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}

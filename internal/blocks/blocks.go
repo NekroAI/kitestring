@@ -90,9 +90,10 @@ type Block struct {
 	ID       string     `json:"id"`
 	Type     string     `json:"type" enum:"checklist,compare,figure,flow,metrics,scope,options,table"`
 	Title    string     `json:"title,omitempty" doc:"块的小标题"`
-	Caption  string     `json:"caption,omitempty" doc:"图注 / 说明"`
-	Approval bool       `json:"approval,omitempty" doc:"options（要决策的点）：批准/拒绝型子点，自动生成「批准 / 拒绝」两项（R-433）"`
-	Items    []Item     `json:"items,omitempty"`
+	Caption     string     `json:"caption,omitempty" doc:"图注 / 说明"`
+	Approval    bool       `json:"approval,omitempty" doc:"options（要决策的点）：批准/拒绝型子点，自动生成「批准 / 拒绝」两项（R-433）"`
+	Requirement string     `json:"requirement,omitempty" doc:"options（要决策的点）：关联的需求编号（如 R-x），未填时继承顶层决策的关联需求（R-471）"`
+	Items       []Item     `json:"items,omitempty"`
 	Image   *File      `json:"image,omitempty" doc:"figure：截图或录屏"`
 	Before  *File      `json:"before,omitempty" doc:"compare：改之前"`
 	After   *File      `json:"after,omitempty" doc:"compare：改之后"`
@@ -377,6 +378,7 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 		}
 	case Options:
 		b.Approval = truthy(m["approval"])
+		b.Requirement = normReqCode(firstStr(m, "requirement", "req"))
 		items := list(m, "items", "options")
 		for j, x := range items {
 			o, _ := x.(map[string]any)
@@ -688,9 +690,10 @@ func FromMaps(in []map[string]any) []any {
 	return out
 }
 
-// PointsToRaw 把决策里“要决策的点”（[{question, desc/context?, approval?, options:[{label, desc, recommended, image}]}]）转成 options 块（R-112、R-433），
+// PointsToRaw 把决策里“要决策的点”（[{question, desc/context?, requirement/req?, approval?, options:[{label, desc, recommended, image}]}]）转成 options 块（R-112、R-433、R-471），
 // 之后与其它块一样走 Parse / Localize：每个点就是一个标题为问题的 options 块。
-// 支持 desc / context 映射到 Block.Caption（上限 MaxText = 300 字）；approval: true 自动生成固定「批准（推荐）/ 拒绝」两项并保留批准语义标记。
+// 支持 desc / context 映射到 Block.Caption（上限 MaxText = 300 字）；requirement / req 映射到 Block.Requirement（规范为 R-x）；
+// approval: true 自动生成固定「批准（推荐）/ 拒绝」两项并保留批准语义标记。
 func PointsToRaw(points []any) []any {
 	out := make([]any, 0, len(points))
 	for _, p := range points {
@@ -706,6 +709,9 @@ func PointsToRaw(points []any) []any {
 		if cap := firstStr(m, "desc", "context", "caption"); cap != "" {
 			b["caption"] = cap
 		}
+		if req := firstStr(m, "requirement", "req"); req != "" {
+			b["requirement"] = req
+		}
 		if truthy(m["approval"]) {
 			b["approval"] = true
 			b["items"] = []any{
@@ -718,6 +724,23 @@ func PointsToRaw(points []any) []any {
 		out = append(out, b)
 	}
 	return out
+}
+
+// normReqCode 把 "r-12" / "R-12" / "12" 规范为 "R-12"；其它非空写法（如内部 ID 或待 Hub 校验的非法值）去空白后原样保留。
+func normReqCode(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if len(s) >= 2 && (s[0] == 'R' || s[0] == 'r') && s[1] == '-' {
+		if n, err := strconv.Atoi(s[2:]); err == nil && n > 0 {
+			return "R-" + strconv.Itoa(n)
+		}
+	}
+	if n, err := strconv.Atoi(s); err == nil && n > 0 {
+		return "R-" + strconv.Itoa(n)
+	}
+	return clip(s, 64)
 }
 
 // ParsePoints 解析要决策的点：每个点要有问题和至少 2 个选项；不合法的点丢掉并说明。

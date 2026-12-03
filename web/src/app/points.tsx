@@ -2,13 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, MessageSquarePlus, X } from 'lucide-react'
 import type { BlockItem, Decision } from '../api/client'
 import { t } from '../i18n'
-import { currentPicks as currentPicksLib, hasVisualOptions, isApprovalReject, isPointDeviated, optionsGridClass, pickedOf, picksText as picksTextLib, pointNoteAt } from '../lib/points'
+import { currentPicks as currentPicksLib, hasVisualOptions, isApprovalReject, isPointDeviated, optionsGridClass, pickedOf, picksText as picksTextLib, pointNoteAt, pointReqCode } from '../lib/points'
 import { cx } from '../lib/util'
 import { recOf } from '../lib/waiting'
 import { ThumbImg, ZoomButton } from '../ui/attach'
 import { Badge, Input } from '../ui/base'
 import { ProtoCover, ProtoOpen } from '../ui/proto'
-import { Linkify } from '../ui/refmark'
+import { Linkify, RefChip } from '../ui/refmark'
 
 // 多点决策（R-112、R-433）：一个方案或一组相关事项里有几个点要决策时，每个点单独一组选项（R-97 的 options 块）或批准/拒绝子点，
 // 支持子点背景说明（caption）和轻量可展开的逐点附言，默认选推荐，可以分别选。
@@ -71,11 +71,17 @@ export function Points({
         const deviated = isPointDeviated(p, picks[i] ?? -1)
         const items = p.items ?? []
         const visual = !p.approval && hasVisualOptions(items)
+        const reqCode = pointReqCode(p, d.requirement_code)
         return (
           <fieldset key={p.id || i} className="m-0 grid min-w-0 gap-2 rounded-xl border border-line bg-surface-2 p-3 @container sm:p-3.5">
             <legend className="sr-only">{p.title ?? ''}</legend>
             <div className="flex min-w-0 items-start justify-between gap-2">
               <div className="min-w-0 flex-1 space-y-1">
+                {reqCode && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <RefChip code={reqCode} label="title" />
+                  </div>
+                )}
                 <div className="text-sm leading-snug font-semibold text-fg">
                   <span className="mr-1 text-fg-3 tabular">{i + 1}.</span>
                   <Linkify text={p.title ?? ''} />
@@ -230,9 +236,15 @@ export function DecisionOutcome({ d, guest, className }: { d: Decision; guest?: 
         {pts.map((p, i) => {
           const pickedIdx = ch[i] != null && ch[i] >= 0 ? ch[i] : -1
           const pn = pointNoteAt(d, i)
+          const reqCode = pointReqCode(p, d.requirement_code)
           return (
             <li key={p.id || i} className="space-y-1.5">
               <div className="space-y-0.5">
+                {reqCode && (
+                  <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
+                    <RefChip code={reqCode} label="title" />
+                  </div>
+                )}
                 <p className="text-[13px] leading-snug font-medium break-words text-fg">
                   <span className="mr-1 text-fg-3 tabular">{i + 1}.</span>
                   <Linkify text={p.title ?? ''} />
