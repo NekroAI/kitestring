@@ -409,7 +409,7 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			}
 			return text(out.Message), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "brief_set", Description: "PM 用：写一段给用户看的简报，显示在纸鸢工作台顶部（署名 PM 和时间）。每次覆盖上一份；阶段交付、派完一批活、有事等用户处理时更新。超过 12 小时没更新的简报网页不再显示。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "brief_set", Description: "PM 用：写一段给用户看的阶段简报，显示在纸鸢工作台顶部滚动条（署名 PM 和时间）。每次覆盖上一份；只写跨需求的阶段态势、版本里程碑或需关注焦点，不复述单条需求的进行中/已验收/待验收流水（那些已在工作台「需求进展」「最近动态」「待处理」中展示）。无进行中任务且无阶段交付时传空字符串清除；超过 12 小时没更新网页不再显示。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in briefIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			if key == "" {

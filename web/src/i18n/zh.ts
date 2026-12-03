@@ -1459,7 +1459,7 @@ export const zh = {
     noAsk: '暂无待处理事项',
     noLanes: '暂无会话。在任意终端启动 Claude Code 或 Codex 后，会话会显示在这里。',
     get noBrief() {
-      return rt`暂无简报。${'pm'}发布简报或${'aide'}写好离开报告后，会显示在这里。`
+      return rt`暂无安排与简报。展开可添加当前安排，${'pm'}发布简报或${'aide'}写好离开报告后也会显示在这里。`
     },
     briefMore: (n: number) => `另有 ${n} 条`,
     offline: '连接已断开，正在重新连接。当前显示断开前的数据。',
@@ -1928,6 +1928,7 @@ export const zh = {
   // 当前安排（R-245）：用户口头交代的临时安排，接任的会话自动读到
   arrange: {
     title: '当前安排',
+    badge: '安排',
     empty: '没有生效中的安排',
     count: (n: number) => `${n} 条`,
     expand: '展开当前安排',
@@ -3398,8 +3399,11 @@ export const zh = {
     verdict: { pass: `建议${ACC.pass}`, return: `建议${ACC.back}` } as Record<string, string>,
     held: '未代答：',
   },
-  // 顶部简报条与暂时离开（R-212、R-210）
+  // 顶部简报条与暂时离开（R-212、R-210、R-490）
   brief: {
+    sectionTitle: '项目简报',
+    awayTitle: '离开期间汇总',
+    count: (n: number) => `${n} 条`,
     look: '待处理',
     layers: { look: '待处理', decided: '代答', done: '阶段完成', going: '进行中' },
     empty: { look: '暂无待处理事项', decided: '暂无代答', done: '这段时间没有完成的阶段', going: '暂无进行中的需求' },

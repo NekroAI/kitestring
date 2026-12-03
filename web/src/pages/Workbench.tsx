@@ -16,7 +16,6 @@ import { sessionTitle } from '../app/SessionCard'
 import { SessionRow } from '../app/thread'
 import { AskItem, askLine, useAsks, useOpenAsk, useStaying, type Ask } from '../app/asks'
 import { BriefStrip } from '../app/brief'
-import { ArrangeStrip } from '../app/arrange'
 import { PlanChips, PlansRail, RecentRail, TeamRail, useHandled } from '../app/desk'
 import { ProgressRail } from '../app/progress'
 import { EndedLane, Lane, LaneAxis, laneTone, setLaneZoom, setOffline, ZoomSwitch, type LaneMode, type Tone } from '../app/lanes'
@@ -558,8 +557,7 @@ export default function WorkbenchPage() {
               </Tip>
             )}
           </div>
-          <BriefStrip sessions={wb.sessions} now={now} zoom={zoom} asks={todo} />
-          <ArrangeStrip sessions={wb.sessions} className={cx(!phone && 'col-start-2')} />
+          <BriefStrip sessions={wb.sessions} now={now} zoom={zoom} />
           {!rail && <PlanChips className={cx(!phone && 'col-span-2')} />}
           {phone && (
             <div role="tablist" className="flex gap-1.5">

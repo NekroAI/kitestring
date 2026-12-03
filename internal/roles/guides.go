@@ -102,7 +102,7 @@ var Guides = []Service{
 - 项目内广播（team_broadcast / ks team broadcast）：roles 按身份逗号过滤（none 表示无身份）；fyi=true「只告知」任何会话可发、不唤醒；非 fyi「要动手」仅主调度、主助理可发。
 - 消息与送达：细节先写 req_comment，团队消息只放编号+一句话（≤120 字）；查在线会话与能否立即送达用 team_sessions，查已发消息送达状态用 team_sent（已送达 / 待送达及原因 / 无法送达）。
 - 唤醒降噪两档（R-227 / R-435）：用户答复/留言/退回/停下与 reply_to 裁定回复 0 延迟立刻唤醒；普通非 fyi 团队消息与系统通知经短窗合并唤醒；进展通报、「已收到/已启动」、部署/重启等一律优先加 --fyi（fyi=true），不打断对方。
-- 工人池与简报（主调度）：team 查工人池；仅适合并行大活/多轮沟通时用 dev_recommend 推荐开 Dev（限时审批，默认 30m 超时视为拒绝，不反复推荐）；req_assign 指派需求（派草稿顺带放行必写 reason）；brief_set 写工作台顶部简报（headline ≤40 字、look ≤3 条、text ≤200 字，12 小时未更新自动隐藏）。`,
+- 工人池与简报（主调度）：team 查工人池；仅适合并行大活/多轮沟通时用 dev_recommend 推荐开 Dev（限时审批，默认 30m 超时视为拒绝，不反复推荐）；req_assign 指派需求（派草稿顺带放行必写 reason）；brief_set 写工作台顶部简报（headline ≤40 字、look ≤3 条、text ≤200 字，只写跨需求阶段态势与版本里程碑，不复述单条需求流水，无在办任务时清空，12 小时未更新自动隐藏）。`,
 	},
 	{
 		Name:    "plan",

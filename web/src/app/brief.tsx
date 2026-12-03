@@ -1,32 +1,32 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronDown, Plane, WifiOff } from 'lucide-react'
+import { ChevronDown, Pin, Plane, WifiOff } from 'lucide-react'
 import { toast } from 'sonner'
-import type { MorningReport, Session } from '../api/client'
-import { useAway, useAwayReport, useConnected, useMorning, useProjects, useRequirements } from '../api/queries'
+import type { Arrangement, MorningReport, Session } from '../api/client'
+import { useArrangements, useAway, useAwayReport, useConnected, useMorning, useProjects } from '../api/queries'
 import { t } from '../i18n'
 import type { Zoom } from '../lib/lanedata'
-import { headlineOf } from '../lib/brief'
+import { previewTip } from '../lib/arrange'
+import { BRIEF_TTL, buildTopTicker, type BriefItem } from '../lib/brief'
 import { cx, duration, relTime, useMedia, usePref } from '../lib/util'
-import { Button, Checkbox, Segmented } from '../ui/base'
+import { Button, Checkbox, Segmented, Tip } from '../ui/base'
 import { presence, RoleTag } from '../ui/marks'
 import { AsideStackedContext, Modal } from '../ui/overlay'
 import { Linkify, RefChip, useOpenRef } from '../ui/refmark'
 import { OverflowFold } from '../ui/fold'
 import { useActions } from './actions'
-import type { Ask } from './asks'
+import { AddArrange, ArrangeSection, fmtArrangeAt } from './arrange'
 import { PeekScope, RefPeek, usePeek } from './peek'
 import { TokBrief, Wind } from './lanes'
-import { useOpenAsk } from './nav'
 import { ProxyLine, ReleaseLine } from './morning'
+import { usePendingMap } from './verdict'
 
-// 顶部简报条（R-212，D-770 方案一）：一行固定高度 =「谁写的 · 一句话结论 · 待你查看 n」，右边是「暂时离开」开关（R-210）。
-//   - 有多条、多个作者的简报时，在这一行里定时轮播；鼠标悬停 / 触摸时暂停；点开看全部。
-//   - 展开面板是时段报告，四层：待你查看 → 为你决策 → 阶段完成 → 尚在推进；每层默认露 4 条、一行一件事，点条目在左侧展开。
-//   - 离开中这一条直接变成离开状态条（带「结束离开」），不出现两条顶栏；离开结束后的时段报告看过一次就让位给主调度简报。
-//   - 老数据没有一句话结论时取总述 / 简报的第一句截到 40 字。
+// 工作台顶部整合条（R-212 → R-490，D-6984 方案 A）：
+//   - 单行固定高度（h-11），整合「当前安排 + 项目简报 + 离开状态/报告」，去掉单独一行的安排条与重复的红底「待处理」胶囊。
+//   - 统一滚动流顺序：未读离开报告 → 生效中的当前安排 → 项目简报（新到旧）；悬停 / 触摸 / 展开时暂停。
+//   - 只有一处展开入口（点击滚动区或右侧箭头）：展开合并面板，包含「当前安排」（查看全部、添加、撤销）、「项目简报」以及离开期间的「代答 / 阶段完成」（不再重复左栏「待处理」与右栏「需求进展」）。
+//   - 离开中整条切换为离开状态条（带「结束离开」），仍可点击展开查看安排与离开期间汇总。
 
-const briefTTL = 12 * 3600e3 // 超过 12 小时没更新的简报不再显示
 const awayFold = 2 * 3600e3 // 没有离开记录的老数据：授权窗口结束超过这么久，小结收起
 const rotateMs = 6000
 const layerLimit = 4
@@ -37,8 +37,6 @@ function legacyEnd(r: MorningReport): string | undefined {
   if (g) return g.status === 'active' ? undefined : g.revoked_at && g.revoked_at < g.expires_at ? g.revoked_at : g.expires_at
   return r.note?.at
 }
-
-type Item = { id: string; role: 'aide' | 'pm'; who?: Session; label: string; head: string; look: string[]; text: string; at: string; report?: boolean }
 
 function useAwayView(now: number) {
   const q = useAway()
@@ -175,13 +173,13 @@ function Row({ children, onClick }: { children: ReactNode; onClick?: () => void 
   )
 }
 
-function ItemRow({ x, now }: { x: Item; now: number }) {
+function ItemRow({ x, who, multi, now }: { x: BriefItem; who?: Session; multi: boolean; now: number }) {
   const hasBody = !!x.text && x.text.trim() !== x.head.trim()
   return (
     <div className="space-y-1 rounded-xl bg-surface px-3.5 py-2.5 shadow-xs">
       <div className="flex min-w-0 items-center gap-2">
-        <RoleTag role={x.role} presence={x.who ? presence(x.who, x.role === 'aide') || undefined : undefined} />
-        {x.label && <span className="shrink-0 text-xs text-fg-3">{x.label}</span>}
+        <RoleTag role={x.role} presence={who ? presence(who, x.role === 'aide') || undefined : undefined} />
+        {multi && x.projectName && <span className="shrink-0 text-xs text-fg-3">{x.projectName}</span>}
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
           <Linkify text={x.head} />
         </span>
@@ -216,114 +214,125 @@ function ItemRow({ x, now }: { x: Item; now: number }) {
   )
 }
 
-function Panel({ items, asks, reports, now, close, active }: { items: Item[]; asks: Ask[]; reports: MorningReport[]; now: number; close: () => void; active: boolean }) {
-  const openAsk = useOpenAsk()
+function Panel({
+  arrangements,
+  briefs,
+  multiProject,
+  sessions,
+  reports,
+  now,
+  close,
+  active,
+  onAddArrange,
+}: {
+  arrangements: Arrangement[]
+  briefs: BriefItem[]
+  multiProject: boolean
+  sessions: Session[]
+  reports: MorningReport[]
+  now: number
+  close: () => void
+  active: boolean
+  onAddArrange: () => void
+}) {
   const openRef = useOpenRef()
-  const openCode = (code: string) => openRef(code)
-  const projects = useProjects()
-  const reqs = useRequirements()
   const away = useAway()
   const showReport = active || !!away.data?.last
   const rep = useAwayReport(showReport)
+  const find = (k?: string) => (k ? sessions.find((x) => x.key === k) : undefined)
   const proxied = reports.flatMap((r) => r.proxied ?? [])
   const releases = reports.flatMap((r) => r.releases ?? [])
   const done = reports.flatMap((r) => r.done ?? [])
   const tells = reports.reduce((a, r) => a + (r.tell_count ?? 0), 0)
-  const pname = (id?: string | null) => projects.data?.projects.find((p) => p.id === id)?.name ?? ''
-  const going = (reqs.data ?? []).filter((r) => r.status === 'in_progress')
   const yours = (rep.data?.yours ?? []).slice(-3)
-  const ordered = [...items].sort((a, b) => Number(!!b.report) - Number(!!a.report) || (a.role === 'pm' ? -1 : 1) - (b.role === 'pm' ? -1 : 1))
+  const hasAwaySummary = active || proxied.length > 0 || releases.length > 0 || done.length > 0 || tells > 0 || yours.length > 0
+
   return (
     <div className="space-y-4">
-      {ordered.length > 0 && (
-        <div className="space-y-2">
-          {ordered.map((x) => (
-            <ItemRow key={x.id} x={x} now={now} />
-          ))}
-        </div>
+      <ArrangeSection list={arrangements} multi={multiProject} onAdd={onAddArrange} />
+
+      {briefs.length > 0 && (
+        <section className="space-y-2">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h4 className="flex items-baseline gap-2 text-[13px] font-semibold text-fg-2">
+              <span>{t.brief.sectionTitle}</span>
+              <span className="text-xs font-normal text-fg-3 tabular">{t.brief.count(briefs.length)}</span>
+            </h4>
+          </div>
+          <div className="space-y-2">
+            {briefs.map((x) => (
+              <ItemRow key={x.id} x={x} who={find(x.bySession)} multi={multiProject} now={now} />
+            ))}
+          </div>
+        </section>
       )}
-      <div className="grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2">
-        <Layer title={t.brief.layers.look} n={asks.length} empty={t.brief.empty.look}>
-          {asks.map((a) => (
-            <Row
-              key={a.key}
-              onClick={() => {
-                close()
-                openAsk(a.key)
-              }}
-            >
-              {a.code && <span className="shrink-0 font-mono text-xs text-fg-3">{a.code}</span>}
-              <span className="min-w-0 flex-1 truncate text-fg">{a.title}</span>
-              <span className="shrink-0 text-xs text-fg-3 tabular max-sm:hidden">{relTime(a.at, now)}</span>
-            </Row>
-          ))}
-        </Layer>
-        <Layer title={t.brief.layers.decided} n={proxied.length + releases.length} empty={t.brief.empty.decided}>
-          {[
-            ...proxied.map((d) => (
-              <li key={d.id}>
-                <ProxyLine d={d} onOpen={close} />
-              </li>
-            )),
-            ...releases.map((x) => (
-              <li key={x.code}>
-                <ReleaseLine x={x} />
-              </li>
-            )),
-          ]}
-        </Layer>
-        <Layer title={t.brief.layers.done} n={done.length} empty={t.brief.empty.done}>
-          {done.map((x) => (
-            <Row key={x.requirement_code} onClick={() => openCode(x.requirement_code)}>
-              <RefChip code={x.requirement_code} status={x.status} />
-              <span className="min-w-0 flex-1 truncate text-fg">{x.requirement_title}</span>
-              <span className="shrink-0 text-xs text-fg-3 tabular">{relTime(x.at, now)}</span>
-            </Row>
-          ))}
-        </Layer>
-        <Layer title={t.brief.layers.going} n={going.length} empty={t.brief.empty.going}>
-          {going.map((r) => (
-            <Row key={r.code} onClick={() => openCode(r.code)}>
-              <RefChip code={r.code} status={r.status} />
-              <span className="min-w-0 flex-1 truncate text-fg">{r.title}</span>
-              <span className="shrink-0 text-xs text-fg-3 max-sm:hidden">{pname(r.project_id)}</span>
-            </Row>
-          ))}
-        </Layer>
-      </div>
-      {(tells > 0 || yours.length > 0) && (
-        <div className="space-y-1 border-t border-line pt-3 text-xs text-fg-3">
-          {tells > 0 && <p>{t.brief.tells(tells)}</p>}
-          {yours.length > 0 && (
-            <>
-              <p>{t.brief.yours(rep.data?.counts.user ?? yours.length)}</p>
-              <ul className="space-y-0.5 text-fg-2">
-                {yours.map((e, i) => (
-                  <li key={i} className="flex min-w-0 gap-2">
-                    <span className="shrink-0">{t.brief.yoursItem(e.device ?? '')}</span>
-                    <span className="min-w-0 truncate">{e.title || e.ref}</span>
+
+      {hasAwaySummary && (
+        <section className="space-y-3 border-t border-line pt-3">
+          <h4 className="px-1 text-[13px] font-semibold text-fg-2">{t.brief.awayTitle}</h4>
+          <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
+            <Layer title={t.brief.layers.decided} n={proxied.length + releases.length} empty={t.brief.empty.decided}>
+              {[
+                ...proxied.map((d) => (
+                  <li key={d.id}>
+                    <ProxyLine d={d} onOpen={close} />
                   </li>
-                ))}
-              </ul>
-            </>
+                )),
+                ...releases.map((x) => (
+                  <li key={x.code}>
+                    <ReleaseLine x={x} />
+                  </li>
+                )),
+              ]}
+            </Layer>
+            <Layer title={t.brief.layers.done} n={done.length} empty={t.brief.empty.done}>
+              {done.map((x) => (
+                <Row key={x.requirement_code} onClick={() => openRef(x.requirement_code)}>
+                  <RefChip code={x.requirement_code} status={x.status} />
+                  <span className="min-w-0 flex-1 truncate text-fg">{x.requirement_title}</span>
+                  <span className="shrink-0 text-xs text-fg-3 tabular">{relTime(x.at, now)}</span>
+                </Row>
+              ))}
+            </Layer>
+          </div>
+          {(tells > 0 || yours.length > 0) && (
+            <div className="space-y-1 border-t border-line pt-3 text-xs text-fg-3">
+              {tells > 0 && <p>{t.brief.tells(tells)}</p>}
+              {yours.length > 0 && (
+                <>
+                  <p>{t.brief.yours(rep.data?.counts.user ?? yours.length)}</p>
+                  <ul className="space-y-0.5 text-fg-2">
+                    {yours.map((e, i) => (
+                      <li key={i} className="flex min-w-0 gap-2">
+                        <span className="shrink-0">{t.brief.yoursItem(e.device ?? '')}</span>
+                        <span className="min-w-0 truncate">{e.title || e.ref}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
           )}
-        </div>
+        </section>
       )}
     </div>
   )
 }
 
-// ---------- 简报条 ----------
+// ---------- 顶部整合滚动条 ----------
 
-export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[]; now: number; zoom: Zoom; asks: Ask[] }) {
+export function BriefStrip({ sessions, now, zoom }: { sessions: Session[]; now: number; zoom: Zoom }) {
   const morning = useMorning()
   const projects = useProjects()
+  const arrQ = useArrangements()
+  const pend = usePendingMap()
   const connected = useConnected()
   const av = useAwayView(now)
   const e = useEndAway()
   const [seen, setSeen] = usePref<string>('ks.away.seen', '')
   const [open, setOpen] = useState(false)
   const [starting, setStarting] = useState(false)
+  const [addingArrange, setAddingArrange] = useState(false)
   const peek = usePeek(null, open)
   const wide = useMedia('(min-width: 1280px)')
   const [idx, setIdx] = useState(0)
@@ -334,7 +343,7 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
   const reports = morning.data?.reports ?? []
   const last = av.last
   const lastEnd = last?.ended_at ? Date.parse(last.ended_at) : 0
-  const recent = !av.active && !!last && lastEnd > 0 && now - lastEnd < briefTTL
+  const recent = !av.active && !!last && lastEnd > 0 && now - lastEnd < BRIEF_TTL
   const reportFresh = recent && seen !== last?.id
   // 离开中、或离开结束后还没看过时段报告：小结在条上；看过一次就让位给主调度简报。没有离开记录的老数据照旧按窗口算
   const shown = reports.filter((r) => {
@@ -343,19 +352,20 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
     const end = legacyEnd(r)
     return !end || now - Date.parse(end) < awayFold
   })
-  const multi = new Set([...shown.filter((r) => r.note).map((r) => r.project_id), ...(projects.data?.projects ?? []).filter((p) => p.brief).map((p) => p.id)]).size > 1
-  const items: Item[] = []
-  if (reportFresh && last) items.push({ id: `away:${last.id}`, role: 'aide', label: '', head: t.brief.reportReady(duration(last.started_at, lastEnd)), look: [], text: '', at: last.ended_at ?? last.started_at, report: true })
-  for (const p of projects.data?.projects ?? []) {
-    if (!p.brief || !p.brief_at || p.hidden || now - Date.parse(p.brief_at) >= briefTTL) continue
-    items.push({ id: `pm:${p.id}`, role: 'pm', who: find(p.brief_by), label: multi ? p.name : '', head: headlineOf(p.brief_headline, p.brief), look: p.brief_look ?? [], text: p.brief ?? '', at: p.brief_at })
-  }
-  for (const r of shown) {
-    if (!r.note) continue
-    items.push({ id: `aide:${r.project_id}`, role: 'aide', who: find(r.note.by ?? r.grant?.session_key), label: multi ? r.project_name : '', head: headlineOf(r.note.headline, r.note.text), look: r.note.look ?? [], text: r.note.text, at: r.note.at })
-  }
-  const n = items.length
-  const cur = n ? items[idx % n] : undefined
+
+  const { arrangements, briefs, ticker, multiProject } = buildTopTicker({
+    arrangements: arrQ.data ?? [],
+    pending: pend,
+    projects: projects.data?.projects ?? [],
+    reports: shown,
+    now,
+    awayReport:
+      reportFresh && last
+        ? { id: last.id, head: t.brief.reportReady(duration(last.started_at, lastEnd)), at: last.ended_at ?? last.started_at }
+        : null,
+  })
+  const n = ticker.length
+  const cur = n ? ticker[idx % n] : undefined
 
   useEffect(() => {
     if (n < 2 || paused || open) return
@@ -373,7 +383,7 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
 
   const close = () => {
     setOpen(false)
-    if (reportFresh && last) setSeen(last.id) // 时段报告看过一次就让位给主调度简报
+    if (reportFresh && last) setSeen(last.id) // 离开报告看过一次就让位给安排与项目简报
   }
   const hold = {
     onPointerEnter: (ev: React.PointerEvent) => ev.pointerType === 'mouse' && setPaused(true),
@@ -387,15 +397,12 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
     },
   }
   const away = av.active
-  const capsule = (
-    <button
-      onClick={() => setOpen(!open)}
-      title={t.brief.capsuleTip}
-      className={cx('relative shrink-0 rounded-full px-2.5 py-0.5 text-[12px] leading-[18px] font-semibold tabular transition-colors', asks.length ? 'bg-seal text-seal-fg' : 'bg-sunken text-fg-3')}
-    >
-      {t.brief.capsule(asks.length)}
-    </button>
-  )
+
+  const arrangeTooltip = (a: Arrangement) => {
+    const base = previewTip(a, multiProject, t.common.sep)
+    const expiry = a.expires_at ? t.arrange.until_(fmtArrangeAt(a.expires_at)) : t.arrange.forever
+    return [base, expiry, a.reason ? t.arrange.reasonTip(a.reason) : ''].filter(Boolean).join('\n')
+  }
 
   return (
     <div className="relative min-w-0">
@@ -407,7 +414,12 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
             {t.desk.offline}
           </span>
         )}
-        <button onClick={() => (cur || away ? setOpen(!open) : undefined)} aria-expanded={cur || away ? open : undefined} className={cx('relative flex h-full min-w-0 flex-1 items-center gap-2.5 text-left', (cur || away) && 'cursor-pointer')}>
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="relative flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 overflow-hidden text-left"
+        >
           {away ? (
             <>
               <Plane className="size-4 shrink-0 text-accent" />
@@ -421,12 +433,41 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
           ) : cur ? (
             <>
               <AnimatePresence mode="wait" initial={false}>
-                <motion.span key={cur.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }} className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <RoleTag role={cur.role} presence={cur.who ? presence(cur.who, cur.role === 'aide') || undefined : undefined} className="shrink-0 bg-surface" />
-                  {cur.label && <span className="shrink-0 text-xs text-fg-3 max-sm:hidden">{cur.label}</span>}
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
-                    <Linkify text={cur.head} />
-                  </span>
+                <motion.span
+                  key={cur.id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden"
+                >
+                  {cur.kind === 'arrange' ? (
+                    <>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-medium text-accent">
+                        <Pin className="size-3" />
+                        {t.arrange.badge}
+                      </span>
+                      {multiProject && cur.projectName && <span className="shrink-0 text-xs text-fg-3 max-sm:hidden">{cur.projectName}</span>}
+                      <Tip content={arrangeTooltip(cur.arrange)} truncated>
+                        <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
+                          <Linkify text={cur.arrange.text} />
+                        </span>
+                      </Tip>
+                    </>
+                  ) : (
+                    <>
+                      <RoleTag
+                        role={cur.brief.role}
+                        presence={find(cur.brief.bySession) ? presence(find(cur.brief.bySession)!, cur.brief.role === 'aide') || undefined : undefined}
+                        className="shrink-0 bg-surface"
+                      />
+                      {multiProject && cur.projectName && <span className="shrink-0 text-xs text-fg-3 max-sm:hidden">{cur.projectName}</span>}
+                      <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
+                        <Linkify text={cur.brief.head} />
+                      </span>
+                      {cur.kind === 'brief' && <span className="shrink-0 text-[11.5px] text-fg-3 tabular max-2xl:hidden">{relTime(cur.brief.at, now)}</span>}
+                    </>
+                  )}
                 </motion.span>
               </AnimatePresence>
               {n > 1 && <span className="shrink-0 text-[11.5px] text-fg-3 tabular max-sm:hidden">{t.brief.pageOf((idx % n) + 1, n)}</span>}
@@ -434,11 +475,11 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
           ) : (
             connected &&
             !morning.isPending &&
-            !projects.isPending && <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg-3">{t.desk.noBrief}</span>
+            !projects.isPending &&
+            !arrQ.isPending && <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg-3">{t.desk.noBrief}</span>
           )}
         </button>
         <TokBrief zoom={zoom} className="relative shrink-0 text-[11.5px] text-fg-3 max-xl:hidden" />
-        {capsule}
         {away ? (
           <Button size="sm" className="relative shrink-0" disabled={e.busy} onClick={e.end}>
             {t.away.end}
@@ -449,7 +490,13 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
             <span className="max-md:hidden">{t.away.start}</span>
           </Button>
         )}
-        <button onClick={() => setOpen(!open)} aria-label={t.desk.briefOpen} className="relative -mr-1 flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-2 hover:bg-hover/60">
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          aria-label={open ? t.common.collapse : t.desk.briefOpen}
+          className="relative -mr-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-2 hover:bg-hover/60"
+        >
           <ChevronDown className={cx('size-4 transition-transform', open && 'rotate-180')} />
         </button>
       </div>
@@ -465,13 +512,24 @@ export function BriefStrip({ sessions, now, zoom, asks }: { sessions: Session[];
                 </div>
               </AsideStackedContext>
             )}
-            <div className="desk-scroll absolute inset-x-0 top-full z-40 mt-2 max-h-[70vh] overflow-y-auto rounded-2xl border border-line bg-bg p-3 shadow-pop">
-              <Panel items={items} asks={asks} reports={reports} now={now} close={close} active={!!away} />
+            <div className="desk-scroll absolute inset-x-0 top-full z-40 mt-2 max-h-[70vh] overflow-y-auto rounded-2xl border border-line bg-bg p-3.5 shadow-pop">
+              <Panel
+                arrangements={arrangements}
+                briefs={briefs}
+                multiProject={multiProject}
+                sessions={sessions}
+                reports={reports}
+                now={now}
+                close={close}
+                active={!!away}
+                onAddArrange={() => setAddingArrange(true)}
+              />
             </div>
           </PeekScope>
         </>
       )}
       <AwayStart open={starting} onClose={() => setStarting(false)} />
+      <AddArrange open={addingArrange} onClose={() => setAddingArrange(false)} sessions={sessions} />
     </div>
   )
 }
