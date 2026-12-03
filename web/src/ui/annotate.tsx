@@ -122,7 +122,7 @@ export function Annotator({ src, name, open, onClose, onDone }: { src: string; n
             <Dialog.Overlay asChild forceMount>
               <motion.div className="ks-noselect fixed inset-0 z-[80] bg-black/90" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
             </Dialog.Overlay>
-            <Dialog.Content forceMount aria-describedby={undefined} data-ks-modal="" {...shield} onContextMenu={(e) => e.preventDefault()} className="ks-noselect fixed inset-0 z-[80] outline-none">
+            <Dialog.Content forceMount aria-describedby={undefined} data-ks-modal="" data-kb="fill" {...shield} onContextMenu={(e) => e.preventDefault()} className="ks-noselect fixed inset-0 z-[80] outline-none">
               <Dialog.Title className="sr-only">{t.annotate.title}</Dialog.Title>
               <Editor src={src} name={name} onClose={onClose} onDone={onDone} />
             </Dialog.Content>
@@ -391,7 +391,7 @@ function Editor({ src, name, onClose, onDone }: { src: string; name: string; onC
           {t.annotate.done}
         </Button>
       </div>
-      <div ref={wrap} className="relative flex min-h-0 flex-1 touch-none items-center justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <div ref={wrap} className="relative flex min-h-0 flex-1 touch-none items-center justify-center p-3 pb-[max(0.75rem,var(--safe-b))]">
         {size && (
           <div className="relative overflow-hidden rounded-lg shadow-pop" style={{ width: size.w, height: size.h }}>
             <img src={src} alt={name} draggable={false} className="pointer-events-none absolute inset-0 size-full select-none" />

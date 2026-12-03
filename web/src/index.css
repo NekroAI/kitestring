@@ -186,6 +186,53 @@
     display: none;
   }
 }
+/*
+ * 键盘上方的可见区（R-531，lib/keyboard.ts）：iOS 弹键盘不缩布局视口，固定元素照旧按整屏排，底部的输入框落在键盘后面。
+ * 键盘弹着时，固定定位的层按 visual viewport 重排：
+ *   fill   全屏详情页、全屏编辑页、看图 / 标注：上沿跟着可见区，高度等于可见区，底部的输入框正好贴在键盘上方
+ *   inset  iPad 上的右侧抽屉：同上，四周留 8px
+ *   bottom 底部弹层：底边抬到键盘上沿，最高不超过可见区
+ *   center 居中对话框：居中到可见区，最高不超过可见区
+ *   top    ⌘K 搜索：贴可见区顶部
+ * 变量只在 iOS 键盘弹着时才有（Android 缩布局视口，整屏就是可见区，用默认值），收起后全部复原。
+ * 键盘盖住了底部横条，安全区底边不再留白。这些规则不在 @layer 里，盖得过 Tailwind 的 top-0 / inset-0 / h-[100dvh]。
+ */
+html[data-keyboard] {
+  --safe-b: 0px;
+}
+/* 底部输入区（R-532）：手机上不透明底 + 上沿一道细阴影，和上方滚动的内容分开，层次清楚 */
+@media (pointer: coarse) {
+  [data-composer] {
+    position: relative;
+    z-index: 1;
+    box-shadow: 0 -10px 20px -16px rgb(40 30 10 / 0.3);
+  }
+  .dark [data-composer] {
+    box-shadow: 0 -10px 22px -14px rgb(0 0 0 / 0.6);
+  }
+}
+html[data-keyboard] [data-kb='fill'] {
+  top: var(--viewport-top, 0px);
+  bottom: auto;
+  height: var(--viewport-height, 100dvh);
+}
+html[data-keyboard] [data-kb='inset'] {
+  top: calc(var(--viewport-top, 0px) + 0.5rem);
+  bottom: auto;
+  height: calc(var(--viewport-height, 100dvh) - 1rem);
+}
+html[data-keyboard] [data-kb='bottom'] {
+  bottom: var(--keyboard-inset, 0px);
+  max-height: calc(var(--viewport-height, 100dvh) - var(--safe-t));
+}
+html[data-keyboard] [data-kb='center'] {
+  top: calc(var(--viewport-top, 0px) + var(--viewport-height, 100dvh) / 2);
+  max-height: calc(var(--viewport-height, 100dvh) - 1.5rem);
+}
+html[data-keyboard] [data-kb='top'] {
+  top: calc(var(--viewport-top, 0px) + max(0.75rem, var(--safe-t)));
+  max-height: calc(var(--viewport-height, 100dvh) - max(0.75rem, var(--safe-t)) - 0.75rem);
+}
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-1: 0ms;

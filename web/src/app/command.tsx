@@ -410,6 +410,7 @@ function Palette({ open, onClose, onAction, cur }: { open: boolean; onClose: () 
         <RDialog.Content
           aria-describedby={undefined}
           data-ks-modal=""
+          data-kb="top"
           className="cmd-pop fixed top-[14vh] left-1/2 z-50 flex max-h-[min(560px,76vh)] w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none"
         >
           <RDialog.Title className="sr-only">{t.cmd.open}</RDialog.Title>
@@ -569,6 +570,7 @@ function HelpSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
           aria-describedby={undefined}
           data-ks-modal=""
           onOpenAutoFocus={(e) => e.preventDefault()}
+          data-kb="center"
           className="modal-pop fixed top-1/2 left-1/2 z-50 flex max-h-[88dvh] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none"
         >
           <div className="flex items-start gap-3 px-6 pt-5">

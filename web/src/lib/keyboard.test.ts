@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isTextField, keyboardOpen } from './keyboard.ts'
+import { isTextField, keyboardBox, keyboardOpen, revealDelta } from './keyboard.ts'
 
 test('isTextField：只认会弹键盘的输入框', () => {
   assert.equal(isTextField('textarea', '', false), true)
@@ -23,4 +23,31 @@ test('keyboardOpen：触屏、在输入、挡住超过 120px 才算', () => {
   assert.equal(keyboardOpen({ ...base, scale: 2 }), false)
   // Android：窗口本身变矮
   assert.equal(keyboardOpen({ ...base, covered: 0, resized: 300 }), true)
+})
+
+test('keyboardBox：iOS 键盘弹起时可见区的位置、高度与键盘挡住的高度（R-531）', () => {
+  // 844 高的屏，键盘 336，visual viewport 没平移
+  assert.deepEqual(keyboardBox({ open: true, layoutHeight: 844, vvHeight: 508, vvTop: 0, scale: 1 }), { top: 0, height: 508, inset: 336 })
+  // iOS 为露出输入框把 visual viewport 往下平移了 120：可见区上沿跟着下移，键盘挡住的高度相应变小
+  assert.deepEqual(keyboardBox({ open: true, layoutHeight: 844, vvHeight: 508, vvTop: 120, scale: 1 }), { top: 120, height: 508, inset: 216 })
+  // 小数取整
+  assert.deepEqual(keyboardBox({ open: true, layoutHeight: 844, vvHeight: 507.6, vvTop: 0.4, scale: 1 }), { top: 0, height: 508, inset: 336 })
+  // 没弹键盘、双指缩放、Android 缩布局视口（visual viewport 与布局视口一样高）都不写
+  assert.equal(keyboardBox({ open: false, layoutHeight: 844, vvHeight: 508, vvTop: 0, scale: 1 }), null)
+  assert.equal(keyboardBox({ open: true, layoutHeight: 844, vvHeight: 508, vvTop: 0, scale: 1.5 }), null)
+  assert.equal(keyboardBox({ open: true, layoutHeight: 508, vvHeight: 508, vvTop: 0, scale: 1 }), null)
+})
+
+test('revealDelta：输入框滚进键盘上方的可见区（R-531）', () => {
+  const vis = { top: 0, bottom: 500 }
+  // 已经看得见：不滚
+  assert.equal(revealDelta({ top: 100, bottom: 200 }, vis), 0)
+  // 在键盘后面：往下滚到下沿离可见区底边 12px
+  assert.equal(revealDelta({ top: 600, bottom: 660 }, vis), 172)
+  // 在可见区上面：往上滚
+  assert.equal(revealDelta({ top: -80, bottom: -20 }, vis), -92)
+  // 框比可见区还高：让下沿（打字的位置）露出来
+  assert.equal(revealDelta({ top: 0, bottom: 900 }, vis), 412)
+  // 可见区小到放不下留白：不动
+  assert.equal(revealDelta({ top: 600, bottom: 660 }, { top: 0, bottom: 20 }), 0)
 })

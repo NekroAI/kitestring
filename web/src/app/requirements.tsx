@@ -484,7 +484,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
           </>
         }
       >
-        <div className="space-y-4 px-4 pt-4 pb-[max(2rem,env(safe-area-inset-bottom))]" onKeyDown={onKeyDown}>
+        <div className="space-y-4 px-4 pt-4 pb-[max(2rem,var(--safe-b))]" onKeyDown={onKeyDown}>
           {titleInput}
           {fields}
           {targetRow}
@@ -512,7 +512,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
           {titleInput}
           {fields}
         </div>
-        <div className="shrink-0 space-y-3 border-t border-line bg-surface px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+        <div className="shrink-0 space-y-3 border-t border-line bg-surface px-5 pt-3 pb-[max(0.875rem,var(--safe-b))]">
           {targetRow}
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-xs text-fg-3 max-sm:hidden">

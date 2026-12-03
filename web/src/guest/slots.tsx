@@ -87,7 +87,7 @@ export function Compose({ fallback }: { fallback?: CommentTarget }) {
         e.preventDefault()
         void send()
       }}
-      className="sticky bottom-0 z-10 mt-auto border-t border-line bg-surface/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:px-6"
+      className="sticky bottom-0 z-10 mt-auto border-t border-line bg-surface/95 px-4 pt-3 pb-[max(0.75rem,var(--safe-b))] backdrop-blur sm:px-6"
     >
       <div className="mx-auto grid w-full max-w-3xl gap-2">
       <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-fg-3">

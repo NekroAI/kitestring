@@ -118,7 +118,7 @@ export function ReviewBar({ a, shown, keys, barRef }: { a: Asset; shown: number;
   const where = to.kind === 'submitter' ? (to.name ? R.sendTo(to.name) : R.sendToSession) : to.kind === 'pm' ? R.sendToPM : R.sendToSession
   const old = shown !== a.version ? R.latestOnly(t.asset.ver(a.version)) : ''
   return (
-    <div className="shrink-0 border-t border-line px-5 pt-3 pb-4 max-pc:pb-[max(1rem,env(safe-area-inset-bottom))]" data-review-bar="">
+    <div className="shrink-0 border-t border-line px-5 pt-3 pb-4 max-pc:pb-[max(1rem,var(--safe-b))]" data-review-bar="">
       {pend && pend.phase !== 'wait' ? (
         <PendingBar k={k} />
       ) : (

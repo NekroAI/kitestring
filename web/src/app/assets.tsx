@@ -877,7 +877,7 @@ function ReviewStage({ review, code, all }: { review: Review; code: string | nul
   const navBtn =
     'flex size-8 items-center justify-center rounded-lg text-fg-2 transition hover:bg-hover hover:text-fg active:scale-95 disabled:pointer-events-none disabled:opacity-30'
   return (
-    <div ref={shell} className="fixed inset-y-0 right-0 left-[var(--sidebar-w,232px)] z-30 flex flex-col bg-bg transition-[left] duration-200 ease-out" data-review-stage="">
+    <div ref={shell} data-kb="fill" className="fixed inset-y-0 right-0 left-[var(--sidebar-w,232px)] z-30 flex flex-col bg-bg transition-[left] duration-200 ease-out" data-review-stage="">
       <div className="flex shrink-0 items-center gap-3 border-b border-line bg-surface-2 px-5 py-2.5">
         <Button size="sm" variant="ghost" icon={<ChevronLeft className="size-4" />} onClick={() => review.exit(true)}>
           {t.asset.title}

@@ -491,7 +491,7 @@ export function PlanBody({ x, top, sel, onPick: pick }: { x: Plan; top: ReactNod
       commit: () => done(startPlan(x.code), () => toast.success(t.plan.started(x.code))),
     })
   const starting = !!usePending(planKey(x))
-  const foot = 'shrink-0 border-t border-line bg-surface px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))]'
+  const foot = 'shrink-0 border-t border-line bg-surface px-5 pt-3 pb-[max(0.875rem,var(--safe-b))]'
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {approval && <Seal k={planKey(x)} className="bg-transparent" />}
@@ -875,7 +875,7 @@ export function PlanEditor({ open, onClose, plan, defaultProject, onCreated }: {
             </Button>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+        <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-5 pt-3 pb-[max(0.875rem,var(--safe-b))]">
           <span className="min-w-0 flex-1 truncate text-xs text-fg-3 max-sm:hidden">
             <DraftHint h={dr}>{t.plan.progressDraft(stages.length, total)}</DraftHint>
           </span>

@@ -9,10 +9,8 @@ import { DraftField, useDraft } from '../app/draft'
 import { clamp, G, noDrag, PagerBind, rub, scrollerOf, scrollsX, spring, springTo, useDrag, type DragStart, type PagerHandle } from './gesture'
 
 // FullSheet：手机上的全屏编辑页（R-72）。header 里放取消 / 提交，键盘挡不住。
+// 键盘弹起时整页缩到键盘上方（data-kb="fill"，R-531），聚焦的输入框由 lib/keyboard.ts 滚进可见区。
 export function FullSheet({ open, onClose, title, header, children }: { open: boolean; onClose: () => void; title: string; header: ReactNode; children: ReactNode }) {
-  const [typing, setTyping] = useState(false)
-  const off = useRef(0)
-  const isField = (el: EventTarget | null) => el instanceof HTMLElement && el.matches('input, textarea, [contenteditable="true"]')
   return (
     <RDialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <AnimatePresence>
@@ -24,26 +22,12 @@ export function FullSheet({ open, onClose, title, header, children }: { open: bo
                 animate={{ y: 0 }}
                 exit={{ y: '100%' }}
                 transition={spring()}
+                data-kb="fill"
                 className="fixed inset-x-0 top-0 z-50 flex h-[100dvh] flex-col bg-surface outline-none"
               >
                 <RDialog.Title className="sr-only">{title}</RDialog.Title>
                 <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">{header}</div>
-                <div
-                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-                  onFocus={(e) => {
-                    if (!isField(e.target)) return
-                    window.clearTimeout(off.current)
-                    setTyping(true)
-                  }}
-                  onBlur={(e) => {
-                    // 等键盘收起后再撤掉垫高，和键盘回落是同一个动作
-                    if (isField(e.target) && !isField(e.relatedTarget)) off.current = window.setTimeout(() => setTyping(false), 350)
-                  }}
-                >
-                  {children}
-                  {/* 键盘的位置：聚焦时先垫出来，iOS 就能在页内把输入框滚到键盘上方 */}
-                  {typing && <div aria-hidden className="h-[50dvh]" />}
-                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-(--safe-b)">{children}</div>
               </motion.div>
             </RDialog.Content>
           </RDialog.Portal>
@@ -250,6 +234,7 @@ function MobilePage({ open, onClose, title, extend, extra, children }: { open: b
                 animate={{ x: 0 }}
                 exit={{ x: '100%', transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
                 transition={{ duration: 0.34, ease: [0.2, 0.8, 0.2, 1] }}
+                data-kb="fill"
                 className="fixed inset-0 z-50 outline-none"
               >
                 <motion.div ref={setEl} style={{ x }} className="flex h-full flex-col overflow-hidden bg-surface pt-(--safe-t) shadow-sh3">
@@ -271,8 +256,8 @@ function MobilePage({ open, onClose, title, extend, extra, children }: { open: b
 // Panel：详情面板。桌面端从右侧滑出；手机上是全屏详情页（R-510，MobilePage）。
 // bare：内容自己负责标题栏与滚动（例如需求抽屉：顶部固定、中间滚动、底部输入），title 只给读屏用。
 // aside：宽屏时在面板左侧并排再开一层（例如计划里选中的需求），和面板同属一个对话框，焦点与点外关闭都按一层算。
-// 手机键盘（R-72）：不跟着键盘重新排版，底部抽屉交给 iOS 原生处理（随键盘一次平滑上移、收起时回落）；
-// 全屏编辑页高度固定，聚焦时在内容底部垫一段空白，让 iOS 在页内滚动露出输入框而不是平移整页。
+// 手机键盘（R-531，取代 R-72 的交给 iOS 原生处理）：键盘弹起时全屏页、抽屉、底部弹层按键盘上方的可见区重排（data-kb，lib/keyboard.ts），
+// 底部的输入框贴在键盘上方，收起后复原。
 // 里面放 Pager 时，左右拖 / 妙控板双指横滑切换上一件 / 下一件（R-73）。
 export function Panel({ open, onClose, title, subtitle, children, actions, wide, bare, aside, onAsideClose }: { open: boolean; onClose: () => void; title: ReactNode; subtitle?: ReactNode; children: ReactNode; actions?: ReactNode; wide?: boolean | 'approval'; bare?: boolean; aside?: ReactNode; onAsideClose?: () => void }) {
   const desktop = useDesktop()
@@ -358,7 +343,7 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
                 }
               }}
             >
-              <motion.div ref={setPanelEl} style={{ x: px }} data-flung={flung ? '' : undefined} className="panel-slide fixed top-2 right-2 bottom-2 z-50 flex gap-2 outline-none">
+              <motion.div ref={setPanelEl} style={{ x: px }} data-flung={flung ? '' : undefined} data-kb="inset" className="panel-slide fixed top-2 right-2 bottom-2 z-50 flex gap-2 outline-none">
                 <AsideStackedContext value={stacked}>
                   {asidePaper(
                     cx(
@@ -552,7 +537,7 @@ export function BottomSheet({
           <motion.div style={{ opacity: scrim }} className={cx('fixed inset-0', z, scrimClass)} />
         </RDialog.Overlay>
         <RDialog.Content asChild aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()} {...keepForDock}>
-          <motion.div ref={setEl} style={{ y }} className={cx('fixed inset-x-0 bottom-0 flex flex-col outline-none', z, className)}>
+          <motion.div ref={setEl} style={{ y }} data-kb="bottom" className={cx('fixed inset-x-0 bottom-0 flex flex-col outline-none', z, className)}>
             <div className="mx-auto mt-2.5 mb-1 h-1.5 w-10 shrink-0 rounded-full bg-line-strong" />
             <RDialog.Title className="sr-only">{title}</RDialog.Title>
             {children}
@@ -576,6 +561,7 @@ export function Modal({ open, onClose, title, description, children, footer, wid
         <RDialog.Content
           aria-describedby={undefined}
           data-ks-modal=""
+          data-kb="center"
           className={cx('modal-pop fixed top-1/2 left-1/2 z-50 flex max-h-[88dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none', wide ? 'max-w-xl' : 'max-w-md')}
         >
           <div className="px-5 pt-5">
