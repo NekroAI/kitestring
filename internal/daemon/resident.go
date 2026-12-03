@@ -112,6 +112,22 @@ func (d *Daemon) waitDeliveryStopReason(tool, key, delivered string) string {
 	return "[Kitestring] 刚才后台运行的 ks wait 在本轮结束前已收到以下答复/消息并提前退出，请先阅读并按内容处理（无需再去翻读临时 .output 文件），" + tail + "：\n\n" + strings.TrimSpace(delivered)
 }
 
+// clearsPendingWaitOnPost 判断一次主线程 PostToolUse / PostToolUseFailure 事件是否应清空 pendingWaitDelivery（R-474）：
+// 真实 hook 路径中 PostToolUse 不填充 ToolBrief，因此 shell 工具且无 ToolBrief 时可能是本次秒退 ks wait 自身的返回，不能误清；
+// 其它业务工具调用（非 shell，或明确带有非 ks wait 的 ToolBrief）可安全清空；新的 shell 工具调用已由其 PreToolUse 清空。
+func clearsPendingWaitOnPost(ev protocol.Event) bool {
+	if !isShellTool(ev.ToolName) {
+		return true
+	}
+	if strings.TrimSpace(ev.ToolBrief) == "" {
+		return false
+	}
+	if _, ok := parseDirectWaitCommand(ev.ToolBrief); ok {
+		return false
+	}
+	return !strings.Contains(ev.ToolBrief, "ks wait")
+}
+
 // stopGuard 返回拦下结束的理由；不需要拦时返回空串。对每个 hook 事件调用。
 func (d *Daemon) stopGuard(ev protocol.Event) string {
 	key := protocol.SessionKey(ev.Tool, ev.SessionID)
@@ -133,6 +149,15 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		if ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto && ev.Source != protocol.SourceRelay {
 			delete(d.liteRound, key) // 你发了新消息：新的一轮，结束时再挂一轮 ks wait（R-359）；ks wait 结束带来的自动消息与换班自动拉起首轮不算
 		}
+		d.mu.Unlock()
+		return ""
+	}
+	// 会话主线程在 ks wait 输出之后又发起了新的工具调用（含新 ks wait 或任意业务工具），说明已读到 ks wait 输出并继续推进，
+	// 清除 pendingWaitDelivery 避免本轮结束 Stop hook 再原文重发一遍（R-474）。
+	// 子代理的工具调用（ev.AgentID != ""）与本次秒退 ks wait 自身的 PostToolUse 不清除，保留 R-431 秒退补送兜底。
+	if ev.AgentID == "" && (ev.Name == "PreToolUse" || ((ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure") && clearsPendingWaitOnPost(ev))) {
+		d.mu.Lock()
+		delete(d.pendingWaitDelivery, key)
 		d.mu.Unlock()
 		return ""
 	}

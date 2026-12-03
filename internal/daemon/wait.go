@@ -105,8 +105,9 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 	}
 	d.waitSeq++
 	my := d.waitSeq
-	delete(d.stopBlocks, key) // 已按要求挂上，不再算连续拦下
-	delete(d.parkedWait, key) // 新的一次等待，尚未经 Stop 放行进入待命
+	delete(d.stopBlocks, key)          // 已按要求挂上，不再算连续拦下
+	delete(d.parkedWait, key)          // 新的一次等待，尚未经 Stop 放行进入待命
+	delete(d.pendingWaitDelivery, key) // 发起了新的 ks wait，上一次 ks wait 的待补送正文已过时（R-474）
 	reason := ""
 	wasParked := false
 	delivering := false
@@ -128,7 +129,6 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 		if d.waitCtx == nil {
 			d.waitCtx = map[string]context.Context{}
 		}
-		delete(d.pendingWaitDelivery, key) // 新的 ks wait 已正常进入挂起等待，不再沿用上一次等待的未消费秒退记录
 		d.waiting[key] = my
 		d.waitCtx[key] = r.Context()
 		d.toolCond.Broadcast() // 让同一会话较早的已断等待退出

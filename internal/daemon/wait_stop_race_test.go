@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -259,4 +260,146 @@ func TestHomeEnvIsolation(t *testing.T) {
 		t.Fatalf("newKeepOnlineTestDaemon 不得指向真实 ~/.kitestring：%q", Home())
 	}
 	_ = d
+}
+
+// R-474：验证两类场景：
+//  1. 会话正常读到 ks wait 输出（此后主线程有业务工具调用或发起了新的 ks wait）时，Stop hook 不再原文重发同一段消息；
+//  2. ks wait 秒退、输出被吞（仅伴随本次 ks wait 自身的 PostToolUse，或并行子代理工具调用）时，Stop hook 仍能补送（R-431）。
+func TestR474WaitDeliveryClearedAfterReadAndKeptOnFastExit(t *testing.T) {
+	d := newKeepOnlineTestDaemon(t)
+	d.toolCond = sync.NewCond(&d.mu)
+
+	postHook := func(req protocol.HookRequest) protocol.HookResponse {
+		t.Helper()
+		raw, _ := json.Marshal(req)
+		rec := httptest.NewRecorder()
+		d.handleHook(rec, httptest.NewRequest(http.MethodPost, "/hook", bytes.NewReader(raw)))
+		var resp protocol.HookResponse
+		if rec.Body.Len() > 0 {
+			_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		}
+		return resp
+	}
+
+	// --- 场景 1a：常驻会话（Claude Code）读到 ks wait 输出后继续调用业务工具，Stop hook 不再重发原文 ---
+	sid1 := "pm-read-tool"
+	key1 := protocol.SessionKey(protocol.ToolClaude, sid1)
+	d.mu.Lock()
+	d.roles = map[string]string{key1: roles.PM}
+	d.decisions = []protocol.Decision{
+		{ID: "dec-7001", Code: "D-7001", SessionKey: key1, Kind: "decision", Question: "发布方式？", Answer: "直接走灰度发布。"},
+	}
+	d.mu.Unlock()
+
+	rec1 := httptest.NewRecorder()
+	d.handleWait(rec1, httptest.NewRequest(http.MethodGet, "/wait?session_key="+key1+"&timeout=2s", nil))
+	var wr1 WaitResult
+	_ = json.Unmarshal(rec1.Body.Bytes(), &wr1)
+	if wr1.Reason != "delivered" || !strings.Contains(wr1.Text, "D-7001") {
+		t.Fatalf("ks wait 应输出 D-7001：%+v", wr1)
+	}
+	// 会话读到输出后调用业务工具（经真实 /hook HTTP 链路触发 PreToolUse & PostToolUse）
+	postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "PreToolUse",
+		Payload: map[string]any{"session_id": sid1, "hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": map[string]any{"file_path": "/tmp/a.go"}},
+	})
+	postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "PostToolUse",
+		Payload: map[string]any{"session_id": sid1, "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": map[string]any{"file_path": "/tmp/a.go"}},
+	})
+	stop1 := postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "Stop",
+		Payload: map[string]any{"session_id": sid1, "hook_event_name": "Stop"},
+	})
+	if strings.Contains(stop1.Block, "D-7001") || strings.Contains(stop1.Block, "直接走灰度发布") {
+		t.Fatalf("已读到输出并调用后续工具后，Stop hook 不应再重发 D-7001：%q", stop1.Block)
+	}
+	if !strings.Contains(stop1.Block, "需要常驻在线") {
+		t.Fatalf("常驻会话未挂新 ks wait 时应按常规提示挂待命：%q", stop1.Block)
+	}
+
+	// --- 场景 1b：无身份 agy 会话读到 ks wait 输出后仅触发非 ks wait 的 PostToolUse，Stop hook 应直接放行 ---
+	sid1b := "agy-read-post"
+	key1b := protocol.SessionKey(protocol.ToolAgy, sid1b)
+	d.mu.Lock()
+	d.decisions = append(d.decisions, protocol.Decision{
+		ID: "dec-7001b", Code: "D-7001B", SessionKey: key1b, Kind: "decision", Question: "开关默认？", Answer: "默认关闭。",
+	})
+	d.mu.Unlock()
+	d.handleWait(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/wait?session_key="+key1b+"&timeout=2s", nil))
+	d.stopGuard(protocol.Event{Name: "PostToolUse", Tool: protocol.ToolAgy, SessionID: sid1b, ToolName: "run_command", ToolBrief: "go test ./..."})
+	if got := d.stopGuard(protocol.Event{Name: "Stop", Tool: protocol.ToolAgy, SessionID: sid1b}); got != "" {
+		t.Fatalf("后续业务工具执行完毕后，无身份会话 Stop 应直接放行不重发：%q", got)
+	}
+
+	// --- 场景 1c：读到输出后发起新的 ks wait（即使新 ks wait 超时或再次秒退，也不再重发旧消息） ---
+	sid2 := "plain-new-wait"
+	key2 := protocol.SessionKey(protocol.ToolClaude, sid2)
+	d.mu.Lock()
+	d.decisions = append(d.decisions, protocol.Decision{
+		ID: "dec-7002", Code: "D-7002", SessionKey: key2, Kind: "decision", Question: "旧问题？", Answer: "旧答复正文。",
+	})
+	d.mu.Unlock()
+	d.handleWait(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/wait?session_key="+key2+"&timeout=2s", nil))
+	// 发起新的 ks wait（50ms 超时退出）
+	d.handleWait(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/wait?session_key="+key2+"&timeout=50ms", nil))
+	if got := d.stopGuard(protocol.Event{Name: "Stop", Tool: protocol.ToolClaude, SessionID: sid2}); got != "" {
+		t.Fatalf("发起新 ks wait 并超时后，Stop 不应重发旧的 D-7002：%q", got)
+	}
+	// 再测连续两次秒退：第一次输出 D-7002b，随后会话直接发起新 ks wait 且恰逢 D-7003 到达 -> Stop 只补送 D-7003，不拼入旧 D-7002b
+	d.mu.Lock()
+	d.decisions = append(d.decisions, protocol.Decision{
+		ID: "dec-7002b", Code: "D-7002B", SessionKey: key2, Kind: "decision", Question: "前一条？", Answer: "前一条答复。",
+	})
+	d.mu.Unlock()
+	d.handleWait(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/wait?session_key="+key2+"&timeout=2s", nil))
+	d.mu.Lock()
+	d.decisions = append(d.decisions, protocol.Decision{
+		ID: "dec-7003", Code: "D-7003", SessionKey: key2, Kind: "decision", Question: "新一条？", Answer: "新一条答复。",
+	})
+	d.mu.Unlock()
+	d.handleWait(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/wait?session_key="+key2+"&timeout=2s", nil))
+	got3 := d.stopGuard(protocol.Event{Name: "Stop", Tool: protocol.ToolClaude, SessionID: sid2})
+	if !strings.Contains(got3, "D-7003") || strings.Contains(got3, "D-7002B") {
+		t.Fatalf("新 ks wait 秒退时 Stop 应只补送新消息 D-7003、不重发旧 D-7002B：%q", got3)
+	}
+
+	// --- 场景 2：ks wait 秒退、输出被吞（伴随本次 ks wait 自身的 PostToolUse 及并发子代理工具调用）仍能补送（R-431） ---
+	sid3 := "pm-swallowed"
+	key3 := protocol.SessionKey(protocol.ToolClaude, sid3)
+	d.mu.Lock()
+	d.roles[key3] = roles.PM
+	d.decisions = append(d.decisions, protocol.Decision{
+		ID: "dec-7004", Code: "D-7004", SessionKey: key3, Kind: "decision", Question: "秒退问题？", Answer: "秒退必须补送的正文。",
+	})
+	d.mu.Unlock()
+
+	// 启动 ks wait 的 PreToolUse 在 /wait 之前发生
+	postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "PreToolUse",
+		Payload: map[string]any{"session_id": sid3, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "ks wait"}},
+	})
+	// ks wait 秒退拿走 D-7004
+	d.handleWait(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/wait?session_key="+key3+"&timeout=2s", nil))
+	// 本次 ks wait 自身的 PostToolUse 晚于 finishWaitDelivery 到达，且期间并发子代理也调用了工具
+	postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "PostToolUse",
+		Payload: map[string]any{"session_id": sid3, "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "ks wait"}},
+	})
+	postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "PreToolUse",
+		Payload: map[string]any{"session_id": sid3, "agent_id": "sub-1", "hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": map[string]any{"file_path": "/tmp/sub.go"}},
+	})
+	postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "PostToolUse",
+		Payload: map[string]any{"session_id": sid3, "agent_id": "sub-1", "hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": map[string]any{"file_path": "/tmp/sub.go"}},
+	})
+	// 紧接着本轮触发 Stop hook：必须完整补送 D-7004
+	stop3 := postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "Stop",
+		Payload: map[string]any{"session_id": sid3, "hook_event_name": "Stop"},
+	})
+	if !strings.Contains(stop3.Block, "D-7004") || !strings.Contains(stop3.Block, "秒退必须补送的正文") {
+		t.Fatalf("ks wait 秒退被吞场景（含自身 PostToolUse 与子代理调用）Stop hook 仍必须补送 D-7004：%q", stop3.Block)
+	}
 }
