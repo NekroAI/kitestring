@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -73,5 +74,63 @@ func TestDaemonR438AgyRelayPromptAndStopNotice(t *testing.T) {
 	block2 := d.stopNotice(stopEv)
 	if block2 != "" {
 		t.Fatalf("second Stop must not re-block already delivered directive, got %q", block2)
+	}
+}
+
+// R-470：验证 daemon 侧处理 MsgWakeSession 与换班唤醒 prompt 折叠为 SourceRelay。
+func TestDaemonR470WakeSessionAndFoldRelayWakePrompt(t *testing.T) {
+	q, err := openQueue(filepath.Join(t.TempDir(), "daemon-r470.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.close()
+	d := &Daemon{
+		q:      q,
+		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		kick:   make(chan struct{}, 2),
+		roles:  map[string]string{},
+		latest: map[string]string{},
+	}
+
+	// 1. 唤醒提示词前缀应折叠为 SourceRelay，不误记用户输入
+	wakeKey := "agy:44444444-2222-3333-4444-555555555555"
+	wakePrompt := protocol.RelayWakePrefix + " 主调度「主调度」发起了换班指令（RA-12，干净换班）。请执行 ks relay --fresh --auth RA-12。"
+	d.mu.Lock()
+	fold := d.foldAgyPreInvocationLocked(wakeKey, "200@t1", map[string]any{"prompt": wakePrompt}, "")
+	d.mu.Unlock()
+	if fold.event != "UserPromptSubmit" || fold.source != protocol.SourceRelay {
+		t.Fatalf("expected relay wake prompt folded as SourceRelay, got %+v", fold)
+	}
+
+	// 2. 不支持唤醒的工具直接返回 OK=false 且说明「对方空闲未挂 ks wait，送不到」
+	resClaude := d.handleWakeSession(protocol.WakeSession{
+		ReqID:      "req-c",
+		SessionKey: "claude:idle-1",
+		Tool:       protocol.ToolClaude,
+		SessionID:  "idle-1",
+		Prompt:     wakePrompt,
+		AuthCode:   "RA-12",
+	})
+	if resClaude.OK || resClaude.ReqID != "req-c" || !strings.Contains(resClaude.Detail, "对方空闲未挂 ks wait，送不到") {
+		t.Fatalf("unexpected claude wake result: %+v", resClaude)
+	}
+
+	// 3. 注入唤醒钩子时透传 agy 唤醒请求并返回结果
+	var got protocol.WakeSession
+	d.SetWakeHandler(func(_ context.Context, q protocol.WakeSession) protocol.WakeResult {
+		got = q
+		return protocol.WakeResult{OK: true}
+	})
+	resAgy := d.handleWakeSession(protocol.WakeSession{
+		ReqID:      "req-a",
+		SessionKey: wakeKey,
+		Tool:       protocol.ToolAgy,
+		SessionID:  "44444444-2222-3333-4444-555555555555",
+		Cwd:        "/repo/kitestring",
+		Prompt:     wakePrompt,
+		AuthCode:   "RA-12",
+	})
+	if !resAgy.OK || resAgy.ReqID != "req-a" || got.SessionKey != wakeKey || got.AuthCode != "RA-12" {
+		t.Fatalf("unexpected agy wake result: res=%+v got=%+v", resAgy, got)
 	}
 }

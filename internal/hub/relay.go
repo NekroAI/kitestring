@@ -16,6 +16,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/blocks"
 	"github.com/NekroAI/kitestring/internal/notify"
 	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/relay"
 	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 )
@@ -38,6 +39,7 @@ var (
 	relayAuthDefaultTTL   = 30 * time.Minute
 	relayAuthMaxMinutes   = 240
 	relayUserInputGuard   = 10 * time.Minute
+	relayWakeWait         = 6 * time.Second
 	relayExemptMaxMinutes = 7 * 24 * 60
 	relayExemptDefMinutes = 240
 )
@@ -500,12 +502,15 @@ type relayGetOut struct {
 
 type relayAuthOut struct {
 	Body struct {
-		Auth         store.RelayAuth `json:"auth"`
-		Command      string          `json:"command" doc:"供目标会话执行的换班命令"`
-		Delivered    bool            `json:"delivered,omitempty" doc:"是否已通过下行通道立即下发给目标会话"`
-		NeedsConfirm bool            `json:"needs_confirm,omitempty" doc:"目标会话近 10 分钟内有用户亲手输入，已转入网页「待处理」待确认"`
-		ConfirmCode  string          `json:"confirm_code,omitempty" doc:"防打断保护生成的待确认决策编号（D-x）"`
-		Message      string          `json:"message"`
+		Auth          store.RelayAuth `json:"auth"`
+		Command       string          `json:"command" doc:"供目标会话执行的换班命令"`
+		Delivered     bool            `json:"delivered,omitempty" doc:"是否已通过下行通道立即下发或已唤醒目标会话"`
+		Woken         bool            `json:"woken,omitempty" doc:"目标空闲会话是否已通过唤醒机制拉起执行（R-470）"`
+		Undeliverable bool            `json:"undeliverable,omitempty" doc:"目标会话空闲未挂 ks wait 且无法唤醒，已转入用户待处理（R-470）"`
+		InboxCode     string          `json:"inbox_code,omitempty" doc:"无法送达时转入网页「待处理」的决策编号（D-x，R-470）"`
+		NeedsConfirm  bool            `json:"needs_confirm,omitempty" doc:"目标会话近 10 分钟内有用户亲手输入，已转入网页「待处理」待确认"`
+		ConfirmCode   string          `json:"confirm_code,omitempty" doc:"防打断保护生成的待确认决策编号（D-x）"`
+		Message       string          `json:"message"`
 	}
 }
 
@@ -1653,8 +1658,50 @@ func relayDirectiveText(a store.RelayAuth, issuerTitle string, target store.Sess
 	return b.String()
 }
 
+// formatCandidateSessions 把候选会话整理为「名字」（会话键 · 身份）列表（最多 8 个，R-470）。
+func formatCandidateSessions(list []store.Session) string {
+	var parts []string
+	for _, x := range list {
+		if len(parts) == 8 {
+			parts = append(parts, "……")
+			break
+		}
+		role := roleOrNone(x.Role)
+		if t := shownTitle(x); t != "" {
+			parts = append(parts, fmt.Sprintf("「%s」（%s · %s）", brief(t, 20), x.Key, role))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s（%s）", x.Key, role))
+		}
+	}
+	return strings.Join(parts, "、")
+}
+
+// projectCandidateSessions 列出属于当前项目的活跃可选会话（含 cwd 匹配本项目的无身份会话，R-470）。
+func (h *Hub) projectCandidateSessions(ctx context.Context, projectID string) []store.Session {
+	if projectID == "" {
+		return nil
+	}
+	list, err := h.store.AllLiveSessions(ctx)
+	if err != nil {
+		return nil
+	}
+	var cands []store.Session
+	for _, x := range list {
+		if x.StoppedAt != nil || x.OfflineAt != nil {
+			continue
+		}
+		ok, berr := h.store.SessionBelongsToProject(ctx, x, projectID)
+		if berr != nil || !ok {
+			continue
+		}
+		cands = append(cands, x)
+	}
+	return cands
+}
+
 // resolveProjectTargetSession 按会话键或同项目会话名解析目标会话（供主调度下发换班指令 / 长任务豁免使用）。
 // 严格校验目标会话归属当前项目（含 cwd 匹配本项目的无身份会话），避免误控无归属项目或其它目录会话（R-438 / D-6015）。
+// 按名找不到时写明没匹配上的名字并列出本项目可选会话名与键，与 team tell 的报错一致（R-470）。
 func (h *Hub) resolveProjectTargetSession(ctx context.Context, projectID, ref string) (store.Session, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -1673,20 +1720,20 @@ func (h *Hub) resolveProjectTargetSession(ctx context.Context, projectID, ref st
 		return x, nil
 	}
 	if projectID == "" {
-		return store.Session{}, apiErr(store.ErrNotFound)
+		return store.Session{}, huma.Error404NotFound("没有叫「" + ref + "」的在线会话，用 ks team sessions 看本项目的会话")
 	}
-	list, err := h.store.ListSessions(ctx, 0, false)
+	list, err := h.store.AllLiveSessions(ctx)
 	if err != nil {
 		return store.Session{}, err
 	}
-	var matched []store.Session
+	var matched, candidates []store.Session
 	for _, x := range list {
-		if x.State == store.StateEnded || x.State == store.StateLost || x.DoneAt != nil || x.RetiredAt != nil {
-			continue
-		}
 		ok, berr := h.store.SessionBelongsToProject(ctx, x, projectID)
 		if berr != nil || !ok {
 			continue
+		}
+		if x.StoppedAt == nil && x.OfflineAt == nil {
+			candidates = append(candidates, x)
 		}
 		if strings.EqualFold(x.Name, ref) || strings.EqualFold(x.Title, ref) || strings.EqualFold(x.SessionID, ref) {
 			matched = append(matched, x)
@@ -1696,9 +1743,219 @@ func (h *Hub) resolveProjectTargetSession(ctx context.Context, projectID, ref st
 		return matched[0], nil
 	}
 	if len(matched) > 1 {
-		return store.Session{}, huma.Error409Conflict(fmt.Sprintf("项目内有 %d 个同名活跃会话匹配「%s」，请改用完整会话键（tool:id）指定", len(matched), ref))
+		keys := make([]string, 0, len(matched))
+		for _, x := range matched {
+			keys = append(keys, x.Key)
+		}
+		return store.Session{}, huma.Error409Conflict(fmt.Sprintf("本项目有 %d 个在线会话叫「%s」（%s），请改用完整会话键（tool:id）指定", len(matched), ref, strings.Join(keys, "、")))
 	}
-	return store.Session{}, apiErr(store.ErrNotFound)
+	if len(candidates) > 0 {
+		return store.Session{}, huma.Error404NotFound(fmt.Sprintf("没有叫「%s」的在线会话；本项目可选会话：%s；改用会话名或会话键（tool:id）指定，用 ks team sessions 看本项目的会话", ref, formatCandidateSessions(candidates)))
+	}
+	return store.Session{}, huma.Error404NotFound(fmt.Sprintf("没有叫「%s」的在线会话；本项目现在没有可选的在线会话，用 ks team sessions 看本项目的会话", ref))
+}
+
+func (h *Hub) wakeDone(res protocol.WakeResult) {
+	if res.ReqID == "" {
+		return
+	}
+	h.mu.Lock()
+	ch := h.wakes[res.ReqID]
+	delete(h.wakes, res.ReqID)
+	h.mu.Unlock()
+	if ch != nil {
+		ch <- res
+	}
+}
+
+// wakeIdleSession 通过目标会话所在设备的 daemon 唤醒空闲会话执行换班指令（R-470）。
+func (h *Hub) wakeIdleSession(ctx context.Context, target store.Session, auth store.RelayAuth, prompt string) (bool, string) {
+	if !relay.SupportsWakeIdle(target.Tool) {
+		return false, fmt.Sprintf("%s 暂不支持唤醒空闲会话", target.Harness())
+	}
+	h.mu.Lock()
+	c := h.conns[target.DeviceID]
+	h.mu.Unlock()
+	if c == nil {
+		return false, "目标会话所在设备当前离线"
+	}
+	reqID := protocol.NewID()
+	ch := make(chan protocol.WakeResult, 1)
+	h.mu.Lock()
+	h.wakes[reqID] = ch
+	h.mu.Unlock()
+
+	c.send(protocol.Envelope{
+		Type: protocol.MsgWakeSession,
+		WakeSession: &protocol.WakeSession{
+			ReqID:      reqID,
+			SessionKey: target.Key,
+			Tool:       target.Tool,
+			SessionID:  target.SessionID,
+			Cwd:        target.Cwd,
+			Prompt:     prompt,
+			AuthCode:   auth.Code,
+		},
+	})
+
+	timer := time.NewTimer(relayWakeWait)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		if res.OK {
+			return true, ""
+		}
+		detail := strings.TrimSpace(res.Detail)
+		if detail == "" {
+			detail = "唤醒空闲会话失败"
+		}
+		return false, detail
+	case <-timer.C:
+		h.mu.Lock()
+		delete(h.wakes, reqID)
+		h.mu.Unlock()
+		return false, "设备未在限时内响应唤醒请求"
+	case <-ctx.Done():
+		h.mu.Lock()
+		delete(h.wakes, reqID)
+		h.mu.Unlock()
+		return false, ctx.Err().Error()
+	}
+}
+
+// createRelayUndeliverableDecision 在换班指令因目标空闲未待命且无法自动唤醒时，写入用户网页「待处理」（R-470）。
+func (h *Hub) createRelayUndeliverableDecision(ctx context.Context, auth store.RelayAuth, issuerTitle string, target store.Session, wakeErr string) (store.Decision, error) {
+	who := "网页发起"
+	if auth.IssuerKind == "pm" {
+		if issuerTitle != "" {
+			who = fmt.Sprintf("主调度「%s」", issuerTitle)
+		} else {
+			who = "主调度"
+		}
+	}
+	modeLabel := "普通换班"
+	if auth.Fresh {
+		modeLabel = "干净换班（--fresh）"
+	}
+	cmd := formatRelayAuthCommandForTool(auth, target.Tool)
+	rows := [][]string{
+		{"目标会话", shownTitle(target)},
+		{"所用工具", target.Harness()},
+		{"发起方", who},
+		{"换班方式", modeLabel},
+		{"指令编号", auth.Code},
+		{"执行命令", cmd},
+	}
+	if auth.Reason != "" {
+		rows = append(rows, []string{"换班理由", auth.Reason})
+	}
+	if auth.Task != "" {
+		rows = append(rows, []string{"附带新任务", oneLineClip(auth.Task, 120)})
+	}
+	if wakeErr != "" {
+		rows = append(rows, []string{"自动唤醒失败", wakeErr})
+	}
+	ctxText := fmt.Sprintf("「%s」（%s）当前空闲且未待命，%s下发的%s指令（%s）无法自动送达。",
+		shownTitle(target), target.Harness(), who, modeLabel, auth.Code)
+	if wakeErr != "" {
+		ctxText += fmt.Sprintf("尝试自动唤醒失败：%s。", wakeErr)
+	}
+	ctxText += fmt.Sprintf("请到目标会话所在终端让会话执行以下命令，或选择暂不换班：\n\n```sh\n%s\n```", cmd)
+
+	ownerKey := auth.IssuerSession
+	fromRole := auth.IssuerRole
+	if ownerKey == "" {
+		ownerKey = target.Key
+		fromRole = target.Role
+	}
+	d, err := h.store.CreateDecision(ctx, store.Decision{
+		Kind:       store.KindDecision,
+		ProjectID:  auth.ProjectID,
+		SessionKey: ownerKey,
+		FromRole:   fromRole,
+		Question:   fmt.Sprintf("换班指令 %s 无法送达「%s」（空闲未待命）", auth.Code, shownTitle(target)),
+		Context:    ctxText,
+		Blocks: []blocks.Block{
+			{ID: "b1", Type: "table", Title: "换班指令摘要", Columns: []string{"项目", "内容"}, Rows: rows},
+		},
+		Options:   []string{"已在终端处理", "暂不换班"},
+		RecOption: 0,
+		Risk:      store.RiskMedium,
+		Hard:      "gate",
+	})
+	if err != nil {
+		return store.Decision{}, err
+	}
+	_ = h.store.SetRelayAuthTimeoutResult(ctx, auth.ID, store.RelayTimeoutUserInbox, d.ID)
+	h.sessionChanged(target.Key)
+	h.broker.publish("decisions", "sessions", "comms")
+	return d, nil
+}
+
+type relayDeliverResult struct {
+	decisionID    string
+	delivered     bool
+	woken         bool
+	undeliverable bool
+	inboxCode     string
+	failReason    string
+}
+
+// deliverRelayDirective 按目标会话在线状态分发换班指令（R-438 / R-470）：
+//   - 待命 / 运行中：沿既有 KindRole 下行通道送达（ks wait 立刻唤醒或本轮 Stop 拦截）；
+//   - 空闲且工具支持唤醒（agy）：先记 KindRole 下行指令，再经本机 daemon 触发 agy -r -p 唤醒执行；
+//   - 空闲且工具不支持唤醒（或唤醒失败）：不静默沉没，明确告知下发方「对方空闲未挂 ks wait，送不到」并转入用户「待处理」。
+func (h *Hub) deliverRelayDirective(ctx context.Context, auth store.RelayAuth, issuerTitle string, target store.Session, now time.Time) relayDeliverResult {
+	if target.AvailabilityAt(now) != store.AvailOnline {
+		d, err := h.dispatchRelayDirective(ctx, auth, issuerTitle, target)
+		if err != nil {
+			h.log.Warn("下发换班指令失败", "auth", auth.Code, "target", target.Key, "err", err)
+			return relayDeliverResult{}
+		}
+		return relayDeliverResult{decisionID: d.ID, delivered: true}
+	}
+
+	if relay.SupportsWakeIdle(target.Tool) {
+		var decID string
+		if d, err := h.dispatchRelayDirective(ctx, auth, issuerTitle, target); err == nil {
+			decID = d.ID
+		} else {
+			h.log.Warn("写入换班下行指令失败", "auth", auth.Code, "target", target.Key, "err", err)
+		}
+		wakePrompt := protocol.RelayWakePrefix + " " + relayDirectiveText(auth, issuerTitle, target)
+		ok, failReason := h.wakeIdleSession(ctx, target, auth, wakePrompt)
+		if ok {
+			return relayDeliverResult{decisionID: decID, delivered: true, woken: true}
+		}
+		ud, uerr := h.createRelayUndeliverableDecision(ctx, auth, issuerTitle, target, failReason)
+		if uerr != nil {
+			h.log.Warn("创建换班无法送达待处理失败", "auth", auth.Code, "target", target.Key, "err", uerr)
+		}
+		return relayDeliverResult{
+			decisionID:    decID,
+			delivered:     false,
+			undeliverable: true,
+			inboxCode:     ud.Code,
+			failReason:    failReason,
+		}
+	}
+
+	var decID string
+	if d, err := h.dispatchRelayDirective(ctx, auth, issuerTitle, target); err == nil {
+		decID = d.ID
+	} else {
+		h.log.Warn("写入换班下行指令失败", "auth", auth.Code, "target", target.Key, "err", err)
+	}
+	ud, uerr := h.createRelayUndeliverableDecision(ctx, auth, issuerTitle, target, "")
+	if uerr != nil {
+		h.log.Warn("创建换班无法送达待处理失败", "auth", auth.Code, "target", target.Key, "err", uerr)
+	}
+	return relayDeliverResult{
+		decisionID:    decID,
+		delivered:     false,
+		undeliverable: true,
+		inboxCode:     ud.Code,
+	}
 }
 
 func (h *Hub) dispatchRelayDirective(ctx context.Context, auth store.RelayAuth, issuerTitle string, target store.Session) (store.Decision, error) {
@@ -1844,15 +2101,34 @@ func (h *Hub) issueRelayAuthPM(ctx context.Context, issuerKey, targetRef string,
 		return out, nil
 	}
 
-	if d, derr := h.dispatchRelayDirective(ctx, auth, shownTitle(issuer), target); derr == nil {
-		auth.DecisionID = d.ID
+	res := h.deliverRelayDirective(ctx, auth, shownTitle(issuer), target, now)
+	if res.decisionID != "" {
+		auth.DecisionID = res.decisionID
 		out.Body.Auth = auth
-		out.Body.Delivered = true
-	} else {
-		h.log.Warn("下发换班指令失败", "auth", auth.Code, "target", target.Key, "err", derr)
 	}
-	out.Body.Message = fmt.Sprintf("已向「%s」（%s）下发换班指令 %s（有效期 %d 分钟），目标会话将在当前步骤稳妥点执行：%s",
-		shownTitle(target), target.Key, auth.Code, int(ttl.Minutes()), cmd)
+	out.Body.Delivered = res.delivered
+	out.Body.Woken = res.woken
+	out.Body.Undeliverable = res.undeliverable
+	out.Body.InboxCode = res.inboxCode
+	switch {
+	case res.undeliverable:
+		msg := fmt.Sprintf("目标会话「%s」（%s，%s）对方空闲未挂 ks wait，送不到", shownTitle(target), target.Key, target.Harness())
+		if res.failReason != "" {
+			msg += fmt.Sprintf("（%s）", res.failReason)
+		}
+		if res.inboxCode != "" {
+			msg += fmt.Sprintf("；换班指令 %s 已转入网页「待处理」（%s）由用户处理。", auth.Code, res.inboxCode)
+		} else {
+			msg += fmt.Sprintf("；换班指令 %s 无法送达，请由用户在终端处理。", auth.Code)
+		}
+		out.Body.Message = msg
+	case res.woken:
+		out.Body.Message = fmt.Sprintf("目标会话「%s」（%s）当前空闲未挂 ks wait，已自动唤醒执行换班指令 %s（有效期 %d 分钟）：%s",
+			shownTitle(target), target.Key, auth.Code, int(ttl.Minutes()), cmd)
+	default:
+		out.Body.Message = fmt.Sprintf("已向「%s」（%s）下发换班指令 %s（有效期 %d 分钟），目标会话将在当前步骤稳妥点执行：%s",
+			shownTitle(target), target.Key, auth.Code, int(ttl.Minutes()), cmd)
+	}
 	return out, nil
 }
 
@@ -1904,17 +2180,35 @@ func (h *Hub) issueRelayAuthWeb(ctx context.Context, targetKey string, fresh boo
 		return nil, err
 	}
 	cmd := formatRelayAuthCommandForTool(auth, target.Tool)
-	delivered := false
-	if d, derr := h.dispatchRelayDirective(ctx, auth, "", target); derr == nil {
-		auth.DecisionID = d.ID
-		delivered = true
+	res := h.deliverRelayDirective(ctx, auth, "", target, now)
+	if res.decisionID != "" {
+		auth.DecisionID = res.decisionID
 	}
 
 	out := &relayAuthOut{}
 	out.Body.Auth = auth
 	out.Body.Command = cmd
-	out.Body.Delivered = delivered
-	out.Body.Message = fmt.Sprintf("已向「%s」发送换班指令 %s。", shownTitle(target), auth.Code)
+	out.Body.Delivered = res.delivered
+	out.Body.Woken = res.woken
+	out.Body.Undeliverable = res.undeliverable
+	out.Body.InboxCode = res.inboxCode
+	switch {
+	case res.undeliverable:
+		msg := fmt.Sprintf("目标会话「%s」（%s）对方空闲未挂 ks wait，送不到", shownTitle(target), target.Harness())
+		if res.failReason != "" {
+			msg += fmt.Sprintf("（%s）", res.failReason)
+		}
+		if res.inboxCode != "" {
+			msg += fmt.Sprintf("；换班指令 %s 已转入「待处理」（%s）。", auth.Code, res.inboxCode)
+		} else {
+			msg += fmt.Sprintf("；换班指令 %s 无法自动送达。", auth.Code)
+		}
+		out.Body.Message = msg
+	case res.woken:
+		out.Body.Message = fmt.Sprintf("目标会话「%s」当前空闲，已自动唤醒执行换班指令 %s。", shownTitle(target), auth.Code)
+	default:
+		out.Body.Message = fmt.Sprintf("已向「%s」发送换班指令 %s。", shownTitle(target), auth.Code)
+	}
 	return out, nil
 }
 
@@ -2009,6 +2303,11 @@ func (h *Hub) expireRelayAuths(ctx context.Context, now time.Time) int {
 		return 0
 	}
 	for _, a := range expired {
+		// 若下发时已因空闲无法送达转入用户「待处理」，超时不再重复创建待处理或重复回报（R-470）。
+		if a.TimeoutDecisionID != "" {
+			h.sessionChanged(a.TargetSession)
+			continue
+		}
 		targetTitle := a.TargetSession
 		targetState := ""
 		if tx, terr := h.store.GetSession(ctx, a.TargetSession); terr == nil {
@@ -2104,7 +2403,29 @@ func (h *Hub) applyRelayConfirm(ctx context.Context, d store.Decision) {
 					issuerTitle = shownTitle(ix)
 				}
 			}
-			_, _ = h.dispatchRelayDirective(ctx, activated, issuerTitle, target)
+			res := h.deliverRelayDirective(ctx, activated, issuerTitle, target, now)
+			if res.undeliverable && activated.IssuerKind == "pm" {
+				if pmKey := h.resolveOnlinePM(ctx, activated.ProjectID, activated.IssuerSession); pmKey != "" {
+					body := fmt.Sprintf("换班指令 %s 无法送达「%s」（%s，%s）：对方空闲未挂 ks wait，送不到", activated.Code, shownTitle(target), target.Key, target.Harness())
+					if res.failReason != "" {
+						body += fmt.Sprintf("（%s）", res.failReason)
+					}
+					if res.inboxCode != "" {
+						body += fmt.Sprintf("；已转入用户待处理（%s）。", res.inboxCode)
+					}
+					if td, terr := h.store.CreateDecision(ctx, store.Decision{
+						Kind:       store.KindTell,
+						ProjectID:  activated.ProjectID,
+						SessionKey: pmKey,
+						Question:   "换班指令无法送达 " + activated.Code,
+						Answer:     body,
+						FYI:        false,
+						AboutKey:   target.Key,
+					}); terr == nil {
+						h.decisionsChanged(ctx, td)
+					}
+				}
+			}
 		} else {
 			_, _ = h.store.RejectRelayAuth(ctx, a.ID, clip(answerNote(d.Answer, "拒绝")))
 			h.sessionChanged(a.TargetSession)
@@ -2140,7 +2461,7 @@ func (h *Hub) applyRelayConfirm(ctx context.Context, d store.Decision) {
 			ExpiresAt:     now.Add(ttl),
 		}, now)
 		if cerr == nil {
-			_, _ = h.dispatchRelayDirective(ctx, next, "", target)
+			_ = h.deliverRelayDirective(ctx, next, "", target, now)
 		}
 	}
 }

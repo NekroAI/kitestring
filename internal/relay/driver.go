@@ -30,20 +30,46 @@ type SpawnResult struct {
 	DegradedReason string
 }
 
-// Driver 是可插拔的 Harness 换班自动拉起驱动接口（R-426）。
+// WakeRequest 描述向空闲会话投递唤醒提示词所需的参数（R-470）。
+type WakeRequest struct {
+	SessionKey     string
+	ConversationID string
+	Cwd            string
+	Prompt         string
+	AuthCode       string
+}
+
+// WakeResult 描述唤醒空闲会话的结果（R-470）。
+// Supported 为 false 表示该工具不支持唤醒空闲会话；Started 为 true 表示已成功拉起唤醒执行。
+type WakeResult struct {
+	Supported bool
+	Started   bool
+	Tool      string
+	Detail    string
+}
+
+// Driver 是可插拔的 Harness 换班自动拉起与空闲唤醒驱动接口（R-426 / R-470）。
 type Driver interface {
 	Tool() string
 	SupportsAutoSpawn() bool
 	Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error)
+	SupportsWakeIdle() bool
+	Wake(ctx context.Context, req WakeRequest) (WakeResult, error)
 }
 
-// FallbackDriver 用于暂不支持自动拉起的 Harness（如 claude / codex / dsh），预留扩展口并优雅降级。
+// SupportsWakeIdle 返回指定 Harness 是否支持唤醒空闲会话（R-470）。
+func SupportsWakeIdle(tool string) bool {
+	return ForTool(tool).SupportsWakeIdle()
+}
+
+// FallbackDriver 用于暂不支持自动拉起与空闲唤醒的 Harness（如 claude / codex / dsh），预留扩展口并优雅降级。
 type FallbackDriver struct {
 	tool string
 }
 
 func (d FallbackDriver) Tool() string            { return d.tool }
 func (d FallbackDriver) SupportsAutoSpawn() bool { return false }
+func (d FallbackDriver) SupportsWakeIdle() bool  { return false }
 
 func (d FallbackDriver) Spawn(_ context.Context, req SpawnRequest) (SpawnResult, error) {
 	name := d.tool
@@ -54,6 +80,19 @@ func (d FallbackDriver) Spawn(_ context.Context, req SpawnRequest) (SpawnResult,
 		Supported:      false,
 		Tool:           d.tool,
 		DegradedReason: fmt.Sprintf("%s 暂不支持自动拉起接班会话，已生成定向交接单 %s，请在新会话中运行 ks takeover --handoff %s 完成接力", name, req.HandoffCode, req.HandoffCode),
+	}, nil
+}
+
+func (d FallbackDriver) Wake(_ context.Context, _ WakeRequest) (WakeResult, error) {
+	name := d.tool
+	if name == "" {
+		name = "当前工具"
+	}
+	return WakeResult{
+		Supported: false,
+		Started:   false,
+		Tool:      d.tool,
+		Detail:    fmt.Sprintf("%s 暂不支持唤醒空闲会话", name),
 	}, nil
 }
 

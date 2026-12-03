@@ -29,6 +29,9 @@ const SourceAuto = "auto"
 // SourceRelay 标记由 ks relay 自动拉起新会话时投递的首轮接班 prompt（非用户亲手输入，R-438 / D-5932）。
 const SourceRelay = "relay"
 
+// RelayWakePrefix 标记由纸鸢经 agy -r -p 唤醒空闲会话执行换班指令的提示词前缀（R-470）。
+const RelayWakePrefix = "[Kitestring 换班唤醒]"
+
 // relaySpawnPromptRe 匹配 ks relay 自动拉起新会话时由 buildRelayTakeoverPrompt 生成的首轮接班 prompt。
 var relaySpawnPromptRe = regexp.MustCompile(`^你是「[^」]+」的(?:干净)?接班会话（定向交接单 H-\d+`)
 
@@ -43,6 +46,19 @@ func IsRelaySpawnPrompt(p string) bool {
 	}
 	cleaned, _ := CleanPrompt(s)
 	return relaySpawnPromptRe.MatchString(strings.TrimSpace(cleaned))
+}
+
+// IsRelayWakePrompt 判断一条 prompt 是否为纸鸢唤醒空闲会话执行换班指令的自动提示词（非用户亲手输入，R-470）。
+func IsRelayWakePrompt(p string) bool {
+	s := strings.TrimSpace(p)
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, RelayWakePrefix) {
+		return true
+	}
+	cleaned, _ := CleanPrompt(s)
+	return strings.HasPrefix(strings.TrimSpace(cleaned), RelayWakePrefix)
 }
 
 // 自动注入消息的来源（R-287），记在 UserPromptSubmit 的 Event.Wake 上：

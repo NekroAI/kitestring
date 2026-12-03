@@ -8,7 +8,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
@@ -28,6 +32,10 @@ type AgyDriver struct {
 	ConversationID string
 	HTTPClient     *http.Client
 	Getenv         func(string) string
+	// 空闲会话唤醒配置（R-470）：默认用本机 agy CLI 执行 agy --conversation=<cid> --print=<prompt>。
+	AgyBin        string
+	WakeProbeWait time.Duration
+	StartWake     func(ctx context.Context, bin string, args []string, cwd string) error
 }
 
 type agyConversation struct {
@@ -44,6 +52,7 @@ type agyConversation struct {
 
 func (d *AgyDriver) Tool() string            { return protocol.ToolAgy }
 func (d *AgyDriver) SupportsAutoSpawn() bool { return true }
+func (d *AgyDriver) SupportsWakeIdle() bool  { return true }
 
 func (d *AgyDriver) env(key string) string {
 	if d.Getenv != nil {
@@ -354,4 +363,147 @@ func (d *AgyDriver) ArchiveConversation(ctx context.Context, conversationID stri
 	}
 	_, err := d.updateAnnotations(ctx, addr, csrf, conversationID, map[string]any{"archived": true})
 	return err
+}
+
+const (
+	defaultAgyWakeProbeWait = 400 * time.Millisecond
+	defaultAgyWakeMaxRun    = 10 * time.Minute
+)
+
+func (d *AgyDriver) resolveAgyBin() (string, error) {
+	if custom := strings.TrimSpace(d.AgyBin); custom != "" {
+		return custom, nil
+	}
+	if p, err := exec.LookPath("agy"); err == nil && p != "" {
+		return p, nil
+	}
+	home, _ := os.UserHomeDir()
+	var cands []string
+	if runtime.GOOS == "windows" {
+		if home != "" {
+			cands = append(cands,
+				filepath.Join(home, ".local", "bin", "agy.exe"),
+				filepath.Join(home, "AppData", "Local", "Programs", "agy", "agy.exe"),
+			)
+		}
+	} else {
+		if home != "" {
+			cands = append(cands, filepath.Join(home, ".local", "bin", "agy"))
+		}
+		cands = append(cands, "/opt/homebrew/bin/agy", "/usr/local/bin/agy")
+	}
+	for _, c := range cands {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("未找到 agy 命令（已检查 PATH 与常见安装目录）")
+}
+
+type limitedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.buf.Len() < b.max {
+		rem := b.max - b.buf.Len()
+		if len(p) > rem {
+			_, _ = b.buf.Write(p[:rem])
+		} else {
+			_, _ = b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// Wake 通过 agy --conversation=<cid> --print=<prompt> 唤醒空闲的 Antigravity 会话执行换班指令（R-470）。
+// 仅短暂探活确认子进程已正常启动即返回，实际执行在后台完成并自动回收子进程，避免阻塞 Hub/CLI。
+func (d *AgyDriver) Wake(ctx context.Context, req WakeRequest) (WakeResult, error) {
+	cid := strings.TrimSpace(req.ConversationID)
+	if cid == "" {
+		if sk := strings.TrimSpace(req.SessionKey); sk != "" {
+			if i := strings.IndexByte(sk, ':'); i >= 0 && i+1 < len(sk) {
+				cid = strings.TrimSpace(sk[i+1:])
+			}
+		}
+	}
+	if cid == "" {
+		err := fmt.Errorf("缺少目标 Antigravity 会话 ID")
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: err.Error()}, err
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		err := fmt.Errorf("缺少唤醒提示词")
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: err.Error()}, err
+	}
+	bin, err := d.resolveAgyBin()
+	if err != nil {
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: err.Error()}, err
+	}
+	args := []string{"--conversation=" + cid, "--print=" + prompt}
+	cwd := strings.TrimSpace(req.Cwd)
+
+	if d.StartWake != nil {
+		if err := d.StartWake(ctx, bin, args, cwd); err != nil {
+			return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: err.Error()}, err
+		}
+		return WakeResult{Supported: true, Started: true, Tool: protocol.ToolAgy}, nil
+	}
+
+	runCtx, cancel := context.WithTimeout(context.Background(), defaultAgyWakeMaxRun)
+	cmd := exec.CommandContext(runCtx, bin, args...)
+	if cwd != "" {
+		if st, serr := os.Stat(cwd); serr == nil && st.IsDir() {
+			cmd.Dir = cwd
+		}
+	}
+	stderr := &limitedBuffer{max: 4096}
+	cmd.Stdout = io.Discard
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		detail := fmt.Sprintf("启动 agy 唤醒进程失败：%v", err)
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: detail}, fmt.Errorf("%s", detail)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		werr := cmd.Wait()
+		cancel()
+		done <- werr
+	}()
+
+	probeWait := d.WakeProbeWait
+	if probeWait <= 0 {
+		probeWait = defaultAgyWakeProbeWait
+	}
+	timer := time.NewTimer(probeWait)
+	defer timer.Stop()
+
+	select {
+	case werr := <-done:
+		if werr != nil {
+			msg := oneLineClip(stderr.String(), 200)
+			detail := fmt.Sprintf("agy 唤醒进程立即退出（%v）", werr)
+			if msg != "" {
+				detail += "：" + msg
+			}
+			return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: detail}, fmt.Errorf("%s", detail)
+		}
+		return WakeResult{Supported: true, Started: true, Tool: protocol.ToolAgy}, nil
+	case <-timer.C:
+		return WakeResult{Supported: true, Started: true, Tool: protocol.ToolAgy}, nil
+	case <-ctx.Done():
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: ctx.Err().Error()}, ctx.Err()
+	}
 }

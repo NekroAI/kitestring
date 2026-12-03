@@ -88,6 +88,7 @@ type Daemon struct {
 	agyPendingSubs map[string][]*agySubInfo
 	agyDeferred    map[string]*agyDeferredSession
 	agyMCP         map[string][]*agyPendingMCP
+	wakeSession    func(ctx context.Context, q protocol.WakeSession) protocol.WakeResult // 测试注入：覆盖空闲会话唤醒执行（R-470）
 }
 
 type toolUse struct {
@@ -338,6 +339,13 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 				res := checkGit(q)
 				d.sendDirect(protocol.Envelope{Type: protocol.MsgGitResult, GitResult: &res})
 			}(*e.GitCheck)
+		}
+	case protocol.MsgWakeSession:
+		if e.WakeSession != nil {
+			go func(q protocol.WakeSession) {
+				res := d.handleWakeSession(q)
+				d.sendDirect(protocol.Envelope{Type: protocol.MsgWakeResult, WakeResult: &res})
+			}(*e.WakeSession)
 		}
 	case protocol.MsgRoles:
 		d.mu.Lock()
@@ -663,7 +671,7 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 		raw := str(p, "prompt")
 		text, auto := protocol.CleanPrompt(raw)
 		ev.Prompt = summary.Truncate(text, 200)
-		if !auto && ev.Source == "" && (protocol.IsRelaySpawnPrompt(text) || protocol.IsRelaySpawnPrompt(raw)) {
+		if !auto && ev.Source == "" && (protocol.IsRelaySpawnPrompt(text) || protocol.IsRelaySpawnPrompt(raw) || protocol.IsRelayWakePrompt(text) || protocol.IsRelayWakePrompt(raw)) {
 			ev.Source = protocol.SourceRelay
 		}
 		if auto || ev.Source == protocol.SourceAuto {

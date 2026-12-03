@@ -298,7 +298,7 @@ func isRealUserInput(ev protocol.Event) bool {
 		return false
 	}
 	p := strings.TrimSpace(ev.Prompt)
-	if protocol.IsRelaySpawnPrompt(p) {
+	if protocol.IsRelaySpawnPrompt(p) || protocol.IsRelayWakePrompt(p) {
 		return false
 	}
 	if strings.HasPrefix(p, "/compact") || strings.HasPrefix(p, "/resume") {

@@ -273,6 +273,7 @@ type Hub struct {
 	orphans     map[string]deviceOrphans            // deviceID → daemon 上报的残留进程 / 已脱离进程（R-209，只在内存里，daemon 连上就重报）
 	stops       map[string]chan protocol.StopResult // 停止请求 → 等 daemon 回结果
 	gits        map[string]chan protocol.GitResult  // 合入 / 部署查询（R-245）→ 等 daemon 回结果
+	wakes       map[string]chan protocol.WakeResult // 唤醒空闲会话请求（R-470）→ 等 daemon 回结果
 	deploy      string                              // 正在运行的 ks 的构建提交（version.Commit；测试可改）
 	lanes       *laneState                          // 泳道时间线（R-205）
 	watchMerges map[string]*watchMerge              // 需求|会话 → 60 秒内可并入的只告知订阅提醒（R-249 P4，只在内存里）
@@ -302,6 +303,7 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		orphans:     map[string]deviceOrphans{},
 		stops:       map[string]chan protocol.StopResult{},
 		gits:        map[string]chan protocol.GitResult{},
+		wakes:       map[string]chan protocol.WakeResult{},
 		deploy:      version.Commit,
 		lanes:       newLaneState(),
 		watchMerges: map[string]*watchMerge{},

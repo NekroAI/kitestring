@@ -797,7 +797,7 @@ func (d *Daemon) foldAgyPreInvocationLocked(key, instance string, payload map[st
 	if lastUI != "" {
 		st.lastUserInput = lastUI
 	}
-	if src == "" && protocol.IsRelaySpawnPrompt(prompt) {
+	if src == "" && (protocol.IsRelaySpawnPrompt(prompt) || protocol.IsRelayWakePrompt(prompt)) {
 		src = protocol.SourceRelay
 	}
 	return agyFoldResult{event: "UserPromptSubmit", source: src, prompt: prompt}

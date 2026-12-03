@@ -220,6 +220,8 @@ const (
 	MsgShellsAck   = "shells_ack"   // hub → daemon：已存下的后台命令批次（Ack 里是批次号）
 	MsgGitCheck    = "git_check"    // hub → daemon：在本机仓库查提交是否已合入 main / 已部署，以及 main 有几个没推送的提交（R-245）
 	MsgGitResult   = "git_result"   // daemon → hub：查询结果
+	MsgWakeSession = "wake_session" // hub → daemon：唤醒空闲会话执行换班指令（R-470，仅支持的 Harness 如 agy）
+	MsgWakeResult  = "wake_result"  // daemon → hub：唤醒空闲会话结果（R-470）
 )
 
 // DeviceConfig 是 Hub 下发给 daemon 的运行配置。
@@ -250,6 +252,8 @@ type Envelope struct {
 	StopResult  *StopResult       `json:"stop_result,omitempty"`
 	GitCheck    *GitCheck         `json:"git_check,omitempty"`
 	GitResult   *GitResult        `json:"git_result,omitempty"`
+	WakeSession *WakeSession      `json:"wake_session,omitempty"`
+	WakeResult  *WakeResult       `json:"wake_result,omitempty"`
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`
@@ -405,6 +409,24 @@ type Delivery struct {
 	SessionKey string    `json:"session_key"`
 	TurnID     string    `json:"turn_id,omitempty"`
 	Time       time.Time `json:"time"`
+}
+
+// WakeSession 是 Hub 请求本机 daemon 唤醒空闲会话执行换班指令的载荷（R-470）。
+type WakeSession struct {
+	ReqID      string `json:"req_id"`
+	SessionKey string `json:"session_key"`
+	Tool       string `json:"tool"`
+	SessionID  string `json:"session_id"`
+	Cwd        string `json:"cwd,omitempty"`
+	Prompt     string `json:"prompt"`
+	AuthCode   string `json:"auth_code,omitempty"`
+}
+
+// WakeResult 是 daemon 尝试唤醒空闲会话后回传的结果（R-470）。
+type WakeResult struct {
+	ReqID  string `json:"req_id"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // HookRequest 是 ks hook 发给本机 daemon 的请求。

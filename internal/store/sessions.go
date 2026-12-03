@@ -630,6 +630,12 @@ func (s *Store) LiveSessions(ctx context.Context, projectID string) ([]Session, 
 	return out, rows.Err()
 }
 
+// AllLiveSessions 列出所有未结束、未失联、未归档、未交接退场的非后台会话（无时间窗截断，按最近活跃倒序，R-470）。
+// 供按项目（含 cwd 匹配本项目的无身份会话）解析目标会话与列出可选会话使用，避免 ListSessions(0) 因时间窗为 0 返回空集。
+func (s *Store) AllLiveSessions(ctx context.Context) ([]Session, error) {
+	return s.querySessions(ctx, sessionSelect+` WHERE s.background = 0 AND s.done_at = '' AND COALESCE(s.retired_at, '') = '' AND s.state NOT IN (?, ?) ORDER BY s.last_active_at DESC`, StateEnded, StateLost)
+}
+
 // SetToolsStale 记下会话的 Kitestring 工具是否过期（v 为过期工具的版本，空表示已是最新）。
 func (s *Store) SetToolsStale(ctx context.Context, key, v string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET tools_stale = ? WHERE key = ?`, v, key)

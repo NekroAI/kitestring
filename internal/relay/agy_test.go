@@ -3,10 +3,15 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
@@ -310,4 +315,89 @@ func TestAgyDriverSpawnPromptDoingBranches(t *testing.T) {
 			t.Fatalf("empty doing should keep original standby prompt unchanged, got:\n%s", got)
 		}
 	})
+}
+
+func TestAgyDriverWakeAndFallback(t *testing.T) {
+	if !SupportsWakeIdle(protocol.ToolAgy) {
+		t.Fatal("agy driver must support waking idle sessions")
+	}
+	for _, tool := range []string{protocol.ToolClaude, protocol.ToolCodex, protocol.ToolDSH} {
+		if SupportsWakeIdle(tool) {
+			t.Fatalf("%s driver must not claim wake-idle support", tool)
+		}
+		res, err := ForTool(tool).Wake(context.Background(), WakeRequest{
+			SessionKey:     tool + ":s1",
+			ConversationID: "s1",
+			Prompt:         "relay now",
+		})
+		if err != nil || res.Supported || res.Started {
+			t.Fatalf("%s fallback wake unexpected: res=%+v err=%v", tool, res, err)
+		}
+	}
+
+	// 验证参数构造（--conversation= / --print=）与从 SessionKey 推导 ConversationID
+	var gotBin, gotCwd string
+	var gotArgs []string
+	drv := &AgyDriver{
+		AgyBin: "/fake/bin/agy",
+		StartWake: func(_ context.Context, bin string, args []string, cwd string) error {
+			gotBin, gotArgs, gotCwd = bin, append([]string(nil), args...), cwd
+			return nil
+		},
+	}
+	res, err := drv.Wake(context.Background(), WakeRequest{
+		SessionKey: "agy:11111111-2222-3333-4444-555555555555",
+		Cwd:        "/repo/kitestring",
+		Prompt:     "[Kitestring 换班唤醒] --fresh 请换班",
+		AuthCode:   "RA-7",
+	})
+	if err != nil || !res.Supported || !res.Started {
+		t.Fatalf("expected wake started, got res=%+v err=%v", res, err)
+	}
+	if gotBin != "/fake/bin/agy" || gotCwd != "/repo/kitestring" {
+		t.Fatalf("unexpected bin/cwd: bin=%q cwd=%q", gotBin, gotCwd)
+	}
+	if len(gotArgs) != 2 || gotArgs[0] != "--conversation=11111111-2222-3333-4444-555555555555" || gotArgs[1] != "--print=[Kitestring 换班唤醒] --fresh 请换班" {
+		t.Fatalf("unexpected wake args: %#v", gotArgs)
+	}
+
+	// 回调报错时透传失败
+	failDrv := &AgyDriver{
+		AgyBin: "/fake/bin/agy",
+		StartWake: func(_ context.Context, _ string, _ []string, _ string) error {
+			return errors.New("boom")
+		},
+	}
+	if fres, ferr := failDrv.Wake(context.Background(), WakeRequest{ConversationID: "c1", Prompt: "wake"}); ferr == nil || fres.Started {
+		t.Fatalf("expected wake error propagated, got res=%+v err=%v", fres, ferr)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	// 真实子进程探活：存活超过 probeWait 即返回 Started=true；立即非零退出则返回错误并附带 stderr
+	dir := t.TempDir()
+	okScript := filepath.Join(dir, "fake-agy-ok")
+	if err := os.WriteFile(okScript, []byte("#!/bin/sh\nsleep 0.5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realOK := &AgyDriver{AgyBin: okScript, WakeProbeWait: 80 * time.Millisecond}
+	start := time.Now()
+	rOK, err := realOK.Wake(context.Background(), WakeRequest{ConversationID: "cid-ok", Cwd: dir, Prompt: "wake ok"})
+	if err != nil || !rOK.Started {
+		t.Fatalf("expected real subprocess wake ok, got res=%+v err=%v", rOK, err)
+	}
+	if time.Since(start) > 400*time.Millisecond {
+		t.Fatalf("wake should return after probeWait without waiting for full turn, took %v", time.Since(start))
+	}
+
+	badScript := filepath.Join(dir, "fake-agy-bad")
+	if err := os.WriteFile(badScript, []byte("#!/bin/sh\necho 'conversation not found' >&2\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realBad := &AgyDriver{AgyBin: badScript, WakeProbeWait: 300 * time.Millisecond}
+	rBad, err := realBad.Wake(context.Background(), WakeRequest{ConversationID: "cid-bad", Cwd: dir, Prompt: "wake bad"})
+	if err == nil || rBad.Started || !strings.Contains(rBad.Detail, "conversation not found") {
+		t.Fatalf("expected immediate exit error with stderr, got res=%+v err=%v", rBad, err)
+	}
 }

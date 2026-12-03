@@ -379,11 +379,14 @@ func runRelayAuth(args []string) error {
 			Code   string `json:"code"`
 			Status string `json:"status"`
 		} `json:"auth"`
-		Command      string `json:"command"`
-		Delivered    bool   `json:"delivered"`
-		NeedsConfirm bool   `json:"needs_confirm"`
-		ConfirmCode  string `json:"confirm_code"`
-		Message      string `json:"message"`
+		Command       string `json:"command"`
+		Delivered     bool   `json:"delivered"`
+		Woken         bool   `json:"woken"`
+		Undeliverable bool   `json:"undeliverable"`
+		InboxCode     string `json:"inbox_code"`
+		NeedsConfirm  bool   `json:"needs_confirm"`
+		ConfirmCode   string `json:"confirm_code"`
+		Message       string `json:"message"`
 	}
 	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/relay/auth", map[string]any{
 		"session_key":    key,
@@ -399,6 +402,8 @@ func runRelayAuth(args []string) error {
 		fmt.Println("[Kitestring]", resp.Message)
 	} else if resp.NeedsConfirm {
 		fmt.Printf("[Kitestring] 换班指令 %s 已触发防打断保护并转入网页「待处理」（%s）待用户确认。\n", resp.Auth.Code, resp.ConfirmCode)
+	} else if resp.Undeliverable {
+		fmt.Printf("[Kitestring] 对方空闲未挂 ks wait，送不到；换班指令 %s 已转入网页「待处理」（%s）。\n", resp.Auth.Code, resp.InboxCode)
 	} else {
 		fmt.Printf("[Kitestring] 已下发换班指令 %s：%s\n", resp.Auth.Code, resp.Command)
 	}

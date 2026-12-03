@@ -455,6 +455,10 @@ func (h *Hub) registerAgentTell(api huma.API) {
 						// --to 填的是会话名（R-416）：在收件项目没结束的会话里按名字找
 						switch named := h.byName(ctx, pid, toText, ""); len(named) {
 						case 0:
+							cands := h.projectCandidateSessions(ctx, pid)
+							if len(cands) > 0 {
+								return nil, huma.Error400BadRequest("没有叫「" + toText + "」的在线会话，也不是身份，消息没有送出；本项目可选会话：" + formatCandidateSessions(cands) + "；--to 可填身份 pm（主调度）、aide（主助理）、reviewer（评审）、advisor（顾问）、dev（开发）、lite（轻接入），会话名或会话键（tool:id），用 ks team sessions 看本项目的会话")
+							}
 							return nil, huma.Error400BadRequest("没有叫「" + toText + "」的在线会话，也不是身份，消息没有送出；--to 可填身份 pm（主调度）、aide（主助理）、reviewer（评审）、advisor（顾问）、dev（开发）、lite（轻接入），会话名或会话键（tool:id），用 ks team sessions 看本项目的会话")
 						case 1:
 							if ts != "" && ts != named[0].Key {

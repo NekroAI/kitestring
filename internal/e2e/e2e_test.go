@@ -39,6 +39,7 @@ type env struct {
 	cancel context.CancelFunc
 	store  *store.Store // 直接读写库，用来模拟上线前的旧数据
 	hub    *hub.Hub
+	daemon *daemon.Daemon
 	waitsMu sync.Mutex
 	waits   map[string]*activeTestWait
 }
@@ -77,6 +78,7 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.daemon = d
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
 	done := make(chan struct{})
