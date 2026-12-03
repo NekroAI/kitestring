@@ -1139,7 +1139,7 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, p
           onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(s.key)}
           data-spot-key={s.key}
           className={cx(
-            'grid w-full min-w-0 cursor-pointer overflow-hidden rounded-[14px] text-left transition-[background,box-shadow,opacity,filter] duration-200',
+            'grid w-full min-w-0 cursor-pointer overflow-hidden rounded-[14px] text-left transition-[background,box-shadow] duration-200',
             bar ? 'grid-rows-[minmax(0,1fr)_auto_auto]' : 'grid-rows-[minmax(0,1fr)_auto]',
             quiet ? 'bg-surface/55 ring-1 ring-line ring-inset hover:bg-surface' : 'bg-surface shadow-card hover:bg-hover/40',
             (tone === 'you' || bar) && 'ring-1 ring-reply/30 ring-inset',
@@ -1216,7 +1216,7 @@ export const EndedLane = memo(function EndedLane({ m, now, mode, zoom }: { m: Se
         data-spot-key={m.k}
         onClick={() => open(m.k)}
         onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(m.k)}
-        className={cx('grid w-full min-w-0 cursor-pointer overflow-hidden rounded-[14px] bg-surface/40 text-left ring-1 ring-line ring-inset transition-[background-color,opacity,filter] duration-200 hover:bg-surface', subs.length ? 'grid-rows-[minmax(0,1fr)_auto]' : 'grid-rows-1')}
+        className={cx('grid w-full min-w-0 cursor-pointer overflow-hidden rounded-[14px] bg-surface/40 text-left ring-1 ring-line ring-inset transition-colors duration-200 hover:bg-surface', subs.length ? 'grid-rows-[minmax(0,1fr)_auto]' : 'grid-rows-1')}
       >
         <div className={cx('grid min-h-0 min-w-0', cols[mode])}>
           <div className="flex min-w-0 flex-col justify-center gap-0.5 px-3.5 py-1.5 opacity-80">

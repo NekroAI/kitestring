@@ -463,8 +463,8 @@ export function AskItem(props: Parameters<typeof AskCard>[0] & { swipe?: boolean
     )
   if (!swipe || !actions.length) return <AskCard {...rest} spotKey={props.a.s?.key ?? ''} />
   return (
-    <SwipeRow actions={actions} disabled={!!pend} className="shrink-0" spotKey={props.a.s?.key ?? ''}>
-      <AskCard {...rest} />
+    <SwipeRow actions={actions} disabled={!!pend} className="shrink-0">
+      <AskCard {...rest} spotKey={props.a.s?.key ?? ''} />
       {key && <PendingCover k={key} />}
     </SwipeRow>
   )
@@ -503,7 +503,7 @@ function AskCard({
       onClick={() => onOpen(a.key)}
       data-spot-key={spotKey}
       className={cx(
-        'group grid w-full shrink-0 content-center gap-y-0.5 overflow-hidden rounded-[14px] border bg-surface px-3.5 text-left shadow-card transition-[border,box-shadow,background,opacity,filter] duration-200 hover:border-line-strong hover:shadow-pop',
+        'group grid w-full shrink-0 content-center gap-y-0.5 overflow-hidden rounded-[14px] border bg-surface px-3.5 text-left shadow-card transition-[border,box-shadow,background] duration-200 hover:border-line-strong hover:shadow-pop',
         sr ? 'h-[106px] grid-rows-4' : 'h-[86px] grid-rows-3',
         a.counted ? 'border-reply/25' : 'border-line',
         active && 'border-accent/60 ring-2 ring-accent/25',

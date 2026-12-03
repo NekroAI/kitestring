@@ -180,7 +180,7 @@ export function Team({ sessions }: { sessions: Session[] }) {
   // 空等下线（R-272）：身份还在、等新会话接任，写「已下线」而不是在线状态
   const label = (role: 'pm' | 'aide', x: Session | undefined, st: string) => (x?.offline_at ? t.projects.offlineSeat(role) : role === 'pm' ? t.projects.pm(t.presence[st]) : t.projects.aide(t.presence[st]))
   return (
-    <span className="flex shrink-0 items-center gap-3 text-xs text-fg-3">
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-3">
       {/* 主助理（R-190）：有才显示，和主调度一样每项目一个 */}
       {aide && (
         <span className="flex items-center gap-1.5">

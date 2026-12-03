@@ -25,12 +25,12 @@ import { serverNow, usePlans, useRequirements } from '../api/queries'
 import { useFillHeight } from '../app/pool'
 import { OrphanProcs } from '../app/orphans'
 import { Collapse, Item, List, useSettled } from '../ui/motion'
-import { SpotStyle, useSpotlight } from '../app/spotlight'
+import { SpotLinks, useSpotlight, type SpotTarget } from '../app/spotlight'
 
 // 工作台（R-170，D-228 原型；R-170 返工按真实运行截图改）：一屏驾驶舱，整页不滚动，各栏在区域内滚动。
-//   左「要你处理」：只放固定高度的条目（R-177），点开右侧的审批抽屉处理；没有待办时放「一切正常」概况，栏宽不变（R-211）。
+//   左「待处理」：只放固定高度的条目（R-177），点开右侧的审批抽屉处理；没有待办时放概况，下方接「常驻身份」（R-506），栏宽不变（R-211）。
 //   中「会话」泳道（app/lanes.tsx）：按内容给高度、不拉伸，下面接着最近结束的会话；多个项目同时有活跃会话时按项目分组；
-//   右「风向」：需求进展（R-482，按项目数流转中的需求）、进行中的计划、最近动态（一条竖线）、队伍固定在底部。
+//   右「风向」：需求进展（R-482，按项目数流转中的需求）、进行中的计划、最近动态（一条竖线）。
 // 按容器宽度排版（R-133）；不做等比放大，字号与留白和其它页面同一比例；超宽屏多出来的宽度按内容分给各列。
 // 宽 ≥ 1180 三栏；960～1180 三栏但右栏窄；640～960 右栏收成顶部计划胶囊、需求进展接在「待处理」下面；更窄（手机）分「要你处理 / 在跑 / 风向」页签，整页纵向滚动。
 // 三栏宽度只由容器宽度决定，不随内容变（R-211）；加载时各栏按上次的样子画骨架（ui/shape.tsx），加载完不跳。
@@ -224,13 +224,14 @@ function Held({ k, text, loading }: { k: string; text: string; loading: boolean 
   )
 }
 
-// 没记过形状时的默认骨架：两条待办；时间轴 + 一条在跑 + 一条待命；需求进展 + 计划 + 最近动态 + 队伍
+// 没记过形状时的默认骨架：两条待办 + 常驻身份；时间轴 + 一条在跑 + 一条待命；需求进展 + 计划 + 最近动态
 const askFallback: Shape = [
   { h: 86, card: true },
   { h: 86, card: true },
+  { h: 74, card: true },
 ]
 const laneFallback: Shape = [{ h: 20 }, { h: 110, card: true }, { h: 74, card: true }]
-const sideFallback: Shape = [{ h: 150, card: true }, { h: 92, card: true }, { h: 0, card: true, fill: true }, { h: 74, card: true }]
+const sideFallback: Shape = [{ h: 150, card: true }, { h: 92, card: true }, { h: 0, card: true, fill: true }]
 
 type Tab = 'ask' | 'run' | 'side'
 
@@ -334,11 +335,19 @@ export default function WorkbenchPage() {
   // 首次加载（骨架换成内容）这段时间里的出现不算进场，不播动画；之后各栏的增、删、换位置才用弹簧过渡（R-216）
   const still = !useSettled(!wb.loading && laneReady)
 
-  // 聚光（R-215）：悬停 / Tab 聚焦卡片或泳道时，其余淡出；触屏点开审批抽屉 / 会话抽屉期间保持这组关联
-  const { spot, handlers: spotHandlers } = useSpotlight((openKey ? asks.find((a) => a.key === openKey)?.s?.key : openSession) ?? null)
+  // 事项连线（R-506）：悬停 / Tab 聚焦卡片或泳道时，在关联卡片与泳道间画细线，其余不淡出；触屏点开抽屉期间保持
+  const pinnedSpot = useMemo<SpotTarget | null>(() => {
+    if (openKey) {
+      const s = asks.find((a) => a.key === openKey)?.s?.key
+      return s ? { session: s, ask: openKey } : null
+    }
+    return openSession ? { session: openSession } : null
+  }, [openKey, openSession, asks])
+  const { spot, handlers: spotHandlers } = useSpotlight(pinnedSpot)
 
   // 各栏的骨架按上次加载完的样子画（R-211）；搜索过滤时的样子不记
   const lay = phone ? 'p' : mode
+  const [gridBox, setGridBox] = useState<HTMLDivElement | null>(null)
   const [askBox, setAskBox] = useState<HTMLDivElement | null>(null)
   const [laneBox, setLaneBox] = useState<HTMLDivElement | null>(null)
   const [sideBox, setSideBox] = useState<HTMLElement | null>(null)
@@ -368,25 +377,31 @@ export default function WorkbenchPage() {
       <motion.div layoutScroll ref={setAskBox} className={cx('desk-scroll flex min-h-0 flex-col gap-2', !phone && 'flex-1 overflow-y-auto overscroll-contain p-0.5 pr-1.5')}>
         {wb.loading ? (
           <ShapeSkeleton shape={askShape} />
-        ) : asks.length ? (
-          <List space={8}>
-            {asks.map((a) => (
-              <Item key={a.key} space={8} layout fluid still={still}>
-                <AskItem
-                  a={a}
-                  now={now}
-                  onOpen={openAsk}
-                  active={openKey === a.key}
-                  showProject={multiAsk}
-                />
-              </Item>
-            ))}
-          </List>
         ) : (
-          <AllClear run={run} park={park} now={now} />
+          <>
+            {asks.length ? (
+              <List space={8}>
+                {asks.map((a) => (
+                  <Item key={a.key} space={8} layout fluid still={still}>
+                    <AskItem
+                      a={a}
+                      now={now}
+                      onOpen={openAsk}
+                      active={openKey === a.key}
+                      showProject={multiAsk}
+                    />
+                  </Item>
+                ))}
+              </List>
+            ) : (
+              <AllClear run={run} park={park} now={now} />
+            )}
+            {/* 常驻身份面板从右栏挪到左栏待处理下方（R-506），桌面与手机均接在待处理卡片下面 */}
+            <TeamRail groups={wb.projects} className="mt-1 shrink-0" />
+            {/* 640～960 没有右栏：需求进展接在「待处理」下面，同一栏里滚动（R-482） */}
+            {!rail && !phone && <ProgressRail now={now} className="mt-1 shrink-0" />}
+          </>
         )}
-        {/* 640～960 没有右栏：需求进展接在「待处理」下面，同一栏里滚动（R-482） */}
-        {!rail && !phone && !wb.loading && <ProgressRail now={now} className="mt-1 shrink-0" />}
       </motion.div>
     </section>
   )
@@ -514,7 +529,6 @@ export default function WorkbenchPage() {
           <ProgressRail now={now} className={cx('shrink-0', !phone && 'desk-scroll max-h-[55%] overflow-y-auto')} />
           <PlansRail className={cx('shrink-0', !phone && 'desk-scroll max-h-[30%] overflow-y-auto')} />
           <RecentRail now={now} fill={!phone} className={cx(!phone ? 'min-h-[8rem] flex-1' : 'max-h-[60vh]')} />
-          <TeamRail groups={wb.projects} className="shrink-0" />
         </>
       )}
     </aside>
@@ -528,19 +542,20 @@ export default function WorkbenchPage() {
     </div>
   ) : (
     <div
-      className="grid min-h-0 flex-1"
+      ref={setGridBox}
+      className="relative grid min-h-0 flex-1"
       // 列宽按容器宽度（R-133），不按视口：侧栏展开 / 收起时跟着变
       style={{ gridTemplateColumns: [`minmax(250px,${leftW}px)`, 'minmax(0,1fr)', rail ? `minmax(230px,${rightW}px)` : ''].filter(Boolean).join(' '), columnGap: gaps / (rail ? 2 : 1) }}
     >
       {askPane}
       {lanePane}
       {rail && sidePane}
+      <SpotLinks spot={spot} root={gridBox} askBox={askBox} laneBox={laneBox} />
     </div>
   )
 
   return (
     <div ref={setEl} style={fillH ? { height: fillH } : undefined} className="min-w-0" {...spotHandlers}>
-      <SpotStyle spot={spot} />
       <div style={{ height: fillH }} className={cx('flex min-w-0 flex-col', phone ? 'gap-3' : 'gap-3.5')}>
         {/* 顶栏：标题与件数 · 简报位（背后的风，最多两行）；不放状态图例（R-187） */}
         <div className={cx('grid min-w-0 items-start gap-x-4 gap-y-2.5', phone ? 'grid-cols-1' : 'grid-cols-[auto_minmax(0,1fr)]')}>
