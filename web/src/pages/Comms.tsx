@@ -14,6 +14,9 @@ import { Menu, type MenuItem } from '../ui/overlay'
 import { ToolMark } from '../ui/marks'
 import { RefChip } from '../ui/refmark'
 import { useFillHeight } from '../app/pool'
+import { useParamPage } from '../app/nav'
+import { Panel } from '../ui/overlay'
+import { GroupCard, GroupHead } from '../ui/group'
 import { CommsDrawer, CommsRelayDrawer, PeerChip, commsDeliverTone, commsDotOf, commsStatusDot, relayStatusLabel, relayStatusTone, type CommsMsg, type CommsRcpt, type CommsRelay, type CommsSess } from '../app/CommsDrawer'
 
 // 通讯页（R-249，D-1063 方案 B；R-424 全屏双栏独立滚动与消息详情抽屉）：左栏在线会话，右栏按时间列会话之间的消息和广播、送达状态。只看，不发。
@@ -307,6 +310,36 @@ function SessionItem({ s, multi, now, active, stuck, onClick }: { s: Sess; multi
   )
 }
 
+// SessionLine：手机列表页的一行（R-510）：左边工具色块，中间名字 / 身份与状态，右边时间和收发数；固定 68px，点进对话页
+function SessionLine({ s, multi, now, stuck, onClick }: { s: Sess; multi?: boolean; now: number; stuck: boolean; onClick: () => void }) {
+  const open = s.open ?? []
+  const why = s.waiting && s.waiting_since ? t.comms.waitingOn(s.waiting, duration(s.waiting_since, now)) : s.held ? t.comms.heldOn(s.held) : s.wake_now ? `${t.comms.wakeNow} · ${s.wake_why}` : s.wake_why
+  return (
+    <button type="button" onClick={onClick} className="press flex h-[68px] w-full min-w-0 items-center gap-3 bg-surface px-3.5 text-left active:scale-100">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-sunken">
+        <ToolMark tool={s.tool} size="sm" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate text-[15px] font-semibold text-fg">{s.name || s.title || t.comms.untitled(s.harness)}</span>
+          <span className={cx('shrink-0 rounded-md bg-sunken px-1.5 text-[12px] leading-5', s.role ? 'text-fg-2' : 'text-fg-3')}>{s.role_name}</span>
+          {multi && s.project_name && <span className="min-w-0 truncate text-meta text-fg-3">{s.project_name}</span>}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-meta text-fg-3">
+          <span className={cx('size-1.5 shrink-0 rounded-full', commsStatusDot[s.status])} />
+          <span className="shrink-0">{s.status_label}</span>
+          {open[0] && <span className="shrink-0 font-mono text-[12px]">{open[0].code}</span>}
+          <span className={cx('min-w-0 truncate', s.waiting && stuck && 'text-wait')}>{why}</span>
+        </span>
+      </span>
+      <span className="flex shrink-0 flex-col items-end gap-0.5 text-meta text-fg-3 tabular">
+        <span>{shortDuration(s.last_active_at, now)}</span>
+        {s.waiting > 0 && stuck ? <span className="rounded-full bg-wait px-1.5 text-[12px] leading-[18px] font-semibold text-bg">{s.waiting}</span> : <span className="text-caption">{t.comms.inOut(s.in, s.out)}</span>}
+      </span>
+    </button>
+  )
+}
+
 // 长时间未送达（R-478，D-6576 方案 A）：常驻会话超过 30 分钟未收到别人发的消息，用户能处理——打开会话继续处理，或标「不用送了」。
 // 按「消息 × 卡住的收件方」逐行列出（广播里只列卡住的那几个），一行固定高：左边两行与时间线同一排版，右边两个操作（原则第 3 条）。
 function StuckCard({ list, now, sessions, onPick, onOpen, onOpenSession, isSelected, className }: { className?: string; list: Msg[]; now: number; sessions: Map<string, Sess>; onPick: (k: string) => void; onOpen: (m: Msg) => void; onOpenSession: (k: string) => void; isSelected: (m: Msg) => boolean }) {
@@ -420,7 +453,9 @@ export default function CommsPage() {
   // 通讯跟范围走（R-510）：去掉页内项目切换；全部 / 工作空间范围合并查看多个项目，会话卡片和消息上标出所属项目
   const sc = useScope()
   const multi = sc.scope.kind !== 'project'
-  const session = params.get('session') || ''
+  // 手机两级（R-510）：列表页 → 点进全屏对话页（?chat=会话键，全部会话为 all），浏览器返回键关掉；桌面按会话筛选同一个值
+  const [chat, openChat, closeChat] = useParamPage('chat')
+  const session = params.get('session') || (chat && chat !== 'all' ? chat : '')
   const openMsgCode = params.get('msg') || null
   const openRelayCode = params.get('relay') || null
   const [range, setRange] = usePref<CommsRange>('ks.comms.range', 'today')
@@ -445,7 +480,20 @@ export default function CommsPage() {
       else n.delete(k)
       return n
     })
-  const pickSession = (k: string) => setParam('session', k === session ? '' : k)
+  const pickSession = (k: string) => {
+    if (!desktop) {
+      // 手机：对话页里点会话名换成看那个会话，不再叠一层
+      if (chat) setParams((p) => {
+        const n = new URLSearchParams(p)
+        n.set('chat', k === session ? 'all' : k)
+        n.delete('session')
+        return n
+      }, { replace: true })
+      else openChat(k)
+      return
+    }
+    setParam('session', k === session ? '' : k)
+  }
   const openMsg = (m: Msg) =>
     setParams((p) => {
       const n = new URLSearchParams(p)
@@ -467,8 +515,9 @@ export default function CommsPage() {
       n.set('msg', code)
       return n
     })
-  const closeMsg = () => setParam('msg', '')
-  const closeRelay = () => setParam('relay', '')
+  // 消息 / 接力详情在手机上也是全屏页：关掉时退回打开前那条记录（R-510）
+  const closeMsg = useParamPage('msg')[2]
+  const closeRelay = useParamPage('relay')[2]
 
   // 点导航上的待送达数字进来（?unsent=1）：打开「只看未送达」，参数用完就去掉，之后由按钮自己切换
   const unsentLink = params.get('unsent') === '1'
@@ -556,7 +605,178 @@ export default function CommsPage() {
   ]
   const chipBtn = (on: boolean) => cx('inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', on ? 'border-accent/60 bg-accent-soft text-accent' : 'border-line bg-surface text-fg-2 hover:border-line-strong')
 
+  const filterBar = (
+    <div className={cx('mb-2.5 flex shrink-0 items-center gap-1.5', desktop ? 'flex-wrap' : 'no-scrollbar -mx-4 overflow-x-auto px-4 pb-0.5')}>
+      <Segmented size="sm" value={kind} onChange={setKind} options={(['all', 'action', 'fyi', 'cast', 'relay'] as const).map((v) => ({ value: v, label: t.comms.kind[v] }))} />
+      <Menu align="start" trigger={<button className={chipBtn(!!role)}>{role ? (role === 'none' ? t.comms.noRole : t.role[role]) : t.comms.role}<ChevronDown className="size-3.5" /></button>} items={roleItems} />
+      <Menu align="start" width="min-w-[260px] max-w-[360px]" trigger={<button className={chipBtn(!!req)}>{req || t.comms.req}<ChevronDown className="size-3.5" /></button>} items={reqItems} />
+      <button type="button" onClick={() => setOnlyUnsent(!onlyUnsent)} aria-pressed={onlyUnsent} className={chipBtn(onlyUnsent)}>
+        {t.comms.onlyUnsent}
+      </button>
+      {session && desktop && (
+        <span className={cx(chipBtn(true), 'max-w-[14rem]')}>
+          <span className="truncate">{sessName}</span>
+          <button type="button" aria-label={t.comms.clear} onClick={() => setParam('session', '')} className="-mr-1 rounded p-0.5 hover:bg-accent/10">
+            <X className="size-3.5" />
+          </button>
+        </span>
+      )}
+      <span className={cx('flex items-center gap-1.5', desktop ? 'ml-auto flex-wrap' : 'shrink-0')}>
+        <button type="button" onClick={() => setShowSys(!showSys)} aria-pressed={showSys} className={chipBtn(showSys)}>
+          <BellOff className={cx('size-3.5', showSys && 'hidden')} />
+          {t.comms.sys(sysCount)}
+        </button>
+        <span className="relative w-36">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.comms.search} aria-label={t.comms.search} className="h-8 pl-8 text-[13px] sm:h-8" />
+        </span>
+      </span>
+    </div>
+  )
+  const feed = (
+    <div data-comms-feed="" className={cx('min-w-0', fillH && 'min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-1')}>
+      {/* 长时间未送达：用户能处理的置顶（R-478）；手机上放到页首，见上方 */}
+      {desktop && stuckCard}
+
+      {/* 送达队列：待送达、攒着只是排队，不需要处理，灰色小标题；无法送达默认收起在最底下（R-478） */}
+      {(waiting.length > 0 || (held.length > 0 && !onlyUnsent) || offline.length > 0) && (
+        <Card data-comms-queue="" className="mb-3 overflow-hidden p-0 max-lg:rounded-card max-lg:border-0 max-lg:shadow-sh1">
+          {waiting.length > 0 && (
+            <>
+              <QueueHead dot="border border-wait" label={t.comms.waiting} n={waiting.length} hint={t.comms.waitingHint} />
+              {waiting.map((m) => (
+                <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
+              ))}
+            </>
+          )}
+          {held.length > 0 && !onlyUnsent && (
+            <>
+              <QueueHead dot="border border-fg-3" label={t.comms.held} n={held.length} hint={t.comms.heldHint} />
+              {held.map((m) => (
+                <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
+              ))}
+            </>
+          )}
+          {offline.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setOffOpen(!offOpen)}
+                aria-expanded={offOpen}
+                className={cx('flex h-9 w-full min-w-0 items-center gap-2 px-3 text-left text-[12.5px] transition-colors hover:bg-hover/55 sm:px-4', offOpen ? 'border-b border-line/70 bg-sunken/45' : '')}
+              >
+                <ChevronRight className={cx('size-3.5 shrink-0 text-fg-3 transition-transform', offOpen && 'rotate-90')} />
+                <span className="shrink-0 font-medium text-fg-2">{t.comms.offline}</span>
+                <span className="shrink-0 text-fg-3 tabular">{offline.length}</span>
+                <span className="min-w-0 truncate text-fg-3">{t.comms.offlineHint}</span>
+              </button>
+              {offOpen && (
+                <div className="lg:max-h-[348px] lg:overflow-y-auto">
+                  {offline.map((m) => (
+                    <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} muted />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+      )}
+
+      <Card className="overflow-hidden p-0 max-lg:rounded-card max-lg:border-0 max-lg:shadow-sh1">
+        <div className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[13px]">
+          <span className="font-semibold text-fg">{t.comms.rangeHead[range]}</span>
+          <span className="text-fg-3">{t.comms.listHead(scoped.length - sysCount + shownRelays.length, sysCount, showSys)}</span>
+          {filtered && (
+            <Button size="sm" variant="ghost" className="ml-auto h-7" onClick={clear}>
+              {t.comms.clear}
+            </Button>
+          )}
+        </div>
+        {!d ? (
+          <div className="space-y-2 p-4">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-10" />
+            ))}
+          </div>
+        ) : timeline.length === 0 ? (
+          <div className="px-4 py-10 text-center text-sm text-fg-3">{filtered || sysCount ? t.comms.emptyFiltered : t.comms.empty}</div>
+        ) : (
+          timeline.map((item) =>
+            item.kind === 'relay' ? (
+              <RelayRow
+                key={item.key}
+                r={item.relay}
+                now={now}
+                sessions={sessions}
+                onPick={pickSession}
+                onOpen={openRelay}
+                selected={openRelayCode === item.relay.code}
+              />
+            ) : (
+              <Row key={item.key} m={item.msg} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(item.msg)} />
+            ),
+          )
+        )}
+        {d?.truncated && <div className="border-t border-line px-4 py-2 text-xs text-fg-3">{t.comms.truncated}</div>}
+      </Card>
+    </div>
+  )
+
   if (projects.isSuccess && projList.length === 0) return <PageHeader title={t.comms.title} subtitle={t.comms.noProject} />
+
+  const chatName = chat === 'all' || !chat ? t.comms.allSessions : sessName
+  const chatSess = session ? sessions.get(session) : undefined
+  const chatPage = (
+    <Panel open={!!chat} onClose={closeChat} title={chatName} subtitle={chatSess ? [chatSess.role_name, chatSess.status_label, t.comms.inOut(chatSess.in, chatSess.out)].filter(Boolean).join(t.common.sep) : d ? t.comms.allHint(d.today, d.today_broadcasts) : undefined}>
+      {filterBar}
+      {feed}
+    </Panel>
+  )
+
+  // 手机（R-510）：列表页只放会话，点进去是全屏对话页；长时间未送达放在页首，进来先看到能处理的事
+  if (!desktop)
+    return (
+      <div className="min-w-0">
+        <div className="mb-4 flex min-w-0 items-center gap-3">
+          <h1 className="shrink-0 font-display text-h-page text-fg">{t.comms.title}</h1>
+          <span className="flex-1" />
+          <Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />
+        </div>
+        {stuckCard}
+        {comms.isError ? (
+          <ErrorState error={comms.error} onRetry={() => comms.refetch()} />
+        ) : (
+          <section>
+            <GroupHead
+              right={
+                <button type="button" onClick={() => setEnded(!ended)} aria-pressed={ended} className={cx('tap shrink-0 text-meta', ended ? 'font-semibold text-accent' : 'text-fg-3')}>
+                  {t.comms.withEnded}
+                </button>
+              }
+            >
+              <span className="font-semibold text-fg-2">{t.comms.sessions}</span>
+              <span className="truncate">{d ? t.comms.sessionsHint(live.length, standby) : ''}</span>
+            </GroupHead>
+            <GroupCard className="mt-1.5" inset={62}>
+              <button type="button" onClick={() => openChat('all')} className="press flex h-[52px] w-full items-center gap-3 bg-surface px-3.5 text-left active:scale-100">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent">
+                  <Radio className="size-[18px]" />
+                </span>
+                <span className="text-[15px] font-semibold text-fg">{t.comms.allSessions}</span>
+                <span className="ml-auto truncate text-meta text-fg-3">{d ? t.comms.allHint(d.today, d.today_broadcasts) : ''}</span>
+                <ChevronRight className="size-4 shrink-0 text-fg-3" />
+              </button>
+              {!d
+                ? [0, 1, 2].map((i) => <Skeleton key={i} className="h-[68px] rounded-none" />)
+                : (d.sessions ?? []).map((s) => <SessionLine key={s.key} s={s} multi={multi} now={now} stuck={stuckTo.has(s.key)} onClick={() => openChat(s.key)} />)}
+            </GroupCard>
+          </section>
+        )}
+        {chatPage}
+        <CommsDrawer code={openMsgCode} initial={selectedInitial} localAll={localAll} sessions={sessions} now={now} onClose={closeMsg} onSelect={selectMsgCode} onPickSession={pickSession} />
+        <CommsRelayDrawer code={openRelayCode} initial={selectedRelayInitial} sessions={sessions} now={now} onClose={closeRelay} onPickSession={pickSession} />
+      </div>
+    )
 
   return (
     <div className="min-w-0">
@@ -606,119 +826,8 @@ t.comms.subtitle
 
           {/* 右栏：消息流（桌面端筛选栏固定、消息区内部独立滚动） */}
           <section className={cx('flex min-w-0 flex-col', fillH && 'min-h-0 overflow-hidden')}>
-            <div className="mb-2.5 flex shrink-0 flex-wrap items-center gap-1.5">
-              <Segmented size="sm" value={kind} onChange={setKind} options={(['all', 'action', 'fyi', 'cast', 'relay'] as const).map((v) => ({ value: v, label: t.comms.kind[v] }))} />
-              <Menu align="start" trigger={<button className={chipBtn(!!role)}>{role ? (role === 'none' ? t.comms.noRole : t.role[role]) : t.comms.role}<ChevronDown className="size-3.5" /></button>} items={roleItems} />
-              <Menu align="start" width="min-w-[260px] max-w-[360px]" trigger={<button className={chipBtn(!!req)}>{req || t.comms.req}<ChevronDown className="size-3.5" /></button>} items={reqItems} />
-              <button type="button" onClick={() => setOnlyUnsent(!onlyUnsent)} aria-pressed={onlyUnsent} className={chipBtn(onlyUnsent)}>
-                {t.comms.onlyUnsent}
-              </button>
-              {session && (
-                <span className={cx(chipBtn(true), 'max-w-[14rem]')}>
-                  <span className="truncate">{sessName}</span>
-                  <button type="button" aria-label={t.comms.clear} onClick={() => setParam('session', '')} className="-mr-1 rounded p-0.5 hover:bg-accent/10">
-                    <X className="size-3.5" />
-                  </button>
-                </span>
-              )}
-              <span className="ml-auto flex flex-wrap items-center gap-1.5">
-                <button type="button" onClick={() => setShowSys(!showSys)} aria-pressed={showSys} className={chipBtn(showSys)}>
-                  <BellOff className={cx('size-3.5', showSys && 'hidden')} />
-                  {t.comms.sys(sysCount)}
-                </button>
-                <span className="relative w-36">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" />
-                  <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.comms.search} aria-label={t.comms.search} className="h-8 pl-8 text-[13px] sm:h-8" />
-                </span>
-              </span>
-            </div>
-
-            <div data-comms-feed="" className={cx('min-w-0', fillH && 'min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-1')}>
-              {/* 长时间未送达：用户能处理的置顶（R-478）；手机上放到页首，见上方 */}
-              {desktop && stuckCard}
-
-              {/* 送达队列：待送达、攒着只是排队，不需要处理，灰色小标题；无法送达默认收起在最底下（R-478） */}
-              {(waiting.length > 0 || (held.length > 0 && !onlyUnsent) || offline.length > 0) && (
-                <Card data-comms-queue="" className="mb-3 overflow-hidden p-0">
-                  {waiting.length > 0 && (
-                    <>
-                      <QueueHead dot="border border-wait" label={t.comms.waiting} n={waiting.length} hint={t.comms.waitingHint} />
-                      {waiting.map((m) => (
-                        <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
-                      ))}
-                    </>
-                  )}
-                  {held.length > 0 && !onlyUnsent && (
-                    <>
-                      <QueueHead dot="border border-fg-3" label={t.comms.held} n={held.length} hint={t.comms.heldHint} />
-                      {held.map((m) => (
-                        <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
-                      ))}
-                    </>
-                  )}
-                  {offline.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setOffOpen(!offOpen)}
-                        aria-expanded={offOpen}
-                        className={cx('flex h-9 w-full min-w-0 items-center gap-2 px-3 text-left text-[12.5px] transition-colors hover:bg-hover/55 sm:px-4', offOpen ? 'border-b border-line/70 bg-sunken/45' : '')}
-                      >
-                        <ChevronRight className={cx('size-3.5 shrink-0 text-fg-3 transition-transform', offOpen && 'rotate-90')} />
-                        <span className="shrink-0 font-medium text-fg-2">{t.comms.offline}</span>
-                        <span className="shrink-0 text-fg-3 tabular">{offline.length}</span>
-                        <span className="min-w-0 truncate text-fg-3">{t.comms.offlineHint}</span>
-                      </button>
-                      {offOpen && (
-                        <div className="lg:max-h-[348px] lg:overflow-y-auto">
-                          {offline.map((m) => (
-                            <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} muted />
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </Card>
-              )}
-
-              <Card className="overflow-hidden p-0">
-                <div className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[13px]">
-                  <span className="font-semibold text-fg">{t.comms.rangeHead[range]}</span>
-                  <span className="text-fg-3">{t.comms.listHead(scoped.length - sysCount + shownRelays.length, sysCount, showSys)}</span>
-                  {filtered && (
-                    <Button size="sm" variant="ghost" className="ml-auto h-7" onClick={clear}>
-                      {t.comms.clear}
-                    </Button>
-                  )}
-                </div>
-                {!d ? (
-                  <div className="space-y-2 p-4">
-                    {[0, 1, 2, 3].map((i) => (
-                      <Skeleton key={i} className="h-10" />
-                    ))}
-                  </div>
-                ) : timeline.length === 0 ? (
-                  <div className="px-4 py-10 text-center text-sm text-fg-3">{filtered || sysCount ? t.comms.emptyFiltered : t.comms.empty}</div>
-                ) : (
-                  timeline.map((item) =>
-                    item.kind === 'relay' ? (
-                      <RelayRow
-                        key={item.key}
-                        r={item.relay}
-                        now={now}
-                        sessions={sessions}
-                        onPick={pickSession}
-                        onOpen={openRelay}
-                        selected={openRelayCode === item.relay.code}
-                      />
-                    ) : (
-                      <Row key={item.key} m={item.msg} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(item.msg)} />
-                    ),
-                  )
-                )}
-                {d?.truncated && <div className="border-t border-line px-4 py-2 text-xs text-fg-3">{t.comms.truncated}</div>}
-              </Card>
-            </div>
+            {filterBar}
+            {feed}
           </section>
         </div>
       )}
