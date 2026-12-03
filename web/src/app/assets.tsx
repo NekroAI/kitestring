@@ -2,19 +2,19 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import { useSearchParams } from 'react-router'
 import { useScope } from './scope'
 import { useQueryClient } from '@tanstack/react-query'
-import { AudioLines, Box as BoxIcon, Type, Check, ChevronDown, ChevronLeft, Columns2, Image as ImageIcon, Images, Layers, ListChecks, Maximize2, Search, SplitSquareHorizontal, X } from 'lucide-react'
+import { AudioLines, Box as BoxIcon, Type, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Image as ImageIcon, Images, Layers, ListChecks, Maximize2, Search, SplitSquareHorizontal, X } from 'lucide-react'
 import { api, unwrap } from '../api/client'
-import { useAsset, useAssets, useProjects } from '../api/queries'
+import { useAsset, useAssetCatNames, useAssets, useProjects } from '../api/queries'
 import { t } from '../i18n'
 import { toast } from 'sonner'
-import { copyText, cx, relTime, useDesktop, useMedia, useNow } from '../lib/util'
-import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, projectsOf, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable } from '../lib/assets'
+import { copyText, cx, relTime, useDesktop, useMedia, useNow, usePref } from '../lib/util'
+import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable } from '../lib/assets'
 import { Badge, Button, Card, Empty, ErrorState, Input, Segmented, Skeleton, Tip } from '../ui/base'
 import { Menu, Panel } from '../ui/overlay'
 import { fileUrl, Lightbox, ThumbImg, Thumbs, type ViewShot } from '../ui/attach'
 import { ReviewBar, ReviewHistory, ReviewNav } from './assetReview'
 import { AssetLinks, DeleteAsset } from './assetLinks'
-import { DirBrowser, SortMenu, useAssetSort, dirParams, sectionDir, sectionLabel, sectionHint, KeyHint, useBrowse, type Browse } from './assetDir'
+import { browseAssets, CountPills, DirBrowser, SortMenu, useAssetSort, dirParams, sectionDir, sectionLabel, sectionHint, KeyHint, useBrowse, type Browse } from './assetDir'
 import { KeyCaps } from './command'
 import { useFillHeight } from './pool'
 import { AnimBar, FrameCtx, type FrameCtxValue, type FrameMark } from './animBar'
@@ -81,48 +81,89 @@ export function AssetsPage() {
   const desktop = useDesktop()
   const { params, set } = useAssetParams()
   const all = useMemo(() => (list.data?.assets ?? []) as AssetLite[], [list.data])
-  // 资源库跟范围走（R-510）：单项目范围固定为该项目；全部 / 工作空间范围只在范围内的项目里切换。
-  // 素材的类别表、批次按项目定，多项目合并成一面墙还要定怎么分组，先保留范围内的项目切换（见 R510-NOTES.md）
+  // 资源库跟范围走（R-510）：单项目范围固定为该项目。全部 / 工作空间范围默认按项目分段合并查看（D-7455），
+  // 每段用该项目自己的类别和批次；?p= 指定项目时（点段里的类别、「单独查看」）进到这个项目的目录，和单项目范围一样浏览。
   const sc = useScope()
-  const projIds = useMemo(() => projectsOf(all).filter((id) => sc.inScope(id)), [all, sc])
-  const project = sc.projectId ?? (projIds.includes(params.get('p') ?? '') ? params.get('p')! : (projIds[0] ?? ''))
+  const projOrder = useMemo(() => (projects.data?.projects ?? []).map((p) => p.id), [projects.data])
+  const segs = useMemo(() => (sc.projectId ? [] : projectSegments(all, projOrder, sc.inScope)), [all, projOrder, sc])
+  const segIds = segs.map((x) => x.project)
+  const pick = params.get('p') ?? ''
+  const project = sc.projectId ?? (segIds.includes(pick) ? pick : '')
+  const merged = !sc.projectId && !project && segs.length > 0
+  const catNames = useAssetCatNames(merged ? segIds : project ? [project] : [])
+  // 各项目的类别名还没取到时先用合在一起的那份（同名类别可能取了别的项目的中文名，取到后就换掉）
+  const namesOf = (p: string) => catNames[p] ?? list.data?.categoryNames
   const batch = params.get('b') ?? ''
   const status = params.get('st') ?? ''
   const ftype = params.get('ft') ?? ''
+  const q = params.get('q') ?? ''
   const facets = useMemo(() => facetsOf(all, project), [all, project])
   const [sort, setSort] = useAssetSort()
-  const b = useBrowse(all, project, params, sort, list.data?.categoryNames)
-  const tiles = b.tiles
+  const b = useBrowse(all, project, params, sort, namesOf(project))
+  // 分段：批次不在页头筛（各项目的批次不同，段里照样按「按批次（旧）」分组）；状态、文件类型、关键字、排序对每段都生效
+  const [folded, setFolded] = usePref<string[]>('ks.assets.folded', [])
+  const segBrowse = useMemo(
+    () => (merged ? segs.map((x) => ({ ...x, b: browseAssets(all, x.project, { batch: '', status, ftype, q }, ROOT_DIR, sort, catNames[x.project] ?? list.data?.categoryNames) })) : []),
+    [merged, segs, all, status, ftype, q, sort, catNames, list.data?.categoryNames],
+  )
+  const segFileTypes = useMemo(() => (merged ? naturalSort(new Set(all.filter((a) => segIds.includes(a.project_id)).flatMap(fileTypesOf))) : []), [merged, all, segIds.join()]) // eslint-disable-line react-hooks/exhaustive-deps
+  const segCounts = useMemo(() => {
+    const c: Record<string, number> = {}
+    for (const x of segBrowse) for (const [k, n] of Object.entries(x.b.counts)) c[k] = (c[k] ?? 0) + n
+    return c
+  }, [segBrowse])
+  // 审片队列：分段时排全部段（收起的段也算，和待审数一致）；多选的顺序只算展开的段
+  const tiles = merged ? segBrowse.flatMap((x) => x.b.tiles) : b.tiles
   const nameOf = (id: string) => (projects.data?.projects ?? []).find((p) => p.id === id)?.name ?? id
   const review = useReviewMode(all, tiles, params.get('rv') === '1', params.get('asset'), set)
   const pendingN = reviewQueue(tiles).length
   // 桌面上审片是全宽的舞台（R-366，D-1713 方案 B）；手机上仍是底部抽屉里逐个翻
   const stage = review.on && desktop
   // 宽屏（R-396）：详情在右侧分栏里看，不弹抽屉；审片仍是全宽的舞台
-  const split = useSplit()
+  // 分段时没有左侧目录，详情照常在抽屉里看
+  const split = useSplit() && !merged
   const go = (d: AssetDir) => set(dirParams(d))
   const open = all.find((a) => a.code === params.get('asset'))
   const reset = { q: null, b: null, c: null, sub: null, old: null, ob: null, ft: null, st: null, asset: null, cmp: null }
   // 多选（R-393）：墙上的顺序用于 Shift 连选和「全选」；换项目时退出多选
-  const order = useMemo(() => b.sections.flatMap((s) => tileCodes(s.tiles)), [b.sections])
+  const order = useMemo(
+    () => (merged ? segBrowse.filter((x) => !folded.includes(x.project)).flatMap((x) => x.b.sections.flatMap((s) => tileCodes(s.tiles))) : b.sections.flatMap((s) => tileCodes(s.tiles))),
+    [merged, segBrowse, folded, b.sections],
+  )
   const ws = useWallSelect(order)
   const exitSelect = ws.exit
-  useEffect(() => exitSelect(), [project]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => exitSelect(), [project, merged]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 lg:mb-5">
         <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.asset.title}</h1>
-        {!sc.projectId && projIds.length > 0 && (
+        {!sc.projectId && segs.length > 0 && (
           <Menu
             align="start"
             trigger={
               <Button size="sm" variant="ghost" className="flex-row-reverse text-fg-2" icon={<ChevronDown className="size-4" />}>
-                {nameOf(project)}
+                {project ? nameOf(project) : t.asset.byProject}
               </Button>
             }
-            items={projIds.map((p) => ({ label: nameOf(p), checked: p === project, onSelect: () => set({ ...reset, p }) }))}
+            items={[
+              { label: t.asset.byProject, checked: !project, onSelect: () => set({ ...reset, p: null }) },
+              ...segIds.map((p) => ({ label: nameOf(p), checked: p === project, onSelect: () => set({ ...reset, p }) })),
+            ]}
           />
+        )}
+        {merged && (
+          <div className="flex flex-wrap items-center gap-2 max-lg:order-last max-lg:w-full lg:ml-2">
+            <Segmented
+              size="sm"
+              value={status || 'all'}
+              onChange={(v) => set({ st: v === 'all' ? null : v })}
+              options={[{ value: 'all', label: t.asset.all }, ...(list.data?.statuses ?? []).map((s) => ({ value: s, label: t.asset.status[s] ?? s, count: segCounts[s] ?? 0 }))]}
+            />
+            <FacetMenu label={t.asset.fileType} allLabel={t.asset.allFileTypes} value={ftype} options={segFileTypes} onChange={(v) => set({ ft: v || null })} />
+            <AssetSearch value={q} onChange={(v) => set({ q: v.trim() || null })} />
+            <SortMenu value={sort} onChange={setSort} />
+          </div>
         )}
         {project && (
           <div className="flex flex-wrap items-center gap-2 max-lg:order-last max-lg:w-full lg:ml-2">
@@ -139,14 +180,14 @@ export function AssetsPage() {
           </div>
         )}
         <span className="flex-1" />
-        {project && (
+        {(project || merged) && (
           <div className="flex flex-wrap items-center gap-1">
             <UndoLastBatch />
-            <ReviewerMenu project={project} />
+            {project && <ReviewerMenu project={project} />}
             <SelectButton on={ws.api.on} onClick={ws.api.on ? ws.exit : ws.start} />
           </div>
         )}
-        {project && (
+        {(project || merged) && (
           <Tip content={pendingN ? t.asset.review.modeTip(pendingN) : t.asset.review.noQueue}>
             <span>
               <Button size="sm" variant={pendingN ? 'primary' : 'secondary'} disabled={!pendingN} icon={<ListChecks className="size-4" />} onClick={review.start} data-review-start="">
@@ -166,6 +207,23 @@ export function AssetsPage() {
         </WallGrid>
       ) : list.isError ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
+      ) : merged ? (
+        <ProjectWalls
+          segs={segBrowse}
+          filtered={!!(status || ftype || q.trim())}
+          folded={folded}
+          onFold={(p) => setFolded(folded.includes(p) ? folded.filter((x) => x !== p) : [...folded, p])}
+          nameOf={nameOf}
+          enter={(p, d) => set({ ...reset, ...(d ? dirParams(d) : {}), p, st: status || null, ft: ftype || null, q: q || null })}
+          onClear={() => set(reset)}
+          ws={ws}
+          all={all}
+          order={order}
+          active={params.get('asset')}
+          activeGroup={params.get('cmp')}
+          onOpen={(code) => set({ asset: code, cmp: null })}
+          onGroup={(k) => set({ cmp: k, asset: null })}
+        />
       ) : !project ? (
         <Card>
           <Empty icon={<Images />} title={t.asset.empty}>
@@ -205,6 +263,70 @@ export function AssetsPage() {
       <AssetDrawer code={stage || split ? null : params.get('asset')} review={review.on ? review : undefined} onClose={() => set({ asset: null, rv: null })} />
       <CompareDrawer gkey={params.get('cmp')} all={all} onClose={() => set({ cmp: null })} onOpen={(code) => set({ asset: code, cmp: null })} />
     </>
+  )
+}
+
+// ProjectWalls（R-510，D-7455）：全部 / 工作空间范围按项目分段合并查看。段标题写项目名、件数和待审 / 返工数，可收起（记在本机）；
+// 段里是这个项目全部素材这一层的图片墙（按它自己的类别分组，旧条目按批次），点组名或「单独查看」进到这个项目的目录。
+type SegBrowse = ProjectSegment & { b: Browse }
+function ProjectWalls({ segs, filtered, folded, onFold, nameOf, enter, onClear, ws, all, order, ...wall }: WallProps & {
+  segs: SegBrowse[]
+  filtered: boolean
+  folded: string[]
+  onFold: (project: string) => void
+  nameOf: (project: string) => string
+  enter: (project: string, d?: AssetDir) => void
+  onClear: () => void
+  ws: ReturnType<typeof useWallSelect>
+  all: AssetLite[]
+  order: string[]
+}) {
+  const shown = segs.filter((x) => segmentShown(x.b.tiles.length, filtered))
+  if (!shown.length)
+    return (
+      <Card>
+        <Empty
+          icon={<Images />}
+          title={t.asset.noMatch}
+          action={
+            <Button size="sm" onClick={onClear}>
+              {t.asset.clearFilter}
+            </Button>
+          }
+        />
+      </Card>
+    )
+  return (
+    <SelectCtx.Provider value={ws.api}>
+      <div className="grid gap-7">
+        {shown.map((x) => {
+          const closed = folded.includes(x.project)
+          const name = nameOf(x.project)
+          return (
+            <section key={x.project} data-asset-project={x.project}>
+              <h2 className="mb-3 flex items-center gap-2">
+                <button
+                  className="flex min-w-0 items-center gap-1.5 text-[15px] font-semibold text-fg hover:text-accent"
+                  onClick={() => onFold(x.project)}
+                  aria-expanded={!closed}
+                  aria-label={closed ? t.asset.unfoldProject(name) : t.asset.foldProject(name)}
+                >
+                  <ChevronRight className={cx('size-4 shrink-0 text-fg-3 transition-transform', !closed && 'rotate-90')} />
+                  <span className="truncate">{name}</span>
+                </button>
+                <CountPills c={x.count} />
+                <span className="h-px flex-1 bg-line" />
+                <Button size="sm" variant="ghost" onClick={() => enter(x.project)}>
+                  {t.asset.openProject}
+                </Button>
+              </h2>
+              {!closed && <SectionWall b={x.b} go={(d) => enter(x.project, d)} {...wall} />}
+            </section>
+          )
+        })}
+      </div>
+      {ws.api.on && <BatchBar sel={ws.sel} list={all} total={order.length} onAll={ws.all} onClear={ws.clear} onExit={ws.exit} />}
+    </SelectCtx.Provider>
   )
 }
 

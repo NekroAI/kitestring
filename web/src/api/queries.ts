@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { CatNames } from '../lib/assets'
 import { api, unwrap, type Decision, type Plan, type Requirement, type Schemas, type Session } from './client'
@@ -334,6 +334,21 @@ export function useAssets() {
     select: (d) => ({ assets: (d.assets ?? []).map((a) => ({ ...a, latest: a.latest ? normVersion(a.latest) : undefined })), statuses: d.statuses ?? [], categoryNames: (d.facets?.category_names ?? {}) as CatNames }),
   })
 }
+
+// useAssetCatNames（R-510）：各项目自己的类别 / 细类中文名。不带项目的列表里 category_names 是全部项目合在一起的
+// （同名类别取先读到的那个项目的），资源库按项目分段和单项目浏览都按项目各取一份；只要分面，limit=1 不拉素材。
+export function useAssetCatNames(projects: string[]): Record<string, CatNames | undefined> {
+  return useQueries({
+    queries: projects.map((p) => ({
+      queryKey: ['assets', 'names', p],
+      queryFn: () => unwrap(api.GET('/api/assets', { params: { query: { project_id: p, limit: 1 } } })),
+      select: (d: Schemas['AssetListView']) => ({ p, names: (d.facets?.category_names ?? {}) as CatNames }),
+    })),
+    combine: catNamesOf,
+  })
+}
+// combine 放在模块里保持同一个引用，结果只在某个项目的数据变了才重算
+const catNamesOf = (rs: { data?: { p: string; names: CatNames } }[]): Record<string, CatNames | undefined> => Object.fromEntries(rs.flatMap((r) => (r.data ? [[r.data.p, r.data.names]] : [])))
 
 // useAssetReviewers（R-393）：授权了批量审素材的会话键（ks asset review，默认没有）。授权变化时 Hub 推送 sessions。
 export function useAssetReviewers() {

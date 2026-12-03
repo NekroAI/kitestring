@@ -283,6 +283,11 @@ export const zh = {
     status: { wip: '制作中', pending: '待审', approved: '通过', rework: '返工' } as Record<string, string>,
     empty: '暂无素材',
     emptyHint: '会话推送素材后，会按项目显示在这里。',
+    // 全部 / 工作空间范围按项目分段（R-510）：每段是一个项目，用它自己的类别和批次；可收起，「单独查看」进到这个项目的目录
+    byProject: '按项目分段',
+    openProject: '单独查看',
+    foldProject: (name: string) => `收起「${name}」`,
+    unfoldProject: (name: string) => `展开「${name}」`,
     noMatch: '没有符合条件的素材',
     clearFilter: '清除筛选',
     candidates: (labels: string[]) => `候选 ${labels.join(' / ')}`,

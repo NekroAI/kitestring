@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { sortAssets, parseSort, displayNameOf, titleOf, subIdOf, matchesQuery, assetName, familyId, variantFamily, variantLabel, variantsOf, dirCount, dirTree, inDir, ROOT_DIR, subtypeOf, variantCount, wallSections, batchesOf, metaRows, variantNames, viewGroups, canReview, candidateLabel, comparePair, pendingStatus, recipientOf, stepQueue, coverOf, wallCover, needsAutoThumb, reviewProgress, facetsOf, fileTypeOf, fileTypesOf, fileTagsOf, mediaKindOf, uniqTags, defaultView, detailViews, audioOf, fontOf, isSvg, FONT_SIZES, isDeclared, waveBars, splitWidth, splitWidthCss, SPLIT_MIN, filterAssets, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, naturalSort, nextInQueue, overBudget, projectsOf, reviewQueue, wallTiles, type AssetLite, type FileLite, metaView } from './assets.ts'
+import { sortAssets, parseSort, displayNameOf, titleOf, subIdOf, matchesQuery, assetName, familyId, variantFamily, variantLabel, variantsOf, dirCount, dirTree, inDir, ROOT_DIR, subtypeOf, variantCount, wallSections, batchesOf, metaRows, variantNames, viewGroups, canReview, candidateLabel, comparePair, pendingStatus, recipientOf, stepQueue, coverOf, wallCover, needsAutoThumb, reviewProgress, facetsOf, fileTypeOf, fileTypesOf, fileTagsOf, mediaKindOf, uniqTags, defaultView, detailViews, audioOf, fontOf, isSvg, FONT_SIZES, isDeclared, waveBars, splitWidth, splitWidthCss, SPLIT_MIN, filterAssets, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, naturalSort, nextInQueue, overBudget, projectsOf, projectSegments, segmentShown, reviewQueue, wallTiles, type AssetLite, type FileLite, metaView } from './assets.ts'
 
 const png = (name: string): FileLite => ({ id: name, name, mime: 'image/png', size: 1 })
 const glb = (name: string): FileLite => ({ id: name, name, mime: 'model/gltf-binary', size: 1 })
@@ -465,4 +465,31 @@ test('类别中文名：目录树带名字并按显示名排，没写的照旧�
   const a = list[0]
   assert.ok(matchesQuery(a, '道具', names) && matchesQuery(a, '箱子', names))
   assert.ok(!matchesQuery(list[2], '道具', names) && !matchesQuery(a, '道具'))
+})
+
+test('按项目分段：按给定项目顺序，范围外和没有素材的项目不出段，不在顺序里的排在后面（R-510）', () => {
+  const list = [
+    mk({ key: 'a', project_id: 'p1', status: 'pending' }),
+    mk({ key: 'b', project_id: 'p2', status: 'approved' }),
+    mk({ key: 'c', project_id: 'p3', status: 'rework' }),
+    mk({ key: 'd', project_id: 'p4', updated_at: '2026-11-20T00:00:00Z' }),
+    mk({ key: 'e', project_id: 'p1', status: 'rework' }),
+  ]
+  const segs = projectSegments(list, ['p2', 'p9', 'p1'], (p) => p !== 'p3')
+  assert.deepEqual(
+    segs.map((s) => s.project),
+    ['p2', 'p1', 'p4'],
+  )
+  assert.deepEqual(segs[1].count, { total: 2, pending: 1, rework: 1 })
+})
+
+test('按项目分段：变体不另算一件，待审、返工连变体一起算（R-510）', () => {
+  const list = [mk({ key: 'x', uid: 'core:a.x', project_id: 'p1', status: 'approved' }), mk({ key: 'x@d', uid: 'core:a.x@d', project_id: 'p1', status: 'pending', parent: { id: 'idx', code: 'A-1', uid: 'core:a.x', key: 'x', status: 'approved' } })]
+  assert.deepEqual(projectSegments(list, ['p1'], () => true)[0].count, { total: 1, pending: 1, rework: 0 })
+})
+
+test('分段筛选后没有素材就不显示，没筛选时照常显示（R-510）', () => {
+  assert.equal(segmentShown(0, true), false)
+  assert.equal(segmentShown(0, false), true)
+  assert.equal(segmentShown(3, true), true)
 })

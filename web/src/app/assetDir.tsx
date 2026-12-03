@@ -89,20 +89,29 @@ export function useBrowse(all: AssetLite[], project: string, p: URLSearchParams,
   const q = p.get('q') ?? ''
   const dir = dirFromParams(p)
   const key = JSON.stringify(dir)
-  return useMemo(() => {
-    const scoped = filterAssets(all, { project, batch, category: '', status: '', ftype, q }, names)
-    const tree = dirTree(scoped, names)
-    const here = scoped.filter((a) => inDir(a, dir))
-    const counts: Record<string, number> = {}
-    for (const a of here) counts[a.status] = (counts[a.status] ?? 0) + 1
-    const shown = status ? here.filter((a) => a.status === status) : here
-    const sections: Section[] = wallSections(shown, dir, sort, names).map((s) => ({ ...s, tiles: wallTiles(s.assets, !dir.asset) }))
-    // 变体层的素材本身（面包屑写它的名字）
-    const family = dir.asset ? variantFamily(scoped, dir.asset)[0] : undefined
-    return { dir, tree, names, counts, sections, here, family, tiles: sections.flatMap((s) => s.tiles), filtered: !!(batch || status || ftype || q.trim() || dir.old || dir.cat || dir.asset) }
-  }, [all, project, batch, status, ftype, q, key, sort, names]) // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(
+    () => browseAssets(all, project, { batch, status, ftype, q }, dir, sort, names),
+    [all, project, batch, status, ftype, q, key, sort, names], // eslint-disable-line react-hooks/exhaustive-deps
+  )
 }
-export type Browse = ReturnType<typeof useBrowse>
+
+export type BrowseFilter = { batch: string; status: string; ftype: string; q: string }
+
+// browseAssets：useBrowse 的计算本身；资源库按项目分段时（R-510）每段各算一次，用该项目自己的类别名。
+export function browseAssets(all: AssetLite[], project: string, f: BrowseFilter, dir: AssetDir, sort: AssetSort = 'recent', names?: CatNames) {
+  const { batch, status, ftype, q } = f
+  const scoped = filterAssets(all, { project, batch, category: '', status: '', ftype, q }, names)
+  const tree = dirTree(scoped, names)
+  const here = scoped.filter((a) => inDir(a, dir))
+  const counts: Record<string, number> = {}
+  for (const a of here) counts[a.status] = (counts[a.status] ?? 0) + 1
+  const shown = status ? here.filter((a) => a.status === status) : here
+  const sections: Section[] = wallSections(shown, dir, sort, names).map((s) => ({ ...s, tiles: wallTiles(s.assets, !dir.asset) }))
+  // 变体层的素材本身（面包屑写它的名字）
+  const family = dir.asset ? variantFamily(scoped, dir.asset)[0] : undefined
+  return { dir, tree, names, counts, sections, here, family, tiles: sections.flatMap((s) => s.tiles), filtered: !!(batch || status || ftype || q.trim() || dir.old || dir.cat || dir.asset) }
+}
+export type Browse = ReturnType<typeof browseAssets>
 
 // sectionLabel：图片墙分组的组名；全部素材里的旧批次写明「按批次（旧）」。
 export function sectionLabel(s: WallSection, d: AssetDir): string {

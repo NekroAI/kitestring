@@ -231,6 +231,29 @@ const tally = (c: DirCount, a: Pick<AssetLite, 'status' | 'parent'>) => {
 }
 const zero = (): DirCount => ({ total: 0, pending: 0, rework: 0 })
 
+// ---------- 按项目分段（R-510，D-7455） ----------
+// 全部 / 工作空间范围下资源库按项目分段合并查看，每段沿用该项目自己的类别和批次。
+export type ProjectSegment = { project: string; count: DirCount }
+
+// projectSegments：范围内有素材的项目，一项目一段。order 是项目顺序（后端 ListProjects：置顶在前、再按最近活跃）；
+// 范围内但不在 order 里的项目（刚建、列表还没刷新）按素材最近更新排在后面。没有素材的项目不出段。
+// count 是该项目全部素材的件数、待审、返工（不受筛选影响，和目录「全部素材」一致）。
+export function projectSegments(list: AssetLite[], order: string[], inScope: (project: string) => boolean): ProjectSegment[] {
+  const counts = new Map<string, DirCount>()
+  for (const a of list) {
+    if (!inScope(a.project_id)) continue
+    let c = counts.get(a.project_id)
+    if (!c) counts.set(a.project_id, (c = zero()))
+    tally(c, a)
+  }
+  const known = order.filter((p) => counts.has(p))
+  const rest = projectsOf(list).filter((p) => counts.has(p) && !known.includes(p))
+  return [...known, ...rest].map((project) => ({ project, count: counts.get(project)! }))
+}
+
+// segmentShown：筛选后这一段还有没有素材要显示；没筛选时有素材的段都显示（段已按「有素材」挑过）。
+export const segmentShown = (tiles: number, filtered: boolean) => tiles > 0 || !filtered
+
 // dirTree：目录树。list 传项目里按批次、文件类型筛过的素材（状态不筛，待审 / 返工数照样看得到）。
 // cats：按素材 id 推送的素材的类别，每个类别下是细类（没写细类的 key 为空，排在最后）；old：旧条目一栏，下面是批次。
 // names（R-411）：有类别 / 细类中文名时记在节点的 name 上，同级按显示的名字排（中文名没写的用 key）。
