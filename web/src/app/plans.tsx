@@ -24,6 +24,7 @@ import { BlockList, ScoreCount } from '../ui/blocks'
 import { done, PendingBar, schedule, Seal, usePending, Verdict } from './verdict'
 import { DraftField, DraftHint, useDraft } from './draft'
 import { useScopedTo } from './scope'
+import { ProjectMark } from './scopeJump'
 
 // 计划（R-43）：需求之上的一层，按顺序分阶段推进、逐阶段验收。
 // 阶段状态与推进规则在后端；这里负责展示进度、阶段闸门（批准 / 退回）和编辑。
@@ -598,6 +599,7 @@ export function PlanPanel({ code, onClose }: { code: string | null; onClose: () 
                 {goBack && <BackButton back={goBack} />}
                 <RefChip code={x.code} status={x.status} link={false} />
                 <PlanChip x={x} />
+                <ProjectMark projectId={x.project_id} projectName={x.project_name} className="ml-1 text-xs" />
                 <span className="flex-1" />
                 <Menu
                   trigger={

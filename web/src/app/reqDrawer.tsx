@@ -32,6 +32,7 @@ import { DraftField, DraftHint, draftExists, useDraft } from './draft'
 import { Linkify, ProjGlyph, RefChip, ReqGlyph } from '../ui/refmark'
 import { ReviewBadge } from './verify'
 import { useScopedTo } from './scope'
+import { ScopeJump } from './scopeJump'
 
 // 需求抽屉：从上到下是“需求是什么”（固定）→ 来回的记录（滚动，最新在下）→ 轮到你做的事（固定在底部）。
 // 验收时可以在同一个抽屉里连续处理同一项目的待验收：通过后自动滑到下一条，顶部左右按钮切换。
@@ -253,6 +254,8 @@ function Brief({ r, compact, focus }: { r: Requirement; compact?: boolean; focus
           ]}
         />
         </span>
+        {/* 当前范围不含这条需求的项目时（R-510）：项目已写在左边的胶囊里，这里只给切换 */}
+        <ScopeJump projectId={r.project_id} />
         <button onClick={() => setOpen(!open)} className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] text-fg-3 transition hover:bg-hover hover:text-fg">
           {t.reqs.brief}
           <ChevronDown className={cx('size-3.5 transition-transform', open && 'rotate-180')} />

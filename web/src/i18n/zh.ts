@@ -893,6 +893,7 @@ export const zh = {
     notFoundSpaceSub: '工作空间可能已被删除。',
     backAll: '回到全部',
     pickProject: '选择项目',
+    jump: '切到该项目',
   },
   // 工作空间（R-510）：放几个有关联、要协同开发的项目；一个项目可同时属于多个工作空间。和「通知设置」无关
   spaces: {

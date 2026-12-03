@@ -28,6 +28,8 @@ import { isWorkingStyleReq, WorkingStyleReqNote } from './workingStyleReq'
 import { isSecretReq, SecretRequestBody } from './secrets'
 import { useAdvance, usePendingMap } from './verdict'
 import { GuestNoteBody } from './guestNote'
+import { useScope } from './scope'
+import { ProjectMark, ScopeJump } from './scopeJump'
 
 // 审批抽屉（R-177）：所有要你下判断的事只在这里处理——需求验收、阶段验收、计划批准、批准类 / 选项类决策、
 // Agent 的限时请求（R-169 推荐开 Dev 会话）、转交、会话在等你、推翻代答、访客留言（R-281）。同一个外壳（需求抽屉的版式：顶栏 → 中部滚动 → 底部固定的判断），
@@ -89,6 +91,9 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
   const [, setParams] = useSearchParams()
   const { asks, find, loading } = useAskSource()
   const live = useMemo(() => new Set(asks.map((a) => a.key)), [asks])
+  // 前后切换只在当前范围的「待处理」里走（R-510），和工作台左栏同一批；范围外的事项照样能打开，只是不排进队列
+  const sc = useScope()
+  const queue = useMemo(() => asks.filter((a) => sc.inScope(a.projectId)), [asks, sc])
   const [order, setOrder] = useState<string[]>([])
   const [dir, setDir] = useState<Dir>('next')
   const [finished, setFinished] = useState(false)
@@ -106,14 +111,14 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
       return
     }
     setFinished(false)
-    setOrder(asks.map((a) => a.key))
+    setOrder(queue.map((a) => a.key))
   }, [askKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setOrder((o) => {
-      const add = asks.map((a) => a.key).filter((k) => !o.includes(k))
+      const add = queue.map((a) => a.key).filter((k) => !o.includes(k))
       return add.length ? [...o, ...add] : o
     })
-  }, [asks])
+  }, [queue])
 
   const cur = askKey ? find(askKey) : undefined
   // 引用在左边再展开一张纸（R-196）
@@ -249,6 +254,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
           {awayOn && <span className="truncate text-accent">{t.away.drawerNote}</span>}
           {a && (
             <>
+              {projectBit(a)}
               <b className="shrink-0 font-semibold tracking-wider text-fg-2">{askKindLabel(a)}</b>
               {a.code && <RefChip code={a.code} link={false} />}
             </>
@@ -311,6 +317,16 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
     </Panel>
     </PeekScope>
   )
+}
+
+// projectBit：审批抽屉顶栏标明所属项目（R-510）。打开需求的几类（待验收、受阻、挂了需求的决策等）在需求抽屉头部已写项目并带切换，
+// 决策来源行已写项目名的只给切换，其余写项目名 + 范围外时的「切到该项目」（设计原则第 5 条）。
+function projectBit(a: Ask) {
+  if (a.kind === 'review' || a.kind === 'blocked' || a.kind === 'waited' || a.kind === 'stalled' || a.kind === 'unstarted') return null
+  const d = a.d
+  if (d && (a.kind === 'decide' || a.kind === 'approve' || a.kind === 'request') && d.requirement_code && !isStatusReq(d) && !d.request_kind) return null
+  if (d?.session_key) return <ScopeJump projectId={a.projectId} />
+  return <ProjectMark projectId={a.projectId} projectName={a.projectName} className="max-w-[45%]" />
 }
 
 // AskBody：按类型换中部内容；每种内容自己把判断放在底部。

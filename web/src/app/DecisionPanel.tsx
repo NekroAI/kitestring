@@ -10,6 +10,7 @@ import { DecisionPeek } from './DecisionCard'
 import { useGoBack, useOpenAsk } from './nav'
 import { PeekScope, RefPeek, usePeek } from './peek'
 import { BackButton } from './reqDrawer'
+import { ProjectMark, ScopeJump } from './scopeJump'
 
 // DecisionPanel：历史决策详情抽屉（?d=D-x，R-432）。
 // 遵循设计原则第 2 条，统一走右侧抽屉并共用左边引用预览纸（RefPeek）。
@@ -45,6 +46,8 @@ export function DecisionPanel({ code, onClose }: { code: string | null; onClose:
         <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1.5 sm:px-5">
           {goBack && <BackButton back={goBack} />}
           {mainCode && <RefChip code={mainCode} status={d?.status} link={false} />}
+          {/* 所属项目（R-510）：来源行已写项目名时（有提问的会话）只给切换 */}
+          {d && (d.session_key ? <ScopeJump projectId={d.project_id} /> : <ProjectMark projectId={d.project_id} projectName={d.project_name} className="text-xs" />)}
           <span className="flex-1" />
           <Button size="icon-sm" variant="ghost" aria-label={t.common.close} onClick={onClose}>
             <X className="size-4" />

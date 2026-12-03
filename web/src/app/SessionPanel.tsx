@@ -22,6 +22,7 @@ import { NewReqModal } from './requirements'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
 import { hm, PendingWeb, TurnList, type Hit } from './sessionTurns'
 import { scopedPath } from '../lib/scope'
+import { ProjectMark } from './scopeJump'
 
 // 会话详情页（R-273，D-1145 选 B）：顶部一处状态 + 对象索引 + 按轮的对话时间线 + 底部输入框。
 // 状态只在头部出现一次（设计原则第 5 条）；模型概括标明是概括（第 11 条）；健康提醒是细条，没有时不占位。
@@ -223,6 +224,8 @@ function Head({ s, hs, running, now, menu, onClose }: { s: Session; hs: Handoff[
               {working.length > 2 && seg('more', <span>+{working.length - 2}</span>, '', false)}
             </>
           )}
+          {/* 所属项目（R-510）：当前范围不含它时给「切到该项目」 */}
+          {s.project_id && seg('project', <ProjectMark projectId={s.project_id} projectName={s.project_name} />, 'min-w-0')}
           {/* 手机宽度下时长、工具、模型、设备收进「会话信息」，头部只留状态（D-1171） */}
           {seg(
             'age',
