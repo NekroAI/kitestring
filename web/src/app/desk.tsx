@@ -78,7 +78,7 @@ function StageDetail({ x }: { x: Plan }) {
 const toneText: Record<string, string> = { review: 'text-reply', approve: 'text-wait', paused: 'text-danger', active: 'text-accent' }
 
 // fill：在栏里撑满剩余高度，加载骨架里也照这样画（R-211，ui/shape.tsx 的 data-fill）
-function Panel({ title, children, className, fill, right }: { title: string; children: React.ReactNode; className?: string; fill?: boolean; right?: React.ReactNode }) {
+export function Panel({ title, children, className, fill, right }: { title: string; children: React.ReactNode; className?: string; fill?: boolean; right?: React.ReactNode }) {
   return (
     <section data-fill={fill ? '' : undefined} className={cx('rounded-[14px] bg-surface px-3.5 py-3 shadow-card', className)}>
       {right ? (

@@ -1478,6 +1478,18 @@ export const zh = {
     briefOpen: '展开',
     sessions: '全部会话',
     sessionsSub: (n: number, ended: number) => `未结束 ${n} · 已结束 ${ended}`,
+    // 右栏「需求进展」（R-482）：按项目数流转中的需求，状态名用 reqStatus
+    prog: {
+      title: '需求进展',
+      flowing: (n: number) => `流转中 ${n}`,
+      sinceTip: (status: string, dur: string) => `${status}已 ${dur}`,
+      waitOn: '等待',
+      noOwner: '无会话处理',
+      more: (n: number) => `另有 ${n} 条`,
+      all: '全部',
+      allTip: (name: string) => `在需求页查看「${name}」的全部需求`,
+      empty: '暂无流转中的需求',
+    },
   },
 
   // 失败提示里「哪件事没成功」的说法（R-236）：「关闭 D-964 没成功：连不上纸鸢……没有改动，可以再试一次。」规则见 lib/fail.ts

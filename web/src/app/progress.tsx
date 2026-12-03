@@ -1,0 +1,227 @@
+import { useMemo } from 'react'
+import { useNavigate } from 'react-router'
+import { ChevronRight } from 'lucide-react'
+import type { Requirement } from '../api/client'
+import { usePool, useRequirements } from '../api/queries'
+import { t } from '../i18n'
+import { shownStatus } from '../lib/pending'
+import { defaultOpen, progOrder, progressByProject, roundDur, type ProgProject, type ProgStatus } from '../lib/progress'
+import { cx, savePref, usePref } from '../lib/util'
+import { Collapse } from '../ui/motion'
+import { RefChip } from '../ui/refmark'
+import { Panel } from './desk'
+import { useOpenReq } from './nav'
+import { useOwnership } from './ownership'
+import { sessionTitle } from './SessionCard'
+import { usePendingMap } from './verdict'
+
+// 工作台右栏「需求进展」（R-482，D-6626 做法 A）：每个项目一行写进行中 / 待开始 / 受阻 / 待验收各几条和一条比例色条，
+// 展开列出进行中的谁在处理、进入该状态多久，受阻的在等待什么，待开始按优先级列前几条；点条目打开需求抽屉。只看不操作。
+// 待验收只写条数，不逐条列出：那些条目已在左栏「待处理」里（设计原则第 5 条）。
+// 数字与需求页同一口径（同一份需求列表、撤销期按操作后的状态），需求一变随 SSE 刷新；时长取需求池接口的「进入当前状态的时间」。
+// 手机放在「风向」页签。计算见 lib/progress.ts。
+
+const txt: Record<ProgStatus, string> = { in_progress: 'text-accent', ready: 'text-fg-2', blocked: 'text-wait', review: 'text-reply' }
+const bar: Record<ProgStatus, string> = { in_progress: 'bg-accent', blocked: 'bg-wait', review: 'bg-reply', ready: 'bg-line-strong' }
+const barOrder: ProgStatus[] = ['in_progress', 'blocked', 'review', 'ready']
+const listMax = 5 // 进行中 / 受阻每段最多列几条，其余写「另有 n 条」
+const readyMax = 3 // 待开始只列优先级最高的几条
+
+function durText(iso: string, now: number) {
+  const at = Date.parse(iso)
+  if (Number.isNaN(at)) return ''
+  const d = roundDur(now - at) // 刚变的状态时间可能比本机时钟略晚，按不足 1 分钟算
+  return d.unit === 'm' ? t.time.durMinutes(d.n) : d.unit === 'h' ? t.time.durHours(d.n, 0) : t.time.durDays(d.n, 0)
+}
+
+export function ProgressRail({ now, className }: { now: number; className?: string }) {
+  const reqs = useRequirements()
+  const pool = usePool()
+  const pend = usePendingMap()
+  const own = useOwnership()
+  const open = useOpenReq()
+  const nav = useNavigate()
+  const [fold, setFold] = usePref<Record<string, boolean>>('ks.home.prog', {})
+
+  // 撤销期里的需求按操作后的状态算，和需求页的列、计数同一刻变（R-201）
+  const overKey = (reqs.data ?? []).map((r) => (shownStatus(r.status, pend.get(r.code)) !== r.status ? r.code + shownStatus(r.status, pend.get(r.code)) : '')).join('')
+  const shown = useMemo(
+    () =>
+      (reqs.data ?? []).map((r) => {
+        const s = shownStatus(r.status, pend.get(r.code))
+        return s === r.status ? r : { ...r, status: s }
+      }),
+    [reqs.data, overKey], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  // 进入当前状态的时间：需求池里记的状态和眼下一致才用，否则（刚变、还没刷新到）按最后更新时间
+  const sinceMap = useMemo(() => {
+    const items = new Map((pool.data?.items ?? []).map((x) => [x.code, x]))
+    const m = new Map<string, string>()
+    for (const r of shown) {
+      const it = items.get(r.code)
+      m.set(r.code, it && it.status === r.status ? it.since : r.updated_at)
+    }
+    return m
+  }, [pool.data, shown])
+  const projects = useMemo(() => progressByProject(shown, (code) => sinceMap.get(code)), [shown, sinceMap])
+  const sinceOf = (r: Requirement) => sinceMap.get(r.code) ?? r.updated_at
+  const total = projects.reduce((n, p) => n + p.total, 0)
+
+  if (reqs.isPending) return null
+  const isOpen = (p: ProgProject) => fold[p.key] ?? defaultOpen(projects, p.key)
+  const toggle = (p: ProgProject) => setFold({ ...fold, [p.key]: !isOpen(p) })
+  const showAll = (p: ProgProject) => {
+    savePref('ks.reqs.project', p.key === 'none' ? '' : p.key)
+    nav('/requirements')
+  }
+  const name = (p: ProgProject) => p.name || t.reqs.noProject
+
+  return (
+    <Panel title={t.desk.prog.title} className={className} right={total > 0 && <span className="text-[12px] text-fg-3 tabular">{t.desk.prog.flowing(total)}</span>}>
+      {projects.length === 0 ? (
+        <p className="text-xs text-fg-3">{t.desk.prog.empty}</p>
+      ) : (
+        <div className="@container -mx-1">
+          {projects.map((p, i) => {
+            const on = isOpen(p)
+            return (
+              <div key={p.key} className={cx(i > 0 && 'mt-1.5 border-t border-dashed border-line pt-1.5')}>
+                <button
+                  onClick={() => toggle(p)}
+                  aria-expanded={on}
+                  className="group flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1 py-1 text-left transition-colors outline-none hover:bg-hover/60 focus-visible:bg-hover/60"
+                >
+                  <ChevronRight className={cx('size-3.5 shrink-0 text-fg-3 transition-transform duration-200', on && 'rotate-90')} />
+                  <span className="max-w-[60%] min-w-0 shrink-0 truncate text-[13px] font-semibold text-fg">{name(p)}</span>
+                  <span aria-hidden className="ml-1.5 flex h-[5px] min-w-10 flex-1 gap-[2px] overflow-hidden rounded-full">
+                    {barOrder
+                      .filter((s) => p.counts[s])
+                      .map((s) => (
+                        <i key={s} className={cx('block h-full transition-[flex-grow] duration-300', bar[s])} style={{ flexGrow: p.counts[s], flexBasis: 0 }} />
+                      ))}
+                  </span>
+                </button>
+                <div className="mt-px flex flex-wrap items-baseline gap-x-1 pl-[25px] text-[12px] leading-5 tabular">
+                  {progOrder.map((s, j) => (
+                    <span key={s} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                      {j > 0 && <span aria-hidden className="text-line-strong">·</span>}
+                      <span className={p.counts[s] ? txt[s] : 'text-fg-3/70'}>
+                        {t.reqStatus[s]} <b className="font-semibold">{p.counts[s]}</b>
+                      </span>
+                    </span>
+                  ))}
+                </div>
+                <Collapse show={on} fluid>
+                  <div className="pt-1 pb-0.5 pl-[19px]">
+                    <Section label={t.reqStatus.in_progress} list={p.lists.in_progress} max={listMax} onMore={() => showAll(p)}>
+                      {(r) => {
+                        const o = own(r)
+                        const who = o?.tone === 'working' && o.session ? sessionTitle(o.session) : ''
+                        return (
+                          <Row key={r.code} r={r} onOpen={open}>
+                            {who ? <span className="max-w-[9rem] min-w-0 truncate text-fg-2">{who}</span> : <span className="text-wait">{t.desk.prog.noOwner}</span>}
+                            <Dur r={r} at={sinceOf(r)} now={now} />
+                          </Row>
+                        )
+                      }}
+                    </Section>
+                    <Section label={t.reqStatus.blocked} list={p.lists.blocked} max={listMax} onMore={() => showAll(p)}>
+                      {(r) => (
+                        <Row key={r.code} r={r} onOpen={open} sub={r.blocked_reason}>
+                          {r.blocked_on && (
+                            <span className="inline-flex min-w-0 items-center gap-1 text-wait">
+                              {t.desk.prog.waitOn}
+                              <RefChip code={r.blocked_on} title="" />
+                            </span>
+                          )}
+                          <Dur r={r} at={sinceOf(r)} now={now} />
+                        </Row>
+                      )}
+                    </Section>
+                    <Section
+                      label={t.reqStatus.ready}
+                      n={p.counts.ready}
+                      list={p.lists.ready}
+                      max={readyMax}
+                      action={
+                        p.counts.ready > readyMax && (
+                          <button onClick={() => showAll(p)} title={t.desk.prog.allTip(name(p))} className="rounded px-1 text-accent outline-none hover:underline focus-visible:underline">
+                            {t.desk.prog.all}
+                          </button>
+                        )
+                      }
+                    >
+                      {(r) => (
+                        <Row key={r.code} r={r} onOpen={open} inline>
+                          <span className={cx('rounded border px-1 text-[10.5px] leading-[15px]', r.priority === 'P0' ? 'border-danger/40 text-danger' : r.priority === 'P1' ? 'border-wait/40 text-wait' : 'border-line text-fg-3')}>{r.priority}</span>
+                        </Row>
+                      )}
+                    </Section>
+                  </div>
+                </Collapse>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </Panel>
+  )
+}
+
+// Dur：进入当前状态多久；悬停说明这段时长指什么（「进行中已 2 小时」）。
+function Dur({ r, at, now }: { r: Requirement; at: string; now: number }) {
+  const d = durText(at, now)
+  return (
+    <span className="tabular" title={t.desk.prog.sinceTip(t.reqStatus[r.status] ?? r.status, d)}>
+      {d}
+    </span>
+  )
+}
+
+// Section：一段状态（小标题 + 条目）；没有条目不画。n 写在小标题后（待开始只列几条时让人知道总数）。
+function Section({ label, n, list, max, onMore, action, children }: { label: string; n?: number; list: Requirement[]; max: number; onMore?: () => void; action?: React.ReactNode; children: (r: Requirement) => React.ReactNode }) {
+  if (!list.length) return null
+  const rest = list.length - max
+  return (
+    <div className="mt-1 first:mt-0">
+      <div className="flex items-center justify-between gap-2 px-1.5 pt-1 pb-0.5 text-[11px] tracking-wide text-fg-3">
+        <span className="tabular">
+          {label}
+          {n !== undefined && <span className="ml-1">{n}</span>}
+        </span>
+        {action}
+      </div>
+      <ul>{list.slice(0, max).map(children)}</ul>
+      {rest > 0 && !action && onMore && (
+        <button onClick={onMore} className="ml-1.5 rounded px-0.5 text-[11.5px] text-fg-3 outline-none hover:text-accent focus-visible:text-accent">
+          {t.desk.prog.more(rest)}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Row：一条需求。编号（带状态纸片）、标题、右侧信息；栏不到 24rem 时右侧信息折到标题下面一行（行高固定为两行），标题不被挤成几个字。sub 是标题下的一句说明（受阻原因）；inline：右侧只有优先级这类短标记时不折行。
+function Row({ r, onOpen, sub, inline, children }: { r: Requirement; onOpen: (code: string) => void; sub?: string; inline?: boolean; children: React.ReactNode }) {
+  return (
+    <li>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => onOpen(r.code)}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault()
+            onOpen(r.code)
+          }
+        }}
+        className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 rounded-lg px-1.5 py-[3px] text-[12.5px] transition-colors outline-none hover:bg-hover/60 focus-visible:bg-hover/60"
+      >
+        <RefChip code={r.code} status={r.status} title="" link={false} />
+        <span className="min-w-0 truncate text-fg-2 group-hover:text-fg">{r.title}</span>
+        <span className={cx('flex min-w-0 items-center justify-end gap-1.5 text-[11.5px] whitespace-nowrap text-fg-3', !inline && '@max-[24rem]:col-[2/-1] @max-[24rem]:justify-start')}>{children}</span>
+        {sub && <span className="col-[2/-1] min-w-0 truncate text-[11.5px] text-fg-3">{sub}</span>}
+      </div>
+    </li>
+  )
+}

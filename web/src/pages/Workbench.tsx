@@ -18,10 +18,11 @@ import { AskItem, askLine, useAsks, useOpenAsk, useStaying, type Ask } from '../
 import { BriefStrip } from '../app/brief'
 import { ArrangeStrip } from '../app/arrange'
 import { PlanChips, PlansRail, RecentRail, TeamRail, useHandled } from '../app/desk'
+import { ProgressRail } from '../app/progress'
 import { EndedLane, Lane, LaneAxis, laneTone, setLaneZoom, setOffline, ZoomSwitch, type LaneMode, type Tone } from '../app/lanes'
 import { ensureZoom, laneStore, prefetchLanes, useLaneHolds, useLanePrices, useLaneSnap } from '../app/laneFeed'
 import { coarse, makeAxis, ZOOMS, type SessionMeta, type Zoom } from '../lib/lanedata'
-import { serverNow, usePlans } from '../api/queries'
+import { serverNow, usePlans, useRequirements } from '../api/queries'
 import { useFillHeight } from '../app/pool'
 import { OrphanProcs } from '../app/orphans'
 import { Collapse, Item, List, useSettled } from '../ui/motion'
@@ -30,9 +31,9 @@ import { SpotStyle, useSpotlight } from '../app/spotlight'
 // 工作台（R-170，D-228 原型；R-170 返工按真实运行截图改）：一屏驾驶舱，整页不滚动，各栏在区域内滚动。
 //   左「要你处理」：只放固定高度的条目（R-177），点开右侧的审批抽屉处理；没有待办时放「一切正常」概况，栏宽不变（R-211）。
 //   中「会话」泳道（app/lanes.tsx）：按内容给高度、不拉伸，下面接着最近结束的会话；多个项目同时有活跃会话时按项目分组；
-//   右「风向」：进行中的计划、最近动态（一条竖线）、队伍固定在底部。
+//   右「风向」：需求进展（R-482，按项目数流转中的需求）、进行中的计划、最近动态（一条竖线）、队伍固定在底部。
 // 按容器宽度排版（R-133）；不做等比放大，字号与留白和其它页面同一比例；超宽屏多出来的宽度按内容分给各列。
-// 宽 ≥ 1180 三栏；960～1180 三栏但右栏窄；640～960 右栏收成顶部计划胶囊；更窄（手机）分「要你处理 / 在跑 / 风向」页签，整页纵向滚动。
+// 宽 ≥ 1180 三栏；960～1180 三栏但右栏窄；640～960 右栏收成顶部计划胶囊、需求进展接在「待处理」下面；更窄（手机）分「要你处理 / 在跑 / 风向」页签，整页纵向滚动。
 // 三栏宽度只由容器宽度决定，不随内容变（R-211）；加载时各栏按上次的样子画骨架（ui/shape.tsx），加载完不跳。
 
 const match = (s: Session | undefined, k: string) => !k || (!!s && [sessionTitle(s), s.project_name, s.branch, s.cwd, s.last_prompt, s.summary, s.device_name, s.model].some((v) => v?.toLowerCase().includes(k)))
@@ -224,13 +225,13 @@ function Held({ k, text, loading }: { k: string; text: string; loading: boolean 
   )
 }
 
-// 没记过形状时的默认骨架：两条待办；时间轴 + 一条在跑 + 一条待命；计划 + 最近动态 + 队伍
+// 没记过形状时的默认骨架：两条待办；时间轴 + 一条在跑 + 一条待命；需求进展 + 计划 + 最近动态 + 队伍
 const askFallback: Shape = [
   { h: 86, card: true },
   { h: 86, card: true },
 ]
 const laneFallback: Shape = [{ h: 20 }, { h: 110, card: true }, { h: 74, card: true }]
-const sideFallback: Shape = [{ h: 92, card: true }, { h: 0, card: true, fill: true }, { h: 74, card: true }]
+const sideFallback: Shape = [{ h: 150, card: true }, { h: 92, card: true }, { h: 0, card: true, fill: true }, { h: 74, card: true }]
 
 type Tab = 'ask' | 'run' | 'side'
 
@@ -268,7 +269,8 @@ export default function WorkbenchPage() {
   // 泳道的子任务、时间线来自另一份数据（laneFeed），第一次到齐前泳道区也算加载中，否则泳道会在加载完后再长高
   const [laneReady, setLaneReady] = useState(false)
   const laneLoading = wb.loading || !laneReady
-  const sideLoading = wb.loading || plansQ.isPending
+  const reqsQ = useRequirements()
+  const sideLoading = wb.loading || plansQ.isPending || reqsQ.isPending
 
   // 左右栏宽度（rem 按 16px 算），中栏拿剩下的；泳道版式按中栏宽度定。
   // 只看容器宽度，不看「要你处理」有没有内容（R-211：处理完只剩「一切正常」时栏宽不变）
@@ -384,6 +386,8 @@ export default function WorkbenchPage() {
         ) : (
           <AllClear run={run} park={park} now={now} />
         )}
+        {/* 640～960 没有右栏：需求进展接在「待处理」下面，同一栏里滚动（R-482） */}
+        {!rail && !phone && !wb.loading && <ProgressRail now={now} className="mt-1 shrink-0" />}
       </motion.div>
     </section>
   )
@@ -507,7 +511,9 @@ export default function WorkbenchPage() {
         <ShapeSkeleton shape={sideShape} />
       ) : (
         <>
-          <PlansRail className={cx('shrink-0', !phone && 'desk-scroll max-h-[42%] overflow-y-auto')} />
+          {/* 需求进展与计划在栏里各有上限、超出在卡片内滚动，最近动态至少留 8rem（R-482） */}
+          <ProgressRail now={now} className={cx('shrink-0', !phone && 'desk-scroll max-h-[55%] overflow-y-auto')} />
+          <PlansRail className={cx('shrink-0', !phone && 'desk-scroll max-h-[30%] overflow-y-auto')} />
           <RecentRail now={now} fill={!phone} className={cx(!phone ? 'min-h-[8rem] flex-1' : 'max-h-[60vh]')} />
           <TeamRail groups={wb.projects} className="shrink-0" />
         </>
