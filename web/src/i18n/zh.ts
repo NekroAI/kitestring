@@ -2233,8 +2233,9 @@ export const zh = {
       hint: '点击查看详情 · 拖到其他列修改状态',
       noDetail: '暂无描述',
     },
-    mobileHint: '左右滑动切换状态 · 长按改状态',
-    summaryLine: (draft: number, flowing: number, done: number, shelved: number) => `草稿 ${draft} · 流转中 ${flowing} · 已完成 ${done} · 已搁置 ${shelved}`,
+    // 手机需求页标题旁的一行摘要（R-510）：各状态的数已在下面的页签上，这里只写页签上没有的（原则 5）；点开展开统计卡和图例
+    phoneSum: (flowing: number, newY: number, doneY: number) => `流转中 ${flowing} · 昨天 +${newY} / 完成 ${doneY}`,
+    statsToggle: '展开统计',
     noMatch: '没有符合条件的需求',
     queue: {
       position: (i: number, n: number) => `草稿 ${i} / ${n}`,

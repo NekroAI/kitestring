@@ -18,7 +18,7 @@ import { GhostSkeleton, useGhost } from '../ui/shape'
 import { PriorityTag } from '../ui/marks'
 import { Menu, type MenuItem } from '../ui/overlay'
 import { allStatuses, NewReqModal, ReleaseBadge, StatusMenu, useSetStatus } from '../app/requirements'
-import { PlanGlyph, ProjGlyph, RefChip, ReqGlyph, TurnSeal } from '../ui/refmark'
+import { PlanGlyph, ProjGlyph, RefChip, ReqGlyph, statusCls, TurnSeal } from '../ui/refmark'
 import { nextView, useKsEvent } from '../app/command'
 import { Flights } from '../app/flight'
 import { PendingCover, usePendingMap } from '../app/verdict'
@@ -27,6 +27,7 @@ import { DraftMark } from '../app/draft'
 import { shownStatus } from '../lib/pending'
 import { ReviewBadge } from '../app/verify'
 import { useScope } from '../app/scope'
+import { LineTabs } from '../ui/group'
 import {
   catColor,
   COL_PAD,
@@ -250,8 +251,8 @@ function PhoneBoard({ items, statuses, status, setStatus, pool }: { items: Requi
   const strip = useRef<HTMLDivElement>(null)
   const touch = useRef<{ x: number; y: number } | null>(null)
   useEffect(() => {
-    const el = strip.current?.querySelector<HTMLElement>(`[data-status="${status}"]`)
-    const box = strip.current
+    const box = strip.current?.querySelector<HTMLElement>('[role=tablist]')
+    const el = box?.querySelector<HTMLElement>('[aria-selected=true]')
     if (el && box) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2, behavior: 'smooth' })
   }, [status])
   const step = (d: number) => {
@@ -260,26 +261,12 @@ function PhoneBoard({ items, statuses, status, setStatus, pool }: { items: Requi
   }
   return (
     <div>
-      <div ref={strip} className="no-scrollbar relative -mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
-        {statuses.map((s) => {
-          const on = s === status
-          return (
-            <button
-              key={s}
-              data-status={s}
-              onClick={() => setStatus(s)}
-              aria-pressed={on}
-              className={cx('flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors', on ? 'border-transparent bg-fg text-bg' : 'border-line-strong text-fg-2')}
-            >
-              {t.reqStatus[s]}
-              <span className={cx('tabular', on ? 'opacity-80' : 'text-fg-3')}>{count(s)}</span>
-            </button>
-          )
-        })}
+      {/* 状态改下划线页签（R-510），吸在顶栏下面；左右滑列表照旧切换 */}
+      <div ref={strip} className="glass sticky top-(--chrome-top) z-20 -mx-4">
+        <LineTabs value={status} onChange={setStatus} items={statuses.map((s) => ({ v: s, label: t.reqStatus[s], n: count(s) }))} />
       </div>
-      <p className="mt-2 mb-3 text-xs text-fg-3">{t.pool.mobileHint}</p>
       <div
-        className="min-h-[40vh] pb-[4.5rem]"
+        className="min-h-[40vh] pt-4 pb-16"
         onTouchStart={(e) => (touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
         onTouchEnd={(e) => {
           const s = touch.current
@@ -294,6 +281,18 @@ function PhoneBoard({ items, statuses, status, setStatus, pool }: { items: Requi
         <PhoneList status={status} items={list} />
       </div>
     </div>
+  )
+}
+
+// PhoneBar：手机上 6px 的状态比例条（R-510），只表示比例，各状态的数写在页签上
+function PhoneBar({ counts, statuses }: { counts: Record<string, number>; statuses: readonly string[] }) {
+  const sum = statuses.reduce((n, s) => n + (counts[s] ?? 0), 0) || 1
+  return (
+    <span aria-hidden className="flex h-1.5 min-w-0 flex-1 gap-0.5 overflow-hidden rounded-full">
+      {statuses.map((s) =>
+        counts[s] ? <span key={s} style={{ flex: `${Math.max(counts[s] / sum, 0.012)} 1 0` }} className={cx('h-full', statusCls[s]?.dot, (s === 'draft' || s === 'shelved') && 'bg-fg-3/35')} /> : null,
+      )}
+    </span>
   )
 }
 
@@ -320,6 +319,7 @@ export default function RequirementsPage() {
   const [active, setActive] = useState<string | null>(null) // 分布条上点中的一段
   const [search, setSearch] = useState('')
   const [phoneSearch, setPhoneSearch] = useState(false)
+  const [statsOpen, setStatsOpen] = usePref('ks.reqs.stats', false)
   const [creating, setCreating] = useState(false)
   const [creatingPlan, setCreatingPlan] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -471,42 +471,34 @@ export default function RequirementsPage() {
       style={fillH ? { height: fillH } : undefined}
     >
       {phone ? (
-        <div className="mb-4">
-          <div className="flex items-center gap-1">
-            <h1 className="flex-1 font-display text-[26px] font-semibold tracking-wide text-fg">{view === 'plans' ? t.plan.view : t.pool.title}</h1>
-            <Button variant="ghost" size="icon" aria-label={t.reqs.search} onClick={() => setPhoneSearch(!phoneSearch)}>
+        <div className="mb-3">
+          {/* 手机（R-510）：文楷标题 + 一行摘要，下面一条比例条；点摘要或比例条展开统计卡与图例（D-7548） */}
+          <div className="flex min-w-0 items-center gap-1">
+            <h1 className="shrink-0 font-display text-h-page text-fg">{view === 'plans' ? t.plan.view : t.pool.title}</h1>
+            {view !== 'plans' && p && !statsOpen && (
+              <button onClick={() => setStatsOpen(true)} className="ml-2 min-w-0 truncate pt-1.5 text-meta text-fg-3 tabular">
+                {t.pool.phoneSum(p.flowing, p.new_yesterday, p.done_yesterday)}
+              </button>
+            )}
+            <span className="flex-1" />
+            <Button variant="ghost" size="icon" className="tap shrink-0" aria-label={t.reqs.search} onClick={() => setPhoneSearch(!phoneSearch)}>
               <Search className="size-[18px]" />
             </Button>
             <Menu
               trigger={
-                <Button variant="ghost" size="icon" aria-label={t.common.more}>
+                <Button variant="ghost" size="icon" className="tap shrink-0" aria-label={t.common.more}>
                   <MoreHorizontal className="size-[18px]" />
                 </Button>
               }
               items={[
                 ...viewOptions.map((o) => ({ label: o.text, checked: view === o.value, onSelect: () => setView(o.value) })),
                 { type: 'separator' as const },
+                ...(view === 'pool' ? [{ type: 'sub' as const, label: t.pool.colorShort(t.pool.color[colorBy]), items: colorItems }] : []),
                 view === 'plans'
                   ? { label: t.pool.closedPlans, checked: closedPlans, onSelect: () => setClosedPlans(!closedPlans) }
                   : { label: t.pool.shelved, checked: shelved, onSelect: () => setShelved(!shelved) },
               ]}
             />
-          </div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-fg-2">
-            {view === 'pool' && (
-              <>
-                <Menu
-                  align="start"
-                  trigger={
-                    <button className="inline-flex items-center gap-0.5">
-                      {t.pool.colorShort(t.pool.color[colorBy])}
-                      <ChevronDown className="size-3.5 opacity-60" />
-                    </button>
-                  }
-                  items={colorItems}
-                />
-              </>
-            )}
           </div>
           {phoneSearch && <div className="mt-3">{searchBox}</div>}
         </div>
@@ -569,18 +561,25 @@ export default function RequirementsPage() {
         </Card>
       ) : (
         <div ref={setContentEl} className={fillH ? 'flex min-h-0 flex-1 flex-col' : undefined}>
-          {p && (
-            <div data-skel-kids className={cx('space-y-3', phone ? 'mb-4' : 'mb-5')}>
-              <DistBar counts={p.counts} statuses={allStatuses} active={phone ? null : active} onPick={pickSeg} thin={phone} />
-              {phone ? (
-                <>
-                  <p className="text-[13px] text-fg-3 tabular">{t.pool.summaryLine(p.drafts, p.flowing, p.counts.done ?? 0, p.counts.shelved ?? 0)}</p>
-                  {view === 'pool' && <MetricCards p={p} />}
-                </>
-              ) : (
-                <Metrics p={p} />
-              )}
-              {!phone && active && (
+          {p && phone && (
+            <div data-skel-kids className="mb-1">
+              <button aria-expanded={statsOpen} aria-label={t.pool.statsToggle} onClick={() => setStatsOpen(!statsOpen)} className="flex h-6 w-full items-center gap-2">
+                <PhoneBar counts={p.counts} statuses={allStatuses} />
+                <ChevronDown className={cx('size-4 shrink-0 text-fg-3 transition-transform duration-(--dur-2)', statsOpen && 'rotate-180')} />
+              </button>
+              <Collapse show={statsOpen}>
+                <div className="space-y-3 pt-2 pb-2">
+                  <MetricCards p={p} />
+                  {view === 'pool' && <Legend items={legend} />}
+                </div>
+              </Collapse>
+            </div>
+          )}
+          {p && !phone && (
+            <div data-skel-kids className="mb-5 space-y-3">
+              <DistBar counts={p.counts} statuses={allStatuses} active={active} onPick={pickSeg} />
+              <Metrics p={p} />
+              {active && (
                 <div className="flex items-center gap-2 text-[13px] text-fg-2">
                   <ReqGlyph status={active} />
                   {t.pool.filtered(t.reqStatus[active])}
@@ -596,7 +595,7 @@ export default function RequirementsPage() {
             <ListView items={listItems} projects={projList} />
           ) : (
             p && (
-              <PoolProvider value={{ colorOf, since, td, phone, drop }}>
+              <PoolProvider value={{ colorOf, since, td, phone, drop, colorBy }}>
                 <Flights shown={shownMap} over={overMap}>
                 {phone ? (
                   <PhoneBoard items={filtered} statuses={phoneStatuses} status={phoneStatus} setStatus={setMStatus} pool={p} />
@@ -612,13 +611,14 @@ export default function RequirementsPage() {
         </div>
       )}
 
+      {/* 「＋ 新建」胶囊停在底部导航上方右侧（R-510）；列表底部留出同样高度，不遮挡最后一行 */}
       {phone && view !== 'plans' && (
         <button
-          aria-label={t.reqs.new}
           onClick={newItem}
-          className="fixed right-4 bottom-[calc(var(--chrome-bottom)+12px)] z-20 flex size-14 items-center justify-center rounded-full bg-seal text-seal-fg shadow-pop transition active:scale-95"
+          className="fixed right-4 bottom-[calc(var(--chrome-bottom)+12px)] z-20 flex h-12 items-center gap-1.5 rounded-full bg-seal pr-5 pl-4 text-[16px] font-semibold text-seal-fg shadow-sh3 transition active:scale-95"
         >
-          <Plus className="size-6" />
+          <Plus className="size-5" />
+          {t.reqs.new}
         </button>
       )}
       {td?.layer}

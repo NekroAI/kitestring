@@ -15,6 +15,7 @@ import { useOpenReq } from './nav'
 import { allStatuses, priorities, useSetStatus } from './requirements'
 import { PendingCover } from './verdict'
 import { DraftMark } from './draft'
+import { GroupCard, GroupHead } from '../ui/group'
 import { ReviewChip } from './verify'
 
 // 需求池盘面（R-133）：分布条、池子指标、按状态流动排列的需求块。
@@ -39,6 +40,7 @@ type PoolCtx = {
   td: TD // 平板等触屏：长按浮起后拖动
   phone: boolean // 手机：长按出状态菜单代替拖拽
   drop: (code: string, status: string) => void
+  colorBy?: ColorBy // 手机列表：按项目 / 计划着色时行左侧画色条，按优先级时已按优先级分组、不画
 }
 const Ctx_ = createContext<PoolCtx | null>(null)
 export const PoolProvider = Ctx_.Provider
@@ -258,7 +260,7 @@ export function MetricCards({ p }: { p: Pool }) {
   const m = t.pool.m
   const card = (n: ReactNode, label: ReactNode, tip: string) => (
     <Tip content={tip}>
-      <div className="min-w-0 rounded-2xl border border-line bg-surface px-4 py-3 shadow-xs">
+      <div className="min-w-0 rounded-card bg-surface px-4 py-3 shadow-sh1">
         <div className="font-display text-[22px] leading-tight font-semibold text-fg tabular">{n}</div>
         <div className="mt-0.5 truncate text-xs text-fg-3">{label}</div>
       </div>
@@ -672,32 +674,65 @@ export function StatusGrid({ status, items, width, onConfirmEach, bare }: { stat
 }
 
 // 手机：一列需求块，草稿按优先级分层
+// 手机需求列表（R-510，requirements.png）：按优先级分组，每组一张分组卡；每行固定 68px——编号、标记、时间一行，标题一行。
+// 已完成 / 已搁置按最近排，不分优先级，合成一张卡。长按改状态（Ctx），撤销期盖同一层遮罩。
+const prioDash: Record<string, string> = { P0: 'bg-danger', P1: 'bg-wait', P2: 'bg-wait/70', P3: 'bg-fg-3/50' }
 export function PhoneList({ status, items }: { status: string; items: Requirement[] }) {
   if (!items.length) return <p className="py-12 text-center text-sm text-fg-3">{t.pool.emptyCol(t.reqStatus[status])}</p>
-  if (status !== 'draft')
-    return (
-      <div className="flex flex-col gap-2.5">
-        {items.map((r) => (
-          <Tile key={r.id} r={r} faded={status === 'done' || status === 'shelved'} />
-        ))}
-      </div>
-    )
+  const faded = status === 'done' || status === 'shelved'
+  const groups: [string | null, Requirement[]][] = faded ? [[null, items]] : priorities.map((p) => [p, items.filter((r) => r.priority === p)] as [string, Requirement[]]).filter(([, l]) => l.length)
   return (
-    <div className="space-y-3">
-      {priorities.map((p) => {
-        const layer = items.filter((r) => r.priority === p)
-        if (!layer.length) return null
-        return (
-          <div key={p}>
-            <div className="px-0.5 pb-1.5 font-mono text-xs font-semibold text-fg-3">{t.pool.layer(p, layer.length)}</div>
-            <div className="flex flex-col gap-2.5">
-              {layer.map((r) => (
-                <Tile key={r.id} r={r} />
-              ))}
-            </div>
-          </div>
-        )
-      })}
+    <div className="space-y-5">
+      {groups.map(([p, layer]) => (
+        <section key={p ?? 'all'}>
+          {p && (
+            <GroupHead className="mb-1.5 font-mono font-semibold">
+              <i aria-hidden className={cx('h-[3px] w-3.5 shrink-0 rounded-full', prioDash[p] ?? prioDash.P2)} />
+              {t.pool.layer(p, layer.length)}
+            </GroupHead>
+          )}
+          <GroupCard>
+            {layer.map((r) => (
+              <PhoneRow key={r.id} r={r} faded={faded} />
+            ))}
+          </GroupCard>
+        </section>
+      ))}
     </div>
+  )
+}
+
+function PhoneRow({ r, faded }: { r: Requirement; faded?: boolean }) {
+  const c = usePoolCtx()
+  const open = useOpenReq()
+  const statusMenu = useStatusMenu()
+  const now = useNow()
+  const stripe = c.colorBy !== 'priority' ? c.colorOf(r) : undefined
+  return (
+    <Ctx items={statusMenu(r)}>
+      <div
+        role="button"
+        tabIndex={0}
+        data-nav-item=""
+        data-tile={r.code}
+        onClick={() => open(r.code)}
+        onKeyDown={(e) => e.key === 'Enter' && open(r.code)}
+        className={cx('press relative flex h-[68px] cursor-pointer flex-col justify-center gap-1 bg-surface px-3.5 outline-none active:scale-100', faded && 'opacity-75')}
+      >
+        {stripe && <span aria-hidden className="absolute inset-y-3 left-0 w-[3px] rounded-r-full" style={{ background: stripe }} />}
+        <div className="flex min-w-0 items-center gap-1.5 text-meta leading-5">
+          <span className="shrink-0 font-mono text-[13px] text-fg-3">{r.code}</span>
+          {r.kind === 'design' && <span className="shrink-0 rounded-md bg-accent-soft px-1.5 text-[12px] leading-5 text-accent">{t.design.label}</span>}
+          {r.plan_code && <span className="min-w-0 truncate rounded-md bg-sunken px-1.5 font-mono text-[12px] leading-5 text-fg-2">{r.plan_code}</span>}
+          <ReviewChip r={r} />
+          <DraftMark owners={[r.code]} />
+          <span className="ml-auto shrink-0 text-fg-3 tabular" title={t.pool.ageTip(createdAt(r.created_at))}>
+            {ageText(r.created_at, now)}
+          </span>
+        </div>
+        <div className="truncate text-[16px] leading-6 text-fg">{r.title}</div>
+        <PendingCover k={r.code} />
+      </div>
+    </Ctx>
   )
 }
