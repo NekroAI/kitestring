@@ -16,6 +16,7 @@ import SharesPage from './pages/Shares'
 import SecretsPage from './pages/Secrets'
 import AssetsPage from './pages/Assets'
 import UsagePage from './pages/Usage'
+import MorePage from './pages/More'
 
 function Splash() {
   return (
@@ -71,6 +72,8 @@ export default function App() {
             <Route path="shares/:id/edit" element={<SharesPage mode="edit" />} />
             <Route path="assets" element={<AssetsPage />} />
             <Route path="settings" element={<ScopeSettings />} />
+            {/* 手机底部导航的「更多」页（R-510）：入口只在手机布局 */}
+            <Route path="more" element={<MorePage />} />
             <Route path="*" element={<ScopeHome />} />
           </Route>
         ))}

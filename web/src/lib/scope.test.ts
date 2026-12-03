@@ -33,6 +33,10 @@ test('页面段', () => {
   assert.equal(sectionOf('/requirements'), 'requirements')
   assert.equal(sectionOf('/shares/abc/edit'), 'shares')
   assert.equal(sectionOf('/nope'), '')
+  // 手机「更多」页（R-510）
+  assert.equal(sectionOf('/more'), 'more')
+  assert.equal(switchScopePath('/proj/p1/more', '', { kind: 'workspace', id: 'w1' }), '/w/w1/more')
+  assert.equal(switchScopePath('/w/w1/more', '?r=R-1&x=1', ALL), '/all/more?r=R-1')
 })
 
 test('存储键往返', () => {

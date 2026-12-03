@@ -1,8 +1,8 @@
 import { useEffect, useMemo } from 'react'
-import { Link, Outlet, useLocation, useNavigate } from 'react-router'
+import { Link, Outlet, useLocation } from 'react-router'
 import { RefIndexProvider } from '../ui/refmark'
-import { ArrowLeftRight, BarChart3, Box, FolderCog, FolderGit2, FolderKanban, KeyRound, Layers, LayoutDashboard, ListTodo, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Settings2, Share2, WifiOff } from 'lucide-react'
-import { useCommsPending, useLiveUpdates } from '../api/queries'
+import { FolderGit2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, WifiOff } from 'lucide-react'
+import { useAuthStatus, useCommsPending, useLiveUpdates } from '../api/queries'
 import { useScopesPending } from '../api/workspaces'
 import { t } from '../i18n'
 import { cx, relTime, useNow, usePref } from '../lib/util'
@@ -20,41 +20,15 @@ import { SessionPanel } from './SessionPanel'
 import { useDraftSweep } from './draft'
 import { useCompactSync } from './assign'
 import { CommandProvider, KeyCaps, modKey, useCommand, withKey } from './command'
-import { ScopeProvider, useScope, type ScopeValue } from './scope'
-import { AllProjects, openAllProjects, ScopeSwitch } from './scopeSwitch'
-import { countByProject, outsideCount, type Section } from '../lib/scope'
-import { Menu, type MenuItem } from '../ui/overlay'
+import { ScopeProvider, useScope } from './scope'
+import { AllProjects, MobileScopeTrigger, openScopePanel, PendCount, ScopePanel, ScopeSwitch } from './scopeSwitch'
+import { countByProject, outsideCount } from '../lib/scope'
 import { Card, Empty } from '../ui/base'
+import { globalNav, navCount, scopedNav, ShellCtx, type Counts } from './shellNav'
 
 // 页面切换不做进出场动画：路由直接切换，避免闪烁与白屏。
 
-// 侧栏（R-510）：上部是当前范围内的功能，下部是全局功能。
-// 范围内：工作台、需求、通讯、资源库、分享、用量；单项目多「项目设置」，工作空间多「工作空间设置」。
-type ScopedItem = { page: Section; label: string; icon: typeof Share2; keys?: string; mobile?: boolean }
-function scopedNav(sc: ScopeValue): ScopedItem[] {
-  const out: ScopedItem[] = [
-    { page: '', label: t.nav.home, icon: LayoutDashboard, keys: 'G H', mobile: true },
-    { page: 'requirements', label: t.nav.requirements, icon: ListTodo, keys: 'G R', mobile: true },
-    { page: 'comms', label: t.nav.comms, icon: ArrowLeftRight, keys: 'G C', mobile: true },
-    { page: 'assets', label: t.nav.assets, icon: Box },
-    { page: 'shares', label: t.nav.shares, icon: Share2, mobile: true },
-    { page: 'usage', label: t.nav.usage, icon: BarChart3 },
-  ]
-  if (sc.scope.kind === 'project') out.push({ page: 'settings', label: t.nav.projectSettings, icon: FolderCog })
-  if (sc.scope.kind === 'workspace') out.push({ page: 'settings', label: t.nav.spaceSettings, icon: Layers })
-  return out
-}
-
-// 全局：凭据、设备、全局设置（含通知设置）、工作空间管理、全部项目（打开完整列表）。
-// 设备和全局设置是同一个设置页的不同分页：设备页签单独列出，其余页签算「全局设置」。
-type GlobalItem = { to?: string; label: string; icon: typeof Share2; keys?: string; active: (pathname: string, tab: string | null) => boolean; onClick?: () => void }
-const globalNav: GlobalItem[] = [
-  { to: '/secrets', label: t.nav.secrets, icon: KeyRound, active: (p) => p === '/secrets' },
-  { to: '/settings?tab=devices', label: t.nav.devices, icon: Monitor, active: (p, tab) => p === '/settings' && (!tab || tab === 'devices') },
-  { to: '/workspaces', label: t.nav.spaces, icon: Layers, active: (p) => p === '/workspaces' },
-  { label: t.nav.allProjects, icon: FolderKanban, keys: 'G P', active: () => false, onClick: openAllProjects },
-  { to: '/settings?tab=harness', label: t.nav.globalSettings, icon: Settings2, keys: 'G S', active: (p, tab) => p === '/settings' && !!tab && tab !== 'devices' },
-]
+// 侧栏（R-510）：上部是当前范围内的功能，下部是全局功能；导航项定义见 shellNav.tsx。
 
 // Logo：折纸菱形鸢，四个折面靠明暗分出折痕。
 export function Logo({ className }: { className?: string }) {
@@ -73,18 +47,6 @@ export function Logo({ className }: { className?: string }) {
 function Count({ n, tone = 'seal' }: { n: number; tone?: 'seal' | 'wait' }) {
   if (!n) return null
   return <span key={n} className={cx('pop flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] leading-none font-semibold tabular', tone === 'wait' ? 'bg-wait text-white dark:text-bg' : 'bg-seal text-seal-fg')}>{n > 99 ? '99+' : n}</span>
-}
-
-// 通讯旁的黄色数字（R-249，R-478）：长时间未送达、用户能处理的消息（常驻会话超过 30 分钟未收到）；只是排队的待送达不算。不进「待处理」，所以用黄色而不是朱砂
-// 分享旁的数字只数待收的访客留言（R-281），同样用黄色：访客留言不挡进行中的工作
-// 资源库旁的数字是待审素材数（R-351），同样用黄色：只是提示，不进「待处理」
-type Counts = { todo: number; unsent: number; guests: number; assets: number }
-function navCount(page: Section, c: Counts): { n: number; tone: 'seal' | 'wait'; tip?: string } {
-  if (page === '') return { n: c.todo, tone: 'seal' }
-  if (page === 'comms') return { n: c.unsent, tone: 'wait', tip: c.unsent ? t.nav.commsTip(c.unsent) : undefined }
-  if (page === 'shares') return { n: c.guests, tone: 'wait', tip: c.guests ? t.share.inbox.pending(c.guests) : undefined }
-  if (page === 'assets') return { n: c.assets, tone: 'wait', tip: c.assets ? t.nav.assetsTip(c.assets) : undefined }
-  return { n: 0, tone: 'seal' }
 }
 
 const tabOf = (search: string) => new URLSearchParams(search).get('tab')
@@ -224,77 +186,91 @@ function Sidebar({ counts, commsSearch, byProject, total, outside, connected, co
   )
 }
 
-// 手机底部导航（R-510，D-7455）：工作台、需求、通讯、分享常驻，最后一格「更多」。
-// 「更多」分两段：范围内（资源库、用量、项目设置 / 工作空间设置，段名写当前范围名）和全局（凭据、设备、工作空间管理、全部项目、全局设置），
-// 两段的项目和顺序与桌面侧栏一致；当前所在的页面打勾。
+// 手机底部导航（R-510，D-7455）：悬浮玻璃胶囊，工作台、需求、通讯、分享常驻，最后一格「更多」（独立页 /…/more）。
+// 选中项下面是一块滑块，换页时弹簧位移；胶囊上方一段底色渐隐，内容滑到栏下时不被硬切。
+// 工作台旁是朱砂数字（待处理）；通讯、分享、更多（资源库待审）旁是藤黄小点，语义同侧栏。
 function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }) {
   const sc = useScope()
-  const nav = useNavigate()
-  const { pathname, search } = useLocation()
-  const tab = tabOf(search)
   const all = scopedNav(sc)
   const main = all.filter((n) => n.mobile)
   const rest = all.filter((n) => !n.mobile)
-  const moreActive = sc.section === null || rest.some((n) => n.page === sc.section)
-  const moreDot = rest.some((n) => navCount(n.page, counts).n > 0)
-  const items: MenuItem[] = [
-    { type: 'label', label: sc.name || t.nav.scoped },
-    ...rest.map((n): MenuItem => ({ label: n.label, icon: <n.icon />, checked: sc.section === n.page, trailing: <Count n={navCount(n.page, counts).n} tone={navCount(n.page, counts).tone} />, onSelect: () => nav(sc.to(n.page)) })),
-    { type: 'separator' },
-    { type: 'label', label: t.nav.global },
-    ...globalNav.map((n): MenuItem => ({ label: n.label, icon: <n.icon />, checked: n.active(pathname, tab), onSelect: () => (n.to ? nav(n.to) : n.onClick?.()) })),
+  const moreTip = rest
+    .map((n) => navCount(n.page, counts).tip)
+    .filter(Boolean)
+    .join(t.common.sep)
+  const cells = [
+    ...main.map((n) => {
+      const k = navCount(n.page, counts)
+      return { key: n.page, to: n.page === 'comms' ? sc.to('comms', commsSearch) : sc.to(n.page), label: n.label, icon: n.icon, active: sc.section === n.page, n: k.tone === 'seal' ? k.n : 0, dot: k.tone === 'wait' && k.n > 0, tip: k.tip }
+    }),
+    { key: 'more', to: sc.to('more'), label: t.nav.more, icon: MoreHorizontal, active: sc.section === 'more' || sc.section === null || rest.some((n) => n.page === sc.section), n: 0, dot: !!moreTip, tip: moreTip || undefined },
   ]
-  const cell = (active: boolean) => cx('flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-[11px] font-medium transition-colors', active ? 'text-accent' : 'text-fg-3')
+  const at = cells.findIndex((c) => c.active)
   return (
-    <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 backdrop-blur-xl lg:hidden">
-      <div className="mx-auto grid max-w-md grid-cols-5">
-        {main.map((n) => {
-          const k = navCount(n.page, counts)
-          return (
-            <Link key={n.page} to={n.page === 'comms' ? sc.to('comms', commsSearch) : sc.to(n.page)} viewTransition className={cell(sc.section === n.page)}>
+    <>
+      <div aria-hidden className="pointer-events-none fixed inset-x-0 bottom-0 z-20 h-[calc(var(--chrome-bottom)+48px)] bg-linear-to-t from-bg from-30% to-transparent lg:hidden" />
+      <nav aria-label={t.nav.scoped} className="glass fixed right-[calc(12px+var(--safe-r))] bottom-(--nav-gap) left-[calc(12px+var(--safe-l))] z-30 h-(--nav-h) rounded-full shadow-sh3 lg:hidden">
+        <div className="relative mx-auto grid h-full max-w-md grid-cols-5 p-1">
+          {at >= 0 && (
+            <span
+              aria-hidden
+              className="absolute inset-y-1 left-1 w-[calc((100%-8px)/5)] rounded-full bg-reply-soft transition-transform duration-(--dur-3) ease-(--spring) dark:bg-surface-3 dark:shadow-[var(--hl)]"
+              style={{ transform: `translateX(${at * 100}%)` }}
+            />
+          )}
+          {cells.map((c) => (
+            <Link
+              key={c.key}
+              to={c.to}
+              viewTransition
+              aria-current={c.active ? 'page' : undefined}
+              aria-label={c.tip ? `${c.label}${t.common.sep}${c.tip}` : c.label}
+              className={cx('relative z-[1] flex flex-col items-center justify-center gap-0.5 rounded-full text-[11px] font-medium transition-[color,transform] duration-(--dur-1) active:scale-95', c.active ? 'text-seal dark:text-accent' : 'text-fg-3')}
+            >
               <span className="relative">
-                <n.icon className="size-[22px]" strokeWidth={1.8} />
-                <span className="absolute -top-1.5 -right-2.5">
-                  <Count n={k.n} tone={k.tone} />
-                </span>
+                <c.icon className="size-[22px]" strokeWidth={c.active ? 2 : 1.8} />
+                {c.n > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5">
+                    <Count n={c.n} />
+                  </span>
+                )}
+                {c.dot && <span className="absolute -top-0.5 -right-1 size-[7px] rounded-full bg-wait ring-2 ring-surface" />}
               </span>
-              {n.label}
+              {c.label}
             </Link>
-          )
-        })}
-        <Menu
-          align="end"
-          items={items}
-          trigger={
-            <button className={cell(moreActive)}>
-              <span className="relative">
-                <MoreHorizontal className="size-[22px]" strokeWidth={1.8} />
-                {moreDot && <span className="absolute -top-0.5 -right-1 size-[7px] rounded-full bg-wait" />}
-              </span>
-              {t.nav.more}
-            </button>
-          }
-        />
-      </div>
-    </nav>
+          ))}
+        </div>
+      </nav>
+    </>
   )
 }
 
-// 手机顶栏：范围切换放在标题位置（R-510）
-function MobileHeader({ connected, byProject, total, outside }: { connected: boolean; byProject: Map<string, number>; total: number; outside: number }) {
+// 手机顶栏（R-510）：44px 玻璃材质。标题位是范围切换（字形方块、名称、▾），点开从顶栏下方落下范围面板；
+// 右侧依次是其他范围的待处理数（只在别的范围有事时出现，点开同一块面板看在哪个范围）、连接状态点、搜索。
+function MobileHeader({ connected, outside }: { connected: boolean; outside: number }) {
   const { openPalette } = useCommand()
+  const icon = 'press tap flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2'
   return (
-    <header className="pt-safe sticky top-0 z-20 border-b border-line/70 bg-bg/85 backdrop-blur-xl lg:hidden">
-      <div className="flex h-12 items-center gap-1 px-4">
-        <Logo className="size-6 shrink-0" />
-        <ScopeSwitch byProject={byProject} total={total} outside={outside} className="-ml-1 max-w-[60vw]" />
-        {!connected && (
-          <span className="ml-auto flex items-center gap-1.5 text-xs text-danger">
+    <header className="glass sticky top-0 z-30 border-b border-line/70 pt-(--safe-t) lg:hidden">
+      <div className="flex h-(--bar-h) items-center gap-1 pr-[calc(6px+var(--safe-r))] pl-[calc(10px+var(--safe-l))]">
+        <MobileScopeTrigger className="max-w-[62vw]" />
+        <span className="flex-1" />
+        {outside > 0 && (
+          <button onClick={openScopePanel} aria-label={t.scope.outside(outside)} className={icon}>
+            <PendCount n={outside} big />
+          </button>
+        )}
+        {connected ? (
+          <span role="img" aria-label={t.conn.live} className="flex size-8 shrink-0 items-center justify-center">
+            <span className="breathe size-2 rounded-full bg-run" />
+          </span>
+        ) : (
+          <span role="img" aria-label={t.conn.offline} className="flex h-8 shrink-0 items-center gap-1 px-1 text-xs text-danger">
             <WifiOff className="size-4" />
-            {t.conn.offline}
+            {t.conn.offlineShort}
           </span>
         )}
-        <button onClick={openPalette} aria-label={t.cmd.open} className={cx('-mr-2 flex size-10 shrink-0 items-center justify-center rounded-lg text-fg-2 transition active:scale-95 active:bg-hover', connected && 'ml-auto')}>
+        <button onClick={openPalette} aria-label={t.cmd.open} className={icon}>
           <Search className="size-5" />
         </button>
       </div>
@@ -325,6 +301,7 @@ function ShellBody() {
   const sc = useScope()
   const now = useNow()
   const connected = useLiveUpdates(true)
+  const version = useAuthStatus().data?.version ?? ''
   useDraftSweep() // 对象关闭后自动清掉它的输入草稿（R-202）
   useCompactSync() // 上下文圆环 / 建议压缩用设置里的阈值（R-224、R-225）
   const wb = useWorkbench()
@@ -384,13 +361,16 @@ function ShellBody() {
   const home = sc.section === ''
   const full = home || sc.section === 'assets' || sc.section === 'comms'
 
+  const info = useMemo(() => ({ counts, byProject, total, outside, connected, version }), [counts.todo, counts.unsent, counts.guests, counts.assets, byProject, total, outside, connected, version]) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <RefIndexProvider>
     <CommandProvider>
+    <ShellCtx value={info}>
     <div className="min-h-dvh">
       <Sidebar counts={counts} commsSearch={commsSearch} byProject={byProject} total={total} outside={outside} connected={connected} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
-      <MobileHeader connected={connected} byProject={byProject} total={total} outside={outside} />
-      <main className={cx('pb-24 transition-[padding] duration-200 ease-out', full ? 'lg:pb-5' : 'lg:pb-10', collapsed ? 'lg:pl-16' : 'lg:pl-[232px]')}>
+      <MobileHeader connected={connected} outside={outside} />
+      <main className={cx('pb-chrome transition-[padding] duration-200 ease-out', full ? 'lg:pb-5' : 'lg:pb-10', collapsed ? 'lg:pl-16' : 'lg:pl-[232px]')}>
         {/* 工作台是一屏驾驶舱，用满任意宽度（R-170，去掉原来 1880px 的上限）；资源库与通讯页同样铺满全屏、各栏独立滚动（R-383、R-424）；
             需求池盘面随屏幕一直放宽到 3600px（R-133，2K / 4K / 21:9 用满），其余页面保持 1360px 的阅读宽度 */}
         <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'lg:pt-6' : 'lg:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
@@ -400,12 +380,14 @@ function ShellBody() {
       </main>
       <TabBar counts={counts} commsSearch={commsSearch} />
       <AllProjects byProject={byProject} />
+      <ScopePanel byProject={byProject} total={total} />
       <SessionPanel sessionKey={session} onClose={close} />
       <ReqPanel refId={req} onClose={close} />
       <PlanPanel code={planAsk ? null : plan} onClose={close} />
       <DecisionPanel code={decAsk ? null : dec} onClose={close} />
       <ApprovalPanel askKey={ask ?? planAsk ?? decAsk} onClose={close} />
     </div>
+    </ShellCtx>
     </CommandProvider>
     </RefIndexProvider>
   )

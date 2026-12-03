@@ -284,7 +284,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
         </Checkbox>
       </div>
         </Card>
-        <div className="sticky bottom-20 z-10 mt-4 flex justify-end gap-2 lg:bottom-4">
+        <div className="sticky bottom-[calc(var(--chrome-bottom)+12px)] z-10 mt-4 flex justify-end gap-2 lg:bottom-4">
           <Button variant="primary" loading={saving} disabled={!dirty || !name.trim() || !idleToggleRes.ok || wsBad} onClick={() => void save()}>
             {t.common.save}
           </Button>

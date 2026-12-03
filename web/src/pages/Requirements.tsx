@@ -279,7 +279,7 @@ function PhoneBoard({ items, statuses, status, setStatus, pool }: { items: Requi
       </div>
       <p className="mt-2 mb-3 text-xs text-fg-3">{t.pool.mobileHint}</p>
       <div
-        className="min-h-[40vh] pb-[calc(5rem+env(safe-area-inset-bottom))]"
+        className="min-h-[40vh] pb-[4.5rem]"
         onTouchStart={(e) => (touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
         onTouchEnd={(e) => {
           const s = touch.current
@@ -616,7 +616,7 @@ export default function RequirementsPage() {
         <button
           aria-label={t.reqs.new}
           onClick={newItem}
-          className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex size-14 items-center justify-center rounded-full bg-seal text-seal-fg shadow-pop transition active:scale-95"
+          className="fixed right-4 bottom-[calc(var(--chrome-bottom)+12px)] z-20 flex size-14 items-center justify-center rounded-full bg-seal text-seal-fg shadow-pop transition active:scale-95"
         >
           <Plus className="size-6" />
         </button>
