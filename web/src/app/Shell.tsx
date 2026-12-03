@@ -57,7 +57,7 @@ function Count({ n, tone = 'seal' }: { n: number; tone?: 'seal' | 'wait' }) {
   return <span key={n} className={cx('pop flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] leading-none font-semibold tabular', tone === 'wait' ? 'bg-wait text-white dark:text-bg' : 'bg-seal text-seal-fg')}>{n > 99 ? '99+' : n}</span>
 }
 
-// 通讯旁的黄色数字（R-249）：还在等对方醒来的消息。只是提示，不进「要你处理」，所以用黄色而不是朱砂
+// 通讯旁的黄色数字（R-249，R-478）：长时间未送达、用户能处理的消息（常驻会话超过 30 分钟未收到）；只是排队的待送达不算。不进「待处理」，所以用黄色而不是朱砂
 // 分享旁的数字只数待收的访客留言（R-281），同样用黄色：访客留言不挡进行中的工作
 // 资源库旁的数字是待审素材数（R-351），同样用黄色：只是提示，不进「待处理」
 function navCount(to: string, todo: number, unsent: number, guests = 0, assets = 0): { n: number; tone: 'seal' | 'wait'; tip?: string } {

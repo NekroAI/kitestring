@@ -17,7 +17,8 @@ import { CommsDrawer, CommsRelayDrawer, PeerChip, commsDeliverTone, commsDotOf, 
 
 // 通讯页（R-249，D-1063 方案 B；R-424 全屏双栏独立滚动与消息详情抽屉）：左栏在线会话，右栏按时间列会话之间的消息和广播、送达状态。只看，不发。
 // 纸鸢自动发的提醒默认收起，开关上写条数；打开后按时间插回原位、灰显。
-// 还在等对方醒来的消息置顶（导航上的黄色数字也是它）；发给已结束会话的永远送不到，单独折叠（D-1071）。
+// 长时间未送达（常驻会话超过 30 分钟未收到，用户能处理）置顶，导航上的黄色数字只数它（R-478，D-6576）；
+// 只是排队的待送达、攒着收进灰色的送达队列；发给已结束会话的永远送不到，默认收起在队列底部（D-1071）。
 
 type Msg = CommsMsg
 type Sess = CommsSess
@@ -256,7 +257,7 @@ function RelayRow({
   )
 }
 
-function SessionItem({ s, now, active, onClick }: { s: Sess; now: number; active: boolean; onClick: () => void }) {
+function SessionItem({ s, now, active, stuck, onClick }: { s: Sess; now: number; active: boolean; stuck: boolean; onClick: () => void }) {
   const open = s.open ?? []
   return (
     <button
@@ -289,7 +290,7 @@ function SessionItem({ s, now, active, onClick }: { s: Sess; now: number; active
         </span>
       </div>
       <Tip content={s.wake_why} truncated>
-        <div className={cx('mt-1 truncate text-[12px]', s.waiting ? 'text-wait' : 'text-fg-3')}>
+        <div className={cx('mt-1 truncate text-[12px]', s.waiting && stuck ? 'text-wait' : 'text-fg-3')}>
           {s.waiting && s.waiting_since ? t.comms.waitingOn(s.waiting, duration(s.waiting_since, now)) : s.held ? t.comms.heldOn(s.held) : s.wake_now ? `${t.comms.wakeNow} · ${s.wake_why}` : s.wake_why}
         </div>
       </Tip>
@@ -303,8 +304,9 @@ function SessionItem({ s, now, active, onClick }: { s: Sess; now: number; active
   )
 }
 
-// 卡住的消息（R-478，D-6576）：常驻会话超过 30 分钟没收到别人发的消息，用户能处理——打开会话让它接着做，或标「不用送了」。
-function StuckRows({ list, now, sessions, onPick, onOpen, onOpenSession, isSelected }: { list: Msg[]; now: number; sessions: Map<string, Sess>; onPick: (k: string) => void; onOpen: (m: Msg) => void; onOpenSession: (k: string) => void; isSelected: (m: Msg) => boolean }) {
+// 长时间未送达（R-478，D-6576 方案 A）：常驻会话超过 30 分钟未收到别人发的消息，用户能处理——打开会话继续处理，或标「不用送了」。
+// 按「消息 × 卡住的收件方」逐行列出（广播里只列卡住的那几个），一行固定高：左边两行与时间线同一排版，右边两个操作（原则第 3 条）。
+function StuckCard({ list, now, sessions, onPick, onOpen, onOpenSession, isSelected, className }: { className?: string; list: Msg[]; now: number; sessions: Map<string, Sess>; onPick: (k: string) => void; onOpen: (m: Msg) => void; onOpenSession: (k: string) => void; isSelected: (m: Msg) => boolean }) {
   const qc = useQueryClient()
   const [busy, setBusy] = useState('')
   const dismiss = async (code: string) => {
@@ -319,23 +321,86 @@ function StuckRows({ list, now, sessions, onPick, onOpen, onOpenSession, isSelec
       setBusy('')
     }
   }
+  const rows = list.flatMap((m) => (m.recipients ?? []).filter((r) => r.stuck).map((r) => ({ m, r })))
   return (
-    <>
-      {list.map((m) => (
-        <div key={m.code}>
-          <Row m={m} now={now} sessions={sessions} onPick={onPick} onOpen={onOpen} selected={isSelected(m)} />
-          {(m.recipients ?? []).filter((r) => r.stuck).map((r) => (
-            <div key={r.code ?? r.to} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2.5 pl-8 text-[12.5px]">
-              <span className="min-w-0 truncate text-fg-2">{t.comms.stuck.line(roleName(r.role) || r.title || r.to, shortDuration(m.created_at, now))}</span>
-              <span className="flex items-center gap-1.5">
-                <Button size="sm" variant="primary" onClick={() => onOpenSession(r.to)}>{t.comms.stuck.open}</Button>
-                <Button size="sm" disabled={busy === r.code} onClick={() => r.code && void dismiss(r.code)}>{t.comms.stuck.dismiss}</Button>
-              </span>
+    <Card data-comms-stuck="" className={cx('overflow-hidden border-wait/45 p-0', className)}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-wait/20 bg-wait-soft/55 px-3 py-2.5 sm:px-4">
+        <span className="flex items-center gap-2 text-[13.5px] font-semibold text-fg">
+          <span className="size-2 rounded-full bg-wait" />
+          {t.comms.stuck.title}
+          <span className="text-wait tabular">{rows.length}</span>
+        </span>
+        <span className="min-w-0 text-[12.5px] text-fg-3">{t.comms.stuck.hint}</span>
+      </div>
+      {rows.map(({ m, r }) => {
+        const selected = isSelected(m)
+        return (
+          <div
+            key={`${m.code}:${r.code ?? r.to}`}
+            data-comms-row={m.code}
+            className={cx(
+              'flex min-w-0 flex-col border-b border-line/70 transition-colors last:border-b-0 sm:h-[64px] sm:flex-row sm:items-center sm:gap-3 sm:pr-4',
+              selected ? 'bg-accent-soft/75 shadow-[inset_2px_0_0_var(--accent)]' : 'hover:bg-hover/55',
+            )}
+          >
+            <div
+              role="button"
+              tabIndex={0}
+              aria-selected={selected}
+              onClick={() => onOpen(m)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onOpen(m)
+                }
+              }}
+              className="flex min-w-0 flex-1 cursor-pointer flex-col justify-center gap-1 self-stretch px-3 pt-2.5 outline-none focus-visible:bg-hover/70 sm:pt-0 sm:pr-0 sm:pl-4"
+            >
+              <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[12px]">
+                <span className="w-10 shrink-0 text-fg-3 tabular sm:w-11">{when(m.created_at, now)}</span>
+                {m.from && <PeerChip k={m.from.key} role={m.from.role} title={m.from.title} tool={m.from.tool} toolKey={m.from.tool_key} sessions={sessions} onPick={onPick} />}
+                <ArrowRight className="size-3 shrink-0 text-fg-3" />
+                <PeerChip k={r.to} role={r.role} title={r.title} tool={r.tool} toolKey={r.tool_key} sessions={sessions} onPick={onPick} />
+                {m.requirement && (
+                  <span className="hidden min-w-0 shrink md:inline-flex" onClick={(e) => e.stopPropagation()}>
+                    <RefChip code={m.requirement} title={m.requirement_title} label="title" />
+                  </span>
+                )}
+                <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-1.5 text-[11.5px] whitespace-nowrap text-wait">
+                  <span className="size-1.5 rounded-full border border-wait" />
+                  {t.comms.waited(shortDuration(m.created_at, now))}
+                </span>
+              </div>
+              <Tip content={<span className="whitespace-pre-wrap">{m.text}</span>} truncated>
+                <div className="truncate pl-[2.875rem] text-[13.5px] text-fg sm:pl-[3.125rem]">{m.text}</div>
+              </Tip>
             </div>
-          ))}
-        </div>
-      ))}
-    </>
+            <div className="flex shrink-0 items-center gap-1.5 px-3 pt-2 pb-2.5 pl-[3.625rem] sm:p-0">
+              <Button size="sm" onClick={() => onOpenSession(r.to)}>
+                {t.comms.stuck.open}
+              </Button>
+              <Button size="sm" variant="ghost" loading={busy === r.code} disabled={!r.code} onClick={() => r.code && void dismiss(r.code)}>
+                {t.comms.stuck.dismiss}
+              </Button>
+            </div>
+          </div>
+        )
+      })}
+    </Card>
+  )
+}
+
+// 送达队列里一组的小标题：状态点 + 名称 + 条数 + 一句说明（灰色，不需要处理）
+function QueueHead({ dot, label, n, hint }: { dot: string; label: string; n: number; hint: string }) {
+  return (
+    <div className="flex h-9 min-w-0 items-center gap-2 border-b border-line/70 bg-sunken/45 px-3 text-[12.5px] sm:px-4">
+      <span className={cx('size-1.5 shrink-0 rounded-full', dot)} />
+      <span className="shrink-0 font-medium text-fg-2">{label}</span>
+      <span className="shrink-0 text-fg-3 tabular">{n}</span>
+      <Tip content={hint} truncated>
+        <span className="min-w-0 truncate text-fg-3">{hint}</span>
+      </Tip>
+    </div>
   )
 }
 
@@ -489,6 +554,11 @@ export default function CommsPage() {
   }
 
   const isSelected = (m: Msg) => !!openMsgCode && (m.code === openMsgCode || (m.codes ?? []).includes(openMsgCode))
+  const stuckCard = stuck.length > 0 && (
+    <StuckCard list={stuck} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} onOpenSession={(k) => setParam('s', k)} isSelected={isSelected} className={desktop ? 'mb-3' : 'mb-5'} />
+  )
+  // 有长时间未送达的会话：左栏卡片上「待送达 N 条」才用黄色，其余排队的灰色（黄色只表示能处理的事）
+  const stuckTo = useMemo(() => new Set((d?.waiting ?? []).flatMap((m) => (m.recipients ?? []).filter((r) => r.stuck).map((r) => r.to))), [d?.waiting])
   const live = (d?.sessions ?? []).filter((s) => s.status !== 'offline')
   const standby = live.filter((s) => s.status === 'standby').length
   const projName = projList.find((p) => p.id === project)?.name ?? d?.project_name ?? ''
@@ -542,6 +612,8 @@ export default function CommsPage() {
         }
         actions={<Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />}
       />
+      {/* 手机上会话列表很长：长时间未送达放到页首，进来先看到能处理的事 */}
+      {!desktop && stuckCard}
       {comms.isError ? (
         <ErrorState error={comms.error} onRetry={() => comms.refetch()} />
       ) : (
@@ -572,7 +644,7 @@ export default function CommsPage() {
               {!d ? (
                 [0, 1, 2].map((i) => <Skeleton key={i} className="h-[118px] rounded-xl" />)
               ) : (
-                (d.sessions ?? []).map((s) => <SessionItem key={s.key} s={s} now={now} active={s.key === session} onClick={() => pickSession(s.key)} />)
+                (d.sessions ?? []).map((s) => <SessionItem key={s.key} s={s} now={now} active={s.key === session} stuck={stuckTo.has(s.key)} onClick={() => pickSession(s.key)} />)
               )}
             </div>
           </section>
@@ -607,60 +679,50 @@ export default function CommsPage() {
             </div>
 
             <div data-comms-feed="" className={cx('min-w-0', fillH && 'min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-1')}>
-              {/* 没送到：还在等对方醒来的置顶；对方已结束的折叠 */}
-              {/* 卡住的：用户能处理的，置顶并写明能做什么（R-478） */}
-              {stuck.length > 0 && (
-                <Card className="mb-3 overflow-hidden border-wait/40 bg-wait-soft/60 p-0">
-                  <div className="flex flex-wrap items-center gap-x-2 px-4 pt-2.5 pb-1 text-[13px]">
-                    <span className="font-semibold text-wait">{t.comms.stuck.title(stuck.length)}</span>
-                    <span className="text-fg-3">{t.comms.stuck.hint}</span>
-                  </div>
-                  <StuckRows list={stuck} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} onOpenSession={(k) => setParam('s', k)} isSelected={isSelected} />
-                </Card>
-              )}
+              {/* 长时间未送达：用户能处理的置顶（R-478）；手机上放到页首，见上方 */}
+              {desktop && stuckCard}
 
-              {/* 待送达：只是排队等对方下次接收，不需要你处理，灰色 */}
-              {waiting.length > 0 && (
-                <Card className="mb-3 overflow-hidden p-0">
-                  <div className="flex items-center gap-2 px-4 pt-2.5 pb-1 text-[13px]">
-                    <span className="font-semibold text-fg-2">{t.comms.waiting}</span>
-                    <span className="text-fg-3">{t.comms.waitingHint(waiting.length)}</span>
-                  </div>
-                  {waiting.map((m) => (
-                    <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
-                  ))}
-                </Card>
-              )}
-
-              {/* 无法送达：默认收起，发给已结束会话的上线 / 下线等系统广播不列入 */}
-              {offline.length > 0 && (
-                <Card className="mb-3 overflow-hidden p-0">
-                  <Tip content={t.comms.offlineHint}>
-                    <button type="button" onClick={() => setOffOpen(!offOpen)} aria-expanded={offOpen} className="flex w-full items-center gap-1.5 px-4 py-2 text-left text-[12.5px] text-fg-3 hover:text-fg-2">
-                      {offOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                      {t.comms.offline(offline.length)}
-                    </button>
-                  </Tip>
-                  {offOpen && (
-                    <div className="border-t border-line bg-surface/50 lg:max-h-[348px] lg:overflow-y-auto">
-                      {offline.map((m) => (
-                        <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} muted />
+              {/* 送达队列：待送达、攒着只是排队，不需要处理，灰色小标题；无法送达默认收起在最底下（R-478） */}
+              {(waiting.length > 0 || (held.length > 0 && !onlyUnsent) || offline.length > 0) && (
+                <Card data-comms-queue="" className="mb-3 overflow-hidden p-0">
+                  {waiting.length > 0 && (
+                    <>
+                      <QueueHead dot="border border-wait" label={t.comms.waiting} n={waiting.length} hint={t.comms.waitingHint} />
+                      {waiting.map((m) => (
+                        <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
                       ))}
-                    </div>
+                    </>
                   )}
-                </Card>
-              )}
-
-              {/* 只告知、按设计攒着：灰色说明，不算没送到（R-294） */}
-              {held.length > 0 && !onlyUnsent && (
-                <Card className="mb-3 overflow-hidden p-0">
-                  <div className="flex items-center gap-2 px-4 pt-2.5 pb-1 text-[13px]">
-                    <span className="font-semibold text-fg-2">{t.comms.held}</span>
-                    <span className="text-fg-3">{t.comms.heldHint(held.length)}</span>
-                  </div>
-                  {held.map((m) => (
-                    <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
-                  ))}
+                  {held.length > 0 && !onlyUnsent && (
+                    <>
+                      <QueueHead dot="border border-fg-3" label={t.comms.held} n={held.length} hint={t.comms.heldHint} />
+                      {held.map((m) => (
+                        <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} />
+                      ))}
+                    </>
+                  )}
+                  {offline.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setOffOpen(!offOpen)}
+                        aria-expanded={offOpen}
+                        className={cx('flex h-9 w-full min-w-0 items-center gap-2 px-3 text-left text-[12.5px] transition-colors hover:bg-hover/55 sm:px-4', offOpen ? 'border-b border-line/70 bg-sunken/45' : '')}
+                      >
+                        <ChevronRight className={cx('size-3.5 shrink-0 text-fg-3 transition-transform', offOpen && 'rotate-90')} />
+                        <span className="shrink-0 font-medium text-fg-2">{t.comms.offline}</span>
+                        <span className="shrink-0 text-fg-3 tabular">{offline.length}</span>
+                        <span className="min-w-0 truncate text-fg-3">{t.comms.offlineHint}</span>
+                      </button>
+                      {offOpen && (
+                        <div className="lg:max-h-[348px] lg:overflow-y-auto">
+                          {offline.map((m) => (
+                            <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} muted />
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </Card>
               )}
 

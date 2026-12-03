@@ -526,7 +526,7 @@ export function useComms(projectId: string, since: string, dayStart: string, end
   })
 }
 
-// 导航「通讯」旁的黄色数字：所有项目里还在等对方醒来的消息（发给已结束会话的不算，D-1071）。
+// 导航「通讯」旁的黄色数字：所有项目里长时间未送达、用户能处理的消息（R-478，D-6576）。
 export function useCommsPending() {
   return useQuery({
     queryKey: ['decisions', 'comms-pending'],
