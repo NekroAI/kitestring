@@ -8182,14 +8182,29 @@ export interface components {
             assets_pending: number;
             /**
              * Format: int64
+             * @description 需人工介入的受阻需求（未填等待项或所等项已结束/不存在）
+             */
+            blocked: number;
+            /**
+             * Format: int64
              * @description 卡住的团队消息数（同通讯黄标）
              */
             comms_stuck: number;
             /** Format: int64 */
             decisions: number;
+            /**
+             * Format: int64
+             * @description 被受阻需求等着定稿的草稿
+             */
+            drafts: number;
             /** Format: int64 */
             guests: number;
             name: string;
+            /**
+             * Format: int64
+             * @description 已答复但目标会话已结束/失联的待转交决策
+             */
+            orphans: number;
             /** Format: int64 */
             plans: number;
             project_id: string;
@@ -8197,9 +8212,19 @@ export interface components {
             reviews: number;
             /**
              * Format: int64
-             * @description 需要用户处理的事项总数（决策 + 待验收 + 等待授权/回答会话 + 待审批计划 + 待收访客留言）
+             * @description 停滞的进行中需求
+             */
+            stalled: number;
+            /**
+             * Format: int64
+             * @description 需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 停滞 + 指派未开始）
              */
             todo: number;
+            /**
+             * Format: int64
+             * @description 指派送达后超时未开始的待开始需求
+             */
+            unstarted: number;
             /** Format: int64 */
             waiting_sessions: number;
         };

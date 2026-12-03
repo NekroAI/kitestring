@@ -312,3 +312,140 @@ func TestSpacesAPIAndMultiProjectQueries(t *testing.T) {
 		t.Fatalf("expected 1 space after delete, got %d", len(listRes.Spaces))
 	}
 }
+
+func TestScopesPendingWorkbenchParityAndProjPath(t *testing.T) {
+	// 1. projPath & decisionPath 新范围网址格式校验
+	if got := projPath("p123", "requirements?r=R-510"); got != "/proj/p123/requirements?r=R-510" {
+		t.Fatalf("projPath req: %s", got)
+	}
+	if got := projPath("p123", ""); got != "/proj/p123/" {
+		t.Fatalf("projPath root: %s", got)
+	}
+	if got := projPath("", "comms"); got != "/all/comms" {
+		t.Fatalf("projPath all: %s", got)
+	}
+	if got := decisionPath(store.Decision{ProjectID: "p123", SessionKey: "claude:abc"}); got != "/proj/p123/?s=claude%3Aabc" {
+		t.Fatalf("decisionPath with session: %s", got)
+	}
+	if got := decisionPath(store.Decision{ProjectID: "p123"}); got != "/proj/p123/" {
+		t.Fatalf("decisionPath without session: %s", got)
+	}
+	if got := decisionPath(store.Decision{}); got != "/all/" {
+		t.Fatalf("decisionPath global: %s", got)
+	}
+
+	// 2. GET /api/scopes/pending 与工作台「待处理」同口径校验
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(h.Handler(nil))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	cli := &http.Client{Jar: jar}
+	call := func(method, path string, body any, out any) {
+		t.Helper()
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, srv.URL+path, r)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := cli.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s %s -> %d: %s", method, path, resp.StatusCode, string(raw))
+		}
+		if out != nil {
+			if err := json.Unmarshal(raw, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	call("POST", "/api/auth/setup", map[string]any{"password": "password123"}, nil)
+
+	dev, err := st.CreateDevice(ctx, "mac", "h-parity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, _ := st.ResolveProject(ctx, dev.ID, "/repo/one", &protocol.Git{Available: true, Root: "/repo/one", Remote: "github.com/acme/one"})
+
+	now := time.Now().UTC()
+	oldTS := now.Add(-3 * time.Hour).Format(time.RFC3339Nano)
+	nowTS := now.Format(time.RFC3339Nano)
+	// 已结束会话（用于制造 orphan 待转交）
+	if _, err := st.DB().Exec(`INSERT INTO sessions(key, tool, session_id, device_id, project_id, role, title, state, cwd, started_at, last_active_at) VALUES('claude:dead', 'claude', 'dead', ?, ?, 'dev', 'dead', 'ended', '/repo', ?, ?)`, dev.ID, p1, oldTS, oldTS); err != nil {
+		t.Fatal(err)
+	}
+	// 空闲旧会话（用于制造停滞）
+	if _, err := st.DB().Exec(`INSERT INTO sessions(key, tool, session_id, device_id, project_id, role, title, state, cwd, started_at, last_active_at) VALUES('claude:idle', 'claude', 'idle', ?, ?, 'dev', 'idle', 'idle', '/repo', ?, ?)`, dev.ID, p1, oldTS, oldTS); err != nil {
+		t.Fatal(err)
+	}
+	// 已交班静默会话（不应计入 waiting_sessions）
+	if _, err := st.DB().Exec(`INSERT INTO sessions(key, tool, session_id, device_id, project_id, role, title, state, wait_kind, cwd, started_at, last_active_at, retired_at) VALUES('claude:retired', 'claude', 'retired', ?, ?, 'dev', 'retired', 'waiting_reply', 'question', '/repo', ?, ?, ?)`, dev.ID, p1, nowTS, nowTS, nowTS); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) 普通草稿（不计）+ 被受阻需求等着定稿的草稿（计 1 drafts）
+	_, _ = st.CreateRequirement(ctx, store.Requirement{ProjectID: p1, Title: "普通草稿", Status: store.ReqDraft, Priority: "P2"})
+	draftWaited, _ := st.CreateRequirement(ctx, store.Requirement{ProjectID: p1, Title: "被等草稿", Status: store.ReqDraft, Priority: "P1"})
+	// 2) 受阻指向被等草稿（本身不计 blocked，让 draftWaited 计入 drafts）
+	blkWaitDraft, _ := st.CreateRequirement(ctx, store.Requirement{ProjectID: p1, Title: "等草稿的受阻", Status: store.ReqBlocked, Priority: "P1"})
+	if err := st.SetBlockedOn(ctx, blkWaitDraft.ID, draftWaited.Code, "等草稿"); err != nil {
+		t.Fatal(err)
+	}
+	// 3) 没写等什么的受阻（计 1 blocked）
+	_, _ = st.CreateRequirement(ctx, store.Requirement{ProjectID: p1, Title: "裸受阻", Status: store.ReqBlocked, Priority: "P1"})
+	// 4) 停滞的进行中需求（计 1 stalled）
+	rStalled, _ := st.CreateRequirement(ctx, store.Requirement{ProjectID: p1, Title: "停滞需求", Status: store.ReqInProgress, Priority: "P1"})
+	if _, err := st.DB().Exec(`UPDATE requirements SET updated_at = ? WHERE id = ?`, oldTS, rStalled.ID); err != nil {
+		t.Fatal(err)
+	}
+	// 5) 指派超时未开始的待开始需求（计 1 unstarted）
+	rUnstarted, _ := st.CreateRequirement(ctx, store.Requirement{ProjectID: p1, Title: "未开始需求", Status: store.ReqReady, Priority: "P1"})
+	if _, err := st.DB().Exec(`UPDATE requirements SET offered_to = 'claude:idle', offer_overdue_at = ? WHERE id = ?`, nowTS, rUnstarted.ID); err != nil {
+		t.Fatal(err)
+	}
+	// 6) 待转交决策（已答复但会话已结束，计 1 orphan）；status 申请已答复不计
+	dOrphan, err := st.CreateDecision(ctx, store.Decision{ProjectID: p1, SessionKey: "claude:dead", Kind: store.KindDecision, Question: "已答但会话结束了"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AnswerDecision(ctx, dOrphan.Code, "同意", nil); err != nil {
+		t.Fatal(err)
+	}
+	dStatus, err := st.CreateDecision(ctx, store.Decision{ProjectID: p1, SessionKey: "claude:dead", Kind: store.KindDecision, RequestKind: store.RequestStatus, Question: "改状态申请"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AnswerDecision(ctx, dStatus.Code, "批准", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	var res struct {
+		Total    int                   `json:"total"`
+		Projects []ScopePendingProject `json:"projects"`
+	}
+	call("GET", "/api/scopes/pending", nil, &res)
+	if len(res.Projects) != 1 {
+		t.Fatalf("expected 1 project, got %+v", res.Projects)
+	}
+	p := res.Projects[0]
+	if p.Blocked != 1 || p.Drafts != 1 || p.Stalled != 1 || p.Unstarted != 1 || p.Orphans != 1 || p.WaitingSessions != 0 {
+		t.Fatalf("unexpected breakdown: %+v", p)
+	}
+	if p.Todo != 5 || res.Total != 5 {
+		t.Fatalf("expected todo=5 total=5, got todo=%d total=%d (%+v)", p.Todo, res.Total, p)
+	}
+}

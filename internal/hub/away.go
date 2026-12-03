@@ -359,7 +359,7 @@ func (h *Hub) awayTick(ctx context.Context, now time.Time) {
 	_ = h.store.AddAwayEvent(ctx, a.ID, store.AwayEvent{At: now, Tier: store.AwaySettled, Event: "settled", Title: awaySettledTitle, Body: text})
 	h.broker.publish("away")
 	if first {
-		h.sendNotify("", notify.Message{Event: notify.EventAwaySettled, Title: awaySettledPushTitle, Body: text, Group: "kitestring"}, "/", pushMeta{Class: pushUnsure, Reason: awaySettledReason})
+		h.sendNotify("", notify.Message{Event: notify.EventAwaySettled, Title: awaySettledPushTitle, Body: text, Group: "kitestring"}, projPath("", ""), pushMeta{Class: pushUnsure, Reason: awaySettledReason})
 	}
 }
 

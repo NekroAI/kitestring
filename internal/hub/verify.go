@@ -87,7 +87,7 @@ func (h *Hub) onReviewSubmitted(ctx context.Context, r store.Requirement, x stor
 	}
 	h.broadcast(ctx, protocol.OnReview, r.ProjectID, r.ID, text+"需求已进用户的验收卡；写验收建议时参考评审结论（req_get 看清单）。", x.Key, pm)
 	if st.AskedAt != nil { // 提交评审时压着没推的验收通知
-		h.sendNotify(r.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushReviewTitle(r.Code), Body: pushReviewBody(r.Title, st.Pass, st.Total), Group: "kitestring"}, "/requirements?r="+r.Code)
+		h.sendNotify(r.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushReviewTitle(r.Code), Body: pushReviewBody(r.Title, st.Pass, st.Total), Group: "kitestring"}, projPath(r.ProjectID, "requirements?r="+r.Code))
 	}
 }
 
@@ -157,7 +157,7 @@ func (h *Hub) reviewOverdue(ctx context.Context, now time.Time) {
 				h.log.Warn("通知主调度评审未完成失败", "err", err)
 			}
 		}
-		h.sendNotify(r.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushReviewTitle(r.Code), Body: pushReviewUnfinishedBody(r.Title), Group: "kitestring"}, "/requirements?r="+r.Code)
+		h.sendNotify(r.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushReviewTitle(r.Code), Body: pushReviewUnfinishedBody(r.Title), Group: "kitestring"}, projPath(r.ProjectID, "requirements?r="+r.Code))
 	}
 	if changed {
 		h.broker.publish("requirements")

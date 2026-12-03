@@ -343,9 +343,9 @@ func (h *Hub) loginOK(ctx context.Context) (*loginOut, error) {
 // decisionPath：决策通知点开去哪——它所在的会话（决策就在会话里答复），没有会话时去工作台。
 func decisionPath(d store.Decision) string {
 	if d.SessionKey != "" {
-		return "/?s=" + url.QueryEscape(d.SessionKey)
+		return projPath(d.ProjectID, "?s="+url.QueryEscape(d.SessionKey))
 	}
-	return "/"
+	return projPath(d.ProjectID, "")
 }
 
 type sessionsOut struct {
@@ -1696,7 +1696,7 @@ func (h *Hub) registerAgent(api huma.API) {
 				}
 				// 交给了评审的，等评审交意见（或 30 分钟到点）再推给用户（R-237）
 				if !r.Review.Holding() {
-					h.sendNotify(r.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushReviewTitle(r.Code), Body: r.Title, Group: "kitestring"}, "/requirements?r="+r.Code)
+					h.sendNotify(r.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushReviewTitle(r.Code), Body: r.Title, Group: "kitestring"}, projPath(r.ProjectID, "requirements?r="+r.Code))
 				}
 			}
 			return &reqOut{Body: r}, nil

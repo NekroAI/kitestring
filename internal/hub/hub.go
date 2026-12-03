@@ -1028,7 +1028,7 @@ func (h *Hub) notifySession(x store.Session, event, title, body string) {
 		Title: pushSessionTitle(title, name),
 		Body:  pushSessionBody(x.Tool, x.DeviceName, body),
 		Group: "kitestring",
-	}, "/?s="+url.QueryEscape(x.Key))
+	}, projPath(x.ProjectID, "?s="+url.QueryEscape(x.Key)))
 }
 
 // sendNotify 发送通知：离开期间先按推送分级过滤（R-210，见 away.go），不在离开时照旧发送。
