@@ -4,7 +4,7 @@ import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-qu
 import { BrowserRouter } from 'react-router'
 import { Toaster } from 'sonner'
 import { ApiError, setUnauthorizedHandler } from './api/client'
-import { qk } from './api/queries'
+import { liveQueued, qk } from './api/queries'
 import { OutboxProvider } from './app/outbox'
 import { setSettle, UndoDock } from './app/verdict'
 import { waitIdle } from './lib/settle'
@@ -29,10 +29,11 @@ installWheelGuard()
 // 地址带 ?gesturelog 时记录手势事件序列，供排查真机手感（不带参数时什么都不做）
 installGestureLog()
 
-// iOS Safari 无视 viewport 的 user-scalable=no：拦下页面级的捏合与多指缩放。
-// 看图器用指针事件自己算缩放，不受影响。
+// iOS Safari 无视 viewport 的 user-scalable=no：拦下页面级的捏合与多指缩放（gesturestart 是 Safari 的捏合手势，html 上另有
+// touch-action: pan-x pan-y）。看图器用指针事件自己算缩放，不受影响。
+// 不再在 document 上挂非被动的 touchmove（R-531）：有它在，浏览器每次滑动都要先等主线程跑完这个监听才能滚，
+// 主线程正忙（推送来的列表补拉、重画）时滚动就卡住、不跟手。
 document.addEventListener('gesturestart', (e) => e.preventDefault())
-document.addEventListener('touchmove', (e) => e.touches.length > 1 && e.preventDefault(), { passive: false })
 // 连点两下会触发 iOS 的双击放大：第二下拦掉默认行为，自己补发点击。看图器、批注板（touch-none）自己处理双击。
 let lastTap = { t: 0, x: 0, y: 0 }
 document.addEventListener(
@@ -91,7 +92,7 @@ const queryClient = new QueryClient({
 })
 
 // 撤销期结束、提交成功后，等数据请求都回来再撤掉本地的「已处理」（R-266）
-setSettle(() => waitIdle({ busy: () => queryClient.isFetching() > 0, sleep: (ms) => new Promise((ok) => window.setTimeout(ok, ms)), now: () => Date.now() }))
+setSettle(() => waitIdle({ busy: () => queryClient.isFetching() > 0 || liveQueued(), sleep: (ms) => new Promise((ok) => window.setTimeout(ok, ms)), now: () => Date.now() }))
 
 // 任何接口返回 401：把登录状态置为未登录，路由守卫会跳回登录页。
 setUnauthorizedHandler(() => {

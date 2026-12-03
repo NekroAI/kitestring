@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { CatNames } from '../lib/assets'
+import { flushDelay } from '../lib/liveGate'
 import { api, unwrap, type Decision, type Plan, type Requirement, type Schemas, type Session } from './client'
 
 const normSession = (x: Omit<Session, 'requirements' | 'activity'> & { requirements?: Session['requirements'] | null; activity?: number[] | null }): Session => ({ ...x, requirements: x.requirements ?? [], activity: x.activity ?? [], ticks: x.ticks ?? [] })
@@ -668,6 +669,43 @@ function invalidateTopics(qc: QueryClient, topics: string[]) {
   }
 }
 
+// 推送来的补拉避开正在进行的触摸和滚动（R-531，lib/liveGate.ts）：手指按着、刚滚过时先攒着，停手后一起拉，最多攒 2 秒。
+const queued = new Set<string>()
+let queuedSince = 0
+let flushTimer: number | undefined
+let touching = 0
+let lastInput = 0
+let gateQc: QueryClient | null = null
+// liveQueued：有攒着还没补拉的主题（提交后等数据到位时一并等它，lib/settle.ts）
+export const liveQueued = () => queued.size > 0
+const flush = () => {
+  flushTimer = undefined
+  if (!gateQc || !queued.size) return
+  const wait = flushDelay({ now: performance.now(), active: touching > 0, lastInput, since: queuedSince })
+  if (wait > 0) {
+    flushTimer = window.setTimeout(flush, wait)
+    return
+  }
+  const topics = [...queued]
+  queued.clear()
+  invalidateTopics(gateQc, topics)
+}
+function queueTopics(qc: QueryClient, topics: string[]) {
+  gateQc = qc
+  if (!queued.size) queuedSince = performance.now()
+  for (const t of topics) queued.add(t)
+  if (flushTimer === undefined) flush()
+}
+if (typeof document !== 'undefined') {
+  const opts = { capture: true, passive: true } as const
+  const input = () => (lastInput = performance.now())
+  document.addEventListener('touchstart', (e) => ((touching = e.touches.length), input()), opts)
+  document.addEventListener('touchend', (e) => ((touching = e.touches.length), input()), opts)
+  document.addEventListener('touchcancel', (e) => ((touching = e.touches.length), input()), opts)
+  document.addEventListener('scroll', input, opts)
+  document.addEventListener('wheel', input, opts)
+}
+
 // 服务端每 20 秒发一次心跳；超过这么久什么都没收到，就认定连接已经悄悄断了（手机切后台再回来常见）。
 const SILENT_MS = 50_000
 
@@ -781,7 +819,7 @@ export function useLiveUpdates(enabled: boolean) {
         } catch {
           // 非 JSON 字符串时按原文处理
         }
-        invalidateTopics(qc, String(raw).split(',').map((s) => s.trim()).filter(Boolean))
+        queueTopics(qc, String(raw).split(',').map((s) => s.trim()).filter(Boolean))
       })
       es.onerror = () => {
         setConnected(false)
