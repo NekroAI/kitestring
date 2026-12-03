@@ -203,8 +203,6 @@ html[data-keyboard] {
 /* 底部输入区（R-532）：手机上不透明底 + 上沿一道细阴影，和上方滚动的内容分开，层次清楚 */
 @media (pointer: coarse) {
   [data-composer] {
-    position: relative;
-    z-index: 1;
     box-shadow: 0 -10px 20px -16px rgb(40 30 10 / 0.3);
   }
   .dark [data-composer] {
@@ -224,6 +222,10 @@ html[data-keyboard] [data-kb='inset'] {
 html[data-keyboard] [data-kb='bottom'] {
   bottom: var(--keyboard-inset, 0px);
   max-height: calc(var(--viewport-height, 100dvh) - var(--safe-t));
+}
+/* 贴底的输入区（sticky，访客页留言框）：底边让到键盘上沿 */
+html[data-keyboard] [data-kb='sticky'] {
+  bottom: var(--keyboard-inset, 0px);
 }
 html[data-keyboard] [data-kb='center'] {
   top: calc(var(--viewport-top, 0px) + var(--viewport-height, 100dvh) / 2);

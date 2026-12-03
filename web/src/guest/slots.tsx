@@ -87,6 +87,8 @@ export function Compose({ fallback }: { fallback?: CommentTarget }) {
         e.preventDefault()
         void send()
       }}
+      data-kb="sticky"
+      data-composer=""
       className="sticky bottom-0 z-10 mt-auto border-t border-line bg-surface/95 px-4 pt-3 pb-[max(0.75rem,var(--safe-b))] backdrop-blur sm:px-6"
     >
       <div className="mx-auto grid w-full max-w-3xl gap-2">
