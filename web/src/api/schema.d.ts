@@ -3779,7 +3779,7 @@ export interface components {
             options?: string[] | null;
             /** @description 为 true 表示这条决策要推翻 from_decision 的结论（需同时给 from_decision） */
             overturns?: boolean;
-            /** @description 要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；不合法的点丢掉并在 block_warnings 里说明 */
+            /** @description 要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；任一点不合格，整条决策不保存并返回 400，逐点说明错在哪 */
             points?: unknown[] | null;
             /** @description 问题附带的可交互原型 ID（R-197），先传到 /api/agent/prototypes */
             prototypes?: string[] | null;
