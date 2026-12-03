@@ -224,10 +224,14 @@ function Sidebar({ counts, commsSearch, byProject, total, outside, connected, co
   )
 }
 
-// 手机底部导航（R-510）：只放范围内的功能。工作台、需求、通讯、分享常驻，其余（资源库、用量、项目设置）和全局功能收在「更多」里。
+// 手机底部导航（R-510，D-7455）：工作台、需求、通讯、分享常驻，最后一格「更多」。
+// 「更多」分两段：范围内（资源库、用量、项目设置 / 工作空间设置，段名写当前范围名）和全局（凭据、设备、工作空间管理、全部项目、全局设置），
+// 两段的项目和顺序与桌面侧栏一致；当前所在的页面打勾。
 function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }) {
   const sc = useScope()
   const nav = useNavigate()
+  const { pathname, search } = useLocation()
+  const tab = tabOf(search)
   const all = scopedNav(sc)
   const main = all.filter((n) => n.mobile)
   const rest = all.filter((n) => !n.mobile)
@@ -238,7 +242,7 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
     ...rest.map((n): MenuItem => ({ label: n.label, icon: <n.icon />, checked: sc.section === n.page, trailing: <Count n={navCount(n.page, counts).n} tone={navCount(n.page, counts).tone} />, onSelect: () => nav(sc.to(n.page)) })),
     { type: 'separator' },
     { type: 'label', label: t.nav.global },
-    ...globalNav.map((n): MenuItem => ({ label: n.label, icon: <n.icon />, onSelect: () => (n.to ? nav(n.to) : n.onClick?.()) })),
+    ...globalNav.map((n): MenuItem => ({ label: n.label, icon: <n.icon />, checked: n.active(pathname, tab), onSelect: () => (n.to ? nav(n.to) : n.onClick?.()) })),
   ]
   const cell = (active: boolean) => cx('flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-[11px] font-medium transition-colors', active ? 'text-accent' : 'text-fg-3')
   return (
