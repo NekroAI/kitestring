@@ -313,7 +313,7 @@ type evidenceIn struct {
 	Aside      []string         `json:"aside,omitempty" jsonschema:"无关顺带改动，每条一句，默认折叠"`
 	Summary    string           `json:"summary,omitempty" jsonschema:"纯文字证据正文（≤600 字，先结论再逐条判定，细节放最后）；给了 verdict 与 blocks 可不写"`
 	Link       string           `json:"link,omitempty" jsonschema:"链接或文件路径"`
-	Images     []any            `json:"images,omitempty" jsonschema:"截图（重点图放前，已放 figure/compare 的不重列）：{path, title(≤20字), boxes?:[{x,y,w,h,label,criterion?}]}（0～1 比例坐标）或路径字符串"`
+	Images     []any            `json:"images,omitempty" jsonschema:"截图（重点图放前，已放 figure/compare 的不重列）：{path, title(建议≤20字、上限120字), boxes?:[{x,y,w,h,label(≤80字),criterion?}]}（0～1 比例坐标）或路径字符串"`
 	Prototypes []any            `json:"prototypes,omitempty" jsonschema:"可交互原型：{path(目录/.html/.zip), title, cover?, entry?, version_of?}（≤20MB/500 文件，交前 ks proto check）或路径字符串"`
 	Videos     []string         `json:"videos,omitempty" jsonschema:"本机录屏路径（MP4/WebM/MOV），仅用户明确要求时附"`
 }
@@ -343,7 +343,7 @@ type decisionIn struct {
 	RecommendedOption int              `json:"recommended_option,omitempty" jsonschema:"推荐第几个选项（从 1 开始，对应 options）"`
 	Requirement       string           `json:"requirement,omitempty" jsonschema:"关联需求 R-x（仅做 1 条未完成需求时自动挂上；无关临时问题写 none）"`
 	Blocks            []map[string]any `json:"blocks,omitempty" jsonschema:"表达块（如多需求对比用 table），字段见 ks help blocks"`
-	Points            []map[string]any `json:"points,omitempty" jsonschema:"多点决策（推荐，同话题多个拍板点打包一次提）：[{question, desc?(≤300字), requirement?(本项目 R-x，未填继承顶层需求), approval?:true(批准/拒绝子点), options?:[{label, desc?, recommended?, image?, prototype?}](2～6项)}]，可混排；示例见 ks help decision"`
+	Points            []map[string]any `json:"points,omitempty" jsonschema:"多点决策（推荐，同话题多个拍板点打包一次提）：[{question(≤120字), desc?(≤600字), requirement?(本项目 R-x，未填继承顶层需求), approval?:true(批准/拒绝子点), options?:[{label(≤80字，细节放desc), desc?(≤300字), recommended?, image?, prototype?}](2～6项)}]，超限整条400拒收，可混排；示例见 ks help decision"`
 	Summary           []string         `json:"summary,omitempty" jsonschema:"方案要点（每条一行、以需求编号开头）；提供时 context 自动折叠"`
 	FromDecision      string           `json:"from_decision,omitempty" jsonschema:"来源决策（D-x），延续或推翻时填"`
 	Overturns         bool             `json:"overturns,omitempty" jsonschema:"true 表示推翻 from_decision 的结论"`

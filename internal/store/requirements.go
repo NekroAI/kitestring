@@ -457,13 +457,10 @@ func NormWaitRef(ref string) string {
 	return ""
 }
 
-// SetBlockedOn 记下受阻的需求在等什么（R-243）：on 是规范编号（R-x / D-x）或空，reason 是一句话。
+// SetBlockedOn 记下受阻的需求在等什么（R-243）：on 是规范编号（R-x / D-x）或空，reason 是一句话（不截断，长度由入口校验并拒绝，R-513）。
 // 只在需求是受阻状态时写；调用方先把状态改成受阻。
 func (s *Store) SetBlockedOn(ctx context.Context, id, on, reason string) error {
 	reason = strings.Join(strings.Fields(reason), " ")
-	if r := []rune(reason); len(r) > 200 {
-		reason = string(r[:200])
-	}
 	_, err := s.db.ExecContext(ctx, `UPDATE requirements SET blocked_on = ?, blocked_reason = ?, updated_at = ? WHERE id = ? AND status = ?`, on, reason, now(), id, ReqBlocked)
 	return err
 }

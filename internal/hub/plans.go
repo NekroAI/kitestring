@@ -767,7 +767,10 @@ func (h *Hub) registerAgentPlans(api huma.API) {
 				Blocks     []any  `json:"blocks,omitempty" doc:"表达块（R-97），同证据；不合法的块丢掉并在 block_warnings 里说明"`
 			}
 		}) (*stageSubmittedOut, error) {
-			bs, warns := blocks.Parse(in.Body.Blocks, h.blockFile(ctx))
+			bs, warns, rejects := blocks.Parse(in.Body.Blocks, h.blockFile(ctx))
+			if len(rejects) > 0 {
+				return nil, huma.Error400BadRequest(blocks.RejectMessage("阶段小结的表达块", rejects))
+			}
 			x, err := h.submitStage(ctx, in.Ref, in.Seq, in.Body.Summary, bs)
 			if err == nil {
 				h.onStageSubmitted(ctx, x, in.Seq, in.Body.SessionKey) // 订阅了 stage 的会话（R-164）

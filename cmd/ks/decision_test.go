@@ -188,4 +188,30 @@ func TestCLIRaiseBadPoints(t *testing.T) {
 	if saved != 0 {
 		t.Fatalf("不该保存任何点，实际保存 %d 次", saved)
 	}
+	// R-513：超长选项名（> 80 字）整条拒绝并写明上限与改法；放宽后的 70 字选项名通过
+	overLabel := strings.Repeat("选", blocks.MaxOptionLabel+5)
+	overPts := `[{"question":"超长","options":[{"label":"` + overLabel + `"},{"label":"乙"}]}]`
+	_, err = captureStdout(t, func() error {
+		return runDecision([]string{"raise", "--question", "超长", "--points", overPts, "--session", "claude:cli-1"})
+	})
+	if err == nil {
+		t.Fatal("超长选项名应报错")
+	}
+	for _, want := range []string{"整条决策没有保存", "85 字，上限 80 字", "细节写进 desc"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("超长报错缺少 %q：%v", want, err)
+		}
+	}
+	if saved != 0 {
+		t.Fatalf("超长被拒后不该保存，实际 %d 次", saved)
+	}
+	okPts := `[{"question":"放宽通过","options":[{"label":"` + strings.Repeat("选", 70) + `"},{"label":"乙"}]}]`
+	if _, err := captureStdout(t, func() error {
+		return runDecision([]string{"raise", "--question", "放宽通过", "--points", okPts, "--session", "claude:cli-1"})
+	}); err != nil {
+		t.Fatalf("70 字选项名应通过：%v", err)
+	}
+	if saved != 1 {
+		t.Fatalf("应保存 1 次，实际 %d", saved)
+	}
 }

@@ -21,7 +21,7 @@ import (
 // → 用户在项目目录运行 ks takeover <身份> → 新会话 ks role 声明身份时自动注入最新交接、回一句确认
 // → 旧会话自动交出身份：身份清除（Stop hook 不再拦）、标记交出身份（ks wait 直接返回，不再被唤醒）。
 
-const handoffFieldMax = 4000 // 每一栏的字数上限，超出截断
+const handoffFieldMax = 8000 // 每一栏的字数上限（原 4000 放宽至 8000，超限拒绝返回 400，R-513）
 
 type handoffOut struct {
 	Body struct {
@@ -177,12 +177,13 @@ func (h *Hub) registerHandoffAgent(api huma.API) {
 		})
 }
 
-func clip(s string) string {
-	s = strings.TrimSpace(s)
-	if r := []rune(s); len(r) > handoffFieldMax {
-		return string(r[:handoffFieldMax]) + "…"
+func checkHandoffField(name, val string) fieldLimit {
+	return fieldLimit{
+		name: name,
+		val:  val,
+		max:  handoffFieldMax,
+		how:  fmt.Sprintf("请精简到 %d 字以内，过长细节写进需求留言或文档", handoffFieldMax),
 	}
-	return s
 }
 
 func (h *Hub) writeHandoff(ctx context.Context, in *handoffWriteIn) (string, error) {
@@ -205,7 +206,26 @@ func (h *Hub) writeHandoff(ctx context.Context, in *handoffWriteIn) (string, err
 			return "", huma.Error409Conflict(fmt.Sprintf("你还有 %d 个子任务在跑（%s）：先停派新活，等它们交完再写交接", len(a), strings.Join(a, "、")))
 		}
 	}
-	hd, err := h.store.WriteHandoff(ctx, x.ProjectID, x.Role, x.Key, store.Handoff{Doing: clip(b.Doing), Agreements: clip(b.Agreements), Caveats: clip(b.Caveats), Waiting: clip(b.Waiting), Rules: clip(b.Rules), Next: clip(b.Next), Notes: clip(b.Notes)})
+	if err := checkFieldLimits("交接内容",
+		checkHandoffField("做到一半的事（doing）", b.Doing),
+		checkHandoffField("口头约定（agreements）", b.Agreements),
+		checkHandoffField("注意事项（caveats）", b.Caveats),
+		checkHandoffField("waiting", b.Waiting),
+		checkHandoffField("rules", b.Rules),
+		checkHandoffField("next", b.Next),
+		checkHandoffField("notes", b.Notes),
+	); err != nil {
+		return "", err
+	}
+	hd, err := h.store.WriteHandoff(ctx, x.ProjectID, x.Role, x.Key, store.Handoff{
+		Doing:      strings.TrimSpace(b.Doing),
+		Agreements: strings.TrimSpace(b.Agreements),
+		Caveats:    strings.TrimSpace(b.Caveats),
+		Waiting:    strings.TrimSpace(b.Waiting),
+		Rules:      strings.TrimSpace(b.Rules),
+		Next:       strings.TrimSpace(b.Next),
+		Notes:      strings.TrimSpace(b.Notes),
+	})
 	if err != nil {
 		return "", err
 	}

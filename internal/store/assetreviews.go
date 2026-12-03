@@ -87,7 +87,10 @@ func (f *AssetFrame) Text() string {
 	return fmt.Sprintf("动作 %s · %.2f 秒（v%d）", f.Anim, f.T, f.V)
 }
 
-// CleanFrame 规整一帧：动作名去空白、最长 200 字，秒数取非负、保留到毫秒；动作名为空时返回 nil。
+// AssetFrameAnimMax 是模型动作帧动作名的字数上限（原 200 放宽至 300，R-513）。
+const AssetFrameAnimMax = 300
+
+// CleanFrame 规整一帧：动作名去空白（不截断，长度由入口校验并拒绝，R-513），秒数取非负、保留到毫秒；动作名为空时返回 nil。
 func CleanFrame(f *AssetFrame) *AssetFrame {
 	if f == nil {
 		return nil
@@ -95,9 +98,6 @@ func CleanFrame(f *AssetFrame) *AssetFrame {
 	name := strings.TrimSpace(f.Anim)
 	if name == "" {
 		return nil
-	}
-	if r := []rune(name); len(r) > 200 {
-		name = string(r[:200])
 	}
 	t := f.T
 	if t < 0 || t != t || t > 1e6 {

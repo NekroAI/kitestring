@@ -3591,15 +3591,15 @@ export interface components {
             to: string;
         };
         "Agent-attach-evidenceRequest": {
-            /** @description 顺带改动（默认折叠） */
+            /** @description 顺带改动（默认折叠，最多 16 条，每条 ≤600 字） */
             aside?: string[] | null;
-            /** @description 表达块（R-97）：checklist / compare / figure / flow / metrics / scope / options / table；图片字段填附件 ID。不合法的块丢掉并在 block_warnings 里说明，证据照常保存 */
+            /** @description 表达块（R-97、R-513）：checklist / compare / figure / flow / metrics / scope / options / table；图片字段填附件 ID。字段超长或条数超限时整条拒绝并返回 400；结构不合法的块丢掉并在 block_warnings 里说明 */
             blocks?: unknown[] | null;
-            /** @description 实现细节（默认折叠） */
+            /** @description 实现细节（默认折叠，上限 12000 字） */
             details?: string;
             /** @description 截图等附图 ID（先上传到 /api/agent/files） */
             files?: string[] | null;
-            /** @description 带标题与改动框的附图（R-183），排在 files 后面，按给的顺序显示：[{id: 附件 ID, title: 一句话标题, boxes: [{x, y, w, h, label}]}]，框用图片原始尺寸的比例坐标（0～1）。写错的框丢掉并在 image_hints 里说明，证据照常保存 */
+            /** @description 带标题与改动框的附图（R-183、R-513），排在 files 后面，按给的顺序显示：[{id: 附件 ID, title: 一句话标题(≤120字), boxes: [{x, y, w, h, label(≤80字)}]}]，框用图片原始尺寸的比例坐标（0～1）。标题/标签/数量超限时整条拒绝并返回 400；坐标写错的框丢掉并在 image_hints 里说明 */
             images?: unknown[] | null;
             /** @description 例：test、screenshot、commit、doc、manual */
             kind: string;
@@ -3609,9 +3609,9 @@ export interface components {
             session_key?: string;
             /** @description 证据正文；给了 verdict / blocks 时可省略，由 hub 拼出纯文本 */
             summary?: string;
-            /** @description 要你做的：只写机器验证不了的事 */
+            /** @description 要你做的：只写机器验证不了的事（最多 16 条，每条 ≤600 字） */
             todo?: string[] | null;
-            /** @description 一句结论（40 字以内） */
+            /** @description 一句结论（建议 40 字以内，上限 400 字） */
             verdict?: string;
         };
         "Agent-create-planRequest": {
@@ -3917,7 +3917,7 @@ export interface components {
         AgentDecisionInBody: {
             /** @description 请用户批准：选项固定为“批准 / 拒绝”，两种都可以附言 */
             approval?: boolean;
-            /** @description 表达块（R-97），同证据；决策常用 options / compare / table / flow。不合法的块丢掉并在 block_warnings 里说明 */
+            /** @description 表达块（R-97），同证据；决策常用 options / compare / table / flow。字段超长或条数超限时整条拒绝并返回 400（R-513）；其余不合法的块丢掉并在 block_warnings 里说明 */
             blocks?: unknown[] | null;
             context?: string;
             /** @description 来源决策（R-154）：这条决策接着哪条决策往下问，或推翻了哪条（D-x） */
@@ -3938,7 +3938,7 @@ export interface components {
             options?: string[] | null;
             /** @description 为 true 表示这条决策要推翻 from_decision 的结论（需同时给 from_decision） */
             overturns?: boolean;
-            /** @description 要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；任一点不合格，整条决策不保存并返回 400，逐点说明错在哪 */
+            /** @description 要决策的点（R-112、R-433、R-471、R-513）：[{question(≤120字), desc?(≤600字), requirement?, approval?, options:[{label(≤80字，细节放desc), desc?(≤300字), recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；任一点不合格或超长，整条决策不保存并返回 400，逐点说明错在哪 */
             points?: unknown[] | null;
             /** @description 问题附带的可交互原型 ID（R-197），先传到 /api/agent/prototypes */
             prototypes?: string[] | null;
@@ -3958,7 +3958,7 @@ export interface components {
             risk?: "low" | "medium" | "high";
             /** @description 提出决策的会话，由 daemon 填写 */
             session_key?: string;
-            /** @description 方案要点，每条一行（以需求编号开头）；有它时网页把完整说明折叠起来 */
+            /** @description 方案要点，每条一行（以需求编号开头，最多 16 条）；有它时网页把完整说明折叠起来 */
             summary?: string[] | null;
         };
         AgentGrantOutBody: {

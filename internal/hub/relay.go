@@ -724,7 +724,15 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 	}
 
 	now := time.Now().UTC()
-	taskText := clip(strings.TrimSpace(b.Task))
+	if err := checkFieldLimits("换班交接",
+		checkHandoffField("做到一半的事（doing）", b.Doing),
+		checkHandoffField("口头约定（agreements）", b.Agreements),
+		checkHandoffField("注意事项（caveats）", b.Caveats),
+		checkHandoffField("新任务说明（task）", b.Task),
+	); err != nil {
+		return nil, err
+	}
+	taskText := strings.TrimSpace(b.Task)
 
 	// --fresh 前置基本校验：doing 必须为空，且 git 工作区须干净（除非 --force 逃生口）
 	gitDirty := false
@@ -747,7 +755,7 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 	}
 
 	// 1. 并发幂等：先在原子事务内更新仍为 pending 且未过期的原单；若已过期/被取消/被接棒（ErrNotFound）则回落完整走一遍全部门禁后再建新单（R-427）
-	if hd, err := h.store.UpdatePendingRelay(ctx, x.Key, clip(b.Doing), clip(b.Agreements), clip(b.Caveats), taskText, now); err == nil {
+	if hd, err := h.store.UpdatePendingRelay(ctx, x.Key, strings.TrimSpace(b.Doing), strings.TrimSpace(b.Agreements), strings.TrimSpace(b.Caveats), taskText, now); err == nil {
 		h.sessionChanged(x.Key)
 		h.broker.publish("sessions", "comms")
 		return h.buildRelayCreateOut(x, hd, true, nil), nil
@@ -797,7 +805,7 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 			return nil, huma.Error400BadRequest(fmt.Sprintf("换班授权 %s 授权的是普通换班（需填写交接三栏），不能使用 --fresh", a.Code))
 		}
 		if taskText == "" && strings.TrimSpace(a.Task) != "" {
-			taskText = clip(strings.TrimSpace(a.Task))
+			taskText = strings.TrimSpace(a.Task)
 		}
 		auth = &a
 	}
@@ -889,7 +897,7 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 		keepUntil = &ku
 	}
 
-	doingText, agreementsText, caveatsText := clip(b.Doing), clip(b.Agreements), clip(b.Caveats)
+	doingText, agreementsText, caveatsText := strings.TrimSpace(b.Doing), strings.TrimSpace(b.Agreements), strings.TrimSpace(b.Caveats)
 	if b.Fresh {
 		// --fresh 干净换班不携带三栏文字总结
 		doingText, agreementsText, caveatsText = "", "", ""
@@ -2032,6 +2040,12 @@ func (h *Hub) issueRelayAuthPM(ctx context.Context, issuerKey, targetRef string,
 	if recentUserInput {
 		initStatus = store.RelayAuthConfirmPending
 	}
+	if err := checkFieldLimits("换班指令",
+		checkHandoffField("新任务说明（task）", task),
+		checkHandoffField("换班理由（reason）", reason),
+	); err != nil {
+		return nil, err
+	}
 	auth, err := h.store.CreateRelayAuth(ctx, store.RelayAuth{
 		Kind:          store.RelayDirectiveRelay,
 		ProjectID:     projID,
@@ -2040,8 +2054,8 @@ func (h *Hub) issueRelayAuthPM(ctx context.Context, issuerKey, targetRef string,
 		IssuerSession: issuer.Key,
 		IssuerRole:    roles.PM,
 		Fresh:         fresh,
-		Task:          clip(strings.TrimSpace(task)),
-		Reason:        clip(strings.TrimSpace(reason)),
+		Task:          strings.TrimSpace(task),
+		Reason:        strings.TrimSpace(reason),
 		Status:        initStatus,
 		ExpiresAt:     now.Add(ttl),
 	}, now)
@@ -2173,6 +2187,12 @@ func (h *Hub) issueRelayAuthWeb(ctx context.Context, targetKey string, fresh boo
 		ttl = time.Duration(ttlMin) * time.Minute
 	}
 	now := time.Now().UTC()
+	if err := checkFieldLimits("换班指令",
+		checkHandoffField("新任务说明（task）", task),
+		checkHandoffField("换班理由（reason）", reason),
+	); err != nil {
+		return nil, err
+	}
 	auth, err := h.store.CreateRelayAuth(ctx, store.RelayAuth{
 		Kind:          store.RelayDirectiveRelay,
 		ProjectID:     target.ProjectID,
@@ -2180,8 +2200,8 @@ func (h *Hub) issueRelayAuthWeb(ctx context.Context, targetKey string, fresh boo
 		IssuerKind:    "user",
 		IssuerRole:    "user",
 		Fresh:         fresh,
-		Task:          clip(strings.TrimSpace(task)),
-		Reason:        clip(strings.TrimSpace(reason)),
+		Task:          strings.TrimSpace(task),
+		Reason:        strings.TrimSpace(reason),
 		Status:        store.RelayAuthActive,
 		ExpiresAt:     now.Add(ttl),
 	}, now)
@@ -2258,7 +2278,10 @@ func (h *Hub) resolveOnlinePM(ctx context.Context, projectID, preferredKey strin
 // deferRelayAuth 目标会话正在执行长任务时回复延后换班指令并立即告知发起方（R-438）。
 func (h *Hub) deferRelayAuth(ctx context.Context, sessionKey, authRef, reason string) (*relayDeferOut, error) {
 	sessionKey = strings.TrimSpace(sessionKey)
-	reason = clip(strings.TrimSpace(reason))
+	if err := checkFieldLimits("延后换班", checkHandoffField("延后理由（reason）", reason)); err != nil {
+		return nil, err
+	}
+	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return nil, huma.Error400BadRequest("请说明延后换班的理由（如正在执行长任务）")
 	}
@@ -2436,7 +2459,7 @@ func (h *Hub) applyRelayConfirm(ctx context.Context, d store.Decision) {
 				}
 			}
 		} else {
-			_, _ = h.store.RejectRelayAuth(ctx, a.ID, clip(answerNote(d.Answer, "拒绝")))
+			_, _ = h.store.RejectRelayAuth(ctx, a.ID, strings.TrimSpace(answerNote(d.Answer, "拒绝")))
 			h.sessionChanged(a.TargetSession)
 			h.broker.publish("sessions", "comms")
 		}
@@ -2480,7 +2503,7 @@ func (h *Hub) applyRelayConfirm(ctx context.Context, d store.Decision) {
 		if err != nil {
 			return
 		}
-		reason := clip(answerNote(d.Answer, "暂不换班"))
+		reason := strings.TrimSpace(answerNote(d.Answer, "暂不换班"))
 		if reason == "" {
 			reason = "用户选择暂不换班"
 		}
@@ -2544,7 +2567,7 @@ func (h *Hub) afterRelayConfirmClose(ctx context.Context, d store.Decision, reas
 		if err != nil || a.Status != store.RelayAuthConfirmPending {
 			return
 		}
-		_, _ = h.store.RejectRelayAuth(ctx, a.ID, clip(strings.TrimSpace(reason)))
+		_, _ = h.store.RejectRelayAuth(ctx, a.ID, strings.TrimSpace(reason))
 		h.sessionChanged(a.TargetSession)
 		h.broker.publish("sessions", "comms")
 	case store.RequestRelayUndeliverable:
@@ -2552,7 +2575,7 @@ func (h *Hub) afterRelayConfirmClose(ctx context.Context, d store.Decision, reas
 		if err != nil {
 			return
 		}
-		r := clip(strings.TrimSpace(reason))
+		r := strings.TrimSpace(reason)
 		if r == "" {
 			r = "用户关闭了换班未送达提醒"
 		}
@@ -2674,7 +2697,10 @@ func (h *Hub) setRelayExempt(ctx context.Context, key string, minutes int, exten
 		if minutes < 1 || minutes > relayExemptMaxMinutes {
 			return nil, huma.Error400BadRequest("长任务豁免时长须在 1 分钟至 7 天之间")
 		}
-		if _, err := h.store.ExtendRelayExempt(ctx, x.Key, time.Duration(minutes)*time.Minute, extend, clip(strings.TrimSpace(reason)), by, now); err != nil {
+		if err := checkFieldLimits("长任务换班豁免", checkHandoffField("豁免理由（reason）", reason)); err != nil {
+			return nil, err
+		}
+		if _, err := h.store.ExtendRelayExempt(ctx, x.Key, time.Duration(minutes)*time.Minute, extend, strings.TrimSpace(reason), by, now); err != nil {
 			return nil, apiErr(err)
 		}
 	}

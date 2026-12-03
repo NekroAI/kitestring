@@ -483,7 +483,7 @@
         "additionalProperties": false,
         "properties": {
           "aside": {
-            "description": "顺带改动（默认折叠）",
+            "description": "顺带改动（默认折叠，最多 16 条，每条 ≤600 字）",
             "items": {
               "type": "string"
             },
@@ -493,7 +493,7 @@
             ]
           },
           "blocks": {
-            "description": "表达块（R-97）：checklist / compare / figure / flow / metrics / scope / options / table；图片字段填附件 ID。不合法的块丢掉并在 block_warnings 里说明，证据照常保存",
+            "description": "表达块（R-97、R-513）：checklist / compare / figure / flow / metrics / scope / options / table；图片字段填附件 ID。字段超长或条数超限时整条拒绝并返回 400；结构不合法的块丢掉并在 block_warnings 里说明",
             "items": {},
             "type": [
               "array",
@@ -501,7 +501,7 @@
             ]
           },
           "details": {
-            "description": "实现细节（默认折叠）",
+            "description": "实现细节（默认折叠，上限 12000 字）",
             "type": "string"
           },
           "files": {
@@ -515,7 +515,7 @@
             ]
           },
           "images": {
-            "description": "带标题与改动框的附图（R-183），排在 files 后面，按给的顺序显示：[{id: 附件 ID, title: 一句话标题, boxes: [{x, y, w, h, label}]}]，框用图片原始尺寸的比例坐标（0～1）。写错的框丢掉并在 image_hints 里说明，证据照常保存",
+            "description": "带标题与改动框的附图（R-183、R-513），排在 files 后面，按给的顺序显示：[{id: 附件 ID, title: 一句话标题(≤120字), boxes: [{x, y, w, h, label(≤80字)}]}]，框用图片原始尺寸的比例坐标（0～1）。标题/标签/数量超限时整条拒绝并返回 400；坐标写错的框丢掉并在 image_hints 里说明",
             "items": {},
             "type": [
               "array",
@@ -547,7 +547,7 @@
             "type": "string"
           },
           "todo": {
-            "description": "要你做的：只写机器验证不了的事",
+            "description": "要你做的：只写机器验证不了的事（最多 16 条，每条 ≤600 字）",
             "items": {
               "type": "string"
             },
@@ -557,7 +557,7 @@
             ]
           },
           "verdict": {
-            "description": "一句结论（40 字以内）",
+            "description": "一句结论（建议 40 字以内，上限 400 字）",
             "type": "string"
           }
         },
@@ -1441,7 +1441,7 @@
             "type": "boolean"
           },
           "blocks": {
-            "description": "表达块（R-97），同证据；决策常用 options / compare / table / flow。不合法的块丢掉并在 block_warnings 里说明",
+            "description": "表达块（R-97），同证据；决策常用 options / compare / table / flow。字段超长或条数超限时整条拒绝并返回 400（R-513）；其余不合法的块丢掉并在 block_warnings 里说明",
             "items": {},
             "type": [
               "array",
@@ -1528,7 +1528,7 @@
             "type": "boolean"
           },
           "points": {
-            "description": "要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；任一点不合格，整条决策不保存并返回 400，逐点说明错在哪",
+            "description": "要决策的点（R-112、R-433、R-471、R-513）：[{question(≤120字), desc?(≤600字), requirement?, approval?, options:[{label(≤80字，细节放desc), desc?(≤300字), recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；任一点不合格或超长，整条决策不保存并返回 400，逐点说明错在哪",
             "items": {},
             "type": [
               "array",
@@ -1575,7 +1575,7 @@
             "type": "string"
           },
           "summary": {
-            "description": "方案要点，每条一行（以需求编号开头）；有它时网页把完整说明折叠起来",
+            "description": "方案要点，每条一行（以需求编号开头，最多 16 条）；有它时网页把完整说明折叠起来",
             "items": {
               "type": "string"
             },

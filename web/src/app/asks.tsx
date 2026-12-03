@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import { cx, relTime } from '../lib/util'
 import { sessionAsk, titleOf } from '../lib/waiting'
 import { displayState, RoleBadge, RoleTag } from '../ui/marks'
+import { Tip } from '../ui/base'
 import { plainText } from '../ui/markdown'
 import type { useWorkbench } from './inbox'
 import { gateStage, needsApproval } from './plans'
@@ -559,7 +560,9 @@ function AskCard({
       </span>
       <span className="flex min-w-0 items-center gap-1.5 leading-5">
         {(sr ? sr.requirement_code : a.code) && <span className="shrink-0 font-mono text-[11.5px] text-fg-3">{sr ? sr.requirement_code : a.code}</span>}
-        <span className="min-w-0 truncate text-[14px] font-semibold text-fg group-hover:text-accent">{a.title}</span>
+        <Tip truncated content={a.title}>
+          <span className="min-w-0 truncate text-[14px] font-semibold text-fg group-hover:text-accent">{a.title}</span>
+        </Tip>
       </span>
       {sr ? (
         <StatusReqLines d={sr} />
@@ -570,7 +573,9 @@ function AskCard({
               {t.ask.waitedBy(a.waitedBy)}
             </span>
           )}
-          <span className="min-w-0 flex-1 truncate">{statusLine(a, now)}</span>
+          <Tip truncated content={statusLine(a, now)}>
+            <span className="min-w-0 flex-1 truncate">{statusLine(a, now)}</span>
+          </Tip>
           <AskWarm a={a} now={now} />
           {a.kind === 'review' && <ReviewMark r={a.req} />}
           <Advice a={a} />

@@ -65,7 +65,10 @@ func (h *Hub) postComment(ctx context.Context, in *commentIn) (*commentOut, erro
 	if err != nil {
 		return nil, err
 	}
-	bs, warns := blocks.Parse(b.Blocks, h.blockFile(ctx))
+	bs, warns, rejects := blocks.Parse(b.Blocks, h.blockFile(ctx))
+	if len(rejects) > 0 {
+		return nil, huma.Error400BadRequest(blocks.RejectMessage("需求留言的表达块", rejects))
+	}
 	text := strings.TrimSpace(b.Text)
 	if text == "" && len(files) == 0 && len(bs) == 0 {
 		return nil, huma.Error400BadRequest("请写下留言（text），或附上图片 / 表达块")

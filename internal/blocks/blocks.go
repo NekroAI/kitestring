@@ -36,7 +36,7 @@ const (
 	Ask  = "ask"  // 要你看
 )
 
-// 上限：超出的部分截掉并提示，不整块丢弃。
+// 上限：字段超长或条数超限时整条拒绝并返回 400（R-513），不再静默截断。
 const (
 	MaxBlocks      = 12
 	MaxChecks      = 12
@@ -45,11 +45,22 @@ const (
 	MaxOptions     = 6
 	MaxColumns     = 6
 	MaxRows        = 20
-	MaxMermaid     = 4000
+	MaxMermaid     = 8000  // 原 4000
 	MaxTrend       = 24
-	MaxText        = 300 // 单个短文本字段（依据、说明、单元格）
-	MaxListItems   = 8   // todo / aside
-	MaxDetailsText = 4000
+	MaxBlockTitle  = 120   // 原 60：块标题 / 多点决策分点标题
+	MaxOptionLabel = 80    // 原 40：选项名（细节放 desc）
+	MaxOptionDesc  = 300   // 原 120：选项说明
+	MaxCheckText   = 240   // 原 120：清单项文字
+	MaxMetricLabel = 80    // 原 40：指标名
+	MaxMetricValue = 48    // 原 24：指标数值
+	MaxMetricUnit  = 32    // 原 16：指标单位
+	MaxScopeLabel  = 80    // 原 30：改动范围模块名
+	MaxItemNote    = 200   // 原 80：指标 / 改动范围补充说明
+	MaxColumnLabel = 80    // 原 40：表格表头
+	MaxText        = 600   // 原 300：短文本字段（图注、分点说明、依据、单元格、todo/aside 单项）
+	MaxListItems   = 16    // 原 8：todo / aside 最多条数
+	MaxVerdict     = 400   // 原 200：一句结论硬上限（建议 ≤40 字）
+	MaxDetailsText = 12000 // 原 4000：实现细节
 )
 
 // File 是块里引用的附件（与 store.FileRef 同形）。
@@ -163,17 +174,15 @@ func Files(bs []Block) []File {
 // Resolver 把块里写的图片引用（附件 ID）解析成附件；找不到时 ok = false。
 type Resolver func(ref string) (f File, ok bool)
 
-// Parse 宽松解析 Agent 交来的块列表（JSON 解出的 []any）。不合法的块丢掉，并在 warnings 里写清楚哪一个、为什么。
-func Parse(raw []any, resolve Resolver) (out []Block, warnings []string) {
+// Parse 解析 Agent 交来的块列表（JSON 解出的 []any）。
+// 结构不合法的块丢掉并写进 warnings；字段超长或数量超限写进 rejects（调用方整条拒绝并返回 400，R-513），不再静默截断。
+func Parse(raw []any, resolve Resolver) (out []Block, warnings []string, rejects []string) {
 	return parse(raw, resolve, nil)
 }
 
-func parse(raw []any, resolve Resolver, proto ProtoResolver) (out []Block, warnings []string) {
+func parse(raw []any, resolve Resolver, proto ProtoResolver) (out []Block, warnings []string, rejects []string) {
 	p := parser{resolve: resolve, proto: proto}
-	if len(raw) > MaxBlocks {
-		p.warn(fmt.Sprintf("块最多 %d 个，后面 %d 个没有保存", MaxBlocks, len(raw)-MaxBlocks))
-		raw = raw[:MaxBlocks]
-	}
+	p.checkCount("表达块数量", len(raw), MaxBlocks, fmt.Sprintf("请合并或精简到 %d 个以内", MaxBlocks))
 	ids := map[string]bool{}
 	for i, r := range raw {
 		p.at = fmt.Sprintf("第 %d 个块", i+1)
@@ -208,23 +217,28 @@ func parse(raw []any, resolve Resolver, proto ProtoResolver) (out []Block, warni
 			}
 		}
 	}
-	return out, p.warnings
+	return out, p.warnings, p.rejects
 }
 
-// ParsePayload 解析证据的结构化部分。
-func ParsePayload(verdict string, todo []string, details string, aside []string, raw []any, resolve Resolver) (*Payload, []string) {
-	bs, warns := Parse(raw, resolve)
+// ParsePayload 解析证据的结构化部分；字段超长或条数超限时写进 rejects（调用方整条拒绝并返回 400，R-513）。
+func ParsePayload(verdict string, todo []string, details string, aside []string, raw []any, resolve Resolver) (*Payload, []string, []string) {
+	bs, warns, rejects := Parse(raw, resolve)
+	cp := parser{rejects: rejects}
+	v := cp.checkLen("一句结论（verdict）", verdict, MaxVerdict, fmt.Sprintf("请精简到 %d 字以内（建议 40 字以内），细节写进 details", MaxVerdict))
+	d := cp.checkLen("实现细节（details）", details, MaxDetailsText, fmt.Sprintf("请精简到 %d 字以内，过长日志请精简或附文件", MaxDetailsText))
+	td := cp.cleanList("todo", todo)
+	as := cp.cleanList("aside", aside)
 	p := &Payload{
-		Verdict: clip(strings.TrimSpace(verdict), 200),
-		Todo:    cleanList(todo),
+		Verdict: v,
+		Todo:    td,
 		Blocks:  bs,
-		Details: clip(strings.TrimSpace(details), MaxDetailsText),
-		Aside:   cleanList(aside),
+		Details: d,
+		Aside:   as,
 	}
 	if p.Empty() {
-		return nil, warns
+		return nil, warns, cp.rejects
 	}
-	return p, warns
+	return p, warns, cp.rejects
 }
 
 // Decode 从数据库里存的 JSON 读回；空串或坏数据返回 nil。
@@ -256,16 +270,45 @@ type parser struct {
 	proto    ProtoResolver
 	at       string
 	warnings []string
+	rejects  []string
 }
 
-func (p *parser) warn(s string) { p.warnings = append(p.warnings, s) }
+func (p *parser) warn(s string)   { p.warnings = append(p.warnings, s) }
+func (p *parser) reject(s string) { p.rejects = append(p.rejects, s) }
+
+func (p *parser) checkLen(field, s string, max int, how string) string {
+	s = strings.TrimSpace(s)
+	if n := utf8.RuneCountInString(s); n > max {
+		msg := fmt.Sprintf("%s超长（实际 %d 字，上限 %d 字）", field, n, max)
+		if how != "" {
+			msg += "：" + how
+		}
+		p.reject(msg)
+	}
+	return s
+}
+
+func (p *parser) checkCount(field string, actual, max int, how string) {
+	if actual > max {
+		msg := fmt.Sprintf("%s超出上限（实际 %d 项，上限 %d 项）", field, actual, max)
+		if how != "" {
+			msg += "：" + how
+		}
+		p.reject(msg)
+	}
+}
 
 func (p *parser) block(m map[string]any) (Block, bool) {
 	typ := strings.ToLower(str(m["type"]))
-	b := Block{ID: str(m["id"]), Type: typ, Title: clip(str(m["title"]), 60), Caption: clip(str(m["caption"]), MaxText)}
 	at := p.at
 	if typ != "" {
 		at += "（" + typ + "）"
+	}
+	b := Block{
+		ID:      str(m["id"]),
+		Type:    typ,
+		Title:   p.checkLen(at+"的标题（title）", str(m["title"]), MaxBlockTitle, fmt.Sprintf("请精简到 %d 字以内，背景说明写进 desc / caption", MaxBlockTitle)),
+		Caption: p.checkLen(at+"的说明（caption）", str(m["caption"]), MaxText, fmt.Sprintf("请精简到 %d 字以内，更长背景写进正文或需求留言", MaxText)),
 	}
 	switch typ {
 	case "":
@@ -273,13 +316,15 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 		return b, false
 	case Checklist:
 		items := list(m, "items", "checks")
-		if len(items) > MaxChecks {
-			p.warn(fmt.Sprintf("%s最多 %d 项，后面 %d 项没有保存", at, MaxChecks, len(items)-MaxChecks))
-			items = items[:MaxChecks]
-		}
+		p.checkCount(at+"的清单项", len(items), MaxChecks, fmt.Sprintf("请合并到 %d 项以内", MaxChecks))
 		for j, x := range items {
 			o, _ := x.(map[string]any)
-			it := Item{Criterion: num(o["criterion"]), Text: clip(firstStr(o, "text", "title", "label"), 120), Why: clip(str(o["why"]), MaxText), See: str(o["see"])}
+			it := Item{
+				Criterion: num(o["criterion"]),
+				Text:      p.checkLen(fmt.Sprintf("%s第 %d 项的 text", at, j+1), firstStr(o, "text", "title", "label"), MaxCheckText, fmt.Sprintf("请精简到 %d 字以内，依据写进 why", MaxCheckText)),
+				Why:       p.checkLen(fmt.Sprintf("%s第 %d 项的 why", at, j+1), str(o["why"]), MaxText, fmt.Sprintf("请精简到 %d 字以内，更多细节写进 details", MaxText)),
+				See:       str(o["see"]),
+			}
 			if it.Text == "" && it.Criterion == 0 {
 				p.warn(fmt.Sprintf("%s第 %d 项既没有 text 也没有 criterion，没有保存", at, j+1))
 				continue
@@ -326,30 +371,30 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 			p.warn(at + "需要 mermaid 源码，没有保存")
 			return b, false
 		}
-		if utf8.RuneCountInString(b.Mermaid) > MaxMermaid {
-			p.warn(fmt.Sprintf("%s的 mermaid 超过 %d 字，没有保存：拆小或只画关键路径", at, MaxMermaid))
-			return b, false
-		}
+		p.checkLen(at+"的 mermaid", b.Mermaid, MaxMermaid, fmt.Sprintf("请拆小或精简到 %d 字以内，只画关键路径", MaxMermaid))
 	case Metrics:
 		items := list(m, "items", "metrics")
 		for j, x := range items {
 			o, _ := x.(map[string]any)
-			it := Item{Label: clip(firstStr(o, "label", "name"), 40), Value: clip(str(o["value"]), 24), Unit: clip(str(o["unit"]), 16), Note: clip(firstStr(o, "note", "desc"), 80)}
+			it := Item{
+				Label: p.checkLen(fmt.Sprintf("%s第 %d 项的指标名（label）", at, j+1), firstStr(o, "label", "name"), MaxMetricLabel, fmt.Sprintf("请精简到 %d 字以内，补充写进 note", MaxMetricLabel)),
+				Value: p.checkLen(fmt.Sprintf("%s第 %d 项的数值（value）", at, j+1), str(o["value"]), MaxMetricValue, fmt.Sprintf("请精简到 %d 字以内，单位放进 unit", MaxMetricValue)),
+				Unit:  p.checkLen(fmt.Sprintf("%s第 %d 项的单位（unit）", at, j+1), str(o["unit"]), MaxMetricUnit, fmt.Sprintf("请精简到 %d 字以内", MaxMetricUnit)),
+				Note:  p.checkLen(fmt.Sprintf("%s第 %d 项的补充（note）", at, j+1), firstStr(o, "note", "desc"), MaxItemNote, fmt.Sprintf("请精简到 %d 字以内", MaxItemNote)),
+			}
 			if it.Label == "" || it.Value == "" {
 				p.warn(fmt.Sprintf("%s第 %d 项需要 label 和 value，没有保存", at, j+1))
 				continue
 			}
 			for _, t := range anyList(o["trend"]) {
-				if f, ok := float(t); ok && len(it.Trend) < MaxTrend {
+				if f, ok := float(t); ok {
 					it.Trend = append(it.Trend, f)
 				}
 			}
+			p.checkCount(fmt.Sprintf("%s第 %d 项的 trend", at, j+1), len(it.Trend), MaxTrend, fmt.Sprintf("请采样到 %d 个点以内", MaxTrend))
 			b.Items = append(b.Items, it)
 		}
-		if len(b.Items) > MaxMetrics {
-			p.warn(fmt.Sprintf("%s最多 %d 个指标，后面 %d 个没有保存", at, MaxMetrics, len(b.Items)-MaxMetrics))
-			b.Items = b.Items[:MaxMetrics]
-		}
+		p.checkCount(at+"的指标", len(b.Items), MaxMetrics, fmt.Sprintf("请只保留最关键的 %d 个指标", MaxMetrics))
 		if len(b.Items) == 0 {
 			p.warn(at + "没有有效的指标，没有保存")
 			return b, false
@@ -358,7 +403,11 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 		items := list(m, "items", "modules")
 		for j, x := range items {
 			o, _ := x.(map[string]any)
-			it := Item{Label: clip(firstStr(o, "module", "label", "name"), 30), Count: num(o["count"]), Note: clip(str(o["note"]), 80)}
+			it := Item{
+				Label: p.checkLen(fmt.Sprintf("%s第 %d 项的模块名（module）", at, j+1), firstStr(o, "module", "label", "name"), MaxScopeLabel, fmt.Sprintf("请精简到 %d 字以内，补充写进 note", MaxScopeLabel)),
+				Count: num(o["count"]),
+				Note:  p.checkLen(fmt.Sprintf("%s第 %d 项的补充（note）", at, j+1), str(o["note"]), MaxItemNote, fmt.Sprintf("请精简到 %d 字以内", MaxItemNote)),
+			}
 			if it.Label == "" {
 				p.warn(fmt.Sprintf("%s第 %d 项缺少 module，没有保存", at, j+1))
 				continue
@@ -368,10 +417,7 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 			}
 			b.Items = append(b.Items, it)
 		}
-		if len(b.Items) > MaxScope {
-			p.warn(fmt.Sprintf("%s最多 %d 个模块，后面 %d 个没有保存", at, MaxScope, len(b.Items)-MaxScope))
-			b.Items = b.Items[:MaxScope]
-		}
+		p.checkCount(at+"的模块", len(b.Items), MaxScope, fmt.Sprintf("请合并到 %d 个模块以内", MaxScope))
 		if len(b.Items) == 0 {
 			p.warn(at + "没有有效的模块，没有保存")
 			return b, false
@@ -386,7 +432,11 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 				p.warn(fmt.Sprintf("%s第 %d 项写成了%s，选项要写成对象 {\"label\": 选项名, \"desc\": 一句说明}", at, j+1, jsonKind(x)))
 				continue
 			}
-			it := Item{Label: clip(firstStr(o, "label", "title", "name"), 40), Desc: clip(firstStr(o, "desc", "description"), 120), Recommended: truthy(o["recommended"])}
+			it := Item{
+				Label:       p.checkLen(fmt.Sprintf("%s第 %d 项的选项名（label）", at, j+1), firstStr(o, "label", "title", "name"), MaxOptionLabel, fmt.Sprintf("选项名不超过 %d 字，细节写进 desc", MaxOptionLabel)),
+				Desc:        p.checkLen(fmt.Sprintf("%s第 %d 项的选项说明（desc）", at, j+1), firstStr(o, "desc", "description"), MaxOptionDesc, fmt.Sprintf("选项说明不超过 %d 字，更长背景写进决策 context 或需求留言", MaxOptionDesc)),
+				Recommended: truthy(o["recommended"]),
+			}
 			if v := strings.ToLower(str(o["verdict"])); v == "approved" || v == "rejected" {
 				it.Verdict = v
 			}
@@ -406,37 +456,28 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 			}
 			b.Items = append(b.Items, it)
 		}
-		if len(b.Items) > MaxOptions {
-			p.warn(fmt.Sprintf("%s最多 %d 个选项，后面 %d 个没有保存", at, MaxOptions, len(b.Items)-MaxOptions))
-			b.Items = b.Items[:MaxOptions]
-		}
+		p.checkCount(at+"的选项", len(b.Items), MaxOptions, fmt.Sprintf("请合并或拆点，每点最多 %d 个选项", MaxOptions))
 		if len(b.Items) < 2 {
 			p.warn(at + "至少要 2 个有效选项，没有保存")
 			return b, false
 		}
 	case Table:
-		for _, c := range anyList(m["columns"]) {
-			b.Columns = append(b.Columns, clip(str(c), 40))
+		for ci, c := range anyList(m["columns"]) {
+			b.Columns = append(b.Columns, p.checkLen(fmt.Sprintf("%s第 %d 列表头", at, ci+1), str(c), MaxColumnLabel, fmt.Sprintf("请精简表头到 %d 字以内", MaxColumnLabel)))
 		}
 		if len(b.Columns) == 0 {
 			p.warn(at + "需要 columns（表头），没有保存")
 			return b, false
 		}
-		if len(b.Columns) > MaxColumns {
-			p.warn(fmt.Sprintf("%s最多 %d 列，后面 %d 列没有保存", at, MaxColumns, len(b.Columns)-MaxColumns))
-			b.Columns = b.Columns[:MaxColumns]
-		}
+		p.checkCount(at+"的列数", len(b.Columns), MaxColumns, fmt.Sprintf("请合并到 %d 列以内", MaxColumns))
 		rows := anyList(m["rows"])
-		if len(rows) > MaxRows {
-			p.warn(fmt.Sprintf("%s最多 %d 行，后面 %d 行没有保存", at, MaxRows, len(rows)-MaxRows))
-			rows = rows[:MaxRows]
-		}
-		for _, r := range rows {
+		p.checkCount(at+"的行数", len(rows), MaxRows, fmt.Sprintf("请精简或拆表到 %d 行以内", MaxRows))
+		for ri, r := range rows {
 			cells := anyList(r)
 			row := make([]string, len(b.Columns))
 			for k := range row {
 				if k < len(cells) {
-					row[k] = clip(str(cells[k]), MaxText)
+					row[k] = p.checkLen(fmt.Sprintf("%s第 %d 行第 %d 列单元格", at, ri+1, k+1), str(cells[k]), MaxText, fmt.Sprintf("请精简单元格到 %d 字以内", MaxText))
 				}
 			}
 			b.Rows = append(b.Rows, row)
@@ -452,12 +493,12 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 	return b, true
 }
 
-// shotTitle：图片自己的标题（看大图时显示），取块的 title，没有时取 caption。
+// shotTitle：图片自己的标题（看大图时显示），取块的 title，没有时取 caption（不再截断，R-513）。
 func shotTitle(b Block) string {
 	if b.Title != "" {
 		return b.Title
 	}
-	return clip(b.Caption, MaxTitle)
+	return b.Caption
 }
 
 // file 解析一个图片引用：字符串（附件 ID）或 {id: ...}。
@@ -586,22 +627,15 @@ func list(m map[string]any, keys ...string) []any {
 	return nil
 }
 
-func cleanList(in []string) []string {
+func (p *parser) cleanList(field string, in []string) []string {
 	var out []string
 	for _, s := range in {
-		if s = strings.TrimSpace(s); s != "" && len(out) < MaxListItems {
-			out = append(out, clip(s, MaxText))
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, p.checkLen(fmt.Sprintf("%s 第 %d 项", field, len(out)+1), s, MaxText, fmt.Sprintf("请精简到 %d 字以内", MaxText)))
 		}
 	}
+	p.checkCount(field, len(out), MaxListItems, fmt.Sprintf("请合并或删减到 %d 条以内", MaxListItems))
 	return out
-}
-
-func clip(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n-1]) + "…"
 }
 
 var resultWord = map[string]string{Pass: "达标", Fail: "未达标", Ask: "要你看"}
@@ -744,7 +778,7 @@ func normReqCode(s string) string {
 	if n, err := strconv.Atoi(s); err == nil && n > 0 {
 		return "R-" + strconv.Itoa(n)
 	}
-	return clip(s, 64)
+	return s
 }
 
 // jsonKind 给提示用：值是什么类型的 JSON。
@@ -771,7 +805,8 @@ func ParsePoints(points []any, resolve Resolver) (out []Block, warnings []string
 }
 
 func parsePoints(points []any, resolve Resolver, proto ProtoResolver) (out []Block, warnings []string) {
-	bs, warns := parse(PointsToRaw(points), resolve, proto)
+	bs, warns, rejects := parse(PointsToRaw(points), resolve, proto)
+	warns = append(warns, rejects...)
 	for _, b := range bs {
 		if strings.TrimSpace(b.Title) == "" {
 			var labels []string
@@ -783,13 +818,31 @@ func parsePoints(points []any, resolve Resolver, proto ProtoResolver) (out []Blo
 		}
 		out = append(out, b)
 	}
+	repl := strings.NewReplacer(
+		"个块（options）", "个要决策的点",
+		"个块", "个要决策的点",
+		"表达块数量", "要决策的点数量",
+		"的标题（title）", "的问题（question）",
+		"的说明（caption）", "的说明（desc）",
+	)
 	for i := range warns {
-		warns[i] = strings.ReplaceAll(strings.ReplaceAll(warns[i], "个块（options）", "个要决策的点"), "个块", "个要决策的点")
+		warns[i] = repl.Replace(warns[i])
 	}
 	return out, warns
 }
 
-// PointsRejectMessage 要决策的点有不合格的：整条决策都不保存，逐点说明错在哪（R-472）。
+// RejectMessage 超长 / 超限导致整条写入拒绝时的统一错误文案（R-513），列出每一项错在哪与改法。
+func RejectMessage(what string, errs []string) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s有 %d 处超出上限，整条内容没有保存（禁止静默截断），请修改后重提：", what, len(errs))
+	for _, e := range errs {
+		e = strings.TrimSuffix(strings.TrimSpace(e), "，没有保存")
+		sb.WriteString("\n- " + e)
+	}
+	return sb.String()
+}
+
+// PointsRejectMessage 要决策的点有不合格的：整条决策都不保存，逐点说明错在哪（R-472、R-513）。
 func PointsRejectMessage(warns []string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "要决策的点有 %d 处不合格，整条决策没有保存，改正后重新提出：", len(warns))

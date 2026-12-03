@@ -573,7 +573,9 @@ export function ReqTimeline({ r, decisions, focus, only }: { r: Requirement; dec
             {isSecretReq(d) ? (
               // 凭据申请（R-295）：值要在审批抽屉里填，这里只给入口
               <div className="flex items-center gap-3">
-                <span className="min-w-0 flex-1 truncate text-sm text-fg">{d.question}</span>
+                <Tip truncated content={d.question}>
+                  <span className="min-w-0 flex-1 truncate text-sm text-fg">{d.question}</span>
+                </Tip>
                 <Button size="sm" variant="primary" onClick={() => openAsk(`d:${d.code}`)}>
                   {t.secret.fill}
                 </Button>

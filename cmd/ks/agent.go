@@ -755,7 +755,7 @@ func runDecision(args []string) error {
 	var imgs stringList
 	fs.Var(&imgs, "image", "问题附带的图片路径（例如待批准的方案图），可重复")
 	blocksArg := fs.String("blocks", "", "表达块，JSON 数组或 JSON 文件路径")
-	pointsArg := fs.String("points", "", `要决策的点，JSON 数组或 JSON 文件路径（支持 desc 说明、requirement 指向本项目需求、2～6 个选项与 approval: true 混排）：[{"question":…,"desc":…,"options":[{"label":…,"desc":…,"recommended":true}]},{"question":…,"desc":…,"requirement":"R-x","approval":true}]`)
+	pointsArg := fs.String("points", "", `要决策的点，JSON 数组或 JSON 文件路径（支持 desc ≤600 字、question ≤120 字、requirement 指向本项目需求、2～6 个选项 label ≤80 字且细节放 desc ≤300 字，与 approval: true 混排；超限整条 400 拒收）：[{"question":…,"desc":…,"options":[{"label":…,"desc":…,"recommended":true}]},{"question":…,"desc":…,"requirement":"R-x","approval":true}]`)
 	var summary stringList
 	fs.Var(&summary, "summary", "方案要点，每条一行（以需求编号开头），可重复")
 	if err := parseAnywhere(fs, args[1:]); err != nil {
@@ -859,7 +859,7 @@ func runDecision(args []string) error {
 // 写作规范（R-110），与 MCP 工具说明一致。
 const (
 	evidenceGuide = "证据写法：第一句是结论（40 字以内，写用户能看到的变化）；逐条对照验收标准写“通过 / 未通过 / 需你确认”和一句依据，标上对应截图；“你需要做的”只写机器验证不了的事，没有就不写；风险可选；实现细节放最后；无关的顺带改动单列或另记需求。截图每张写一句话标题、用 boxes 框出改动的地方（框里写 criterion 标明证明第几条验收点，网页会裁成小图放在那条旁边；--image '{\"path\",\"title\",\"boxes\"}' 或 --images 附图.json），重点看的图放前面，补充、测试一类的放后面。交之前先自查截图里的文字有没有被截断、溢出或重叠。交错的证据用 ks req evidence void <证据 id> --reason 理由 作废后重交，不要堆着。" + writing.UIEvidenceGuide
-	decisionGuide = "决策写法：标题一句话说清主题；同一话题、同一方案或同一批相关事项里有多个要拍板的点时，优先用 --points 在一条决策里打包一次提出（每点可配 desc 说明、requirement 指向本项目需求未填继承顶层、2～6 个选项并标出推荐，或设 approval: true 生成批准/拒绝子点，可混排），不要连发多条独立决策，仅完全无关的独立议题才拆开；说明按“结论 / 依据 / 细节”写，方案长时用 --summary 每条需求一行。" + writing.DecisionTableGuide
+	decisionGuide = "决策写法：标题一句话说清主题；同一话题、同一方案或同一批相关事项里有多个要拍板的点时，优先用 --points 在一条决策里打包一次提出（每点 question ≤120 字、desc ≤600 字、requirement 指向本项目需求未填继承顶层、2～6 个选项 label ≤80 字且细节写进 desc ≤300 字，或设 approval: true 生成批准/拒绝子点，可混排；超限整条拒收，不静默截断），不要连发多条独立决策，仅完全无关的独立议题才拆开；说明按“结论 / 依据 / 细节”写，方案长时用 --summary 每条需求一行（最多 16 条）。" + writing.DecisionTableGuide
 	stageGuide    = "小结只写跨需求的整体效果、遗留问题和你需要做的，不重复各条需求的证据。"
 )
 

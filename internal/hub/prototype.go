@@ -101,8 +101,10 @@ func (h *Hub) handleProtoUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "原型要有标题（title）")
 		return
 	}
-	if rs := []rune(title); len(rs) > 60 {
-		title = string(rs[:60])
+	const protoTitleMax = 120 // 原 60 放宽至 120，超限拒绝返回 400（R-513）
+	if rs := []rune(title); len(rs) > protoTitleMax {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("原型没有保存（禁止静默截断）：标题（title）超长（实际 %d 字，上限 %d 字）：请精简到 %d 字以内", len(rs), protoTitleMax, protoTitleMax))
+		return
 	}
 	tmp, err := os.CreateTemp(h.filesDir, "upload-*")
 	if err != nil {

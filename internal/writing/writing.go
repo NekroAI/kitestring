@@ -106,9 +106,9 @@ const BlocksGuide = "表达块由纸鸢统一渲染，不支持任意 HTML。每
 	"flow 流程 / 状态图：mermaid 源码（flowchart、stateDiagram、sequenceDiagram）；" +
 	"metrics 2～4 个指标：items [{label, value, unit?, note?, trend?: [数字]}]；" +
 	"scope 改动范围：items [{module, count, note?}]，按模块汇总，不列文件；" +
-	"options 选项（决策用）：items [{label, desc, recommended?, image?}]；" +
-	"table 小表格：columns（最多 6 列）、rows。" +
-	"能用块就不写长文：界面类给图或对比，流程类给流程图。图按顺序全部显示：重点看的放前面，补充、测试一类的放后面。写错的块不保存，返回里会说明原因，证据照常保存。"
+	"options 选项（决策用）：items [{label(≤80字，细节放desc), desc(≤300字), recommended?, image?}]；" +
+	"table 小表格：columns（最多 6 列，每列表头 ≤80 字）、rows（最多 20 行，单元格 ≤600 字）。" +
+	"能用块就不写长文：界面类给图或对比，流程类给流程图。图按顺序全部显示：重点看的放前面，补充、测试一类的放后面。字段超长或条数超限时整条拒绝并返回 400（不静默截断）；结构写错的块丢掉并说明。"
 
 // DecisionTableGuide 是决策涉及多条需求时的写法（R-193），MCP 说明、ks 帮助和身份提示词共用。
 const DecisionTableGuide = "决策涉及多条需求时，用 table 块列「这条要做什么 / 建议 / 为什么」三列，每行一条，用白话写用户能看到的事，需求编号放在句子后面；背景三四句以内，别让用户先读一大段才看懂在问什么。"

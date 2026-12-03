@@ -16,7 +16,7 @@ import (
 // 每次写入覆盖上一份；写空文本清除。只有项目的 PM 能写。
 
 const (
-	briefMax       = 2000 // 防滥用的硬上限；建议长度见下，超建议照常保存并提示压缩（R-212）
+	briefMax       = 4000 // 防滥用的硬上限（原 2000 放宽至 4000，超限拒绝返回 400，R-513）；建议长度见下，超建议照常保存并提示压缩（R-212）
 	headlineAdv    = 40   // 一句话结论建议字数
 	lookAdv        = 3    // 要先看的建议条数
 	briefTextAdv   = 200  // 简报 / 总述正文建议字数
@@ -72,8 +72,11 @@ func (h *Hub) registerAgentBrief(api huma.API) {
 			text := strings.TrimSpace(in.Body.Text)
 			headline := strings.TrimSpace(in.Body.Headline)
 			look := cleanLook(in.Body.Look)
-			if utf8.RuneCountInString(text) > briefMax {
-				text = string([]rune(text)[:briefMax])
+			if err := checkFieldLimits("简报", fieldLimit{
+				name: "简报正文（text）", val: text, max: briefMax,
+				how: fmt.Sprintf("请精简到 %d 字以内（建议 200 字以内），细节放进需求留言或证据里", briefMax),
+			}); err != nil {
+				return nil, err
 			}
 			if err := h.store.SetBrief(ctx, me.ProjectID, text, me.Key, headline, look); err != nil {
 				return nil, apiErr(err)
