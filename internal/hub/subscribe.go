@@ -317,13 +317,17 @@ func (h *Hub) onUserPlanEvent(ctx context.Context, x store.Plan, text string) {
 
 // commitHint（R-192）：需求 r 刚被验收通过，项目开了「验收通过后自动提交」时，给负责的主调度（指派的 PM，没有时为项目 PM）送一条团队消息，
 // 请它按项目设置提交属于这条需求的改动、不推送。纸鸢自己不执行 git，只送消息；head 是同一事件已有的状态说明，合成一条送出，调用方不用再给它送 status 通知。
-// 返回已送到的会话键（没送为空）。
+// 需求已有提交记录时不提示（R-473；阶段验收逐条走这里，所以只对没记录的需求提示）。返回已送到的会话键（没送为空）。
 func (h *Hub) commitHint(ctx context.Context, r store.Requirement, head string) string {
 	if r.Status != store.ReqDone || r.ProjectID == "" {
 		return ""
 	}
 	p, err := h.store.GetProject(ctx, r.ProjectID)
 	if err != nil || !p.CommitOnAccept {
+		return ""
+	}
+	// 已有提交关联记录（commit_link / 标题写了编号 / commit 类证据，R-473）说明改动早已提交，不再提示
+	if rc, err := h.store.GetReqCommits(ctx, r.Code); err == nil && len(rc.Commits) > 0 {
 		return ""
 	}
 	to := h.assigner(ctx, r)
