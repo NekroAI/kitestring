@@ -1,5 +1,6 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
+import { useScope } from './scope'
 import { useQueryClient } from '@tanstack/react-query'
 import { AudioLines, Box as BoxIcon, Type, Check, ChevronDown, ChevronLeft, Columns2, Image as ImageIcon, Images, Layers, ListChecks, Maximize2, Search, SplitSquareHorizontal, X } from 'lucide-react'
 import { api, unwrap } from '../api/client'
@@ -80,8 +81,11 @@ export function AssetsPage() {
   const desktop = useDesktop()
   const { params, set } = useAssetParams()
   const all = useMemo(() => (list.data?.assets ?? []) as AssetLite[], [list.data])
-  const projIds = useMemo(() => projectsOf(all), [all])
-  const project = projIds.includes(params.get('p') ?? '') ? params.get('p')! : (projIds[0] ?? '')
+  // 资源库跟范围走（R-510）：单项目范围固定为该项目；全部 / 工作空间范围只在范围内的项目里切换。
+  // 素材的类别表、批次按项目定，多项目合并成一面墙还要定怎么分组，先保留范围内的项目切换（见 R510-NOTES.md）
+  const sc = useScope()
+  const projIds = useMemo(() => projectsOf(all).filter((id) => sc.inScope(id)), [all, sc])
+  const project = sc.projectId ?? (projIds.includes(params.get('p') ?? '') ? params.get('p')! : (projIds[0] ?? ''))
   const batch = params.get('b') ?? ''
   const status = params.get('st') ?? ''
   const ftype = params.get('ft') ?? ''
@@ -109,7 +113,7 @@ export function AssetsPage() {
     <>
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 lg:mb-5">
         <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.asset.title}</h1>
-        {projIds.length > 0 && (
+        {!sc.projectId && projIds.length > 0 && (
           <Menu
             align="start"
             trigger={

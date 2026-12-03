@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, type ReactN
 import { Navigate, useLocation } from 'react-router'
 import type { Project } from '../api/client'
 import { useProjects } from '../api/queries'
-import { SPACES_READY, useSpaces, type Space } from '../api/workspaces'
+import { useSpaces, type Space } from '../api/workspaces'
 import { t } from '../i18n'
 import { ALL, entryScope, inScope as scopeHas, legacyTarget, parseScope, parseScopeKey, scopedPath, scopeKey, sectionOf, type Scope, type Section } from '../lib/scope'
 
@@ -56,6 +56,8 @@ export type ScopeValue = {
   space?: Space // 工作空间范围的工作空间
   members?: string[] // 工作空间的项目；还没取到时为 undefined
   projectId?: string // 只在单项目范围有值：现有按项目过滤的接口直接用它
+  // query：多项目范围查询的参数（R-510，后端 project_id / space_id 二选一）；全部范围为空对象
+  query: { project_id?: string; space_id?: string }
   name: string // 范围名：全部 / 项目名 / 工作空间名
   missing: boolean // 网址里的项目 / 工作空间不存在
 }
@@ -86,7 +88,7 @@ export function ScopeProvider({ children }: { children: ReactNode }) {
     const project = scope.kind === 'project' ? list.find((p) => p.id === scope.id) : undefined
     const space = scope.kind === 'workspace' ? (spaces.data ?? []).find((w) => w.id === scope.id) : undefined
     const members = scope.kind === 'workspace' ? space?.project_ids : undefined
-    const missing = scope.kind === 'project' ? !!projects.data && !project : scope.kind === 'workspace' ? SPACES_READY && !!spaces.data && !space : false
+    const missing = scope.kind === 'project' ? !!projects.data && !project : scope.kind === 'workspace' ? !!spaces.data && !space : false
     return {
       scope,
       section: parsed ? sectionOf(parsed.rest) : null,
@@ -96,6 +98,7 @@ export function ScopeProvider({ children }: { children: ReactNode }) {
       space,
       members,
       projectId: scope.kind === 'project' ? scope.id : undefined,
+      query: scope.kind === 'project' ? { project_id: scope.id } : scope.kind === 'workspace' ? { space_id: scope.id } : {},
       name: scope.kind === 'all' ? t.scope.all : (project?.name ?? space?.name ?? ''),
       missing,
     }
@@ -109,6 +112,7 @@ const fallbackValue: ScopeValue = {
   section: null,
   to: (page = '', search = '') => scopedPath(ALL, page, search),
   inScope: () => true,
+  query: {},
   name: '',
   missing: false,
 }

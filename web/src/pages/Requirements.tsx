@@ -323,7 +323,7 @@ export default function RequirementsPage() {
   const [creating, setCreating] = useState(false)
   const [creatingPlan, setCreatingPlan] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
-  const pool = usePool(project || undefined)
+  const pool = usePool(sc.query)
   const phone = width > 0 && width < PHONE
   // 桌面 / 平板的盘面占满视口剩余高度，各区域内滚动；手机维持整页纵向滚动
   const fillH = useFillHeight(rootEl, view === 'pool' && !phone && width > 0)

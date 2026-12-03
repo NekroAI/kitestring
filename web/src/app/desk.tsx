@@ -180,10 +180,9 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
   }, [box, fill])
   const openRef = useOpenRef()
   const [mine, setMine] = useRecentMine()
-  // 单项目范围直接用接口的项目参数；工作空间范围要多项目查询（R-510）
-  // TODO(R-510 后端)：工作空间范围的最近动态按成员项目查询
-  const { projectId } = useScope()
-  const { items: recent, loading } = useRecent(projectId, fill && fit ? fit : limit, mine)
+  // 按范围查询（R-510）：单项目传项目，工作空间传工作空间
+  const { query } = useScope()
+  const { items: recent, loading } = useRecent(query, fill && fit ? fit : limit, mine)
   // 首次加载（数据陆续到齐、按栏高算出条数）这段时间里的出现不算进场（R-216）
   const still = !useSettled(recent.length > 0 && (!fill || fit > 0))
   return (

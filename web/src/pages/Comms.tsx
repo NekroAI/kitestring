@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useSearchParams } from 'react-router'
+import { useScope } from '../app/scope'
 import { ArrowRight, ArrowRightLeft, BellOff, ChevronDown, ChevronRight, Radio, Search, X } from 'lucide-react'
-import { useComms, useCommsPending, useProjects } from '../api/queries'
+import { useComms, useProjects } from '../api/queries'
 import { api, unwrap } from '../api/client'
 import { t } from '../i18n'
-import { dayStart, matches, matchesRelay, mergeCommsTimeline, pickDefaultCommsProject, rangeStart, sortCommsProjects, type CommsFilter, type CommsKind, type CommsRange } from '../lib/comms'
-import { cx, duration, relTime, shortDuration, useDesktop, useNow, usePref, wan } from '../lib/util'
+import { dayStart, matches, matchesRelay, mergeCommsTimeline, rangeStart, sortCommsProjects, type CommsFilter, type CommsKind, type CommsRange } from '../lib/comms'
+import { cx, duration, shortDuration, useDesktop, useNow, usePref, wan } from '../lib/util'
 import { Badge, Button, Card, ErrorState, Input, PageHeader, Segmented, Skeleton, Tip } from '../ui/base'
 import { Menu, type MenuItem } from '../ui/overlay'
 import { ToolMark } from '../ui/marks'
@@ -257,7 +258,7 @@ function RelayRow({
   )
 }
 
-function SessionItem({ s, now, active, stuck, onClick }: { s: Sess; now: number; active: boolean; stuck: boolean; onClick: () => void }) {
+function SessionItem({ s, multi, now, active, stuck, onClick }: { s: Sess; multi?: boolean; now: number; active: boolean; stuck: boolean; onClick: () => void }) {
   const open = s.open ?? []
   return (
     <button
@@ -285,6 +286,8 @@ function SessionItem({ s, now, active, stuck, onClick }: { s: Sess; now: number;
           {s.status_label} {shortDuration(s.last_active_at, now)}
         </span>
         <span className="truncate text-fg-3">
+          {/* 多项目合并查看时写明所属项目（R-510） */}
+          {multi && s.project_name && `${s.project_name} · `}
           {s.harness}
           {s.device && ` · ${s.device}`}
         </span>
@@ -414,13 +417,9 @@ export default function CommsPage() {
   // 按项目最近活跃时间降序排列（R-424）：最近团队消息 / 最近活跃会话优先，兜底项目更新时间
   const projList = useMemo(() => sortCommsProjects((projects.data?.projects ?? []).filter((p) => !p.hidden)), [projects.data])
   const [params, setParams] = useSearchParams()
-  const [projectPref, setProject] = usePref<string>('ks.comms.project', '')
-  const pending = useCommsPending().data
-  const pendingOf = useMemo(() => new Map((pending?.projects ?? []).map((p) => [p.project_id, p.count])), [pending])
-  // 未显式选择项目时的默认落点（R-424）：有待送达的项目优先，其次最近活跃项目
-  const fallback = useMemo(() => pickDefaultCommsProject(projList, pending?.projects ?? []), [projList, pending?.projects])
-  const validPref = projectPref && (!projects.isSuccess || projList.some((p) => p.id === projectPref)) ? projectPref : ''
-  const project = params.get('project') || validPref || fallback
+  // 通讯跟范围走（R-510）：去掉页内项目切换；全部 / 工作空间范围合并查看多个项目，会话卡片和消息上标出所属项目
+  const sc = useScope()
+  const multi = sc.scope.kind !== 'project'
   const session = params.get('session') || ''
   const openMsgCode = params.get('msg') || null
   const openRelayCode = params.get('relay') || null
@@ -436,7 +435,7 @@ export default function CommsPage() {
 
   const since = rangeStart(range, now).toISOString()
   const day = dayStart(now).toISOString()
-  const comms = useComms(project, since, day, ended)
+  const comms = useComms(sc.query, since, day, ended)
   const d = comms.data
 
   const setParam = (k: string, v: string) =>
@@ -446,18 +445,6 @@ export default function CommsPage() {
       else n.delete(k)
       return n
     })
-  const pickProject = (id: string) => {
-    setProject(id)
-    setParams((p) => {
-      const n = new URLSearchParams(p)
-      n.delete('project')
-      n.delete('session')
-      n.delete('msg')
-      n.delete('relay')
-      return n
-    })
-    setReq('')
-  }
   const pickSession = (k: string) => setParam('session', k === session ? '' : k)
   const openMsg = (m: Msg) =>
     setParams((p) => {
@@ -483,11 +470,6 @@ export default function CommsPage() {
   const closeMsg = () => setParam('msg', '')
   const closeRelay = () => setParam('relay', '')
 
-  // 从会话面板进来时带着 project：记住它，之后刷新也停在这个项目
-  const fromLink = params.get('project')
-  useEffect(() => {
-    if (fromLink && fromLink !== projectPref) setProject(fromLink)
-  }, [fromLink, projectPref, setProject])
   // 点导航上的待送达数字进来（?unsent=1）：打开「只看未送达」，参数用完就去掉，之后由按钮自己切换
   const unsentLink = params.get('unsent') === '1'
   useEffect(() => {
@@ -561,32 +543,8 @@ export default function CommsPage() {
   const stuckTo = useMemo(() => new Set((d?.waiting ?? []).flatMap((m) => (m.recipients ?? []).filter((r) => r.stuck).map((r) => r.to))), [d?.waiting])
   const live = (d?.sessions ?? []).filter((s) => s.status !== 'offline')
   const standby = live.filter((s) => s.status === 'standby').length
-  const projName = projList.find((p) => p.id === project)?.name ?? d?.project_name ?? ''
   const sessName = session ? sessions.get(session)?.name || sessions.get(session)?.title || session : ''
 
-  const projectMenu = (
-    <Menu
-      align="start"
-      width="min-w-[260px] max-w-[360px]"
-      trigger={
-        <button className="inline-flex items-center gap-1 rounded-md font-medium text-fg-2 hover:text-fg" aria-label={t.comms.pickProject}>
-          {projName || t.comms.pickProject}
-          <ChevronDown className="size-3.5" />
-        </button>
-      }
-      items={projList.map((p) => {
-        const activeIso = p.last_active_at || p.last_message_at || p.last_session_at
-        const hint = [activeIso ? relTime(activeIso, now) : '', p.remote].filter(Boolean).join(t.common.sep)
-        return {
-          label: p.name,
-          hint: hint || undefined,
-          checked: p.id === project,
-          trailing: pendingOf.get(p.id) ? <span className="text-[11.5px] text-wait tabular">{t.comms.pendingIn(pendingOf.get(p.id) ?? 0)}</span> : undefined,
-          onSelect: () => pickProject(p.id),
-        }
-      })}
-    />
-  )
   const roleItems: MenuItem[] = [
     { label: t.comms.anyRole, checked: !role, onSelect: () => setRole('') },
     ...roleList.map((r) => ({ label: t.role[r], checked: role === r, onSelect: () => setRole(r) })),
@@ -605,10 +563,7 @@ export default function CommsPage() {
       <PageHeader
         title={t.comms.title}
         subtitle={
-          <span className="flex flex-wrap items-center gap-1.5">
-            {projectMenu}
-            <span>· {t.comms.subtitle}</span>
-          </span>
+t.comms.subtitle
         }
         actions={<Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />}
       />
@@ -644,7 +599,7 @@ export default function CommsPage() {
               {!d ? (
                 [0, 1, 2].map((i) => <Skeleton key={i} className="h-[118px] rounded-xl" />)
               ) : (
-                (d.sessions ?? []).map((s) => <SessionItem key={s.key} s={s} now={now} active={s.key === session} stuck={stuckTo.has(s.key)} onClick={() => pickSession(s.key)} />)
+                (d.sessions ?? []).map((s) => <SessionItem key={s.key} s={s} multi={multi} now={now} active={s.key === session} stuck={stuckTo.has(s.key)} onClick={() => pickSession(s.key)} />)
               )}
             </div>
           </section>

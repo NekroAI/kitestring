@@ -748,21 +748,21 @@ function SecretRow({ x, now, onOpen, onDialog }: { x: SecretView; now: number; o
 
 export function SecretsPage() {
   const list = useSecrets()
-  const projects = useProjects()
   const now = useNow()
   const [params] = useSearchParams()
   const open = useOpenSecret()
   const [status, setStatus] = useState('all')
   // 凭据是全局的；按本标签页的范围过滤（R-510）：单项目范围只列出本项目可用的，去掉页内项目筛选
-  // TODO(R-510 后端)：工作空间范围按成员项目过滤（等工作空间成员数据）
+  // 工作空间范围列出授权给其中任一项目的凭据
   const sc = useScope()
   const project = sc.projectId ?? ''
   const [q, setQ] = useState('')
   const [dialog, setDialog] = useState<Dialog>(null)
   const all = list.data ?? []
   const counts = statusCounts(all)
-  const shown = useMemo(() => filterSecrets(all, status, project, q), [all, status, project, q])
-  const projName = (projects.data?.projects ?? []).find((p) => p.id === project)?.name
+  const members = sc.members
+  const shown = useMemo(() => filterSecrets(all, status, project, q).filter((x) => !members || x.projects.some((p) => members.includes(p))), [all, status, project, q, members])
+  const projName = sc.scope.kind === 'all' ? undefined : sc.name || undefined
   const openID = params.get('k')
   return (
     <>

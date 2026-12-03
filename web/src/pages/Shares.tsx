@@ -1,3 +1,4 @@
+import { useScope } from '../app/scope'
 import { useMemo } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { usePlans, useProjects, useRequirements, useShare, useShares } from '../api/queries'
@@ -16,17 +17,19 @@ function NewShare() {
   const reqs = useRequirements()
   const plans = usePlans()
   const projects = useProjects()
+  const scopeProject = useScope().projectId
   const ready = !reqs.isPending && !plans.isPending && !projects.isPending
   const init = useMemo(() => {
     if (!ready) return null
     const from = code ? (kind === 'req' ? reqs.data?.find((r) => r.code === code)?.project_id : plans.data?.find((p) => p.code === code)?.project_id) : undefined
     const list = (projects.data?.projects ?? []).filter((p) => !p.hidden)
-    const pref = loadPref<string>('ks.reqs.project', '')
+    // 单项目范围落在该项目；全部 / 工作空间范围默认上次用的项目，编辑器里可改（R-510）
+    const pref = scopeProject ?? loadPref<string>('ks.newreq.project', '')
     const project = from ?? (list.some((p) => p.id === pref) ? pref : (list[0]?.id ?? ''))
     // 预选写编号，勾选列表到了以后换成 ID（后端也认编号）
     const items: ShareItem[] = code ? [{ kind, ref: code, auto: true, excluded: false }] : []
     return newForm(project, items)
-  }, [ready, code, kind, reqs.data, plans.data, projects.data])
+  }, [ready, code, kind, reqs.data, plans.data, projects.data, scopeProject])
   if (!init) return <CardSkeleton rows={2} />
   return <ShareEditor init={init} draftKey={`share:new:${code}`} preset={code || undefined} />
 }
@@ -49,7 +52,7 @@ function DetailShare({ id }: { id: string }) {
 
 export default function SharesPage({ mode }: { mode: 'list' | 'new' | 'detail' | 'edit' }) {
   const { id = '' } = useParams()
-  const list = useShares()
+  const list = useShares(useScope().query)
   if (mode === 'new') return <NewShare />
   if (mode === 'edit') return <EditShare id={id} />
   if (mode === 'detail') return <DetailShare id={id} />

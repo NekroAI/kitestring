@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { ChevronsUpDown, Globe, Layers, Pin, PinOff, Plus, Search } from 'lucide-react'
 import { useProjects } from '../api/queries'
-import { spaceCount, usePins, useSpaces } from '../api/workspaces'
+import { spaceCount, usePinAction, useSpaces } from '../api/workspaces'
+import type { Project } from '../api/client'
 import { t } from '../i18n'
 import { recentProjects, sameScope, searchProjects, switchScopePath, type Scope } from '../lib/scope'
 import { cx } from '../lib/util'
@@ -23,6 +24,14 @@ export function PendCount({ n, className }: { n: number; className?: string }) {
 // 打开「全部项目」列表：侧栏、手机「更多」、⌘K 都用同一个事件
 export const openAllProjects = () => window.dispatchEvent(new CustomEvent('ks:all-projects'))
 
+// 置顶的项目（存在项目上，R-510）：按置顶时间先后
+function pinsOf(list: Project[] | undefined): string[] {
+  return (list ?? [])
+    .filter((p) => p.pinned)
+    .sort((a, b) => (a.pinned_at ?? '').localeCompare(b.pinned_at ?? ''))
+    .map((p) => p.id)
+}
+
 export function useGoScope() {
   const nav = useNavigate()
   const { pathname, search } = useLocation()
@@ -33,7 +42,7 @@ export function ScopeSwitch({ byProject, total, outside: others, compact, classN
   const { scope, name } = useScope()
   const projects = useProjects()
   const spaces = useSpaces()
-  const [pins] = usePins()
+  const pins = pinsOf(projects.data?.projects)
   const go = useGoScope()
   const nav = useNavigate()
   const list = projects.data?.projects ?? []
@@ -100,7 +109,8 @@ export function AllProjects({ byProject }: { byProject: Map<string, number> }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const projects = useProjects()
-  const [pins, setPin] = usePins()
+  const pins = pinsOf(projects.data?.projects)
+  const setPin = usePinAction()
   const { scope } = useScope()
   const go = useGoScope()
   useEffect(() => {
@@ -144,7 +154,7 @@ export function AllProjects({ byProject }: { byProject: Map<string, number> }) {
                   <Tip content={pinned ? t.scope.unpin : t.scope.pin}>
                     <button
                       aria-label={pinned ? t.scope.unpin : t.scope.pin}
-                      onClick={() => setPin(p.id, !pinned)}
+                      onClick={() => void setPin(p.id, !pinned)}
                       className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-hover', pinned ? 'text-accent' : 'text-fg-3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-lg:opacity-100')}
                     >
                       {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}

@@ -2,7 +2,8 @@ import { useEffect, useMemo } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { RefIndexProvider } from '../ui/refmark'
 import { ArrowLeftRight, BarChart3, Box, FolderCog, FolderGit2, FolderKanban, KeyRound, Layers, LayoutDashboard, ListTodo, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Settings2, Share2, WifiOff } from 'lucide-react'
-import { useAssetCounts, useCommsPending, useLiveUpdates } from '../api/queries'
+import { useCommsPending, useLiveUpdates } from '../api/queries'
+import { useScopesPending } from '../api/workspaces'
 import { t } from '../i18n'
 import { cx, relTime, useNow, usePref } from '../lib/util'
 import { Tip } from '../ui/base'
@@ -330,13 +331,18 @@ function ShellBody() {
   const pending = useCommsPending().data
   const pendIn = (pending?.projects ?? []).filter((p) => sc.inScope(p.project_id))
   const unsent = pendIn.reduce((n, p) => n + p.count, 0)
-  // 点「通讯」时有待送达就只看未送达（R-288）；不在单项目范围时落到待送达最多的那个项目
-  // TODO(R-510 后端)：通讯页支持多项目合并查看后，全部 / 工作空间范围不再带 project
-  const top = pendIn[0]
-  const commsSearch = top ? (sc.scope.kind === 'project' ? 'unsent=1' : `project=${encodeURIComponent(top.project_id)}&unsent=1`) : ''
-  // 待收的访客留言、待审素材暂按全部项目计
-  // TODO(R-510 后端)：访客留言、素材计数按范围给（访客留言缺项目字段，素材计数接口只有全部项目的合计）
-  const counts: Counts = { todo, unsent, guests: wb.guests.length, assets: useAssetCounts().data?.pending ?? 0 }
+  // 点「通讯」时有待送达就只看未送达（R-288）；通讯页按范围合并查看多个项目
+  const commsSearch = pendIn.length ? 'unsent=1' : ''
+  // 待收的访客留言按所属项目过滤；待审素材取后端各范围汇总（R-510）
+  const sp = useScopesPending().data
+  const cur = sc.scope
+  const assets =
+    cur.kind === 'all'
+      ? (sp?.assets_pending ?? 0)
+      : cur.kind === 'project'
+        ? ((sp?.projects ?? []).find((x) => x.project_id === cur.id)?.assets_pending ?? 0)
+        : ((sp?.spaces ?? []).find((x) => x.space_id === cur.id)?.assets_pending ?? 0)
+  const counts: Counts = { todo, unsent, guests: wb.guests.filter((g) => sc.inScope(g.project_id)).length, assets }
   const { session, req, plan, ask, dec, close } = usePanelParams()
   // 在等你的计划（待批准、待阶段验收）一律在审批抽屉里处理（R-177）：?plan= 打开它时落到审批抽屉
   const plans = usePlans()

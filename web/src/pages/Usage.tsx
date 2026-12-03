@@ -1012,8 +1012,9 @@ export default function UsagePage() {
   const [harness, setHarness] = useState('')
   const [model, setModel] = useState('')
   // 用量跟范围走（R-510）：去掉页内项目筛选，单项目范围直接用项目参数
-  // TODO(R-510 后端)：工作空间范围按成员项目统计（用量接口支持多个项目）
-  const projectId = useScope().projectId ?? ''
+  const scopeQ = useScope().query
+  const projectId = scopeQ.project_id ?? ''
+  const spaceId = scopeQ.space_id ?? ''
   const [role, setRole] = useState('')
   const [scope, setScope] = useState<UsageScope>('all')
   const [chartMetric, setChartMetric] = useState<ChartMetric>('cost')
@@ -1042,10 +1043,11 @@ export default function UsagePage() {
       harness: harness || undefined,
       model: model || undefined,
       project_id: projectId || undefined,
+      space_id: spaceId || undefined,
       role: role || undefined,
       scope,
     }),
-    [range, customDates.from, customDates.to, deviceId, harness, model, projectId, role, scope],
+    [range, customDates.from, customDates.to, deviceId, harness, model, projectId, spaceId, role, scope],
   )
 
   useEffect(() => {

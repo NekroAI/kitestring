@@ -26,6 +26,11 @@ export const qk = {
   usage: ['usage'] as const,
 }
 
+// 范围查询参数（R-510）：单个项目可直接传 ID；工作空间传 { space_id }；不传为全部项目
+export type ScopeQuery = { project_id?: string; space_id?: string }
+type ScopeArg = string | ScopeQuery | undefined
+const sq = (x: ScopeArg): ScopeQuery => (typeof x === 'string' ? (x ? { project_id: x } : {}) : { project_id: x?.project_id || undefined, space_id: x?.space_id || undefined })
+
 export function useAuthStatus() {
   return useQuery({
     queryKey: qk.auth,
@@ -188,10 +193,11 @@ export function useAwayReport(enabled: boolean) {
 
 // 最近动态（R-296）：后端按时间线记录取最近 limit 条；mine 只看你做的。需求、决策、计划一变就刷新，
 // 条数随栏高变化时保留上一份，不闪空。
-export function useActivity(projectId: string | undefined, limit: number, mine: boolean) {
+export function useActivity(scope: ScopeArg, limit: number, mine: boolean) {
+  const q = sq(scope)
   return useQuery({
-    queryKey: ['activity', projectId ?? '', limit, mine],
-    queryFn: () => unwrap(api.GET('/api/activity', { params: { query: { project_id: projectId || undefined, limit, mine: mine || undefined } } })),
+    queryKey: ['activity', q.project_id ?? '', q.space_id ?? '', limit, mine],
+    queryFn: () => unwrap(api.GET('/api/activity', { params: { query: { ...q, limit, mine: mine || undefined } } })),
     select: (d) => d.items ?? [],
     placeholderData: keepPreviousData,
   })
@@ -207,10 +213,11 @@ export function useRequirements() {
 
 // 需求池盘面指标（R-133）：各状态条数、昨天新增 / 完成、草稿积压、近 7 天每日完成、每条进入当前状态的时间。
 // 挂在 requirements 主题下，需求一变就跟着刷新；按浏览器时区算「昨天」。
-export function usePool(projectId?: string) {
+export function usePool(scope?: ScopeArg) {
+  const q = sq(scope)
   return useQuery({
-    queryKey: ['requirements', 'pool', projectId ?? ''],
-    queryFn: () => unwrap(api.GET('/api/requirement-pool', { params: { query: { project_id: projectId || undefined, tz_offset: String(-new Date().getTimezoneOffset()) } } })),
+    queryKey: ['requirements', 'pool', q.project_id ?? '', q.space_id ?? ''],
+    queryFn: () => unwrap(api.GET('/api/requirement-pool', { params: { query: { ...q, tz_offset: String(-new Date().getTimezoneOffset()) } } })),
     select: (d) => ({ ...d, items: d.items ?? [], done_daily: d.done_daily ?? [] }),
   })
 }
@@ -251,10 +258,12 @@ export type ShareLinkView = Schemas['ShareLinkView']
 const normShare = (x: ShareView) => ({ ...x, items: x.items ?? [], links: x.links ?? [], scope: { ...x.scope, nodes: x.scope.nodes ?? [] } })
 export type Share = ReturnType<typeof normShare>
 
-export function useShares() {
+// 分享列表按范围过滤（R-510）
+export function useShares(scope?: ScopeArg) {
+  const q = sq(scope)
   return useQuery({
-    queryKey: ['shares', 'list'],
-    queryFn: () => unwrap(api.GET('/api/shares')),
+    queryKey: ['shares', 'list', q.project_id ?? '', q.space_id ?? ''],
+    queryFn: () => unwrap(api.GET('/api/shares', { params: { query: q } })),
     select: (d) => (d.shares ?? []).map(normShare),
   })
 }
@@ -418,6 +427,7 @@ export type UsageQueryParams = {
   harness?: string
   model?: string
   project_id?: string
+  space_id?: string // 工作空间范围（R-510）
   role?: string
   scope?: UsageScope
   group_by?: UsageGroupBy
@@ -438,6 +448,7 @@ export function useUsage(params: UsageQueryParams) {
       params.harness ?? '',
       params.model ?? '',
       params.project_id ?? '',
+      params.space_id ?? '',
       params.role ?? '',
       params.scope ?? 'all',
       params.group_by ?? 'harness',
@@ -456,6 +467,7 @@ export function useUsage(params: UsageQueryParams) {
               harness: params.harness || undefined,
               model: params.model || undefined,
               project_id: params.project_id || undefined,
+              space_id: params.space_id || undefined,
               role: params.role || undefined,
               scope: params.scope || 'all',
               group_by: params.group_by || 'harness',
@@ -485,6 +497,7 @@ export function useUsageDrilldown(params: Omit<UsageQueryParams, 'group_by'>, di
       params.harness ?? '',
       params.model ?? '',
       params.project_id ?? '',
+      params.space_id ?? '',
       params.role ?? '',
       params.scope ?? 'all',
       tzOffset,
@@ -504,6 +517,7 @@ export function useUsageDrilldown(params: Omit<UsageQueryParams, 'group_by'>, di
               harness: params.harness || undefined,
               model: params.model || undefined,
               project_id: params.project_id || undefined,
+              space_id: params.space_id || undefined,
               role: params.role || undefined,
               scope: params.scope || 'all',
             },
@@ -516,11 +530,12 @@ export function useUsageDrilldown(params: Omit<UsageQueryParams, 'group_by'>, di
 
 // 通讯页（R-249）：项目里的在线会话、消息与广播、送达状态。挂在 decisions 主题下，团队消息一变就重取；
 // 送达状态还跟着会话状态变（会话待命 / 结束），会话推送不走 changed 主题，另外每 30 秒补拉一次。
-export function useComms(projectId: string, since: string, dayStart: string, ended: boolean) {
+// 通讯（R-510）：按范围查询，全部 / 工作空间范围合并查看多个项目
+export function useComms(scope: ScopeArg, since: string, dayStart: string, ended: boolean) {
+  const q = sq(scope)
   return useQuery({
-    queryKey: ['decisions', 'comms', projectId, since, dayStart, ended],
-    queryFn: () => unwrap(api.GET('/api/comms', { params: { query: { project_id: projectId, since, day_start: dayStart, ended: ended || undefined } } })),
-    enabled: !!projectId,
+    queryKey: ['decisions', 'comms', q.project_id ?? '', q.space_id ?? '', since, dayStart, ended],
+    queryFn: () => unwrap(api.GET('/api/comms', { params: { query: { ...q, since, day_start: dayStart, ended: ended || undefined } } })),
     refetchInterval: 30_000,
     placeholderData: (prev) => prev,
   })
@@ -558,22 +573,24 @@ export function useCommsRelay(code: string | null) {
 
 // 主题 → 需要失效的查询前缀。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
-  sessions: [['sessions']],
-  decisions: [['decisions'], ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets']],
-  comms: [['decisions']],
+  sessions: [['sessions'], ['scopes']],
+  decisions: [['decisions'], ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes']],
+  comms: [['decisions'], ['scopes']],
   grants: [['grants'], ['morning']],
   morning: [['morning']],
   away: [['away'], ['morning'], ['grants']],
-  requirements: [['requirements'], ['plans'], ['morning'], ['session-turns'], ['shares'], ['activity']],
+  requirements: [['requirements'], ['plans'], ['morning'], ['session-turns'], ['shares'], ['activity'], ['scopes']],
   plans: [['plans'], ['shares'], ['activity']],
   shares: [['shares']],
   secrets: [['secrets']],
   devices: [['devices'], ['sessions']],
-  projects: [['projects'], ['sessions'], ['requirements'], ['plans'], ['morning'], ['session-turns'], ['activity']],
+  projects: [['projects'], ['sessions'], ['requirements'], ['plans'], ['morning'], ['session-turns'], ['activity'], ['scopes']],
+  // 工作空间（R-510）
+  spaces: [['spaces'], ['scopes']],
   settings: [['settings'], ['usage']],
   orphans: [['orphans']],
   arrangements: [['arrangements']],
-  assets: [['assets']],
+  assets: [['assets'], ['scopes']],
 }
 
 // laneSink：泳道时间线（R-205）的实时推送与断线后补拉，由 app/laneFeed 接上。

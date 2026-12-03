@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Layers, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useProjects } from '../api/queries'
-import { SPACES_READY, useSpaceActions, useSpaces, type Space } from '../api/workspaces'
+import { useSpaceActions, useSpaces, type Space } from '../api/workspaces'
 import { t } from '../i18n'
 import { scopedPath, searchProjects } from '../lib/scope'
 import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, PageHeader, Tip } from '../ui/base'
@@ -10,7 +10,7 @@ import { Modal, useConfirm } from '../ui/overlay'
 import { useScope } from '../app/scope'
 
 // 工作空间（R-510）：管理页（全局，/workspaces）和工作空间范围里的「工作空间设置」。
-// 数据与写操作在 api/workspaces.ts，后端合入前列表为空、写操作提示尚未接入。
+// 数据与写操作在 api/workspaces.ts。
 
 // SpaceEditor：新建 / 改名 / 调整项目共用一个弹窗。
 function SpaceEditor({ open, space, onClose, onSaved }: { open: boolean; space?: Space; onClose: () => void; onSaved?: (s: Space) => void }) {
@@ -32,9 +32,9 @@ function SpaceEditor({ open, space, onClose, onSaved }: { open: boolean; space?:
     let out: Space | undefined
     if (!space) out = await act.create(name.trim(), ids)
     else {
-      const a = name.trim() !== space.name ? await act.rename(space.id, name.trim()) : true
-      const b = a && ids.join() !== space.project_ids.join() ? await act.setProjects(space.id, ids) : a
-      if (a && b) out = { ...space, name: name.trim(), project_ids: ids }
+      const changed = ids.join() !== space.project_ids.join()
+      const ok = name.trim() !== space.name || changed ? await act.update(space, { name: name.trim(), project_ids: changed ? ids : undefined }) : true
+      if (ok) out = { ...space, name: name.trim(), project_ids: ids }
     }
     setBusy(false)
     if (out) {
@@ -173,8 +173,8 @@ export function SpaceSettingsPage() {
   if (!space || missing)
     return (
       <Card>
-        <Empty icon={<Layers />} title={SPACES_READY ? t.spaces.empty : t.spaces.notReady} action={<Link to={scopedPath({ kind: 'all' })} className="text-sm text-accent">{t.scope.backAll}</Link>}>
-          {scope.kind === 'workspace' && SPACES_READY ? t.scope.notFoundSub : undefined}
+        <Empty icon={<Layers />} title={t.scope.notFoundSpace} action={<Link to={scopedPath({ kind: 'all' })} className="text-sm text-accent">{t.scope.backAll}</Link>}>
+          {scope.kind === 'workspace' ? t.scope.notFoundSpaceSub : undefined}
         </Empty>
       </Card>
     )
