@@ -6,6 +6,7 @@ import { hasVisualOptions, optionsGridClass } from '../lib/points'
 import { cx } from '../lib/util'
 import { fileUrl, ThumbImg, isVideo, Lightbox, ZoomButton, type FileRef, type ViewShot } from './attach'
 import { BoxLayer, BoxLegend, BoxToggle, shotTitle } from './shots'
+import { Tip } from './base'
 import { Linkify } from './refmark'
 
 // 表达块（R-97）：Agent 交证据、提决策、交阶段小结时附的结构化图示，种类固定（见 internal/blocks）。
@@ -102,7 +103,7 @@ export function Checklist({
                 <Linkify text={text} />
               </span>
               {it.why && (
-                <span className="mt-0.5 block text-[13px] break-words text-fg-3 @max-[680px]:line-clamp-1">
+                <span className="mt-0.5 block text-[13px] break-words text-fg-3">
                   <Linkify text={it.why} />
                 </span>
               )}
@@ -220,9 +221,9 @@ export function Scope({ items }: { items: BlockItem[] }) {
     <div className="grid gap-1.5">
       {items.map((m, k) => (
         <div key={k} className="grid grid-cols-[minmax(4.5rem,8rem)_1fr_auto] items-center gap-2.5 text-[13px]">
-          <span className="truncate text-fg" title={m.note ? `${m.label} · ${m.note}` : m.label}>
-            {m.label}
-          </span>
+          <Tip truncated content={m.note ? `${m.label} · ${m.note}` : m.label}>
+            <span className="truncate text-fg">{m.label}</span>
+          </Tip>
           <span className="h-2 overflow-hidden rounded-full bg-sunken">
             <i className="block h-full rounded-full bg-accent" style={{ width: `${((m.count ?? 0) / max) * 100}%` }} />
           </span>
@@ -244,7 +245,7 @@ export function Options({ items }: { items: BlockItem[] }) {
           <div key={k} className={cx('grid min-w-0 content-start gap-1.5 rounded-xl border bg-surface px-3 py-2.5', o.recommended ? 'border-run/50' : 'border-line-strong')}>
             {o.image && <Media f={o.image} className="max-h-48 object-cover object-top" />}
             <span className="flex min-w-0 items-start gap-1.5 text-sm font-semibold text-fg">
-              <span className="min-w-0 break-words">{o.label}</span>
+              <span className="min-w-0 flex-1 leading-snug break-words">{o.label}</span>
               {o.recommended && <span className="mt-0.5 shrink-0 rounded bg-run-soft px-1.5 py-px text-[11px] font-bold text-run">{t.blocks.recommended}</span>}
             </span>
             {o.desc && (

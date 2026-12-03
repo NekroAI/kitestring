@@ -1063,6 +1063,12 @@ func (h *Hub) registerWeb(api huma.API) {
 						}
 					}
 				}
+				if err := checkFieldLimits("决策答复", fieldLimit{
+					name: "偏离推荐理由（reason）", val: a.Reason, max: store.ReasonMax,
+					how: fmt.Sprintf("请精简到 %d 字以内", store.ReasonMax),
+				}); err != nil {
+					return nil, err
+				}
 				d, err := h.store.AnswerDecisionPoints(ctx, a.Ref, answer, files, choices, pointNotes, a.Reason, answerVerdict(a.Verdict, a.Reject))
 				if err != nil {
 					return nil, apiErr(err)
@@ -1177,6 +1183,12 @@ func (h *Hub) registerWeb(api huma.API) {
 			r.ID = cur.ID
 			uctx := ctx
 			if r.Status == store.ReqShelved {
+				if err := checkFieldLimits("搁置需求", fieldLimit{
+					name: "搁置原因（shelve_reason）", val: in.Body.ShelveReason, max: store.ReasonMax,
+					how: fmt.Sprintf("请精简到 %d 字以内，更多说明写进需求留言", store.ReasonMax),
+				}); err != nil {
+					return nil, err
+				}
 				uctx = store.WithActor(ctx, store.Actor{ReasonKind: in.Body.ShelveKind, Reason: in.Body.ShelveReason})
 			}
 			if r.Status == store.ReqDraft && cur.Status != store.ReqDraft && cur.Release != nil {
@@ -1406,9 +1418,9 @@ type agentDecisionIn struct {
 		Images            []string   `json:"images,omitempty" doc:"问题附带的图（例如待批准的方案图）的附件 ID"`
 		Prototypes        []string   `json:"prototypes,omitempty" doc:"问题附带的可交互原型 ID（R-197），先传到 /api/agent/prototypes"`
 		OptionPrototypes  []string   `json:"option_prototypes,omitempty" doc:"每个选项的可交互原型 ID（与 options 一一对应，可留空，R-197）"`
-		Blocks            []any      `json:"blocks,omitempty" doc:"表达块（R-97），同证据；决策常用 options / compare / table / flow。不合法的块丢掉并在 block_warnings 里说明"`
-		Points            []any      `json:"points,omitempty" doc:"要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；任一点不合格，整条决策不保存并返回 400，逐点说明错在哪"`
-		Summary           []string   `json:"summary,omitempty" doc:"方案要点，每条一行（以需求编号开头）；有它时网页把完整说明折叠起来"`
+		Blocks            []any      `json:"blocks,omitempty" doc:"表达块（R-97），同证据；决策常用 options / compare / table / flow。字段超长或条数超限时整条拒绝并返回 400（R-513）；其余不合法的块丢掉并在 block_warnings 里说明"`
+		Points            []any      `json:"points,omitempty" doc:"要决策的点（R-112、R-433、R-471、R-513）：[{question(≤120字), desc?(≤600字), requirement?, approval?, options:[{label(≤80字，细节放desc), desc?(≤300字), recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；任一点不合格或超长，整条决策不保存并返回 400，逐点说明错在哪"`
+		Summary           []string   `json:"summary,omitempty" doc:"方案要点，每条一行（以需求编号开头，最多 16 条）；有它时网页把完整说明折叠起来"`
 		Recommendation    string     `json:"recommendation,omitempty"`
 		RecommendedOption *int       `json:"recommended_option,omitempty" doc:"推荐的是第几个选项（从 0 开始，R-239）；不填时只有 recommendation 与某个选项文字完全相同才算推荐，不做模糊匹配"`
 		Requirement       string     `json:"requirement,omitempty" doc:"关联需求 ID 或 R-编号；不写时会话只关联一条没完成的需求就自动挂上（R-241），写 none 表示与在做的需求无关、不挂"`
@@ -1538,6 +1550,14 @@ func (h *Hub) registerAgent(api huma.API) {
 			if in.Body.Status == store.ReqShelved && strings.TrimSpace(in.Body.Reason) == "" {
 				return nil, huma.Error400BadRequest("Agent 搁置需求必须写 reason：一句话说明为什么搁置（重复 / 方向变了 / 不做了 / 其他，可用 reason_kind 标类别）")
 			}
+			if in.Body.Status == store.ReqShelved || in.Body.Status == store.ReqBlocked || in.Body.Status == store.ReqDraft {
+				if err := checkFieldLimits("修改需求状态", fieldLimit{
+					name: "原因（reason）", val: in.Body.Reason, max: store.ReasonMax,
+					how: fmt.Sprintf("请精简到 %d 字以内，更多细节写进需求留言", store.ReasonMax),
+				}); err != nil {
+					return nil, err
+				}
+			}
 			before, err := h.store.GetRequirement(ctx, in.Ref)
 			if err != nil {
 				return nil, apiErr(err)
@@ -1634,13 +1654,13 @@ func (h *Hub) registerAgent(api huma.API) {
 				Summary    string   `json:"summary,omitempty" doc:"证据正文；给了 verdict / blocks 时可省略，由 hub 拼出纯文本"`
 				Link       string   `json:"link,omitempty"`
 				Files      []string `json:"files,omitempty" doc:"截图等附图 ID（先上传到 /api/agent/files）"`
-				Images     []any    `json:"images,omitempty" doc:"带标题与改动框的附图（R-183），排在 files 后面，按给的顺序显示：[{id: 附件 ID, title: 一句话标题, boxes: [{x, y, w, h, label}]}]，框用图片原始尺寸的比例坐标（0～1）。写错的框丢掉并在 image_hints 里说明，证据照常保存"`
+				Images     []any    `json:"images,omitempty" doc:"带标题与改动框的附图（R-183、R-513），排在 files 后面，按给的顺序显示：[{id: 附件 ID, title: 一句话标题(≤120字), boxes: [{x, y, w, h, label(≤80字)}]}]，框用图片原始尺寸的比例坐标（0～1）。标题/标签/数量超限时整条拒绝并返回 400；坐标写错的框丢掉并在 image_hints 里说明"`
 				SessionKey string   `json:"session_key,omitempty"`
-				Verdict    string   `json:"verdict,omitempty" doc:"一句结论（40 字以内）"`
-				Todo       []string `json:"todo,omitempty" doc:"要你做的：只写机器验证不了的事"`
-				Details    string   `json:"details,omitempty" doc:"实现细节（默认折叠）"`
-				Aside      []string `json:"aside,omitempty" doc:"顺带改动（默认折叠）"`
-				Blocks     []any    `json:"blocks,omitempty" doc:"表达块（R-97）：checklist / compare / figure / flow / metrics / scope / options / table；图片字段填附件 ID。不合法的块丢掉并在 block_warnings 里说明，证据照常保存"`
+				Verdict    string   `json:"verdict,omitempty" doc:"一句结论（建议 40 字以内，上限 400 字）"`
+				Todo       []string `json:"todo,omitempty" doc:"要你做的：只写机器验证不了的事（最多 16 条，每条 ≤600 字）"`
+				Details    string   `json:"details,omitempty" doc:"实现细节（默认折叠，上限 12000 字）"`
+				Aside      []string `json:"aside,omitempty" doc:"顺带改动（默认折叠，最多 16 条，每条 ≤600 字）"`
+				Blocks     []any    `json:"blocks,omitempty" doc:"表达块（R-97、R-513）：checklist / compare / figure / flow / metrics / scope / options / table；图片字段填附件 ID。字段超长或条数超限时整条拒绝并返回 400；结构不合法的块丢掉并在 block_warnings 里说明"`
 				Prototypes []string `json:"prototypes,omitempty" doc:"可交互原型 ID（R-197），先传到 /api/agent/prototypes"`
 			}
 		}) (*evidenceOut, error) {
@@ -1653,9 +1673,12 @@ func (h *Hub) registerAgent(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			shots, hints := blocks.ParseImages(b.Images, h.blockFile(ctx))
+			shots, hints, imgRejects := blocks.ParseImages(b.Images, h.blockFile(ctx))
 			files = mergeFiles(files, shots)
-			payload, warns := blocks.ParsePayload(b.Verdict, b.Todo, b.Details, b.Aside, b.Blocks, h.blockFile(ctx))
+			payload, warns, payRejects := blocks.ParsePayload(b.Verdict, b.Todo, b.Details, b.Aside, b.Blocks, h.blockFile(ctx))
+			if rejects := append(imgRejects, payRejects...); len(rejects) > 0 {
+				return nil, huma.Error400BadRequest(blocks.RejectMessage("验收证据", rejects))
+			}
 			if payload != nil {
 				files = mergeFiles(files, blocks.Files(payload.Blocks))
 			}
@@ -1729,16 +1752,23 @@ func (h *Hub) registerAgent(api huma.API) {
 				return nil, huma.Error400BadRequest("overturns = true 时要用 from_decision 写明推翻的是哪条决策（D-x）")
 			}
 			d.FromDecision = from
-			var warns, pw []string
-			d.Blocks, warns = blocks.Parse(b.Blocks, h.blockFile(ctx))
+			var warns, pw, blockRejects []string
+			d.Blocks, warns, blockRejects = blocks.Parse(b.Blocks, h.blockFile(ctx))
 			d.Points, pw = blocks.ParsePointsProto(b.Points, h.blockFile(ctx), h.protoResolver(ctx))
 			if len(pw) > 0 {
 				return nil, huma.Error400BadRequest(blocks.PointsRejectMessage(pw))
 			}
+			if len(blockRejects) > 0 {
+				return nil, huma.Error400BadRequest(blocks.RejectMessage("决策的表达块", blockRejects))
+			}
+			const maxDecisionSummary = 16
 			for _, x := range b.Summary {
-				if x = strings.TrimSpace(x); x != "" && len(d.Summary) < 8 {
+				if x = strings.TrimSpace(x); x != "" {
 					d.Summary = append(d.Summary, x)
 				}
+			}
+			if len(d.Summary) > maxDecisionSummary {
+				return nil, huma.Error400BadRequest(fmt.Sprintf("决策没有保存（禁止静默截断）：方案要点（summary）超出上限（实际 %d 条，上限 %d 条）：请合并要点到 %d 条以内，其余细节放进 context", len(d.Summary), maxDecisionSummary, maxDecisionSummary))
 			}
 			if d.Options == nil {
 				d.Options = []string{}

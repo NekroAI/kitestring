@@ -91,15 +91,15 @@ type StatusChange struct {
 	At              time.Time `json:"at"`
 }
 
+// ReasonMax 是状态变化 / 搁置 / 受阻 / 偏离推荐理由的字数上限（原 200 放宽至 500，R-513）。
+const ReasonMax = 500
+
 // ShelveKinds 是搁置原因的类别。
 var ShelveKinds = []string{"duplicate", "changed", "dropped", "other"}
 
-// NormShelveReason 整理搁置原因：类别不认识的归为 other，一句话去空白并截到 200 字。
+// NormShelveReason 整理搁置原因：类别不认识的归为 other，一句话压缩空白（不截断，长度由入口校验并拒绝，R-513）。
 func NormShelveReason(kind, reason string) (string, string) {
 	kind, reason = strings.TrimSpace(kind), strings.Join(strings.Fields(reason), " ")
-	if r := []rune(reason); len(r) > 200 {
-		reason = string(r[:200])
-	}
 	if kind == "" && reason == "" {
 		return "", ""
 	}

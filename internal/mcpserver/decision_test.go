@@ -274,4 +274,52 @@ func TestDecisionRaiseRejectsBadPointsMCP(t *testing.T) {
 	if saved != 0 {
 		t.Fatalf("不该保存，实际 %d 次", saved)
 	}
+
+	// R-513：MCP 路径超长选项名（> 80 字）拒绝且不保存，70 字选项名通过
+	resOver, errOver := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decision_raise",
+		Arguments: map[string]any{"question": "超长", "points": []any{
+			map[string]any{"question": "超长", "options": []any{
+				map[string]any{"label": strings.Repeat("选", blocks.MaxOptionLabel+2)},
+				map[string]any{"label": "乙"},
+			}},
+		}},
+		Meta: mcp.Meta{"claudecode/toolUseId": "tu-dec-over"},
+	})
+	msgOver := ""
+	if errOver != nil {
+		msgOver = errOver.Error()
+	} else if resOver.IsError {
+		for _, c := range resOver.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				msgOver += tc.Text
+			}
+		}
+	} else {
+		t.Fatalf("超长选项名应被拒绝，实际成功：%+v", resOver.Content)
+	}
+	for _, want := range []string{"整条决策没有保存", "82 字，上限 80 字", "细节写进 desc"} {
+		if !strings.Contains(msgOver, want) {
+			t.Fatalf("MCP 超长报错缺少 %q：%s", want, msgOver)
+		}
+	}
+	if saved != 0 {
+		t.Fatalf("超长后不该保存，实际 %d", saved)
+	}
+	resOK, errOK := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decision_raise",
+		Arguments: map[string]any{"question": "放宽通过", "points": []any{
+			map[string]any{"question": "放宽通过", "options": []any{
+				map[string]any{"label": strings.Repeat("选", 70)},
+				map[string]any{"label": "乙"},
+			}},
+		}},
+		Meta: mcp.Meta{"claudecode/toolUseId": "tu-dec-ok"},
+	})
+	if errOK != nil || resOK.IsError {
+		t.Fatalf("70 字选项名应通过：err=%v res=%+v", errOK, resOK)
+	}
+	if saved != 1 {
+		t.Fatalf("应保存 1 次，实际 %d", saved)
+	}
 }

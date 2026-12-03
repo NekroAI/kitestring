@@ -35,9 +35,9 @@ func TestParseAllTypes(t *testing.T) {
 	 {"type":"options","items":[{"label":"无身份","recommended":true,"image":"F4"},{"label":"降为开发"}]},
 	 {"type":"table","columns":["a","b"],"rows":[["1"],["2","3","extra"]]}
 	]`)
-	bs, warns := Parse(raw, known)
-	if len(warns) != 0 {
-		t.Fatalf("不该有提示：%v", warns)
+	bs, warns, rejects := Parse(raw, known)
+	if len(warns) != 0 || len(rejects) != 0 {
+		t.Fatalf("不该有提示或拒绝：warns=%v rejects=%v", warns, rejects)
 	}
 	if len(bs) != 8 {
 		t.Fatalf("应保存 8 个块，得到 %d", len(bs))
@@ -78,18 +78,18 @@ func TestParseLenient(t *testing.T) {
 	 {"type":"options","items":[{"label":"only one"}]},
 	 {"type":"flow","mermaid":"  "}
 	]`)
-	bs, warns := Parse(raw, known)
+	bs, warns, rejects := Parse(raw, known)
 	if len(bs) != 2 || bs[0].Type != Metrics || bs[1].Type != Checklist {
 		t.Fatalf("应只保存 metrics 和 checklist，得到 %+v", bs)
 	}
-	if len(bs[0].Items) != MaxMetrics {
-		t.Fatalf("指标应截到 %d 个", MaxMetrics)
+	if len(rejects) != 1 || !strings.Contains(rejects[0], "上限 4 项") {
+		t.Fatalf("指标超出 4 个应进入 rejects（禁止截断）：%v", rejects)
 	}
 	if bs[1].Items[0].Result != Ask || bs[1].Items[0].See != "" {
 		t.Fatalf("不认识的 result 按 ask，坏 see 去掉：%+v", bs[1].Items[0])
 	}
 	all := strings.Join(warns, "\n")
-	for _, want := range []string{"「chart」不认识", "可用的类型：checklist", "不是对象", "缺少 type", "/no/such.png", "before 和 after", "最多 4 个指标", "「maybe」不认识", "see「nope」", "至少要 2 个", "需要 mermaid"} {
+	for _, want := range []string{"「chart」不认识", "可用的类型：checklist", "不是对象", "缺少 type", "/no/such.png", "before 和 after", "「maybe」不认识", "see「nope」", "至少要 2 个", "需要 mermaid"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("提示里缺少「%s」：\n%s", want, all)
 		}
@@ -98,9 +98,9 @@ func TestParseLenient(t *testing.T) {
 
 func TestPayloadText(t *testing.T) {
 	raw := decode(t, `[{"type":"checklist","items":[{"text":"能声明身份","result":"pass","why":"徽章可见"},{"criterion":4,"result":"ask"}]}]`)
-	p, warns := ParsePayload(" 会话可以声明身份 ", []string{"看一眼提示词", " "}, "", []string{"修了 --data"}, raw, known)
-	if len(warns) != 0 || p == nil {
-		t.Fatalf("解析失败：%v", warns)
+	p, warns, rejects := ParsePayload(" 会话可以声明身份 ", []string{"看一眼提示词", " "}, "", []string{"修了 --data"}, raw, known)
+	if len(warns) != 0 || len(rejects) != 0 || p == nil {
+		t.Fatalf("解析失败：warns=%v rejects=%v", warns, rejects)
 	}
 	if pass, total := p.Score(); pass != 1 || total != 2 {
 		t.Fatalf("达标 %d/%d", pass, total)
@@ -109,13 +109,13 @@ func TestPayloadText(t *testing.T) {
 	if got := p.Text(); got != want {
 		t.Fatalf("纯文本不对：\n%s", got)
 	}
-	if p, _ := ParsePayload("", nil, "", nil, nil, known); p != nil {
+	if p, _, _ := ParsePayload("", nil, "", nil, nil, known); p != nil {
 		t.Fatal("什么都没写时应返回 nil")
 	}
 }
 
 func TestEncodeDecode(t *testing.T) {
-	bs, _ := Parse(decode(t, `[{"type":"flow","mermaid":"graph TD; A-->B"}]`), nil)
+	bs, _, _ := Parse(decode(t, `[{"type":"flow","mermaid":"graph TD; A-->B"}]`), nil)
 	s := Encode(bs)
 	got := Decode[[]Block](s)
 	if got == nil || len(*got) != 1 || (*got)[0].Mermaid != "graph TD; A-->B" {
@@ -168,31 +168,31 @@ func TestParsePoints(t *testing.T) {
 	}
 }
 
-// R-433：points 支持子点说明（desc / context → Caption，上限 300 字）、approval: true 批准型子点混排、以及普通子点最多 6 个选项。
+// R-433 / R-513：points 支持放宽后的子点说明（上限 600 字）、approval: true 批准型子点混排、最多 6 个选项；超长/超数直接拒绝不静默截断。
 func TestParsePointsEnhanced(t *testing.T) {
-	longDesc := strings.Repeat("背", MaxText+20)
+	widenedTitle := strings.Repeat("题", 100) // 旧上限 60，新上限 120：应完整保留不截断
+	widenedLabel := strings.Repeat("选", 75)  // 旧上限 40，新上限 80：应完整保留不截断
+	widenedDesc := strings.Repeat("说", 280)  // 旧上限 120，新上限 300：应完整保留不截断
+	widenedCap := strings.Repeat("背", 550)   // 旧上限 300，新上限 600：应完整保留不截断
 	raw := decode(t, `[
 	 {
-	  "question":"缓存过期策略选哪套？",
-	  "desc":"`+longDesc+`",
-	  "options":[{"label":"A","recommended":true},{"label":"B"},{"label":"C"},{"label":"D"},{"label":"E"},{"label":"F"}]
+	  "question":"`+widenedTitle+`",
+	  "desc":"`+widenedCap+`",
+	  "options":[{"label":"`+widenedLabel+`","desc":"`+widenedDesc+`","recommended":true},{"label":"B"},{"label":"C"},{"label":"D"},{"label":"E"},{"label":"F"}]
 	 },
 	 {
 	  "question":"同步清理历史冷数据？",
 	  "context":"预计释放 40% 磁盘空间",
 	  "approval":true
-	 },
-	 {
-	  "question":"超过 6 个选项截断",
-	  "options":[{"label":"1"},{"label":"2"},{"label":"3"},{"label":"4"},{"label":"5"},{"label":"6"},{"label":"7"}]
 	 }
 	]`)
 	ps, warns := ParsePoints(raw, known)
-	if len(ps) != 3 {
-		t.Fatalf("应保存 3 个点，得到 %d（warns=%v）", len(ps), warns)
+	if len(warns) != 0 || len(ps) != 2 {
+		t.Fatalf("放宽上限内应无警告完整保留：len=%d warns=%v", len(ps), warns)
 	}
-	if len([]rune(ps[0].Caption)) != MaxText || !strings.HasSuffix(ps[0].Caption, "…") {
-		t.Fatalf("子点 desc 应截断到 %d 字：%d", MaxText, len([]rune(ps[0].Caption)))
+	if ps[0].Title != widenedTitle || ps[0].Caption != widenedCap || ps[0].Items[0].Label != widenedLabel || ps[0].Items[0].Desc != widenedDesc {
+		t.Fatalf("放宽上限内的文本不应被截断：title=%d cap=%d label=%d desc=%d",
+			len([]rune(ps[0].Title)), len([]rune(ps[0].Caption)), len([]rune(ps[0].Items[0].Label)), len([]rune(ps[0].Items[0].Desc)))
 	}
 	if len(ps[0].Items) != 6 || ps[0].Approval {
 		t.Fatalf("普通子点应允许 6 个选项且 Approval=false：%+v", ps[0])
@@ -204,11 +204,30 @@ func TestParsePointsEnhanced(t *testing.T) {
 		ps[1].Items[1].Label != "拒绝" || ps[1].Items[1].Recommended || ps[1].Items[1].Verdict != "rejected" {
 		t.Fatalf("批准型子点自动选项不对：%+v", ps[1].Items)
 	}
-	if len(ps[2].Items) != 6 {
-		t.Fatalf("超过 6 个选项应截到 6 个，得到 %d", len(ps[2].Items))
-	}
-	if !strings.Contains(strings.Join(warns, "\n"), "最多 6 个选项") {
-		t.Fatalf("超出 6 个选项应给提示：%v", warns)
+
+	// 超长与超选项数必须逐项报错拒绝，不能截断成省略号
+	overRaw := decode(t, `[
+	 {
+	  "question":"`+strings.Repeat("题", MaxBlockTitle+5)+`",
+	  "desc":"`+strings.Repeat("背", MaxText+10)+`",
+	  "options":[
+	   {"label":"`+strings.Repeat("选", MaxOptionLabel+3)+`","desc":"`+strings.Repeat("说", MaxOptionDesc+7)+`"},
+	   {"label":"2"},{"label":"3"},{"label":"4"},{"label":"5"},{"label":"6"},{"label":"7"}
+	  ]
+	 }
+	]`)
+	_, overWarns := ParsePoints(overRaw, known)
+	all := strings.Join(overWarns, "\n")
+	for _, want := range []string{
+		"第 1 个要决策的点的问题（question）超长（实际 125 字，上限 120 字）",
+		"第 1 个要决策的点的说明（desc）超长（实际 610 字，上限 600 字）",
+		"第 1 个要决策的点第 1 项的选项名（label）超长（实际 83 字，上限 80 字）：选项名不超过 80 字，细节写进 desc",
+		"第 1 个要决策的点第 1 项的选项说明（desc）超长（实际 307 字，上限 300 字）",
+		"第 1 个要决策的点的选项超出上限（实际 7 项，上限 6 项）",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("超限报错缺少「%s」：\n%s", want, all)
+		}
 	}
 }
 

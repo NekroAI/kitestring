@@ -2,11 +2,11 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -25,7 +25,7 @@ import (
 
 const (
 	morningTTL     = 12 * time.Hour // 窗口结束 / 总述写下超过这么久，小结不再出现
-	morningTextMax = 2000           // 防滥用的硬上限；建议长度 200 字，超出照常保存并提示压缩（R-212）
+	morningTextMax = 4000           // 防滥用的硬上限（原 2000 放宽至 4000，超限拒绝返回 400，R-513）；建议长度 200 字，超出照常保存并提示压缩（R-212）
 	morningTells   = 8
 )
 
@@ -493,6 +493,14 @@ func (h *Hub) registerAgentMorning(api huma.API) {
 				return nil, huma.Error400BadRequest("什么都没写：传 headline（一句话结论）、text（总述）或 advice（验收建议）")
 			}
 			// 先全部检查，再一起写入：一条不合格就整次拒绝
+			if in.Body.Text != nil {
+				if err := checkFieldLimits("离开期间总述", fieldLimit{
+					name: "总述正文（text）", val: *in.Body.Text, max: morningTextMax,
+					how: fmt.Sprintf("请精简到 %d 字以内（建议 200 字以内），细节放进需求或决策里", morningTextMax),
+				}); err != nil {
+					return nil, err
+				}
+			}
 			type item struct {
 				r store.Requirement
 				a adviceIn
@@ -525,9 +533,6 @@ func (h *Hub) registerAgentMorning(api huma.API) {
 				text, headline, look := cur.Text, cur.Headline, cur.Look
 				if in.Body.Text != nil {
 					text = strings.TrimSpace(*in.Body.Text)
-					if utf8.RuneCountInString(text) > morningTextMax {
-						text = string([]rune(text)[:morningTextMax])
-					}
 				}
 				if in.Body.Headline != nil {
 					headline = strings.TrimSpace(*in.Body.Headline)

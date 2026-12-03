@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -176,6 +177,14 @@ func (h *Hub) registerShareGuestComments(api huma.API) {
 				return nil, huma.Error429TooManyRequests(shareCommentTooMany)
 			}
 			if ci.TargetKind == store.GuestOnAsset { // 挂在某一帧、附当前画面（R-392）
+				if in.Body.Frame != nil {
+					if err := checkFieldLimits("访客留言", fieldLimit{
+						name: "动作名（frame.anim）", val: in.Body.Frame.Anim, max: store.AssetFrameAnimMax,
+						how: fmt.Sprintf("请确认动作名在 %d 字以内", store.AssetFrameAnimMax),
+					}); err != nil {
+						return nil, err
+					}
+				}
 				ci.Frame = store.CleanFrame(in.Body.Frame)
 				if in.Body.Shot != "" {
 					f, err := h.saveGuestShot(ctx, g, in.Body.Shot)

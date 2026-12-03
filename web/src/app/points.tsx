@@ -143,7 +143,7 @@ export function Points({
                       ) : (
                         <Check className={cx('size-4 shrink-0', on ? 'text-run' : 'text-fg-3')} strokeWidth={2.4} />
                       )}
-                      <span className="truncate">{o.label}</span>
+                      <span className="min-w-0 leading-snug break-words">{o.label}</span>
                       {o.recommended && <span className="shrink-0 rounded bg-run-soft px-1.5 py-px text-[11px] font-bold text-run">{t.blocks.recommended}</span>}
                     </div>
                   )
@@ -189,7 +189,7 @@ export function Points({
                         <span className={cx('mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors', on ? 'border-accent bg-accent' : 'border-line-strong')}>
                           {on && <span className="size-1.5 rounded-full bg-accent-fg" />}
                         </span>
-                        <span className="min-w-0 break-words">{o.label}</span>
+                        <span className="min-w-0 flex-1 leading-snug break-words">{o.label}</span>
                         {o.recommended && <span className="mt-0.5 shrink-0 rounded bg-run-soft px-1.5 py-px text-[11px] font-bold text-run">{t.blocks.recommended}</span>}
                       </span>
                       {o.desc && (
@@ -316,7 +316,7 @@ function OptionRows({
               ) : (
                 <Check className={cx('size-3.5 shrink-0', on ? 'text-run' : 'text-fg-3')} strokeWidth={2.5} />
               )}
-              <span className="min-w-0 flex-1 truncate font-medium">{o.label ?? ''}</span>
+              <span className="min-w-0 flex-1 leading-snug break-words font-medium">{o.label ?? ''}</span>
               {on && <span className={cx('shrink-0 text-xs font-medium', isReject ? 'text-danger' : 'text-run')}>{pickedLabel}</span>}
               {!on && i === rec && <Badge tone="neutral">{t.decision.recommended}</Badge>}
             </li>

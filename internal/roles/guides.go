@@ -1,10 +1,6 @@
 package roles
 
-import (
-	"strings"
-
-	"github.com/NekroAI/kitestring/internal/writing"
-)
+import "strings"
 
 // GuideMax 是完整身份按需手册（ks help <主题>）的建议字数上限，防止手册自身膨胀。
 const GuideMax = 1800
@@ -39,7 +35,7 @@ var Guides = []Service{
 		Name:    "blocks",
 		Aliases: []string{"表达块", "block", "boxes"},
 		Title:   "表达块（blocks）全部类型、字段与 JSON 示例",
-		Text: writing.BlocksGuide + `
+		Text: `表达块由纸鸢统一渲染（不支持 HTML），每块 {type, id?, title?, caption?, …}，图片填本机路径自动上传。字段超长或条数超限时整条 400 拒收（禁止静默截断）；结构写错的块丢掉并提示。
 
 常用块最小示例：
 - checklist：{"type":"checklist","items":[{"criterion":1,"text":"标准1","result":"pass","why":"通过","see":"s1"}]}
@@ -49,7 +45,15 @@ var Guides = []Service{
 - metrics：{"type":"metrics","items":[{"label":"PM 体积","value":"12.8","unit":"KB"}]}
 - flow：{"type":"flow","mermaid":"flowchart LR\n  draft --> ready --> review"}
 - scope：{"type":"scope","items":[{"module":"roles","count":6}]}
-- options：{"type":"options","items":[{"label":"A","recommended":true},{"label":"B"}]}`,
+- options：{"type":"options","items":[{"label":"A","desc":"细节放 desc","recommended":true},{"label":"B"}]}
+
+boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截图 CSS 宽高），criterion（从 1 开始）对应验收点。
+字段上限（超限整条拒收，不截断）：
+- title ≤120；caption / 分点 desc / 单元格 / 清单 why / todo / aside 单项 ≤600（todo/aside ≤16 条）；
+- options：label ≤80（细节放 desc）、desc ≤300、2～6 项；checklist.text ≤240（≤12 项）；
+- table：表头 ≤80（≤6 列）、行 ≤20；metrics：label ≤80 / value ≤48 / unit ≤32 / note ≤200（≤4 项）；
+- scope：module ≤80 / note ≤200（≤10 项）；截图 title ≤120（≤40 张）；boxes label ≤80（≤8 框）；
+- flow mermaid ≤8000；证据 verdict ≤400（建议 ≤40）、details ≤12000；单次块数 ≤12。`,
 	},
 	{
 		Name:    "req",
@@ -137,7 +141,8 @@ const DecisionDetailHelp = `决策详细用法（MCP：decision_raise/decision_w
   · approval=true：单方案求点头，固定「批准 / 拒绝」两项（可附 images/prototypes）。
 - 多点决策 points（强烈推荐）：同话题/同批多个拍板点打包成一条，不要连发多条：
   [{"question":"缓存过期策略？","desc":"峰值每小时 3 万次，上限 512MB","options":[{"label":"滑动 30 分钟","desc":"命中高","recommended":true},{"label":"固定 1 小时","desc":"实现简单"}]},{"question":"批准改 R-12 验收标准？","desc":"追加超时重试","requirement":"R-12","approval":true}]
-  · 每点 2～6 选项或 approval:true（自动生成「批准(推荐)/拒绝」），可混排；选项可附 image/prototype；跨需求打包时子点写 requirement="R-x"（同项目校验，未填继承顶层需求），批准类子点获批后可直接作为该需求 req_edit 的 approval 依据；与顶层 approval=true 合用表示「按以下选择批准/拒绝」。
+  · 每点 2～6 选项或 approval:true（自动生成「批准(推荐)/拒绝」），可混排；选项可附 image/prototype；跨需求打包时子点写 requirement="R-x"（同项目校验，未填继承顶层需求），批准类子点获批后可直接作为该需求 req_edit 的 approval 依据；与顶层 approval=true 合用表示「按以下选择批准/拒绝」；
+  · 长度上限（超限整条 400 拒收，禁止静默截断）：分点 question ≤120 字、desc ≤600 字、选项名 label ≤80 字（细节写进 desc）、选项说明 desc ≤300 字、summary ≤16 条。
 - 设计选型与后果链：
   · 多套方案图：option_images（每项 1 张，与 options 对齐）或 option_image_sets（每项多张如明暗/双端）；可交互原型用 option_prototypes；
   · 涉及多条需求时用 table 块列「这条要做什么 / 建议 / 为什么」，每行一条、需求编号放句末；

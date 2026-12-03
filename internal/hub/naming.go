@@ -35,7 +35,7 @@ func cleanName(name string) (string, error) {
 	case name == "":
 		return "", huma.Error400BadRequest("名字不能为空")
 	case utf8.RuneCountInString(name) > NameMax:
-		return "", huma.Error400BadRequest(fmt.Sprintf("名字最多 %d 字，收到 %d 字", NameMax, utf8.RuneCountInString(name)))
+		return "", huma.Error400BadRequest(fmt.Sprintf("名字最多 %d 字，收到 %d 字：请精简名字到 %d 字以内", NameMax, utf8.RuneCountInString(name), NameMax))
 	case strings.ContainsAny(name, ":："):
 		return "", huma.Error400BadRequest("名字不能含冒号：冒号是会话键（tool:id）的写法")
 	}
@@ -49,7 +49,7 @@ func cleanName(name string) (string, error) {
 func cleanNote(note string) (string, error) {
 	note = strings.Join(strings.Fields(note), " ")
 	if n := utf8.RuneCountInString(note); n > NoteMax {
-		return "", huma.Error400BadRequest(fmt.Sprintf("说明最多 %d 字，收到 %d 字", NoteMax, n))
+		return "", huma.Error400BadRequest(fmt.Sprintf("说明最多 %d 字，收到 %d 字：请精简说明到 %d 字以内", NoteMax, n, NoteMax))
 	}
 	return note, nil
 }

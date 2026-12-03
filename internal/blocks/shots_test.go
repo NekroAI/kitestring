@@ -20,7 +20,10 @@ func TestParseBoxes(t *testing.T) {
 	 {"x":"a","y":0.1,"w":0.1,"h":0.1},
 	 "不是框"
 	]`)
-	bs, warns := ParseBoxes(raw, "图")
+	bs, warns, rejects := ParseBoxes(raw, "图")
+	if len(rejects) != 0 {
+		t.Fatalf("不应有超限拒绝：%v", rejects)
+	}
 	if len(bs) != 3 {
 		t.Fatalf("应保存 3 个框，得到 %d：%+v", len(bs), bs)
 	}
@@ -39,15 +42,15 @@ func TestParseBoxes(t *testing.T) {
 			t.Fatalf("提示里应有「%s」：%v", want, warns)
 		}
 	}
-	if _, w := ParseBoxes("x", "图"); len(w) != 1 {
+	if _, w, _ := ParseBoxes("x", "图"); len(w) != 1 {
 		t.Fatalf("boxes 不是数组应提示：%v", w)
 	}
 	many := make([]any, MaxBoxes+2)
 	for i := range many {
 		many[i] = map[string]any{"x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1}
 	}
-	if bs, w := ParseBoxes(many, "图"); len(bs) != MaxBoxes || len(w) != 1 {
-		t.Fatalf("超出上限应截掉并提示：%d %v", len(bs), w)
+	if _, _, rej := ParseBoxes(many, "图"); len(rej) != 1 || !strings.Contains(rej[0], "上限 8 项") {
+		t.Fatalf("超出上限应拒绝而非截断：%v", rej)
 	}
 }
 
@@ -58,9 +61,9 @@ func TestBlockShots(t *testing.T) {
 	 {"type":"compare","before":"F2","after":"F3","caption":"审批抽屉","boxes":[{"x":0,"y":0,"w":0.5,"h":0.5}]},
 	 {"type":"figure","image":"F4"}
 	]`)
-	bs, warns := Parse(raw, known)
-	if len(bs) != 3 || len(warns) != 1 {
-		t.Fatalf("应保存 3 个块、1 条框的提示：%d %v", len(bs), warns)
+	bs, warns, rejects := Parse(raw, known)
+	if len(bs) != 3 || len(warns) != 1 || len(rejects) != 0 {
+		t.Fatalf("应保存 3 个块、1 条框的提示、0 条拒绝：%d %v %v", len(bs), warns, rejects)
 	}
 	if f := bs[0].Image; f.Title != "工作台 · 带鱼屏" || len(f.Boxes) != 1 || f.Boxes[0].Label != "新标题" {
 		t.Fatalf("figure 的标题和框不对：%+v", f)
@@ -80,9 +83,9 @@ func TestBlockShots(t *testing.T) {
 // evidence 的 images：附件 ID 或 {id, title, boxes}；找不到的图、写错的框丢掉并提示；没标题的用文件名兜底并提示。
 func TestParseImages(t *testing.T) {
 	raw := decode(t, `["F1", {"id":"F2","title":"需求池 · 手机","boxes":[{"x":0.1,"y":0.1,"w":0.2,"h":0.2}, {"x":0.9,"y":0.9,"w":0.5,"h":0.5}]}, {"id":"X9","title":"不存在"}]`)
-	fs, warns := ParseImages(raw, known)
-	if len(fs) != 2 || fs[0].ID != "F1" || fs[1].Title != "需求池 · 手机" || len(fs[1].Boxes) != 1 {
-		t.Fatalf("images 解析不对：%+v", fs)
+	fs, warns, rejects := ParseImages(raw, known)
+	if len(fs) != 2 || fs[0].ID != "F1" || fs[1].Title != "需求池 · 手机" || len(fs[1].Boxes) != 1 || len(rejects) != 0 {
+		t.Fatalf("images 解析不对：%+v rejects=%v", fs, rejects)
 	}
 	if len(warns) != 2 {
 		t.Fatalf("越界的框和找不到的图都要提示：%v", warns)
@@ -130,9 +133,9 @@ func TestBoxCriterion(t *testing.T) {
 	 {"x":0.1,"y":0.1,"w":0.2,"h":0.2,"criterion":120},
 	 {"x":0.1,"y":0.1,"w":0.2,"h":0.2,"label":"2 老写法"}
 	]`)
-	bs, warns := ParseBoxes(raw, "图")
-	if len(bs) != 6 {
-		t.Fatalf("6 个框都应保存：%+v", bs)
+	bs, warns, rejects := ParseBoxes(raw, "图")
+	if len(bs) != 6 || len(rejects) != 0 {
+		t.Fatalf("6 个框都应保存：%+v rejects=%v", bs, rejects)
 	}
 	want := []int{1, 3, 2, 0, 0, 0}
 	for i, b := range bs {

@@ -125,9 +125,12 @@ func (h *Hub) submitReview(ctx context.Context, ref string, b reviewBody) (*revi
 	if err != nil {
 		return nil, err
 	}
-	shots, hints := blocks.ParseImages(b.Images, h.blockFile(ctx))
+	shots, hints, imgRejects := blocks.ParseImages(b.Images, h.blockFile(ctx))
 	files = mergeFiles(files, shots)
-	payload, warns := blocks.ParsePayload(b.Verdict, nil, b.Details, nil, b.Blocks, h.blockFile(ctx))
+	payload, warns, payRejects := blocks.ParsePayload(b.Verdict, nil, b.Details, nil, b.Blocks, h.blockFile(ctx))
+	if rejects := append(imgRejects, payRejects...); len(rejects) > 0 {
+		return nil, huma.Error400BadRequest(blocks.RejectMessage("审查意见", rejects))
+	}
 	if payload != nil {
 		files = mergeFiles(files, blocks.Files(payload.Blocks))
 	}

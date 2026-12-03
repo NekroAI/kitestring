@@ -47,6 +47,14 @@ func (h *Hub) registerAssetReviewWeb(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "review-asset", Method: http.MethodPost, Path: "/api/assets/{ref}/review", Tags: tag,
 		Summary: "审核素材：通过或返工并写意见，意见送回提交素材的会话（已结束时送同项目主调度）"},
 		func(ctx context.Context, in *assetReviewIn) (*assetReviewOut, error) {
+			if in.Body.Frame != nil {
+				if err := checkFieldLimits("素材审核", fieldLimit{
+					name: "动作名（frame.anim）", val: in.Body.Frame.Anim, max: store.AssetFrameAnimMax,
+					how: fmt.Sprintf("请确认动作名在 %d 字以内", store.AssetFrameAnimMax),
+				}); err != nil {
+					return nil, err
+				}
+			}
 			files, err := h.store.ResolveFiles(ctx, in.Body.Files)
 			if err != nil {
 				return nil, apiErr(err)

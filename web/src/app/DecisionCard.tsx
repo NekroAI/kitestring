@@ -435,7 +435,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
         {deviates && !sendingAt && (
           <Input
             value={draft.reason ?? ''}
-            maxLength={200}
+            maxLength={500}
             placeholder={t.decision.reasonPlaceholder}
             aria-label={t.decision.reasonPlaceholder}
             onChange={(e) => setDraft(d.code, { reason: e.target.value })}
@@ -625,8 +625,14 @@ export function DecisionRow({ d }: { d: Decision }) {
           <RefChip code={d.code} status={d.status} link={false} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-fg">{titleOf(d)}</span>
-          {d.answer && <span className="block truncate text-[13px] text-fg-3">{d.answer}</span>}
+          <Tip truncated content={titleOf(d)}>
+            <span className="block truncate text-sm text-fg">{titleOf(d)}</span>
+          </Tip>
+          {d.answer && (
+            <Tip truncated content={d.answer}>
+              <span className="block truncate text-[13px] text-fg-3">{d.answer}</span>
+            </Tip>
+          )}
         </span>
         {d.proxy_by && !d.overridden_at && <RoleTag role="aide" />}
         <Tip content={when}>

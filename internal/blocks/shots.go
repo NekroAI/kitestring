@@ -23,9 +23,9 @@ type Box struct {
 
 const (
 	MaxBoxes = 8
-	MaxTitle = 40 // 截图标题
-	MaxLabel = 40 // 改动框标签
-	MaxShots = 40 // evidence 的 images 一次最多几张
+	MaxTitle = 120 // 原 40：截图标题
+	MaxLabel = 80  // 原 40：改动框标签
+	MaxShots = 40  // evidence 的 images 一次最多几张
 	boxSlack = 0.01
 	// MaxCriterion：验收点编号的上限
 	MaxCriterion = 99
@@ -55,10 +55,7 @@ func (p *parser) boxes(v any, at string) []Box {
 			return nil
 		}
 	}
-	if len(raw) > MaxBoxes {
-		p.warn(fmt.Sprintf("%s的改动框最多 %d 个，后面 %d 个没有保存", at, MaxBoxes, len(raw)-MaxBoxes))
-		raw = raw[:MaxBoxes]
-	}
+	p.checkCount(at+"的改动框", len(raw), MaxBoxes, fmt.Sprintf("请只框最关键的 %d 处", MaxBoxes))
 	var out []Box
 	for i, x := range raw {
 		where := fmt.Sprintf("%s的第 %d 个改动框", at, i+1)
@@ -106,7 +103,7 @@ func (p *parser) boxes(v any, at string) []Box {
 			p.warn(where + msg + "，没有保存")
 			continue
 		}
-		b.Label = clip(strings.TrimSpace(label), MaxLabel)
+		b.Label = p.checkLen(where+"的标签（label）", label, MaxLabel, fmt.Sprintf("请精简到 %d 字以内", MaxLabel))
 		if crit < 0 || crit > MaxCriterion {
 			p.warn(fmt.Sprintf("%s的 criterion（%d）要是验收点的编号（1～%d），已忽略", where, crit, MaxCriterion))
 			crit = 0
@@ -137,19 +134,16 @@ func checkBox(v [4]float64) (Box, string) {
 func round4(f float64) float64 { return math.Round(f*10000) / 10000 }
 
 // ParseBoxes 解析一组框（hub 之外的地方用，例如测试）。
-func ParseBoxes(v any, at string) ([]Box, []string) {
+func ParseBoxes(v any, at string) ([]Box, []string, []string) {
 	p := parser{}
 	bs := p.boxes(v, at)
-	return bs, p.warnings
+	return bs, p.warnings, p.rejects
 }
 
-// ParseImages 解析证据的 images：每项是附件 ID，或 {id, title, boxes}。找不到的图丢掉，写错的框丢掉，都写进提示。
-func ParseImages(raw []any, resolve Resolver) (out []File, warnings []string) {
+// ParseImages 解析证据的 images：每项是附件 ID，或 {id, title, boxes}。找不到的图丢掉，写错的框丢掉，都写进提示；标题/标签/数量超限写进 rejects（调用方整条拒绝并返回 400，R-513）。
+func ParseImages(raw []any, resolve Resolver) (out []File, warnings []string, rejects []string) {
 	p := parser{resolve: resolve}
-	if len(raw) > MaxShots {
-		p.warn(fmt.Sprintf("images 最多 %d 张，后面 %d 张没有保存", MaxShots, len(raw)-MaxShots))
-		raw = raw[:MaxShots]
-	}
+	p.checkCount("images 附图数量", len(raw), MaxShots, fmt.Sprintf("请精简到 %d 张以内", MaxShots))
 	for i, x := range raw {
 		at := fmt.Sprintf("images 第 %d 张图", i+1)
 		var ref any = x
@@ -163,12 +157,12 @@ func ParseImages(raw []any, resolve Resolver) (out []File, warnings []string) {
 			continue
 		}
 		if m != nil {
-			f.Title = clip(firstStr(m, "title", "caption"), MaxTitle)
+			f.Title = p.checkLen(at+"的标题（title）", firstStr(m, "title", "caption"), MaxTitle, fmt.Sprintf("请精简到 %d 字以内", MaxTitle))
 			f.Boxes = p.boxes(m["boxes"], at)
 		}
 		out = append(out, *f)
 	}
-	return out, p.warnings
+	return out, p.warnings, p.rejects
 }
 
 // LocalizeImages 把 images 里的本机路径上传成附件 ID（MCP 与 ks 命令共用），每项都改成 {id, title?, boxes?}。

@@ -38,8 +38,11 @@ func (h *Hub) voidEvidence(ctx context.Context, id, sessionKey, reason string) (
 	if reason == "" {
 		return store.Requirement{}, huma.Error400BadRequest("作废证据必须写理由（reason），例如：字数超标，已重交")
 	}
-	if r := []rune(reason); len(r) > 200 {
-		reason = string(r[:200])
+	if err := checkFieldLimits("作废证据", fieldLimit{
+		name: "作废理由（reason）", val: reason, max: store.ReasonMax,
+		how: fmt.Sprintf("请精简到 %d 字以内，用一句话说明原因", store.ReasonMax),
+	}); err != nil {
+		return store.Requirement{}, err
 	}
 	if sessionKey == "" {
 		return store.Requirement{}, huma.Error400BadRequest("无法识别当前会话：作废证据必须由 Agent 会话发起")
