@@ -118,7 +118,7 @@ export function ReviewBar({ a, shown, keys, barRef }: { a: Asset; shown: number;
   const where = to.kind === 'submitter' ? (to.name ? R.sendTo(to.name) : R.sendToSession) : to.kind === 'pm' ? R.sendToPM : R.sendToSession
   const old = shown !== a.version ? R.latestOnly(t.asset.ver(a.version)) : ''
   return (
-    <div className="shrink-0 border-t border-line px-5 pt-3 pb-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))]" data-review-bar="">
+    <div className="shrink-0 border-t border-line px-5 pt-3 pb-4 max-pc:pb-[max(1rem,env(safe-area-inset-bottom))]" data-review-bar="">
       {pend && pend.phase !== 'wait' ? (
         <PendingBar k={k} />
       ) : (
@@ -242,7 +242,7 @@ export function ReviewNav({
         <ChevronRight className="size-[18px]" />
       </button>
       <span className="ml-1 text-xs font-medium whitespace-nowrap text-fg-2 tabular">{finished ? R.allDone : R.position(pos, total)}</span>
-      <span className="ml-auto hidden items-center gap-3 text-[11px] text-fg-3 lg:flex">
+      <span className="ml-auto hidden items-center gap-3 text-[11px] text-fg-3 pc:flex">
         <span className="flex items-center gap-1">
           <KeyCaps keys={['←', '→']} />
           {R.keySwitch}
@@ -256,7 +256,7 @@ export function ReviewNav({
           {t.verdict.back('asset')}
         </span>
       </span>
-      <button className="ml-3 h-7 shrink-0 rounded-lg px-2 text-xs font-medium text-fg-2 transition hover:bg-hover hover:text-fg max-lg:ml-auto" onClick={onExit}>
+      <button className="ml-3 h-7 shrink-0 rounded-lg px-2 text-xs font-medium text-fg-2 transition hover:bg-hover hover:text-fg max-pc:ml-auto" onClick={onExit}>
         {R.exit}
       </button>
     </div>

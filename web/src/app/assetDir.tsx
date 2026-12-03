@@ -295,7 +295,7 @@ function DirTags({ b, go }: { b: Browse; go: (d: AssetDir) => void }) {
   }
   if (!tags.length) return null
   return (
-    <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:hidden" data-dir-tags="">
+    <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] pc:hidden" data-dir-tags="">
       {tags.map((x) => {
         const on = same(x.to, dir)
         return (
@@ -320,16 +320,16 @@ function DirTags({ b, go }: { b: Browse; go: (d: AssetDir) => void }) {
 // height 给了时（所有者页铺满一屏）目录和图片墙各自滚动；不给时（分享页整页滚动）目录贴在顶部。
 export function DirBrowser({ b, go, openName, height, detail, children }: { b: Browse; go: (d: AssetDir) => void; openName?: string; height?: number; detail?: ReactNode; children: ReactNode }) {
   return (
-    <div className="lg:flex lg:gap-5" style={height ? { height } : undefined}>
+    <div className="pc:flex pc:gap-5" style={height ? { height } : undefined}>
       <aside
         className={cx(
-          'hidden w-[248px] shrink-0 overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-2 lg:block',
+          'hidden w-[248px] shrink-0 overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-2 pc:block',
           height ? 'h-full' : 'sticky top-4 max-h-[calc(100dvh-2rem)] self-start',
         )}
       >
         <DirTree b={b} go={go} />
       </aside>
-      <div className={cx('min-w-0 flex-1', height && 'lg:-mx-2 lg:overflow-y-auto lg:overscroll-contain lg:px-2 lg:pb-4')} data-asset-wall="">
+      <div className={cx('min-w-0 flex-1', height && 'pc:-mx-2 pc:overflow-y-auto pc:overscroll-contain pc:px-2 pc:pb-4')} data-asset-wall="">
         <Crumbs b={b} go={go} openName={openName} />
         <DirTags b={b} go={go} />
         {children}

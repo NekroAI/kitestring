@@ -472,7 +472,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
                 </Button>
                 {options.length > 0 && !multi && !approval && (
                   <Tip content={t.decision.keyTip}>
-                    <span className="hidden text-fg-3 lg:inline-flex" aria-label={t.decision.keyTip}>
+                    <span className="hidden text-fg-3 pc:inline-flex" aria-label={t.decision.keyTip}>
                       <Keyboard className="size-4" />
                     </span>
                   </Tip>

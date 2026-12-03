@@ -1176,7 +1176,7 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
   )
 
   const head = (
-    <div className="flex items-start gap-3 border-b border-line px-5 py-4 max-lg:px-3 max-lg:pt-1">
+    <div className="flex items-start gap-3 border-b border-line px-5 py-4 max-pc:px-3 max-pc:pt-1">
       {!onStage && <PanelBack onClose={onClose} className="-my-1" />}
       <div className="min-w-0 flex-1">
         <div className="truncate font-display text-[17px] font-semibold text-fg" title={a.key}>
@@ -1192,7 +1192,7 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
       <BaselineLink code={a.baseline} />
       <AssetBadge status={a.status as AssetStatus} code={a.code} className="mt-1" />
       {!onStage && (
-        <Button variant="ghost" size="icon-sm" aria-label={t.common.close} onClick={onClose} className="max-lg:hidden">
+        <Button variant="ghost" size="icon-sm" aria-label={t.common.close} onClick={onClose} className="max-pc:hidden">
           <X className="size-4" />
         </Button>
       )}

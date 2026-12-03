@@ -502,7 +502,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
   return (
     <Panel open={open} onClose={onClose} wide bare title={t.reqs.newTitle}>
       <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
-        <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2 max-lg:px-3 max-lg:pt-1">
+        <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2 max-pc:px-3 max-pc:pt-1">
           <PanelBack onClose={onClose} />
           <h2 className="font-display text-lg text-fg">{t.reqs.newTitle}</h2>
           {moreToggle}

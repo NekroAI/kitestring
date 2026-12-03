@@ -111,7 +111,7 @@
 }
 
 /*
- * 尺寸、字号、材质、动效令牌（R-510）：桌面和手机共用。手机外壳用到的（顶栏、底部导航、安全区）在 1024px 以下才有非零值。
+ * 尺寸、字号、材质、动效令牌（R-510）：桌面和手机共用。手机外壳用到的（顶栏、底部导航、安全区）在 768px 以下才有非零值（R-520）。
  * 字号每档同时定字号和行高；数字一律 tabular-nums（.tabular）。
  */
 :root {
@@ -164,7 +164,7 @@
   --sh-3: var(--hl), 0 6px 16px -6px rgb(0 0 0 / 0.4), 0 24px 52px -18px rgb(0 0 0 / 0.7);
   --glass-bg: color-mix(in srgb, var(--surface) 78%, transparent);
 }
-@media (max-width: 1023.98px) {
+@media (max-width: 767.98px) {
   :root {
     --bar-h: 44px;
     --nav-h: 60px;
@@ -172,7 +172,7 @@
   }
 }
 /* 打字时键盘占了底部导航的位置（R-510，lib/keyboard.ts）：胶囊和渐隐收起，内容区不再给它留白 */
-@media (max-width: 1023.98px) {
+@media (max-width: 767.98px) {
   html[data-keyboard] {
     --nav-h: 0px;
     --nav-gap: 0px;
@@ -260,6 +260,8 @@
 }
 
 @theme {
+  /* 外壳断点（R-520）：pc: 起是桌面外壳（侧栏），以下是手机外壳。lg: 等仍只管版面宽度 */
+  --breakpoint-pc: 48rem;
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-display: 'LXGW WenKai Screen', 'Songti SC', 'STSong', serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;

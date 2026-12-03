@@ -104,7 +104,9 @@ export function useMedia(query: string): boolean {
   return match
 }
 
-export const useDesktop = () => useMedia('(min-width: 1024px)')
+// 桌面外壳（侧栏）从 768px 起（R-520）：768～1179 默认折叠侧栏，更窄才是手机外壳（顶栏 + 底部导航）。和 index.css 的 pc 断点一致
+export const PC_MIN = 768
+export const useDesktop = () => useMedia(`(min-width: ${PC_MIN}px)`)
 
 // noKbd：触屏设备上去掉提示文字里的键盘快捷键（“ · ⌘↵ …”）。
 const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches

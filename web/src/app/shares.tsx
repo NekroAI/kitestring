@@ -5,7 +5,7 @@ import { Box as BoxIcon, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, Imag
 import { api, errMsg, unwrap } from '../api/client'
 import { useProjects, useShareCandidates, type Share, type ShareLinkView } from '../api/queries'
 import { t } from '../i18n'
-import { copyText, cx, relTime, useDesktop, useNow, usePref } from '../lib/util'
+import { copyText, cx, PC_MIN, relTime, useDesktop, useNow, usePref } from '../lib/util'
 import { buildTree, counts, expiryAt, graph, isAssetKind, keyOf, linkURL, missing, resolve, setAuto, tidy, toggle, type ExpiryChoice, type ShareItem, type ShareKind, type ShareNode, type ShareTree } from '../lib/share'
 import { Button, Card, Empty, Input, Segmented, Skeleton, Switch, Tip } from '../ui/base'
 import { ThumbImg } from '../ui/attach'
@@ -828,7 +828,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
   const parts = countParts(c)
   const [link, setLink] = useState('')
   const [busy, wrap] = useBusy()
-  const desktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
+  const desktop = typeof window !== 'undefined' && window.matchMedia(`(min-width: ${PC_MIN}px)`).matches
   // 新建时（R-510）：工作空间范围只列其中的项目；全部 / 工作空间范围下没选项目时必须先选
   const wt = useWriteTarget()
   const projList = (projects.data?.projects ?? []).filter((p) => (!share && wt.scopeKind === 'workspace' ? wt.candidates.some((c) => c.id === p.id) : !p.hidden) || p.id === f.project)

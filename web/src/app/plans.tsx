@@ -597,7 +597,7 @@ export function PlanPanel({ code, onClose }: { code: string | null; onClose: () 
             sel={shown}
             onPick={peek.open}
             top={
-              <div className="flex shrink-0 items-center gap-2 px-5 pt-4 max-lg:px-3 max-lg:pt-1">
+              <div className="flex shrink-0 items-center gap-2 px-5 pt-4 max-pc:px-3 max-pc:pt-1">
                 <PanelBack onClose={onClose} />
                 {goBack && <BackButton back={goBack} />}
                 <RefChip code={x.code} status={x.status} link={false} />
@@ -824,7 +824,7 @@ export function PlanEditor({ open, onClose, plan, defaultProject, onCreated }: {
   return (
     <Panel open={open} onClose={onClose} wide bare title={plan ? t.plan.edit : t.plan.new}>
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2 max-lg:px-3 max-lg:pt-1">
+        <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2 max-pc:px-3 max-pc:pt-1">
           <PanelBack onClose={onClose} />
           <h2 className="flex items-center gap-2 font-display text-lg text-fg">
             {plan ? t.plan.edit : t.plan.new}

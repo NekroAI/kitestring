@@ -1,11 +1,12 @@
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import { RefIndexProvider } from '../ui/refmark'
 import { FolderGit2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, WifiOff } from 'lucide-react'
 import { useAuthStatus, useCommsPending, useLiveUpdates } from '../api/queries'
 import { useScopesPending } from '../api/workspaces'
 import { t } from '../i18n'
-import { cx, relTime, useNow, usePref } from '../lib/util'
+import { cx, relTime, useMedia, useNow } from '../lib/util'
+import { readCollapsed, tierOf, WIDE_MIN, writeCollapsed, type SideTier } from '../lib/sidebar'
 import { Tip } from '../ui/base'
 import { useWorkbench } from './inbox'
 import { useTodo } from './desk'
@@ -63,7 +64,7 @@ function Sidebar({ counts, commsSearch, byProject, total, outside, connected, co
   const c = collapsed
   const itemCls = (active: boolean) => cx('relative flex h-9 w-full items-center gap-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors', c ? 'justify-center' : 'px-2.5', active ? 'bg-surface text-fg shadow-xs' : 'text-fg-2 hover:bg-hover hover:text-fg')
   return (
-    <aside className={cx('fixed inset-y-0 left-0 z-30 hidden flex-col overflow-x-hidden overflow-y-auto border-r border-line bg-sunken/60 py-4 transition-[width] duration-200 ease-out lg:flex', c ? 'w-16 px-2.5' : 'w-[232px] px-3')}>
+    <aside className={cx('fixed inset-y-0 left-0 z-30 hidden flex-col overflow-x-hidden overflow-y-auto border-r border-line bg-sunken/60 py-4 transition-[width] duration-200 ease-out pc:flex', c ? 'w-16 px-2.5' : 'w-[232px] px-3')}>
       <div className={cx('mb-6 flex items-center gap-2.5', c ? 'justify-center' : 'px-2')}>
         <Logo className="size-8 shrink-0" />
         {!c && (
@@ -212,10 +213,10 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
       <div
         aria-hidden
         data-tabbar=""
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-20 h-[calc(var(--chrome-bottom)+40px)] lg:hidden"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-20 h-[calc(var(--chrome-bottom)+40px)] pc:hidden"
         style={{ background: 'linear-gradient(to top, color-mix(in srgb, var(--bg) 88%, transparent) var(--nav-gap), color-mix(in srgb, var(--bg) 50%, transparent) calc(var(--nav-gap) + 36px), transparent)' }}
       />
-      <nav aria-label={t.nav.scoped} data-tabbar="" className="glass fixed right-[calc(12px+var(--safe-r))] bottom-(--nav-gap) left-[calc(12px+var(--safe-l))] z-30 h-(--nav-h) rounded-full shadow-sh3 lg:hidden">
+      <nav aria-label={t.nav.scoped} data-tabbar="" className="glass fixed right-[calc(12px+var(--safe-r))] bottom-(--nav-gap) left-[calc(12px+var(--safe-l))] z-30 h-(--nav-h) rounded-full shadow-sh3 pc:hidden">
         <div className="relative mx-auto grid h-full max-w-md grid-cols-5 p-1">
           {at >= 0 && (
             <span
@@ -257,7 +258,7 @@ function MobileHeader({ connected, outside }: { connected: boolean; outside: num
   const { openPalette } = useCommand()
   const icon = 'press tap flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2'
   return (
-    <header className="glass sticky top-0 z-30 border-b border-line/70 pt-(--safe-t) lg:hidden">
+    <header className="glass sticky top-0 z-30 border-b border-line/70 pt-(--safe-t) pc:hidden">
       <div className="flex h-(--bar-h) items-center gap-1 pr-[calc(6px+var(--safe-r))] pl-[calc(10px+var(--safe-l))]">
         <MobileScopeTrigger className="max-w-[62vw]" />
         <span className="flex-1" />
@@ -293,6 +294,28 @@ function ScopeMissing() {
       </Empty>
     </Card>
   )
+}
+
+// 侧栏折叠（R-520）：768～1179 默认折叠、1180 以上默认展开；手动切换后按宽度档分别记住（lib/sidebar.ts）
+const local = () => {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+function useSidebarCollapsed(): [boolean, (v: boolean) => void] {
+  const tier: SideTier = useMedia(`(min-width: ${WIDE_MIN}px)`) ? 'wide' : tierOf(0)
+  const [st, setSt] = useState(() => ({ tier, v: readCollapsed(tier, local()) }))
+  const v = st.tier === tier ? st.v : readCollapsed(tier, local())
+  const set = useCallback(
+    (nv: boolean) => {
+      writeCollapsed(tier, nv, local())
+      setSt({ tier, v: nv })
+    },
+    [tier],
+  )
+  return [v, set]
 }
 
 export function Shell() {
@@ -346,7 +369,7 @@ function ShellBody() {
         ? `r:${dx.requirement_code}`
         : `d:${dx.code}`
       : null
-  const [collapsed, setCollapsed] = usePref('ks.sidebar.collapsed', false)
+  const [collapsed, setCollapsed] = useSidebarCollapsed()
   // 侧边栏宽度给其它固定定位的元素用（如工作台底部的批量操作条）
   useEffect(() => document.documentElement.style.setProperty('--sidebar-w', collapsed ? '4rem' : '232px'), [collapsed])
   useEffect(() => {
@@ -377,10 +400,10 @@ function ShellBody() {
     <div className="min-h-dvh">
       <Sidebar counts={counts} commsSearch={commsSearch} byProject={byProject} total={total} outside={outside} connected={connected} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
       <MobileHeader connected={connected} outside={outside} />
-      <main className={cx('pb-chrome transition-[padding] duration-200 ease-out', full ? 'lg:pb-5' : 'lg:pb-10', collapsed ? 'lg:pl-16' : 'lg:pl-[232px]')}>
+      <main className={cx('pb-chrome transition-[padding] duration-200 ease-out', full ? 'pc:pb-5' : 'pc:pb-10', collapsed ? 'pc:pl-16' : 'pc:pl-[232px]')}>
         {/* 工作台是一屏驾驶舱，用满任意宽度（R-170，去掉原来 1880px 的上限）；资源库与通讯页同样铺满全屏、各栏独立滚动（R-383、R-424）；
             需求池盘面随屏幕一直放宽到 3600px（R-133，2K / 4K / 21:9 用满），其余页面保持 1360px 的阅读宽度 */}
-        <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'lg:pt-6' : 'lg:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
+        <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'pc:pt-6' : 'pc:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
           {!home && <AwayBar now={now} />}
           {sc.missing && sc.section !== null ? <ScopeMissing /> : <Outlet />}
         </div>

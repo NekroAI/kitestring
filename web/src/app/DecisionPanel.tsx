@@ -42,7 +42,7 @@ export function DecisionPanel({ code, onClose }: { code: string | null; onClose:
         onAsideClose={peek.close}
         title={d ? `${d.code} ${titleOf(d)}` : (code ?? t.ask.kind.decide)}
       >
-        <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1.5 max-lg:px-3 max-lg:pt-1 sm:px-5">
+        <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1.5 max-pc:px-3 max-pc:pt-1 sm:px-5">
           <PanelBack onClose={onClose} />
           {goBack && <BackButton back={goBack} />}
           {mainCode && <RefChip code={mainCode} status={d?.status} link={false} />}

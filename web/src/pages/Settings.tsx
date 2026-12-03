@@ -1225,8 +1225,8 @@ export default function SettingsPage({ version }: { version: string }) {
   return (
     <>
       <PageHeader title={t.settings.title} />
-      <div className="grid grid-cols-1 gap-10 lg:grid-cols-[200px_minmax(0,1fr)]">
-        <nav className="hidden space-y-0.5 lg:block">
+      <div className="grid grid-cols-1 gap-10 pc:grid-cols-[200px_minmax(0,1fr)]">
+        <nav className="hidden space-y-0.5 pc:block">
           {tabs.map((x) => (
             <button key={x.id} onClick={() => go(x.id)} className={cx('flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium transition-colors', tab === x.id ? 'bg-surface text-fg shadow-xs' : 'text-fg-2 hover:bg-hover hover:text-fg')}>
               <x.icon className="size-[18px] shrink-0 text-fg-3" />
@@ -1235,7 +1235,7 @@ export default function SettingsPage({ version }: { version: string }) {
           ))}
         </nav>
         <div key={tab} className="rise min-w-0 max-w-3xl">
-          <h2 className="mb-4 hidden text-lg font-semibold text-fg lg:block">{t.settings.sections[tab]}</h2>
+          <h2 className="mb-4 hidden text-lg font-semibold text-fg pc:block">{t.settings.sections[tab]}</h2>
           {body[tab]}
         </div>
       </div>

@@ -640,7 +640,7 @@ export default function CommsPage() {
 
       {/* 送达队列：待送达、攒着只是排队，不需要处理，灰色小标题；无法送达默认收起在最底下（R-478） */}
       {(waiting.length > 0 || (held.length > 0 && !onlyUnsent) || offline.length > 0) && (
-        <Card data-comms-queue="" className="mb-3 overflow-hidden p-0 max-lg:rounded-card max-lg:border-0 max-lg:shadow-sh1">
+        <Card data-comms-queue="" className="mb-3 overflow-hidden p-0 max-pc:rounded-card max-pc:border-0 max-pc:shadow-sh1">
           {waiting.length > 0 && (
             <>
               <QueueHead dot="border border-wait" label={t.comms.waiting} n={waiting.length} hint={t.comms.waitingHint} />
@@ -671,7 +671,7 @@ export default function CommsPage() {
                 <span className="min-w-0 truncate text-fg-3">{t.comms.offlineHint}</span>
               </button>
               {offOpen && (
-                <div className="lg:max-h-[348px] lg:overflow-y-auto">
+                <div className="pc:max-h-[348px] pc:overflow-y-auto">
                   {offline.map((m) => (
                     <Row key={m.code} m={m} now={now} sessions={sessions} onPick={pickSession} onOpen={openMsg} selected={isSelected(m)} muted />
                   ))}
@@ -682,7 +682,7 @@ export default function CommsPage() {
         </Card>
       )}
 
-      <Card className="overflow-hidden p-0 max-lg:rounded-card max-lg:border-0 max-lg:shadow-sh1">
+      <Card className="overflow-hidden p-0 max-pc:rounded-card max-pc:border-0 max-pc:shadow-sh1">
         <div className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[13px]">
           <span className="font-semibold text-fg">{t.comms.rangeHead[range]}</span>
           <span className="text-fg-3">{t.comms.listHead(scoped.length - sysCount + shownRelays.length, sysCount, showSys)}</span>
@@ -795,7 +795,7 @@ t.comms.subtitle
         <div
           ref={setBodyEl}
           style={fillH ? { height: fillH } : undefined}
-          className={cx('grid min-w-0 gap-5 lg:grid-cols-[310px_minmax(0,1fr)] xl:grid-cols-[336px_minmax(0,1fr)]', fillH && 'lg:overflow-hidden')}
+          className={cx('grid min-w-0 gap-5 pc:grid-cols-[310px_minmax(0,1fr)] xl:grid-cols-[336px_minmax(0,1fr)]', fillH && 'pc:overflow-hidden')}
         >
           {/* 左栏：在线会话（桌面端顶栏固定、会话卡片区内部独立滚动） */}
           <section className={cx('flex min-w-0 flex-col', fillH && 'min-h-0 overflow-hidden')}>

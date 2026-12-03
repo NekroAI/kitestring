@@ -223,7 +223,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
     const a = find(key)
     const n = navOf(key)
     return (
-      <div className="flex shrink-0 items-center gap-1 px-3 pt-3 pb-1 max-lg:pt-1 sm:px-4">
+      <div className="flex shrink-0 items-center gap-1 px-3 pt-3 pb-1 max-pc:pt-1 sm:px-4">
         <PanelBack onClose={onClose} />
         {goBack ? <BackButton back={goBack} /> : loading && !n.inQ ? (
           // 加载中先占住前后切换的位置（R-211）
