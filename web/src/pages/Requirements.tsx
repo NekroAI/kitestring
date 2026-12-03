@@ -26,6 +26,7 @@ import { G } from '../ui/gesture'
 import { DraftMark } from '../app/draft'
 import { shownStatus } from '../lib/pending'
 import { ReviewBadge } from '../app/verify'
+import { useScope } from '../app/scope'
 import {
   catColor,
   COL_PAD,
@@ -306,7 +307,10 @@ export default function RequirementsPage() {
   const [rootEl, setRootEl] = useState<HTMLElement | null>(null)
   const setStatus = useSetStatus()
   const openQueue = useOpenDraftQueue()
-  const [project, setProject] = usePref<string>('ks.reqs.project', '')
+  // 需求页跟范围走（R-510）：去掉页内项目筛选。单项目范围直接用项目参数；工作空间范围按成员过滤
+  const sc = useScope()
+  const project = sc.projectId ?? ''
+  const keep = sc.inScope
   const [shelved, setShelved] = usePref('ks.reqs.shelved', false)
   const [closedPlans, setClosedPlans] = usePref('ks.reqs.closedPlans', false)
   // 新键：盘面上线后默认视图改为盘面；旧的「看板」偏好不再存在，一律当盘面
@@ -361,9 +365,9 @@ export default function RequirementsPage() {
   const projList = useMemo(() => projects.data?.projects ?? [], [projects.data])
   const filtered = useMemo(() => {
     const k = search.trim().toLowerCase()
-    return all.filter((r) => (!project || r.project_id === project) && (!k || r.title.toLowerCase().includes(k) || r.code.toLowerCase().includes(k)))
-  }, [all, project, search])
-  const projName = projList.find((p) => p.id === project)?.name
+    return all.filter((r) => keep(r.project_id) && (!k || r.title.toLowerCase().includes(k) || r.code.toLowerCase().includes(k)))
+  }, [all, keep, search])
+  const projName = sc.scope.kind === 'all' ? undefined : sc.name || undefined
 
   // 着色：项目按名称排序、计划按编号排序后分色
   const projIds = useMemo(() => [...projList].sort((a, b) => a.name.localeCompare(b.name)).map((p) => p.id), [projList])
@@ -397,9 +401,9 @@ export default function RequirementsPage() {
 
   // 计划视图的副标题说计划（R-131）：几个在推进、几个等你批准
   const planSummary = useMemo(() => {
-    const list = (plans.data ?? []).filter((x) => !project || x.project_id === project)
+    const list = (plans.data ?? []).filter((x) => keep(x.project_id))
     return t.plan.countLine(list.filter((x) => x.status === 'active').length, list.filter(needsApproval).length)
-  }, [plans.data, project])
+  }, [plans.data, keep])
 
   const since = useMemo(() => new Map((pool.data?.items ?? []).map((x) => [x.code, x])), [pool.data])
   const showAll = (status: string) => {
@@ -420,13 +424,6 @@ export default function RequirementsPage() {
   // 列表视图：只看点中的一段；没点时看未关闭的（包含搁置时再加搁置）
   const listItems = filtered.filter((r) => (active ? r.status === active : r.status !== 'done' && (shelved || r.status !== 'shelved')))
 
-  const projectMenu = (trigger: React.ReactNode) => (
-    <Menu
-      align="start"
-      trigger={trigger}
-      items={[{ label: t.reqs.allProjects, checked: !project, onSelect: () => setProject('') }, ...projList.filter((p) => !p.hidden || p.id === project).map((p) => ({ label: p.name, hint: p.remote, checked: p.id === project, onSelect: () => setProject(p.id) }))]}
-    />
-  )
   const colors: ColorBy[] = ['priority', 'project', 'plan']
   const colorItems: MenuItem[] = colors.map((c) => ({ label: t.pool.color[c], checked: colorBy === c, onSelect: () => setColorBy(c) }))
   const viewOptions: { value: View; label: React.ReactNode; text: string }[] = [
@@ -457,12 +454,12 @@ export default function RequirementsPage() {
     const counts = { ...p0.counts }
     for (const r of raw) {
       const to = overMap.get(r.code)
-      if (!to || (project && r.project_id !== project)) continue
+      if (!to || !keep(r.project_id)) continue
       counts[r.status] = Math.max(0, (counts[r.status] ?? 0) - 1)
       counts[to] = (counts[to] ?? 0) + 1
     }
     return { ...p0, counts }
-  }, [p0, overMap, raw, project])
+  }, [p0, overMap, raw, keep])
 
   return (
     <div
@@ -496,15 +493,8 @@ export default function RequirementsPage() {
             />
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-fg-2">
-            {projectMenu(
-              <button className="inline-flex min-w-0 items-center gap-0.5">
-                <span className="max-w-[150px] truncate">{projName ?? t.reqs.allProjects}</span>
-                <ChevronDown className="size-3.5 opacity-60" />
-              </button>,
-            )}
             {view === 'pool' && (
               <>
-                <span className="text-fg-3">·</span>
                 <Menu
                   align="start"
                   trigger={
@@ -532,12 +522,6 @@ export default function RequirementsPage() {
             }
           />
           <div className="mb-4 flex flex-wrap items-center gap-2">
-            {projectMenu(
-              <Button>
-                <span className="max-w-[180px] truncate">{projName ?? t.reqs.allProjects}</span>
-                <ChevronDown className="size-3.5 opacity-60" />
-              </Button>,
-            )}
             {searchBox}
             <Segmented size="sm" value={view} onChange={setView} options={viewOptions.map(({ value, label }) => ({ value, label }))} />
             {view === 'pool' && (

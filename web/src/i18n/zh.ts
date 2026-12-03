@@ -573,6 +573,7 @@ export const zh = {
     },
   },
   secret: {
+    scopeOnly: (name: string) => `仅列出「${name}」可用的凭据`,
     title: '凭据',
     kind: '凭据申请',
     create: '新建凭据',

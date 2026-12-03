@@ -31,6 +31,7 @@ import { plainText } from '../ui/markdown'
 import { DraftField, DraftHint, draftExists, useDraft } from './draft'
 import { Linkify, ProjGlyph, RefChip, ReqGlyph } from '../ui/refmark'
 import { ReviewBadge } from './verify'
+import { useScopedTo } from './scope'
 
 // 需求抽屉：从上到下是“需求是什么”（固定）→ 来回的记录（滚动，最新在下）→ 轮到你做的事（固定在底部）。
 // 验收时可以在同一个抽屉里连续处理同一项目的待验收：通过后自动滑到下一条，顶部左右按钮切换。
@@ -477,6 +478,7 @@ export function ReqPanel({ refId, onClose }: { refId: string | null; onClose: ()
   const { deleteReq } = useActions()
   const confirm = useConfirm()
   const navigate = useNavigate()
+  const to = useScopedTo()
   const [dir, setDir] = useState<Dir>('next')
   const [finished, setFinished] = useState<string | null>(null) // 连续处理完时显示的一句话（某项目的待验收 / 草稿都处理完了）
   const internal = useRef(false)
@@ -615,7 +617,7 @@ export function ReqPanel({ refId, onClose }: { refId: string | null; onClose: ()
             </button>
           }
           items={[
-            { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(`/shares/new?with=${encodeURIComponent(x.code)}`) },
+            { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(to('shares/new', `with=${encodeURIComponent(x.code)}`)) },
             { type: 'separator' },
             {
               label: t.common.delete,

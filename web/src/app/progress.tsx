@@ -6,7 +6,7 @@ import { usePool, useRequirements } from '../api/queries'
 import { t } from '../i18n'
 import { shownStatus } from '../lib/pending'
 import { defaultOpen, progOrder, progressByProject, roundDur, type ProgProject, type ProgStatus } from '../lib/progress'
-import { cx, savePref, usePref } from '../lib/util'
+import { cx, usePref } from '../lib/util'
 import { Collapse } from '../ui/motion'
 import { RefChip } from '../ui/refmark'
 import { Panel } from './desk'
@@ -14,6 +14,8 @@ import { useOpenReq } from './nav'
 import { useOwnership } from './ownership'
 import { sessionTitle } from './SessionCard'
 import { usePendingMap } from './verdict'
+import { useScope } from './scope'
+import { scopedPath } from '../lib/scope'
 
 // 工作台右栏「需求进展」（R-482，D-6626 做法 A）：每个项目一行写进行中 / 待开始 / 受阻 / 待验收各几条和一条比例色条，
 // 展开列出进行中的谁在处理、进入该状态多久，受阻的在等待什么，待开始按优先级列前几条；点条目打开需求抽屉。只看不操作。
@@ -41,17 +43,20 @@ export function ProgressRail({ now, className }: { now: number; className?: stri
   const own = useOwnership()
   const open = useOpenReq()
   const nav = useNavigate()
+  const sc = useScope() // 工作台按范围过滤（R-510）
   const [fold, setFold] = usePref<Record<string, boolean>>('ks.home.prog', {})
 
   // 撤销期里的需求按操作后的状态算，和需求页的列、计数同一刻变（R-201）
   const overKey = (reqs.data ?? []).map((r) => (shownStatus(r.status, pend.get(r.code)) !== r.status ? r.code + shownStatus(r.status, pend.get(r.code)) : '')).join('')
   const shown = useMemo(
     () =>
-      (reqs.data ?? []).map((r) => {
-        const s = shownStatus(r.status, pend.get(r.code))
-        return s === r.status ? r : { ...r, status: s }
-      }),
-    [reqs.data, overKey], // eslint-disable-line react-hooks/exhaustive-deps
+      (reqs.data ?? [])
+        .filter((r) => sc.inScope(r.project_id))
+        .map((r) => {
+          const s = shownStatus(r.status, pend.get(r.code))
+          return s === r.status ? r : { ...r, status: s }
+        }),
+    [reqs.data, overKey, sc], // eslint-disable-line react-hooks/exhaustive-deps
   )
   // 进入当前状态的时间：需求池里记的状态和眼下一致才用，否则（刚变、还没刷新到）按最后更新时间
   const sinceMap = useMemo(() => {
@@ -71,8 +76,8 @@ export function ProgressRail({ now, className }: { now: number; className?: stri
   const isOpen = (p: ProgProject) => fold[p.key] ?? defaultOpen(projects, p.key)
   const toggle = (p: ProgProject) => setFold({ ...fold, [p.key]: !isOpen(p) })
   const showAll = (p: ProgProject) => {
-    savePref('ks.reqs.project', p.key === 'none' ? '' : p.key)
-    nav('/requirements')
+    // 需求页跟范围走（R-510）：从全部 / 工作空间进某个项目的全部需求时切到该项目
+    nav(p.key === 'none' || sc.scope.kind === 'project' ? sc.to('requirements') : scopedPath({ kind: 'project', id: p.key }, 'requirements'))
   }
   const name = (p: ProgProject) => p.name || t.reqs.noProject
 

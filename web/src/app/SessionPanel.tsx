@@ -21,6 +21,7 @@ import { PeekScope, RefPeek, usePeek } from './peek'
 import { NewReqModal } from './requirements'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
 import { hm, PendingWeb, TurnList, type Hit } from './sessionTurns'
+import { scopedPath } from '../lib/scope'
 
 // 会话详情页（R-273，D-1145 选 B）：顶部一处状态 + 对象索引 + 按轮的对话时间线 + 底部输入框。
 // 状态只在头部出现一次（设计原则第 5 条）；模型概括标明是概括（第 11 条）；健康提醒是细条，没有时不占位。
@@ -665,7 +666,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const menu: MenuItem[] = s
     ? [
         { label: t.turns.info, icon: <Info className="size-3.5" />, onSelect: () => setInfo(true) },
-        ...(s.project_id ? [{ label: t.comms.open, icon: <ArrowLeftRight className="size-3.5" />, onSelect: () => navigate(`/comms?project=${encodeURIComponent(s.project_id ?? '')}&session=${encodeURIComponent(s.key)}`) }] : []),
+        ...(s.project_id ? [{ label: t.comms.open, icon: <ArrowLeftRight className="size-3.5" />, onSelect: () => navigate(scopedPath({ kind: 'project', id: s.project_id ?? '' }, 'comms', `session=${encodeURIComponent(s.key)}`)) }] : []),
         ...(keepOnlineActive(s, now)
           ? [
               {

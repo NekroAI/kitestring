@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
+import { useScope } from './scope'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Ban, Check, ChevronDown, Eye, EyeOff, KeyRound, Pencil, Plus, Search, ShieldCheck, X } from 'lucide-react'
@@ -752,32 +753,29 @@ export function SecretsPage() {
   const [params] = useSearchParams()
   const open = useOpenSecret()
   const [status, setStatus] = useState('all')
-  const [project, setProject] = useState('')
+  // 凭据是全局的；按本标签页的范围过滤（R-510）：单项目范围只列出本项目可用的，去掉页内项目筛选
+  // TODO(R-510 后端)：工作空间范围按成员项目过滤（等工作空间成员数据）
+  const sc = useScope()
+  const project = sc.projectId ?? ''
   const [q, setQ] = useState('')
   const [dialog, setDialog] = useState<Dialog>(null)
   const all = list.data ?? []
   const counts = statusCounts(all)
   const shown = useMemo(() => filterSecrets(all, status, project, q), [all, status, project, q])
   const projName = (projects.data?.projects ?? []).find((p) => p.id === project)?.name
-  const usedProjects = (projects.data?.projects ?? []).filter((p) => all.some((x) => x.projects.includes(p.id)))
   const openID = params.get('k')
   return (
     <>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3 lg:mb-6">
-        <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.secret.title}</h1>
+        <div className="min-w-0">
+          <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.secret.title}</h1>
+          {projName && <p className="mt-1 text-sm text-fg-3">{t.secret.scopeOnly(projName)}</p>}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.secret.search} aria-label={t.secret.search} className="w-56 pl-9" />
           </label>
-          <Menu
-            trigger={
-              <Button icon={<ChevronDown className="size-4" />} className="flex-row-reverse">
-                {projName ?? t.secret.allProjects}
-              </Button>
-            }
-            items={[{ label: t.secret.allProjects, checked: !project, onSelect: () => setProject('') }, ...usedProjects.map((p) => ({ label: p.name, checked: project === p.id, onSelect: () => setProject(p.id) }))]}
-          />
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ kind: 'create' })}>
             {t.secret.create}
           </Button>

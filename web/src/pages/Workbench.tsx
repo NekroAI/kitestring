@@ -26,6 +26,8 @@ import { useFillHeight } from '../app/pool'
 import { OrphanProcs } from '../app/orphans'
 import { Collapse, Item, List, useSettled } from '../ui/motion'
 import { SpotLinks, useSpotlight, type SpotTarget } from '../app/spotlight'
+import { useScope } from '../app/scope'
+import { scopedPath } from '../lib/scope'
 
 // 工作台（R-170，D-228 原型；R-170 返工按真实运行截图改）：一屏驾驶舱，整页不滚动，各栏在区域内滚动。
 //   左「待处理」：只放固定高度的条目（R-177），点开右侧的审批抽屉处理；没有待办时放概况，下方接「常驻身份」（R-506），栏宽不变（R-211）。
@@ -38,7 +40,8 @@ import { SpotLinks, useSpotlight, type SpotTarget } from '../app/spotlight'
 const match = (s: Session | undefined, k: string) => !k || (!!s && [sessionTitle(s), s.project_name, s.branch, s.cwd, s.last_prompt, s.summary, s.device_name, s.model].some((v) => v?.toLowerCase().includes(k)))
 
 // 分组键是项目 ID 时才有项目页（没有识别出项目的会话按目录分组）
-const projectHref = (key: string) => (key && !key.startsWith('cwd:') && key !== 'none' ? `/projects/${key}` : undefined)
+// 项目页去掉后（R-510），分组标题点进该项目的范围
+const projectHref = (key: string) => (key && !key.startsWith('cwd:') && key !== 'none' ? scopedPath({ kind: 'project', id: key }) : undefined)
 
 // ---------- 数据 ----------
 
@@ -237,7 +240,8 @@ type Tab = 'ask' | 'run' | 'side'
 
 export default function WorkbenchPage() {
   const now = useNow()
-  const wb = useWorkbench()
+  const sc = useScope()
+  const wb = useWorkbench(sc.scope.kind === 'all' ? undefined : sc.inScope) // 按范围过滤（R-510）
   const settings = useSettings()
   const connected = useConnected()
   const asks = useStaying(useAsks(wb)) // 撤销期一结束就在本地离开（R-230）

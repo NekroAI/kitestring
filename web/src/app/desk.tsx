@@ -19,6 +19,7 @@ import { RecentFilter, showRecentFilter, useRecentMine } from './recentFilter'
 import { Team } from '../pages/Projects'
 import { usePendingMap } from './verdict'
 import { approvedOf, titleOf } from '../lib/waiting'
+import { useScope } from './scope'
 
 // 工作台的周边部件（R-113 → R-147 → R-170）：顶部唯一的简报位（离开期间小结 / PM 简报，背后一条随活跃度起伏的风）、
 // 窄窗的计划胶囊、右栏「风向」（进行中的计划、最近动态串成一条竖线）、左栏「待处理」下方的「常驻身份」（R-506）。
@@ -46,8 +47,9 @@ export function useTodo(wb: WB): Ask[] {
 
 function usePlansInFlight() {
   const plans = usePlans()
+  const sc = useScope() // 工作台按范围过滤（R-510）
   // 进行中与等你批准的都留着，批准后不会从工作台消失（R-147）
-  return (plans.data ?? []).filter((x) => x.status === 'active' || needsApproval(x))
+  return (plans.data ?? []).filter((x) => sc.inScope(x.project_id) && (x.status === 'active' || needsApproval(x)))
 }
 
 const finished = (r: { status: string }) => r.status === 'done' || r.status === 'shelved'
@@ -178,7 +180,10 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
   }, [box, fill])
   const openRef = useOpenRef()
   const [mine, setMine] = useRecentMine()
-  const { items: recent, loading } = useRecent(undefined, fill && fit ? fit : limit, mine)
+  // 单项目范围直接用接口的项目参数；工作空间范围要多项目查询（R-510）
+  // TODO(R-510 后端)：工作空间范围的最近动态按成员项目查询
+  const { projectId } = useScope()
+  const { items: recent, loading } = useRecent(projectId, fill && fit ? fit : limit, mine)
   // 首次加载（数据陆续到齐、按栏高算出条数）这段时间里的出现不算进场（R-216）
   const still = !useSettled(recent.length > 0 && (!fill || fit > 0))
   return (

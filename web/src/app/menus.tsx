@@ -16,6 +16,8 @@ import { allStatuses, priorities, toFields, useSetStatus } from './requirements'
 import { ReqGlyph } from '../ui/refmark'
 import { sessionTitle } from './SessionCard'
 import { canHandoff, canKeepOnline, canRelayExempt, canStop, canWebFreshRelay, HandoffIcon, KEEP_ONLINE_PRESETS, keepOnlineActive, RELAY_EXEMPT_PRESETS, relayExemptActive, StopIcon, useRequestHandoff, useStopSession } from './compact'
+import { useScopedTo } from './scope'
+import { ALL, scopedPath } from '../lib/scope'
 
 const copy = async (text: string) => (await copyText(text)) && toast.success(t.common.copied)
 
@@ -182,6 +184,7 @@ export function useReqMenu() {
   const { updateReq, deleteReq } = useActions()
   const confirm = useConfirm()
   const navigate = useNavigate()
+  const to = useScopedTo()
   return (r: Requirement): CtxItem[] => [
     { type: 'label', label: `${r.code} ${r.title}` },
     { label: t.menu.openReq, icon: <PanelRight />, onSelect: () => openReq(r.code) },
@@ -207,9 +210,9 @@ export function useReqMenu() {
     },
     { type: 'separator' },
     // 分享（R-281）：新建分享并预先勾好这条需求和它下面的会话
-    { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(`/shares/new?with=${encodeURIComponent(r.code)}`) },
+    { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(to('shares/new', `with=${encodeURIComponent(r.code)}`)) },
     { label: t.menu.copyCode, icon: <ClipboardCopy />, onSelect: () => void copy(r.code) },
-    { label: t.menu.copyLink, icon: <ExternalLink />, onSelect: () => void copy(`${location.origin}/requirements?r=${encodeURIComponent(r.code)}`) },
+    { label: t.menu.copyLink, icon: <ExternalLink />, onSelect: () => void copy(`${location.origin}${r.project_id ? scopedPath({ kind: 'project', id: r.project_id }, 'requirements', `r=${encodeURIComponent(r.code)}`) : scopedPath(ALL, 'requirements', `r=${encodeURIComponent(r.code)}`)}`) },
     { type: 'separator' },
     {
       label: t.common.delete,

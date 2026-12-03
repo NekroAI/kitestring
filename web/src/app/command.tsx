@@ -8,7 +8,7 @@ import { t } from '../i18n'
 import { helpGroups, isTyping, resolveKey, type KeyAction } from '../lib/keys'
 import { flatten, search, type DocKind, type SearchDoc } from '../lib/search'
 import { useTheme } from '../lib/theme'
-import { cx, loadPref, savePref, shortPath, useDesktop } from '../lib/util'
+import { cx, savePref, shortPath, useDesktop } from '../lib/util'
 import { Button, Tip } from '../ui/base'
 import { FullSheet } from '../ui/overlay'
 import { RoleTag, StatusDot, displayState, presence } from '../ui/marks'
@@ -18,6 +18,9 @@ import { useOpenAsk } from './asks'
 import { NewReqModal } from './requirements'
 import { PlanEditor } from './plans'
 import { sessionTitle } from './SessionCard'
+import { useScope } from './scope'
+import { openAllProjects } from './scopeSwitch'
+import { scopedPath } from '../lib/scope'
 
 // 命令面板与全局快捷键（R-127）。⌘K / Ctrl+K 打开面板：搜需求、决策、计划、会话、项目，也能执行常用操作；
 // ? 打开快捷键表。单键只在焦点不在输入框、菜单里且没有对话框开着时生效（判定见 lib/keys.ts）。
@@ -69,6 +72,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
   const [newPlan, setNewPlan] = useState(false)
   const nav = useNavigate()
   const { pathname } = useLocation()
+  const sc = useScope()
   const [params] = useSearchParams()
   const reqs = useRequirements().data
   const pendingG = useRef(0)
@@ -80,7 +84,8 @@ export function CommandProvider({ children }: { children: ReactNode }) {
   const drawer = !!(params.get('r') || askParam)
   const otherPanel = !!(params.get('s') || params.get('plan') || params.get('d'))
   const cur = drawerReq ? reqs?.find((r) => r.code === drawerReq) : undefined
-  const defaultProject = pathname.startsWith('/projects/') ? pathname.split('/')[2] : pathname === '/requirements' ? loadPref('ks.reqs.project', '') || undefined : undefined
+  // 新建需求默认落在当前范围的项目（R-510）；全部 / 工作空间范围下在弹窗里明确选
+  const defaultProject = sc.projectId
 
   const run = useCallback(
     (a: KeyAction) => {
@@ -92,15 +97,15 @@ export function CommandProvider({ children }: { children: ReactNode }) {
         case 'new-req':
           return setNewReq(true)
         case 'go-home':
-          return nav('/')
+          return nav(sc.to())
         case 'go-projects':
-          return nav('/projects')
+          return openAllProjects()
         case 'go-reqs':
-          return nav('/requirements')
+          return nav(sc.to('requirements'))
         case 'go-comms':
-          return nav('/comms')
+          return nav(sc.to('comms'))
         case 'go-settings':
-          return nav('/settings')
+          return nav('/settings?tab=harness')
         case 'next':
         case 'prev':
           if (drawer) return emit('ks:req-step', a === 'next' ? 1 : -1)
@@ -116,7 +121,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
           return emit('ks:reqs-view', 'next')
       }
     },
-    [nav, drawerReq, drawer, otherPanel],
+    [nav, drawerReq, drawer, otherPanel, sc],
   )
 
   useEffect(() => {
@@ -127,7 +132,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
         blocked: palette || help || newReq || newPlan || !!document.querySelector('[data-ks-modal]'),
         drawer,
         reviewing: cur?.status === 'review',
-        reqPage: pathname === '/requirements',
+        reqPage: sc.section === 'requirements',
         pendingG: pendingG.current > Date.now(),
       })
       pendingG.current = res.pendingG ? Date.now() + 1200 : 0
@@ -181,6 +186,7 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
   const nav = useNavigate()
   const [, setTheme] = useTheme()
   const { pathname, search: locSearch } = useLocation()
+  const sc = useScope()
 
   return useMemo(() => {
     const go = (fn: () => void) => () => {
@@ -195,16 +201,16 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
     cmds.push({ id: 'c:new-req', kind: 'cmd', title: t.cmd.newReq, keywords: ['new', 'create', '添加'], icon: <FilePlus2 />, keys: 'N', run: () => onAction('new-req') })
     cmds.push({ id: 'c:new-plan', kind: 'cmd', title: t.cmd.newPlan, keywords: ['new', 'plan', '添加'], icon: <PlanGlyph className="text-current" />, run: () => onAction('new-plan') })
     const pages: [string, string, KeyAction, ReactNode, string][] = [
-      ['/', t.nav.home, 'go-home', <LayoutDashboard />, 'G H'],
-      ['/projects', t.nav.projects, 'go-projects', <FolderKanban />, 'G P'],
-      ['/requirements', t.nav.requirements, 'go-reqs', <ListTodo />, 'G R'],
-      ['/comms', t.nav.comms, 'go-comms', <ArrowLeftRight />, 'G C'],
-      ['/settings', t.nav.settings, 'go-settings', <Settings2 />, 'G S'],
+      ['', t.nav.home, 'go-home', <LayoutDashboard />, 'G H'],
+      ['projects', t.nav.allProjects, 'go-projects', <FolderKanban />, 'G P'],
+      ['requirements', t.nav.requirements, 'go-reqs', <ListTodo />, 'G R'],
+      ['comms', t.nav.comms, 'go-comms', <ArrowLeftRight />, 'G C'],
+      ['settings', t.nav.globalSettings, 'go-settings', <Settings2 />, 'G S'],
     ]
     for (const [to, label, a, icon, keys] of pages)
-      if (to !== pathname) cmds.push({ id: `c:${a}`, kind: 'cmd', title: t.cmd.goto(label), keywords: ['go', 'goto', '跳转', '打开'], icon, keys, run: () => onAction(a) })
-    if (pathname !== '/usage')
-      cmds.push({ id: 'c:go-usage', kind: 'cmd', title: t.cmd.goto(t.nav.usage), keywords: ['usage', 'token', 'cost', 'price', '用量', '费用', '价格'], icon: <BarChart3 />, run: go(() => nav('/usage')) })
+      if (to === 'projects' || to === 'settings' ? to !== pathname.slice(1) : to !== sc.section) cmds.push({ id: `c:${a}`, kind: 'cmd', title: t.cmd.goto(label), keywords: ['go', 'goto', '跳转', '打开'], icon, keys, run: () => onAction(a) })
+    if (sc.section !== 'usage')
+      cmds.push({ id: 'c:go-usage', kind: 'cmd', title: t.cmd.goto(t.nav.usage), keywords: ['usage', 'token', 'cost', 'price', '用量', '费用', '价格'], icon: <BarChart3 />, run: go(() => nav(sc.to('usage'))) })
     if (pathname !== '/settings' || new URLSearchParams(locSearch).get('tab') !== 'harness')
       cmds.push({
         id: 'c:settings-harness',
@@ -227,10 +233,10 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
         keywords: ['view', '视图', '切换'],
         icon,
         run: go(() => {
-          if (pathname === '/requirements') emit('ks:reqs-view', v)
+          if (sc.section === 'requirements') emit('ks:reqs-view', v)
           else {
             savePref('ks.reqs.view2', v)
-            nav('/requirements')
+            nav(sc.to('requirements'))
           }
         }),
       })
@@ -351,10 +357,10 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
               <ProjGlyph className="size-4" />
             </span>
           ),
-          run: go(() => nav(`/projects/${p.id}`)),
+          run: go(() => nav(scopedPath({ kind: 'project', id: p.id }))),
         })
     return items
-  }, [cur, reqs, decs, plans, sessions, bgSessions, projects, pathname, locSearch, onAction, close, openReq, openPlan, openSession, openRef, openAsk, nav, setTheme])
+  }, [cur, reqs, decs, plans, sessions, bgSessions, projects, pathname, locSearch, sc, onAction, close, openReq, openPlan, openSession, openRef, openAsk, nav, setTheme])
 }
 
 type Section = { key: string; label: string; items: Item[] }

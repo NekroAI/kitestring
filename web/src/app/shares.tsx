@@ -17,6 +17,7 @@ import { useBusy } from './actions'
 import { AskItem, guestAsk, useStaying } from './asks'
 import { useWorkbench } from './inbox'
 import { useOpenAsk } from './nav'
+import { useScopedTo } from './scope'
 
 // 分享（R-281）：所有者这一侧的列表、详情、新建 / 编辑。访客页（/s/<token>）见第 3 段，访客留言见第 4 段。
 
@@ -188,12 +189,13 @@ function Inbox({ x }: { x: Share }) {
 }
 
 function ShareRow({ x }: { x: Share }) {
+  const to = useScopedTo()
   const on = x.status === 'active'
   const parts = [...countParts(x.scope), t.share.guests(x.links.filter((l) => !l.revoked_at).length)]
   const when = on ? (x.expires_at ? t.share.until(dayText(x.expires_at)) : t.share.forever) : x.status === 'revoked' ? t.share.revokedAt(dayText(x.revoked_at)) : t.share.expiredAt(dayText(x.expires_at))
   return (
     <Link
-      to={`/shares/${x.id}`}
+      to={to(`shares/${x.id}`)}
       className={cx(
         'grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 rounded-2xl border border-line px-4 transition-colors hover:border-line-strong',
         on ? 'h-[76px] bg-surface shadow-card' : 'h-14 bg-transparent',
@@ -226,18 +228,18 @@ function ShareRow({ x }: { x: Share }) {
 }
 
 export function SharesList({ shares, loading }: { shares: Share[]; loading: boolean }) {
+  const to = useScopedTo()
   const [showOff, setShowOff] = usePref('ks.shares.showOff', false)
   const on = shares.filter((x) => x.status === 'active')
   const off = shares.filter((x) => x.status !== 'active')
   return (
     <>
-      <BackLink to="/settings" label={t.nav.settings} className="lg:hidden" />
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3 lg:mb-6">
         <div className="min-w-0">
           <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.share.title}</h1>
           <p className="mt-1 text-sm text-fg-3">{t.share.subtitle}</p>
         </div>
-        <Link to="/shares/new">
+        <Link to={to('shares/new')}>
           <Button variant="primary" icon={<Plus className="size-4" />}>
             {t.share.create}
           </Button>
@@ -524,6 +526,7 @@ function ItemList({ x, tree }: { x: Share; tree: ShareTree }) {
 }
 
 export function ShareDetail({ x }: { x: Share }) {
+  const to = useScopedTo()
   const { revoke, enable, dialog } = useShareOps()
   const tree = useMemo(() => buildTree(x.scope.nodes), [x.scope.nodes])
   const inc = useMemo(() => new Set(tree.nodes.keys()), [tree])
@@ -532,7 +535,7 @@ export function ShareDetail({ x }: { x: Share }) {
   const on = x.status === 'active'
   return (
     <>
-      <BackLink to="/shares" label={t.share.title} />
+      <BackLink to={to('shares')} label={t.share.title} />
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3 lg:mb-6">
         <div className="min-w-0">
           <h1 className="font-display text-[24px] font-semibold tracking-wide break-words text-fg lg:text-[28px]">{x.name}</h1>
@@ -557,7 +560,7 @@ export function ShareDetail({ x }: { x: Share }) {
               {t.share.preview}
             </Button>
           )}
-          <Link to={`/shares/${x.id}/edit`}>
+          <Link to={to(`shares/${x.id}/edit`)}>
             <Button>{t.common.edit}</Button>
           </Link>
           {on ? (
@@ -744,6 +747,7 @@ function TreePicker({ tree, items, onChange, preset }: { tree: ShareTree; items:
 }
 
 export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; init: ShareForm; draftKey: string; preset?: string }) {
+  const to = useScopedTo()
   const navigate = useNavigate()
   const baseline = useMemo(() => JSON.stringify(init), [init])
   const h = useDraft<ShareForm>(draftKey, init, (v) => JSON.stringify(v) !== baseline)
@@ -781,7 +785,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
           )
           h.drop()
           toast.success(t.share.created)
-          navigate(`/shares/${v.id}`, { replace: true })
+          navigate(to(`shares/${v.id}`), { replace: true })
         } else {
           const expChanged = f.exp !== init.exp || f.date !== init.date
           await unwrap(
@@ -798,7 +802,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
           )
           h.drop()
           toast.success(t.share.saved)
-          navigate(`/shares/${share.id}`, { replace: true })
+          navigate(to(`shares/${share.id}`), { replace: true })
         }
       } catch (e) {
         toast.error(errMsg(e, share ? t.share.fail.save : t.share.fail.create))
@@ -807,7 +811,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
 
   return (
     <>
-      <BackLink to={share ? `/shares/${share.id}` : '/shares'} label={share ? share.name : t.share.title} />
+      <BackLink to={share ? to(`shares/${share.id}`) : to('shares')} label={share ? share.name : t.share.title} />
       <h1 className="mb-5 font-display text-[24px] font-semibold tracking-wide text-fg lg:mb-6 lg:text-[28px]">{share ? t.share.editTitle : t.share.newTitle}</h1>
       {preset && !share && (
         <div className="mb-4 flex items-center gap-2 rounded-xl bg-accent-soft px-3 py-2 text-[13px] text-accent">
@@ -942,7 +946,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
                   <DraftHint h={h}>{missingWhy}</DraftHint>
                 </span>
               )}
-              <Button variant="ghost" onClick={() => navigate(share ? `/shares/${share.id}` : '/shares')}>
+              <Button variant="ghost" onClick={() => navigate(share ? to(`shares/${share.id}`) : to('shares'))}>
                 {t.common.cancel}
               </Button>
               <Button variant="primary" loading={busy} disabled={!!missingWhy} onClick={() => void save()}>

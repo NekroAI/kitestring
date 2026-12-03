@@ -23,6 +23,7 @@ import { ProjGlyph, RefChip, ReqGlyph, ReqStatus } from '../ui/refmark'
 import { BlockList, ScoreCount } from '../ui/blocks'
 import { done, PendingBar, schedule, Seal, usePending, Verdict } from './verdict'
 import { DraftField, DraftHint, useDraft } from './draft'
+import { useScopedTo } from './scope'
 
 // 计划（R-43）：需求之上的一层，按顺序分阶段推进、逐阶段验收。
 // 阶段状态与推进规则在后端；这里负责展示进度、阶段闸门（批准 / 退回）和编辑。
@@ -111,6 +112,7 @@ const ownerLabel = (s: Session) => [s.role && t.role[s.role] ? t.role[s.role] : 
 export function PlanCard({ x, act }: { x: Plan; act?: boolean }) {
   const open = useOpenPlan()
   const navigate = useNavigate()
+  const to = useScopedTo()
   const gate = act ? gateStage(x) : undefined
   const verdict = act && (needsApproval(x) || !!gate)
   const sessionOf = useSessionOf()
@@ -119,7 +121,7 @@ export function PlanCard({ x, act }: { x: Plan; act?: boolean }) {
   // 右键 / 长按菜单：打开计划、分享（R-281）
   const menu = [
     { label: t.menu.openPlan, icon: <PanelRight />, onSelect: () => open(x.code) },
-    { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(`/shares/new?with=${encodeURIComponent(x.code)}`) },
+    { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(to('shares/new', `with=${encodeURIComponent(x.code)}`)) },
   ]
   return (
     <Ctx items={menu} className="rounded-2xl">
@@ -551,6 +553,7 @@ export function PlanBody({ x, top, sel, onPick: pick }: { x: Plan; top: ReactNod
 export function PlanPanel({ code, onClose }: { code: string | null; onClose: () => void }) {
   const plans = usePlans()
   const navigate = useNavigate()
+  const to = useScopedTo()
   const { deletePlan } = useActions()
   const confirm = useConfirm()
   const [editing, setEditing] = useState(false)
@@ -563,7 +566,7 @@ export function PlanPanel({ code, onClose }: { code: string | null; onClose: () 
   const menu: MenuItem[] = x
     ? [
         { label: t.plan.edit, icon: <Pencil />, onSelect: () => setEditing(true) },
-        { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(`/shares/new?with=${encodeURIComponent(x.code)}`) },
+        { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(to('shares/new', `with=${encodeURIComponent(x.code)}`)) },
         { type: 'separator' },
         {
           label: t.common.delete,

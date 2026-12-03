@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart3, Bell, BellRing, Box, CheckCircle2, ChevronDown, ChevronRight, Cpu, Share2, FileText, FolderGit2, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
+import { Bell, BellRing, CheckCircle2, ChevronDown, ChevronRight, Cpu, FileText, FolderGit2, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
-import { qk, useDevices, useProjects, usePush, useSettings, useTokenPrices, useShareComments } from '../api/queries'
+import { qk, useDevices, useProjects, usePush, useSettings, useTokenPrices } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelConfiguredBase, useAccel } from '../lib/accel'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
@@ -21,6 +21,7 @@ import { DeviceGuide } from '../app/deviceGuide'
 import { HarnessSettings } from '../app/HarnessSettings'
 import { canMaskText, secretInputProps } from '../lib/secrets'
 import { fmtSize } from '../lib/files'
+import { useScopedTo } from '../app/scope'
 
 type Tab = 'devices' | 'harness' | 'notify' | 'prompts' | 'ai' | 'appearance' | 'account'
 const tabs: { id: Tab; icon: LucideIcon }[] = [
@@ -699,6 +700,7 @@ function Appearance() {
 // 模型价格（R-206，选填）：默认不填、不显示金额。每个模型四项（每百万 token）都填了，泳道标签和悬停里才附金额；
 // 没填全的这一行写明不显示金额，不替用户猜缺的项。模型列表 = 近 30 天用到的 + 已经填过的 + 手动添加的。
 function TokenPricesGroup() {
+  const scopedTo = useScopedTo()
   const q = useTokenPrices()
   const L = t.settings.prices
   const resolved = q.data?.resolved ?? []
@@ -717,7 +719,7 @@ function TokenPricesGroup() {
           )}
         </div>
         <Link
-          to="/usage?pricing=1"
+          to={scopedTo('usage', 'pricing=1')}
           className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-sm font-medium text-fg shadow-xs transition-colors hover:border-line-strong hover:bg-hover"
         >
           <span>{L.openUsage}</span>
@@ -1177,7 +1179,6 @@ function Account({ version }: { version: string }) {
 export default function SettingsPage({ version }: { version: string }) {
   const [params, setParams] = useSearchParams()
   const saveSettings = useSaveSettings()
-  const guests = useShareComments().data?.length ?? 0 // 待收的访客留言（R-281），手机入口旁显示
   const tab = (tabs.find((x) => x.id === params.get('tab'))?.id ?? 'devices') as Tab
   const go = (id: Tab) =>
     setParams((p) => {
@@ -1197,34 +1198,7 @@ export default function SettingsPage({ version }: { version: string }) {
   return (
     <>
       <PageHeader title={t.settings.title} />
-      {/* 手机底部导航保持 5 格，「用量」（R-422）、「分享」（R-281）等从这里进入；桌面在侧边栏 */}
-      <Link to="/usage" className="mb-4 flex h-12 items-center gap-2.5 rounded-2xl border border-line bg-surface px-4 text-sm font-medium text-fg shadow-card transition active:bg-hover lg:hidden">
-        <BarChart3 className="size-[18px] shrink-0 text-fg-3" />
-        <span className="flex-1">{t.nav.usage}</span>
-        <ChevronRight className="size-4 text-fg-3" />
-      </Link>
-      <Link to="/shares" className="mb-4 flex h-12 items-center gap-2.5 rounded-2xl border border-line bg-surface px-4 text-sm font-medium text-fg shadow-card transition active:bg-hover lg:hidden">
-        <Share2 className="size-[18px] shrink-0 text-fg-3" />
-        <span className="flex-1">{t.nav.shares}</span>
-        {guests > 0 && (
-          <span aria-label={t.share.inbox.pending(guests)} className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-wait px-1 text-[11px] font-semibold text-white tabular dark:text-bg">
-            {guests}
-          </span>
-        )}
-        <ChevronRight className="size-4 text-fg-3" />
-      </Link>
-      {/* 「凭据」（R-295）同样只在桌面侧边栏，手机从这里进入 */}
-      <Link to="/secrets" className="mb-4 flex h-12 items-center gap-2.5 rounded-2xl border border-line bg-surface px-4 text-sm font-medium text-fg shadow-card transition active:bg-hover lg:hidden">
-        <KeyRound className="size-[18px] shrink-0 text-fg-3" />
-        <span className="flex-1">{t.nav.secrets}</span>
-        <ChevronRight className="size-4 text-fg-3" />
-      </Link>
-      {/* 「资源库」（R-351）同样只在桌面侧边栏，手机从这里进入 */}
-      <Link to="/assets" className="mb-4 flex h-12 items-center gap-2.5 rounded-2xl border border-line bg-surface px-4 text-sm font-medium text-fg shadow-card transition active:bg-hover lg:hidden">
-        <Box className="size-[18px] shrink-0 text-fg-3" />
-        <span className="flex-1">{t.nav.assets}</span>
-        <ChevronRight className="size-4 text-fg-3" />
-      </Link>
+      {/* 用量、分享、凭据、资源库的手机入口改在底部导航的「更多」里（R-510） */}
       <div className="-mx-4 mb-5 overflow-x-auto px-4 lg:hidden">
         <Segmented size="sm" value={tab} onChange={go} options={tabs.map((x) => ({ value: x.id, label: t.settings.sections[x.id] }))} />
       </div>

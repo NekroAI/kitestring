@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
+import { useScope } from '../app/scope'
 import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, ChevronRight, CircleDollarSign } from 'lucide-react'
 import { type Schemas } from '../api/client'
 import {
@@ -1010,7 +1011,9 @@ export default function UsagePage() {
   const [deviceId, setDeviceId] = useState('')
   const [harness, setHarness] = useState('')
   const [model, setModel] = useState('')
-  const [projectId, setProjectId] = useState('')
+  // 用量跟范围走（R-510）：去掉页内项目筛选，单项目范围直接用项目参数
+  // TODO(R-510 后端)：工作空间范围按成员项目统计（用量接口支持多个项目）
+  const projectId = useScope().projectId ?? ''
   const [role, setRole] = useState('')
   const [scope, setScope] = useState<UsageScope>('all')
   const [chartMetric, setChartMetric] = useState<ChartMetric>('cost')
@@ -1052,14 +1055,13 @@ export default function UsagePage() {
   const q = useUsage({ ...filterParams, group_by: chartGroup })
   const d = q.data
   const cur = d?.currency || '$'
-  const dirty = range !== '7d' || !!deviceId || !!harness || !!model || !!projectId || !!role || scope !== 'all'
+  const dirty = range !== '7d' || !!deviceId || !!harness || !!model || !!role || scope !== 'all'
 
   const resetFilters = () => {
     setRange('7d')
     setDeviceId('')
     setHarness('')
     setModel('')
-    setProjectId('')
     setRole('')
     setScope('all')
   }
@@ -1159,14 +1161,6 @@ export default function UsagePage() {
           {(d?.facets.models ?? []).map((m) => (
             <option key={m} value={m}>
               {m}
-            </option>
-          ))}
-        </SelectBox>
-        <SelectBox value={projectId} onChange={setProjectId} label={U.allProjects}>
-          <option value="">{U.allProjects}</option>
-          {(d?.facets.projects ?? []).map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
             </option>
           ))}
         </SelectBox>

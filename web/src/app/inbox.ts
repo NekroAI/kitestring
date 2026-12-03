@@ -40,7 +40,8 @@ function sessionUrgency(s: Session): number {
 
 const activeRank: Record<string, number> = { running: 0, parked: 1, background: 2, idle: 3, lost: 4 }
 
-export function useWorkbench() {
+// keep（R-510）：只留范围内项目的数据（工作台按范围过滤）；不传时为全部项目（侧栏角标、各范围计数用）。
+export function useWorkbench(keep?: (projectId: string | null | undefined) => boolean) {
   const sessions = useSessions()
   const decisions = useDecisions()
   const reqs = useRequirements()
@@ -51,9 +52,10 @@ export function useWorkbench() {
   const guestQ = useShareComments() // 待收的访客留言（R-281）也进「待处理」
 
   return useMemo(() => {
-    const ss = sessions.data?.sessions ?? []
-    const ds = decisions.data ?? []
-    const rs = reqs.data ?? []
+    const ss = (sessions.data?.sessions ?? []).filter((x) => !keep || keep(x.project_id))
+    const ds = (decisions.data ?? []).filter((x) => !keep || keep(x.project_id))
+    const rs = (reqs.data ?? []).filter((x) => !keep || keep(x.project_id))
+    const pl = keep ? plans.filter((x) => keep(x.project_id)) : plans
     const byKey = new Map(ss.map((s) => [s.key, s]))
     const projectOf = (s?: Session) => (s ? s.project_id || `cwd:${s.cwd}` : '')
     const threads = new Map<string, Thread>()
@@ -160,13 +162,13 @@ export function useWorkbench() {
         const ds = displayState(s)
         return ds === 'running' || ds === 'background'
       }),
-      plans, // 在等你的计划：待批准、待阶段验收
+      plans: pl, // 在等你的计划：待批准、待阶段验收
       attention: att,
       reqs: rs,
       guests: guestQ.data ?? [],
-      todo: all.reduce((n, th) => n + th.items, 0) + plans.length + att.blocked.length + att.drafts.length + att.stalled.length + att.unstarted.length + (guestQ.data?.length ?? 0),
+      todo: all.reduce((n, th) => n + th.items, 0) + pl.length + att.blocked.length + att.drafts.length + att.stalled.length + att.unstarted.length + (guestQ.data?.length ?? 0),
     }
-  }, [sessions, decisions, reqs, plans, plansQ.isPending, projectsQ.data, minute, guestQ.data])
+  }, [sessions, decisions, reqs, plans, plansQ.isPending, projectsQ.data, minute, guestQ.data, keep])
 }
 
 // useMinute：每分钟变一次的当前时间（停滞判断用，R-243）。
