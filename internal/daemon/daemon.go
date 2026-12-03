@@ -89,6 +89,8 @@ type Daemon struct {
 	agyDeferred    map[string]*agyDeferredSession
 	agyMCP         map[string][]*agyPendingMCP
 	wakeSession    func(ctx context.Context, q protocol.WakeSession) protocol.WakeResult // 测试注入：覆盖空闲会话唤醒执行（R-470）
+	wakeFlights    map[string]*wakeFlight                                                // 会话键 → 进行中/运行中的唤醒并发去重（R-470）
+	wakeWaiters    map[string][]chan struct{}                                            // 会话键 → 等待真实新轮次 hook 信号的通道（R-470）
 }
 
 type toolUse struct {
@@ -228,7 +230,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	defer ccancel()
 
 	host, _ := os.Hostname()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession}}}); err != nil {
 		return err
 	}
 	d.setConnected(true)
@@ -423,6 +425,7 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 				d.mu.Unlock()
 				rootCID := extractAgyRootConversationID(req.Payload, req.Env)
 				if !isSub && !isDeferred && (rootCID == "" || rootCID == cid) {
+					d.notifyWakeConfirmed(protocol.SessionKey(protocol.ToolAgy, cid))
 					if rem := d.contextRelayReminder(protocol.SessionKey(protocol.ToolAgy, cid), protocol.ToolAgy); rem != "" {
 						w.Header().Set("Content-Type", "application/json")
 						_ = json.NewEncoder(w).Encode(protocol.HookResponse{Context: rem})
@@ -433,6 +436,12 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
+	}
+	if ev.AgentID == "" {
+		switch ev.Name {
+		case "UserPromptSubmit", "SessionStart", "PreToolUse", "PostToolUse":
+			d.notifyWakeConfirmed(protocol.SessionKey(ev.Tool, ev.SessionID))
+		}
 	}
 	if d.noteInstance(protocol.SessionKey(ev.Tool, ev.SessionID), ev) {
 		// 较早的终端（R-70）：事件照常上报（Hub 不据此改状态），但不领活、不拦结束，只提醒一次

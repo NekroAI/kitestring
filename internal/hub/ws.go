@@ -17,11 +17,38 @@ import (
 
 // deviceConn 是一条 daemon 的 WebSocket 连接；写操作串行化到 out 通道。
 type deviceConn struct {
-	dev    store.Device
-	out    chan protocol.Envelope
-	done   <-chan struct{}
-	cancel context.CancelFunc
-	pushMu sync.Mutex // 决策全集「查库 → 下发」串行（R-413）
+	dev       store.Device
+	out       chan protocol.Envelope
+	done      <-chan struct{}
+	cancel    context.CancelFunc
+	pushMu    sync.Mutex // 决策全集「查库 → 下发」串行（R-413）
+	helloMu   sync.Mutex
+	helloSeen bool
+	caps      map[string]bool
+}
+
+func (c *deviceConn) setCaps(caps []string) {
+	m := make(map[string]bool, len(caps))
+	for _, cap := range caps {
+		if cap != "" {
+			m[cap] = true
+		}
+	}
+	c.helloMu.Lock()
+	c.helloSeen = true
+	c.caps = m
+	c.helloMu.Unlock()
+}
+
+// supportsWakeSession 判断该连接上的 daemon 是否支持 MsgWakeSession（R-470）：
+// 已收到 MsgHello 且未声明 CapWakeSession 视为旧版 daemon，立即返回 false 避免 Hub 同步空等超时。
+func (c *deviceConn) supportsWakeSession() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	if !c.helloSeen {
+		return true
+	}
+	return c.caps[protocol.CapWakeSession]
 }
 
 func (c *deviceConn) send(e protocol.Envelope) {
@@ -157,6 +184,9 @@ func (h *Hub) deviceHello(ctx context.Context, c *deviceConn) {
 func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Envelope) {
 	switch e.Type {
 	case protocol.MsgHello:
+		if e.Hello != nil {
+			c.setCaps(e.Hello.Capabilities)
+		}
 		if err := h.store.SetDeviceOnline(ctx, c.dev.ID, true, e.Hello); err != nil {
 			h.log.Warn("更新设备信息失败", "err", err)
 		}

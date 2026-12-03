@@ -214,6 +214,9 @@ func (h *Hub) writeHandoff(ctx context.Context, in *handoffWriteIn) (string, err
 	if fulfilled, ferr := h.store.MarkRelayAuthFulfilledByHandoff(ctx, x.Key, "handoff:"+hd.ID, includeRelay, time.Now().UTC()); ferr == nil && len(fulfilled) > 0 {
 		h.notifyHandoffOnlyRelayDone(ctx, x, fulfilled)
 	}
+	if includeRelay {
+		h.closePendingRelayInboxForSession(ctx, x.Key, "handoff:"+hd.ID, "目标会话已完成交接")
+	}
 	h.stoppedOffline(ctx, x) // 停下中的会话写完交接：记为已下线（R-291）
 	h.sessionChanged(x.Key)
 	h.broker.publish("sessions", "comms")

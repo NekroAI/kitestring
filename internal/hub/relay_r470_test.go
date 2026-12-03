@@ -54,6 +54,9 @@ func TestRelayR470ResolveProjectTargetSessionByName(t *testing.T) {
 		// 同项目重名两个会话
 		{Key: "agy:dup-1", Tool: protocol.ToolAgy, SessionID: "dup-1", DeviceID: dev.ID, ProjectID: projA, Name: "双胞胎", Cwd: "/repo/proj-a", State: store.StateParked, Parked: true, StartedAt: now, StateSince: now, LastActiveAt: now},
 		{Key: "claude:dup-2", Tool: protocol.ToolClaude, SessionID: "dup-2", DeviceID: dev.ID, ProjectID: projA, Name: "双胞胎", Cwd: "/repo/proj-a", State: store.StateWaitReply, StartedAt: now, StateSince: now, LastActiveAt: now},
+		// 同项目已停下 / 已下线会话与在线会话同名：按名匹配应排除已停下/已下线，既不误报重名也不命中离线会话
+		{Key: "agy:stopped-same", Tool: protocol.ToolAgy, SessionID: "stopped-same", DeviceID: dev.ID, ProjectID: projA, Name: "AlphaDev", Cwd: "/repo/proj-a", State: store.StateWaitReply, StoppedAt: &retiredAt, StartedAt: now, StateSince: now, LastActiveAt: now},
+		{Key: "agy:offline-only", Tool: protocol.ToolAgy, SessionID: "offline-only", DeviceID: dev.ID, ProjectID: projA, Name: "已下线开发", Cwd: "/repo/proj-a", State: store.StateWaitReply, OfflineAt: &retiredAt, StartedAt: now, StateSince: now, LastActiveAt: now},
 		// 已结束 / 已退场 / 别的项目：不应出现在可选列表，也不应被按名命中
 		{Key: "agy:ended-a", Tool: protocol.ToolAgy, SessionID: "ended-a", DeviceID: dev.ID, ProjectID: projA, Name: "已结束开发", Cwd: "/repo/proj-a", State: store.StateEnded, StartedAt: now, StateSince: now, LastActiveAt: now},
 		{Key: "agy:retired-a", Tool: protocol.ToolAgy, SessionID: "retired-a", DeviceID: dev.ID, ProjectID: projA, Name: "已交班开发", Cwd: "/repo/proj-a", State: store.StateParked, RetiredAt: &retiredAt, StartedAt: now, StateSince: now, LastActiveAt: now},
@@ -70,6 +73,16 @@ func TestRelayR470ResolveProjectTargetSessionByName(t *testing.T) {
 		}
 		if s.RetiredAt != nil {
 			if _, err := st.DB().ExecContext(ctx, `UPDATE sessions SET retired_at = ? WHERE key = ?`, s.RetiredAt.UTC().Format(time.RFC3339Nano), s.Key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if s.StoppedAt != nil {
+			if _, err := st.DB().ExecContext(ctx, `UPDATE sessions SET stopped_at = ? WHERE key = ?`, s.StoppedAt.UTC().Format(time.RFC3339Nano), s.Key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if s.OfflineAt != nil {
+			if _, err := st.DB().ExecContext(ctx, `UPDATE sessions SET offline_at = ? WHERE key = ?`, s.OfflineAt.UTC().Format(time.RFC3339Nano), s.Key); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -125,10 +138,14 @@ func TestRelayR470ResolveProjectTargetSessionByName(t *testing.T) {
 			t.Fatalf("not-found error missing %q: %s", want, msgMiss)
 		}
 	}
-	for _, forbid := range []string{"已结束开发", "已交班开发", "外部B", "agy:other-b"} {
+	for _, forbid := range []string{"已结束开发", "已交班开发", "已下线开发", "agy:stopped-same", "agy:offline-only", "外部B", "agy:other-b"} {
 		if strings.Contains(msgMiss, forbid) {
 			t.Fatalf("not-found error must not list %q: %s", forbid, msgMiss)
 		}
+	}
+	// 仅存在已下线同名会话时应报 404，绝不选中离线会话
+	if _, err := h.resolveProjectTargetSession(ctx, projA, "已下线开发"); err == nil || statusOf(err) != 404 {
+		t.Fatalf("expected 404 for offline-only session name, got %v (status=%d)", err, statusOf(err))
 	}
 
 	// 4. 空项目找不到 -> 404 且明确提示无可选在线会话
@@ -259,8 +276,8 @@ func TestRelayR470IdleWakeAndUndeliverableInbox(t *testing.T) {
 		t.Fatalf("expected explicit undeliverable message, got %q", claudeOut.Body.Message)
 	}
 	inboxDec, err := st.GetDecision(ctx, claudeOut.Body.InboxCode)
-	if err != nil || inboxDec.Kind != store.KindDecision || inboxDec.Status != store.DecPending {
-		t.Fatalf("expected pending KindDecision in user inbox, got %+v err=%v", inboxDec, err)
+	if err != nil || inboxDec.Kind != store.KindDecision || inboxDec.Status != store.DecPending || inboxDec.RequestKind != store.RequestRelayUndeliverable {
+		t.Fatalf("expected pending RequestRelayUndeliverable in user inbox, got %+v err=%v", inboxDec, err)
 	}
 	if !strings.Contains(inboxDec.Question, claudeOut.Body.Auth.Code) || !strings.Contains(inboxDec.Context, claudeOut.Body.Command) {
 		t.Fatalf("inbox decision missing auth code or command: q=%q ctx=%q", inboxDec.Question, inboxDec.Context)
@@ -301,5 +318,78 @@ func TestRelayR470IdleWakeAndUndeliverableInbox(t *testing.T) {
 	}
 	if webOut.Body.Delivered || !webOut.Body.Undeliverable || webOut.Body.InboxCode == "" || !strings.Contains(webOut.Body.Message, "对方空闲未挂 ks wait，送不到") {
 		t.Fatalf("unexpected web idle claude result: %+v", webOut.Body)
+	}
+
+	// 6. 选择「暂不换班」-> 拒绝换班授权并撤回已写入目标会话的 KindRole 下行指令（D-6689 #2）
+	webInbox, err := st.GetDecision(ctx, webOut.Body.InboxCode)
+	if err != nil || webInbox.RequestKind != store.RequestRelayUndeliverable {
+		t.Fatalf("expected RequestRelayUndeliverable on web inbox decision, got %+v err=%v", webInbox, err)
+	}
+	answeredReject, err := st.AnswerDecisionPoints(ctx, webInbox.ID, "暂不换班", nil, nil, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.applyRelayConfirm(ctx, answeredReject)
+	rejAuth, err := st.GetRelayAuth(ctx, webOut.Body.Auth.Code)
+	if err != nil || rejAuth.Status != store.RelayAuthRejected {
+		t.Fatalf("expected relay auth rejected after choosing 暂不换班, got %+v err=%v", rejAuth, err)
+	}
+	if rejAuth.DecisionID != "" {
+		dirDec, derr := st.GetDecision(ctx, rejAuth.DecisionID)
+		if derr != nil || dirDec.Status != store.DecClosed {
+			t.Fatalf("expected KindRole directive closed after choosing 暂不换班, got %+v err=%v", dirDec, derr)
+		}
+	}
+
+	// 7. 会话后来自行换班 -> 挂在待处理中的 RequestRelayUndeliverable 决策与未送达下行指令自动关闭（D-6689 #2）
+	codexInboxBefore, err := st.GetDecision(ctx, codexOut.Body.InboxCode)
+	if err != nil || codexInboxBefore.Status != store.DecPending {
+		t.Fatalf("expected codex undeliverable decision pending before self-relay, got %+v err=%v", codexInboxBefore, err)
+	}
+	h.closePendingRelayInboxForSession(ctx, idleCodex, "H-999", "目标会话已自行换班（H-999）")
+	codexInboxAfter, err := st.GetDecision(ctx, codexOut.Body.InboxCode)
+	if err != nil || codexInboxAfter.Status != store.DecClosed || !strings.Contains(codexInboxAfter.CloseReason, "H-999") {
+		t.Fatalf("expected codex undeliverable decision auto-closed after self-relay, got %+v err=%v", codexInboxAfter, err)
+	}
+	codexAuthAfter, err := st.GetRelayAuth(ctx, codexOut.Body.Auth.Code)
+	if err != nil || codexAuthAfter.Status != store.RelayAuthUsed {
+		t.Fatalf("expected codex relay auth marked used after self-relay, got %+v err=%v", codexAuthAfter, err)
+	}
+	if codexAuthAfter.DecisionID != "" {
+		dirAfter, _ := st.GetDecision(ctx, codexAuthAfter.DecisionID)
+		if dirAfter.Status != store.DecClosed {
+			t.Fatalf("expected codex KindRole directive closed after self-relay, got %+v", dirAfter)
+		}
+	}
+
+	// 8. 旧版 daemon（MsgHello 未上报 CapWakeSession）-> Hub 立刻失败不空等 relayWakeWait
+	devLegacy, err := st.CreateDevice(ctx, "mac-legacy", "tok-legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyAgy := "agy:legacy-agy-1"
+	if err := st.SaveSession(ctx, store.Session{Key: legacyAgy, Tool: protocol.ToolAgy, SessionID: "legacy-agy-1", DeviceID: devLegacy.ID, ProjectID: projID, Name: "旧端Agy", Cwd: "/repo/r470", State: store.StateWaitReply, StartedAt: now, StateSince: now, LastActiveAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	legacyName := "旧端Agy"
+	_ = st.SetSessionName(ctx, legacyAgy, &legacyName, nil)
+	lctx, lcancel := context.WithCancel(ctx)
+	defer lcancel()
+	legacyConn := &deviceConn{dev: devLegacy, out: make(chan protocol.Envelope, 16), done: lctx.Done(), cancel: lcancel}
+	legacyConn.setCaps(nil) // 模拟旧版 daemon 发送不含 capabilities 的 MsgHello
+	h.mu.Lock()
+	h.conns[devLegacy.ID] = legacyConn
+	h.mu.Unlock()
+
+	t0 := time.Now()
+	legOut, err := h.issueRelayAuthPM(ctx, pmKey, "旧端Agy", true, "", "旧 daemon 兼容测试", 30)
+	if err != nil {
+		t.Fatalf("issueRelayAuthPM to legacy-daemon agy failed: %v", err)
+	}
+	if elapsed := time.Since(t0); elapsed > 500*time.Millisecond {
+		t.Fatalf("legacy daemon wake must fail fast without waiting relayWakeWait, took %v", elapsed)
+	}
+	if legOut.Body.Delivered || legOut.Body.Woken || !legOut.Body.Undeliverable || !strings.Contains(legOut.Body.Message, "旧") {
+		t.Fatalf("expected fast fallback to undeliverable for legacy daemon, got %+v", legOut.Body)
 	}
 }

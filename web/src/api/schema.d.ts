@@ -5510,7 +5510,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable";
             /** @description 改状态申请（R-188）：申请改成的状态 */
             request_to?: string;
             requirement_code?: string;
@@ -5631,7 +5631,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable";
             /** @description 改状态申请（R-188）：申请改成的状态 */
             request_to?: string;
             requirement_code?: string;
@@ -7334,11 +7334,17 @@ export interface components {
             command: string;
             /** @description 防打断保护生成的待确认决策编号（D-x） */
             confirm_code?: string;
-            /** @description 是否已通过下行通道立即下发给目标会话 */
+            /** @description 是否已通过下行通道立即下发或已唤醒目标会话 */
             delivered?: boolean;
+            /** @description 无法送达时转入网页「待处理」的决策编号（D-x，R-470） */
+            inbox_code?: string;
             message: string;
             /** @description 目标会话近 10 分钟内有用户亲手输入，已转入网页「待处理」待确认 */
             needs_confirm?: boolean;
+            /** @description 目标会话空闲未挂 ks wait 且无法唤醒，已转入用户待处理（R-470） */
+            undeliverable?: boolean;
+            /** @description 目标空闲会话是否已通过唤醒机制拉起执行（R-470） */
+            woken?: boolean;
         };
         RelayCreateInBody: {
             /** @description 口头约定：对话里交代、尚未落成记录的约定 */

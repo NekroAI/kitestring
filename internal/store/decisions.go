@@ -108,7 +108,7 @@ type Decision struct {
 	// devs = PM 推荐开独立开发会话：RequestCount 是要开几个；ExpiresAt 到点仍没作答按规则视为拒绝，TimedOut 记下这种结局。
 	// status = Agent 申请改需求状态（R-188）：RequestFrom 是申请时的状态，RequestTo 是目标状态；不限时。
 	// 批准前需求状态被改动过，申请自动作废：Voided 为真，答复送回申请方。
-	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout"`
+	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable"`
 	RequestCount int        `json:"request_count,omitempty"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	TimedOut     bool       `json:"timed_out,omitempty"`
@@ -157,6 +157,9 @@ const RequestRelayConfirm = "relay_confirm"
 
 // RequestRelayTimeout：换班指令超时未执行且无在线主调度可回报（或由用户发起），转入网页「待处理」兜底（R-438）。
 const RequestRelayTimeout = "relay_timeout"
+
+// RequestRelayUndeliverable：换班指令因目标空闲未待命且无法自动唤醒，转入网页「待处理」由用户在终端处理或取消（R-470）。
+const RequestRelayUndeliverable = "relay_undeliverable"
 
 // VoidAnswer 是作废的改状态申请写进 answer 的文字；送给申请方的完整说明由 hub 拼。
 const VoidAnswer = "已作废"

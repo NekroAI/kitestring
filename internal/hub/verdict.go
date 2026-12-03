@@ -82,6 +82,9 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestRelayTimeout {
 		return "重新下发换班指令"
 	}
+	if d.RequestKind == store.RequestRelayUndeliverable {
+		return "这条换班指令"
+	}
 	return "这个请求"
 }
 
@@ -103,6 +106,9 @@ func requestText(d store.Decision) string {
 	}
 	if d.RequestKind == store.RequestRelayTimeout {
 		return relayTimeoutRequestText(d)
+	}
+	if d.RequestKind == store.RequestRelayUndeliverable {
+		return relayUndeliverableRequestText(d)
 	}
 	what := requestWhat(d)
 	devs := d.RequestKind == store.RequestDevs

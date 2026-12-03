@@ -37,15 +37,19 @@ type WakeRequest struct {
 	Cwd            string
 	Prompt         string
 	AuthCode       string
+	// Confirmed 可选：调用方（daemon）收到该会话新一轮 hook 事件时通知此通道，用于以真实信号确认唤醒成功。
+	Confirmed <-chan struct{}
 }
 
 // WakeResult 描述唤醒空闲会话的结果（R-470）。
-// Supported 为 false 表示该工具不支持唤醒空闲会话；Started 为 true 表示已成功拉起唤醒执行。
+// Supported 为 false 表示该工具不支持唤醒空闲会话；Started 为 true 表示已收到真实启动信号或已干净执行完成。
+// Done 非空表示后台唤醒进程仍在执行中，进程退出时会写入结果并关闭通道（供 daemon 做并发去重与生命周期回收）。
 type WakeResult struct {
 	Supported bool
 	Started   bool
 	Tool      string
 	Detail    string
+	Done      <-chan error
 }
 
 // Driver 是可插拔的 Harness 换班自动拉起与空闲唤醒驱动接口（R-426 / R-470）。

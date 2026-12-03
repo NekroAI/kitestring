@@ -357,8 +357,19 @@ func TestAgyDriverWakeAndFallback(t *testing.T) {
 	if gotBin != "/fake/bin/agy" || gotCwd != "/repo/kitestring" {
 		t.Fatalf("unexpected bin/cwd: bin=%q cwd=%q", gotBin, gotCwd)
 	}
-	if len(gotArgs) != 2 || gotArgs[0] != "--conversation=11111111-2222-3333-4444-555555555555" || gotArgs[1] != "--print=[Kitestring 换班唤醒] --fresh 请换班" {
-		t.Fatalf("unexpected wake args: %#v", gotArgs)
+	wantArgs := []string{
+		"--conversation=11111111-2222-3333-4444-555555555555",
+		"--print=[Kitestring 换班唤醒] --fresh 请换班",
+		"--dangerously-skip-permissions",
+		"--output-format=stream-json",
+	}
+	if len(gotArgs) != len(wantArgs) {
+		t.Fatalf("unexpected wake args len: got=%#v want=%#v", gotArgs, wantArgs)
+	}
+	for i := range wantArgs {
+		if gotArgs[i] != wantArgs[i] {
+			t.Fatalf("wake arg[%d]: got=%q want=%q", i, gotArgs[i], wantArgs[i])
+		}
 	}
 
 	// 回调报错时透传失败
@@ -375,29 +386,60 @@ func TestAgyDriverWakeAndFallback(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		return
 	}
-	// 真实子进程探活：存活超过 probeWait 即返回 Started=true；立即非零退出则返回错误并附带 stderr
 	dir := t.TempDir()
-	okScript := filepath.Join(dir, "fake-agy-ok")
-	if err := os.WriteFile(okScript, []byte("#!/bin/sh\nsleep 0.5\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	realOK := &AgyDriver{AgyBin: okScript, WakeProbeWait: 80 * time.Millisecond}
-	start := time.Now()
-	rOK, err := realOK.Wake(context.Background(), WakeRequest{ConversationID: "cid-ok", Cwd: dir, Prompt: "wake ok"})
-	if err != nil || !rOK.Started {
-		t.Fatalf("expected real subprocess wake ok, got res=%+v err=%v", rOK, err)
-	}
-	if time.Since(start) > 400*time.Millisecond {
-		t.Fatalf("wake should return after probeWait without waiting for full turn, took %v", time.Since(start))
-	}
 
-	badScript := filepath.Join(dir, "fake-agy-bad")
-	if err := os.WriteFile(badScript, []byte("#!/bin/sh\necho 'conversation not found' >&2\nexit 2\n"), 0o755); err != nil {
+	// 1. 收到 stream-json 非错误轮次事件 -> 立刻确认 Started=true，并返回 Done 通道跟踪后台进程结束
+	streamOKScript := filepath.Join(dir, "fake-agy-stream-ok")
+	if err := os.WriteFile(streamOKScript, []byte("#!/bin/sh\necho '{\"event\":\"turn_start\",\"conversation_id\":\"cid-stream\"}'\nsleep 0.4\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	realBad := &AgyDriver{AgyBin: badScript, WakeProbeWait: 300 * time.Millisecond}
+	realStreamOK := &AgyDriver{AgyBin: streamOKScript, WakeConfirmWait: 2 * time.Second}
+	start := time.Now()
+	rOK, err := realStreamOK.Wake(context.Background(), WakeRequest{ConversationID: "cid-stream", Cwd: dir, Prompt: "wake ok"})
+	if err != nil || !rOK.Started || rOK.Done == nil {
+		t.Fatalf("expected stream-json wake ok with Done channel, got res=%+v err=%v", rOK, err)
+	}
+	if time.Since(start) > 350*time.Millisecond {
+		t.Fatalf("wake should return promptly on real stream-json signal, took %v", time.Since(start))
+	}
+	<-rOK.Done
+
+	// 2. 收到外部 Confirmed 真实 hook 信号 -> 立刻确认 Started=true
+	hookScript := filepath.Join(dir, "fake-agy-hook")
+	if err := os.WriteFile(hookScript, []byte("#!/bin/sh\nsleep 0.4\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := make(chan struct{}, 1)
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		confirmed <- struct{}{}
+	}()
+	realHook := &AgyDriver{AgyBin: hookScript, WakeConfirmWait: 2 * time.Second}
+	rHook, err := realHook.Wake(context.Background(), WakeRequest{ConversationID: "cid-hook", Cwd: dir, Prompt: "wake hook", Confirmed: confirmed})
+	if err != nil || !rHook.Started || rHook.Done == nil {
+		t.Fatalf("expected hook-confirmed wake ok, got res=%+v err=%v", rHook, err)
+	}
+	<-rHook.Done
+
+	// 3. 慢退出错误（如 conversation not found 在 450ms 后返回非零退出码与 ERROR JSON）-> 绝不误判为 Started=true
+	slowBadScript := filepath.Join(dir, "fake-agy-slow-bad")
+	if err := os.WriteFile(slowBadScript, []byte("#!/bin/sh\nsleep 0.45\necho 'error: conversation \"cid-bad\" not found' >&2\necho '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"conversation not found\"}}'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realBad := &AgyDriver{AgyBin: slowBadScript, WakeConfirmWait: 2 * time.Second}
 	rBad, err := realBad.Wake(context.Background(), WakeRequest{ConversationID: "cid-bad", Cwd: dir, Prompt: "wake bad"})
 	if err == nil || rBad.Started || !strings.Contains(rBad.Detail, "conversation not found") {
-		t.Fatalf("expected immediate exit error with stderr, got res=%+v err=%v", rBad, err)
+		t.Fatalf("expected slow-exit failure with error detail, got res=%+v err=%v", rBad, err)
+	}
+
+	// 4. 卡死无信号超时 -> 取消子进程并返回 Started=false（不盲判成功）
+	hungScript := filepath.Join(dir, "fake-agy-hung")
+	if err := os.WriteFile(hungScript, []byte("#!/bin/sh\nsleep 10\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realHung := &AgyDriver{AgyBin: hungScript, WakeConfirmWait: 200 * time.Millisecond}
+	rHung, err := realHung.Wake(context.Background(), WakeRequest{ConversationID: "cid-hung", Cwd: dir, Prompt: "wake hung"})
+	if err == nil || rHung.Started || !strings.Contains(rHung.Detail, "超时") {
+		t.Fatalf("expected hung wake without real signal to fail on timeout, got res=%+v err=%v", rHung, err)
 	}
 }

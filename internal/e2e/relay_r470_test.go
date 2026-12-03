@@ -28,15 +28,18 @@ func TestRelayR470IdleWakeAndTargetNameErrorE2E(t *testing.T) {
 	pmKey := "agy:" + pmCID
 	idleAgyKey := "agy:" + idleAgyCID
 	idleClaudeKey := "claude:r470-idle-claude"
+	idleClaude2Key := "claude:r470-idle-claude-2"
 
 	hookAgy(t, "SessionStart", map[string]any{"hookEventName": "SessionStart", "conversationId": pmCID, "workspacePath": cwd, "client": "cli"})
 	hookAgy(t, "SessionStart", map[string]any{"hookEventName": "SessionStart", "conversationId": idleAgyCID, "workspacePath": cwd, "client": "cli"})
 	hook(t, "claude", map[string]any{"session_id": "r470-idle-claude", "cwd": cwd, "hook_event_name": "SessionStart"})
+	hook(t, "claude", map[string]any{"session_id": "r470-idle-claude-2", "cwd": cwd, "hook_event_name": "SessionStart"})
 
 	e.waitFor("会话入库", func() bool {
 		return e.session(pmKey).ProjectID != "" &&
 			e.session(idleAgyKey).ProjectID != "" &&
-			e.session(idleClaudeKey).ProjectID != ""
+			e.session(idleClaudeKey).ProjectID != "" &&
+			e.session(idleClaude2Key).ProjectID != ""
 	})
 
 	if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": pmKey, "role": "pm", "name": "R470主调度"}, nil); err != nil {
@@ -48,12 +51,17 @@ func TestRelayR470IdleWakeAndTargetNameErrorE2E(t *testing.T) {
 	if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": idleClaudeKey, "role": "dev", "name": "R470空闲Claude"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	// 确保两个目标会话均处于空闲未挂 ks wait（AvailOnline）
+	if err := c.Do(ctx, "POST", "/agent/sessions/role", map[string]any{"session_key": idleClaude2Key, "role": "dev", "name": "R470空闲Claude2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// 确保目标会话均处于空闲未挂 ks wait（AvailOnline）
 	e.waitFor("目标会话处于空闲未待命", func() bool {
 		a := e.session(idleAgyKey)
 		cl := e.session(idleClaudeKey)
+		cl2 := e.session(idleClaude2Key)
 		return a.Name == "R470空闲Agy" && !a.Parked && a.Availability() == store.AvailOnline &&
-			cl.Name == "R470空闲Claude" && !cl.Parked && cl.Availability() == store.AvailOnline
+			cl.Name == "R470空闲Claude" && !cl.Parked && cl.Availability() == store.AvailOnline &&
+			cl2.Name == "R470空闲Claude2" && !cl2.Parked && cl2.Availability() == store.AvailOnline
 	})
 
 	// 1. 注入 daemon 侧唤醒钩子，验证 Hub → WS → Daemon 完整唤醒链路
@@ -135,14 +143,66 @@ func TestRelayR470IdleWakeAndTargetNameErrorE2E(t *testing.T) {
 	e.call("GET", "/api/decisions?status=pending", nil, &decResp)
 	foundInbox := false
 	for _, d := range decResp.Decisions {
-		if d.Code == claudeResp.InboxCode && strings.Contains(d.Question, claudeResp.Auth.Code) {
+		if d.Code == claudeResp.InboxCode && d.RequestKind == store.RequestRelayUndeliverable && strings.Contains(d.Question, claudeResp.Auth.Code) {
 			foundInbox = true
 			break
 		}
 	}
 	if !foundInbox {
-		t.Fatalf("expected undeliverable decision %s in pending inbox, got %+v", claudeResp.InboxCode, decResp.Decisions)
+		t.Fatalf("expected undeliverable decision %s (request_kind=%s) in pending inbox, got %+v", claudeResp.InboxCode, store.RequestRelayUndeliverable, decResp.Decisions)
 	}
+
+	// 用户在待处理中选「暂不换班」-> 拒绝换班授权并撤回已下发的 KindRole 指令，目标会话随后发消息不再收到换班指令
+	e.call("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{"ref": claudeResp.InboxCode, "answer": "暂不换班"}},
+	}, nil)
+	e.waitFor("暂不换班后撤回下行换班指令", func() bool {
+		var d store.Decision
+		e.call("GET", "/api/decisions/"+claudeResp.InboxCode, nil, &d)
+		return d.Status == store.DecAnswered
+	})
+	claudeCtxAfterReject := hook(t, "claude", map[string]any{
+		"session_id":      "r470-idle-claude",
+		"cwd":             cwd,
+		"hook_event_name": "UserPromptSubmit",
+		"prompt":          "继续原本的工作",
+		"prompt_id":       "p-after-reject",
+	})
+	if strings.Contains(claudeCtxAfterReject, claudeResp.Auth.Code) {
+		t.Fatalf("retracted relay directive %s must not be injected after user chose 暂不换班, got %q", claudeResp.Auth.Code, claudeCtxAfterReject)
+	}
+	// 再测目标会话自行换班后自动关闭待处理中的不可送达条目
+	var claudeResp2 struct {
+		Auth struct {
+			Code string `json:"code"`
+		} `json:"auth"`
+		Undeliverable bool   `json:"undeliverable"`
+		InboxCode     string `json:"inbox_code"`
+	}
+	if err := c.Do(ctx, "POST", "/agent/relay/auth", map[string]any{
+		"session_key":    pmKey,
+		"target_session": "R470空闲Claude2",
+		"fresh":          true,
+		"reason":         "自行换班自动关闭测试",
+	}, &claudeResp2); err != nil {
+		t.Fatalf("second relay auth to idle claude2 failed: %v", err)
+	}
+	if !claudeResp2.Undeliverable || claudeResp2.InboxCode == "" {
+		t.Fatalf("expected second undeliverable inbox code, got %+v", claudeResp2)
+	}
+	// Claude2 会话执行 ks relay --fresh --auth <code2>（自行换班）-> 自动关闭待处理决策
+	if err := c.Do(ctx, "POST", "/agent/relay", map[string]any{
+		"session_key": idleClaude2Key,
+		"fresh":       true,
+		"auth":        claudeResp2.Auth.Code,
+	}, nil); err != nil {
+		t.Fatalf("self relay with auth failed: %v", err)
+	}
+	e.waitFor("自行换班后自动关闭不可送达待处理", func() bool {
+		var d store.Decision
+		e.call("GET", "/api/decisions/"+claudeResp2.InboxCode, nil, &d)
+		return d.Status == store.DecClosed
+	})
 
 	// 3. 按不存在的会话名下发换班指令 & team tell -> 均写明没匹配上的名字并列出本项目可选会话名与键
 	errRelay := c.Do(ctx, "POST", "/agent/relay/auth", map[string]any{

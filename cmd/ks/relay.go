@@ -388,7 +388,7 @@ func runRelayAuth(args []string) error {
 		ConfirmCode   string `json:"confirm_code"`
 		Message       string `json:"message"`
 	}
-	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/relay/auth", map[string]any{
+	if err := client.New(20*time.Second).Do(ctx, "POST", "/agent/relay/auth", map[string]any{
 		"session_key":    key,
 		"target_session": target,
 		"fresh":          *fresh,

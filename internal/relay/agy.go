@@ -1,9 +1,11 @@
 package relay
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -32,10 +34,10 @@ type AgyDriver struct {
 	ConversationID string
 	HTTPClient     *http.Client
 	Getenv         func(string) string
-	// 空闲会话唤醒配置（R-470）：默认用本机 agy CLI 执行 agy --conversation=<cid> --print=<prompt>。
-	AgyBin        string
-	WakeProbeWait time.Duration
-	StartWake     func(ctx context.Context, bin string, args []string, cwd string) error
+	// 空闲会话唤醒配置（R-470）：默认用本机 agy CLI 执行 agy --conversation=<cid> --print=<prompt> --dangerously-skip-permissions --output-format=stream-json。
+	AgyBin          string
+	WakeConfirmWait time.Duration
+	StartWake       func(ctx context.Context, bin string, args []string, cwd string) error
 }
 
 type agyConversation struct {
@@ -366,8 +368,8 @@ func (d *AgyDriver) ArchiveConversation(ctx context.Context, conversationID stri
 }
 
 const (
-	defaultAgyWakeProbeWait = 400 * time.Millisecond
-	defaultAgyWakeMaxRun    = 10 * time.Minute
+	defaultAgyWakeConfirmWait = 8 * time.Second
+	defaultAgyWakeMaxRun      = 10 * time.Minute
 )
 
 func (d *AgyDriver) resolveAgyBin() (string, error) {
@@ -426,8 +428,70 @@ func (b *limitedBuffer) String() string {
 	return b.buf.String()
 }
 
-// Wake 通过 agy --conversation=<cid> --print=<prompt> 唤醒空闲的 Antigravity 会话执行换班指令（R-470）。
-// 仅短暂探活确认子进程已正常启动即返回，实际执行在后台完成并自动回收子进程，避免阻塞 Hub/CLI。
+// parseAgyStreamJSONLine 解析 agy --output-format=stream-json 输出的单行事件：
+// 返回 ok=true 表示收到非错误的真实轮次事件；errMsg 非空表示收到明确的错误结果事件。
+func parseAgyStreamJSONLine(line string) (ok bool, errMsg string) {
+	line = strings.TrimSpace(line)
+	if line == "" || line[0] != '{' {
+		return false, ""
+	}
+	var env struct {
+		Event  string `json:"event"`
+		Type   string `json:"type"`
+		Error  string `json:"error"`
+		Status string `json:"status"`
+		Result *struct {
+			Status         string `json:"status"`
+			Error          string `json:"error"`
+			FinishedReason string `json:"finished_reason"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(line), &env); err != nil {
+		return false, ""
+	}
+	if msg := strings.TrimSpace(env.Error); msg != "" {
+		return false, msg
+	}
+	if env.Result != nil {
+		if msg := strings.TrimSpace(env.Result.Error); msg != "" {
+			return false, msg
+		}
+		if strings.EqualFold(strings.TrimSpace(env.Result.Status), "ERROR") ||
+			strings.EqualFold(strings.TrimSpace(env.Result.FinishedReason), "error") {
+			return false, "agy 返回错误状态"
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(env.Status), "ERROR") {
+		return false, "agy 返回错误状态"
+	}
+	if strings.TrimSpace(env.Event) != "" || strings.TrimSpace(env.Type) != "" {
+		return true, ""
+	}
+	return false, ""
+}
+
+func formatAgyWakeFailure(werr error, streamErr, stderrText string) string {
+	msg := oneLineClip(streamErr, 200)
+	if msg == "" {
+		msg = oneLineClip(stderrText, 200)
+	}
+	if werr != nil {
+		detail := fmt.Sprintf("agy 唤醒进程退出失败（%v）", werr)
+		if msg != "" {
+			detail += "：" + msg
+		}
+		return detail
+	}
+	if msg != "" {
+		return "agy 唤醒失败：" + msg
+	}
+	return "agy 唤醒失败"
+}
+
+// Wake 通过 agy --conversation=<cid> --print=<prompt> --dangerously-skip-permissions --output-format=stream-json
+// 唤醒空闲的 Antigravity 会话执行换班指令（R-470）。
+// 必须收到真实启动信号（daemon hook 新轮次事件、stream-json 非错误事件或进程 0 退出码）才返回 Started=true；
+// 超时未收到真实信号或进程出错退出一律取消子进程并返回 Started=false，不再盲等短时间就判成功。
 func (d *AgyDriver) Wake(ctx context.Context, req WakeRequest) (WakeResult, error) {
 	cid := strings.TrimSpace(req.ConversationID)
 	if cid == "" {
@@ -450,7 +514,12 @@ func (d *AgyDriver) Wake(ctx context.Context, req WakeRequest) (WakeResult, erro
 	if err != nil {
 		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: err.Error()}, err
 	}
-	args := []string{"--conversation=" + cid, "--print=" + prompt}
+	args := []string{
+		"--conversation=" + cid,
+		"--print=" + prompt,
+		"--dangerously-skip-permissions",
+		"--output-format=stream-json",
+	}
 	cwd := strings.TrimSpace(req.Cwd)
 
 	if d.StartWake != nil {
@@ -467,8 +536,13 @@ func (d *AgyDriver) Wake(ctx context.Context, req WakeRequest) (WakeResult, erro
 			cmd.Dir = cwd
 		}
 	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		detail := fmt.Sprintf("创建 agy 唤醒输出管道失败：%v", err)
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: detail}, fmt.Errorf("%s", detail)
+	}
 	stderr := &limitedBuffer{max: 4096}
-	cmd.Stdout = io.Discard
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -476,34 +550,94 @@ func (d *AgyDriver) Wake(ctx context.Context, req WakeRequest) (WakeResult, erro
 		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: detail}, fmt.Errorf("%s", detail)
 	}
 
+	streamOK := make(chan struct{}, 1)
+	streamErrCh := make(chan string, 1)
+	var streamErrMu sync.Mutex
+	var streamErrStr string
+	setStreamErr := func(msg string) {
+		streamErrMu.Lock()
+		if streamErrStr == "" {
+			streamErrStr = msg
+		}
+		streamErrMu.Unlock()
+		select {
+		case streamErrCh <- msg:
+		default:
+		}
+	}
+	getStreamErr := func() string {
+		streamErrMu.Lock()
+		defer streamErrMu.Unlock()
+		return streamErrStr
+	}
+
+	stdoutDone := make(chan struct{})
+	go func() {
+		defer close(stdoutDone)
+		br := bufio.NewReaderSize(stdoutPipe, 64*1024)
+		for {
+			line, rerr := br.ReadString('\n')
+			if line != "" {
+				if ok, emsg := parseAgyStreamJSONLine(line); emsg != "" {
+					setStreamErr(emsg)
+				} else if ok {
+					select {
+					case streamOK <- struct{}{}:
+					default:
+					}
+				}
+			}
+			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					_, _ = io.Copy(io.Discard, br)
+				}
+				return
+			}
+		}
+	}()
+
 	done := make(chan error, 1)
 	go func() {
+		<-stdoutDone
 		werr := cmd.Wait()
 		cancel()
 		done <- werr
+		close(done)
 	}()
 
-	probeWait := d.WakeProbeWait
-	if probeWait <= 0 {
-		probeWait = defaultAgyWakeProbeWait
+	confirmWait := d.WakeConfirmWait
+	if confirmWait <= 0 {
+		confirmWait = defaultAgyWakeConfirmWait
 	}
-	timer := time.NewTimer(probeWait)
+	timer := time.NewTimer(confirmWait)
 	defer timer.Stop()
 
 	select {
 	case werr := <-done:
-		if werr != nil {
-			msg := oneLineClip(stderr.String(), 200)
-			detail := fmt.Sprintf("agy 唤醒进程立即退出（%v）", werr)
-			if msg != "" {
-				detail += "：" + msg
-			}
+		errMsg := getStreamErr()
+		if werr != nil || errMsg != "" {
+			detail := formatAgyWakeFailure(werr, errMsg, stderr.String())
 			return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: detail}, fmt.Errorf("%s", detail)
 		}
 		return WakeResult{Supported: true, Started: true, Tool: protocol.ToolAgy}, nil
+	case errMsg := <-streamErrCh:
+		cancel()
+		detail := formatAgyWakeFailure(nil, errMsg, stderr.String())
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: detail}, fmt.Errorf("%s", detail)
+	case <-req.Confirmed:
+		return WakeResult{Supported: true, Started: true, Tool: protocol.ToolAgy, Done: done}, nil
+	case <-streamOK:
+		return WakeResult{Supported: true, Started: true, Tool: protocol.ToolAgy, Done: done}, nil
 	case <-timer.C:
-		return WakeResult{Supported: true, Started: true, Tool: protocol.ToolAgy}, nil
+		cancel()
+		msg := oneLineClip(stderr.String(), 200)
+		detail := fmt.Sprintf("等待 agy 唤醒确认超时（%s 内未收到新轮次信号）", confirmWait)
+		if msg != "" {
+			detail += "：" + msg
+		}
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: detail}, fmt.Errorf("%s", detail)
 	case <-ctx.Done():
+		cancel()
 		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: ctx.Err().Error()}, ctx.Err()
 	}
 }

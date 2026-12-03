@@ -6108,7 +6108,8 @@
               "status",
               "secret",
               "relay_confirm",
-              "relay_timeout"
+              "relay_timeout",
+              "relay_undeliverable"
             ],
             "type": "string"
           },
@@ -6558,7 +6559,8 @@
               "status",
               "secret",
               "relay_confirm",
-              "relay_timeout"
+              "relay_timeout",
+              "relay_undeliverable"
             ],
             "type": "string"
           },
@@ -11646,14 +11648,26 @@
             "type": "string"
           },
           "delivered": {
-            "description": "是否已通过下行通道立即下发给目标会话",
+            "description": "是否已通过下行通道立即下发或已唤醒目标会话",
             "type": "boolean"
+          },
+          "inbox_code": {
+            "description": "无法送达时转入网页「待处理」的决策编号（D-x，R-470）",
+            "type": "string"
           },
           "message": {
             "type": "string"
           },
           "needs_confirm": {
             "description": "目标会话近 10 分钟内有用户亲手输入，已转入网页「待处理」待确认",
+            "type": "boolean"
+          },
+          "undeliverable": {
+            "description": "目标会话空闲未挂 ks wait 且无法唤醒，已转入用户待处理（R-470）",
+            "type": "boolean"
+          },
+          "woken": {
+            "description": "目标空闲会话是否已通过唤醒机制拉起执行（R-470）",
             "type": "boolean"
           }
         },

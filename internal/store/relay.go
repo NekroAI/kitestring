@@ -957,10 +957,10 @@ func (s *Store) ActivateRelayAuth(ctx context.Context, id, decisionID string, ex
 	return s.GetRelayAuth(ctx, id)
 }
 
-// RejectRelayAuth 在用户拒绝或关闭防打断确认后拒绝换班指令（confirm_pending -> rejected，R-438）。
+// RejectRelayAuth 在用户拒绝或关闭换班确认 / 不可送达待处理后拒绝换班指令（confirm_pending / active / deferred -> rejected，R-438 / R-470）。
 func (s *Store) RejectRelayAuth(ctx context.Context, id, reason string) (RelayAuth, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET status = ?, reject_reason = ? WHERE id = ? AND status = ?`,
-		RelayAuthRejected, reason, id, RelayAuthConfirmPending)
+	res, err := s.db.ExecContext(ctx, `UPDATE relay_auths SET status = ?, reject_reason = ? WHERE id = ? AND status IN (?, ?, ?)`,
+		RelayAuthRejected, reason, id, RelayAuthConfirmPending, RelayAuthActive, RelayAuthDeferred)
 	if err != nil {
 		return RelayAuth{}, err
 	}
@@ -968,6 +968,42 @@ func (s *Store) RejectRelayAuth(ctx context.Context, id, reason string) (RelayAu
 		return RelayAuth{}, ErrNotFound
 	}
 	return s.GetRelayAuth(ctx, id)
+}
+
+// FulfillRelayAuthsForSession 在目标会话自行执行换班（含未携带 --auth）或交接后，
+// 将该会话尚待执行的换班指令标为已使用，并返回所有仍关联待处理/未关闭决策的换班指令记录供 Hub 自动关闭（R-470）。
+func (s *Store) FulfillRelayAuthsForSession(ctx context.Context, targetSession, handoffRef string, now time.Time) ([]RelayAuth, error) {
+	now = now.UTC()
+	var list []RelayAuth
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		if _, err := t.ExecContext(ctx, `UPDATE relay_auths
+			SET status = ?, handoff_code = CASE WHEN handoff_code = '' THEN ? ELSE handoff_code END, used_at = ?
+			WHERE target_session = ? AND COALESCE(kind, 'relay') = ? AND status IN (?, ?, ?)`,
+			RelayAuthUsed, handoffRef, ts(now), targetSession, RelayDirectiveRelay,
+			RelayAuthConfirmPending, RelayAuthActive, RelayAuthDeferred); err != nil {
+			return err
+		}
+		rows, err := t.QueryContext(ctx, `SELECT `+relayAuthCols+` FROM relay_auths
+			WHERE target_session = ? AND (
+				(timeout_decision_id <> '' AND EXISTS (SELECT 1 FROM decisions d WHERE d.id = relay_auths.timeout_decision_id AND d.status = ?)) OR
+				(confirm_decision_id <> '' AND EXISTS (SELECT 1 FROM decisions d WHERE d.id = relay_auths.confirm_decision_id AND d.status = ?)) OR
+				(decision_id <> '' AND EXISTS (SELECT 1 FROM decisions d WHERE d.id = relay_auths.decision_id AND d.status = ?))
+			) ORDER BY seq DESC`,
+			targetSession, DecPending, DecPending, DecAnswered)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			a, err := scanRelayAuth(rows)
+			if err != nil {
+				return err
+			}
+			list = append(list, a)
+		}
+		return rows.Err()
+	})
+	return list, err
 }
 
 // DeferRelayAuth 记录目标会话因正在执行长任务而延后换班指令（active -> deferred，R-438）。

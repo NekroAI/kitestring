@@ -141,8 +141,19 @@ function Context({ text, expanded }: { text: string; expanded?: boolean }) {
 // drawer：在审批抽屉里（R-177）——正文在抽屉中部滚动，附言与判断按钮固定在抽屉底部；打开时焦点放进来，⌘↵ / 数字键直接可用。
 // RequestNote：Agent 的限时请求（R-169，PM 推荐开 Dev 会话）或换班防打断确认 / 超时兜底（R-438 / D-5932）。
 function RequestNote({ d, now }: { d: Decision; now: number }) {
-  if (d.request_kind === 'relay_confirm' || d.request_kind === 'relay_timeout') {
-    const isConfirm = d.request_kind === 'relay_confirm'
+  if (d.request_kind === 'relay_confirm' || d.request_kind === 'relay_timeout' || d.request_kind === 'relay_undeliverable') {
+    const title =
+      d.request_kind === 'relay_confirm'
+        ? t.ask.relay.confirmTitle
+        : d.request_kind === 'relay_timeout'
+          ? t.ask.relay.timeoutTitle
+          : t.ask.relay.undeliverableTitle
+    const rule =
+      d.request_kind === 'relay_confirm'
+        ? t.ask.relay.confirmRule
+        : d.request_kind === 'relay_timeout'
+          ? t.ask.relay.timeoutRule
+          : t.ask.relay.undeliverableRule
     return (
       <div
         data-relay-request-note={d.request_kind}
@@ -150,8 +161,8 @@ function RequestNote({ d, now }: { d: Decision; now: number }) {
       >
         <Timer className="mt-0.5 size-4 shrink-0 text-wait" />
         <div className="min-w-0 flex-1 leading-relaxed">
-          <div className="font-medium text-fg">{isConfirm ? t.ask.relay.confirmTitle : t.ask.relay.timeoutTitle}</div>
-          <div className="text-[13px] text-fg-2">{isConfirm ? t.ask.relay.confirmRule : t.ask.relay.timeoutRule}</div>
+          <div className="font-medium text-fg">{title}</div>
+          <div className="text-[13px] text-fg-2">{rule}</div>
         </div>
       </div>
     )

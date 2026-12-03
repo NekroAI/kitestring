@@ -1599,14 +1599,17 @@ export const zh = {
       voidedToast: '申请已作废：批准前需求状态已被修改，未执行',
       title: (code: string, to: string) => `${code} 改为${to}`,
     },
-    // 防打断换班确认与超时兜底（R-438 / D-5932）
+    // 防打断换班确认、超时兜底与空闲未送达（R-438 / R-470 / D-5932）
     relay: {
       confirmKind: '换班确认',
       timeoutKind: '换班超时',
+      undeliverableKind: '换班未送达',
       confirmTitle: '防打断保护：近 10 分钟内有你的输入',
       confirmRule: '批准后立即向目标会话下发换班指令，拒绝则保持原会话继续并告知主调度。',
       timeoutTitle: '目标会话超时未执行换班指令',
       timeoutRule: '批准后重新下发一条换班指令，拒绝则关闭本次超时提醒。',
+      undeliverableTitle: '目标会话空闲未待命，无法自动送达',
+      undeliverableRule: '请在终端让会话执行换班命令后选「已在终端处理」，或选「暂不换班」撤回授权与待下发指令。',
     },
   },
 

@@ -39,7 +39,7 @@ var (
 	relayAuthDefaultTTL   = 30 * time.Minute
 	relayAuthMaxMinutes   = 240
 	relayUserInputGuard   = 10 * time.Minute
-	relayWakeWait         = 6 * time.Second
+	relayWakeWait         = 12 * time.Second
 	relayExemptMaxMinutes = 7 * 24 * 60
 	relayExemptDefMinutes = 240
 )
@@ -939,6 +939,7 @@ func (h *Hub) createRelay(ctx context.Context, in *relayCreateIn) (*relayCreateO
 		}
 		return nil, err
 	}
+	h.closePendingRelayInboxForSession(ctx, x.Key, hd.Code, fmt.Sprintf("目标会话已自行换班（%s）", hd.Code))
 	h.sessionChanged(x.Key)
 	h.broker.publish("sessions", "comms")
 	return h.buildRelayCreateOut(x, hd, reused, skippedAgents), nil
@@ -1728,13 +1729,14 @@ func (h *Hub) resolveProjectTargetSession(ctx context.Context, projectID, ref st
 	}
 	var matched, candidates []store.Session
 	for _, x := range list {
+		if x.StoppedAt != nil || x.OfflineAt != nil {
+			continue
+		}
 		ok, berr := h.store.SessionBelongsToProject(ctx, x, projectID)
 		if berr != nil || !ok {
 			continue
 		}
-		if x.StoppedAt == nil && x.OfflineAt == nil {
-			candidates = append(candidates, x)
-		}
+		candidates = append(candidates, x)
 		if strings.EqualFold(x.Name, ref) || strings.EqualFold(x.Title, ref) || strings.EqualFold(x.SessionID, ref) {
 			matched = append(matched, x)
 		}
@@ -1778,6 +1780,9 @@ func (h *Hub) wakeIdleSession(ctx context.Context, target store.Session, auth st
 	h.mu.Unlock()
 	if c == nil {
 		return false, "目标会话所在设备当前离线"
+	}
+	if !c.supportsWakeSession() {
+		return false, "目标设备上的 daemon 版本较旧，不支持唤醒空闲会话（请升级并重启 ks daemon）"
 	}
 	reqID := protocol.NewID()
 	ch := make(chan protocol.WakeResult, 1)
@@ -1869,19 +1874,20 @@ func (h *Hub) createRelayUndeliverableDecision(ctx context.Context, auth store.R
 		fromRole = target.Role
 	}
 	d, err := h.store.CreateDecision(ctx, store.Decision{
-		Kind:       store.KindDecision,
-		ProjectID:  auth.ProjectID,
-		SessionKey: ownerKey,
-		FromRole:   fromRole,
-		Question:   fmt.Sprintf("换班指令 %s 无法送达「%s」（空闲未待命）", auth.Code, shownTitle(target)),
-		Context:    ctxText,
+		Kind:        store.KindDecision,
+		ProjectID:   auth.ProjectID,
+		SessionKey:  ownerKey,
+		FromRole:    fromRole,
+		Question:    fmt.Sprintf("换班指令 %s 无法送达「%s」（空闲未待命）", auth.Code, shownTitle(target)),
+		Context:     ctxText,
 		Blocks: []blocks.Block{
 			{ID: "b1", Type: "table", Title: "换班指令摘要", Columns: []string{"项目", "内容"}, Rows: rows},
 		},
-		Options:   []string{"已在终端处理", "暂不换班"},
-		RecOption: 0,
-		Risk:      store.RiskMedium,
-		Hard:      "gate",
+		Options:     []string{"已在终端处理", "暂不换班"},
+		RecOption:   0,
+		Risk:        store.RiskMedium,
+		RequestKind: store.RequestRelayUndeliverable,
+		Hard:        "gate",
 	})
 	if err != nil {
 		return store.Decision{}, err
@@ -2463,21 +2469,115 @@ func (h *Hub) applyRelayConfirm(ctx context.Context, d store.Decision) {
 		if cerr == nil {
 			_ = h.deliverRelayDirective(ctx, next, "", target, now)
 		}
+	case store.RequestRelayUndeliverable:
+		if !relayUndeliverableRejected(d) {
+			return
+		}
+		a, err := h.store.GetRelayAuthByTimeoutDecision(ctx, d.ID)
+		if err != nil {
+			return
+		}
+		reason := clip(answerNote(d.Answer, "暂不换班"))
+		if reason == "" {
+			reason = "用户选择暂不换班"
+		}
+		h.cancelRelayAuthAndDirective(ctx, a, reason)
 	}
 }
 
-// afterRelayConfirmClose 在用户关闭防打断确认决策时同步取消待确认换班指令（R-438）。
-func (h *Hub) afterRelayConfirmClose(ctx context.Context, d store.Decision, reason string) {
-	if d.RequestKind != store.RequestRelayConfirm {
-		return
+// cancelRelayAuthAndDirective 拒绝未执行的换班授权，并撤回已写入目标会话的下行 KindRole 指令（R-470）。
+func (h *Hub) cancelRelayAuthAndDirective(ctx context.Context, a store.RelayAuth, reason string) {
+	if a.Status == store.RelayAuthConfirmPending || a.Status == store.RelayAuthActive || a.Status == store.RelayAuthDeferred {
+		_, _ = h.store.RejectRelayAuth(ctx, a.ID, reason)
 	}
-	a, err := h.store.GetRelayAuthByConfirmDecision(ctx, d.ID)
-	if err != nil || a.Status != store.RelayAuthConfirmPending {
-		return
+	if a.DecisionID != "" {
+		closeReason := "用户选择暂不换班，已撤回换班指令"
+		if r := strings.TrimSpace(reason); r != "" && r != "用户选择暂不换班" {
+			closeReason += "：" + r
+		}
+		if closed, cerr := h.store.CloseDecision(ctx, a.DecisionID, closeReason, ""); cerr == nil {
+			h.decisionsChanged(ctx, closed)
+		}
 	}
-	_, _ = h.store.RejectRelayAuth(ctx, a.ID, clip(strings.TrimSpace(reason)))
 	h.sessionChanged(a.TargetSession)
-	h.broker.publish("sessions", "comms")
+	h.broker.publish("sessions", "comms", "decisions")
+}
+
+// closePendingRelayInboxForSession 在目标会话自行执行换班或交接后，自动关闭挂在用户待处理中的不可送达/防打断/超时决策并清理未送达的下行指令（R-470）。
+func (h *Hub) closePendingRelayInboxForSession(ctx context.Context, sessionKey, handoffRef, reason string) {
+	auths, err := h.store.FulfillRelayAuthsForSession(ctx, sessionKey, handoffRef, time.Now().UTC())
+	if err != nil || len(auths) == 0 {
+		return
+	}
+	closedAny := false
+	closeIf := func(id, expectStatus string) {
+		if id == "" {
+			return
+		}
+		d, derr := h.store.GetDecision(ctx, id)
+		if derr != nil || d.Status != expectStatus {
+			return
+		}
+		if closed, cerr := h.store.CloseDecision(ctx, d.ID, reason, ""); cerr == nil {
+			h.decisionsChanged(ctx, closed)
+			closedAny = true
+		}
+	}
+	for _, a := range auths {
+		closeIf(a.TimeoutDecisionID, store.DecPending)
+		closeIf(a.ConfirmDecisionID, store.DecPending)
+		closeIf(a.DecisionID, store.DecAnswered)
+	}
+	if closedAny {
+		h.broker.publish("decisions", "sessions", "comms")
+	}
+}
+
+// afterRelayConfirmClose 在用户关闭防打断确认或不可送达待处理决策时同步取消换班授权并撤回下行指令（R-438 / R-470）。
+func (h *Hub) afterRelayConfirmClose(ctx context.Context, d store.Decision, reason string) {
+	switch d.RequestKind {
+	case store.RequestRelayConfirm:
+		a, err := h.store.GetRelayAuthByConfirmDecision(ctx, d.ID)
+		if err != nil || a.Status != store.RelayAuthConfirmPending {
+			return
+		}
+		_, _ = h.store.RejectRelayAuth(ctx, a.ID, clip(strings.TrimSpace(reason)))
+		h.sessionChanged(a.TargetSession)
+		h.broker.publish("sessions", "comms")
+	case store.RequestRelayUndeliverable:
+		a, err := h.store.GetRelayAuthByTimeoutDecision(ctx, d.ID)
+		if err != nil {
+			return
+		}
+		r := clip(strings.TrimSpace(reason))
+		if r == "" {
+			r = "用户关闭了换班未送达提醒"
+		}
+		h.cancelRelayAuthAndDirective(ctx, a, r)
+	}
+}
+
+func relayUndeliverableRejected(d store.Decision) bool {
+	if d.Verdict == store.VerdictRejected || d.TimedOut {
+		return true
+	}
+	ans := strings.TrimSpace(d.Answer)
+	return ans == "暂不换班" || strings.HasPrefix(ans, "暂不换班") || ans == "拒绝" || strings.HasPrefix(ans, "拒绝")
+}
+
+func relayUndeliverableRequestText(d store.Decision) string {
+	if relayUndeliverableRejected(d) {
+		t := "暂不换班（用户已取消这条换班指令，纸鸢已拒绝授权并撤回待下发指令）"
+		if note := answerNote(d.Answer, "暂不换班"); note != "" && note != "拒绝" {
+			t += "。附言：" + note
+		}
+		return t
+	}
+	t := "已在终端处理（用户确认已在终端处理该换班指令）"
+	if note := answerNote(d.Answer, "已在终端处理"); note != "" {
+		t += "。附言：" + note
+	}
+	return t
 }
 
 func relayConfirmRequestText(d store.Decision) string {

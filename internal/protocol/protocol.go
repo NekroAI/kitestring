@@ -396,11 +396,17 @@ type SessionInstance struct {
 	PrevInstance string `json:"prev_instance,omitempty"`
 }
 
+// Daemon 能力标识（随 MsgHello 上报，供 Hub 判断旧版 daemon 兼容性，R-470）。
+const (
+	CapWakeSession = "wake_session"
+)
+
 // Hello 是 daemon 连接后上报的设备信息。
 type Hello struct {
-	Version  string `json:"version"`
-	Hostname string `json:"hostname"`
-	Platform string `json:"platform"`
+	Version      string   `json:"version"`
+	Hostname     string   `json:"hostname"`
+	Platform     string   `json:"platform"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // Delivery 记录一次注入。

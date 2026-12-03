@@ -6,7 +6,10 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
@@ -115,22 +118,67 @@ func TestDaemonR470WakeSessionAndFoldRelayWakePrompt(t *testing.T) {
 		t.Fatalf("unexpected claude wake result: %+v", resClaude)
 	}
 
-	// 3. 注入唤醒钩子时透传 agy 唤醒请求并返回结果
-	var got protocol.WakeSession
+	// 3. 注入唤醒钩子时透传 agy 唤醒请求并返回结果；且同一会话并发唤醒去重、已在运行中不重复拉起
+	idleKey := "agy:55555555-2222-3333-4444-555555555555"
+	var calls atomic.Int32
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
 	d.SetWakeHandler(func(_ context.Context, q protocol.WakeSession) protocol.WakeResult {
-		got = q
+		calls.Add(1)
+		started <- struct{}{}
+		<-release
 		return protocol.WakeResult{OK: true}
 	})
-	resAgy := d.handleWakeSession(protocol.WakeSession{
-		ReqID:      "req-a",
+	var wg sync.WaitGroup
+	resCh := make(chan protocol.WakeResult, 2)
+	for _, reqID := range []string{"req-dup-1", "req-dup-2"} {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			resCh <- d.handleWakeSession(protocol.WakeSession{
+				ReqID:      id,
+				SessionKey: idleKey,
+				Tool:       protocol.ToolAgy,
+				SessionID:  "55555555-2222-3333-4444-555555555555",
+				Cwd:        "/repo/kitestring",
+				Prompt:     wakePrompt,
+				AuthCode:   "RA-12",
+			})
+		}(reqID)
+	}
+	<-started
+	time.Sleep(40 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(resCh)
+	for r := range resCh {
+		if !r.OK {
+			t.Fatalf("expected deduplicated wake OK, got %+v", r)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected concurrent wake for same session deduplicated to 1 call, got %d", calls.Load())
+	}
+
+	// 4. 目标会话在本地已处于 inTurn（如用户正在操作，包括步骤 1 刚进入轮次的 wakeKey）或挂着 ks wait 时，跳过拉起 agy --print
+	resInTurn := d.handleWakeSession(protocol.WakeSession{
+		ReqID:      "req-inturn",
 		SessionKey: wakeKey,
 		Tool:       protocol.ToolAgy,
 		SessionID:  "44444444-2222-3333-4444-555555555555",
-		Cwd:        "/repo/kitestring",
 		Prompt:     wakePrompt,
 		AuthCode:   "RA-12",
 	})
-	if !resAgy.OK || resAgy.ReqID != "req-a" || got.SessionKey != wakeKey || got.AuthCode != "RA-12" {
-		t.Fatalf("unexpected agy wake result: res=%+v got=%+v", resAgy, got)
+	if !resInTurn.OK || calls.Load() != 1 {
+		t.Fatalf("expected inTurn session to skip duplicate wake spawn: res=%+v calls=%d", resInTurn, calls.Load())
+	}
+	// notifyWakeConfirmed 能唤醒等待通道
+	waitCh := d.addWakeWaiter(idleKey)
+	defer d.removeWakeWaiter(idleKey, waitCh)
+	d.notifyWakeConfirmed(idleKey)
+	select {
+	case <-waitCh:
+	default:
+		t.Fatal("expected notifyWakeConfirmed to signal waiter channel")
 	}
 }
