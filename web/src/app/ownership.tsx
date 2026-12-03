@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ChevronRight, CircleDashed, Clock3, Inbox, Loader, Lock, PauseCircle, UserX } from 'lucide-react'
 import type { Requirement, Session } from '../api/client'
 import { useDecisions, useProjects, useRequirements, useSessions } from '../api/queries'
@@ -92,14 +93,15 @@ export function OwnBadge({ own, who, className }: { own: Own; who?: string; clas
 
 // OwnLine：需求详情顶部常驻的一行，说清现在谁在管、什么时候会动（没人接手时用底部的“交给会话”）。
 // 有负责的会话时，后面跟一个可点的会话名（带设备），点开会话详情（R-71）。
-export function OwnLine({ r }: { r: Requirement }) {
+// action：手机详情页把「指派」并进这一行的右端（R-510）；className 覆盖外边距
+export function OwnLine({ r, action, className }: { r: Requirement; action?: ReactNode; className?: string }) {
   const own = useOwnership()(r)
   const openSession = useOpenSession()
   if (!own) return null
   const Icon = toneIcon[own.tone]
   const s = own.session
   return (
-    <div className={cx('mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg px-2.5 py-1.5 text-[13px]', toneCls[own.tone])}>
+    <div className={cx('flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg px-2.5 py-1.5 text-[13px]', className ?? 'mt-2.5', toneCls[own.tone])}>
       <Icon className="size-3.5 shrink-0" />
       {/* 基准宽度：窄屏放不下时会话按钮换到下一行，而不是把说明挤成一列（R-72） */}
       <span className="min-w-0 flex-1 basis-[13rem]">
@@ -115,6 +117,7 @@ export function OwnLine({ r }: { r: Requirement }) {
           <ChevronRight className="size-3.5 shrink-0 text-fg-3" />
         </button>
       )}
+      {action}
     </div>
   )
 }

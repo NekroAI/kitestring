@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { Check, CheckCheck, ChevronDown, CornerDownLeft, ChevronLeft, ChevronRight, ExternalLink, Link2, MoreHorizontal, Share2, Trash2, X } from 'lucide-react'
+import { ArrowUp, Check, CheckCheck, ChevronDown, CornerDownLeft, ChevronLeft, ChevronRight, ExternalLink, FolderGit2, Link2, Loader2, MoreHorizontal, ScanSearch, Share2, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { ApiError, type ReqFields, type Requirement } from '../api/client'
 import { useDecisions, usePrefetchReqs, useProjects, useRequirement, useRequirements, useSessions } from '../api/queries'
@@ -10,7 +10,7 @@ import { Button, ErrorState, Skeleton, Textarea, Tip } from '../ui/base'
 import { AttachZone, useUploading, type FileRef } from '../ui/attach'
 import { AnnotateTarget } from '../ui/annotate'
 import { Collapse } from '../ui/motion'
-import { Menu, Panel, useConfirm } from '../ui/overlay'
+import { Menu, Panel, PanelBack, usePageMode, useConfirm, type MenuItem } from '../ui/overlay'
 import { Pager } from '../ui/gesture'
 import { PriorityDot, StatusDot } from '../ui/marks'
 import { useActions, useBusy } from './actions'
@@ -20,8 +20,9 @@ import { Who } from './who'
 import { EditableMd, EditableText, priorities, ReleaseBadge, StatusMenu, toFields, useSetStatus } from './requirements'
 import { sortDrafts } from './pool'
 import { ReqTimeline } from './reqTimeline'
+import { useReqCommits } from './commits'
 import { AssignButton } from './assign'
-import { ReviewerButton } from './reviewer'
+import { ReviewerButton, useReviewerItems } from './reviewer'
 import { DesignBadge } from './design'
 import { PlanBadge } from './plans'
 import { OwnLine, useOwnership } from './ownership'
@@ -52,11 +53,20 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
   const q = useRequirement(refId)
   const decisions = useDecisions()
   const r = q.data
+  // 手机全屏详情页（R-510）：标题、元信息、告警条随正文滚动，下面是「说明 / 证据 / 动态 / 提交」页签，正文占满剩余高度
+  const page = usePageMode() && !peek && !focus
+  const tabFor = (x?: Requirement): ReqTab => (x?.status === 'review' && (x.evidence?.length ?? 0) > 0 ? 'evidence' : 'brief')
+  const [tab, setTab] = useState<ReqTab>(() => tabFor(r))
+  const tabs = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (r) setTab(tabFor(r))
+  }, [r?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const related = useMemo(() => (decisions.data ?? []).filter((d) => r && d.requirement_id === r.id), [decisions.data, r])
  const scroller = useRef<HTMLDivElement>(null)
   // 看图时“标注并附上”：标注后的图片送进底部输入区
   const [incoming, setIncoming] = useState<File[]>([])
   const count = (r?.evidence?.length ?? 0) + (r?.reviews?.length ?? 0) + (r?.feedback?.length ?? 0) + related.length
+  const commitN = useReqCommits(refId).data?.commits?.length
 
   // 只有一条时间线（R-195）：打开时停在最新那份证据的开头（证据很长时，直接滚到底只能看到它的尾巴）；
   // 本轮还没有证据（刚被退回、还没开工）时停在最新的记录。之后有新记录、且本来就在底部附近时跟上去。
@@ -76,6 +86,7 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
   const toLatest = (smooth = false) => {
     const el = scroller.current
     if (!el) return
+    if (page && tab !== 'evidence' && tab !== 'activity') return // 说明、提交从头看
     const target = el.querySelector<HTMLElement>('[data-latest]')
     const top = target ? target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 12 : el.scrollHeight
     el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' })
@@ -92,6 +103,21 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
     const ids = [120, 400, 900, 1600].map((ms) => window.setTimeout(() => !touched.current && toLatest(), ms))
     return () => ids.forEach((id) => window.clearTimeout(id))
   }, [r?.id, focus]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 换页签：证据、动态停到最新证据；说明、提交回到页签栏
+  const pick = (k: ReqTab) => {
+    setTab(k)
+    window.setTimeout(() => {
+      const el = scroller.current
+      if (!el) return
+      if (k === 'evidence' || k === 'activity') {
+        touched.current = false
+        const target = el.querySelector<HTMLElement>('[data-latest]')
+        if (target) return el.scrollTo({ top: target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 56 })
+      }
+      const at = tabs.current?.offsetTop ?? 0
+      if (el.scrollTop > at) el.scrollTo({ top: at })
+    }, 0)
+  }
   useEffect(() => {
     const el = scroller.current
     const grew = count > seen.current
@@ -112,6 +138,61 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
         </div>
       ) : !r ? (
         <DrawerSkeleton peek={peek} />
+      ) : page ? (
+        <>
+          <div
+            ref={scroller}
+            onScroll={(e) => {
+              const el = e.currentTarget
+              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+            }}
+            onTouchStart={() => (touched.current = true)}
+            data-req-scroll=""
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface"
+          >
+            <PageHead r={r} />
+            <div ref={tabs} role="tablist" className="sticky top-0 z-10 flex gap-6 border-b border-line bg-surface px-4">
+              {(['brief', 'evidence', 'activity', 'commits'] as const).map((k) => {
+                const n = k === 'evidence' ? (r.evidence?.length ?? 0) + (r.reviews?.length ?? 0) : k === 'commits' ? (commitN ?? 0) : 0
+                return (
+                  <button
+                    key={k}
+                    role="tab"
+                    aria-selected={tab === k}
+                    onClick={() => pick(k)}
+                    className={cx(
+                      'relative flex h-11 items-center gap-1 text-[16px] transition-colors',
+                      tab === k ? 'font-semibold text-fg after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-seal' : 'text-fg-3',
+                    )}
+                  >
+                    {t.reqs.tabs[k]}
+                    {n > 0 && <span className="text-meta font-normal text-fg-3 tabular">{n}</span>}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="px-4 pt-4 pb-6" role="tabpanel">
+              {tab === 'brief' ? (
+                <div className="space-y-4 text-[15px]">
+                  <BriefBody r={r} />
+                </div>
+              ) : (
+                <ReqTimeline r={r} decisions={related} only={tab === 'evidence' ? 'evidence' : tab === 'commits' ? 'commits' : undefined} />
+              )}
+            </div>
+          </div>
+          <footer className="shrink-0 border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.625rem,var(--safe-b))]">
+            <Composer
+              key={r.code}
+              r={r}
+              row
+              pending={related.filter((d) => d.status === 'pending').length}
+              onJump={() => pick('activity')}
+              incoming={incoming}
+              onIncoming={() => setIncoming([])}
+            />
+          </footer>
+        </>
       ) : (
         <>
           <div ref={headBox} className="contents">
@@ -148,6 +229,53 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
       )}
     </div>
     </AnnotateTarget.Provider>
+  )
+}
+
+type ReqTab = 'brief' | 'evidence' | 'activity' | 'commits'
+
+// PageHead：手机详情页的需求头部（R-510）——文楷标题、一行元信息（项目、谁创建、什么时候）、附带的标记，告警条右端是「指派」。
+// 状态、优先级在顶栏的芯片里，项目、放行、邀请评审、分享、删除在顶栏的 ⋯ 里。
+function PageHead({ r }: { r: Requirement }) {
+  const { updateReq } = useActions()
+  const now = useNow()
+  const own = useOwnership()(r)
+  const save = (patch: Partial<ReqFields>) => void updateReq(r.code, toFields(r, patch))
+  const movePending = usePending(r.code)?.act === 'move'
+  const assignable = r.status !== 'done' && r.status !== 'shelved' && r.status !== 'review'
+  const assign = assignable ? <AssignButton code={r.code} projectId={r.project_id} inline /> : null
+  return (
+    <div className="px-4 pt-1 pb-4">
+      <EditableText wrap draftKey={`edit:${r.code}:title`} value={r.title} placeholder={t.reqs.titlePlaceholder} onSave={(v) => v && save({ title: v })} boxClassName="-mx-3" className="h-auto py-1 font-display text-h-sheet" />
+      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-meta text-fg-3">
+        <ProjGlyph />
+        <span className="min-w-0 truncate">{r.project_name || t.reqs.noProject}</span>
+        <ScopeJump projectId={r.project_id} />
+        <span aria-hidden>·</span>
+        <CreatedBy r={r} />
+        <span aria-hidden>·</span>
+        <span className="shrink-0 whitespace-nowrap">{relTime(r.created_at, now)}</span>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 empty:hidden">
+        <PlanBadge r={r} className="px-2 py-0.5 text-xs" />
+        <DesignBadge r={r} className="px-2 py-0.5 text-xs" />
+        <ReleaseBadge r={r} />
+        <ReviewBadge r={r} />
+      </div>
+      {own ? (
+        <OwnLine r={r} action={assign} className="mt-3 rounded-field px-3 py-2" />
+      ) : (
+        assign && (
+          // 受阻等没有归属说明的状态：照样给一行状态，指派放在右端
+          <div className="mt-3 flex items-center gap-2 rounded-field bg-wait-soft px-3 py-2 text-[13px] text-wait">
+            <ReqGlyph status={r.status} />
+            <span className="min-w-0 flex-1">{t.reqs.line[r.status] ?? t.reqStatus[r.status]}</span>
+            {assign}
+          </div>
+        )
+      )}
+      {movePending && <PendingBar k={r.code} className="mt-2.5" />}
+    </div>
   )
 }
 
@@ -205,16 +333,12 @@ export function DrawerSkeleton({ peek }: { peek?: boolean }) {
 // focus：在这条需求上作答决策时（R-241），两行摘要换成验收要点——作答时要对照的是这条需求要做到什么。
 function Brief({ r, compact, focus }: { r: Requirement; compact?: boolean; focus?: boolean }) {
   const projects = useProjects()
-  const sessions = useSessions()
-  const { updateReq, linkReq } = useActions()
-  const openSession = useOpenSession()
+  const { updateReq } = useActions()
   // 每次打开需求都先收起说明，只显示两行摘要（R-76）；不再记住上次展开过。描述 / 验收标准有没保存的草稿时展开（R-202）
   const editing = () => draftExists(`edit:${r.code}:detail`) || draftExists(`edit:${r.code}:acceptance`)
   const [open, setOpen] = useState(editing)
   useEffect(() => setOpen(editing()), [r.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const save = (patch: Partial<ReqFields>) => void updateReq(r.code, toFields(r, patch))
-  const sessByKey = new Map((sessions.data?.sessions ?? []).map((s) => [s.key, s]))
-  const linkable = (sessions.data?.sessions ?? []).filter((s) => !r.sessions.includes(s.key) && s.state !== 'ended')
   const chip = 'inline-flex max-w-[220px] items-center gap-1.5 rounded-md bg-sunken px-2.5 py-1 text-sm text-fg-2 transition hover:text-fg active:scale-[0.97]'
   const movePending = usePending(r.code)?.act === 'move'
 
@@ -279,72 +403,7 @@ function Brief({ r, compact, focus }: { r: Requirement; compact?: boolean; focus
       )}
       <Collapse show={open}>
         <div className="mt-3 max-h-[34dvh] space-y-3 overflow-y-auto overscroll-contain rounded-xl bg-surface-2 p-3 text-sm">
-          <section>
-            <h3 className="mb-0.5 text-xs font-medium text-fg-3">{t.reqs.detail}</h3>
-            <AttachZone value={r.files ?? []} onChange={(files) => save({ files: files.map((f) => f.id) })} compact className="-mx-3" listClassName="px-3">
-              <EditableMd draftKey={`edit:${r.code}:detail`} value={r.detail} placeholder={t.reqs.detailPlaceholder} onSave={(v) => save({ detail: v })} />
-            </AttachZone>
-          </section>
-          <section>
-            <h3 className="mb-0.5 text-xs font-medium text-fg-3">{t.reqs.acceptance}</h3>
-            <EditableMd draftKey={`edit:${r.code}:acceptance`} value={r.acceptance} placeholder={t.reqs.acceptancePlaceholder} onSave={(v) => save({ acceptance: v })} boxClassName="-mx-3" />
-          </section>
-          <section>
-            <div className="mb-1 flex items-center justify-between">
-              <h3 className="text-xs font-medium text-fg-3">{t.reqs.sessions}</h3>
-              <Menu
-                width="min-w-[280px]"
-                trigger={
-                  <Button size="sm" variant="ghost" icon={<Link2 className="size-3.5" />} disabled={!linkable.length} className="-my-1">
-                    {t.session.link}
-                  </Button>
-                }
-                items={linkable.map((s) => ({
-                  label: [s.title || s.project_name || s.cwd, s.device_name].filter(Boolean).join(t.common.sep),
-                  hint: s.summary || s.last_prompt,
-                  icon: <StatusDot state={s.state} />,
-                  onSelect: () => void linkReq(r.code, s.key),
-                }))}
-              />
-            </div>
-            {r.sessions.length ? (
-              <div className="flex flex-wrap gap-1.5">
-                {r.sessions.map((k) => {
-                  const s = sessByKey.get(k)
-                  return (
-                    <span key={k} className="group inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface py-1 pr-1 pl-2 text-[13px]">
-                      {s ? <StatusDot state={s.state} /> : <span className="size-2 rounded-full bg-line-strong" />}
-                      <button onClick={() => s && openSession(k)} className="min-w-0 text-fg-2 hover:text-fg">
-                        <span className="block truncate">{s ? [s.title || s.project_name, s.device_name].filter(Boolean).join(t.common.sep) : t.reqs.sessionGone}</span>
-                      </button>
-                      <button onClick={() => void linkReq(r.code, k, true)} aria-label={t.session.unlink} className="rounded p-0.5 text-fg-3 hover:bg-hover hover:text-fg">
-                        <X className="size-3" />
-                      </button>
-                    </span>
-                  )
-                })}
-              </div>
-            ) : (
-              <p className="text-[13px] text-fg-3">{t.reqs.noSessions}</p>
-            )}
-          </section>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <section>
-              <h3 className="mb-0.5 text-xs font-medium text-fg-3">{t.reqs.source}</h3>
-              <EditableText value={r.source} placeholder={t.reqs.sourcePlaceholder} onSave={(v) => save({ source: v })} className="-mx-3" />
-            </section>
-            <section>
-              <h3 className="mb-0.5 flex items-center gap-1 text-xs font-medium text-fg-3">
-                {t.reqs.docLink}
-                {/^https?:\/\//.test(r.doc_link) && (
-                  <a href={r.doc_link} target="_blank" rel="noreferrer" className="text-accent">
-                    <ExternalLink className="size-3" />
-                  </a>
-                )}
-              </h3>
-              <EditableText value={r.doc_link} placeholder={t.reqs.docLinkPlaceholder} onSave={(v) => save({ doc_link: v })} className="-mx-3 font-mono text-[13px]" />
-            </section>
-          </div>
+          <BriefBody r={r} />
         </div>
       </Collapse>
       {/* 在抽屉里改状态（R-201）：撤销条就在状态下面，不用去找盘面上被抽屉挡住的块 */}
@@ -353,9 +412,90 @@ function Brief({ r, compact, focus }: { r: Requirement; compact?: boolean; focus
   )
 }
 
+// BriefBody：需求说明——描述、验收标准、关联会话、来源与方案文档。抽屉里收在「说明」折叠区，手机详情页是「说明」页签（R-510）。
+function BriefBody({ r }: { r: Requirement }) {
+  const sessions = useSessions()
+  const { updateReq, linkReq } = useActions()
+  const openSession = useOpenSession()
+  const save = (patch: Partial<ReqFields>) => void updateReq(r.code, toFields(r, patch))
+  const sessByKey = new Map((sessions.data?.sessions ?? []).map((s) => [s.key, s]))
+  const linkable = (sessions.data?.sessions ?? []).filter((s) => !r.sessions.includes(s.key) && s.state !== 'ended')
+  return (
+    <>
+      <section>
+        <h3 className="mb-0.5 text-xs font-medium text-fg-3">{t.reqs.detail}</h3>
+        <AttachZone value={r.files ?? []} onChange={(files) => save({ files: files.map((f) => f.id) })} compact className="-mx-3" listClassName="px-3">
+          <EditableMd draftKey={`edit:${r.code}:detail`} value={r.detail} placeholder={t.reqs.detailPlaceholder} onSave={(v) => save({ detail: v })} />
+        </AttachZone>
+      </section>
+      <section>
+        <h3 className="mb-0.5 text-xs font-medium text-fg-3">{t.reqs.acceptance}</h3>
+        <EditableMd draftKey={`edit:${r.code}:acceptance`} value={r.acceptance} placeholder={t.reqs.acceptancePlaceholder} onSave={(v) => save({ acceptance: v })} boxClassName="-mx-3" />
+      </section>
+      <section>
+        <div className="mb-1 flex items-center justify-between">
+          <h3 className="text-xs font-medium text-fg-3">{t.reqs.sessions}</h3>
+          <Menu
+            width="min-w-[280px]"
+            trigger={
+              <Button size="sm" variant="ghost" icon={<Link2 className="size-3.5" />} disabled={!linkable.length} className="-my-1">
+                {t.session.link}
+              </Button>
+            }
+            items={linkable.map((s) => ({
+              label: [s.title || s.project_name || s.cwd, s.device_name].filter(Boolean).join(t.common.sep),
+              hint: s.summary || s.last_prompt,
+              icon: <StatusDot state={s.state} />,
+              onSelect: () => void linkReq(r.code, s.key),
+            }))}
+          />
+        </div>
+        {r.sessions.length ? (
+          <div className="flex flex-wrap gap-1.5">
+            {r.sessions.map((k) => {
+              const s = sessByKey.get(k)
+              return (
+                <span key={k} className="group inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface py-1 pr-1 pl-2 text-[13px]">
+                  {s ? <StatusDot state={s.state} /> : <span className="size-2 rounded-full bg-line-strong" />}
+                  <button onClick={() => s && openSession(k)} className="min-w-0 text-fg-2 hover:text-fg">
+                    <span className="block truncate">{s ? [s.title || s.project_name, s.device_name].filter(Boolean).join(t.common.sep) : t.reqs.sessionGone}</span>
+                  </button>
+                  <button onClick={() => void linkReq(r.code, k, true)} aria-label={t.session.unlink} className="rounded p-0.5 text-fg-3 hover:bg-hover hover:text-fg">
+                    <X className="size-3" />
+                  </button>
+                </span>
+              )
+            })}
+          </div>
+        ) : (
+          <p className="text-[13px] text-fg-3">{t.reqs.noSessions}</p>
+        )}
+      </section>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <section>
+          <h3 className="mb-0.5 text-xs font-medium text-fg-3">{t.reqs.source}</h3>
+          <EditableText value={r.source} placeholder={t.reqs.sourcePlaceholder} onSave={(v) => save({ source: v })} className="-mx-3" />
+        </section>
+        <section>
+          <h3 className="mb-0.5 flex items-center gap-1 text-xs font-medium text-fg-3">
+            {t.reqs.docLink}
+            {/^https?:\/\//.test(r.doc_link) && (
+              <a href={r.doc_link} target="_blank" rel="noreferrer" className="text-accent">
+                <ExternalLink className="size-3" />
+              </a>
+            )}
+          </h3>
+          <EditableText value={r.doc_link} placeholder={t.reqs.docLinkPlaceholder} onSave={(v) => save({ doc_link: v })} className="-mx-3 font-mono text-[13px]" />
+        </section>
+      </div>
+    </>
+  )
+}
+
 // Composer：底部输入。待验收时是统一的 Verdict（R-161）：[附言（退回时必填）][退回][通过]，都先进撤销期，到点盖印；
 // 连续验收时盖印后滑到下一条。其它状态——可以随时给 Agent 留言（只送达，不改需求状态）。
-function Composer({ r, pending, onJump, incoming, onIncoming }: { r: Requirement; pending: number; onJump: () => void; incoming?: File[]; onIncoming?: () => void }) {
+// row：手机详情页的一行输入区（R-510）——带回形针的圆角输入框和发送圆钮（有字才变朱砂）；指派、邀请评审挪到告警条和顶栏 ⋯
+function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requirement; pending: number; onJump: () => void; incoming?: File[]; onIncoming?: () => void; row?: boolean }) {
   const { note } = useActions()
   const verdict = useReqVerdict()
   const own = useOwnership()(r)
@@ -441,15 +581,33 @@ function Composer({ r, pending, onJump, incoming, onIncoming }: { r: Requirement
         }
       />
     )
+  const onKey = (e: React.KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault()
+      if (dirty) void send()
+    }
+  }
+  if (row)
+    return (
+      <div onKeyDown={onKey}>
+        {pending > 0 && <div className="mb-2 px-1">{hint}</div>}
+        <div className="flex items-end gap-2">
+          <AttachZone value={files} onChange={setFiles} compact incoming={incoming} onIncoming={onIncoming} className="min-w-0 flex-1">
+            <DraftField h={dr}>{(pad) => <Textarea ref={box} minRows={1} value={text} placeholder={t.reqs.notePlaceholderShort} onChange={(e) => setText(e.target.value)} className={cx(pad, 'max-h-40')} />}</DraftField>
+          </AttachZone>
+          <button
+            onClick={() => void send()}
+            disabled={!dirty || uploading || busy}
+            aria-label={t.reqs.noteSend}
+            className={cx('press flex size-10 shrink-0 items-center justify-center rounded-full transition-colors', dirty && !uploading ? 'bg-seal text-seal-fg' : 'bg-surface-2 text-fg-3')}
+          >
+            {busy ? <Loader2 className="size-[18px] animate-spin" /> : <ArrowUp className="size-5" strokeWidth={2.2} />}
+          </button>
+        </div>
+      </div>
+    )
   return (
-    <div
-      onKeyDown={(e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-          e.preventDefault()
-          if (dirty) void send()
-        }
-      }}
-    >
+    <div onKeyDown={onKey}>
       <AttachZone value={files} onChange={setFiles} compact incoming={incoming} onIncoming={onIncoming}>
         <DraftField h={dr}>{(pad) => <Textarea ref={box} minRows={1} value={text} placeholder={t.reqs.notePlaceholder} onChange={(e) => setText(e.target.value)} className={pad} />}</DraftField>
       </AttachZone>
@@ -578,11 +736,35 @@ export function ReqPanel({ refId, onClose }: { refId: string | null; onClose: ()
 
   const navBtn = 'flex size-8 items-center justify-center rounded-lg text-fg-2 transition hover:bg-hover hover:text-fg active:scale-95 disabled:pointer-events-none disabled:opacity-30 pointer-coarse:size-10'
   // 顶栏按「哪一条」画：邻件在带子上露出来时，顶栏就已经是它自己的（第几条、编号、谁创建），切过来时不变
+  // 分享、删除：抽屉顶栏和手机详情页的 ⋯ 共用
+  const moreItems = (x: Requirement): MenuItem[] => [
+    { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(to('shares/new', `with=${encodeURIComponent(x.code)}`)) },
+    { type: 'separator' },
+    {
+      label: t.common.delete,
+      icon: <Trash2 />,
+      danger: true,
+      onSelect: async () => {
+        if (await confirm({ title: t.common.delete, description: t.reqs.deleteConfirm, confirmText: t.common.delete, danger: true })) {
+          if (await deleteReq(x.code)) {
+            toast(t.reqs.deleted)
+            onClose()
+          }
+        }
+      },
+    },
+  ]
   const topFor = (code: string | null) => {
     const x = queue.find((v) => v.code === code) ?? (code === cur?.code ? cur : undefined)
     const i = queue.findIndex((v) => v.code === code)
     const n = { i, prev: i > 0 ? queue[i - 1] : undefined, next: i >= 0 && i < queue.length - 1 ? queue[i + 1] : undefined }
+    const pos = queue.length > 1 ? `${n.i + 1} / ${queue.length}` : ''
     return (
+    <PageOrDesk
+      page={
+        <PageTop x={x} pos={pos} prev={n.prev} next={n.next} onNav={(y, d) => go(y.code, d)} onClose={onClose} more={x ? moreItems(x) : []} />
+      }
+    >
     <div className="flex shrink-0 items-center gap-1 px-3 pt-3 pb-1 sm:px-4">
       {goBack ? <BackButton back={goBack} /> : queue.length > 1 && (
         <>
@@ -619,29 +801,14 @@ export function ReqPanel({ refId, onClose }: { refId: string | null; onClose: ()
               <MoreHorizontal className="size-4" />
             </button>
           }
-          items={[
-            { label: t.share.menu, icon: <Share2 />, onSelect: () => navigate(to('shares/new', `with=${encodeURIComponent(x.code)}`)) },
-            { type: 'separator' },
-            {
-              label: t.common.delete,
-              icon: <Trash2 />,
-              danger: true,
-              onSelect: async () => {
-                if (await confirm({ title: t.common.delete, description: t.reqs.deleteConfirm, confirmText: t.common.delete, danger: true })) {
-                  if (await deleteReq(x.code)) {
-                    toast(t.reqs.deleted)
-                    onClose()
-                  }
-                }
-              },
-            },
-          ]}
+          items={moreItems(x)}
         />
       )}
       <button className={navBtn} aria-label={t.common.close} onClick={onClose}>
         <X className="size-[18px]" />
       </button>
     </div>
+    </PageOrDesk>
   )
   }
   const top = topFor(refId)
@@ -707,6 +874,80 @@ export function ReqPanel({ refId, onClose }: { refId: string | null; onClose: ()
       />
     </Panel>
     </PeekScope>
+  )
+}
+
+// PageOrDesk：手机全屏详情页画 page，抽屉里画 children
+function PageOrDesk({ page, children }: { page: ReactNode; children: ReactNode }) {
+  return usePageMode() ? page : children
+}
+
+// PageTop：手机详情页的顶栏（R-510）——「‹」、编号 / 状态 / 优先级芯片（点按就地修改），右侧翻页 ‹ i / n › 和 ⋯。
+// ⋯ 里是项目、邀请评审、分享、删除；「指派」在告警条右端。下拉关闭改成返回（「‹」、浏览器返回、主屏应用里左缘右拖）。
+function PageTop({ x, pos, prev, next, onNav, onClose, more }: { x?: Requirement; pos: string; prev?: Requirement; next?: Requirement; onNav: (y: Requirement, d: Dir) => void; onClose: () => void; more: MenuItem[] }) {
+  const projects = useProjects()
+  const { updateReq } = useActions()
+  const reviewers = useReviewerItems(x?.code ?? '', x?.project_id, x?.project_name)
+  const save = (patch: Partial<ReqFields>) => x && void updateReq(x.code, toFields(x, patch))
+  const btn = 'press tap flex size-8 shrink-0 items-center justify-center rounded-full text-fg-2 disabled:opacity-30'
+  const items: MenuItem[] = x
+    ? [
+        {
+          type: 'sub',
+          label: t.reqs.project,
+          icon: <FolderGit2 />,
+          items: [
+            { label: t.reqs.noProject, checked: !x.project_id, onSelect: () => save({ project_id: undefined }) },
+            ...(projects.data?.projects ?? []).filter((p) => !p.hidden || p.id === x.project_id).map((p): MenuItem => ({ label: p.name, hint: p.remote, checked: p.id === x.project_id, onSelect: () => save({ project_id: p.id }) })),
+          ],
+        },
+        ...(x.status !== 'shelved' ? [{ type: 'sub', label: t.reviewer.button, icon: <ScanSearch />, items: reviewers, width: 'w-80 max-w-[calc(100vw-16px)]' } as MenuItem] : []),
+        ...more,
+      ]
+    : []
+  return (
+    <div className="flex h-12 shrink-0 items-center gap-1 pr-1 pl-2">
+      <PanelBack onClose={onClose} />
+      {x && (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <RefChip code={x.code} status={x.status} link={false} className="shrink-0" />
+          <StatusMenu r={x} size="md" />
+          <Menu
+            align="start"
+            trigger={
+              <button aria-label={t.priority[x.priority]} className="press inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-chip bg-sunken px-2 text-sm font-medium text-fg-2 tabular">
+                <PriorityDot p={x.priority} />
+                {x.priority}
+              </button>
+            }
+            items={priorities.map((p) => ({ label: t.priority[p], checked: p === x.priority, icon: <PriorityDot p={p} />, onSelect: () => save({ priority: p as ReqFields['priority'] }) }))}
+          />
+        </div>
+      )}
+      <span className="flex-1" />
+      {pos && (
+        <span className="flex shrink-0 items-center">
+          <button className={btn} disabled={!prev} aria-label={t.reqs.prev} onClick={() => prev && onNav(prev, 'prev')}>
+            <ChevronLeft className="size-[18px]" />
+          </button>
+          <span className="text-meta whitespace-nowrap text-fg-3 tabular">{pos}</span>
+          <button className={btn} disabled={!next} aria-label={t.reqs.next} onClick={() => next && onNav(next, 'next')}>
+            <ChevronRight className="size-[18px]" />
+          </button>
+        </span>
+      )}
+      {x && (
+        <Menu
+          width="min-w-[220px]"
+          trigger={
+            <button className={btn} aria-label={t.common.more}>
+              <MoreHorizontal className="size-5" />
+            </button>
+          }
+          items={items}
+        />
+      )}
+    </div>
   )
 }
 

@@ -12,7 +12,8 @@ import { sessionTitle } from './SessionCard'
 
 // ReviewerButton：需求抽屉底部的“交给审查员”（R-88）。只列本项目身份为审查员的会话；
 // 交给它只送达一条审查任务，不改需求状态、不关联会话，验收照常。没有审查员时给出开审查员会话的那句话。
-export function ReviewerButton({ code, projectId, projectName }: { code: string; projectId?: string | null; projectName?: string | null }) {
+// useReviewerItems：「邀请评审」菜单的条目（按钮和手机详情页 ⋯ 里的子菜单共用，R-510）
+export function useReviewerItems(code: string, projectId?: string | null, projectName?: string | null): MenuItem[] {
   const sessions = useSessions()
   const { askReview } = useActions()
   const list = assignCandidates(sessions.data?.sessions ?? [], projectId).filter((s) => s.role === 'reviewer' && (s.project_id ?? '') === (projectId ?? ''))
@@ -48,6 +49,11 @@ export function ReviewerButton({ code, projectId, projectName }: { code: string;
         },
         { label: t.reviewer.copy, icon: <Copy />, onSelect: async () => void ((await copyText(phrase)) && toast.success(t.common.copied)) },
       ]
+  return items
+}
+
+export function ReviewerButton({ code, projectId, projectName }: { code: string; projectId?: string | null; projectName?: string | null }) {
+  const items = useReviewerItems(code, projectId, projectName)
   return (
     <Menu
       width="w-80"

@@ -156,7 +156,8 @@ export function assignItems(sessions: Session[], projectId: string | null | unde
 }
 
 // AssignButton：需求抽屉底部的“交给…”。
-export function AssignButton({ code, projectId }: { code: string; projectId?: string | null }) {
+// inline：手机详情页并进告警条右端的文字按钮（R-510）
+export function AssignButton({ code, projectId, inline }: { code: string; projectId?: string | null; inline?: boolean }) {
   const sessions = useSessions()
   const pick = useAssign()
   const list = assignCandidates(sessions.data?.sessions ?? [], projectId)
@@ -164,9 +165,15 @@ export function AssignButton({ code, projectId }: { code: string; projectId?: st
     <Menu
       width="w-80"
       trigger={
-        <Button variant="secondary" icon={<Send className="size-4" />} disabled={!list.length}>
-          {t.assign.button}
-        </Button>
+        inline ? (
+          <button disabled={!list.length} className="press tap -my-1 ml-auto shrink-0 rounded-md px-1.5 py-1 font-semibold disabled:opacity-40">
+            {t.assign.button}
+          </button>
+        ) : (
+          <Button variant="secondary" icon={<Send className="size-4" />} disabled={!list.length}>
+            {t.assign.button}
+          </Button>
+        )
       }
       items={targetItems(sessions.data?.sessions ?? [], projectId, (s) => void pick(code, s))}
     />

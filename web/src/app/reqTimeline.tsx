@@ -33,7 +33,8 @@ import { useOpenAsk } from './nav'
 // 每次退回修改开启新的一轮，复杂需求反复几轮也能看清来龙去脉；留言不开新一轮。主助理的验收建议贴着最新证据。
 // 打开抽屉时停在最新那份证据的开头（ReqView 按 data-latest 定位）。
 
-type Entry = { at: string; key: string; round: number; node: ReactNode }
+// cat：手机详情页的页签（R-510）按它分——证据（证据、审查意见、验收建议）和提交，其余都算动态
+type Entry = { at: string; key: string; round: number; node: ReactNode; cat?: 'evidence' | 'commit' }
 
 const dot = {
   base: 'bg-line-strong',
@@ -159,7 +160,8 @@ const Act = ({ children }: { children: ReactNode }) => <span className="text-fg-
 // 早期的记录折叠起来（只留最近几步），证据都收成一行，打开时停在这条决策上。
 const KEEP = 3
 
-export function ReqTimeline({ r, decisions, focus }: { r: Requirement; decisions: Decision[]; focus?: string }) {
+// only：只显示一类（手机详情页的「证据」「提交」页签，R-510）
+export function ReqTimeline({ r, decisions, focus, only }: { r: Requirement; decisions: Decision[]; focus?: string; only?: 'evidence' | 'commits' }) {
   const now = useNow()
   const openAsk = useOpenAsk()
   const [early, setEarly] = useState(false) // 展开了前面折叠的记录
@@ -229,6 +231,7 @@ export function ReqTimeline({ r, decisions, focus }: { r: Requirement; decisions
       at: e.created_at,
       key: e.id,
       round,
+      cat: 'evidence',
       node: (
         <div data-latest={isLatest ? '' : undefined}>
           <Node tone={dot.evidence} now={now}>
@@ -245,6 +248,7 @@ export function ReqTimeline({ r, decisions, focus }: { r: Requirement; decisions
       at: advice.at,
       key: 'advice',
       round: current,
+      cat: 'evidence',
       node: (
         <Node tone={dot.accent} now={now}>
           <Bubble
@@ -268,13 +272,14 @@ export function ReqTimeline({ r, decisions, focus }: { r: Requirement; decisions
   // 纸鸢不改仓库：被回滚时只提示该怎么做
   const commits = commitsQ.data?.commits ?? []
   for (const c of commits) {
-    if (c.source === 'evidence') continue
+    if (c.source === 'evidence' && only !== 'commits') continue // 「提交」页签里全列，证据里附的也算
     const target = c.reverts ? commits.find((x) => x.reverted_by === c.link) : undefined
     const active = !!target && !c.reverted_by
     entries.push({
       at: c.at,
       key: 'commit-' + c.link,
       round: roundOf(c.at),
+      cat: 'commit',
       node: (
         <Node
           tone={c.reverts ? dot.revise : dot.base}
@@ -307,6 +312,7 @@ export function ReqTimeline({ r, decisions, focus }: { r: Requirement; decisions
       at: e.created_at,
       key: e.id,
       round: roundOf(e.created_at),
+      cat: 'evidence',
       node: (
         <Node
           tone={dot.wait}
@@ -756,6 +762,11 @@ export function ReqTimeline({ r, decisions, focus }: { r: Requirement; decisions
     })
   }
   entries.sort((a, b) => a.at.localeCompare(b.at))
+  if (only) {
+    const want = only === 'evidence' ? 'evidence' : 'commit'
+    for (let i = entries.length - 1; i >= 0; i--) if (entries[i].cat !== want) entries.splice(i, 1)
+    if (!entries.length) return <p className="py-8 text-center text-meta text-fg-3">{only === 'evidence' ? t.reqs.tabEmpty.evidence : commitsQ.isPending ? '' : t.reqs.tabEmpty.commits}</p>
+  }
 
   // 竖线画在整列左侧，「第 n 轮」分隔线盖在上面；AnimatePresence 只认直接子元素，这里展开成一维列表。
   const showRounds = revises.length > 0
