@@ -1,9 +1,8 @@
-import { useScope } from '../app/scope'
+import { useScope, useWriteTarget } from '../app/scope'
 import { useMemo } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { usePlans, useProjects, useRequirements, useShare, useShares } from '../api/queries'
 import { editForm, newForm, ShareDetail, ShareEditor, SharesList } from '../app/shares'
-import { loadPref } from '../lib/util'
 import { CardSkeleton, ErrorState } from '../ui/base'
 import type { ShareItem } from '../lib/share'
 
@@ -17,19 +16,17 @@ function NewShare() {
   const reqs = useRequirements()
   const plans = usePlans()
   const projects = useProjects()
-  const scopeProject = useScope().projectId
+  const wt = useWriteTarget()
   const ready = !reqs.isPending && !plans.isPending && !projects.isPending
   const init = useMemo(() => {
     if (!ready) return null
     const from = code ? (kind === 'req' ? reqs.data?.find((r) => r.code === code)?.project_id : plans.data?.find((p) => p.code === code)?.project_id) : undefined
-    const list = (projects.data?.projects ?? []).filter((p) => !p.hidden)
-    // 单项目范围落在该项目；全部 / 工作空间范围默认上次用的项目，编辑器里可改（R-510）
-    const pref = scopeProject ?? loadPref<string>('ks.newreq.project', '')
-    const project = from ?? (list.some((p) => p.id === pref) ? pref : (list[0]?.id ?? ''))
+    // 单项目范围落在该项目；全部 / 工作空间范围默认上次用的项目（须在范围内），不在就留空、编辑器里必须先选（R-510）
+    const project = from ?? wt.defaultId() ?? ''
     // 预选写编号，勾选列表到了以后换成 ID（后端也认编号）
     const items: ShareItem[] = code ? [{ kind, ref: code, auto: true, excluded: false }] : []
     return newForm(project, items)
-  }, [ready, code, kind, reqs.data, plans.data, projects.data, scopeProject])
+  }, [ready, code, kind, reqs.data, plans.data, projects.data, wt])
   if (!init) return <CardSkeleton rows={2} />
   return <ShareEditor init={init} draftKey={`share:new:${code}`} preset={code || undefined} />
 }

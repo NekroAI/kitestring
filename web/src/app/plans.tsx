@@ -6,7 +6,7 @@ import { Ctx } from '../ui/contextMenu'
 import type { Plan, PlanReq, Requirement, Session, Stage } from '../api/client'
 import { usePlans, useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
-import { cx, loadPref, relTime, savePref, useNow } from '../lib/util'
+import { cx, relTime, useNow } from '../lib/util'
 import { type FileRef } from '../ui/attach'
 import { Button, Card, Empty, Textarea, Tip } from '../ui/base'
 import { Menu, Panel, useConfirm, type MenuItem } from '../ui/overlay'
@@ -23,7 +23,7 @@ import { ProjGlyph, RefChip, ReqGlyph, ReqStatus } from '../ui/refmark'
 import { BlockList, ScoreCount } from '../ui/blocks'
 import { done, PendingBar, schedule, Seal, usePending, Verdict } from './verdict'
 import { DraftField, DraftHint, useDraft } from './draft'
-import { useScopedTo } from './scope'
+import { rememberProject, useScopedTo, useWriteTarget } from './scope'
 import { ProjectMark } from './scopeJump'
 
 // 计划（R-43）：需求之上的一层，按顺序分阶段推进、逐阶段验收。
@@ -752,13 +752,14 @@ export function PlanEditor({ open, onClose, plan, defaultProject }: { open: bool
   const { createPlan, updatePlan } = useActions()
   const openPlan = useOpenPlan()
   const [busy, wrap] = useBusy()
+  const wt = useWriteTarget() // 默认项目跟范围走（R-510）：工作空间范围里上次用的不在其中就不预选
   // 草稿（R-202）：新建是 planedit:new，编辑是 planedit:P-3；关掉、刷新后再打开还在，保存成功才清。
   // 编辑时和计划本身一样就不算草稿；底下「恢复原文」回到计划现在的样子
   const base = useMemo<PlanForm>(
     () => ({
       title: plan?.title ?? '',
       goal: plan?.goal ?? '',
-      project: plan ? plan.project_id || '' : defaultProject || loadPref<string>('ks.newreq.project', ''),
+      project: plan ? plan.project_id || '' : defaultProject || wt.defaultId() || '',
       owner: plan?.owner_session ?? '',
       stages: fromPlan(plan),
     }),
@@ -811,7 +812,7 @@ export function PlanEditor({ open, onClose, plan, defaultProject }: { open: bool
       }
       const x = await createPlan({ ...body, start })
       if (!x) return
-      if (project) savePref('ks.newreq.project', project)
+      if (project) rememberProject(project)
       toast.success(start ? t.plan.started(x.code) : t.plan.created(x.code))
       dr.drop()
       onClose()

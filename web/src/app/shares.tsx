@@ -17,7 +17,7 @@ import { useBusy } from './actions'
 import { AskItem, guestAsk, useStaying } from './asks'
 import { useWorkbench } from './inbox'
 import { useOpenAsk } from './nav'
-import { useScopedTo } from './scope'
+import { rememberProject, useScopedTo, useWriteTarget } from './scope'
 
 // 分享（R-281）：所有者这一侧的列表、详情、新建 / 编辑。访客页（/s/<token>）见第 3 段，访客留言见第 4 段。
 
@@ -753,7 +753,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
   const h = useDraft<ShareForm>(draftKey, init, (v) => JSON.stringify(v) !== baseline)
   const f = h.value
   const projects = useProjects()
-  const cand = useShareCandidates(f.project)
+  const cand = useShareCandidates(f.project, !!share || !!f.project)
   const tree = useMemo(() => buildTree((cand.data ?? []) as ShareNode[]), [cand.data])
   const items = useMemo(() => normRefs(tree, f.items), [tree, f.items])
   const r = useMemo(() => resolve(tree, items), [tree, items])
@@ -762,8 +762,11 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
   const [link, setLink] = useState('')
   const [busy, wrap] = useBusy()
   const desktop = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches
-  const projList = (projects.data?.projects ?? []).filter((p) => !p.hidden || p.id === f.project)
+  // 新建时（R-510）：工作空间范围只列其中的项目；全部 / 工作空间范围下没选项目时必须先选
+  const wt = useWriteTarget()
+  const projList = (projects.data?.projects ?? []).filter((p) => (!share && wt.scopeKind === 'workspace' ? wt.candidates.some((c) => c.id === p.id) : !p.hidden) || p.id === f.project)
   const projName = projList.find((p) => p.id === f.project)?.name
+  const needProject = !share && !f.project
 
   const addLink = () => {
     const n = link.trim()
@@ -771,7 +774,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
     h.set({ links: [...f.links, n] })
     setLink('')
   }
-  const missingWhy = !f.name.trim() ? t.share.needName : !r.inc.size ? t.share.needContent : ''
+  const missingWhy = needProject ? t.share.needProject : !f.name.trim() ? t.share.needName : !r.inc.size ? t.share.needContent : ''
   const save = () =>
     wrap(async () => {
       const at = expiryAt(f.exp, f.date)
@@ -783,6 +786,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
               body: { name: f.name.trim(), project_id: f.project || undefined, password: f.password || undefined, expires_at: at?.toISOString(), items: list, links: f.links, allow_download: f.download || undefined },
             }),
           )
+          rememberProject(f.project || undefined)
           h.drop()
           toast.success(t.share.created)
           navigate(to(`shares/${v.id}`), { replace: true })
@@ -824,11 +828,11 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
           <Card className="p-4">
             <div className="mb-2 flex items-center gap-2">
               <h2 className="flex-1 text-xs font-semibold tracking-wide text-fg-3">{t.share.content}</h2>
-              {projList.length > 1 && (
+              {(projList.length > 1 || needProject) && (
                 <Menu
                   trigger={
-                    <Button size="sm" variant="ghost">
-                      {projName ?? t.reqs.allProjects}
+                    <Button size="sm" variant={needProject ? 'soft' : 'ghost'} data-pick-project={needProject ? '' : undefined}>
+                      {projName ?? (needProject ? t.scope.pickProject : t.reqs.allProjects)}
                       <ChevronDown className="size-3.5" />
                     </Button>
                   }
@@ -836,7 +840,9 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
                 />
               )}
             </div>
-            {cand.isPending ? (
+            {needProject ? (
+              <p className="py-3 text-[13px] text-fg-3">{t.share.needProject}</p>
+            ) : cand.isPending ? (
               <div className="grid gap-2 py-2">
                 <Skeleton className="h-8" />
                 <Skeleton className="h-8" />

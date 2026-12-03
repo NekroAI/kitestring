@@ -192,6 +192,7 @@ export const zh = {
     createOk: '创建分享',
     needName: '填写名称后才能保存',
     needContent: '勾选内容后才能保存',
+    needProject: '选择项目后才能保存',
     created: '已创建分享',
     saved: '已保存分享',
     // 待收的访客留言（R-281 第 4 段）：先进待收队列和「待处理」，在审批抽屉里放入或忽略
@@ -894,6 +895,7 @@ export const zh = {
     backAll: '回到全部',
     pickProject: '选择项目',
     jump: '切到该项目',
+    pickProjectHint: '当前范围包含多个项目，先选择所属项目。',
   },
   // 工作空间（R-510）：放几个有关联、要协同开发的项目；一个项目可同时属于多个工作空间。和「通知设置」无关
   spaces: {

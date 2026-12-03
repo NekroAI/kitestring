@@ -7,7 +7,8 @@ import { Md } from '../ui/markdown'
 import { useProjects, useSessions } from '../api/queries'
 import { defaultTarget, targetGroup, targetItems, targetLabel, useAssign } from './assign'
 import { t } from '../i18n'
-import { cx, loadPref, savePref, useDesktop, usePref } from '../lib/util'
+import { cx, useDesktop, usePref } from '../lib/util'
+import { rememberProject, useWriteTarget } from './scope'
 import { Badge, Button, Switch, Textarea, Tip } from '../ui/base'
 import { FullSheet, Menu, Panel, useAskReason, type MenuItem } from '../ui/overlay'
 import { done, schedule, usePendingMap, useReqVerdict } from './verdict'
@@ -289,12 +290,13 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
   const assign = useAssign()
   const openReq = useOpenReq()
   const [busy, wrap] = useBusy()
-  // 项目默认用上次新建时选的（页面已按项目筛选时以筛选为准），连续新建不用每次切
-  const lastProject = () => defaultProject || loadPref<string>('ks.newreq.project', '') || undefined
+  // 项目（R-510）：单项目范围落在该项目；全部 / 工作空间范围默认上次用的（须在范围内），不在就不预选、要明确选；连续新建不用每次切
+  const wt = useWriteTarget()
+  const lastProject = () => defaultProject || wt.defaultId()
   // 默认草稿（R-19）：“仅新建”不会被自动排进会话的待办；“新建并交出”时会改为待开始
   const blank = (): ReqFields => ({ title: '', status: 'draft', priority: 'P2', project_id: lastProject() })
   const all0 = () => sessions.data?.sessions ?? []
-  const lastUsed = loadPref<string>('ks.newreq.project', '')
+  const lastUsed = wt.last
   // 草稿（R-202）：newreq，关掉（含手机下拉、点外面）、刷新后再打开还在，建成功才清。
   // 只有标题、描述、验收标准、贴图算内容；状态、优先级、项目跟着存，没内容时按当次打开的默认
   const s0 = defaultSession ? all0().find((x) => x.key === defaultSession) : undefined
@@ -310,18 +312,27 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
   const all = sessions.data?.sessions ?? []
   const to = target === undefined ? defaultTarget(all, f.project_id) : all.find((s) => s.key === target)
   // 从会话详情里新建：默认交给这个会话、用它所在的项目（R-50）
+  // 多项目范围下明确选了「无项目」（只在全部范围可选）
+  const [noProj, setNoProj] = useState(false)
   useEffect(() => {
     if (open) {
       setTarget(defaultSession)
       setSticky({})
+      setNoProj(false)
     }
   }, [open, defaultProject, defaultSession])
+  // 工作空间范围：草稿里留着的项目不在这个工作空间时清掉，要你重新选（R-510）
+  const outOfSpace = wt.scopeKind === 'workspace' && !defaultSession && !!f.project_id && !wt.candidates.some((p) => p.id === f.project_id) && !!wt.candidates.length
+  useEffect(() => {
+    if (open && outOfSpace && wt.candidates.length) dr.set({ project_id: undefined })
+  }, [open, outOfSpace]) // eslint-disable-line react-hooks/exhaustive-deps
+  const needPick = wt.multi && !defaultSession && !f.project_id && !noProj
   const submit = (send: boolean) =>
     wrap(async () => {
-      if (!f.title.trim()) return
+      if (!f.title.trim() || needPick) return
       const r = await createReq({ ...f, title: f.title.trim(), files: files.map((x) => x.id) })
       if (!r) return
-      savePref('ks.newreq.project', f.project_id ?? '')
+      rememberProject(f.project_id)
       if (to && send) await assign(r.code, to)
       else {
         if (to) await linkReq(r.code, to.key)
@@ -337,6 +348,14 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
     })
   const desktop = useDesktop()
   const proj = projects.data?.projects.find((p) => p.id === f.project_id)
+  // 项目菜单：单项目、全部范围列全部项目和「无项目」；工作空间范围只列其中的项目
+  const pool = wt.scopeKind === 'workspace' ? wt.candidates : (projects.data?.projects ?? []).filter((p) => !p.hidden || p.id === f.project_id)
+  const projectItems = [
+    ...(wt.scopeKind === 'workspace' ? [] : [{ label: t.reqs.noProject, checked: !f.project_id && !needPick, onSelect: () => (setNoProj(true), setF({ ...f, project_id: undefined })) }]),
+    ...[...pool]
+      .sort((a, b) => Number(b.id === lastUsed) - Number(a.id === lastUsed))
+      .map((p) => ({ label: p.name, hint: p.id === lastUsed ? [t.reqs.lastUsed, p.remote].filter(Boolean).join(t.common.sep) : p.remote, checked: p.id === f.project_id, onSelect: () => (setNoProj(false), setF({ ...f, project_id: p.id })) })),
+  ]
   const chip = 'inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-fg-2 transition hover:border-line-strong hover:text-fg active:scale-[0.97]'
   const designToggle = (
               <button aria-pressed={f.kind === 'design'} onClick={() => setF({ ...f, kind: f.kind === 'design' ? 'feature' : 'design' })} className={cx(chip, f.kind === 'design' && 'border-accent/50 bg-accent-soft text-accent hover:text-accent')}>
@@ -392,13 +411,13 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
             <Menu
               align="start"
               trigger={
-                <button className={chip}>
+                <button data-pick-project={needPick ? '' : undefined} className={cx(chip, needPick && 'border-wait/60 bg-wait-soft text-wait hover:text-wait')}>
                   <ProjGlyph />
-                  <span className="truncate">{proj?.name ?? t.reqs.noProject}</span>
+                  <span className="truncate">{proj?.name ?? (needPick ? t.scope.pickProject : t.reqs.noProject)}</span>
                   <ChevronDown className="size-3 opacity-60" />
                 </button>
               }
-              items={[{ label: t.reqs.noProject, checked: !f.project_id, onSelect: () => setF({ ...f, project_id: undefined }) }, ...(projects.data?.projects ?? []).filter((p) => !p.hidden || p.id === f.project_id).sort((a, b) => Number(b.id === lastUsed) - Number(a.id === lastUsed)).map((p) => ({ label: p.name, hint: p.id === lastUsed ? [t.reqs.lastUsed, p.remote].filter(Boolean).join(t.common.sep) : p.remote, checked: p.id === f.project_id, onSelect: () => setF({ ...f, project_id: p.id }) }))]}
+              items={projectItems}
             />
             {designToggle}
           </div>
@@ -454,7 +473,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
               {t.common.cancel}
             </Button>
             <span className="min-w-0 flex-1 truncate text-center text-[15px] font-semibold text-fg">{t.reqs.newTitle}</span>
-            <Button variant="primary" loading={busy} disabled={!f.title.trim()} onClick={() => void submit(true)} icon={to ? <Send className="size-4" /> : <Plus className="size-4" />}>
+            <Button variant="primary" loading={busy} disabled={!f.title.trim() || needPick} onClick={() => void submit(true)} icon={to ? <Send className="size-4" /> : <Plus className="size-4" />}>
               {to ? t.assign.sendShort : t.common.create}
             </Button>
           </>
@@ -467,7 +486,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
           <div className="flex items-center gap-3">
             {moreToggle}
             {to && (
-              <Button size="sm" variant="ghost" className="-mr-2" disabled={!f.title.trim() || busy} onClick={() => void submit(false)}>
+              <Button size="sm" variant="ghost" className="-mr-2" disabled={!f.title.trim() || needPick || busy} onClick={() => void submit(false)}>
                 {t.reqs.createOnly}
               </Button>
             )}
@@ -493,19 +512,19 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession }: {
           {targetRow}
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-xs text-fg-3 max-sm:hidden">
-              <DraftHint h={dr}>{to ? t.reqs.createHintTo : t.reqs.createHint}</DraftHint>
+              <DraftHint h={dr}>{needPick ? t.scope.pickProjectHint : to ? t.reqs.createHintTo : t.reqs.createHint}</DraftHint>
             </span>
             {to ? (
               <>
-                <Button className="ml-auto" disabled={!f.title.trim() || busy} onClick={() => void submit(false)}>
+                <Button className="ml-auto" disabled={!f.title.trim() || needPick || busy} onClick={() => void submit(false)}>
                   {t.reqs.createOnly}
                 </Button>
-                <Button variant="primary" loading={busy} disabled={!f.title.trim()} onClick={() => void submit(true)} icon={<Send className="size-4" />}>
+                <Button variant="primary" loading={busy} disabled={!f.title.trim() || needPick} onClick={() => void submit(true)} icon={<Send className="size-4" />}>
                   {t.assign.createAndSend}
                 </Button>
               </>
             ) : (
-              <Button className="ml-auto" variant="primary" loading={busy} disabled={!f.title.trim()} onClick={() => void submit(false)} icon={<Plus className="size-4" />}>
+              <Button className="ml-auto" variant="primary" loading={busy} disabled={!f.title.trim() || needPick} onClick={() => void submit(false)} icon={<Plus className="size-4" />}>
                 {t.common.create}
               </Button>
             )}

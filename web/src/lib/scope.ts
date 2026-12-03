@@ -197,3 +197,12 @@ export function outsideCount(items: readonly { projectId: string }[], s: Scope, 
   if (s.kind === 'all') return 0
   return items.filter((x) => !inScope(s, x.projectId, members)).length
 }
+
+// ---------- 写操作落到哪个项目 ----------
+
+// writeDefault：新建需求、建分享这类写操作默认落到哪个项目（R-510）。单项目范围就是它；
+// 全部 / 工作空间范围用上次用的，但上次用的必须在候选里（工作空间只含其中的项目，隐藏的项目不算），不在就不预选、要你明确选。
+export function writeDefault(s: Scope, candidates: readonly string[], last: string | null | undefined): string | undefined {
+  if (s.kind === 'project') return s.id
+  return last && candidates.includes(last) ? last : undefined
+}

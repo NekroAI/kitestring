@@ -4,7 +4,8 @@ import type { Project } from '../api/client'
 import { useProjects } from '../api/queries'
 import { useSpaces, type Space } from '../api/workspaces'
 import { t } from '../i18n'
-import { ALL, entryScope, inScope as scopeHas, legacyTarget, parseScope, parseScopeKey, scopedPath, scopeKey, sectionOf, type Scope, type Section } from '../lib/scope'
+import { ALL, entryScope, inScope as scopeHas, legacyTarget, parseScope, parseScopeKey, scopedPath, scopeKey, sectionOf, writeDefault, type Scope, type Section } from '../lib/scope'
+import { loadPref, savePref } from '../lib/util'
 
 // 当前范围（R-510）：从网址前缀解析，作为全局 context。每个标签页各自一个范围：
 // - sessionStorage 记本标签页的范围（停在凭据、设置这类全局页面时，侧栏仍按它显示）；
@@ -133,4 +134,27 @@ export function ScopeEntry() {
   const { pathname, search } = useLocation()
   const fb = entry()
   return <Navigate to={legacyTarget(pathname, search, fb) ?? scopedPath(fb)} replace />
+}
+
+// 写操作（新建需求、建分享）落到哪个项目（R-510）：上次用的项目各处共用一个键。
+const LAST_PROJECT = 'ks.newreq.project'
+export const rememberProject = (id: string | undefined) => savePref(LAST_PROJECT, id ?? '')
+
+// useWriteTarget：候选项目与默认落点。multi = 全部 / 工作空间范围，这时必须明确选项目：
+// 候选只限范围内的项目（工作空间只含其中的项目，隐藏的不列）；默认上次用的，不在候选里就不预选。
+export function useWriteTarget() {
+  const sc = useScope()
+  const projects = useProjects()
+  return useMemo(() => {
+    const candidates = (projects.data?.projects ?? []).filter((p) => !p.hidden && sc.inScope(p.id))
+    const last = loadPref<string>(LAST_PROJECT, '')
+    return {
+      multi: sc.scope.kind !== 'project',
+      scopeKind: sc.scope.kind,
+      candidates,
+      last,
+      // 每次打开表单时取：上次用的可能刚变
+      defaultId: () => writeDefault(sc.scope, candidates.map((p) => p.id), loadPref<string>(LAST_PROJECT, '')),
+    }
+  }, [projects.data, sc])
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ALL, countByProject, entryScope, inScope, legacyTarget, outsideCount, parseScope, parseScopeKey, recentProjects, scopedPath, scopeKey, searchProjects, sectionOf, switchScopePath, type Scope } from './scope.ts'
+import { ALL, countByProject, entryScope, inScope, legacyTarget, outsideCount, parseScope, parseScopeKey, recentProjects, scopedPath, scopeKey, searchProjects, sectionOf, switchScopePath, writeDefault, type Scope } from './scope.ts'
 
 const P = (id: string): Scope => ({ kind: 'project', id })
 const W = (id: string): Scope => ({ kind: 'workspace', id })
@@ -125,4 +125,15 @@ test('待处理按项目计数与范围外计数', () => {
   assert.equal(outsideCount(items, ALL), 0)
   assert.equal(outsideCount(items, P('a')), 2)
   assert.equal(outsideCount(items, W('w'), ['a', 'b']), 1)
+})
+
+test('写操作默认落点：单项目就是它，多项目范围用上次用的且须在候选里', () => {
+  const p: Scope = { kind: 'project', id: 'A' }
+  const w: Scope = { kind: 'workspace', id: 'W' }
+  assert.equal(writeDefault(p, [], 'B'), 'A')
+  assert.equal(writeDefault(ALL, ['A', 'B'], 'B'), 'B')
+  assert.equal(writeDefault(ALL, ['A', 'B'], ''), undefined)
+  assert.equal(writeDefault(w, ['A'], 'B'), undefined) // 上次用的不在工作空间里：不预选
+  assert.equal(writeDefault(w, ['A', 'B'], 'B'), 'B')
+  assert.equal(writeDefault(ALL, ['A'], null), undefined)
 })
