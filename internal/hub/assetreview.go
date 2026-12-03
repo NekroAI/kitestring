@@ -66,11 +66,16 @@ func (h *Hub) registerAssetReviewWeb(api huma.API) {
 		})
 	huma.Register(api, huma.Operation{OperationID: "asset-counts", Method: http.MethodGet, Path: "/api/asset-counts", Tags: tag, Summary: "各状态的素材数（支持按项目 / 工作空间过滤，另附各项目待审数，R-510）"},
 		func(ctx context.Context, in *struct {
+			Project    string `query:"project"`
 			ProjectID  string `query:"project_id"`
 			ProjectIDs string `query:"project_ids"`
 			SpaceID    string `query:"space_id"`
 		}) (*assetCountsOut, error) {
-			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			pid := in.ProjectID
+			if pid == "" {
+				pid = in.Project
+			}
+			pids, restricted, err := h.resolveScopeProjects(ctx, pid, in.ProjectIDs, in.SpaceID)
 			if err != nil {
 				return nil, err
 			}

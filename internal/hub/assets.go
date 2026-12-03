@@ -224,6 +224,7 @@ type AssetListView struct {
 
 type assetListIn struct {
 	Project    string `query:"project" doc:"项目 ID；不写列出全部项目"`
+	ProjectID  string `query:"project_id" doc:"单个项目 ID（同 project，R-510）"`
 	ProjectIDs string `query:"project_ids" doc:"多个项目 ID（逗号分隔，R-510）"`
 	SpaceID    string `query:"space_id" doc:"工作空间 ID（R-510）"`
 	Batch      string `query:"batch"`
@@ -315,7 +316,11 @@ func (h *Hub) registerAssetsWeb(api huma.API) {
 	tag := []string{"assets"}
 	huma.Register(api, huma.Operation{OperationID: "list-assets", Method: http.MethodGet, Path: "/api/assets", Tags: tag, Summary: "资源库素材列表（带最新版本），可按项目、批次、类别、状态、类型筛选"},
 		func(ctx context.Context, in *assetListIn) (*assetListOut, error) {
-			return h.listAssets(ctx, in, in.Project)
+			proj := in.Project
+			if proj == "" {
+				proj = in.ProjectID
+			}
+			return h.listAssets(ctx, in, proj)
 		})
 	huma.Register(api, huma.Operation{OperationID: "get-asset", Method: http.MethodGet, Path: "/api/assets/{ref}", Tags: tag, Summary: "一条素材和它的全部版本（新的在前）"},
 		func(ctx context.Context, in *refPath) (*assetGetOut, error) {

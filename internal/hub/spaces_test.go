@@ -172,9 +172,10 @@ func TestSpacesAPIAndMultiProjectQueries(t *testing.T) {
 
 	// 5. Scopes pending counts (p1: 1 review + 1 waiting_approval = 2; p2: 1 decision = 1; p3: 1 review = 1; total = 4; sp1 = 3)
 	var pendingRes struct {
-		Total    int                   `json:"total"`
-		Projects []ScopePendingProject `json:"projects"`
-		Spaces   []ScopePendingSpace   `json:"spaces"`
+		Total         int                   `json:"total"`
+		AssetsPending int                   `json:"assets_pending"`
+		Projects      []ScopePendingProject `json:"projects"`
+		Spaces        []ScopePendingSpace   `json:"spaces"`
 	}
 	call("GET", "/api/scopes/pending", nil, &pendingRes, 200)
 	if pendingRes.Total != 4 {
@@ -188,7 +189,120 @@ func TestSpacesAPIAndMultiProjectQueries(t *testing.T) {
 		t.Fatalf("space pending mismatch: %+v", spTodo)
 	}
 
-	// 6. Delete empty space
+	// 6. Assets & asset-counts multi-project / project_id alias / space_id / empty space
+	f1, err := st.CreateFile(ctx, "a1.png", "image/png", "sha1", 4, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f2, err := st.CreateFile(ctx, "a2.png", "image/png", "sha2", 4, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PushAssets(ctx, store.NewAssetPush{
+		ProjectID: p1, Submitter: store.AssetSubmitter{Kind: store.SubmitterSession, Ref: "claude:s1"},
+		Batch: "B1", Status: store.AssetPending,
+		Items: []protocol.AssetItem{{Key: "img1", Kind: "image", Category: "ui", File: &protocol.AssetFile{ID: f1.ID, Name: f1.Name, Size: f1.Size}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.PushAssets(ctx, store.NewAssetPush{
+		ProjectID: p3, Submitter: store.AssetSubmitter{Kind: store.SubmitterSession, Ref: "claude:s3"},
+		Batch: "B3", Status: store.AssetPending,
+		Items: []protocol.AssetItem{{Key: "img3", Kind: "image", Category: "ui", File: &protocol.AssetFile{ID: f2.ID, Name: f2.Name, Size: f2.Size}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var assetsRes AssetListView
+	call("GET", "/api/assets?project_id="+p1, nil, &assetsRes, 200)
+	if assetsRes.Total != 1 || len(assetsRes.Assets) != 1 || assetsRes.Assets[0].ProjectID != p1 {
+		t.Fatalf("/api/assets?project_id=p1 expected 1 asset, got %+v", assetsRes)
+	}
+	call("GET", "/api/assets?space_id="+sp1.ID, nil, &assetsRes, 200)
+	if assetsRes.Total != 1 {
+		t.Fatalf("/api/assets?space_id=sp1 expected 1 asset, got %d", assetsRes.Total)
+	}
+	call("GET", "/api/assets?space_id="+spEmpty.ID, nil, &assetsRes, 200)
+	if assetsRes.Total != 0 || len(assetsRes.Assets) != 0 {
+		t.Fatalf("/api/assets?space_id=empty expected 0, got %+v", assetsRes)
+	}
+	call("GET", "/api/assets?project_ids="+p1+","+p3, nil, &assetsRes, 200)
+	if assetsRes.Total != 2 {
+		t.Fatalf("/api/assets?project_ids=p1,p3 expected 2, got %d", assetsRes.Total)
+	}
+	var countsRes struct {
+		Counts    map[string]int `json:"counts"`
+		ByProject map[string]int `json:"by_project"`
+	}
+	call("GET", "/api/asset-counts?project="+p1, nil, &countsRes, 200)
+	if countsRes.Counts[store.AssetPending] != 1 || countsRes.ByProject[p1] != 1 || countsRes.ByProject[p3] != 1 {
+		t.Fatalf("/api/asset-counts?project=p1 unexpected: %+v", countsRes)
+	}
+	call("GET", "/api/asset-counts?space_id="+spEmpty.ID, nil, &countsRes, 200)
+	if countsRes.Counts[store.AssetPending] != 0 {
+		t.Fatalf("/api/asset-counts?space_id=empty expected 0 pending, got %+v", countsRes.Counts)
+	}
+
+	// 7. Other scoped endpoints: sessions, decisions, plans, shares, share-comments, arrangements, grants, morning, activity, usage, comms/pending + invalid space_id 404
+	var sessRes struct {
+		Sessions []store.Session `json:"sessions"`
+	}
+	call("GET", "/api/sessions?space_id="+sp1.ID, nil, &sessRes, 200)
+	if len(sessRes.Sessions) != 2 {
+		t.Fatalf("/api/sessions?space_id=sp1 expected 2, got %d", len(sessRes.Sessions))
+	}
+	call("GET", "/api/sessions?space_id="+spEmpty.ID, nil, &sessRes, 200)
+	if len(sessRes.Sessions) != 0 {
+		t.Fatalf("/api/sessions?space_id=empty expected 0, got %d", len(sessRes.Sessions))
+	}
+	var decRes struct {
+		Decisions []store.Decision `json:"decisions"`
+	}
+	call("GET", "/api/decisions?space_id="+sp1.ID+"&status=pending", nil, &decRes, 200)
+	if len(decRes.Decisions) != 1 || decRes.Decisions[0].ProjectID != p2 {
+		t.Fatalf("/api/decisions?space_id=sp1&status=pending expected 1 decision in p2, got %+v", decRes.Decisions)
+	}
+	call("GET", "/api/decisions?space_id="+sp1.ID, nil, &decRes, 200)
+	if len(decRes.Decisions) != 3 {
+		t.Fatalf("/api/decisions?space_id=sp1 expected 3 records in p1/p2, got %d", len(decRes.Decisions))
+	}
+	if _, err := st.CreatePlan(ctx, store.Plan{ProjectID: p1, Title: "计划1"}, []store.StageInput{{Title: "阶段1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreatePlan(ctx, store.Plan{ProjectID: p3, Title: "计划3"}, []store.StageInput{{Title: "阶段1"}}); err != nil {
+		t.Fatal(err)
+	}
+	var plansRes struct {
+		Plans []store.Plan `json:"plans"`
+	}
+	call("GET", "/api/plans?space_id="+sp1.ID, nil, &plansRes, 200)
+	if len(plansRes.Plans) != 1 || plansRes.Plans[0].ProjectID != p1 {
+		t.Fatalf("/api/plans?space_id=sp1 expected 1 plan, got %+v", plansRes.Plans)
+	}
+	if _, err := st.CreateShare(ctx, store.Share{ProjectID: p1, Name: "分享1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateShare(ctx, store.Share{ProjectID: p3, Name: "分享3"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var sharesRes struct {
+		Shares []ShareView `json:"shares"`
+	}
+	call("GET", "/api/shares?space_id="+sp1.ID, nil, &sharesRes, 200)
+	if len(sharesRes.Shares) != 1 {
+		t.Fatalf("/api/shares?space_id=sp1 expected 1 share, got %d", len(sharesRes.Shares))
+	}
+	call("GET", "/api/share-comments?space_id="+sp1.ID, nil, nil, 200)
+	call("GET", "/api/arrangements?space_id="+sp1.ID, nil, nil, 200)
+	call("GET", "/api/grants?space_id="+sp1.ID, nil, nil, 200)
+	call("GET", "/api/morning?space_id="+sp1.ID, nil, nil, 200)
+	call("GET", "/api/activity?space_id="+sp1.ID, nil, nil, 200)
+	call("GET", "/api/comms/pending?space_id="+sp1.ID, nil, nil, 200)
+	call("GET", "/api/usage?space_id="+sp1.ID, nil, nil, 200)
+	call("GET", "/api/usage?space_id="+spEmpty.ID, nil, nil, 200)
+	call("GET", "/api/usage/drilldown?dim=project&key="+p1+"&space_id="+sp1.ID, nil, nil, 200)
+	call("GET", "/api/requirements?space_id=nonexistent-space", nil, nil, 404)
+
+	// 8. Delete empty space
 	call("DELETE", "/api/spaces/"+spEmpty.ID, nil, nil, 200)
 	var listRes struct {
 		Spaces []store.Space `json:"spaces"`

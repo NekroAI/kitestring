@@ -19750,6 +19750,16 @@
             }
           },
           {
+            "description": "单个项目 ID（同 project，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "description": "单个项目 ID（同 project，R-510）",
+              "type": "string"
+            }
+          },
+          {
             "description": "多个项目 ID（逗号分隔，R-510）",
             "explode": false,
             "in": "query",
@@ -19935,6 +19945,16 @@
             "name": "project",
             "schema": {
               "description": "项目 ID；不写列出全部项目",
+              "type": "string"
+            }
+          },
+          {
+            "description": "单个项目 ID（同 project，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "description": "单个项目 ID（同 project，R-510）",
               "type": "string"
             }
           },
@@ -23367,6 +23387,14 @@
           {
             "explode": false,
             "in": "query",
+            "name": "project",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
             "name": "project_id",
             "schema": {
               "type": "string"
@@ -23510,6 +23538,16 @@
             "name": "project",
             "schema": {
               "description": "项目 ID；不写列出全部项目",
+              "type": "string"
+            }
+          },
+          {
+            "description": "单个项目 ID（同 project，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "description": "单个项目 ID（同 project，R-510）",
               "type": "string"
             }
           },
