@@ -9,6 +9,7 @@ import { OutboxProvider } from './app/outbox'
 import { setSettle, UndoDock } from './app/verdict'
 import { waitIdle } from './lib/settle'
 import { initTheme } from './lib/theme'
+import { installKeyboardFlag } from './lib/keyboard'
 import { registerSW } from './lib/push'
 import { accelReady, installAccel } from './lib/accel'
 import { ConfirmProvider } from './ui/overlay'
@@ -18,6 +19,8 @@ import App from './App'
 import './index.css'
 
 initTheme()
+// 屏幕键盘弹起时标 data-keyboard，手机上收起底部导航（R-510）
+installKeyboardFlag()
 registerSW()
 // 加速地址（R-369）：加载失败逐个回主地址
 installAccel()

@@ -171,6 +171,16 @@
     --nav-gap: max(8px, calc(var(--safe-b) - 8px));
   }
 }
+/* 打字时键盘占了底部导航的位置（R-510，lib/keyboard.ts）：胶囊和渐隐收起，内容区不再给它留白 */
+@media (max-width: 1023.98px) {
+  html[data-keyboard] {
+    --nav-h: 0px;
+    --nav-gap: 0px;
+  }
+  html[data-keyboard] [data-tabbar] {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-1: 0ms;

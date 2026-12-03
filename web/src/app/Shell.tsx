@@ -9,7 +9,7 @@ import { cx, relTime, useNow, usePref } from '../lib/util'
 import { Tip } from '../ui/base'
 import { useWorkbench } from './inbox'
 import { useTodo } from './desk'
-import { usePanelParams } from './nav'
+import { useHistoryLog, usePanelParams } from './nav'
 import { AwayBar } from './brief'
 import { planState, PlanPanel } from './plans'
 import { ApprovalPanel } from './approval'
@@ -208,8 +208,14 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
   const at = cells.findIndex((c) => c.active)
   return (
     <>
-      <div aria-hidden className="pointer-events-none fixed inset-x-0 bottom-0 z-20 h-[calc(var(--chrome-bottom)+48px)] bg-linear-to-t from-bg from-30% to-transparent lg:hidden" />
-      <nav aria-label={t.nav.scoped} className="glass fixed right-[calc(12px+var(--safe-r))] bottom-(--nav-gap) left-[calc(12px+var(--safe-l))] z-30 h-(--nav-h) rounded-full shadow-sh3 lg:hidden">
+      {/* 渐隐照搬 nekro-nxt 的做法：胶囊下半段近乎不透明，往上淡到透明，文字滑到栏下不和标签叠在一起 */}
+      <div
+        aria-hidden
+        data-tabbar=""
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-20 h-[calc(var(--chrome-bottom)+40px)] lg:hidden"
+        style={{ background: 'linear-gradient(to top, color-mix(in srgb, var(--bg) 88%, transparent) var(--nav-gap), color-mix(in srgb, var(--bg) 50%, transparent) calc(var(--nav-gap) + 36px), transparent)' }}
+      />
+      <nav aria-label={t.nav.scoped} data-tabbar="" className="glass fixed right-[calc(12px+var(--safe-r))] bottom-(--nav-gap) left-[calc(12px+var(--safe-l))] z-30 h-(--nav-h) rounded-full shadow-sh3 lg:hidden">
         <div className="relative mx-auto grid h-full max-w-md grid-cols-5 p-1">
           {at >= 0 && (
             <span
@@ -324,6 +330,7 @@ function ShellBody() {
         ? ((sp?.projects ?? []).find((x) => x.project_id === cur.id)?.assets_pending ?? 0)
         : ((sp?.spaces ?? []).find((x) => x.space_id === cur.id)?.assets_pending ?? 0)
   const counts: Counts = { todo, unsent, guests: wb.guests.filter((g) => sc.inScope(g.project_id)).length, assets }
+  useHistoryLog() // 手机全屏详情页的返回要知道上一条历史记录（R-510）
   const { session, req, plan, ask, dec, close } = usePanelParams()
   // 在等你的计划（待批准、待阶段验收）一律在审批抽屉里处理（R-177）：?plan= 打开它时落到审批抽屉
   const plans = usePlans()
