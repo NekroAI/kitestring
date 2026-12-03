@@ -16,11 +16,13 @@ import { Linkify } from '../ui/refmark'
 import { laneStore, money, onLaneData, useLaneSnap, useWarmFlag } from './laneFeed'
 import { useToolFeed } from './liveFeed'
 import { useSessionMenu } from './menus'
-import { useOpenSession } from './nav'
+import { useOpenAsk, useOpenSession } from './nav'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
 import { bgCount, liveTasks, taskName, type BgTask } from './tasks'
 import { CtxBadge, IdleTag, KeepOnlineTag, OfflineTag, RelayExemptTag } from './compact'
 import { reducedMotion } from './verdict'
+import type { Ask } from './asks'
+import { pendSummary } from '../lib/pendbar'
 
 // 工作台的会话泳道（R-170，D-228 原型）：每个会话一条——左边工具图标（Claude / Codex，R-187）、标题、身份（D-177 描边胶囊 + 在线点）、
 // 状态标（灯与状态字合一，带已运行时长）；中间是时间线（R-205：4 档分度值，每格调用次数柱 + 长命令细带 + 待命虚线，右边是现在）；
@@ -651,13 +653,14 @@ export function LaneAxis({ zoom, mode, now }: { zoom: Zoom; mode: LaneMode; now:
 
 // ---------- 状态 ----------
 
-// laneTone：泳道的状态（决定高低、颜色和状态标）。等你：在问你 / 等授权，或有事项在「要你处理」里而它没在跑。
-// 只认明确记录（R-239）：waiting 来自「要你处理」的条目（决策、验收、授权、提问工具），对话里的问句不算。
-export function laneTone(s: Session, waiting: boolean): Tone {
+// laneTone：泳道的状态（决定高低、颜色和状态标），只看会话自己的状态。等你：会话在等授权 / 用提问工具在问你。
+// 归它的「待处理」事项不再把状态标改成「待处理」（R-480，D-6628 做法一：紧贴需求标题时会被读成需求状态），
+// 单独放在卡片底部一条（PendBar）。
+export function laneTone(s: Session): Tone {
   const ds = displayState(s)
   if (ds === 'running') return 'run'
   if (ds === 'background') return 'bg'
-  if (ds === 'waiting_approval' || ds === 'waiting_answer' || waiting) return 'you'
+  if (ds === 'waiting_approval' || ds === 'waiting_answer') return 'you'
   if (ds === 'parked') return 'park'
   return 'idle'
 }
@@ -694,7 +697,7 @@ function Lamp({ tone, k }: { tone: Tone; k: string }) {
 function stateLabel(s: Session, tone: Tone, now: number) {
   const ds = displayState(s)
   if (tone === 'run' || tone === 'bg') return { word: tone === 'run' ? t.state.running : t.desk.lane.bg, el: shortDuration(s.state_since, now) }
-  if (tone === 'you') return { word: ds === 'waiting_approval' ? t.state.waiting_approval : t.desk.lane.you, el: '' }
+  if (tone === 'you') return { word: ds === 'waiting_approval' ? t.state.waiting_approval : t.state.waiting_answer, el: '' }
   // 待命且子任务在跑：写「待命 · 后台 N 个任务」，和会话卡的状态胶囊一致（R-479）
   if (tone === 'park') return { word: bgCount(s) ? `${t.state.parked}${t.common.sep}${t.session.bgTasks(bgCount(s))}` : t.desk.lane.parked(duration(s.state_since, now)), el: '' }
   if (ds === 'lost') return { word: t.state.lost, el: '' }
@@ -725,13 +728,46 @@ export function lastWords(s: Session) {
 }
 
 // youLine：等你的会话在等什么——写「要你处理」里那条明确记录本身（you，由工作台按条目给出，R-239）；
-// 没给时按会话自己的等待类型（等授权 / 提问工具），都没有写一句「有事在要你处理里等你」。不从对话或模型摘要里猜。
+// 没给时按会话自己的等待类型（等授权 / 提问工具）。不从对话或模型摘要里猜。
 function youLine(s: Session, you?: string) {
   if (you) return you
   const ds = displayState(s)
   if (ds === 'waiting_approval') return t.desk.lane.approve(s.state_detail)
-  if (ds === 'waiting_answer') return splitTool(s.state_detail)[1] || t.session.asking
-  return t.desk.lane.youHint
+  return splitTool(s.state_detail)[1] || t.session.asking
+}
+
+// PendBar：卡片底部一条「待处理 5 项 · 未开始 5 · R-472、R-473…  查看」（R-480，D-6628 做法一），
+// 和上面的会话状态标、手上的需求分开，一眼看出是哪类事在等你。点「查看」打开第一项。
+// 窄处（手机）不列编号，只写共几项和按类型的件数。
+export const pendBarH = 30
+function PendBar({ asks, phone }: { asks: Ask[]; phone: boolean }) {
+  const openAsk = useOpenAsk()
+  const sum = pendSummary(asks)
+  const go = (e: React.SyntheticEvent) => {
+    e.stopPropagation()
+    openAsk(asks[0].key)
+  }
+  return (
+    <div data-pend-bar className={cx('flex min-w-0 items-center gap-2 border-t border-reply/20 bg-reply-soft/60 px-3.5 text-[12px]', phone ? 'py-2' : 'h-[30px]')}>
+      <span className="flex shrink-0 items-center gap-1.5 font-semibold text-reply">
+        <i className="size-1.5 rounded-full bg-reply" />
+        {t.desk.lane.pend(sum.n)}
+      </span>
+      {sum.kinds.map((k) => (
+        <span key={k.kind} className="shrink-0 rounded bg-wait-soft px-1.5 text-[11px] leading-[18px] text-wait tabular">
+          {t.ask.kind[k.kind] ?? k.kind} {k.n}
+        </span>
+      ))}
+      {!phone && sum.codes.length > 0 && (
+        <Tip truncated content={sum.codes.join('、')}>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-fg-3">{sum.codes.join('、')}</span>
+        </Tip>
+      )}
+      <button type="button" onClick={go} onKeyDown={(e) => e.stopPropagation()} className="ml-auto shrink-0 cursor-pointer text-reply hover:underline">
+        {t.desk.view}
+      </button>
+    </div>
+  )
 }
 
 // ---------- 当前动作 ----------
@@ -1000,15 +1036,17 @@ function SubLane({ row, k, now, mode, last }: { row: SubRow; k: string; now: num
 // laneHeight：泳道按内容给高度（R-170 返工）：在跑的高（动作流 4 行 + 子泳道），等你的适中，待命 / 空闲也有两三行信息；
 // 都是固定值，不随屏幕拉伸，空出来的地方留给下面「最近结束」的会话。
 // 窄一些（没有右侧动作列）时，token 标签（R-206）在左边多占一行。
-export function laneHeight(tone: Tone, tasks: number, mode: LaneMode, tokLine = false) {
+// 底部有「待处理」条（R-480）时加一条的高度。
+export function laneHeight(tone: Tone, tasks: number, mode: LaneMode, tokLine = false, pend = false) {
   const live = tone === 'run' || tone === 'bg'
   const base = live ? (mode === 'full' ? 108 : 100) : tone === 'you' ? 92 : mode === 'full' ? 74 : 80
-  return base + (tasks ? tasks * 24 + 6 : 0) + (tokLine && (mode === 'mid' || mode === 'narrow') ? 16 : 0)
+  return base + (tasks ? tasks * 24 + 6 : 0) + (tokLine && (mode === 'mid' || mode === 'narrow') ? 16 : 0) + (pend ? pendBarH : 0)
 }
 
-export type LaneProps = { s: Session; tone: Tone; now: number; mode: LaneMode; zoom: Zoom; still?: boolean; you?: string }
+// you：等你的会话在等什么（第一条明确记录）；pend：归它的「待处理」事项，会话自己没在等你时放在卡片底部一条（R-480）。
+export type LaneProps = { s: Session; tone: Tone; now: number; mode: LaneMode; zoom: Zoom; still?: boolean; you?: string; pend?: Ask[] }
 
-export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you }: LaneProps) {
+export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, pend }: LaneProps) {
   useFeedTicks(s)
   const open = useOpenSession()
   const menu = useSessionMenu()
@@ -1020,7 +1058,8 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you }:
   const phone = mode === 'phone'
   const tokLabel = useTokLabel(s.key, zoom, now)
   // 高度按内容给：子任务增减、状态变化时用同一套弹簧长高 / 收矮（R-216），首次出现不播
-  const height = phone ? undefined : laneHeight(tone, tasks.length, mode, !!tokLabel)
+  const bar = tone !== 'you' && !!pend?.length
+  const height = phone ? undefined : laneHeight(tone, tasks.length, mode, !!tokLabel, bar)
   const words = quiet ? lastWords(s) : ''
   // 此刻在做什么（R-416）：会话有名字时，模型标题退到第二行；手上有需求、在跑时那里已有更具体的内容
   const nowLine = sessionNow(s) ? t.session.now(sessionNow(s)) : ''
@@ -1101,9 +1140,9 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you }:
           data-spot-key={s.key}
           className={cx(
             'grid w-full min-w-0 cursor-pointer overflow-hidden rounded-[14px] text-left transition-[background,box-shadow,opacity,filter] duration-200',
-            'grid-rows-[minmax(0,1fr)_auto]',
+            bar ? 'grid-rows-[minmax(0,1fr)_auto_auto]' : 'grid-rows-[minmax(0,1fr)_auto]',
             quiet ? 'bg-surface/55 ring-1 ring-line ring-inset hover:bg-surface' : 'bg-surface shadow-card hover:bg-hover/40',
-            tone === 'you' && 'ring-1 ring-reply/30 ring-inset',
+            (tone === 'you' || bar) && 'ring-1 ring-reply/30 ring-inset',
           )}
         >
           <div className={cx('grid min-h-0 min-w-0', cols[mode])}>
@@ -1132,6 +1171,7 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you }:
               ))}
             </AnimatePresence>
           </div>
+          {bar && <PendBar asks={pend} phone={phone} />}
         </div>
       </Ctx>
     </motion.div>

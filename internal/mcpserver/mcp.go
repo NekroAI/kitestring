@@ -330,7 +330,7 @@ type decisionWithdrawIn struct {
 }
 
 type decisionIn struct {
-	Question          string           `json:"question" jsonschema:"一句话说清主题（≤60 字，脱离对话可读懂）；同话题多个拍板点用 points 打包"`
+	Question          string           `json:"question" jsonschema:"一句话说清主题（≤60 字，脱离对话可读懂，不以 requirement 的需求编号开头）；同话题多个拍板点用 points 打包"`
 	Context           string           `json:"context,omitempty" jsonschema:"说明（≤400 字，按「结论 / 依据 / 细节」写，待拍板点放 points）"`
 	Options           []string         `json:"options,omitempty" jsonschema:"候选选项"`
 	OptionImages      []string         `json:"option_images,omitempty" jsonschema:"与 options 一一对应的效果图路径（无则空串）；单项多图用 option_image_sets"`
@@ -702,7 +702,7 @@ func (t *tools) register(s *mcp.Server) {
 			}
 			return text(fmt.Sprintf("%s 的证据 %s 已作废（还有效的证据 %d 条）", out.Code, in.Evidence, out.evidenceCount())), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "decision_raise", Description: "向用户提决策（仅限要用户答复的事，联系 PM 用 team_tell）。标题一句话脱离对话可读懂，带 requirement；同话题多个拍板点优先用 points 打包（配 desc、2～6 选项或 approval: true，可混排），不连发多条；多需求对比用 table 块；涉硬规则标 hard 类别（主助理永不代答）。需用户回答才能推进的先提决策再挂 ks wait。\n" + blocksShortGuide + "详规见 ks help decision detail。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "decision_raise", Description: "向用户提决策（仅限要用户答复的事，联系 PM 用 team_tell）。标题一句话脱离对话可读懂、不以所挂需求的编号开头，带 requirement；同话题多个拍板点优先用 points 打包（配 desc、2～6 选项或 approval: true，可混排），不连发多条；多需求对比用 table 块；涉硬规则标 hard 类别（主助理永不代答）。需用户回答才能推进的先提决策再挂 ks wait。\n" + blocksShortGuide + "详规见 ks help decision detail。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in decisionIn) (*mcp.CallToolResult, any, error) {
 			body := map[string]any{"question": in.Question, "context": in.Context, "options": in.Options, "recommendation": in.Recommendation, "requirement": in.Requirement, "risk": in.Risk, "hard": in.Hard, "from_decision": in.FromDecision, "session_key": t.sessionKey(ctx, req)}
 			dropEmpty(body)

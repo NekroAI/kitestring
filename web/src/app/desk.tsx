@@ -7,7 +7,7 @@ import { t } from '../i18n'
 import type { Scene } from '../i18n/zh'
 import { cx, loadPref, relTime, savePref } from '../lib/util'
 import { Skeleton, Tip } from '../ui/base'
-import { Item, List, useSettled } from '../ui/motion'
+import { useSettled } from '../ui/motion'
 import { spring } from '../ui/gesture'
 import { displayState } from '../ui/marks'
 import { Linkify, PlanGlyph, shortTitle, useOpenRef } from '../ui/refmark'
@@ -21,7 +21,8 @@ import { usePendingMap } from './verdict'
 import { approvedOf, titleOf } from '../lib/waiting'
 
 // 工作台的周边部件（R-113 → R-147 → R-170）：顶部唯一的简报位（离开期间小结 / PM 简报，背后一条随活跃度起伏的风）、
-// 窄窗的计划胶囊、右栏「风向」（进行中的计划、最近动态串成一条竖线、队伍固定在底部）、左栏底部「刚处理」。
+// 窄窗的计划胶囊、右栏「风向」（进行中的计划、最近动态串成一条竖线、队伍固定在底部）。
+// 左栏底部原有「刚处理」，与「风向 · 只看我的」列同一批事，R-480 去掉。
 // 会话泳道见 app/lanes.tsx，版面见 pages/Workbench.tsx。
 
 type WB = ReturnType<typeof useWorkbench>
@@ -251,12 +252,12 @@ export function TeamRail({ groups, className }: { groups: ProjectGroup[]; classN
   )
 }
 
-// ---------- 刚处理 ----------
+// ---------- 今天处理了几项 ----------
 
 type Handled = { at: string; act: 'pass' | 'back' | 'answer'; scene: Scene; text: string }
 const handledTTL = 24 * 3600e3
 
-// useHandled：你最近做过的判断（通过 / 退回、批准 / 拒绝、回答，按场景取词），左栏底部的「刚处理」。代答的不算。
+// useHandled：你最近做过的判断（通过 / 退回、批准 / 拒绝、回答，按场景取词），「一切正常」概况里数今天处理了几项。代答的不算。
 export function useHandled(now: number, limit = 4): Handled[] {
   const reqs = useRequirements()
   const decisions = useDecisions()
@@ -280,7 +281,7 @@ export function useHandled(now: number, limit = 4): Handled[] {
     // 阶段验收：你通过一个阶段时，后面需求早已逐条验收完的阶段会一并自动通过（D-60），计划随之完成——这是你的一次判断，
     // 只记一条，写你验收的那个阶段（R-211：P-2 曾因此出现两条一样的「通过 会话身份与工人池」）
     for (const x of plans.data ?? []) for (const st of x.stages) if (st.passed_at && !passedWith(x, st)) out.push({ at: st.passed_at, act: 'pass', scene: 'accept', text: `${x.title} · ${t.ref.stage(st.seq)}` })
-    // 撤销期刚结束、服务端还没刷新到的判断：本地先记一条，「刚处理」和离开「要你处理」同一刻到位（R-230）；
+    // 撤销期刚结束、服务端还没刷新到的判断：本地先记一条，计数和离开「要你处理」同一刻到位（R-230）；
     // 服务端的记录到了就由它接手（同一句话同一个键，不闪）。提交失败时调度器放掉这件事，这一条随之消失。
     for (const e of local) {
       if (e.act === 'move' || e.phase === 'wait') continue
@@ -313,28 +314,4 @@ export function useHandled(now: number, limit = 4): Handled[] {
     // now 只用来过滤 24 小时，按分钟变化即可
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reqs.data, decisions.data, plans.data, limit, Math.floor(now / 60000), localSig])
-}
-
-const actTone: Record<string, string> = { pass: 'text-run', answer: 'text-accent', back: 'text-seal' }
-
-export function HandledLog({ now, className }: { now: number; className?: string }) {
-  const list = useHandled(now)
-  const still = !useSettled(list.length > 0)
-  if (!list.length) return null
-  return (
-    <div className={cx('grid gap-1.5 border-t border-dashed border-line-strong pt-2.5', className)}>
-      <h5 className="text-[11.5px] font-semibold tracking-wider text-fg-3">{t.desk.handled}</h5>
-      <List space={6}>
-        {list.map((x) => (
-          <Item key={`${x.act}|${x.text}`} space={6} layout fluid still={still}>
-            <div className="flex min-w-0 items-baseline gap-2 text-[12.5px] text-fg-2">
-              <span className={cx('shrink-0 text-[11px]', actTone[x.act])}>{x.act === 'answer' ? t.verdict.pass('answer') : x.act === 'pass' ? t.verdict.pass(x.scene) : t.verdict.back(x.scene)}</span>
-              <span className="min-w-0 flex-1 truncate">{x.text}</span>
-              <span className="shrink-0 text-[11px] text-fg-3 tabular">{relTime(x.at, now)}</span>
-            </div>
-          </Item>
-        ))}
-      </List>
-    </div>
-  )
 }

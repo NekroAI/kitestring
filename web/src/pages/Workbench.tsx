@@ -17,7 +17,7 @@ import { SessionRow } from '../app/thread'
 import { AskItem, askLine, useAsks, useOpenAsk, useStaying, type Ask } from '../app/asks'
 import { BriefStrip } from '../app/brief'
 import { ArrangeStrip } from '../app/arrange'
-import { HandledLog, PlanChips, PlansRail, RecentRail, TeamRail, useHandled } from '../app/desk'
+import { PlanChips, PlansRail, RecentRail, TeamRail, useHandled } from '../app/desk'
 import { EndedLane, Lane, LaneAxis, laneTone, setLaneZoom, setOffline, ZoomSwitch, type LaneMode, type Tone } from '../app/lanes'
 import { ensureZoom, laneStore, prefetchLanes, useLaneHolds, useLanePrices, useLaneSnap } from '../app/laneFeed'
 import { coarse, makeAxis, ZOOMS, type SessionMeta, type Zoom } from '../lib/lanedata'
@@ -28,7 +28,7 @@ import { Collapse, Item, List, useSettled } from '../ui/motion'
 import { SpotStyle, useSpotlight } from '../app/spotlight'
 
 // 工作台（R-170，D-228 原型；R-170 返工按真实运行截图改）：一屏驾驶舱，整页不滚动，各栏在区域内滚动。
-//   左「要你处理」：只放固定高度的条目（R-177），点开右侧的审批抽屉处理，底部「刚处理」；没有待办时放「一切正常」概况，栏宽不变（R-211）。
+//   左「要你处理」：只放固定高度的条目（R-177），点开右侧的审批抽屉处理；没有待办时放「一切正常」概况，栏宽不变（R-211）。
 //   中「会话」泳道（app/lanes.tsx）：按内容给高度、不拉伸，下面接着最近结束的会话；多个项目同时有活跃会话时按项目分组；
 //   右「风向」：进行中的计划、最近动态（一条竖线）、队伍固定在底部。
 // 按容器宽度排版（R-133）；不做等比放大，字号与留白和其它页面同一比例；超宽屏多出来的宽度按内容分给各列。
@@ -42,7 +42,7 @@ const projectHref = (key: string) => (key && !key.startsWith('cwd:') && key !== 
 
 // ---------- 数据 ----------
 
-type LaneRow = { s: Session; pk: string; name: string; tone: Tone; you?: string }
+type LaneRow = { s: Session; pk: string; name: string; tone: Tone; you?: string; pend?: Ask[] }
 type Group = { pk: string; name: string; rows: LaneRow[]; done: SessionMeta[] }
 
 const toneRank: Record<Tone, number> = { you: 0, run: 1, bg: 2, park: 3, idle: 4, sub: 9 }
@@ -78,15 +78,21 @@ function useDesk(wb: ReturnType<typeof useWorkbench>, asks: Ask[], k: string, no
       if (seen.has(s.key) || !match(s, k)) return
       seen.add(s.key)
       if (s.state === 'ended' || displayState(s) === 'done') ended.push(s)
-      else lanes.push({ s, pk, name, tone: laneTone(s, mine.has(s.key)), you: youOf(s.key) })
+      else lanes.push({ s, pk, name, tone: laneTone(s), you: youOf(s.key), pend: mine.get(s.key) })
     }
     for (const g of wb.projects) {
       for (const th of g.threads) if (th.s) place(th.s, g.key, g.name)
       for (const s of g.active) place(s, g.key, g.name)
       for (const s of g.ended) place(s, g.key, g.name)
     }
-    // 泳道按状态排：等你 → 在跑 → 后台 → 待命 → 空闲；同状态 PM 在前，再按最近活跃
-    lanes.sort((a, b) => toneRank[a.tone] - toneRank[b.tone] || Number(b.s.role === 'pm') - Number(a.s.role === 'pm') || b.s.last_active_at.localeCompare(a.s.last_active_at))
+    // 泳道按状态排：等你 → 在跑 → 后台 → 待命 → 空闲；同状态有「待处理」事项的在前（R-480），再 PM 在前，再按最近活跃
+    lanes.sort(
+      (a, b) =>
+        toneRank[a.tone] - toneRank[b.tone] ||
+        Number(!!b.pend?.length) - Number(!!a.pend?.length) ||
+        Number(b.s.role === 'pm') - Number(a.s.role === 'pm') ||
+        b.s.last_active_at.localeCompare(a.s.last_active_at),
+    )
     // 多个项目同时有活跃会话时按项目分组（顾问意见）：组按最急的泳道排，组内仍按状态排
     const groups = new Map<string, Group>()
     for (const r of lanes) {
@@ -379,7 +385,6 @@ export default function WorkbenchPage() {
           <AllClear run={run} park={park} now={now} />
         )}
       </motion.div>
-      <HandledLog now={now} className="shrink-0" />
     </section>
   )
 
@@ -408,7 +413,7 @@ export default function WorkbenchPage() {
       ),
       ...g.rows.map((r) => (
         <Item key={r.s.key} space={8} layout fluid still={still}>
-          <Lane s={r.s} tone={r.tone} now={now} mode={mode} zoom={zoom} still={still} you={r.you} />
+          <Lane s={r.s} tone={r.tone} now={now} mode={mode} zoom={zoom} still={still} you={r.you} pend={r.pend} />
         </Item>
       )),
       ...g.done.map((m) => (

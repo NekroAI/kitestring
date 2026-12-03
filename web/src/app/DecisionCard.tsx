@@ -32,7 +32,7 @@ import { PendingBar, Seal, usePending, Verdict, verdictKey } from './verdict'
 import { requestLeft } from './asks'
 import { isStatusReq, StatusReqNote, VoidedNote } from './statusReq'
 import { Who } from './who'
-import { approvedOf, recOf, titleOf } from '../lib/waiting'
+import { approvedOf, bareQuestion, recOf, titleOf } from '../lib/waiting'
 
 // 推荐内容与某个选项一致时，返回该选项序号。
 
@@ -273,7 +273,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
         <HoldNote code={d.code} />
         <div>
           <h3 className="font-display text-base leading-snug font-semibold text-fg sm:text-[17px]">{title}</h3>
-          {titleOf(d) !== d.question && <p className="mt-1 text-sm leading-relaxed text-fg-2">{d.question}</p>}
+          {titleOf(d) !== bareQuestion(d) && <p className="mt-1 text-sm leading-relaxed text-fg-2">{d.question}</p>}
         </div>
         {isStatusReq(d) ? <StatusReqNote d={d} /> : d.request_kind && <RequestNote d={d} now={now} />}
         {isStatusReq(d) ? null : d.summary?.length ? (
@@ -636,7 +636,7 @@ export function DecisionRow({ d }: { d: Decision }) {
       </button>
       {open && (
         <div className="rise space-y-3 px-3.5 pb-3.5 sm:pl-[60px]">
-          {titleOf(d) !== d.question && <p className="text-sm text-fg-2">{d.question}</p>}
+          {titleOf(d) !== bareQuestion(d) && <p className="text-sm text-fg-2">{d.question}</p>}
           {d.context && <Context text={d.context} />}
           <BlockList blocks={d.blocks} />
           {!!d.points?.length && <DecisionOutcome d={d} />}
@@ -712,7 +712,7 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
         <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">
           <Linkify text={titleOf(d)} />
         </h3>
-        {titleOf(d) !== d.question && (
+        {titleOf(d) !== bareQuestion(d) && (
           <p className="text-sm leading-relaxed break-words text-fg-2">
             <Linkify text={d.question} />
           </p>

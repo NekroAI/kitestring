@@ -34,11 +34,27 @@ export function verdictOf(scene: string, act: string): 'approved' | 'rejected' |
   return undefined
 }
 
+// bareQuestion：去掉问题开头与已关联需求重复的编号（如关联 R-478 时的「R-478：」「【R-478】」），R-480。
+// 工作台各处的决策印记取标题前半句，编号开头时印记只剩「R-478」、像一条需求；需求另有自己的印记，不必重复。
+export function bareQuestion(d: { question: string; requirement_code?: string }): string {
+  return stripReqPrefix(d.question, d.requirement_code)
+}
+
+// stripReqPrefix：编号后要跟冒号、破折号等分隔符或空格（或编号包在括号里），「R-478、R-479 两条…」这类并列的不动；去掉后为空也不动。
+function stripReqPrefix(s: string, code?: string): string {
+  if (!code || !/^[A-Z]+-\d+$/.test(code)) return s
+  const re = new RegExp(`^\\s*(?:[【\\[(（]\\s*${code}\\s*[】\\])）]\\s*[：:·—|｜-]?|${code}(?:\\s*[：:·—|｜-]|\\s))\\s*`)
+  const rest = s.replace(re, '')
+  return rest !== s && rest.trim() && !/^[、，,和与及/]/.test(rest) ? rest : s
+}
+
 // titleOf：决策的标题（R-238 / R-241）。模型生成的短标题只做缩写——用字至少七成出自原问题才用，
 // 改写成别的意思的（老数据里有，如 D-714）不用，直接显示原问题。和 Hub 生成时的核对（hub/ai.go titleKeepsMeaning）同一口径。
-export function titleOf(d: { short_title?: string; question: string }): string {
-  const st = (d.short_title ?? '').trim()
-  if (!st) return d.question
+// 开头与已关联需求重复的编号去掉（R-480，Hub store.DecisionTitle 同一口径）。
+export function titleOf(d: { short_title?: string; question: string; requirement_code?: string }): string {
+  const q = bareQuestion(d)
+  const st = stripReqPrefix((d.short_title ?? '').trim(), d.requirement_code)
+  if (!st) return q
   const seen = new Set([...d.question.toLowerCase()])
   let n = 0
   let hit = 0
@@ -47,5 +63,5 @@ export function titleOf(d: { short_title?: string; question: string }): string {
     n++
     if (seen.has(ch)) hit++
   }
-  return n > 0 && hit * 10 >= n * 7 ? st : d.question
+  return n > 0 && hit * 10 >= n * 7 ? st : q
 }

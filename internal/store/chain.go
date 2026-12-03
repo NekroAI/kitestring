@@ -223,10 +223,29 @@ func TitleKeepsMeaning(title, question string) bool {
 	return n > 0 && hit*10 >= n*7
 }
 
-// DecisionTitle：决策的标题——短标题只做缩写，改了意思的（老数据）用原问题（R-238 / R-241）。网页 lib/waiting.ts 的 titleOf 同一口径。
+// DecisionTitle：决策的标题——短标题只做缩写，改了意思的（老数据）用原问题（R-238 / R-241）；
+// 开头与已关联需求重复的编号（「R-478：」「【R-478】」）去掉（R-480）。网页 lib/waiting.ts 的 titleOf 同一口径。
 func DecisionTitle(d Decision) string {
-	if d.ShortTitle != "" && TitleKeepsMeaning(d.ShortTitle, d.Question) {
-		return d.ShortTitle
+	q := StripReqPrefix(d.Question, d.RequirementCode)
+	if st := StripReqPrefix(strings.TrimSpace(d.ShortTitle), d.RequirementCode); st != "" && TitleKeepsMeaning(st, d.Question) {
+		return st
 	}
-	return d.Question
+	return q
+}
+
+var reqCodeRe = regexp.MustCompile(`^[A-Z]+-\d+$`)
+
+// StripReqPrefix：去掉开头的需求编号 code。编号后要跟冒号、破折号等分隔符或空格（或编号包在括号里）；
+// 「R-478、R-479 两条…」这类并列的、去掉后为空的不动。
+func StripReqPrefix(s, code string) string {
+	if code == "" || !reqCodeRe.MatchString(code) {
+		return s
+	}
+	c := regexp.QuoteMeta(code)
+	re := regexp.MustCompile(`^\s*(?:[【\[(（]\s*` + c + `\s*[】\])）]\s*[：:·—|｜-]?|` + c + `(?:\s*[：:·—|｜-]|\s))\s*`)
+	rest := re.ReplaceAllString(s, "")
+	if rest == s || strings.TrimSpace(rest) == "" || strings.ContainsAny(string([]rune(rest)[:1]), "、，,和与及/") {
+		return s
+	}
+	return rest
 }

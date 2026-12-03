@@ -126,7 +126,7 @@ var Guides = []Service{
 // DecisionDetailHelp 是 ks help decision detail 的详细参数手册。
 const DecisionDetailHelp = `决策详细用法（MCP：decision_raise/decision_withdraw/decision_get/decision_list，CLI：ks decision）：
 - 核心字段：
-  · question：一句话说清主题（≤60 字），脱离对话可读懂（不写「刚才那个」「按上面说的」）；
+  · question：一句话说清主题（≤60 字），脱离对话可读懂（不写「刚才那个」「按上面说的」）；不以 requirement 填的需求编号开头（不写「R-12：…」，需求另有自己的印记）；
   · context：按「结论 / 依据 / 细节」写（≤400 字），不把待拍板点埋进长文；方案长时用 summary 每条需求一行（context 自动折叠）；
   · requirement：关联需求 R-x（会话仅做 1 条未完成需求时自动挂上；无关临时问题写 none）；
   · approval=true：单方案求点头，固定「批准 / 拒绝」两项（可附 images/prototypes）。

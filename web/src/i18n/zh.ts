@@ -1374,11 +1374,10 @@ export const zh = {
     // 工作台驾驶舱（R-170）
     lane: {
       bg: '后台',
-      you: '待处理',
+      pend: (n: number) => `待处理 ${n} 项`,
       parked: (d: string) => `待命 ${d}`,
       quiet: (d: string) => `${d}无活动`,
       approve: (detail: string) => `等待授权：${detail}`,
-      youHint: '有事项在「待处理」中',
       more: (n: number) => `（还有 ${n} 项）`,
       lastAct: (tool: string) => `上次动作：${tool}`,
       noWords: '暂无回复',
@@ -1452,7 +1451,6 @@ export const zh = {
     endedFoot: (n: number) => `已结束 ${n}`,
     noAsk: '暂无待处理事项',
     noLanes: '暂无会话。在任意终端启动 Claude Code 或 Codex 后，会话会显示在这里。',
-    handled: '刚处理',
     get noBrief() {
       return rt`暂无简报。${'pm'}发布简报或${'aide'}写好离开报告后，会显示在这里。`
     },

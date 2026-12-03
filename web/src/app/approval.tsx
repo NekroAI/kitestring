@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { titleOf } from '../lib/waiting'
+import { bareQuestion, titleOf } from '../lib/waiting'
 import { useSearchParams } from 'react-router'
 import { CheckCheck, ChevronLeft, ChevronRight, CircleCheck, PanelRight, X } from 'lucide-react'
 import type { Decision, Session } from '../api/client'
@@ -441,7 +441,7 @@ function ProxyBody({ d, top }: { d: Decision; top: ReactNode }) {
       {top}
       <Scroll>
         <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">{titleOf(d)}</h3>
-        {titleOf(d) !== d.question && <p className="text-sm leading-relaxed text-fg-2">{d.question}</p>}
+        {titleOf(d) !== bareQuestion(d) && <p className="text-sm leading-relaxed text-fg-2">{d.question}</p>}
         {d.context && <Md text={d.context} className="text-sm leading-relaxed text-fg-2" />}
         <ProxyNote d={d} withOverride={false} />
       </Scroll>
