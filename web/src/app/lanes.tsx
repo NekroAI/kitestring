@@ -18,7 +18,7 @@ import { useToolFeed } from './liveFeed'
 import { useSessionMenu } from './menus'
 import { useOpenSession } from './nav'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
-import { liveTasks, taskName, type BgTask } from './tasks'
+import { bgCount, liveTasks, taskName, type BgTask } from './tasks'
 import { CtxBadge, IdleTag, KeepOnlineTag, OfflineTag, RelayExemptTag } from './compact'
 import { reducedMotion } from './verdict'
 
@@ -690,12 +690,13 @@ function Lamp({ tone, k }: { tone: Tone; k: string }) {
   )
 }
 
-// stateLabel：状态标上的字。在跑写已运行时长；待命 / 空闲写「待命 1 小时」「7 小时没动」。
+// stateLabel：状态标上的字。在跑写已运行时长；待命 / 空闲写「待命 1 小时」「7 小时没动」，待命且有子任务在跑写「待命 · 后台 2 个任务」。
 function stateLabel(s: Session, tone: Tone, now: number) {
   const ds = displayState(s)
   if (tone === 'run' || tone === 'bg') return { word: tone === 'run' ? t.state.running : t.desk.lane.bg, el: shortDuration(s.state_since, now) }
   if (tone === 'you') return { word: ds === 'waiting_approval' ? t.state.waiting_approval : t.desk.lane.you, el: '' }
-  if (tone === 'park') return { word: t.desk.lane.parked(duration(s.state_since, now)), el: '' }
+  // 待命且子任务在跑：写「待命 · 后台 N 个任务」，和会话卡的状态胶囊一致（R-479）
+  if (tone === 'park') return { word: bgCount(s) ? `${t.state.parked}${t.common.sep}${t.session.bgTasks(bgCount(s))}` : t.desk.lane.parked(duration(s.state_since, now)), el: '' }
   if (ds === 'lost') return { word: t.state.lost, el: '' }
   return { word: t.desk.lane.quiet(duration(s.last_active_at, now)), el: '' }
 }

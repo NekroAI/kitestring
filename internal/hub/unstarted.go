@@ -15,6 +15,18 @@ import (
 //   - 开始处理（关联需求、状态改为进行中）或状态有任何变化、重新指派：记录随之清空；还没送达的提醒直接关掉，不再送。
 // 接收方会话已结束 / 失联、没法唤醒的，不发提醒，直接在同一时刻进「待处理」。
 // 只认明确记录（设计原则第 11 条）：送达时间取那条指派 / 排队送达的 delivered_at，提醒、进「待处理」都记在需求上。
+//
+// 接收方在忙时排队不算卡住（R-479，D-6614）：主调度、开发等接收方收下后按顺序排着，只要它在忙，送达后 2 小时内不提醒、不进「待处理」。
+// 「在忙」须同时满足（receiverBusy）：
+//   - 会话在线、正在干活或待命（运行中 / 后台 / 待命 / 等授权；空闲、等你回复、已结束、失联、下线、停下、退场都不算）；
+//   - 手上有活：名下有进行中的需求，或有子任务在跑，或（主调度）名下有别的会话在做的进行中需求（同 R-447 空等豁免）；
+//   - 30 分钟内有进展：工具调用、子任务动作或状态变动。
+// 送达超过 2 小时仍没开始的，不再豁免，照旧提醒、再过设置的时长进「待处理」。
+
+const (
+	startBusyCap   = 2 * time.Hour    // 忙碌豁免的上限：送达超过这么久仍没开始，照旧兜底（D-6614 用户定 2 小时）
+	startBusyQuiet = 30 * time.Minute // 这么久没有任何进展就不算在忙
+)
 
 // startNudgeQ 是提醒的标题（只用于显示）。
 const startNudgeQ = "指派未开始处理"
@@ -57,6 +69,16 @@ func (h *Hub) startSweep(ctx context.Context, now time.Time) {
 		}
 		return l
 	}
+	// 各项目进行中的需求（判断接收方名下有没有进行中的需求，一次巡查只查一回）
+	working := map[string][]store.Requirement{}
+	workingOf := func(pid string) []store.Requirement {
+		l, ok := working[pid]
+		if !ok {
+			l, _ = h.store.ListRequirements(ctx, pid, []string{store.ReqInProgress})
+			working[pid] = l
+		}
+		return l
+	}
 	changed := false
 	for _, r := range reqs {
 		if r.OfferedTo == "" || r.OfferedAt == nil || r.OfferOverdueAt != nil || r.StageStatus == store.StageLocked {
@@ -77,6 +99,9 @@ func (h *Hub) startSweep(ctx context.Context, now time.Time) {
 		limit := limitOf(r.ProjectID)
 		x, err := h.store.GetSession(ctx, key)
 		gone := err != nil || x.State == store.StateEnded || x.State == store.StateLost || x.DoneAt != nil
+		if !gone && now.Sub(*delivered) < startBusyCap && h.receiverBusy(ctx, x, workingOf(x.ProjectID), now) {
+			continue // 接收方在忙，排着的需求先不催（R-479）
+		}
 		switch {
 		case r.OfferNudgedAt == nil && now.Sub(*delivered) >= limit:
 			if gone {
@@ -107,6 +132,57 @@ func (h *Hub) startSweep(ctx context.Context, now time.Time) {
 	if changed {
 		h.broker.publish("requirements", "decisions")
 	}
+}
+
+// receiverBusy 判断指派的接收方此刻是否在忙（R-479，规则见文件头）；working 是本项目进行中的需求。
+func (h *Hub) receiverBusy(ctx context.Context, x store.Session, working []store.Requirement, now time.Time) bool {
+	if x.Background || !presenceOnline(x) {
+		return false
+	}
+	switch x.State {
+	case store.StateRunning, store.StateBackground, store.StateParked, store.StateWaitApproval:
+	default:
+		return false // 空闲、等你回复：没在干活
+	}
+	if !recentProgress(x, now) {
+		return false
+	}
+	if len(liveAgentTasks(x, now)) > 0 {
+		return true
+	}
+	for _, r := range working {
+		for _, k := range r.Sessions {
+			if k == x.Key {
+				return true
+			}
+		}
+	}
+	return h.pmHasDelegatedInProgress(ctx, x)
+}
+
+// recentProgress：startBusyQuiet 内有工具调用、子任务动作或状态变动。
+func recentProgress(x store.Session, now time.Time) bool {
+	recent := func(t time.Time) bool { return !t.IsZero() && now.Sub(t) <= startBusyQuiet }
+	if (x.LastToolAt != nil && recent(*x.LastToolAt)) || recent(x.StateSince) {
+		return true
+	}
+	for _, t := range liveAgentTasks(x, now) {
+		if recent(t.StartedAt) || (t.LastActionAt != nil && recent(*t.LastActionAt)) {
+			return true
+		}
+	}
+	return false
+}
+
+// liveAgentTasks：now 时刻还算在跑的子任务（久无动作的不算，见 store.LiveTasks）。
+func liveAgentTasks(x store.Session, now time.Time) []store.BgTask {
+	var out []store.BgTask
+	for _, t := range store.LiveTasks(x.Tasks, now) {
+		if t.Kind == "agent" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // startNudge 用「要动手」那一档再提醒接收方一次。

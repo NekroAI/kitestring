@@ -142,7 +142,12 @@ func TestUnstartedNudge(t *testing.T) {
 	})
 	hook(t, "claude", map[string]any{"session_id": "us-dev", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "继续", "prompt_id": "p1"})
 	e.waitFor("开发运行中", func() bool { return e.session("claude:us-dev").State == store.StateRunning })
+	// 开发手上还有进行中的 r1、刚有状态变动：在忙，送达 2 小时内不催（R-479）；超过 2 小时照旧提醒
 	e.hub.StartSweep(ctx, time.Now().Add(11*time.Minute))
+	if ns := nudges("claude:us-dev", r2.Code); len(ns) != 0 {
+		t.Fatalf("接收方在忙时不该提醒：%+v", ns)
+	}
+	e.hub.StartSweep(ctx, time.Now().Add(121*time.Minute))
 	ns := nudges("claude:us-dev", r2.Code)
 	if len(ns) != 1 || ns[0].Status != store.DecAnswered {
 		t.Fatalf("运行中时提醒应待送：%+v", ns)
