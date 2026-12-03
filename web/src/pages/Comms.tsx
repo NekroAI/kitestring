@@ -606,7 +606,7 @@ export default function CommsPage() {
   const chipBtn = (on: boolean) => cx('inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', on ? 'border-accent/60 bg-accent-soft text-accent' : 'border-line bg-surface text-fg-2 hover:border-line-strong')
 
   const filterBar = (
-    <div className={cx('mb-2.5 flex shrink-0 items-center gap-1.5', desktop ? 'flex-wrap' : 'no-scrollbar -mx-4 overflow-x-auto px-4 pb-0.5')}>
+    <div className={cx('mb-2.5 flex shrink-0 items-center gap-1.5', desktop ? 'flex-wrap' : 'no-scrollbar -mx-4 overflow-x-auto px-4 pb-0.5 [&>*]:shrink-0')}>
       <Segmented size="sm" value={kind} onChange={setKind} options={(['all', 'action', 'fyi', 'cast', 'relay'] as const).map((v) => ({ value: v, label: t.comms.kind[v] }))} />
       <Menu align="start" trigger={<button className={chipBtn(!!role)}>{role ? (role === 'none' ? t.comms.noRole : t.role[role]) : t.comms.role}<ChevronDown className="size-3.5" /></button>} items={roleItems} />
       <Menu align="start" width="min-w-[260px] max-w-[360px]" trigger={<button className={chipBtn(!!req)}>{req || t.comms.req}<ChevronDown className="size-3.5" /></button>} items={reqItems} />
