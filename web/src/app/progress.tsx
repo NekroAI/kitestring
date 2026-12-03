@@ -17,13 +17,12 @@ import { usePendingMap } from './verdict'
 import { useScope } from './scope'
 import { scopedPath } from '../lib/scope'
 
-// 工作台右栏「需求进展」（R-482，D-6626 做法 A）：每个项目一行写进行中 / 待开始 / 受阻 / 待验收各几条和一条比例色条，
+// 工作台右栏「需求进展」（R-482，D-6626 做法 A；R-520 改紧凑）：每个项目一行写名字和非零的进行中 / 待开始 / 受阻 / 待验收条数，比例色条紧贴其下，
 // 展开列出进行中的谁在处理、进入该状态多久，受阻的在等待什么，待开始按优先级列前几条；点条目打开需求抽屉。只看不操作。
 // 待验收只写条数，不逐条列出：那些条目已在左栏「待处理」里（设计原则第 5 条）。
 // 数字与需求页同一口径（同一份需求列表、撤销期按操作后的状态），需求一变随 SSE 刷新；时长取需求池接口的「进入当前状态的时间」。
 // 手机放在「风向」页签。计算见 lib/progress.ts。
 
-const txt: Record<ProgStatus, string> = { in_progress: 'text-accent', ready: 'text-fg-2', blocked: 'text-wait', review: 'text-reply' }
 const bar: Record<ProgStatus, string> = { in_progress: 'bg-accent', blocked: 'bg-wait', review: 'bg-reply', ready: 'bg-line-strong' }
 const barOrder: ProgStatus[] = ['in_progress', 'blocked', 'review', 'ready']
 const listMax = 5 // 进行中 / 受阻每段最多列几条，其余写「另有 n 条」
@@ -91,14 +90,28 @@ export function ProgressRail({ now, className }: { now: number; className?: stri
             const on = isOpen(p)
             return (
               <div key={p.key} className={cx(i > 0 && 'mt-1.5 border-t border-dashed border-line pt-1.5')}>
+                {/* 统计行（R-520）：项目名和非零的状态计数同一行，比例色条紧贴在下面，数字和色条不脱开 */}
                 <button
                   onClick={() => toggle(p)}
                   aria-expanded={on}
-                  className="group flex w-full min-w-0 items-center gap-1.5 rounded-lg px-1 py-1 text-left transition-colors outline-none hover:bg-hover/60 focus-visible:bg-hover/60"
+                  className="group block w-full min-w-0 rounded-lg px-1 pt-1 pb-1.5 text-left transition-colors outline-none hover:bg-hover/60 focus-visible:bg-hover/60"
                 >
-                  <ChevronRight className={cx('size-3.5 shrink-0 text-fg-3 transition-transform duration-200', on && 'rotate-90')} />
-                  <span className="max-w-[60%] min-w-0 shrink-0 truncate text-[13px] font-semibold text-fg">{name(p)}</span>
-                  <span aria-hidden className="ml-1.5 flex h-[5px] min-w-10 flex-1 gap-[2px] overflow-hidden rounded-full">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <ChevronRight className={cx('size-3.5 shrink-0 text-fg-3 transition-transform duration-200', on && 'rotate-90')} />
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-fg">{name(p)}</span>
+                    <span className="flex shrink-0 items-center gap-x-2.5 text-[12px] whitespace-nowrap text-fg-3 tabular">
+                      {progOrder
+                        .filter((s) => p.counts[s])
+                        .map((s) => (
+                          <span key={s} className="inline-flex items-center gap-1">
+                            <i aria-hidden className={cx('size-1.5 rounded-[2px]', bar[s])} />
+                            {t.reqStatus[s]}
+                            <b className="font-semibold text-fg">{p.counts[s]}</b>
+                          </span>
+                        ))}
+                    </span>
+                  </span>
+                  <span aria-hidden className="mt-1.5 ml-5 flex h-1 gap-[2px] overflow-hidden rounded-full">
                     {barOrder
                       .filter((s) => p.counts[s])
                       .map((s) => (
@@ -106,16 +119,6 @@ export function ProgressRail({ now, className }: { now: number; className?: stri
                       ))}
                   </span>
                 </button>
-                <div className="mt-px flex flex-wrap items-baseline gap-x-1 pl-[25px] text-[12px] leading-5 tabular">
-                  {progOrder.map((s, j) => (
-                    <span key={s} className="inline-flex items-baseline gap-1 whitespace-nowrap">
-                      {j > 0 && <span aria-hidden className="text-line-strong">·</span>}
-                      <span className={p.counts[s] ? txt[s] : 'text-fg-3/70'}>
-                        {t.reqStatus[s]} <b className="font-semibold">{p.counts[s]}</b>
-                      </span>
-                    </span>
-                  ))}
-                </div>
                 <Collapse show={on} fluid>
                   <div className="pt-1 pb-0.5 pl-[19px]">
                     <Section label={t.reqStatus.in_progress} list={p.lists.in_progress} max={listMax} onMore={() => showAll(p)}>

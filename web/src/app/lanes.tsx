@@ -633,7 +633,7 @@ export function LaneAxis({ zoom, mode, now }: { zoom: Zoom; mode: LaneMode; now:
   const ax = laneAxis(zoom, [{ w: Math.round(w), sub: false }], now)
   const total = ax.n * ax.bucket
   return (
-    <div aria-hidden className={cx('sticky top-0 z-10 grid h-4 shrink-0 bg-bg text-[10.5px] leading-4 text-fg-3 tabular', cols[mode])}>
+    <div aria-hidden className={cx('sticky top-0 z-10 grid h-4 shrink-0 bg-bg/60 backdrop-blur-[6px] text-[10.5px] leading-4 text-fg-3 tabular', cols[mode])}>
       <div />
       <div ref={ref} className="relative min-w-0 overflow-hidden">
         {w > 0 &&

@@ -33,7 +33,7 @@
   --shadow-sm: 0 1px 2px rgb(70 50 18 / 0.06);
   --shadow: 0 1px 0 rgb(255 255 255 / 0.7) inset, 0 1px 2px rgb(70 50 18 / 0.06), 0 8px 18px -14px rgb(70 50 18 / 0.28);
   --shadow-lg: 0 20px 44px -16px rgb(60 40 10 / 0.32), 0 4px 10px -4px rgb(60 40 10 / 0.08);
-  --paper-grain: 0.045;
+  --paper-grain: 0.42;
   /* 墨晕（R-520）：侧栏、下拉里的悬停与选中，比 surface-hover 轻，叠在纸纹上不遮纹理 */
   --wash: rgb(60 45 20 / 0.055);
   --wash-2: rgb(60 45 20 / 0.09);
@@ -87,7 +87,7 @@
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.2);
   --shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 1px 3px rgb(0 0 0 / 0.22), 0 10px 22px -16px rgb(0 0 0 / 0.55);
   --shadow-lg: 0 20px 44px -14px rgb(0 0 0 / 0.55), 0 4px 10px -4px rgb(0 0 0 / 0.3);
-  --paper-grain: 0.03;
+  --paper-grain: 0.3;
   --wash: rgb(200 215 240 / 0.045);
   --wash-2: rgb(200 215 240 / 0.08);
 
@@ -318,7 +318,9 @@
     font-synthesis: none;
     letter-spacing: 0.02em;
   }
-  /* 宣纸纤维：极淡的噪点，固定在视口上，不随内容滚动重绘 */
+  /* 纸面质感（R-520）：固定在视口上的一块 240px 平铺纹理（SVG 噪声，栅格化一次，滚动不重绘），不用大图。
+     浅色是宣纸：细颗粒 + 淡云絮（低频斑驳）+ 稀疏的横向纤维；深色是黛蓝夜里的暗纹：冷色细颗粒 + 极淡的云纹。
+     滤镜区域限定在图块内（x/y/width/height），平铺才没有接缝。卡片是实底，纹理只在底层和侧栏透出来。 */
   body::before {
     content: '';
     position: fixed;
@@ -326,7 +328,10 @@
     z-index: -1;
     pointer-events: none;
     opacity: var(--paper-grain);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .22 0 0 0 0 .1 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .22 0 0 0 0 .1 0 0 0 .5 0'/%3E%3C/filter%3E%3Cfilter id='m' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0125' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .45 0 0 0 0 .28 2.6 0 0 0 -1.15'/%3E%3C/filter%3E%3Cfilter id='f' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0125 .25' numOctaves='2' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .4 0 0 0 0 .22 8 0 0 0 -4.9'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)' opacity='.55'/%3E%3Crect width='240' height='240' filter='url(%23m)' opacity='.35'/%3E%3Crect width='240' height='240' filter='url(%23f)' opacity='.35'/%3E%3C/svg%3E");
+  }
+  .dark body::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .78 0 0 0 0 .84 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Cfilter id='m' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0125' numOctaves='3' seed='5' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .65 0 0 0 0 .9 2.4 0 0 0 -1.1'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)' opacity='.5'/%3E%3Crect width='240' height='240' filter='url(%23m)' opacity='.16'/%3E%3C/svg%3E");
   }
   button,
   [role='button'],
@@ -380,6 +385,7 @@
   /* 侧栏（R-520）：右边一道极细的折痕，不用整条描边 */
   .side-paper {
     box-shadow: 1px 0 0 var(--line);
+    background-color: color-mix(in srgb, var(--bg-sunken) 78%, transparent);
   }
   /* 空间切换下拉（R-520）：浅色是卡片纸，深色比卡片再亮一层 */
   .pop-paper {

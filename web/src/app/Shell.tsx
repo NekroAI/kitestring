@@ -72,7 +72,7 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
       active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3',
     )
   return (
-    <aside className={cx('side-paper fixed inset-y-0 left-0 z-30 hidden flex-col overflow-x-hidden overflow-y-auto bg-sunken transition-[width] duration-200 ease-out pc:flex', c ? 'w-[68px] items-center px-3.5' : 'w-[248px] px-3.5')}>
+    <aside className={cx('side-paper fixed inset-y-0 left-0 z-30 hidden flex-col overflow-x-hidden overflow-y-auto transition-[width] duration-200 ease-out pc:flex', c ? 'w-[68px] items-center px-3.5' : 'w-[248px] px-3.5')}>
       <ScopeTitle collapsed={c} outside={outside} />
       {/* 搜索与命令（R-127）：⌘K 也能打开 */}
       <Tip side="right" content={c ? withKey(t.cmd.open, 'mod K') : null}>
