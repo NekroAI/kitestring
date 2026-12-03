@@ -332,17 +332,17 @@ function ProjectWalls({ segs, filtered, folded, onFold, nameOf, enter, onClear, 
   )
 }
 
-// WallArea：桌面上目录和图片墙铺满页面剩下的高度、各自滚动，页头和筛选不动（R-383，和工作台一样一屏）；手机上整页照常滚动。
+// WallArea：1024px 起目录和图片墙铺满页面剩下的高度、各自滚动，页头和筛选不动（R-383，和工作台一样一屏）；更窄时整页照常滚动。
 function WallArea({ children }: { children: (h: number | undefined) => ReactNode }) {
-  const desktop = useDesktop()
+  const wide = useMedia('(min-width: 1024px)')
   const [el, setEl] = useState<HTMLDivElement | null>(null)
-  const h = useFillHeight(el, desktop)
-  return <div ref={setEl}>{children(desktop ? h : undefined)}</div>
+  const h = useFillHeight(el, wide)
+  return <div ref={setEl}>{children(wide ? h : undefined)}</div>
 }
 
 // 图片墙的格子：每格固定高度（设计原则第 3 条），列数随宽度增加，宽屏上一行放得更多。
 export function WallGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] lg:gap-3.5">{children}</div>
+  return <div className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] lg:gap-3.5">{children}</div>
 }
 
 type WallProps = { active: string | null; activeGroup: string | null; onOpen: (code: string) => void; onGroup: (key: string) => void }

@@ -272,7 +272,7 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
 }
 
 // 手机顶栏（R-510，R-520）：玻璃材质。标题位是文楷空间名 ▾，点开从顶栏下方落下空间切换（和桌面侧栏同一份）；
-// 右侧依次是其他范围的待处理（「其他 3」，只在别的范围有事时出现，点开同一块面板看在哪个范围）、连接状态点、搜索。
+// 右侧依次是其他空间的待处理（「其他 3」，只在别的空间有事时出现，点开同一块面板看在哪个空间）、断线提示（连接正常时不显示，D-7878）、搜索。
 function MobileHeader({ connected, outside }: { connected: boolean; outside: number }) {
   const { openPalette } = useCommand()
   const icon = 'press tap flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2'
@@ -286,13 +286,9 @@ function MobileHeader({ connected, outside }: { connected: boolean; outside: num
             {t.scope.outsideChip(outside)}
           </button>
         )}
-        {connected ? (
-          <span role="img" aria-label={t.conn.live} className="flex size-8 shrink-0 items-center justify-center">
-            <span className="breathe size-2 rounded-full bg-run" />
-          </span>
-        ) : (
-          <span role="img" aria-label={t.conn.offline} className="flex h-8 shrink-0 items-center gap-1 px-1 text-xs text-danger">
-            <WifiOff className="size-4" />
+        {!connected && (
+          <span role="status" aria-label={t.conn.offline} className="flex h-8 shrink-0 items-center gap-1 px-1 text-xs text-danger">
+            <WifiOff className="size-4 animate-pulse" />
             {t.conn.offlineShort}
           </span>
         )}

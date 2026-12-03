@@ -8,7 +8,7 @@ import { useComms, useProjects } from '../api/queries'
 import { api, unwrap } from '../api/client'
 import { t } from '../i18n'
 import { dayStart, matches, matchesRelay, mergeCommsTimeline, rangeStart, sortCommsProjects, type CommsFilter, type CommsKind, type CommsRange } from '../lib/comms'
-import { cx, duration, shortDuration, useDesktop, useNow, usePref, wan } from '../lib/util'
+import { cx, duration, shortDuration, useDesktop, useMedia, useNow, usePref, wan } from '../lib/util'
 import { Badge, Button, Card, ErrorState, Input, PageHeader, Segmented, Skeleton, Tip } from '../ui/base'
 import { Menu, type MenuItem } from '../ui/overlay'
 import { ToolMark } from '../ui/marks'
@@ -443,8 +443,9 @@ function QueueHead({ dot, label, n, hint }: { dot: string; label: string; n: num
 export default function CommsPage() {
   const now = useNow()
   const desktop = useDesktop()
+  const twoCol = useMedia('(min-width: 1024px)')
   const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null)
-  const fillH = useFillHeight(bodyEl, desktop)
+  const fillH = useFillHeight(bodyEl, twoCol)
 
   const projects = useProjects()
   // 按项目最近活跃时间降序排列（R-424）：最近团队消息 / 最近活跃会话优先，兜底项目更新时间
@@ -795,9 +796,9 @@ t.comms.subtitle
         <div
           ref={setBodyEl}
           style={fillH ? { height: fillH } : undefined}
-          className={cx('grid min-w-0 gap-5 pc:grid-cols-[310px_minmax(0,1fr)] xl:grid-cols-[336px_minmax(0,1fr)]', fillH && 'pc:overflow-hidden')}
+          className={cx('grid min-w-0 gap-5 lg:grid-cols-[276px_minmax(0,1fr)] xl:grid-cols-[336px_minmax(0,1fr)]', fillH && 'lg:overflow-hidden')}
         >
-          {/* 左栏：在线会话（桌面端顶栏固定、会话卡片区内部独立滚动） */}
+          {/* 左栏：在线会话（桌面端顶栏固定、会话卡片区内部独立滚动；768～1023 纵向排避免右栏消息被挤裁） */}
           <section className={cx('flex min-w-0 flex-col', fillH && 'min-h-0 overflow-hidden')}>
             <div className="mb-2.5 flex shrink-0 items-center gap-2">
               <h2 className="text-[15px] font-semibold text-fg">{t.comms.sessions}</h2>
@@ -806,12 +807,12 @@ t.comms.subtitle
                 {t.comms.withEnded}
               </button>
             </div>
-            <div data-comms-sessions="" className={cx('space-y-2.5', fillH && 'min-h-0 flex-1 overflow-y-auto overscroll-contain px-0.5 pt-0.5 pr-1.5 pb-1')}>
+            <div data-comms-sessions="" className={cx('grid gap-2.5 sm:grid-cols-2 lg:block lg:space-y-2.5', fillH && 'min-h-0 flex-1 overflow-y-auto overscroll-contain px-0.5 pt-0.5 pr-1.5 pb-1')}>
               <button
                 type="button"
                 onClick={() => setParam('session', '')}
                 aria-pressed={!session}
-                className={cx('flex h-11 w-full items-center gap-2 rounded-xl border bg-surface px-3.5 text-left', !session ? 'border-accent ring-1 ring-accent/40' : 'border-line hover:border-line-strong')}
+                className={cx('flex h-11 w-full items-center gap-2 rounded-xl border bg-surface px-3.5 text-left sm:col-span-2', !session ? 'border-accent ring-1 ring-accent/40' : 'border-line hover:border-line-strong')}
               >
                 <span className="text-[14px] font-semibold text-fg">{t.comms.allSessions}</span>
                 <span className="ml-auto text-[12px] text-fg-3">{d ? t.comms.allHint(d.today, d.today_broadcasts) : ''}</span>

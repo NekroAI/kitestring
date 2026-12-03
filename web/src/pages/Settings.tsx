@@ -1225,7 +1225,7 @@ export default function SettingsPage({ version }: { version: string }) {
   return (
     <>
       <PageHeader title={t.settings.title} />
-      <div className="grid grid-cols-1 gap-10 pc:grid-cols-[200px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 pc:grid-cols-[164px_minmax(0,1fr)] lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10">
         <nav className="hidden space-y-0.5 pc:block">
           {tabs.map((x) => (
             <button key={x.id} onClick={() => go(x.id)} className={cx('flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium transition-colors', tab === x.id ? 'bg-surface text-fg shadow-xs' : 'text-fg-2 hover:bg-hover hover:text-fg')}>

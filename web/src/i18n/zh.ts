@@ -895,13 +895,13 @@ export const zh = {
     switchTip: '点击切换空间',
     findAll: '搜索项目或工作空间',
     manageSpaces: '管理工作空间',
-    outsideShort: (n: number) => `其他范围 ${n} 项待处理`,
+    outsideShort: (n: number) => `其他空间 ${n} 项待处理`,
     outsideChip: (n: number) => `其他 ${n}`,
     projectCount: (n: number) => `${n} 个`,
     kind: { project: '项目', workspace: '工作空间' },
     inSpaces: (names: string) => `工作空间「${names}」`,
     pending: (n: number) => `待处理 ${n}`,
-    outside: (n: number) => `其他范围还有 ${n} 项待处理`,
+    outside: (n: number) => `其他空间还有 ${n} 项待处理`,
     outsideShow: '查看',
     pinned: '已置顶',
     pin: '置顶',
@@ -918,7 +918,7 @@ export const zh = {
     backAll: '回到所有项目',
     pickProject: '选择项目',
     jump: '切到该项目',
-    pickProjectHint: '当前范围包含多个项目，先选择所属项目。',
+    pickProjectHint: '当前空间包含多个项目，先选择所属项目。',
   },
   // 工作空间（R-510）：放几个有关联、要协同开发的项目；一个项目可同时属于多个工作空间。和「通知设置」无关
   spaces: {
@@ -1299,7 +1299,6 @@ export const zh = {
     shortDays: (d: number) => `${d}d`,
   },
   conn: {
-    live: '实时同步',
     offline: '连接已断开，正在重连',
     offlineShort: '已断开',
   },
@@ -2236,7 +2235,7 @@ export const zh = {
       byShort: '你提出 / Agent 记录',
       flowingShort: '流转中',
       tip: {
-        total: '范围内全部需求，含已完成与搁置',
+        total: '当前空间全部需求，含已完成与搁置',
         newY: '昨天创建的需求（按当前设备的时区）',
         doneY: '昨天进入「已完成」且现在仍为已完成的需求。按进入已完成的时间计算，不按最后修改时间。',
         drafts: '草稿数。最久：存放最久的草稿已存放的整天数（从成为草稿起算）。',

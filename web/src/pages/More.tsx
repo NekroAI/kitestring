@@ -10,7 +10,7 @@ import { globalNav, navCount, scopedNav, useShellInfo } from '../app/shellNav'
 
 // 「更多」页（R-510，R-520 方向 C）：手机底部导航最后一格。当前空间在顶栏标题位（点开空间切换），这里不再重复。
 // 两组：当前空间（资源库、用量、项目设置 / 工作空间设置）是一张列表卡；全局（凭据、设备、设置）是三个等宽小格，和桌面侧栏的层级一致。
-// 全部项目、工作空间管理收进空间切换。页脚是连接状态和版本号。
+// 全部项目、工作空间管理收进空间切换。页脚在断线时显示红色断线提示，连接正常时只显示版本号（D-7878）。
 
 function Row({ to, icon, label, value }: { to: string; icon: ReactNode; label: string; value?: ReactNode }) {
   return (
@@ -72,10 +72,18 @@ export default function MorePage() {
         })}
       </div>
 
-      <p className="mt-6 flex items-center justify-center gap-1.5 text-meta text-fg-3">
-        <span className={cx('size-1.5 rounded-full', connected ? 'bg-run' : 'animate-pulse bg-danger')} />
-        {[connected ? t.conn.live : t.conn.offlineShort, version && t.settings.account.version(version)].filter(Boolean).join(t.common.sep)}
-      </p>
+      {(!connected || version) && (
+        <p className="mt-6 flex items-center justify-center gap-1.5 text-meta text-fg-3">
+          {!connected && (
+            <span role="status" className="inline-flex items-center gap-1.5 text-danger">
+              <span className="size-1.5 animate-pulse rounded-full bg-danger" />
+              {t.conn.offlineShort}
+            </span>
+          )}
+          {!connected && version && <span aria-hidden>·</span>}
+          {version && <span>{t.settings.account.version(version)}</span>}
+        </p>
+      )}
     </div>
   )
 }
