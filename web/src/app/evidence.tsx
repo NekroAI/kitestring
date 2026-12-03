@@ -126,12 +126,13 @@ function ProofItem({ it, k, ps, shots, group, criteria }: { it: BlockItem; k: nu
         className={cx('flex items-start gap-2.5 rounded-[10px] px-2 py-2 outline-none focus-visible:ring-2 focus-visible:ring-accent/40', can && 'cursor-pointer')}
       >
         <ResultIcon result={it.result} className="mt-[3px]" />
+        {/* 长路径、长单词按 anywhere 断行（R-510）：break-words 不缩小最小内容宽度，窄屏（358px）上会把整张卡撑宽、右侧缩略图被裁 */}
         <span className="min-w-0 flex-1">
-          <span className="block text-sm leading-normal font-medium break-words text-fg">
+          <span className="block text-sm leading-normal font-medium wrap-anywhere text-fg">
             {n}. <Linkify text={text} />
           </span>
           {it.why && (
-            <span className="mt-0.5 block text-[12.5px] leading-relaxed break-words text-fg-3">
+            <span className="mt-0.5 block text-[12.5px] leading-relaxed wrap-anywhere text-fg-3">
               <Linkify text={it.why} />
             </span>
           )}

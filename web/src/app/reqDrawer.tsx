@@ -930,7 +930,8 @@ function PageTop({ x, pos, prev, next, onNav, onClose, more }: { x?: Requirement
           <button className={btn} disabled={!prev} aria-label={t.reqs.prev} onClick={() => prev && onNav(prev, 'prev')}>
             <ChevronLeft className="size-[18px]" />
           </button>
-          <span className="text-meta whitespace-nowrap text-fg-3 tabular">{pos}</span>
+          {/* 窄屏（< 380px）放不下「6 / 12」：只留翻页箭头，免得压到左边的优先级芯片 */}
+          <span className="text-meta whitespace-nowrap text-fg-3 tabular max-[379px]:hidden">{pos}</span>
           <button className={btn} disabled={!next} aria-label={t.reqs.next} onClick={() => next && onNav(next, 'next')}>
             <ChevronRight className="size-[18px]" />
           </button>
