@@ -24,7 +24,8 @@ func TestLanePushOnlyChangedMinute(t *testing.T) {
 	defer st.Close()
 	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	oldDelay := lanePushDelay
-	lanePushDelay = 20 * time.Millisecond
+	// 3 次 SQLite ingest 在高负载 / Windows CI 下偶发超 20ms，放大防抖窗口避免第一批被拆成两次推送（R-496）。
+	lanePushDelay = 150 * time.Millisecond
 	defer func() { lanePushDelay = oldDelay }()
 	ctx := context.Background()
 	dev, err := st.CreateDevice(ctx, "d", "hash")
@@ -61,7 +62,8 @@ func TestLanePushOnlyChangedMinute(t *testing.T) {
 		}
 	}
 	now := time.Now()
-	old := now.Add(-5 * time.Minute)
+	// 对齐到整分钟起点，避免测试恰好跑在分钟末尾（:58/:59）时 old/+1s/+2s 跨入下一分钟拆成多格（R-496）。
+	old := now.UTC().Truncate(time.Minute).Add(-5 * time.Minute)
 	pre(old, "t1", "")
 	pre(old.Add(time.Second), "t2", "")
 	pre(old.Add(2*time.Second), "t3", "a1")
