@@ -69,8 +69,8 @@ var Guides = []Service{
 	},
 	{
 		Name:    "relay",
-		Aliases: []string{"换班", "交接", "handoff", "arrange", "takeover"},
-		Title:   "三栏交接、当前安排、自主换班与主调度换班指令",
+		Aliases: []string{"换班", "交接", "handoff", "arrange", "takeover", "工作方式", "working-style"},
+		Title:   "三栏交接、当前安排、申请改项目工作方式、自主换班与主调度换班指令",
 		Text: `交接与换班（R-245 / R-426 / R-437 / R-438）：
 - 三栏交接（handoff_write / ks handoff）：只写纸鸢里没有的三栏（合计 ≤300 字，超限照常保存并提示压缩）：
   · doing：做到一半的事（需求编号、进度、分支/worktree）；
@@ -78,8 +78,11 @@ var Guides = []Service{
   · 需求状态、待验收、待答决策、放行队列、合入情况接任时纸鸢自动汇总，不必重复写；主调度有在跑子任务时交接会被拒，须先停派新活、等子任务交完再写。
 - 当前安排（arrange_add/list/revoke，CLI：ks arrange add <安排> [--until 2h|24h|3d|日期] [--reason 理由] / list / revoke N-x）：
   · 只放临时安排（如「额度紧，做完这几条就停」「这次可以 push」），不写 --until 默认 24 小时到期，超过 24 小时必填 --reason / reason；接任和压缩后自动读到；
-  · 信息归属：长期规矩写「项目工作方式」（在项目设置中仅用户可编辑，会话只读，如需调整先用 decision_raise 提决策经用户同意）、排期写简报（brief_set）或计划（plan_create）、拍板内容看决策（decision_list）；
+  · 信息归属：长期规矩写「项目工作方式」（会话不能直接改；要新增、删改长期规矩时用 arrange_style / ks arrange style 提申请，不要请用户手贴）、排期写简报（brief_set）或计划（plan_create）、拍板内容看决策（decision_list）；
   · 正文直接写安排内容，不重复写谁、何时说的（系统已自动记录创建人与时间）。
+- 申请改项目工作方式（arrange_style，CLI：ks arrange style --reason 理由 + --text 新全文 / --file 文件 / --add 条目 / --remove 条目 / --clear）：
+  · 长期规矩的增删改都走这个申请（--add / --remove 可写多次，按整行比较），生成批准类决策挂本项目，卡片显示改前改后对比；
+  · 用户批准后纸鸢写入本项目并通知订阅 settings 的会话，拒绝不改；批准前已被改动则作废，按新全文重提；同项目只留一条在等的申请。
 - 自主换班接力（ks relay）：
   · 普通换班：ks relay --doing "…" --agreements "…" --caveats "…" [--file 交接.json|.md]；
   · 干净换班（--fresh，R-437）：ks relay --fresh [--auth RA-x] [--task 新任务] [--force]；跳过三栏文字与近期同伴消息，要求 doing 为空并实时跑 git status --porcelain 校验工作区无未提交改动（含未跟踪文件）；带主调度授权（--auth RA-x）或无主调度项目由网页发起时免过预警线门禁（仍受 15 分钟短时熔断保护）。

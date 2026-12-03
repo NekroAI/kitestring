@@ -839,6 +839,52 @@
         ],
         "type": "object"
       },
+      "Agent-request-working-styleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "description": "要追加的条目（一行一条，追加在末尾）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "clear": {
+            "description": "清空项目工作方式",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "一句理由（必填）：为什么要这样改（用户在审批里看到）",
+            "type": "string"
+          },
+          "remove": {
+            "description": "要删去的条目（按整行比较，忽略开头的 - / 1. 等记号）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "session_key": {
+            "description": "申请的会话",
+            "minLength": 1,
+            "type": "string"
+          },
+          "text": {
+            "description": "新全文（与 add / remove 二选一）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key"
+        ],
+        "type": "object"
+      },
       "Agent-review-asset-batchRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6111,7 +6157,7 @@
             "type": "integer"
           },
           "request_from": {
-            "description": "改状态申请（R-188）：申请时需求的状态",
+            "description": "改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文",
             "type": "string"
           },
           "request_kind": {
@@ -6121,12 +6167,13 @@
               "secret",
               "relay_confirm",
               "relay_timeout",
-              "relay_undeliverable"
+              "relay_undeliverable",
+              "working_style"
             ],
             "type": "string"
           },
           "request_to": {
-            "description": "改状态申请（R-188）：申请改成的状态",
+            "description": "改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文",
             "type": "string"
           },
           "requirement_code": {
@@ -6180,7 +6227,7 @@
             "type": "string"
           },
           "voided": {
-            "description": "改状态申请（R-188）：批准前需求状态已被改动，申请自动作废",
+            "description": "改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动",
             "type": "boolean"
           }
         },
@@ -6562,7 +6609,7 @@
             "type": "integer"
           },
           "request_from": {
-            "description": "改状态申请（R-188）：申请时需求的状态",
+            "description": "改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文",
             "type": "string"
           },
           "request_kind": {
@@ -6572,12 +6619,13 @@
               "secret",
               "relay_confirm",
               "relay_timeout",
-              "relay_undeliverable"
+              "relay_undeliverable",
+              "working_style"
             ],
             "type": "string"
           },
           "request_to": {
-            "description": "改状态申请（R-188）：申请改成的状态",
+            "description": "改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文",
             "type": "string"
           },
           "requirement_code": {
@@ -6631,7 +6679,7 @@
             "type": "string"
           },
           "voided": {
-            "description": "改状态申请（R-188）：批准前需求状态已被改动，申请自动作废",
+            "description": "改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动",
             "type": "boolean"
           }
         },
@@ -11185,6 +11233,15 @@
             "type": "integer"
           },
           "working_style": {
+            "type": "string"
+          },
+          "working_style_at": {
+            "description": "项目工作方式最近一次修改的时间（R-493）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "working_style_ref": {
+            "description": "项目工作方式最近一次修改依据的决策 D-x（用户批准会话的申请后由纸鸢写入，R-493）；空表示用户在项目设置中修改",
             "type": "string"
           },
           "workspace_id": {
@@ -18991,6 +19048,26 @@
         ],
         "type": "object"
       },
+      "WorkingStyleRequestOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "existing": {
+            "description": "本项目已有在等用户批准的改项目工作方式申请，没有新建",
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "existing",
+          "message"
+        ],
+        "type": "object"
+      },
       "Workspace": {
         "additionalProperties": false,
         "properties": {
@@ -22601,6 +22678,47 @@
           }
         },
         "summary": "列出当前会话订阅的需求（R-249 P4）：显式订阅的、因关联而订阅的、退订掉的",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/working-style-request": {
+      "post": {
+        "operationId": "agent-request-working-style",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-request-working-styleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingStyleRequestOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话申请改项目工作方式：用户批准后由纸鸢写入会话所属项目（R-493）",
         "tags": [
           "agent"
         ]

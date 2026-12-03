@@ -35,6 +35,8 @@ type Stat = {
   workspaceId?: string
   hidden?: boolean
   workingStyle: string
+  workingStyleAt?: string
+  workingStyleRef?: string
   sessions: Session[]
   live: Session[]
   reqs: Requirement[]
@@ -75,6 +77,8 @@ function useStats(): { list: Stat[]; loading: boolean } {
         workspaceId: p.workspace_id,
         hidden: p.hidden,
         workingStyle: p.working_style ?? '',
+        workingStyleAt: p.working_style_at,
+        workingStyleRef: p.working_style_ref,
         sessions: mine,
         live: mine.filter((s) => s.state !== 'ended' && s.state !== 'lost'),
         reqs: rq,
@@ -363,6 +367,12 @@ function Detail({ p, now, back }: { p: Stat; now: number; back?: () => void }) {
         >
           <Card className="px-4 py-3">
             <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-2">{p.workingStyle}</div>
+            {/* 最近一次修改与依据（R-493）：批准会话的申请写入时写明依据的 D-x */}
+            {p.workingStyleAt && (
+              <div data-ws-last className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2 text-xs text-fg-3">
+                {t.projects.workingStyleLast(relTime(p.workingStyleAt, now), p.workingStyleRef || undefined)}
+              </div>
+            )}
           </Card>
         </Section>
       )}

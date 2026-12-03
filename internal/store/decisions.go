@@ -108,13 +108,15 @@ type Decision struct {
 	// devs = PM 推荐开独立开发会话：RequestCount 是要开几个；ExpiresAt 到点仍没作答按规则视为拒绝，TimedOut 记下这种结局。
 	// status = Agent 申请改需求状态（R-188）：RequestFrom 是申请时的状态，RequestTo 是目标状态；不限时。
 	// 批准前需求状态被改动过，申请自动作废：Voided 为真，答复送回申请方。
-	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable"`
+	// working_style = 会话申请改「项目工作方式」（R-493）：RequestFrom 是申请时的全文，RequestTo 是申请改成的全文；
+	// 批准后纸鸢写入决策所属项目，批准前项目工作方式已被改动则作废。
+	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style"`
 	RequestCount int        `json:"request_count,omitempty"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	TimedOut     bool       `json:"timed_out,omitempty"`
-	RequestFrom  string     `json:"request_from,omitempty" doc:"改状态申请（R-188）：申请时需求的状态"`
-	RequestTo    string     `json:"request_to,omitempty" doc:"改状态申请（R-188）：申请改成的状态"`
-	Voided       bool       `json:"voided,omitempty" doc:"改状态申请（R-188）：批准前需求状态已被改动，申请自动作废"`
+	RequestFrom  string     `json:"request_from,omitempty" doc:"改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文"`
+	RequestTo    string     `json:"request_to,omitempty" doc:"改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文"`
+	Voided       bool       `json:"voided,omitempty" doc:"改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动"`
 	// ByTitle：写这条记录的会话当时的标题（R-195）——修改、放行、指派记 assigned_by 的，Agent 提的决策记提问会话的；旧记录为空
 	ByTitle string `json:"by_title,omitempty" doc:"写这条记录的会话当时的标题快照（R-195）：修改 / 放行 / 指派是 assigned_by，决策是提问的会话"`
 	// 团队消息（R-191）：AssignedBy 是发消息的会话，FromRole 是它当时的身份；FromAgent 是发消息的子任务的 agent_id，
@@ -160,6 +162,9 @@ const RequestRelayTimeout = "relay_timeout"
 
 // RequestRelayUndeliverable：换班指令因目标空闲未待命且无法自动唤醒，转入网页「待处理」由用户在终端处理或取消（R-470）。
 const RequestRelayUndeliverable = "relay_undeliverable"
+
+// RequestWorkingStyle：会话申请改「项目工作方式」（R-493）——用户批准后纸鸢写入决策所属项目，拒绝不改。
+const RequestWorkingStyle = "working_style"
 
 // VoidAnswer 是作废的改状态申请写进 answer 的文字；送给申请方的完整说明由 hub 拼。
 const VoidAnswer = "已作废"
@@ -510,12 +515,30 @@ func voidStatusRequests(ctx context.Context, t *sql.Tx, reqID string) ([]string,
 
 // VoidStatusRequest 作废一条还在等的改状态申请（用户批准时发现需求状态已变，R-188）。
 func (s *Store) VoidStatusRequest(ctx context.Context, id string) (Decision, error) {
+	return s.voidRequest(ctx, id, RequestStatus)
+}
+
+// VoidWorkingStyleRequest 作废一条还在等的改项目工作方式申请（用户批准时发现项目工作方式已变，R-493）。
+func (s *Store) VoidWorkingStyleRequest(ctx context.Context, id string) (Decision, error) {
+	return s.voidRequest(ctx, id, RequestWorkingStyle)
+}
+
+func (s *Store) voidRequest(ctx context.Context, id, kind string) (Decision, error) {
 	_, err := s.db.ExecContext(ctx, `UPDATE decisions SET status = ?, answer = ?, request_voided = 1, answered_at = ?, delivered_at = NULL, delivered_turn = '' WHERE id = ? AND status = ? AND request_kind = ?`,
-		DecAnswered, VoidAnswer, now(), id, DecPending, RequestStatus)
+		DecAnswered, VoidAnswer, now(), id, DecPending, kind)
 	if err != nil {
 		return Decision{}, err
 	}
 	return s.GetDecision(ctx, id)
+}
+
+// PendingWorkingStyleRequest 返回项目里还在等用户批准的改项目工作方式申请（R-493）；没有时 ok = false。
+func (s *Store) PendingWorkingStyleRequest(ctx context.Context, projectID string) (Decision, bool, error) {
+	list, err := s.queryDecs(ctx, decSelect+` WHERE x.status = ? AND x.request_kind = ? AND x.project_id = ? ORDER BY x.seq LIMIT 1`, DecPending, RequestWorkingStyle, projectID)
+	if err != nil || len(list) == 0 {
+		return Decision{}, false, err
+	}
+	return list[0], true, nil
 }
 
 // PendingRequests 列出还在等用户作答的限时请求（projectID 为空表示全部）。

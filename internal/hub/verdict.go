@@ -76,6 +76,9 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestStatus {
 		return statusRequestWhat(d)
 	}
+	if d.RequestKind == store.RequestWorkingStyle {
+		return "修改项目工作方式的申请"
+	}
 	if d.RequestKind == store.RequestRelayConfirm {
 		return "这条换班指令"
 	}
@@ -97,6 +100,9 @@ func requestApproved(d store.Decision) bool {
 func requestText(d store.Decision) string {
 	if d.RequestKind == store.RequestStatus {
 		return statusRequestText(d)
+	}
+	if d.RequestKind == store.RequestWorkingStyle {
+		return workingStyleRequestText(d)
 	}
 	if d.RequestKind == store.RequestSecret {
 		return secretRequestText(d)

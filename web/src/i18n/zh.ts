@@ -1616,6 +1616,20 @@ export const zh = {
       voidedToast: '申请已作废：批准前需求状态已被修改，未执行',
       title: (code: string, to: string) => `${code} 改为${to}`,
     },
+    // 会话申请改项目工作方式（R-493）：请求类，批准后纸鸢写入该项目，拒绝不改
+    workingStyle: {
+      kind: '申请',
+      head: '项目工作方式',
+      before: '改前',
+      after: '改后',
+      empty: '（空）',
+      stat: (add: number, del: number) => [add ? `新增 ${add} 行` : '', del ? `删去 ${del} 行` : ''].filter(Boolean).join('，') || '无变化',
+      changedNow: '项目工作方式已被修改，批准时会作废',
+      rule: (project: string) => `批准后纸鸢把改后的内容写入「${project}」的项目工作方式，并通知该项目的会话。拒绝则保持原样，理由会送达会话。`,
+      voided: '这条申请已作废',
+      voidedWhy: '申请后、批准前项目工作方式已被修改，申请未执行，会话已收到通知。',
+      voidedToast: '申请已作废：批准前项目工作方式已被修改，未执行',
+    },
     // 防打断换班确认、超时兜底与空闲未送达（R-438 / R-470 / D-5932）
     relay: {
       confirmKind: '换班确认',
@@ -2226,8 +2240,9 @@ export const zh = {
     modelPolicy: '子任务模型策略',
     workingStyle: '项目工作方式',
     workingStylePlaceholder: '按条写明本项目的长期协作规矩（如提交规范、测试参数、放行边界等）',
-    workingStyleHint: '项目级长期协作规矩，仅你可编辑。会话接任、声明身份与压缩上下文后会自动带给会话，不占工作台顶栏。一次性的临时要求写在「当前安排」。',
+    workingStyleHint: '项目级长期协作规矩，会话不能直接修改；会话要调整时提申请，你批准后纸鸢写入。会话接任、声明身份与压缩上下文后会自动带给会话，不占工作台顶栏。一次性的临时要求写在「当前安排」。',
     workingStyleCount: (n: number, max: number) => `${n} / ${max} 字`,
+    workingStyleLast: (when: string, ref?: string) => (ref ? `${when}按 ${ref} 写入（你批准了会话的申请）` : `${when}在项目设置中修改`),
     workingStyleTooLong: (max: number) => `已超过 ${max} 字上限`,
     idleOffline: '空等下线时长',
     idleOfflineOffBadge: '不下线',

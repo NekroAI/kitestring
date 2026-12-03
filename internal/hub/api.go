@@ -57,6 +57,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerAgentEvidence(agentAPI)
 	h.registerAgentNeed(agentAPI)
 	h.registerStatusRequest(agentAPI)
+	h.registerWorkingStyleRequest(agentAPI)
 	h.registerAgentBrief(agentAPI)
 	h.registerAgentTell(agentAPI)
 	h.registerAgentComment(agentAPI)
@@ -174,6 +175,7 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerAgentEvidence(api)
 	h.registerAgentNeed(api)
 	h.registerStatusRequest(api)
+	h.registerWorkingStyleRequest(api)
 	h.registerAgentBrief(api)
 	h.registerAgentTell(api)
 	h.registerAgentComment(api)
@@ -1042,6 +1044,13 @@ func (h *Hub) registerWeb(api huma.API) {
 					out.Body.Decisions = append(out.Body.Decisions, vd)
 					continue
 				}
+				// 改项目工作方式申请（R-493）：项目工作方式在批准前已被改动 → 这条申请作废，不再记答复
+				if vd, voided, err := h.checkWorkingStyleRequest(ctx, d0); err != nil {
+					return nil, err
+				} else if voided {
+					out.Body.Decisions = append(out.Body.Decisions, vd)
+					continue
+				}
 				if len(a.Choices) > 0 || a.Reject {
 					// 多点决策：hub 把逐点的选择与逐点附言拼成答复，注入给 Agent 的内容不依赖网页怎么写
 					if len(d0.Points) > 0 {
@@ -1062,6 +1071,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.awayUser(ctx, "answer", d.ProjectID, d.Code, d.Question, brief(approvalText(d), 80))
 				h.onRequestAnswered(ctx, d)                              // 批准开 Dev 会话 → 推送接入语（R-169）
 				h.applyStatusRequest(ctx, d)                             // 批准改状态申请 → 纸鸢改状态（R-188）
+				h.applyWorkingStyleRequest(ctx, d)                       // 批准改项目工作方式申请 → 纸鸢写入决策所属项目（R-493）
 				h.applyAssetBaseline(ctx, d)                             // 申请标为已在用：批准 → 整批通过，拒绝 → 普通待审（R-393）
 				h.afterSecretRequest(ctx, d, answerNote(d.Answer, "拒绝")) // 拒绝凭据申请 → 没填过值的凭据删除（R-295）
 				h.applyRelayConfirm(ctx, d)                              // 防打断换班确认 / 超时兜底确认（R-438 / D-5932）

@@ -189,3 +189,27 @@ func TestArrangeGuidanceR481(t *testing.T) {
 		}
 	}
 }
+
+// R-493：身份提示词与 ks help arrange 写明长期规矩改动走 ks arrange style 申请（用户批准后纸鸢写入），不再请用户手贴。
+func TestWorkingStyleRequestGuidanceR493(t *testing.T) {
+	for _, r := range All {
+		p := Prompt(r)
+		for _, want := range []string{"ks arrange style", "用户批准后纸鸢写入", "不请用户手贴"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s 提示词缺失 R-493 引导 %q", r, want)
+			}
+		}
+		if strings.Contains(p, "会话只读，需调整先提决策") {
+			t.Errorf("%s 提示词仍写着旧说法「会话只读，需调整先提决策」", r)
+		}
+	}
+	g, ok := FindHelp("arrange")
+	if !ok {
+		t.Fatal("ks help arrange 应命中帮助手册")
+	}
+	for _, want := range []string{"arrange_style", "ks arrange style", "--add", "--remove", "改前改后对比", "用户批准后纸鸢写入本项目", "拒绝不改", "不要请用户手贴"} {
+		if !strings.Contains(g.Text, want) {
+			t.Errorf("ks help arrange 缺失 R-493 引导 %q", want)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import type { useWorkbench } from './inbox'
 import { gateStage, needsApproval } from './plans'
 import { sessionTitle, splitTool } from './SessionCard'
 import { isStatusReq, StatusReqLines } from './statusReq'
+import { isWorkingStyleReq, WorkingStyleReqLine } from './workingStyleReq'
 import { isSecretReq } from '../lib/secrets'
 import { SecretReqLine } from './secrets'
 import { DraftMark, dropDraft } from './draft'
@@ -202,6 +203,7 @@ export function askKindLabel(a: Ask) {
   if (a.kind === 'request' && a.d?.request_kind === 'relay_confirm') return t.ask.relay.confirmKind
   if (a.kind === 'request' && a.d?.request_kind === 'relay_timeout') return t.ask.relay.timeoutKind
   if (a.kind === 'request' && a.d?.request_kind === 'relay_undeliverable') return t.ask.relay.undeliverableKind
+  if (a.kind === 'request' && isWorkingStyleReq(a.d)) return t.ask.workingStyle.kind // 改项目工作方式申请（R-493）
   return a.kind === 'request' && isStatusReq(a.d) ? t.ask.status.kind : t.ask.kind[a.kind]
 }
 
@@ -294,6 +296,7 @@ function statusLine(a: Ask, now: number): React.ReactNode {
     case 'request':
       if (isStatusReq(d)) return d?.context ?? ''
       if (d && isSecretReq(d)) return <SecretReqLine d={d} />
+      if (d && isWorkingStyleReq(d)) return <WorkingStyleReqLine d={d} />
       if (d?.request_kind === 'relay_confirm' || d?.request_kind === 'relay_timeout' || d?.request_kind === 'relay_undeliverable') return firstLine(d.context) || t.desk.approval
       return d ? [t.ask.request.what(d.request_count ?? 1), requestLeft(d, now)].filter(Boolean).join(t.common.sep) : t.desk.approval
     case 'plan': {

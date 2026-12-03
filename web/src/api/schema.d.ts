@@ -1126,6 +1126,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/working-style-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 会话申请改项目工作方式：用户批准后由纸鸢写入会话所属项目（R-493） */
+        post: operations["agent-request-working-style"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/usage": {
         parameters: {
             query?: never;
@@ -3593,6 +3610,20 @@ export interface components {
             /** @description 目标状态：ready（草稿 / 已搁置 → 待开始）或 draft（已搁置 → 草稿） */
             to: string;
         };
+        "Agent-request-working-styleRequest": {
+            /** @description 要追加的条目（一行一条，追加在末尾） */
+            add?: string[] | null;
+            /** @description 清空项目工作方式 */
+            clear?: boolean;
+            /** @description 一句理由（必填）：为什么要这样改（用户在审批里看到） */
+            reason?: string;
+            /** @description 要删去的条目（按整行比较，忽略开头的 - / 1. 等记号） */
+            remove?: string[] | null;
+            /** @description 申请的会话 */
+            session_key: string;
+            /** @description 新全文（与 add / remove 二选一） */
+            text?: string;
+        };
         "Agent-review-asset-batchRequest": {
             /** @description 素材：编号 A-x、ID 或素材 id；不给时按 filter 选 */
             assets?: string[] | null;
@@ -5533,11 +5564,11 @@ export interface components {
             reply_to?: string;
             /** Format: int64 */
             request_count?: number;
-            /** @description 改状态申请（R-188）：申请时需求的状态 */
+            /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable";
-            /** @description 改状态申请（R-188）：申请改成的状态 */
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style";
+            /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
             requirement_id?: string;
@@ -5555,7 +5586,7 @@ export interface components {
              * @enum {string}
              */
             verdict: "" | "approved" | "rejected";
-            /** @description 改状态申请（R-188）：批准前需求状态已被改动，申请自动作废 */
+            /** @description 改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动 */
             voided?: boolean;
         };
         DecisionChain: {
@@ -5654,11 +5685,11 @@ export interface components {
             reply_to?: string;
             /** Format: int64 */
             request_count?: number;
-            /** @description 改状态申请（R-188）：申请时需求的状态 */
+            /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable";
-            /** @description 改状态申请（R-188）：申请改成的状态 */
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style";
+            /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
             requirement_id?: string;
@@ -5676,7 +5707,7 @@ export interface components {
              * @enum {string}
              */
             verdict: "" | "approved" | "rejected";
-            /** @description 改状态申请（R-188）：批准前需求状态已被改动，申请自动作废 */
+            /** @description 改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动 */
             voided?: boolean;
         };
         DecisionsOutBody: {
@@ -7191,6 +7222,13 @@ export interface components {
             /** Format: int64 */
             wait_max_minutes: number;
             working_style: string;
+            /**
+             * Format: date-time
+             * @description 项目工作方式最近一次修改的时间（R-493）
+             */
+            working_style_at?: string;
+            /** @description 项目工作方式最近一次修改依据的决策 D-x（用户批准会话的申请后由纸鸢写入，R-493）；空表示用户在项目设置中修改 */
+            working_style_ref?: string;
             workspace_id?: string;
         };
         ProjectInBody: {
@@ -9825,6 +9863,12 @@ export interface components {
              */
             waiting_messages: number;
         };
+        WorkingStyleRequestOutBody: {
+            decision?: components["schemas"]["Decision"];
+            /** @description 本项目已有在等用户批准的改项目工作方式申请，没有新建 */
+            existing: boolean;
+            message: string;
+        };
         Workspace: {
             /** Format: date-time */
             created_at: string;
@@ -12224,6 +12268,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchingOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-request-working-style": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-request-working-styleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingStyleRequestOutBody"];
                 };
             };
             /** @description Error */

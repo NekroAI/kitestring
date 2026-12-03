@@ -323,6 +323,9 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// 项目工作方式与当前安排超 24 小时理由（R-481）
 	{"projects", "working_style", "TEXT NOT NULL DEFAULT ''"},
 	{"arrangements", "reason", "TEXT NOT NULL DEFAULT ''"},
+	// 项目工作方式的最近一次修改（R-493）：何时改的、依据哪条决策（空 = 用户在项目设置中修改）
+	{"projects", "working_style_at", "TEXT NOT NULL DEFAULT ''"},
+	{"projects", "working_style_ref", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

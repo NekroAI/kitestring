@@ -24,6 +24,7 @@ import { PlanBody } from './plans'
 import { BackButton, DrawerSkeleton, ReqView } from './reqDrawer'
 import { Callout, sessionTitle } from './SessionCard'
 import { isStatusReq, StatusReqNote } from './statusReq'
+import { isWorkingStyleReq, WorkingStyleReqNote } from './workingStyleReq'
 import { isSecretReq, SecretRequestBody } from './secrets'
 import { useAdvance, usePendingMap } from './verdict'
 import { GuestNoteBody } from './guestNote'
@@ -170,7 +171,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
   const wasLive = useRef(false)
   const isLive = !!askKey && live.has(askKey)
   // 改状态申请在看的时候作废了（R-188）：停在这里显示「已作废」，不自动滑走
-  const voided = isStatusReq(cur?.d) && !!cur?.d?.voided
+  const voided = (isStatusReq(cur?.d) || isWorkingStyleReq(cur?.d)) && !!cur?.d?.voided
   useEffect(() => {
     if (wasLive.current && !isLive && inQueue && !sealed && !finished && !voided) advance()
     wasLive.current = isLive
@@ -359,7 +360,7 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
   }
   const d: Decision | undefined = a.d ? ((decisions.data ?? []).find((v) => v.code === a.d!.code) ?? a.d) : undefined
   if (a.kind === 'decide' || a.kind === 'approve' || a.kind === 'request') {
-    if (d && isStatusReq(d) && d.voided) return <VoidedBody d={d} top={top} />
+    if (d && (isStatusReq(d) || isWorkingStyleReq(d)) && d.voided) return <VoidedBody d={d} top={top} />
     if (!d || (d.status !== 'pending' && !sealed)) return <Gone top={top} />
     // 凭据申请（R-295）：填值、改授权后保存，或拒绝
     if (isSecretReq(d)) return <SecretRequestBody key={d.code} d={d} top={top} />
@@ -415,7 +416,7 @@ function VoidedBody({ d, top }: { d: Decision; top: ReactNode }) {
       {top}
       <Scroll>
         <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">{d.question}</h3>
-        <StatusReqNote d={d} />
+        {isWorkingStyleReq(d) ? <WorkingStyleReqNote d={d} /> : <StatusReqNote d={d} />}
       </Scroll>
     </div>
   )

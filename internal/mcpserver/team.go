@@ -102,6 +102,14 @@ type arrangeRevokeIn struct {
 	Code string `json:"code" jsonschema:"要撤销的安排编号（N-x）"`
 }
 
+type arrangeStyleIn struct {
+	Reason string   `json:"reason" jsonschema:"一句理由：为什么要这样改（用户在审批里看到）"`
+	Text   string   `json:"text,omitempty" jsonschema:"项目工作方式的新全文（与 add / remove 二选一）"`
+	Add    []string `json:"add,omitempty" jsonschema:"要追加的条目（一行一条，追加在末尾）"`
+	Remove []string `json:"remove,omitempty" jsonschema:"要删去的条目（按整行比较，忽略开头的 - / 1. 等记号）"`
+	Clear  bool     `json:"clear,omitempty" jsonschema:"申请清空项目工作方式"`
+}
+
 type morningAdviceIn struct {
 	Requirement string `json:"requirement" jsonschema:"待验收的需求编号（如 R-12）"`
 	Verdict     string `json:"verdict" jsonschema:"pass 建议通过 / return 建议退回 / clear 撤掉建议"`
@@ -307,7 +315,7 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			}
 			return text(out.Message), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "arrange_add", Description: "记录用户口头临时安排（N-x，默认 24 小时到期，超 24 小时必填 reason）；仅放临时安排（长期规矩写项目工作方式、排期写简报或计划、拍板看决策），正文不重复写谁、何时说的；接任与压缩后自动读到。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "arrange_add", Description: "记录用户口头临时安排（N-x，默认 24 小时到期，超 24 小时必填 reason）；仅放临时安排（长期规矩用 arrange_style 申请改项目工作方式、排期写简报或计划、拍板看决策），正文不重复写谁、何时说的；接任与压缩后自动读到。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in arrangeAddIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			if key == "" {
@@ -382,6 +390,21 @@ func (t *tools) registerTeam(s *mcp.Server) {
 				Message string `json:"message"`
 			}
 			if err := t.c.Do(ctx, "POST", "/agent/arrangements/"+url.PathEscape(in.Code)+"/revoke", map[string]any{"session_key": key}, &out); err != nil {
+				return nil, nil, err
+			}
+			return text(out.Message), nil, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "arrange_style", Description: "申请修改本项目的「项目工作方式」（长期协作规矩，R-493，命令行 ks arrange style）：写新全文或要增删的条目，加一句理由；生成一条批准类决策挂在本项目，卡片显示改前改后对比，用户批准后纸鸢写入本项目，拒绝不改。会话不能直接改项目工作方式，也不要请用户手贴。"},
+		func(ctx context.Context, req *mcp.CallToolRequest, in arrangeStyleIn) (*mcp.CallToolResult, any, error) {
+			key := t.sessionKey(ctx, req)
+			if key == "" {
+				return nil, nil, fmt.Errorf("无法识别当前会话")
+			}
+			var out struct {
+				Message string `json:"message"`
+			}
+			body := map[string]any{"session_key": key, "reason": in.Reason, "text": in.Text, "add": in.Add, "remove": in.Remove, "clear": in.Clear}
+			if err := t.c.Do(ctx, "POST", "/agent/working-style-request", body, &out); err != nil {
 				return nil, nil, err
 			}
 			return text(out.Message), nil, nil

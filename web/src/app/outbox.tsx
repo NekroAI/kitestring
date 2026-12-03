@@ -72,7 +72,8 @@ export function OutboxProvider({ children }: { children: ReactNode }) {
         const res = await answer([toBody(it)])
         if (!res) return false
         // 改状态申请在你批准前状态已被改动（R-188）：后端把它作废了，告诉你没有执行
-        if (res.decisions?.some((d) => d.voided)) toast(t.ask.status.voidedToast)
+        const v = res.decisions?.find((d) => d.voided)
+        if (v) toast(v.request_kind === 'working_style' ? t.ask.workingStyle.voidedToast : t.ask.status.voidedToast) // 改项目工作方式申请同理（R-493）
         dropDraft(decDraftKey(it.code)) // 提交成功才清草稿：撤销期里撤回时草稿还在
         it.after?.()
         return true

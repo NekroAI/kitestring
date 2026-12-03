@@ -105,7 +105,7 @@ func (h *Hub) overview(ctx context.Context, x store.Session, role, head string, 
 	}
 	var secs []ovSection
 	if ws := h.workingStyleNote(ctx, x.ProjectID); ws != "" {
-		secs = append(secs, ovSection{title: "项目工作方式（长期协作规矩，仅用户可在项目设置中修改；如需调整先提决策经用户同意）", lines: []string{ws}, raw: true})
+		secs = append(secs, ovSection{title: "项目工作方式（长期协作规矩，会话不能直接改；要调整用 ks arrange style 提申请，用户批准后纸鸢写入）", lines: []string{ws}, raw: true})
 	}
 	if a := h.arrangeNote(ctx, x.ProjectID); len(a) > 0 || role == roles.PM || role == roles.Aide {
 		secs = append(secs, ovSection{title: "当前安排（临时安排，照办；不再适用时 ks arrange revoke N-x）", lines: a})

@@ -62,6 +62,9 @@ type Project struct {
 	ModelPolicy string `json:"model_policy"`
 	// WorkingStyle：项目工作方式（R-481）：项目级长期协作规矩，仅用户可在项目设置里编辑；接任 / ks role / 压缩后自动带上，上限 1500 字
 	WorkingStyle string `json:"working_style"`
+	// WorkingStyleAt / WorkingStyleRef：项目工作方式最近一次修改的时间与依据（R-493）：Ref 是批准写入所依据的决策 D-x，空表示用户在项目设置中修改
+	WorkingStyleAt  *time.Time `json:"working_style_at,omitempty" doc:"项目工作方式最近一次修改的时间（R-493）"`
+	WorkingStyleRef string     `json:"working_style_ref,omitempty" doc:"项目工作方式最近一次修改依据的决策 D-x（用户批准会话的申请后由纸鸢写入，R-493）；空表示用户在项目设置中修改"`
 	// DevIdleEnabled：是否启用开发会话待命超时提醒（R-475 / D-6559）；默认开启，关闭时不标「待命超时」也不发提醒，保留 DevIdleMinutes 不丢失
 	DevIdleEnabled bool `json:"dev_idle_enabled"`
 	// DevIdleMinutes：开发会话待命超过多少分钟、且没有排给它的需求，就算「待命超时」（R-229）：提示收尾、不再送订阅事件；0 按默认 30 分钟
@@ -205,7 +208,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.remote, COALESCE(p.workspace_id, ''), p.doc_root,
 		       p.auto_dispatch, p.hidden, p.agent_release, p.commit_on_accept,
-		       p.model_policy, p.working_style, p.dev_idle_enabled, p.dev_idle_minutes, p.stall_minutes,
+		       p.model_policy, p.working_style, p.working_style_at, p.working_style_ref, p.dev_idle_enabled, p.dev_idle_minutes, p.stall_minutes,
 		       p.start_nudge_minutes, p.idle_offline_enabled, p.idle_offline_minutes, p.wait_max_minutes,
 		       p.created_at, p.need_devs, p.need_reason, p.need_at,
 		       p.brief, p.brief_by, p.brief_at, p.brief_headline, p.brief_look,
@@ -231,11 +234,12 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	out := []Project{}
 	for rows.Next() {
 		var p Project
-		var created, needAt, briefAt, briefLook, lastMsg, lastSess string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
+		var created, needAt, briefAt, briefLook, lastMsg, lastSess, wsAt string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = parseTS(created)
+		p.WorkingStyleAt = wsTime(wsAt)
 		p.NeedAt = optTS(needAt)
 		p.BriefAt = optTS(briefAt)
 		if v := blocks.Decode[[]string](briefLook); v != nil {
@@ -274,9 +278,9 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 // GetProject 按 ID 读取项目。
 func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	var p Project
-	var created, needAt, briefAt, briefLook string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, agent_release, commit_on_accept, model_policy, working_style, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
+	var created, needAt, briefAt, briefLook, wsAt string
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -289,9 +293,29 @@ func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	return p, err
 }
 
+// wsTime：项目工作方式修改时间（R-493），没改过时为 nil。
+func wsTime(v string) *time.Time {
+	if v == "" {
+		return nil
+	}
+	t := parseTS(v)
+	return &t
+}
+
+// SetProjectWorkingStyleByDecision 按用户批准的决策写入项目工作方式（R-493）：只在当前全文仍是 from 时写入（防止覆盖批准前的改动），
+// 记下修改时间与依据的决策 D-x。返回 false 表示当前全文已不是 from，没有写。
+func (s *Store) SetProjectWorkingStyleByDecision(ctx context.Context, projectID, from, to, ref string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET working_style = ?, working_style_at = ?, working_style_ref = ? WHERE id = ? AND working_style = ?`, to, ts(time.Now()), ref, projectID, from)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // UpdateProject 修改项目名称、所属工作空间、方案文档根路径与各项设置。
 func (s *Store) UpdateProject(ctx context.Context, p Project) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style_at = CASE WHEN working_style <> ? THEN ? ELSE working_style_at END, working_style_ref = CASE WHEN working_style <> ? THEN '' ELSE working_style_ref END, working_style = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, ts(time.Now()), p.WorkingStyle, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.ID)
 	if err != nil {
 		return err
 	}

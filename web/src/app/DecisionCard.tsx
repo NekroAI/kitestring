@@ -31,6 +31,7 @@ import { DecisionChain } from './chain'
 import { PendingBar, Seal, usePending, Verdict, verdictKey } from './verdict'
 import { requestLeft } from './asks'
 import { isStatusReq, StatusReqNote, VoidedNote } from './statusReq'
+import { isWorkingStyleReq, WorkingStyleReqNote } from './workingStyleReq'
 import { Who } from './who'
 import { approvedOf, bareQuestion, recOf, titleOf } from '../lib/waiting'
 
@@ -275,8 +276,8 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
           <h3 className="font-display text-base leading-snug font-semibold text-fg sm:text-[17px]">{title}</h3>
           {titleOf(d) !== bareQuestion(d) && <p className="mt-1 text-sm leading-relaxed text-fg-2">{d.question}</p>}
         </div>
-        {isStatusReq(d) ? <StatusReqNote d={d} /> : d.request_kind && <RequestNote d={d} now={now} />}
-        {isStatusReq(d) ? null : d.summary?.length ? (
+        {isStatusReq(d) ? <StatusReqNote d={d} /> : isWorkingStyleReq(d) ? <WorkingStyleReqNote d={d} /> : d.request_kind && <RequestNote d={d} now={now} />}
+        {isStatusReq(d) || isWorkingStyleReq(d) ? null : d.summary?.length ? (
           <PlanSummary lines={d.summary} full={d.context ? <Context text={d.context} expanded /> : undefined} />
         ) : (
           d.context && <Context text={d.context} />
@@ -721,6 +722,8 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
 
       {statusReq ? (
         <StatusReqNote d={d} />
+      ) : isWorkingStyleReq(d) ? (
+        <WorkingStyleReqNote d={d} />
       ) : (
         <>
           {d.voided && <VoidedNote d={d} />}

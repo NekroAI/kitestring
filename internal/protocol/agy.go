@@ -8,11 +8,12 @@ import (
 	"strings"
 )
 
-// KitestringMCPTools 列出 ks mcp 注册的全部 44 个工具名（按字典序）。
+// KitestringMCPTools 列出 ks mcp 注册的全部 45 个工具名（按字典序）。
 var KitestringMCPTools = []string{
 	"arrange_add",
 	"arrange_list",
 	"arrange_revoke",
+	"arrange_style",
 	"asset_push",
 	"away_escalate",
 	"away_set",
