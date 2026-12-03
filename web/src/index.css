@@ -13,8 +13,9 @@
 :root {
   --bg: #f4f0e6;
   --bg-sunken: #ece6d9;
-  --surface: #fbf8f1;
+  --surface: #fcfaf4;
   --surface-2: #f7f3ea;
+  --surface-3: #efe9dc;
   --surface-hover: #f0eadd;
   --line: #e3dccb;
   --line-strong: #d3c9b3;
@@ -60,13 +61,15 @@
 }
 
 .dark {
-  --bg: #1c2232;
-  --bg-sunken: #181d2b;
-  --surface: #242b3d;
-  --surface-2: #283042;
-  --surface-hover: #2e3649;
-  --line: #343c52;
-  --line-strong: #434c64;
+  /* 明度分 4 层（R-510）：底 → 卡片 → 卡片内的块 / 浮层 → 选中滑块，层次靠明度和内高光，描边换成半透明 */
+  --bg: #161b28;
+  --bg-sunken: #121622;
+  --surface: #20283a;
+  --surface-2: #273047;
+  --surface-3: #2e3852;
+  --surface-hover: #29324a;
+  --line: rgb(190 210 240 / 0.1);
+  --line-strong: rgb(190 210 240 / 0.18);
   --fg: #ece6d8;
   --fg-2: #c2bbaa;
   --fg-3: #9a9585;
@@ -107,11 +110,82 @@
   color-scheme: dark;
 }
 
+/*
+ * 尺寸、字号、材质、动效令牌（R-510）：桌面和手机共用。手机外壳用到的（顶栏、底部导航、安全区）在 1024px 以下才有非零值。
+ * 字号每档同时定字号和行高；数字一律 tabular-nums（.tabular）。
+ */
+:root {
+  /* 间距：页面左右 16，分组间距 20，卡片内边距 14 */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-7: 32px;
+  /* 圆角：芯片 / 小图标块、输入框 / 分段控件、卡片、浮层 / 弹层、胶囊 */
+  --r-1: 8px;
+  --r-2: 12px;
+  --r-3: 16px;
+  --r-4: 22px;
+  --r-full: 999px;
+  /* 阴影三档，外加顶部 1px 内高光 */
+  --hl: inset 0 1px 0 rgb(255 255 255 / 0.8);
+  --sh-1: var(--hl), 0 1px 2px rgb(70 50 18 / 0.06), 0 6px 16px -12px rgb(70 50 18 / 0.22);
+  --sh-2: var(--hl), 0 2px 6px rgb(70 50 18 / 0.08), 0 14px 30px -16px rgb(70 50 18 / 0.3);
+  --sh-3: var(--hl), 0 6px 14px -6px rgb(60 40 10 / 0.16), 0 22px 48px -18px rgb(60 40 10 / 0.34);
+  /* 玻璃材质：顶栏、底部导航、范围面板 */
+  --glass-bg: color-mix(in srgb, var(--surface) 82%, transparent);
+  --glass-filter: blur(18px) saturate(1.5);
+  /* 触控：可点区域至少 44px（外观可以更小，用 ::after 扩热区） */
+  --target: 44px;
+  /* 安全区与外壳 */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --bar-h: 0px; /* 手机顶栏 */
+  --nav-h: 0px; /* 手机底部导航胶囊 */
+  --nav-gap: 0px; /* 胶囊离底边 */
+  --chrome-top: calc(var(--bar-h) + var(--safe-t));
+  --chrome-bottom: calc(var(--nav-h) + var(--nav-gap));
+  --content-inset-bottom: calc(var(--chrome-bottom) + var(--s-4));
+  /* 动效：按压 / 退出、下拉 / 滑块、弹层进入 */
+  --dur-1: 160ms;
+  --dur-2: 240ms;
+  --dur-3: 360ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.8%, 1.06 23.1%, 1.072 26.4%, 1.061 30.4%, 1.015 39.2%, 0.996 45.1%, 0.993 52%, 1.001 69.5%, 1);
+}
+.dark {
+  --hl: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  --sh-1: var(--hl), 0 1px 2px rgb(0 0 0 / 0.22), 0 8px 18px -14px rgb(0 0 0 / 0.5);
+  --sh-2: var(--hl), 0 2px 6px rgb(0 0 0 / 0.26), 0 16px 32px -16px rgb(0 0 0 / 0.6);
+  --sh-3: var(--hl), 0 6px 16px -6px rgb(0 0 0 / 0.4), 0 24px 52px -18px rgb(0 0 0 / 0.7);
+  --glass-bg: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+@media (max-width: 1023.98px) {
+  :root {
+    --bar-h: 44px;
+    --nav-h: 60px;
+    --nav-gap: max(8px, calc(var(--safe-b) - 8px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 0ms;
+    --dur-2: 0ms;
+    --dur-3: 0ms;
+    --spring: linear(0, 1);
+  }
+}
+
 @theme inline {
   --color-bg: var(--bg);
   --color-sunken: var(--bg-sunken);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
   --color-hover: var(--surface-hover);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
@@ -148,6 +222,31 @@
   --shadow-xs: var(--shadow-sm);
   --shadow-card: var(--shadow);
   --shadow-pop: var(--shadow-lg);
+  --shadow-sh1: var(--sh-1);
+  --shadow-sh2: var(--sh-2);
+  --shadow-sh3: var(--sh-3);
+  --radius-chip: var(--r-1);
+  --radius-field: var(--r-2);
+  --radius-card: var(--r-3);
+  --radius-float: var(--r-4);
+  --ease-ks: var(--ease);
+  /* 字号层级（R-510）：text-caption / meta / body / title / nav / h-sheet / h-page */
+  --text-caption: 12px;
+  --text-caption--line-height: 1.4;
+  --text-meta: 13px;
+  --text-meta--line-height: 1.45;
+  --text-body: 15px;
+  --text-body--line-height: 1.6;
+  --text-title: 15px;
+  --text-title--line-height: 1.4;
+  --text-title--font-weight: 600;
+  --text-nav: 17px;
+  --text-nav--line-height: 1.3;
+  --text-nav--font-weight: 600;
+  --text-h-sheet: 21px;
+  --text-h-sheet--line-height: 1.4;
+  --text-h-page: 26px;
+  --text-h-page--line-height: 1.25;
 }
 
 @theme {
@@ -237,10 +336,52 @@
     font-variant-numeric: tabular-nums;
   }
   .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--safe-b);
   }
   .pt-safe {
-    padding-top: env(safe-area-inset-top);
+    padding-top: var(--safe-t);
+  }
+  /* 内容区底部留白：手机上让出底部导航胶囊和安全区（R-510），桌面为 0 + 16 */
+  .pb-chrome {
+    padding-bottom: var(--content-inset-bottom);
+    scroll-padding-bottom: var(--content-inset-bottom);
+  }
+  /* 玻璃材质（R-510）：顶栏、底部导航、范围面板 */
+  .glass {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+  }
+  /* 顶部 1px 内高光 */
+  .hl {
+    box-shadow: var(--hl);
+  }
+  /* 按压反馈（R-510）：按下时换底色并略缩，60ms 跟手；松手按 --dur-1 回弹 */
+  .press {
+    transition:
+      background-color var(--dur-1) var(--ease),
+      transform var(--dur-1) var(--ease);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .press:active {
+    background-color: var(--surface-hover);
+    transform: scale(0.98);
+    transition-duration: 60ms;
+  }
+  /* 扩大热区到 --target，外观不变（只在触屏上） */
+  @media (pointer: coarse) {
+    .tap {
+      position: relative;
+    }
+    .tap::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, var(--target));
+      height: max(100%, var(--target));
+      transform: translate(-50%, -50%);
+    }
   }
   /* 折角：卡片右上角折起的一角，只用在“轮到你”的卡片上 */
   .paper-fold {
@@ -609,10 +750,10 @@ html [data-sonner-toaster] [data-close-button] {
     -webkit-touch-callout: default;
   }
   /* iOS 聚焦字号小于 16px 的输入框会自动放大页面 */
-  input:not([type='checkbox']):not([type='radio']),
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
   textarea,
   select {
-    font-size: 16px !important;
+    font-size: max(16px, 1em) !important;
   }
 }
 

@@ -3,11 +3,14 @@ import { loadPref, savePref } from './util'
 
 export type ThemePref = 'system' | 'light' | 'dark'
 const KEY = 'ks.theme'
+export const THEME_LIGHT = '#f4f0e6'
+export const THEME_DARK = '#161b28'
 
 function apply(pref: ThemePref) {
   const dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
   document.documentElement.classList.toggle('dark', dark)
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1c2232' : '#f4f0e6')
+  // 状态栏颜色（R-510）：index.html 里深浅各一份（按系统），这里两份都改成当前主题的底色，手动切换时也跟着变
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', dark ? THEME_DARK : THEME_LIGHT))
 }
 
 // initTheme 在渲染前调用，避免闪烁。

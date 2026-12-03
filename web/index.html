@@ -8,8 +8,21 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#f4f0e6" />
+    <!-- 状态栏颜色分深浅两份（R-510）；手动选过主题时，下面的脚本在首次绘制前改成所选主题的底色 -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f0e6" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161b28" />
     <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var p = JSON.parse(localStorage.getItem('ks.theme') || '"system"')
+        if (p === 'light' || p === 'dark') {
+          document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+            m.setAttribute('content', p === 'dark' ? '#161b28' : '#f4f0e6')
+          })
+          if (p === 'dark') document.documentElement.classList.add('dark')
+        }
+      } catch (e) {}
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
