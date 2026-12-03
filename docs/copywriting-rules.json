@@ -84,6 +84,7 @@
     "asset.status.*": ["asset"]
   },
   "buttons": [
+    "spaces.create", "spaces.rename", "spaces.remove", "spaces.editProjects", "scope.pin", "scope.unpin", "scope.backAll",
     "common.save", "common.cancel", "common.close", "common.confirm", "common.delete", "common.edit", "common.create",
     "proto.open", "proto.newTab", "proto.download", "proto.close",
     "common.undo", "common.retry", "common.copy", "common.more", "common.showAll", "common.collapse",

@@ -1,0 +1,132 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react'
+import { Navigate, useLocation } from 'react-router'
+import type { Project } from '../api/client'
+import { useProjects } from '../api/queries'
+import { SPACES_READY, useSpaces, type Space } from '../api/workspaces'
+import { t } from '../i18n'
+import { ALL, entryScope, inScope as scopeHas, legacyTarget, parseScope, parseScopeKey, scopedPath, scopeKey, sectionOf, type Scope, type Section } from '../lib/scope'
+
+// 当前范围（R-510）：从网址前缀解析，作为全局 context。每个标签页各自一个范围：
+// - sessionStorage 记本标签页的范围（停在凭据、设置这类全局页面时，侧栏仍按它显示）；
+// - localStorage 记「最后关闭的标签页的范围」（pagehide 时写），新开的标签页打开「/」时按它进入。
+// 所有存储读写都可能抛错（隐私模式、禁用站点数据），一律包 try/catch，失败时退回「全部」。
+
+const TAB_KEY = 'ks.scope.tab'
+const CLOSED_KEY = 'ks.scope.lastClosed'
+
+function readTab(): string | null {
+  try {
+    return sessionStorage.getItem(TAB_KEY)
+  } catch {
+    return null
+  }
+}
+function writeTab(k: string) {
+  try {
+    sessionStorage.setItem(TAB_KEY, k)
+  } catch {
+    /* 存不了就只在内存里 */
+  }
+}
+function readClosed(): string | null {
+  try {
+    return localStorage.getItem(CLOSED_KEY)
+  } catch {
+    return null
+  }
+}
+function writeClosed(k: string) {
+  try {
+    localStorage.setItem(CLOSED_KEY, k)
+  } catch {
+    /* 忽略 */
+  }
+}
+
+// 打开「/」或旧链接时落到的范围
+export const entry = (): Scope => entryScope(readTab(), readClosed())
+
+export type ScopeValue = {
+  scope: Scope
+  section: Section | null // 当前在范围内哪一页；在全局页面时为 null
+  // to：当前范围下的页面地址，如 to('requirements')、to('shares/new', 'with=R-1')
+  to: (page?: string, search?: string) => string
+  inScope: (projectId: string | null | undefined) => boolean
+  project?: Project // 单项目范围的项目
+  space?: Space // 工作空间范围的工作空间
+  members?: string[] // 工作空间的项目；还没取到时为 undefined
+  projectId?: string // 只在单项目范围有值：现有按项目过滤的接口直接用它
+  name: string // 范围名：全部 / 项目名 / 工作空间名
+  missing: boolean // 网址里的项目 / 工作空间不存在
+}
+
+const Ctx = createContext<ScopeValue | null>(null)
+
+export function ScopeProvider({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation()
+  const parsed = useMemo(() => parseScope(pathname), [pathname])
+  const scope = useMemo<Scope>(() => parsed?.scope ?? parseScopeKey(readTab()) ?? ALL, [parsed])
+  const key = scopeKey(scope)
+  const projects = useProjects()
+  const spaces = useSpaces()
+
+  // 本标签页的范围：停在范围内页面时记下
+  useEffect(() => {
+    if (parsed) writeTab(key)
+  }, [parsed, key])
+  // 关闭标签页（以及刷新、离开）时记为「最后关闭的标签页的范围」
+  useEffect(() => {
+    const onHide = () => writeClosed(key)
+    window.addEventListener('pagehide', onHide)
+    return () => window.removeEventListener('pagehide', onHide)
+  }, [key])
+
+  const value = useMemo<ScopeValue>(() => {
+    const list = projects.data?.projects ?? []
+    const project = scope.kind === 'project' ? list.find((p) => p.id === scope.id) : undefined
+    const space = scope.kind === 'workspace' ? (spaces.data ?? []).find((w) => w.id === scope.id) : undefined
+    const members = scope.kind === 'workspace' ? space?.project_ids : undefined
+    const missing = scope.kind === 'project' ? !!projects.data && !project : scope.kind === 'workspace' ? SPACES_READY && !!spaces.data && !space : false
+    return {
+      scope,
+      section: parsed ? sectionOf(parsed.rest) : null,
+      to: (page = '', search = '') => scopedPath(scope, page, search),
+      inScope: (pid) => scopeHas(scope, pid, members),
+      project,
+      space,
+      members,
+      projectId: scope.kind === 'project' ? scope.id : undefined,
+      name: scope.kind === 'all' ? t.scope.all : (project?.name ?? space?.name ?? ''),
+      missing,
+    }
+  }, [scope, parsed, projects.data, spaces.data])
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+const fallbackValue: ScopeValue = {
+  scope: ALL,
+  section: null,
+  to: (page = '', search = '') => scopedPath(ALL, page, search),
+  inScope: () => true,
+  name: '',
+  missing: false,
+}
+
+// useScope：范围 context。Shell 之外（访客页、登录页）没有 Provider，按「全部」处理。
+export function useScope(): ScopeValue {
+  return useContext(Ctx) ?? fallbackValue
+}
+
+// useScopedTo：只要拼地址时用
+export function useScopedTo() {
+  const { scope } = useScope()
+  return useCallback((page = '', search = '') => scopedPath(scope, page, search), [scope])
+}
+
+// ScopeEntry：「/」和旧网址的落点。旧链接（推送、团队消息、证据里的 /requirements?r= 等）转到新网址；认不出的回到默认范围的工作台。
+export function ScopeEntry() {
+  const { pathname, search } = useLocation()
+  const fb = entry()
+  return <Navigate to={legacyTarget(pathname, search, fb) ?? scopedPath(fb)} replace />
+}

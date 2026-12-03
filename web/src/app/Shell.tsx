@@ -1,7 +1,7 @@
-import { useEffect } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router'
+import { useEffect, useMemo } from 'react'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { RefIndexProvider } from '../ui/refmark'
-import { ArrowLeftRight, BarChart3, Box, FolderKanban, KeyRound, LayoutDashboard, ListTodo, Monitor, PanelLeftClose, PanelLeftOpen, Search, Settings2, Share2, WifiOff } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, Box, FolderCog, FolderGit2, FolderKanban, KeyRound, Layers, LayoutDashboard, ListTodo, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Settings2, Share2, WifiOff } from 'lucide-react'
 import { useAssetCounts, useCommsPending, useLiveUpdates } from '../api/queries'
 import { t } from '../i18n'
 import { cx, relTime, useNow, usePref } from '../lib/util'
@@ -19,23 +19,40 @@ import { SessionPanel } from './SessionPanel'
 import { useDraftSweep } from './draft'
 import { useCompactSync } from './assign'
 import { CommandProvider, KeyCaps, modKey, useCommand, withKey } from './command'
+import { ScopeProvider, useScope, type ScopeValue } from './scope'
+import { AllProjects, openAllProjects, ScopeSwitch } from './scopeSwitch'
+import { countByProject, outsideCount, type Section } from '../lib/scope'
+import { Menu, type MenuItem } from '../ui/overlay'
+import { Card, Empty } from '../ui/base'
 
 // 页面切换不做进出场动画：路由直接切换，避免闪烁与白屏。
 
-const nav: { to: string; label: string; icon: typeof Share2; end?: boolean; keys?: string; desktop?: boolean }[] = [
-  { to: '/', label: t.nav.home, icon: LayoutDashboard, end: true, keys: 'G H' },
-  { to: '/projects', label: t.nav.projects, icon: FolderKanban, keys: 'G P' },
-  { to: '/requirements', label: t.nav.requirements, icon: ListTodo, keys: 'G R' },
-  { to: '/comms', label: t.nav.comms, icon: ArrowLeftRight, keys: 'G C' },
-  // 用量（R-422）：桌面侧边栏入口，手机从设置页进入（底部导航保持 5 格）
-  { to: '/usage', label: t.nav.usage, icon: BarChart3, desktop: true },
-  // 分享（R-281）：只在桌面侧边栏；手机底部导航保持 5 格，入口在设置页
-  { to: '/shares', label: t.nav.shares, icon: Share2, desktop: true },
-  // 凭据（R-295，D-1438）：放在分享后面，同样只在桌面侧边栏，手机从设置页进
-  { to: '/secrets', label: t.nav.secrets, icon: KeyRound, desktop: true },
-  // 资源库（R-351）：同样只在桌面侧边栏，手机从设置页进
-  { to: '/assets', label: t.nav.assets, icon: Box, desktop: true },
-  { to: '/settings', label: t.nav.settings, icon: Settings2, keys: 'G S' },
+// 侧栏（R-510）：上部是当前范围内的功能，下部是全局功能。
+// 范围内：工作台、需求、通讯、资源库、分享、用量；单项目多「项目设置」，工作空间多「工作空间设置」。
+type ScopedItem = { page: Section; label: string; icon: typeof Share2; keys?: string; mobile?: boolean }
+function scopedNav(sc: ScopeValue): ScopedItem[] {
+  const out: ScopedItem[] = [
+    { page: '', label: t.nav.home, icon: LayoutDashboard, keys: 'G H', mobile: true },
+    { page: 'requirements', label: t.nav.requirements, icon: ListTodo, keys: 'G R', mobile: true },
+    { page: 'comms', label: t.nav.comms, icon: ArrowLeftRight, keys: 'G C', mobile: true },
+    { page: 'assets', label: t.nav.assets, icon: Box },
+    { page: 'shares', label: t.nav.shares, icon: Share2, mobile: true },
+    { page: 'usage', label: t.nav.usage, icon: BarChart3 },
+  ]
+  if (sc.scope.kind === 'project') out.push({ page: 'settings', label: t.nav.projectSettings, icon: FolderCog })
+  if (sc.scope.kind === 'workspace') out.push({ page: 'settings', label: t.nav.spaceSettings, icon: Layers })
+  return out
+}
+
+// 全局：凭据、设备、全局设置（含通知设置）、工作空间管理、全部项目（打开完整列表）。
+// 设备和全局设置是同一个设置页的不同分页：设备页签单独列出，其余页签算「全局设置」。
+type GlobalItem = { to?: string; label: string; icon: typeof Share2; keys?: string; active: (pathname: string, tab: string | null) => boolean; onClick?: () => void }
+const globalNav: GlobalItem[] = [
+  { to: '/secrets', label: t.nav.secrets, icon: KeyRound, active: (p) => p === '/secrets' },
+  { to: '/settings?tab=devices', label: t.nav.devices, icon: Monitor, active: (p, tab) => p === '/settings' && (!tab || tab === 'devices') },
+  { to: '/workspaces', label: t.nav.spaces, icon: Layers, active: (p) => p === '/workspaces' },
+  { label: t.nav.allProjects, icon: FolderKanban, keys: 'G P', active: () => false, onClick: openAllProjects },
+  { to: '/settings?tab=harness', label: t.nav.globalSettings, icon: Settings2, keys: 'G S', active: (p, tab) => p === '/settings' && !!tab && tab !== 'devices' },
 ]
 
 // Logo：折纸菱形鸢，四个折面靠明暗分出折痕。
@@ -60,23 +77,30 @@ function Count({ n, tone = 'seal' }: { n: number; tone?: 'seal' | 'wait' }) {
 // 通讯旁的黄色数字（R-249，R-478）：长时间未送达、用户能处理的消息（常驻会话超过 30 分钟未收到）；只是排队的待送达不算。不进「待处理」，所以用黄色而不是朱砂
 // 分享旁的数字只数待收的访客留言（R-281），同样用黄色：访客留言不挡进行中的工作
 // 资源库旁的数字是待审素材数（R-351），同样用黄色：只是提示，不进「待处理」
-function navCount(to: string, todo: number, unsent: number, guests = 0, assets = 0): { n: number; tone: 'seal' | 'wait'; tip?: string } {
-  if (to === '/') return { n: todo, tone: 'seal' }
-  if (to === '/comms') return { n: unsent, tone: 'wait', tip: unsent ? t.nav.commsTip(unsent) : undefined }
-  if (to === '/shares') return { n: guests, tone: 'wait', tip: guests ? t.share.inbox.pending(guests) : undefined }
-  if (to === '/assets') return { n: assets, tone: 'wait', tip: assets ? t.nav.assetsTip(assets) : undefined }
+type Counts = { todo: number; unsent: number; guests: number; assets: number }
+function navCount(page: Section, c: Counts): { n: number; tone: 'seal' | 'wait'; tip?: string } {
+  if (page === '') return { n: c.todo, tone: 'seal' }
+  if (page === 'comms') return { n: c.unsent, tone: 'wait', tip: c.unsent ? t.nav.commsTip(c.unsent) : undefined }
+  if (page === 'shares') return { n: c.guests, tone: 'wait', tip: c.guests ? t.share.inbox.pending(c.guests) : undefined }
+  if (page === 'assets') return { n: c.assets, tone: 'wait', tip: c.assets ? t.nav.assetsTip(c.assets) : undefined }
   return { n: 0, tone: 'seal' }
 }
 
+const tabOf = (search: string) => new URLSearchParams(search).get('tab')
+
 // 侧边栏可折叠成图标栏（R-18）：⌘\ 或底部按钮切换，记在本机。折叠后名称在悬停提示里。
-function Sidebar({ todo, unsent, commsTo, guests, connected, collapsed, onToggle }: { todo: number; unsent: number; commsTo: string; guests: number; connected: boolean; collapsed: boolean; onToggle: () => void }) {
+type SideProps = { counts: Counts; commsSearch: string; byProject: Map<string, number>; total: number; outside: number; connected: boolean; collapsed: boolean; onToggle: () => void }
+function Sidebar({ counts, commsSearch, byProject, total, outside, connected, collapsed, onToggle }: SideProps) {
   const wb = useWorkbench()
-  const assets = useAssetCounts().data?.pending ?? 0
+  const sc = useScope()
+  const { pathname, search } = useLocation()
+  const tab = tabOf(search)
   const now = useNow()
   const { openPalette } = useCommand()
   const c = collapsed
+  const itemCls = (active: boolean) => cx('relative flex h-9 w-full items-center gap-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors', c ? 'justify-center' : 'px-2.5', active ? 'bg-surface text-fg shadow-xs' : 'text-fg-2 hover:bg-hover hover:text-fg')
   return (
-    <aside className={cx('fixed inset-y-0 left-0 z-30 hidden flex-col overflow-hidden border-r border-line bg-sunken/60 py-4 transition-[width] duration-200 ease-out lg:flex', c ? 'w-16 px-2.5' : 'w-[232px] px-3')}>
+    <aside className={cx('fixed inset-y-0 left-0 z-30 hidden flex-col overflow-x-hidden overflow-y-auto border-r border-line bg-sunken/60 py-4 transition-[width] duration-200 ease-out lg:flex', c ? 'w-16 px-2.5' : 'w-[232px] px-3')}>
       <div className={cx('mb-6 flex items-center gap-2.5', c ? 'justify-center' : 'px-2')}>
         <Logo className="size-8 shrink-0" />
         {!c && (
@@ -91,7 +115,7 @@ function Sidebar({ todo, unsent, commsTo, guests, connected, collapsed, onToggle
         <button
           onClick={openPalette}
           aria-label={t.cmd.open}
-          className={cx('mb-3 flex h-9 w-full items-center gap-2.5 rounded-lg border border-line bg-surface/70 text-sm whitespace-nowrap text-fg-3 transition-colors hover:border-line-strong hover:text-fg-2', c ? 'justify-center' : 'px-2.5')}
+          className={cx('mb-3 flex h-9 w-full shrink-0 items-center gap-2.5 rounded-lg border border-line bg-surface/70 text-sm whitespace-nowrap text-fg-3 transition-colors hover:border-line-strong hover:text-fg-2', c ? 'justify-center' : 'px-2.5')}
         >
           <Search className="size-4 shrink-0" />
           {!c && (
@@ -102,32 +126,65 @@ function Sidebar({ todo, unsent, commsTo, guests, connected, collapsed, onToggle
           )}
         </button>
       </Tip>
-      <nav className="space-y-0.5">
-        {nav.map((n) => {
-          const k = navCount(n.to, todo, unsent, guests, assets)
+      {/* 范围内的功能 */}
+      <nav className="space-y-0.5" aria-label={t.nav.scoped}>
+        {scopedNav(sc).map((n) => {
+          const k = navCount(n.page, counts)
+          const to = n.page === 'comms' ? sc.to('comms', commsSearch) : sc.to(n.page)
+          const active = sc.section === n.page
           return (
-          <Tip key={n.to} side="right" content={c ? (n.keys ? withKey(k.tip ? `${n.label} · ${k.tip}` : n.label, n.keys) : n.label) : null}>
-            {/* 外面包一层：Tip 的 asChild 会把 NavLink 的函数 className 拼成字符串 */}
-            <div>
-              <NavLink
-                to={n.to === '/comms' ? commsTo : n.to}
-                end={n.end}
-                viewTransition
-                aria-label={n.label}
-                className={({ isActive }) => cx('relative flex h-9 items-center gap-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors', c ? 'justify-center' : 'px-2.5', isActive ? 'bg-surface text-fg shadow-xs' : 'text-fg-2 hover:bg-hover hover:text-fg')}
-              >
-                <n.icon className="size-[18px] shrink-0" />
-                {!c && <span className="flex-1">{n.label}</span>}
-                {c ? k.n > 0 && <span className={cx('absolute top-1.5 right-2 size-2 rounded-full', k.tone === 'wait' ? 'bg-wait' : 'bg-seal')} /> : <Count n={k.n} tone={k.tone} />}
-              </NavLink>
-            </div>
-          </Tip>
+            <Tip key={n.page} side="right" content={c ? (n.keys ? withKey(k.tip ? `${n.label} · ${k.tip}` : n.label, n.keys) : n.label) : null}>
+              <div>
+                <Link to={to} viewTransition aria-label={n.label} aria-current={active ? 'page' : undefined} className={itemCls(active)}>
+                  <n.icon className="size-[18px] shrink-0" />
+                  {!c && <span className="flex-1">{n.label}</span>}
+                  {c ? k.n > 0 && <span className={cx('absolute top-1.5 right-2 size-2 rounded-full', k.tone === 'wait' ? 'bg-wait' : 'bg-seal')} /> : <Count n={k.n} tone={k.tone} />}
+                </Link>
+              </div>
+            </Tip>
           )
         })}
       </nav>
+      {/* 别的范围的待处理不能看不见（R-510）：点一下回到「全部」 */}
+      {outside > 0 && (
+        <Tip side="right" content={c ? t.scope.outside(outside) : null}>
+          <Link to="/all/" className={cx('mt-2 flex items-center gap-2 rounded-lg text-xs text-seal transition-colors hover:bg-hover', c ? 'h-8 justify-center' : 'px-2.5 py-1.5')}>
+            <span className="size-1.5 shrink-0 rounded-full bg-seal" />
+            {!c && <span className="min-w-0 flex-1">{t.scope.outside(outside)}</span>}
+          </Link>
+        </Tip>
+      )}
 
-      {!c && <div className="mt-8 px-2.5 text-xs font-medium whitespace-nowrap text-fg-3">{t.settings.sections.devices}</div>}
-      <div className={cx('space-y-0.5', c ? 'mt-6 border-t border-line pt-4' : 'mt-1.5')}>
+      {/* 全局功能 */}
+      {!c && <div className="mt-7 px-2.5 text-xs font-medium whitespace-nowrap text-fg-3">{t.nav.global}</div>}
+      <nav className={cx('space-y-0.5', c ? 'mt-5 border-t border-line pt-4' : 'mt-1.5')} aria-label={t.nav.global}>
+        {globalNav.map((n) => {
+          const active = n.active(pathname, tab)
+          const body = (
+            <>
+              <n.icon className="size-[18px] shrink-0" />
+              {!c && <span className="flex-1 text-left">{n.label}</span>}
+            </>
+          )
+          return (
+            <Tip key={n.label} side="right" content={c ? (n.keys ? withKey(n.label, n.keys) : n.label) : null}>
+              <div>
+                {n.to ? (
+                  <Link to={n.to} aria-label={n.label} aria-current={active ? 'page' : undefined} className={itemCls(active)}>
+                    {body}
+                  </Link>
+                ) : (
+                  <button onClick={n.onClick} aria-label={n.label} className={itemCls(false)}>
+                    {body}
+                  </button>
+                )}
+              </div>
+            </Tip>
+          )
+        })}
+      </nav>
+      {/* 设备在线状态：接在全局功能下面 */}
+      <div className={cx('space-y-0.5', c ? 'mt-3' : 'mt-1 pl-3')}>
         {wb.devices
           .filter((d) => !d.revoked)
           .map((d) => {
@@ -135,11 +192,8 @@ function Sidebar({ todo, unsent, commsTo, guests, connected, collapsed, onToggle
             const status = d.online ? t.device.online : d.last_seen ? t.device.lastSeen(relTime(d.last_seen, now)) : t.device.never
             return (
               <Tip key={d.id} side="right" content={c ? `${d.name} · ${status}${n ? ` · ${t.device.sessions(n)}` : ''}` : status}>
-                <div className={cx('flex items-center gap-2.5 rounded-lg py-1.5 text-[13px] whitespace-nowrap', c ? 'justify-center' : 'px-2.5')}>
-                  <span className="relative shrink-0">
-                    <Monitor className="size-4 text-fg-3" />
-                    <span className={cx('absolute -right-0.5 -bottom-0.5 size-2 rounded-full border-2 border-bg', d.online ? 'bg-run' : 'bg-fg-3/50')} />
-                  </span>
+                <div className={cx('flex items-center gap-2.5 rounded-lg py-1 text-[13px] whitespace-nowrap', c ? 'justify-center' : 'px-2.5')}>
+                  <span className={cx('size-2 shrink-0 rounded-full', d.online ? 'bg-run' : 'bg-fg-3/50')} />
                   {!c && <span className={cx('min-w-0 flex-1 truncate', d.online ? 'text-fg-2' : 'text-fg-3')}>{d.name}</span>}
                   {!c && n > 0 && <span className="text-xs text-fg-3 tabular">{n}</span>}
                 </div>
@@ -148,62 +202,94 @@ function Sidebar({ todo, unsent, commsTo, guests, connected, collapsed, onToggle
           })}
       </div>
 
-      <div className={cx('mt-auto flex items-center gap-2', c ? 'flex-col' : 'px-1')}>
-        <Tip side="right" content={connected ? t.conn.live : t.conn.offline}>
-          <span className={cx('flex h-8 items-center gap-1.5 px-1.5 text-xs', connected ? 'text-fg-3' : 'text-danger')} aria-label={connected ? t.conn.live : t.conn.offline}>
-            <span className={cx('size-1.5 shrink-0 rounded-full', connected ? 'breathe bg-run' : 'animate-pulse bg-danger')} />
-            {!connected && !c && <span className="whitespace-nowrap">{t.conn.offlineShort}</span>}
-          </span>
-        </Tip>
-        <Tip side="right" content={`${c ? t.nav.expand : t.nav.collapse} · ⌘\\`}>
-          <button onClick={onToggle} aria-label={c ? t.nav.expand : t.nav.collapse} className={cx('flex size-8 items-center justify-center rounded-lg text-fg-3 transition hover:bg-hover hover:text-fg', !c && 'ml-auto')}>
-            {c ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
-          </button>
-        </Tip>
+      {/* 左下角：范围切换（R-510） */}
+      <div className={cx('mt-auto pt-4', c ? 'flex flex-col items-center gap-1' : '')}>
+        <ScopeSwitch byProject={byProject} total={total} outside={outside} compact={c} className={c ? '' : 'w-full border border-line bg-surface/70'} />
+        <div className={cx('mt-2 flex items-center gap-2', c ? 'flex-col' : 'px-1')}>
+          <Tip side="right" content={connected ? t.conn.live : t.conn.offline}>
+            <span className={cx('flex h-8 items-center gap-1.5 px-1.5 text-xs', connected ? 'text-fg-3' : 'text-danger')} aria-label={connected ? t.conn.live : t.conn.offline}>
+              <span className={cx('size-1.5 shrink-0 rounded-full', connected ? 'breathe bg-run' : 'animate-pulse bg-danger')} />
+              {!connected && !c && <span className="whitespace-nowrap">{t.conn.offlineShort}</span>}
+            </span>
+          </Tip>
+          <Tip side="right" content={`${c ? t.nav.expand : t.nav.collapse} · ⌘\\`}>
+            <button onClick={onToggle} aria-label={c ? t.nav.expand : t.nav.collapse} className={cx('flex size-8 items-center justify-center rounded-lg text-fg-3 transition hover:bg-hover hover:text-fg', !c && 'ml-auto')}>
+              {c ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
+            </button>
+          </Tip>
+        </div>
       </div>
     </aside>
   )
 }
 
-function TabBar({ todo, unsent, commsTo, guests }: { todo: number; unsent: number; commsTo: string; guests: number }) {
-  const { pathname } = useLocation()
-  // 用量页、分享页、凭据页、资源库从设置页进入，底部导航把它们算在「设置」下
-  const inSettings = pathname.startsWith('/usage') || pathname.startsWith('/shares') || pathname.startsWith('/secrets') || pathname.startsWith('/assets')
+// 手机底部导航（R-510）：只放范围内的功能。工作台、需求、通讯、分享常驻，其余（资源库、用量、项目设置）和全局功能收在「更多」里。
+function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }) {
+  const sc = useScope()
+  const nav = useNavigate()
+  const all = scopedNav(sc)
+  const main = all.filter((n) => n.mobile)
+  const rest = all.filter((n) => !n.mobile)
+  const moreActive = sc.section === null || rest.some((n) => n.page === sc.section)
+  const moreDot = rest.some((n) => navCount(n.page, counts).n > 0)
+  const items: MenuItem[] = [
+    { type: 'label', label: sc.name || t.nav.scoped },
+    ...rest.map((n): MenuItem => ({ label: n.label, icon: <n.icon />, checked: sc.section === n.page, trailing: <Count n={navCount(n.page, counts).n} tone={navCount(n.page, counts).tone} />, onSelect: () => nav(sc.to(n.page)) })),
+    { type: 'separator' },
+    { type: 'label', label: t.nav.global },
+    ...globalNav.map((n): MenuItem => ({ label: n.label, icon: <n.icon />, onSelect: () => (n.to ? nav(n.to) : n.onClick?.()) })),
+  ]
+  const cell = (active: boolean) => cx('flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-[11px] font-medium transition-colors', active ? 'text-accent' : 'text-fg-3')
   return (
     <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 backdrop-blur-xl lg:hidden">
       <div className="mx-auto grid max-w-md grid-cols-5">
-        {nav.filter((n) => !n.desktop).map((n) => (
-          <NavLink key={n.to} to={n.to === '/comms' ? commsTo : n.to} end={n.end} viewTransition className={({ isActive }) => cx('flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-[11px] font-medium transition-colors', isActive || (inSettings && n.to === '/settings') ? 'text-accent' : 'text-fg-3')}>
-            <span className="relative">
-              <n.icon className="size-[22px]" strokeWidth={1.8} />
-              <span className="absolute -top-1.5 -right-2.5">
-                <Count n={navCount(n.to, todo, unsent).n} tone={navCount(n.to, todo, unsent).tone} />
+        {main.map((n) => {
+          const k = navCount(n.page, counts)
+          return (
+            <Link key={n.page} to={n.page === 'comms' ? sc.to('comms', commsSearch) : sc.to(n.page)} viewTransition className={cell(sc.section === n.page)}>
+              <span className="relative">
+                <n.icon className="size-[22px]" strokeWidth={1.8} />
+                <span className="absolute -top-1.5 -right-2.5">
+                  <Count n={k.n} tone={k.tone} />
+                </span>
               </span>
-              {/* 手机上「分享」在设置页里：有待收的访客留言时「设置」上带一个小点（R-281） */}
-              {n.to === '/settings' && guests > 0 && <span data-guest-dot="" aria-label={t.share.inbox.pending(guests)} className="absolute -top-0.5 -right-1 size-[7px] rounded-full bg-wait" />}
-            </span>
-            {n.label}
-          </NavLink>
-        ))}
+              {n.label}
+            </Link>
+          )
+        })}
+        <Menu
+          align="end"
+          items={items}
+          trigger={
+            <button className={cell(moreActive)}>
+              <span className="relative">
+                <MoreHorizontal className="size-[22px]" strokeWidth={1.8} />
+                {moreDot && <span className="absolute -top-0.5 -right-1 size-[7px] rounded-full bg-wait" />}
+              </span>
+              {t.nav.more}
+            </button>
+          }
+        />
       </div>
     </nav>
   )
 }
 
-function MobileHeader({ connected }: { connected: boolean }) {
+// 手机顶栏：范围切换放在标题位置（R-510）
+function MobileHeader({ connected, byProject, total, outside }: { connected: boolean; byProject: Map<string, number>; total: number; outside: number }) {
   const { openPalette } = useCommand()
   return (
     <header className="pt-safe sticky top-0 z-20 border-b border-line/70 bg-bg/85 backdrop-blur-xl lg:hidden">
-      <div className="flex h-12 items-center gap-2 px-4">
-        <Logo className="size-6" />
-        <span className="font-display text-[17px] font-semibold tracking-wider text-fg">{t.app.name}</span>
+      <div className="flex h-12 items-center gap-1 px-4">
+        <Logo className="size-6 shrink-0" />
+        <ScopeSwitch byProject={byProject} total={total} outside={outside} className="-ml-1 max-w-[60vw]" />
         {!connected && (
           <span className="ml-auto flex items-center gap-1.5 text-xs text-danger">
             <WifiOff className="size-4" />
             {t.conn.offline}
           </span>
         )}
-        <button onClick={openPalette} aria-label={t.cmd.open} className={cx('-mr-2 flex size-10 items-center justify-center rounded-lg text-fg-2 transition active:scale-95 active:bg-hover', connected && 'ml-auto')}>
+        <button onClick={openPalette} aria-label={t.cmd.open} className={cx('-mr-2 flex size-10 shrink-0 items-center justify-center rounded-lg text-fg-2 transition active:scale-95 active:bg-hover', connected && 'ml-auto')}>
           <Search className="size-5" />
         </button>
       </div>
@@ -211,19 +297,46 @@ function MobileHeader({ connected }: { connected: boolean }) {
   )
 }
 
+// 网址里的项目不存在（合并、删除后的旧链接）
+function ScopeMissing() {
+  return (
+    <Card>
+      <Empty icon={<FolderGit2 />} title={t.scope.notFound} action={<Link to="/all/" className="text-sm text-accent">{t.scope.backAll}</Link>}>
+        {t.scope.notFoundSub}
+      </Empty>
+    </Card>
+  )
+}
+
 export function Shell() {
-  const { pathname } = useLocation()
+  return (
+    <ScopeProvider>
+      <ShellBody />
+    </ScopeProvider>
+  )
+}
+
+function ShellBody() {
+  const sc = useScope()
   const now = useNow()
   const connected = useLiveUpdates(true)
   useDraftSweep() // 对象关闭后自动清掉它的输入草稿（R-202）
   useCompactSync() // 上下文圆环 / 建议压缩用设置里的阈值（R-224、R-225）
   const wb = useWorkbench()
-  const todo = useTodo(wb).length // 与工作台「待你处理」同一口径
+  const todoAll = useTodo(wb) // 与工作台「待处理」同一口径（全部项目）
+  const byProject = useMemo(() => countByProject(todoAll), [todoAll])
+  const todo = todoAll.filter((a) => sc.inScope(a.projectId)).length
+  const outside = outsideCount(todoAll, sc.scope, sc.members)
   const pending = useCommsPending().data
-  const unsent = pending?.count ?? 0
-  // 点「通讯」时有待送达就直接落到待送达最多的那个项目、只看未送达（R-288）：数字是全部项目的，通讯页一次看一个项目
-  const top = pending?.projects[0]
-  const commsTo = top ? `/comms?project=${encodeURIComponent(top.project_id)}&unsent=1` : '/comms'
+  const pendIn = (pending?.projects ?? []).filter((p) => sc.inScope(p.project_id))
+  const unsent = pendIn.reduce((n, p) => n + p.count, 0)
+  // 点「通讯」时有待送达就只看未送达（R-288）；不在单项目范围时落到待送达最多的那个项目
+  // TODO(R-510 后端)：通讯页支持多项目合并查看后，全部 / 工作空间范围不再带 project
+  const top = pendIn[0]
+  const commsSearch = top ? (sc.scope.kind === 'project' ? 'unsent=1' : `project=${encodeURIComponent(top.project_id)}&unsent=1`) : ''
+  // 待收的访客留言、待审素材暂按全部项目计
+  // TODO(R-510 后端)：访客留言、素材计数按范围给（访客留言缺项目字段，素材计数接口只有全部项目的合计）
+  const counts: Counts = { todo, unsent, guests: wb.guests.length, assets: useAssetCounts().data?.pending ?? 0 }
   const { session, req, plan, ask, dec, close } = usePanelParams()
   // 在等你的计划（待批准、待阶段验收）一律在审批抽屉里处理（R-177）：?plan= 打开它时落到审批抽屉
   const plans = usePlans()
@@ -253,25 +366,30 @@ export function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [collapsed, setCollapsed])
 
+  // 标签页标题：数字是全部范围的待处理，别的范围有事时也能从标签上看到
+  const total = todoAll.length
   useEffect(() => {
-    document.title = todo ? `(${todo}) ${t.app.fullName}` : t.app.fullName
-  }, [todo])
+    document.title = total ? `(${total}) ${t.app.fullName}` : t.app.fullName
+  }, [total])
+  const home = sc.section === ''
+  const full = home || sc.section === 'assets' || sc.section === 'comms'
 
   return (
     <RefIndexProvider>
     <CommandProvider>
     <div className="min-h-dvh">
-      <Sidebar todo={todo} unsent={unsent} commsTo={commsTo} guests={wb.guests.length} connected={connected} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
-      <MobileHeader connected={connected} />
-      <main className={cx('pb-24 transition-[padding] duration-200 ease-out', pathname === '/' || pathname === '/assets' || pathname === '/comms' ? 'lg:pb-5' : 'lg:pb-10', collapsed ? 'lg:pl-16' : 'lg:pl-[232px]')}>
+      <Sidebar counts={counts} commsSearch={commsSearch} byProject={byProject} total={total} outside={outside} connected={connected} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+      <MobileHeader connected={connected} byProject={byProject} total={total} outside={outside} />
+      <main className={cx('pb-24 transition-[padding] duration-200 ease-out', full ? 'lg:pb-5' : 'lg:pb-10', collapsed ? 'lg:pl-16' : 'lg:pl-[232px]')}>
         {/* 工作台是一屏驾驶舱，用满任意宽度（R-170，去掉原来 1880px 的上限）；资源库与通讯页同样铺满全屏、各栏独立滚动（R-383、R-424）；
             需求池盘面随屏幕一直放宽到 3600px（R-133，2K / 4K / 21:9 用满），其余页面保持 1360px 的阅读宽度 */}
-        <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', (pathname === '/' || pathname === '/assets' || pathname === '/comms') ? 'lg:pt-6' : 'lg:pt-9', (pathname === '/' || pathname === '/assets' || pathname === '/comms') ? '' : pathname === '/requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
-          {pathname !== '/' && <AwayBar now={now} />}
-          <Outlet />
+        <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'lg:pt-6' : 'lg:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
+          {!home && <AwayBar now={now} />}
+          {sc.missing && sc.section !== null ? <ScopeMissing /> : <Outlet />}
         </div>
       </main>
-      <TabBar todo={todo} unsent={unsent} commsTo={commsTo} guests={wb.guests.length} />
+      <TabBar counts={counts} commsSearch={commsSearch} />
+      <AllProjects byProject={byProject} />
       <SessionPanel sessionKey={session} onClose={close} />
       <ReqPanel refId={req} onClose={close} />
       <PlanPanel code={planAsk ? null : plan} onClose={close} />
