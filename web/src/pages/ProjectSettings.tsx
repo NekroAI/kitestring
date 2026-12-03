@@ -4,7 +4,7 @@ import { FolderGit2, HardDrive, Merge } from 'lucide-react'
 import { toast } from 'sonner'
 import { useProjects, useSessions } from '../api/queries'
 import { t } from '../i18n'
-import { cx, shortPath } from '../lib/util'
+import { cx, relTime, shortPath, useNow } from '../lib/util'
 import { scopedPath } from '../lib/scope'
 import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, PageHeader, Segmented, Switch, Textarea } from '../ui/base'
 import { buildIdleTogglePatch } from '../lib/projectSettings'
@@ -13,7 +13,7 @@ import { useActions } from '../app/actions'
 import { useScope } from '../app/scope'
 
 // 项目设置（R-510）：原项目页（/projects）的设置弹窗、本机路径、隐藏、合并项目搬到单项目范围的「项目设置」页。
-// 常驻身份、需要开发、需求进展、最近动态、全部停下改放工作台（见 R510-NOTES.md 的对照表）。
+// 常驻身份、需要开发、需求进展、最近动态、全部停下改放工作台。
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -69,6 +69,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
   const rawOffline = proj?.idle_offline_minutes ?? 0
   const [offline, setOffline] = useState(rawOffline > 0 ? String(rawOffline) : '')
   const [saving, setSaving] = useState(false)
+  const now = useNow()
 
   // 服务端的值变了（别的标签页保存、会话申请被批准写入工作方式）且这里没改过时跟着更新
   const [dirty, setDirty] = useState(false)
@@ -190,6 +191,12 @@ function ProjectSettingsForm({ id }: { id: string }) {
           </div>
           <Textarea value={workingStyle} onChange={(e) => setWorkingStyle(e.target.value)} placeholder={t.projects.workingStylePlaceholder} minRows={4} maxLength={wsMax} />
           <span className={cx('mt-1.5 block text-xs leading-relaxed', wsBad ? 'text-danger' : 'text-fg-3')}>{wsBad ? t.projects.workingStyleTooLong(wsMax) : t.projects.workingStyleHint}</span>
+          {/* 最近一次修改与依据（R-493，原项目页的工作方式卡片）：批准会话的申请写入时写明依据的 D-x */}
+          {proj?.working_style_at && (
+            <span data-ws-last className="mt-1 block text-xs text-fg-3">
+              {t.projects.workingStyleLast(relTime(proj.working_style_at, now), proj.working_style_ref || undefined)}
+            </span>
+          )}
         </div>
         {/* 开发待命超时（R-229、R-475 / D-6559）：分组卡片 + 右侧开关，关闭时保留原自定义分钟数 */}
         <div className="space-y-2.5 rounded-xl border border-line bg-sunken/40 p-3.5" data-project-setting="dev-idle">

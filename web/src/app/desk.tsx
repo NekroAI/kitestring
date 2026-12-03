@@ -16,7 +16,7 @@ import { useOpenPlan } from './nav'
 import { needsApproval, passedWith, planState, StageRail } from './plans'
 import { useRecent } from './recent'
 import { RecentFilter, showRecentFilter, useRecentMine } from './recentFilter'
-import { Team } from '../pages/Projects'
+import { OfflineSeat, offlineSeats, Team } from './team'
 import { usePendingMap } from './verdict'
 import { approvedOf, titleOf } from '../lib/waiting'
 import { useScope } from './scope'
@@ -237,20 +237,30 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
   )
 }
 
-const groupSessions = (g: ProjectGroup) => [...g.active, ...g.threads.map((th) => th.s).filter((x): x is Session => !!x)]
+// 常驻身份看的会话：进行中的，加上空等下线、等新会话接任的主调度 / 主助理（R-272，它们已算结束，不在 active 里）
+const groupSessions = (g: ProjectGroup) => [...g.active, ...g.threads.map((th) => th.s).filter((x): x is Session => !!x), ...offlineSeats(g.ended)]
 
-export function TeamRail({ groups, className }: { groups: ProjectGroup[]; className?: string }) {
+// TeamRail：左栏「待处理」下方的「常驻身份」（R-506）：每个项目一行；主调度 / 主助理空等下线时下面接接任命令（原项目页，R-510 搬来）。
+export function TeamRail({ groups, now, className }: { groups: ProjectGroup[]; now: number; className?: string }) {
   const rows = groups.filter((g) => groupSessions(g).some((s) => s.role === 'pm' || s.role === 'dev' || s.role === 'aide'))
   if (!rows.length) return null
   return (
     <Panel title={t.desk.teamTitle} className={className}>
       <div className="space-y-2">
-        {rows.map((g) => (
-          <div key={g.key} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
-            <span className="text-fg-2">{g.name}</span>
-            <Team sessions={groupSessions(g)} />
-          </div>
-        ))}
+        {rows.map((g) => {
+          const ss = groupSessions(g)
+          return (
+            <div key={g.key} className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
+                <span className="text-fg-2">{g.name}</span>
+                <Team sessions={ss} />
+              </div>
+              {offlineSeats(ss).map((s) => (
+                <OfflineSeat key={s.key} s={s} now={now} />
+              ))}
+            </div>
+          )
+        })}
       </div>
     </Panel>
   )

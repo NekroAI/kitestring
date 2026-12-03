@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router'
 import { motion } from 'motion/react'
 import { ChevronRight, CircleCheck, History, MonitorSmartphone, Moon, Search } from 'lucide-react'
 import type { Session } from '../api/client'
-import { useConnected, useSettings } from '../api/queries'
+import { useConnected, useProjects, useSettings } from '../api/queries'
 import { t } from '../i18n'
 import { cx, loadPref, relTime, savePref, useNow, usePref } from '../lib/util'
 import { Button, Card, Empty, ErrorState, Input, Kbd, Skeleton, Tip } from '../ui/base'
@@ -17,6 +17,7 @@ import { SessionRow } from '../app/thread'
 import { AskItem, askLine, useAsks, useOpenAsk, useStaying, type Ask } from '../app/asks'
 import { BriefStrip } from '../app/brief'
 import { PlanChips, PlansRail, RecentRail, TeamRail, useHandled } from '../app/desk'
+import { NeedDevs, StopAll } from '../app/team'
 import { ProgressRail } from '../app/progress'
 import { EndedLane, Lane, LaneAxis, laneTone, setLaneZoom, setOffline, ZoomSwitch, type LaneMode, type Tone } from '../app/lanes'
 import { ensureZoom, laneStore, prefetchLanes, useLaneHolds, useLanePrices, useLaneSnap } from '../app/laneFeed'
@@ -31,6 +32,7 @@ import { scopedPath } from '../lib/scope'
 
 // 工作台（R-170，D-228 原型；R-170 返工按真实运行截图改）：一屏驾驶舱，整页不滚动，各栏在区域内滚动。
 //   左「待处理」：只放固定高度的条目（R-177），点开右侧的审批抽屉处理；没有待办时放概况，下方接「常驻身份」（R-506），栏宽不变（R-211）。
+//   原项目页的内容（R-510）：「需要开发」接在「待处理」最上面，「全部停下…」在单项目范围的顶栏，下线的主调度 / 主助理接任命令在「常驻身份」里。
 //   中「会话」泳道（app/lanes.tsx）：按内容给高度、不拉伸，下面接着最近结束的会话；多个项目同时有活跃会话时按项目分组；
 //   右「风向」：需求进展（R-482，按项目数流转中的需求）、进行中的计划、最近动态（一条竖线）。
 // 按容器宽度排版（R-133）；不做等比放大，字号与留白和其它页面同一比例；超宽屏多出来的宽度按内容分给各列。
@@ -274,6 +276,7 @@ export default function WorkbenchPage() {
   const [laneReady, setLaneReady] = useState(false)
   const laneLoading = wb.loading || !laneReady
   const reqsQ = useRequirements()
+  const projectsQ = useProjects()
   const sideLoading = wb.loading || plansQ.isPending || reqsQ.isPending
 
   // 左右栏宽度（rem 按 16px 算），中栏拿剩下的；泳道版式按中栏宽度定。
@@ -371,6 +374,8 @@ export default function WorkbenchPage() {
   const quiet = desk.lanes.filter((x) => x.tone === 'idle').length
   const multi = desk.groups.length > 1
   const multiAsk = new Set(asks.map((a) => a.projectId)).size > 1
+  // 需要开发（原项目页，R-510 搬来）：范围内你批准了开启开发会话、还没上线够数的项目，接在「待处理」最上面
+  const needDevs = (projectsQ.data?.projects ?? []).filter((p) => p.need_devs > 0 && sc.inScope(p.id))
 
   // ---- 左：要你处理 ----
   const askPane = (
@@ -383,6 +388,9 @@ export default function WorkbenchPage() {
           <ShapeSkeleton shape={askShape} />
         ) : (
           <>
+            {needDevs.map((p) => (
+              <NeedDevs key={p.id} p={p} now={now} showName={sc.scope.kind !== 'project'} />
+            ))}
             {asks.length ? (
               <List space={8}>
                 {asks.map((a) => (
@@ -401,7 +409,7 @@ export default function WorkbenchPage() {
               <AllClear run={run} park={park} now={now} />
             )}
             {/* 常驻身份面板从右栏挪到左栏待处理下方（R-506），桌面与手机均接在待处理卡片下面 */}
-            <TeamRail groups={wb.projects} className="mt-1 shrink-0" />
+            <TeamRail groups={wb.projects} now={now} className="mt-1 shrink-0" />
             {/* 640～960 没有右栏：需求进展接在「待处理」下面，同一栏里滚动（R-482） */}
             {!rail && !phone && <ProgressRail now={now} className="mt-1 shrink-0" />}
           </>
@@ -568,12 +576,18 @@ export default function WorkbenchPage() {
             <span className="truncate text-[13px] whitespace-nowrap text-fg-3 tabular">
               <Held k="ks.skel.sum" text={t.desk.sumLine(todo.length, run)} loading={laneLoading} />
             </span>
-            {showRecap && (
-              <Tip content={t.home.recap}>
-                <Button size="icon-sm" variant="ghost" aria-label={t.home.recap} disabled={!recapOn} onClick={() => setRecap(true)} className="ml-auto self-center">
-                  <History className="size-4" />
-                </Button>
-              </Tip>
+            {/* 单项目范围：「全部停下…」放在顶栏（原项目页，R-510 搬来） */}
+            {(showRecap || sc.project) && (
+              <span className="ml-auto flex shrink-0 items-center gap-1.5 self-center">
+                {sc.project && <StopAll id={sc.project.id} name={sc.project.name} sessions={wb.sessions} />}
+                {showRecap && (
+                  <Tip content={t.home.recap}>
+                    <Button size="icon-sm" variant="ghost" aria-label={t.home.recap} disabled={!recapOn} onClick={() => setRecap(true)}>
+                      <History className="size-4" />
+                    </Button>
+                  </Tip>
+                )}
+              </span>
             )}
           </div>
           <BriefStrip sessions={wb.sessions} now={now} zoom={zoom} />
