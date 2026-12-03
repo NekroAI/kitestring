@@ -4,11 +4,11 @@ import { useScope } from './scope'
 import { useQueryClient } from '@tanstack/react-query'
 import { AudioLines, Box as BoxIcon, Type, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Image as ImageIcon, Images, Layers, ListChecks, Maximize2, Search, SplitSquareHorizontal, X } from 'lucide-react'
 import { api, unwrap } from '../api/client'
-import { useAsset, useAssetCatNames, useAssets, useProjects } from '../api/queries'
+import { useAsset, useAssets, useProjects } from '../api/queries'
 import { t } from '../i18n'
 import { toast } from 'sonner'
 import { copyText, cx, relTime, useDesktop, useMedia, useNow, usePref } from '../lib/util'
-import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable } from '../lib/assets'
+import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable, type CatNames } from '../lib/assets'
 import { Badge, Button, Card, Empty, ErrorState, Input, Segmented, Skeleton, Tip } from '../ui/base'
 import { Menu, Panel, PanelBack } from '../ui/overlay'
 import { fileUrl, Lightbox, ThumbImg, Thumbs, type ViewShot } from '../ui/attach'
@@ -75,6 +75,8 @@ function useAssetParams() {
   return { params, set }
 }
 
+const noNames: Record<string, CatNames | undefined> = {}
+
 export function AssetsPage() {
   const list = useAssets()
   const projects = useProjects()
@@ -90,8 +92,8 @@ export function AssetsPage() {
   const pick = params.get('p') ?? ''
   const project = sc.projectId ?? (segIds.includes(pick) ? pick : '')
   const merged = !sc.projectId && !project && segs.length > 0
-  const catNames = useAssetCatNames(merged ? segIds : project ? [project] : [])
-  // 各项目的类别名还没取到时先用合在一起的那份（同名类别可能取了别的项目的中文名，取到后就换掉）
+  // 各项目自己的类别名随列表一次拿全（facets.category_names_by_project）；某项目没有时退回合在一起的那份
+  const catNames = list.data?.byProject ?? noNames
   const namesOf = (p: string) => catNames[p] ?? list.data?.categoryNames
   const batch = params.get('b') ?? ''
   const status = params.get('st') ?? ''
