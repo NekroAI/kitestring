@@ -335,7 +335,7 @@ func (h *Hub) submitStage(ctx context.Context, ref string, seq int, summary stri
 	if err := h.store.SetStageBlocks(ctx, st.ID, bs); err != nil {
 		return x, err
 	}
-	h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushStageTitle(x.Code, st.Seq), Body: pushStageBody(x.Title, st.Title), Group: "kitestring"}, "/requirements?plan="+x.Code)
+	h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushStageTitle(x.Code, st.Seq), Body: pushStageBody(x.Title, st.Title), Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
 	return h.planChanged(ctx, x.ID)
 }
 
@@ -701,7 +701,7 @@ func (h *Hub) registerAgentPlans(api huma.API) {
 			if err != nil {
 				return nil, apiErr(err)
 			}
-			h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushPlanTitle(x.Code, false), Body: x.Title, Group: "kitestring"}, "/requirements?plan="+x.Code)
+			h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushPlanTitle(x.Code, false), Body: x.Title, Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
 			x, err = h.planChanged(ctx, x.ID)
 			out := &planCreatedOut{}
 			out.Body.Plan, out.Body.Notices = x, notices
@@ -746,7 +746,7 @@ func (h *Hub) registerAgentPlans(api huma.API) {
 			if err := h.store.SetPlanReturned(ctx, x.ID, false); err != nil {
 				return nil, err
 			}
-			h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushPlanTitle(x.Code, true), Body: x.Title, Group: "kitestring"}, "/requirements?plan="+x.Code)
+			h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushPlanTitle(x.Code, true), Body: x.Title, Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
 			x, err = h.planChanged(ctx, x.ID)
 			out := &planCreatedOut{}
 			out.Body.Plan, out.Body.Notices = x, notices

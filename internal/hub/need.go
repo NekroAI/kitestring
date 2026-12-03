@@ -164,7 +164,7 @@ func (h *Hub) requestDevs(ctx context.Context, projectID string, n int, reason s
 		Title: pushNeedDevsTitle(n, p.Name),
 		Body:  pushNeedDevsBody(JoinPhrase(p.Name)),
 		Group: "kitestring",
-	}, "/proj/"+projectID)
+	}, projPath(projectID, ""))
 	return nil
 }
 

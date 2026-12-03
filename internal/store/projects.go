@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -276,7 +277,36 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// R-510：与范围切换器一致——置顶在前（按置顶先后），其余按最近活跃时间降序，最后按名称升序。
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Pinned != b.Pinned {
+			return a.Pinned
+		}
+		if a.Pinned {
+			if a.PinnedAt != nil && b.PinnedAt != nil && !a.PinnedAt.Equal(*b.PinnedAt) {
+				return a.PinnedAt.Before(*b.PinnedAt)
+			}
+			if (a.PinnedAt != nil) != (b.PinnedAt != nil) {
+				return a.PinnedAt != nil
+			}
+		}
+		var ta, tb time.Time
+		if a.LastActiveAt != nil {
+			ta = *a.LastActiveAt
+		}
+		if b.LastActiveAt != nil {
+			tb = *b.LastActiveAt
+		}
+		if !ta.Equal(tb) {
+			return ta.After(tb)
+		}
+		return a.Name < b.Name
+	})
+	return out, nil
 }
 
 // GetProject 按 ID 读取项目。

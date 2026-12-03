@@ -305,7 +305,7 @@ func (h *Hub) scheduleLostLocked(dev store.Device) {
 		}
 		h.broker.publish("devices", "sessions")
 		if len(keys) > 0 {
-			h.sendNotify("", notify.Message{Event: notify.EventDeviceLost, Title: pushDeviceLostTitle(dev.Name), Body: pushDeviceLostBody, Group: "kitestring"}, "/")
+			h.sendNotify("", notify.Message{Event: notify.EventDeviceLost, Title: pushDeviceLostTitle(dev.Name), Body: pushDeviceLostBody, Group: "kitestring"}, projPath("", ""))
 		}
 	})
 }

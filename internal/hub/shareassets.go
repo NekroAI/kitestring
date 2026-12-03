@@ -421,7 +421,7 @@ func (h *Hub) notifyGuest(c store.ShareComment) {
 	if c.File != nil {
 		title = pushGuestUploadTitle(c.GuestName)
 	}
-	h.sendNotify(c.ProjectID, notify.Message{Event: notify.EventShareGuest, Title: title, Body: pushGuestBody(on, text), Group: "kitestring"}, "/shares/"+c.ShareID)
+	h.sendNotify(c.ProjectID, notify.Message{Event: notify.EventShareGuest, Title: title, Body: pushGuestBody(on, text), Group: "kitestring"}, projPath(c.ProjectID, "shares/"+c.ShareID))
 }
 
 // ---------- 所有者侧：放入素材上的留言、收下上传 ----------

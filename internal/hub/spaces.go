@@ -3,12 +3,27 @@ package hub
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/NekroAI/kitestring/internal/store"
 )
+
+// projPath 构造带范围前缀的网页路径（R-510）：有项目时用 /proj/<id>/…，无项目时用 /all/…。
+func projPath(projectID, sub string) string {
+	prefix := "/all"
+	if id := strings.TrimSpace(projectID); id != "" {
+		prefix = "/proj/" + url.PathEscape(id)
+	}
+	sub = strings.TrimPrefix(sub, "/")
+	if sub == "" {
+		return prefix + "/"
+	}
+	return prefix + "/" + sub
+}
 
 // 工作空间（R-510）：用于组合多个协同开发的项目，与旧的 /api/workspaces（通知设置分组）独立。
 
@@ -89,15 +104,21 @@ func toIDSet(ids []string) map[string]bool {
 }
 
 // ScopePendingProject 是单个项目的待处理计数汇总（切换器角标与「其他范围还有 N 项」用，R-510）。
+// Todo 与工作台「待处理」（web/src/app/asks.tsx + inbox.ts + waiton.ts）完全同口径。
 type ScopePendingProject struct {
 	ProjectID       string `json:"project_id"`
 	Name            string `json:"name"`
-	Todo            int    `json:"todo" doc:"需要用户处理的事项总数（决策 + 待验收 + 等待授权/回答会话 + 待审批计划 + 待收访客留言）"`
+	Todo            int    `json:"todo" doc:"需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 停滞 + 指派未开始）"`
 	Decisions       int    `json:"decisions"`
 	Reviews         int    `json:"reviews"`
+	Orphans         int    `json:"orphans" doc:"已答复但目标会话已结束/失联的待转交决策"`
 	WaitingSessions int    `json:"waiting_sessions"`
 	Plans           int    `json:"plans"`
 	Guests          int    `json:"guests"`
+	Blocked         int    `json:"blocked" doc:"需人工介入的受阻需求（未填等待项或所等项已结束/不存在）"`
+	Drafts          int    `json:"drafts" doc:"被受阻需求等着定稿的草稿"`
+	Stalled         int    `json:"stalled" doc:"停滞的进行中需求"`
+	Unstarted       int    `json:"unstarted" doc:"指派送达后超时未开始的待开始需求"`
 	CommsStuck      int    `json:"comms_stuck" doc:"卡住的团队消息数（同通讯黄标）"`
 	AssetsPending   int    `json:"assets_pending" doc:"待审素材数（同资源库黄标）"`
 }
@@ -121,7 +142,96 @@ type scopesPendingOut struct {
 	}
 }
 
+const (
+	retiredGraceWindow = 2 * time.Minute
+	defaultStallWindow = 120 * time.Minute
+)
+
+func scopeReviewHeld(r store.Requirement, now time.Time) bool {
+	if r.Status != store.ReqReview || r.Review == nil || r.Review.State != "reviewing" {
+		return false
+	}
+	if r.Review.DueAt != nil && !r.Review.DueAt.After(now) {
+		return false
+	}
+	return true
+}
+
+func scopeSessionRetiredQuiet(s store.Session) bool {
+	if s.RetiredAt == nil || s.State == store.StateEnded {
+		return false
+	}
+	if s.LastUserInputAt != nil && s.LastUserInputAt.After(*s.RetiredAt) {
+		return false
+	}
+	live := s.State == store.StateRunning || s.State == store.StateBackground || s.State == store.StateWaitApproval || (s.State == store.StateWaitReply && s.WaitKind == store.WaitQuestion)
+	if live && !s.LastActiveAt.IsZero() && s.LastActiveAt.Sub(*s.RetiredAt) > retiredGraceWindow {
+		return false
+	}
+	return true
+}
+
+func scopeSessionDisplayState(s store.Session) string {
+	if scopeSessionRetiredQuiet(s) {
+		return store.StateEnded
+	}
+	if s.DoneAt != nil && s.State != store.StateEnded && (s.LastActiveAt.IsZero() || !s.LastActiveAt.After(*s.DoneAt) || (s.State != store.StateRunning && s.State != store.StateBackground)) {
+		return "done"
+	}
+	if s.State == store.StateWaitReply && s.WaitKind == store.WaitQuestion {
+		return "waiting_answer"
+	}
+	return s.State
+}
+
+func scopeIsOrphanCandidate(d store.Decision) bool {
+	if d.Status != store.DecAnswered {
+		return false
+	}
+	if d.Kind == store.KindRole || d.Kind == store.KindTell || d.Kind == store.KindComment {
+		return false
+	}
+	if d.RequestKind == store.RequestStatus || d.RequestKind == store.RequestWorkingStyle || d.RequestKind == "relay_timeout" || d.RequestKind == "relay_undeliverable" {
+		return false
+	}
+	if d.Kind == store.KindAssetReview && d.FYI {
+		return false
+	}
+	return true
+}
+
+func scopePlanNeedsYou(p store.Plan) bool {
+	if p.Status == store.PlanDraft {
+		return p.CreatedBy == "agent" && !p.Returned
+	}
+	if p.Status != store.PlanActive || p.Paused {
+		return false
+	}
+	for _, st := range p.Stages {
+		if st.Seq != p.Current {
+			continue
+		}
+		if st.Status == store.StageReview {
+			return true
+		}
+		if len(st.Requirements) > 0 {
+			allDone := true
+			for _, r := range st.Requirements {
+				if r.Status != store.ReqReview && r.Status != store.ReqDone && r.Status != store.ReqShelved {
+					allDone = false
+					break
+				}
+			}
+			if allDone {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (h *Hub) computeScopesPending(ctx context.Context) (*scopesPendingOut, error) {
+	now := time.Now()
 	projects, err := h.store.ListProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -130,11 +240,11 @@ func (h *Hub) computeScopesPending(ctx context.Context) (*scopesPendingOut, erro
 	if err != nil {
 		return nil, err
 	}
-	reqs, err := h.store.ListRequirements(ctx, "", []string{store.ReqReview})
+	reqs, err := h.store.ListRequirements(ctx, "", nil)
 	if err != nil {
 		return nil, err
 	}
-	decs, err := h.store.ListDecisions(ctx, []string{store.DecPending}, 500)
+	decs, err := h.store.ListDecisions(ctx, nil, 500)
 	if err != nil {
 		return nil, err
 	}
@@ -161,10 +271,17 @@ func (h *Hub) computeScopesPending(ctx context.Context) (*scopesPendingOut, erro
 
 	byProj := map[string]*ScopePendingProject{}
 	projOrder := make([]string, 0, len(projects))
+	stallDur := make(map[string]time.Duration, len(projects))
 	for _, p := range projects {
 		byProj[p.ID] = &ScopePendingProject{ProjectID: p.ID, Name: p.Name}
 		projOrder = append(projOrder, p.ID)
+		if p.StallMinutes > 0 {
+			stallDur[p.ID] = time.Duration(p.StallMinutes) * time.Minute
+		} else {
+			stallDur[p.ID] = defaultStallWindow
+		}
 	}
+	unassignedTodo := 0
 	ensure := func(pid, name string) *ScopePendingProject {
 		if x, ok := byProj[pid]; ok {
 			return x
@@ -174,65 +291,246 @@ func (h *Hub) computeScopesPending(ctx context.Context) (*scopesPendingOut, erro
 		projOrder = append(projOrder, pid)
 		return x
 	}
+	addItem := func(pid, name string, fn func(*ScopePendingProject)) {
+		if pid == "" {
+			unassignedTodo++
+			return
+		}
+		fn(ensure(pid, name))
+	}
 
+	sessByKey := make(map[string]store.Session, len(sessions))
+	for _, s := range sessions {
+		sessByKey[s.Key] = s
+	}
+	sessPtr := func(key string) *store.Session {
+		if key == "" {
+			return nil
+		}
+		if s, ok := sessByKey[key]; ok {
+			return &s
+		}
+		return nil
+	}
+	ownerOf := func(r store.Requirement) *store.Session {
+		var best *store.Session
+		for _, k := range r.Sessions {
+			s, ok := sessByKey[k]
+			if !ok {
+				continue
+			}
+			if best == nil || s.LastActiveAt.After(best.LastActiveAt) {
+				cp := s
+				best = &cp
+			}
+		}
+		return best
+	}
+	reviewOwnerOf := func(r store.Requirement) *store.Session {
+		var bestActive, bestAny *store.Session
+		for _, k := range r.Sessions {
+			s, ok := sessByKey[k]
+			if !ok {
+				continue
+			}
+			if bestAny == nil || s.LastActiveAt.After(bestAny.LastActiveAt) {
+				cp := s
+				bestAny = &cp
+			}
+			if s.State != store.StateEnded && (bestActive == nil || s.LastActiveAt.After(bestActive.LastActiveAt)) {
+				cp := s
+				bestActive = &cp
+			}
+		}
+		if bestActive != nil {
+			return bestActive
+		}
+		return bestAny
+	}
+	reqProj := func(r store.Requirement, s *store.Session) (string, string) {
+		if r.ProjectID != "" {
+			return r.ProjectID, r.ProjectName
+		}
+		if s != nil {
+			return s.ProjectID, s.ProjectName
+		}
+		return "", ""
+	}
+	decProj := func(d store.Decision, s *store.Session) (string, string) {
+		if d.ProjectID != "" {
+			return d.ProjectID, d.ProjectName
+		}
+		if s != nil {
+			return s.ProjectID, s.ProjectName
+		}
+		return "", ""
+	}
+
+	reqByCode := make(map[string]store.Requirement, len(reqs))
 	reviewReqs := map[string]bool{}
 	for _, r := range reqs {
-		// 交给评审审查中的需求在评审完成前不计入待验收（与工作台 reviewHeld 一致）
-		if r.Review != nil && r.Review.State == "reviewing" {
-			continue
+		reqByCode[r.Code] = r
+		if r.Status == store.ReqReview && !scopeReviewHeld(r, now) {
+			reviewReqs[r.Code] = true
+			pid, pname := reqProj(r, reviewOwnerOf(r))
+			addItem(pid, pname, func(p *ScopePendingProject) { p.Reviews++ })
 		}
-		reviewReqs[r.Code] = true
-		ensure(r.ProjectID, r.ProjectName).Reviews++
 	}
+
+	decByCode := make(map[string]store.Decision, len(decs))
+	pendingOn := map[string]int{}
 	for _, d := range decs {
-		if d.Kind != store.KindDecision {
+		decByCode[d.Code] = d
+		if d.Status == store.DecPending {
+			if d.RequirementCode != "" {
+				pendingOn[d.RequirementCode]++
+				if reviewReqs[d.RequirementCode] {
+					continue // 挂在待验收需求上的决策与需求合并算一件
+				}
+			}
+			pid, pname := decProj(d, sessPtr(d.SessionKey))
+			addItem(pid, pname, func(p *ScopePendingProject) { p.Decisions++ })
 			continue
 		}
-		if d.RequirementCode != "" && reviewReqs[d.RequirementCode] {
-			continue // 挂在待验收需求上的决策与需求合并算一件
+		if scopeIsOrphanCandidate(d) {
+			s := sessPtr(d.SessionKey)
+			if s != nil && s.State != store.StateEnded && s.State != store.StateLost {
+				continue
+			}
+			pid, pname := decProj(d, s)
+			addItem(pid, pname, func(p *ScopePendingProject) { p.Orphans++ })
 		}
-		ensure(d.ProjectID, d.ProjectName).Decisions++
 	}
+
 	for _, s := range sessions {
-		if s.State == store.StateWaitApproval || (s.State != store.StateEnded && s.State != store.StateLost && s.WaitKind == store.WaitQuestion) {
-			ensure(s.ProjectID, s.ProjectName).WaitingSessions++
+		if s.State == store.StateEnded {
+			continue
+		}
+		ds := scopeSessionDisplayState(s)
+		if ds == store.StateEnded || ds == "done" {
+			continue
+		}
+		if s.State == store.StateWaitApproval || (s.State == store.StateWaitReply && s.WaitKind == store.WaitQuestion) {
+			addItem(s.ProjectID, s.ProjectName, func(p *ScopePendingProject) { p.WaitingSessions++ })
 		}
 	}
-	for _, p := range plans {
-		needs := p.Status == store.PlanDraft && p.CreatedBy == "agent" && !p.Returned
-		if !needs && p.Status == store.PlanActive {
-			for _, st := range p.Stages {
-				if st.Seq == p.Current && st.Status == store.StageReview {
-					needs = true
+
+	// 受阻（blocked）、被等着定稿的草稿（drafts）、停滞（stalled）、指派未开始（unstarted），与 web/src/lib/waiton.ts 同口径
+	waitedDrafts := map[string]store.Requirement{}
+	for _, b := range reqs {
+		if b.Status != store.ReqBlocked {
+			continue
+		}
+		if b.BlockedOn == "" {
+			pid, pname := reqProj(b, ownerOf(b))
+			addItem(pid, pname, func(p *ScopePendingProject) { p.Blocked++ })
+			continue
+		}
+		seen := map[string]bool{b.Code: true}
+		cur := b.BlockedOn
+		for {
+			if seen[cur] {
+				break
+			}
+			seen[cur] = true
+			if strings.HasPrefix(cur, "D-") {
+				d, ok := decByCode[cur]
+				if (!ok || d.Status != store.DecPending) && cur == b.BlockedOn {
+					pid, pname := reqProj(b, ownerOf(b))
+					addItem(pid, pname, func(p *ScopePendingProject) { p.Blocked++ })
+				}
+				break
+			}
+			r, ok := reqByCode[cur]
+			if !ok || r.Status == store.ReqDone || r.Status == store.ReqShelved {
+				if cur == b.BlockedOn {
+					pid, pname := reqProj(b, ownerOf(b))
+					addItem(pid, pname, func(p *ScopePendingProject) { p.Blocked++ })
+				}
+				break
+			}
+			if r.Status == store.ReqDraft {
+				waitedDrafts[r.Code] = r
+			}
+			if r.Status == store.ReqBlocked && r.BlockedOn != "" {
+				cur = r.BlockedOn
+				continue
+			}
+			break
+		}
+	}
+	for _, r := range waitedDrafts {
+		pid, pname := reqProj(r, ownerOf(r))
+		addItem(pid, pname, func(p *ScopePendingProject) { p.Drafts++ })
+	}
+
+	for _, r := range reqs {
+		if r.Status == store.ReqInProgress && pendingOn[r.Code] == 0 {
+			hasBusy := false
+			last := r.UpdatedAt
+			for _, k := range r.Sessions {
+				s, ok := sessByKey[k]
+				if !ok {
+					continue
+				}
+				if s.State == store.StateRunning || s.State == store.StateBackground || s.State == store.StateWaitApproval {
+					hasBusy = true
 					break
+				}
+				if s.LastActiveAt.After(last) {
+					last = s.LastActiveAt
+				}
+			}
+			if !hasBusy && !last.IsZero() {
+				limit := stallDur[r.ProjectID]
+				if limit <= 0 {
+					limit = defaultStallWindow
+				}
+				if now.Sub(last) >= limit {
+					pid, pname := reqProj(r, ownerOf(r))
+					addItem(pid, pname, func(p *ScopePendingProject) { p.Stalled++ })
 				}
 			}
 		}
-		if needs {
-			ensure(p.ProjectID, "").Plans++
+		if r.Status == store.ReqReady && r.OfferedTo != "" && r.OfferOverdueAt != nil {
+			s := sessPtr(r.OfferedTo)
+			if s == nil {
+				s = ownerOf(r)
+			}
+			pid, pname := reqProj(r, s)
+			addItem(pid, pname, func(p *ScopePendingProject) { p.Unstarted++ })
+		}
+	}
+
+	for _, p := range plans {
+		if scopePlanNeedsYou(p) {
+			addItem(p.ProjectID, "", func(x *ScopePendingProject) { x.Plans++ })
 		}
 	}
 	for _, c := range comments {
-		ensure(c.ProjectID, "").Guests++
+		addItem(c.ProjectID, "", func(x *ScopePendingProject) { x.Guests++ })
 	}
 	for _, cp := range commsByProj {
-		ensure(cp.ProjectID, cp.Name).CommsStuck += cp.Count
+		if cp.ProjectID != "" {
+			ensure(cp.ProjectID, cp.Name).CommsStuck += cp.Count
+		}
 	}
 	assetTotal := 0
 	for pid, n := range assetPending {
 		assetTotal += n
-		if n > 0 {
+		if n > 0 && pid != "" {
 			ensure(pid, "").AssetsPending += n
 		}
 	}
 
 	out := &scopesPendingOut{}
+	out.Body.Total = unassignedTodo
 	out.Body.CommsStuck = commsTotal
 	out.Body.AssetsPending = assetTotal
 	out.Body.Projects = make([]ScopePendingProject, 0, len(projOrder))
 	for _, pid := range projOrder {
 		x := byProj[pid]
-		x.Todo = x.Decisions + x.Reviews + x.WaitingSessions + x.Plans + x.Guests
+		x.Todo = x.Decisions + x.Reviews + x.Orphans + x.WaitingSessions + x.Plans + x.Guests + x.Blocked + x.Drafts + x.Stalled + x.Unstarted
 		out.Body.Total += x.Todo
 		out.Body.Projects = append(out.Body.Projects, *x)
 	}

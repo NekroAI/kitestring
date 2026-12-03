@@ -1517,7 +1517,7 @@ func (h *Hub) notifyRelayCircuitBreaker(ctx context.Context, x store.Session, co
 	h.log.Warn("触发上下文自主换班频次熔断", "session", x.Key, "count", count)
 	title := fmt.Sprintf("换班熔断告警「%s」", x.ProjectName)
 	body := fmt.Sprintf("会话「%s」在 %d 分钟内已连续换班 %d 次，已暂停自动换班，请检查是否存在异常循环。", shownTitle(x), int(relayCircuitWindow.Minutes()), count)
-	h.sendPush(ctx, notify.Message{Title: title, Body: body}, "/comms", "")
+	h.sendPush(ctx, notify.Message{Title: title, Body: body}, projPath(x.ProjectID, "comms"), "")
 }
 
 // expireRelays 扫描并失效超时未接棒的 pending 交接单，通知旧会话继续保持在线防断档。
