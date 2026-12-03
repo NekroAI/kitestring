@@ -9,13 +9,15 @@ import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelConfiguredBase, useAccel } from '../lib/accel'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
 import { t } from '../i18n'
-import { absTime, cx, relTime, useNow } from '../lib/util'
+import { absTime, cx, relTime, useDesktop, useNow } from '../lib/util'
 import { useTheme, type ThemePref } from '../lib/theme'
 import { usePenOnly } from '../ui/annotate'
 import { roleNameIn, useRoleLang, type RoleLang } from '../i18n/roles'
 import { RoleTag } from '../ui/marks'
 import { Badge, Button, Card, Empty, ErrorState, Field, Input, PageHeader, Segmented, Skeleton, Switch, Textarea, Tip } from '../ui/base'
-import { Modal, useConfirm } from '../ui/overlay'
+import { Modal, Panel, useConfirm } from '../ui/overlay'
+import { GroupCard } from '../ui/group'
+import { useParamPage } from '../app/nav'
 import { useActions, useBusy } from '../app/actions'
 import { DeviceGuide } from '../app/deviceGuide'
 import { HarnessSettings } from '../app/HarnessSettings'
@@ -1177,9 +1179,12 @@ function Account({ version }: { version: string }) {
 }
 
 export default function SettingsPage({ version }: { version: string }) {
-  const [params, setParams] = useSearchParams()
+  const [, setParams] = useSearchParams()
   const saveSettings = useSaveSettings()
-  const tab = (tabs.find((x) => x.id === params.get('tab'))?.id ?? 'devices') as Tab
+  const desktop = useDesktop()
+  const [tabParam, , closeTab] = useParamPage('tab')
+  const openTab = tabs.find((x) => x.id === tabParam)?.id
+  const tab = (openTab ?? 'devices') as Tab
   const go = (id: Tab) =>
     setParams((p) => {
       const n = new URLSearchParams(p)
@@ -1195,13 +1200,31 @@ export default function SettingsPage({ version }: { version: string }) {
     appearance: <Appearance />,
     account: <Account version={version} />,
   }
+  // 手机（R-510）：分组列表，每节一行；点进去是全屏页（?tab=，浏览器返回键回到列表），页签不再横向截断。
+  // 用量、分享、凭据、资源库的手机入口在底部导航的「更多」里
+  if (!desktop)
+    return (
+      <>
+        <h1 className="mb-4 font-display text-h-page text-fg">{t.settings.title}</h1>
+        <GroupCard inset={58}>
+          {tabs.map((x) => (
+            <button key={x.id} onClick={() => go(x.id)} className="press flex h-[52px] w-full items-center gap-3 bg-surface pr-3 pl-3.5 text-left active:scale-100">
+              <span className="flex size-[30px] shrink-0 items-center justify-center rounded-chip bg-surface-3 text-fg-2">
+                <x.icon className="size-[17px]" />
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[16px] text-fg">{t.settings.sections[x.id]}</span>
+              <ChevronRight className="size-4 shrink-0 text-fg-3" />
+            </button>
+          ))}
+        </GroupCard>
+        <Panel open={!!openTab} onClose={closeTab} title={t.settings.sections[tab]}>
+          {body[tab]}
+        </Panel>
+      </>
+    )
   return (
     <>
       <PageHeader title={t.settings.title} />
-      {/* 用量、分享、凭据、资源库的手机入口改在底部导航的「更多」里（R-510） */}
-      <div className="-mx-4 mb-5 overflow-x-auto px-4 lg:hidden">
-        <Segmented size="sm" value={tab} onChange={go} options={tabs.map((x) => ({ value: x.id, label: t.settings.sections[x.id] }))} />
-      </div>
       <div className="grid grid-cols-1 gap-10 lg:grid-cols-[200px_minmax(0,1fr)]">
         <nav className="hidden space-y-0.5 lg:block">
           {tabs.map((x) => (
