@@ -231,7 +231,7 @@ function GuestReqNoteBody({ c, top }: { c: ShareComment; top: ReactNode }) {
         )}
         {err && <p className="text-[13px] text-danger">{err}</p>}
       </Scroll>
-      <footer className="relative shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5">
+      <footer data-composer="" className="relative shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-[140px] flex-1 text-xs text-fg-3">
             <DraftHint h={draft}>{reqCode ? inbox.notify(reqCode) : ''}</DraftHint>
@@ -429,7 +429,7 @@ function GuestAssetBody({ c, top }: { c: ShareComment; top: ReactNode }) {
         )}
         {err && <p className="text-[13px] text-danger">{err}</p>}
       </Scroll>
-      <footer className="relative shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5">
+      <footer data-composer="" className="relative shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-5">
         <div className="flex flex-wrap items-center justify-end gap-2">
           {!upload && (
             <span className="mr-auto min-w-[120px] flex-1 text-xs text-fg-3">

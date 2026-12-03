@@ -44,7 +44,7 @@ function GiveButton({ s, onNew }: { s: Session; onNew: () => void }) {
       trigger={
         <span className="inline-flex">
           <Tip content={t.turns.giveTip}>
-            <Button size="icon" variant="ghost" aria-label={t.turns.give} className="shrink-0 text-fg-2">
+            <Button size="icon" variant="ghost" aria-label={t.turns.give} className="shrink-0 text-fg-2 pointer-coarse:size-11">
               <ClipboardList className="size-[18px]" />
             </Button>
           </Tip>
@@ -85,7 +85,8 @@ export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string;
     })
   const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
   return (
-    <div className="border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4">
+    // 手机上（R-532）：不透明底 + 上沿一道细阴影和上方的时间线分开；左右两个按钮与输入框底边那一行（附件、清空）对齐
+    <div data-composer="" className="relative z-[1] border-t border-line bg-surface px-3 pt-3 pb-[max(0.75rem,var(--safe-b))] sm:px-4">
       <div className="flex items-end gap-1.5">
         {ok && <GiveButton s={s} onNew={onNew} />}
         <div
@@ -103,7 +104,7 @@ export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string;
             <DraftField h={dr}>{(pad) => <Textarea minRows={1} value={text} disabled={!ok} placeholder={t.turns.to(who) + sendHint(s)} onChange={(e) => dr.set({ text: e.target.value })} className={cx('max-h-48', pad)} />}</DraftField>
           </AttachZone>
         </div>
-        <Button size="icon" variant="primary" aria-label={t.turns.send} disabled={!dirty || uploading} loading={busy} icon={<ArrowUp className="size-4" />} onClick={() => void send()} className="shrink-0" />
+        <Button size="icon" variant="primary" aria-label={t.turns.send} disabled={!dirty || uploading} loading={busy} icon={<ArrowUp className="size-4" />} onClick={() => void send()} className="shrink-0 pointer-coarse:size-11 pointer-coarse:rounded-full" />
       </div>
       <div className={cx('mt-1 flex items-center gap-2 text-[11.5px] text-fg-3', !ok && 'hidden')}>
         <span className="min-w-0 flex-1">

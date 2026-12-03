@@ -217,7 +217,7 @@ export function DraftField<T extends DraftData>({ h, empty, revert, noClear, sin
   const focus = () => box.current?.querySelector<HTMLElement>('textarea, input')?.focus()
   return (
     <div ref={box} className={cx('relative', className)}>
-      {children(slotPad(n))}
+      {children(slotPad(n, single))}
       <ToolSlot single={single} offset={reserved}>
         {revert && (
           <SlotButton

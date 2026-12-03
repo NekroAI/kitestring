@@ -425,7 +425,7 @@ function Scroll({ children, className }: { children: ReactNode; className?: stri
 }
 
 function Foot({ children }: { children: ReactNode }) {
-  return <footer className="shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5">{children}</footer>
+  return <footer data-composer="" className="shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-5">{children}</footer>
 }
 
 // VoidedBody：改状态申请已作废（R-188）——批准前需求状态被改动过，申请没有执行；只展示，不再作答。

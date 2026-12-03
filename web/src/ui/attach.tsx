@@ -523,7 +523,7 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
             <Dialog.Overlay asChild forceMount>
               <motion.div className="fixed inset-0 z-[70] bg-[#141210]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} />
             </Dialog.Overlay>
-            <Dialog.Content forceMount aria-describedby={undefined} data-ks-modal="" data-viewer="" {...shield} className="fixed inset-0 z-[70] flex flex-col overflow-hidden text-white outline-none">
+            <Dialog.Content forceMount aria-describedby={undefined} data-ks-modal="" data-viewer="" data-kb="fill" {...shield} className="fixed inset-0 z-[70] flex flex-col overflow-hidden text-white outline-none">
               <Dialog.Title className="sr-only">{shotTitle(cur)}</Dialog.Title>
               <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 text-[13px] sm:flex-nowrap sm:px-4">
                 {nav && <span className="shrink-0 text-white/55 tabular">{t.proof.figure(nav.i + 1)} / {nav.n}</span>}
@@ -590,7 +590,7 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
                     exit={{ opacity: 0 }}
                     className={cx(
                       'absolute overflow-y-auto overscroll-contain bg-[#1b1916]/95 px-3 pb-4 text-[13px] text-white/90 [scrollbar-width:thin]',
-                      phone ? 'inset-x-0 bottom-0 border-t border-white/12 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'top-0 right-0 bottom-0 border-l border-white/12',
+                      phone ? 'inset-x-0 bottom-0 border-t border-white/12 pb-[max(1rem,var(--safe-b))]' : 'top-0 right-0 bottom-0 border-l border-white/12',
                     )}
                     style={phone ? { height: sideH } : { width: sideW }}
                   >
@@ -1041,9 +1041,12 @@ export function AttachZone({ value, onChange, children, className, listClassName
       onDrop={onDrop}
       className={cx('relative rounded-xl transition', over && 'ring-2 ring-accent/50', className)}
     >
-      <SlotCtx.Provider value={compact ? 1 : 0}>{children}</SlotCtx.Provider>
-      {/* 回形针紧跟输入框（和框里的清空同一个槽），Tab 顺序：输入框 → 清空 → 附件 → 附件缩略图 */}
-      {compact && <AttachTrigger onPick={() => input.current?.click()} />}
+      {/* 回形针紧跟输入框（和框里的清空同一个槽），Tab 顺序：输入框 → 清空 → 附件 → 附件缩略图。
+          包一层定位：触屏上槽贴输入框底边（R-532），不能跟着下面的附件缩略图跑 */}
+      <div className="relative">
+        <SlotCtx.Provider value={compact ? 1 : 0}>{children}</SlotCtx.Provider>
+        {compact && <AttachTrigger onPick={() => input.current?.click()} />}
+      </div>
       <div className={cx('flex flex-wrap items-center gap-2', (value.length || pending.length || !compact) && 'mt-2', listClassName)}>
         {value.map((f) => (
           <Thumb key={f.id} f={f} size="sm" onRemove={() => remove(f.id)} onAnnotate={() => setAnnotating(f)} group={value.filter(viewable)} />
@@ -1105,13 +1108,14 @@ function AddImageButton({ onPick }: { onPick: () => void }) {
 // ---------- 框内工具槽（R-317）----------
 // 草稿输入框右上角固定的一格工具槽：从右往左依次是附件、清空、恢复原文（lib/drafts.ts 的 slotTools / slotPad）。
 // 多行框贴第一行顶端，框变高时不动；单行框垂直居中（和需求池搜索框的 × 同一位置）。
+// 触屏的多行框（R-532）：槽在框内最下面一行的右侧，文字占满宽度、不再被按钮挤成一窄列；框变高时跟着框底走。
 
 // SlotCtx：外层已经占了几格（紧凑的 AttachZone 里回形针占最右一格）。
 export const SlotCtx = createContext(0)
 
 export function ToolSlot({ children, single, offset = 0 }: { children: ReactNode; single?: boolean; offset?: number }) {
   return (
-    <span data-tool-slot="" className={cx('absolute flex items-center gap-0.5', single ? 'top-1/2 -translate-y-1/2' : 'top-1.5', offset ? 'right-[36px] pointer-coarse:right-[44px]' : 'right-1.5')}>
+    <span data-tool-slot="" className={cx('absolute flex items-center gap-0.5', single ? 'top-1/2 -translate-y-1/2' : 'top-1.5 pointer-coarse:top-auto pointer-coarse:bottom-1', offset ? 'right-[36px] pointer-coarse:right-[44px]' : 'right-1.5')}>
       {children}
     </span>
   )

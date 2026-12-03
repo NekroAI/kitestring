@@ -181,7 +181,7 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
               )}
             </div>
           </div>
-          <footer className="shrink-0 border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.625rem,var(--safe-b))]">
+          <footer data-composer="" className="relative z-[1] shrink-0 border-t border-line bg-surface px-3 pt-3 pb-[max(0.625rem,var(--safe-b))]">
             <Composer
               key={r.code}
               r={r}
@@ -209,12 +209,12 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
             onPointerDown={() => (touched.current = true)}
             onKeyDown={() => (touched.current = true)}
             data-req-scroll=""
-            className={cx('min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface px-4 py-4 sm:px-5', (peek || focus) && 'pb-[max(1rem,env(safe-area-inset-bottom))]')}
+            className={cx('min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface px-4 py-4 sm:px-5', (peek || focus) && 'pb-[max(1rem,var(--safe-b))]')}
           >
             <ReqTimeline r={r} decisions={related} focus={focus} />
           </div>
           {!peek && !focus && (
-          <footer className="shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5">
+          <footer data-composer="" className="shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-5">
             <Composer
               key={r.code}
               r={r}
@@ -313,7 +313,7 @@ export function DrawerSkeleton({ peek }: { peek?: boolean }) {
         </div>
       </div>
       {!peek && (
-        <div className="flex shrink-0 flex-col justify-between gap-3 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5" style={{ height: sh.foot }}>
+        <div className="flex shrink-0 flex-col justify-between gap-3 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-5" style={{ height: sh.foot }}>
           <Skeleton className="h-11 w-full rounded-xl" />
           {sh.foot > 80 && (
             <div className="flex items-center justify-end gap-2">
@@ -599,7 +599,7 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
             onClick={() => void send()}
             disabled={!dirty || uploading || busy}
             aria-label={t.reqs.noteSend}
-            className={cx('press flex size-10 shrink-0 items-center justify-center rounded-full transition-colors', dirty && !uploading ? 'bg-seal text-seal-fg' : 'bg-surface-2 text-fg-3')}
+            className={cx('press flex size-10 shrink-0 items-center justify-center rounded-full transition-colors pointer-coarse:size-11', dirty && !uploading ? 'bg-seal text-seal-fg' : 'bg-surface-2 text-fg-3')}
           >
             {busy ? <Loader2 className="size-[18px] animate-spin" /> : <ArrowUp className="size-5" strokeWidth={2.2} />}
           </button>

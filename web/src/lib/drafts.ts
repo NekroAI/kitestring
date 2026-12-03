@@ -135,9 +135,17 @@ export function slotTools(o: { attach?: boolean; clear?: boolean; revert?: boole
   return [o.revert && 'revert', o.clear && 'clear', o.attach && 'attach'].filter(Boolean) as SlotTool[]
 }
 
-// slotPad：给 n 个按钮留的文字右侧内边距（桌面按钮 28px、触屏 36px，间距 2px，槽离框右边 6px，再空 4px）。
-const SLOT_PAD = ['', 'pr-10 pointer-coarse:pr-12', 'pr-[68px] pointer-coarse:pr-[84px]', 'pr-[98px] pointer-coarse:pr-[122px]']
-export const slotPad = (n: number) => SLOT_PAD[Math.max(0, Math.min(n, SLOT_PAD.length - 1))]
+// slotPad：给 n 个按钮留的内边距。
+// 桌面：槽在框的右上角，文字右侧留出槽宽（按钮 28px，间距 2px，槽离框右边 6px，再空 4px）。
+// 触屏多行框（R-532）：槽挪到框内最下面一行（按钮 36px），文字占满整个宽度，底部留出这一行；右边只留普通的 12px。
+// 触屏单行框（single，如搜索、标题）：仍在右侧，和右侧的 × 一样（R-317）。
+const SLOT_PAD = ['', 'pr-10', 'pr-[68px]', 'pr-[98px]']
+const COARSE_SINGLE = ['', 'pointer-coarse:pr-12', 'pointer-coarse:pr-[84px]', 'pointer-coarse:pr-[122px]']
+export const slotPad = (n: number, single = false) => {
+  const i = Math.max(0, Math.min(n, SLOT_PAD.length - 1))
+  if (!i) return ''
+  return `${SLOT_PAD[i]} ${single ? COARSE_SINGLE[i] : 'pointer-coarse:pr-3 pointer-coarse:pb-11'}`
+}
 
 // clearPlan：点「清空」时清哪些、清完是什么。
 // empty 给了时只清这几项、其余保留（决策答复保留已选的选项），清完是 { ...value, ...empty }；没给时整份草稿回到初始值（next 为空）。

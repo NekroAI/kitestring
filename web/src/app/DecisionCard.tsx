@@ -507,7 +507,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-bg/40 px-4 py-5 sm:px-5">
             {body}
           </div>
-          <footer className="shrink-0 space-y-2.5 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5">
+          <footer data-composer="" className="shrink-0 space-y-2.5 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-5">
             {foot}
           </footer>
         </>

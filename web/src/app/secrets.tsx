@@ -514,7 +514,7 @@ function RequestForm({ d, x, top }: { d: Decision; x: SecretView; top: ReactNode
         <Guard />
         {amend && <p className="-mt-4 pl-6 text-[13px] leading-relaxed text-fg-3">{swap.length ? t.secret.replaceGuard : t.secret.amendGuard}</p>}
       </div>
-      <footer className="relative shrink-0 space-y-2.5 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6">
+      <footer data-composer="" className="relative shrink-0 space-y-2.5 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-6">
         <DraftField h={dr}>
           {(pad) => (
             <Textarea

@@ -175,7 +175,7 @@ function GuestFooter({ token, a, shown, perm, allow }: { token: string; a: Detai
   }
 
   return (
-    <footer className="shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5" data-guest-asset-footer="">
+    <footer data-composer="" className="shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,var(--safe-b))] sm:px-5" data-guest-asset-footer="">
       <div className="grid gap-2.5">
         {mineHere.length > 0 && (
           <div className="grid gap-1" data-guest-mine="">

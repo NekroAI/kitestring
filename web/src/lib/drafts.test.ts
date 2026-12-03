@@ -86,14 +86,23 @@ test('工具槽：空和非空时按钮一样多、内边距一样，清空只�
   const full = { text: '写了一半', files: [{ id: 'f1' }] }
   // 槽里放什么只看这个框能有什么，不看内容
   assert.deepEqual(slotTools(tools), ['clear', 'attach'])
-  assert.equal(slotPad(slotTools(tools).length), 'pr-[68px] pointer-coarse:pr-[84px]')
+  assert.equal(slotPad(slotTools(tools).length, true), 'pr-[68px] pointer-coarse:pr-[84px]')
   // 空：清空占位但隐藏；非空：显示
   assert.equal(clearPlan(empty, false).can, false)
   assert.equal(clearPlan(full, true).can, true)
   // 从右往左：附件、清空、恢复原文
   assert.deepEqual(slotTools({ attach: true, clear: true, revert: true }), ['revert', 'clear', 'attach'])
-  assert.equal(slotPad(1), 'pr-10 pointer-coarse:pr-12')
+  assert.equal(slotPad(1, true), 'pr-10 pointer-coarse:pr-12')
   assert.equal(slotPad(0), '')
+})
+
+test('工具槽在触屏多行框里挪到框内最下面一行，文字占满宽度（R-532）', () => {
+  // 桌面照旧右侧留槽宽；触屏右边只留 12px、底部留一行按钮的高度
+  assert.equal(slotPad(1), 'pr-10 pointer-coarse:pr-3 pointer-coarse:pb-11')
+  assert.equal(slotPad(2), 'pr-[68px] pointer-coarse:pr-3 pointer-coarse:pb-11')
+  // 单行框仍在右侧
+  assert.equal(slotPad(2, true), 'pr-[68px] pointer-coarse:pr-[84px]')
+  assert.equal(slotPad(0, true), '')
 })
 
 test('清空的悬停说明：有附件时写清空文字和附件', () => {
