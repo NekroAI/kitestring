@@ -300,3 +300,126 @@ func TestRedeliverSummaryCompact(t *testing.T) {
 		t.Fatalf("退回摘要行过长（%d 字）：%s", utf8.RuneCountInString(lines[2]), lines[2])
 	}
 }
+
+// R-488：会话挂着活跃后台 ks wait 时用户发话，UserPromptSubmit 注入提示告知不用再挂；
+// 无活跃等待、等待结束后或子任务事件不加这句；重复调用 ks wait 仍被 PreToolUse 拦截兜底。
+func TestUserPromptActiveWaitHintR488(t *testing.T) {
+	d := newKeepOnlineTestDaemon(t)
+	d.toolCond = sync.NewCond(&d.mu)
+
+	sid := "r488-pm"
+	key := protocol.SessionKey(protocol.ToolClaude, sid)
+	d.mu.Lock()
+	d.roles = map[string]string{key: roles.PM}
+	d.mu.Unlock()
+
+	postHook := func(req protocol.HookRequest) protocol.HookResponse {
+		t.Helper()
+		b, _ := json.Marshal(req)
+		rec := httptest.NewRecorder()
+		d.handleHook(rec, httptest.NewRequest(http.MethodPost, "/hook", bytes.NewReader(b)))
+		var resp protocol.HookResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		return resp
+	}
+
+	// 1. 无活跃等待时：UserPromptSubmit 不应附带「ks wait 仍在后台运行」提示
+	rNoWait := postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "UserPromptSubmit",
+		Payload: map[string]any{
+			"hook_event_name": "UserPromptSubmit",
+			"session_id":      sid,
+			"prompt":          "当前状态怎样",
+		},
+	})
+	if strings.Contains(rNoWait.Context, "ks wait 仍在后台运行") {
+		t.Fatalf("无活跃等待时不应注入提示：%q", rNoWait.Context)
+	}
+
+	// 2. 启动活跃后台 ks wait
+	ctxW, cancelW := context.WithCancel(context.Background())
+	defer cancelW()
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/wait?session_key="+key+"&timeout=5s", nil).WithContext(ctxW)
+		d.handleWait(rec, req)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		d.mu.Lock()
+		active := d.hasActiveWaitLocked(key)
+		d.mu.Unlock()
+		if active {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	d.mu.Lock()
+	if !d.hasActiveWaitLocked(key) {
+		d.mu.Unlock()
+		t.Fatal("后台 /wait 未登记为活跃等待")
+	}
+	d.mu.Unlock()
+
+	// 3. 有活跃等待时用户发话：UserPromptSubmit 应注入提示告知等待仍在运行、本轮不用再挂
+	rWithWait := postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "UserPromptSubmit",
+		Payload: map[string]any{
+			"hook_event_name": "UserPromptSubmit",
+			"session_id":      sid,
+			"prompt":          "顺便帮我看下日志",
+		},
+	})
+	if !strings.Contains(rWithWait.Context, "ks wait 仍在后台运行") || !strings.Contains(rWithWait.Context, "本轮结束前不用再挂") {
+		t.Fatalf("有活跃等待时 UserPromptSubmit 应注入等待仍在运行提示，实际：%q", rWithWait.Context)
+	}
+
+	// 4. 同会话已有活跃等待时若仍重复调用 ks wait，PreToolUse 拦截兜底保留
+	rDup := postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "PreToolUse",
+		Payload: map[string]any{
+			"hook_event_name": "PreToolUse",
+			"session_id":      sid,
+			"tool_name":       "Bash",
+			"tool_input":      map[string]any{"command": "ks wait --timeout 55m"},
+		},
+	})
+	if rDup.Deny != duplicateWaitDenyReason {
+		t.Fatalf("重复调用 ks wait 仍应被 PreToolUse 拦截，得到：%+v", rDup)
+	}
+
+	// 5. 子任务事件不应收到该提示
+	rSub := postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "UserPromptSubmit",
+		Payload: map[string]any{
+			"hook_event_name": "UserPromptSubmit",
+			"session_id":      sid,
+			"agent_id":        "sub-1",
+			"prompt":          "子任务提示",
+		},
+	})
+	if strings.Contains(rSub.Context, "ks wait 仍在后台运行") {
+		t.Fatalf("子任务不应收到主会话的后台等待提示：%q", rSub.Context)
+	}
+
+	// 6. 活跃等待结束后，用户再发话不再注入提示
+	cancelW()
+	select {
+	case <-waitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("取消后台 /wait 后未及时退出")
+	}
+	rAfterEnd := postHook(protocol.HookRequest{
+		Tool: protocol.ToolClaude, Event: "UserPromptSubmit",
+		Payload: map[string]any{
+			"hook_event_name": "UserPromptSubmit",
+			"session_id":      sid,
+			"prompt":          "等待结束后再问一句",
+		},
+	})
+	if strings.Contains(rAfterEnd.Context, "ks wait 仍在后台运行") {
+		t.Fatalf("等待结束后 UserPromptSubmit 不应再注入提示：%q", rAfterEnd.Context)
+	}
+}

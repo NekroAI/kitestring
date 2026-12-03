@@ -99,7 +99,7 @@ func TestPromptSizeBudget(t *testing.T) {
 // R-440：精简后全部核心状态机、硬门禁与 R-435/R-436/R-437/R-438/R-447 关键规则均须保留。
 func TestPromptHardGatesRetained(t *testing.T) {
 	commonMust := []string{
-		"session_link_req", "不得自行标 done", "ks wait", "Claude Code", "Codex", "Antigravity",
+		"session_link_req", "不得自行标 done", "ks wait", "只有收到 ks wait 结束的通知后才重新挂", "Claude Code", "Codex", "Antigravity",
 		"WaitMsBeforeAsync=500", "BypassSandbox=true",
 		"decision_raise", "points", "approval: true", "hard", "irreversible",
 		"req_request_status", "req_edit", "approval = D-x",

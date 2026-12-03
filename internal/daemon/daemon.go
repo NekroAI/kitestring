@@ -524,6 +524,12 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		if note := d.toolsNote(protocol.SessionKey(ev.Tool, ev.SessionID)); note != "" {
 			resp.Context = note + resp.Context
 		}
+		if note := d.activeWaitNote(ev); note != "" {
+			if resp.Context != "" && !strings.HasSuffix(resp.Context, "\n") {
+				resp.Context += "\n"
+			}
+			resp.Context += note
+		}
 	}
 	if ev.AgentID == "" && hookAcceptsRelayReminder(ev.Tool, rawEvent, ev.Name) {
 		if rem := d.contextRelayReminder(protocol.SessionKey(ev.Tool, ev.SessionID), ev.Tool); rem != "" {

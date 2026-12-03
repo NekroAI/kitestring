@@ -31,6 +31,9 @@ const dshWaitText = "[Kitestring] 这个 DSH 会话由纸鸢插件自动待命�
 // duplicateWaitDenyReason：同会话已有活跃 ks wait 时，PreToolUse hook 拦截重复调用并提示沿用旧等待（R-435）。
 const duplicateWaitDenyReason = "[Kitestring] 本会话已有运行中的 ks wait 后台等待，已沿用该等待，无需重复运行；直接结束本轮即可，有新消息时会通过原有等待唤醒你。"
 
+// activeWaitHint：同会话挂着活跃的后台 ks wait 时，用户发话（UserPromptSubmit）预先告知会话不用重复再挂（R-488）。
+const activeWaitHint = "[Kitestring] ks wait 仍在后台运行，本轮结束前不用再挂；只有收到 ks wait 结束的通知后才重新挂。\n"
+
 // WaitResult 是 /wait 的返回：reason 为 delivered、timeout、replaced、canceled、already_waiting。
 type WaitResult struct {
 	Reason          string `json:"reason"`
@@ -501,6 +504,22 @@ func (d *Daemon) activeWaitLocked(key string) (int64, bool) {
 func (d *Daemon) hasActiveWaitLocked(key string) bool {
 	_, ok := d.activeWaitLocked(key)
 	return ok
+}
+
+// activeWaitNote 在用户发话（UserPromptSubmit）时检查本会话是否已有活跃的后台 ks wait（R-488）：
+// 有则返回提示，避免会话答复后按习惯再次调用 ks wait 被拦截多走一步；无活跃等待时返回空串。
+func (d *Daemon) activeWaitNote(ev protocol.Event) string {
+	if ev.Name != "UserPromptSubmit" || ev.AgentID != "" || ev.Tool == protocol.ToolDSH {
+		return ""
+	}
+	key := protocol.SessionKey(ev.Tool, ev.SessionID)
+	d.mu.Lock()
+	active := d.hasActiveWaitLocked(key)
+	d.mu.Unlock()
+	if !active {
+		return ""
+	}
+	return activeWaitHint
 }
 
 // duplicateWaitDeny 在 PreToolUse hook 检测同会话重复调用 ks wait（R-435）：
