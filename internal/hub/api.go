@@ -879,7 +879,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				}
 				return nil, huma.Error400BadRequest(err.Error())
 			}
-			h.broker.publish("projects", "sessions", "requirements", "decisions", "plans")
+			h.broker.publish("projects", "spaces", "sessions", "requirements", "decisions", "plans")
 			return ok(), nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "create-workspace", Method: http.MethodPost, Path: "/api/workspaces", Tags: tag("projects")},

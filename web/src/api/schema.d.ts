@@ -10311,6 +10311,8 @@ export interface operations {
             query?: {
                 /** @description 项目 ID；不写列出全部项目 */
                 project?: string;
+                /** @description 单个项目 ID（同 project，R-510） */
+                project_id?: string;
                 /** @description 多个项目 ID（逗号分隔，R-510） */
                 project_ids?: string;
                 /** @description 工作空间 ID（R-510） */
@@ -10365,6 +10367,8 @@ export interface operations {
             query?: {
                 /** @description 项目 ID；不写列出全部项目 */
                 project?: string;
+                /** @description 单个项目 ID（同 project，R-510） */
+                project_id?: string;
                 /** @description 多个项目 ID（逗号分隔，R-510） */
                 project_ids?: string;
                 /** @description 工作空间 ID（R-510） */
@@ -12736,6 +12740,7 @@ export interface operations {
     "asset-counts": {
         parameters: {
             query?: {
+                project?: string;
                 project_id?: string;
                 project_ids?: string;
                 space_id?: string;
@@ -12835,6 +12840,8 @@ export interface operations {
             query?: {
                 /** @description 项目 ID；不写列出全部项目 */
                 project?: string;
+                /** @description 单个项目 ID（同 project，R-510） */
+                project_id?: string;
                 /** @description 多个项目 ID（逗号分隔，R-510） */
                 project_ids?: string;
                 /** @description 工作空间 ID（R-510） */

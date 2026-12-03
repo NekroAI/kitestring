@@ -161,7 +161,7 @@ func TestRecommendDevs(t *testing.T) {
 		t.Fatalf("批准前不应出现横幅：%+v", p.NeedDevs)
 	}
 	answer(d.Code, "批准")
-	got("已批准开启 2 个开发会话", "ks role dev", "https://ks.example/projects/")
+	got("已批准开启 2 个开发会话", "ks role dev", "https://ks.example/proj/")
 	if p := project(); p.NeedDevs != 2 || p.NeedAt == nil {
 		t.Fatalf("批准后项目页应显示接入语横幅：%+v", p)
 	}
