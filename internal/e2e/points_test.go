@@ -38,13 +38,12 @@ func TestDecisionPoints(t *testing.T) {
 			map[string]any{"question": "每轮拦几次就放行？", "options": []any{
 				map[string]any{"label": "2 次", "recommended": true},
 				map[string]any{"label": "不限"}}},
-			map[string]any{"question": "只有一个选项", "options": []any{map[string]any{"label": "唯一"}}},
 		},
 	}, &d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Points) != 2 || d.Points[0].Title != "旧 PM 被接管后变成什么？" || !d.Points[0].Items[0].Recommended || len(d.Summary) != 2 || len(d.BlockWarnings) != 1 {
+	if len(d.Points) != 2 || d.Points[0].Title != "旧 PM 被接管后变成什么？" || !d.Points[0].Items[0].Recommended || len(d.Summary) != 2 || len(d.BlockWarnings) != 0 {
 		t.Fatalf("要决策的点保存不对：%+v %v", d.Points, d.BlockWarnings)
 	}
 
@@ -157,5 +156,52 @@ func TestDecisionPoints(t *testing.T) {
 	}
 	if len(got5.PointNotes) != 2 || got5.PointNotes[0] != "首小时盯错误率" || got5.PointNotes[1] != "等低峰期再清" {
 		t.Fatalf("逐点附言应持久化：%v", got5.PointNotes)
+	}
+}
+
+// R-472：points 任一点不合格时整条决策不保存，返回 400 并逐点说明；选项写成字符串时写明正确格式。
+func TestDecisionPointsRejectWhole(t *testing.T) {
+	e := setup(t)
+	_ = e
+	cwd, _ := os.Getwd()
+	hook(t, "claude", map[string]any{"session_id": "pt-2", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "继续", "prompt_id": "q0"})
+	c := client.New(5 * time.Second)
+	ctx := context.Background()
+	key := "claude:pt-2"
+	good := map[string]any{"question": "合格的点", "options": []any{map[string]any{"label": "甲"}, map[string]any{"label": "乙"}}}
+	for name, tc := range map[string]struct {
+		bad  map[string]any
+		want []string
+	}{
+		"选项写成字符串":    {map[string]any{"question": "坏点", "options": []any{"甲", "乙"}}, []string{"第 2 个要决策的点", "第 1 项写成了字符串", `{"label"`, "第 2 项写成了字符串", "整条决策没有保存"}},
+		"缺 question": {map[string]any{"options": []any{map[string]any{"label": "甲"}, map[string]any{"label": "乙"}}}, []string{"缺少 question", "整条决策没有保存"}},
+		"选项不足":       {map[string]any{"question": "坏点", "options": []any{map[string]any{"label": "唯一"}}}, []string{"第 2 个要决策的点至少要 2 个有效选项", "整条决策没有保存"}},
+	} {
+		err := c.Do(ctx, "POST", "/agent/decisions", map[string]any{"question": "打包 " + name, "session_key": key, "points": []any{good, tc.bad}}, nil)
+		if err == nil {
+			t.Fatalf("%s：应被拒绝，实际保存成功", name)
+		}
+		body := err.Error()
+		t.Logf("%s：%s", name, body)
+		for _, w := range tc.want {
+			if !strings.Contains(body, w) {
+				t.Fatalf("%s：报错缺少 %q：%s", name, w, body)
+			}
+		}
+		if strings.Contains(body, "没有保存\n") || strings.Contains(body, "，没有保存\"") {
+			t.Fatalf("%s：逐点说明不该再重复「没有保存」：%s", name, body)
+		}
+	}
+	// 一条都没落库：重提不会出现重复决策
+	var list struct {
+		Decisions []struct{ Question string } `json:"decisions"`
+	}
+	if err := c.Do(ctx, "GET", "/agent/decisions?session_key="+key, nil, &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range list.Decisions {
+		if strings.HasPrefix(d.Question, "打包 ") {
+			t.Fatalf("被拒绝的决策不该入库：%+v", d)
+		}
 	}
 }

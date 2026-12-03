@@ -1360,7 +1360,7 @@ type agentDecisionIn struct {
 		Prototypes        []string   `json:"prototypes,omitempty" doc:"问题附带的可交互原型 ID（R-197），先传到 /api/agent/prototypes"`
 		OptionPrototypes  []string   `json:"option_prototypes,omitempty" doc:"每个选项的可交互原型 ID（与 options 一一对应，可留空，R-197）"`
 		Blocks            []any      `json:"blocks,omitempty" doc:"表达块（R-97），同证据；决策常用 options / compare / table / flow。不合法的块丢掉并在 block_warnings 里说明"`
-		Points            []any      `json:"points,omitempty" doc:"要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；不合法的点丢掉并在 block_warnings 里说明"`
+		Points            []any      `json:"points,omitempty" doc:"要决策的点（R-112、R-433、R-471）：[{question, desc?, requirement?, approval?, options:[{label, desc, recommended, image}]}]，用户逐点选择并可附逐点说明；requirement 填本项目需求编号（如 R-x），未填时继承顶层关联需求；任一点不合格，整条决策不保存并返回 400，逐点说明错在哪"`
 		Summary           []string   `json:"summary,omitempty" doc:"方案要点，每条一行（以需求编号开头）；有它时网页把完整说明折叠起来"`
 		Recommendation    string     `json:"recommendation,omitempty"`
 		RecommendedOption *int       `json:"recommended_option,omitempty" doc:"推荐的是第几个选项（从 0 开始，R-239）；不填时只有 recommendation 与某个选项文字完全相同才算推荐，不做模糊匹配"`
@@ -1685,7 +1685,9 @@ func (h *Hub) registerAgent(api huma.API) {
 			var warns, pw []string
 			d.Blocks, warns = blocks.Parse(b.Blocks, h.blockFile(ctx))
 			d.Points, pw = blocks.ParsePointsProto(b.Points, h.blockFile(ctx), h.protoResolver(ctx))
-			warns = append(warns, pw...)
+			if len(pw) > 0 {
+				return nil, huma.Error400BadRequest(blocks.PointsRejectMessage(pw))
+			}
 			for _, x := range b.Summary {
 				if x = strings.TrimSpace(x); x != "" && len(d.Summary) < 8 {
 					d.Summary = append(d.Summary, x)

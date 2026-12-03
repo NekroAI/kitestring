@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/NekroAI/kitestring/internal/blocks"
 	"github.com/NekroAI/kitestring/internal/client"
 )
 
@@ -192,5 +193,85 @@ func TestDecisionGetAndListMCP(t *testing.T) {
 	}
 	if !strings.Contains(list, "D-5280 [待送达] R-431") || !strings.Contains(list, "D-5256 [已送达]") {
 		t.Fatalf("decision_list 输出格式不对：\n%s", list)
+	}
+}
+
+// R-472：points 有坏点时 Hub 整条不保存并返回 400，decision_raise 把逐点说明作为错误交回，不报「已进入决策收件箱」。
+func TestDecisionRaiseRejectsBadPointsMCP(t *testing.T) {
+	dir, err := os.MkdirTemp(sockTmp(), "ks-mcp-dec-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("KS_HOME", dir)
+	ln, err := net.Listen("unix", filepath.Join(dir, "daemon.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := 0
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/session":
+			_ = json.NewEncoder(w).Encode(map[string]string{"session_key": "claude:s-dec"})
+		case r.URL.Path == "/agent/decisions" && r.Method == "POST":
+			var body struct {
+				Points []any `json:"points"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if _, warns := blocks.ParsePointsProto(body.Points, nil, nil); len(warns) > 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"detail": blocks.PointsRejectMessage(warns)})
+				return
+			}
+			saved++
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "D-1"})
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	s := mcp.NewServer(&mcp.Implementation{Name: "kitestring", Version: "test"}, nil)
+	tl := &tools{c: client.New(5 * time.Second)}
+	tl.register(s)
+	ct, st := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := s.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "decision_raise",
+		Arguments: map[string]any{"question": "打包", "points": []any{
+			map[string]any{"question": "好点", "options": []any{map[string]any{"label": "甲"}, map[string]any{"label": "乙"}}},
+			map[string]any{"question": "坏点", "options": []any{"甲", "乙"}},
+		}},
+		Meta: mcp.Meta{"claudecode/toolUseId": "tu-dec"},
+	})
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	} else if res.IsError {
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				msg += tc.Text
+			}
+		}
+	} else {
+		t.Fatalf("有坏点应报错，实际成功：%+v", res.Content)
+	}
+	t.Logf("MCP 报错：%s", msg)
+	for _, want := range []string{"整条决策没有保存", "第 2 个要决策的点第 1 项写成了字符串", `{"label"`} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("报错缺少 %q：%s", want, msg)
+		}
+	}
+	if saved != 0 {
+		t.Fatalf("不该保存，实际 %d 次", saved)
 	}
 }

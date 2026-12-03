@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/NekroAI/kitestring/internal/blocks"
 )
 
 func startFakeDaemonSock(t *testing.T, handler http.HandlerFunc) {
@@ -147,5 +149,43 @@ func TestCLIDecisionGetAndList(t *testing.T) {
 	})
 	if err != nil || !strings.Contains(listJSON, `"decisions"`) || !strings.Contains(listJSON, `"D-5280"`) {
 		t.Fatalf("list --json 输出异常：err=%v out=%s", err, listJSON)
+	}
+}
+
+// R-472：points 有坏点时 Hub 整条不保存并返回 400，CLI 把逐点说明原样报给调用方，不当成已提出。
+func TestCLIRaiseBadPoints(t *testing.T) {
+	saved := 0
+	startFakeDaemonSock(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent/decisions" || r.Method != "POST" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Points []any `json:"points"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, warns := blocks.ParsePointsProto(body.Points, nil, nil); len(warns) > 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"detail": blocks.PointsRejectMessage(warns)})
+			return
+		}
+		saved++
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "D-1"})
+	})
+	points := `[{"question":"好点","options":[{"label":"甲"},{"label":"乙"}]},{"question":"坏点","options":["甲","乙"]}]`
+	_, err := captureStdout(t, func() error {
+		return runDecision([]string{"raise", "--question", "打包", "--points", points, "--session", "claude:cli-1"})
+	})
+	if err == nil {
+		t.Fatal("有坏点应报错")
+	}
+	t.Logf("CLI 报错：%v", err)
+	for _, want := range []string{"整条决策没有保存", "第 2 个要决策的点第 1 项写成了字符串", `{"label"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("报错缺少 %q：%v", want, err)
+		}
+	}
+	if saved != 0 {
+		t.Fatalf("不该保存任何点，实际保存 %d 次", saved)
 	}
 }

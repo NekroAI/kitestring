@@ -381,13 +381,17 @@ func (p *parser) block(m map[string]any) (Block, bool) {
 		b.Requirement = normReqCode(firstStr(m, "requirement", "req"))
 		items := list(m, "items", "options")
 		for j, x := range items {
-			o, _ := x.(map[string]any)
+			o, isObj := x.(map[string]any)
+			if !isObj {
+				p.warn(fmt.Sprintf("%s第 %d 项写成了%s，选项要写成对象 {\"label\": 选项名, \"desc\": 一句说明}", at, j+1, jsonKind(x)))
+				continue
+			}
 			it := Item{Label: clip(firstStr(o, "label", "title", "name"), 40), Desc: clip(firstStr(o, "desc", "description"), 120), Recommended: truthy(o["recommended"])}
 			if v := strings.ToLower(str(o["verdict"])); v == "approved" || v == "rejected" {
 				it.Verdict = v
 			}
 			if it.Label == "" {
-				p.warn(fmt.Sprintf("%s第 %d 项缺少 label，没有保存", at, j+1))
+				p.warn(fmt.Sprintf("%s第 %d 项缺少 label，选项要写成对象 {\"label\": 选项名, \"desc\": 一句说明}，没有保存", at, j+1))
 				continue
 			}
 			if v := o["image"]; v != nil && str(v) != "" {
@@ -743,7 +747,25 @@ func normReqCode(s string) string {
 	return clip(s, 64)
 }
 
+// jsonKind 给提示用：值是什么类型的 JSON。
+func jsonKind(v any) string {
+	switch v.(type) {
+	case string:
+		return "字符串"
+	case []any:
+		return "数组"
+	case nil:
+		return "空值"
+	case bool:
+		return "布尔值"
+	case float64, int, int64:
+		return "数字"
+	}
+	return "非对象"
+}
+
 // ParsePoints 解析要决策的点：每个点要有问题和至少 2 个选项；不合法的点丢掉并说明。
+// 提出决策时不能容忍坏点：调用方（Hub）在 warnings 非空时整条拒绝（R-472）。
 func ParsePoints(points []any, resolve Resolver) (out []Block, warnings []string) {
 	return parsePoints(points, resolve, nil)
 }
@@ -765,4 +787,15 @@ func parsePoints(points []any, resolve Resolver, proto ProtoResolver) (out []Blo
 		warns[i] = strings.ReplaceAll(strings.ReplaceAll(warns[i], "个块（options）", "个要决策的点"), "个块", "个要决策的点")
 	}
 	return out, warns
+}
+
+// PointsRejectMessage 要决策的点有不合格的：整条决策都不保存，逐点说明错在哪（R-472）。
+func PointsRejectMessage(warns []string) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "要决策的点有 %d 处不合格，整条决策没有保存，改正后重新提出：", len(warns))
+	for _, w := range warns {
+		w = strings.TrimSuffix(strings.TrimSpace(w), "，没有保存")
+		sb.WriteString("\n- " + w)
+	}
+	return sb.String()
 }
