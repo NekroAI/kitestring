@@ -269,12 +269,16 @@
             "minLength": 1,
             "type": "string"
           },
+          "reason": {
+            "description": "延长理由：有效期超过 24 小时时必填",
+            "type": "string"
+          },
           "text": {
             "minLength": 1,
             "type": "string"
           },
           "until": {
-            "description": "到期：时长（30m、2h、1d）或日期；不填表示撤销前一直有效",
+            "description": "到期：时长（30m、2h、1d、3d）或日期；不填默认 24 小时后到期，超过 24 小时须填 reason",
             "type": "string"
           }
         },
@@ -366,16 +370,20 @@
       "Agent-add-arrangementRequest": {
         "additionalProperties": false,
         "properties": {
+          "reason": {
+            "description": "延长理由：有效期超过 24 小时时必填",
+            "type": "string"
+          },
           "session_key": {
             "minLength": 1,
             "type": "string"
           },
           "text": {
-            "description": "安排：一两句话，写清要怎样（如「额度紧，做完 R-12、R-13 就停」「这次可以 push」）",
+            "description": "临时安排：一两句话，直接写要怎样（如「额度紧，做完 R-12、R-13 就停」「这次可以 push」），不必重复写谁、何时说的",
             "type": "string"
           },
           "until": {
-            "description": "到期：时长（30m、2h、1d）或日期（2026-11-02、2026-11-02 18:00、18:00）；不填表示撤销前一直有效",
+            "description": "到期：时长（30m、2h、1d、3d）或日期（2026-11-02、2026-11-02 18:00、18:00）；不填默认 24 小时后到期，超过 24 小时须填 reason",
             "type": "string"
           }
         },
@@ -1802,7 +1810,7 @@
             "type": "string"
           },
           "expires_at": {
-            "description": "到期时间；不填表示一直有效，直到撤销",
+            "description": "到期时间；新增安排默认 24 小时后到期，历史无到期记录为空",
             "format": "date-time",
             "type": "string"
           },
@@ -1813,6 +1821,10 @@
             "type": "string"
           },
           "project_name": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "有效期超过 24 小时时的延长理由（R-481）",
             "type": "string"
           },
           "revoked_at": {
@@ -11172,6 +11184,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "working_style": {
+            "type": "string"
+          },
           "workspace_id": {
             "type": "string"
           }
@@ -11186,6 +11201,7 @@
           "agent_release",
           "commit_on_accept",
           "model_policy",
+          "working_style",
           "dev_idle_enabled",
           "dev_idle_minutes",
           "stall_minutes",
@@ -11272,6 +11288,10 @@
             "description": "已废弃（R-419）：单次待命时长已收口到全局设置 wait_max_by_tool，保留字段仅做向后兼容",
             "format": "int64",
             "type": "integer"
+          },
+          "working_style": {
+            "description": "项目工作方式（仅用户可编辑，上限 1500 字）；不传表示不修改",
+            "type": "string"
           },
           "workspace_id": {
             "type": "string"
@@ -19169,7 +19189,7 @@
             "description": "Error"
           }
         },
-        "summary": "记一条当前安排（R-245）：用户口头交代的临时安排，接任的会话自动读到",
+        "summary": "记一条当前安排（R-245 / R-481）：仅放临时安排，默认 24 小时到期，超 24 小时必填理由",
         "tags": [
           "agent"
         ]
@@ -22703,7 +22723,7 @@
             "description": "Error"
           }
         },
-        "summary": "用户在网页上加一条当前安排（R-245），署名「用户」",
+        "summary": "用户在网页上加一条当前安排（R-245 / R-481），默认 24 小时到期，超 24 小时必填理由，署名「用户」",
         "tags": [
           "arrangements"
         ]

@@ -168,3 +168,24 @@ func TestGuidesAndHelpIndex(t *testing.T) {
 		}
 	}
 }
+
+// R-481：身份提示词与 ks help arrange 写明当前安排只放临时安排、四类信息归属、默认 24h 与超 24h 必填理由，且正文不重复写谁、何时说的。
+func TestArrangeGuidanceR481(t *testing.T) {
+	for _, r := range All {
+		p := Prompt(r)
+		for _, want := range []string{"只放临时安排", "默认 24h", "--reason", "项目工作方式", "排期写简报或计划", "拍板内容看决策", "不重复写谁、何时说的"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s 提示词缺失 R-481 引导 %q", r, want)
+			}
+		}
+	}
+	g, ok := FindHelp("arrange")
+	if !ok {
+		t.Fatal("ks help arrange 应命中帮助手册")
+	}
+	for _, want := range []string{"只放临时安排", "默认 24 小时到期", "--reason", "项目工作方式", "排期写简报", "拍板内容看决策", "不重复写谁、何时说的"} {
+		if !strings.Contains(g.Text, want) {
+			t.Errorf("ks help arrange 缺失 R-481 引导 %q", want)
+		}
+	}
+}

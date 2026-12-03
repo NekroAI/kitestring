@@ -5,7 +5,7 @@ import type { Arrangement, Session } from '../api/client'
 import { useArrangements, useProjects } from '../api/queries'
 import { t } from '../i18n'
 import { roleName } from '../i18n/roles'
-import { arrangeStripState, previewTip } from '../lib/arrange'
+import { arrangeNeedsReason, arrangeStripState, previewTip } from '../lib/arrange'
 import { cx } from '../lib/util'
 import { Button, Segmented, Textarea, Tip } from '../ui/base'
 import { Collapse } from '../ui/motion'
@@ -44,17 +44,23 @@ function AddArrange({ open, onClose, sessions }: { open: boolean; onClose: () =>
   const live = sessions.find((s) => (s.role === 'pm' || s.role === 'aide') && s.state !== 'ended' && s.project_id)?.project_id
   const dr = useDraft<{ text: string }>('arrange:new', { text: '' }, undefined, open)
   const [pid, setPid] = useState('')
-  const [until, setUntil] = useState('')
+  const [until, setUntil] = useState('24h')
+  const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const project = pid || live || projects[0]?.id || ''
+  const needsReason = arrangeNeedsReason(until)
+  const canSave = !busy && !!dr.value.text.trim() && !!project && (!needsReason || !!reason.trim())
   const go = async () => {
     const text = dr.value.text.trim()
-    if (!text || !project) return
+    const cleanReason = reason.trim()
+    if (!text || !project || (needsReason && !cleanReason)) return
     setBusy(true)
-    const r = await addArrangement({ project_id: project, text, until: until || undefined })
+    const r = await addArrangement({ project_id: project, text, until, reason: needsReason ? cleanReason : undefined })
     setBusy(false)
     if (r) {
       dr.drop()
+      setUntil('24h')
+      setReason('')
       toast.success(t.arrange.saved)
       onClose()
     }
@@ -68,7 +74,7 @@ function AddArrange({ open, onClose, sessions }: { open: boolean; onClose: () =>
       footer={
         <>
           <Button onClick={onClose}>{t.common.cancel}</Button>
-          <Button variant="primary" disabled={busy || !dr.value.text.trim() || !project} onClick={go}>
+          <Button variant="primary" disabled={!canSave} onClick={go}>
             {t.arrange.save}
           </Button>
         </>
@@ -94,11 +100,18 @@ function AddArrange({ open, onClose, sessions }: { open: boolean; onClose: () =>
         <section className="space-y-1.5">
           <h4 className="text-[13px] font-medium text-fg-2">{t.arrange.text}</h4>
           <DraftField h={dr}>{(pad) => <Textarea value={dr.value.text} onChange={(e) => dr.set({ text: e.target.value })} placeholder={t.arrange.placeholder} maxLength={200} minRows={2} autoFocus className={pad} />}</DraftField>
+          <p className="text-xs leading-relaxed text-fg-3">{t.arrange.textHint}</p>
         </section>
         <section className="space-y-1.5">
           <h4 className="text-[13px] font-medium text-fg-2">{t.arrange.until}</h4>
           <Segmented value={until} onChange={setUntil} options={t.arrange.untils} />
         </section>
+        {needsReason && (
+          <section className="space-y-1.5">
+            <h4 className="text-[13px] font-medium text-fg-2">{t.arrange.reason}</h4>
+            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t.arrange.reasonPlaceholder} maxLength={200} minRows={2} />
+          </section>
+        )}
       </div>
     </Modal>
   )
@@ -194,7 +207,7 @@ export function ArrangeStrip({ sessions, className }: { sessions: Session[]; cla
                     <Pin className="mt-1 size-3.5 shrink-0 text-accent md:mt-0" />
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-center md:gap-2">
                       {multi && <span className="hidden shrink-0 text-xs text-fg-3 md:inline">{a.project_name}</span>}
-                      <Tip content={a.text} truncated>
+                      <Tip content={a.reason ? `${a.text}\n${t.arrange.reasonTip(a.reason)}` : a.text} truncated>
                         <span className="min-w-0 break-words text-fg md:flex-1 md:truncate">
                           <Linkify text={a.text} />
                         </span>

@@ -320,6 +320,9 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// R-475 / D-6559：空等下线与开发待命超时独立开关（默认开启，关闭时保留原自定义分钟数）
 	{"projects", "dev_idle_enabled", "INTEGER NOT NULL DEFAULT 1"},
 	{"projects", "idle_offline_enabled", "INTEGER NOT NULL DEFAULT 1"},
+	// 项目工作方式与当前安排超 24 小时理由（R-481）
+	{"projects", "working_style", "TEXT NOT NULL DEFAULT ''"},
+	{"arrangements", "reason", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

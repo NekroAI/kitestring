@@ -424,6 +424,8 @@ type projectIn struct {
 		CommitOnAccept *bool `json:"commit_on_accept,omitempty"`
 		// ModelPolicy：子任务模型策略（R-228）：economy（经济）/ balanced（均衡，默认）/ quality（质量优先）；不传表示不修改
 		ModelPolicy *string `json:"model_policy,omitempty" enum:"economy,balanced,quality" doc:"子任务模型策略：economy 经济 / balanced 均衡（默认）/ quality 质量优先"`
+		// WorkingStyle：项目工作方式（R-481）：项目级长期协作规矩，仅用户可编辑；不传表示不修改，传空串清除，上限 1500 字
+		WorkingStyle *string `json:"working_style,omitempty" doc:"项目工作方式（仅用户可编辑，上限 1500 字）；不传表示不修改"`
 		// DevIdleEnabled：是否启用开发会话待命超时提醒（R-475 / D-6559）；不传表示不修改，默认开启
 		DevIdleEnabled *bool `json:"dev_idle_enabled,omitempty" doc:"是否启用开发待命超时提醒（默认开启；关闭时不标待命超时也不发提醒，保留原自定义分钟数）"`
 		// DevIdleMinutes：开发会话待命超时（R-229）：待命超过这么多分钟、手上没有排给它的需求，就提示收尾、不再送订阅事件；不传表示不修改
@@ -745,6 +747,14 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.ModelPolicy != nil {
 				policy = *in.Body.ModelPolicy
 			}
+			workingStyle := cur.WorkingStyle
+			if in.Body.WorkingStyle != nil {
+				ws := strings.TrimSpace(*in.Body.WorkingStyle)
+				if n := len([]rune(ws)); n > store.ProjectWorkingStyleMax {
+					return nil, huma.Error400BadRequest(fmt.Sprintf("项目工作方式写了 %d 字，超过 %d 字上限", n, store.ProjectWorkingStyleMax))
+				}
+				workingStyle = ws
+			}
 			devIdleEnabled := cur.DevIdleEnabled
 			if in.Body.DevIdleEnabled != nil {
 				devIdleEnabled = *in.Body.DevIdleEnabled
@@ -785,7 +795,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.Hidden != nil {
 				hidden = *in.Body.Hidden
 			}
-			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax})
+			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax})
 			if err != nil {
 				return nil, apiErr(err)
 			}

@@ -22,3 +22,14 @@ export function arrangeStripState(
 export function previewTip(head: Arrangement, multi: boolean, sep: string) {
   return multi && head.project_name ? `${head.project_name}${sep}${head.text}` : head.text
 }
+
+/** Return true when the selected arrangement TTL exceeds 24 hours and requires a reason (R-481). */
+export function arrangeNeedsReason(until: string): boolean {
+  const s = until.trim()
+  if (!s) return false
+  const dm = /^(\d+)d$/.exec(s)
+  if (dm) return Number(dm[1]) > 1
+  const hm = /^(\d+)h$/.exec(s)
+  if (hm) return Number(hm[1]) > 24
+  return false
+}

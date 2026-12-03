@@ -48,7 +48,7 @@ func arrangeWho(a store.Arrangement) string {
 
 // arrangeLine：安排在概览 / 关键状态里的一行。
 func arrangeLine(a store.Arrangement) string {
-	until := "撤销前一直有效"
+	until := "撤销前有效"
 	if a.ExpiresAt != nil {
 		until = "至 " + a.ExpiresAt.Local().Format("01-02 15:04")
 	}
@@ -87,12 +87,13 @@ func (h *Hub) projectSession(ctx context.Context, key string) (store.Session, er
 func (h *Hub) registerAgentArrange(api huma.API) {
 	tag := []string{"agent"}
 	huma.Register(api, huma.Operation{OperationID: "agent-add-arrangement", Method: http.MethodPost, Path: "/api/agent/arrangements", Tags: tag,
-		Summary: "记一条当前安排（R-245）：用户口头交代的临时安排，接任的会话自动读到"},
+		Summary: "记一条当前安排（R-245 / R-481）：仅放临时安排，默认 24 小时到期，超 24 小时必填理由"},
 		func(ctx context.Context, in *struct {
 			Body struct {
 				SessionKey string `json:"session_key" minLength:"1"`
-				Text       string `json:"text" doc:"安排：一两句话，写清要怎样（如「额度紧，做完 R-12、R-13 就停」「这次可以 push」）"`
-				Until      string `json:"until,omitempty" doc:"到期：时长（30m、2h、1d）或日期（2026-11-02、2026-11-02 18:00、18:00）；不填表示撤销前一直有效"`
+				Text       string `json:"text" doc:"临时安排：一两句话，直接写要怎样（如「额度紧，做完 R-12、R-13 就停」「这次可以 push」），不必重复写谁、何时说的"`
+				Until      string `json:"until,omitempty" doc:"到期：时长（30m、2h、1d、3d）或日期（2026-11-02、2026-11-02 18:00、18:00）；不填默认 24 小时后到期，超过 24 小时须填 reason"`
+				Reason     string `json:"reason,omitempty" doc:"延长理由：有效期超过 24 小时时必填"`
 			}
 		}) (*arrangeOut, error) {
 			x, err := h.projectSession(ctx, in.Body.SessionKey)
@@ -103,14 +104,18 @@ func (h *Hub) registerAgentArrange(api huma.API) {
 			if err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
-			a, err := h.store.AddArrangement(ctx, x.ProjectID, in.Body.Text, x.Key, exp)
+			a, err := h.store.AddArrangement(ctx, x.ProjectID, in.Body.Text, x.Key, exp, in.Body.Reason)
 			if err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
 			h.broker.publish("arrangements")
 			out := &arrangeOut{}
 			out.Body.Arrangement = a
-			out.Body.Message = fmt.Sprintf("已记下当前安排 %s，用户在工作台上能看到、能撤销；接任的会话会自动读到。不再适用时用 ks arrange revoke %s 撤销。", a.Code, a.Code)
+			until := ""
+			if a.ExpiresAt != nil {
+				until = "（至 " + a.ExpiresAt.Local().Format("01-02 15:04") + "）"
+			}
+			out.Body.Message = fmt.Sprintf("已记下当前安排 %s%s，用户在工作台上能看到、能撤销；接任的会话会自动读到。不再适用时用 ks arrange revoke %s 撤销。", a.Code, until, a.Code)
 			return out, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "agent-list-arrangements", Method: http.MethodGet, Path: "/api/agent/arrangements", Tags: tag,
@@ -176,12 +181,13 @@ func (h *Hub) registerArrangeWeb(api huma.API) {
 			return out, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "add-arrangement", Method: http.MethodPost, Path: "/api/arrangements", Tags: tag,
-		Summary: "用户在网页上加一条当前安排（R-245），署名「用户」"},
+		Summary: "用户在网页上加一条当前安排（R-245 / R-481），默认 24 小时到期，超 24 小时必填理由，署名「用户」"},
 		func(ctx context.Context, in *struct {
 			Body struct {
 				ProjectID string `json:"project_id" minLength:"1"`
 				Text      string `json:"text" minLength:"1"`
-				Until     string `json:"until,omitempty" doc:"到期：时长（30m、2h、1d）或日期；不填表示撤销前一直有效"`
+				Until     string `json:"until,omitempty" doc:"到期：时长（30m、2h、1d、3d）或日期；不填默认 24 小时后到期，超过 24 小时须填 reason"`
+				Reason    string `json:"reason,omitempty" doc:"延长理由：有效期超过 24 小时时必填"`
 			}
 		}) (*arrangeOut, error) {
 			if _, err := h.store.GetProject(ctx, in.Body.ProjectID); err != nil {
@@ -191,7 +197,7 @@ func (h *Hub) registerArrangeWeb(api huma.API) {
 			if err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
-			a, err := h.store.AddArrangement(ctx, in.Body.ProjectID, in.Body.Text, "", exp)
+			a, err := h.store.AddArrangement(ctx, in.Body.ProjectID, in.Body.Text, "", exp, in.Body.Reason)
 			if err != nil {
 				return nil, huma.Error400BadRequest(err.Error())
 			}

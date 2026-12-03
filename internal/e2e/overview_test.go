@@ -241,4 +241,48 @@ func TestTakeoverOverview(t *testing.T) {
 	if web.Arrangement.Status != store.ArrangeRevoked || web.Arrangement.RevokedBy != store.ArrangeByUser {
 		t.Fatalf("网页撤销：%+v", web.Arrangement)
 	}
+
+	// R-481：项目工作方式（空时不占篇幅，填写后接任 / ks role / 压缩自动带上，超 1500 字被拒）
+	pid := e.session("claude:dev").ProjectID
+	if strings.Contains(role("claude:pm2", "pm"), "### 项目工作方式") {
+		t.Fatalf("项目工作方式为空时不应占篇幅")
+	}
+	wsText := "1. 全量 Go 测试须加 nice -n 10 与 -p 4。\n2. 仅用户可改写长期规矩。"
+	e.call("PUT", "/api/projects/"+pid, map[string]any{"name": "kitestring", "doc_root": "", "working_style": wsText}, nil)
+	// 不传 working_style 的其他设置改动不会清掉它
+	e.call("PUT", "/api/projects/"+pid, map[string]any{"name": "kitestring", "doc_root": ""}, nil)
+	if p := role("claude:pm2", "pm"); !strings.Contains(p, "### 项目工作方式") || !strings.Contains(p, "全量 Go 测试须加 nice -n 10 与 -p 4") {
+		t.Fatalf("ks role pm 应自动带上项目工作方式：\n%s", p)
+	}
+	if p := role("claude:dev", "dev"); !strings.Contains(p, "### 项目工作方式") || !strings.Contains(p, "仅用户可改写长期规矩") {
+		t.Fatalf("ks role dev 应自动带上项目工作方式：\n%s", p)
+	}
+	e.waitFor("压缩后补上项目工作方式", func() bool {
+		got := ev("pm2", "SessionStart", map[string]any{"source": "compact"})
+		return strings.Contains(got, "### 项目工作方式") && strings.Contains(got, "全量 Go 测试须加 nice -n 10 与 -p 4")
+	})
+	if code, _ := e.webTry("PUT", "/api/projects/"+pid, map[string]any{"name": "kitestring", "doc_root": "", "working_style": strings.Repeat("规", 1501)}); code != 400 {
+		t.Fatalf("超过 1500 字的项目工作方式应返回 400，实际 %d", code)
+	}
+
+	// R-481：arrange add 不写 until 默认 24h 到期；超过 24h 必填 reason（Agent 与 Web 一致）
+	var defArr struct {
+		Arrangement store.Arrangement `json:"arrangement"`
+		Message     string            `json:"message"`
+	}
+	if err := c.Do(ctx, "POST", "/agent/arrangements", map[string]any{"session_key": "claude:pm2", "text": "默认 24 小时测试"}, &defArr); err != nil || defArr.Arrangement.ExpiresAt == nil {
+		t.Fatalf("不写 until 应默认 24h 到期：%+v %v", defArr, err)
+	}
+	if err := c.Do(ctx, "POST", "/agent/arrangements", map[string]any{"session_key": "claude:pm2", "text": "跨天发版", "until": "3d"}, nil); err == nil {
+		t.Fatal("Agent 记超 24h 安排未填 reason 应被拒")
+	}
+	if err := c.Do(ctx, "POST", "/agent/arrangements", map[string]any{"session_key": "claude:pm2", "text": "跨天发版", "until": "3d", "reason": "周末发版窗口"}, &defArr); err != nil || defArr.Arrangement.Reason != "周末发版窗口" {
+		t.Fatalf("Agent 记超 24h 带 reason 应成功：%+v %v", defArr, err)
+	}
+	if code, _ := e.webTry("POST", "/api/arrangements", map[string]any{"project_id": pid, "text": "网页跨天", "until": "3d"}); code != 400 {
+		t.Fatalf("Web 记超 24h 未填 reason 应返回 400，实际 %d", code)
+	}
+	if code, _ := e.webTry("POST", "/api/arrangements", map[string]any{"project_id": pid, "text": "网页跨天", "until": "3d", "reason": "发版窗口"}); code != 200 {
+		t.Fatalf("Web 记超 24h 带 reason 应返回 200，实际 %d", code)
+	}
 }

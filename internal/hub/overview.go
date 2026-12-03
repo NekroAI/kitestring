@@ -83,6 +83,19 @@ type ovSection struct {
 	title   string
 	lines   []string
 	ordered bool // 行里自带编号，不加「- 」
+	raw     bool // 原样输出多行正文（如项目工作方式），不加「- 」
+}
+
+// workingStyleNote：读取项目的「项目工作方式」（R-481）；未填写时返回空，不占篇幅。
+func (h *Hub) workingStyleNote(ctx context.Context, projectID string) string {
+	if projectID == "" {
+		return ""
+	}
+	p, err := h.store.GetProject(ctx, projectID)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(p.WorkingStyle)
 }
 
 // overview 生成会话 x 以 role 接手时的概览（head 是标题）；没有可写的内容时返回空。
@@ -91,8 +104,11 @@ func (h *Hub) overview(ctx context.Context, x store.Session, role, head string, 
 		return ""
 	}
 	var secs []ovSection
+	if ws := h.workingStyleNote(ctx, x.ProjectID); ws != "" {
+		secs = append(secs, ovSection{title: "项目工作方式（长期协作规矩，仅用户可在项目设置中修改；如需调整先提决策经用户同意）", lines: []string{ws}, raw: true})
+	}
 	if a := h.arrangeNote(ctx, x.ProjectID); len(a) > 0 || role == roles.PM || role == roles.Aide {
-		secs = append(secs, ovSection{title: "当前安排（用户交代的，照办；不再适用时 ks arrange revoke N-x）", lines: a})
+		secs = append(secs, ovSection{title: "当前安排（临时安排，照办；不再适用时 ks arrange revoke N-x）", lines: a})
 	}
 	if head == overviewHead { // 接任时：本项目当前在线的会话和身份（R-319）
 		secs = append(secs, h.onlineSection(ctx, x.ProjectID, x.Key))
@@ -115,7 +131,7 @@ func (h *Hub) overview(ctx context.Context, x store.Session, role, head string, 
 			continue
 		}
 		for _, l := range s.lines {
-			if s.ordered || strings.HasPrefix(l, "（") { // 编号行、括号里的补充说明不加「- 」
+			if s.raw || s.ordered || strings.HasPrefix(l, "（") { // 多行原样正文、编号行、括号里的补充说明不加「- 」
 				b.WriteString(l + "\n")
 				continue
 			}

@@ -89,8 +89,9 @@ type handoffIn struct {
 }
 
 type arrangeAddIn struct {
-	Text  string `json:"text" jsonschema:"安排内容（一两句话）"`
-	Until string `json:"until,omitempty" jsonschema:"到期：时长（30m / 2h / 1d）或日期时间；不填撤销前有效"`
+	Text   string `json:"text" jsonschema:"临时安排内容（一两句话，直接写要怎样，不重复写谁、何时说的）"`
+	Until  string `json:"until,omitempty" jsonschema:"到期：时长（30m / 2h / 24h / 3d）或日期时间；不填默认 24 小时到期，超过 24 小时必填 reason"`
+	Reason string `json:"reason,omitempty" jsonschema:"延长理由：有效期超过 24 小时时必填"`
 }
 
 type arrangeListIn struct {
@@ -306,7 +307,7 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			}
 			return text(out.Message), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "arrange_add", Description: "记录用户口头临时安排（N-x，可设到期时间）；接任与压缩后自动读到，不靠交接转述。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "arrange_add", Description: "记录用户口头临时安排（N-x，默认 24 小时到期，超 24 小时必填 reason）；仅放临时安排（长期规矩写项目工作方式、排期写简报或计划、拍板看决策），正文不重复写谁、何时说的；接任与压缩后自动读到。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in arrangeAddIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			if key == "" {
@@ -315,7 +316,9 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			var out struct {
 				Message string `json:"message"`
 			}
-			if err := t.c.Do(ctx, "POST", "/agent/arrangements", map[string]any{"session_key": key, "text": in.Text, "until": in.Until}, &out); err != nil {
+			body := map[string]any{"session_key": key, "text": in.Text, "until": in.Until, "reason": in.Reason}
+			dropEmpty(body)
+			if err := t.c.Do(ctx, "POST", "/agent/arrangements", body, &out); err != nil {
 				return nil, nil, err
 			}
 			return text(out.Message), nil, nil
@@ -334,6 +337,7 @@ func (t *tools) registerTeam(s *mcp.Server) {
 				Arrangements []struct {
 					Code      string     `json:"code"`
 					Text      string     `json:"text"`
+					Reason    string     `json:"reason"`
 					BySession string     `json:"by_session"`
 					ByTitle   string     `json:"by_title"`
 					ExpiresAt *time.Time `json:"expires_at"`
@@ -355,12 +359,16 @@ func (t *tools) registerTeam(s *mcp.Server) {
 						who = a.BySession
 					}
 				}
-				until := "撤销前一直有效"
+				until := "撤销前有效"
 				if a.ExpiresAt != nil {
 					until = "至 " + a.ExpiresAt.Local().Format("01-02 15:04")
 				}
 				state := map[string]string{"expired": "［已到期］", "revoked": "［已撤销］"}[a.Status]
-				fmt.Fprintf(&b, "%s %s「%s」——%s记，%s\n", a.Code, state, a.Text, who, until)
+				extra := ""
+				if a.Reason != "" {
+					extra = "，延长理由：" + a.Reason
+				}
+				fmt.Fprintf(&b, "%s %s「%s」——%s记，%s%s\n", a.Code, state, a.Text, who, until, extra)
 			}
 			return text(b.String()), nil, nil
 		})

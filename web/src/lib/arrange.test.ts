@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Arrangement } from '../api/client.ts'
-import { arrangeStripState, previewTip } from './arrange.ts'
+import { arrangeNeedsReason, arrangeStripState, previewTip } from './arrange.ts'
 
 function makeItem(overrides: Partial<Arrangement>): Arrangement {
   return {
@@ -61,4 +61,13 @@ test('折叠态预览 hover 文案在跨多项目时带上项目名', () => {
   const item = makeItem({ project_name: 'rollcall-squad', text: 'R-12 验收合入后调整刷新频率' })
   assert.equal(previewTip(item, false, ' · '), 'R-12 验收合入后调整刷新频率')
   assert.equal(previewTip(item, true, ' · '), 'rollcall-squad · R-12 验收合入后调整刷新频率')
+})
+
+test('有效期超过 24 小时判定须填写延长理由（R-481）', () => {
+  assert.equal(arrangeNeedsReason('2h'), false)
+  assert.equal(arrangeNeedsReason('6h'), false)
+  assert.equal(arrangeNeedsReason('24h'), false)
+  assert.equal(arrangeNeedsReason('1d'), false)
+  assert.equal(arrangeNeedsReason('25h'), true)
+  assert.equal(arrangeNeedsReason('3d'), true)
 })

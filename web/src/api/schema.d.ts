@@ -31,7 +31,7 @@ export interface paths {
         /** 列出本项目的当前安排（R-245） */
         get: operations["agent-list-arrangements"];
         put?: never;
-        /** 记一条当前安排（R-245）：用户口头交代的临时安排，接任的会话自动读到 */
+        /** 记一条当前安排（R-245 / R-481）：仅放临时安排，默认 24 小时到期，超 24 小时必填理由 */
         post: operations["agent-add-arrangement"];
         delete?: never;
         options?: never;
@@ -1153,7 +1153,7 @@ export interface paths {
         /** 当前安排（R-245）：默认只列生效中的 */
         get: operations["list-arrangements"];
         put?: never;
-        /** 用户在网页上加一条当前安排（R-245），署名「用户」 */
+        /** 用户在网页上加一条当前安排（R-245 / R-481），默认 24 小时到期，超 24 小时必填理由，署名「用户」 */
         post: operations["add-arrangement"];
         delete?: never;
         options?: never;
@@ -3394,8 +3394,10 @@ export interface components {
         };
         "Add-arrangementRequest": {
             project_id: string;
+            /** @description 延长理由：有效期超过 24 小时时必填 */
+            reason?: string;
             text: string;
-            /** @description 到期：时长（30m、2h、1d）或日期；不填表示撤销前一直有效 */
+            /** @description 到期：时长（30m、2h、1d、3d）或日期；不填默认 24 小时后到期，超过 24 小时须填 reason */
             until?: string;
         };
         Advice: {
@@ -3429,10 +3431,12 @@ export interface components {
             verdict: "pass" | "return" | "clear";
         };
         "Agent-add-arrangementRequest": {
+            /** @description 延长理由：有效期超过 24 小时时必填 */
+            reason?: string;
             session_key: string;
-            /** @description 安排：一两句话，写清要怎样（如「额度紧，做完 R-12、R-13 就停」「这次可以 push」） */
+            /** @description 临时安排：一两句话，直接写要怎样（如「额度紧，做完 R-12、R-13 就停」「这次可以 push」），不必重复写谁、何时说的 */
             text: string;
-            /** @description 到期：时长（30m、2h、1d）或日期（2026-11-02、2026-11-02 18:00、18:00）；不填表示撤销前一直有效 */
+            /** @description 到期：时长（30m、2h、1d、3d）或日期（2026-11-02、2026-11-02 18:00、18:00）；不填默认 24 小时后到期，超过 24 小时须填 reason */
             until?: string;
         };
         "Agent-answer-decisionRequest": {
@@ -3901,12 +3905,14 @@ export interface components {
             created_at: string;
             /**
              * Format: date-time
-             * @description 到期时间；不填表示一直有效，直到撤销
+             * @description 到期时间；新增安排默认 24 小时后到期，历史无到期记录为空
              */
             expires_at?: string;
             id: string;
             project_id: string;
             project_name: string;
+            /** @description 有效期超过 24 小时时的延长理由（R-481） */
+            reason?: string;
             /** Format: date-time */
             revoked_at?: string;
             /** @description 撤销它的会话键；user 表示用户在网页上撤的 */
@@ -7184,6 +7190,7 @@ export interface components {
             start_nudge_minutes: number;
             /** Format: int64 */
             wait_max_minutes: number;
+            working_style: string;
             workspace_id?: string;
         };
         ProjectInBody: {
@@ -7227,6 +7234,8 @@ export interface components {
              * @description 已废弃（R-419）：单次待命时长已收口到全局设置 wait_max_by_tool，保留字段仅做向后兼容
              */
             wait_max_minutes?: number;
+            /** @description 项目工作方式（仅用户可编辑，上限 1500 字）；不传表示不修改 */
+            working_style?: string;
             workspace_id?: string;
         };
         ProjectsOutBody: {

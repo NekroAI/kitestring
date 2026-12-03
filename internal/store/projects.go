@@ -40,6 +40,9 @@ type WeComConfig struct {
 	Webhook string `json:"webhook"`
 }
 
+// ProjectWorkingStyleMax 是项目工作方式的字数上限（R-481）。
+const ProjectWorkingStyleMax = 1500
+
 // Project 是按 git remote 归并的项目（D16）。
 type Project struct {
 	ID          string `json:"id"`
@@ -57,6 +60,8 @@ type Project struct {
 	CommitOnAccept bool `json:"commit_on_accept"`
 	// ModelPolicy：子任务模型策略（R-228）：economy 经济 / balanced 均衡 / quality 质量优先；空串按均衡。写进主调度、主助理、开发的身份提示词，只给倾向
 	ModelPolicy string `json:"model_policy"`
+	// WorkingStyle：项目工作方式（R-481）：项目级长期协作规矩，仅用户可在项目设置里编辑；接任 / ks role / 压缩后自动带上，上限 1500 字
+	WorkingStyle string `json:"working_style"`
 	// DevIdleEnabled：是否启用开发会话待命超时提醒（R-475 / D-6559）；默认开启，关闭时不标「待命超时」也不发提醒，保留 DevIdleMinutes 不丢失
 	DevIdleEnabled bool `json:"dev_idle_enabled"`
 	// DevIdleMinutes：开发会话待命超过多少分钟、且没有排给它的需求，就算「待命超时」（R-229）：提示收尾、不再送订阅事件；0 按默认 30 分钟
@@ -200,7 +205,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.remote, COALESCE(p.workspace_id, ''), p.doc_root,
 		       p.auto_dispatch, p.hidden, p.agent_release, p.commit_on_accept,
-		       p.model_policy, p.dev_idle_enabled, p.dev_idle_minutes, p.stall_minutes,
+		       p.model_policy, p.working_style, p.dev_idle_enabled, p.dev_idle_minutes, p.stall_minutes,
 		       p.start_nudge_minutes, p.idle_offline_enabled, p.idle_offline_minutes, p.wait_max_minutes,
 		       p.created_at, p.need_devs, p.need_reason, p.need_at,
 		       p.brief, p.brief_by, p.brief_at, p.brief_headline, p.brief_look,
@@ -227,7 +232,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var created, needAt, briefAt, briefLook, lastMsg, lastSess string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = parseTS(created)
@@ -270,8 +275,8 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	var p Project
 	var created, needAt, briefAt, briefLook string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, agent_release, commit_on_accept, model_policy, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, agent_release, commit_on_accept, model_policy, working_style, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -284,9 +289,9 @@ func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	return p, err
 }
 
-// UpdateProject 修改项目名称、所属工作空间与方案文档根路径。
+// UpdateProject 修改项目名称、所属工作空间、方案文档根路径与各项设置。
 func (s *Store) UpdateProject(ctx context.Context, p Project) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, agent_release = ?, commit_on_accept = ?, model_policy = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.ID)
 	if err != nil {
 		return err
 	}

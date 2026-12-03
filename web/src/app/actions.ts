@@ -56,7 +56,7 @@ export function useActions() {
     startAway: (body: { expect_minutes: 30 | 120 | 480 | 0; scope: 'none' | 'low' | 'medium'; hold_push?: boolean }) =>
       run(() => unwrap(api.POST('/api/away', { body })), ['away', 'grants', 'decisions', 'morning'], fail.startAway),
     endAway: () => run(() => unwrap(api.POST('/api/away/end')), ['away', 'grants', 'decisions', 'morning'], fail.endAway),
-    addArrangement: (body: { project_id: string; text: string; until?: string }) => run(() => unwrap(api.POST('/api/arrangements', { body })), ['arrangements'], fail.addArrange),
+    addArrangement: (body: { project_id: string; text: string; until?: string; reason?: string }) => run(() => unwrap(api.POST('/api/arrangements', { body })), ['arrangements'], fail.addArrange),
     revokeArrangement: (code: string) => run(() => unwrap(api.POST('/api/arrangements/{code}/revoke', { params: { path: { code } } })), ['arrangements'], fail.revokeArrange(code)),
     revokeGrant: (ref: string) => run(() => unwrap(api.POST('/api/grants/{ref}/revoke', { params: { path: { ref } } })), ['grants', 'decisions', 'morning'], fail.revokeGrant(ref)),
     overrideDecision: (ref: string, answer: string) =>
@@ -122,7 +122,7 @@ export function useActions() {
 
     deleteDevice: (id: string) => run(() => unwrap(api.DELETE('/api/devices/{id}', { params: { path: { id } } })), ['devices', 'sessions'], fail.deleteDevice),
 
-    updateProject: (id: string, body: { name: string; workspace_id?: string; doc_root: string; auto_dispatch?: boolean; hidden?: boolean; agent_release?: boolean; commit_on_accept?: boolean; model_policy?: 'economy' | 'balanced' | 'quality'; dev_idle_enabled?: boolean; dev_idle_minutes?: number; stall_minutes?: number; start_nudge_minutes?: number; idle_offline_enabled?: boolean; idle_offline_minutes?: number }) =>
+    updateProject: (id: string, body: { name: string; workspace_id?: string; doc_root: string; auto_dispatch?: boolean; hidden?: boolean; agent_release?: boolean; commit_on_accept?: boolean; model_policy?: 'economy' | 'balanced' | 'quality'; working_style?: string; dev_idle_enabled?: boolean; dev_idle_minutes?: number; stall_minutes?: number; start_nudge_minutes?: number; idle_offline_enabled?: boolean; idle_offline_minutes?: number }) =>
       run(() => unwrap(api.PUT('/api/projects/{id}', { params: { path: { id } }, body })), ['projects', 'sessions', 'requirements'], fail.updateProject),
     mergeProject: (id: string, into: string) =>
       run(() => unwrap(api.POST('/api/projects/{id}/merge', { params: { path: { id } }, body: { into } })), ['projects', 'sessions', 'requirements', 'decisions', 'plans'], fail.mergeProject),

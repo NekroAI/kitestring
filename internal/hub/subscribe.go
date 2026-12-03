@@ -177,6 +177,14 @@ func projectSettingsChanges(before, after store.Project) []string {
 	if roles.NormPolicy(before.ModelPolicy) != roles.NormPolicy(after.ModelPolicy) {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「子任务模型策略」从「%s」改为「%s」。之后派子任务按新的倾向选模型（身份提示词已更新，ks role 重新读到的就是新的）。", before.Name, roles.PolicyName(before.ModelPolicy), roles.PolicyName(after.ModelPolicy)))
 	}
+	if strings.TrimSpace(before.WorkingStyle) != strings.TrimSpace(after.WorkingStyle) {
+		ws := strings.TrimSpace(after.WorkingStyle)
+		if ws == "" {
+			out = append(out, fmt.Sprintf("用户清空了项目 %s 的「项目工作方式」。", before.Name))
+		} else {
+			out = append(out, fmt.Sprintf("用户更新了项目 %s 的「项目工作方式」（后续接任 / ks role / 压缩也会自动带上）：\n%s", before.Name, ws))
+		}
+	}
 	if before.StallLimit() != after.StallLimit() {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「进行中停滞」从 %d 分钟改为 %d 分钟。进行中的需求这么久无进展、又没有会话运行，就进入用户的「待处理」。", before.Name, int(before.StallLimit()/time.Minute), int(after.StallLimit()/time.Minute)))
 	}

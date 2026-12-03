@@ -8,7 +8,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { copyText, cx, relTime, savePref, shortPath, useMedia, useNow } from '../lib/util'
-import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, Segmented, Switch } from '../ui/base'
+import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, Segmented, Switch, Textarea } from '../ui/base'
 import { buildIdleTogglePatch } from '../lib/projectSettings'
 import { Menu, Modal, useConfirm } from '../ui/overlay'
 import { displayState, presence, presenceDot } from '../ui/marks'
@@ -34,6 +34,7 @@ type Stat = {
   docRoot: string
   workspaceId?: string
   hidden?: boolean
+  workingStyle: string
   sessions: Session[]
   live: Session[]
   reqs: Requirement[]
@@ -73,6 +74,7 @@ function useStats(): { list: Stat[]; loading: boolean } {
         docRoot: p.doc_root,
         workspaceId: p.workspace_id,
         hidden: p.hidden,
+        workingStyle: p.working_style ?? '',
         sessions: mine,
         live: mine.filter((s) => s.state !== 'ended' && s.state !== 'lost'),
         reqs: rq,
@@ -350,6 +352,21 @@ function Detail({ p, now, back }: { p: Stat; now: number; back?: () => void }) {
 
       <ProjectAsks id={p.id} now={now} />
 
+      {p.workingStyle.trim() !== '' && (
+        <Section
+          title={t.projects.workingStyle}
+          right={
+            <button type="button" onClick={() => setEditing(true)} className="text-xs text-fg-3 hover:text-accent">
+              {t.common.edit}
+            </button>
+          }
+        >
+          <Card className="px-4 py-3">
+            <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-2">{p.workingStyle}</div>
+          </Card>
+        </Section>
+      )}
+
       <Section title={t.projects.now} right={<Team sessions={p.sessions} />}>
         <OfflineSeats sessions={p.sessions} now={now} />
         <NeedDevs p={p} now={now} />
@@ -482,6 +499,10 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
   const [release, setRelease] = useState(!!proj?.agent_release)
   const [commitOnAccept, setCommitOnAccept] = useState(!!proj?.commit_on_accept)
   const [policy, setPolicy] = useState(proj?.model_policy || 'balanced')
+  const [workingStyle, setWorkingStyle] = useState(proj?.working_style ?? '')
+  const wsMax = 1500
+  const wsLen = Array.from(workingStyle).length
+  const wsBad = wsLen > wsMax
   const [devIdleEnabled, setDevIdleEnabled] = useState(proj?.dev_idle_enabled ?? true)
   const [idle, setIdle] = useState(String(proj?.dev_idle_minutes || 30))
   const [stall, setStall] = useState(String(proj?.stall_minutes || 120))
@@ -492,7 +513,7 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
   const rawOffline = proj?.idle_offline_minutes ?? 0
   const [offline, setOffline] = useState(rawOffline > 0 ? String(rawOffline) : '')
 
-  // 每次打开弹窗或切换项目时按服务端最新值同步表单，保证开关与保留的分钟数准确回显
+  // 每次打开弹窗或切换项目时按服务端最新值同步表单，保证开关、工作方式与保留的分钟数准确回显
   useEffect(() => {
     if (!open) return
     const cur = projects.data?.projects.find((x) => x.id === p.id)
@@ -504,6 +525,7 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
     setRelease(!!cur?.agent_release)
     setCommitOnAccept(!!cur?.commit_on_accept)
     setPolicy(cur?.model_policy || 'balanced')
+    setWorkingStyle(cur?.working_style ?? '')
     setDevIdleEnabled(cur?.dev_idle_enabled ?? true)
     setIdle(String(cur?.dev_idle_minutes || 30))
     setStall(String(cur?.stall_minutes || 120))
@@ -543,9 +565,10 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
           <Button onClick={onClose}>{t.common.cancel}</Button>
           <Button
             variant="primary"
-            disabled={!name.trim() || !idleToggleRes.ok}
+            disabled={!name.trim() || !idleToggleRes.ok || wsBad}
             onClick={async () =>
               idleToggleRes.ok &&
+              !wsBad &&
               (await updateProject(p.id, {
                 name: name.trim(),
                 doc_root: doc,
@@ -555,6 +578,7 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
                 agent_release: release,
                 commit_on_accept: commitOnAccept,
                 model_policy: policy as 'economy' | 'balanced' | 'quality',
+                working_style: workingStyle.trim(),
                 stall_minutes: stallMin,
                 start_nudge_minutes: nudgeMin,
                 ...idleToggleRes.patch,
@@ -594,6 +618,15 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
           <span className="mb-1.5 block text-[13px] font-medium text-fg-2">{t.projects.modelPolicy}</span>
           <Segmented value={policy} onChange={setPolicy} options={Object.entries(t.projects.modelPolicyOptions).map(([value, label]) => ({ value, label }))} />
           <span className="mt-1.5 block text-xs leading-relaxed text-fg-3">{t.projects.modelPolicyHints[policy]}</span>
+        </div>
+        {/* 项目工作方式（R-481）：项目级长期协作规矩，仅用户可编辑，接任 / 声明身份 / 压缩后自动带上 */}
+        <div>
+          <div className="mb-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-[13px] font-medium text-fg-2">{t.projects.workingStyle}</span>
+            <span className={cx('text-xs tabular', wsBad ? 'text-danger' : 'text-fg-3')}>{t.projects.workingStyleCount(wsLen, wsMax)}</span>
+          </div>
+          <Textarea value={workingStyle} onChange={(e) => setWorkingStyle(e.target.value)} placeholder={t.projects.workingStylePlaceholder} minRows={4} maxLength={wsMax} />
+          <span className={cx('mt-1.5 block text-xs leading-relaxed', wsBad ? 'text-danger' : 'text-fg-3')}>{wsBad ? t.projects.workingStyleTooLong(wsMax) : t.projects.workingStyleHint}</span>
         </div>
         {/* 开发待命超时（R-229、R-475 / D-6559）：分组卡片 + 右侧开关，关闭时保留原自定义分钟数 */}
         <div className="space-y-2.5 rounded-xl border border-line bg-sunken/40 p-3.5" data-project-setting="dev-idle">

@@ -28,6 +28,12 @@ const ArrangeByUser = "user"
 // ArrangeTextMax 是一条安排的字数上限（一两句话）。
 const ArrangeTextMax = 200
 
+// ArrangeReasonMax 是有效期超过 24 小时时的延长理由字数上限（R-481）。
+const ArrangeReasonMax = 200
+
+// ArrangeDefaultTTL 是不指定到期时间时的默认有效期，也是不填延长理由的上限（R-481）。
+const ArrangeDefaultTTL = 24 * time.Hour
+
 // Arrangement 是一条当前安排。
 type Arrangement struct {
 	ID          string     `json:"id"`
@@ -35,11 +41,12 @@ type Arrangement struct {
 	ProjectID   string     `json:"project_id"`
 	ProjectName string     `json:"project_name"`
 	Text        string     `json:"text"`
+	Reason      string     `json:"reason,omitempty" doc:"有效期超过 24 小时时的延长理由（R-481）"`
 	BySession   string     `json:"by_session" doc:"记下它的会话；用户在网页上加的为空"`
 	ByTitle     string     `json:"by_title" doc:"记下它的会话当时的标题；用户加的为空"`
 	ByRole      string     `json:"by_role" doc:"记下它的会话当时的身份"`
 	CreatedAt   time.Time  `json:"created_at"`
-	ExpiresAt   *time.Time `json:"expires_at,omitempty" doc:"到期时间；不填表示一直有效，直到撤销"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty" doc:"到期时间；新增安排默认 24 小时后到期，历史无到期记录为空"`
 	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
 	RevokedBy   string     `json:"revoked_by,omitempty" doc:"撤销它的会话键；user 表示用户在网页上撤的"`
 	Status      string     `json:"status" enum:"active,expired,revoked" doc:"生效中 / 已到期 / 已撤销"`
@@ -58,14 +65,14 @@ func (a Arrangement) Who() string {
 
 func arrangeCode(seq int) string { return "N-" + strconv.Itoa(seq) }
 
-const arrangeSelect = `SELECT a.id, a.seq, a.project_id, COALESCE(p.name, ''), a.text, a.by_session, a.by_title, a.by_role, a.created_at, a.expires_at, a.revoked_at, a.revoked_by
+const arrangeSelect = `SELECT a.id, a.seq, a.project_id, COALESCE(p.name, ''), a.text, a.reason, a.by_session, a.by_title, a.by_role, a.created_at, a.expires_at, a.revoked_at, a.revoked_by
 	FROM arrangements a LEFT JOIN projects p ON p.id = a.project_id`
 
 func scanArrangement(row interface{ Scan(...any) error }, at time.Time) (Arrangement, error) {
 	var a Arrangement
 	var seq int
 	var created, exp, revoked string
-	if err := row.Scan(&a.ID, &seq, &a.ProjectID, &a.ProjectName, &a.Text, &a.BySession, &a.ByTitle, &a.ByRole, &created, &exp, &revoked, &a.RevokedBy); err != nil {
+	if err := row.Scan(&a.ID, &seq, &a.ProjectID, &a.ProjectName, &a.Text, &a.Reason, &a.BySession, &a.ByTitle, &a.ByRole, &created, &exp, &revoked, &a.RevokedBy); err != nil {
 		return a, err
 	}
 	a.Code = arrangeCode(seq)
@@ -83,34 +90,44 @@ func scanArrangement(row interface{ Scan(...any) error }, at time.Time) (Arrange
 	return a, nil
 }
 
-// AddArrangement 记一条安排。by 是记下它的会话键，用户在网页上加时为空；expires 为空表示一直有效。
-func (s *Store) AddArrangement(ctx context.Context, projectID, text, by string, expires *time.Time) (Arrangement, error) {
+// AddArrangement 记一条安排（R-245 / R-481）。by 是记下它的会话键，用户在网页上加时为空；
+// expires 为空时默认 24 小时后到期；超过 24 小时须填 reason。
+func (s *Store) AddArrangement(ctx context.Context, projectID, text, by string, expires *time.Time, reason string) (Arrangement, error) {
 	text = strings.TrimSpace(text)
+	reason = strings.TrimSpace(reason)
 	if text == "" {
 		return Arrangement{}, errors.New("安排的内容不能为空")
 	}
 	if n := len([]rune(text)); n > ArrangeTextMax {
 		return Arrangement{}, fmt.Errorf("安排写了 %d 字，超过 %d 字：一两句话写清要怎样、到什么时候", n, ArrangeTextMax)
 	}
+	if n := len([]rune(reason)); n > ArrangeReasonMax {
+		return Arrangement{}, fmt.Errorf("延长理由写了 %d 字，超过 %d 字上限", n, ArrangeReasonMax)
+	}
 	if projectID == "" {
 		return Arrangement{}, errors.New("安排要记在项目上：先在项目目录里运行，或指定项目")
 	}
-	if expires != nil && !expires.After(time.Now()) {
+	nowAt := time.Now()
+	if expires == nil {
+		t := nowAt.Add(ArrangeDefaultTTL)
+		expires = &t
+	}
+	if !expires.After(nowAt) {
 		return Arrangement{}, errors.New("到期时间已经过了")
 	}
-	title, role := sessionSnap(ctx, s.db, by)
-	exp := ""
-	if expires != nil {
-		exp = ts(*expires)
+	if expires.Sub(nowAt) > ArrangeDefaultTTL && reason == "" {
+		return Arrangement{}, errors.New("有效期超过 24 小时须填写理由，长期规矩可写入「项目设置 → 项目工作方式」")
 	}
+	title, role := sessionSnap(ctx, s.db, by)
+	exp := ts(*expires)
 	id := protocol.NewID()
 	err := s.tx(ctx, func(t *sql.Tx) error {
 		var seq int
 		if err := t.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM arrangements`).Scan(&seq); err != nil {
 			return err
 		}
-		_, err := t.ExecContext(ctx, `INSERT INTO arrangements(id, seq, project_id, text, by_session, by_title, by_role, created_at, expires_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, seq, projectID, text, by, title, role, now(), exp)
+		_, err := t.ExecContext(ctx, `INSERT INTO arrangements(id, seq, project_id, text, reason, by_session, by_title, by_role, created_at, expires_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, seq, projectID, text, reason, by, title, role, now(), exp)
 		return err
 	})
 	if err != nil {
@@ -184,12 +201,13 @@ func (s *Store) RevokeArrangement(ctx context.Context, ref, by string) (Arrangem
 	return s.GetArrangement(ctx, a.ID)
 }
 
-// ParseUntil 解析安排的到期时间：时长（30m、2h、1d）或日期（2026-11-02、2026-11-02 18:00、11-02 18:00、18:00，按本地时间）。
-// 空串返回 nil（一直有效）。
+// ParseUntil 解析安排的到期时间：时长（30m、2h、1d、3d）或日期（2026-11-02、2026-11-02 18:00、11-02 18:00、18:00，按本地时间）。
+// 空串返回 now + 24h（R-481：不填默认 24 小时到期）。
 func ParseUntil(s string, now time.Time) (*time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return nil, nil
+		t := now.Add(ArrangeDefaultTTL)
+		return &t, nil
 	}
 	if strings.HasSuffix(s, "d") {
 		if n, err := strconv.Atoi(strings.TrimSuffix(s, "d")); err == nil && n > 0 {

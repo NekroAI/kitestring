@@ -41,22 +41,38 @@ func TestArrangements(t *testing.T) {
 		t.Fatal(err)
 	}
 	soon := time.Now().Add(2 * time.Hour)
-	a, err := s.AddArrangement(ctx, p, "  额度紧，做完 R-12、R-13 就停 ", "claude:pm", &soon)
+	a, err := s.AddArrangement(ctx, p, "  额度紧，做完 R-12、R-13 就停 ", "claude:pm", &soon, "")
 	if err != nil || a.Code != "N-1" || a.Text != "额度紧，做完 R-12、R-13 就停" || a.ByTitle != "纸鸢接任主调度" || a.ByRole != "pm" || a.Status != ArrangeActive || a.Who() != "纸鸢接任主调度" {
 		t.Fatalf("会话记的安排不对：%+v %v", a, err)
 	}
-	b, err := s.AddArrangement(ctx, p, "这次可以 push", "", nil)
-	if err != nil || b.Code != "N-2" || b.Who() != "用户" || b.ExpiresAt != nil {
-		t.Fatalf("用户记的安排不对：%+v %v", b, err)
+	// R-481：不填到期时间时默认 24 小时后到期
+	b, err := s.AddArrangement(ctx, p, "这次可以 push", "", nil, "")
+	if err != nil || b.Code != "N-2" || b.Who() != "用户" || b.ExpiresAt == nil {
+		t.Fatalf("用户记的安排不对（应默认 24 小时到期）：%+v %v", b, err)
 	}
-	if _, err := s.AddArrangement(ctx, q, "别的项目的安排", "", nil); err != nil {
+	if left := time.Until(*b.ExpiresAt); left < 23*time.Hour+50*time.Minute || left > 24*time.Hour+time.Minute {
+		t.Fatalf("默认到期时长应约 24 小时，实际 %v", left)
+	}
+	// R-481：超过 24 小时须填理由
+	threeDays := time.Now().Add(72 * time.Hour)
+	if _, err := s.AddArrangement(ctx, p, "发版窗口", "", &threeDays, ""); err == nil {
+		t.Fatal("超过 24 小时不填理由应拒收")
+	}
+	longArr, err := s.AddArrangement(ctx, p, "发版窗口", "", &threeDays, "跨周末发版窗口")
+	if err != nil || longArr.Code != "N-3" || longArr.Reason != "跨周末发版窗口" {
+		t.Fatalf("超过 24 小时带理由应通过：%+v %v", longArr, err)
+	}
+	if _, err := s.RevokeArrangement(ctx, longArr.Code, ArrangeByUser); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddArrangement(ctx, p, " ", "", nil); err == nil {
+	if _, err := s.AddArrangement(ctx, q, "别的项目的安排", "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddArrangement(ctx, p, " ", "", nil, ""); err == nil {
 		t.Fatal("空安排应拒收")
 	}
 	past := time.Now().Add(-time.Minute)
-	if _, err := s.AddArrangement(ctx, p, "过期的", "", &past); err == nil {
+	if _, err := s.AddArrangement(ctx, p, "过期的", "", &past, ""); err == nil {
 		t.Fatal("到期时间已过应拒收")
 	}
 	if list, _ := s.ListArrangements(ctx, p, false); len(list) != 2 || list[0].Code != "N-2" {
@@ -80,11 +96,18 @@ func TestArrangements(t *testing.T) {
 		t.Fatal("不能重复撤销")
 	}
 	all, _ := s.ListArrangements(ctx, p, true)
-	if len(all) != 2 || all[0].Status != ArrangeRevoked || all[1].Status != ArrangeExpired {
+	if len(all) != 3 || all[0].Status != ArrangeRevoked || all[1].Status != ArrangeRevoked || all[2].Status != ArrangeExpired {
 		t.Fatalf("留痕：已撤销、已到期的都还在：%+v", all)
 	}
 	if list, _ := s.ListArrangements(ctx, "", false); len(list) != 1 || list[0].ProjectName != "别的项目" {
 		t.Fatalf("不限项目时列全部生效中的：%+v", list)
+	}
+	// 历史无到期时间的安排仍可读为生效中（ExpiresAt 为 nil）
+	if _, err := s.DB().Exec(`INSERT INTO arrangements(id, seq, project_id, text, created_at, expires_at) VALUES('legacy-id', 99, ?, '历史无到期条', ?, '')`, p, now()); err != nil {
+		t.Fatal(err)
+	}
+	if leg, err := s.GetArrangement(ctx, "N-99"); err != nil || leg.Status != ArrangeActive || leg.ExpiresAt != nil {
+		t.Fatalf("历史无到期条应保持生效中：%+v %v", leg, err)
 	}
 }
 
@@ -117,8 +140,8 @@ func TestArrangeMigratesOldDB(t *testing.T) {
 	if h, err := s.WriteHandoff(ctx, p, "pm", "claude:old", Handoff{Doing: "R-2", Agreements: "可以 push", Caveats: "别停 5199"}); err != nil || h.Agreements != "可以 push" || h.Caveats != "别停 5199" {
 		t.Fatalf("迁移后能写三栏：%+v %v", h, err)
 	}
-	if a, err := s.AddArrangement(ctx, p, "这次可以 push", "", nil); err != nil || a.Code != "N-1" {
-		t.Fatalf("迁移后能记安排：%+v %v", a, err)
+	if a, err := s.AddArrangement(ctx, p, "这次可以 push", "", nil, ""); err != nil || a.Code != "N-1" || a.ExpiresAt == nil {
+		t.Fatalf("迁移后能记安排且默认带到期时间：%+v %v", a, err)
 	}
 }
 
@@ -139,8 +162,8 @@ func TestParseUntil(t *testing.T) {
 			t.Fatalf("%q → %v %v，应为 %v", in, got, err, want)
 		}
 	}
-	if got, err := ParseUntil("", now); got != nil || err != nil {
-		t.Fatal("空表示一直有效")
+	if got, err := ParseUntil("", now); err != nil || got == nil || !got.Equal(now.Add(24*time.Hour)) {
+		t.Fatalf("空应默认 24 小时后到期，实际 %v %v", got, err)
 	}
 	for _, bad := range []string{"明天", "-2h", "0s"} {
 		if _, err := ParseUntil(bad, now); err == nil {

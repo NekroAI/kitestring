@@ -76,8 +76,10 @@ var Guides = []Service{
   · doing：做到一半的事（需求编号、进度、分支/worktree）；
   · agreements：口头约定；caveats：注意事项（坑、在跑进程、别碰的东西）；
   · 需求状态、待验收、待答决策、放行队列、合入情况接任时纸鸢自动汇总，不必重复写；主调度有在跑子任务时交接会被拒，须先停派新活、等子任务交完再写。
-- 当前安排（arrange_add/list/revoke，CLI：ks arrange add <安排> [--until 2h|日期] / list / revoke N-x）：
-  · 用户口头临时安排（如「额度紧，做完这几条就停」「这次可以 push」）当场落记录，接任和压缩后自动读到。
+- 当前安排（arrange_add/list/revoke，CLI：ks arrange add <安排> [--until 2h|24h|3d|日期] [--reason 理由] / list / revoke N-x）：
+  · 只放临时安排（如「额度紧，做完这几条就停」「这次可以 push」），不写 --until 默认 24 小时到期，超过 24 小时必填 --reason / reason；接任和压缩后自动读到；
+  · 信息归属：长期规矩写「项目工作方式」（在项目设置中仅用户可编辑，会话只读，如需调整先用 decision_raise 提决策经用户同意）、排期写简报（brief_set）或计划（plan_create）、拍板内容看决策（decision_list）；
+  · 正文直接写安排内容，不重复写谁、何时说的（系统已自动记录创建人与时间）。
 - 自主换班接力（ks relay）：
   · 普通换班：ks relay --doing "…" --agreements "…" --caveats "…" [--file 交接.json|.md]；
   · 干净换班（--fresh，R-437）：ks relay --fresh [--auth RA-x] [--task 新任务] [--force]；跳过三栏文字与近期同伴消息，要求 doing 为空并实时跑 git status --porcelain 校验工作区无未提交改动（含未跟踪文件）；带主调度授权（--auth RA-x）或无主调度项目由网页发起时免过预警线门禁（仍受 15 分钟短时熔断保护）。
