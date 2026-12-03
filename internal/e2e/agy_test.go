@@ -129,6 +129,15 @@ func TestAgyCrossAgentCollaborationLifecycle(t *testing.T) {
 		}
 	}
 
+	// 等待角色（MsgRoles）与团队上线通知（MsgDecisions）经同一有序下行通道到达 daemon，
+	// 避免慢 runner 上第 3 步 Stop guard 读到空角色而误放行（R-491）。
+	e.waitFor("角色与团队上线通知下行到 daemon", func() bool {
+		var st map[string]any
+		_ = c.Do(ctx, "GET", "/status", nil, &st)
+		n, _ := st["decisions"].(float64)
+		return n >= 3
+	})
+
 	// 3. AGY Stop 在未挂 ks wait 时触发常驻拦阻（decision=continue）
 	stopBlockedOut := hookAgy(t, "Stop", map[string]any{
 		"hookEventName":  "Stop",
@@ -147,12 +156,6 @@ func TestAgyCrossAgentCollaborationLifecycle(t *testing.T) {
 	}
 
 	// 先消化掉 Claude Dev / Codex Rev / DSH Aide 上线推送给 PM 的团队通知，再真正挂起待命。
-	e.waitFor("团队上线通知下行到 daemon", func() bool {
-		var st map[string]any
-		_ = c.Do(ctx, "GET", "/status", nil, &st)
-		n, _ := st["decisions"].(float64)
-		return n >= 3
-	})
 	firstWait := parkWait(t, e, c, agyKey)
 	woke(t, firstWait, "claude:s-dev", "codex:s-rev", "dsh:s-aide")
 	e.waitFor("上次 wait 退出后回到非挂起态", func() bool { return !e.session(agyKey).Parked })
