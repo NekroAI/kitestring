@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { Layers, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useProjects } from '../api/queries'
 import { useSpaceActions, useSpaces, type Space } from '../api/workspaces'
@@ -122,6 +122,13 @@ function SpaceRow({ s, onEdit }: { s: Space; onEdit: () => void }) {
 export default function SpacesPage() {
   const spaces = useSpaces()
   const [editing, setEditing] = useState<Space | 'new' | null>(null)
+  // 空间切换里的「新建工作空间」带 ?new=1 进来（R-520）：直接打开新建框，并去掉参数
+  const [params, setParams] = useSearchParams()
+  useEffect(() => {
+    if (params.get('new') !== '1') return
+    setEditing('new')
+    setParams((p) => (p.delete('new'), p), { replace: true })
+  }, [params, setParams])
   const navigate = useNavigate()
   const list = spaces.data ?? []
   return (

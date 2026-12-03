@@ -1,37 +1,37 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { Dialog as RDialog } from 'radix-ui'
 import { AnimatePresence, motion } from 'motion/react'
-import { Check, ChevronDown, ChevronsUpDown, Folder, Globe, Layers, Pin, PinOff, Plus, Search } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, FolderGit2, Globe, Layers, Pin, Plus, Search } from 'lucide-react'
 import { useProjects } from '../api/queries'
-import { spaceCount, usePinAction, useSpaces } from '../api/workspaces'
+import { spaceCount, usePinAction, useSpaces, type Space } from '../api/workspaces'
 import type { Project } from '../api/client'
 import { t } from '../i18n'
-import { ALL, recentProjects, sameScope, searchProjects, switchScopePath, type Scope } from '../lib/scope'
-import { cx } from '../lib/util'
-import { Badge, Input, Tip } from '../ui/base'
-import { Menu, Modal, type MenuItem } from '../ui/overlay'
-import { ProjGlyph } from '../ui/refmark'
+import { ALL, sameScope, switchScopePath, type Scope } from '../lib/scope'
+import { allProjectsList, scopeMenu } from '../lib/scopeMenu'
+import { cx, useDesktop } from '../lib/util'
+import { Tip } from '../ui/base'
+import { Logo } from './Shell'
 import { useScope } from './scope'
 
-// 范围切换（R-510）：桌面在侧栏左下角，手机在顶栏标题位置。
-// 列出全部、最近活跃的 5 个项目（可置顶）、我的工作空间，最后一项「查看全部项目…」打开完整列表（可搜索，含隐藏项目）。
-// 每项带待处理角标；单个项目的计数由「待处理」条目按项目分组算出（byProject）。
+// 空间切换（R-520，方向 C「题签」）：
+// - 桌面：侧栏顶部的空间标题（小字「纸鸢」+ 文楷大字空间名 + 一行说明），折叠后是一枚「印」；
+// - 手机：顶栏标题位的空间名 ▾。
+// 两处点开的是同一份下拉：搜索、所有项目、置顶、最近活跃、工作空间；底部「全部项目」进二级列表（可搜索、可置顶、含隐藏项目），以及新建 / 管理工作空间。
+// 每行右侧的朱砂数字是该空间的待处理数；单个项目的计数由「待处理」条目按项目分组算出（byProject）。分组见 lib/scopeMenu.ts。
 
-export function PendCount({ n, big, className }: { n: number; big?: boolean; className?: string }) {
+// 计数（R-520）：不用色块，直接写朱砂 / 藤黄数字
+export function Num({ n, tone = 'seal', className }: { n: number; tone?: 'seal' | 'wait'; className?: string }) {
   if (!n) return null
-  return <span className={cx('flex items-center justify-center rounded-full bg-seal px-1 leading-none font-semibold text-seal-fg tabular', big ? 'h-5 min-w-5 text-xs' : 'h-[18px] min-w-[18px] text-[11px]', className)}>{n > 99 ? '99+' : n}</span>
+  return <span className={cx('text-xs font-semibold tabular', tone === 'wait' ? 'text-wait' : 'text-reply', className)}>{n > 99 ? '99+' : n}</span>
 }
 
-// 打开「全部项目」列表：侧栏、手机「更多」、⌘K 都用同一个事件
-export const openAllProjects = () => window.dispatchEvent(new CustomEvent('ks:all-projects'))
-
-// 置顶的项目（存在项目上，R-510）：按置顶时间先后
-function pinsOf(list: Project[] | undefined): string[] {
-  return (list ?? [])
-    .filter((p) => p.pinned)
-    .sort((a, b) => (a.pinned_at ?? '').localeCompare(b.pinned_at ?? ''))
-    .map((p) => p.id)
+// 打开空间切换：侧栏、手机顶栏、「更多」页、⌘K 都用同一个事件；drill 直接进「全部项目」二级列表；anchor 是桌面下拉贴着的触发区
+type OpenDetail = { drill?: boolean; anchor?: DOMRect; collapsed?: boolean }
+export const openScopePanel = (d: OpenDetail = {}) => window.dispatchEvent(new CustomEvent<OpenDetail>('ks:scope-panel', { detail: d }))
+export const openAllProjects = () => {
+  const el = document.querySelector<HTMLElement>('[data-scope-title]')
+  openScopePanel({ drill: true, anchor: el?.offsetParent ? el.getBoundingClientRect() : undefined, collapsed: el?.dataset.collapsed != null })
 }
 
 export function useGoScope() {
@@ -40,235 +40,192 @@ export function useGoScope() {
   return (to: Scope) => nav(switchScopePath(pathname, search, to))
 }
 
-export function ScopeSwitch({ byProject, total, outside: others, compact, className }: { byProject: Map<string, number>; total: number; outside: number; compact?: boolean; className?: string }) {
-  const { scope, name } = useScope()
-  const projects = useProjects()
-  const spaces = useSpaces()
-  const pins = pinsOf(projects.data?.projects)
-  const go = useGoScope()
-  const nav = useNavigate()
-  const list = projects.data?.projects ?? []
-  const recent = recentProjects(list, 5, scope.kind === 'project' ? scope.id : undefined)
-  const items: MenuItem[] = [
-    { label: t.scope.all, icon: <Globe />, checked: scope.kind === 'all', trailing: <PendCount n={total} />, onSelect: () => go({ kind: 'all' }) },
-    { type: 'label', label: t.scope.recent },
-    ...recent.map(
-      (p): MenuItem => ({
-        label: p.name,
-        icon: pins.includes(p.id) ? <Pin /> : <ProjGlyph />,
-        checked: sameScope(scope, { kind: 'project', id: p.id }),
-        trailing: <PendCount n={byProject.get(p.id) ?? 0} />,
-        onSelect: () => go({ kind: 'project', id: p.id }),
-      }),
-    ),
-    { type: 'label', label: t.scope.spaces },
-    ...((spaces.data ?? []).length
-      ? (spaces.data ?? []).map(
-          (w): MenuItem => ({
-            label: w.name,
-            icon: <Layers />,
-            checked: sameScope(scope, { kind: 'workspace', id: w.id }),
-            trailing: <PendCount n={spaceCount(w, byProject)} />,
-            onSelect: () => go({ kind: 'workspace', id: w.id }),
-          }),
-        )
-      : [{ label: t.spaces.create, icon: <Plus />, onSelect: () => nav('/workspaces') } as MenuItem]),
-    { type: 'separator' },
-    { label: t.scope.viewAll, icon: <Search />, onSelect: openAllProjects },
-  ]
-  const icon = scope.kind === 'all' ? <Globe className="size-4 shrink-0 text-fg-3" /> : scope.kind === 'workspace' ? <Layers className="size-4 shrink-0 text-fg-3" /> : <ProjGlyph className="size-4 shrink-0" />
-  return (
-    <Menu
-      align="start"
-      width="min-w-[240px] max-w-[300px]"
-      items={items}
-      trigger={
-        compact ? (
-          <button aria-label={t.scope.switch} className={cx('relative flex size-10 items-center justify-center rounded-lg text-fg-2 transition hover:bg-hover', className)}>
-            {icon}
-            {others > 0 && <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-seal" />}
-          </button>
-        ) : (
-          <button aria-label={t.scope.switch} className={cx('flex h-10 min-w-0 items-center gap-2 rounded-lg px-2.5 text-left transition hover:bg-hover', className)}>
-            {icon}
-            <span className="min-w-0 flex-1 truncate font-display text-[15px] font-semibold text-fg">{name || '…'}</span>
-            {/* 当前范围以外的待处理：切换按钮上标出，不用打开菜单就能看到 */}
-            {others > 0 && (
-              <Tip content={t.scope.outside(others)}>
-                <span className="size-2 shrink-0 rounded-full bg-seal" aria-label={t.scope.outside(others)} />
-              </Tip>
-            )}
-            <ChevronsUpDown className="size-4 shrink-0 text-fg-3" />
-          </button>
-        )
-      }
-    />
-  )
-}
+// ---------- 印：范围的字形方块 ----------
 
-// ---------- 手机：顶栏标题位的范围切换与落下的面板（R-510） ----------
-
-// 项目字形方块的底色：按项目 ID 取一组渐变，同一个项目各处颜色一致
-const GLYPH_TONES = [
-  ['#e2604c', '#b5382a'],
-  ['#5b93d3', '#2f5d8c'],
-  ['#8f72db', '#5a3f9e'],
-  ['#4cae85', '#2f7a5b'],
-  ['#e0aa3e', '#a8710c'],
-  ['#45a6bb', '#1f6a80'],
+// 项目印的底色：朱砂、黛蓝、绀紫、石绿、藤黄、青碧，按项目 ID 取，同一个项目各处颜色一致
+const TONES = [
+  ['#d55a47', '#a8362a'],
+  ['#4f86c6', '#2f5d8c'],
+  ['#8a6fd0', '#5a3f9e'],
+  ['#47a37d', '#2f7a5b'],
+  ['#d49d36', '#a06c0c'],
+  ['#3f9db1', '#1f6a80'],
 ]
+const ALL_TONE = ['#4f7fb4', '#2c5583']
+const SPACE_TONE = ['#4aa682', '#2b6e52']
 function toneOf(id: string) {
   let h = 0
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0
-  return GLYPH_TONES[h % GLYPH_TONES.length]
+  return TONES[h % TONES.length]
 }
 
-// ScopeGlyph：范围的字形方块。全部是地球，工作空间是层叠图标，项目是首字母渐变块。
-const glyphSize = { sm: 'size-[26px] rounded-[8px] text-[13px] [&_svg]:size-[15px]', md: 'size-[30px] rounded-[9px] text-sm [&_svg]:size-4', lg: 'size-14 rounded-[16px] text-2xl [&_svg]:size-6' }
-export function ScopeGlyph({ kind, id = '', name = '', size = 'md', className }: { kind: Scope['kind']; id?: string; name?: string; size?: keyof typeof glyphSize; className?: string }) {
-  if (kind !== 'project')
-    return (
-      <span aria-hidden className={cx('flex shrink-0 items-center justify-center bg-surface-3 text-fg-2 hl', glyphSize[size], className)}>
-        {kind === 'all' ? <Globe /> : <Layers />}
-      </span>
-    )
-  const [a, b] = toneOf(id)
+// Seal：所有项目是地球，工作空间是层叠图标，项目是文楷首字
+const sealSize = {
+  xs: 'size-[22px] rounded-[7px] text-[12px] [&_svg]:size-[13px]',
+  sm: 'size-[26px] rounded-[8px] text-[14px] [&_svg]:size-[15px]',
+  lg: 'size-[38px] rounded-[11px] text-[19px] [&_svg]:size-[19px]',
+}
+export function Seal({ kind, id = '', name = '', size = 'xs', className }: { kind: Scope['kind']; id?: string; name?: string; size?: keyof typeof sealSize; className?: string }) {
+  const [a, b] = kind === 'all' ? ALL_TONE : kind === 'workspace' ? SPACE_TONE : toneOf(id)
   return (
-    <span aria-hidden style={{ backgroundImage: `linear-gradient(145deg, ${a}, ${b})` }} className={cx('flex shrink-0 items-center justify-center font-semibold text-white uppercase shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]', glyphSize[size], className)}>
-      {[...name.trim()][0] ?? '·'}
+    <span aria-hidden style={{ backgroundImage: `linear-gradient(145deg, ${a}, ${b})` }} className={cx('seal flex shrink-0 items-center justify-center font-display text-white uppercase', sealSize[size], className)}>
+      {kind === 'all' ? <Globe /> : kind === 'workspace' ? <Layers /> : ([...name.trim()][0] ?? '·')}
     </span>
   )
 }
 
-// 打开范围面板：顶栏和「更多」页的「切换」都用同一个事件
-export const openScopePanel = () => window.dispatchEvent(new CustomEvent('ks:scope-panel'))
+// 当前空间的说明行：所有项目写项目数；工作空间写「工作空间 · n 个项目」；项目写「项目」和所属工作空间
+function useScopeMeta(): string {
+  const sc = useScope()
+  const projects = useProjects().data?.projects ?? []
+  const spaces = useSpaces().data ?? []
+  if (sc.scope.kind === 'all') return t.spaces.projectCount(projects.filter((p) => !p.hidden).length)
+  if (sc.scope.kind === 'workspace') return [t.scope.kind.workspace, t.spaces.projectCount(sc.members?.length ?? 0)].join(t.common.sep)
+  const id = sc.scope.id
+  const names = spaces.filter((w) => w.project_ids.includes(id)).map((w) => w.name)
+  return [t.scope.kind.project, ...(names.length ? [t.scope.inSpaces(names.join('、'))] : [])].join(t.common.sep)
+}
 
-// MobileScopeTrigger：顶栏标题位——字形方块、范围名、▾
-export function MobileScopeTrigger({ className }: { className?: string }) {
-  const { scope, name } = useScope()
+// 下拉开着时触发区保持按下的样子
+function usePanelOpen() {
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const on = (e: Event) => setOpen((e as CustomEvent<boolean>).detail)
     window.addEventListener('ks:scope-panel-state', on)
     return () => window.removeEventListener('ks:scope-panel-state', on)
   }, [])
+  return open
+}
+
+// ScopeTitle：侧栏顶部的题签；折叠时是一枚印
+export function ScopeTitle({ collapsed, outside }: { collapsed: boolean; outside: number }) {
+  const sc = useScope()
+  const meta = useScopeMeta()
+  const open = usePanelOpen()
+  const ref = useRef<HTMLButtonElement>(null)
+  const fire = () => openScopePanel({ anchor: ref.current?.getBoundingClientRect(), collapsed })
+  if (collapsed)
+    return (
+      <Tip side="right" content={<span className="whitespace-pre-line">{[sc.name, outside ? t.scope.outside(outside) : '', t.scope.switchTip].filter(Boolean).join('\n')}</span>}>
+        <button
+          ref={ref}
+          data-scope-title=""
+          data-collapsed=""
+          onClick={fire}
+          aria-label={`${t.scope.switch}${t.common.sep}${sc.name}`}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          className={cx('relative mt-4 flex size-12 shrink-0 items-center justify-center rounded-[14px] transition-colors hover:bg-wash', open && 'bg-wash')}
+        >
+          <Seal kind={sc.scope.kind} id={sc.scope.kind === 'all' ? '' : sc.scope.id} name={sc.name} size="lg" />
+          {outside > 0 && <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-reply ring-2 ring-sunken" />}
+        </button>
+      </Tip>
+    )
   return (
-    <button onClick={openScopePanel} aria-label={t.scope.switch} aria-expanded={open} className={cx('press tap flex h-9 min-w-0 items-center gap-2 rounded-[10px] pr-1.5 pl-1 text-left', className)}>
-      <ScopeGlyph kind={scope.kind} id={scope.kind === 'all' ? '' : scope.id} name={name} size="sm" />
-      <span className="min-w-0 truncate text-nav text-fg">{name || '…'}</span>
+    <button
+      ref={ref}
+      data-scope-title=""
+      onClick={fire}
+      aria-label={`${t.scope.switch}${t.common.sep}${sc.name}`}
+      aria-expanded={open}
+      aria-haspopup="dialog"
+      className={cx('-mx-1.5 mt-[18px] block w-[calc(100%+12px)] shrink-0 rounded-[14px] px-2.5 pt-2.5 pb-[11px] text-left transition-colors hover:bg-wash', open && 'bg-wash')}
+    >
+      <span className="mb-[7px] flex items-center gap-1.5 text-[11.5px] tracking-[0.12em] text-fg-3">
+        <Logo className="size-[13px]" />
+        {t.app.name}
+      </span>
+      <span className="flex items-center gap-1.5 font-display text-[22px] leading-[1.2] text-fg">
+        <span className="min-w-0 truncate">{sc.name || '…'}</span>
+        <ChevronDown className={cx('mt-[3px] size-[15px] shrink-0 text-fg-3 transition-transform duration-(--dur-2) ease-ks', open && 'rotate-180')} />
+      </span>
+      <span className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-3">
+        <span className="min-w-0 truncate">{meta}</span>
+        {outside > 0 && (
+          <span className="flex shrink-0 items-center gap-1 text-reply">
+            <span className="size-[5px] rounded-full bg-reply" />
+            {t.scope.outsideShort(outside)}
+          </span>
+        )}
+      </span>
+    </button>
+  )
+}
+
+// MobileScopeTrigger：手机顶栏标题位——文楷空间名 ▾
+export function MobileScopeTrigger({ className }: { className?: string }) {
+  const { name } = useScope()
+  const open = usePanelOpen()
+  return (
+    <button onClick={() => openScopePanel()} aria-label={`${t.scope.switch}${t.common.sep}${name}`} aria-expanded={open} className={cx('press tap flex h-10 min-w-0 items-center gap-1.5 rounded-[10px] pr-1.5 pl-1 text-left', className)}>
+      <span className="min-w-0 truncate font-display text-[19px] text-fg">{name || '…'}</span>
       <ChevronDown className={cx('size-4 shrink-0 text-fg-3 transition-transform duration-(--dur-2) ease-ks', open && 'rotate-180')} />
     </button>
   )
 }
 
-// ScopePanel：从顶栏下方落下的玻璃面板。搜索、全部、最近活跃、工作空间、查看全部项目…；每行右侧是待处理数。
+// ---------- 下拉 ----------
+
+// ScopePanel：桌面贴着空间标题落下（折叠时在印的右侧），手机从顶栏下方落下；内容同一份
 export function ScopePanel({ byProject, total }: { byProject: Map<string, number>; total: number }) {
+  const desktop = useDesktop()
   const [open, setOpen] = useState(false)
+  const [drill, setDrill] = useState(false)
   const [q, setQ] = useState('')
-  const { scope } = useScope()
-  const projects = useProjects()
-  const spaces = useSpaces()
-  const pins = pinsOf(projects.data?.projects)
-  const go = useGoScope()
-  const nav = useNavigate()
-  const list = projects.data?.projects ?? []
+  const [at, setAt] = useState<OpenDetail>({})
   useEffect(() => {
-    const on = () => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<OpenDetail>).detail ?? {}
       setQ('')
+      setDrill(!!d.drill)
+      setAt(d)
       setOpen(true)
     }
     window.addEventListener('ks:scope-panel', on)
     return () => window.removeEventListener('ks:scope-panel', on)
   }, [])
   useEffect(() => void window.dispatchEvent(new CustomEvent('ks:scope-panel-state', { detail: open })), [open])
-  const pick = (to: Scope) => {
-    setOpen(false)
-    if (!sameScope(scope, to)) go(to)
-  }
-  const k = q.trim().toLowerCase()
-  const shownProjects = k ? searchProjects(list, q) : recentProjects(list, 5, scope.kind === 'project' ? scope.id : undefined)
-  const shownSpaces = (spaces.data ?? []).filter((w) => !k || w.name.toLowerCase().includes(k))
-  const row = (o: { key: string; to: Scope; name: string; extra?: string; pinned?: boolean; hidden?: boolean; n: number }) => {
-    const cur = sameScope(scope, o.to)
-    return (
-      <button
-        key={o.key}
-        onClick={() => pick(o.to)}
-        aria-current={cur ? 'true' : undefined}
-        className={cx('press flex h-12 w-full items-center gap-3 rounded-[14px] px-2.5 text-left', cur && 'bg-accent-soft/70')}
-      >
-        <ScopeGlyph kind={o.to.kind} id={o.to.kind === 'all' ? '' : o.to.id} name={o.name} />
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className={cx('truncate text-[16px]', o.hidden ? 'text-fg-3' : 'text-fg')}>{o.name}</span>
-          {o.pinned && <Pin aria-label={t.scope.pinned} className="size-3 shrink-0 self-center text-fg-3" />}
-          {o.extra && <span className="shrink-0 text-meta text-fg-3 tabular">{o.extra}</span>}
-        </span>
-        <PendCount n={o.n} big />
-        {cur && <Check className="size-4 shrink-0 text-accent" />}
-      </button>
-    )
-  }
-  const label = (s: string) => <div className="px-2.5 pt-3 pb-1 text-meta font-medium text-fg-3">{s}</div>
+  const close = () => setOpen(false)
+
+  // 桌面位置：展开时在题签下方，折叠时在印的右侧；没有锚点（⌘K 打开）时贴左上
+  const r = at.anchor
+  const pos = !r ? { left: 12, top: 14 } : at.collapsed ? { left: r.right + 10, top: r.top } : { left: r.left, top: r.bottom + 6 }
+
   return (
     <RDialog.Root open={open} onOpenChange={setOpen}>
       <AnimatePresence>
         {open && (
           <RDialog.Portal forceMount>
             <RDialog.Overlay asChild forceMount>
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="fixed inset-x-0 top-(--chrome-top) bottom-0 z-40 bg-black/25 dark:bg-black/45" />
-            </RDialog.Overlay>
-            <RDialog.Content forceMount asChild aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()}>
               <motion.div
-                initial={{ opacity: 0, scale: 0.94, y: -8 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className={cx('fixed z-40', desktop ? 'inset-0' : 'inset-x-0 top-(--chrome-top) bottom-0 bg-black/25 dark:bg-black/45')}
+              />
+            </RDialog.Overlay>
+            <RDialog.Content forceMount asChild aria-describedby={undefined} onOpenAutoFocus={(e) => !desktop && e.preventDefault()}>
+              <motion.div
+                initial={{ opacity: 0, scale: 0.985, y: -6 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96, y: -6, transition: { duration: 0.16 } }}
+                exit={{ opacity: 0, scale: 0.985, y: -4, transition: { duration: 0.14 } }}
                 transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
-                style={{ transformOrigin: '24px 0' }}
-                className="glass fixed top-[calc(var(--chrome-top)+8px)] right-[calc(12px+var(--safe-r))] left-[calc(12px+var(--safe-l))] z-50 flex max-h-[calc(100dvh-var(--chrome-top)-var(--safe-b)-24px)] flex-col overflow-hidden rounded-float shadow-sh3 outline-none"
+                style={desktop ? { ...pos, maxHeight: `calc(100dvh - ${pos.top + 14}px)`, transformOrigin: at.collapsed ? '0 20px' : '24px 0' } : { transformOrigin: '24px 0' }}
+                className={cx(
+                  'pop-paper fixed z-50 flex flex-col overflow-hidden border border-line shadow-sh3 outline-none',
+                  desktop
+                    ? 'w-[316px] rounded-card p-2'
+                    : 'top-[calc(var(--chrome-top)+6px)] right-[calc(8px+var(--safe-r))] left-[calc(8px+var(--safe-l))] max-h-[calc(100dvh-var(--chrome-top)-var(--chrome-bottom)-16px)] rounded-float p-2.5',
+                )}
               >
                 <RDialog.Title className="sr-only">{t.scope.switch}</RDialog.Title>
-                <div className="shrink-0 p-2 pb-1">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" />
-                    <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.scope.search} className="h-11 rounded-field bg-surface-2/70 pl-9" />
-                  </div>
-                </div>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
-                  {!k && row({ key: 'all', to: ALL, name: t.scope.all, n: total })}
-                  {!k && label(t.scope.recent)}
-                  {shownProjects.map((p) => row({ key: p.id, to: { kind: 'project', id: p.id }, name: p.name, pinned: !k && pins.includes(p.id), hidden: p.hidden, n: byProject.get(p.id) ?? 0 }))}
-                  {k && !shownProjects.length && !shownSpaces.length && <p className="px-2.5 py-3 text-meta text-fg-3">{t.scope.noMatch}</p>}
-                  {(!k || shownSpaces.length > 0) && label(t.scope.spaces)}
-                  {shownSpaces.map((w) => row({ key: w.id, to: { kind: 'workspace', id: w.id }, name: w.name, extra: t.spaces.projectCount(w.project_ids.length), n: spaceCount(w, byProject) }))}
-                  {!k && !(spaces.data ?? []).length && (
-                    <button
-                      onClick={() => {
-                        setOpen(false)
-                        nav('/workspaces')
-                      }}
-                      className="press flex h-12 w-full items-center gap-3 rounded-[14px] px-2.5 text-left text-[16px] text-fg-2"
-                    >
-                      <span className="flex size-[30px] items-center justify-center">
-                        <Plus className="size-4" />
-                      </span>
-                      {t.spaces.create}
-                    </button>
-                  )}
-                  <div className="mx-2.5 my-1.5 h-px bg-line" />
-                  <button
-                    onClick={() => {
-                      setOpen(false)
-                      openAllProjects()
-                    }}
-                    className="press flex h-12 w-full items-center gap-3 rounded-[14px] px-2.5 text-left"
-                  >
-                    <span className="flex size-[30px] items-center justify-center text-accent">
-                      <Folder className="size-[18px]" />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[16px] text-accent">{t.scope.viewAll}</span>
-                    <span className="text-meta text-fg-3 tabular">{list.length || ''}</span>
-                  </button>
-                </div>
+                {drill ? (
+                  <AllProjectsList q={q} setQ={setQ} byProject={byProject} big={!desktop} onBack={() => (setDrill(false), setQ(''))} onDone={close} />
+                ) : (
+                  <MenuBody q={q} setQ={setQ} byProject={byProject} total={total} big={!desktop} onDrill={() => (setDrill(true), setQ(''))} onDone={close} />
+                )}
               </motion.div>
             </RDialog.Content>
           </RDialog.Portal>
@@ -278,70 +235,159 @@ export function ScopePanel({ byProject, total }: { byProject: Map<string, number
   )
 }
 
-// AllProjects：「查看全部项目」完整列表，可搜索、含隐藏项目，每项可置顶。
-export function AllProjects({ byProject }: { byProject: Map<string, number> }) {
-  const [open, setOpen] = useState(false)
-  const [q, setQ] = useState('')
-  const projects = useProjects()
-  const pins = pinsOf(projects.data?.projects)
-  const setPin = usePinAction()
+function SearchBox({ q, setQ, placeholder, big }: { q: string; setQ: (v: string) => void; placeholder: string; big: boolean }) {
+  return (
+    <label className={cx('mb-1 flex shrink-0 items-center gap-2.5 rounded-[10px] bg-wash px-3 text-fg-3 focus-within:ring-2 focus-within:ring-(--ring)', big ? 'h-[42px]' : 'h-9')}>
+      <Search className="size-4 shrink-0" />
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} aria-label={placeholder} className={cx('min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-fg-3', big ? 'text-[16px]' : 'text-[13.5px]')} />
+    </label>
+  )
+}
+
+const GroupLabel = ({ children, right }: { children: ReactNode; right?: ReactNode }) => (
+  <div className="flex h-[30px] items-center px-2.5 pt-2 text-[11px] tracking-[0.24em] text-fg-3/80">
+    {children}
+    {right != null && <span className="ml-auto tracking-normal tabular">{right}</span>}
+  </div>
+)
+
+type RowProps = { to: Scope; name: string; sub?: string; n: number; big: boolean; hidden?: boolean; pin?: { on: boolean; toggle: () => void }; onDone: () => void }
+function ScopeRow({ to, name, sub, n, big, hidden, pin, onDone }: RowProps) {
   const { scope } = useScope()
   const go = useGoScope()
-  useEffect(() => {
-    const on = () => {
-      setQ('')
-      setOpen(true)
-    }
-    window.addEventListener('ks:all-projects', on)
-    return () => window.removeEventListener('ks:all-projects', on)
-  }, [])
-  const list = useMemo(() => searchProjects(projects.data?.projects ?? [], q), [projects.data, q])
+  const cur = sameScope(scope, to)
   return (
-    <Modal open={open} onClose={() => setOpen(false)} title={t.nav.allProjects}>
-      <div className="pb-4">
-        <Input autoFocus value={q} placeholder={t.scope.search} onChange={(e) => setQ(e.target.value)} />
-        <div className="mt-2 -mx-2">
-          {list.length ? (
-            list.map((p) => {
-              const pinned = pins.includes(p.id)
-              const cur = sameScope(scope, { kind: 'project', id: p.id })
-              return (
-                <div key={p.id} className={cx('group flex items-center gap-2 rounded-lg px-2 py-1.5', cur ? 'bg-hover' : 'hover:bg-hover/60')}>
-                  <button
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                    onClick={() => {
-                      setOpen(false)
-                      go({ kind: 'project', id: p.id })
-                    }}
-                  >
-                    <ProjGlyph className="size-4 shrink-0" />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5">
-                        <span className={cx('truncate text-sm', p.hidden ? 'text-fg-3' : 'text-fg')}>{p.name}</span>
-                        {p.hidden && <Badge tone="neutral">{t.scope.hidden}</Badge>}
-                        {cur && <Badge tone="accent">{t.scope.current}</Badge>}
-                      </span>
-                      {p.remote && <span className="block truncate font-mono text-xs text-fg-3">{p.remote}</span>}
-                    </span>
-                    <PendCount n={byProject.get(p.id) ?? 0} />
-                  </button>
-                  <Tip content={pinned ? t.scope.unpin : t.scope.pin}>
-                    <button
-                      aria-label={pinned ? t.scope.unpin : t.scope.pin}
-                      onClick={() => void setPin(p.id, !pinned)}
-                      className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg transition hover:bg-hover', pinned ? 'text-accent' : 'text-fg-3 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-lg:opacity-100')}
-                    >
-                      {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                    </button>
-                  </Tip>
-                </div>
-              )
-            })
-          ) : (
-            <p className="px-2 py-3 text-sm text-fg-3">{(projects.data?.projects ?? []).length ? t.scope.noMatch : t.scope.noProjects}</p>
-          )}
-        </div>
+    <div className={cx('group relative flex items-center rounded-[10px] transition-colors hover:bg-wash', cur && 'bg-wash-2 hover:bg-wash-2')}>
+      <button
+        onClick={() => {
+          onDone()
+          if (!cur) go(to)
+        }}
+        aria-current={cur ? 'true' : undefined}
+        className={cx('flex min-w-0 flex-1 items-center gap-[11px] rounded-[10px] px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-(--ring)', big ? 'h-[46px] text-[15.5px]' : 'h-[38px] text-sm')}
+      >
+        <Seal kind={to.kind} id={to.kind === 'all' ? '' : to.id} name={name} size={big ? 'sm' : 'xs'} />
+        <span className={cx('min-w-0 truncate', hidden ? 'text-fg-3' : 'text-fg')}>{name}</span>
+        {sub && <span className="shrink-0 text-xs whitespace-nowrap text-fg-3 tabular">{sub}</span>}
+        <span className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+          <Num n={n} />
+          {cur && <Check className="size-[15px] text-accent" aria-label={t.scope.current} />}
+        </span>
+      </button>
+      {pin && (
+        <Tip content={pin.on ? t.scope.unpin : t.scope.pin}>
+          <button
+            onClick={pin.toggle}
+            aria-label={pin.on ? t.scope.unpin : t.scope.pin}
+            aria-pressed={pin.on}
+            className={cx('mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-wash-2', pin.on ? 'text-accent' : 'text-fg-3/70', !big && !pin.on && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+          >
+            <Pin className="size-3.5" />
+          </button>
+        </Tip>
+      )}
+    </div>
+  )
+}
+
+function ActionRow({ icon, label, end, onClick, big }: { icon: ReactNode; label: string; end?: ReactNode; onClick: () => void; big: boolean }) {
+  return (
+    <button onClick={onClick} className={cx('flex w-full shrink-0 items-center gap-[11px] rounded-[10px] px-2.5 text-left text-fg-2 transition-colors outline-none hover:bg-wash hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring)', big ? 'h-11 text-[15px]' : 'h-9 text-[13.5px]')}>
+      <span className="flex w-[22px] justify-center text-fg-3 [&_svg]:size-4">{icon}</span>
+      {label}
+      {end && <span className="ml-auto flex items-center gap-1 text-xs text-fg-3 tabular">{end}</span>}
+    </button>
+  )
+}
+
+type BodyProps = { q: string; setQ: (v: string) => void; byProject: Map<string, number>; big: boolean; onDone: () => void }
+
+function usePin() {
+  const setPin = usePinAction()
+  return (p: Project) => ({ on: !!p.pinned, toggle: () => void setPin(p.id, !p.pinned) })
+}
+
+function MenuBody({ q, setQ, byProject, total, big, onDrill, onDone }: BodyProps & { total: number; onDrill: () => void }) {
+  const { scope } = useScope()
+  const nav = useNavigate()
+  const projects = useProjects().data?.projects ?? []
+  const spaces = useSpaces().data ?? []
+  const pin = usePin()
+  const m = scopeMenu(projects, spaces, q, scope.kind === 'project' ? scope.id : undefined)
+  const prow = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} onDone={onDone} />
+  const wrow = (w: Space) => <ScopeRow key={w.id} to={{ kind: 'workspace', id: w.id }} name={w.name} sub={t.spaces.projectCount(w.project_ids.length)} n={spaceCount(w, byProject)} big={big} onDone={onDone} />
+  const goSpaces = (search = '') => {
+    onDone()
+    nav(`/workspaces${search}`)
+  }
+  return (
+    <>
+      <SearchBox q={q} setQ={setQ} placeholder={t.scope.findAll} big={big} />
+      <div className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
+        {m.searching ? (
+          <>
+            {m.spaces.length > 0 && <GroupLabel>{t.scope.spaces}</GroupLabel>}
+            {m.spaces.map(wrow)}
+            {m.projects.length > 0 && <GroupLabel>{t.scope.projectsGroup}</GroupLabel>}
+            {m.projects.map(prow)}
+            {!m.spaces.length && !m.projects.length && <p className="px-2.5 py-3 text-meta text-fg-3">{t.scope.noMatch}</p>}
+          </>
+        ) : (
+          <>
+            <ScopeRow to={ALL} name={t.scope.all} sub={t.spaces.projectCount(projects.filter((p) => !p.hidden).length)} n={total} big={big} onDone={onDone} />
+            {m.pinned.length > 0 && <GroupLabel>{t.scope.pinnedGroup}</GroupLabel>}
+            {m.pinned.map(prow)}
+            {m.recent.length > 0 && <GroupLabel>{t.scope.recent}</GroupLabel>}
+            {m.recent.map(prow)}
+            {m.spaces.length > 0 && <GroupLabel>{t.scope.spaces}</GroupLabel>}
+            {m.spaces.map(wrow)}
+          </>
+        )}
       </div>
-    </Modal>
+      {!m.searching && (
+        <div className="mt-1.5 shrink-0 border-t border-line pt-1.5">
+          <ActionRow
+            icon={<FolderGit2 />}
+            label={t.nav.allProjects}
+            end={
+              <>
+                {projects.length || ''}
+                <ChevronRight className="size-4" />
+              </>
+            }
+            onClick={onDrill}
+            big={big}
+          />
+          <ActionRow icon={<Plus />} label={t.spaces.create} onClick={() => goSpaces('?new=1')} big={big} />
+          <ActionRow icon={<Layers />} label={t.scope.manageSpaces} onClick={() => goSpaces()} big={big} />
+        </div>
+      )}
+    </>
+  )
+}
+
+// AllProjectsList：「全部项目」二级列表：可搜索名称或仓库地址，每项可置顶，隐藏的项目单列在最后
+function AllProjectsList({ q, setQ, byProject, big, onBack, onDone }: BodyProps & { onBack: () => void }) {
+  const projects = useProjects().data?.projects ?? []
+  const pin = usePin()
+  const { shown, hidden } = allProjectsList(projects, q)
+  const row = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} onDone={onDone} />
+  return (
+    <>
+      <div className="mb-1 flex h-[34px] shrink-0 items-center gap-1.5 text-sm font-semibold text-fg">
+        <button onClick={onBack} aria-label={t.common.back} className="flex size-[30px] items-center justify-center rounded-lg text-fg-3 transition hover:bg-wash-2 hover:text-fg">
+          <ChevronLeft className="size-4" />
+        </button>
+        {t.nav.allProjects}
+        <span className="ml-auto pr-2 text-xs font-normal text-fg-3 tabular">{t.scope.projectCount(projects.length)}</span>
+      </div>
+      <SearchBox q={q} setQ={setQ} placeholder={t.scope.search} big={big} />
+      <div className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
+        {shown.map(row)}
+        {hidden.length > 0 && <GroupLabel right={hidden.length}>{t.scope.hiddenGroup}</GroupLabel>}
+        {hidden.map(row)}
+        {!shown.length && !hidden.length && <p className="px-2.5 py-3 text-meta text-fg-3">{projects.length ? t.scope.noMatch : t.scope.noProjects}</p>}
+      </div>
+    </>
   )
 }

@@ -34,6 +34,9 @@
   --shadow: 0 1px 0 rgb(255 255 255 / 0.7) inset, 0 1px 2px rgb(70 50 18 / 0.06), 0 8px 18px -14px rgb(70 50 18 / 0.28);
   --shadow-lg: 0 20px 44px -16px rgb(60 40 10 / 0.32), 0 4px 10px -4px rgb(60 40 10 / 0.08);
   --paper-grain: 0.045;
+  /* 墨晕（R-520）：侧栏、下拉里的悬停与选中，比 surface-hover 轻，叠在纸纹上不遮纹理 */
+  --wash: rgb(60 45 20 / 0.055);
+  --wash-2: rgb(60 45 20 / 0.09);
 
   --run: #2f7a5b;
   --run-soft: #e0eee6;
@@ -85,6 +88,8 @@
   --shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 1px 3px rgb(0 0 0 / 0.22), 0 10px 22px -16px rgb(0 0 0 / 0.55);
   --shadow-lg: 0 20px 44px -14px rgb(0 0 0 / 0.55), 0 4px 10px -4px rgb(0 0 0 / 0.3);
   --paper-grain: 0.03;
+  --wash: rgb(200 215 240 / 0.045);
+  --wash-2: rgb(200 215 240 / 0.08);
 
   --run: #72c7a0;
   --run-soft: #21383a;
@@ -197,6 +202,8 @@
   --color-surface-2: var(--surface-2);
   --color-surface-3: var(--surface-3);
   --color-hover: var(--surface-hover);
+  --color-wash: var(--wash);
+  --color-wash-2: var(--wash-2);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-fg: var(--fg);
@@ -363,6 +370,23 @@
     background: var(--glass-bg);
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
+  }
+  /* 印（R-520）：空间的字形方块，渐变底上一圈极细的内描边和顶部高光，像钤在纸上的印 */
+  .seal {
+    box-shadow:
+      inset 0 0 0 1px rgb(255 255 255 / 0.14),
+      inset 0 1px 0 rgb(255 255 255 / 0.22);
+  }
+  /* 侧栏（R-520）：右边一道极细的折痕，不用整条描边 */
+  .side-paper {
+    box-shadow: 1px 0 0 var(--line);
+  }
+  /* 空间切换下拉（R-520）：浅色是卡片纸，深色比卡片再亮一层 */
+  .pop-paper {
+    background: var(--surface);
+  }
+  .dark .pop-paper {
+    background: var(--surface-2);
   }
   /* 顶部 1px 内高光 */
   .hl {

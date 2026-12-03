@@ -1,139 +1,79 @@
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
-import { ArrowLeftRight, ChevronRight } from 'lucide-react'
-import { useProjects, useSecrets } from '../api/queries'
-import { useSpaces } from '../api/workspaces'
+import { ChevronRight } from 'lucide-react'
 import { t } from '../i18n'
 import { cx } from '../lib/util'
 import { useWorkbench } from '../app/inbox'
 import { useScope } from '../app/scope'
-import { openScopePanel, ScopeGlyph } from '../app/scopeSwitch'
-import { globalNav, navCount, scopedNav, useShellInfo, type GlobalKey } from '../app/shellNav'
+import { Num } from '../app/scopeSwitch'
+import { globalNav, navCount, scopedNav, useShellInfo } from '../app/shellNav'
 
-// 「更多」页（R-510，D-7548）：手机底部导航最后一格，替换原来的下拉菜单。
-// 顶部是当前范围卡（可切换），下面两组：当前范围（资源库、用量、项目设置 / 工作空间设置）和全局（凭据、设备、工作空间管理、全部项目、全局设置）；
-// 两组的项目和顺序与桌面侧栏一致。页脚是连接状态和版本号。
+// 「更多」页（R-510，R-520 方向 C）：手机底部导航最后一格。当前空间在顶栏标题位（点开空间切换），这里不再重复。
+// 两组：当前空间（资源库、用量、项目设置 / 工作空间设置）是一张列表卡；全局（凭据、设备、设置）是三个等宽小格，和桌面侧栏的层级一致。
+// 全部项目、工作空间管理收进空间切换。页脚是连接状态和版本号。
 
-// 每行左侧的色块图标：有提示的项用对应的语义色，其余用中性底
-const tileTone: Record<string, string> = {
-  assets: 'bg-wait-soft text-wait',
-  usage: 'bg-accent-soft text-accent',
-  devices: 'bg-run-soft text-run',
-}
-
-function Row({ to, onClick, icon, tone, label, value, current }: { to?: string; onClick?: () => void; icon: ReactNode; tone?: string; label: string; value?: ReactNode; current?: boolean }) {
-  const body = (
-    <>
-      <span className={cx('flex size-[30px] shrink-0 items-center justify-center rounded-chip [&_svg]:size-[17px]', tone ?? 'bg-surface-3 text-fg-2')}>{icon}</span>
-      {/* 分隔线从图标右侧开始：画在每行文字区的上沿，第一行不画 */}
-      <span className="flex h-[52px] min-w-0 flex-1 items-center gap-2 border-t border-line pr-3 group-first:border-t-0">
-        <span className={cx('min-w-0 flex-1 truncate text-[16px]', current ? 'font-medium text-accent' : 'text-fg')}>{label}</span>
-        {value != null && <span className="flex min-w-0 shrink items-center gap-1.5 truncate text-meta text-fg-3 tabular">{value}</span>}
-        <ChevronRight className="size-4 shrink-0 text-fg-3" />
-      </span>
-    </>
-  )
-  const cls = 'press group flex w-full items-center gap-3 pl-3.5 text-left'
-  return to ? (
-    <Link to={to} aria-current={current ? 'page' : undefined} className={cls}>
-      {body}
-    </Link>
-  ) : (
-    <button onClick={onClick} className={cls}>
-      {body}
-    </button>
-  )
-}
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Row({ to, icon, label, value }: { to: string; icon: ReactNode; label: string; value?: ReactNode }) {
   return (
-    <section className="mt-5">
-      <h2 className="mb-2 px-1 text-meta font-medium text-fg-3">{title}</h2>
-      <div className="overflow-hidden rounded-card bg-surface shadow-sh1">{children}</div>
-    </section>
+    <Link to={to} className="press group flex w-full items-center gap-3.5 pl-4 text-left">
+      <span className="flex shrink-0 text-fg-3 [&_svg]:size-[19px]">{icon}</span>
+      {/* 分隔线从图标右侧开始：画在每行文字区的上沿，第一行不画 */}
+      <span className="flex h-[54px] min-w-0 flex-1 items-center gap-2 border-t border-line pr-3.5 group-first:border-t-0">
+        <span className="min-w-0 flex-1 truncate text-[16px] text-fg">{label}</span>
+        {value}
+        <ChevronRight className="size-4 shrink-0 text-fg-3/70" />
+      </span>
+    </Link>
   )
 }
+
+const Head = ({ children }: { children: ReactNode }) => <h2 className="mx-1 mt-6 mb-2.5 text-[11.5px] font-normal tracking-[0.28em] text-fg-3/80 first:mt-1">{children}</h2>
 
 export default function MorePage() {
   const sc = useScope()
   const { counts, connected, version } = useShellInfo()
   const { pathname, search } = useLocation()
   const tab = new URLSearchParams(search).get('tab')
-  const projects = useProjects().data?.projects ?? []
-  const spaces = useSpaces().data ?? []
-  const secrets = useSecrets().data
   const wb = useWorkbench()
   const rest = scopedNav(sc).filter((n) => !n.mobile)
-  const online = wb.devices.filter((d) => !d.revoked && d.online)
-
-  // 范围卡的副标题：类型 + 所属工作空间 / 包含几个项目
-  const sub =
-    sc.scope.kind === 'all'
-      ? [t.scope.all, t.spaces.projectCount(projects.length)]
-      : sc.scope.kind === 'workspace'
-        ? [t.scope.kind.workspace, t.spaces.projectCount(sc.members?.length ?? 0)]
-        : [
-            t.scope.kind.project,
-            ...(() => {
-              const id = sc.scope.kind === 'project' ? sc.scope.id : ''
-              const names = spaces.filter((w) => w.project_ids.includes(id)).map((w) => w.name)
-              return names.length ? [t.scope.inSpaces(names.join('、'))] : []
-            })(),
-          ]
-
-  const globalValue: Record<GlobalKey, ReactNode> = {
-    secrets: secrets?.length || null,
-    devices: online.length ? (
-      <>
-        <span className="size-2 shrink-0 rounded-full bg-run" />
-        <span className="truncate">{online.map((d) => d.name).join('、')}</span>
-      </>
-    ) : null,
-    spaces: spaces.length || null,
-    projects: projects.length || null,
-    settings: null,
-  }
+  const online = wb.devices.filter((d) => !d.revoked && d.online).length
 
   return (
     <div className="mx-auto max-w-xl">
       <h1 className="sr-only">{t.nav.more}</h1>
-      {/* 当前范围卡 */}
-      <div className="flex items-center gap-3.5 rounded-card bg-surface p-3.5 shadow-sh1">
-        <ScopeGlyph kind={sc.scope.kind} id={sc.scope.kind === 'all' ? '' : sc.scope.id} name={sc.name} size="lg" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[19px] font-semibold text-fg">{sc.name || '…'}</div>
-          <div className="mt-0.5 truncate text-meta text-fg-3">{sub.join(t.common.sep)}</div>
-        </div>
-        <button onClick={openScopePanel} className="press flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-surface-2 px-4 text-[15px] font-medium text-fg hl">
-          <ArrowLeftRight className="size-4" />
-          {t.scope.switchShort}
-        </button>
-      </div>
-
-      <Group title={t.nav.scoped}>
+      <Head>{t.nav.scoped}</Head>
+      <div className="overflow-hidden rounded-card bg-surface shadow-sh1">
         {rest.map((n) => {
           const k = navCount(n.page, counts)
+          return <Row key={n.page} to={sc.to(n.page)} icon={<n.icon />} label={n.label} value={<Num n={k.n} tone={k.tone} className="text-[13px]" />} />
+        })}
+      </div>
+
+      <Head>{t.nav.global}</Head>
+      <div className="grid grid-cols-3 gap-2.5">
+        {globalNav.map((n) => {
+          const active = n.active(pathname, tab)
           return (
-            <Row
-              key={n.page}
-              to={sc.to(n.page)}
-              icon={<n.icon />}
-              tone={tileTone[n.page]}
-              label={n.label}
-              value={k.n ? <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-wait px-1.5 text-xs font-semibold text-white dark:text-bg">{k.n > 99 ? '99+' : k.n}</span> : null}
-            />
+            <Link
+              key={n.key}
+              to={n.to}
+              aria-current={active ? 'page' : undefined}
+              className={cx('press relative flex h-[92px] flex-col items-center gap-2 rounded-card bg-surface pt-5 text-[14px] shadow-sh1 [&_svg]:size-[21px]', active ? 'font-semibold text-fg' : 'text-fg-2 [&_svg]:text-fg-3')}
+            >
+              <n.icon />
+              {n.label}
+              {n.key === 'devices' && online > 0 && (
+                <span className="absolute bottom-2.5 flex items-center gap-1 text-[11px] text-run tabular">
+                  <span className="size-1.5 rounded-full bg-run" />
+                  {t.nav.devicesOnline(online)}
+                </span>
+              )}
+            </Link>
           )
         })}
-      </Group>
-
-      <Group title={t.nav.global}>
-        {globalNav.map((n) => (
-          <Row key={n.key} to={n.to} onClick={n.onClick} icon={<n.icon />} tone={tileTone[n.key]} label={n.label} value={globalValue[n.key]} current={n.active(pathname, tab)} />
-        ))}
-      </Group>
+      </div>
 
       <p className="mt-6 flex items-center justify-center gap-1.5 text-meta text-fg-3">
-        <span className={cx('size-2 rounded-full', connected ? 'bg-run' : 'animate-pulse bg-danger')} />
+        <span className={cx('size-1.5 rounded-full', connected ? 'bg-run' : 'animate-pulse bg-danger')} />
         {[connected ? t.conn.live : t.conn.offlineShort, version && t.settings.account.version(version)].filter(Boolean).join(t.common.sep)}
       </p>
     </div>
