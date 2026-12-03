@@ -213,15 +213,30 @@ type shareLinkOut struct{ Body ShareLinkView }
 
 func (h *Hub) registerShareWeb(api huma.API) {
 	tag := []string{"shares"}
-	huma.Register(api, huma.Operation{OperationID: "list-shares", Method: http.MethodGet, Path: "/api/shares", Tags: tag, Summary: "分享列表"},
-		func(ctx context.Context, _ *struct{}) (*sharesOut, error) {
-			xs, err := h.store.ListShares(ctx)
+	huma.Register(api, huma.Operation{OperationID: "list-shares", Method: http.MethodGet, Path: "/api/shares", Tags: tag, Summary: "分享列表（支持按项目 / 工作空间过滤，R-510）"},
+		func(ctx context.Context, in *struct {
+			ProjectID  string `query:"project_id"`
+			ProjectIDs string `query:"project_ids"`
+			SpaceID    string `query:"space_id"`
+		}) (*sharesOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
 			if err != nil {
 				return nil, err
 			}
 			out := &sharesOut{}
 			out.Body.Shares = []ShareView{}
+			if restricted && len(pids) == 0 {
+				return out, nil
+			}
+			xs, err := h.store.ListShares(ctx)
+			if err != nil {
+				return nil, err
+			}
+			allow := toIDSet(pids)
 			for _, x := range xs {
+				if restricted && !allow[x.ProjectID] {
+					continue
+				}
 				v, err := h.shareView(ctx, x)
 				if err != nil {
 					return nil, err

@@ -169,14 +169,38 @@ func (h *Hub) registerArrangeWeb(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "list-arrangements", Method: http.MethodGet, Path: "/api/arrangements", Tags: tag,
 		Summary: "当前安排（R-245）：默认只列生效中的"},
 		func(ctx context.Context, in *struct {
-			ProjectID string `query:"project_id" doc:"只列这个项目的；不填列全部项目"`
-			All       bool   `query:"all" doc:"true = 连已到期、已撤销的也列出（最近 50 条）"`
+			ProjectID  string `query:"project_id" doc:"只列这个项目的；不填列全部项目"`
+			ProjectIDs string `query:"project_ids" doc:"多个项目 ID（逗号分隔，R-510）"`
+			SpaceID    string `query:"space_id" doc:"工作空间 ID（R-510）"`
+			All        bool   `query:"all" doc:"true = 连已到期、已撤销的也列出（最近 50 条）"`
 		}) (*arrangeListOut, error) {
-			list, err := h.store.ListArrangements(ctx, in.ProjectID, in.All)
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
 			if err != nil {
 				return nil, err
 			}
 			out := &arrangeListOut{}
+			if restricted && len(pids) == 0 {
+				out.Body.Arrangements = []store.Arrangement{}
+				return out, nil
+			}
+			single := ""
+			if restricted && len(pids) == 1 {
+				single = pids[0]
+			}
+			list, err := h.store.ListArrangements(ctx, single, in.All)
+			if err != nil {
+				return nil, err
+			}
+			if restricted && len(pids) > 1 {
+				allow := toIDSet(pids)
+				filtered := make([]store.Arrangement, 0, len(list))
+				for _, a := range list {
+					if allow[a.ProjectID] {
+						filtered = append(filtered, a)
+					}
+				}
+				list = filtered
+			}
 			out.Body.Arrangements = list
 			return out, nil
 		})

@@ -446,10 +446,20 @@ type morningSetOut struct {
 func (h *Hub) registerMorningWeb(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "get-morning", Method: http.MethodGet, Path: "/api/morning", Tags: []string{"morning"}, Summary: "离开期间小结：参谋做了什么、替你定了什么（R-165）"},
 		func(ctx context.Context, in *struct {
-			ProjectID string `query:"project_id" doc:"只看这个项目；不填为全部（隐藏的项目除外）"`
+			ProjectID  string `query:"project_id" doc:"只看这个项目；不填为全部（隐藏的项目除外）"`
+			ProjectIDs string `query:"project_ids" doc:"多个项目 ID（逗号分隔，R-510）"`
+			SpaceID    string `query:"space_id" doc:"工作空间 ID（R-510）"`
 		}) (*morningOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			if err != nil {
+				return nil, err
+			}
 			out := &morningOut{}
-			out.Body.Reports, out.Body.Holds = []MorningReport{}, []morningHold{}
+			out.Body.Reports, out.Body.Holds, out.Body.Advice = []MorningReport{}, []morningHold{}, []store.Advice{}
+			if restricted && len(pids) == 0 {
+				return out, nil
+			}
+			allow := toIDSet(pids)
 			ps, err := h.store.ListProjects(ctx)
 			if err != nil {
 				return nil, err
@@ -457,16 +467,35 @@ func (h *Hub) registerMorningWeb(api huma.API) {
 			at := time.Now()
 			mc := h.newMorningCache()
 			for _, p := range ps {
-				if (in.ProjectID != "" && p.ID != in.ProjectID) || (in.ProjectID == "" && p.Hidden) {
+				if restricted {
+					if !allow[p.ID] {
+						continue
+					}
+				} else if p.Hidden {
 					continue
 				}
 				if err := h.morningReport(ctx, mc, p, at, out); err != nil {
 					return nil, err
 				}
 			}
-			if out.Body.Advice, err = h.store.ReviewAdvice(ctx, in.ProjectID); err != nil {
+			single := ""
+			if restricted && len(pids) == 1 {
+				single = pids[0]
+			}
+			advice, err := h.store.ReviewAdvice(ctx, single)
+			if err != nil {
 				return nil, err
 			}
+			if restricted && len(pids) > 1 {
+				fa := make([]store.Advice, 0, len(advice))
+				for _, a := range advice {
+					if allow[a.ProjectID] {
+						fa = append(fa, a)
+					}
+				}
+				advice = fa
+			}
+			out.Body.Advice = advice
 			return out, nil
 		})
 }

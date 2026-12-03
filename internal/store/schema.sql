@@ -38,9 +38,29 @@ CREATE TABLE IF NOT EXISTS projects (
 	remote       TEXT NOT NULL DEFAULT '', -- 归一化后的 git remote，空表示按设备+路径
 	workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
 	doc_root     TEXT NOT NULL DEFAULT '',
+	pinned       INTEGER NOT NULL DEFAULT 0,
+	pinned_at    TEXT NOT NULL DEFAULT '',
 	created_at   TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS projects_remote ON projects(remote) WHERE remote <> '';
+
+-- 工作空间（R-510）：用于组合多个需要协同开发的项目，与旧的 workspaces（通知分组）无关；一个项目可属于多个工作空间。
+CREATE TABLE IF NOT EXISTS spaces (
+	id          TEXT PRIMARY KEY,
+	name        TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	created_at  TEXT NOT NULL,
+	updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS space_projects (
+	space_id   TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+	project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	added_at   TEXT NOT NULL,
+	PRIMARY KEY (space_id, project_id)
+);
+CREATE INDEX IF NOT EXISTS space_projects_project ON space_projects(project_id);
 
 CREATE TABLE IF NOT EXISTS project_paths (
 	device_id  TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,

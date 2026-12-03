@@ -58,9 +58,20 @@ type Activity struct {
 
 // ActivityQuery 是最近动态的查询条件。
 type ActivityQuery struct {
-	ProjectID string // 空 = 全部项目
-	Mine      bool   // 只看你做的
-	Limit     int    // 默认 20，最多 200
+	ProjectID  string   // 单项目过滤（兼容旧参数）
+	ProjectIDs []string // 多项目过滤（R-510；与 ProjectID 均为空 = 全部项目）
+	Mine       bool     // 只看你做的
+	Limit      int      // 默认 20，最多 200
+}
+
+func (q ActivityQuery) projects() []string {
+	if len(q.ProjectIDs) > 0 {
+		return cleanIDs(q.ProjectIDs)
+	}
+	if q.ProjectID != "" {
+		return []string{q.ProjectID}
+	}
+	return nil
 }
 
 // actText：内容最多 120 字，空白压成一个空格。
@@ -139,9 +150,13 @@ func (s *Store) actEvidence(ctx context.Context, q ActivityQuery, n int) ([]Acti
 	sqlq := `SELECT e.kind, COALESCE(e.session_key, ''), e.role, e.session_title, COALESCE(x.role, ''), COALESCE(x.title, ''), e.summary, e.payload, r.seq, COALESCE(r.project_id, ''), e.created_at
 		FROM evidence e JOIN requirements r ON r.id = e.requirement_id LEFT JOIN sessions x ON x.key = e.session_key`
 	var args []any
-	if q.ProjectID != "" {
+	if pids := q.projects(); len(pids) == 1 {
 		sqlq += ` WHERE r.project_id = ?`
-		args = append(args, q.ProjectID)
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		sqlq += ` WHERE r.project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	sqlq += ` ORDER BY e.created_at DESC LIMIT ?`
 	rows, err := s.db.QueryContext(ctx, sqlq, append(args, n)...)
@@ -189,9 +204,13 @@ func (s *Store) actStatus(ctx context.Context, q ActivityQuery, n int) ([]Activi
 		FROM status_changes c JOIN requirements r ON r.id = c.requirement_id LEFT JOIN sessions x ON x.key = c.session_key
 		WHERE (c.to_status IN (?, ?, ?) OR (c.to_status = ? AND c.actor = ?) OR c.via = 'unblock')`
 	args := []any{ReqReview, ReqBlocked, ReqShelved, ReqDone, ActorUser}
-	if q.ProjectID != "" {
+	if pids := q.projects(); len(pids) == 1 {
 		sqlq += ` AND r.project_id = ?`
-		args = append(args, q.ProjectID)
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		sqlq += ` AND r.project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	if q.Mine {
 		sqlq += ` AND c.actor = ?`
@@ -243,9 +262,14 @@ const actDecFrom = ` FROM decisions d LEFT JOIN requirements r ON r.id = d.requi
 
 // actDecFilter：项目过滤（决策自己的项目，或所属需求的项目）。
 func actDecFilter(q ActivityQuery, sqlq string, args []any) (string, []any) {
-	if q.ProjectID != "" {
+	if pids := q.projects(); len(pids) == 1 {
 		sqlq += ` AND (d.project_id = ? OR r.project_id = ?)`
-		args = append(args, q.ProjectID, q.ProjectID)
+		args = append(args, pids[0], pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		sqlq += ` AND (d.project_id IN (` + ph + `) OR r.project_id IN (` + ph + `))`
+		args = append(args, pArgs...)
+		args = append(args, pArgs...)
 	}
 	return sqlq, args
 }
@@ -386,9 +410,13 @@ func (s *Store) actAnswers(ctx context.Context, q ActivityQuery, n int) ([]Activ
 func (s *Store) actStages(ctx context.Context, q ActivityQuery, n int) ([]Activity, error) {
 	sqlq := `SELECT ps.plan_id, p.seq, COALESCE(p.project_id, ''), ps.seq, ps.title, ps.passed_at FROM plan_stages ps JOIN plans p ON p.id = ps.plan_id WHERE ps.passed_at <> ''`
 	var args []any
-	if q.ProjectID != "" {
+	if pids := q.projects(); len(pids) == 1 {
 		sqlq += ` AND p.project_id = ?`
-		args = append(args, q.ProjectID)
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		sqlq += ` AND p.project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	sqlq += ` ORDER BY ps.passed_at DESC LIMIT ?`
 	rows, err := s.db.QueryContext(ctx, sqlq, append(args, n)...)

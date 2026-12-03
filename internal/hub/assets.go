@@ -224,6 +224,8 @@ type AssetListView struct {
 
 type assetListIn struct {
 	Project    string `query:"project" doc:"项目 ID；不写列出全部项目"`
+	ProjectIDs string `query:"project_ids" doc:"多个项目 ID（逗号分隔，R-510）"`
+	SpaceID    string `query:"space_id" doc:"工作空间 ID（R-510）"`
 	Batch      string `query:"batch"`
 	Category   string `query:"category"`
 	Status     string `query:"status" enum:"wip,pending,approved,rework,"`
@@ -277,9 +279,21 @@ type assetSummaryOut struct {
 }
 
 func (h *Hub) listAssets(ctx context.Context, in *assetListIn, project string) (*assetListOut, error) {
+	pids, restricted, err := h.resolveScopeProjects(ctx, project, in.ProjectIDs, in.SpaceID)
+	if err != nil {
+		return nil, err
+	}
 	out := &assetListOut{}
-	var err error
-	f := store.AssetFilter{ProjectID: project, Batch: in.Batch, Category: in.Category, Status: in.Status, Kind: in.Kind, ID: in.ID, Q: in.Q, Sort: in.Sort}
+	out.Body.Statuses = store.AssetStatuses
+	if restricted && len(pids) == 0 {
+		out.Body.Assets = []store.Asset{}
+		out.Body.Facets = store.AssetFacets{Batches: []string{}, Categories: []string{}, Counts: map[string]int{}, CategoryCounts: map[string]int{}}
+		for _, st := range store.AssetStatuses {
+			out.Body.Facets.Counts[st] = 0
+		}
+		return out, nil
+	}
+	f := store.AssetFilter{ProjectIDs: pids, Batch: in.Batch, Category: in.Category, Status: in.Status, Kind: in.Kind, ID: in.ID, Q: in.Q, Sort: in.Sort}
 	if out.Body.Total, err = h.store.CountAssets(ctx, f); err != nil {
 		return nil, err
 	}
@@ -291,10 +305,9 @@ func (h *Hub) listAssets(ctx context.Context, in *assetListIn, project string) (
 	if out.Body.Assets == nil {
 		out.Body.Assets = []store.Asset{}
 	}
-	if out.Body.Facets, err = h.store.ListAssetFacets(ctx, project); err != nil {
+	if out.Body.Facets, err = h.store.ListAssetFacetsIn(ctx, pids); err != nil {
 		return nil, err
 	}
-	out.Body.Statuses = store.AssetStatuses
 	return out, nil
 }
 

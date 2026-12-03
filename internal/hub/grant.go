@@ -145,15 +145,50 @@ func (h *Hub) registerGrantWeb(api huma.API) {
 	tag := []string{"grants"}
 	huma.Register(api, huma.Operation{OperationID: "list-grants", Method: http.MethodGet, Path: "/api/grants", Tags: tag, Summary: "授权窗口与代答记录（R-163）"},
 		func(ctx context.Context, in *struct {
-			ProjectID string `query:"project_id" doc:"只看这个项目；不填为全部"`
+			ProjectID  string `query:"project_id" doc:"只看这个项目；不填为全部"`
+			ProjectIDs string `query:"project_ids" doc:"多个项目 ID（逗号分隔，R-510）"`
+			SpaceID    string `query:"space_id" doc:"工作空间 ID（R-510）"`
 		}) (*grantsOut, error) {
-			out := &grantsOut{}
-			var err error
-			if out.Body.Grants, err = h.store.ListGrants(ctx, in.ProjectID, 50); err != nil {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			if err != nil {
 				return nil, err
 			}
-			out.Body.Proxied, err = h.store.ProxiedDecisions(ctx, in.ProjectID, 100)
-			return out, err
+			out := &grantsOut{}
+			if restricted && len(pids) == 0 {
+				out.Body.Grants, out.Body.Proxied = []store.Grant{}, []store.Decision{}
+				return out, nil
+			}
+			single := ""
+			if restricted && len(pids) == 1 {
+				single = pids[0]
+			}
+			grants, err := h.store.ListGrants(ctx, single, 50)
+			if err != nil {
+				return nil, err
+			}
+			proxied, err := h.store.ProxiedDecisions(ctx, single, 100)
+			if err != nil {
+				return nil, err
+			}
+			if restricted && len(pids) > 1 {
+				allow := toIDSet(pids)
+				fg := make([]store.Grant, 0, len(grants))
+				for _, g := range grants {
+					if allow[g.ProjectID] {
+						fg = append(fg, g)
+					}
+				}
+				grants = fg
+				fp := make([]store.Decision, 0, len(proxied))
+				for _, d := range proxied {
+					if allow[d.ProjectID] {
+						fp = append(fp, d)
+					}
+				}
+				proxied = fp
+			}
+			out.Body.Grants, out.Body.Proxied = grants, proxied
+			return out, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "create-grant", Method: http.MethodPost, Path: "/api/grants", Tags: tag, Summary: "开一个授权窗口（R-163）"},
 		func(ctx context.Context, in *struct {

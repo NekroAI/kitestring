@@ -488,12 +488,39 @@ func (h *Hub) registerPlans(api huma.API) {
 	tag := []string{"plans"}
 	huma.Register(api, huma.Operation{OperationID: "list-plans", Method: http.MethodGet, Path: "/api/plans", Tags: tag},
 		func(ctx context.Context, in *struct {
-			ProjectID string `query:"project_id"`
+			ProjectID  string `query:"project_id"`
+			ProjectIDs string `query:"project_ids"`
+			SpaceID    string `query:"space_id"`
 		}) (*plansOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			if err != nil {
+				return nil, err
+			}
 			out := &plansOut{}
-			var err error
-			out.Body.Plans, err = h.store.ListPlans(ctx, in.ProjectID)
-			return out, err
+			if restricted && len(pids) == 0 {
+				out.Body.Plans = []store.Plan{}
+				return out, nil
+			}
+			single := ""
+			if restricted && len(pids) == 1 {
+				single = pids[0]
+			}
+			list, err := h.store.ListPlans(ctx, single)
+			if err != nil {
+				return nil, err
+			}
+			if restricted && len(pids) > 1 {
+				allow := toIDSet(pids)
+				filtered := make([]store.Plan, 0, len(list))
+				for _, p := range list {
+					if allow[p.ProjectID] {
+						filtered = append(filtered, p)
+					}
+				}
+				list = filtered
+			}
+			out.Body.Plans = list
+			return out, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "create-plan", Method: http.MethodPost, Path: "/api/plans", Tags: tag, Summary: "新建计划（start 为真时立即开始）"},
 		func(ctx context.Context, in *struct {

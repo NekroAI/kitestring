@@ -243,11 +243,27 @@ func (s *Store) ListAssetReviews(ctx context.Context, assetID string) ([]AssetRe
 
 // AssetCounts 数各状态的素材（全部项目），侧边栏的待审数用。
 func (s *Store) AssetCounts(ctx context.Context) (map[string]int, error) {
+	return s.AssetCountsIn(ctx, nil)
+}
+
+// AssetCountsIn 按多个项目（空切片 = 全部项目）统计各状态素材数（R-510）。
+func (s *Store) AssetCountsIn(ctx context.Context, projectIDs []string) (map[string]int, error) {
 	out := map[string]int{}
 	for _, st := range AssetStatuses {
 		out[st] = 0
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM assets GROUP BY status`)
+	q, args := `SELECT status, COUNT(*) FROM assets`, []any{}
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
+		q += ` WHERE project_id = ?`
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` WHERE project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
+	}
+	q += ` GROUP BY status`
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -259,6 +275,25 @@ func (s *Store) AssetCounts(ctx context.Context) (map[string]int, error) {
 			return nil, err
 		}
 		out[st] = n
+	}
+	return out, rows.Err()
+}
+
+// AssetPendingByProject 返回每个项目的待审素材数（status = pending，R-510）。
+func (s *Store) AssetPendingByProject(ctx context.Context) (map[string]int, error) {
+	out := map[string]int{}
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, COUNT(*) FROM assets WHERE status = ? GROUP BY project_id`, AssetPending)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pid string
+		var n int
+		if err := rows.Scan(&pid, &n); err != nil {
+			return nil, err
+		}
+		out[pid] = n
 	}
 	return out, rows.Err()
 }

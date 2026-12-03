@@ -38,7 +38,8 @@ type assetReviewOut struct {
 
 type assetCountsOut struct {
 	Body struct {
-		Counts map[string]int `json:"counts" doc:"全部项目各状态的素材数"`
+		Counts    map[string]int `json:"counts" doc:"范围内各状态的素材数"`
+		ByProject map[string]int `json:"by_project,omitempty" doc:"各项目的待审素材数（status = pending，R-510）"`
 	}
 }
 
@@ -63,14 +64,32 @@ func (h *Hub) registerAssetReviewWeb(api huma.API) {
 			out.Body.Asset, out.Body.Review = d, r
 			return out, nil
 		})
-	huma.Register(api, huma.Operation{OperationID: "asset-counts", Method: http.MethodGet, Path: "/api/asset-counts", Tags: tag, Summary: "全部项目各状态的素材数（侧边栏的待审数）"},
-		func(ctx context.Context, _ *struct{}) (*assetCountsOut, error) {
-			c, err := h.store.AssetCounts(ctx)
+	huma.Register(api, huma.Operation{OperationID: "asset-counts", Method: http.MethodGet, Path: "/api/asset-counts", Tags: tag, Summary: "各状态的素材数（支持按项目 / 工作空间过滤，另附各项目待审数，R-510）"},
+		func(ctx context.Context, in *struct {
+			ProjectID  string `query:"project_id"`
+			ProjectIDs string `query:"project_ids"`
+			SpaceID    string `query:"space_id"`
+		}) (*assetCountsOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
 			if err != nil {
 				return nil, err
 			}
 			out := &assetCountsOut{}
-			out.Body.Counts = c
+			if restricted && len(pids) == 0 {
+				out.Body.Counts = map[string]int{}
+				for _, st := range store.AssetStatuses {
+					out.Body.Counts[st] = 0
+				}
+			} else {
+				c, err := h.store.AssetCountsIn(ctx, pids)
+				if err != nil {
+					return nil, err
+				}
+				out.Body.Counts = c
+			}
+			if bp, err := h.store.AssetPendingByProject(ctx); err == nil {
+				out.Body.ByProject = bp
+			}
 			return out, nil
 		})
 }

@@ -306,11 +306,24 @@ func (s *Store) fillReqSessions(ctx context.Context, r *Requirement) error {
 
 // ListRequirements 列出需求，projectID 或 statuses 为空表示不过滤。
 func (s *Store) ListRequirements(ctx context.Context, projectID string, statuses []string) ([]Requirement, error) {
+	if projectID == "" {
+		return s.ListRequirementsIn(ctx, nil, statuses)
+	}
+	return s.ListRequirementsIn(ctx, []string{projectID}, statuses)
+}
+
+// ListRequirementsIn 按多个项目 ID（空切片 = 全部项目）与状态列出需求（R-510）。
+func (s *Store) ListRequirementsIn(ctx context.Context, projectIDs []string, statuses []string) ([]Requirement, error) {
 	q := reqSelect + ` WHERE 1 = 1`
 	var args []any
-	if projectID != "" {
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
 		q += ` AND r.project_id = ?`
-		args = append(args, projectID)
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` AND r.project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	if len(statuses) > 0 {
 		q += ` AND r.status IN (?` + strings.Repeat(", ?", len(statuses)-1) + `)`

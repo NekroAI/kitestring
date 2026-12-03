@@ -54,6 +54,9 @@ type Project struct {
 	AutoDispatch bool `json:"auto_dispatch"`
 	// Hidden：误识别的目录等不想在项目列表里看到的项目（R-51），会话和需求照常显示
 	Hidden bool `json:"hidden"`
+	// Pinned / PinnedAt：手动置顶的项目（R-510），在左下角范围切换器优先排在最前
+	Pinned   bool       `json:"pinned"`
+	PinnedAt *time.Time `json:"pinned_at,omitempty"`
 	// AgentRelease：允许 PM / Adv 把草稿放行为待开始（R-166），须写理由、留痕、可撤回；默认关闭
 	AgentRelease bool `json:"agent_release"`
 	// CommitOnAccept：需求验收通过后，提示负责的 主调度 按项目设置提交属于它的改动（R-192）；纸鸢只送消息，不动仓库，不推送；默认关闭
@@ -207,7 +210,7 @@ func (s *Store) ResolveProject(ctx context.Context, deviceID, cwd string, git *p
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.remote, COALESCE(p.workspace_id, ''), p.doc_root,
-		       p.auto_dispatch, p.hidden, p.agent_release, p.commit_on_accept,
+		       p.auto_dispatch, p.hidden, p.pinned, p.pinned_at, p.agent_release, p.commit_on_accept,
 		       p.model_policy, p.working_style, p.working_style_at, p.working_style_ref, p.dev_idle_enabled, p.dev_idle_minutes, p.stall_minutes,
 		       p.start_nudge_minutes, p.idle_offline_enabled, p.idle_offline_minutes, p.wait_max_minutes,
 		       p.created_at, p.need_devs, p.need_reason, p.need_at,
@@ -234,11 +237,12 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	out := []Project{}
 	for rows.Next() {
 		var p Project
-		var created, needAt, briefAt, briefLook, lastMsg, lastSess, wsAt string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
+		var created, needAt, briefAt, briefLook, lastMsg, lastSess, wsAt, pinnedAt string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = parseTS(created)
+		p.PinnedAt = optTS(pinnedAt)
 		p.WorkingStyleAt = wsTime(wsAt)
 		p.NeedAt = optTS(needAt)
 		p.BriefAt = optTS(briefAt)
@@ -278,13 +282,15 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 // GetProject 按 ID 读取项目。
 func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	var p Project
-	var created, needAt, briefAt, briefLook, wsAt string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
+	var created, needAt, briefAt, briefLook, wsAt, pinnedAt string
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, pinned, pinned_at, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
 	p.CreatedAt = parseTS(created)
+	p.PinnedAt = optTS(pinnedAt)
+	p.WorkingStyleAt = wsTime(wsAt)
 	p.NeedAt = optTS(needAt)
 	p.BriefAt = optTS(briefAt)
 	if v := blocks.Decode[[]string](briefLook); v != nil {
@@ -313,9 +319,29 @@ func (s *Store) SetProjectWorkingStyleByDecision(ctx context.Context, projectID,
 	return n == 1, err
 }
 
-// UpdateProject 修改项目名称、所属工作空间、方案文档根路径与各项设置。
+// SetProjectPinned 设置项目是否置顶（R-510）。
+func (s *Store) SetProjectPinned(ctx context.Context, id string, pinned bool) error {
+	pinnedAt := ""
+	if pinned {
+		pinnedAt = ts(time.Now())
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET pinned = ?, pinned_at = ? WHERE id = ?`, pinned, pinnedAt, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateProject 修改项目名称、所属通知分组、方案文档根路径与各项设置。
 func (s *Store) UpdateProject(ctx context.Context, p Project) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style_at = CASE WHEN working_style <> ? THEN ? ELSE working_style_at END, working_style_ref = CASE WHEN working_style <> ? THEN '' ELSE working_style_ref END, working_style = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, ts(time.Now()), p.WorkingStyle, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.ID)
+	pinnedAt := ""
+	if p.Pinned {
+		pinnedAt = ts(time.Now())
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, pinned = ?, pinned_at = CASE WHEN ? = 1 AND pinned = 0 THEN ? WHEN ? = 0 THEN '' ELSE pinned_at END, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style_at = CASE WHEN working_style <> ? THEN ? ELSE working_style_at END, working_style_ref = CASE WHEN working_style <> ? THEN '' ELSE working_style_ref END, working_style = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.Pinned, p.Pinned, pinnedAt, p.Pinned, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, ts(time.Now()), p.WorkingStyle, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.ID)
 	if err != nil {
 		return err
 	}
@@ -347,6 +373,7 @@ func (s *Store) MergeProject(ctx context.Context, src, dst string) error {
 		}
 		for _, q := range []string{
 			`UPDATE OR IGNORE project_paths SET project_id = ? WHERE project_id = ?`,
+			`UPDATE OR IGNORE space_projects SET project_id = ? WHERE project_id = ?`,
 			`UPDATE sessions SET project_id = ? WHERE project_id = ?`,
 			`UPDATE requirements SET project_id = ? WHERE project_id = ?`,
 			`UPDATE decisions SET project_id = ? WHERE project_id = ?`,

@@ -2484,12 +2484,20 @@
       "AssetCountsOutBody": {
         "additionalProperties": false,
         "properties": {
+          "by_project": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "各项目的待审素材数（status = pending，R-510）",
+            "type": "object"
+          },
           "counts": {
             "additionalProperties": {
               "format": "int64",
               "type": "integer"
             },
-            "description": "全部项目各状态的素材数",
+            "description": "范围内各状态的素材数",
             "type": "object"
           }
         },
@@ -5062,6 +5070,12 @@
             "description": "只告知；否则要动手",
             "type": "boolean"
           },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
           "recipients": {
             "description": "收件人与各自的送达状态",
             "items": {
@@ -5443,6 +5457,9 @@
           "project_id": {
             "type": "string"
           },
+          "project_name": {
+            "type": "string"
+          },
           "reason": {
             "description": "交班原因（如 context_warn / context_advise / context_limit / card_boundary / authorized / manual）",
             "type": "string"
@@ -5640,6 +5657,12 @@
             "type": "string"
           },
           "project": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
             "type": "string"
           },
           "relay_exempt_reason": {
@@ -10416,6 +10439,18 @@
         },
         "type": "object"
       },
+      "Pin-projectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "pinned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pinned"
+        ],
+        "type": "object"
+      },
       "PlaceInBody": {
         "additionalProperties": false,
         "properties": {
@@ -11217,6 +11252,13 @@
           "need_reason": {
             "type": "string"
           },
+          "pinned": {
+            "type": "boolean"
+          },
+          "pinned_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "remote": {
             "type": "string"
           },
@@ -11255,6 +11297,7 @@
           "doc_root",
           "auto_dispatch",
           "hidden",
+          "pinned",
           "agent_release",
           "commit_on_accept",
           "model_policy",
@@ -11326,6 +11369,9 @@
           "name": {
             "minLength": 1,
             "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
           },
           "stall_minutes": {
             "description": "进行中需求停滞的分钟数（30～2880，默认 120）",
@@ -13682,6 +13728,142 @@
           "kind",
           "name",
           "started_at"
+        ],
+        "type": "object"
+      },
+      "ScopePendingProject": {
+        "additionalProperties": false,
+        "properties": {
+          "assets_pending": {
+            "description": "待审素材数（同资源库黄标）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "comms_stuck": {
+            "description": "卡住的团队消息数（同通讯黄标）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "decisions": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "guests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plans": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "reviews": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "todo": {
+            "description": "需要用户处理的事项总数（决策 + 待验收 + 等待授权/回答会话 + 待审批计划 + 待收访客留言）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "waiting_sessions": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "todo",
+          "decisions",
+          "reviews",
+          "waiting_sessions",
+          "plans",
+          "guests",
+          "comms_stuck",
+          "assets_pending"
+        ],
+        "type": "object"
+      },
+      "ScopePendingSpace": {
+        "additionalProperties": false,
+        "properties": {
+          "assets_pending": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "comms_stuck": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "space_id": {
+            "type": "string"
+          },
+          "todo": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "space_id",
+          "name",
+          "todo",
+          "comms_stuck",
+          "assets_pending"
+        ],
+        "type": "object"
+      },
+      "ScopesPendingOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "assets_pending": {
+            "description": "全部范围待审素材总数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "comms_stuck": {
+            "description": "全部范围卡住的团队消息总数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ScopePendingProject"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "spaces": {
+            "items": {
+              "$ref": "#/components/schemas/ScopePendingSpace"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "全部范围的待处理总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "comms_stuck",
+          "assets_pending",
+          "projects",
+          "spaces"
         ],
         "type": "object"
       },
@@ -16240,6 +16422,134 @@
           "cmd",
           "start",
           "status"
+        ],
+        "type": "object"
+      },
+      "Space": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "project_ids",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "SpaceAddProjectInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "project_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "type": "object"
+      },
+      "SpaceCreateInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "简短说明",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "name": {
+            "description": "工作空间名称",
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          },
+          "project_ids": {
+            "description": "包含的项目 ID 列表",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "SpaceUpdateInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "简短说明",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "name": {
+            "description": "工作空间名称",
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          },
+          "project_ids": {
+            "description": "传入时替换工作空间内的项目列表；不传保持不变",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "SpacesOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "spaces": {
+            "items": {
+              "$ref": "#/components/schemas/Space"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "spaces"
         ],
         "type": "object"
       },
@@ -19133,6 +19443,26 @@
             }
           },
           {
+            "description": "多个项目 ID（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID（R-510）",
+              "type": "string"
+            }
+          },
+          {
             "description": "只看你做的",
             "explode": false,
             "in": "query",
@@ -19420,6 +19750,26 @@
             }
           },
           {
+            "description": "多个项目 ID（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID（R-510）",
+              "type": "string"
+            }
+          },
+          {
             "explode": false,
             "in": "query",
             "name": "batch",
@@ -19585,6 +19935,26 @@
             "name": "project",
             "schema": {
               "description": "项目 ID；不写列出全部项目",
+              "type": "string"
+            }
+          },
+          {
+            "description": "多个项目 ID（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID（R-510）",
               "type": "string"
             }
           },
@@ -22770,6 +23140,26 @@
             }
           },
           {
+            "description": "多个项目 ID（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID（R-510）",
+              "type": "string"
+            }
+          },
+          {
             "description": "true = 连已到期、已撤销的也列出（最近 50 条）",
             "explode": false,
             "in": "query",
@@ -22973,6 +23363,32 @@
     "/api/asset-counts": {
       "get": {
         "operationId": "asset-counts",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -22995,7 +23411,7 @@
             "description": "Error"
           }
         },
-        "summary": "全部项目各状态的素材数（侧边栏的待审数）",
+        "summary": "各状态的素材数（支持按项目 / 工作空间过滤，另附各项目待审数，R-510）",
         "tags": [
           "assets"
         ]
@@ -23094,6 +23510,26 @@
             "name": "project",
             "schema": {
               "description": "项目 ID；不写列出全部项目",
+              "type": "string"
+            }
+          },
+          {
+            "description": "多个项目 ID（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID（R-510）",
               "type": "string"
             }
           },
@@ -23877,11 +24313,32 @@
         "operationId": "get-comms",
         "parameters": [
           {
+            "description": "单个项目 ID；与 project_ids / space_id 均不传时返回全部项目",
             "explode": false,
             "in": "query",
             "name": "project_id",
-            "required": true,
             "schema": {
+              "description": "单个项目 ID；与 project_ids / space_id 均不传时返回全部项目",
+              "type": "string"
+            }
+          },
+          {
+            "description": "多个项目 ID（逗号分隔），用于多项目合并查看（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔），用于多项目合并查看（R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID，合并查看该工作空间内全部项目（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID，合并查看该工作空间内全部项目（R-510）",
               "type": "string"
             }
           },
@@ -24045,6 +24502,32 @@
     "/api/comms/pending": {
       "get": {
         "operationId": "get-comms-pending",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -24067,7 +24550,7 @@
             "description": "Error"
           }
         },
-        "summary": "所有项目里用户能处理的卡住消息数（R-478，导航「通讯」旁的数字）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288）",
+        "summary": "用户能处理的卡住消息数（R-478，支持按项目 / 工作空间过滤，R-510）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288）",
         "tags": [
           "comms"
         ]
@@ -24138,6 +24621,30 @@
                 "array",
                 "null"
               ]
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -24664,6 +25171,26 @@
               "description": "只看这个项目；不填为全部",
               "type": "string"
             }
+          },
+          {
+            "description": "多个项目 ID（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID（R-510）",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -24856,6 +25383,26 @@
             "name": "project_id",
             "schema": {
               "description": "只看这个项目；不填为全部（隐藏的项目除外）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "多个项目 ID（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID（R-510）",
               "type": "string"
             }
           }
@@ -25218,6 +25765,22 @@
             "explode": false,
             "in": "query",
             "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
             "schema": {
               "type": "string"
             }
@@ -25811,6 +26374,57 @@
         ]
       }
     },
+    "/api/projects/{id}/pin": {
+      "post": {
+        "operationId": "pin-project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pin-projectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "置顶或取消置顶项目（R-510）",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/projects/{id}/stop": {
       "post": {
         "operationId": "stop-project",
@@ -26071,6 +26685,26 @@
             }
           },
           {
+            "description": "多个项目 ID（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "多个项目 ID（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "工作空间 ID（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "工作空间 ID（R-510）",
+              "type": "string"
+            }
+          },
+          {
             "description": "浏览器时区相对 UTC 的分钟数（东八区 = 480），决定「昨天」「近 7 天」按哪天算；不填按 Hub 所在时区",
             "explode": false,
             "in": "query",
@@ -26117,6 +26751,22 @@
             "explode": false,
             "in": "query",
             "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
             "schema": {
               "type": "string"
             }
@@ -26805,6 +27455,37 @@
         ]
       }
     },
+    "/api/scopes/pending": {
+      "get": {
+        "operationId": "scopes-pending",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopesPendingOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "各项目与工作空间的待处理角标计数汇总（范围切换器与「其他范围还有 N 项」用，R-510）",
+        "tags": [
+          "spaces"
+        ]
+      }
+    },
     "/api/secrets": {
       "get": {
         "operationId": "list-secrets",
@@ -27224,6 +27905,30 @@
             "schema": {
               "description": "为 true 时只列后台任务（桌面应用自己发起的，如 Codex 项目建议）；默认不含它们（R-179）",
               "type": "boolean"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -27836,6 +28541,32 @@
     "/api/share-comments": {
       "get": {
         "operationId": "list-share-comments",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -27858,7 +28589,7 @@
             "description": "Error"
           }
         },
-        "summary": "待收的访客留言（全部分享）",
+        "summary": "待收的访客留言（支持按项目 / 工作空间过滤，R-510）",
         "tags": [
           "shares"
         ]
@@ -28556,6 +29287,32 @@
     "/api/shares": {
       "get": {
         "operationId": "list-shares",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -28578,7 +29335,7 @@
             "description": "Error"
           }
         },
-        "summary": "分享列表",
+        "summary": "分享列表（支持按项目 / 工作空间过滤，R-510）",
         "tags": [
           "shares"
         ]
@@ -29083,6 +29840,266 @@
         ]
       }
     },
+    "/api/spaces": {
+      "get": {
+        "operationId": "list-spaces",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "列出全部工作空间及其包含的项目（R-510）",
+        "tags": [
+          "spaces"
+        ]
+      },
+      "post": {
+        "operationId": "create-space",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceCreateInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Space"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "新建工作空间（R-510）",
+        "tags": [
+          "spaces"
+        ]
+      }
+    },
+    "/api/spaces/{id}": {
+      "delete": {
+        "operationId": "delete-space",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "删除工作空间（不影响项目本身，R-510）",
+        "tags": [
+          "spaces"
+        ]
+      },
+      "put": {
+        "operationId": "update-space",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceUpdateInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Space"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "更新工作空间名称、说明或成员项目（R-510）",
+        "tags": [
+          "spaces"
+        ]
+      }
+    },
+    "/api/spaces/{id}/projects": {
+      "post": {
+        "operationId": "add-space-project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceAddProjectInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Space"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "向工作空间添加项目（R-510）",
+        "tags": [
+          "spaces"
+        ]
+      }
+    },
+    "/api/spaces/{id}/projects/{project_id}": {
+      "delete": {
+        "operationId": "remove-space-project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Space"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "从工作空间移除项目（R-510）",
+        "tags": [
+          "spaces"
+        ]
+      }
+    },
     "/api/status-changes": {
       "get": {
         "operationId": "list-status-changes",
@@ -29394,6 +30411,26 @@
             }
           },
           {
+            "description": "按多个项目 ID 筛选（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "按多个项目 ID 筛选（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按工作空间 ID 筛选（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "按工作空间 ID 筛选（R-510）",
+              "type": "string"
+            }
+          },
+          {
             "description": "按身份筛选（__none__ 表示无身份）",
             "explode": false,
             "in": "query",
@@ -29560,6 +30597,26 @@
             "name": "project_id",
             "schema": {
               "description": "按项目 ID 筛选（__none__ 表示未归属项目）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按多个项目 ID 筛选（逗号分隔，R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "description": "按多个项目 ID 筛选（逗号分隔，R-510）",
+              "type": "string"
+            }
+          },
+          {
+            "description": "按工作空间 ID 筛选（R-510）",
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "description": "按工作空间 ID 筛选（R-510）",
               "type": "string"
             }
           },

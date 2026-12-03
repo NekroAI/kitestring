@@ -39,6 +39,8 @@ type CommsPeer struct {
 type CommsMsg struct {
 	Code             string     `json:"code" doc:"消息编号（D-x）；广播是第一行的编号"`
 	Codes            []string   `json:"codes" doc:"广播拆出的各行编号"`
+	ProjectID        string     `json:"project_id,omitempty"`
+	ProjectName      string     `json:"project_name,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 	System           bool       `json:"system" doc:"纸鸢自动发的订阅 / 状态提醒（没有发送方）"`
 	SystemLabel      string     `json:"system_label,omitempty" doc:"纸鸢提醒的类别，如「交验收」「用户改需求状态」"`
@@ -56,6 +58,8 @@ type CommsMsg struct {
 // CommsSession 是左栏的一个会话：在线会话列表的一项，加今天收发几条、有几条待送达。
 type CommsSession struct {
 	RosterEntry
+	ProjectID    string     `json:"project_id,omitempty"`
+	ProjectName  string     `json:"project_name,omitempty"`
 	In           int        `json:"in" doc:"今天收到的会话消息（不含纸鸢提醒）"`
 	Out          int        `json:"out" doc:"今天发出的会话消息（一次广播算一条）"`
 	Waiting      int        `json:"waiting" doc:"发给该会话、待送达的消息数（不含攒着的只告知）"`
@@ -225,17 +229,33 @@ func quoteEnd(s string) int {
 	return -1
 }
 
-// commsBuilder 把消息行拼成通讯页的条目，会话、子任务名、回复编号都按需查一次。
+// commsBuilder 把消息行拼成通讯页的条目，会话、子任务名、回复编号与项目名都按需查一次。
 type commsBuilder struct {
 	h        *Hub
 	at       time.Time
 	sessions map[string]*store.Session
 	agents   map[string]string
 	replies  map[string]string
+	projects map[string]string
 }
 
 func (h *Hub) newCommsBuilder() *commsBuilder {
-	return &commsBuilder{h: h, at: time.Now(), sessions: map[string]*store.Session{}, agents: map[string]string{}, replies: map[string]string{}}
+	return &commsBuilder{h: h, at: time.Now(), sessions: map[string]*store.Session{}, agents: map[string]string{}, replies: map[string]string{}, projects: map[string]string{}}
+}
+
+func (b *commsBuilder) projectName(ctx context.Context, pid string) string {
+	if pid == "" {
+		return ""
+	}
+	if name, ok := b.projects[pid]; ok {
+		return name
+	}
+	if p, err := b.h.store.GetProject(ctx, pid); err == nil {
+		b.projects[pid] = p.Name
+		return p.Name
+	}
+	b.projects[pid] = ""
+	return ""
 }
 
 func (b *commsBuilder) session(ctx context.Context, key string) *store.Session {
@@ -323,7 +343,7 @@ func (b *commsBuilder) build(ctx context.Context, list []store.Decision) []Comms
 }
 
 func (b *commsBuilder) msg(ctx context.Context, d store.Decision) CommsMsg {
-	m := CommsMsg{Code: d.Code, Codes: []string{d.Code}, CreatedAt: d.CreatedAt, Broadcast: d.BroadcastID != "", FYI: d.FYI,
+	m := CommsMsg{Code: d.Code, Codes: []string{d.Code}, ProjectID: d.ProjectID, ProjectName: b.projectName(ctx, d.ProjectID), CreatedAt: d.CreatedAt, Broadcast: d.BroadcastID != "", FYI: d.FYI,
 		Requirement: d.RequirementCode, RequirementTitle: d.RequirementTitle, ReplyTo: b.replies[d.ReplyTo], Full: d.Answer,
 		Recipients: []Delivery{b.delivery(ctx, d)}}
 	if d.AssignedBy == "" {
@@ -383,21 +403,83 @@ func (b *commsBuilder) buildGroup(ctx context.Context, d store.Decision) (CommsM
 	return built[0], ids, nil
 }
 
+// computeCommsPending 汇总各项目里用户能处理的卡住消息数（R-478 / R-510）。
+func (h *Hub) computeCommsPending(ctx context.Context, pids []string) (int, []commsPendingProj, error) {
+	unsent, err := h.store.UnsentTellsIn(ctx, pids, 1000)
+	if err != nil {
+		return 0, nil, err
+	}
+	byProj, order := map[string][]store.Decision{}, []string{}
+	for _, d := range unsent {
+		if _, ok := byProj[d.ProjectID]; !ok {
+			order = append(order, d.ProjectID)
+		}
+		byProj[d.ProjectID] = append(byProj[d.ProjectID], d)
+	}
+	b := h.newCommsBuilder()
+	total := 0
+	projs := []commsPendingProj{}
+	for _, pid := range order {
+		n := 0
+		for _, m := range b.build(ctx, byProj[pid]) {
+			for _, r := range m.Recipients {
+				if r.Status == PendingWakeSt && !r.Held && r.Stuck {
+					n++
+					break
+				}
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		total += n
+		projs = append(projs, commsPendingProj{ProjectID: pid, Name: byProj[pid][0].ProjectName, Count: n})
+	}
+	sort.SliceStable(projs, func(i, j int) bool { return projs[i].Count > projs[j].Count })
+	return total, projs, nil
+}
+
 func (h *Hub) registerCommsWeb(api huma.API) {
 	tag := []string{"comms"}
 	huma.Register(api, huma.Operation{OperationID: "get-comms", Method: http.MethodGet, Path: "/api/comms", Tags: tag,
 		Summary:     "通讯页（R-249）：项目里的在线会话、会话之间的消息与广播、送达状态（只读）",
 		Description: "messages 是 [since, until) 之间的消息，新的在前，含纸鸢自动发的提醒（system = true）；一次广播合成一条，recipients 逐个列送达状态。waiting 是待送达的消息（不论多久），offline 是发给已结束 / 失联会话、无法送达的消息。sessions 带今天（day_start 起）收发几条。"},
 		func(ctx context.Context, in *struct {
-			ProjectID string `query:"project_id" required:"true"`
-			Since     string `query:"since" doc:"开始时间（RFC3339），不填为 24 小时前"`
-			Until     string `query:"until" doc:"结束时间（RFC3339），不填为现在"`
-			DayStart  string `query:"day_start" doc:"今天从几点算（浏览器本地零点，RFC3339），不填为 24 小时前"`
-			Ended     bool   `query:"ended" doc:"左栏也列已结束的会话（最近 50 个）"`
+			ProjectID  string `query:"project_id" doc:"单个项目 ID；与 project_ids / space_id 均不传时返回全部项目"`
+			ProjectIDs string `query:"project_ids" doc:"多个项目 ID（逗号分隔），用于多项目合并查看（R-510）"`
+			SpaceID    string `query:"space_id" doc:"工作空间 ID，合并查看该工作空间内全部项目（R-510）"`
+			Since      string `query:"since" doc:"开始时间（RFC3339），不填为 24 小时前"`
+			Until      string `query:"until" doc:"结束时间（RFC3339），不填为现在"`
+			DayStart   string `query:"day_start" doc:"今天从几点算（浏览器本地零点，RFC3339），不填为 24 小时前"`
+			Ended      bool   `query:"ended" doc:"左栏也列已结束的会话（最近 50 个）"`
 		}) (*commsOut, error) {
-			p, err := h.store.GetProject(ctx, in.ProjectID)
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
 			if err != nil {
-				return nil, apiErr(err)
+				return nil, err
+			}
+			out := &commsOut{}
+			out.Body.Sessions = []CommsSession{}
+			out.Body.Messages = []CommsMsg{}
+			out.Body.Relays = []CommsRelay{}
+			out.Body.Waiting = []CommsMsg{}
+			out.Body.Held = []CommsMsg{}
+			out.Body.Offline = []CommsMsg{}
+			b := h.newCommsBuilder()
+			if allProjs, err := h.store.ListProjects(ctx); err == nil {
+				for _, proj := range allProjs {
+					b.projects[proj.ID] = proj.Name
+				}
+			}
+			if restricted && len(pids) == 1 {
+				p, err := h.store.GetProject(ctx, pids[0])
+				if err != nil {
+					return nil, apiErr(err)
+				}
+				out.Body.ProjectID, out.Body.ProjectName = p.ID, p.Name
+				b.projects[p.ID] = p.Name
+			}
+			if restricted && len(pids) == 0 {
+				return out, nil
 			}
 			now := time.Now()
 			parse := func(s string, def time.Time) (time.Time, error) {
@@ -422,32 +504,28 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			out := &commsOut{}
-			out.Body.ProjectID, out.Body.ProjectName = p.ID, p.Name
-			b := h.newCommsBuilder()
 
-			rows, err := h.store.ProjectTells(ctx, p.ID, since, until, commsLimit)
+			rows, err := h.store.ProjectTellsIn(ctx, pids, since, until, commsLimit)
 			if err != nil {
 				return nil, err
 			}
 			out.Body.Truncated = len(rows) >= commsLimit
 			out.Body.Messages = b.build(ctx, rows)
 
-			relayRows, err := h.store.ProjectRelays(ctx, p.ID, since, until, 200)
+			relayRows, err := h.store.ProjectRelaysIn(ctx, pids, since, until, 200)
 			if err != nil {
 				return nil, err
 			}
-			authRows, err := h.store.ProjectRelayAuths(ctx, p.ID, since, until, 200)
+			authRows, err := h.store.ProjectRelayAuthsIn(ctx, pids, since, until, 200)
 			if err != nil {
 				return nil, err
 			}
 			out.Body.Relays = b.buildRelaysWithDirectives(ctx, relayRows, authRows)
 
-			unsent, err := h.store.UnsentTells(ctx, p.ID, 500)
+			unsent, err := h.store.UnsentTellsIn(ctx, pids, 500)
 			if err != nil {
 				return nil, err
 			}
-			out.Body.Waiting, out.Body.Held, out.Body.Offline = []CommsMsg{}, []CommsMsg{}, []CommsMsg{}
 			waitingTo, heldTo := map[string][]time.Time{}, map[string]int{}
 			for _, m := range b.build(ctx, unsent) {
 				var w, h, off bool
@@ -478,7 +556,7 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 			// 今天的收发：不含纸鸢提醒；一次广播对发送方算一条、对每个收件人各算一条
 			todayRows := rows
 			if day.Before(since) || (!until.IsZero() && until.Before(now)) {
-				if todayRows, err = h.store.ProjectTells(ctx, p.ID, day, time.Time{}, commsLimit); err != nil {
+				if todayRows, err = h.store.ProjectTellsIn(ctx, pids, day, time.Time{}, commsLimit); err != nil {
 					return nil, err
 				}
 			}
@@ -504,13 +582,12 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 				out.Body.Today++
 			}
 
-			list, _, err := h.store.SessionRoster(ctx, p.ID, in.Ended, map[bool]int{true: rosterLimit}[in.Ended])
+			list, _, err := h.store.SessionRosterIn(ctx, pids, in.Ended, map[bool]int{true: rosterLimit}[in.Ended])
 			if err != nil {
 				return nil, err
 			}
-			out.Body.Sessions = []CommsSession{}
 			for _, x := range list {
-				e := CommsSession{RosterEntry: h.toRosterEntry(x, "", b.at, len(waitingTo[x.Key])), In: in1[x.Key], Out: out1[x.Key], Held: heldTo[x.Key]}
+				e := CommsSession{RosterEntry: h.toRosterEntry(x, "", b.at, len(waitingTo[x.Key])), ProjectID: x.ProjectID, ProjectName: b.projectName(ctx, x.ProjectID), In: in1[x.Key], Out: out1[x.Key], Held: heldTo[x.Key]}
 				if ts := waitingTo[x.Key]; len(ts) > 0 {
 					e.Waiting = len(ts)
 					sort.Slice(ts, func(i, j int) bool { return ts[i].Before(ts[j]) })
@@ -526,40 +603,27 @@ func (h *Hub) registerCommsWeb(api huma.API) {
 		})
 
 	huma.Register(api, huma.Operation{OperationID: "get-comms-pending", Method: http.MethodGet, Path: "/api/comms/pending", Tags: tag,
-		Summary: "所有项目里用户能处理的卡住消息数（R-478，导航「通讯」旁的数字）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288）"},
-		func(ctx context.Context, _ *struct{}) (*commsPendingOut, error) {
-			unsent, err := h.store.UnsentTells(ctx, "", 1000)
+		Summary: "用户能处理的卡住消息数（R-478，支持按项目 / 工作空间过滤，R-510）：常驻身份收不到别人发的要动手的消息超过 30 分钟、且空闲没待命或已停下 / 下线；只是排队等对方接收的、系统通知、只告知、发给已结束会话的都不算。projects 按项目分开（R-288）"},
+		func(ctx context.Context, in *struct {
+			ProjectID  string `query:"project_id"`
+			ProjectIDs string `query:"project_ids"`
+			SpaceID    string `query:"space_id"`
+		}) (*commsPendingOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
 			if err != nil {
 				return nil, err
 			}
 			out := &commsPendingOut{}
 			out.Body.Projects = []commsPendingProj{}
-			// 一次广播的各行同属一个项目，按项目分开再拼条目，条数和各项目通讯页置顶的「待送达」一致
-			byProj, order := map[string][]store.Decision{}, []string{} // order：按最近一条消息排（unsent 新的在前）
-			for _, d := range unsent {
-				if _, ok := byProj[d.ProjectID]; !ok {
-					order = append(order, d.ProjectID)
-				}
-				byProj[d.ProjectID] = append(byProj[d.ProjectID], d)
+			if restricted && len(pids) == 0 {
+				return out, nil
 			}
-			b := h.newCommsBuilder()
-			for _, pid := range order {
-				n := 0
-				for _, m := range b.build(ctx, byProj[pid]) {
-					for _, r := range m.Recipients {
-						if r.Status == PendingWakeSt && !r.Held && r.Stuck {
-							n++
-							break
-						}
-					}
-				}
-				if n == 0 {
-					continue
-				}
-				out.Body.Count += n
-				out.Body.Projects = append(out.Body.Projects, commsPendingProj{ProjectID: pid, Name: byProj[pid][0].ProjectName, Count: n})
+			count, projs, err := h.computeCommsPending(ctx, pids)
+			if err != nil {
+				return nil, err
 			}
-			sort.SliceStable(out.Body.Projects, func(i, j int) bool { return out.Body.Projects[i].Count > out.Body.Projects[j].Count })
+			out.Body.Count = count
+			out.Body.Projects = projs
 			return out, nil
 		})
 

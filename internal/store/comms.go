@@ -10,8 +10,25 @@ import (
 
 // ProjectTells 列出项目里 [since, until) 之间的团队消息，新的在前；until 为零值表示到现在。
 func (s *Store) ProjectTells(ctx context.Context, projectID string, since, until time.Time, limit int) ([]Decision, error) {
-	q := decSelect + ` WHERE x.project_id = ? AND x.kind = ? AND x.created_at >= ?`
-	args := []any{projectID, KindTell, ts(since)}
+	if projectID == "" {
+		return s.ProjectTellsIn(ctx, nil, since, until, limit)
+	}
+	return s.ProjectTellsIn(ctx, []string{projectID}, since, until, limit)
+}
+
+// ProjectTellsIn 列出指定多个项目（空切片 = 全部项目）在 [since, until) 之间的团队消息，新的在前（R-510）。
+func (s *Store) ProjectTellsIn(ctx context.Context, projectIDs []string, since, until time.Time, limit int) ([]Decision, error) {
+	q := decSelect + ` WHERE x.kind = ? AND x.created_at >= ?`
+	args := []any{KindTell, ts(since)}
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
+		q += ` AND x.project_id = ?`
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` AND x.project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
+	}
 	if !until.IsZero() {
 		q += ` AND x.created_at < ?`
 		args = append(args, ts(until))
@@ -24,11 +41,24 @@ func (s *Store) ProjectTells(ctx context.Context, projectID string, since, until
 // UnsentTells 列出还没送达、也没关闭的团队消息（新的在前）；projectID 为空时列所有项目。
 // 是「待送达」还是「无法送达」由调用方按收件会话的记录推。
 func (s *Store) UnsentTells(ctx context.Context, projectID string, limit int) ([]Decision, error) {
+	if projectID == "" {
+		return s.UnsentTellsIn(ctx, nil, limit)
+	}
+	return s.UnsentTellsIn(ctx, []string{projectID}, limit)
+}
+
+// UnsentTellsIn 列出指定多个项目（空切片 = 全部项目）尚未送达且未关闭的团队消息（R-510）。
+func (s *Store) UnsentTellsIn(ctx context.Context, projectIDs []string, limit int) ([]Decision, error) {
 	q := decSelect + ` WHERE x.kind = ? AND x.status NOT IN (?, ?)`
 	args := []any{KindTell, DecDelivered, DecClosed}
-	if projectID != "" {
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
 		q += ` AND x.project_id = ?`
-		args = append(args, projectID)
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` AND x.project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	q += ` ORDER BY x.seq DESC LIMIT ?`
 	args = append(args, limit)

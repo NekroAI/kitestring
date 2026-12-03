@@ -712,8 +712,25 @@ func (s *Store) ResolveRelayTarget(ctx context.Context, sessionKey string) (stri
 
 // ProjectRelays 列出项目在 [since, until) 之间的定向交接单（新的在前），供通讯页时间线展示。
 func (s *Store) ProjectRelays(ctx context.Context, projectID string, since, until time.Time, limit int) ([]RelayHandoff, error) {
-	q := `SELECT ` + relayCols + ` FROM relay_handoffs WHERE project_id = ? AND created_at >= ?`
-	args := []any{projectID, ts(since.UTC())}
+	if projectID == "" {
+		return s.ProjectRelaysIn(ctx, nil, since, until, limit)
+	}
+	return s.ProjectRelaysIn(ctx, []string{projectID}, since, until, limit)
+}
+
+// ProjectRelaysIn 列出指定多个项目（空切片 = 全部项目）在 [since, until) 之间的定向交接单（R-510）。
+func (s *Store) ProjectRelaysIn(ctx context.Context, projectIDs []string, since, until time.Time, limit int) ([]RelayHandoff, error) {
+	q := `SELECT ` + relayCols + ` FROM relay_handoffs WHERE created_at >= ?`
+	args := []any{ts(since.UTC())}
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
+		q += ` AND project_id = ?`
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` AND project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
+	}
 	if !until.IsZero() {
 		q += ` AND created_at < ?`
 		args = append(args, ts(until.UTC()))
@@ -1187,8 +1204,25 @@ func (s *Store) ActiveRelayAuthsForSession(ctx context.Context, targetSession st
 
 // ProjectRelayAuths 列出项目在 [since, until) 之间的换班/交接/停下统一指令记录（新的在前），供通讯页时间线展示（R-438 / R-244）。
 func (s *Store) ProjectRelayAuths(ctx context.Context, projectID string, since, until time.Time, limit int) ([]RelayAuth, error) {
-	q := `SELECT ` + relayAuthCols + ` FROM relay_auths WHERE project_id = ? AND created_at >= ?`
-	args := []any{projectID, ts(since.UTC())}
+	if projectID == "" {
+		return s.ProjectRelayAuthsIn(ctx, nil, since, until, limit)
+	}
+	return s.ProjectRelayAuthsIn(ctx, []string{projectID}, since, until, limit)
+}
+
+// ProjectRelayAuthsIn 列出指定多个项目（空切片 = 全部项目）在 [since, until) 之间的换班/交接/停下统一指令记录（R-510）。
+func (s *Store) ProjectRelayAuthsIn(ctx context.Context, projectIDs []string, since, until time.Time, limit int) ([]RelayAuth, error) {
+	q := `SELECT ` + relayAuthCols + ` FROM relay_auths WHERE created_at >= ?`
+	args := []any{ts(since.UTC())}
+	pids := cleanIDs(projectIDs)
+	if len(pids) == 1 {
+		q += ` AND project_id = ?`
+		args = append(args, pids[0])
+	} else if len(pids) > 1 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` AND project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
+	}
 	if !until.IsZero() {
 		q += ` AND created_at < ?`
 		args = append(args, ts(until.UTC()))

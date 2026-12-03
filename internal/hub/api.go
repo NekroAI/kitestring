@@ -39,6 +39,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerShareComments(webAPI)
 	h.registerSecretsWeb(webAPI) // 凭据（R-295）：只挂网页登录与设备两组路由，访客路由没有
 	h.registerWeb(webAPI)
+	h.registerSpacesWeb(webAPI)
 	h.registerReview(webAPI)
 	h.registerRelease(webAPI)
 	h.registerGrantWeb(webAPI)
@@ -157,6 +158,7 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerShareWeb(api)
 	h.registerShareComments(api)
 	h.registerWeb(api)
+	h.registerSpacesWeb(api)
 	h.registerReview(api)
 	h.registerRelease(api)
 	h.registerGrantWeb(api)
@@ -420,6 +422,8 @@ type projectIn struct {
 		AutoDispatch *bool `json:"auto_dispatch,omitempty"`
 		// Hidden：在项目列表里隐藏；不传表示不修改
 		Hidden *bool `json:"hidden,omitempty"`
+		// Pinned：在范围切换器里置顶（R-510）；不传表示不修改
+		Pinned *bool `json:"pinned,omitempty"`
 		// AgentRelease：允许 主调度 / 主助理 把草稿放行为待开始（R-166）；不传表示不修改
 		AgentRelease *bool `json:"agent_release,omitempty"`
 		// CommitOnAccept：验收通过后提示 主调度 提交属于该需求的改动（不推送）（R-192）；不传表示不修改
@@ -628,13 +632,35 @@ func (h *Hub) registerWeb(api huma.API) {
 	// 实例墙
 	huma.Register(api, huma.Operation{OperationID: "list-sessions", Method: http.MethodGet, Path: "/api/sessions", Tags: tag("sessions")},
 		func(ctx context.Context, in *struct {
-			Background bool `query:"background" doc:"为 true 时只列后台任务（桌面应用自己发起的，如 Codex 项目建议）；默认不含它们（R-179）"`
+			Background bool   `query:"background" doc:"为 true 时只列后台任务（桌面应用自己发起的，如 Codex 项目建议）；默认不含它们（R-179）"`
+			ProjectID  string `query:"project_id"`
+			ProjectIDs string `query:"project_ids"`
+			SpaceID    string `query:"space_id"`
 		}) (*sessionsOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			if err != nil {
+				return nil, err
+			}
 			out := &sessionsOut{}
 			out.Body.Rev = h.broker.Rev()
-			var err error
-			if out.Body.Sessions, err = h.store.ListSessions(ctx, recentWindow, in.Background); err != nil {
-				return nil, err
+			if restricted && len(pids) == 0 {
+				out.Body.Sessions = []store.Session{}
+			} else {
+				list, err := h.store.ListSessions(ctx, recentWindow, in.Background)
+				if err != nil {
+					return nil, err
+				}
+				if restricted {
+					allow := toIDSet(pids)
+					filtered := make([]store.Session, 0, len(list))
+					for _, x := range list {
+						if allow[x.ProjectID] {
+							filtered = append(filtered, x)
+						}
+					}
+					list = filtered
+				}
+				out.Body.Sessions = list
 			}
 			out.Body.Devices, err = h.store.ListDevices(ctx)
 			return out, err
@@ -741,7 +767,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			if err != nil {
 				return nil, apiErr(err)
 			}
-			auto, hidden, release, commit := cur.AutoDispatch, cur.Hidden, cur.AgentRelease, cur.CommitOnAccept
+			auto, hidden, pinned, release, commit := cur.AutoDispatch, cur.Hidden, cur.Pinned, cur.AgentRelease, cur.CommitOnAccept
 			if in.Body.CommitOnAccept != nil {
 				commit = *in.Body.CommitOnAccept
 			}
@@ -797,7 +823,10 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.Hidden != nil {
 				hidden = *in.Body.Hidden
 			}
-			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax})
+			if in.Body.Pinned != nil {
+				pinned = *in.Body.Pinned
+			}
+			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, Pinned: pinned, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax})
 			if err != nil {
 				return nil, apiErr(err)
 			}
@@ -822,6 +851,19 @@ func (h *Hub) registerWeb(api huma.API) {
 				}
 			}
 			h.broker.publish("projects", "sessions", "requirements")
+			return ok(), nil
+		})
+	huma.Register(api, huma.Operation{OperationID: "pin-project", Method: http.MethodPost, Path: "/api/projects/{id}/pin", Tags: tag("projects"), Summary: "置顶或取消置顶项目（R-510）"},
+		func(ctx context.Context, in *struct {
+			ID   string `path:"id"`
+			Body struct {
+				Pinned bool `json:"pinned"`
+			}
+		}) (*okBody, error) {
+			if err := h.store.SetProjectPinned(ctx, in.ID, in.Body.Pinned); err != nil {
+				return nil, apiErr(err)
+			}
+			h.broker.publish("projects")
 			return ok(), nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "merge-project", Method: http.MethodPost, Path: "/api/projects/{id}/merge", Tags: tag("projects"), Summary: "把项目并入另一个项目"},
@@ -1005,12 +1047,36 @@ func (h *Hub) registerWeb(api huma.API) {
 	// 决策收件箱
 	huma.Register(api, huma.Operation{OperationID: "list-decisions", Method: http.MethodGet, Path: "/api/decisions", Tags: tag("decisions")},
 		func(ctx context.Context, in *struct {
-			Status []string `query:"status" enum:"pending,answered,delivered,closed"`
+			Status     []string `query:"status" enum:"pending,answered,delivered,closed"`
+			ProjectID  string   `query:"project_id"`
+			ProjectIDs string   `query:"project_ids"`
+			SpaceID    string   `query:"space_id"`
 		}) (*decisionsOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			if err != nil {
+				return nil, err
+			}
 			out := &decisionsOut{}
-			var err error
-			out.Body.Decisions, err = h.store.ListDecisions(ctx, in.Status, 500)
-			return out, err
+			if restricted && len(pids) == 0 {
+				out.Body.Decisions = []store.Decision{}
+				return out, nil
+			}
+			list, err := h.store.ListDecisions(ctx, in.Status, 500)
+			if err != nil {
+				return nil, err
+			}
+			if restricted {
+				allow := toIDSet(pids)
+				filtered := make([]store.Decision, 0, len(list))
+				for _, x := range list {
+					if allow[x.ProjectID] {
+						filtered = append(filtered, x)
+					}
+				}
+				list = filtered
+			}
+			out.Body.Decisions = list
+			return out, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "get-decision", Method: http.MethodGet, Path: "/api/decisions/{ref}", Tags: tag("decisions"), Summary: "查询单条决策详情（不受最近 500 条列表上限限制，R-432）"},
 		func(ctx context.Context, in *refPath) (*decisionOut, error) {
@@ -1132,13 +1198,22 @@ func (h *Hub) registerWeb(api huma.API) {
 	// 需求看板
 	huma.Register(api, huma.Operation{OperationID: "list-requirements", Method: http.MethodGet, Path: "/api/requirements", Tags: tag("requirements")},
 		func(ctx context.Context, in *struct {
-			ProjectID string   `query:"project_id"`
-			Status    []string `query:"status"`
+			ProjectID  string   `query:"project_id"`
+			ProjectIDs string   `query:"project_ids"`
+			SpaceID    string   `query:"space_id"`
+			Status     []string `query:"status"`
 		}) (*reqsOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			if err != nil {
+				return nil, err
+			}
 			out := &reqsOut{}
-			var err error
-			out.Body.Requirements, err = h.store.ListRequirements(ctx, in.ProjectID, in.Status)
 			out.Body.Statuses = store.ReqStatuses
+			if restricted && len(pids) == 0 {
+				out.Body.Requirements = []store.Requirement{}
+				return out, nil
+			}
+			out.Body.Requirements, err = h.store.ListRequirementsIn(ctx, pids, in.Status)
 			return out, err
 		})
 	huma.Register(api, huma.Operation{OperationID: "create-requirement", Method: http.MethodPost, Path: "/api/requirements", Tags: tag("requirements")},
