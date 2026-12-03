@@ -11,6 +11,8 @@ import { Tip } from '../ui/base'
 import { useWorkbench } from './inbox'
 import { useTodo } from './desk'
 import { useHistoryLog, usePanelParams } from './nav'
+import { useTabDrag } from './tabDrag'
+import { useSwitchTab, useTabHistory } from './tabHistory'
 import { AwayBar } from './brief'
 import { planState, PlanPanel } from './plans'
 import { ApprovalPanel } from './approval'
@@ -208,6 +210,9 @@ function DevicesTip() {
 
 // 手机底部导航（R-510，D-7455）：悬浮玻璃胶囊，工作台、需求、通讯、分享常驻，最后一格「更多」（独立页 /…/more）。
 // 选中项下面是一块滑块，换页时弹簧位移；胶囊上方一段底色渐隐，内容滑到栏下时不被硬切。
+// 按住横拖切换（R-531，app/tabDrag.ts）：滑块跟手，松手吸附到最近一格；轻点时滑块先过去，不等新页面画完。
+// 各格平级（R-532，app/tabHistory.ts）：切换不压历史栈，左滑 / 返回只在当前这一格里后退；切换不播整页的视图过渡，内容直接换上（原生标签栏的做法），
+// 整页过渡在慢机上会把画面冻住到新页面画完，滑块也跟着停住。
 // 工作台旁是朱砂数字（待处理）；通讯、分享、更多（资源库待审）旁是藤黄小点，语义同侧栏。
 function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }) {
   const sc = useScope()
@@ -226,6 +231,9 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
     { key: 'more', to: sc.to('more'), label: t.nav.more, icon: MoreHorizontal, active: sc.section === 'more' || sc.section === null || rest.some((n) => n.page === sc.section), n: 0, dot: !!moreTip, tip: moreTip || undefined },
   ]
   const at = cells.findIndex((c) => c.active)
+  const switchTab = useSwitchTab()
+  const drag = useTabDrag({ count: cells.length, at, onPick: (i) => switchTab(cells[i].to) })
+  const lit = drag.over ?? drag.shown
   return (
     <>
       {/* 渐隐照搬 nekro-nxt 的做法：胶囊下半段近乎不透明，往上淡到透明，文字滑到栏下不和标签叠在一起 */}
@@ -235,26 +243,36 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
         className="pointer-events-none fixed inset-x-0 bottom-0 z-20 h-[calc(var(--chrome-bottom)+40px)] pc:hidden"
         style={{ background: 'linear-gradient(to top, color-mix(in srgb, var(--bg) 88%, transparent) var(--nav-gap), color-mix(in srgb, var(--bg) 50%, transparent) calc(var(--nav-gap) + 36px), transparent)' }}
       />
-      <nav aria-label={t.nav.scoped} data-tabbar="" className="glass fixed right-[calc(12px+var(--safe-r))] bottom-(--nav-gap) left-[calc(12px+var(--safe-l))] z-30 h-(--nav-h) rounded-full shadow-sh3 pc:hidden">
-        <div className="relative mx-auto grid h-full max-w-md grid-cols-5 p-1">
-          {at >= 0 && (
+      <nav aria-label={t.nav.scoped} data-tabbar="" className="glass fixed right-[calc(12px+var(--safe-r))] bottom-(--nav-gap) left-[calc(12px+var(--safe-l))] z-30 h-(--nav-h) touch-none rounded-full shadow-sh3 select-none pc:hidden">
+        <div ref={drag.bar} {...drag.handlers} className="group/tabs relative mx-auto grid h-full max-w-md grid-cols-5 p-1">
+          {drag.shown >= 0 && (
             <span
+              ref={drag.knob}
               aria-hidden
-              className="absolute inset-y-1 left-1 w-[calc((100%-8px)/5)] rounded-full bg-reply-soft transition-transform duration-(--dur-3) ease-(--spring) dark:bg-surface-3 dark:shadow-[var(--hl)]"
-              style={{ transform: `translateX(${at * 100}%)` }}
+              className="absolute inset-y-1 left-1 w-[calc((100%-8px)/5)] rounded-full bg-reply-soft will-change-transform data-[ready]:transition-transform data-[ready]:duration-(--dur-3) data-[ready]:ease-(--spring) data-[follow]:!transition-none dark:bg-surface-3 dark:shadow-[var(--hl)]"
             />
           )}
-          {cells.map((c) => (
+          {cells.map((c, i) => (
             <Link
               key={c.key}
               to={c.to}
-              viewTransition
+              data-tab={i}
+              draggable={false}
+              onClick={(e) => {
+                // 底部导航切换不压历史栈（R-532）；带修饰键时照旧交给浏览器（新标签页打开等）
+                if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                e.preventDefault()
+                switchTab(c.to) // 点的是自己这一格：回到这一格的首页
+              }}
               aria-current={c.active ? 'page' : undefined}
               aria-label={c.tip ? `${c.label}${t.common.sep}${c.tip}` : c.label}
-              className={cx('relative z-[1] flex flex-col items-center justify-center gap-0.5 rounded-full text-[11px] font-medium transition-[color,transform] duration-(--dur-1) active:scale-95', c.active ? 'text-seal dark:text-accent' : 'text-fg-3')}
+              className={cx(
+                'relative z-[1] flex flex-col items-center justify-center gap-0.5 rounded-full text-[11px] font-medium transition-[color,transform] duration-(--dur-1) active:scale-95 group-data-[dragging]/tabs:active:scale-100',
+                i === lit ? 'text-seal dark:text-accent' : 'text-fg-3',
+              )}
             >
-              <span className="relative">
-                <c.icon className="size-[22px]" strokeWidth={c.active ? 2 : 1.8} />
+              <span key={i === drag.shown ? 'on' : 'off'} className={cx('relative', i === drag.shown && drag.over === null && 'tab-pop')}>
+                <c.icon className="size-[22px]" strokeWidth={i === lit ? 2 : 1.8} />
                 {c.n > 0 && (
                   <span className="absolute -top-1.5 -right-2.5">
                     <Count n={c.n} />
@@ -369,6 +387,7 @@ function ShellBody() {
         : ((sp?.spaces ?? []).find((x) => x.space_id === cur.id)?.assets_pending ?? 0)
   const counts: Counts = { todo, unsent, guests: wb.guests.filter((g) => sc.inScope(g.project_id)).length, assets }
   useHistoryLog() // 手机全屏详情页的返回要知道上一条历史记录（R-510）
+  useTabHistory() // 底部导航各格平级：切换不压栈，返回只在当前这一格里后退（R-532）
   const { session, req, plan, ask, dec, close } = usePanelParams()
   // 在等你的计划（待批准、待阶段验收）一律在审批抽屉里处理（R-177）：?plan= 打开它时落到审批抽屉
   const plans = usePlans()

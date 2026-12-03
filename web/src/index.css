@@ -665,6 +665,15 @@ html[data-keyboard] [data-kb='top'] {
     user-select: none;
   }
 }
+/* 底部导航（R-531）：选中的那一格图标轻轻弹一下；拖动经过的格子只变色，松手落定后才弹 */
+@keyframes ks-tab-pop {
+  40% {
+    transform: scale(1.14);
+  }
+}
+.tab-pop {
+  animation: ks-tab-pop 0.42s var(--ease) both;
+}
 /* 列表项首次出现时的轻微淡入（不做离场动画，避免切换时闪烁） */
 @keyframes ks-rise {
   from {
