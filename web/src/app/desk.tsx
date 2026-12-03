@@ -1,25 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { Plan, Session } from '../api/client'
-import { useDecisions, usePlans, useRequirements } from '../api/queries'
+import { usePlans } from '../api/queries'
 import { buildAsks, useStaying, type Ask } from './asks'
 import { t } from '../i18n'
-import type { Scene } from '../i18n/zh'
 import { cx, loadPref, relTime, savePref } from '../lib/util'
 import { Skeleton, Tip } from '../ui/base'
-import { GroupCard, GroupHead } from '../ui/group'
 import { useSettled } from '../ui/motion'
 import { spring } from '../ui/gesture'
 import { displayState } from '../ui/marks'
 import { Linkify, PlanGlyph, shortTitle, useOpenRef } from '../ui/refmark'
 import type { ProjectGroup, useWorkbench } from './inbox'
 import { useOpenPlan } from './nav'
-import { needsApproval, passedWith, planState, StageRail } from './plans'
+import { needsApproval, planState, StageRail } from './plans'
 import { useRecent } from './recent'
 import { RecentFilter, showRecentFilter, useRecentMine } from './recentFilter'
 import { OfflineSeat, offlineSeats, Team } from './team'
-import { usePendingMap } from './verdict'
-import { approvedOf, titleOf } from '../lib/waiting'
 import { useScope } from './scope'
 
 // 工作台的周边部件（R-113 → R-147 → R-170）：顶部唯一的简报位（离开期间小结 / PM 简报，背后一条随活跃度起伏的风）、
@@ -241,26 +237,27 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
 // 常驻身份看的会话：进行中的，加上空等下线、等新会话接任的主调度 / 主助理（R-272，它们已算结束，不在 active 里）
 const groupSessions = (g: ProjectGroup) => [...g.active, ...g.threads.map((th) => th.s).filter((x): x is Session => !!x), ...offlineSeats(g.ended)]
 
-// TeamRail：左栏「待处理」下方的「常驻身份」（R-506）：每个项目一行；主调度 / 主助理空等下线时下面接接任命令（原项目页，R-510 搬来）。
+// TeamRail：左栏最底部的「常驻身份」（R-506 → R-516）：无底色、无阴影的贴底轻量信息区，
+// 用顶部分隔线与上方待处理工作卡明显隔离，一眼看出不是待办；主调度 / 主助理空等下线时下面接接任命令。
 export function TeamRail({ groups, now, className, flat }: { groups: ProjectGroup[]; now: number; className?: string; flat?: boolean }) {
+  const sc = useScope()
   const rows = groups.filter((g) => groupSessions(g).some((s) => s.role === 'pm' || s.role === 'dev' || s.role === 'aide'))
   if (!rows.length) return null
-  // 手机（R-510）：小标题 + 一张分组卡，每个项目一行（项目名在左、各身份在右），下线身份的接任命令接在该行下面
+  const singleProject = sc.scope.kind === 'project' && rows.length === 1
+  // 手机（R-516）：贴在「待处理」页签最底部，不用分组卡底色，与上方待处理 / 运行中卡片明显区分
   if (flat)
     return (
-      <section className={className}>
-        <GroupHead>{t.desk.teamTitle}</GroupHead>
-        <GroupCard className="mt-1.5">
+      <section aria-label={t.desk.teamTitle} className={cx('border-t border-line px-1 pt-3', className)}>
+        <h3 className="text-meta font-medium text-fg-3">{t.desk.teamTitle}</h3>
+        <div className="mt-2 space-y-2.5">
           {rows.map((g) => {
             const ss = groupSessions(g)
             const off = offlineSeats(ss)
             return (
-              <div key={g.key} className="px-3.5 py-3">
-                <div className="flex min-h-6 min-w-0 items-center gap-3">
-                  <span className="min-w-0 shrink truncate text-[15px] text-fg">{g.name}</span>
-                  <span className="ml-auto flex min-w-0 justify-end">
-                    <Team sessions={ss} />
-                  </span>
+              <div key={g.key}>
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  {!singleProject && <span className="min-w-0 shrink truncate text-[13px] font-medium text-fg-2">{g.name}</span>}
+                  <Team sessions={ss} />
                 </div>
                 {off.length > 0 && (
                   <div className="mt-2 space-y-1.5">
@@ -272,91 +269,43 @@ export function TeamRail({ groups, now, className, flat }: { groups: ProjectGrou
               </div>
             )
           })}
-        </GroupCard>
+        </div>
       </section>
     )
+  // 桌面（R-516）：固定贴在左栏最底部（滚动区外），透明底 + 顶部细分隔线，明显区别于上方待处理卡片
   return (
-    <Panel title={t.desk.teamTitle} className={className}>
-      <div className="space-y-2">
-        {rows.map((g) => {
-          const ss = groupSessions(g)
-          return (
-            <div key={g.key} className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
-                <span className="text-fg-2">{g.name}</span>
-                <Team sessions={ss} />
-              </div>
-              {offlineSeats(ss).map((s) => (
-                <OfflineSeat key={s.key} s={s} now={now} />
-              ))}
-            </div>
-          )
-        })}
-      </div>
-    </Panel>
+    <section aria-label={t.desk.teamTitle} className={cx('shrink-0 border-t border-line px-1 pt-2.5', className)}>
+      {singleProject ? (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span className="text-[11px] font-medium tracking-wide text-fg-3">{t.desk.teamTitle}</span>
+            <Team sessions={groupSessions(rows[0])} />
+          </div>
+          {offlineSeats(groupSessions(rows[0])).map((s) => (
+            <OfflineSeat key={s.key} s={s} now={now} />
+          ))}
+        </div>
+      ) : (
+        <>
+          <h3 className="mb-1.5 text-[11px] font-medium tracking-wide text-fg-3">{t.desk.teamTitle}</h3>
+          <div className="desk-scroll max-h-36 space-y-1.5 overflow-y-auto pr-1">
+            {rows.map((g) => {
+              const ss = groupSessions(g)
+              return (
+                <div key={g.key} className="space-y-1.5">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] text-fg-3">
+                    <span className="max-w-[8.5rem] truncate font-medium text-fg-2">{g.name}</span>
+                    <Team sessions={ss} />
+                  </div>
+                  {offlineSeats(ss).map((s) => (
+                    <OfflineSeat key={s.key} s={s} now={now} />
+                  ))}
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
+    </section>
   )
-}
-
-// ---------- 今天处理了几项 ----------
-
-type Handled = { at: string; act: 'pass' | 'back' | 'answer'; scene: Scene; text: string }
-const handledTTL = 24 * 3600e3
-
-// useHandled：你最近做过的判断（通过 / 退回、批准 / 拒绝、回答，按场景取词），「一切正常」概况里数今天处理了几项。代答的不算。
-export function useHandled(now: number, limit = 4): Handled[] {
-  const reqs = useRequirements()
-  const decisions = useDecisions()
-  const plans = usePlans()
-  const pend = usePendingMap()
-  const local = [...pend.values()].filter((e) => e.act !== 'move' && e.phase !== 'wait')
-  const localSig = local.map((e) => e.key + e.at).join('|')
-  return useMemo(() => {
-    const out: Handled[] = []
-    for (const r of reqs.data ?? []) {
-      for (const f of r.feedback ?? []) if (f.kind === 'feedback' && f.answered_at) out.push({ at: f.answered_at, act: 'back', scene: 'accept', text: r.title })
-      if (r.status === 'done') out.push({ at: r.updated_at, act: 'pass', scene: 'accept', text: r.title })
-    }
-    for (const d of decisions.data ?? []) {
-      if (d.kind !== 'decision' || !d.answered_at || d.timed_out || d.voided || (d.proxy_by && !d.overridden_at)) continue // 超时视为拒绝（R-169）、申请作废（R-188）都不是你做的判断
-      const ok = approvedOf(d) // 批准 / 拒绝读结论字段（R-239）
-      if (d.approval && ok === undefined) continue
-      const act = d.approval ? (ok ? 'pass' : 'back') : 'answer'
-      out.push({ at: d.answered_at, act, scene: d.request_kind ? 'request' : d.approval ? 'approval' : 'answer', text: titleOf(d) })
-    }
-    // 阶段验收：你通过一个阶段时，后面需求早已逐条验收完的阶段会一并自动通过（D-60），计划随之完成——这是你的一次判断，
-    // 只记一条，写你验收的那个阶段（R-211：P-2 曾因此出现两条一样的「通过 会话身份与工人池」）
-    for (const x of plans.data ?? []) for (const st of x.stages) if (st.passed_at && !passedWith(x, st)) out.push({ at: st.passed_at, act: 'pass', scene: 'accept', text: `${x.title} · ${t.ref.stage(st.seq)}` })
-    // 撤销期刚结束、服务端还没刷新到的判断：本地先记一条，计数和离开「要你处理」同一刻到位（R-230）；
-    // 服务端的记录到了就由它接手（同一句话同一个键，不闪）。提交失败时调度器放掉这件事，这一条随之消失。
-    for (const e of local) {
-      if (e.act === 'move' || e.phase === 'wait') continue
-      const text = (() => {
-        if (e.key.startsWith('dec:')) {
-          const d = decisions.data?.find((x) => x.code === e.key.slice(4))
-          return d && (titleOf(d))
-        }
-        if (e.key.startsWith('plan:')) return plans.data?.find((x) => x.code === e.key.slice(5))?.title
-        if (e.key.startsWith('stage:')) {
-          const [, code, seq] = e.key.split(':')
-          const x = plans.data?.find((p) => p.code === code)
-          return x && `${x.title} · ${t.ref.stage(Number(seq))}`
-        }
-        return reqs.data?.find((x) => x.code === e.key)?.title
-      })()
-      out.push({ at: new Date(e.until).toISOString(), act: e.act, scene: e.scene, text: text || e.subject })
-    }
-    const seen = new Set<string>()
-    return out
-      .filter((x) => now - Date.parse(x.at) < handledTTL)
-      .sort((a, b) => b.at.localeCompare(a.at))
-      .filter((x) => {
-        const k = `${x.act}|${x.text}`
-        if (seen.has(k)) return false
-        seen.add(k)
-        return true
-      })
-      .slice(0, limit)
-    // now 只用来过滤 24 小时，按分钟变化即可
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reqs.data, decisions.data, plans.data, limit, Math.floor(now / 60000), localSig])
 }

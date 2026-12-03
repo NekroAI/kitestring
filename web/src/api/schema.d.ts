@@ -3296,6 +3296,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 今日情况汇总：今天验收通过的需求与 commits 表里的提交及 CI 状态（R-516） */
+        get: operations["get-today"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/token-prices": {
         parameters: {
             query?: never;
@@ -9453,6 +9470,46 @@ export interface components {
         "Test-pushResponse": {
             /** Format: int64 */
             sent: number;
+        };
+        TodayAccepted: {
+            /** Format: date-time */
+            at: string;
+            code: string;
+            project_id?: string;
+            project_name?: string;
+            title: string;
+        };
+        TodayCommit: {
+            /** Format: date-time */
+            at: string;
+            ci?: components["schemas"]["CIState"];
+            project_id?: string;
+            project_name?: string;
+            req_codes: string[] | null;
+            reverts?: string;
+            sha: string;
+            subject: string;
+            /** @description GitHub 提交链接（仅仓库在 github.com 时给出） */
+            url?: string;
+        };
+        TodayCommitCI: {
+            /** Format: int64 */
+            failure: number;
+            /** Format: int64 */
+            pending: number;
+            /** Format: int64 */
+            success: number;
+        };
+        TodaySummary: {
+            accepted: components["schemas"]["TodayAccepted"][] | null;
+            /** Format: int64 */
+            accepted_count: number;
+            commits: components["schemas"]["TodayCommit"][] | null;
+            commits_ci: components["schemas"]["TodayCommitCI"];
+            /** Format: int64 */
+            commits_count: number;
+            /** @description 本地日期 YYYY-MM-DD */
+            date: string;
         };
         TokenPrice: {
             /**
@@ -17516,6 +17573,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-today": {
+        parameters: {
+            query?: {
+                /** @description 只看某个项目；空 = 全部项目 */
+                project_id?: string;
+                /** @description 多个项目 ID（逗号分隔，R-510） */
+                project_ids?: string;
+                /** @description 工作空间 ID（R-510） */
+                space_id?: string;
+                /** @description 浏览器时区相对 UTC 的偏移分钟数（如东八区为 480） */
+                tz_offset?: number;
+                /** @description 每段最多返回几条明细（默认 10，最多 50） */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodaySummary"];
                 };
             };
             /** @description Error */

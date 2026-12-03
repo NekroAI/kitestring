@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { motion } from 'motion/react'
-import { ChevronRight, CircleCheck, History, MonitorSmartphone, Moon, Search } from 'lucide-react'
+import { ChevronRight, History, MonitorSmartphone, Moon, Search } from 'lucide-react'
 import type { Session } from '../api/client'
 import { useConnected, useProjects, useSettings } from '../api/queries'
 import { t } from '../i18n'
@@ -16,7 +16,8 @@ import { sessionNow, sessionTitle } from '../app/SessionCard'
 import { SessionRow } from '../app/thread'
 import { AskItem, askLine, useAsks, useOpenAsk, useStaying, type Ask } from '../app/asks'
 import { BriefStrip } from '../app/brief'
-import { PlanChips, PlansRail, RecentRail, TeamRail, useHandled } from '../app/desk'
+import { PlanChips, PlansRail, RecentRail, TeamRail } from '../app/desk'
+import { TodaySummary } from '../app/today'
 import { NeedDevs, StopAll } from '../app/team'
 import { ProgressRail } from '../app/progress'
 import { EndedLane, lampColor, Lane, LaneAxis, laneTone, setLaneZoom, setOffline, workReq, youLine, ZoomSwitch, type LaneMode, type Tone } from '../app/lanes'
@@ -161,37 +162,6 @@ function PaneHead({ title, n, children }: { title: string; n?: React.ReactNode; 
   )
 }
 
-// AllClear：没有待办时放一张精简的「一切正常」概况（R-170 返工），撑满本栏宽度、栏宽不变（R-211）。
-function AllClear({ run, park, now }: { run: number; park: number; now: number }) {
-  const handled = useHandled(now, 1000).filter((x) => new Date(x.at).toDateString() === new Date(now).toDateString()).length
-  return (
-    <section className="shrink-0 rounded-[14px] bg-surface px-4 py-4 shadow-card">
-      <div className="flex items-center gap-2.5">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-run-soft text-run">
-          <CircleCheck className="size-5" />
-        </span>
-        <div className="min-w-0">
-          <div className="font-display text-[17px] font-bold tracking-wide text-fg">{t.desk.allClear}</div>
-        </div>
-      </div>
-      <ul className="mt-3.5 space-y-1.5 border-t border-dashed border-line pt-3 text-[13px] text-fg-2 tabular">
-        <li className="flex items-center gap-2">
-          <i className="desk-lamp" style={{ ['--lamp' as string]: run ? 'var(--run)' : 'var(--idle)' }} />
-          {t.desk.clearRun(run)}
-        </li>
-        <li className="flex items-center gap-2">
-          <i className="desk-lamp" style={{ ['--lamp' as string]: park ? 'var(--accent)' : 'var(--idle)' }} />
-          {t.desk.clearPark(park)}
-        </li>
-        <li className="flex items-center gap-2">
-          <CircleCheck className="size-3.5 text-fg-3" />
-          {t.desk.clearHandled(handled)}
-        </li>
-      </ul>
-    </section>
-  )
-}
-
 // NoRun：没有会话在跑时，泳道区顶部一句话（最后一次动作在什么时候）；完全没有会话时是整块空状态。
 function NoRun({ sessions, now, full }: { sessions: Session[]; now: number; full?: boolean }) {
   const last = sessions.reduce((m, s) => (s.last_tool_at && s.last_tool_at > m ? s.last_tool_at : m), '')
@@ -232,11 +202,10 @@ function Held({ k, text, loading }: { k: string; text: string; loading: boolean 
   )
 }
 
-// 没记过形状时的默认骨架：两条待办 + 常驻身份；时间轴 + 一条在跑 + 一条待命；需求进展 + 计划 + 最近动态
+// 没记过形状时的默认骨架：两条待办；时间轴 + 一条在跑 + 一条待命；需求进展 + 计划 + 最近动态
 const askFallback: Shape = [
   { h: 86, card: true },
   { h: 86, card: true },
-  { h: 74, card: true },
 ]
 const laneFallback: Shape = [{ h: 20 }, { h: 110, card: true }, { h: 74, card: true }]
 const sideFallback: Shape = [{ h: 150, card: true }, { h: 92, card: true }, { h: 0, card: true, fill: true }]
@@ -439,7 +408,7 @@ export default function WorkbenchPage() {
             {needDevs.map((p) => (
               <NeedDevs key={p.id} p={p} now={now} showName={sc.scope.kind !== 'project'} />
             ))}
-            {/* 手机（R-510）：待处理合成一张分组卡，每行固定高度；运行中、常驻身份各一张 */}
+            {/* 手机（R-510）：待处理合成一张分组卡，每行固定高度；无待处理时显示今日情况（R-516） */}
             {asks.length ? (
               <GroupCard inset={62}>
                 <List className={groupDivide}>
@@ -451,7 +420,7 @@ export default function WorkbenchPage() {
                 </List>
               </GroupCard>
             ) : (
-              <AllClear run={run} park={park} now={now} />
+              <TodaySummary phone />
             )}
             <RunPreview rows={desk.lanes} now={now} onAll={() => setTab('run')} />
             <TeamRail groups={wb.projects} now={now} flat />
@@ -476,15 +445,15 @@ export default function WorkbenchPage() {
                 ))}
               </List>
             ) : (
-              <AllClear run={run} park={park} now={now} />
+              <TodaySummary />
             )}
-            {/* 常驻身份面板从右栏挪到左栏待处理下方（R-506），桌面与手机均接在待处理卡片下面 */}
-            <TeamRail groups={wb.projects} now={now} className="mt-1 shrink-0" />
             {/* 640～960 没有右栏：需求进展接在「待处理」下面，同一栏里滚动（R-482） */}
             {!rail && !phone && <ProgressRail now={now} className="mt-1 shrink-0" />}
           </>
         )}
       </motion.div>
+      {/* 桌面常驻身份固定在左栏最底部（滚动区外），无底色轻量信息区，一眼区分于待处理卡片（R-516） */}
+      {!phone && !wb.loading && <TeamRail groups={wb.projects} now={now} />}
     </section>
   )
 

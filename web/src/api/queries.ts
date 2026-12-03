@@ -222,6 +222,24 @@ export function usePool(scope?: ScopeArg) {
   })
 }
 
+// 今日情况汇总（R-516）：工作台左栏无待处理事项时展示今天验收通过的需求与 commits 表的提交（含 CI）。
+// 挂在 requirements 主题下，需求验收、提交采集、CI 刷新时自动失效重取。
+export type TodaySummary = Schemas['TodaySummary']
+export type TodayAccepted = Schemas['TodayAccepted']
+export type TodayCommit = Schemas['TodayCommit']
+
+export function useToday(scope?: ScopeArg, enabled = true) {
+  const q = sq(scope)
+  const tzOffset = -new Date().getTimezoneOffset()
+  return useQuery({
+    queryKey: ['requirements', 'today', q.project_id ?? '', q.space_id ?? '', tzOffset],
+    queryFn: () => unwrap(api.GET('/api/today', { params: { query: { ...q, tz_offset: tzOffset, limit: 12 } } })),
+    select: (d) => ({ ...d, accepted: d.accepted ?? [], commits: (d.commits ?? []).map((c) => ({ ...c, req_codes: c.req_codes ?? [] })) }),
+    enabled,
+    placeholderData: keepPreviousData,
+  })
+}
+
 export const requirementQuery = (ref: string) => ({
   queryKey: qk.requirement(ref),
   queryFn: () => unwrap(api.GET('/api/requirements/{ref}', { params: { path: { ref } } })),
@@ -440,9 +458,9 @@ export type UsageQueryParams = {
 }
 
 // 用量统计页聚合（R-422、R-423）：概览、趋势、8 维归因与浪费诊断
-export function useUsage(params: UsageQueryParams) {
+export function useUsage(params: UsageQueryParams, opts?: { enabled?: boolean; refetchInterval?: number }) {
   const tzOffset = -new Date().getTimezoneOffset()
-  const enabled = params.range !== 'custom' || (!!params.from && !!params.to)
+  const enabled = (opts?.enabled ?? true) && (params.range !== 'custom' || (!!params.from && !!params.to))
   return useQuery({
     queryKey: [
       'usage',
@@ -482,6 +500,7 @@ export function useUsage(params: UsageQueryParams) {
         }),
       ),
     enabled,
+    refetchInterval: opts?.refetchInterval,
     placeholderData: keepPreviousData,
   })
 }

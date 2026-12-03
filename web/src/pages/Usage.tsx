@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { useScope } from '../app/scope'
 import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, ChevronRight, CircleDollarSign } from 'lucide-react'
 import { type Schemas } from '../api/client'
@@ -1004,7 +1005,11 @@ function DimensionTable({
 
 export default function UsagePage() {
   const U = t.usage
-  const [range, setRange] = useState<UsageRange>('7d')
+  const [searchParams] = useSearchParams()
+  const [range, setRange] = useState<UsageRange>(() => {
+    const r = searchParams.get('range') as UsageRange | null
+    return r && RANGES.includes(r) ? r : '7d'
+  })
   const [customDates, setCustomDates] = useState(() => defaultCustomDates())
   const [deviceId, setDeviceId] = useState('')
   const [harness, setHarness] = useState('')
