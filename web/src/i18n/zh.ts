@@ -911,9 +911,9 @@ export const zh = {
     projectCount: (n: number) => `${n} 个项目`,
     noProjects: '暂无项目',
     empty: '暂无工作空间',
-    emptySub: '新建后，可以在左下角的范围切换里进入工作空间。',
+    emptySub: '新建后，可以在范围切换里进入工作空间。',
     removeConfirm: (name: string) => `删除工作空间「${name}」？`,
-    removeBody: '其中的项目、需求和会话不受影响。删除后不能恢复。',
+    removeBody: '其中的项目、需求和会话不受影响。删除后无法恢复。',
     settingsTitle: '工作空间设置',
   },
   // 用量统计页（R-422、R-423）：多设备与各 Harness 的 Token 消耗、自动同步价格折算、8 维归因与缓存未命中诊断
@@ -1662,7 +1662,7 @@ export const zh = {
       get rule() {
         return rt`到期未批准视为拒绝，${'pm'}继续使用子任务`
       },
-      joinAfter: '批准后推送开启方法，项目页显示开启步骤',
+      joinAfter: '批准后推送开启方法，工作台显示开启步骤',
     },
     // 会话申请改需求状态（R-188）：请求类，批准 / 拒绝
     status: {
@@ -2366,8 +2366,8 @@ export const zh = {
     evProxy: (code: string) => rt`${'aide'}代答了 ${code}`,
     evTimeout: (code: string) => `${code} 到期未批准，视为拒绝`,
     evVoided: (code: string) => `${code} 申请已作废：需求状态在批准前被改动`,
-    hide: '在项目列表里隐藏',
-    hideHint: '误识别的目录或不想看到的项目可以隐藏。项目的会话和需求照常显示，可在项目列表底部展开找回。',
+    hide: '隐藏项目',
+    hideHint: '误识别的目录或不想看到的项目可以隐藏，不再列在范围切换的「最近活跃」里。项目的会话和需求照常显示，可在「查看全部项目」里找回。',
     mergeLabel: '合并',
     mergePick: '并入另一个项目…',
     mergeHint: '将本项目的会话、需求、计划和目录移到目标项目，然后删除本项目。之后这些目录中的新会话也归入目标项目。',

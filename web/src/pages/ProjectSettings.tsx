@@ -315,7 +315,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
 
       <div className={cx(paths.length ? '' : 'mt-8')}>
         {others.length > 0 && (
-          <Field label={t.projects.mergeLabel}>
+          <Section title={t.projects.mergeLabel} hint={t.projects.mergeHint}>
             <Menu
               align="start"
               width="min-w-[260px]"
@@ -326,8 +326,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
               }
               items={others.map((x) => ({ label: x.name, hint: x.remote, onSelect: () => void merge(x) }))}
             />
-            <p className="mt-1.5 text-xs leading-relaxed text-fg-3">{t.projects.mergeHint}</p>
-          </Field>
+          </Section>
         )}
       </div>
     </div>
