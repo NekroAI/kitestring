@@ -803,11 +803,12 @@ func (s *Store) findAssetRow(ctx context.Context, projectID, ref string) (Asset,
 
 // AssetFacets 是一个项目里素材的批次和类别（筛选项用），按名称排序。
 type AssetFacets struct {
-	Batches        []string                              `json:"batches"`
-	Categories     []string                              `json:"categories"`
-	Counts         map[string]int                        `json:"counts" doc:"各状态的素材数"`
-	CategoryCounts map[string]int                        `json:"category_counts,omitempty" doc:"各类别的素材数（R-391）"`
-	CategoryNames  map[string]protocol.AssetCategoryName `json:"category_names,omitempty" doc:"R-411：项目配置里写的类别 / 细类中文名（key 是类别）；没写的类别不在表里"`
+	Batches                []string                                         `json:"batches"`
+	Categories             []string                                         `json:"categories"`
+	Counts                 map[string]int                                   `json:"counts" doc:"各状态的素材数"`
+	CategoryCounts         map[string]int                                   `json:"category_counts,omitempty" doc:"各类别的素材数（R-391）"`
+	CategoryNames          map[string]protocol.AssetCategoryName            `json:"category_names,omitempty" doc:"R-411：项目配置里写的类别 / 细类中文名（key 是类别）；没写的类别不在表里"`
+	CategoryNamesByProject map[string]map[string]protocol.AssetCategoryName `json:"category_names_by_project,omitempty" doc:"R-510：按项目分开的类别 / 细类中文名（project_id → category → 中文名），供多项目分段视图使用"`
 }
 
 // SetAssetCategoryNames 存项目的类别 / 细类中文名（R-411）：整份替换，空表 = 清掉。
@@ -821,17 +822,15 @@ func (s *Store) SetAssetCategoryNames(ctx context.Context, projectID string, nam
 	return err
 }
 
-// AssetCategoryNames 取类别 / 细类中文名；projectID 为空时合并全部项目（先出现的优先）。
-func (s *Store) AssetCategoryNames(ctx context.Context, projectIDs ...string) (map[string]protocol.AssetCategoryName, error) {
-	q, args := `SELECT categories FROM asset_configs`, []any{}
-	if len(projectIDs) == 1 && projectIDs[0] == "" {
-		projectIDs = nil
-	}
-	if len(projectIDs) > 0 {
-		q += ` WHERE project_id IN (?` + strings.Repeat(",?", len(projectIDs)-1) + `)`
-		for _, id := range projectIDs {
-			args = append(args, id)
-		}
+// AssetCategoryNamesByProject 按项目取类别 / 细类中文名（project_id → category → 中文名，R-510）；
+// projectIDs 为空时取全部项目。没有配置的项目不在返回 map 里。
+func (s *Store) AssetCategoryNamesByProject(ctx context.Context, projectIDs ...string) (map[string]map[string]protocol.AssetCategoryName, error) {
+	q, args := `SELECT project_id, categories FROM asset_configs`, []any{}
+	pids := cleanIDs(projectIDs)
+	if len(pids) > 0 {
+		ph, pArgs := inPlaceholders(pids)
+		q += ` WHERE project_id IN (` + ph + `)`
+		args = append(args, pArgs...)
 	}
 	q += ` ORDER BY project_id`
 	rows, err := s.db.QueryContext(ctx, q, args...)
@@ -839,26 +838,57 @@ func (s *Store) AssetCategoryNames(ctx context.Context, projectIDs ...string) (m
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]protocol.AssetCategoryName{}
+	out := map[string]map[string]protocol.AssetCategoryName{}
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var pid, raw string
+		if err := rows.Scan(&pid, &raw); err != nil {
 			return nil, err
 		}
 		var m map[string]protocol.AssetCategoryName
-		if json.Unmarshal([]byte(raw), &m) != nil {
+		if json.Unmarshal([]byte(raw), &m) != nil || len(m) == 0 {
 			continue
 		}
-		for k, v := range m {
+		out[pid] = m
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// AssetCategoryNames 取类别 / 细类中文名；projectID 为空时合并全部项目（按 project_id 顺序，先出现的优先）。
+func (s *Store) AssetCategoryNames(ctx context.Context, projectIDs ...string) (map[string]protocol.AssetCategoryName, error) {
+	byProj, err := s.AssetCategoryNamesByProject(ctx, projectIDs...)
+	if err != nil || len(byProj) == 0 {
+		return nil, err
+	}
+	return mergeCategoryNames(byProj), nil
+}
+
+func mergeCategoryNames(byProj map[string]map[string]protocol.AssetCategoryName) map[string]protocol.AssetCategoryName {
+	if len(byProj) == 0 {
+		return nil
+	}
+	pids := make([]string, 0, len(byProj))
+	for pid := range byProj {
+		pids = append(pids, pid)
+	}
+	slices.Sort(pids)
+	out := map[string]protocol.AssetCategoryName{}
+	for _, pid := range pids {
+		for k, v := range byProj[pid] {
 			if _, ok := out[k]; !ok {
 				out[k] = v
 			}
 		}
 	}
 	if len(out) == 0 {
-		return nil, rows.Err()
+		return nil
 	}
-	return out, rows.Err()
+	return out
 }
 
 // ListAssetFacets 统计项目里素材的批次、类别和各状态数量；projectID 为空时统计全部。
@@ -913,12 +943,13 @@ func (s *Store) ListAssetFacetsIn(ctx context.Context, projectIDs []string) (Ass
 	if err := rows.Err(); err != nil {
 		return f, err
 	}
-	if len(pids) == 0 {
-		f.CategoryNames, err = s.AssetCategoryNames(ctx, "")
-	} else {
-		f.CategoryNames, err = s.AssetCategoryNames(ctx, pids...)
+	byProj, err := s.AssetCategoryNamesByProject(ctx, pids...)
+	if err != nil {
+		return f, err
 	}
-	return f, err
+	f.CategoryNamesByProject = byProj
+	f.CategoryNames = mergeCategoryNames(byProj)
+	return f, nil
 }
 
 // ErrAssetMove 是审核不能做的状态变化。
