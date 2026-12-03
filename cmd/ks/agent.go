@@ -74,22 +74,74 @@ func onlyFlags(fs *flag.FlagSet, name string, allowed ...string) error {
 	return nil
 }
 
+// setFlagUsage 统一设置子命令 --help 输出，写明位置参数与选项（R-476）。
+func setFlagUsage(fs *flag.FlagSet, usage string) {
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "用法：%s\n\n选项：\n", usage)
+		fs.PrintDefaults()
+	}
+}
+
+func flagVisited(fs *flag.FlagSet, name string) bool {
+	seen := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			seen = true
+		}
+	})
+	return seen
+}
+
+// resolveBodyText 统一解析长正文命令的 --body 与位置参数（R-476）：两者等价，不可同时传非空值。
+func resolveBodyText(fs *flag.FlagSet, bodyFlag string, posArgs []string) (text string, provided bool, err error) {
+	bodySet := flagVisited(fs, "body")
+	posSet := len(posArgs) > 0
+	posText := strings.TrimSpace(strings.Join(posArgs, " "))
+	if bodySet && posSet {
+		return "", false, fmt.Errorf("不能同时写位置正文和 --body，请任选其一")
+	}
+	if bodySet {
+		return strings.TrimSpace(bodyFlag), true, nil
+	}
+	if posSet {
+		return posText, true, nil
+	}
+	return "", false, nil
+}
+
 // reqFlags 是 ks req 各子命令认的选项（--session 除外）。
 var reqFlags = map[string][]string{
 	"list":     {"all"},
 	"get":      {},
 	"create":   {"title", "detail", "acceptance", "status", "from-decision", "priority", "image", "project"},
 	"edit":     {"title", "detail", "acceptance", "priority", "type", "approval", "reason", "from-decision"},
-	"status":   {"reason", "reason-kind", "on"},
+	"status":   {"reason", "reason-kind", "on", "waiting-on"},
 	"request":  {"reason"},
-	"evidence": {"kind", "link", "verdict", "details", "blocks", "todo", "aside", "image", "images", "video", "reason", "prototype"},
+	"evidence": {"kind", "link", "verdict", "details", "blocks", "todo", "aside", "image", "images", "video", "reason", "prototype", "body"},
 	"assign":   {"to", "comment", "reason"},
-	"review":   {"verdict", "details", "blocks", "image", "images"},
-	"comment":  {"blocks", "image"},
+	"review":   {"verdict", "details", "blocks", "image", "images", "body"},
+	"comment":  {"blocks", "image", "body"},
 	"watch":    {"action-only", "json"},
 	"unwatch":  {"json"},
 	"watching": {"json"},
 	"link":     {},
+}
+
+var reqUsage = map[string]string{
+	"list":     "ks req list [--all] [--session tool:id]",
+	"get":      "ks req get <R-编号> [--session tool:id]",
+	"create":   "ks req create --title <标题> [--detail ...] [--acceptance ...] [--priority P0-P3] [--project <项目>] [--image <图>]",
+	"edit":     "ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason <理由>] [--approval D-x]",
+	"status":   "ks req status <R-编号> <状态> [--on|--waiting-on R-x|D-x] [--reason <理由>] [--reason-kind duplicate|changed|dropped|other]",
+	"request":  "ks req request <R-编号> <ready|draft> --reason <一句理由>",
+	"evidence": "ks req evidence <R-编号> [--body <证据正文>] [<证据正文>] [--verdict <结论>] [--blocks <块.json>] [--image <图>]",
+	"assign":   "ks req assign <R-编号> --to <会话键|auto> [--comment <交代>] [--reason <放行理由>]",
+	"review":   "ks req review <R-编号> [--body <审查意见>] [<审查意见>] [--verdict <结论>] [--blocks <清单.json>] [--image <图>]",
+	"comment":  "ks req comment <R-编号> [--body <留言>] [<留言>] [--image <图>] [--blocks <块.json>]",
+	"watch":    "ks req watch <R-编号> [--action-only] [--json]",
+	"unwatch":  "ks req unwatch <R-编号> [--json]",
+	"watching": "ks req watching [--json]",
+	"link":     "ks req link <R-编号> [--session tool:id]",
 }
 
 // cliSession 推断 CLI 调用所在会话：显式参数优先，其次 agent 注入的环境变量。
@@ -345,6 +397,11 @@ func runReq(args []string) error {
 	}
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("req "+sub, flag.ContinueOnError)
+	if u, ok := reqUsage[sub]; ok {
+		setFlagUsage(fs, u)
+	} else {
+		setFlagUsage(fs, "ks req list|get|create|edit|status|request|evidence|comment|watch|unwatch|watching|assign|review|link ...")
+	}
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
 	all := fs.Bool("all", false, "list：列出所有项目")
 	title := fs.String("title", "", "create / edit：标题")
@@ -362,7 +419,9 @@ func runReq(args []string) error {
 	comment := fs.String("comment", "", "assign：交代给开发的话")
 	reason := fs.String("reason", "", "request：申请理由（必填）；status ready / assign 草稿：放行理由（只有 PM / Adv 能放行）；status draft：撤回原因；status shelved：搁置原因（必填）；edit：为什么改")
 	reasonKind := fs.String("reason-kind", "", "status shelved：搁置原因类别 duplicate（重复）/ changed（方向变了）/ dropped（不做了）/ other（其他，默认）")
-	waitingOn := fs.String("on", "", "status blocked：在等的需求或决策编号（R-x / D-x，R-243）；不写时这条受阻需求本身进用户的「待处理」")
+	waitingOn := fs.String("on", "", "status blocked：在等的需求或决策编号（R-x / D-x，R-243；与 --waiting-on 等价）；不写时这条受阻需求本身进用户的「待处理」")
+	waitingOnLong := fs.String("waiting-on", "", "status blocked：同 --on，在等的需求或决策编号（R-x / D-x，R-476）")
+	bodyFlag := fs.String("body", "", "comment / evidence / review：正文内容，与位置参数等价（R-476）")
 	verdict := fs.String("verdict", "", "evidence / review：一句结论（40 字以内）")
 	details := fs.String("details", "", "evidence：实现细节（默认折叠）；review：怎么验的")
 	blocksArg := fs.String("blocks", "", "evidence / review / comment：表达块，JSON 数组或 JSON 文件路径")
@@ -438,9 +497,16 @@ func runReq(args []string) error {
 		return agentCall("POST", "/agent/requirements/"+url.PathEscape(fs.Arg(0))+"/edit", body)
 	case "status":
 		if fs.NArg() < 2 {
-			return fmt.Errorf("用法：ks req status <R-编号> <状态> [--reason 理由] [--reason-kind duplicate|changed|dropped|other] [--on R-x|D-x]（PM / Adv 放行草稿：ks req status R-x ready --reason ...；搁置必须写 --reason；等别的需求 / 决策：ks req status R-x blocked --on R-y --reason 在等什么）")
+			return fmt.Errorf("用法：ks req status <R-编号> <状态> [--reason 理由] [--reason-kind duplicate|changed|dropped|other] [--on|--waiting-on R-x|D-x]（PM / Adv 放行草稿：ks req status R-x ready --reason ...；搁置必须写 --reason；等别的需求 / 决策：ks req status R-x blocked --waiting-on R-y --reason 在等什么）")
 		}
-		return agentCall("POST", "/agent/requirements/"+url.PathEscape(fs.Arg(0))+"/status", compact(map[string]any{"status": fs.Arg(1), "session_key": key, "reason": *reason, "reason_kind": *reasonKind, "waiting_on": *waitingOn}))
+		if *waitingOn != "" && *waitingOnLong != "" && *waitingOn != *waitingOnLong {
+			return fmt.Errorf("不能同时传不同的 --on（%s）和 --waiting-on（%s）", *waitingOn, *waitingOnLong)
+		}
+		waitTarget := *waitingOn
+		if waitTarget == "" {
+			waitTarget = *waitingOnLong
+		}
+		return agentCall("POST", "/agent/requirements/"+url.PathEscape(fs.Arg(0))+"/status", compact(map[string]any{"status": fs.Arg(1), "session_key": key, "reason": *reason, "reason_kind": *reasonKind, "waiting_on": waitTarget}))
 	case "request":
 		// 申请改需求状态（R-188）：用户在审批抽屉里批准后由纸鸢改
 		if fs.NArg() < 2 || strings.TrimSpace(*reason) == "" {
@@ -455,10 +521,14 @@ func runReq(args []string) error {
 			}
 			return agentCall("POST", "/agent/evidence/"+url.PathEscape(fs.Arg(1))+"/void", map[string]any{"session_key": key, "reason": *reason})
 		}
-		if fs.NArg() < 1 || fs.NArg() < 2 && *verdict == "" {
-			return fmt.Errorf("用法：ks req evidence <R-编号> [证据正文] [--verdict 一句结论] [--blocks 块.json] [--todo ...] [--details ...] [--aside ...] [--kind test] [--link ...] [--image 截图.png 或 '{\"path\":…,\"title\":…,\"boxes\":[…]}'] [--images 附图.json] [--video 录屏.webm] [--prototype 原型目录、.html 或 .zip]\n%s\n表达块：%s", evidenceGuide, writing.BlocksGuide)
+		summaryText, _, err := resolveBodyText(fs, *bodyFlag, fs.Args()[min(1, fs.NArg()):])
+		if err != nil {
+			return err
 		}
-		body := map[string]any{"kind": *kind, "summary": fs.Arg(1), "link": *link, "session_key": key, "verdict": *verdict, "details": *details}
+		if fs.NArg() < 1 || summaryText == "" && *verdict == "" {
+			return fmt.Errorf("用法：ks req evidence <R-编号> [--body <证据正文>] [<证据正文>] [--verdict 一句结论] [--blocks 块.json] [--todo ...] [--details ...] [--aside ...] [--kind test] [--link ...] [--image 截图.png 或 '{\"path\":…,\"title\":…,\"boxes\":[…]}'] [--images 附图.json] [--video 录屏.webm] [--prototype 原型目录、.html 或 .zip]\n%s\n表达块：%s", evidenceGuide, writing.BlocksGuide)
+		}
+		body := map[string]any{"kind": *kind, "summary": summaryText, "link": *link, "session_key": key, "verdict": *verdict, "details": *details}
 		if len(todo) > 0 {
 			body["todo"] = []string(todo)
 		}
@@ -484,8 +554,8 @@ func runReq(args []string) error {
 		}
 		printBlockWarnings(out)
 		printImageHints(out)
-		if fs.Arg(1) != "" {
-			printHint(writing.EvidenceHint(fs.Arg(1)))
+		if summaryText != "" {
+			printHint(writing.EvidenceHint(summaryText))
 		}
 		printHint(writing.PayloadHint(*verdict, rawHasChecklist(raw)))
 		return nil
@@ -496,12 +566,16 @@ func runReq(args []string) error {
 		}
 		return agentCall("POST", "/agent/requirements/"+url.PathEscape(fs.Arg(0))+"/assign", compact(map[string]any{"session_key": currentSession(*session), "to": *to, "comment": *comment, "reason": *reason}))
 	case "review":
-		// 审查员交审查意见 / 验证结果（R-88、R-232）：ks req review R-12 [意见] [--verdict 结论] [--blocks 清单.json] [--image 截图.png 或 JSON]；
+		// 审查员交审查意见 / 验证结果（R-88、R-232）：ks req review R-12 [--body 意见 | 意见] [--verdict 结论] [--blocks 清单.json] [--image 截图.png 或 JSON]；
 		// 不改需求状态。review_submit 是旧版、没有 blocks / images 字段时（例如 Codex 上的旧 MCP）用它兜底
-		if fs.NArg() < 1 || fs.NArg() < 2 && *verdict == "" {
-			return fmt.Errorf("用法：ks req review <R-编号> [审查意见] [--verdict 一句结论] [--blocks 清单.json] [--details 怎么验的] [--image 截图.png 或 '{\"path\":…,\"title\":…,\"boxes\":[…]}'] [--images 附图.json]（只有 Rev 会话能交；验证结果用 checklist 逐条 pass / fail / ask）\n表达块：%s", writing.BlocksGuide)
+		reviewText, _, err := resolveBodyText(fs, *bodyFlag, fs.Args()[min(1, fs.NArg()):])
+		if err != nil {
+			return err
 		}
-		body := map[string]any{"summary": fs.Arg(1), "session_key": currentSession(*session), "verdict": *verdict, "details": *details}
+		if fs.NArg() < 1 || reviewText == "" && *verdict == "" {
+			return fmt.Errorf("用法：ks req review <R-编号> [--body <审查意见>] [<审查意见>] [--verdict 一句结论] [--blocks 清单.json] [--details 怎么验的] [--image 截图.png 或 '{\"path\":…,\"title\":…,\"boxes\":[…]}'] [--images 附图.json]（只有 Rev 会话能交；验证结果用 checklist 逐条 pass / fail / ask）\n表达块：%s", writing.BlocksGuide)
+		}
+		body := map[string]any{"summary": reviewText, "session_key": currentSession(*session), "verdict": *verdict, "details": *details}
 		if err := attachShots(body, images, *shotsArg); err != nil {
 			return err
 		}
@@ -516,11 +590,14 @@ func runReq(args []string) error {
 		printImageHints(out)
 		return nil
 	case "comment":
-		// 需求留言（R-249）：ks req comment R-x <文字> [--image 路径]... [--blocks 块.json]；细节写在这里，消息只放编号加一句话。
+		// 需求留言（R-249 / R-476）：ks req comment R-x [--body <文字> | <文字>] [--image 路径]... [--blocks 块.json]；细节写在这里，消息只放编号加一句话。
 		// 署名和 ks team tell 一样由当前会话决定（R-248），不能冒用别的会话
-		text := strings.TrimSpace(strings.Join(fs.Args()[min(1, fs.NArg()):], " "))
+		text, _, err := resolveBodyText(fs, *bodyFlag, fs.Args()[min(1, fs.NArg()):])
+		if err != nil {
+			return err
+		}
 		if fs.NArg() < 1 || text == "" && len(images) == 0 && *blocksArg == "" {
-			return fmt.Errorf("用法：ks req comment <R-编号> <留言> [--image 截图.png，可重复] [--blocks 块.json]（先结论再分条写细节，%d 字以内；订阅了这条需求的会话会收到一句只告知的提醒，要对方立刻来看再用 ks team tell 发一句话）\n表达块：%s", writing.CommentMax, writing.BlocksGuide)
+			return fmt.Errorf("用法：ks req comment <R-编号> [--body <留言>] [<留言>] [--image 截图.png，可重复] [--blocks 块.json]（先结论再分条写细节，%d 字以内；订阅了这条需求的会话会收到一句只告知的提醒，要对方立刻来看再用 ks team tell 发一句话）\n表达块：%s", writing.CommentMax, writing.BlocksGuide)
 		}
 		dk, da := currentTeller()
 		sender, agent, claimed, err := resolveTellSender(*session, dk, da)
@@ -586,10 +663,14 @@ func runReq(args []string) error {
 // runWithdraw：ks decision withdraw D-x [--reason 原因] [--replaced-by D-y]（R-136）。
 func runWithdraw(args []string) error {
 	fs := flag.NewFlagSet("decision withdraw", flag.ContinueOnError)
+	setFlagUsage(fs, "ks decision withdraw <D-编号> [--reason <原因>] [--replaced-by D-y] [--session tool:id]")
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
 	reason := fs.String("reason", "", "撤回原因")
 	replaced := fs.String("replaced-by", "", "取代它的决策编号，如 D-142")
 	if err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	if err := onlyFlags(fs, "ks decision withdraw", "reason", "replaced-by"); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
@@ -602,6 +683,7 @@ func runWithdraw(args []string) error {
 // runAnswer：ks decision answer D-x --answer 答复 --reason 理由 --risk low（R-163）：Adv 在用户的授权窗口内代答。
 func runAnswer(args []string) error {
 	fs := flag.NewFlagSet("decision answer", flag.ContinueOnError)
+	setFlagUsage(fs, "ks decision answer <D-编号> --answer <答复> --reason <理由> --risk low|medium|high --hard-check none [--verdict approved|rejected] [--choice 1] [--session tool:id]")
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
 	answer := fs.String("answer", "", "答复；有要决策的点时是附言")
 	reason := fs.String("reason", "", "为什么这样答、为什么不必等用户（必填）")
@@ -611,6 +693,9 @@ func runAnswer(args []string) error {
 	var choices intList
 	fs.Var(&choices, "choice", "有要决策的点时逐点选第几个（从 1 开始），按点的顺序重复")
 	if err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	if err := onlyFlags(fs, "ks decision answer", "answer", "reason", "risk", "verdict", "hard-check", "choice"); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
@@ -648,6 +733,7 @@ func runDecision(args []string) error {
 		return fmt.Errorf("用法：ks decision get <D-编号> [--json]；ks decision list [--status pending|answered|delivered|closed] [--req R-x] [--limit 20] [--json]；ks decision withdraw <D-编号> [--reason 原因] [--replaced-by D-y]；ks decision answer <D-编号> --answer 答复 --reason 理由 --risk low --hard-check none（Adv 在授权窗口内代答）；ks decision raise --question <问题> [--context 说明] [--option A --option B] [--recommend ...] [--req R-1] [--risk low|medium|high] [--hard 类别] [--from D-x [--overturns]] [--blocks 块.json] [--points 要决策的点.json] [--summary 方案要点] [--option-image 图 | --option-images 图1,图2 每个选项写一次] [--prototype 原型] [--option-prototype 选项的原型]\n%s", decisionGuide)
 	}
 	fs := flag.NewFlagSet("decision raise", flag.ContinueOnError)
+	setFlagUsage(fs, "ks decision raise --question <问题> [--context <说明>] [--option A --option B] [--recommend ...] [--req R-x] [--risk low|medium|high] [--hard <类别>] [--points <JSON>] [--blocks <JSON>]（无位置参数）")
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
 	question := fs.String("question", "", "问题：一句话说清主题或核心问题（建议 60 字以内）；同话题多个待拍板事项优先用 --points 打包一次提出")
 	ctxText := fs.String("context", "", "说明：按“结论 / 依据 / 细节”写，多个待拍板的点放进 --points，仅完全无关的议题另开决策（建议 400 字以内）")
@@ -674,6 +760,12 @@ func runDecision(args []string) error {
 	fs.Var(&summary, "summary", "方案要点，每条一行（以需求编号开头），可重复")
 	if err := parseAnywhere(fs, args[1:]); err != nil {
 		return err
+	}
+	if err := onlyFlags(fs, "ks decision raise", "question", "context", "recommend", "recommend-option", "req", "risk", "hard", "from", "overturns", "option", "option-image", "option-images", "prototype", "option-prototype", "approval", "image", "blocks", "points", "summary"); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("ks decision raise 不接受位置参数 %q（问题请用 --question，说明请用 --context）", strings.Join(fs.Args(), " "))
 	}
 	if *question == "" {
 		return fmt.Errorf("--question 不能为空")
@@ -805,11 +897,18 @@ func compact(m map[string]any) map[string]any {
 // 常驻会话连续空等累计超过项目设置的时长（默认 4 小时）后，超时醒来时收到写交接下线的指示，不再续等。
 func runWait(args []string) error {
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
+	setFlagUsage(fs, "ks wait [--timeout 30m] [--on decision,review,...|default|none] [--session tool:id]（无位置参数）")
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	timeout := fs.Duration("timeout", 0, "最长等待时间，如 30m。不填按纸鸢全局设置里当前工具的单次待命时长（默认：Claude Code 55 分钟、Codex 480 分钟、Antigravity 480 分钟）；超过该上限按上限截断")
 	on := fs.String("on", "", "还要被哪些项目事件唤醒（R-164）：decision（有人提决策）、review（交验收）、blocked（需求受阻）、stage（阶段交小结）、settings（用户在网页改了项目设置：放行开关、自动派发、授权窗口）、status（用户在网页改了需求状态），逗号分隔；none 不订阅，default 按身份默认（Adv：decision,review,settings；PM：review,blocked,settings；其它不订阅）。不填沿用上次")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
+	}
+	if err := onlyFlags(fs, "ks wait", "timeout", "on"); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("ks wait 不接受位置参数 %q（设置等待时长请用 --timeout，设置订阅事件请用 --on）", strings.Join(fs.Args(), " "))
 	}
 	q := url.Values{}
 	if *on != "" {
@@ -1061,13 +1160,25 @@ func runPlan(args []string) error {
 	}
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("plan "+sub, flag.ContinueOnError)
+	planUsage := map[string]string{
+		"create": "ks plan create --file <plan.json|-> [--session tool:id]",
+		"update": "ks plan update <P-编号> --file <plan.json|-> [--session tool:id]",
+		"get":    "ks plan get <P-编号> [--session tool:id]",
+		"submit": "ks plan submit <P-编号> <阶段序号> [--body <阶段小结>] [<阶段小结>] [--blocks <块.json>] [--session tool:id]",
+	}
+	if u, ok := planUsage[sub]; ok {
+		setFlagUsage(fs, u)
+	} else {
+		setFlagUsage(fs, "ks plan create|update|get|submit ...")
+	}
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
 	file := fs.String("file", "", "create：计划结构 JSON 文件，- 表示从标准输入读")
 	blocksArg := fs.String("blocks", "", "submit：表达块，JSON 数组或 JSON 文件路径")
+	bodyFlag := fs.String("body", "", "submit：阶段小结正文，与位置参数等价（R-476）")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
-	planFlags := map[string][]string{"create": {"file"}, "update": {"file"}, "get": {}, "submit": {"blocks"}}
+	planFlags := map[string][]string{"create": {"file"}, "update": {"file"}, "get": {}, "submit": {"blocks", "body"}}
 	if allowed, known := planFlags[sub]; known {
 		if err := onlyFlags(fs, "ks plan "+sub, allowed...); err != nil {
 			return err
@@ -1125,14 +1236,18 @@ func runPlan(args []string) error {
 		}
 		return agentCall("GET", "/agent/plans/"+url.PathEscape(fs.Arg(0)), nil)
 	case "submit":
-		if fs.NArg() < 3 {
-			return fmt.Errorf("用法：ks plan submit <P-编号> <阶段序号> <阶段小结> [--blocks 块.json]\n%s", stageGuide)
+		summaryText, _, err := resolveBodyText(fs, *bodyFlag, fs.Args()[min(2, fs.NArg()):])
+		if err != nil {
+			return err
+		}
+		if fs.NArg() < 2 || summaryText == "" {
+			return fmt.Errorf("用法：ks plan submit <P-编号> <阶段序号> [--body <阶段小结>] [<阶段小结>] [--blocks 块.json]\n%s", stageGuide)
 		}
 		seq, err := strconv.Atoi(fs.Arg(1))
 		if err != nil {
 			return fmt.Errorf("阶段序号应为数字：%s", fs.Arg(1))
 		}
-		body := map[string]any{"summary": fs.Arg(2), "session_key": key}
+		body := map[string]any{"summary": summaryText, "session_key": key}
 		if _, err := attachBlocks(body, *blocksArg); err != nil {
 			return err
 		}

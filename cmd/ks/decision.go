@@ -17,9 +17,13 @@ import (
 // runDecisionGet：ks decision get <D-x> [--json] [--session tool:id]（R-431）。
 func runDecisionGet(args []string) error {
 	fs := flag.NewFlagSet("decision get", flag.ContinueOnError)
+	setFlagUsage(fs, "ks decision get <D-编号|ID> [--json] [--session tool:id]")
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	asJSON := fs.Bool("json", false, "输出原始 JSON")
 	if err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	if err := onlyFlags(fs, "ks decision get", "json"); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
@@ -54,6 +58,7 @@ func runDecisionGet(args []string) error {
 // runDecisionList：ks decision list [--status ...] [--req R-x] [--limit 20] [--json] [--session tool:id]（R-431）。
 func runDecisionList(args []string) error {
 	fs := flag.NewFlagSet("decision list", flag.ContinueOnError)
+	setFlagUsage(fs, "ks decision list [--status pending|answered|delivered|closed] [--req R-x] [--limit 20] [--json] [--session tool:id]（无位置参数）")
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	var statuses stringList
 	fs.Var(&statuses, "status", "按状态过滤（pending / answered / delivered / closed，可重复或逗号分隔）")
@@ -62,6 +67,12 @@ func runDecisionList(args []string) error {
 	asJSON := fs.Bool("json", false, "输出原始 JSON")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
+	}
+	if err := onlyFlags(fs, "ks decision list", "status", "req", "limit", "json"); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("ks decision list 不接受位置参数 %q（按需求过滤请用 --req，按状态过滤请用 --status）", strings.Join(fs.Args(), " "))
 	}
 	key := currentSession(*session)
 	if key == "" {

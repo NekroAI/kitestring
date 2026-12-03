@@ -51,7 +51,7 @@ agent 调用：
   proto check <目录|.html|.zip> [--entry 入口] [--max-mb 20]
                                  交可交互原型之前自检（R-197）：找入口、查大小和文件数、列出引用的外部地址；
                                  原型用 req evidence / decision raise 的 --prototype（决策选项用 --option-prototype）交
-  req comment <R-x> <留言> [--image 图] [--blocks 块]   在需求下留言（R-249）：细节写这里，消息只放编号加一句话
+  req comment <R-x> [--body <留言> | <留言>] [--image 图] [--blocks 块]   在需求下留言（R-249 / R-476）：细节写这里，消息只放编号加一句话
   req watch <R-x> [--action-only] / req unwatch <R-x> / req watching
                                  订阅需求（R-249）：有变动时收到一句话提醒（自己引起的不通知）；关联或在做的需求默认已订阅，unwatch 可退订；
                                  --action-only 只收要动手的（验收标准被改、评审不通过、关联决策被作答、被退回或受阻）；与 MCP req_watch / req_watching 一致
@@ -85,9 +85,9 @@ agent 调用：
                                  项目内广播（R-249）：发给本项目没结束的会话（不含你自己和后台任务会话），--role 按身份过滤（none 表示没身份的）；
                                  --fyi 只告知，任何会话都能发；不加是「要动手」，只有主调度、主助理能发；离线的会话跳过；与 MCP team_broadcast 一致
   team sent [D-x]                查你最近发的团队消息（广播算一条）现在的送达状态：已送达（带时间）/ 待送达（原因）/ 无法送达；与 MCP team_sent 一致
-  brief <简报>           PM 写给用户的简报，显示在工作台顶部
-  away <总述>            Aide 写离开报告的总述（用户回来时工作台顶部先看到；代答、放行、交付由纸鸢自动汇总；旧名 morning 仍可用）
-  away advise <R-x> <pass|return|clear> <理由>   Aide 给待验收需求写验收建议，挂在「待处理」的验收卡上
+  brief [--body <简报> | <简报>]           PM 写给用户的简报，显示在工作台顶部
+  away [--body <总述> | <总述>]            Aide 写离开报告的总述（用户回来时工作台顶部先看到；代答、放行、交付由纸鸢自动汇总；旧名 morning 仍可用）
+  away advise <R-x> <pass|return|clear> [--body <理由> | <理由>]   Aide 给待验收需求写验收建议，挂在「待处理」的验收卡上
   away status            用户是否暂时离开：离开多久、主助理处理几件、推送几条
   away report [A-x]      离开报告（默认最近一次）：代答了什么、放行、交付、等待用户处理的、用户在各设备上处理了什么
   away escalate <D-x> --reason 理由   Aide 把不确定、要用户尽快看的待答复决策推给用户

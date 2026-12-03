@@ -223,30 +223,39 @@ func currentTeller() (key, agent string) {
 	return cliSession(""), ""
 }
 
-// runBrief：ks brief <简报>——PM 写给用户的简报，显示在工作台顶部（R-113）；ks brief "" 清除。
+// runBrief：ks brief [--body <简报> | <简报>]——PM 写给用户的简报，显示在工作台顶部（R-113 / R-476）；传空字符串清除。
 func runBrief(args []string) error {
 	fs := flag.NewFlagSet("brief", flag.ContinueOnError)
+	setFlagUsage(fs, "ks brief [--headline <一句话结论>] [--look <要先看的一条>]... [--body <简报>] [<简报>]（传空字符串清除）")
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	headline := fs.String("headline", "", "一句话结论（建议 40 字以内）：工作台常驻条上只显示它")
 	var look stringList
 	fs.Var(&look, "look", "要用户先看的一条（建议最多 3 条，可重复）")
+	bodyFlag := fs.String("body", "", "简报正文（与位置参数等价，传空字符串清除，R-476）")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return fmt.Errorf("用法：ks brief [--headline 一句话结论] [--look 要先看的一条]... <简报：一段话（建议 200 字以内），先结论，提到需求写编号>（传空字符串清除）")
+	if err := onlyFlags(fs, "ks brief", "headline", "look", "body"); err != nil {
+		return err
+	}
+	text, provided, err := resolveBodyText(fs, *bodyFlag, fs.Args())
+	if err != nil {
+		return err
+	}
+	if !provided {
+		return fmt.Errorf("用法：ks brief [--headline 一句话结论] [--look 要先看的一条]... [--body <简报>] [<简报：一段话（建议 200 字以内），先结论，提到需求写编号>]（传空字符串清除）")
 	}
 	key := currentSession(*session)
 	if key == "" {
 		return fmt.Errorf("认不出当前会话：请在 Claude Code / Codex 的对话里运行，或用 --session tool:id 指定")
 	}
-	return agentCall("POST", "/agent/brief", map[string]any{"session_key": key, "text": strings.Join(fs.Args(), " "), "headline": *headline, "look": []string(look)})
+	return agentCall("POST", "/agent/brief", map[string]any{"session_key": key, "text": text, "headline": *headline, "look": []string(look)})
 }
 
-// runMorning：主助理写离开期间小结（R-165）；ks morning 是旧名，保留别名。
+// runMorning：主助理写离开期间小结（R-165 / R-476）；ks morning 是旧名，保留别名。
 //
-//	ks away <总述>                          写总述（传空字符串清除）
-//	ks away advise <R-x> <pass|return|clear> <理由>   给待验收的需求写验收建议
+//	ks away [--body <总述> | <总述>]                          写总述（传空字符串清除）
+//	ks away advise <R-x> <pass|return|clear> [--body <理由> | <理由>]   给待验收的需求写验收建议
 //	ks away status | report [A-x]               暂时离开的状态 / 时段报告（R-210）
 //	ks away escalate <D-x> --reason 理由         主助理把拿不准的待答复决策推给用户（R-210）
 func runMorning(args []string) error {
@@ -258,16 +267,22 @@ func runMorning(args []string) error {
 			return runEscalate(args[1:])
 		}
 	}
-	fs := flag.NewFlagSet("morning", flag.ContinueOnError)
+	fs := flag.NewFlagSet("away", flag.ContinueOnError)
+	setFlagUsage(fs, "ks away [--headline <一句话结论>] [--look <要先看的一条>]... [--body <总述>] [<总述>]（传空字符串清除）\n      ks away advise <R-x> <pass|return|clear> [--body <理由>] [<理由>]\n      ks away status | ks away report [A-x]\n      ks away escalate <D-x> --reason <理由>")
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	headline := fs.String("headline", "", "一句话结论（建议 40 字以内）：工作台常驻条上只显示它；不传则不改")
 	var look stringList
 	fs.Var(&look, "look", "要用户先看的一条（建议最多 3 条，可重复）；不传则不改")
+	bodyFlag := fs.String("body", "", "总述正文或 advise 理由，与位置参数等价（R-476）")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
-	usage := fmt.Errorf("用法：ks away [--headline 一句话结论] [--look 要先看的一条]... <总述：一段话（建议 200 字以内），先结论，提到需求写编号>（传空字符串清除）\n      ks away advise <R-x> <pass|return|clear> <理由>\n      ks away status | ks away report [A-x]\n      ks away escalate <D-x> --reason 理由")
-	if fs.NArg() < 1 && *headline == "" && len(look) == 0 {
+	if err := onlyFlags(fs, "ks away", "headline", "look", "body"); err != nil {
+		return err
+	}
+	usage := fmt.Errorf("用法：ks away [--headline 一句话结论] [--look 要先看的一条]... [--body <总述>] [<总述：一段话（建议 200 字以内），先结论，提到需求写编号>]（传空字符串清除）\n      ks away advise <R-x> <pass|return|clear> [--body <理由>] [<理由>]\n      ks away status | ks away report [A-x]\n      ks away escalate <D-x> --reason 理由")
+	bodySet := flagVisited(fs, "body")
+	if fs.NArg() < 1 && !bodySet && *headline == "" && len(look) == 0 {
 		return usage
 	}
 	key := currentSession(*session)
@@ -281,15 +296,24 @@ func runMorning(args []string) error {
 	if len(look) > 0 {
 		body["look"] = []string(look)
 	}
-	if a := fs.Args(); len(a) == 0 {
-		// 只写一句话结论 / 要先看的，不改总述
-	} else if a[0] == "advise" {
+	a := fs.Args()
+	if len(a) > 0 && a[0] == "advise" {
 		if len(a) < 3 {
 			return usage
 		}
-		body["advice"] = []map[string]any{{"requirement": a[1], "verdict": a[2], "reason": strings.Join(a[3:], " ")}}
+		reasonText, _, err := resolveBodyText(fs, *bodyFlag, a[3:])
+		if err != nil {
+			return err
+		}
+		body["advice"] = []map[string]any{{"requirement": a[1], "verdict": a[2], "reason": reasonText}}
 	} else {
-		body["text"] = strings.Join(a, " ")
+		text, provided, err := resolveBodyText(fs, *bodyFlag, a)
+		if err != nil {
+			return err
+		}
+		if provided {
+			body["text"] = text
+		}
 	}
 	return agentCall("POST", "/agent/morning", body)
 }
@@ -297,6 +321,7 @@ func runMorning(args []string) error {
 // runTeam：ks team——列出本项目的 PM 与开发会话（R-86）。
 func runTeam(args []string) error {
 	fs := flag.NewFlagSet("team", flag.ContinueOnError)
+	setFlagUsage(fs, "ks team\n      ks team sessions [--role <身份|none>] [--all-projects] [--all] [--json]\n      ks team tell [--body <要说的话>] [<要说的话>] [--to <身份|会话名|会话键>] [--to-session tool:id] [--req R-x] [--reply D-x] [--project <项目>] [--fyi]\n      ks team broadcast [--body <要说的话>] [<要说的话>] [--role dev,reviewer] [--req R-x] [--fyi]\n      ks team sent [D-x] [--json]\n      ks team recommend <数量> --reason <理由> [--work ...] [--duration ...] [--minutes N]")
 	session := fs.String("session", "", "会话键（tool:session_id）：仅 指定当前会话；tell 里只在自动识别不到时才接受，识别得到而与它不一致会被拒绝（防冒用，R-248），点名收件会话用 --to-session")
 	toSession := fs.String("to-session", "", "tell：点名收件会话键（tool:id），须是本项目没结束、有身份的会话；本项目有多个顾问 / 评审时用它指定，不填则发给最近活跃的那个")
 	reason := fs.String("reason", "", "recommend / need：为什么要开 Dev 会话（为什么要并行、为什么子任务不合适）")
@@ -312,12 +337,13 @@ func runTeam(args []string) error {
 	asJSON := fs.Bool("json", false, "sessions / tell / broadcast / sent：输出原始 JSON")
 	project := fs.String("project", "", "tell：发给其他项目的会话（项目名或项目 ID，R-379）；只有主调度、主助理能发，--to 按对方项目的身份（也可填 lite 轻接入）或会话键寻址")
 	fyi := fs.Bool("fyi", false, "tell / broadcast：只告知（R-227）——对方不必动手，不唤醒它挂着的 ks wait，等它下次因别的事被唤醒或用户发消息时一并带上；默认要对方动手（提问、求裁定、指派、回复），立刻唤醒。部署 / 重启、进展通报用 --fyi")
+	bodyFlag := fs.String("body", "", "tell / broadcast：消息正文，与位置参数等价（R-476）")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
 	teamFlags := map[string][]string{
-		"tell":      {"to-session", "req", "to", "reply", "json", "fyi", "project"},
-		"broadcast": {"role", "req", "json", "fyi"},
+		"tell":      {"to-session", "req", "to", "reply", "json", "fyi", "project", "body"},
+		"broadcast": {"role", "req", "json", "fyi", "body"},
 		"sent":      {"json"},
 		"sessions":  {"role", "all-projects", "all", "json"},
 		"recommend": {"reason", "work", "duration", "minutes"},
@@ -387,10 +413,13 @@ func runTeam(args []string) error {
 		return agentCall("POST", "/agent/team/need", map[string]any{"session_key": key, "count": n, "reason": *reason})
 	}
 	if broadcast {
-		// ks team broadcast <文字> [--role dev,reviewer] [--req R-x] [--fyi]：项目内广播（R-249），与 MCP team_broadcast 同一接口
-		text := strings.TrimSpace(strings.Join(fs.Args()[1:], " "))
+		// ks team broadcast [--body <文字> | <文字>] [--role dev,reviewer] [--req R-x] [--fyi]：项目内广播（R-249），与 MCP team_broadcast 同一接口
+		text, _, err := resolveBodyText(fs, *bodyFlag, fs.Args()[1:])
+		if err != nil {
+			return err
+		}
 		if text == "" {
-			return fmt.Errorf("用法：ks team broadcast <要说的话> [--role dev,reviewer] [--req R-x] [--fyi]\n「要动手」的广播只有主调度、主助理能发；只是告知加 --fyi（任何会话都能发）。消息只做通知：编号加一句话（%d 字以内），细节先写进 ks req comment", writing.MessageMax)
+			return fmt.Errorf("用法：ks team broadcast [--body <要说的话>] [<要说的话>] [--role dev,reviewer] [--req R-x] [--fyi]\n「要动手」的广播只有主调度、主助理能发；只是告知加 --fyi（任何会话都能发）。消息只做通知：编号加一句话（%d 字以内），细节先写进 ks req comment", writing.MessageMax)
 		}
 		body := map[string]any{"session_key": key, "text": text}
 		for k, v := range map[string]string{"requirement": *req, "roles": *role, "agent_id": agent} {
@@ -415,11 +444,14 @@ func runTeam(args []string) error {
 		return printText("/agent/team/sent?"+q.Encode(), *asJSON)
 	}
 	if tell {
-		// ks team tell <文字> [--to aide|pm|reviewer] [--reply D-x] [--req R-x] [--project 项目]：按身份给本项目的团队成员发消息，
+		// ks team tell [--body <文字> | <文字>] [--to aide|pm|reviewer] [--reply D-x] [--req R-x] [--project 项目]：按身份给本项目的团队成员发消息，
 		// 或回复收到的团队消息；主调度 / 主助理加 --project 发给其他项目的会话（R-379）；只送给 Agent、不进用户收件箱（R-135 / R-191）
-		text := strings.TrimSpace(strings.Join(fs.Args()[1:], " "))
+		text, _, err := resolveBodyText(fs, *bodyFlag, fs.Args()[1:])
+		if err != nil {
+			return err
+		}
 		if text == "" {
-			return fmt.Errorf("用法：ks team tell <要说的话> [--to aide|pm|reviewer|advisor|会话名|会话键] [--req R-x]\n      ks team tell --project <项目名> --to <身份或会话键> <要说的话>（只有主调度、主助理能跨项目发）\n      ks team tell --reply D-x <回复>\n消息只做通知：编号加一句话（%d 字以内），细节先写进 ks req comment", writing.MessageMax)
+			return fmt.Errorf("用法：ks team tell [--body <要说的话>] [<要说的话>] [--to aide|pm|reviewer|advisor|会话名|会话键] [--req R-x]\n      ks team tell --project <项目名> --to <身份或会话键> [--body <要说的话>] [<要说的话>]（只有主调度、主助理能跨项目发）\n      ks team tell --reply D-x [--body <回复>] [<回复>]\n消息只做通知：编号加一句话（%d 字以内），细节先写进 ks req comment", writing.MessageMax)
 		}
 		body := map[string]any{"session_key": key, "text": text}
 		for k, v := range map[string]string{"requirement": *req, "to": *to, "to_session": *toSession, "reply_to": *reply, "project": *project, "agent_id": agent} {
@@ -511,9 +543,29 @@ func runTeamSessions(key, role string, allProjects, all, asJSON bool) error {
 // runAwayReport：ks away status —— 用户是否暂时离开、离开多久、主助理处理几件、推送几条；
 // ks away report [A-x] —— 离开时段报告（默认最近一次）：替用户定了什么、放行了什么、交付了什么、还在等用户的、用户在各设备上处理了什么（R-210）。
 func runAwayReport(args []string) error {
+	sub := args[0]
+	fs := flag.NewFlagSet("away "+sub, flag.ContinueOnError)
+	if sub == "report" {
+		setFlagUsage(fs, "ks away report [A-x] [--session tool:id]")
+	} else {
+		setFlagUsage(fs, "ks away status [--session tool:id]（无位置参数）")
+	}
+	_ = fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
+	if err := parseAnywhere(fs, args[1:]); err != nil {
+		return err
+	}
+	if err := onlyFlags(fs, "ks away "+sub); err != nil {
+		return err
+	}
+	if sub == "status" && fs.NArg() > 0 {
+		return fmt.Errorf("ks away status 不接受位置参数 %q", strings.Join(fs.Args(), " "))
+	}
+	if sub == "report" && fs.NArg() > 1 {
+		return fmt.Errorf("用法：ks away report [A-x]")
+	}
 	path := "/agent/away"
-	if args[0] == "report" && len(args) > 1 {
-		path += "?ref=" + url.QueryEscape(args[1])
+	if sub == "report" && fs.NArg() == 1 {
+		path += "?ref=" + url.QueryEscape(fs.Arg(0))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -525,7 +577,7 @@ func runAwayReport(args []string) error {
 		return err
 	}
 	raw := out.Status
-	if args[0] == "report" {
+	if sub == "report" {
 		if len(out.Report) == 0 || string(out.Report) == "null" {
 			return fmt.Errorf("用户还没有点过「暂时离开」，没有时段报告")
 		}
@@ -541,9 +593,13 @@ func runAwayReport(args []string) error {
 // runEscalate：ks away escalate D-x --reason 理由——主助理把拿不准、要用户尽快看的待答复决策推给用户（R-210）。
 func runEscalate(args []string) error {
 	fs := flag.NewFlagSet("away escalate", flag.ContinueOnError)
+	setFlagUsage(fs, "ks away escalate <D-x> --reason <一句话理由> [--session tool:id]")
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	reason := fs.String("reason", "", "一句话：为什么要用户尽快看（必填）")
 	if err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	if err := onlyFlags(fs, "ks away escalate", "reason"); err != nil {
 		return err
 	}
 	if fs.NArg() < 1 {
