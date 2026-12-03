@@ -424,12 +424,16 @@ type projectIn struct {
 		CommitOnAccept *bool `json:"commit_on_accept,omitempty"`
 		// ModelPolicy：子任务模型策略（R-228）：economy（经济）/ balanced（均衡，默认）/ quality（质量优先）；不传表示不修改
 		ModelPolicy *string `json:"model_policy,omitempty" enum:"economy,balanced,quality" doc:"子任务模型策略：economy 经济 / balanced 均衡（默认）/ quality 质量优先"`
+		// DevIdleEnabled：是否启用开发会话待命超时提醒（R-475 / D-6559）；不传表示不修改，默认开启
+		DevIdleEnabled *bool `json:"dev_idle_enabled,omitempty" doc:"是否启用开发待命超时提醒（默认开启；关闭时不标待命超时也不发提醒，保留原自定义分钟数）"`
 		// DevIdleMinutes：开发会话待命超时（R-229）：待命超过这么多分钟、手上没有排给它的需求，就提示收尾、不再送订阅事件；不传表示不修改
 		DevIdleMinutes *int `json:"dev_idle_minutes,omitempty" minimum:"5" maximum:"720" doc:"开发会话待命超时的分钟数（5～720，默认 30）"`
 		// StallMinutes：进行中停滞（R-243）：进行中的需求这么久没动静、又没有会话在跑，就进「待处理」；不传表示不修改
 		StallMinutes *int `json:"stall_minutes,omitempty" minimum:"30" maximum:"2880" doc:"进行中需求停滞的分钟数（30～2880，默认 120）"`
 		// StartNudgeMinutes：指派后未开始处理（R-278）：送达后这么久没开始处理就再提醒接收方一次，再过同样时长进「待处理」；不传表示不修改
 		StartNudgeMinutes *int `json:"start_nudge_minutes,omitempty" minimum:"2" maximum:"240" doc:"指派送达后未开始处理的提醒分钟数（2～240，默认 10）"`
+		// IdleOfflineEnabled：是否启用空等下线（R-475 / D-6559）；不传表示不修改，默认开启
+		IdleOfflineEnabled *bool `json:"idle_offline_enabled,omitempty" doc:"是否启用空等下线（默认开启；关闭时不累计空等也不自动下线，保留原自定义分钟数）"`
 		// IdleOfflineMinutes：空等下线项目级覆盖（R-272、R-436）：不传表示不修改，0 表示清空覆盖、沿用全局按工具默认
 		IdleOfflineMinutes *int `json:"idle_offline_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空等下线时长项目级覆盖（分钟，60～1440；0 表示清空覆盖并沿用全局按工具默认，默认 240）"`
 		// WaitMaxMinutes：已收口到全局设置 wait_max_by_tool（R-419），保留入参仅做向后兼容，不再生效
@@ -741,6 +745,10 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.ModelPolicy != nil {
 				policy = *in.Body.ModelPolicy
 			}
+			devIdleEnabled := cur.DevIdleEnabled
+			if in.Body.DevIdleEnabled != nil {
+				devIdleEnabled = *in.Body.DevIdleEnabled
+			}
 			idle := cur.DevIdleMinutes
 			if in.Body.DevIdleMinutes != nil {
 				idle = *in.Body.DevIdleMinutes
@@ -752,6 +760,10 @@ func (h *Hub) registerWeb(api huma.API) {
 			nudge := cur.StartNudgeMinutes
 			if in.Body.StartNudgeMinutes != nil {
 				nudge = *in.Body.StartNudgeMinutes
+			}
+			idleOfflineEnabled := cur.IdleOfflineEnabled
+			if in.Body.IdleOfflineEnabled != nil {
+				idleOfflineEnabled = *in.Body.IdleOfflineEnabled
 			}
 			offline, waitMax := cur.IdleOfflineMinutes, cur.WaitMaxMinutes
 			if in.Body.IdleOfflineMinutes != nil {
@@ -773,9 +785,24 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.Hidden != nil {
 				hidden = *in.Body.Hidden
 			}
-			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax})
+			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax})
 			if err != nil {
 				return nil, apiErr(err)
+			}
+			// R-475 / D-6559：关闭「开发待命超时」时立即清除本项目存量待命超时标记以恢复订阅；关闭「空等下线」时停止累计待命计时（已下线会话保持现状）
+			if !devIdleEnabled {
+				if cleared, err := h.store.ClearProjectIdle(ctx, in.ID); err != nil {
+					h.log.Warn("清除项目待命超时标记失败", "err", err, "project", in.ID)
+				} else {
+					for _, k := range cleared {
+						h.sessionChanged(k)
+					}
+				}
+			}
+			if !idleOfflineEnabled {
+				if err := h.store.ResetProjectIdleWait(ctx, in.ID); err != nil {
+					h.log.Warn("清除项目空等起点失败", "err", err, "project", in.ID)
+				}
 			}
 			if now, err := h.store.GetProject(ctx, in.ID); err == nil {
 				for _, text := range projectSettingsChanges(cur, now) {

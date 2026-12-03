@@ -55,6 +55,11 @@ func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store
 	}
 	var err error
 	switch {
+	case ev.Name == protocol.EventWait && !h.idleOfflineEnabled(ctx, next.ProjectID):
+		// 项目已关闭空等下线（R-475 / D-6559）：不累计空等，若此前已有起点则清零
+		if next.IdleWaitSince != nil {
+			err = h.store.ResetIdleWait(ctx, next.Key, time.Time{})
+		}
 	case ev.Name == protocol.EventWait && h.pmHasDelegatedInProgress(ctx, next):
 		// 主调度名下还有别的会话在做的进行中需求：不累计空等，若此前已有起点则清零（R-447）
 		if next.IdleWaitSince != nil {
@@ -73,9 +78,23 @@ func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store
 	}
 }
 
-// idleState 算出会话现在的累计空等时长和下线时长；不适用（后台任务、DSH、已下线/停下/退场、锁定在线、有在跑的子任务、主调度名下有别的会话在做进行中需求）时 ok 为假。
+// idleOfflineEnabled 返回项目是否启用空等下线（R-475 / D-6559）；无项目归属或读取失败默认开启。
+func (h *Hub) idleOfflineEnabled(ctx context.Context, projectID string) bool {
+	if projectID == "" {
+		return true
+	}
+	if p, err := h.store.GetProject(ctx, projectID); err == nil {
+		return p.IdleOfflineEnabled
+	}
+	return true
+}
+
+// idleState 算出会话现在的累计空等时长和下线时长；不适用（后台任务、DSH、已下线/停下/退场、锁定在线、项目关闭空等下线、有在跑的子任务、主调度名下有别的会话在做进行中需求）时 ok 为假。
 func (h *Hub) idleState(ctx context.Context, x store.Session, now time.Time) (idle, limit time.Duration, ok bool) {
 	if x.Background || x.Tool == protocol.ToolDSH || x.OfflineAt != nil || x.StoppedAt != nil || x.RetiredAt != nil || x.KeepOnlineActive(now) {
+		return 0, 0, false
+	}
+	if !h.idleOfflineEnabled(ctx, x.ProjectID) {
 		return 0, 0, false
 	}
 	limit = h.idleOfflineFor(ctx, x.Tool, x.ProjectID)
@@ -170,6 +189,14 @@ func (h *Hub) syncPMIdleWait(ctx context.Context, projectID string, now time.Tim
 	}
 	pm, err := h.store.GetSession(ctx, pmKey)
 	if err != nil || pm.Background || pm.Tool == protocol.ToolDSH || pm.OfflineAt != nil || pm.StoppedAt != nil || pm.RetiredAt != nil || pm.KeepOnlineActive(now) {
+		return
+	}
+	if !h.idleOfflineEnabled(ctx, projectID) {
+		if pm.IdleWaitSince != nil {
+			if err := h.store.ResetIdleWait(ctx, pm.Key, time.Time{}); err != nil {
+				h.log.Warn("清除主调度空等起点失败", "err", err, "session", pm.Key)
+			}
+		}
 		return
 	}
 	if h.pmHasDelegatedInProgress(ctx, pm) {

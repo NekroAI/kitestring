@@ -40,6 +40,15 @@ func (s *Store) ResetIdleWait(ctx context.Context, key string, at time.Time) err
 	return err
 }
 
+// ResetProjectIdleWait 清除项目内未下线会话的空等起点（R-475 / D-6559：关闭「空等下线」时停止累计待命计时，已下线会话保持现状）。
+func (s *Store) ResetProjectIdleWait(ctx context.Context, projectID string) error {
+	if projectID == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET idle_wait_since = '' WHERE project_id = ? AND idle_wait_since <> '' AND offline_at = ''`, projectID)
+	return err
+}
+
 // SetOffline 记下 / 清除会话空等下线（R-272）；清除时空等起点一并清掉。返回状态是否有变化。
 func (s *Store) SetOffline(ctx context.Context, key string, at *time.Time) (bool, error) {
 	q, args := `UPDATE sessions SET offline_at = ? WHERE key = ? AND offline_at = ''`, []any{"", key}

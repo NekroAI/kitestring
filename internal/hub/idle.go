@@ -46,16 +46,39 @@ func hasWork(x store.Session) bool {
 // DevIdleSweep 供测试按指定时间跑一次待命超时巡查。
 func (h *Hub) DevIdleSweep(ctx context.Context, now time.Time) { h.devIdleSweep(ctx, now) }
 
-// devIdleSweep：给待命超时的开发会话记下 idle_at 并告诉主调度；有活了的清除。
+// devIdleSweep：给待命超时的开发会话记下 idle_at 并告诉主调度；有活了或项目关闭了待命超时提醒的清除。
 func (h *Hub) devIdleSweep(ctx context.Context, now time.Time) {
 	list, err := h.store.ListSessions(ctx, 48*time.Hour, false)
 	if err != nil {
 		h.log.Warn("查待命开发会话失败", "err", err)
 		return
 	}
-	limits := map[string]time.Duration{}
+	type devIdleCfg struct {
+		enabled bool
+		limit   time.Duration
+	}
+	cfgs := map[string]devIdleCfg{}
+	getCfg := func(pid string) devIdleCfg {
+		if c, ok := cfgs[pid]; ok {
+			return c
+		}
+		c := devIdleCfg{enabled: true, limit: store.DevIdleDefault}
+		if p, err := h.store.GetProject(ctx, pid); err == nil {
+			c.enabled = p.DevIdleEnabled
+			c.limit = p.DevIdleLimit()
+		}
+		cfgs[pid] = c
+		return c
+	}
 	for _, x := range list {
 		if x.Role != roles.Dev || x.ProjectID == "" || x.DoneAt != nil || x.State == store.StateEnded || x.State == store.StateLost {
+			continue
+		}
+		cfg := getCfg(x.ProjectID)
+		if !cfg.enabled {
+			if x.IdleAt != nil {
+				h.clearIdle(ctx, x.Key)
+			}
 			continue
 		}
 		if hasWork(x) {
@@ -65,15 +88,7 @@ func (h *Hub) devIdleSweep(ctx context.Context, now time.Time) {
 		if x.IdleAt != nil || x.State != store.StateParked {
 			continue
 		}
-		limit, ok := limits[x.ProjectID]
-		if !ok {
-			limit = store.DevIdleDefault
-			if p, err := h.store.GetProject(ctx, x.ProjectID); err == nil {
-				limit = p.DevIdleLimit()
-			}
-			limits[x.ProjectID] = limit
-		}
-		if now.Sub(x.StateSince) < limit {
+		if now.Sub(x.StateSince) < cfg.limit {
 			continue
 		}
 		if err := h.store.SetIdle(ctx, x.Key, now); err != nil {

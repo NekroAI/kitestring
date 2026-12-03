@@ -483,3 +483,216 @@ func TestTakeOverOfflineSameDeviceDedup(t *testing.T) {
 		t.Fatalf("跨设备接任应分别推送 1 次给新旧设备，实际 dev1=%d dev2=%d", len(ch1), len(ch2))
 	}
 }
+
+// R-475 / D-6559：项目设置里可独立关闭「开发待命超时」与「空等下线」，关闭时保留原自定义分钟数；
+// 关闭「开发待命超时」立即清除存量待命超时标记恢复订阅且不再提醒；关闭「空等下线」停止累计空等且不再自动下线（已下线会话保持现状）。
+func TestProjectIdleSwitchesR475(t *testing.T) {
+	e := newShareEnv(t)
+	ctx := context.Background()
+	dev, err := e.st.CreateDevice(ctx, "dev-r475", "tok-r475")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := e.st.ResolveProject(ctx, dev.ID, "/tmp/demo-r475", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPID, err := e.st.ResolveProject(ctx, dev.ID, "/tmp/demo-r475-other", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 新建项目默认两项均开启
+	p, err := e.st.GetProject(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.DevIdleEnabled || !p.IdleOfflineEnabled {
+		t.Fatalf("新项目应默认开启两项开关：dev_idle_enabled=%v idle_offline_enabled=%v", p.DevIdleEnabled, p.IdleOfflineEnabled)
+	}
+
+	// 先自定义分钟数（开发待命 45 分钟，空等下线 90 分钟）
+	e.do(e.owner, "PUT", "/api/projects/"+pid, map[string]any{
+		"name":                 p.Name,
+		"doc_root":             p.DocRoot,
+		"dev_idle_minutes":     45,
+		"idle_offline_minutes": 90,
+	}, nil, 200)
+
+	now := time.Now().UTC()
+	save := func(key, projectID, role, state string, parked bool) {
+		t.Helper()
+		s := store.Session{
+			Key: key, Tool: protocol.ToolClaude, SessionID: key, DeviceID: dev.ID, ProjectID: projectID,
+			State: state, Parked: parked, StartedAt: now, LastActiveAt: now, StateSince: now,
+		}
+		if err := e.st.SaveSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if role != "" {
+			if _, err := e.st.SetRole(ctx, key, role); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	save("claude:r475-pm", pid, roles.PM, store.StateParked, true)
+	save("claude:r475-dev", pid, roles.Dev, store.StateParked, true)
+	save("claude:r475-off", pid, roles.Aide, store.StateIdle, false)
+	save("claude:r475-other-dev", otherPID, roles.Dev, store.StateParked, true)
+
+	// 制造存量状态：dev 已被标待命超时，other-dev 也被标待命超时，pm 已累计空等，off 已下线
+	if err := e.st.SetIdle(ctx, "claude:r475-dev", now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetIdle(ctx, "claude:r475-other-dev", now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.MarkIdleWait(ctx, "claude:r475-pm", now.Add(-3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	pastOff := now.Add(-20 * time.Minute)
+	if _, err := e.st.SetOffline(ctx, "claude:r475-off", &pastOff); err != nil {
+		t.Fatal(err)
+	}
+
+	// 验证关闭前 r475-dev 不在订阅者里
+	subsBefore, _ := e.st.WaitSubscribers(ctx, pid)
+	for _, sub := range subsBefore {
+		if sub.Key == "claude:r475-dev" {
+			t.Fatal("关闭前已待命超时的开发不应在订阅者列表里")
+		}
+	}
+
+	// 2. 关闭两项开关（不传分钟数），应保留原分钟数 45 / 90
+	e.do(e.owner, "PUT", "/api/projects/"+pid, map[string]any{
+		"name":                 p.Name,
+		"doc_root":             p.DocRoot,
+		"dev_idle_enabled":     false,
+		"idle_offline_enabled": false,
+	}, nil, 200)
+
+	pOff, err := e.st.GetProject(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pOff.DevIdleEnabled || pOff.IdleOfflineEnabled {
+		t.Fatalf("两项开关应已关闭：%+v", pOff)
+	}
+	if pOff.DevIdleMinutes != 45 || pOff.IdleOfflineMinutes != 90 {
+		t.Fatalf("关闭开关后应保留原自定义分钟数 45/90，实际 %d/%d", pOff.DevIdleMinutes, pOff.IdleOfflineMinutes)
+	}
+
+	// 存量待命超时标记应立即清除并恢复订阅；其他项目不受影响
+	if s, _ := e.st.GetSession(ctx, "claude:r475-dev"); s.IdleAt != nil {
+		t.Fatalf("关闭开发待命超时后应立即清除本项目存量 idle_at：%v", s.IdleAt)
+	}
+	if s, _ := e.st.GetSession(ctx, "claude:r475-other-dev"); s.IdleAt == nil {
+		t.Fatal("其他项目的待命超时标记不应被清除")
+	}
+	subsAfter, _ := e.st.WaitSubscribers(ctx, pid)
+	foundDev := false
+	for _, sub := range subsAfter {
+		if sub.Key == "claude:r475-dev" {
+			foundDev = true
+		}
+	}
+	if !foundDev {
+		t.Fatal("清除待命超时后开发会话应立即恢复在订阅者列表里")
+	}
+
+	// 存量空等起点应已清零，而已下线会话保持现状
+	if s, _ := e.st.GetSession(ctx, "claude:r475-pm"); s.IdleWaitSince != nil {
+		t.Fatalf("关闭空等下线后应清除未下线会话的 idle_wait_since：%v", s.IdleWaitSince)
+	}
+	if s, _ := e.st.GetSession(ctx, "claude:r475-off"); s.OfflineAt == nil {
+		t.Fatal("关闭空等下线后已下线会话应保持现状")
+	}
+
+	// 3. 关闭后 devIdleSweep 不再标记也不发提醒
+	tellsBefore, _ := e.st.ListDecisions(ctx, nil, -1)
+	e.h.DevIdleSweep(ctx, now.Add(5*time.Hour))
+	if s, _ := e.st.GetSession(ctx, "claude:r475-dev"); s.IdleAt != nil {
+		t.Fatalf("关闭后巡查不应标记待命超时：%v", s.IdleAt)
+	}
+	tellsAfter, _ := e.st.ListDecisions(ctx, nil, -1)
+	for _, d := range tellsAfter {
+		if d.Kind == store.KindTell && d.SessionKey == "claude:r475-pm" && strings.Contains(d.Answer, "待命超时") && len(tellsAfter) > len(tellsBefore) {
+			t.Fatalf("关闭后不应再向主调度发待命超时提醒：%s", d.Answer)
+		}
+	}
+
+	// 4. 关闭后挂 ks wait 不累计空等，checkWait 不返回 IdleLeft，超时复查也不下线
+	pmSess, _ := e.st.GetSession(ctx, "claude:r475-pm")
+	e.h.trackIdleWait(ctx, nil, pmSess, protocol.Event{Name: protocol.EventWait, Time: now})
+	if s, _ := e.st.GetSession(ctx, "claude:r475-pm"); s.IdleWaitSince != nil {
+		t.Fatalf("关闭空等下线后挂 wait 不应记录空等起点：%v", s.IdleWaitSince)
+	}
+	chk, err := e.h.checkWait(ctx, "claude:r475-pm", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chk.IdleLeft != "" {
+		t.Fatalf("关闭空等下线后 checkWait 不应返回 IdleLeft：%q", chk.IdleLeft)
+	}
+	// 即使手动写回很早的空等起点，超时复查也不下线并清理起点
+	if err := e.st.ResetIdleWait(ctx, "claude:r475-pm", now.Add(-10*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	chk2, err := e.h.checkWait(ctx, "claude:r475-pm", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chk2.Offline || chk2.Retired {
+		t.Fatalf("关闭空等下线后超时复查不应下线：%+v", chk2)
+	}
+	if s, _ := e.st.GetSession(ctx, "claude:r475-pm"); s.OfflineAt != nil || s.IdleWaitSince != nil {
+		t.Fatalf("关闭空等下线后会话不应下线且空等起点应清零：offline=%v idle=%v", s.OfflineAt, s.IdleWaitSince)
+	}
+
+	// 5. 重新打开两项开关，沿用保留的自定义分钟数（45 / 90）
+	e.do(e.owner, "PUT", "/api/projects/"+pid, map[string]any{
+		"name":                 p.Name,
+		"doc_root":             p.DocRoot,
+		"dev_idle_enabled":     true,
+		"idle_offline_enabled": true,
+	}, nil, 200)
+	pOn, _ := e.st.GetProject(ctx, pid)
+	if !pOn.DevIdleEnabled || !pOn.IdleOfflineEnabled || pOn.DevIdleMinutes != 45 || pOn.IdleOfflineMinutes != 90 {
+		t.Fatalf("重新打开后应沿用 45/90：%+v", pOn)
+	}
+	// 40 分钟不超时，46 分钟超时
+	e.h.DevIdleSweep(ctx, now.Add(40*time.Minute))
+	if s, _ := e.st.GetSession(ctx, "claude:r475-dev"); s.IdleAt != nil {
+		t.Fatal("未满 45 分钟不应待命超时")
+	}
+	e.h.DevIdleSweep(ctx, now.Add(46*time.Minute))
+	if s, _ := e.st.GetSession(ctx, "claude:r475-dev"); s.IdleAt == nil {
+		t.Fatal("重新打开后满 45 分钟应标记待命超时")
+	}
+	// 重新打开后挂 wait 开始累计空等，超过 90 分钟触发下线
+	pmSess, _ = e.st.GetSession(ctx, "claude:r475-pm")
+	e.h.trackIdleWait(ctx, nil, pmSess, protocol.Event{Name: protocol.EventWait, Time: now})
+	if s, _ := e.st.GetSession(ctx, "claude:r475-pm"); s.IdleWaitSince == nil {
+		t.Fatal("重新打开空等下线后应恢复累计空等起点")
+	}
+	if err := e.st.ResetIdleWait(ctx, "claude:r475-pm", time.Now().Add(-95*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	chk3, err := e.h.checkWait(ctx, "claude:r475-pm", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !chk3.Offline {
+		t.Fatalf("重新打开后超过保留的 90 分钟应触发空等下线：%+v", chk3)
+	}
+
+	// 6. 设置变更通知文案检查
+	changesOff := projectSettingsChanges(pOn, pOff)
+	if len(changesOff) != 2 || !strings.Contains(strings.Join(changesOff, "\n"), "关闭了项目") {
+		t.Fatalf("关闭两项开关应产生 2 条设置变更说明：%v", changesOff)
+	}
+	changesOn := projectSettingsChanges(pOff, pOn)
+	if len(changesOn) != 2 || !strings.Contains(strings.Join(changesOn, "\n"), "打开了项目") {
+		t.Fatalf("重新打开两项开关应产生 2 条设置变更说明：%v", changesOn)
+	}
+}

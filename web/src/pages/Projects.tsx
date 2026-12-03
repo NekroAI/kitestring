@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence } from 'motion/react'
 import { useNavigate, useParams } from 'react-router'
 import { ArrowRight, ChevronLeft, ChevronRight, Copy, FileCheck2, FolderGit2, HardDrive, Merge, Plus, PowerOff, Settings2, UserPlus } from 'lucide-react'
@@ -8,7 +8,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { copyText, cx, relTime, savePref, shortPath, useMedia, useNow } from '../lib/util'
-import { Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, Segmented } from '../ui/base'
+import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, Segmented, Switch } from '../ui/base'
+import { buildIdleTogglePatch } from '../lib/projectSettings'
 import { Menu, Modal, useConfirm } from '../ui/overlay'
 import { displayState, presence, presenceDot } from '../ui/marks'
 import { Item, List } from '../ui/motion'
@@ -471,27 +472,55 @@ function Detail({ p, now, back }: { p: Stat; now: number; back?: () => void }) {
 function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose: () => void }) {
   const projects = useProjects()
   const { updateProject } = useActions()
+  const proj = projects.data?.projects.find((x) => x.id === p.id)
   const [name, setName] = useState(p.name)
   const [doc, setDoc] = useState(p.docRoot)
   const [ws, setWs] = useState(p.workspaceId ?? '')
   const workspaces = projects.data?.workspaces ?? []
-  const [auto, setAuto] = useState(projects.data?.projects.find((x) => x.id === p.id)?.auto_dispatch ?? true)
+  const [auto, setAuto] = useState(proj?.auto_dispatch ?? true)
   const [hidden, setHidden] = useState(!!p.hidden)
-  const [release, setRelease] = useState(!!projects.data?.projects.find((x) => x.id === p.id)?.agent_release)
-  const [commitOnAccept, setCommitOnAccept] = useState(!!projects.data?.projects.find((x) => x.id === p.id)?.commit_on_accept)
-  const [policy, setPolicy] = useState(projects.data?.projects.find((x) => x.id === p.id)?.model_policy || 'balanced')
-  const [idle, setIdle] = useState(String(projects.data?.projects.find((x) => x.id === p.id)?.dev_idle_minutes || 30))
-  const idleMin = Math.min(720, Math.max(5, Math.round(Number(idle)) || 30))
-  const [stall, setStall] = useState(String(projects.data?.projects.find((x) => x.id === p.id)?.stall_minutes || 120))
+  const [release, setRelease] = useState(!!proj?.agent_release)
+  const [commitOnAccept, setCommitOnAccept] = useState(!!proj?.commit_on_accept)
+  const [policy, setPolicy] = useState(proj?.model_policy || 'balanced')
+  const [devIdleEnabled, setDevIdleEnabled] = useState(proj?.dev_idle_enabled ?? true)
+  const [idle, setIdle] = useState(String(proj?.dev_idle_minutes || 30))
+  const [stall, setStall] = useState(String(proj?.stall_minutes || 120))
   const stallMin = Math.min(2880, Math.max(30, Math.round(Number(stall)) || 120))
-  const [nudge, setNudge] = useState(String(projects.data?.projects.find((x) => x.id === p.id)?.start_nudge_minutes || 10))
+  const [nudge, setNudge] = useState(String(proj?.start_nudge_minutes || 10))
   const nudgeMin = Math.min(240, Math.max(2, Math.round(Number(nudge)) || 10))
-  const rawOffline = projects.data?.projects.find((x) => x.id === p.id)?.idle_offline_minutes ?? 0
+  const [idleOfflineEnabled, setIdleOfflineEnabled] = useState(proj?.idle_offline_enabled ?? true)
+  const rawOffline = proj?.idle_offline_minutes ?? 0
   const [offline, setOffline] = useState(rawOffline > 0 ? String(rawOffline) : '')
-  const offlineTrim = offline.trim()
-  const offlineNum = offlineTrim === '' ? 0 : Math.round(Number(offlineTrim))
-  const offlineBad = offlineTrim !== '' && (!Number.isFinite(offlineNum) || !/^\d+$/.test(offlineTrim) || offlineNum < 60 || offlineNum > 1440)
-  const offlineMin = offlineTrim === '' ? 0 : offlineNum
+
+  // 每次打开弹窗或切换项目时按服务端最新值同步表单，保证开关与保留的分钟数准确回显
+  useEffect(() => {
+    if (!open) return
+    const cur = projects.data?.projects.find((x) => x.id === p.id)
+    setName(cur?.name ?? p.name)
+    setDoc(cur?.doc_root ?? p.docRoot)
+    setWs(cur?.workspace_id ?? p.workspaceId ?? '')
+    setAuto(cur?.auto_dispatch ?? true)
+    setHidden(!!(cur?.hidden ?? p.hidden))
+    setRelease(!!cur?.agent_release)
+    setCommitOnAccept(!!cur?.commit_on_accept)
+    setPolicy(cur?.model_policy || 'balanced')
+    setDevIdleEnabled(cur?.dev_idle_enabled ?? true)
+    setIdle(String(cur?.dev_idle_minutes || 30))
+    setStall(String(cur?.stall_minutes || 120))
+    setNudge(String(cur?.start_nudge_minutes || 10))
+    setIdleOfflineEnabled(cur?.idle_offline_enabled ?? true)
+    const offVal = cur?.idle_offline_minutes ?? 0
+    setOffline(offVal > 0 ? String(offVal) : '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, p.id])
+
+  const idleToggleRes = buildIdleTogglePatch({
+    devIdleEnabled,
+    devIdleRaw: idle,
+    idleOfflineEnabled,
+    idleOfflineRaw: offline,
+  })
+  const offlineBad = !idleToggleRes.ok && idleToggleRes.offlineBad
   const { mergeProject } = useActions()
   const confirm = useConfirm()
   const navigate = useNavigate()
@@ -512,7 +541,27 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
       footer={
         <>
           <Button onClick={onClose}>{t.common.cancel}</Button>
-          <Button variant="primary" disabled={!name.trim() || offlineBad} onClick={async () => (await updateProject(p.id, { name: name.trim(), doc_root: doc, workspace_id: ws || undefined, auto_dispatch: auto, hidden, agent_release: release, commit_on_accept: commitOnAccept, model_policy: policy as 'economy' | 'balanced' | 'quality', dev_idle_minutes: idleMin, stall_minutes: stallMin, start_nudge_minutes: nudgeMin, idle_offline_minutes: offlineMin })) && onClose()}>
+          <Button
+            variant="primary"
+            disabled={!name.trim() || !idleToggleRes.ok}
+            onClick={async () =>
+              idleToggleRes.ok &&
+              (await updateProject(p.id, {
+                name: name.trim(),
+                doc_root: doc,
+                workspace_id: ws || undefined,
+                auto_dispatch: auto,
+                hidden,
+                agent_release: release,
+                commit_on_accept: commitOnAccept,
+                model_policy: policy as 'economy' | 'balanced' | 'quality',
+                stall_minutes: stallMin,
+                start_nudge_minutes: nudgeMin,
+                ...idleToggleRes.patch,
+              })) &&
+              onClose()
+            }
+          >
             {t.common.save}
           </Button>
         </>
@@ -546,16 +595,34 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
           <Segmented value={policy} onChange={setPolicy} options={Object.entries(t.projects.modelPolicyOptions).map(([value, label]) => ({ value, label }))} />
           <span className="mt-1.5 block text-xs leading-relaxed text-fg-3">{t.projects.modelPolicyHints[policy]}</span>
         </div>
-        {/* 开发待命超时（R-229）：待命超过它、手上没有排给它的需求，提示收尾、不再送订阅事件 */}
-        <Field label={t.projects.devIdle} hint={t.projects.devIdleHint}>
-          <div className="flex items-center gap-2">
+        {/* 开发待命超时（R-229、R-475 / D-6559）：分组卡片 + 右侧开关，关闭时保留原自定义分钟数 */}
+        <div className="space-y-2.5 rounded-xl border border-line bg-sunken/40 p-3.5" data-project-setting="dev-idle">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="text-[13px] font-medium text-fg">{t.projects.devIdle}</span>
+              {!devIdleEnabled && <Badge tone="neutral">{t.projects.devIdleOffBadge}</Badge>}
+            </div>
+            <Switch checked={devIdleEnabled} onChange={setDevIdleEnabled} aria-label={t.projects.devIdle} />
+          </div>
+          <div className={cx('flex items-center gap-2', !devIdleEnabled && 'opacity-55')}>
             <div className="w-28 shrink-0">
-              <Input type="number" inputMode="numeric" min={5} max={720} value={idle} onChange={(e) => setIdle(e.target.value)} />
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={5}
+                max={720}
+                disabled={!devIdleEnabled}
+                aria-label={t.projects.devIdle}
+                value={idle}
+                onChange={(e) => setIdle(e.target.value)}
+                className="tabular"
+              />
             </div>
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>
-        </Field>
-        {/* 进行中停滞（R-243）：进行中的需求这么久没动静、又没有会话在跑，就进「要你处理」 */}
+          <p className="text-xs leading-relaxed text-fg-3">{devIdleEnabled ? t.projects.devIdleHint : t.projects.devIdleOffHint}</p>
+        </div>
+        {/* 进行中停滞（R-243）：进行中的需求这么久没动静、又没有会话在跑，就进「待处理」 */}
         <Field label={t.projects.stall} hint={t.projects.stallHint}>
           <div className="flex items-center gap-2">
             <div className="w-28 shrink-0">
@@ -573,15 +640,42 @@ function ProjectSettings({ p, open, onClose }: { p: Stat; open: boolean; onClose
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>
         </Field>
-        {/* 空等下线项目级覆盖（R-272、R-436）：留空（0）沿用全局按工具默认 */}
-        <Field label={t.projects.idleOffline} hint={offlineBad ? <span className="text-danger">{t.projects.idleOfflineRangeErr}</span> : t.projects.idleOfflineHint}>
-          <div className="flex items-center gap-2">
+        {/* 空等下线（R-272、R-436、R-475 / D-6559）：分组卡片 + 右侧开关，关闭时保留原自定义分钟数 */}
+        <div className="space-y-2.5 rounded-xl border border-line bg-sunken/40 p-3.5" data-project-setting="idle-offline">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="text-[13px] font-medium text-fg">{t.projects.idleOffline}</span>
+              {!idleOfflineEnabled && <Badge tone="neutral">{t.projects.idleOfflineOffBadge}</Badge>}
+            </div>
+            <Switch checked={idleOfflineEnabled} onChange={setIdleOfflineEnabled} aria-label={t.projects.idleOffline} />
+          </div>
+          <div className={cx('flex items-center gap-2', !idleOfflineEnabled && 'opacity-55')}>
             <div className="w-36 shrink-0">
-              <Input type="number" inputMode="numeric" min={60} max={1440} placeholder={t.projects.idleOfflinePlaceholder} value={offline} onChange={(e) => setOffline(e.target.value)} />
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={60}
+                max={1440}
+                disabled={!idleOfflineEnabled}
+                aria-label={t.projects.idleOffline}
+                placeholder={t.projects.idleOfflinePlaceholder}
+                value={offline}
+                onChange={(e) => setOffline(e.target.value)}
+                className="tabular"
+              />
             </div>
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>
-        </Field>
+          <p className="text-xs leading-relaxed text-fg-3">
+            {!idleOfflineEnabled ? (
+              t.projects.idleOfflineOffHint
+            ) : offlineBad ? (
+              <span className="text-danger">{t.projects.idleOfflineRangeErr}</span>
+            ) : (
+              t.projects.idleOfflineHint
+            )}
+          </p>
+        </div>
         <Checkbox checked={hidden} onChange={setHidden} hint={t.projects.hideHint}>
           {t.projects.hide}
         </Checkbox>

@@ -11105,6 +11105,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "dev_idle_enabled": {
+            "type": "boolean"
+          },
           "dev_idle_minutes": {
             "format": "int64",
             "type": "integer"
@@ -11117,6 +11120,9 @@
           },
           "id": {
             "type": "string"
+          },
+          "idle_offline_enabled": {
+            "type": "boolean"
           },
           "idle_offline_minutes": {
             "format": "int64",
@@ -11180,9 +11186,11 @@
           "agent_release",
           "commit_on_accept",
           "model_policy",
+          "dev_idle_enabled",
           "dev_idle_minutes",
           "stall_minutes",
           "start_nudge_minutes",
+          "idle_offline_enabled",
           "idle_offline_minutes",
           "wait_max_minutes",
           "created_at",
@@ -11205,6 +11213,10 @@
           "commit_on_accept": {
             "type": "boolean"
           },
+          "dev_idle_enabled": {
+            "description": "是否启用开发待命超时提醒（默认开启；关闭时不标待命超时也不发提醒，保留原自定义分钟数）",
+            "type": "boolean"
+          },
           "dev_idle_minutes": {
             "description": "开发会话待命超时的分钟数（5～720，默认 30）",
             "format": "int64",
@@ -11216,6 +11228,10 @@
             "type": "string"
           },
           "hidden": {
+            "type": "boolean"
+          },
+          "idle_offline_enabled": {
+            "description": "是否启用空等下线（默认开启；关闭时不累计空等也不自动下线，保留原自定义分钟数）",
             "type": "boolean"
           },
           "idle_offline_minutes": {

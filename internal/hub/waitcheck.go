@@ -105,7 +105,7 @@ func (h *Hub) checkWait(ctx context.Context, key, text string, afterTimeout bool
 		keepOnlineUntil = x.KeepOnlineUntil.UTC().Format(time.RFC3339)
 	}
 	idle, limit, idleOK := h.idleState(ctx, x, now)
-	if !idleOK && x.IdleWaitSince != nil && h.pmHasDelegatedInProgress(ctx, x) {
+	if !idleOK && x.IdleWaitSince != nil && (h.pmHasDelegatedInProgress(ctx, x) || !h.idleOfflineEnabled(ctx, x.ProjectID)) {
 		_ = h.store.ResetIdleWait(ctx, x.Key, time.Time{})
 	}
 	if afterTimeout {

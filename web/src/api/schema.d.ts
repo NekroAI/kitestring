@@ -7155,11 +7155,13 @@ export interface components {
             commit_on_accept: boolean;
             /** Format: date-time */
             created_at: string;
+            dev_idle_enabled: boolean;
             /** Format: int64 */
             dev_idle_minutes: number;
             doc_root: string;
             hidden: boolean;
             id: string;
+            idle_offline_enabled: boolean;
             /** Format: int64 */
             idle_offline_minutes: number;
             /** Format: date-time */
@@ -7188,6 +7190,8 @@ export interface components {
             agent_release?: boolean;
             auto_dispatch?: boolean;
             commit_on_accept?: boolean;
+            /** @description 是否启用开发待命超时提醒（默认开启；关闭时不标待命超时也不发提醒，保留原自定义分钟数） */
+            dev_idle_enabled?: boolean;
             /**
              * Format: int64
              * @description 开发会话待命超时的分钟数（5～720，默认 30）
@@ -7195,6 +7199,8 @@ export interface components {
             dev_idle_minutes?: number;
             doc_root: string;
             hidden?: boolean;
+            /** @description 是否启用空等下线（默认开启；关闭时不累计空等也不自动下线，保留原自定义分钟数） */
+            idle_offline_enabled?: boolean;
             /**
              * Format: int64
              * @description 空等下线时长项目级覆盖（分钟，60～1440；0 表示清空覆盖并沿用全局按工具默认，默认 240）

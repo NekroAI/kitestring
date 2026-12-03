@@ -209,3 +209,34 @@ func (s *Store) ClearIdle(ctx context.Context, key string) (bool, error) {
 	n, _ := res.RowsAffected()
 	return n > 0, nil
 }
+
+// ClearProjectIdle 清除项目内全部存量「待命超时」标记（R-475 / D-6559：关闭「开发待命超时」时立即恢复订阅），返回被清除的会话键。
+func (s *Store) ClearProjectIdle(ctx context.Context, projectID string) ([]string, error) {
+	if projectID == "" {
+		return nil, nil
+	}
+	var keys []string
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		rows, err := t.QueryContext(ctx, `SELECT key FROM sessions WHERE project_id = ? AND idle_at <> ''`, projectID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				return err
+			}
+			keys = append(keys, k)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(keys) == 0 {
+			return nil
+		}
+		_, err = t.ExecContext(ctx, `UPDATE sessions SET idle_at = '' WHERE project_id = ? AND idle_at <> ''`, projectID)
+		return err
+	})
+	return keys, err
+}

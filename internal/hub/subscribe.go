@@ -183,16 +183,28 @@ func projectSettingsChanges(before, after store.Project) []string {
 	if before.StartNudgeLimit() != after.StartNudgeLimit() {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「指派后未开始处理」从 %d 分钟改为 %d 分钟。指派送达后这么久没开始处理，纸鸢再提醒接收方一次；再过同样时长仍没开始，进用户的「待处理」。", before.Name, int(before.StartNudgeLimit()/time.Minute), int(after.StartNudgeLimit()/time.Minute)))
 	}
-	if before.IdleOfflineMinutes != after.IdleOfflineMinutes {
-		fmtIdle := func(m int) string {
-			if m <= 0 {
-				return "沿用全局默认（按工具设置，默认 4 小时）"
-			}
-			return humanMinutes(time.Duration(m) * time.Minute)
+	fmtIdle := func(m int) string {
+		if m <= 0 {
+			return "沿用全局默认（按工具设置，默认 4 小时）"
 		}
+		return humanMinutes(time.Duration(m) * time.Minute)
+	}
+	if before.IdleOfflineEnabled != after.IdleOfflineEnabled {
+		if !after.IdleOfflineEnabled {
+			out = append(out, fmt.Sprintf("用户关闭了项目 %s 的「空等下线」（开 → 关）。本项目会话不再累计空等，也不会自动下线。", before.Name))
+		} else {
+			out = append(out, fmt.Sprintf("用户打开了项目 %s 的「空等下线」（关 → 开），当前时长为 %s。会话连续待命累计超过这个时长后自动下线（有身份会话写交接后下线）。", before.Name, fmtIdle(after.IdleOfflineMinutes)))
+		}
+	} else if after.IdleOfflineEnabled && before.IdleOfflineMinutes != after.IdleOfflineMinutes {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「空等下线时长」从 %s 改为 %s。会话连续待命累计超过这个时长后自动下线（有身份会话写交接后下线）。", before.Name, fmtIdle(before.IdleOfflineMinutes), fmtIdle(after.IdleOfflineMinutes)))
 	}
-	if before.DevIdleLimit() != after.DevIdleLimit() {
+	if before.DevIdleEnabled != after.DevIdleEnabled {
+		if !after.DevIdleEnabled {
+			out = append(out, fmt.Sprintf("用户关闭了项目 %s 的「开发待命超时」（开 → 关）。开发会话不再标「待命超时」或发送提醒，已有待命超时标记已清除。", before.Name))
+		} else {
+			out = append(out, fmt.Sprintf("用户打开了项目 %s 的「开发待命超时」（关 → 开），当前时长为 %d 分钟。开发会话待命超过这个时长、又没有指派的需求时，纸鸢提示结束，不再送订阅事件。", before.Name, int(after.DevIdleLimit()/time.Minute)))
+		}
+	} else if after.DevIdleEnabled && before.DevIdleLimit() != after.DevIdleLimit() {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「开发待命超时」从 %d 分钟改为 %d 分钟。开发会话待命超过这个时长、又没有指派的需求时，纸鸢提示结束，不再送订阅事件。", before.Name, int(before.DevIdleLimit()/time.Minute), int(after.DevIdleLimit()/time.Minute)))
 	}
 	return out

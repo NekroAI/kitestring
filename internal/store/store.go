@@ -317,6 +317,9 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"relay_auths", "timeout_outcome", "TEXT NOT NULL DEFAULT ''"},
 	{"relay_auths", "timeout_decision_id", "TEXT NOT NULL DEFAULT ''"},
 	{"relay_auths", "reject_reason", "TEXT NOT NULL DEFAULT ''"},
+	// R-475 / D-6559：空等下线与开发待命超时独立开关（默认开启，关闭时保留原自定义分钟数）
+	{"projects", "dev_idle_enabled", "INTEGER NOT NULL DEFAULT 1"},
+	{"projects", "idle_offline_enabled", "INTEGER NOT NULL DEFAULT 1"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。
