@@ -166,10 +166,10 @@ const RequestRelayUndeliverable = "relay_undeliverable"
 // RequestWorkingStyle：会话申请改「项目工作方式」（R-493）——用户批准后纸鸢写入决策所属项目，拒绝不改。
 const RequestWorkingStyle = "working_style"
 
-// RequestHookCreate：会话申请开通外部事件接收地址（R-507）——用户批准后生成接收地址和密钥存入凭据库。
+// RequestHookCreate：会话申请开通外部事件接收地址（R-507）——用户批准后生成接收地址和密钥存为凭据。
 const RequestHookCreate = "hook_create"
 
-// RequestHookRule：会话新增或修改含唤醒动作的分流规则（R-507）——用户批准后规则生效，拒绝或待批前视为不存在。
+// RequestHookRule：会话新增或修改含唤醒动作的规则（R-507）——用户批准后规则生效，拒绝或待批前视为不存在。
 const RequestHookRule = "hook_rule"
 
 // VoidAnswer 是作废的改状态申请写进 answer 的文字；送给申请方的完整说明由 hub 拼。

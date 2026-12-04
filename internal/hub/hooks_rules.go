@@ -12,7 +12,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
-// matchHookRule 按顺序匹配接收地址的分流规则，命中第一条生效规则即返回（D-8766 第 3 点 / D-8797）。
+// matchHookRule 按顺序匹配接收地址的规则，命中第一条生效规则即返回（D-8766 第 3 点 / D-8797）。
 // 待批准或被拒绝的唤醒规则视为不存在，继续往下匹配；全部未命中时返回 nil（走默认兜底「只存档」）。
 func matchHookRule(hk store.Hook, rules []store.HookRule, ev store.HookEvent) *store.HookRule {
 	declType, ok := hk.FindType(ev.EventType)
@@ -64,8 +64,9 @@ func (h *Hub) projectAide(ctx context.Context, projectID string) string {
 // hookWakeMessage 构造唤醒消息：只带来源、类型、标题与事件编号，不带正文，并标明外部数据（R-507 §3）。
 func hookWakeMessage(hk store.Hook, ev store.HookEvent, extraHint string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "收到外部事件 %s（来源「%s」/ %s · 类型 %s · 级别 %s）：%s。",
-		ev.Code, hk.Name, hk.Slug, ev.EventType, ev.Level, brief(ev.Title, 120))
+	// 第一句是不含工具名的事实，通讯页取它做摘要（copywriting.md 1.3）
+	fmt.Fprintf(&b, "纸鸢收到外部事件 %s：%s。来源「%s」（%s），类型 %s，级别 %s。",
+		ev.Code, brief(ev.Title, 120), hk.Name, hk.Slug, ev.EventType, ev.Level)
 	if ev.CorrelationID != "" {
 		fmt.Fprintf(&b, "关联号：%s。", ev.CorrelationID)
 	}
@@ -76,7 +77,7 @@ func hookWakeMessage(hk store.Hook, ev store.HookEvent, extraHint string) string
 	return b.String()
 }
 
-// executeHookRule 对入库后的外部事件执行命中的分流规则，返回实际执行的动作列表并更新事件记录。
+// executeHookRule 对入库后的外部事件执行命中的规则，返回实际执行的动作列表并更新事件记录。
 // 按 D-8797：外部事件独立存表，绝不自动产生任何需求；规则动作只有只存档与唤醒（主调度 / 主助理 / 等待会话）。
 func (h *Hub) executeHookRule(ctx context.Context, hk store.Hook, rules []store.HookRule, ev store.HookEvent, now time.Time) (store.HookEvent, []string) {
 	matched := matchHookRule(hk, rules, ev)
@@ -144,11 +145,7 @@ func (h *Hub) executeHookRule(ctx context.Context, hk store.Hook, rules []store.
 						label = ws.Key
 					}
 					wokeNames = append(wokeNames, "「"+label+"」")
-					logText := fmt.Sprintf("纸鸢按规则唤醒了「%s」", label)
-					if matchedCorr != "" {
-						logText += fmt.Sprintf("（等待关联号 %s）", matchedCorr)
-					}
-					ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: logText})
+					ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: hookLogWoke("「"+label+"」", matchedCorr)})
 				}
 			}
 			if wokeAny {
@@ -167,7 +164,7 @@ func (h *Hub) executeHookRule(ctx context.Context, hk store.Hook, rules []store.
 					notifiedKeys[pmKey] = true
 					wokeAny = true
 					wokeNames = append(wokeNames, "主调度")
-					ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: "纸鸢按规则唤醒了主调度"})
+					ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: hookLogWoke("主调度", "")})
 					executed = append(executed, store.HookActWakePM)
 				}
 			}
@@ -184,7 +181,7 @@ func (h *Hub) executeHookRule(ctx context.Context, hk store.Hook, rules []store.
 					notifiedKeys[aideKey] = true
 					wokeAny = true
 					wokeNames = append(wokeNames, "主助理")
-					ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: "纸鸢按规则唤醒了主助理"})
+					ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: hookLogWoke("主助理", "")})
 					executed = append(executed, store.HookActWakeAide)
 				}
 			}
@@ -192,10 +189,10 @@ func (h *Hub) executeHookRule(ctx context.Context, hk store.Hook, rules []store.
 
 		if wokeAny {
 			ev.LastWokeAt = &now
-			ev.WokeSummary = "唤醒了" + strings.Join(wokeNames, "和")
+			ev.WokeSummary = hookWokeSummary(wokeNames)
 		}
 	} else if matched.HasWake {
-		ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: "同一去重键 10 分钟内已唤醒过，本次跳过唤醒"})
+		ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: hookLogWakeSkipped})
 	}
 
 	if len(executed) == 0 {

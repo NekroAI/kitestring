@@ -57,7 +57,8 @@ const chip = (on: boolean) =>
   cx('inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', on ? 'border-accent/60 bg-accent-soft text-accent' : 'border-line bg-surface text-fg-2 hover:border-line-strong')
 const rejectedN = (h: HookView) => h.today_rejected ?? (h.rejected_breakdown ?? []).reduce((s, r) => s + r.count, 0)
 const pendingWakes = (h: HookView) => (h.rules ?? []).filter((r) => r.has_wake && r.approval_state === 'pending')
-const byWho = (title?: string, role?: string) => (role && role !== 'user' && t.role[role]) || title || ''
+// 身份名、「你」原样写；其余是会话名，加「」（copywriting.md 3.10）
+const byWho = (title?: string, role?: string) => (role && role !== 'user' && t.role[role]) || (title && title !== '你' ? `「${title}」` : title) || ''
 
 // ---------- 标记 ----------
 
@@ -108,7 +109,7 @@ function useHookApi() {
   return {
     toggle: async (h: HookView, enabled: boolean) => {
       patchList(h.id, (x) => ({ ...x, state: enabled ? 'on' : 'off' }))
-      const r = await call(() => unwrap(api.PATCH('/api/hooks/{id}', { params: { path: { id: h.id } }, body: { enabled } })), L.fail.toggle(h.name))
+      const r = await call(() => unwrap(api.PATCH('/api/hooks/{id}', { params: { path: { id: h.id } }, body: { enabled } })), L.fail.toggle(h.name, enabled))
       if (r) toast.success(enabled ? L.resumed : L.paused)
     },
     rotate: (h: HookView) => call(() => unwrap(api.POST('/api/hooks/{id}/rotate-secret', { params: { path: { id: h.id } } })), L.fail.rotate(h.name)),
@@ -809,8 +810,8 @@ function AddrHead({ h, compact, multi }: { h: HookView; compact?: boolean; multi
           </span>
           {h.state === 'revoked' ? (
             <>
-              <span className="text-fg-3">{L.state.revoked}</span>
-              <span className="text-fg-2">{L.revokedNote(absTime(h.revoked_at))}</span>
+              <span className="text-fg-3">{L.revokedAt}</span>
+              <span className="text-fg-2">{absTime(h.revoked_at)}</span>
             </>
           ) : (
             <>

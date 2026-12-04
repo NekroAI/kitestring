@@ -478,7 +478,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** 主助理或主调度修改外部事件状态（新收到 / 已查看 / 已忽略，R-507 / D-8797） */
+        /** 主助理或主调度修改外部事件状态（待查看 / 已查看 / 已忽略，R-507 / D-8797） */
         patch: operations["agent-hook-event-update"];
         trace?: never;
     };
@@ -559,7 +559,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 会话配置接收地址的有序分流规则（含唤醒规则的新增或修改自动提交决策卡审批，R-507） */
+        /** 会话配置接收地址的有序规则（含唤醒规则的新增或修改自动提交决策卡审批，R-507） */
         put: operations["agent-hook-set-rules"];
         post?: never;
         delete?: never;
@@ -2049,7 +2049,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** 修改外部事件处理状态（新收到 / 已查看 / 已忽略，R-507 / D-8797） */
+        /** 修改外部事件处理状态（待查看 / 已查看 / 已忽略，R-507 / D-8797） */
         patch: operations["update-hook-event"];
         trace?: never;
     };
@@ -2097,7 +2097,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 更换接收地址密钥（旧密钥保留 24 小时宽限，同步更新凭据库，R-507） */
+        /** 更换接收地址密钥（旧密钥保留 24 小时宽限，同步更新凭据，R-507） */
         post: operations["rotate-hook-secret"];
         delete?: never;
         options?: never;
@@ -2113,7 +2113,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 设置接收地址的有序分流规则列表（用户操作直接生效，R-507） */
+        /** 设置接收地址的有序规则列表（用户操作直接生效，R-507） */
         put: operations["set-hook-rules"];
         post?: never;
         delete?: never;
@@ -7015,7 +7015,7 @@ export interface components {
             /** @description 来源用户匿名 ID */
             source_user?: string;
             /**
-             * @description new 新收到 / viewed 已查看 / ignored 已忽略
+             * @description new 待查看 / viewed 已查看 / ignored 已忽略
              * @enum {string}
              */
             status: "new" | "viewed" | "ignored";
@@ -7115,7 +7115,7 @@ export interface components {
             reason: string;
             /** @description 关联需求编号（可选，如 R-507） */
             requirement_ref?: string;
-            /** @description 可选的初始非唤醒分流规则（含唤醒的规则需单独批准） */
+            /** @description 可选的初始非唤醒规则（含唤醒的规则需单独批准） */
             rules?: components["schemas"]["HookRuleIn"][] | null;
             session_key: string;
             /** @description 来源标识（slug，如 site-feedback、gpu-jobs） */
@@ -7226,7 +7226,7 @@ export interface components {
             requested_by_title?: string;
             /** Format: date-time */
             revoked_at?: string;
-            /** @description 有序分流规则（按匹配顺序排列；末行默认其余事件只存档） */
+            /** @description 有序规则（按匹配顺序排列；末行默认其余事件只存档） */
             rules: components["schemas"]["HookRule"][] | null;
             /** @description 凭据编号（S-x） */
             secret_code?: string;
@@ -7239,7 +7239,7 @@ export interface components {
             /** @description 来源标识（同一项目下唯一，如 site-feedback） */
             slug: string;
             /**
-             * @description pending 待批准 / on 接收中 / off 已停用 / revoked 已撤销
+             * @description pending 待批准 / on 接收中 / off 已暂停 / revoked 已撤销
              * @enum {string}
              */
             state: "pending" | "on" | "off" | "revoked";

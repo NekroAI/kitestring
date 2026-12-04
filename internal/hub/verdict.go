@@ -92,7 +92,7 @@ func requestWhat(d store.Decision) string {
 		return "开通外部事件接收地址的申请"
 	}
 	if d.RequestKind == store.RequestHookRule {
-		return "新增或修改唤醒分流规则的申请"
+		return "新增或修改唤醒规则的申请"
 	}
 	return "这个请求"
 }

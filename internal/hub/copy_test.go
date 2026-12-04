@@ -18,6 +18,7 @@ func TestStatusLabelsFollowCopyRules(t *testing.T) {
 	bad = append(bad, r.CheckLabels("deliveryLabel", deliveryLabel, true, "delivery")...)
 	bad = append(bad, r.CheckLabels("availLabel", availLabel, true, "roster")...)
 	bad = append(bad, r.CheckLabels("reqStatusZh", reqStatusZh, true, "req")...)
+	bad = append(bad, r.CheckLabels("hookEventStatusZh", hookEventStatusZh, true, "hookEvent")...)
 	for _, b := range bad {
 		t.Error(b)
 	}

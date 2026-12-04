@@ -26,7 +26,7 @@ import (
 //   - 接收地址（Webhook）绑定「项目 + 来源标识（slug）」，由会话通过 ks hook request / MCP 申请；
 //     用户在决策卡批准后生成 URL 与密钥，密钥存入纸鸢凭据库（S-x），部署时用 ks secret run 注入。
 //   - 独立空间（D-8797）：外部事件只存进「连接」自己的事件表，不产生任何需求、不进需求池和待处理。
-//   - 有序分流规则：按顺序匹配，命中第一条生效规则即执行（动作只有两类：只存档、唤醒主调度 / 主助理 / 等待的会话）；
+//   - 有序规则：按顺序匹配，命中第一条生效规则即执行（动作只有两类：只存档、唤醒主调度 / 主助理 / 等待的会话）；
 //     末行默认「其余事件：只存档」。凡含唤醒动作的规则，新增或修改都要用户决策卡批准，批准前视为不存在。
 //   - 会话可用 ks wait --on hook:<来源>[:<关联号>] 等待本空间内已批准接收地址的事件。
 //   - 网页侧栏「连接」页（一级菜单，D-8910 从通讯页拆出）查看接收地址、规则、事件类型与事件流；按保留期后台自动清理到期事件与附件。
@@ -63,7 +63,7 @@ type HookView struct {
 	store.Hook
 	URL               string                 `json:"url,omitempty" doc:"事件接收地址（批准后生成；已配对外访问地址时为完整地址，未配时为相对路径 /in/<token>）"`
 	URLComplete       bool                   `json:"url_complete" doc:"url 是否含对外访问地址前缀；为 false 且 url 非空时表示尚未在设置中配置对外地址，仅返回相对路径"`
-	Rules             []store.HookRule       `json:"rules" doc:"有序分流规则（按匹配顺序排列；末行默认其余事件只存档）"`
+	Rules             []store.HookRule       `json:"rules" doc:"有序规则（按匹配顺序排列；末行默认其余事件只存档）"`
 	TodayReceived     int                    `json:"today_received" doc:"今日收到的事件数"`
 	TodayRejected     int                    `json:"today_rejected" doc:"今日拒收请求总数"`
 	RejectedBreakdown []store.HookRejectStat `json:"rejected_breakdown" doc:"今日拒收原因明细"`
@@ -124,7 +124,7 @@ type hookRequestIn struct {
 	RateLimitPerMin    int                        `json:"rate_limit_per_min,omitempty" doc:"每分钟频率上限（默认 60）"`
 	BodyMaxBytes       int                        `json:"body_max_bytes,omitempty" doc:"正文大小上限（字节，默认 16384）"`
 	RequirementRef     string                     `json:"requirement_ref,omitempty" doc:"关联需求编号（可选，如 R-507）"`
-	Rules              []hookRuleIn               `json:"rules,omitempty" doc:"可选的初始非唤醒分流规则（含唤醒的规则需单独批准）"`
+	Rules              []hookRuleIn               `json:"rules,omitempty" doc:"可选的初始非唤醒规则（含唤醒的规则需单独批准）"`
 }
 
 type hookRequestOut struct {
@@ -388,7 +388,7 @@ func normAttachmentPolicy(in store.HookAttachmentPolicy) (store.HookAttachmentPo
 
 func validateRuleInputs(hk store.Hook, in []hookRuleIn) ([]store.HookRule, error) {
 	if len(in) > 100 {
-		return nil, errors.New("单个接收地址最多配置 100 条分流规则")
+		return nil, errors.New("单个接收地址最多配置 100 条规则")
 	}
 	out := make([]store.HookRule, 0, len(in))
 	for i, r := range in {
@@ -417,7 +417,7 @@ func validateRuleInputs(hk store.Hook, in []hookRuleIn) ([]store.HookRule, error
 			}
 		}
 		if len(r.Actions) == 0 {
-			return nil, fmt.Errorf("第 %d 条规则至少需要一个动作", i+1)
+			return nil, fmt.Errorf("第 %d 条规则至少需要 1 个动作", i+1)
 		}
 		var acts []string
 		for _, a := range r.Actions {
@@ -478,10 +478,7 @@ func (h *Hub) createHookVaultSecret(ctx context.Context, hk store.Hook, urlStr, 
 		envBase + "_SECRET": rawSecret,
 		envBase + "_URL":    urlStr,
 	}
-	name := fmt.Sprintf("连接密钥：%s（%s）", hk.Name, hk.Slug)
-	if hk.ProjectName != "" {
-		name = fmt.Sprintf("连接密钥：%s / %s（%s）", hk.ProjectName, hk.Name, hk.Slug)
-	}
+	name := hookSecretName(hk.ProjectName, hk.Name, hk.Slug)
 	// 避免同项目撤销重开后名字碰撞
 	if taken, _ := h.store.SecretNameTaken(ctx, name, ""); taken {
 		name = fmt.Sprintf("%s #%s", name, randHex(2))
@@ -489,7 +486,7 @@ func (h *Hub) createHookVaultSecret(ctx context.Context, hk store.Hook, urlStr, 
 	now := time.Now().UTC()
 	x, err := h.store.CreateSecret(ctx, store.Secret{
 		Name:      name,
-		Purpose:   fmt.Sprintf("外部事件接收地址「%s」（%s）的鉴权密钥与接收地址，部署服务时用 ks secret run 注入。", hk.Name, hk.Slug),
+		Purpose:   hookSecretPurpose(hk.Name, hk.Slug),
 		Fields:    fields,
 		Projects:  []string{hk.ProjectID},
 		GrantedAt: &now,
@@ -510,17 +507,17 @@ func (h *Hub) createHookVaultSecret(ctx context.Context, hk store.Hook, urlStr, 
 	_, _ = h.store.AddSecretLog(ctx, store.SecretLog{
 		SecretID: saved.ID,
 		Kind:     store.SecretLogCreate,
-		Reason:   fmt.Sprintf("批准开通接收地址「%s」（%s）自动生成", hk.Name, hk.Slug),
+		Reason:   hookSecretCreated(hk.Name, hk.Slug),
 		Days:     0,
 	})
 	h.secretsChanged(ctx)
 	return saved, nil
 }
 
-// rotateHookSecret 为接收地址换新密钥：旧密钥哈希保留 24 小时宽限，同步更新凭据库。
+// rotateHookSecret 为接收地址换新密钥：旧密钥哈希保留 24 小时宽限，同步更新凭据。
 func (h *Hub) rotateHookSecret(ctx context.Context, hk store.Hook) (store.Hook, error) {
 	if hk.State != store.HookStateOn && hk.State != store.HookStateOff {
-		return hk, huma.Error400BadRequest("只有已批准且未撤销的接收地址才能更换密钥")
+		return hk, huma.Error400BadRequest("无法更换密钥：接收地址未批准或已撤销")
 	}
 	now := time.Now().UTC()
 	newSecret := "ksh_" + randHex(24)
@@ -544,7 +541,7 @@ func (h *Hub) rotateHookSecret(ctx context.Context, hk store.Hook) (store.Hook, 
 					_, _ = h.store.AddSecretLog(ctx, store.SecretLog{
 						SecretID: sec.ID,
 						Kind:     store.SecretLogReplace,
-						Reason:   "接收密钥",
+						Reason:   hookSecretRotated,
 						Days:     -1,
 					})
 					h.secretsChanged(ctx)
@@ -586,7 +583,7 @@ func (h *Hub) revokeHook(ctx context.Context, hk store.Hook) (store.Hook, error)
 				_, _ = h.store.AddSecretLog(ctx, store.SecretLog{
 					SecretID: sec.ID,
 					Kind:     store.SecretLogRevoke,
-					Reason:   fmt.Sprintf("撤销接收地址「%s」同步撤销", hk.Name),
+					Reason:   hookSecretRevoked(hk.Name),
 					Days:     -1,
 				})
 				h.secretsChanged(ctx)
@@ -678,7 +675,7 @@ func hookCreateRequestText(d store.Decision) string {
 	default:
 		return d.Answer
 	}
-	t := fmt.Sprintf("批准（用户批准了%s）。接收地址已生成，密钥已存入凭据库；用 ks hook list 查看地址和凭据编号，部署服务时用 ks secret run 注入。", what)
+	t := fmt.Sprintf("批准（用户批准了%s）。接收地址已生成，密钥已存为凭据；用 ks hook list 查看地址和凭据编号，部署服务时用 ks secret run 取用。", what)
 	if note := answerNote(d.Answer, "批准"); note != "" {
 		t += "附言：" + note
 	}
@@ -686,10 +683,10 @@ func hookCreateRequestText(d store.Decision) string {
 }
 
 func hookRuleRequestText(d store.Decision) string {
-	what := "新增或修改唤醒分流规则的申请"
+	what := "新增或修改唤醒规则的申请"
 	switch d.Verdict {
 	case store.VerdictRejected:
-		return rejectedText(what, answerNote(d.Answer, "拒绝")) + "。该唤醒规则未生效（匹配时视为不存在）。"
+		return rejectedText(what, answerNote(d.Answer, "拒绝")) + "。唤醒规则未生效（不参与匹配）。"
 	case store.VerdictApproved:
 	default:
 		return d.Answer
@@ -762,10 +759,9 @@ func hookCreateBlocks(slug, name, reason string, types []store.HookEventType, ap
 		}
 		typeRows = append(typeRows, []string{t.Name, t.Desc, strings.Join(t.EffectiveLevels(), " / "), keep})
 	}
-	attachDesc := "不收附件"
+	attachDesc := hookAttachNone
 	if ap.Enabled {
-		attachDesc = fmt.Sprintf("允许（%s；单文件 ≤ %d MB，总计 ≤ %d MB，最多 %d 个；保留 %d 天）",
-			strings.Join(ap.EffectiveAllowedTypes(), "、"),
+		attachDesc = hookAttachDesc(strings.Join(ap.EffectiveAllowedTypes(), "、"),
 			max(1, ap.EffectiveMaxFileBytes()>>20),
 			max(1, ap.EffectiveMaxTotalBytes()>>20),
 			ap.EffectiveMaxFiles(),
@@ -775,45 +771,40 @@ func hookCreateBlocks(slug, name, reason string, types []store.HookEventType, ap
 	return []blocks.Block{
 		{
 			Type:    "table",
-			Title:   "接收地址配置",
-			Columns: []string{"项目", "内容"},
+			Title:   hookCreateTableTitle,
+			Columns: []string{"设置项", "内容"},
 			Rows: [][]string{
-				{"来源名称", fmt.Sprintf("%s（%s）", name, slug)},
-				{"申请理由", reason},
+				{"来源", fmt.Sprintf("%s（%s）", name, slug)},
 				{"事件保留期", fmt.Sprintf("%d 天", evDays)},
-				{"附件策略", attachDesc},
-				{"频率限额", fmt.Sprintf("%d 次 / 分钟", rateLimit)},
+				{"附件", attachDesc},
+				{"频率上限", fmt.Sprintf("每分钟 %d 条", rateLimit)},
 			},
 		},
 		{
 			Type:    "table",
-			Title:   "声明的事件类型",
-			Columns: []string{"类型", "用途", "级别（高→低）", "保留期"},
+			Title:   hookTypesTableTitle,
+			Columns: []string{"类型", "用途", "级别（从高到低）", "保留期"},
 			Rows:    typeRows,
 		},
 	}
 }
 
 func hookActionLabel(a string) string {
-	switch a {
-	case store.HookActArchive:
-		return "只存档"
-	case store.HookActWakePM:
-		return "唤醒主调度"
-	case store.HookActWakeAide:
-		return "唤醒主助理"
-	case store.HookActWakeWait:
-		return "唤醒等待的会话"
-	default:
-		return a
+	if s, ok := hookActZh[a]; ok {
+		return s
 	}
+	return a
 }
 
 func hookRuleLevelLabel(r store.HookRule) string {
 	if r.Level == "" || r.Level == "*" {
-		return "全部"
+		return "全部级别"
 	}
 	if r.LevelGTE {
+		// 与前端 link.levelGte 一致：字母或数字结尾的级别（P1）和汉字之间留空格
+		if c := r.Level[len(r.Level)-1]; c < 0x80 && (c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
+			return r.Level + " 及以上"
+		}
 		return r.Level + "及以上"
 	}
 	return r.Level
@@ -831,16 +822,16 @@ func hookRuleBlocks(hk store.Hook, wakeRules []store.HookRule) []blocks.Block {
 			evType = "全部类型"
 		}
 		rows = append(rows, []string{
-			fmt.Sprintf("#%d", r.SortOrder+1),
+			fmt.Sprintf("第 %d 条", r.SortOrder+1),
 			evType,
 			hookRuleLevelLabel(r),
-			strings.Join(acts, " + "),
+			strings.Join(acts, "、"),
 		})
 	}
 	return []blocks.Block{
 		{
 			Type:    "table",
-			Title:   fmt.Sprintf("「%s」（%s）待批准的唤醒规则", hk.Name, hk.Slug),
+			Title:   hookRuleTableTitle,
 			Columns: []string{"顺序", "事件类型", "级别", "动作"},
 			Rows:    rows,
 		},
@@ -975,7 +966,7 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 		Method:      http.MethodPatch,
 		Path:        "/api/hooks/events/{ref}",
 		Tags:        []string{"hooks"},
-		Summary:     "修改外部事件处理状态（新收到 / 已查看 / 已忽略，R-507 / D-8797）",
+		Summary:     "修改外部事件处理状态（待查看 / 已查看 / 已忽略，R-507 / D-8797）",
 	}, func(ctx context.Context, in *struct {
 		Ref  string `path:"ref"`
 		Body struct {
@@ -1049,7 +1040,7 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 		Method:      http.MethodPost,
 		Path:        "/api/hooks/{id}/rotate-secret",
 		Tags:        []string{"hooks"},
-		Summary:     "更换接收地址密钥（旧密钥保留 24 小时宽限，同步更新凭据库，R-507）",
+		Summary:     "更换接收地址密钥（旧密钥保留 24 小时宽限，同步更新凭据，R-507）",
 	}, func(ctx context.Context, in *struct {
 		ID string `path:"id"`
 	}) (*hookOut, error) {
@@ -1097,7 +1088,7 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 		Method:      http.MethodPut,
 		Path:        "/api/hooks/{id}/rules",
 		Tags:        []string{"hooks"},
-		Summary:     "设置接收地址的有序分流规则列表（用户操作直接生效，R-507）",
+		Summary:     "设置接收地址的有序规则列表（用户操作直接生效，R-507）",
 	}, func(ctx context.Context, in *struct {
 		ID   string `path:"id"`
 		Body struct {
@@ -1109,7 +1100,7 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 			return nil, apiErr(err)
 		}
 		if hk.State == store.HookStateRevoked {
-			return nil, huma.Error400BadRequest("已撤销的接收地址不能修改规则")
+			return nil, huma.Error400BadRequest("无法修改规则：接收地址已撤销")
 		}
 		rules, err := validateRuleInputs(hk, in.Body.Rules)
 		if err != nil {
@@ -1159,11 +1150,11 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 
 func (h *Hub) applyHookPatch(ctx context.Context, hk store.Hook, enabled *bool, name string, evDays, fileDays, rateLimit int) (store.Hook, error) {
 	if hk.State == store.HookStateRevoked {
-		return hk, huma.Error400BadRequest("已撤销的接收地址不能修改")
+		return hk, huma.Error400BadRequest("无法修改：接收地址已撤销")
 	}
 	if enabled != nil {
 		if hk.State == store.HookStatePending {
-			return hk, huma.Error400BadRequest("接收地址尚未批准，无法切换开关")
+			return hk, huma.Error400BadRequest("无法暂停或恢复接收：接收地址未批准")
 		}
 		if *enabled {
 			hk.State = store.HookStateOn
@@ -1188,7 +1179,7 @@ func (h *Hub) applyHookPatch(ctx context.Context, hk store.Hook, enabled *bool, 
 	}
 	if rateLimit > 0 {
 		if rateLimit > 6000 {
-			return hk, huma.Error400BadRequest("频率限额不能超过 6000 次 / 分钟")
+			return hk, huma.Error400BadRequest("频率上限不能超过每分钟 6000 条")
 		}
 		hk.RateLimitPerMin = rateLimit
 	}
@@ -1215,23 +1206,12 @@ func (h *Hub) updateHookEvent(ctx context.Context, ref, status, note, actor stri
 		}
 		if status != ev.Status {
 			ev.Status = status
-			logParts = append(logParts, "标为"+hookEventStatusZh(status))
+			logParts = append(logParts, hookEventStatusZh[status])
 		}
 	}
 	note = strings.TrimSpace(note)
 	if len(logParts) > 0 || note != "" {
-		msg := actor
-		if len(logParts) > 0 {
-			msg += strings.Join(logParts, "，")
-		}
-		if note != "" {
-			if len(logParts) > 0 {
-				msg += "：" + note
-			} else {
-				msg += "备注：" + note
-			}
-		}
-		ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: msg})
+		ev.Logs = append(ev.Logs, store.HookEventLog{At: now, Text: hookLogStatus(actor, strings.Join(logParts, "，"), note)})
 	}
 	saved, err := h.store.SaveHookEvent(ctx, ev)
 	if err != nil {
@@ -1239,19 +1219,6 @@ func (h *Hub) updateHookEvent(ctx context.Context, ref, status, note, actor stri
 	}
 	h.broker.publish("hooks")
 	return saved, nil
-}
-
-func hookEventStatusZh(s string) string {
-	switch s {
-	case store.HookEvNew:
-		return "新收到"
-	case store.HookEvViewed:
-		return "已查看"
-	case store.HookEvIgnored:
-		return "已忽略"
-	default:
-		return s
-	}
 }
 
 // ---------- Agent 接口（/api/agent/hooks/...） ----------
@@ -1308,7 +1275,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 		}
 		reason := strings.TrimSpace(in.Body.Reason)
 		if reason == "" {
-			return nil, huma.Error400BadRequest("请写明申请理由（reason）")
+			return nil, huma.Error400BadRequest("缺少申请理由（reason）")
 		}
 		types, err := normHookTypes(in.Body.Types)
 		if err != nil {
@@ -1337,7 +1304,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 			rateLimit = store.DefaultHookRateLimitPerMin
 		}
 		if rateLimit > 6000 {
-			return nil, huma.Error400BadRequest("频率限额不能超过 6000 次 / 分钟")
+			return nil, huma.Error400BadRequest("频率上限不能超过每分钟 6000 条")
 		}
 		bodyMax := in.Body.BodyMaxBytes
 		if bodyMax <= 0 {
@@ -1362,7 +1329,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 		}
 		for _, r := range initRules {
 			if r.HasWake {
-				return nil, huma.Error400BadRequest("开通申请中的初始规则不能包含唤醒动作；请在地址批准后再用 ks hook rules 单独提交唤醒规则审批")
+				return nil, huma.Error400BadRequest("开通申请中的初始规则不能包含唤醒动作；地址批准后用 ks hook rules 单独提交唤醒规则")
 			}
 		}
 
@@ -1377,8 +1344,8 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 			OriginSession:  me.Key,
 			ProjectID:      me.ProjectID,
 			RequirementID:  reqID,
-			Question:       fmt.Sprintf("开通外部事件接收地址「%s」（%s），批准吗", name, slug),
-			Context:        fmt.Sprintf("申请理由：%s\n批准后将生成专属接收地址与密钥（存入凭据库），可随时暂停、换密钥或撤销。", reason),
+			Question:       hookCreateQuestion(name, slug),
+			Context:        hookCreateContext(reason),
 			Approval:       true,
 			Hard:           "permission",
 			Risk:           "high",
@@ -1556,7 +1523,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 		Method:      http.MethodPatch,
 		Path:        "/api/agent/hooks/events/{ref}",
 		Tags:        []string{"agent"},
-		Summary:     "主助理或主调度修改外部事件状态（新收到 / 已查看 / 已忽略，R-507 / D-8797）",
+		Summary:     "主助理或主调度修改外部事件状态（待查看 / 已查看 / 已忽略，R-507 / D-8797）",
 	}, func(ctx context.Context, in *struct {
 		Ref  string `path:"ref"`
 		Body struct {
@@ -1621,7 +1588,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 		Method:      http.MethodPut,
 		Path:        "/api/agent/hooks/{ref}/rules",
 		Tags:        []string{"agent"},
-		Summary:     "会话配置接收地址的有序分流规则（含唤醒规则的新增或修改自动提交决策卡审批，R-507）",
+		Summary:     "会话配置接收地址的有序规则（含唤醒规则的新增或修改自动提交决策卡审批，R-507）",
 	}, func(ctx context.Context, in *struct {
 		Ref  string `path:"ref"`
 		Body struct {
@@ -1687,7 +1654,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 				pendingList[idx] = nextRules[ri]
 			}
 			reason := strings.TrimSpace(in.Body.Reason)
-			ctxText := fmt.Sprintf("接收地址「%s」（%s）新增或修改了 %d 条含唤醒动作的分流规则。批准前这些规则不生效（匹配时视为不存在）；批准后生效，同去重键 10 分钟内最多唤醒一次，唤醒消息只带来源、类型、标题与事件编号。", hk.Name, hk.Slug, len(pendingList))
+			ctxText := hookRuleContext(hk.Name, hk.Slug, len(pendingList))
 			if reason != "" {
 				ctxText = "理由：" + reason + "\n" + ctxText
 			}
@@ -1696,7 +1663,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 				SessionKey:     me.Key,
 				OriginSession:  me.Key,
 				ProjectID:      hk.ProjectID,
-				Question:       fmt.Sprintf("为「%s」启用 %d 条唤醒分流规则，批准吗", hk.Name, len(pendingList)),
+				Question:       hookRuleQuestion(hk.Name, len(pendingList)),
 				Context:        ctxText,
 				Approval:       true,
 				Hard:           "permission",

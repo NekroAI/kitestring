@@ -372,7 +372,7 @@ func (h *Hub) handleHookIngest(w http.ResponseWriter, r *http.Request) {
 		reject(http.StatusForbidden, "hook_pending", "接收地址尚未批准")
 		return
 	case store.HookStateRevoked:
-		reject(http.StatusForbidden, "hook_revoked", "地址已撤销")
+		reject(http.StatusForbidden, "hook_revoked", "接收地址已撤销")
 		return
 	case store.HookStateOff:
 		reject(http.StatusServiceUnavailable, "hook_paused", "接收已暂停")
@@ -393,7 +393,7 @@ func (h *Hub) handleHookIngest(w http.ResponseWriter, r *http.Request) {
 	// 3. 频率限制
 	if !h.hookLimiter.allow(hk.ID, hk.RateLimitPerMin, now) {
 		w.Header().Set("Retry-After", "60")
-		reject(http.StatusTooManyRequests, "rate_limited", "超过频率限额")
+		reject(http.StatusTooManyRequests, "rate_limited", "超过频率上限")
 		return
 	}
 
@@ -495,7 +495,7 @@ func (h *Hub) handleHookIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(title) > 500 {
-		reject(http.StatusRequestEntityTooLarge, "body_too_large", "事件标题超过 500 字节上限")
+		reject(http.StatusRequestEntityTooLarge, "body_too_large", "事件标题超过 500 字节")
 		return
 	}
 	bodyMax := hk.BodyMaxBytes
@@ -508,7 +508,7 @@ func (h *Hub) handleHookIngest(w http.ResponseWriter, r *http.Request) {
 	}
 	sourceUser := strings.TrimSpace(payload.SourceUser)
 	if looksLikeEmailOrPhone(sourceUser) {
-		reject(http.StatusBadRequest, "pii_rejected", "来源用户像邮箱或手机号")
+		reject(http.StatusBadRequest, "pii_rejected", "来源用户不能是邮箱或手机号")
 		return
 	}
 	extra, err := stringifyExtra(payload.Extra)
@@ -531,7 +531,7 @@ func (h *Hub) handleHookIngest(w http.ResponseWriter, r *http.Request) {
 	var filesExpiresAt *time.Time
 	if len(uploadedHeaders) > 0 {
 		if !hk.AttachmentPolicy.Enabled {
-			reject(http.StatusBadRequest, "attachments_disabled", "该接收地址未开启附件上传")
+			reject(http.StatusBadRequest, "attachments_disabled", "接收地址不接收附件")
 			return
 		}
 		maxFiles := hk.AttachmentPolicy.EffectiveMaxFiles()
@@ -600,7 +600,7 @@ func (h *Hub) handleHookIngest(w http.ResponseWriter, r *http.Request) {
 			}
 			existing.Logs = append(existing.Logs, store.HookEventLog{
 				At:   now,
-				Text: fmt.Sprintf("同一去重键第 %d 次，已合并计次", existing.Count),
+				Text: hookLogMerged(existing.Count),
 			})
 			ev, err = h.store.SaveHookEvent(ctx, existing)
 			if err != nil {
@@ -629,7 +629,7 @@ func (h *Hub) handleHookIngest(w http.ResponseWriter, r *http.Request) {
 			LastSeenAt:     now,
 			Count:          1,
 			Status:         store.HookEvNew,
-			Logs:           []store.HookEventLog{{At: now, Text: "纸鸢收到事件"}},
+			Logs:           []store.HookEventLog{{At: now, Text: hookLogReceived}},
 			Files:          savedFiles,
 			ExpiresAt:      evExpiresAt,
 			FilesExpiresAt: filesExpiresAt,

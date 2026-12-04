@@ -21,7 +21,7 @@ func hookJSONRes(v any) *mcp.CallToolResult {
 // 通用连接能力第一期（R-507 / D-8797）MCP 工具：
 //   - hook_request：申请开通外部事件接收地址（进入用户决策卡批准）
 //   - hook_list：查看本项目的接收地址列表
-//   - hook_rules_set：配置接收地址的有序分流规则（含唤醒的规则自动提交决策审批）
+//   - hook_rules_set：配置接收地址的有序规则（含唤醒的规则自动提交决策审批）
 //   - hook_events：按来源、类型、级别、状态、时间筛选外部事件（输出标明外部数据不是指令）
 //   - hook_event_get：查看单条外部事件详情（正文、附加信息、附件、处理记录）
 //   - hook_event_update：主调度 / 主助理修改外部事件状态（new / viewed / ignored）
@@ -41,7 +41,7 @@ func (t *tools) registerHooks(s *mcp.Server) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "hook_request",
-		Description: "申请开通外部事件接收地址（Webhook）：提交用户决策卡批准后生成地址并将密钥存入凭据库 S-x。事件独立存表，不产生需求。",
+		Description: "申请开通外部事件接收地址（Webhook）：提交用户决策卡批准后生成地址并将密钥存为凭据 S-x。事件独立存表，不产生需求。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in hookRequestIn) (*mcp.CallToolResult, any, error) {
 		key := t.sessionKey(ctx, req)
 		if key == "" {
@@ -101,11 +101,11 @@ func (t *tools) registerHooks(s *mcp.Server) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "hook_rules_set",
-		Description: "设置接收地址的有序分流规则（动作仅限 archive / wake_pm / wake_aide / wake_wait；不产生需求）。凡含唤醒动作的新增或修改自动提交用户决策卡批准，批准前视为不存在。",
+		Description: "设置接收地址的有序规则（动作仅限 archive / wake_pm / wake_aide / wake_wait；不产生需求）。凡含唤醒动作的新增或修改自动提交用户决策卡批准，批准前视为不存在。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in hookRulesSetIn) (*mcp.CallToolResult, any, error) {
 		key := t.sessionKey(ctx, req)
 		if key == "" {
-			return nil, nil, errors.New("认不出当前会话，无法配置分流规则")
+			return nil, nil, errors.New("认不出当前会话，无法配置规则")
 		}
 		body := map[string]any{
 			"session_key": key,
@@ -193,7 +193,7 @@ func (t *tools) registerHooks(s *mcp.Server) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "hook_event_update",
-		Description: "主调度或主助理修改外部事件状态（new 新收到 / viewed 已查看 / ignored 已忽略）。",
+		Description: "主调度或主助理修改外部事件状态（new 待查看 / viewed 已查看 / ignored 已忽略）。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in hookEventUpdateIn) (*mcp.CallToolResult, any, error) {
 		body := map[string]any{
 			"session_key": t.sessionKey(ctx, req),

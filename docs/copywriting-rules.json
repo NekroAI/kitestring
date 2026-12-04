@@ -55,7 +55,14 @@
     { "word": "送审", "use": "提交评审" },
     { "word": "指派评审", "use": "提交评审" },
     { "word": "其他范围", "use": "其他空间" },
-    { "word": "当前范围", "use": "当前空间" }
+    { "word": "当前范围", "use": "当前空间" },
+    { "word": "还没", "use": "未 / 尚未" },
+    { "word": "配好", "use": "设置 / 填写" },
+    { "word": "先去", "use": "在「设置 → x」中……（菜单路径写法见 copywriting.md 第 4 节）" },
+    { "word": "用不了", "use": "无法使用" },
+    { "word": "自家", "use": "自有" },
+    { "word": "分流规则", "use": "规则" },
+    { "word": "凭据库", "use": "凭据" }
   ],
   "statusSets": {
     "session": ["运行中", "等待授权", "等待回答", "待回复", "后台运行", "待命", "空闲", "已归档", "已结束", "失联"],
@@ -69,7 +76,10 @@
     "share": ["生效中", "已失效", "已撤回"],
     "secret": ["生效中", "待填写", "已失效", "已撤回"],
     "secretResult": ["已完成", "失败", "已拒绝", "未上报结果"],
-    "asset": ["制作中", "待审", "通过", "返工"]
+    "asset": ["制作中", "待审", "通过", "返工"],
+    "hook": ["待批准", "接收中", "已暂停", "已撤销"],
+    "hookEvent": ["待查看", "已查看", "已忽略"],
+    "hookRule": ["已批准", "待批准", "已拒绝"]
   },
   "statusKeys": {
     "state.*": ["session"],
@@ -83,7 +93,12 @@
     "share.status.*": ["share"],
     "secret.status.*": ["secret"],
     "secret.result.*": ["secretResult"],
-    "asset.status.*": ["asset"]
+    "asset.status.*": ["asset"],
+    "link.state.*": ["hook"],
+    "link.evStatus.*": ["hookEvent"],
+    "link.rules.approved": ["hookRule"],
+    "link.rules.pending": ["hookRule"],
+    "link.rules.rejected": ["hookRule"]
   },
   "buttons": [
     "spaces.create", "settings.about.check", "spaces.rename", "spaces.remove", "spaces.editProjects", "scope.pin", "scope.unpin", "scope.backAll", "scope.jump", "scope.viewAll",

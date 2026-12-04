@@ -9061,7 +9061,7 @@
             "type": "string"
           },
           "status": {
-            "description": "new 新收到 / viewed 已查看 / ignored 已忽略",
+            "description": "new 待查看 / viewed 已查看 / ignored 已忽略",
             "enum": [
               "new",
               "viewed",
@@ -9350,7 +9350,7 @@
             "type": "string"
           },
           "rules": {
-            "description": "可选的初始非唤醒分流规则（含唤醒的规则需单独批准）",
+            "description": "可选的初始非唤醒规则（含唤醒的规则需单独批准）",
             "items": {
               "$ref": "#/components/schemas/HookRuleIn"
             },
@@ -9641,7 +9641,7 @@
             "type": "string"
           },
           "rules": {
-            "description": "有序分流规则（按匹配顺序排列；末行默认其余事件只存档）",
+            "description": "有序规则（按匹配顺序排列；末行默认其余事件只存档）",
             "items": {
               "$ref": "#/components/schemas/HookRule"
             },
@@ -9667,7 +9667,7 @@
             "type": "string"
           },
           "state": {
-            "description": "pending 待批准 / on 接收中 / off 已停用 / revoked 已撤销",
+            "description": "pending 待批准 / on 接收中 / off 已暂停 / revoked 已撤销",
             "enum": [
               "pending",
               "on",
@@ -22717,7 +22717,7 @@
             "description": "Error"
           }
         },
-        "summary": "主助理或主调度修改外部事件状态（新收到 / 已查看 / 已忽略，R-507 / D-8797）",
+        "summary": "主助理或主调度修改外部事件状态（待查看 / 已查看 / 已忽略，R-507 / D-8797）",
         "tags": [
           "agent"
         ]
@@ -23017,7 +23017,7 @@
             "description": "Error"
           }
         },
-        "summary": "会话配置接收地址的有序分流规则（含唤醒规则的新增或修改自动提交决策卡审批，R-507）",
+        "summary": "会话配置接收地址的有序规则（含唤醒规则的新增或修改自动提交决策卡审批，R-507）",
         "tags": [
           "agent"
         ]
@@ -27796,7 +27796,7 @@
             "description": "Error"
           }
         },
-        "summary": "修改外部事件处理状态（新收到 / 已查看 / 已忽略，R-507 / D-8797）",
+        "summary": "修改外部事件处理状态（待查看 / 已查看 / 已忽略，R-507 / D-8797）",
         "tags": [
           "hooks"
         ]
@@ -27968,7 +27968,7 @@
             "description": "Error"
           }
         },
-        "summary": "更换接收地址密钥（旧密钥保留 24 小时宽限，同步更新凭据库，R-507）",
+        "summary": "更换接收地址密钥（旧密钥保留 24 小时宽限，同步更新凭据，R-507）",
         "tags": [
           "hooks"
         ]
@@ -28019,7 +28019,7 @@
             "description": "Error"
           }
         },
-        "summary": "设置接收地址的有序分流规则列表（用户操作直接生效，R-507）",
+        "summary": "设置接收地址的有序规则列表（用户操作直接生效，R-507）",
         "tags": [
           "hooks"
         ]

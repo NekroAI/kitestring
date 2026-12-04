@@ -22,13 +22,13 @@ const hookUsage = `用法：
                   [--name 显示名] [--types-json JSON] [--attach] [--attach-types 'image/*,.log,.zip']
                   [--max-file-mb 5] [--max-total-mb 20] [--max-files 10]
                   [--event-days 90] [--file-days 30] [--rate-limit 60] [--body-max 16384] [--req R-x]
-      申请开通外部事件接收地址（进入用户待处理决策卡；批准后生成接收地址并将密钥存入凭据库 S-x）。
+      申请开通外部事件接收地址（进入用户待处理决策卡；批准后生成接收地址并将密钥存为凭据 S-x）。
   ks hook list [--json]
       列出本项目的外部事件接收地址（含地址、状态、凭据编号 S-x、今日收到/拒收与等待会话）。
   ks hook get <ID|来源标识> [--json]
-      查看单个接收地址的完整配置、声明的事件类型与级别、有序分流规则、拒收明细。
+      查看单个接收地址的完整配置、声明的事件类型与级别、有序规则、拒收明细。
   ks hook rules <ID|来源标识> [--rule '类型|级别[+]|动作1,动作2' ...] [--set-json JSON] [--reason 理由] [--json]
-      查看或替换有序分流规则（动作：archive / wake_pm / wake_aide / wake_wait；命中第一条即执行，末行默认其余只存档）。
+      查看或替换有序规则（动作：archive / wake_pm / wake_aide / wake_wait；命中第一条即执行，末行默认其余只存档）。
       凡含唤醒动作的新增或修改规则自动提交用户决策卡批准，批准前视为不存在。
   ks hook events [--source 来源] [--type 类型] [--level 级别] [--level-gte] [--status new|viewed|ignored]
                  [--since RFC3339] [--until RFC3339] [--q 关键词] [--limit 50] [--json]
@@ -40,7 +40,7 @@ const hookUsage = `用法：
   ks hook pause <ID|来源标识> / ks hook resume <ID|来源标识>
       暂停接收（拒收并计数，地址和密钥保留）或恢复接收。
   ks hook rotate <ID|来源标识>
-      更换接收密钥（同步更新凭据库，旧密钥保留 24 小时宽限）。
+      更换接收密钥（同步更新凭据，旧密钥保留 24 小时宽限）。
   ks hook revoke <ID|来源标识>
       永久撤销接收地址（不可恢复，同步撤销关联凭据）。
   详细说明与接入示例见：ks help hook`
@@ -395,7 +395,7 @@ func hookRules(args []string) error {
 	if *asJSON {
 		return printJSON(out)
 	}
-	fmt.Printf("已更新「%s」的分流规则（共 %d 条，末行默认其余事件只存档）。", ref, len(out.Rules))
+	fmt.Printf("已更新「%s」的规则（共 %d 条，末行默认其余事件只存档）。", ref, len(out.Rules))
 	if out.Decision != nil {
 		fmt.Printf(" 含唤醒动作的规则已提交用户审批（%s），批准前视为不存在。", out.Decision.Code)
 	}

@@ -14,12 +14,12 @@ import (
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
-// 通用连接能力第一期（R-507）：外部事件接收地址（Webhook）、有序分流规则、事件与附件存档、每日拒收计数。
+// 通用连接能力第一期（R-507）：外部事件接收地址（Webhook）、有序规则、事件与附件存档、每日拒收计数。
 
 const (
 	HookStatePending = "pending" // 待批准
 	HookStateOn      = "on"      // 接收中
-	HookStateOff     = "off"     // 已停用（暂停接收：拒收并计数，地址和密钥保留，可随时恢复）
+	HookStateOff     = "off"     // 已暂停（暂停接收：拒收并计数，地址和密钥保留，可随时恢复）
 	HookStateRevoked = "revoked" // 已撤销（不可恢复）
 
 	HookActArchive  = "archive"   // 只存档
@@ -31,7 +31,7 @@ const (
 	HookRuleApproved = "approved"
 	HookRuleRejected = "rejected"
 
-	HookEvNew     = "new"     // 新收到
+	HookEvNew     = "new"     // 待查看
 	HookEvViewed  = "viewed"  // 已查看
 	HookEvIgnored = "ignored" // 已忽略
 
@@ -141,7 +141,7 @@ type Hook struct {
 	Slug               string               `json:"slug" doc:"来源标识（同一项目下唯一，如 site-feedback）"`
 	Name               string               `json:"name" doc:"来源显示名（如 官网玩家反馈）"`
 	Description        string               `json:"description,omitempty" doc:"申请理由与说明"`
-	State              string               `json:"state" enum:"pending,on,off,revoked" doc:"pending 待批准 / on 接收中 / off 已停用 / revoked 已撤销"`
+	State              string               `json:"state" enum:"pending,on,off,revoked" doc:"pending 待批准 / on 接收中 / off 已暂停 / revoked 已撤销"`
 	Token              string               `json:"token,omitempty" doc:"URL 路径段（批准后生成）"`
 	SecretID           string               `json:"secret_id,omitempty"`
 	SecretCode         string               `json:"secret_code,omitempty" doc:"凭据编号（S-x）"`
@@ -195,7 +195,7 @@ func (h Hook) EffectiveFileRetention() int {
 	return DefaultHookFileRetentionDays
 }
 
-// HookRule 是一条有序分流规则（D-8766）。
+// HookRule 是一条有序规则（D-8766）。
 type HookRule struct {
 	ID             string    `json:"id"`
 	HookID         string    `json:"hook_id"`
@@ -255,7 +255,7 @@ type HookEvent struct {
 	FirstSeenAt     time.Time         `json:"first_seen_at"`
 	LastSeenAt      time.Time         `json:"last_seen_at"`
 	Count           int               `json:"count" doc:"同去重键合并计次"`
-	Status          string            `json:"status" enum:"new,viewed,ignored" doc:"new 新收到 / viewed 已查看 / ignored 已忽略"`
+	Status          string            `json:"status" enum:"new,viewed,ignored" doc:"new 待查看 / viewed 已查看 / ignored 已忽略"`
 	WokeSummary     string            `json:"woke_summary,omitempty"`
 	LastWokeAt      *time.Time        `json:"last_woke_at,omitempty"`
 	Logs            []HookEventLog    `json:"logs"`
@@ -509,7 +509,7 @@ func (s *Store) DeleteHook(ctx context.Context, id string) error {
 	return err
 }
 
-// ---------- 分流规则 ----------
+// ---------- 规则 ----------
 
 const hookRuleSelect = `
 SELECT r.id, r.hook_id, r.sort_order, r.event_type, r.level, r.level_gte,
