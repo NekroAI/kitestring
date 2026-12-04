@@ -118,7 +118,7 @@ func discussNameTakenSuggest(name, suggest string) string {
 	if suggest == "" {
 		return discussNameTaken(name)
 	}
-	return fmt.Sprintf("名字「%s」已被使用，换一个名字（建议：%s）", name, suggest)
+	return fmt.Sprintf("名字「%s」已被使用，可改用「%s」", name, suggest)
 }
 
 func discussOwnerNameTaken(name, code string) string {

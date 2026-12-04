@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { Bot, ChevronDown, MessagesSquare, Users } from 'lucide-react'
 import { toast } from 'sonner'
-import { errMsg } from '../api/client'
+import { ApiError, errMsg } from '../api/client'
 import { guestDiscussKey, guestOps, useGuestDiscussion, useMessageFeed, type GuestDiscussion, type PageQuery } from '../api/discuss'
 import { t } from '../i18n'
 import { firstUnread, nameProblem } from '../lib/discuss'
@@ -109,9 +109,7 @@ function NameGate({ token, compact }: { token: string; compact: boolean }) {
       toast.success(G.joined)
       await qc.invalidateQueries({ queryKey: guestDiscussKey(token) })
     } catch (e) {
-      const msg = errMsg(e, D.fail.join)
-      setServerErr(msg)
-      toast.error(msg)
+      setServerErr(e instanceof ApiError && e.status < 500 ? e.message : errMsg(e, D.fail.join))
     } finally {
       setBusy(false)
     }
@@ -120,26 +118,25 @@ function NameGate({ token, compact }: { token: string; compact: boolean }) {
     <form data-name-gate="" onSubmit={submit} className={cx('shrink-0 border-t border-line bg-surface pt-3 pb-[max(0.875rem,var(--safe-b))]', compact ? 'px-4' : 'px-5')}>
       <div className="text-[13.5px] font-semibold text-fg">{G.gateTitle}</div>
       <p className="mt-0.5 text-[12.5px] text-fg-3">{G.gateSub}</p>
-      <div className="mt-2.5 flex max-w-lg items-start gap-2">
-        <label className="grid min-w-0 flex-1 gap-1">
-          <Input
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value)
-              if (serverErr) setServerErr('')
-            }}
-            onBlur={() => name && setTouched(true)}
-            aria-invalid={!!shown}
-            maxLength={25}
-            aria-label={G.name}
-            placeholder={G.name}
-          />
-          <span className={shown ? 'text-[12.5px] text-danger' : 'text-[12.5px] text-fg-3'}>{shown || G.nameHint}</span>
-        </label>
+      <div className="mt-2.5 flex max-w-lg items-center gap-2">
+        <Input
+          className="min-w-0 flex-1"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value)
+            if (serverErr) setServerErr('')
+          }}
+          onBlur={() => name && setTouched(true)}
+          aria-invalid={!!shown}
+          maxLength={25}
+          aria-label={G.name}
+          placeholder={G.name}
+        />
         <Button type="submit" variant="primary" loading={busy} disabled={!!problem}>
           {G.join}
         </Button>
       </div>
+      <p className={cx('mt-1.5 max-w-lg truncate text-[12px] leading-snug', shown ? 'text-danger' : 'text-fg-3')}>{shown || G.nameHint}</p>
     </form>
   )
 }
