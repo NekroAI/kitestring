@@ -707,7 +707,7 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 	for _, r := range discussRules() {
 		s.WriteString("- " + r + "\n")
 	}
-	fmt.Fprintf(&s, "- 连续 %d 分钟没人 @ 你时，等待返回 KS-STATUS: idle（讨论空闲），停止等待，需要时由人叫你回来。\n", c.d.IdleMinutes)
+	fmt.Fprintf(&s, "- 连续 %d 分钟没人 @ 你、你也没发言时，等待返回 KS-STATUS: idle（讨论空闲），停止等待，需要时由人叫你回来；空闲从最后一次与你有关的活动或重新开始等待算起，叫回来后照常补读、等待即可。\n", c.d.IdleMinutes)
 	if me.Name == "" {
 		s.WriteString("\n下一步：运行第 1 步起名，再运行第 2 步读全部消息。")
 	} else {

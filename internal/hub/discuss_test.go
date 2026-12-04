@@ -317,6 +317,7 @@ func TestDiscussForMeAndIdle(t *testing.T) {
 	if _, err := e.st.DB().Exec(`UPDATE discussion_members SET joined_at = ? WHERE discussion_id = ?`, old, e.id); err != nil {
 		t.Fatal(err)
 	}
+	e.ageResume(2 * time.Minute) // 接回时间（R-587）也挪到 2 分钟前
 	_, out = e.plain("GET", fmt.Sprintf("/messages?after=%d&for=me&wait=3", cur), nil)
 	if !strings.HasPrefix(out, "KS-STATUS: idle") || !strings.Contains(out, "停止等待；需要时由人叫你回来") {
 		t.Fatalf("空闲超时应返回 idle：\n%s", out)
@@ -633,5 +634,45 @@ func TestDiscussAgentRetryHint(t *testing.T) {
 	_, agent := e.plain("GET", "/agent", nil)
 	if !strings.Contains(agent, "502 / 503") || !strings.Contains(agent, "sleep 5") || !strings.Contains(agent, "Start-Sleep 5") || !strings.Contains(agent, "timeout /t 5") {
 		t.Fatalf("接入说明应写明出错重试，循环要自动重试：\n%s", agent)
+	}
+}
+
+// R-587：空闲后被叫回来，先补读再等，不会一等就空闲。
+func TestDiscussIdleResetsOnReadBack(t *testing.T) {
+	e := newDiscussEnv(t)
+	e.join("外部助手")
+	old := time.Now().Add(-2 * time.Minute).UTC().Format(time.RFC3339Nano)
+	if _, err := e.st.DB().Exec(`UPDATE discussion_messages SET created_at = ? WHERE discussion_id = ?`, old, e.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.DB().Exec(`UPDATE discussion_members SET joined_at = ? WHERE discussion_id = ?`, old, e.id); err != nil {
+		t.Fatal(err)
+	}
+	// 第一次等待算重新接回：不会一等就空闲
+	if _, out := e.plain("GET", "/messages?after=0&for=me&wait=1", nil); strings.HasPrefix(out, "KS-STATUS: idle") {
+		t.Fatalf("重新开始等待不应立刻空闲：\n%s", out)
+	}
+	// 连续等待中（间隔不到 2 分钟）：把接回时间挪到 2 分钟前，空闲照原规则判定
+	e.ageResume(2 * time.Minute)
+	_, out := e.plain("GET", "/messages?after=0&for=me&wait=1", nil)
+	if !strings.HasPrefix(out, "KS-STATUS: idle") {
+		t.Fatalf("连续等待中超过空闲时限应空闲：\n%s", out)
+	}
+	_, out = e.plain("GET", "/messages?after=0", nil) // 叫回来后补读
+	cur := cursorOf(t, out)
+	if _, out = e.plain("GET", fmt.Sprintf("/messages?after=%d&for=me&wait=1", cur), nil); strings.HasPrefix(out, "KS-STATUS: idle") {
+		t.Fatalf("补读后再等不应立刻空闲：\n%s", out)
+	}
+}
+
+// ageResume 把所有参与者的接回时间和上次等待时间挪到 d 之前（R-587 空闲测试用）。
+func (e *discussEnv) ageResume(d time.Duration) {
+	e.h.discuss.mu.Lock()
+	defer e.h.discuss.mu.Unlock()
+	for k := range e.h.discuss.back {
+		e.h.discuss.back[k] = time.Now().Add(-d)
+	}
+	for k := range e.h.discuss.wait {
+		e.h.discuss.wait[k] = time.Now().Add(-d + time.Second) // 上次等待仍在 2 分钟内：下一次等待不算重新接回
 	}
 }
