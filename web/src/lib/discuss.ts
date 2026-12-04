@@ -170,10 +170,74 @@ export function readState(m: { online: boolean; last_read_at?: string | null; ki
   return { kind: 'offline' }
 }
 
-// offlineMentions：正文 @ 到、但不在线的参与者（不含自己、你本人）：发送前提示「对方下次读取时收到」。
-export function offlineMentions<T extends Named & { online: boolean; kind: string; state?: string }>(text: string, members: T[], me: string): T[] {
+// offlineMentions：正文 @ 到、但不在线（或已停止等待）的参与者（不含自己、你本人）：发送前提示「对方下次读取时收到」。
+export function offlineMentions<T extends Named & { online: boolean; kind: string; state?: string; ai_state?: string | null }>(text: string, members: T[], me: string): T[] {
   const ids = mentioned(text, members)
-  return members.filter((m) => ids.includes(m.id) && m.id !== me && m.kind !== 'owner' && m.state !== 'removed' && !m.online)
+  return members.filter((m) => ids.includes(m.id) && m.id !== me && m.kind !== 'owner' && m.state !== 'removed' && (!m.online || m.ai_state === 'stopped' || m.ai_state === 'offline'))
+}
+
+// ---------- AI 实时状态与已读位置（R-588） ----------
+
+export type AIState = 'waiting' | 'replying' | 'processing' | 'stopped' | 'offline'
+
+export const isAIMember = (m: { kind: string; is_ai?: boolean | null }) => m.kind === 'session' || !!m.is_ai
+
+// aiReadMarks：按已有的 read_seq 算出每条文字消息下方应显示的「已读到这里」的 AI 参与者（只含在场 AI，不含该条发言者自己）。
+export function aiReadMarks<M extends { id: string; kind: string; is_ai?: boolean | null; state?: string; read_seq?: number | null }>(
+  msgs: { seq: number; kind: string; member_id?: string }[],
+  members: M[],
+): Map<number, M[]> {
+  const out = new Map<number, M[]>()
+  const textMsgs = msgs.filter((m) => m.kind === 'text')
+  if (!textMsgs.length) return out
+  for (const p of members) {
+    if (!isAIMember(p) || p.state === 'removed' || p.state === 'invited') continue
+    const rseq = p.read_seq ?? 0
+    if (rseq <= 0) continue
+    let hit: { seq: number; member_id?: string } | undefined
+    for (let i = textMsgs.length - 1; i >= 0; i--) {
+      if (textMsgs[i].seq <= rseq) {
+        hit = textMsgs[i]
+        break
+      }
+    }
+    if (!hit || hit.member_id === p.id) continue
+    const list = out.get(hit.seq) ?? []
+    list.push(p)
+    out.set(hit.seq, list)
+  }
+  return out
+}
+
+// aiUnreadCount：一位 AI 参与者相对当前消息流的未读条数；讨论暂无文字消息返回 null，0 表示已读到最新。
+export function aiUnreadCount(
+  m: { id: string; kind: string; is_ai?: boolean | null; read_seq?: number | null },
+  msgs: { seq: number; kind: string; member_id?: string }[],
+  lastSeq = 0,
+): number | null {
+  if (!isAIMember(m)) return null
+  const textMsgs = msgs.filter((x) => x.kind === 'text')
+  const latest = textMsgs.length ? textMsgs[textMsgs.length - 1].seq : lastSeq
+  if (latest <= 0) return null
+  const rseq = m.read_seq ?? 0
+  if (rseq >= latest) return 0
+  if (textMsgs.length && (rseq === 0 || textMsgs[0].seq <= rseq + 1)) {
+    const n = textMsgs.filter((x) => x.seq > rseq && x.member_id !== m.id).length
+    if (n > 0 || textMsgs[0].seq <= rseq + 1) return n
+  }
+  return Math.max(0, latest - rseq)
+}
+
+// aiActivitySummary：输入框上方一行要展示的「正在回复 / 正在处理」AI 参与者。
+export function aiActivitySummary<M extends { kind: string; is_ai?: boolean | null; state?: string; ai_state?: string | null }>(members: M[]): { replying: M[]; processing: M[] } {
+  const replying: M[] = []
+  const processing: M[] = []
+  for (const m of members) {
+    if (!isAIMember(m) || m.state === 'removed' || m.state === 'invited') continue
+    if (m.ai_state === 'replying') replying.push(m)
+    else if (m.ai_state === 'processing') processing.push(m)
+  }
+  return { replying, processing }
 }
 
 // ---------- 消息流 ----------

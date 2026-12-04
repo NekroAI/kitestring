@@ -26,10 +26,17 @@ export function HeadMeta({ d }: { d: Discussion }) {
   const live = d.members.filter((m) => m.state === 'joined')
   return (
     <span className="flex min-w-0 items-center gap-2 text-[12.5px] text-fg-3">
-      <span className="flex shrink-0 -space-x-1.5">
-        {live.slice(0, 4).map((m) => (
-          <Avatar key={m.id} p={m} size={18} className="ring-2 ring-surface" />
-        ))}
+      <span data-head-avatars="" className="flex shrink-0 items-center gap-1">
+        {live.slice(0, 5).map((m) => {
+          const tip = m.ai_state ? `${m.name}${t.common.sep}${D.aiState[m.ai_state] ?? ''}` : m.name
+          return (
+            <Tip key={m.id} content={tip}>
+              <span className="inline-flex">
+                <Avatar p={m} size={20} statusDot className="ring-1 ring-surface" />
+              </span>
+            </Tip>
+          )
+        })}
       </span>
       <span className="truncate">{[D.people(live.length), d.share ? shareUntil(d.share.expires_at) : D.internalOnly].join(t.common.sep)}</span>
     </span>
@@ -247,7 +254,7 @@ export default function DiscussPage() {
         {stream}
         {composer}
         <BottomSheet open={sheet} onClose={() => setSheet(false)} title={D.peopleHead} className="flex max-h-[82dvh] flex-col rounded-t-3xl border-t border-line bg-surface pb-[max(1rem,var(--safe-b))]">
-          {d && <PeoplePanel d={d} me={me} viewer="owner" />}
+          {d && <PeoplePanel d={d} me={me} viewer="owner" msgs={feed.msgs} lastSeq={d.last_seq} />}
         </BottomSheet>
       </div>
     )
@@ -276,7 +283,7 @@ export default function DiscussPage() {
         <div className="flex min-h-0 flex-1 flex-col bg-bg/50">{stream}</div>
         {composer}
       </section>
-      {panel && d && <PeoplePanel d={d} me={me} viewer="owner" className="w-[300px] shrink-0 border-l border-line bg-surface" />}
+      {panel && d && <PeoplePanel d={d} me={me} viewer="owner" msgs={feed.msgs} lastSeq={d.last_seq} className="w-[300px] shrink-0 border-l border-line bg-surface" />}
     </div>
   )
 }

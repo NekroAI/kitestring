@@ -794,7 +794,7 @@ const decDerivedKeys: readonly (readonly string[])[] = [...commsOnlyKeys, ['deci
 
 // 主题 → 需要失效的查询前缀（全量需求 / 决策列表由增量同步器处理，避免整份重拉）。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
-  sessions: [['sessions'], ['scopes']],
+  sessions: [['sessions'], ['scopes'], ['discussions']],
   decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes'], ['hooks'], ['discussions']],
   comms: [...commsOnlyKeys, ['scopes']],
   grants: [['grants'], ['morning']],
@@ -961,6 +961,11 @@ export function useLiveUpdates(enabled: boolean) {
         try {
           const p = JSON.parse(data) as { rev: number; session: RawSession }
           applySessionPatch(qc, p.rev, p.session)
+          // R-588：当前打开的讨论里有这个会话且其在线 / 状态变化时，及时刷新讨论详情以更新 AI 实时状态（延迟 < 3 秒）
+          const hit = qc.getQueriesData<{ members?: { session_key?: string; session_state?: string; online?: boolean }[] }>({ queryKey: ['discussions', 'detail'] }).some(([, d]) =>
+            d?.members?.some((m) => m.session_key === p.session.key && (m.session_state !== p.session.state || m.online !== (!p.session.ended_at && p.session.state !== 'ended' && p.session.state !== 'lost'))),
+          )
+          if (hit) void qc.invalidateQueries({ queryKey: ['discussions', 'detail'] })
         } catch {
           void qc.invalidateQueries({ queryKey: qk.sessions })
         }

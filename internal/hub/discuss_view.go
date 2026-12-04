@@ -27,6 +27,8 @@ type DiscussMemberView struct {
 	Online     bool       `json:"online" doc:"在线：会话没结束；访客 2 分钟内读取过"`
 	LastReadAt *time.Time `json:"last_read_at,omitempty" doc:"最近一次读取或等待消息的时间（网页显示「2 分钟前读取」）"`
 	JoinedAt   *time.Time `json:"joined_at,omitempty"`
+	ReadSeq    int        `json:"read_seq,omitempty" doc:"AI 参与者已读到的消息序号（人类参与者不返回）"`
+	AIState    string     `json:"ai_state,omitempty" enum:",waiting,replying,processing,stopped,offline" doc:"AI 参与者实时状态：waiting 等待中 / replying 正在回复 / processing 正在处理 / stopped 已停止等待 / offline 离线；人类参与者为空"`
 	// 只给所有者的
 	SessionKey   string `json:"session_key,omitempty" doc:"会话键（访客接口不返回）"`
 	SessionTitle string `json:"session_title,omitempty" doc:"会话名（访客接口不返回）"`
@@ -90,6 +92,13 @@ func (h *Hub) memberView(c *discussCtx, m store.DiscussMember, owner bool) Discu
 	if m.Kind == store.MemberGuest {
 		v.InviteName = m.InviteName
 		v.ParentID = resolveMemberParent(c, m, owner)
+	}
+	if isAIMember(m) || h.discuss.hasGuestWatch(m.ID) {
+		if m.Kind == store.MemberGuest {
+			v.IsAI = true
+		}
+		v.ReadSeq = m.ReadSeq
+		v.AIState = h.discuss.aiState(c, m)
 	}
 	if x, ok := c.sessions[m.SessionKey]; ok {
 		v.Tool, v.Role = x.Tool, x.Role

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
+import { aiActivitySummary, aiReadMarks, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
 
 const people = [
   { id: 'me', name: 'Miose' },
@@ -170,6 +170,58 @@ test('inviteText：有 url 时原样使用，没填对外地址时用当前地�
   assert.equal(inviteText({ text, path: '/s/kss_a', url: 'https://ks.example.com/s/kss_a' }, 'http://127.0.0.1:7310'), text)
   const ph = 'curl -s {{BASE}}/s/kss_a/agent\n用浏览器打开 {{BASE}}/s/kss_a/d'
   assert.equal(inviteText({ text: ph, path: '/s/kss_a' }, 'http://127.0.0.1:7310'), 'curl -s http://127.0.0.1:7310/s/kss_a/agent\n用浏览器打开 http://127.0.0.1:7310/s/kss_a/d')
+})
+
+test('AI 已读标记、未读计数与实时活动摘要（R-588）', () => {
+  const msgs = [
+    { seq: 1, kind: 'text', member_id: 'owner' },
+    { seq: 2, kind: 'system', member_id: '' },
+    { seq: 3, kind: 'text', member_id: 's1' },
+    { seq: 4, kind: 'text', member_id: 'human' },
+    { seq: 5, kind: 'system', member_id: '' },
+  ]
+  const members = [
+    { id: 'owner', name: 'Miose', kind: 'owner', online: true, state: 'joined' },
+    { id: 'human', name: '运阳', kind: 'guest', is_ai: false, online: true, state: 'joined', read_seq: 5 },
+    { id: 's1', name: '主助理', kind: 'session', online: true, state: 'joined', read_seq: 5, ai_state: 'replying' },
+    { id: 'g1', name: '运阳的 Codex', kind: 'guest', is_ai: true, online: true, state: 'joined', read_seq: 2, ai_state: 'waiting' },
+    { id: 'g2', name: '独立 AI', kind: 'guest', is_ai: true, online: true, state: 'joined', read_seq: 3, ai_state: 'processing' },
+    { id: 'g3', name: '已停 AI', kind: 'guest', is_ai: true, online: true, state: 'joined', read_seq: 0, ai_state: 'stopped' },
+    { id: 'g4', name: '已移出 AI', kind: 'guest', is_ai: true, online: false, state: 'removed', read_seq: 5, ai_state: 'offline' },
+  ]
+
+  assert.equal(isAIMember(members[0]), false)
+  assert.equal(isAIMember(members[1]), false)
+  assert.equal(isAIMember(members[2]), true)
+  assert.equal(isAIMember(members[3]), true)
+
+  // read_seq=5 落在 system #5，向上贴到文字消息 #4；g1 的 read_seq=2 向上贴到 #1；g2 贴到 #3；人类和已移出 AI 不出现
+  const marks = aiReadMarks(msgs, members)
+  assert.deepEqual(marks.get(1)?.map((m) => m.id), ['g1'])
+  assert.deepEqual(marks.get(3)?.map((m) => m.id), ['g2'])
+  assert.deepEqual(marks.get(4)?.map((m) => m.id), ['s1'])
+  assert.equal(marks.get(5), undefined)
+
+  // 自己发的消息下方不重复画自己的已读头像
+  const selfOnly = aiReadMarks([{ seq: 1, kind: 'text', member_id: 's1' }], [members[2]])
+  assert.equal(selfOnly.size, 0)
+
+  // 未读条数：s1 已读到最新（0），g1 落后 2 条文字消息（#3、#4），g2 落后 1 条（#4），g3 落后 3 条，人类返回 null
+  assert.equal(aiUnreadCount(members[1], msgs, 5), null)
+  assert.equal(aiUnreadCount(members[2], msgs, 5), 0)
+  assert.equal(aiUnreadCount(members[3], msgs, 5), 2)
+  assert.equal(aiUnreadCount(members[4], msgs, 5), 1)
+  assert.equal(aiUnreadCount(members[5], msgs, 5), 3)
+  assert.equal(aiUnreadCount(members[2], [], 0), null)
+
+  // 活动摘要与离线 @ 提示（含已停止等待的 AI）
+  const act = aiActivitySummary(members)
+  assert.deepEqual(act.replying.map((m) => m.id), ['s1'])
+  assert.deepEqual(act.processing.map((m) => m.id), ['g2'])
+  assert.deepEqual(
+    offlineMentions('@运阳的 Codex @已停 AI @主助理', members, 'owner').map((m) => m.id),
+    ['g3'],
+  )
 })
 
 // R-578：参与讨论的会话只列在线的，申请预选的不论状态都留下

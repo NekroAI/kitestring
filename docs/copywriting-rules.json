@@ -88,6 +88,7 @@
     "hookRule": ["已批准", "待批准", "已拒绝"],
     "discussion": ["待批准", "进行中", "已结束"],
     "discussMember": ["未加入", "已加入", "已移出", "已撤回"],
+    "discussAIState": ["等待中", "正在回复", "正在处理", "已停止等待", "离线"],
     "accel": ["正在使用加速线路", "已切回主线路", "检测中", "只走主线路", "未知"]
   },
   "statusKeys": {
@@ -110,6 +111,7 @@
     "link.rules.rejected": ["hookRule"],
     "discuss.status.*": ["discussion"],
     "discuss.memberState.*": ["discussMember"],
+    "discuss.aiState.*": ["discussAIState"],
     "settings.account.accel.status.*": ["accel"]
   },
   "buttons": [
