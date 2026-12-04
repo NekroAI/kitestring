@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/NekroAI/kitestring/internal/timefmt"
 	"github.com/danielgtaylor/huma/v2"
@@ -74,16 +76,69 @@ func normSecretFields(in []secretFieldIn) ([]store.SecretField, error) {
 	return out, nil
 }
 
-// normAllowed 整理允许的命令：去空白、去重。空表 = 不限命令。
-func normAllowed(in []string) []string {
+// normAllowedCommand 去掉允许命令引号外的多余空白（引号内与反斜杠转义原样保留）；空串返回空。
+func normAllowedCommand(s string) string {
+	var out strings.Builder
+	var quote rune
+	space := false
+	runes := []rune(s)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if quote == '\'' {
+			out.WriteRune(r)
+			if r == '\'' {
+				quote = 0
+			}
+			continue
+		}
+		if quote == '"' {
+			out.WriteRune(r)
+			if r == '\\' && i+1 < len(runes) {
+				i++
+				out.WriteRune(runes[i])
+			} else if r == '"' {
+				quote = 0
+			}
+			continue
+		}
+		if unicode.IsSpace(r) {
+			space = true
+			continue
+		}
+		if space && out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		space = false
+		if r == '\\' && i+1 < len(runes) {
+			out.WriteRune(r)
+			i++
+			out.WriteRune(runes[i])
+			continue
+		}
+		out.WriteRune(r)
+		if r == '\'' || r == '"' {
+			quote = r
+		}
+	}
+	return out.String()
+}
+
+// normAllowed 整理允许的命令：去掉引号外的多余空白、校验引号与转义、去重。空表 = 不限命令。
+func normAllowed(in []string) ([]string, error) {
 	out := []string{}
 	for _, a := range in {
-		a = strings.Join(strings.Fields(a), " ")
-		if a != "" && !slices.Contains(out, a) {
+		a = normAllowedCommand(a)
+		if a == "" {
+			continue
+		}
+		if _, err := splitShellPattern(a); err != nil {
+			return nil, fmt.Errorf("允许的命令「%s」格式有误：%s", a, err)
+		}
+		if !slices.Contains(out, a) {
 			out = append(out, a)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func checkSecretDays(days int) error {
@@ -110,9 +165,138 @@ type program struct {
 	viaPath bool
 }
 
+// cmdAtom 是允许命令中一个参数里的一段：wild = true 表示引号外未转义的 *（匹配任意字符），否则按字面精确匹配。
+type cmdAtom struct {
+	wild bool
+	lit  string
+}
+
+// cmdToken 是允许命令按 shell 引号规则切出的一个参数。
+type cmdToken struct {
+	atoms []cmdAtom
+	raw   string
+}
+
+func (t cmdToken) isBareWildcard() bool {
+	return len(t.atoms) == 1 && t.atoms[0].wild
+}
+
+// splitShellPattern 按 POSIX shell 引号规则把一条允许命令切成参数（单引号、双引号、反斜杠转义，R-322）：
+//   - 引号外：空白分隔参数；\ 转义下一个字符（\ 后接换行续行）；未转义的 * 作通配符。
+//   - 单引号内：除结束单引号外全部按字面（含 \、"、*、空白）。
+//   - 双引号内：全部按字面（含 *、空白），\" \\ \$ \` 去掉反斜杠、\ 后接换行续行，其余 \x 原样保留。
+//
+// 引号未闭合或末尾悬空反斜杠时返回错误。
+func splitShellPattern(s string) ([]cmdToken, error) {
+	var tokens []cmdToken
+	var atoms []cmdAtom
+	var raw strings.Builder
+	var lit strings.Builder
+	inToken := false
+	var quote rune
+
+	flushLit := func() {
+		if lit.Len() == 0 {
+			return
+		}
+		atoms = append(atoms, cmdAtom{lit: lit.String()})
+		lit.Reset()
+	}
+	addLit := func(r rune) {
+		lit.WriteRune(r)
+		raw.WriteRune(r)
+	}
+	addWild := func() {
+		flushLit()
+		if len(atoms) == 0 || !atoms[len(atoms)-1].wild {
+			atoms = append(atoms, cmdAtom{wild: true})
+		}
+		raw.WriteByte('*')
+	}
+	flushToken := func() {
+		flushLit()
+		tokens = append(tokens, cmdToken{atoms: atoms, raw: raw.String()})
+		atoms = nil
+		raw.Reset()
+		inToken = false
+	}
+
+	runes := []rune(s)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch quote {
+		case '\'':
+			if r == '\'' {
+				quote = 0
+			} else {
+				addLit(r)
+			}
+		case '"':
+			if r == '"' {
+				quote = 0
+			} else if r == '\\' {
+				if i+1 >= len(runes) {
+					return nil, errors.New("双引号未闭合")
+				}
+				switch next := runes[i+1]; next {
+				case '"', '\\', '$', '`':
+					addLit(next)
+					i++
+				case '\n':
+					i++
+				default:
+					addLit('\\')
+				}
+			} else {
+				addLit(r)
+			}
+		default:
+			if unicode.IsSpace(r) {
+				if inToken {
+					flushToken()
+				}
+				continue
+			}
+			switch r {
+			case '\'', '"':
+				inToken = true
+				quote = r
+			case '\\':
+				if i+1 >= len(runes) {
+					return nil, errors.New("命令末尾有未转义的反斜杠")
+				}
+				if runes[i+1] == '\n' {
+					i++
+				} else {
+					inToken = true
+					i++
+					addLit(runes[i])
+				}
+			case '*':
+				inToken = true
+				addWild()
+			default:
+				inToken = true
+				addLit(r)
+			}
+		}
+	}
+	switch quote {
+	case '\'':
+		return nil, errors.New("单引号未闭合")
+	case '"':
+		return nil, errors.New("双引号未闭合")
+	}
+	if inToken {
+		flushToken()
+	}
+	return tokens, nil
+}
+
 // commandAllowed：argv 是否在允许的命令里。allowed 为空 = 不限命令。
-// 每条允许的命令按空白拆成词，逐词对 argv：「*」单独一词放在最后表示后面可以跟任意参数（也可以没有），放在中间匹配一个参数；
-// 词里的「*」匹配任意字符（如 --project-name=*）。
+// 每条允许的命令按 shell 引号规则（单引号、双引号、转义）切成参数，逐参数对 argv：
+// 引号内的内容（含 *）按字面精确匹配；引号外未转义的「*」单独一词放在最后表示后面可以跟任意参数（也可以没有），
+// 放在中间匹配一个参数，参数内的「*」匹配任意字符（如 --project-name=*）。
 // 第一个词是程序：写裸程序名（wrangler）时，只认按 PATH 找到的那一个，./wrangler、/tmp/x/wrangler 这类写了路径的都不算；
 // 写绝对路径时和解析出的路径精确比对。会话改 PATH、NODE_OPTIONS 这类环境变量仍能换掉实际运行的东西——取用记录写实际路径，
 // 这一层只防误用（D-1434）。
@@ -121,25 +305,29 @@ func commandAllowed(allowed, argv []string, prog program) bool {
 		return len(argv) > 0
 	}
 	for _, a := range allowed {
-		if matchCommand(strings.Fields(a), argv, prog) {
+		pat, err := splitShellPattern(a)
+		if err != nil {
+			continue
+		}
+		if matchCommand(pat, argv, prog) {
 			return true
 		}
 	}
 	return false
 }
 
-func matchCommand(pat, argv []string, prog program) bool {
+func matchCommand(pat []cmdToken, argv []string, prog program) bool {
 	if len(pat) == 0 || len(argv) == 0 {
 		return false
 	}
 	win := isWinPath(prog.path)
-	if strings.ContainsAny(pat[0], `/\`) {
+	if strings.ContainsAny(pat[0].raw, `/\`) {
 		if win {
 			// Windows 路径不分大小写，/ 与 \ 等同
-			if !wildMatch(winPathKey(pat[0]), winPathKey(prog.path)) {
+			if !matchAtoms(winPathAtoms(pat[0].atoms), winPathKey(prog.path)) {
 				return false
 			}
-		} else if !wildMatch(pat[0], prog.path) {
+		} else if !matchAtoms(pat[0].atoms, prog.path) {
 			return false
 		}
 	} else if !prog.viaPath || !matchProgName(pat[0], prog.path, win) {
@@ -147,10 +335,10 @@ func matchCommand(pat, argv []string, prog program) bool {
 	}
 	pat, argv = pat[1:], argv[1:]
 	for i, p := range pat {
-		if p == "*" && i == len(pat)-1 {
+		if p.isBareWildcard() && i == len(pat)-1 {
 			return true
 		}
-		if i >= len(argv) || !wildMatch(p, argv[i]) {
+		if i >= len(argv) || !matchAtoms(p.atoms, argv[i]) {
 			return false
 		}
 	}
@@ -164,48 +352,121 @@ func isWinPath(p string) bool {
 
 func winPathKey(p string) string { return strings.ToLower(strings.ReplaceAll(p, "/", `\`)) }
 
+func winPathAtoms(atoms []cmdAtom) []cmdAtom {
+	out := make([]cmdAtom, len(atoms))
+	for i, a := range atoms {
+		if !a.wild {
+			a.lit = winPathKey(a.lit)
+		}
+		out[i] = a
+	}
+	return out
+}
+
+func lowerAtoms(atoms []cmdAtom) []cmdAtom {
+	out := make([]cmdAtom, len(atoms))
+	for i, a := range atoms {
+		if !a.wild {
+			a.lit = strings.ToLower(a.lit)
+		}
+		out[i] = a
+	}
+	return out
+}
+
 // winExts 是 Windows 上按 PATH 找到的可执行文件后缀：允许规则写 wrangler 也认 wrangler.cmd。
 var winExts = []string{".exe", ".cmd", ".bat", ".com"}
 
 // matchProgName：裸程序名对解析出的路径的最后一段。Windows 路径不分大小写，并且可以省掉可执行文件后缀。
-func matchProgName(pat, path string, win bool) bool {
+func matchProgName(pat cmdToken, path string, win bool) bool {
 	if !win {
-		return wildMatch(pat, filepath.Base(path))
+		return matchAtoms(pat.atoms, filepath.Base(path))
 	}
 	base := path
 	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
 		base = base[i+1:]
 	}
-	pat, base = strings.ToLower(pat), strings.ToLower(base)
-	if wildMatch(pat, base) {
+	atoms, base := lowerAtoms(pat.atoms), strings.ToLower(base)
+	if matchAtoms(atoms, base) {
 		return true
 	}
 	for _, ext := range winExts {
-		if strings.HasSuffix(base, ext) && wildMatch(pat, strings.TrimSuffix(base, ext)) {
+		if strings.HasSuffix(base, ext) && matchAtoms(atoms, strings.TrimSuffix(base, ext)) {
 			return true
 		}
 	}
 	return false
 }
 
-// wildMatch：「*」匹配任意字符（含 /），其余逐字相等。
-func wildMatch(pat, s string) bool {
-	parts := strings.Split(pat, "*")
-	if len(parts) == 1 {
-		return pat == s
+// matchAtoms：wild 段匹配任意字符（含 / 与空格），其余段逐字相等。
+func matchAtoms(atoms []cmdAtom, s string) bool {
+	if len(atoms) == 0 {
+		return s == ""
 	}
-	if !strings.HasPrefix(s, parts[0]) {
-		return false
+	if len(atoms) == 1 && !atoms[0].wild {
+		return atoms[0].lit == s
 	}
-	s = s[len(parts[0]):]
-	for _, p := range parts[1 : len(parts)-1] {
-		i := strings.Index(s, p)
+	if !atoms[0].wild {
+		if !strings.HasPrefix(s, atoms[0].lit) {
+			return false
+		}
+		s = s[len(atoms[0].lit):]
+		atoms = atoms[1:]
+	}
+	if len(atoms) > 0 && !atoms[len(atoms)-1].wild {
+		last := atoms[len(atoms)-1].lit
+		if !strings.HasSuffix(s, last) {
+			return false
+		}
+		s = s[:len(s)-len(last)]
+		atoms = atoms[:len(atoms)-1]
+	}
+	for _, a := range atoms {
+		if a.wild {
+			continue
+		}
+		i := strings.Index(s, a.lit)
 		if i < 0 {
 			return false
 		}
-		s = s[i+len(p):]
+		s = s[i+len(a.lit):]
 	}
-	return strings.HasSuffix(s, parts[len(parts)-1])
+	return true
+}
+
+// formatArgs 把参数数组格式化为可读列表，例如 ["sh", "-c", "echo hi"]。
+func formatArgs(args []string) string {
+	parts := make([]string, len(args))
+	for i, a := range args {
+		parts[i] = strconv.Quote(a)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// secretCommandDeniedHint 构造命令不在允许范围内时的拒绝提示（R-322）：列出实际命令和每条允许命令各自切出的参数，便于会话自查。
+// 已知敏感值会在拼接前脱敏。
+func (h *Hub) secretCommandDeniedHint(x store.Secret, argv []string, sensitive map[string]string) string {
+	actual := make([]string, len(argv))
+	for i, a := range argv {
+		actual[i] = h.redactText(a, sensitive)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n实际命令（%d 个参数）：%s\n允许的命令：", len(actual), formatArgs(actual))
+	for _, a := range x.Allowed {
+		redactedRule := h.redactText(a, sensitive)
+		toks, err := splitShellPattern(a)
+		if err != nil {
+			fmt.Fprintf(&b, "\n- %s（无法解析：%s）", redactedRule, err)
+			continue
+		}
+		args := make([]string, len(toks))
+		for i, tok := range toks {
+			args[i] = h.redactText(tok.raw, sensitive)
+		}
+		fmt.Fprintf(&b, "\n- %s（%d 个参数：%s）", redactedRule, len(args), formatArgs(args))
+	}
+	fmt.Fprintf(&b, "\n不要换个写法绕过；确实需要时用 ks secret amend %s --add-allow <命令> --reason <理由> 申请修改授权（写错的用 --remove-allow 去掉；参数里含空格时用单引号或双引号括起来，例如 sh -c '整段脚本'），不要让用户去凭据页手动改", x.Code)
+	return h.redactText(b.String(), sensitive)
 }
 
 // commandLine 把 argv 拼成一行显示：含空白或 shell 特殊字符的参数加双引号。
@@ -486,6 +747,10 @@ func (h *Hub) authorize(ctx context.Context, x store.Secret, in secretAuthIn) (s
 	} else if err := checkSecretDays(in.Days); err != nil {
 		return x, huma.Error400BadRequest(err.Error())
 	}
+	allowed, err := normAllowed(in.Allowed)
+	if err != nil {
+		return x, huma.Error400BadRequest(err.Error())
+	}
 	if x.Cipher, err = h.sealSecret(x.ID, vals); err != nil {
 		return x, err
 	}
@@ -494,7 +759,7 @@ func (h *Hub) authorize(ctx context.Context, x store.Secret, in secretAuthIn) (s
 		return x, err
 	}
 	n := time.Now()
-	x.Projects, x.Allowed, x.Disk = projects, normAllowed(in.Allowed), in.Disk
+	x.Projects, x.Allowed, x.Disk = projects, allowed, in.Disk
 	if in.Days != secretKeepExpiry {
 		x.ExpiresAt = secretExpiry(in.Days)
 	}
@@ -1121,7 +1386,11 @@ func (h *Hub) secretRequest(ctx context.Context, b secretRequestIn) (*secretRequ
 		}
 		reqID = r.ID
 	}
-	ask := &store.SecretAsk{ProjectID: me.ProjectID, Days: days, Allowed: normAllowed(b.Allowed)}
+	allowed, err := normAllowed(b.Allowed)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	ask := &store.SecretAsk{ProjectID: me.ProjectID, Days: days, Allowed: allowed}
 	out := &secretRequestOut{}
 	x, err := h.store.GetSecret(ctx, name)
 	switch {
@@ -1275,7 +1544,7 @@ func (h *Hub) secretUse(ctx context.Context, key, name string, argv []string, pr
 	case write && !x.Disk:
 		deny, hint = secretDenyDisk, fmt.Sprintf("这个凭据没有授权写入磁盘，改用 ks secret run 把值作为命令的环境变量；确实要写文件时用 ks secret amend %s --disk --reason <理由> 申请修改授权，不要让用户去凭据页手动改", x.Code)
 	case !write && !commandAllowed(x.Allowed, argv, prog):
-		deny, hint = secretDenyCommand, "允许的命令："+strings.Join(x.Allowed, "、")+fmt.Sprintf("。不要换个写法绕过；确实需要时用 ks secret amend %s --add-allow <命令> --reason <理由> 申请修改授权（写错的用 --remove-allow 去掉；一个参数里含空格时用 * 代替其中的空格，不要拆成多段），不要让用户去凭据页手动改", x.Code)
+		deny, hint = secretDenyCommand, h.secretCommandDeniedHint(x, argv, sensitiveValues(x, vals))
 	case openErr != nil:
 		deny, hint = secretDenyUnreadable, openErr.Error()
 	}

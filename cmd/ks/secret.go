@@ -41,8 +41,8 @@ const secretUsage = `用法：
       可以只替换值、不改授权范围。用户在抽屉里填新值，你拿不到值；批准后新值生效、旧值作废，凭据名和取用记录不变，照常 ks secret run。
       换 Token 用它，不要新建一条凭据。
       --rename 提出新名称（名称只给人看，编号不变，按编号取用不受影响）。
-      允许的命令按空白切成参数逐个比对，* 在参数内匹配任意字符（含空格）：一个参数里含空格时（如 sh -c 后面的整段脚本）
-      用 * 代替其中的空格，例如 'sh -c printf*wrangler*secret*put*'，不要拆成多段。
+      允许的命令按 shell 引号规则（单引号、双引号、反斜杠转义）切成参数逐个比对：一个参数里含空格时（如 sh -c 后面的整段脚本）
+      用引号原样括起来，例如 sh -c 'printf %s "$X" | cmd'。引号内的 * 按字面匹配，引号外的 * 作通配符（单独放最后 = 后面可跟任意参数）。
   ks secret list
       本项目能用的凭据：编号 S-x、名称、状态、字段名、允许的命令（没有值）。
   ks secret run <编号 S-x> [--req R-x] -- <命令> [参数...]
@@ -71,7 +71,7 @@ func runSecret(args []string) error {
 	case "write":
 		return secretWrite(args)
 	case "help", "-h", "--help":
-		fmt.Println(secretUsage)
+		fmt.Printf("%s\n", secretUsage)
 		return nil
 	}
 	return fmt.Errorf("未知的 secret 子命令：%s\n%s", sub, secretUsage)

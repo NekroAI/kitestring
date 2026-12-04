@@ -66,7 +66,9 @@ const Dots = ({ className, short }: { className?: string; short?: boolean }) => 
 function CmdChip({ cmd, muted, onRemove }: { cmd: string; muted?: boolean; onRemove?: () => void }) {
   return (
     <span className={cx('inline-flex max-w-full min-w-0 items-center gap-1 rounded-md bg-sunken px-2 py-0.5 font-mono text-[12px] leading-5', muted ? 'text-fg-3' : 'text-fg-2')}>
-      <span className="truncate">{cmd}</span>
+      <span className="truncate" title={cmd}>
+        {cmd}
+      </span>
       {onRemove && (
         <button type="button" aria-label={t.secret.removeCmd(cmd)} onClick={onRemove} className="-mr-1 rounded p-0.5 text-fg-3 transition hover:bg-hover hover:text-fg">
           <X className="size-3" />

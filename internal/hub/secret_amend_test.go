@@ -32,10 +32,13 @@ func TestAmendChanges(t *testing.T) {
 	}
 }
 
-// 说明里教会话的写法：一个参数里含空格时用 * 代替空格（sh -c 的整段脚本）。
+// 说明里教会话的写法：既支持原样用引号括起整段脚本（R-322），旧的用 * 代替空格的写法也继续生效。
 func TestAllowedScriptArg(t *testing.T) {
 	argv := []string{"/bin/sh", "-c", `printf %s "$GITHUB_TOKEN" | npx wrangler secret put GITHUB_TOKEN --name nekro-ai-portal`}
 	prog := program{path: "/bin/sh", viaPath: true}
+	if !commandAllowed([]string{`sh -c 'printf %s "$GITHUB_TOKEN" | npx wrangler secret put GITHUB_TOKEN --name nekro-ai-portal'`}, argv, prog) {
+		t.Fatal("单引号括起的整段脚本应原样精确匹配（R-322）")
+	}
 	if !commandAllowed([]string{"sh -c printf*wrangler*secret*put*"}, argv, prog) {
 		t.Fatal("参数内的 * 应匹配含空格的整段脚本")
 	}
@@ -55,6 +58,12 @@ func TestAmendAllowed(t *testing.T) {
 	}
 	if got, err := amendAllowed(cur, secretAmendIn{Allowed: []string{"a", "a "}}); err != nil || strings.Join(got, "|") != "a" {
 		t.Fatalf("整份替换：%v %v", got, err)
+	}
+	if got, err := amendAllowed(cur, secretAmendIn{AddAllowed: []string{`  sh  -c  'echo   a   b' `}}); err != nil || got[len(got)-1] != `sh -c 'echo   a   b'` {
+		t.Fatalf("引号内多空格应保留、引号外多余空白应折叠：%v %v", got, err)
+	}
+	if _, err := amendAllowed(cur, secretAmendIn{AddAllowed: []string{`sh -c 'unclosed`}}); err == nil {
+		t.Fatal("未闭合引号应报错")
 	}
 	if got, err := amendAllowed(cur, secretAmendIn{AnyCommand: true}); err != nil || len(got) != 0 {
 		t.Fatalf("不限命令：%v %v", got, err)
