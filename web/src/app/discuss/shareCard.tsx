@@ -274,8 +274,8 @@ export function DiscussCard({ shareId }: { shareId: string }) {
       {sharedGuests.length > 0 && (
         <div className="mb-3 grid gap-1" data-shared-guests="">
           {sharedGuests.map(({ member: m, children }) => (
-            <div key={m.id}>
-              <div className="flex items-center gap-2.5 rounded-lg py-1">
+            <div key={m.id} className="min-w-0">
+              <div className="flex min-w-0 items-center gap-2.5 rounded-lg py-1">
                 <Avatar p={m} size={26} />
                 <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] text-fg">
                   <span className="truncate">@{m.name || nameOf(m)}</span>
@@ -283,15 +283,15 @@ export function DiscussCard({ shareId }: { shareId: string }) {
                   {m.model && <span className="truncate text-xs text-fg-3">{m.model}</span>}
                 </span>
                 {live && (
-                  <Button size="sm" variant="ghost" className="text-danger hover:text-danger" onClick={() => void removeGuest(m)}>
+                  <Button size="sm" variant="ghost" className="shrink-0 text-danger hover:text-danger" onClick={() => void removeGuest(m)}>
                     {D.remove}
                   </Button>
                 )}
               </div>
               {children.length > 0 && (
-                <div className="ml-4 border-l border-line pl-2.5">
+                <div className="ml-4 min-w-0 border-l border-line pl-2.5">
                   {children.map((ch) => (
-                    <div key={ch.id} className="flex items-center gap-2 rounded-lg py-1">
+                    <div key={ch.id} className="flex min-w-0 items-center gap-2 rounded-lg py-1">
                       <Avatar p={ch} size={22} />
                       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] text-fg">
                         <span className="truncate">@{ch.name || nameOf(ch)}</span>
@@ -299,7 +299,7 @@ export function DiscussCard({ shareId }: { shareId: string }) {
                         {ch.model && <span className="truncate text-xs text-fg-3">{ch.model}</span>}
                       </span>
                       {live && (
-                        <Button size="sm" variant="ghost" className="text-danger hover:text-danger" onClick={() => void removeGuest(ch)}>
+                        <Button size="sm" variant="ghost" className="shrink-0 text-danger hover:text-danger" onClick={() => void removeGuest(ch)}>
                           {D.remove}
                         </Button>
                       )}
@@ -331,8 +331,8 @@ export function DiscussCard({ shareId }: { shareId: string }) {
         {exclusiveGuests.length > 0 ? (
           <div className="grid gap-1">
             {exclusiveGuests.map(({ member: m, children }) => (
-              <div key={m.id}>
-                <div className="flex items-center gap-2.5 rounded-lg py-1">
+              <div key={m.id} className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2.5 rounded-lg py-1">
                   <Avatar p={m} size={26} />
                   <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] text-fg">
                     <span className="truncate">
@@ -343,20 +343,20 @@ export function DiscussCard({ shareId }: { shareId: string }) {
                     {m.state === 'invited' && <span className="shrink-0 text-xs text-fg-3">{D.memberState.invited}</span>}
                   </span>
                   {!m.is_ai && !m.parent_id && (
-                    <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => setOpen(true)}>
+                    <Button size="sm" variant="ghost" className="shrink-0" icon={<Copy className="size-3.5" />} onClick={() => setOpen(true)}>
                       {D.copyInvite}
                     </Button>
                   )}
                   {live && (
-                    <Button size="sm" variant="ghost" className="text-danger hover:text-danger" onClick={() => void removeGuest(m)}>
+                    <Button size="sm" variant="ghost" className="shrink-0 text-danger hover:text-danger" onClick={() => void removeGuest(m)}>
                       {!m.is_ai && !m.parent_id ? D.revoke : D.remove}
                     </Button>
                   )}
                 </div>
                 {children.length > 0 && (
-                  <div className="ml-4 border-l border-line pl-2.5">
+                  <div className="ml-4 min-w-0 border-l border-line pl-2.5">
                     {children.map((ch) => (
-                      <div key={ch.id} className="flex items-center gap-2 rounded-lg py-1">
+                      <div key={ch.id} className="flex min-w-0 items-center gap-2 rounded-lg py-1">
                         <Avatar p={ch} size={22} />
                         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] text-fg">
                           <span className="truncate">@{ch.name || nameOf(ch)}</span>
@@ -364,7 +364,7 @@ export function DiscussCard({ shareId }: { shareId: string }) {
                           {ch.model && <span className="truncate text-xs text-fg-3">{ch.model}</span>}
                         </span>
                         {live && (
-                          <Button size="sm" variant="ghost" className="text-danger hover:text-danger" onClick={() => void removeGuest(ch)}>
+                          <Button size="sm" variant="ghost" className="shrink-0 text-danger hover:text-danger" onClick={() => void removeGuest(ch)}>
                             {D.remove}
                           </Button>
                         )}
