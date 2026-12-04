@@ -162,7 +162,7 @@ export function StopAllSection() {
         </div>
         {groups.length > 1 && (
           <Button size="sm" variant="danger" icon={<StopIcon className="size-3.5" />} onClick={() => void stopMany(groups)}>
-            {t.stop.all}
+            {t.stop.allProjects}
           </Button>
         )}
       </div>
@@ -170,7 +170,7 @@ export function StopAllSection() {
         <div className="mt-3 flex items-center justify-between gap-3 border-t border-line/70 pt-3">
           <span className="text-xs text-fg-3">{t.stop.sectionEmpty}</span>
           <Button size="sm" variant="danger" disabled icon={<StopIcon className="size-3.5" />}>
-            {t.stop.all}
+            {t.stop.allProjects}
           </Button>
         </div>
       ) : (
@@ -182,7 +182,7 @@ export function StopAllSection() {
                 <div className="text-xs text-fg-3 tabular">{t.stop.projectSessions(g.count)}</div>
               </div>
               <Button size="sm" variant="danger" icon={<StopIcon className="size-3.5" />} onClick={() => void stopProject(g.id, g.name, g.count)}>
-                {t.stop.all}
+                {t.stop.act}
               </Button>
             </div>
           ))}

@@ -77,7 +77,7 @@ for (const [k, f] of Object.entries(failures)) {
 
 const glob = (pat: string, path: string) => (pat.endsWith('*') ? path.startsWith(pat.slice(0, -1)) : path === pat)
 const isButton = (path: string) => rules.buttons.some((p) => glob(p, path))
-const strip = (s: string) => s.replace(/甲|R-1、R-2|R-1 等 \d+ 条|\d+/g, '').replace(/…$/, '')
+const strip = (s: string) => s.replace(/甲|R-1、R-2|R-1 等 \d+ 条|\d+/g, '')
 
 // 域名与 IP 只写保留示例值（R-372）：域名 example.com / .net / .org 及其子域、.example / .test / .invalid / .localhost 后缀，
 // IP 用 192.0.2.0/24、198.51.100.0/24、203.0.113.0/24，本机和内网地址（127.x、10.x、172.16–31.x、192.168.x、0.0.0.0）放行
@@ -145,6 +145,7 @@ const RULES: Rule[] = [
     id: 'button',
     check: (s, path) => {
       if (!isButton(path)) return null
+      if (/(?:…|\.\.\.)$/.test(s.trim())) return '按钮不带「…」后缀，禁止永远省略的按钮（R-546）'
       const n = [...strip(s).trim()].length
       if (s.startsWith('去')) return '按钮不以「去」开头'
       return n > rules.buttonMax ? `按钮超过 ${rules.buttonMax} 字` : null

@@ -86,7 +86,7 @@
     "asset.status.*": ["asset"]
   },
   "buttons": [
-    "spaces.create", "spaces.rename", "spaces.remove", "spaces.editProjects", "scope.pin", "scope.unpin", "scope.backAll", "scope.jump",
+    "spaces.create", "spaces.rename", "spaces.remove", "spaces.editProjects", "scope.pin", "scope.unpin", "scope.backAll", "scope.jump", "scope.viewAll",
     "common.save", "common.cancel", "common.close", "common.confirm", "common.delete", "common.edit", "common.create",
     "proto.open", "proto.newTab", "proto.download", "proto.close",
     "common.undo", "common.retry", "common.copy", "common.more", "common.showAll", "common.collapse",
@@ -94,14 +94,14 @@
     "decision.reassign", "decision.closeIt", "decision.resend", "decision.useRecommendation", "decision.pointNote", "decision.pointNoteFold",
     "orphans.stop", "orphans.confirmOk", "orphans.forceOk", "orphans.ignoreAct", "orphans.unignore",
     "desk.replySend", "desk.review", "desk.decide", "desk.view", "desk.handle", "desk.reply",
-    "menu.openSession", "menu.openReq", "menu.openPlan", "menu.markDone", "menu.markStopped", "menu.undoDone", "menu.copyResume", "menu.copySessionId", "menu.handoff", "stop.action", "stop.all", "keepOnline.action", "keepOnline.clear", "relayExempt.action", "relayExempt.clear", "freshRelay.action", "freshRelay.submit",
+    "menu.openSession", "menu.openReq", "menu.openPlan", "menu.markDone", "menu.markStopped", "menu.undoDone", "menu.copyResume", "menu.copySessionId", "menu.handoff", "stop.action", "stop.all", "stop.allProjects", "keepOnline.action", "keepOnline.clear", "relayExempt.action", "relayExempt.clear", "freshRelay.action", "freshRelay.submit",
     "menu.status", "menu.priority", "menu.copyCode", "menu.copyLink", "ask.open", "ask.prev", "ask.next", "ask.openSession", "session.give", "session.message",
     "turns.give", "turns.send", "orphans.ignore", "handoff.copyCmd", "brief.reportOpen", "away.start", "away.confirm", "away.end", "morning.withdraw",
     "share.create", "share.menu", "share.enable", "share.revoke", "share.revokeOk", "share.preview", "share.copyLink", "share.revokeLink", "share.restoreLink",
     "share.removeLink", "share.addLink", "share.removePassword", "share.keepPassword", "share.createOk",
     "guest.enter", "guest.toolsAll", "guest.toolsFold", "share.inbox.place", "share.inbox.ignore", "share.inbox.raw", "share.inbox.rewrite", "guest.leave", "guest.send", "guest.toWhole",
     "secret.create", "secret.replace", "secret.revoke", "secret.regrant", "secret.fill", "secret.fillRow", "secret.edit", "secret.reject", "secret.save", "secret.addProject", "secret.addCmd", "secret.addField",
-    "asset.clearFilter", "asset.openOne", "asset.review.mode", "asset.review.exit", "asset.multi.enter", "asset.multi.exit", "asset.multi.clear", "asset.multi.pass", "asset.multi.back", "asset.multi.undo", "asset.multi.undoOk", "asset.reviewers.menu",
+    "asset.clearFilter", "asset.openOne", "asset.del.button", "asset.review.mode", "asset.review.exit", "asset.multi.enter", "asset.multi.exit", "asset.multi.clear", "asset.multi.pass", "asset.multi.back", "asset.multi.undo", "asset.multi.undoOk", "asset.reviewers.menu",
     "share.inbox.placeAsset", "share.inbox.takeVersion", "share.inbox.takeAttach", "share.inbox.asRework", "share.inbox.asNote", "guest.upload", "guest.download",
     "settings.prices.openUsage", "usage.pricingBtn", "usage.resetFilters", "usage.dim.showMore", "usage.pricing.syncNow", "usage.pricing.edit", "usage.pricing.fill", "usage.pricing.restore", "usage.pricing.addModel",
     "comms.detail.copyBody", "comms.detail.rawShow", "comms.detail.rawHide", "comms.relay.copyResume"

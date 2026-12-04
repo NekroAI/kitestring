@@ -258,7 +258,7 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
     for (const [v, label, icon] of themes) cmds.push({ id: `c:theme-${v}`, kind: 'cmd', title: t.cmd.theme(label), keywords: ['theme', '主题', '外观', '深色', '浅色'], icon, run: go(() => setTheme(v)) })
     // 全部停下（R-546）：工作台已移除按钮防误点，保留 ⌘K 快捷入口（执行前先弹确认框）
     const stopGroups = stoppableByProject(sessions ?? [], projects ?? [])
-    const stopKw = ['stop', 'stop all', '停下', '全部停下', '下线', '暂停']
+    const stopKw = ['stop', 'stop all', '停下', '全部停下', '停下全部项目', '下线', '暂停']
     if (!stopGroups.length) {
       cmds.push({
         id: 'c:stop-all',
@@ -298,7 +298,7 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
         cmds.push({
           id: 'c:stop-all-projects',
           kind: 'cmd',
-          title: t.stop.all,
+          title: t.stop.allProjects,
           keywords: stopKw,
           icon: <StopIcon />,
           meta: <span className="text-xs text-fg-3 tabular">{t.stop.allProjectsMeta(total, stopGroups.length)}</span>,
