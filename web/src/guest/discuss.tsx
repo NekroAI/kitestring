@@ -77,7 +77,7 @@ function NameGate({ token, compact }: { token: string; compact: boolean }) {
     <form data-name-gate="" onSubmit={submit} className={cx('shrink-0 border-t border-line bg-surface pt-3 pb-[max(0.875rem,var(--safe-b))]', compact ? 'px-4' : 'px-5')}>
       <div className="text-[13.5px] font-semibold text-fg">{G.gateTitle}</div>
       <p className="mt-0.5 text-[12.5px] text-fg-3">{G.gateSub}</p>
-      <div className="mt-2.5 flex items-start gap-2">
+      <div className="mt-2.5 flex max-w-lg items-start gap-2">
         <label className="grid min-w-0 flex-1 gap-1">
           <Input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name && setTouched(true)} aria-invalid={!!shown} maxLength={17} aria-label={G.name} placeholder={G.name} />
           <span className={shown ? 'text-[12.5px] text-danger' : 'text-[12.5px] text-fg-3'}>{shown ? G.nameErr[shown] : G.nameHint}</span>
