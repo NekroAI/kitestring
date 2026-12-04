@@ -626,3 +626,12 @@ func TestDiscussKeepWaitingHints(t *testing.T) {
 		t.Fatalf("发言后应提示继续等：\n%s", out)
 	}
 }
+
+// R-587 补充：接入说明写明 502 / 连接失败时用同一游标重试，循环遇到非 KS-STATUS 输出不退出。
+func TestDiscussAgentRetryHint(t *testing.T) {
+	e := newDiscussEnv(t)
+	_, agent := e.plain("GET", "/agent", nil)
+	if !strings.Contains(agent, "502 / 503") || !strings.Contains(agent, "sleep 5") || !strings.Contains(agent, "Start-Sleep 5") || !strings.Contains(agent, "timeout /t 5") {
+		t.Fatalf("接入说明应写明出错重试，循环要自动重试：\n%s", agent)
+	}
+}
