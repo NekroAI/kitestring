@@ -222,7 +222,36 @@ const (
 	MsgGitResult   = "git_result"   // daemon → hub：查询结果
 	MsgWakeSession = "wake_session" // hub → daemon：唤醒空闲会话执行换班指令（R-470，仅支持的 Harness 如 agy）
 	MsgWakeResult  = "wake_result"  // daemon → hub：唤醒空闲会话结果（R-470）
+	MsgAccel       = "accel"        // daemon → hub：设备加速地址链路状态变化（R-554）
+	MsgRoute       = "route"        // daemon → hub：设备主地址与切换状态变化（R-554）
 )
+
+// 单设备加速地址配置模式（R-554）。
+const (
+	DeviceAccelFollow = "follow" // 跟随全局（默认，空值等价）
+	DeviceAccelCustom = "custom" // 自定义地址
+	DeviceAccelOff    = "off"    // 不使用
+)
+
+// DeviceRouteConfig 是用户在网页上为单台设备配置的线路设置（R-554）。
+type DeviceRouteConfig struct {
+	// MainURL：自定义主地址；空表示跟随设备接入时的地址。
+	MainURL string `json:"main_url,omitempty"`
+	// AccelMode：加速地址模式：follow（默认，空值等价）/ custom / off。
+	AccelMode string `json:"accel_mode,omitempty" enum:"follow,custom,off"`
+	// AccelURL：AccelMode 为 custom 时的自定义加速地址。
+	AccelURL string `json:"accel_url,omitempty"`
+}
+
+// DeviceRouteStatus 是设备上报的主地址当前值与未切换原因（R-554）。
+type DeviceRouteStatus struct {
+	// HubURL：设备当前实际连接的主地址。
+	HubURL string `json:"hub_url,omitempty"`
+	// TargetMainURL：最近一次未能切换过去的期望主地址（已切换或未配置时为空）。
+	TargetMainURL string `json:"target_main_url,omitempty"`
+	// MainError：主地址探测或切换失败原因；空表示无异常。
+	MainError string `json:"main_error,omitempty"`
+}
 
 // DeviceConfig 是 Hub 下发给 daemon 的运行配置。
 type DeviceConfig struct {
@@ -230,6 +259,13 @@ type DeviceConfig struct {
 	SendLastReply bool `json:"send_last_reply"`
 	// ContextRelay 按 Harness 配置的 3 档上下文提醒与换班阈值（R-426）。
 	ContextRelay map[string]ContextRelayPolicy `json:"context_relay,omitempty"`
+	// AccelURL：这台设备生效的加速地址（R-554，已按单设备配置与全局配置算好优先级）；空表示只走主地址。
+	// 只用于文件：POST /api/agent/files、/api/agent/prototypes、/api/agent/assets/files 与 GET /api/agent/files/{id}；接口 JSON 和长连接仍走主地址。
+	AccelURL string `json:"accel_url,omitempty"`
+	// HubID：Hub 实例唯一标识（R-554），daemon 切换主地址前比对它以确认目标属于同一个 Hub。
+	HubID string `json:"hub_id,omitempty"`
+	// MainURL：单设备自定义的期望主地址（R-554）；空表示跟随设备接入时的地址。
+	MainURL string `json:"main_url,omitempty"`
 }
 
 // Envelope 是 WebSocket 上的统一消息外壳。
@@ -254,6 +290,8 @@ type Envelope struct {
 	GitResult   *GitResult        `json:"git_result,omitempty"`
 	WakeSession *WakeSession      `json:"wake_session,omitempty"`
 	WakeResult  *WakeResult       `json:"wake_result,omitempty"`
+	Accel       *DeviceAccel       `json:"accel,omitempty"` // 设备加速地址链路状态（R-554）
+	Route       *DeviceRouteStatus `json:"route,omitempty"` // 设备主地址当前值与未切换原因（R-554）
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`
@@ -396,17 +434,28 @@ type SessionInstance struct {
 	PrevInstance string `json:"prev_instance,omitempty"`
 }
 
-// Daemon 能力标识（随 MsgHello 上报，供 Hub 判断旧版 daemon 兼容性，R-470）。
+// Daemon 能力标识（随 MsgHello 上报，供 Hub 判断旧版 daemon 兼容性，R-470 / R-554）。
 const (
 	CapWakeSession = "wake_session"
+	CapDeviceRoute = "device_route"
 )
+
+// DeviceAccel 是设备向 Hub 上报的加速地址链路状态（R-554）。
+// State 取值：on（在用加速地址）、down（已改回主地址，暂不可用）、off（未用，没设加速地址或设备链路关了）、unknown（已配置、尚未探测或使用）。
+type DeviceAccel struct {
+	State     string     `json:"state" enum:"on,down,off,unknown"`
+	RetryAt   *time.Time `json:"retry_at,omitempty"`
+	LastError string     `json:"last_error,omitempty"`
+}
 
 // Hello 是 daemon 连接后上报的设备信息。
 type Hello struct {
-	Version      string   `json:"version"`
-	Hostname     string   `json:"hostname"`
-	Platform     string   `json:"platform"`
-	Capabilities []string `json:"capabilities,omitempty"`
+	Version      string             `json:"version"`
+	Hostname     string             `json:"hostname"`
+	Platform     string             `json:"platform"`
+	Capabilities []string           `json:"capabilities,omitempty"`
+	Accel        *DeviceAccel       `json:"accel,omitempty"`
+	Route        *DeviceRouteStatus `json:"route,omitempty"`
 }
 
 // Delivery 记录一次注入。

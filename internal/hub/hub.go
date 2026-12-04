@@ -42,6 +42,8 @@ type Settings struct {
 	PublicURL string `json:"public_url"`
 	// AccelURL：加速地址（R-369），同一个 Hub 的另一条入口；空表示不用
 	AccelURL      string             `json:"accel_url,omitempty"`
+	// AccelOff：加速地址各链路的关闭开关（R-554）；零值表示全开
+	AccelOff      AccelOff           `json:"accel_off,omitempty"`
 	SummaryMode   string             `json:"summary_mode,omitempty"` // 旧版字段，仅用于迁移
 	Summary       summary.Config     `json:"summary"`                // Hub 侧模型（OpenAI 兼容接口）
 	AI            AIFeatures         `json:"ai"`
@@ -279,6 +281,7 @@ type Hub struct {
 	lanes       *laneState                          // 泳道时间线（R-205）
 	watchMerges map[string]*watchMerge              // 需求|会话 → 60 秒内可并入的只告知订阅提醒（R-249 P4，只在内存里）
 	accelKey    []byte                              // 加速地址签名链接的主密钥（R-369），首次用到时生成并存进设置
+	hubIDVal    string                              // Hub 实例唯一标识（R-554），首次用到时生成并存进设置
 	shareKey    []byte                              // 访客输对密码后的 cookie 签名密钥（R-281），首次用到时生成并存进设置
 	vault       *vault                              // 凭据主密钥与已知值脱敏器（R-295）
 	slowReq     atomic.Int64                        // 慢请求阈值（纳秒，R-374）；0 = 不记
@@ -409,9 +412,15 @@ func (h *Hub) saveSettings(ctx context.Context, s Settings, preserveRaw string) 
 		return err
 	}
 	h.refreshRedactor(ctx)
-	cfg := h.deviceConfig(s)
+	devs, _ := h.store.ListDevices(ctx)
+	byID := make(map[string]store.Device, len(devs))
+	for _, d := range devs {
+		byID[d.ID] = d
+	}
+	hubID, _ := h.hubID(ctx)
 	h.mu.Lock()
-	for _, c := range h.conns {
+	for id, c := range h.conns {
+		cfg := h.buildDeviceConfig(s, byID[id], hubID)
 		c.send(protocol.Envelope{Type: protocol.MsgConfig, Config: &cfg})
 	}
 	h.mu.Unlock()
@@ -443,11 +452,53 @@ func (h *Hub) migrateSummaryKey(ctx context.Context) {
 	}
 }
 
-func (h *Hub) deviceConfig(s Settings) protocol.DeviceConfig {
+const hubIDSetting = "hub_id"
+
+// hubID 返回 Hub 实例唯一标识：首次用到时生成并存进设置，之后缓存在内存里（R-554）。
+func (h *Hub) hubID(ctx context.Context) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.hubIDVal != "" {
+		return h.hubIDVal, nil
+	}
+	if h.store == nil {
+		return "", nil
+	}
+	v, err := h.store.GetSetting(ctx, hubIDSetting)
+	if err != nil {
+		return "", err
+	}
+	if v == "" {
+		v = protocol.NewID()
+		if err := h.store.SetSetting(ctx, hubIDSetting, v); err != nil {
+			return "", err
+		}
+	}
+	h.hubIDVal = v
+	return h.hubIDVal, nil
+}
+
+func (h *Hub) buildDeviceConfig(s Settings, dev store.Device, hubID string) protocol.DeviceConfig {
+	var mainURL string
+	if dev.RouteConfig != nil {
+		mainURL = dev.RouteConfig.MainURL
+	}
 	return protocol.DeviceConfig{
 		SendLastReply: s.Summary.Enabled() && s.AI.needsReply(),
 		ContextRelay:  s.contextRelayByTool(),
+		AccelURL:      effectiveDeviceAccelURL(s, dev.RouteConfig),
+		HubID:         hubID,
+		MainURL:       mainURL,
 	}
+}
+
+func (h *Hub) deviceConfigFor(ctx context.Context, s Settings, dev store.Device) protocol.DeviceConfig {
+	id, _ := h.hubID(ctx)
+	return h.buildDeviceConfig(s, dev, id)
+}
+
+func (h *Hub) deviceConfig(s Settings) protocol.DeviceConfig {
+	return h.deviceConfigFor(context.Background(), s, store.Device{})
 }
 
 // Start 启动 HTTP 服务，阻塞直到 ctx 结束。

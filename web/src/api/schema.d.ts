@@ -1966,6 +1966,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/devices/{id}/route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 配置单台设备的主地址与加速地址（R-554） */
+        put: operations["update-device-route"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/grants": {
         parameters: {
             query?: never;
@@ -3827,6 +3844,14 @@ export interface components {
             commit: string;
             /** @description 版本号；发布版是 X.Y.Z，源码构建是 git describe 的结果（如 0.5.6-15-g227d0ba） */
             version: string;
+        };
+        AccelUse: {
+            /** @description 设备上传下载文件（证据、附图、原型、资源库文件）走加速地址 */
+            device: boolean;
+            /** @description 网页下载（静态文件、附件、缩略图、原型、资源库文件）走加速地址 */
+            web_download: boolean;
+            /** @description 网页上传与访客上传走加速地址 */
+            web_upload: boolean;
         };
         Activity: {
             /**
@@ -6281,6 +6306,8 @@ export interface components {
             tool_key?: string;
         };
         Device: {
+            /** @description 设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略 */
+            accel?: components["schemas"]["DeviceAccel"];
             /** Format: date-time */
             created_at: string;
             hostname: string;
@@ -6291,11 +6318,35 @@ export interface components {
             online: boolean;
             platform: string;
             revoked: boolean;
+            /** @description 单设备线路设置（R-554）：自定义主地址与加速地址覆盖 */
+            route_config?: components["schemas"]["DeviceRouteConfig"];
+            /** @description 设备上报的主地址当前值与未切换原因（R-554） */
+            route_status?: components["schemas"]["DeviceRouteStatus"];
+            /** @description 设备版本是否支持单设备线路设置（R-554） */
+            supports_route: boolean;
             version: string;
+        };
+        DeviceAccel: {
+            last_error?: string;
+            /** Format: date-time */
+            retry_at?: string;
+            /** @enum {string} */
+            state: "on" | "down" | "off" | "unknown";
         };
         DeviceCreatedBody: {
             device: components["schemas"]["Device"];
             token: string;
+        };
+        DeviceRouteConfig: {
+            /** @enum {string} */
+            accel_mode?: "follow" | "custom" | "off";
+            accel_url?: string;
+            main_url?: string;
+        };
+        DeviceRouteStatus: {
+            hub_url?: string;
+            main_error?: string;
+            target_main_url?: string;
         };
         DevicesOutBody: {
             devices: components["schemas"]["Device"][] | null;
@@ -9510,6 +9561,8 @@ export interface components {
         SettingsInBody: {
             /** @description 加速地址（R-369），空字符串表示不用；不传表示不修改 */
             accel_url?: string;
+            /** @description 加速地址的使用范围（R-554），不传表示不修改 */
+            accel_use?: components["schemas"]["AccelUse"];
             ai: components["schemas"]["AIFeatures"];
             /**
              * Format: int64
@@ -9573,6 +9626,8 @@ export interface components {
         SettingsView: {
             /** @description 加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用 */
             accel_url: string;
+            /** @description 加速地址的使用范围（R-554）：三条链路各一个开关，默认全开 */
+            accel_use: components["schemas"]["AccelUse"];
             ai: components["schemas"]["AIFeatures"];
             /**
              * Format: int64
@@ -10496,6 +10551,17 @@ export interface components {
         "Undo-asset-batchRequest": {
             /** @description 要撤销的那次（须是最近一次）；不写撤销最近一次 */
             batch_id?: string;
+        };
+        "Update-device-routeRequest": {
+            /**
+             * @description 加速地址模式：follow 跟随全局 / custom 自定义 / off 不使用
+             * @enum {string}
+             */
+            accel_mode?: "follow" | "custom" | "off";
+            /** @description accel_mode 为 custom 时的自定义加速地址 */
+            accel_url?: string;
+            /** @description 自定义主地址；留空表示跟随设备接入时的地址 */
+            main_url?: string;
         };
         "Update-hook-eventRequest": {
             /** @description 处理备注，记入事件处理记录 */
@@ -15301,6 +15367,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-device-route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Update-device-routeRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

@@ -170,7 +170,11 @@ var (
 // deviceHello：设备刚连上时下发配置、待注入决策、身份、终端实例和身份提示词。
 func (h *Hub) deviceHello(ctx context.Context, c *deviceConn) {
 	if s, err := h.Settings(ctx); err == nil {
-		cfg := h.deviceConfig(s)
+		dev := c.dev
+		if fresh, err := h.store.GetDevice(ctx, c.dev.ID); err == nil {
+			dev = fresh
+		}
+		cfg := h.deviceConfigFor(ctx, s, dev)
 		c.send(protocol.Envelope{Type: protocol.MsgConfig, Config: &cfg})
 	}
 	h.pushDecisions(ctx, c.dev.ID)
@@ -191,6 +195,22 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 			h.log.Warn("更新设备信息失败", "err", err)
 		}
 		h.broker.publish("devices", "sessions")
+	case protocol.MsgAccel:
+		if e.Accel != nil {
+			if err := h.store.SetDeviceAccel(ctx, c.dev.ID, e.Accel); err != nil {
+				h.log.Warn("更新设备加速地址状态失败", "device", c.dev.Name, "err", err)
+				return
+			}
+			h.broker.publish("devices")
+		}
+	case protocol.MsgRoute:
+		if e.Route != nil {
+			if err := h.store.SetDeviceRouteStatus(ctx, c.dev.ID, e.Route); err != nil {
+				h.log.Warn("更新设备主地址状态失败", "device", c.dev.Name, "err", err)
+				return
+			}
+			h.broker.publish("devices")
+		}
 	case protocol.MsgEvents:
 		acks := make([]string, 0, len(e.Events))
 		for _, ev := range e.Events {

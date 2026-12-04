@@ -251,7 +251,7 @@ func TestAccelPage(t *testing.T) {
 			t.Errorf("应摘掉 %s", gone)
 		}
 	}
-	for _, want := range []string{`<link rel="manifest" href="/manifest.webmanifest" />`, `window.__KS_ACCEL={"assets":[{"t":"script","u":"/assets/index-abc.js"},{"t":"modulepreload","u":"/assets/react-def.js"},{"t":"stylesheet","u":"/assets/index-123.css"}],"base":"https://ks.dir.example.com:8081"}`, "/api/accel/ping", "</head>"} {
+	for _, want := range []string{`<link rel="manifest" href="/manifest.webmanifest" />`, `window.__KS_ACCEL={"assets":[{"t":"script","u":"/assets/index-abc.js"},{"t":"modulepreload","u":"/assets/react-def.js"},{"t":"stylesheet","u":"/assets/index-123.css"}],"base":"https://ks.dir.example.com:8081","dl":true,"up":true}`, "/api/accel/ping", "</head>"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("改写后的页面缺 %s：\n%s", want, got)
 		}
@@ -259,7 +259,7 @@ func TestAccelPage(t *testing.T) {
 	if serve("/assets/index-abc.js") != "export {}" {
 		t.Error("静态文件不应被改写")
 	}
-	if out, ok := rewriteAccelIndex([]byte("<html><body>没有 head</body></html>"), "https://x"); ok || !bytes.Equal(out, []byte("<html><body>没有 head</body></html>")) {
+	if out, ok := rewriteAccelIndex([]byte("<html><body>没有 head</body></html>"), "https://x", true, true); ok || !bytes.Equal(out, []byte("<html><body>没有 head</body></html>")) {
 		t.Error("没有 </head> 时原样返回")
 	}
 }

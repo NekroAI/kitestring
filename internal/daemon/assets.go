@@ -421,7 +421,7 @@ func (d *Daemon) assetDone(id string) {
 	}
 }
 
-func (d *Daemon) hubURL(path string) string { return strings.TrimSuffix(d.cfg.HubURL, "/") + path }
+func (d *Daemon) hubURL(path string) string { return d.currentHubURL() + path }
 
 func (d *Daemon) hubJSON(ctx context.Context, path string, in, out any) error {
 	b, _ := json.Marshal(in)
@@ -434,35 +434,52 @@ func (d *Daemon) hubJSON(ctx context.Context, path string, in, out any) error {
 }
 
 func (d *Daemon) hubUpload(ctx context.Context, file, name string, out any) error {
-	f, err := os.Open(file)
-	if err != nil {
+	if _, err := os.Stat(file); err != nil {
 		return fmt.Errorf("暂存的文件丢失：%s", name)
 	}
-	defer f.Close()
-	pr, pw := io.Pipe()
-	mw := multipart.NewWriter(pw)
-	go func() {
-		part, err := mw.CreateFormFile("file", name)
-		if err == nil {
-			_, err = io.Copy(part, f)
+	ct := ""
+	body := func() (io.ReadCloser, error) {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, fmt.Errorf("暂存的文件丢失：%s", name)
 		}
-		if err == nil {
-			err = mw.Close()
-		}
-		pw.CloseWithError(err)
-	}()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.hubURL("/api/agent/assets/files"), pr)
-	if err != nil {
-		return err
+		pr, pw := io.Pipe()
+		mw := multipart.NewWriter(pw)
+		ct = mw.FormDataContentType()
+		go func() {
+			defer f.Close()
+			part, err := mw.CreateFormFile("file", name)
+			if err == nil {
+				_, err = io.Copy(part, f)
+			}
+			if err == nil {
+				err = mw.Close()
+			}
+			pw.CloseWithError(err)
+		}()
+		return pr, nil
 	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	return d.hubDo(req, out)
+	// 正文每次重做（加速地址失败改主地址时要重发，R-554）；Content-Type 的分隔串随正文走
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	hdr := http.Header{}
+	resp, err := d.fileDo(ctx, http.MethodPost, "/api/agent/assets/files", hdr, -1, func() (io.ReadCloser, error) {
+		rd, err := body()
+		hdr.Set("Content-Type", ct)
+		return rd, err
+	})
+	return d.hubResp(resp, err, out)
 }
 
 // hubDo 发请求给 Hub 并解析结果；连不上、网关错误算可补传，其余非 2xx 带上 Hub 的说明。
 func (d *Daemon) hubDo(req *http.Request, out any) error {
 	req.Header.Set("Authorization", "Bearer "+d.cfg.Token)
 	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
+	return d.hubResp(resp, err, out)
+}
+
+// hubResp 解析 Hub 的响应（err 是发请求的错误）。
+func (d *Daemon) hubResp(resp *http.Response, err error, out any) error {
 	if err != nil {
 		return &assetErr{msg: "无法连接 Hub：" + err.Error(), transient: true}
 	}

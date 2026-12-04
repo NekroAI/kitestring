@@ -281,6 +281,11 @@ func (h *Hub) handleGuestUpload(w http.ResponseWriter, r *http.Request) {
 	if g == nil {
 		return
 	}
+	h.guestUpload(w, r, g)
+}
+
+// guestUpload 是访客上传的主体；经加速地址的上传（R-554）校验完凭据后也走这里。
+func (h *Hub) guestUpload(w http.ResponseWriter, r *http.Request, g *guestCtx) {
 	if store.PermRank(g.link.Perm) < store.PermRank(store.PermUpload) {
 		writeErr(w, http.StatusForbidden, shareUploadNoPerm)
 		return

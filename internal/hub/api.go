@@ -116,6 +116,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("POST /api/share/{token}/uploads", http.HandlerFunc(h.handleGuestUpload)) // 访客上传（R-365），只进待收队列
 	root.Handle("/api/agent/", h.requireDevice(agentMux))
 	root.Handle("/api/device/ws", h.requireDevice(http.HandlerFunc(h.serveDeviceWS)))
+	root.Handle("GET /api/device/ping", h.requireDevice(http.HandlerFunc(h.handleDevicePing)))
 	root.Handle("POST /api/device/context", h.requireDevice(http.HandlerFunc(h.handleDeviceContextSync)))
 	root.Handle("/api/stream", h.requireWeb(http.HandlerFunc(h.broker.serve)))
 	webUploader := func(*http.Request) string { return "user" }
@@ -133,6 +134,11 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("GET /api/accel/f/{id}", http.HandlerFunc(h.handleAccelFile))
 	root.Handle("GET /api/accel/key", h.requireWeb(http.HandlerFunc(h.handleAccelKey)))
 	root.Handle("GET /api/share/{token}/accel", http.HandlerFunc(h.handleGuestAccelKey))
+	// 加速地址的网页上传（R-554）：凭据从主地址取（要登录或通过访客校验），上传到加速地址时凭据就是身份
+	root.Handle("POST /api/accel/up-token", h.requireWeb(http.HandlerFunc(h.handleAccelUpToken)))
+	root.Handle("POST /api/share/{token}/accel-up", http.HandlerFunc(h.handleGuestAccelUp))
+	root.Handle("POST "+accelUpPath, http.HandlerFunc(h.handleAccelUpload))
+	root.Handle("OPTIONS "+accelUpPath, http.HandlerFunc(h.handleAccelUpPreflight))
 	root.Handle("/p/{token}/{path...}", http.HandlerFunc(h.handleProto))
 	root.Handle("/p/g/{link}/{proto}/{sig}/{path...}", http.HandlerFunc(h.handleGuestProto))
 	// 外部事件接收（R-507）：不认网页登录，按请求头密钥鉴权
@@ -566,6 +572,7 @@ func (h *Hub) toReq(ctx context.Context, f ReqFields) (store.Requirement, error)
 type SettingsView struct {
 	PublicURL     string             `json:"public_url"`
 	AccelURL      string             `json:"accel_url" doc:"加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用"`
+	AccelUse      AccelUse           `json:"accel_use" doc:"加速地址的使用范围（R-554）：三条链路各一个开关，默认全开"`
 	AI            AIFeatures         `json:"ai"`
 	SummaryBase   string             `json:"summary_base_url"`
 	SummaryModel  string             `json:"summary_model"`
@@ -589,6 +596,7 @@ type settingsIn struct {
 	Body struct {
 		PublicURL     string             `json:"public_url"`
 		AccelURL      *string            `json:"accel_url,omitempty" doc:"加速地址（R-369），空字符串表示不用；不传表示不修改"`
+		AccelUse      *AccelUse          `json:"accel_use,omitempty" doc:"加速地址的使用范围（R-554），不传表示不修改"`
 		AI            AIFeatures         `json:"ai"`
 		SummaryBase   string             `json:"summary_base_url"`
 		SummaryModel  string             `json:"summary_model"`
@@ -619,7 +627,7 @@ func (h *Hub) settingsView(ctx context.Context) (*settingsOut, error) {
 	}
 	img, vid, file := s.Upload.bytes()
 	return &settingsOut{Body: SettingsView{
-		PublicURL: s.PublicURL, AccelURL: s.AccelURL, AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
+		PublicURL: s.PublicURL, AccelURL: s.AccelURL, AccelUse: s.AccelOff.use(), AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
 		SummaryKeySet: s.Summary.APIKey != "", NotifyDefault: s.NotifyDefault, NotifyEvents: notify.AllEvents,
 		ImageMB: int(img >> 20), VideoMB: int(vid >> 20), FileMB: int(file >> 20), PrototypeMB: int(s.Upload.protoBytes() >> 20), GLBMB: int(s.Upload.glbBytes() >> 20), DevRequestMin: h.devRequestMinutes(ctx, 0), CompactTokens: s.compactTokens(),
 		WaitMaxByTool: s.waitMaxByTool(), IdleOfflineByTool: s.idleOfflineByTool(), ContextRelayByTool: s.contextRelayByTool(), TellCoalesceSeconds: s.tellCoalesceSeconds(),
@@ -758,6 +766,65 @@ func (h *Hub) registerWeb(api huma.API) {
 			}
 			h.mu.Unlock()
 			h.broker.publish("devices", "sessions")
+			return ok(), nil
+		})
+
+	huma.Register(api, huma.Operation{OperationID: "update-device-route", Method: http.MethodPut, Path: "/api/devices/{id}/route", Tags: tag("devices"), Summary: "配置单台设备的主地址与加速地址（R-554）"},
+		func(ctx context.Context, in *struct {
+			ID   string `path:"id"`
+			Body struct {
+				MainURL   string `json:"main_url,omitempty" doc:"自定义主地址；留空表示跟随设备接入时的地址"`
+				AccelMode string `json:"accel_mode,omitempty" enum:"follow,custom,off" doc:"加速地址模式：follow 跟随全局 / custom 自定义 / off 不使用"`
+				AccelURL  string `json:"accel_url,omitempty" doc:"accel_mode 为 custom 时的自定义加速地址"`
+			}
+		}) (*okBody, error) {
+			d, err := h.store.GetDevice(ctx, in.ID)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			if d.Revoked {
+				return nil, huma.Error400BadRequest("设备已移除，无法修改线路设置")
+			}
+			if (d.Online || d.LastSeen != nil) && !d.SupportsRoute {
+				return nil, huma.Error400BadRequest("设备版本较旧，不支持单独设置")
+			}
+			mainURL, err := normalizeMainURL(in.Body.MainURL)
+			if err != nil {
+				return nil, huma.Error422UnprocessableEntity(err.Error())
+			}
+			mode := strings.TrimSpace(in.Body.AccelMode)
+			if mode == "" {
+				mode = protocol.DeviceAccelFollow
+			}
+			var accelURL string
+			switch mode {
+			case protocol.DeviceAccelFollow, protocol.DeviceAccelOff:
+			case protocol.DeviceAccelCustom:
+				accelURL, err = normalizeAccelURL(in.Body.AccelURL)
+				if err != nil {
+					return nil, huma.Error422UnprocessableEntity(err.Error())
+				}
+				if accelURL == "" {
+					return nil, huma.Error422UnprocessableEntity("自定义加速地址不能为空")
+				}
+			default:
+				return nil, huma.Error422UnprocessableEntity("加速地址模式无效")
+			}
+			rc := protocol.DeviceRouteConfig{MainURL: mainURL, AccelMode: mode, AccelURL: accelURL}
+			if err := h.store.SetDeviceRouteConfig(ctx, d.ID, rc); err != nil {
+				return nil, apiErr(err)
+			}
+			if updated, err := h.store.GetDevice(ctx, d.ID); err == nil {
+				if s, err := h.Settings(ctx); err == nil {
+					cfg := h.deviceConfigFor(ctx, s, updated)
+					h.mu.Lock()
+					if c := h.conns[d.ID]; c != nil {
+						c.send(protocol.Envelope{Type: protocol.MsgConfig, Config: &cfg})
+					}
+					h.mu.Unlock()
+				}
+			}
+			h.broker.publish("devices")
 			return ok(), nil
 		})
 
@@ -1464,6 +1531,9 @@ func (h *Hub) registerWeb(api huma.API) {
 					return nil, huma.Error422UnprocessableEntity(err.Error())
 				}
 				cur.AccelURL = a
+			}
+			if b.AccelUse != nil {
+				cur.AccelOff = b.AccelUse.off()
 			}
 			cur.AI = b.AI
 			cur.Summary.BaseURL = strings.TrimSpace(b.SummaryBase)

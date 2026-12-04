@@ -338,6 +338,12 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"requirements", "no_owner_overdue_at", "TEXT NOT NULL DEFAULT ''"},
 	// R-535：项目印的颜色（色名，空 = 自动）
 	{"projects", "color", "TEXT NOT NULL DEFAULT ''"},
+	// R-554：设备上报的加速地址链路状态 JSON（protocol.DeviceAccel）；老版本 ks 不上报时为空
+	{"devices", "accel", "TEXT NOT NULL DEFAULT ''"},
+	// R-554：单设备线路配置、运行状态与能力集（老版本 ks 未上报 capabilities 时不支持单独设置）
+	{"devices", "route_config", "TEXT NOT NULL DEFAULT ''"},
+	{"devices", "route_status", "TEXT NOT NULL DEFAULT ''"},
+	{"devices", "capabilities", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。
