@@ -179,15 +179,13 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
 
       {/* 底部区域（R-538）：固定在侧栏底部，包含「全局」三格与最底一行（主题切换 + 收起按钮） */}
       <div data-sidebar-bottom="" className={cx('flex shrink-0 flex-col px-3.5', c && 'items-center')}>
-        {/* 全局：细线标题下三格横排；折叠时竖排图标 */}
-        {c ? (
-          <div aria-hidden className="mx-auto my-2.5 h-px w-6 shrink-0 bg-line-strong" />
-        ) : (
+        {/* 全局：展开态细线标题下三格横排；折叠态三图标在分界线上方，与下方主题 / 展开按钮分隔 */}
+        {!c && (
           <div className="mx-0.5 mt-2 mb-2 flex shrink-0 items-center gap-2.5 text-[11px] tracking-[0.3em] text-fg-3/75 before:h-px before:flex-1 before:bg-linear-to-r before:from-transparent before:to-line-strong after:h-px after:flex-1 after:bg-linear-to-r after:from-line-strong after:to-transparent">
             {t.nav.global}
           </div>
         )}
-        <nav className={cx('shrink-0', c ? 'flex flex-col gap-0.5' : 'grid grid-cols-3 gap-1')} aria-label={t.nav.global}>
+        <nav className={cx('shrink-0', c ? 'flex flex-col gap-0.5 pt-2' : 'grid grid-cols-3 gap-1')} aria-label={t.nav.global}>
           {globalNav.map((n) => {
             const active = n.active(pathname, tab)
             const tip = n.key === 'devices' ? <DevicesTip /> : c ? (n.keys ? withKey(n.label, n.keys) : n.label) : null
@@ -211,9 +209,10 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
             )
           })}
         </nav>
+        {c && <div aria-hidden data-collapsed-divider="" className="mx-auto my-2 h-px w-6 shrink-0 bg-line-strong" />}
 
         {/* 最底一行：连接正常时不显示状态（R-520 D-7878），断线时出现红色提示；展开态左主题右收起，折叠态主题在收起正上方 */}
-        <div className={cx('flex shrink-0 items-center gap-1 pt-2.5 pb-3', c ? 'flex-col' : 'w-full')}>
+        <div className={cx('flex shrink-0 items-center gap-1 pb-3', c ? 'flex-col' : 'w-full pt-2.5')}>
           {!c && <ThemeToggle collapsed={false} />}
           {!connected && (
             <Tip side="right" content={t.conn.offline}>
