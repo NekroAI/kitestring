@@ -4,6 +4,7 @@ import { Info } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type SettingsView } from '../api/client'
 import { qk, useCacheHolds, useSettings } from '../api/queries'
+import { StopAllSection } from './team'
 import { t } from '../i18n'
 import {
   CACHE_HOLD_MAX,
@@ -518,6 +519,7 @@ export function HarnessSettings({
         />
       ))}
       {extraTools.length > 0 && <ExtraCacheHoldsCard tools={extraTools} existingHolds={existingHolds} holdMap={holdMap} />}
+      <StopAllSection />
     </div>
   )
 }

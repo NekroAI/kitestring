@@ -18,7 +18,7 @@ import { AskItem, askLine, useAsks, useOpenAsk, useStaying, type Ask } from '../
 import { BriefStrip } from '../app/brief'
 import { PlanChips, PlansRail, RecentRail, TeamRail } from '../app/desk'
 import { TodaySummary } from '../app/today'
-import { NeedDevs, StopAll } from '../app/team'
+import { NeedDevs } from '../app/team'
 import { ProgressRail } from '../app/progress'
 import { EndedLane, lampColor, Lane, LaneAxis, laneTone, setLaneZoom, setOffline, workReq, youLine, ZoomSwitch, type LaneMode, type Tone } from '../app/lanes'
 import { ensureZoom, laneStore, prefetchLanes, useLaneHolds, useLanePrices, useLaneSnap } from '../app/laneFeed'
@@ -513,7 +513,6 @@ export default function WorkbenchPage() {
     <section className={cx('flex min-h-0 min-w-0 flex-col gap-2.5', phone && tab !== 'run' && 'hidden')}>
       <PaneHead title={phone ? '' : t.desk.paneLanes} n={<Held k={`ks.skel.laneN.${mode === 'full' ? 'f' : 's'}`} text={mode === 'full' ? t.desk.laneSub(run, park, quiet) : t.desk.laneSubShort(run, desk.lanes.length)} loading={laneLoading} />}>
         <ZoomSwitch zoom={zoom} onChange={pickZoom} short={mode !== 'full'} />
-        {phone && sc.project && <StopAll id={sc.project.id} name={sc.project.name} sessions={wb.sessions} />}
         <span className="flex-1" />
         <div className={cx('relative min-w-[5.5rem] shrink', mode === 'full' ? 'w-56' : 'w-36')}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" />
@@ -611,23 +610,19 @@ export default function WorkbenchPage() {
       <div style={{ height: fillH }} className={cx('flex min-w-0 flex-col', phone ? 'gap-3' : 'gap-3.5')}>
         {/* 顶栏：标题与件数 · 简报位（背后的风，最多两行）；不放状态图例（R-187） */}
         <div className={cx('grid min-w-0 items-start gap-x-4', phone ? 'grid-cols-1 gap-y-4' : 'grid-cols-[auto_minmax(0,1fr)] gap-y-2.5')}>
-          {/* 手机（R-510）不放页面大标题：底部导航已指明当前页，件数在分段控件上；回顾挪到分段控件右边，「全部停下」挪进「运行中」页签 */}
+          {/* 手机（R-510）不放页面大标题：底部导航已指明当前页，件数在分段控件上；回顾挪到分段控件右边 */}
           {!phone && <div className="flex min-w-0 items-baseline gap-3 pt-2">
             <h1 className="shrink-0 font-display text-2xl leading-none font-bold tracking-wider text-fg">{t.home.title}</h1>
             <span className="truncate text-[13px] whitespace-nowrap text-fg-3 tabular">
               <Held k="ks.skel.sum" text={t.desk.sumLine(todo.length, run)} loading={laneLoading} />
             </span>
-            {/* 单项目范围：「全部停下…」放在顶栏（原项目页，R-510 搬来） */}
-            {(showRecap || sc.project) && (
+            {showRecap && (
               <span className="ml-auto flex shrink-0 items-center gap-1.5 self-center">
-                {sc.project && <StopAll id={sc.project.id} name={sc.project.name} sessions={wb.sessions} />}
-                {showRecap && (
-                  <Tip content={t.home.recap}>
-                    <Button size="icon-sm" variant="ghost" aria-label={t.home.recap} disabled={!recapOn} onClick={() => openRecap()}>
-                      <History className="size-4" />
-                    </Button>
-                  </Tip>
-                )}
+                <Tip content={t.home.recap}>
+                  <Button size="icon-sm" variant="ghost" aria-label={t.home.recap} disabled={!recapOn} onClick={() => openRecap()}>
+                    <History className="size-4" />
+                  </Button>
+                </Tip>
               </span>
             )}
           </div>}

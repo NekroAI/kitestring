@@ -2,14 +2,16 @@ import { Copy, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, errMsg, unwrap, type Project, type Session } from '../api/client'
+import { useProjects, useSessions } from '../api/queries'
 import { t } from '../i18n'
+import { stoppableByProject, type StopProjectGroup } from '../lib/stopAll'
 import { copyText, cx, relTime } from '../lib/util'
-import { Button } from '../ui/base'
+import { Button, Card } from '../ui/base'
 import { useConfirm } from '../ui/overlay'
 import { presence, presenceDot } from '../ui/marks'
 import { ProjGlyph } from '../ui/refmark'
 import { useActions } from './actions'
-import { canStop, StopIcon } from './compact'
+import { StopIcon } from './compact'
 
 // 原项目页（/projects）上「这个项目的人手」相关的部件，R-510 去掉项目页后搬到工作台：
 //   Team：常驻身份一行（主调度 / 主助理在线状态、开发在线数），工作台左栏「常驻身份」用；
@@ -90,15 +92,18 @@ export function NeedDevs({ p, now, showName }: { p: Project; now: number; showNa
   )
 }
 
-// StopAll：「全部停下…」（R-291）：先弹确认说明会发生什么，再让这个项目所有未结束的会话停下；不改自动派发设置。
-// 没有可停下的会话时不显示。
-export function StopAll({ id, name, sessions }: { id: string; name: string; sessions: Session[] }) {
+// useStopProjects：「全部停下…」（R-291 / R-546）：先弹确认说明会发生什么，再让所选项目所有未结束的会话停下；不改自动派发设置。
+// 供 ⌘K 命令面板和「设置 → Harness」底部操作区共用。
+export function useStopProjects() {
   const confirm = useConfirm()
   const qc = useQueryClient()
-  const n = sessions.filter((s) => s.project_id === id && canStop(s) && !s.done_at).length // 与后端「全部停下」一致：不含已归档的
-  if (!n) return null
-  const run = async () => {
-    if (!(await confirm({ title: t.stop.allTitle(name), description: t.stop.allBody(n), confirmText: t.stop.act, danger: true }))) return
+
+  const stopProject = async (id: string, name: string, count: number) => {
+    if (!count) {
+      toast(t.stop.allNone)
+      return
+    }
+    if (!(await confirm({ title: t.stop.allTitle(name), description: t.stop.allBody(count), confirmText: t.stop.act, danger: true }))) return
     try {
       const out = (await unwrap(api.POST('/api/projects/{id}/stop', { params: { path: { id } } }))) as { stopped: string[] }
       void qc.invalidateQueries({ queryKey: ['sessions'] })
@@ -109,9 +114,83 @@ export function StopAll({ id, name, sessions }: { id: string; name: string; sess
       toast.error(errMsg(e, t.fail.stopAll))
     }
   }
+
+  const stopMany = async (groups: readonly StopProjectGroup[]) => {
+    if (!groups.length) {
+      toast(t.stop.allNone)
+      return
+    }
+    if (groups.length === 1) {
+      await stopProject(groups[0].id, groups[0].name, groups[0].count)
+      return
+    }
+    const total = groups.reduce((s, g) => s + g.count, 0)
+    if (!(await confirm({ title: t.stop.allProjectsTitle, description: t.stop.allProjectsBody(total, groups.length), confirmText: t.stop.act, danger: true }))) return
+    try {
+      let stopped = 0
+      for (const g of groups) {
+        const out = (await unwrap(api.POST('/api/projects/{id}/stop', { params: { path: { id: g.id } } }))) as { stopped: string[] }
+        stopped += out.stopped?.length ?? 0
+      }
+      void qc.invalidateQueries({ queryKey: ['sessions'] })
+      if (stopped) toast.success(t.stop.allDone(stopped))
+      else toast(t.stop.allNone)
+    } catch (e) {
+      toast.error(errMsg(e, t.fail.stopAll))
+    }
+  }
+
+  return { stopProject, stopMany }
+}
+
+// StopAllSection：「设置 → Harness」底部的「全部停下」操作区（R-546）：工作台不再放防误点，收归此处与 ⌘K。
+export function StopAllSection() {
+  const sessions = useSessions().data?.sessions ?? []
+  const projects = useProjects().data?.projects ?? []
+  const { stopProject, stopMany } = useStopProjects()
+  const groups = stoppableByProject(sessions, projects)
+  const total = groups.reduce((s, g) => s + g.count, 0)
   return (
-    <Button size="sm" icon={<StopIcon className="size-4" />} onClick={() => void run()} aria-label={t.stop.all}>
-      <span className="max-sm:hidden">{t.stop.all}</span>
-    </Button>
+    <Card className="p-4 sm:p-5" data-stop-all-section="">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-sm font-semibold text-fg">
+            <StopIcon className="size-4 shrink-0 text-danger" />
+            <span>{t.stop.sectionTitle}</span>
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-fg-3">{t.stop.sectionDesc}</p>
+        </div>
+        {groups.length > 1 && (
+          <Button size="sm" variant="danger" icon={<StopIcon className="size-3.5" />} onClick={() => void stopMany(groups)}>
+            {t.stop.all}
+          </Button>
+        )}
+      </div>
+      {!groups.length ? (
+        <div className="mt-3 flex items-center justify-between gap-3 border-t border-line/70 pt-3">
+          <span className="text-xs text-fg-3">{t.stop.sectionEmpty}</span>
+          <Button size="sm" variant="danger" disabled icon={<StopIcon className="size-3.5" />}>
+            {t.stop.all}
+          </Button>
+        </div>
+      ) : (
+        <div className="mt-3 divide-y divide-line/60 border-t border-line/70">
+          {groups.map((g) => (
+            <div key={g.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-3 last:pb-0">
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium text-fg">{g.name}</div>
+                <div className="text-xs text-fg-3 tabular">{t.stop.projectSessions(g.count)}</div>
+              </div>
+              <Button size="sm" variant="danger" icon={<StopIcon className="size-3.5" />} onClick={() => void stopProject(g.id, g.name, g.count)}>
+                {t.stop.all}
+              </Button>
+            </div>
+          ))}
+          {groups.length > 1 && (
+            <div className="pt-2.5 text-xs text-fg-3 tabular">{t.stop.allProjectsMeta(total, groups.length)}</div>
+          )}
+        </div>
+      )}
+    </Card>
   )
 }

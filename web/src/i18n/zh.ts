@@ -1967,6 +1967,14 @@ export const zh = {
     allTitle: (project: string) => `停下「${project}」的全部会话？`,
     allBody: (n: number) =>
       `纸鸢向 ${n} 个未结束的会话发出停下提醒：待命的会话立即收到，运行中的会话在本轮结束时收到，不强行中止。会话完成当前一步，把进行中的需求改为受阻，写好交接后下线；需要你定的事照常提出决策。下线后的消息排队，开启新会话接任时转交。项目的自动派发设置不变。`,
+    allProjectsTitle: '停下全部项目的会话？',
+    allProjectsBody: (n: number, projects: number) =>
+      `纸鸢向 ${projects} 个项目的 ${n} 个未结束会话发出停下提醒：待命的会话立即收到，运行中的会话在本轮结束时收到，不强行中止。会话完成当前一步，把进行中的需求改为受阻，写好交接后下线；需要你定的事照常提出决策。下线后的消息排队，开启新会话接任时转交。各项目的自动派发设置不变。`,
+    allProjectsMeta: (n: number, projects: number) => `${projects} 个项目 · ${n} 个会话`,
+    projectSessions: (n: number) => `${n} 个未结束会话`,
+    sectionTitle: '全部停下',
+    sectionDesc: '向项目里所有未结束且未归档的会话发出停下提醒，会话完成当前一步、写好交接后下线，不强行中止，不改自动派发设置。',
+    sectionEmpty: '当前没有可停下的会话',
     allDone: (n: number) => `已向 ${n} 个会话发出停下提醒`,
     allNone: '没有可停下的会话',
     stopping: '停下中',
@@ -2779,6 +2787,7 @@ export const zh = {
     goto: (page: string) => `前往${page}`,
     view: (name: string) => `需求页切到「${name}」视图`,
     theme: (name: string) => `外观：${name}`,
+    stopAllProject: (project: string) => `全部停下「${project}」…`,
     help: '查看全部快捷键',
     sidebar: '收起 / 展开侧边栏',
     noProject: '未归入项目',

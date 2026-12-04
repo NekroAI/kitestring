@@ -3,10 +3,12 @@ import { titleOf } from '../lib/waiting'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Dialog as RDialog } from 'radix-ui'
 import { ArrowLeftRight, ArrowRight, BarChart3, Check, Cpu, FilePlus2, FolderKanban, Keyboard, LayoutDashboard, LayoutGrid, List, ListTodo, Monitor, Moon, Search, Settings2, Sun, Undo2, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { useDecisions, usePlans, useBackgroundSessions, useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { helpGroups, isTyping, resolveKey, type KeyAction } from '../lib/keys'
 import { flatten, search, type DocKind, type SearchDoc } from '../lib/search'
+import { stoppableByProject } from '../lib/stopAll'
 import { useTheme } from '../lib/theme'
 import { cx, savePref, shortPath, useDesktop } from '../lib/util'
 import { Button, Tip } from '../ui/base'
@@ -15,11 +17,13 @@ import { RoleTag, StatusDot, displayState, presence } from '../ui/marks'
 import { PlanGlyph, ProjGlyph, RefChip, ReqStatus, TurnSeal, useOpenRef } from '../ui/refmark'
 import { useOpenPlan, useOpenReq, useOpenSession, useParamPage } from './nav'
 import { useOpenAsk } from './asks'
+import { StopIcon } from './compact'
 import { NewReqModal } from './requirements'
 import { PlanEditor } from './plans'
 import { sessionTitle } from './SessionCard'
 import { useScope } from './scope'
 import { openAllProjects } from './scopeSwitch'
+import { useStopProjects } from './team'
 import { scopedPath } from '../lib/scope'
 
 // 命令面板与全局快捷键（R-127）。⌘K / Ctrl+K 打开面板：搜需求、决策、计划、会话、项目，也能执行常用操作；
@@ -190,6 +194,7 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
   const openAsk = useOpenAsk()
   const nav = useNavigate()
   const [, setTheme] = useTheme()
+  const { stopProject, stopMany } = useStopProjects()
   const { pathname, search: locSearch } = useLocation()
   const sc = useScope()
 
@@ -251,6 +256,68 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
       ['system', t.theme.system, <Monitor />],
     ]
     for (const [v, label, icon] of themes) cmds.push({ id: `c:theme-${v}`, kind: 'cmd', title: t.cmd.theme(label), keywords: ['theme', '主题', '外观', '深色', '浅色'], icon, run: go(() => setTheme(v)) })
+    // 全部停下（R-546）：工作台已移除按钮防误点，保留 ⌘K 快捷入口（执行前先弹确认框）
+    const stopGroups = stoppableByProject(sessions ?? [], projects ?? [])
+    const stopKw = ['stop', 'stop all', '停下', '全部停下', '下线', '暂停']
+    if (!stopGroups.length) {
+      cmds.push({
+        id: 'c:stop-all',
+        kind: 'cmd',
+        title: t.stop.all,
+        keywords: stopKw,
+        icon: <StopIcon />,
+        meta: <span className="text-xs text-fg-3">{t.stop.allNone}</span>,
+        run: go(() => toast(t.stop.allNone)),
+      })
+    } else {
+      const curGroup = sc.project ? stopGroups.find((g) => g.id === sc.project!.id) : undefined
+      if (curGroup) {
+        cmds.push({
+          id: 'c:stop-all',
+          kind: 'cmd',
+          title: t.cmd.stopAllProject(curGroup.name),
+          keywords: [...stopKw, curGroup.name],
+          icon: <StopIcon />,
+          meta: <span className="text-xs text-fg-3 tabular">{t.stop.projectSessions(curGroup.count)}</span>,
+          run: go(() => void stopProject(curGroup.id, curGroup.name, curGroup.count)),
+        })
+      } else if (stopGroups.length === 1) {
+        const g = stopGroups[0]
+        cmds.push({
+          id: 'c:stop-all',
+          kind: 'cmd',
+          title: t.cmd.stopAllProject(g.name),
+          keywords: [...stopKw, g.name],
+          icon: <StopIcon />,
+          meta: <span className="text-xs text-fg-3 tabular">{t.stop.projectSessions(g.count)}</span>,
+          run: go(() => void stopProject(g.id, g.name, g.count)),
+        })
+      }
+      if (stopGroups.length > 1) {
+        const total = stopGroups.reduce((s, g) => s + g.count, 0)
+        cmds.push({
+          id: 'c:stop-all-projects',
+          kind: 'cmd',
+          title: t.stop.all,
+          keywords: stopKw,
+          icon: <StopIcon />,
+          meta: <span className="text-xs text-fg-3 tabular">{t.stop.allProjectsMeta(total, stopGroups.length)}</span>,
+          run: go(() => void stopMany(stopGroups)),
+        })
+        for (const g of stopGroups) {
+          if (curGroup && g.id === curGroup.id) continue
+          cmds.push({
+            id: `c:stop-all:${g.id}`,
+            kind: 'cmd',
+            title: t.cmd.stopAllProject(g.name),
+            keywords: [...stopKw, g.name],
+            icon: <StopIcon />,
+            meta: <span className="text-xs text-fg-3 tabular">{t.stop.projectSessions(g.count)}</span>,
+            run: go(() => void stopProject(g.id, g.name, g.count)),
+          })
+        }
+      }
+    }
     cmds.push({ id: 'c:help', kind: 'cmd', title: t.cmd.help, keywords: ['help', 'shortcut', '快捷键', '帮助'], icon: <Keyboard />, keys: '?', run: () => onAction('help') })
 
     const items: Item[] = [...cmds]
