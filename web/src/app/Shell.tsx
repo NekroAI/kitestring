@@ -368,7 +368,7 @@ function MobileHeader({ connected, outside }: { connected: boolean; outside: num
         <MobileScopeTrigger className="max-w-[62vw]" />
         <span className="flex-1" />
         {outside > 0 && (
-          <button onClick={() => openScopePanel()} aria-label={t.scope.outside(outside)} className="press mr-1 flex h-[26px] shrink-0 items-center rounded-full bg-reply-soft px-2.5 text-[12.5px] font-semibold whitespace-nowrap text-reply tabular">
+          <button onClick={() => openScopePanel({ focusPending: true })} aria-label={t.scope.outside(outside)} className="press mr-1 flex h-[26px] shrink-0 items-center rounded-full bg-reply-soft px-2.5 text-[12.5px] font-semibold whitespace-nowrap text-reply tabular">
             {t.scope.outsideChip(outside)}
           </button>
         )}

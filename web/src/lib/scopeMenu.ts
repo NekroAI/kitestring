@@ -3,7 +3,7 @@
 // 搜索时：只列命中的工作空间和项目（项目按名称或仓库地址）。
 // 项目顺序一律沿用后端 ListProjects 给的（置顶在前、其余按最近活跃），这里不重新排。
 
-import { searchProjects, type ProjectLite } from './scope.ts'
+import { searchProjects, type ProjectLite, type Scope } from './scope.ts'
 
 export type SpaceLite = { id: string; name: string; project_ids: readonly string[] }
 
@@ -44,4 +44,31 @@ export function scopeMenu<P extends Pinnable, W extends SpaceLite>(list: readonl
 export function allProjectsList<P extends Pinnable>(list: readonly P[], q: string): { shown: P[]; hidden: P[] } {
   const hit = searchProjects(list, q)
   return { shown: hit.filter((p) => !p.hidden), hidden: hit.filter((p) => p.hidden) }
+}
+
+// outsidePendingTarget（R-545）：点按侧栏「其他空间 n 项待处理」打开空间切换时，找出第一个有待处理的范围外空间：
+// 优先在主下拉列表（置顶 → 最近活跃 → 工作空间）里定位；如果不在主下拉里（例如排在最近 5 个之外的项目），则提示进入二级「全部项目」定位。
+export type PendingTarget = { kind: 'project' | 'workspace'; id: string; inMenu: boolean }
+export function outsidePendingTarget<P extends Pinnable, W extends SpaceLite>(
+  list: readonly P[],
+  spaces: readonly W[],
+  scope: Scope,
+  members: readonly string[] | undefined,
+  byProject: ReadonlyMap<string, number>,
+  recentMax = RECENT_MAX,
+): PendingTarget | null {
+  if (scope.kind === 'all') return null
+  const inScope = (pid: string) => (scope.kind === 'project' ? pid === scope.id : !!members?.includes(pid))
+  const hasOut = (pid: string) => !inScope(pid) && (byProject.get(pid) ?? 0) > 0
+  const curId = scope.kind === 'project' ? scope.id : undefined
+  const m = scopeMenu(list, spaces, '', curId, recentMax)
+  for (const p of m.pinned) if (hasOut(p.id)) return { kind: 'project', id: p.id, inMenu: true }
+  for (const p of m.recent) if (hasOut(p.id)) return { kind: 'project', id: p.id, inMenu: true }
+  for (const w of m.spaces) {
+    if (scope.kind === 'workspace' && w.id === scope.id) continue
+    if (w.project_ids.some(hasOut)) return { kind: 'workspace', id: w.id, inMenu: true }
+  }
+  const all = allProjectsList(list, '')
+  for (const p of [...all.shown, ...all.hidden]) if (hasOut(p.id)) return { kind: 'project', id: p.id, inMenu: false }
+  return null
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allProjectsList, pinnedProjects, scopeMenu } from './scopeMenu.ts'
+import { allProjectsList, outsidePendingTarget, pinnedProjects, scopeMenu } from './scopeMenu.ts'
 
 const proj = (id: string, o: { pinned_at?: string; hidden?: boolean; remote?: string } = {}) => ({ id, name: id, pinned: !!o.pinned_at, pinned_at: o.pinned_at, hidden: o.hidden, remote: o.remote })
 
@@ -38,4 +38,20 @@ test('全部项目二级列表：隐藏的单独分组', () => {
   assert.deepEqual(r.shown.map((p) => p.id), ['a', 'b'])
   assert.deepEqual(r.hidden.map((p) => p.id), ['h'])
   assert.deepEqual(allProjectsList(list, 'h').shown, [])
+})
+
+test('范围外待处理定位：优先主下拉（置顶 → 最近 → 工作空间），不在主下拉时进二级列表', () => {
+  const list = [proj('p1', { pinned_at: '2026-12-01' }), proj('p2'), proj('p3'), proj('p4'), proj('p5'), proj('p6'), proj('p7')]
+  const spaces = [
+    { id: 'w1', name: '工作空间一', project_ids: ['p1', 'p2'] },
+    { id: 'w2', name: '工作空间二', project_ids: ['p7'] },
+  ]
+  // 所有项目范围无范围外
+  assert.equal(outsidePendingTarget(list, spaces, { kind: 'all' }, undefined, new Map([['p2', 2]])), null)
+  // 当前在 p1，p2 在最近活跃中 -> 主下拉定位 p2
+  assert.deepEqual(outsidePendingTarget(list, spaces, { kind: 'project', id: 'p1' }, undefined, new Map([['p1', 1], ['p2', 3]])), { kind: 'project', id: 'p2', inMenu: true })
+  // 当前在 w1（含 p1/p2），只有 p7 有待处理且属于 w2 -> 主下拉定位 w2
+  assert.deepEqual(outsidePendingTarget(list, spaces, { kind: 'workspace', id: 'w1' }, ['p1', 'p2'], new Map([['p7', 2]])), { kind: 'workspace', id: 'w2', inMenu: true })
+  // 当前在 p1，只有 p7 有待处理且不属于任何工作空间 -> 主下拉里没有，进全部项目二级列表定位 p7
+  assert.deepEqual(outsidePendingTarget(list, [], { kind: 'project', id: 'p1' }, undefined, new Map([['p7', 1]])), { kind: 'project', id: 'p7', inMenu: false })
 })

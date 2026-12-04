@@ -8,7 +8,7 @@ import { spaceCount, useColorAction, usePinAction, useSpaces, type Space } from 
 import type { Project } from '../api/client'
 import { t } from '../i18n'
 import { ALL, sameScope, switchScopePath, type Scope } from '../lib/scope'
-import { allProjectsList, scopeMenu } from '../lib/scopeMenu'
+import { allProjectsList, outsidePendingTarget, scopeMenu } from '../lib/scopeMenu'
 import { autoColor, COLOR_KEYS, colorOf, frameRing, isColorKey, PALETTE, spaceCells, type ColorKey } from '../lib/projectColor'
 import { Ctx, type CtxItem } from '../ui/contextMenu'
 import { cx, useDesktop } from '../lib/util'
@@ -29,8 +29,8 @@ export function Num({ n, tone = 'seal', className }: { n: number; tone?: 'seal' 
   return <span className={cx('text-xs font-semibold tabular', tone === 'wait' ? 'text-wait' : 'text-reply', className)}>{n > 99 ? '99+' : n}</span>
 }
 
-// 打开空间切换：侧栏、手机顶栏、「更多」页、⌘K 都用同一个事件；drill 直接进「全部项目」二级列表；anchor 是桌面下拉贴着的触发区
-type OpenDetail = { drill?: boolean; anchor?: DOMRect; collapsed?: boolean }
+// 打开空间切换：侧栏、手机顶栏、「更多」页、⌘K 都用同一个事件；drill 直接进「全部项目」二级列表；anchor 是桌面下拉贴着的触发区；focusPending 定位到有待处理的其他空间（R-545）
+type OpenDetail = { drill?: boolean; anchor?: DOMRect; collapsed?: boolean; focusPending?: boolean }
 export const openScopePanel = (d: OpenDetail = {}) => window.dispatchEvent(new CustomEvent<OpenDetail>('ks:scope-panel', { detail: d }))
 export const openAllProjects = () => {
   const el = document.querySelector<HTMLElement>('[data-scope-title]')
@@ -114,21 +114,23 @@ function usePanelOpen() {
   return open
 }
 
-// ScopeTitle：侧栏顶部的题签；折叠时是一枚印
+// ScopeTitle：侧栏顶部的题签；折叠时是一枚印。
+// R-545：说明行完整显示（太长允许换两行，不省略）；「其他空间 n 项待处理」单独一行放在说明下面，点按打开空间切换并定位到有待处理的空间，没有时不占位。
 export function ScopeTitle({ collapsed, outside }: { collapsed: boolean; outside: number }) {
   const sc = useScope()
   const meta = useScopeMeta()
   const open = usePanelOpen()
-  const ref = useRef<HTMLButtonElement>(null)
-  const fire = () => openScopePanel({ anchor: ref.current?.getBoundingClientRect(), collapsed })
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const fire = (focusPending = false) => openScopePanel({ anchor: (collapsed ? btnRef.current : wrapRef.current)?.getBoundingClientRect(), collapsed, focusPending })
   if (collapsed)
     return (
       <Tip side="right" content={<span className="whitespace-pre-line">{[sc.name, outside ? t.scope.outside(outside) : '', t.scope.switchTip].filter(Boolean).join('\n')}</span>}>
         <button
-          ref={ref}
+          ref={btnRef}
           data-scope-title=""
           data-collapsed=""
-          onClick={fire}
+          onClick={() => fire(false)}
           aria-label={`${t.scope.switch}${t.common.sep}${sc.name}`}
           aria-expanded={open}
           aria-haspopup="dialog"
@@ -140,33 +142,42 @@ export function ScopeTitle({ collapsed, outside }: { collapsed: boolean; outside
       </Tip>
     )
   return (
-    <button
-      ref={ref}
-      data-scope-title=""
-      onClick={fire}
-      aria-label={`${t.scope.switch}${t.common.sep}${sc.name}`}
-      aria-expanded={open}
-      aria-haspopup="dialog"
-      className={cx('-mx-1.5 mt-[18px] block w-[calc(100%+12px)] shrink-0 rounded-[14px] px-2.5 pt-2.5 pb-[11px] text-left transition-colors hover:bg-wash', open && 'bg-wash')}
-    >
-      <span className="mb-[7px] flex items-center gap-1.5 text-[11.5px] tracking-[0.12em] text-fg-3">
-        <Logo className="size-[13px]" />
-        {t.app.name}
-      </span>
-      <span className="flex items-center gap-1.5 font-display text-[22px] leading-[1.2] text-fg">
-        <span className="min-w-0 truncate">{sc.name || '…'}</span>
-        <ChevronDown className={cx('mt-[3px] size-[15px] shrink-0 text-fg-3 transition-transform duration-(--dur-2) ease-ks', open && 'rotate-180')} />
-      </span>
-      <span className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-fg-3">
-        <span className="min-w-0 truncate">{meta}</span>
-        {outside > 0 && (
-          <span className="flex shrink-0 items-center gap-1 text-reply">
-            <span className="size-[5px] rounded-full bg-reply" />
-            {t.scope.outsideShort(outside)}
-          </span>
-        )}
-      </span>
-    </button>
+    <div ref={wrapRef} className="-mx-1.5 mt-[18px] flex w-[calc(100%+12px)] shrink-0 flex-col">
+      <button
+        ref={btnRef}
+        data-scope-title=""
+        onClick={() => fire(false)}
+        aria-label={`${t.scope.switch}${t.common.sep}${sc.name}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className={cx('block w-full rounded-[14px] px-2.5 pt-2.5 pb-[11px] text-left transition-colors hover:bg-wash', open && 'bg-wash')}
+      >
+        <span className="mb-[7px] flex items-center gap-1.5 text-[11.5px] tracking-[0.12em] text-fg-3">
+          <Logo className="size-[13px]" />
+          {t.app.name}
+        </span>
+        <span className="flex items-center gap-1.5 font-display text-[22px] leading-[1.2] text-fg">
+          <span className="min-w-0 truncate">{sc.name || '…'}</span>
+          <ChevronDown className={cx('mt-[3px] size-[15px] shrink-0 text-fg-3 transition-transform duration-(--dur-2) ease-ks', open && 'rotate-180')} />
+        </span>
+        <span data-scope-meta="" className="mt-1.5 block text-xs leading-[1.45] break-words text-fg-3">
+          {meta}
+        </span>
+      </button>
+      {outside > 0 && (
+        <button
+          type="button"
+          data-scope-outside=""
+          onClick={() => fire(true)}
+          aria-label={t.scope.outsideShort(outside)}
+          className="mt-1 flex w-full items-center gap-1.5 rounded-[10px] bg-reply-soft/65 px-2.5 py-1.5 text-left text-xs font-medium text-reply tabular transition-colors hover:bg-reply-soft"
+        >
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-reply" />
+          <span className="min-w-0 flex-1">{t.scope.outsideShort(outside)}</span>
+          <ChevronRight className="size-3.5 shrink-0 opacity-75" />
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -187,15 +198,30 @@ export function MobileScopeTrigger({ className }: { className?: string }) {
 // ScopePanel：桌面贴着空间标题落下（折叠时在印的右侧），手机从顶栏下方落下；内容同一份
 export function ScopePanel({ byProject, total }: { byProject: Map<string, number>; total: number }) {
   const desktop = useDesktop()
+  const sc = useScope()
+  const projects = useProjects().data?.projects ?? []
+  const spaces = useSpaces().data ?? []
   const [open, setOpen] = useState(false)
   const [drill, setDrill] = useState(false)
   const [q, setQ] = useState('')
   const [at, setAt] = useState<OpenDetail>({})
+  const [focusKey, setFocusKey] = useState<string | null>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const latestRef = useRef({ projects, spaces, scope: sc.scope, members: sc.members, byProject })
+  latestRef.current = { projects, spaces, scope: sc.scope, members: sc.members, byProject }
   useEffect(() => {
     const on = (e: Event) => {
       const d = (e as CustomEvent<OpenDetail>).detail ?? {}
       setQ('')
-      setDrill(!!d.drill)
+      if (d.focusPending) {
+        const cur = latestRef.current
+        const hit = outsidePendingTarget(cur.projects, cur.spaces, cur.scope, cur.members, cur.byProject)
+        setDrill(!!d.drill || (!!hit && !hit.inMenu))
+        setFocusKey(hit ? `${hit.kind}:${hit.id}` : null)
+      } else {
+        setDrill(!!d.drill)
+        setFocusKey(null)
+      }
       setAt(d)
       setOpen(true)
     }
@@ -203,14 +229,27 @@ export function ScopePanel({ byProject, total }: { byProject: Map<string, number
     return () => window.removeEventListener('ks:scope-panel', on)
   }, [])
   useEffect(() => void window.dispatchEvent(new CustomEvent('ks:scope-panel-state', { detail: open })), [open])
-  const close = () => setOpen(false)
+  useEffect(() => {
+    if (!open || !focusKey) return
+    const id = window.requestAnimationFrame(() => {
+      const el = panelRef.current?.querySelector<HTMLElement>('[data-pending-focus="1"]')
+      if (!el) return
+      el.scrollIntoView({ block: 'nearest' })
+      el.focus()
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [open, drill, focusKey])
+  const close = () => {
+    setOpen(false)
+    setFocusKey(null)
+  }
 
   // 桌面位置：展开时在题签下方，折叠时在印的右侧；没有锚点（⌘K 打开）时贴左上
   const r = at.anchor
   const pos = !r ? { left: 12, top: 14 } : at.collapsed ? { left: r.right + 10, top: r.top } : { left: r.left, top: r.bottom + 6 }
 
   return (
-    <RDialog.Root open={open} onOpenChange={setOpen}>
+    <RDialog.Root open={open} onOpenChange={(v) => (!v ? close() : setOpen(true))}>
       <AnimatePresence>
         {open && (
           <RDialog.Portal forceMount>
@@ -223,8 +262,9 @@ export function ScopePanel({ byProject, total }: { byProject: Map<string, number
                 className={cx('fixed z-40', desktop ? 'inset-0' : 'inset-x-0 top-(--chrome-top) bottom-0 bg-black/25 dark:bg-black/45')}
               />
             </RDialog.Overlay>
-            <RDialog.Content forceMount asChild aria-describedby={undefined} onOpenAutoFocus={(e) => !desktop && e.preventDefault()}>
+            <RDialog.Content forceMount asChild aria-describedby={undefined} onOpenAutoFocus={(e) => (!desktop || !!focusKey) && e.preventDefault()}>
               <motion.div
+                ref={panelRef}
                 initial={{ opacity: 0, scale: 0.985, y: -6 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.985, y: -4, transition: { duration: 0.14 } }}
@@ -239,9 +279,9 @@ export function ScopePanel({ byProject, total }: { byProject: Map<string, number
               >
                 <RDialog.Title className="sr-only">{t.scope.switch}</RDialog.Title>
                 {drill ? (
-                  <AllProjectsList q={q} setQ={setQ} byProject={byProject} big={!desktop} onBack={() => (setDrill(false), setQ(''))} onDone={close} />
+                  <AllProjectsList q={q} setQ={(v) => (setQ(v), setFocusKey(null))} byProject={byProject} big={!desktop} focusKey={focusKey} onBack={() => (setDrill(false), setQ(''), setFocusKey(null))} onDone={close} />
                 ) : (
-                  <MenuBody q={q} setQ={setQ} byProject={byProject} total={total} big={!desktop} onDrill={() => (setDrill(true), setQ(''))} onDone={close} />
+                  <MenuBody q={q} setQ={(v) => (setQ(v), setFocusKey(null))} byProject={byProject} total={total} big={!desktop} focusKey={focusKey} onDrill={() => (setDrill(true), setQ(''), setFocusKey(null))} onDone={close} />
                 )}
               </motion.div>
             </RDialog.Content>
@@ -285,7 +325,7 @@ function useColorItems() {
   }
 }
 
-type RowProps = { to: Scope; name: string; sub?: string; n: number; big: boolean; hidden?: boolean; pin?: { on: boolean; toggle: () => void }; menu?: CtxItem[]; onDone: () => void }
+type RowProps = { to: Scope; name: string; sub?: string; n: number; big: boolean; hidden?: boolean; pin?: { on: boolean; toggle: () => void }; menu?: CtxItem[]; highlight?: boolean; onDone: () => void }
 function ScopeRow({ menu, ...props }: RowProps) {
   if (!menu) return <ScopeRowBody {...props} />
   return (
@@ -294,13 +334,14 @@ function ScopeRow({ menu, ...props }: RowProps) {
     </Ctx>
   )
 }
-function ScopeRowBody({ to, name, sub, n, big, hidden, pin, onDone }: Omit<RowProps, 'menu'>) {
+function ScopeRowBody({ to, name, sub, n, big, hidden, pin, highlight, onDone }: Omit<RowProps, 'menu'>) {
   const { scope } = useScope()
   const go = useGoScope()
   const cur = sameScope(scope, to)
   return (
-    <div className={cx('group relative flex items-center rounded-[10px] transition-colors hover:bg-wash', cur && 'bg-wash-2 hover:bg-wash-2')}>
+    <div className={cx('group relative flex items-center rounded-[10px] transition-colors hover:bg-wash', cur && 'bg-wash-2 hover:bg-wash-2', highlight && !cur && 'bg-reply-soft/55 ring-1 ring-reply/35 hover:bg-reply-soft/80')}>
       <button
+        data-pending-focus={highlight ? '1' : undefined}
         onClick={() => {
           onDone()
           if (!cur) go(to)
@@ -342,14 +383,14 @@ function ActionRow({ icon, label, end, onClick, big }: { icon: ReactNode; label:
   )
 }
 
-type BodyProps = { q: string; setQ: (v: string) => void; byProject: Map<string, number>; big: boolean; onDone: () => void }
+type BodyProps = { q: string; setQ: (v: string) => void; byProject: Map<string, number>; big: boolean; focusKey: string | null; onDone: () => void }
 
 function usePin() {
   const setPin = usePinAction()
   return (p: Project) => ({ on: !!p.pinned, toggle: () => void setPin(p.id, !p.pinned) })
 }
 
-function MenuBody({ q, setQ, byProject, total, big, onDrill, onDone }: BodyProps & { total: number; onDrill: () => void }) {
+function MenuBody({ q, setQ, byProject, total, big, focusKey, onDrill, onDone }: BodyProps & { total: number; onDrill: () => void }) {
   const { scope } = useScope()
   const nav = useNavigate()
   const projects = useProjects().data?.projects ?? []
@@ -357,8 +398,8 @@ function MenuBody({ q, setQ, byProject, total, big, onDrill, onDone }: BodyProps
   const pin = usePin()
   const colors = useColorItems()
   const m = scopeMenu(projects, spaces, q, scope.kind === 'project' ? scope.id : undefined)
-  const prow = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} menu={colors(p)} onDone={onDone} />
-  const wrow = (w: Space) => <ScopeRow key={w.id} to={{ kind: 'workspace', id: w.id }} name={w.name} sub={t.spaces.projectCount(w.project_ids.length)} n={spaceCount(w, byProject)} big={big} onDone={onDone} />
+  const prow = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} menu={colors(p)} highlight={focusKey === `project:${p.id}`} onDone={onDone} />
+  const wrow = (w: Space) => <ScopeRow key={w.id} to={{ kind: 'workspace', id: w.id }} name={w.name} sub={t.spaces.projectCount(w.project_ids.length)} n={spaceCount(w, byProject)} big={big} highlight={focusKey === `workspace:${w.id}`} onDone={onDone} />
   const goSpaces = (search = '') => {
     onDone()
     nav(`/workspaces${search}`)
@@ -410,12 +451,12 @@ function MenuBody({ q, setQ, byProject, total, big, onDrill, onDone }: BodyProps
 }
 
 // AllProjectsList：「全部项目」二级列表：可搜索名称或仓库地址，每项可置顶，隐藏的项目单列在最后
-function AllProjectsList({ q, setQ, byProject, big, onBack, onDone }: BodyProps & { onBack: () => void }) {
+function AllProjectsList({ q, setQ, byProject, big, focusKey, onBack, onDone }: BodyProps & { onBack: () => void }) {
   const projects = useProjects().data?.projects ?? []
   const pin = usePin()
   const colors = useColorItems()
   const { shown, hidden } = allProjectsList(projects, q)
-  const row = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} menu={colors(p)} onDone={onDone} />
+  const row = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} menu={colors(p)} highlight={focusKey === `project:${p.id}`} onDone={onDone} />
   return (
     <>
       <div className="mb-1 flex h-[34px] shrink-0 items-center gap-1.5 text-sm font-semibold text-fg">
