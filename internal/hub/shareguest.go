@@ -6,11 +6,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -877,6 +879,89 @@ func (h *Hub) serveGuestStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// guestPollOut 是访客长轮询的响应：event 为 hello（握手）、changed（有变化，访客页重新拉取）、
+// gone（链接已失效，访客页重新确认访问信息）或 timeout（到时没有变化）。
+type guestPollOut struct {
+	Event string `json:"event"`
+	Boot  string `json:"boot"`
+	Rev   int64  `json:"rev"`
+	Now   int64  `json:"now"`
+}
+
+// serveGuestPoll 是访客实时通道的长轮询版本（R-556），给 SSE 被反向代理缓冲的访客页用：
+//   - 不带 after：握手，立即返回 hello 与当前游标（rev、boot）；
+//   - after=<rev>&boot=<boot>&wait=<秒>：游标之后有过变化就立即返回 changed，否则等到下一次变化、链接失效或到时（上限 50 秒）。
+//
+// 访客页收到 changed 后自己隔 2 秒再发下一次，与 SSE 的 2 秒合并一致。
+func (h *Hub) serveGuestPoll(w http.ResponseWriter, r *http.Request) {
+	g := h.guestAuthHTTP(w, r)
+	if g == nil {
+		return
+	}
+	var cookie string
+	if c, err := r.Cookie(guestCookie); err == nil {
+		cookie = c.Value
+	}
+	b := h.broker
+	reply := func(event string) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(guestPollOut{Event: event, Boot: b.boot, Rev: b.Rev(), Now: time.Now().UnixMilli()})
+	}
+	q := r.URL.Query()
+	if q.Get("after") == "" {
+		reply("hello")
+		return
+	}
+	after, err := strconv.ParseInt(q.Get("after"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "after 须为整数")
+		return
+	}
+	wait, _ := strconv.Atoi(q.Get("wait"))
+	wait = min(max(wait, 0), pollWaitMax)
+	still := func() bool {
+		_, err := h.guestAuth(r.Context(), r.PathValue("token"), cookie)
+		return err == nil
+	}
+	sub := &guestSub{shareID: g.share.ID, linkID: g.link.ID, ch: make(chan struct{}, 1), gone: make(chan struct{})}
+	b.addGuest(sub)
+	defer b.removeGuest(sub)
+	// 先登记再比游标：两次轮询之间的变化不会漏
+	if q.Get("boot") != b.boot || b.Rev() != after {
+		reply("changed")
+		return
+	}
+	timer := time.NewTimer(time.Duration(wait) * time.Second)
+	defer timer.Stop()
+	recheck := time.NewTicker(guestRecheck)
+	defer recheck.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-sub.gone:
+			reply("gone")
+			return
+		case <-sub.ch:
+			if !still() {
+				reply("gone")
+				return
+			}
+			reply("changed")
+			return
+		case <-recheck.C:
+			if !still() {
+				reply("gone")
+				return
+			}
+		case <-timer.C:
+			reply("timeout")
+			return
+		}
+	}
+}
+
 // guestPostPath：访客能 POST 的只有三处——输密码 /api/share/<token>/unlock、留言 /api/share/<token>/comments（R-281 第 4 段）、
 // 上传 /api/share/<token>/uploads（R-365，只有可上传的链接能用）。
 func guestPostPath(p string) bool {
@@ -885,6 +970,9 @@ func guestPostPath(p string) bool {
 		return false
 	}
 	parts := strings.Split(rest, "/")
+	if len(parts) == 3 && parts[0] != "" && parts[1] == "discussion" { // 访客讨论（R-556）：起名、发言
+		return parts[2] == "join" || parts[2] == "messages"
+	}
 	return len(parts) == 2 && parts[0] != "" && (parts[1] == "unlock" || parts[1] == "comments" || parts[1] == "uploads")
 }
 

@@ -112,6 +112,7 @@ func (h *Hub) overviewWithInherited(ctx context.Context, x store.Session, role, 
 	if ws := h.workingStyleNote(ctx, x.ProjectID); ws != "" {
 		secs = append(secs, ovSection{title: "项目工作方式（长期协作规矩，会话不能直接改；要调整用 ks arrange style 提申请，用户批准后纸鸢写入）", lines: []string{ws}, raw: true})
 	}
+	secs = append(secs, h.discussSections(ctx, x.Key)...) // 参与的访客讨论：这里对外可见、讨论背景（R-556）
 	if a := h.arrangeNote(ctx, x.ProjectID); len(a) > 0 || role == roles.PM || role == roles.Aide {
 		secs = append(secs, ovSection{title: "当前安排（临时安排，照办；不再适用时 ks arrange revoke N-x）", lines: a})
 	}
@@ -478,4 +479,28 @@ func (h *Hub) aideOverview(ctx context.Context, x store.Session) []ovSection {
 	out = append(out, ovSection{title: "别的会话提的、还没答的决策（查一遍有没有和用户定过的规矩、别的决策冲突）", lines: others})
 	out = append(out, ovSection{title: "在等评审的需求", lines: waiting})
 	return out
+}
+
+// discussSections：会话参与的进行中讨论，各一段「这里对外可见」的说明（含内部背景，R-556）。
+func (h *Hub) discussSections(ctx context.Context, key string) []ovSection {
+	ms, err := h.store.SessionMemberships(ctx, key)
+	if err != nil {
+		return nil
+	}
+	var secs []ovSection
+	for _, m := range ms {
+		if !m.Active() {
+			continue
+		}
+		d, err := h.store.GetDiscussion(ctx, m.DiscussionID)
+		if err != nil || d.Status != store.DiscussActive {
+			continue
+		}
+		c, err := h.discussOf(ctx, d)
+		if err != nil {
+			continue
+		}
+		secs = append(secs, ovSection{title: fmt.Sprintf("讨论 %s「%s」（这里对外可见，你的 @ 名是 @%s）", d.Code, d.Title, m.Name), lines: []string{h.discussBrief(c, m)}, raw: true})
+	}
+	return secs
 }

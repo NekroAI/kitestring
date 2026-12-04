@@ -101,6 +101,9 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerAssetLinksAgent(agentAPI)
 	h.registerHooksWeb(webAPI) // 外部事件接收（R-507）
 	h.registerHooksAgent(agentAPI)
+	h.registerDiscussWeb(webAPI) // 访客讨论（R-556）
+	h.registerDiscussAgent(agentAPI)
+	h.registerDiscussGuest(guestAPI)
 
 	root := http.NewServeMux()
 	root.Handle("/api/auth/", publicMux)
@@ -113,12 +116,25 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("/api/share/", guestMethodGuard(guestMux))
 	root.Handle("GET /api/share/{token}/files/{id}", http.HandlerFunc(h.handleGuestFile))
 	root.Handle("GET /api/share/{token}/stream", http.HandlerFunc(h.serveGuestStream))
+	// SSE 被反向代理缓冲时的长轮询（R-556）
+	root.Handle("GET /api/share/{token}/poll", http.HandlerFunc(h.serveGuestPoll))
 	root.Handle("POST /api/share/{token}/uploads", http.HandlerFunc(h.handleGuestUpload)) // 访客上传（R-365），只进待收队列
+	// 访客讨论（R-556）：访客页的附件；外部 AI 用 curl 访问 /s/<token>/… 的纯文本接口（只认访客令牌）
+	root.Handle("POST /api/share/{token}/discussion/files", http.HandlerFunc(h.handleGuestDiscussUpload))
+	root.Handle("GET /api/share/{token}/discussion/files/{id}", http.HandlerFunc(h.handleGuestDiscussFile))
+	root.Handle("GET /s/{token}/agent", http.HandlerFunc(h.handlePlainAgent))
+	root.Handle("POST /s/{token}/join", http.HandlerFunc(h.handlePlainJoin))
+	root.Handle("GET /s/{token}/messages", http.HandlerFunc(h.handlePlainMessages))
+	root.Handle("POST /s/{token}/messages", http.HandlerFunc(h.handlePlainPost))
+	root.Handle("POST /s/{token}/files", http.HandlerFunc(h.handlePlainUpload))
+	root.Handle("GET /s/{token}/files/{id}", http.HandlerFunc(h.handlePlainFile))
+	root.Handle("GET /s/{token}/content/{code}", http.HandlerFunc(h.handlePlainContent))
 	root.Handle("/api/agent/", h.requireDevice(agentMux))
 	root.Handle("/api/device/ws", h.requireDevice(http.HandlerFunc(h.serveDeviceWS)))
 	root.Handle("GET /api/device/ping", h.requireDevice(http.HandlerFunc(h.handleDevicePing)))
 	root.Handle("POST /api/device/context", h.requireDevice(http.HandlerFunc(h.handleDeviceContextSync)))
 	root.Handle("/api/stream", h.requireWeb(http.HandlerFunc(h.broker.serve)))
+	root.Handle("GET /api/stream/poll", h.requireWeb(http.HandlerFunc(h.broker.servePoll))) // SSE 被反向代理缓冲时的长轮询（R-556）
 	webUploader := func(*http.Request) string { return "user" }
 	devUploader := func(r *http.Request) string { d, _ := deviceFrom(r.Context()); return "device:" + d.ID }
 	root.Handle("POST /api/files", h.requireWeb(h.handleUpload(webUploader)))
@@ -224,6 +240,9 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerAgentArrange(api)
 	h.registerSecretsWeb(api)
 	h.registerSecretsAgent(api)
+	h.registerDiscussWeb(api)
+	h.registerDiscussAgent(api)
+	h.registerDiscussGuest(api)
 	h.registerAssetsWeb(api)
 	h.registerAssetReviewWeb(api)
 	h.registerAssetsAgent(api)
@@ -1275,6 +1294,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.applyRelayConfirm(ctx, d)                              // 防打断换班确认 / 超时兜底确认（R-438 / D-5932）
 				h.applyHookCreate(ctx, d)                                // 批准开通外部事件接收地址 → 生成地址与凭据（R-507）
 				h.applyHookRule(ctx, d)                                  // 批准 / 拒绝外部事件唤醒规则（R-507）
+				h.applyDiscussRequest(ctx, d)                            // 批准分享申请（按申请原样）/ 拒绝（R-556）
 				h.watchDecisionAnswered(ctx, d, "")                      // 关联决策被作答，告诉订阅了这条需求的会话（R-249 P4）
 				out.Body.Decisions = append(out.Body.Decisions, d)
 				if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
@@ -1327,6 +1347,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			h.afterRelayConfirmClose(ctx, d, b["reason"]) // 关闭防打断换班确认 → 同步取消待确认换班指令（R-438）
 			h.afterHookCreateClose(ctx, d)                // 关闭接收地址开通申请 → 删除未批准记录（R-507）
 			h.afterHookRuleClose(ctx, d)                  // 关闭唤醒规则审批 → 标为已拒绝（R-507）
+			h.afterDiscussRequestClose(ctx, d)            // 关闭分享申请 → 删除待批准的讨论（R-556）
 		}
 		return d, err
 	})

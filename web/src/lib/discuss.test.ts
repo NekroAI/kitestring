@@ -1,0 +1,147 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { anyMention, applyMention, charCount, filterMentions, firstUnread, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, segments, sideMark, unreadAfter, validName, dayLabel, sameRun, inviteText } from './discuss.ts'
+
+const people = [
+  { id: 'me', name: 'Miose' },
+  { id: 'c', name: 'claude' },
+  { id: 'c2', name: 'claude-2' },
+  { id: 'g', name: 'ning-gpt' },
+  { id: 'n', name: '阿宁' },
+]
+
+test('头像：按模型名前缀匹配，认不出的兜底，没报模型按工具，人返回 null', () => {
+  assert.equal(modelFamily('claude-opus-5-5'), 'claude')
+  assert.equal(modelFamily('Claude Sonnet'), 'claude')
+  assert.equal(modelFamily('gpt-6.2'), 'openai')
+  assert.equal(modelFamily('o3-mini'), 'openai')
+  assert.equal(modelFamily('codex-mini'), 'openai')
+  assert.equal(modelFamily('gemini-4-neon-high'), 'gemini')
+  assert.equal(modelFamily('deepseek-v4'), 'deepseek')
+  assert.equal(modelFamily('kimi-k3'), 'other')
+  assert.equal(modelFamily('', 'codex'), 'openai')
+  assert.equal(modelFamily(undefined, 'dsh'), 'deepseek')
+  assert.equal(modelFamily(undefined, 'agy'), 'gemini')
+  assert.equal(modelFamily('', ''), null)
+  assert.equal(modelFamily(null), null)
+})
+
+test('@ 解析：取最长名字，名字后紧跟中文也算，紧跟字母数字不算', () => {
+  assert.deepEqual(segments('@claude-2 看下', people), [{ text: '@claude-2', id: 'c2' }, { text: ' 看下' }])
+  assert.deepEqual(segments('问@claude这条', people), [{ text: '问' }, { text: '@claude', id: 'c' }, { text: '这条' }])
+  assert.deepEqual(segments('@claudex 不是', people), [{ text: '@claudex 不是' }])
+  assert.deepEqual(segments('@CLAUDE 大小写', people), [{ text: '@CLAUDE', id: 'c' }, { text: ' 大小写' }])
+  assert.deepEqual(segments('a@b.com 和 @阿宁', people), [{ text: 'a@b.com 和 ' }, { text: '@阿宁', id: 'n' }])
+  assert.deepEqual(mentioned('@阿宁 @ning-gpt @阿宁', people), ['n', 'g'])
+  assert.deepEqual(segments('没有 @', people), [{ text: '没有 @' }])
+})
+
+test('@ 补全：识别光标前的 @ 查询，前缀优先，插入后补一个空格', () => {
+  assert.deepEqual(mentionQuery('你好 @cl', 7), { start: 3, query: 'cl' })
+  assert.deepEqual(mentionQuery('@', 1), { start: 0, query: '' })
+  assert.equal(mentionQuery('mail@cl', 7), null) // 像邮箱
+  assert.equal(mentionQuery('@cl ab', 6), null) // 中间有空格
+  assert.equal(mentionQuery('没有', 2), null)
+  assert.deepEqual(
+    filterMentions(people, 'g').map((p) => p.id),
+    ['g'],
+  )
+  assert.deepEqual(
+    filterMentions(people, 'cl').map((p) => p.id),
+    ['c', 'c2'],
+  )
+  assert.deepEqual(
+    filterMentions(people, 'gpt').map((p) => p.id),
+    ['g'],
+  )
+  assert.deepEqual(applyMention('你好 @cl', 3, 7, 'claude'), { text: '你好 @claude ', caret: 11 })
+  assert.deepEqual(applyMention('@cl 后面', 0, 3, 'claude'), { text: '@claude 后面', caret: 8 })
+})
+
+test('2000 字：按字符数（中文、emoji 各算 1），首尾空白不计；摘要保留开头 3 行', () => {
+  assert.equal(charCount('  中文ab😀 '), 5)
+  assert.equal(overLimit('字'.repeat(2000)), false)
+  assert.equal(overLimit('字'.repeat(2001)), true)
+  assert.equal(overLimit(' '.repeat(10) + '字'.repeat(2000) + '\n'), false)
+  assert.equal(longSummary('一\n\n二\n三\n四'), '一\n二\n三')
+  const s = longSummary('长'.repeat(500))
+  assert.equal([...s].length, 301)
+  assert.ok(s.endsWith('…'))
+})
+
+test('名字校验：2～16 字，只用中文、字母、数字、- 和 _', () => {
+  assert.equal(validName('阿宁'), true)
+  assert.equal(validName('ning-gpt_2'), true)
+  assert.equal(validName('@阿宁'), true) // 开头的 @ 去掉
+  assert.equal(nameProblem(''), 'empty')
+  assert.equal(nameProblem('宁'), 'length')
+  assert.equal(nameProblem('a'.repeat(17)), 'length')
+  assert.equal(nameProblem('Ning Ma'), 'chars')
+  assert.equal(nameProblem('a#b'), 'chars')
+  assert.equal(nameProblem('ning.gpt'), 'chars')
+})
+
+test('侧栏：@ 你时显示朱砂 @ 不显示数字，否则显示未读数；暂停只在进行中时标', () => {
+  assert.deepEqual(sideMark({ unread: 3, mention_count: 1, paused: true, status: 'active' }), { mention: true, unread: 0, paused: true })
+  assert.deepEqual(sideMark({ unread: 2, mention_count: 0, paused: false, status: 'active' }), { mention: false, unread: 2, paused: false })
+  assert.deepEqual(sideMark({ unread: 0, mention_count: 0, paused: true, status: 'ended' }), { mention: false, unread: 0, paused: false })
+  const list = [
+    { unread: 1, mention_count: 0, paused: false, status: 'active' },
+    { unread: 4, mention_count: 2, paused: false, status: 'active' },
+  ]
+  assert.equal(anyMention(list), true)
+  assert.equal(anyMention([list[0]]), false)
+  assert.equal(mentionTotal(list), 2)
+})
+
+test('未读：第一条别人发的文字消息之前画分隔线，计数不含自己和纸鸢记录', () => {
+  const msgs = [
+    { seq: 1, kind: 'text', member_id: 'c' },
+    { seq: 2, kind: 'system', member_id: '' },
+    { seq: 3, kind: 'text', member_id: 'me' },
+    { seq: 4, kind: 'text', member_id: 'g' },
+    { seq: 5, kind: 'text', member_id: 'c' },
+  ]
+  assert.equal(firstUnread(msgs, 1, 'me'), 4)
+  assert.equal(unreadAfter(msgs, 4, 'me'), 2)
+  assert.equal(firstUnread(msgs, 5, 'me'), 0)
+  assert.equal(unreadAfter(msgs, 0, 'me'), 0)
+  assert.deepEqual(
+    mergeMessages([{ seq: 3 }, { seq: 1 }], [{ seq: 2 }, { seq: 3 }]).map((m) => m.seq),
+    [1, 2, 3],
+  )
+})
+
+test('读取时间与离线 @ 提示', () => {
+  assert.deepEqual(readState({ online: true, kind: 'guest' }), { kind: 'online' })
+  assert.deepEqual(readState({ online: false, last_read_at: '2026-12-04T08:00:00Z', kind: 'guest' }), { kind: 'read', at: '2026-12-04T08:00:00Z' })
+  assert.deepEqual(readState({ online: false, kind: 'guest' }), { kind: 'offline' })
+  const ms = [
+    { id: 'me', name: 'Miose', online: true, kind: 'owner' },
+    { id: 'g', name: 'ning-gpt', online: false, kind: 'guest' },
+    { id: 'c', name: 'claude', online: true, kind: 'session' },
+    { id: 'z', name: 'zhou', online: false, kind: 'guest', state: 'removed' },
+  ]
+  assert.deepEqual(
+    offlineMentions('@ning-gpt @claude @zhou @Miose', ms, 'c').map((m) => m.id),
+    ['g'],
+  )
+})
+
+test('日期分隔与连续发言分组', () => {
+  const now = new Date(2026, 11, 4, 16, 0).getTime()
+  assert.equal(dayLabel(new Date(2026, 11, 4, 9, 0).toISOString(), now), '')
+  assert.equal(dayLabel(new Date(2026, 10, 5, 9, 0).toISOString(), now), '11 月 5 日')
+  assert.equal(dayLabel(new Date(2025, 10, 5, 9, 0).toISOString(), now), '2025 年 11 月 5 日')
+  const a = { member_id: 'c', kind: 'text', created_at: new Date(2026, 11, 4, 9, 0).toISOString() }
+  assert.equal(sameRun(a, { ...a, created_at: new Date(2026, 11, 4, 9, 4).toISOString() }), true)
+  assert.equal(sameRun(a, { ...a, created_at: new Date(2026, 11, 4, 9, 6).toISOString() }), false)
+  assert.equal(sameRun(a, { ...a, member_id: 'g' }), false)
+})
+
+test('inviteText：有 url 时原样使用，没填对外地址时用当前地址 + path 替换占位', () => {
+  const text = 'AI 助手：运行 curl -s https://ks.example.com/s/kss_a/agent 读取接入说明，按说明参与。'
+  assert.equal(inviteText({ text, path: '/s/kss_a', url: 'https://ks.example.com/s/kss_a' }, 'http://127.0.0.1:7310'), text)
+  const ph = 'curl -s {{BASE}}/s/kss_a/agent\n用浏览器打开 {{BASE}}/s/kss_a/d'
+  assert.equal(inviteText({ text: ph, path: '/s/kss_a' }, 'http://127.0.0.1:7310'), 'curl -s http://127.0.0.1:7310/s/kss_a/agent\n用浏览器打开 http://127.0.0.1:7310/s/kss_a/d')
+})

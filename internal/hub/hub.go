@@ -289,6 +289,7 @@ type Hub struct {
 	pricingURL    string       // 可在测试里覆盖的 models.dev 价格源地址
 	pricingClient *http.Client // 可在测试里覆盖的 HTTP 客户端
 	updateBase    string       // 检查更新的下载源（R-544；空 = $KS_UPDATE_BASE 或 GitHub，测试可改）
+	discuss       discussHub   // 访客讨论的等待通道（R-556）
 }
 
 // New 创建 Hub。
@@ -550,6 +551,7 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
 	go h.relayWatch(ctx)        // 定向交接单超时自动失效兜底（R-426）
 	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）
+	go h.discussEndLoop(ctx)    // 讨论绑定的分享到期、撤回后结束讨论并通知参与会话（R-556）
 	srv := &http.Server{Addr: addr, Handler: h.slowRequests(h.Handler(web)), ReadHeaderTimeout: 10 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()

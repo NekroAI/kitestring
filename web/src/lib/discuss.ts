@@ -1,0 +1,207 @@
+// 访客讨论（R-556）的纯函数：头像匹配、@ 解析与补全、长度上限、名字校验、侧栏未读 / @ 计数、读取时间。
+// 和后端 internal/hub/discuss.go 的规则一致（名字 2～16 字只用中文、字母、数字、- 和 _；@ 取能匹配上的最长名字；正文上限 2000 字）。
+
+import { linkURL } from './share.ts'
+
+// MSG_MAX：消息正文字数上限（按字符数，和后端 utf8.RuneCountInString 一致）。
+export const MSG_MAX = 2000
+
+export const charCount = (s: string) => [...s.trim()].length
+export const overLimit = (s: string) => charCount(s) > MSG_MAX
+
+// longSummary：超长消息转成文件发送时，正文保留开头几行做摘要（全文在附件里）。
+export const SUMMARY_LINES = 3
+export const SUMMARY_MAX = 300
+export function longSummary(text: string, lines = SUMMARY_LINES): string {
+  const head = text
+    .trim()
+    .split('\n')
+    .filter((l) => l.trim())
+    .slice(0, lines)
+    .join('\n')
+  const cs = [...head]
+  return cs.length > SUMMARY_MAX ? cs.slice(0, SUMMARY_MAX).join('') + '…' : head
+}
+
+// ---------- 名字 ----------
+
+const NAME_CHAR = /[\p{Script=Han}A-Za-z0-9_-]/u
+const asciiNameChar = (c: string) => /^[A-Za-z0-9_-]$/.test(c)
+
+export type NameProblem = '' | 'empty' | 'length' | 'chars'
+// nameProblem：@ 名的问题。空 / 长度不在 2～16 / 含不允许的字符（空格、@、# 等）。
+export function nameProblem(raw: string): NameProblem {
+  const s = raw.trim().replace(/^@/, '')
+  if (!s) return 'empty'
+  const cs = [...s]
+  if (cs.some((c) => !NAME_CHAR.test(c))) return 'chars'
+  if (cs.length < 2 || cs.length > 16) return 'length'
+  return ''
+}
+export const validName = (s: string) => nameProblem(s) === ''
+
+// ---------- 头像 ----------
+
+export type Family = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'other'
+// modelFamily：按模型名前缀认出厂商，认不出的归「other」（兜底图标）；没报模型时按会话工具认，都没有返回 null（人，用名字首字）。
+export function modelFamily(model?: string | null, tool?: string | null): Family | null {
+  const m = (model ?? '').trim().toLowerCase()
+  if (m) {
+    if (m.startsWith('claude') || m.startsWith('anthropic')) return 'claude'
+    if (/^(gpt|chatgpt|codex|openai|o\d)/.test(m)) return 'openai'
+    if (m.startsWith('gemini') || m.startsWith('google')) return 'gemini'
+    if (m.startsWith('deepseek')) return 'deepseek'
+    return 'other'
+  }
+  switch ((tool ?? '').toLowerCase()) {
+    case 'claude':
+      return 'claude'
+    case 'codex':
+      return 'openai'
+    case 'agy':
+      return 'gemini'
+    case 'dsh':
+      return 'deepseek'
+  }
+  return null
+}
+
+// initial：名字首字（人的头像）。
+export const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? '?'
+
+// ---------- @ ----------
+
+export type Named = { id: string; name: string }
+export type Segment = { text: string; id?: string }
+
+// segments：把正文切成普通文字和 @ 标记。每个 @ 后取能匹配上的最长名字（不分大小写）；
+// 名字后面紧跟的若还是字母、数字、- _，说明是另一个更长的名字，不算。名字后可以紧跟中文。
+export function segments(text: string, members: Named[]): Segment[] {
+  const cands = members.filter((m) => m.name).map((m) => ({ low: m.name.toLowerCase(), id: m.id })).sort((a, b) => b.low.length - a.low.length)
+  const low = text.toLowerCase()
+  const out: Segment[] = []
+  let plain = 0
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '@') continue
+    const rest = low.slice(i + 1)
+    const hit = cands.find((c) => rest.startsWith(c.low) && !asciiNameChar(rest.charAt(c.low.length)))
+    if (!hit) continue
+    if (i > plain) out.push({ text: text.slice(plain, i) })
+    const end = i + 1 + hit.low.length
+    out.push({ text: text.slice(i, end), id: hit.id })
+    plain = end
+    i = end - 1
+  }
+  if (plain < text.length) out.push({ text: text.slice(plain) })
+  return out
+}
+
+// mentioned：正文 @ 到的参与者 ID（去重，按出现顺序）。
+export function mentioned(text: string, members: Named[]): string[] {
+  const out: string[] = []
+  for (const s of segments(text, members)) if (s.id && !out.includes(s.id)) out.push(s.id)
+  return out
+}
+
+// mentionQuery：光标前正在输入的 @ 名（@ 后到光标只有名字字符）；@ 前面是字母数字（像邮箱）时不算。
+export function mentionQuery(text: string, caret: number): { start: number; query: string } | null {
+  let i = caret - 1
+  while (i >= 0 && text[i] !== '@') {
+    if (!NAME_CHAR.test(text[i])) return null
+    i--
+  }
+  if (i < 0) return null
+  if (i > 0 && asciiNameChar(text[i - 1])) return null
+  const query = text.slice(i + 1, caret)
+  if ([...query].length > 16) return null
+  return { start: i, query }
+}
+
+// filterMentions：补全候选。前缀匹配在前，包含在后；不分大小写。
+export function filterMentions<T extends Named>(list: T[], query: string): T[] {
+  const q = query.toLowerCase()
+  const pre = list.filter((m) => m.name && m.name.toLowerCase().startsWith(q))
+  const mid = list.filter((m) => m.name && !m.name.toLowerCase().startsWith(q) && m.name.toLowerCase().includes(q))
+  return [...pre, ...mid]
+}
+
+// applyMention：把 start..caret 的「@查询」换成「@名字 」，返回新正文和光标位置。
+export function applyMention(text: string, start: number, caret: number, name: string): { text: string; caret: number } {
+  const ins = `@${name} `
+  const after = text.slice(caret).replace(/^ /, '')
+  return { text: text.slice(0, start) + ins + after, caret: start + ins.length }
+}
+
+// ---------- 侧栏计数 ----------
+
+export type DiscussMark = { unread: number; mention_count: number; paused: boolean; status: string }
+// sideMark：侧栏一行的标记——有人 @ 你：朱砂 @；只是新消息：灰色数字；暂停另画暂停图标。
+export function sideMark(d: DiscussMark): { mention: boolean; unread: number; paused: boolean } {
+  return { mention: d.mention_count > 0, unread: d.mention_count > 0 ? 0 : d.unread, paused: d.status === 'active' && d.paused }
+}
+// anyMention：任意讨论有未读的 @ 你（手机「更多」胶囊的小点变朱砂）。
+export const anyMention = (list: DiscussMark[]) => list.some((d) => d.mention_count > 0)
+export const mentionTotal = (list: DiscussMark[]) => list.reduce((n, d) => n + d.mention_count, 0)
+
+// ---------- 读取时间 ----------
+
+export const ONLINE_MS = 2 * 60_000
+export type ReadState = { kind: 'online' } | { kind: 'read'; at: string } | { kind: 'offline' }
+// readState：参与者最近一次读取。会话按会话状态算在线；访客 2 分钟内读取过算在线（后端给 online）。
+// 不在线时有读取记录写「x 前读取」，从没读过写「离线」。
+export function readState(m: { online: boolean; last_read_at?: string | null; kind: string }): ReadState {
+  if (m.online) return { kind: 'online' }
+  if (m.last_read_at) return { kind: 'read', at: m.last_read_at }
+  return { kind: 'offline' }
+}
+
+// offlineMentions：正文 @ 到、但不在线的参与者（不含自己、你本人）：发送前提示「对方下次读取时收到」。
+export function offlineMentions<T extends Named & { online: boolean; kind: string; state?: string }>(text: string, members: T[], me: string): T[] {
+  const ids = mentioned(text, members)
+  return members.filter((m) => ids.includes(m.id) && m.id !== me && m.kind !== 'owner' && m.state !== 'removed' && !m.online)
+}
+
+// ---------- 消息流 ----------
+
+// firstUnread：第一条别人发的、序号大于已读的文字消息（未读分隔线画在它前面）；没有返回 0。
+export function firstUnread(msgs: { seq: number; kind: string; member_id?: string }[], readSeq: number, me: string): number {
+  return msgs.find((m) => m.seq > readSeq && m.kind === 'text' && m.member_id !== me)?.seq ?? 0
+}
+export function unreadAfter(msgs: { seq: number; kind: string; member_id?: string }[], from: number, me: string): number {
+  return from ? msgs.filter((m) => m.seq >= from && m.kind === 'text' && m.member_id !== me).length : 0
+}
+
+// mergeMessages：按序号合并、去重、排序（实时补拉、往前翻页都走它）。
+export function mergeMessages<T extends { seq: number }>(a: T[], b: T[]): T[] {
+  const m = new Map<number, T>()
+  for (const x of a) m.set(x.seq, x)
+  for (const x of b) m.set(x.seq, x)
+  return [...m.values()].sort((x, y) => x.seq - y.seq)
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+// clock：气泡里的时间「14:05」。
+export const clock = (iso: string) => {
+  const d = new Date(iso)
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+// dayKey / sameDay：按本地日期分组画日期分隔。
+export const dayKey = (iso: string) => new Date(iso).toDateString()
+// dayLabel：日期分隔的文字；今天返回空串（界面写「今天」），今年「11 月 5 日」，跨年「2025 年 11 月 5 日」。
+export function dayLabel(iso: string, now = Date.now()): string {
+  const d = new Date(iso)
+  const n = new Date(now)
+  if (d.toDateString() === n.toDateString()) return ''
+  const md = `${d.getMonth() + 1} 月 ${d.getDate()} 日`
+  return d.getFullYear() === n.getFullYear() ? md : `${d.getFullYear()} 年 ${md}`
+}
+
+// sameRun：同一个人 5 分钟内连续发的文字消息并成一组，头像和名字只画一次。
+export function sameRun(a: { member_id?: string; kind: string; created_at: string }, b: { member_id?: string; kind: string; created_at: string }): boolean {
+  return a.kind === 'text' && b.kind === 'text' && !!a.member_id && a.member_id === b.member_id && dayKey(a.created_at) === dayKey(b.created_at) && new Date(b.created_at).getTime() - new Date(a.created_at).getTime() < 5 * 60_000
+}
+
+// inviteText：邀请文字里的访客链接。填了对外地址时接口直接给 url、text 已是完整文字；没填时 text 里是 {{BASE}}<path> 占位，
+// 和分享页一样按 linkURL（url，没有时当前地址 + path）换成完整链接。
+export const inviteText = (x: { text: string; path: string; url?: string }, origin: string = location.origin) =>
+  x.text.split('{{BASE}}' + x.path).join(linkURL(x, origin))

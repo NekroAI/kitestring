@@ -94,6 +94,9 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestHookRule {
 		return "新增或修改唤醒规则的申请"
 	}
+	if d.RequestKind == store.RequestDiscuss {
+		return "分享申请"
+	}
 	return "这个请求"
 }
 

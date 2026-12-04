@@ -72,15 +72,27 @@ func (h *Hub) filePath(id string) string { return filepath.Join(h.filesDir, id) 
 // handleUpload 接收 multipart 字段 file，返回 FileRef。
 func (h *Hub) handleUpload(uploader func(*http.Request) string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		ref, ok := h.saveUpload(w, r, uploader(r))
+		if !ok {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(ref)
+	}
+}
+
+// saveUpload 收下 multipart 字段 file 存为附件；失败时已写好错误响应，返回 false。
+func (h *Hub) saveUpload(w http.ResponseWriter, r *http.Request, who string) (store.FileRef, bool) {
+	{
 		// 先查目录再收文件（R-353）：外置硬盘没挂上时直接拒收，不往系统盘写
 		if err := h.checkFiles(); err != nil {
 			writeErr(w, http.StatusServiceUnavailable, "无法上传："+err.Error())
-			return
+			return store.FileRef{}, false
 		}
 		set, err := h.Settings(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.FileRef{}, false
 		}
 		maxImage, maxVideo, maxFile := set.Upload.bytes()
 		r.Body = http.MaxBytesReader(w, r.Body, max(maxImage, maxVideo, maxFile)+1<<20)
@@ -89,16 +101,16 @@ func (h *Hub) handleUpload(uploader func(*http.Request) string) http.HandlerFunc
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
 				writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("文件太大：图片不能超过 %d MB、录屏 %d MB、其它文件 %d MB（可在设置里调整）", maxImage>>20, maxVideo>>20, maxFile>>20))
-				return
+				return store.FileRef{}, false
 			}
 			writeErr(w, http.StatusBadRequest, "没有收到文件")
-			return
+			return store.FileRef{}, false
 		}
 		defer f.Close()
 		tmp, err := os.CreateTemp(h.filesDir, "upload-*")
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.FileRef{}, false
 		}
 		defer os.Remove(tmp.Name())
 		sum := sha256.New()
@@ -110,7 +122,7 @@ func (h *Hub) handleUpload(uploader func(*http.Request) string) http.HandlerFunc
 		tmp.Close()
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, "读取文件失败")
-			return
+			return store.FileRef{}, false
 		}
 		limit, what := maxFile, "文件"
 		switch {
@@ -122,7 +134,7 @@ func (h *Hub) handleUpload(uploader func(*http.Request) string) http.HandlerFunc
 		if size > limit {
 			msg := fmt.Sprintf("%s不能超过 %d MB（可在设置里调整）", what, limit>>20)
 			writeErr(w, http.StatusRequestEntityTooLarge, msg)
-			return
+			return store.FileRef{}, false
 		}
 		name := filepath.Base(hdr.Filename)
 		if name == "." || name == "/" || name == "" {
@@ -131,17 +143,16 @@ func (h *Hub) handleUpload(uploader func(*http.Request) string) http.HandlerFunc
 				name = strings.SplitN(typ, "/", 2)[0] + ext
 			}
 		}
-		ref, err := h.store.CreateFile(r.Context(), name, typ, hex.EncodeToString(sum.Sum(nil)), size, uploader(r))
+		ref, err := h.store.CreateFile(r.Context(), name, typ, hex.EncodeToString(sum.Sum(nil)), size, who)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.FileRef{}, false
 		}
 		if err := os.Rename(tmp.Name(), h.filePath(ref.ID)); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
+			return store.FileRef{}, false
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(ref)
+		return ref, true
 	}
 }
 

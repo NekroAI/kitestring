@@ -160,7 +160,7 @@ func (h *Hub) lanePush(w store.LaneWrite) {
 
 func (b *broker) publishLane(p LanePush) {
 	data, _ := json.Marshal(p)
-	b.send(func(int64) string { return fmt.Sprintf("event: lane\ndata: %s\n\n", data) })
+	b.send("lane", func(int64) string { return string(data) })
 }
 
 // laneMaintenance：启动时和之后每小时把 30 天前的分钟压成小时级，丢掉一天还没结束的工具调用。

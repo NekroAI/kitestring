@@ -27,6 +27,8 @@ const (
 	EventAwaySettled = "away_settled"
 	// EventShareGuest：访客在分享页上留言、上传文件（R-365）。跟随「新决策」的订阅，不单独设开关。
 	EventShareGuest = "share_guest"
+	// EventDiscussMention：有人在讨论里 @ 你（R-556）。只推送、不进待处理；跟随「新决策」的订阅，不单独设开关。
+	EventDiscussMention = "discuss_mention"
 )
 
 // AllEvents 是可配置的通知事件，用于设置页展示。
@@ -46,7 +48,7 @@ type Message struct {
 
 // Wants 判断配置是否订阅了该事件。
 func Wants(cfg store.NotifyConfig, event string) bool {
-	if event == EventNeedDevs || event == EventAwaySettled || event == EventShareGuest {
+	if event == EventNeedDevs || event == EventAwaySettled || event == EventShareGuest || event == EventDiscussMention {
 		event = EventDecisionRaised
 	}
 	events := cfg.Events

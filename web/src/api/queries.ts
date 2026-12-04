@@ -2,6 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type Quer
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { CatNames } from '../lib/assets'
 import { applyListDelta, cmpDecision, cmpRequirement, createDeltaSync, type DeltaSyncController } from '../lib/deltaSync'
+import { LiveLink, LiveRefused, POLL_WAIT, type LiveEvent } from '../lib/live'
 import { flushDelay } from '../lib/liveGate'
 import { api, unwrap, type Plan, type Requirement, type Schemas, type Session } from './client'
 import type { paths } from './schema'
@@ -794,14 +795,16 @@ const decDerivedKeys: readonly (readonly string[])[] = [...commsOnlyKeys, ['deci
 // 主题 → 需要失效的查询前缀（全量需求 / 决策列表由增量同步器处理，避免整份重拉）。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
   sessions: [['sessions'], ['scopes']],
-  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes'], ['hooks']],
+  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes'], ['hooks'], ['discussions']],
   comms: [...commsOnlyKeys, ['scopes']],
   grants: [['grants'], ['morning']],
   morning: [['morning']],
   away: [['away'], ['morning'], ['grants']],
   requirements: [...reqDerivedKeys, ['plans'], ['morning'], ['session-turns'], ['shares'], ['activity'], ['scopes']],
   plans: [['plans'], ['shares'], ['activity']],
-  shares: [['shares']],
+  shares: [['shares'], ['discussions']],
+  // 访客讨论（R-556）：有人发言、参与者变化、暂停 / 恢复
+  discussions: [['discussions']],
   secrets: [['secrets']],
   devices: [['devices'], ['sessions']],
   projects: [['projects'], ['sessions'], ...reqDerivedKeys, ['plans'], ['morning'], ['session-turns'], ['activity'], ['scopes']],
@@ -916,53 +919,87 @@ export const useConnected = () =>
     () => liveOn,
   )
 
+// 实时推送被反向代理缓冲、已改用长轮询（R-556）：只在设置页「访问地址」的实时推送一行标明，界面别处不提示。
+let streamBuffered = false
+const bufferedSubs = new Set<() => void>()
+export const useStreamBuffered = () =>
+  useSyncExternalStore(
+    (f) => {
+      bufferedSubs.add(f)
+      return () => bufferedSubs.delete(f)
+    },
+    () => streamBuffered,
+  )
+
+type StreamPoll = { hello?: boolean; boot: string; rev: number; now: number; events: LiveEvent[] }
+async function getPoll(url: string, signal: AbortSignal): Promise<StreamPoll> {
+  const res = await fetch(url, { signal, cache: 'no-store' })
+  if (!res.ok) throw res.status >= 400 && res.status < 500 ? new LiveRefused(String(res.status)) : new Error(String(res.status))
+  return (await res.json()) as StreamPoll
+}
+
 // useLiveUpdates 订阅 /api/stream，收到 changed 事件时让对应查询失效；断线自动重连。
 // 浏览器在切后台、换网络后常常留着一条“看似打开、其实已断”的连接，不报错也不重连（R-65）：
 // 心跳超时、回到前台、网络恢复时都主动重连，并在重连后补拉全部数据。
+// 事件流被反向代理缓冲（3 秒收不到 hello）时改用 /api/stream/poll 长轮询，消息走同一套处理（R-556，lib/live.ts）。
 export function useLiveUpdates(enabled: boolean) {
   const qc = useQueryClient()
   const [connected, setConnected] = useState(true)
   useEffect(() => {
     if (!enabled) return
-    let es: EventSource | null = null
-    let timer: number | undefined
-    let stopped = false
     let everConnected = false
     let lastSeen = Date.now()
     const seen = () => {
       lastSeen = Date.now()
     }
+    // 长轮询的游标：握手给出，之后每次换成响应里的 rev
+    let cursor = { rev: 0, boot: '' }
 
-    const reconnect = () => {
-      if (stopped) return
-      es?.close()
-      es = null
-      if (timer) window.clearTimeout(timer)
-      timer = undefined
-      connect()
+    const handlers: Record<string, (data: string) => void> = {
+      ping: (data) => syncClock(data),
+      session: (data) => {
+        try {
+          const p = JSON.parse(data) as { rev: number; session: RawSession }
+          applySessionPatch(qc, p.rev, p.session)
+        } catch {
+          void qc.invalidateQueries({ queryKey: qk.sessions })
+        }
+      },
+      lane: (data) => {
+        try {
+          laneSink.push(JSON.parse(data))
+        } catch {
+          laneSink.resync()
+        }
+      },
+      changed: (data) => {
+        let raw = data
+        try {
+          raw = JSON.parse(raw) as string
+        } catch {
+          // 非 JSON 字符串时按原文处理
+        }
+        queueTopics(qc, String(raw).split(',').map((s) => s.trim()).filter(Boolean))
+      },
     }
-    // 回到前台 / 网络恢复：连接可能早就断了，静默太久就直接重连（重连后会补拉）
-    const onWake = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastSeen > 20_000) reconnect()
-    }
-    const watchdog = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && Date.now() - lastSeen > SILENT_MS) reconnect()
-    }, 10_000)
-    document.addEventListener('visibilitychange', onWake)
-    window.addEventListener('online', reconnect)
-    window.addEventListener('pageshow', onWake)
 
-    const connect = () => {
-      if (stopped) return
-      seen()
-      es = new EventSource('/api/stream')
-      es.addEventListener('ping', (ev) => {
+    const link = new LiveLink({
+      sse: '/api/stream',
+      events: Object.keys(handlers),
+      handshake: async (signal) => {
+        const r = await getPoll('/api/stream/poll', signal)
+        cursor = { rev: r.rev, boot: r.boot }
+        return JSON.stringify({ now: r.now })
+      },
+      poll: async (signal) => {
+        const r = await getPoll(`/api/stream/poll?after=${cursor.rev}&boot=${encodeURIComponent(cursor.boot)}&wait=${POLL_WAIT}`, signal)
+        cursor = { rev: r.rev, boot: r.boot }
+        // 响应里的服务端时间按心跳处理：对齐时钟、刷新看门狗
+        return { events: [...r.events, { event: 'ping', data: JSON.stringify({ now: r.now }) }] }
+      },
+      onHello: (data) => {
         seen()
-        syncClock((ev as MessageEvent<string>).data)
-      })
-      es.addEventListener('hello', (ev) => {
-        seen()
-        syncClock((ev as MessageEvent<string>).data)
+        syncClock(data)
         setConnected(true)
         setLive(true)
         // 重连后补齐断线期间错过的变化：清掉断线前攒的增量主题，直接全量重拉（R-536）。
@@ -976,54 +1013,46 @@ export function useLiveUpdates(enabled: boolean) {
           laneSink.resync()
         }
         everConnected = true
-      })
-      es.addEventListener('session', (ev) => {
+      },
+      onEvent: (event, data) => {
         seen()
-        try {
-          const p = JSON.parse((ev as MessageEvent<string>).data) as { rev: number; session: RawSession }
-          applySessionPatch(qc, p.rev, p.session)
-        } catch {
-          void qc.invalidateQueries({ queryKey: qk.sessions })
-        }
-      })
-      es.addEventListener('lane', (ev) => {
-        seen()
-        try {
-          laneSink.push(JSON.parse((ev as MessageEvent<string>).data))
-        } catch {
-          laneSink.resync()
-        }
-      })
-      es.addEventListener('changed', (ev) => {
-        seen()
-        let raw = (ev as MessageEvent<string>).data
-        try {
-          raw = JSON.parse(raw) as string
-        } catch {
-          // 非 JSON 字符串时按原文处理
-        }
-        queueTopics(qc, String(raw).split(',').map((s) => s.trim()).filter(Boolean))
-      })
-      es.onerror = () => {
+        handlers[event]?.(data)
+      },
+      onDown: (refused) => {
         setConnected(false)
         setLive(false)
-        if (es && es.readyState === EventSource.CLOSED) {
-          // 服务端拒绝（例如登录失效）时浏览器不会自动重连：检查登录状态后手动重连。
-          es = null
-          void qc.invalidateQueries({ queryKey: qk.auth })
-          timer = window.setTimeout(connect, 3000)
-        }
-      }
+        // 服务端拒绝（例如登录失效）：检查登录状态，连接层 3 秒后重连。
+        if (refused) void qc.invalidateQueries({ queryKey: qk.auth })
+      },
+      onBuffered: () => {
+        streamBuffered = true
+        bufferedSubs.forEach((f) => f())
+      },
+    })
+    // 本页已改用过长轮询就直接用它，不再试 SSE（页面重新加载时再试）
+    if (streamBuffered) link.mode = 'poll'
+
+    const reconnect = () => {
+      seen()
+      link.reconnect()
     }
-    connect()
+    // 回到前台 / 网络恢复：连接可能早就断了，静默太久就直接重连（重连后会补拉）
+    const onWake = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSeen > 20_000) reconnect()
+    }
+    const watchdog = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSeen > SILENT_MS) reconnect()
+    }, 10_000)
+    document.addEventListener('visibilitychange', onWake)
+    window.addEventListener('online', reconnect)
+    window.addEventListener('pageshow', onWake)
+    link.start()
     return () => {
-      stopped = true
-      if (timer) window.clearTimeout(timer)
+      link.stop()
       window.clearInterval(watchdog)
       document.removeEventListener('visibilitychange', onWake)
       window.removeEventListener('online', reconnect)
       window.removeEventListener('pageshow', onWake)
-      es?.close()
     }
   }, [enabled, qc])
   return connected

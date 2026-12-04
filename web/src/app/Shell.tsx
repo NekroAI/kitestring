@@ -30,6 +30,7 @@ import { MobileScopeTrigger, Num, openScopePanel, ScopePanel, ScopeTitle } from 
 import { countByProject, outsideCount } from '../lib/scope'
 import { Card, Empty } from '../ui/base'
 import { globalNav, navCount, scopedNav, ShellCtx, type Counts } from './shellNav'
+import { SideChannels, useMentionDot } from './discuss/side'
 
 // 页面切换不做进出场动画：路由直接切换，避免闪烁与白屏。
 
@@ -175,6 +176,8 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
             </Tip>
           )
         })}
+        {/* 进行中的讨论（R-556）：排在当前空间的菜单下面，细线隔开 */}
+        <SideChannels collapsed={c} itemCls={itemCls} />
       </nav>
 
       {/* 底部区域（R-538）：固定在侧栏底部，包含「全局」三格与最底一行（主题切换 + 收起按钮） */}
@@ -287,6 +290,7 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
   const all = scopedNav(sc)
   const main = all.filter((n) => n.mobile)
   const rest = all.filter((n) => !n.mobile)
+  const mention = useMentionDot() // 讨论里有人 @ 你：「更多」的小点变朱砂（R-556）
   const moreTip = rest
     .map((n) => navCount(n.page, counts).tip)
     .filter(Boolean)
@@ -296,7 +300,7 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
       const k = navCount(n.page, counts)
       return { key: n.page, to: n.page === 'comms' ? sc.to('comms', commsSearch) : sc.to(n.page), label: n.label, icon: n.icon, active: sc.section === n.page, n: k.tone === 'seal' ? k.n : 0, dot: k.tone === 'wait' && k.n > 0, tip: k.tip }
     }),
-    { key: 'more', to: sc.to('more'), label: t.nav.more, icon: MoreHorizontal, active: sc.section === 'more' || sc.section === null || rest.some((n) => n.page === sc.section), n: 0, dot: !!moreTip, tip: moreTip || undefined },
+    { key: 'more', to: sc.to('more'), label: t.nav.more, icon: MoreHorizontal, active: sc.section === 'more' || sc.section === 'discuss' || sc.section === null || rest.some((n) => n.page === sc.section), n: 0, dot: !!moreTip || mention, tip: [mention ? t.discuss.mentionTip : '', moreTip].filter(Boolean).join(t.common.sep) || undefined },
   ]
   const at = cells.findIndex((c) => c.active)
   const switchTab = useSwitchTab()
@@ -346,7 +350,7 @@ function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }
                     <Count n={c.n} />
                   </span>
                 )}
-                {c.dot && <span className="absolute -top-0.5 -right-1 size-[7px] rounded-full bg-wait ring-2 ring-surface" />}
+                {c.dot && <span className={cx('absolute -top-0.5 -right-1 size-[7px] rounded-full ring-2 ring-surface', c.key === 'more' && mention ? 'bg-reply' : 'bg-wait')} />}
               </span>
               {c.label}
             </Link>
@@ -491,7 +495,7 @@ function ShellBody() {
     document.title = total ? `(${total}) ${t.app.fullName}` : t.app.fullName
   }, [total])
   const home = sc.section === ''
-  const full = home || sc.section === 'assets' || sc.section === 'comms' || sc.section === 'link'
+  const full = home || sc.section === 'assets' || sc.section === 'comms' || sc.section === 'link' || sc.section === 'discuss'
 
   const info = useMemo(() => ({ counts, byProject, total, outside, connected, version }), [counts.todo, counts.unsent, counts.guests, counts.assets, byProject, total, outside, connected, version]) // eslint-disable-line react-hooks/exhaustive-deps
 

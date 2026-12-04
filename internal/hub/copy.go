@@ -237,6 +237,7 @@ const (
 	shareLinkRevoked    = "这条链接已撤回"
 	shareRevokedText    = "分享已撤回"
 	shareExpiredText    = "分享已到期"
+	shareExpiryPast     = "到期时间已过，改选以后的时间"
 	sharePasswordNeeded = "请输入访问密码"
 	sharePasswordWrong  = "访问密码错误"
 	shareNotIncluded    = "不在这个分享里"
@@ -347,7 +348,7 @@ func copyTexts() map[string]string {
 		"userStatusZhRelease": userStatusZh(store.ReqDraft, store.ReqReady), "userStatusZhOther": userStatusZh(store.ReqReady, store.ReqBlocked),
 		"holdHard": holdHard("验收只由用户决策"), "holdScope": holdScope("高风险", false, "中风险"), "holdScopeUnmarked": holdScope("", true, "低风险"),
 		"holdEnded": holdEnded("G-3"), "handoffHow": handoffHow("甲", false), "handoffHowHanded": handoffHow("甲", true),
-		"shareLinkInvalid": shareLinkInvalid, "shareLinkRevoked": shareLinkRevoked, "shareRevokedText": shareRevokedText, "shareExpiredText": shareExpiredText,
+		"shareLinkInvalid": shareLinkInvalid, "shareLinkRevoked": shareLinkRevoked, "shareRevokedText": shareRevokedText, "shareExpiredText": shareExpiredText, "shareExpiryPast": shareExpiryPast,
 		"sharePasswordNeeded": sharePasswordNeeded, "sharePasswordWrong": sharePasswordWrong, "shareNotIncluded": shareNotIncluded, "shareReadOnly": shareReadOnly, "sharePasswordLocked": sharePasswordLocked(15),
 		"ogPromoTitle": ogPromoTitle, "ogPromoDesc": ogPromoDesc, "ogSiteName": ogSiteName,
 		"ogShareDesc": ogShareDesc(5, 2, "11-06 10:30"), "ogShareDesc0": ogShareDesc(0, 0, ""),
@@ -359,6 +360,7 @@ func copyTexts() map[string]string {
 		out[k] = v
 	}
 	hookCopyTexts(out)
+	discussCopyTexts(out)
 	return out
 }
 

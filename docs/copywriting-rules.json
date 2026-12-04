@@ -86,6 +86,8 @@
     "hook": ["待批准", "接收中", "已暂停", "已撤销"],
     "hookEvent": ["待查看", "已查看", "已忽略"],
     "hookRule": ["已批准", "待批准", "已拒绝"],
+    "discussion": ["待批准", "进行中", "已结束"],
+    "discussMember": ["未加入", "已加入", "已移出", "已撤回"],
     "accel": ["正在使用加速线路", "已切回主线路", "检测中", "只走主线路", "未知"]
   },
   "statusKeys": {
@@ -106,6 +108,8 @@
     "link.rules.approved": ["hookRule"],
     "link.rules.pending": ["hookRule"],
     "link.rules.rejected": ["hookRule"],
+    "discuss.status.*": ["discussion"],
+    "discuss.memberState.*": ["discussMember"],
     "settings.account.accel.status.*": ["accel"]
   },
   "buttons": [
@@ -128,6 +132,8 @@
     "share.inbox.placeAsset", "share.inbox.takeVersion", "share.inbox.takeAttach", "share.inbox.asRework", "share.inbox.asNote", "guest.upload", "guest.download",
     "usage.pricingBtn", "usage.resetFilters", "usage.dim.showMore", "usage.pricing.syncNow", "usage.pricing.edit", "usage.pricing.fill", "usage.pricing.restore", "usage.pricing.addModel",
     "comms.detail.copyBody", "comms.detail.rawShow", "comms.detail.rawHide", "comms.relay.copyResume",
+    "discuss.resume", "discuss.send", "discuss.longKeep", "discuss.longSend", "discuss.loadOlder", "discuss.copyInvite", "discuss.revoke", "discuss.remove", "discuss.restore", "discuss.addMember", "discuss.addGuest", "discuss.manageShare", "discuss.end", "discuss.endOk", "discuss.reopen", "discuss.relink",
+    "discuss.card.open", "discuss.ask.addContent", "discuss.ask.doneContent", "discuss.ask.addGuest", "discuss.ask.reject", "discuss.ask.approve", "discuss.guestPage.join", "discuss.guestPage.copyForAi",
     "link.clear", "link.ev.ignore", "link.ev.markViewed", "link.ev.unignore", "link.more", "link.revoke", "link.rotate", "link.rules.add", "link.rules.edit", "link.rules.save", "link.viewDecision", "link.rotateOk", "link.revokeOk",
     "settings.devices.route.toggle"
   ],
@@ -142,6 +148,7 @@
     { "key": "asset.compareSlider", "rules": ["spacing"], "reason": "同上：版本号 v2 连写" },
     { "key": "share.capTo", "rules": ["spacing"], "reason": "同上：版本号 v2 连写（R-365 素材只给到这一版）" },
     { "key": "share.inbox.onAsset", "rules": ["spacing"], "reason": "同上：版本号 v2 连写（R-365 访客留言针对的素材版本）" },
-    { "key": "guest.onAsset", "rules": ["spacing"], "reason": "同上：版本号 v2 连写（R-365 访客页留言针对的版本）" }
+    { "key": "guest.onAsset", "rules": ["spacing"], "reason": "同上：版本号 v2 连写（R-365 访客页留言针对的版本）" },
+    { "key": "discuss.guestPage.copyForAi", "rules": ["button"], "reason": "「复制给你的 AI」是用户在 D-9021 定的按钮名（R-556），给访客页上不能执行命令的网页 AI 用；缩短会失去「你的」这层指向" }
   ]
 }
