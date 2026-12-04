@@ -43,8 +43,46 @@ const (
 
 // discussHub 是等待新消息的通道：每个讨论一个 channel，有新消息或状态变化时关掉换新的，等待方随之返回。
 type discussHub struct {
-	mu sync.Mutex
-	ch map[string]chan struct{}
+	mu   sync.Mutex
+	ch   map[string]chan struct{}
+	back map[string]time.Time // 参与者重新接回的时间：补读（非 for=me 的读取），或隔了 discussResumeGap 以上重新开始等待；空闲从这里重新算（R-587）
+	wait map[string]time.Time // 参与者上一次 for=me 等待请求的时间
+}
+
+// discussResumeGap：两次等待请求相隔超过它，算中断后重新接回（R-587）。只在内存里，Hub 重启后第一次等待也算重新接回。
+const discussResumeGap = 2 * time.Minute
+
+// waiting 记下参与者 member 发起了一次 for=me 等待；距上一次超过 discussResumeGap（或从没等过）就算重新接回。
+func (d *discussHub) waiting(member string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.wait == nil {
+		d.wait = map[string]time.Time{}
+	}
+	if d.back == nil {
+		d.back = map[string]time.Time{}
+	}
+	now := time.Now()
+	if prev, ok := d.wait[member]; !ok || now.Sub(prev) > discussResumeGap {
+		d.back[member] = now
+	}
+	d.wait[member] = now
+}
+
+// readBack 记下参与者 member 刚补读过讨论。
+func (d *discussHub) readBack(member string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.back == nil {
+		d.back = map[string]time.Time{}
+	}
+	d.back[member] = time.Now()
+}
+
+func (d *discussHub) lastBack(member string) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.back[member]
 }
 
 func (d *discussHub) waitCh(id string) <-chan struct{} {
@@ -522,6 +560,13 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 		defer t.Stop()
 		deadline = t.C
 	}
+	if in.me != nil {
+		if in.forMe {
+			h.discuss.waiting(in.me.ID)
+		} else {
+			h.discuss.readBack(in.me.ID)
+		}
+	}
 	for {
 		ch := h.discuss.waitCh(id) // 先取通道再查库：查完到开始等之间来的消息也能唤醒
 		d, err := h.store.GetDiscussion(ctx, id)
@@ -549,6 +594,9 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 				since = *in.me.JoinedAt
 			}
 			last, err := h.store.DiscussLastActivity(ctx, id, in.me.ID, since)
+			if b := h.discuss.lastBack(in.me.ID); b.After(last) {
+				last = b // 隔了很久被叫回来（补读或重新开始等待）：空闲从接回时算起，不会一等就空闲（R-587）
+			}
 			if err == nil && d.IdleMinutes > 0 && time.Since(last) >= time.Duration(d.IdleMinutes)*time.Minute {
 				res.msgs, res.idle = msgs, true
 				return res, nil
