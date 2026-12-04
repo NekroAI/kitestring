@@ -64,6 +64,7 @@ func Run(ctx context.Context, clientName string) error {
 	t.registerReview(s)
 	t.registerCommits(s)
 	t.registerAssets(s)
+	t.registerHooks(s)
 	return s.Run(ctx, &mcp.StdioTransport{})
 }
 

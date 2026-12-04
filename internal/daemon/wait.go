@@ -388,7 +388,7 @@ func (d *Daemon) handleWaitCheck(w http.ResponseWriter, r *http.Request) {
 		tp = info.transcript
 	}
 	d.mu.Unlock()
-	body, _ := json.Marshal(map[string]any{"text": latestReply(tp), "after_timeout": after})
+	body, _ := json.Marshal(map[string]any{"text": latestReply(tp), "after_timeout": after, "wait_on": q.Get("on")})
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(d.cfg.HubURL, "/")+"/api/agent/sessions/"+url.PathEscape(key)+"/wait-check", bytes.NewReader(body))
@@ -405,6 +405,19 @@ func (d *Daemon) handleWaitCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && strings.Contains(q.Get("on"), protocol.OnHookPrefix) {
+			var herr struct {
+				Detail string `json:"detail"`
+				Title  string `json:"title"`
+			}
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+			msg := strings.TrimSpace(string(raw))
+			if json.Unmarshal(raw, &herr) == nil && herr.Detail != "" {
+				msg = herr.Detail
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+			return
+		}
 		_, _ = w.Write([]byte("{}"))
 		return
 	}
