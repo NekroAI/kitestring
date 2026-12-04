@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/timefmt"
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/NekroAI/kitestring/internal/store"
@@ -123,7 +124,7 @@ func expiryText(days int, at *time.Time) string {
 	case days == secretKeepExpiry && at == nil:
 		return "长期"
 	case days == secretKeepExpiry:
-		return "至 " + at.Local().Format("01-02 15:04")
+		return "至 " + timefmt.Abs(*at)
 	case days == 0:
 		return "长期"
 	}

@@ -6,6 +6,7 @@ import { useProjects } from '../api/queries'
 import { t } from '../i18n'
 import { roleName } from '../i18n/roles'
 import { arrangeNeedsReason } from '../lib/arrange'
+import { formatAbs } from '../lib/util'
 import { Button, Segmented, Textarea, Tip } from '../ui/base'
 import { Modal } from '../ui/overlay'
 import { Linkify } from '../ui/refmark'
@@ -21,9 +22,7 @@ import { PendingCover, schedule } from './verdict'
 const arrangeKey = (a: Arrangement) => `arrange:${a.code}`
 
 export function fmtArrangeAt(s: string) {
-  const d = new Date(s)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return formatAbs(Date.parse(s))
 }
 
 function who(a: Arrangement) {
