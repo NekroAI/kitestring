@@ -229,16 +229,29 @@ func amendAllowed(cur []string, b secretAmendIn) ([]string, error) {
 		}
 		return []string{}, nil
 	case b.Allowed != nil:
-		out = normAllowed(b.Allowed)
+		var err error
+		if out, err = normAllowed(b.Allowed); err != nil {
+			return nil, err
+		}
 	}
-	for _, c := range normAllowed(b.RemoveAllowed) {
+	var seenRemove []string
+	for _, raw := range b.RemoveAllowed {
+		c := normAllowedCommand(raw)
+		if c == "" || slices.Contains(seenRemove, c) {
+			continue
+		}
+		seenRemove = append(seenRemove, c)
 		i := slices.Index(out, c)
 		if i < 0 {
 			return nil, fmt.Errorf("允许的命令里没有「%s」；现在允许的：%s", c, allowedText(cur))
 		}
 		out = slices.Delete(out, i, i+1)
 	}
-	for _, c := range normAllowed(b.AddAllowed) {
+	added, err := normAllowed(b.AddAllowed)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range added {
 		if !slices.Contains(out, c) {
 			out = append(out, c)
 		}

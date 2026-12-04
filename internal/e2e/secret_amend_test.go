@@ -72,10 +72,12 @@ func TestSecretAmend(t *testing.T) {
 	x := det.Secret
 	exp := *x.ExpiresAt
 
-	// 1. 被拒时提示用修改授权申请
+	// 1. 被拒时提示用修改授权申请，并列出实际命令和允许命令各自切出的参数（R-322）
 	err := use(key, "sh", "-c", "./deploy.sh --prod")
 	fails(err, "ks secret amend")
 	fails(err, "不要让用户去凭据页手动改")
+	fails(err, `实际命令（3 个参数）：["/bin/sh", "-c", "./deploy.sh --prod"]`)
+	fails(err, `sh -c ./deploy.sh --prod（4 个参数：["sh", "-c", "./deploy.sh", "--prod"]）`)
 
 	// 2. 申请的各种错误
 	_, err = amend(key, map[string]any{"add_allowed": []string{"sh -c *"}})
@@ -186,5 +188,22 @@ func TestSecretAmend(t *testing.T) {
 	det = get(x.ID)
 	if det.Secret.Status != store.SecretActive || det.Logs[0].Kind != store.SecretLogRegrant || det.Logs[0].SessionKey != key {
 		t.Fatalf("批准已撤回凭据的修改授权申请 = 重新授权，记下申请的会话：%+v %+v", det.Secret, det.Logs[0])
+	}
+
+	// 6. R-322：允许的命令支持引号，sh -c '整段脚本' 能原样写并精确匹配；未闭合引号返回 400
+	if code, body := e.try("POST", "/api/secrets/"+x.ID+"/authorize", map[string]any{"projects": []string{projectID}, "days": 30, "allowed": []string{`sh -c 'unclosed`}}); code != http.StatusBadRequest || !strings.Contains(body, "单引号未闭合") {
+		t.Fatalf("未闭合引号应返回 400：%d %s", code, body)
+	}
+	quotedRule := `sh -c 'printf %s "$PORTAL_TOKEN" | cmd --prod'`
+	e.call("POST", "/api/secrets/"+x.ID+"/authorize", map[string]any{"projects": []string{projectID}, "days": 30, "allowed": []string{quotedRule}}, nil)
+	if err := use(key, "sh", "-c", `printf %s "$PORTAL_TOKEN" | cmd --prod`); err != nil {
+		t.Fatalf("带引号的整段脚本应精确匹配：%v", err)
+	}
+	err = use(key, "sh", "-c", `printf %s "`+token+`" | cmd --staging`)
+	fails(err, "不在允许范围内")
+	fails(err, `实际命令（3 个参数）：["/bin/sh", "-c", "printf %s \"[已隐去]\" | cmd --staging"]`)
+	fails(err, `sh -c 'printf %s "$PORTAL_TOKEN" | cmd --prod'（3 个参数：["sh", "-c", "printf %s \"$PORTAL_TOKEN\" | cmd --prod"]）`)
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("被拒提示不应泄露敏感值：%v", err)
 	}
 }
