@@ -12,6 +12,8 @@ export type Member = Schemas['DiscussMemberView']
 export type Msg = Omit<Schemas['DiscussMessageView'], 'files' | 'mentions'> & { files: Schemas['FileRef'][]; mentions: string[] }
 export type MsgPage = Omit<Schemas['DiscussMessagesBody'], 'messages'> & { messages: Msg[] }
 export type Invite = Schemas['DiscussInvite']
+export type SharedInvite = Schemas['DiscussSharedInvite']
+export type DiscussInvites = { shared?: SharedInvite; invites: Invite[] }
 export type BgWarning = Schemas['BgWarning']
 export type ApproveIn = Schemas['DiscussApproveIn']
 export type GuestDiscussion = Omit<Schemas['GuestDiscussion'], 'members' | 'rules'> & { members: Member[]; rules: string[] }
@@ -47,7 +49,7 @@ export function useDiscussInvites(ref: string | undefined, enabled = true) {
   return useQuery({
     queryKey: ['discussions', 'invites', ref ?? ''],
     queryFn: () => unwrap(api.GET('/api/discussions/{ref}/invites', { params: { path: { ref: ref! } } })),
-    select: (d) => d.invites ?? [],
+    select: (d): DiscussInvites => ({ shared: d.shared, invites: d.invites ?? [] }),
     enabled: !!ref && enabled,
   })
 }
@@ -76,6 +78,8 @@ export const discussOps = {
   reject: (ref: string, note: string) => unwrap(api.POST('/api/discussions/{ref}/reject', { params: { path: { ref } }, body: { note: note || undefined } })),
   lint: (body: { bg_public: string; bg_internal: string; items: Schemas['ShareItemIn'][] }) => unwrap(api.POST('/api/discussions/lint-background', { body })).then((d) => d.warnings ?? []),
   setOwnerName: (name: string) => unwrap(api.PUT('/api/discussion-owner-name', { body: { name } })),
+  sharedUpdate: (ref: string, body: { max_guests?: number; revoked?: boolean }) => unwrap(api.PUT('/api/discussions/{ref}/shared-invite', { params: { path: { ref } }, body })),
+  sharedRegenerate: (ref: string, body?: { max_guests?: number }) => unwrap(api.POST('/api/discussions/{ref}/shared-invite/regenerate', { params: { path: { ref } }, body: body ?? {} })),
 }
 
 // ---------- 访客的接口（只调 /api/share/<token>/discussion…，不用所有者的客户端） ----------

@@ -702,7 +702,7 @@ func (h *Hub) setMemberRemoved(ctx context.Context, c *discussCtx, m store.Discu
 		name = m.InviteName
 	}
 	if removed {
-		h.addDiscussSys(ctx, c, store.SysRemoved, m.ID, discussSysRemoved(m.Kind, name))
+		h.addDiscussSys(ctx, c, store.SysRemoved, m.ID, discussSysRemoved(m.Kind, name, m.InviteLinkID != ""))
 	} else {
 		h.addDiscussSys(ctx, c, store.SysRestored, m.ID, discussSysRestored(name))
 	}
@@ -787,6 +787,119 @@ func (h *Hub) joinGuest(ctx context.Context, c *discussCtx, m store.DiscussMembe
 	}
 	h.discussChanged(c.d.ID)
 	return m, nil
+}
+
+// sharedLinkOf 在分享的链接里找共用邀请：优先生效中的，没有时取最近撤回的那条（R-582）。
+func sharedLinkOf(links []store.ShareLink) (store.ShareLink, bool) {
+	var best store.ShareLink
+	found := false
+	for _, l := range links {
+		if !l.Shared {
+			continue
+		}
+		if !found {
+			best, found = l, true
+			continue
+		}
+		bestActive := best.RevokedAt == nil
+		lActive := l.RevokedAt == nil
+		if lActive && !bestActive {
+			best = l
+		} else if lActive == bestActive && l.CreatedAt.After(best.CreatedAt) {
+			best = l
+		}
+	}
+	return best, found
+}
+
+// countSharedJoined 数经某条共用邀请加入且未被移出的访客人数（R-582）。
+func countSharedJoined(members []store.DiscussMember, sharedLinkID string) int {
+	n := 0
+	for _, m := range members {
+		if m.Kind == store.MemberGuest && m.Active() && m.InviteLinkID == sharedLinkID {
+			n++
+		}
+	}
+	return n
+}
+
+// createSharedInvite 给讨论绑定的分享建一条共用邀请链接（R-582）。
+func (h *Hub) createSharedInvite(ctx context.Context, c *discussCtx, maxGuests int) (store.ShareLink, error) {
+	if c.d.ShareID == "" {
+		return store.ShareLink{}, huma.Error400BadRequest(discussNoShare)
+	}
+	l, err := h.store.CreateSharedShareLink(ctx, c.d.ShareID, discussSharedName, randomToken(sharePrefix), store.PermComment, maxGuests)
+	if err != nil {
+		return store.ShareLink{}, err
+	}
+	h.broker.publish("shares")
+	return l, nil
+}
+
+// joinSharedGuest：访客通过共用邀请首次起名加入（R-582）。加互斥锁防并发超限；名字重复自动加 -2 / -3 区分；
+// 为这位访客签发独立的个人分享链接和参与者记录，后续撤回共用邀请不影响已加入者，也可单独移出。
+func (h *Hub) joinSharedGuest(ctx context.Context, c *discussCtx, g *guestCtx, name, model string) (store.DiscussMember, store.ShareLink, bool, error) {
+	name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+	if !validDiscussName(name) {
+		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error400BadRequest(discussNameInvalid)
+	}
+	model = strings.TrimSpace(model)
+	if utf8.RuneCountInString(model) > 60 {
+		model = string([]rune(model)[:60])
+	}
+	h.sharedJoinMu.Lock()
+	defer h.sharedJoinMu.Unlock()
+
+	sl, err := h.store.GetShareLink(ctx, g.share.ID, g.link.ID)
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error404NotFound(shareLinkInvalid)
+	}
+	if sl.RevokedAt != nil {
+		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error410Gone(discussSharedRevoked)
+	}
+	d, err := h.store.GetDiscussion(ctx, c.d.ID)
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, false, err
+	}
+	if d.Status != store.DiscussActive {
+		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error409Conflict(discussEndedText)
+	}
+	c2, err := h.discussOf(ctx, d)
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, false, err
+	}
+	if sl.MaxGuests > 0 && countSharedJoined(c2.members, sl.ID) >= sl.MaxGuests {
+		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error409Conflict(discussSharedFull)
+	}
+	actual := uniqueName(name, c2.taken(""))
+	renamed := actual != name
+	pl, err := h.store.CreateShareLinkFrom(ctx, g.share.ID, actual, randomToken(sharePrefix), sl.Perm, sl.ID)
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, false, err
+	}
+	now := time.Now().UTC()
+	m, err := h.store.AddDiscussMember(ctx, store.DiscussMember{
+		DiscussionID: c2.d.ID,
+		Kind:         store.MemberGuest,
+		LinkID:       pl.ID,
+		InviteLinkID: sl.ID,
+		InviteName:   actual,
+		Name:         actual,
+		Model:        model,
+		JoinedAt:     &now,
+	})
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, false, err
+	}
+	if m2, err := h.store.UpdateDiscussMember(ctx, c2.d.ID, m.ID, store.MemberUpdate{Seen: true}); err == nil {
+		m = m2
+	}
+	c2.members = append(c2.members, m)
+	*c = *c2
+	h.addDiscussSys(ctx, c, store.SysJoin, m.ID, discussSysJoin(actual))
+	h.broker.publish("shares")
+	h.discussChanged(c.d.ID)
+	return m, pl, renamed, nil
 }
 
 // ---------- 密钥识别（参与会话发送前拦下） ----------

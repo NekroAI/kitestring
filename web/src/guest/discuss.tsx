@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { Bot, ChevronDown, MessagesSquare, Users } from 'lucide-react'
 import { toast } from 'sonner'
@@ -37,6 +38,23 @@ function saveSeen(token: string, seq: number) {
   }
 }
 
+// 共用邀请首次加入后在本机记住签发的个人令牌，同一浏览器再打开共用链接时自动跳到自己的专属地址（R-582）
+const sharedJoinedKey = (token: string) => `ks.guest.shared.joined.${token}`
+export function loadSharedJoined(token: string): string {
+  try {
+    return localStorage.getItem(sharedJoinedKey(token)) || ''
+  } catch {
+    return ''
+  }
+}
+export function saveSharedJoined(sharedToken: string, personalToken: string) {
+  try {
+    localStorage.setItem(sharedJoinedKey(sharedToken), personalToken)
+  } catch {
+    // 无痕模式等：不记
+  }
+}
+
 function HeadMeta({ g }: { g: GuestDiscussion }) {
   const live = g.members.filter((m) => m.state === 'joined')
   return (
@@ -52,6 +70,7 @@ function HeadMeta({ g }: { g: GuestDiscussion }) {
 }
 
 function NameGate({ token, compact }: { token: string; compact: boolean }) {
+  const nav = useNavigate()
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [touched, setTouched] = useState(false)
@@ -64,7 +83,13 @@ function NameGate({ token, compact }: { token: string; compact: boolean }) {
     if (problem || busy) return
     setBusy(true)
     try {
-      await guestOps.join(token, name.trim().replace(/^@/, ''))
+      const res = await guestOps.join(token, name.trim().replace(/^@/, ''))
+      if (res.token) {
+        saveSharedJoined(token, res.token)
+        toast.success(res.renamed ? G.joinedRenamed(res.me.name) : G.joined)
+        nav(`/s/${encodeURIComponent(res.token)}/d`, { replace: true })
+        return
+      }
       toast.success(G.joined)
       await qc.invalidateQueries({ queryKey: guestDiscussKey(token) })
     } catch (e) {
@@ -165,7 +190,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
         <div className="flex min-h-0 flex-1 flex-col bg-bg/50">
           <Stream
             msgs={feed.msgs}
-            members={gd.members.concat(gd.members.some((m) => m.id === gd.me.id) ? [] : [gd.me])}
+            members={gd.me.id && !gd.members.some((m) => m.id === gd.me.id) ? gd.members.concat([gd.me]) : gd.members}
             me={me}
             viewer="guest"
             paused={gd.paused}

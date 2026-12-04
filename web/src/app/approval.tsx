@@ -172,14 +172,17 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
   const sealed = useDecided(cur)
   const awayOn = !!useAway().data?.away // 离开中：这里的处理照常生效，记进时段报告（R-210）
   // 下了判断停在这一件，撤销期走完盖印后翻到下一件；撤销期内撤回或自己翻走则不翻
+  // 分享申请批准后留在审批卡上展示共用邀请的「复制邀请」（R-582）
   const here = askKey
-  useAdvance(pendingKeyOf(cur), inQueue && !finished, advance, () => here && go(here, 'prev'))
+  const pk = pendingKeyOf(cur)
+  const stayDiscuss = !!cur?.d && isDiscussReq(cur.d) && (cur.d.verdict === 'approved' || (!!pk && pendMap.get(pk)?.act === 'pass'))
+  useAdvance(pk, inQueue && !finished && !stayDiscuss, advance, () => here && go(here, 'prev'))
   const wasLive = useRef(false)
   const isLive = !!askKey && live.has(askKey)
   // 改状态申请在看的时候作废了（R-188）：停在这里显示「已作废」，不自动滑走
   const voided = (isStatusReq(cur?.d) || isWorkingStyleReq(cur?.d)) && !!cur?.d?.voided
   useEffect(() => {
-    if (wasLive.current && !isLive && inQueue && !sealed && !finished && !voided) advance()
+    if (wasLive.current && !isLive && inQueue && !sealed && !finished && !voided && !stayDiscuss) advance()
     wasLive.current = isLive
   }, [isLive, askKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -379,6 +382,7 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
   const d: Decision | undefined = a.d ? ((decisions.data ?? []).find((v) => v.code === a.d!.code) ?? a.d) : undefined
   if (a.kind === 'decide' || a.kind === 'approve' || a.kind === 'request') {
     if (d && (isStatusReq(d) || isWorkingStyleReq(d)) && d.voided) return <VoidedBody d={d} top={top} />
+    if (d && isDiscussReq(d) && d.verdict === 'approved') return <DiscussRequestBody key={d.code} d={d} top={top} />
     if (!d || (d.status !== 'pending' && !sealed)) return <Gone top={top} />
     // 凭据申请（R-295）：填值、改授权后保存，或拒绝
     if (isSecretReq(d)) return <SecretRequestBody key={d.code} d={d} top={top} />

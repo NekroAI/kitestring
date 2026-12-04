@@ -22,9 +22,11 @@ type agentDiscussRequestIn struct {
 	Quote       string        `json:"quote,omitempty" maxLength:"500" doc:"用户的原话（审批卡上原样显示）"`
 	Reason      string        `json:"reason,omitempty" maxLength:"300" doc:"申请说明"`
 	Items       []shareItemIn `json:"items,omitempty" doc:"分享内容：需求 R-x、计划 P-x 等（访客能看、外部 AI 能读全文）"`
-	Sessions    []string      `json:"sessions,omitempty" doc:"参与讨论的会话（会话键、会话名或身份）；不写只有申请的会话"`
-	Guests      []string      `json:"guests,omitempty" doc:"访客名单，每位访客一条邀请"`
-	Days        *int          `json:"days,omitempty" doc:"有效期天数：7 / 30 / 自定义天数；0 表示永久；不写默认 7"`
+	Sessions     []string      `json:"sessions,omitempty" doc:"参与讨论的会话（会话键、会话名或身份）；不写只有申请的会话"`
+	Guests       []string      `json:"guests,omitempty" doc:"专属访客名单（可选），每位访客一条专属邀请；不写时只生成共用邀请"`
+	SharedInvite *bool         `json:"shared_invite,omitempty" doc:"是否默认生成一条共用邀请（省略为 true）"`
+	MaxGuests    *int          `json:"max_guests,omitempty" minimum:"0" maximum:"100" doc:"共用邀请的人数上限（0 表示不限；省略默认 10）"`
+	Days         *int          `json:"days,omitempty" doc:"有效期天数：7 / 30 / 自定义天数；0 表示永久；不写默认 7"`
 	BgPublic    string        `json:"bg_public,omitempty" maxLength:"1500" doc:"讨论背景（对外）：只写本次讨论的背景和约束，通用发言规矩纸鸢默认附带"`
 	BgInternal  string        `json:"bg_internal,omitempty" maxLength:"1500" doc:"讨论背景（内部）：只给我方参与会话，访客看不到"`
 	IdleMinutes int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟），默认 30"`
@@ -148,7 +150,7 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 				}
 				sessions = append(sessions, k)
 			}
-			ap := discussApproveIn{Title: title, Items: b.Items, Sessions: sessions, Guests: b.Guests, BgPublic: strings.TrimSpace(b.BgPublic), BgInternal: strings.TrimSpace(b.BgInternal), IdleMinutes: b.IdleMinutes}
+			ap := discussApproveIn{Title: title, Items: b.Items, Sessions: sessions, Guests: b.Guests, SharedInvite: b.SharedInvite, MaxGuests: b.MaxGuests, BgPublic: strings.TrimSpace(b.BgPublic), BgInternal: strings.TrimSpace(b.BgInternal), IdleMinutes: b.IdleMinutes}
 			days := 7
 			if b.Days != nil {
 				days = *b.Days
@@ -299,7 +301,20 @@ func discussRequestContext(r store.DiscussRequest, ap discussApproveIn) string {
 	if r.Reason != "" {
 		fmt.Fprintf(&b, "申请说明：%s\n", r.Reason)
 	}
-	fmt.Fprintf(&b, "分享内容 %d 项，参与会话 %d 个，访客 %d 位。", len(r.Items), len(r.Sessions), len(r.Guests))
+	var parts []string
+	parts = append(parts, fmt.Sprintf("分享内容 %d 项", len(r.Items)))
+	parts = append(parts, fmt.Sprintf("参与会话 %d 个", len(r.Sessions)))
+	if r.UseSharedInvite() {
+		if m := r.SharedMaxGuests(); m > 0 {
+			parts = append(parts, fmt.Sprintf("共用邀请（上限 %d 人）", m))
+		} else {
+			parts = append(parts, "共用邀请（不限人数）")
+		}
+	}
+	if len(r.Guests) > 0 {
+		parts = append(parts, fmt.Sprintf("专属访客 %d 位", len(r.Guests)))
+	}
+	b.WriteString(strings.Join(parts, "，") + "。")
 	if r.ExpiresAt == nil {
 		b.WriteString("永久有效。")
 	} else {

@@ -112,6 +112,10 @@ type ShareLink struct {
 	LastDownloadAt *time.Time `json:"last_download_at,omitempty"`
 	Comments       int        `json:"comments" doc:"这条链接写过的留言条数（不含上传）"`
 	Uploads        int        `json:"uploads" doc:"这条链接上传过的文件个数"`
+	// 访客讨论共用邀请（R-582）
+	Shared     bool   `json:"shared,omitempty" doc:"共用邀请：谁拿到都能加入、首次进入自己起名"`
+	MaxGuests  int    `json:"max_guests,omitempty" doc:"共用邀请的人数上限；0 表示不限"`
+	FromLinkID string `json:"from_link_id,omitempty" doc:"经哪条共用邀请加入生成的个人链接"`
 }
 
 // StatusAt 推算分享在某时刻的状态。
@@ -398,6 +402,7 @@ func (s *Store) shareItems(ctx context.Context, id string) ([]ShareItem, error) 
 }
 
 const linkSelect = `SELECT id, share_id, name, token, created_at, revoked_at, last_visit_at, visits, perm, downloads, last_download_at,
+	shared, max_guests, from_link_id,
 	(SELECT COUNT(*) FROM share_comments c WHERE c.link_id = share_links.id AND c.file_id = ''),
 	(SELECT COUNT(*) FROM share_comments c WHERE c.link_id = share_links.id AND c.file_id <> '') FROM share_links `
 
@@ -411,7 +416,7 @@ func (s *Store) shareLinks(ctx context.Context, where string, args ...any) ([]Sh
 	for rows.Next() {
 		var l ShareLink
 		var created, rev, visit, dl string
-		if err := rows.Scan(&l.ID, &l.ShareID, &l.Name, &l.Token, &created, &rev, &visit, &l.Visits, &l.Perm, &l.Downloads, &dl, &l.Comments, &l.Uploads); err != nil {
+		if err := rows.Scan(&l.ID, &l.ShareID, &l.Name, &l.Token, &created, &rev, &visit, &l.Visits, &l.Perm, &l.Downloads, &dl, &l.Shared, &l.MaxGuests, &l.FromLinkID, &l.Comments, &l.Uploads); err != nil {
 			return nil, err
 		}
 		l.LastDownloadAt = parseNullTS(sql.NullString{String: dl, Valid: dl != ""})
@@ -425,6 +430,23 @@ func (s *Store) shareLinks(ctx context.Context, where string, args ...any) ([]Sh
 
 // CreateShareLink 给分享加一条访客链接；perm 为空时是「可留言」。
 func (s *Store) CreateShareLink(ctx context.Context, shareID, name, token, perm string) (ShareLink, error) {
+	return s.createShareLink(ctx, shareID, name, token, perm, false, 0, "")
+}
+
+// CreateSharedShareLink 给分享加一条共用邀请链接（R-582）；maxGuests 为 0 表示不限人数。
+func (s *Store) CreateSharedShareLink(ctx context.Context, shareID, name, token, perm string, maxGuests int) (ShareLink, error) {
+	if maxGuests < 0 {
+		maxGuests = 0
+	}
+	return s.createShareLink(ctx, shareID, name, token, perm, true, maxGuests, "")
+}
+
+// CreateShareLinkFrom 为经共用邀请加入的访客签发一条个人链接（R-582）。
+func (s *Store) CreateShareLinkFrom(ctx context.Context, shareID, name, token, perm, fromLinkID string) (ShareLink, error) {
+	return s.createShareLink(ctx, shareID, name, token, perm, false, 0, fromLinkID)
+}
+
+func (s *Store) createShareLink(ctx context.Context, shareID, name, token, perm string, shared bool, maxGuests int, fromLinkID string) (ShareLink, error) {
 	if _, err := s.GetShare(ctx, shareID); err != nil {
 		return ShareLink{}, err
 	}
@@ -435,7 +457,22 @@ func (s *Store) CreateShareLink(ctx context.Context, shareID, name, token, perm 
 		return ShareLink{}, fmt.Errorf("不认识的权限：%s", perm)
 	}
 	id := protocol.NewID()
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO share_links(id, share_id, name, token, perm, created_at) VALUES(?, ?, ?, ?, ?, ?)`, id, shareID, name, token, perm, now()); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO share_links(id, share_id, name, token, perm, shared, max_guests, from_link_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, shareID, name, token, perm, shared, maxGuests, fromLinkID, now()); err != nil {
+		return ShareLink{}, err
+	}
+	return s.GetShareLink(ctx, shareID, id)
+}
+
+// UpdateShareLinkMaxGuests 修改共用邀请的人数上限（R-582；0 表示不限）。
+func (s *Store) UpdateShareLinkMaxGuests(ctx context.Context, shareID, id string, maxGuests int) (ShareLink, error) {
+	if _, err := s.GetShareLink(ctx, shareID, id); err != nil {
+		return ShareLink{}, err
+	}
+	if maxGuests < 0 {
+		maxGuests = 0
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE share_links SET max_guests = ? WHERE share_id = ? AND id = ?`, maxGuests, shareID, id); err != nil {
 		return ShareLink{}, err
 	}
 	return s.GetShareLink(ctx, shareID, id)

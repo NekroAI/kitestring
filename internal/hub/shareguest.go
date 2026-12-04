@@ -112,11 +112,21 @@ func (h *Hub) linkShare(ctx context.Context, l store.ShareLink) (store.Share, st
 	}
 	switch {
 	case l.RevokedAt != nil:
+		if l.Shared {
+			return x, l, huma.Error410Gone(discussSharedRevoked)
+		}
 		return x, l, huma.Error410Gone(shareLinkRevoked)
 	case x.Status == store.ShareRevoked:
 		return x, l, huma.Error410Gone(shareRevokedText)
 	case x.Status == store.ShareExpired:
 		return x, l, huma.Error410Gone(shareExpiredText)
+	}
+	if l.Shared && l.MaxGuests > 0 {
+		if d, err := h.store.DiscussionByShare(ctx, x.ID); err == nil {
+			if n, err := h.store.CountSharedLinkActiveGuests(ctx, d.ID, l.ID); err == nil && n >= l.MaxGuests {
+				return x, l, huma.Error409Conflict(discussSharedFull)
+			}
+		}
 	}
 	return x, l, nil
 }

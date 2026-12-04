@@ -57,7 +57,7 @@ const noRetry = (n: number, e: unknown) => !(e instanceof ApiError && e.status <
 
 // useGuestMeta：分享名称、访客名字、要不要输密码。每次调用记一次访问，所以只在打开页面、输完密码、链接失效时取。
 export function useGuestMeta(token: string) {
-  return useQuery({ queryKey: gk.meta(token), queryFn: () => call<GuestMeta>(base(token)), staleTime: Infinity, refetchOnWindowFocus: false, retry: noRetry })
+  return useQuery({ queryKey: gk.meta(token), queryFn: () => call<GuestMeta>(base(token)), enabled: !!token, staleTime: Infinity, refetchOnWindowFocus: false, retry: noRetry })
 }
 
 export async function unlock(token: string, password: string) {

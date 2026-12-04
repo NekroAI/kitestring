@@ -29,6 +29,7 @@ type DiscussMemberView struct {
 	SessionState string `json:"session_state,omitempty" doc:"会话状态原始值（访客接口不返回）"`
 	Role         string `json:"role,omitempty" enum:",aide,advisor,reviewer,pm,dev,lite" doc:"会话身份"`
 	LinkID       string `json:"link_id,omitempty" doc:"访客的分享链接 ID（访客接口不返回）"`
+	FromShared   bool   `json:"from_shared,omitempty" doc:"访客是否经共用邀请加入（访客接口不返回）"`
 }
 
 // DiscussMessageView 是一条消息。
@@ -49,12 +50,21 @@ type DiscussShareBrief struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
+// DiscussSharedBrief 是讨论的共用邀请概要（R-582；不含令牌，令牌只在 /invites 和生成接口里返回）。
+type DiscussSharedBrief struct {
+	LinkID    string `json:"link_id"`
+	MaxGuests int    `json:"max_guests" doc:"人数上限（0 表示不限）"`
+	Joined    int    `json:"joined" doc:"经这条共用邀请已加入且未被移出的访客人数"`
+	Revoked   bool   `json:"revoked"`
+}
+
 // DiscussionView 是所有者看到的讨论（列表与详情共用）。
 type DiscussionView struct {
 	store.Discussion
 	ProjectName  string              `json:"project_name,omitempty"`
 	Members      []DiscussMemberView `json:"members"`
 	Share        *DiscussShareBrief  `json:"share,omitempty"`
+	SharedInvite *DiscussSharedBrief `json:"shared_invite,omitempty" doc:"共用邀请概要（不含令牌）"`
 	OwnerName    string              `json:"owner_name" doc:"你的称呼"`
 	OwnerID      string              `json:"owner_member_id,omitempty" doc:"你在这个讨论里的参与者 ID"`
 	ReadSeq      int                 `json:"read_seq" doc:"你读到的序号"`
@@ -85,7 +95,7 @@ func (h *Hub) memberView(c *discussCtx, m store.DiscussMember, owner bool) Discu
 		}
 	}
 	if owner {
-		v.SessionKey, v.LinkID = m.SessionKey, m.LinkID
+		v.SessionKey, v.LinkID, v.FromShared = m.SessionKey, m.LinkID, m.InviteLinkID != ""
 	}
 	return v
 }
@@ -108,9 +118,11 @@ func (h *Hub) msgViews(c *discussCtx, msgs []store.DiscussMessage, me string) []
 		if p, ok := c.member(m.MemberID); ok && m.Kind == store.MsgText {
 			v.FromName, v.FromKind, v.FromLabel = c.name(p), p.Kind, c.label(p)
 		}
-		for _, id := range m.Mentions {
-			if id == me {
-				v.ToMe = true
+		if m.MemberID != me {
+			for _, id := range m.Mentions {
+				if id == me {
+					v.ToMe = true
+				}
 			}
 		}
 		out = append(out, v)
@@ -128,6 +140,14 @@ func (h *Hub) discussView(ctx context.Context, c *discussCtx) DiscussionView {
 	if c.d.ShareID != "" {
 		if x, err := h.store.GetShare(ctx, c.d.ShareID); err == nil {
 			v.Share = &DiscussShareBrief{ID: x.ID, Name: x.Name, Status: x.Status, ExpiresAt: x.ExpiresAt}
+			if sl, ok := sharedLinkOf(x.Links); ok {
+				v.SharedInvite = &DiscussSharedBrief{
+					LinkID:    sl.ID,
+					MaxGuests: sl.MaxGuests,
+					Joined:    countSharedJoined(c.members, sl.ID),
+					Revoked:   sl.RevokedAt != nil,
+				}
+			}
 		}
 	}
 	if o, ok := c.ownerMember(); ok {

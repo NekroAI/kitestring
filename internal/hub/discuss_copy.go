@@ -37,6 +37,15 @@ const (
 	discussSysResume      = "@ 唤醒已恢复"
 	discussSysReopened    = "讨论已恢复"
 	discussSysEdited      = "讨论背景已更新"
+	// R-582：共用邀请
+	discussSharedName       = "共用邀请"
+	discussSharedFull       = "共用邀请已满员，联系分享者调整人数上限或新建专属邀请"
+	discussSharedRevoked    = "这条共用邀请已撤回，联系分享者获取新邀请"
+	discussSharedJoinFirst  = "这是共用邀请，先完成第 1 步起名获取专属地址，再用专属地址继续"
+	discussSharedNotFound   = "这个讨论没有共用邀请"
+	discussMaxGuestsInvalid = "人数上限要在 0～100 之间（0 表示不限）"
+	discussSysSharedRevoked = "共用邀请已撤回，已加入的参与者不受影响"
+	discussSysSharedRegen   = "共用邀请已重新生成，原链接不再接受新加入，已加入的参与者不受影响"
 	// discussBasePlaceholder：没填对外地址时邀请文字里链接的占位，网页换成当前地址
 	discussBasePlaceholder = "{{BASE}}"
 )
@@ -65,8 +74,8 @@ func discussSysJoin(name string) string { return "「" + name + "」加入了讨
 
 func discussSysAdded(name string) string { return "「" + name + "」加入了讨论" }
 
-func discussSysRemoved(kind, name string) string {
-	if kind == store.MemberGuest {
+func discussSysRemoved(kind, name string, fromShared bool) string {
+	if kind == store.MemberGuest && !fromShared {
 		return "访客「" + name + "」的邀请已撤回"
 	}
 	return "「" + name + "」已移出讨论"
@@ -117,9 +126,34 @@ func pushDiscussTitle(code string) string { return "讨论 @ 你 " + code }
 
 func pushDiscussBody(who, text string) string { return "「" + who + "」@ 了你：" + text }
 
-// discussInviteText 是一位访客的邀请文字：AI 运行 curl、人用浏览器打开两种用法（D-9021 第 4 点）。
+// discussInviteText 是一位访客的专属邀请文字：AI 运行 curl、人用浏览器打开两种用法（D-9021 第 4 点）。
 // owner 是你设置的称呼；没设置（仍是默认的「分享者」）时不写名字，只写有效期。
 func discussInviteText(title, owner string, exp *time.Time, invite, link string) string {
+	until := discussInviteUntil(owner, exp)
+	return strings.Join([]string{
+		fmt.Sprintf("你被邀请参加一次讨论：「%s」（%s）。", title, until),
+		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明，按说明参与。", link),
+		fmt.Sprintf("本人参加：用浏览器打开 %s/d", link),
+		fmt.Sprintf("这条邀请只给「%s」使用，到期或撤回后失效。", invite),
+	}, "\n")
+}
+
+// discussSharedInviteText 是共用邀请文字（R-582）：谁拿到都能加入、首次进来自己起名。
+func discussSharedInviteText(title, owner string, exp *time.Time, maxGuests int, link string) string {
+	until := discussInviteUntil(owner, exp)
+	tail := "这条邀请可多人共用，加入时自行起名；到期或撤回后失效。"
+	if maxGuests > 0 {
+		tail = fmt.Sprintf("这条邀请可多人共用（上限 %d 人），加入时自行起名；到期或撤回后失效。", maxGuests)
+	}
+	return strings.Join([]string{
+		fmt.Sprintf("你被邀请参加一次讨论：「%s」（%s）。", title, until),
+		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明，按说明参与。", link),
+		fmt.Sprintf("本人参加：用浏览器打开 %s/d", link),
+		tail,
+	}, "\n")
+}
+
+func discussInviteUntil(owner string, exp *time.Time) string {
 	until := "撤回前一直有效"
 	if exp != nil {
 		until = exp.Local().Format("1 月 2 日") + "到期"
@@ -127,12 +161,7 @@ func discussInviteText(title, owner string, exp *time.Time, invite, link string)
 	if owner = strings.TrimSpace(owner); owner != "" && owner != discussOwnerDefault {
 		until = "分享者「" + owner + "」，" + until
 	}
-	return strings.Join([]string{
-		fmt.Sprintf("你被邀请参加一次讨论：「%s」（%s）。", title, until),
-		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明，按说明参与。", link),
-		fmt.Sprintf("本人参加：用浏览器打开 %s/d", link),
-		fmt.Sprintf("这条邀请只给「%s」使用，到期或撤回后失效。", invite),
-	}, "\n")
+	return until
 }
 
 func discussCopyTexts(out map[string]string) {
@@ -152,16 +181,22 @@ func discussCopyTexts(out map[string]string) {
 		"discussShareInactive": discussShareInactive, "discussAlreadyIn": discussAlreadyIn, "discussAddWhom": discussAddWhom, "discussMemberNotFound": discussMemberNotFound,
 		"discussNotMember": discussNotMember, "discussSecretBlocked": discussSecretBlocked, "discussNeedName": discussNeedName, "discussPasswordPlain": discussPasswordPlain,
 		"discussSysResume": discussSysResume, "discussSysReopened": discussSysReopened, "discussSysEdited": discussSysEdited,
+		"discussSharedName": discussSharedName, "discussSharedFull": discussSharedFull, "discussSharedRevoked": discussSharedRevoked,
+		"discussSharedJoinFirst": discussSharedJoinFirst, "discussSharedNotFound": discussSharedNotFound, "discussMaxGuestsInvalid": discussMaxGuestsInvalid,
+		"discussSysSharedRevoked": discussSysSharedRevoked, "discussSysSharedRegen": discussSysSharedRegen,
 		"discussTooLongAgent": discussTooLongAgent(2400), "discussTooLongWeb": discussTooLongWeb(2400), "discussBgTooLong": discussBgTooLong(1500),
-		"discussSysPause": discussSysPause(8), "discussSysJoin": discussSysJoin("阿宁"), "discussSysRemovedGuest": discussSysRemoved(store.MemberGuest, "阿宁"),
-		"discussSysRemoved": discussSysRemoved(store.MemberSession, "甲"), "discussSysRestored": discussSysRestored("甲"),
+		"discussSysPause": discussSysPause(8), "discussSysJoin": discussSysJoin("阿宁"), "discussSysRemovedGuest": discussSysRemoved(store.MemberGuest, "阿宁", false),
+		"discussSysRemovedShared": discussSysRemoved(store.MemberGuest, "阿宁", true),
+		"discussSysRemoved":       discussSysRemoved(store.MemberSession, "甲", false), "discussSysRestored": discussSysRestored("甲"),
 		"discussSysEnded":    discussSysEnded(store.DiscussEndExpired) + discussSysEnded(store.DiscussEndRevoked) + discussSysEnded(store.DiscussEndClosed),
 		"discussNoteOffline": discussNoteOffline("甲"), "discussNotePaused": discussNotePaused("甲"), "discussNoteRemoved": discussNoteRemoved("甲"),
 		"discussNameTaken": discussNameTaken("甲乙"), "discussOwnerNameTaken": discussOwnerNameTaken("甲乙", "T-3"), "discussSessionUnknown": discussSessionUnknown("甲"),
 		"discussSessionOtherProject": discussSessionOtherProject("甲"), "pushDiscussTitle": pushDiscussTitle("T-3"), "pushDiscussBody": pushDiscussBody("甲", "内容"),
-		"discussInviteText":  discussInviteText("标题", "甲", &exp, "阿宁", "https://ks.example.com/s/kss_x"),
-		"discussInviteText0": discussInviteText("标题", "甲", nil, "阿宁", "https://ks.example.com/s/kss_x"),
-		"discussInviteTextD": discussInviteText("标题", discussOwnerDefault, &exp, "阿宁", "https://ks.example.com/s/kss_x"),
+		"discussInviteText":        discussInviteText("标题", "甲", &exp, "阿宁", "https://ks.example.com/s/kss_x"),
+		"discussInviteText0":       discussInviteText("标题", "甲", nil, "阿宁", "https://ks.example.com/s/kss_x"),
+		"discussInviteTextD":       discussInviteText("标题", discussOwnerDefault, &exp, "阿宁", "https://ks.example.com/s/kss_x"),
+		"discussSharedInviteText":  discussSharedInviteText("标题", "甲", &exp, 10, "https://ks.example.com/s/kss_x"),
+		"discussSharedInviteText0": discussSharedInviteText("标题", discussOwnerDefault, nil, 0, "https://ks.example.com/s/kss_x"),
 	} {
 		out[k] = v
 	}

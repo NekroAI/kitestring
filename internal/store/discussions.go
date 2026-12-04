@@ -61,6 +61,12 @@ const (
 // DiscussIdleDefault 是空闲时限的默认分钟数（第八节）。
 const DiscussIdleDefault = 30
 
+// DiscussSharedMaxDefault 是共用邀请人数上限的默认值（R-582；0 表示不限）；DiscussSharedMaxLimit 为最大可设人数。
+const (
+	DiscussSharedMaxDefault = 10
+	DiscussSharedMaxLimit   = 100
+)
+
 // DiscussMsgMax 是消息正文的字数上限（D-8928 第 3 点）。
 const DiscussMsgMax = 2000
 
@@ -90,13 +96,31 @@ type Discussion struct {
 
 // DiscussRequest 是会话提的「分享申请（含讨论）」：用户在审批卡上可改后批准。
 type DiscussRequest struct {
-	Quote       string      `json:"quote,omitempty" doc:"你的原话（会话据此拟申请）"`
-	Reason      string      `json:"reason,omitempty" doc:"申请说明"`
-	Items       []ShareItem `json:"items" doc:"分享内容：需求、计划、阶段、资源库等；为空且没有访客时不建分享"`
-	Sessions    []string    `json:"sessions" doc:"参与讨论的会话键"`
-	Guests      []string    `json:"guests" doc:"访客名单（每位访客一条邀请）"`
-	ExpiresAt   *time.Time  `json:"expires_at,omitempty" doc:"到期时间；省略表示永久"`
-	IdleMinutes int         `json:"idle_minutes,omitempty" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
+	Quote        string      `json:"quote,omitempty" doc:"你的原话（会话据此拟申请）"`
+	Reason       string      `json:"reason,omitempty" doc:"申请说明"`
+	Items        []ShareItem `json:"items" doc:"分享内容：需求、计划、阶段、资源库等；为空且没有邀请时不建分享"`
+	Sessions     []string    `json:"sessions" doc:"参与讨论的会话键"`
+	Guests       []string    `json:"guests" doc:"专属访客名单（可选，每位访客一条专属邀请）"`
+	SharedInvite *bool       `json:"shared_invite,omitempty" doc:"是否默认生成一条共用邀请（省略为 true）"`
+	MaxGuests    *int        `json:"max_guests,omitempty" doc:"共用邀请的人数上限（0 表示不限；省略用默认）"`
+	ExpiresAt    *time.Time  `json:"expires_at,omitempty" doc:"到期时间；省略表示永久"`
+	IdleMinutes  int         `json:"idle_minutes,omitempty" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
+}
+
+// UseSharedInvite：申请是否生成共用邀请（省略时默认为 true）。
+func (r DiscussRequest) UseSharedInvite() bool {
+	return r.SharedInvite == nil || *r.SharedInvite
+}
+
+// SharedMaxGuests：申请的共用邀请人数上限（省略时用默认值）。
+func (r DiscussRequest) SharedMaxGuests() int {
+	if r.MaxGuests != nil {
+		if *r.MaxGuests < 0 {
+			return 0
+		}
+		return *r.MaxGuests
+	}
+	return DiscussSharedMaxDefault
 }
 
 // DiscussMember 是讨论的一位参与者。
@@ -106,6 +130,7 @@ type DiscussMember struct {
 	Kind         string     `json:"kind" enum:"owner,session,guest"`
 	SessionKey   string     `json:"session_key,omitempty"`
 	LinkID       string     `json:"link_id,omitempty" doc:"访客：分享链接 ID"`
+	InviteLinkID string     `json:"invite_link_id,omitempty" doc:"访客：经哪条共用邀请加入（个人专属邀请为空）"`
 	InviteName   string     `json:"invite_name,omitempty" doc:"访客：邀请时的名字"`
 	Name         string     `json:"name" doc:"@ 名；访客起名前为空"`
 	Model        string     `json:"model,omitempty"`
@@ -348,12 +373,12 @@ func (s *Store) DeleteDiscussion(ctx context.Context, id string) error {
 
 // ---------- 参与者 ----------
 
-const memberSelect = `SELECT id, discussion_id, kind, session_key, link_id, invite_name, name, model, color, joined_at, removed_at, read_seq, last_seen_at, created_at FROM discussion_members`
+const memberSelect = `SELECT id, discussion_id, kind, session_key, link_id, invite_link_id, invite_name, name, model, color, joined_at, removed_at, read_seq, last_seen_at, created_at FROM discussion_members`
 
 func scanMember(row interface{ Scan(...any) error }) (DiscussMember, error) {
 	var m DiscussMember
 	var joined, removed, seen, created string
-	if err := row.Scan(&m.ID, &m.DiscussionID, &m.Kind, &m.SessionKey, &m.LinkID, &m.InviteName, &m.Name, &m.Model, &m.Color, &joined, &removed, &m.ReadSeq, &seen, &created); err != nil {
+	if err := row.Scan(&m.ID, &m.DiscussionID, &m.Kind, &m.SessionKey, &m.LinkID, &m.InviteLinkID, &m.InviteName, &m.Name, &m.Model, &m.Color, &joined, &removed, &m.ReadSeq, &seen, &created); err != nil {
 		return m, err
 	}
 	m.JoinedAt = parseNullTS(sql.NullString{String: joined, Valid: joined != ""})
@@ -414,6 +439,14 @@ func (s *Store) SessionMemberships(ctx context.Context, key string) ([]DiscussMe
 	return s.members(ctx, ` WHERE session_key = ? AND kind = 'session' ORDER BY created_at DESC`, key)
 }
 
+// CountSharedLinkActiveGuests 数经某条共用邀请加入且未被移出的访客人数（R-582）。
+func (s *Store) CountSharedLinkActiveGuests(ctx context.Context, discussionID, sharedLinkID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM discussion_members WHERE discussion_id = ? AND invite_link_id = ? AND kind = 'guest' AND removed_at = ''`,
+		discussionID, sharedLinkID).Scan(&n)
+	return n, err
+}
+
 // AddDiscussMember 加一位参与者，颜色按已有人数依次分配。
 func (s *Store) AddDiscussMember(ctx context.Context, m DiscussMember) (DiscussMember, error) {
 	if m.ID == "" {
@@ -425,8 +458,8 @@ func (s *Store) AddDiscussMember(ctx context.Context, m DiscussMember) (DiscussM
 			return err
 		}
 		m.Color = n % 8
-		_, err := t.ExecContext(ctx, `INSERT INTO discussion_members(id, discussion_id, kind, session_key, link_id, invite_name, name, model, color, joined_at, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.ID, m.DiscussionID, m.Kind, m.SessionKey, m.LinkID, m.InviteName, m.Name, m.Model, m.Color, tsOrEmpty(m.JoinedAt), now())
+		_, err := t.ExecContext(ctx, `INSERT INTO discussion_members(id, discussion_id, kind, session_key, link_id, invite_link_id, invite_name, name, model, color, joined_at, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.ID, m.DiscussionID, m.Kind, m.SessionKey, m.LinkID, m.InviteLinkID, m.InviteName, m.Name, m.Model, m.Color, tsOrEmpty(m.JoinedAt), now())
 		return err
 	})
 	if err != nil {

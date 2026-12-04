@@ -290,6 +290,7 @@ type Hub struct {
 	pricingClient *http.Client // 可在测试里覆盖的 HTTP 客户端
 	updateBase    string       // 检查更新的下载源（R-544；空 = $KS_UPDATE_BASE 或 GitHub，测试可改）
 	discuss       discussHub   // 访客讨论的等待通道（R-556）
+	sharedJoinMu  sync.Mutex   // 访客讨论共用邀请首次加入互斥，防止并发超人数上限（R-582）
 }
 
 // New 创建 Hub。

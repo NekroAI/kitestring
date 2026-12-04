@@ -36,9 +36,11 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 		Quote       string   `json:"quote,omitempty" jsonschema:"用户的原话"`
 		Reason      string   `json:"reason,omitempty" jsonschema:"申请说明"`
 		Items       []string `json:"items,omitempty" jsonschema:"分享内容：需求 R-x、计划 P-x"`
-		Sessions    []string `json:"sessions,omitempty" jsonschema:"一起参与的会话：会话名、身份或会话键"`
-		Guests      []string `json:"guests,omitempty" jsonschema:"访客名字，每位一条邀请"`
-		Days        *int     `json:"days,omitempty" jsonschema:"有效期天数：7 / 30 / 自定义；0 表示永久；不写默认 7"`
+		Sessions     []string `json:"sessions,omitempty" jsonschema:"一起参与的会话：会话名、身份或会话键"`
+		Guests       []string `json:"guests,omitempty" jsonschema:"专属访客名字（可选），每位一条专属邀请；不写时只生成共用邀请"`
+		SharedInvite *bool    `json:"shared_invite,omitempty" jsonschema:"是否默认生成一条共用邀请（省略为 true）"`
+		MaxGuests    *int     `json:"max_guests,omitempty" jsonschema:"共用邀请人数上限（0 表示不限；省略默认 10）"`
+		Days         *int     `json:"days,omitempty" jsonschema:"有效期天数：7 / 30 / 自定义；0 表示永久；不写默认 7"`
 		BgPublic    string   `json:"bg_public,omitempty" jsonschema:"讨论背景（对外）：访客能看到，只写本次的背景和约束；通用发言规矩纸鸢默认附带"`
 		BgInternal  string   `json:"bg_internal,omitempty" jsonschema:"讨论背景（内部）：只给我方参与会话"`
 		IdleMinutes int      `json:"idle_minutes,omitempty" jsonschema:"空闲时限（分钟），默认 30"`
@@ -62,6 +64,12 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 		}
 		body := map[string]any{"session_key": key, "title": in.Title, "quote": in.Quote, "reason": in.Reason, "items": items, "sessions": in.Sessions,
 			"guests": in.Guests, "days": in.Days, "bg_public": in.BgPublic, "bg_internal": in.BgInternal, "idle_minutes": in.IdleMinutes}
+		if in.SharedInvite != nil {
+			body["shared_invite"] = *in.SharedInvite
+		}
+		if in.MaxGuests != nil {
+			body["max_guests"] = *in.MaxGuests
+		}
 		var out struct {
 			Code     string `json:"code"`
 			Title    string `json:"title"`

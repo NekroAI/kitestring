@@ -21,16 +21,18 @@ import (
 
 // discussApproveIn 是审批卡上（可改后）批准的内容，也是会话提申请时的内容。
 type discussApproveIn struct {
-	Title       string        `json:"title" minLength:"1" maxLength:"80"`
-	Items       []shareItemIn `json:"items" doc:"分享内容；为空且没有访客时不建分享（只有内部会话的讨论）"`
-	Sessions    []string      `json:"sessions" doc:"参与讨论的会话键"`
-	Guests      []string      `json:"guests" doc:"访客名单（每位访客一条邀请）"`
-	ExpiresAt   *time.Time    `json:"expires_at,omitempty" doc:"到期时间；和 forever 都不传时沿用申请里的"`
-	Forever     bool          `json:"forever,omitempty" doc:"永久（撤回前一直有效）"`
-	BgPublic    string        `json:"bg_public" maxLength:"1500" doc:"讨论背景（对外）"`
-	BgInternal  string        `json:"bg_internal" maxLength:"1500" doc:"讨论背景（内部）"`
-	IdleMinutes int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
-	Note        string        `json:"note,omitempty" maxLength:"500" doc:"附言，随结果送达申请方"`
+	Title        string        `json:"title" minLength:"1" maxLength:"80"`
+	Items        []shareItemIn `json:"items" doc:"分享内容；为空且没有邀请时不建分享（只有内部会话的讨论）"`
+	Sessions     []string      `json:"sessions" doc:"参与讨论的会话键"`
+	Guests       []string      `json:"guests" doc:"专属访客名单（可选，每位访客一条专属邀请）"`
+	SharedInvite *bool         `json:"shared_invite,omitempty" doc:"是否默认生成一条共用邀请（省略时沿用申请或默认 true）"`
+	MaxGuests    *int          `json:"max_guests,omitempty" minimum:"0" maximum:"100" doc:"共用邀请的人数上限（0 表示不限；省略时沿用申请或默认 10）"`
+	ExpiresAt    *time.Time    `json:"expires_at,omitempty" doc:"到期时间；和 forever 都不传时沿用申请里的"`
+	Forever      bool          `json:"forever,omitempty" doc:"永久（撤回前一直有效）"`
+	BgPublic     string        `json:"bg_public" maxLength:"1500" doc:"讨论背景（对外）"`
+	BgInternal   string        `json:"bg_internal" maxLength:"1500" doc:"讨论背景（内部）"`
+	IdleMinutes  int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
+	Note         string        `json:"note,omitempty" maxLength:"500" doc:"附言，随结果送达申请方"`
 }
 
 func normGuests(in []string) ([]string, error) {
@@ -62,6 +64,18 @@ func (h *Hub) buildDiscussRequest(ctx context.Context, projectID string, in disc
 	var r store.DiscussRequest
 	if prev != nil {
 		r.Quote, r.Reason, r.ExpiresAt = prev.Quote, prev.Reason, prev.ExpiresAt
+		r.SharedInvite, r.MaxGuests = prev.SharedInvite, prev.MaxGuests
+	}
+	if in.SharedInvite != nil {
+		v := *in.SharedInvite
+		r.SharedInvite = &v
+	}
+	if in.MaxGuests != nil {
+		if *in.MaxGuests < 0 || *in.MaxGuests > store.DiscussSharedMaxLimit {
+			return r, huma.Error400BadRequest(discussMaxGuestsInvalid)
+		}
+		v := *in.MaxGuests
+		r.MaxGuests = &v
 	}
 	items, err := h.store.NormShareItems(ctx, toItems(in.Items))
 	if err != nil {
@@ -113,7 +127,7 @@ func (h *Hub) approveDiscuss(ctx context.Context, d store.Discussion, r store.Di
 		return nil, huma.Error409Conflict(discussRequestDone)
 	}
 	shareID := ""
-	if len(r.Guests) > 0 || len(r.Items) > 0 {
+	if r.UseSharedInvite() || len(r.Guests) > 0 || len(r.Items) > 0 {
 		x, err := h.store.CreateShare(ctx, store.Share{Name: title, ProjectID: d.ProjectID, ExpiresAt: r.ExpiresAt}, r.Items)
 		if err != nil {
 			return nil, apiErr(err)
@@ -141,6 +155,11 @@ func (h *Hub) approveDiscuss(ctx context.Context, d store.Discussion, r store.Di
 			if _, err := h.addSessionMember(ctx, c, x); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if shareID != "" && r.UseSharedInvite() {
+		if _, err := h.createSharedInvite(ctx, c, r.SharedMaxGuests()); err != nil {
+			return nil, err
 		}
 	}
 	for _, g := range r.Guests {
@@ -269,7 +288,7 @@ type discussPostIn struct {
 
 type discussMemberOut struct{ Body DiscussMemberView }
 
-// DiscussInvite 是一位访客的邀请文字（只在网页上给你复制，不经会话）。
+// DiscussInvite 是一位访客的专属邀请文字（只在网页上给你复制，不经会话）。
 type DiscussInvite struct {
 	MemberID   string `json:"member_id"`
 	InviteName string `json:"invite_name"`
@@ -277,6 +296,42 @@ type DiscussInvite struct {
 	Path       string `json:"path" doc:"访客链接路径 /s/<token>"`
 	URL        string `json:"url,omitempty" doc:"按对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼"`
 	Text       string `json:"text" doc:"邀请文字（链接按对外地址拼；没填时用 {{BASE}} 占位，网页换成当前地址）"`
+}
+
+// DiscussSharedInvite 是讨论的共用邀请文字（R-582；只在网页上给你复制，不经会话）。
+type DiscussSharedInvite struct {
+	LinkID    string `json:"link_id"`
+	MaxGuests int    `json:"max_guests" doc:"人数上限（0 表示不限）"`
+	Joined    int    `json:"joined" doc:"已加入且未被移出的访客人数"`
+	Revoked   bool   `json:"revoked"`
+	Path      string `json:"path" doc:"访客链接路径 /s/<token>"`
+	URL       string `json:"url,omitempty" doc:"按对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼"`
+	Text      string `json:"text" doc:"共用邀请文字（链接按对外地址拼；没填时用 {{BASE}} 占位，网页换成当前地址）"`
+}
+
+type discussSharedInviteOut struct{ Body DiscussSharedInvite }
+
+func (h *Hub) buildSharedInvite(ctx context.Context, c *discussCtx, x store.Share, sl store.ShareLink) DiscussSharedInvite {
+	base := ""
+	if s, err := h.Settings(ctx); err == nil {
+		base = s.PublicURL
+	}
+	path := shareGuestPath(sl.Token)
+	v := DiscussSharedInvite{
+		LinkID:    sl.ID,
+		MaxGuests: sl.MaxGuests,
+		Joined:    countSharedJoined(c.members, sl.ID),
+		Revoked:   sl.RevokedAt != nil,
+		Path:      path,
+	}
+	b := base
+	if b != "" {
+		v.URL = b + path
+	} else {
+		b = discussBasePlaceholder
+	}
+	v.Text = discussSharedInviteText(c.d.Title, c.owner, x.ExpiresAt, sl.MaxGuests, b+path)
+	return v
 }
 
 func (h *Hub) discussRef(ctx context.Context, ref string) (*discussCtx, error) {
@@ -659,9 +714,14 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 				return nil, huma.Error400BadRequest(shareExpiryPast)
 			}
 			var items []store.ShareItem
+			var recreateShared bool
+			var sharedMax int
 			if c.d.ShareID != "" {
 				if old, err := h.store.GetShare(ctx, c.d.ShareID); err == nil {
 					items = old.Items
+					if sl, ok := sharedLinkOf(old.Links); ok && sl.RevokedAt == nil {
+						recreateShared, sharedMax = true, sl.MaxGuests
+					}
 				}
 			}
 			exp := in.Body.ExpiresAt
@@ -676,16 +736,35 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 				return nil, err
 			}
 			c.d.ShareID = x.ID
+			var newSharedID string
+			if recreateShared {
+				sl, err := h.createSharedInvite(ctx, c, sharedMax)
+				if err != nil {
+					return nil, err
+				}
+				newSharedID = sl.ID
+			}
 			for _, m := range c.members {
 				if m.Kind != store.MemberGuest || !m.Active() {
 					continue
 				}
-				l, err := h.store.CreateShareLink(ctx, x.ID, m.InviteName, randomToken(sharePrefix), store.PermComment)
-				if err != nil {
-					return nil, err
-				}
-				if _, err := h.store.DB().ExecContext(ctx, `UPDATE discussion_members SET link_id = ? WHERE id = ?`, l.ID, m.ID); err != nil {
-					return nil, err
+				var l store.ShareLink
+				if m.InviteLinkID != "" {
+					l, err = h.store.CreateShareLinkFrom(ctx, x.ID, m.InviteName, randomToken(sharePrefix), store.PermComment, newSharedID)
+					if err != nil {
+						return nil, err
+					}
+					if _, err := h.store.DB().ExecContext(ctx, `UPDATE discussion_members SET link_id = ?, invite_link_id = ? WHERE id = ?`, l.ID, newSharedID, m.ID); err != nil {
+						return nil, err
+					}
+				} else {
+					l, err = h.store.CreateShareLink(ctx, x.ID, m.InviteName, randomToken(sharePrefix), store.PermComment)
+					if err != nil {
+						return nil, err
+					}
+					if _, err := h.store.DB().ExecContext(ctx, `UPDATE discussion_members SET link_id = ? WHERE id = ?`, l.ID, m.ID); err != nil {
+						return nil, err
+					}
 				}
 			}
 			d, err := h.store.GetDiscussion(ctx, c.d.ID)
@@ -765,12 +844,13 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			return &discussMemberOut{Body: h.memberView(c, m, true)}, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "discussion-invites", Method: http.MethodGet, Path: "/api/discussions/{ref}/invites", Tags: tag,
-		Summary: "每位访客的邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法"},
+		Summary: "讨论的共用邀请与个人专属邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法"},
 		func(ctx context.Context, in *struct {
 			Ref string `path:"ref"`
 		}) (*struct {
 			Body struct {
-				Invites []DiscussInvite `json:"invites"`
+				Shared  *DiscussSharedInvite `json:"shared,omitempty" doc:"共用邀请（如果有）"`
+				Invites []DiscussInvite      `json:"invites" doc:"个人专属邀请"`
 			}
 		}, error) {
 			c, err := h.discussRef(ctx, in.Ref)
@@ -779,7 +859,8 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			}
 			out := &struct {
 				Body struct {
-					Invites []DiscussInvite `json:"invites"`
+					Shared  *DiscussSharedInvite `json:"shared,omitempty" doc:"共用邀请（如果有）"`
+					Invites []DiscussInvite      `json:"invites" doc:"个人专属邀请"`
 				}
 			}{}
 			out.Body.Invites = []DiscussInvite{}
@@ -790,12 +871,16 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			if err != nil {
 				return out, nil
 			}
+			if sl, ok := sharedLinkOf(x.Links); ok {
+				si := h.buildSharedInvite(ctx, c, x, sl)
+				out.Body.Shared = &si
+			}
 			base := ""
 			if s, err := h.Settings(ctx); err == nil {
 				base = s.PublicURL
 			}
 			for _, m := range c.members {
-				if m.Kind != store.MemberGuest {
+				if m.Kind != store.MemberGuest || m.InviteLinkID != "" {
 					continue
 				}
 				i := slices.IndexFunc(x.Links, func(l store.ShareLink) bool { return l.ID == m.LinkID })
@@ -814,6 +899,104 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 				out.Body.Invites = append(out.Body.Invites, v)
 			}
 			return out, nil
+		})
+	huma.Register(api, huma.Operation{OperationID: "update-discussion-shared-invite", Method: http.MethodPut, Path: "/api/discussions/{ref}/shared-invite", Tags: tag,
+		Summary: "修改共用邀请的人数上限，或撤回共用邀请（撤回后新人不能加入，已加入的不受影响）"},
+		func(ctx context.Context, in *struct {
+			Ref  string `path:"ref"`
+			Body struct {
+				MaxGuests *int  `json:"max_guests,omitempty" minimum:"0" maximum:"100" doc:"人数上限（0 表示不限）"`
+				Revoked   *bool `json:"revoked,omitempty" doc:"true 撤回共用邀请"`
+			}
+		}) (*discussSharedInviteOut, error) {
+			c, err := h.discussRef(ctx, in.Ref)
+			if err != nil {
+				return nil, err
+			}
+			if c.d.Status != store.DiscussActive {
+				return nil, huma.Error409Conflict(discussEndedText)
+			}
+			if c.d.ShareID == "" {
+				return nil, huma.Error400BadRequest(discussNoShare)
+			}
+			x, err := h.store.GetShare(ctx, c.d.ShareID)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			sl, ok := sharedLinkOf(x.Links)
+			if !ok {
+				return nil, huma.Error404NotFound(discussSharedNotFound)
+			}
+			if in.Body.MaxGuests != nil {
+				if *in.Body.MaxGuests < 0 || *in.Body.MaxGuests > store.DiscussSharedMaxLimit {
+					return nil, huma.Error400BadRequest(discussMaxGuestsInvalid)
+				}
+				if sl, err = h.store.UpdateShareLinkMaxGuests(ctx, x.ID, sl.ID, *in.Body.MaxGuests); err != nil {
+					return nil, err
+				}
+			}
+			if in.Body.Revoked != nil && *in.Body.Revoked && sl.RevokedAt == nil {
+				rev := true
+				if sl, err = h.store.UpdateShareLink(ctx, x.ID, sl.ID, nil, &rev); err != nil {
+					return nil, err
+				}
+				h.broker.dropGuests(x.ID, sl.ID)
+				h.addDiscussSys(ctx, c, store.SysRemoved, "", discussSysSharedRevoked)
+			}
+			h.broker.publish("shares")
+			h.discussChanged(c.d.ID)
+			return &discussSharedInviteOut{Body: h.buildSharedInvite(ctx, c, x, sl)}, nil
+		})
+	huma.Register(api, huma.Operation{OperationID: "regenerate-discussion-shared-invite", Method: http.MethodPost, Path: "/api/discussions/{ref}/shared-invite/regenerate", Tags: tag,
+		Summary: "重新生成共用邀请：撤回旧共用邀请并生成新链接，已加入的访客不受影响"},
+		func(ctx context.Context, in *struct {
+			Ref  string `path:"ref"`
+			Body struct {
+				MaxGuests *int `json:"max_guests,omitempty" minimum:"0" maximum:"100" doc:"新共用邀请人数上限（0 表示不限）；省略沿用旧上限"`
+			}
+		}) (*discussSharedInviteOut, error) {
+			c, err := h.discussRef(ctx, in.Ref)
+			if err != nil {
+				return nil, err
+			}
+			if c.d.Status != store.DiscussActive {
+				return nil, huma.Error409Conflict(discussEndedText)
+			}
+			if c.d.ShareID == "" {
+				return nil, huma.Error400BadRequest(discussNoShare)
+			}
+			x, err := h.store.GetShare(ctx, c.d.ShareID)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			maxG := store.DiscussSharedMaxDefault
+			hadOld := false
+			if old, ok := sharedLinkOf(x.Links); ok {
+				hadOld, maxG = true, old.MaxGuests
+				if old.RevokedAt == nil {
+					rev := true
+					if _, err := h.store.UpdateShareLink(ctx, x.ID, old.ID, nil, &rev); err != nil {
+						return nil, err
+					}
+					h.broker.dropGuests(x.ID, old.ID)
+				}
+			}
+			if in.Body.MaxGuests != nil {
+				if *in.Body.MaxGuests < 0 || *in.Body.MaxGuests > store.DiscussSharedMaxLimit {
+					return nil, huma.Error400BadRequest(discussMaxGuestsInvalid)
+				}
+				maxG = *in.Body.MaxGuests
+			}
+			sl, err := h.createSharedInvite(ctx, c, maxG)
+			if err != nil {
+				return nil, err
+			}
+			if hadOld {
+				h.addDiscussSys(ctx, c, store.SysEdited, "", discussSysSharedRegen)
+			}
+			h.broker.publish("shares")
+			h.discussChanged(c.d.ID)
+			return &discussSharedInviteOut{Body: h.buildSharedInvite(ctx, c, x, sl)}, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "get-discussion-owner-name", Method: http.MethodGet, Path: "/api/discussion-owner-name", Tags: tag, Summary: "你在讨论里的称呼（可被 @）"},
 		func(ctx context.Context, _ *struct{}) (*ownerNameOut, error) {

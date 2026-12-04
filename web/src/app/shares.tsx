@@ -495,6 +495,7 @@ function LinkRows({ x }: { x: Share }) {
                   <td className="px-2 py-2">
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span className={cx('truncate font-semibold', l.revoked_at ? 'text-fg-3' : 'text-fg')}>{l.name}</span>
+                      {l.shared && <span className="shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{t.discuss.sharedTag}</span>}
                       {l.revoked_at && <StatusPill status="revoked" />}
                     </span>
                   </td>

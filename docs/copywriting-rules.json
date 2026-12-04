@@ -132,8 +132,8 @@
     "share.inbox.placeAsset", "share.inbox.takeVersion", "share.inbox.takeAttach", "share.inbox.asRework", "share.inbox.asNote", "guest.upload", "guest.download",
     "usage.pricingBtn", "usage.resetFilters", "usage.dim.showMore", "usage.pricing.syncNow", "usage.pricing.edit", "usage.pricing.fill", "usage.pricing.restore", "usage.pricing.addModel",
     "comms.detail.copyBody", "comms.detail.rawShow", "comms.detail.rawHide", "comms.relay.copyResume",
-    "discuss.resume", "discuss.send", "discuss.longKeep", "discuss.longSend", "discuss.loadOlder", "discuss.copyInvite", "discuss.revoke", "discuss.remove", "discuss.restore", "discuss.addMember", "discuss.addGuest", "discuss.manageShare", "discuss.end", "discuss.endOk", "discuss.reopen", "discuss.relink",
-    "discuss.card.open", "discuss.ask.addContent", "discuss.ask.doneContent", "discuss.ask.addGuest", "discuss.ask.reject", "discuss.ask.approve", "discuss.guestPage.join", "discuss.guestPage.copyForAi",
+    "discuss.resume", "discuss.send", "discuss.longKeep", "discuss.longSend", "discuss.loadOlder", "discuss.copyInvite", "discuss.revoke", "discuss.remove", "discuss.restore", "discuss.addMember", "discuss.addGuest", "discuss.addExclusive", "discuss.sharedRevoke", "discuss.sharedRegen", "discuss.sharedCreate", "discuss.manageShare", "discuss.end", "discuss.endOk", "discuss.reopen", "discuss.relink",
+    "discuss.card.open", "discuss.ask.addContent", "discuss.ask.doneContent", "discuss.ask.addGuest", "discuss.ask.addExclusive", "discuss.ask.openDiscuss", "discuss.ask.reject", "discuss.ask.approve", "discuss.guestPage.join", "discuss.guestPage.copyForAi",
     "link.clear", "link.ev.ignore", "link.ev.markViewed", "link.ev.unignore", "link.more", "link.revoke", "link.rotate", "link.rules.add", "link.rules.edit", "link.rules.save", "link.viewDecision", "link.rotateOk", "link.revokeOk",
     "settings.devices.route.toggle"
   ],

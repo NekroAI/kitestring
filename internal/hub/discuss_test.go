@@ -604,3 +604,173 @@ func TestDiscussTaggedName(t *testing.T) {
 		}
 	}
 }
+
+// R-582：共用邀请全流程——不写 guests 默认建共用邀请（上限 10）、3 位浏览器/AI 用同一邀请加入并各自起名（重名自动区分）、
+// 单独移出、人数上限满员拒绝（含纯文本 KS-STATUS: full）、撤回后新人进不来但已加入照常发言、重新生成、专属邀请仍可用。
+func TestDiscussSharedInviteFlow(t *testing.T) {
+	e := &discussEnv{hookTestEnv: newHookTestEnv(t)}
+	// 1. 不写 guests 提申请 → 批准后默认有一条共用邀请（上限 10），专属邀请为空
+	var req AgentDiscussion
+	e.mustJSON(e.a("POST", "/api/agent/discussions/request", map[string]any{
+		"session_key": e.devKey, "title": "共用邀请讨论", "quote": "大家一起聊聊", "days": 7,
+	}), 200, &req)
+	var v DiscussionView
+	e.mustJSON(e.w("POST", "/api/discussions/"+req.DecisionRef+"/approve", map[string]any{
+		"title": "共用邀请讨论", "items": []any{}, "sessions": []string{e.devKey}, "guests": []string{}, "bg_public": "对外背景", "bg_internal": "",
+	}), 200, &v)
+	if v.ShareID == "" || v.SharedInvite == nil || v.SharedInvite.MaxGuests != store.DiscussSharedMaxDefault || v.SharedInvite.Revoked {
+		t.Fatalf("默认应生成共用邀请（上限 %d）：share=%q shared=%+v", store.DiscussSharedMaxDefault, v.ShareID, v.SharedInvite)
+	}
+	e.code, e.id = v.Code, v.ID
+	var inv struct {
+		Shared  *DiscussSharedInvite `json:"shared"`
+		Invites []DiscussInvite      `json:"invites"`
+	}
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/invites", nil), 200, &inv)
+	if inv.Shared == nil || len(inv.Invites) != 0 || !strings.Contains(inv.Shared.Text, "多人共用（上限 10 人）") {
+		t.Fatalf("应有共用邀请且无专属邀请：%+v", inv)
+	}
+	sharedToken := strings.TrimPrefix(inv.Shared.Path, "/s/")
+
+	// 共用邀请的 /agent 提示先第 1 步起名获取专属地址；直接 /messages 被拒
+	e.token = sharedToken
+	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "共用邀请") || !strings.Contains(out, "专属地址") {
+		t.Fatalf("共用邀请 /agent 应说明先起名获取专属地址：%d\n%s", code, out)
+	}
+	if code, out := e.plain("GET", "/messages?after=0", nil); code != 400 || !strings.Contains(out, "共用邀请") {
+		t.Fatalf("共用邀请未起名直接读消息应被拒：%d %s", code, out)
+	}
+
+	// 2. 三个浏览器 / AI 用同一共用邀请加入：重名自动区分、各占一行
+	joinBrowser := func(tok, name string) (int, GuestDiscussion, string) {
+		b, _ := json.Marshal(map[string]string{"name": name})
+		resp, err := http.Post(e.ts.URL+"/api/share/"+tok+"/discussion/join", "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var g GuestDiscussion
+		_ = json.Unmarshal(raw, &g)
+		return resp.StatusCode, g, string(raw)
+	}
+	code1, g1, raw1 := joinBrowser(sharedToken, "阿宁")
+	if code1 != 200 || g1.Token == "" || g1.Token == sharedToken || g1.Me.Name != "阿宁" || g1.Renamed {
+		t.Fatalf("访客 1 加入失败：%d %+v %s", code1, g1, raw1)
+	}
+	code2, g2, raw2 := joinBrowser(sharedToken, "阿宁") // 重名自动加 -2
+	if code2 != 200 || g2.Token == "" || g2.Token == g1.Token || g2.Me.Name != "阿宁-2" || !g2.Renamed {
+		t.Fatalf("重名应自动区分：%d %+v %s", code2, g2, raw2)
+	}
+	// 第 3 位用外部 AI 纯文本 /join 加入
+	e.token = sharedToken
+	code3, out3 := e.plain("POST", "/join", map[string]string{"name": "外部助手", "model": "gpt-x"})
+	if code3 != 200 || !strings.Contains(out3, "KS-STATUS: joined") || !strings.Contains(out3, "专属地址：") {
+		t.Fatalf("AI 经共用邀请加入失败：%d\n%s", code3, out3)
+	}
+	idx := strings.Index(out3, "/s/kss_")
+	if idx < 0 {
+		t.Fatalf("应返回专属地址：\n%s", out3)
+	}
+	aiToken := strings.SplitN(strings.TrimPrefix(out3[idx:], "/s/"), "\n", 2)[0]
+	e.token = aiToken
+	e.say("AI 发言成功")
+
+	// 核对 3 位各自成行且均标记 from_shared
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+	sharedMembers := map[string]DiscussMemberView{}
+	for _, m := range v.Members {
+		if m.FromShared {
+			sharedMembers[m.Name] = m
+		}
+	}
+	if len(sharedMembers) != 3 || v.SharedInvite == nil || v.SharedInvite.Joined != 3 {
+		t.Fatalf("应有 3 位经共用邀请加入的访客：members=%+v shared=%+v", sharedMembers, v.SharedInvite)
+	}
+
+	// 3. 单独移出访客 2：访客 2 失效，访客 1 和 AI 照常发言，活跃数降为 2
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+sharedMembers["阿宁-2"].ID, map[string]any{"removed": true}), 200, nil)
+	e.token = g2.Token
+	if code, _ := e.plain("GET", "/messages?after=0", nil); code != 410 {
+		t.Fatalf("被移出的访客个人链接应 410，得到 %d", code)
+	}
+	e.token = aiToken
+	e.say("移出别人后我还能说")
+
+	// 4. 人数上限生效：上限设为 2（当前已有 2 位活跃）→ 新访客满员 409（纯文本 KS-STATUS: full）
+	var si DiscussSharedInvite
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/shared-invite", map[string]any{"max_guests": 2}), 200, &si)
+	if si.MaxGuests != 2 || si.Joined != 2 {
+		t.Fatalf("上限应更新为 2：%+v", si)
+	}
+	if code4, _, raw4 := joinBrowser(sharedToken, "小赵"); code4 != 409 || !strings.Contains(raw4, "已满员") {
+		t.Fatalf("满员后浏览器加入应 409 并说明已满员：%d %s", code4, raw4)
+	}
+	e.token = sharedToken
+	if code4, out4 := e.plain("GET", "/agent", nil); code4 != 409 || !strings.HasPrefix(out4, "KS-STATUS: full") {
+		t.Fatalf("满员后 AI 访问应返回 409 + KS-STATUS: full：%d\n%s", code4, out4)
+	}
+	// 放宽上限为 0（不限）→ 可继续加入
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/shared-invite", map[string]any{"max_guests": 0}), 200, &si)
+	if code4, g4, raw4 := joinBrowser(sharedToken, "小赵"); code4 != 200 || g4.Me.Name != "小赵" {
+		t.Fatalf("改不限后应能加入：%d %+v %s", code4, g4, raw4)
+	}
+
+	// 5. 撤回共用邀请：新人进不来（410），已加入的访客照常发言
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/shared-invite", map[string]any{"revoked": true}), 200, &si)
+	if !si.Revoked {
+		t.Fatalf("应已撤回：%+v", si)
+	}
+	if code5, _, _ := joinBrowser(sharedToken, "小钱"); code5 != 410 {
+		t.Fatalf("撤回共用邀请后新人应 410，得到 %d", code5)
+	}
+	e.token = aiToken
+	e.say("撤回共用邀请后已加入的照常发言")
+
+	// 6. 重新生成共用邀请：新链接可用，旧链接仍 410
+	var si2 DiscussSharedInvite
+	e.mustJSON(e.w("POST", "/api/discussions/"+e.code+"/shared-invite/regenerate", map[string]any{}), 200, &si2)
+	newSharedToken := strings.TrimPrefix(si2.Path, "/s/")
+	if si2.Revoked || newSharedToken == sharedToken {
+		t.Fatalf("重新生成应产出新共用链接：%+v", si2)
+	}
+	if code6, g6, raw6 := joinBrowser(newSharedToken, "小钱"); code6 != 200 || g6.Me.Name != "小钱" {
+		t.Fatalf("新共用链接应能加入：%d %+v %s", code6, g6, raw6)
+	}
+
+	// 7. 专属邀请仍可按需创建并单独撤回，且只出现在 invites 列表里
+	var m DiscussMemberView
+	e.mustJSON(e.w("POST", "/api/discussions/"+e.code+"/members", map[string]any{"guest": "专属嘉宾"}), 200, &m)
+	if m.FromShared {
+		t.Fatalf("专属邀请不应标 from_shared：%+v", m)
+	}
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/invites", nil), 200, &inv)
+	if len(inv.Invites) != 1 || inv.Invites[0].InviteName != "专属嘉宾" {
+		t.Fatalf("invites 应只含专属邀请：%+v", inv.Invites)
+	}
+	exclToken := strings.TrimPrefix(inv.Invites[0].Path, "/s/")
+	e.token = exclToken
+	e.join("专属嘉宾")
+	e.say("专属访客发言")
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+m.ID, map[string]any{"removed": true}), 200, nil)
+	if code, _ := e.plain("GET", "/messages?after=0", nil); code != 410 {
+		t.Fatalf("撤回专属访客后应 410，得到 %d", code)
+	}
+}
+
+// D-9535：自己发的消息正文里包含自己的 @ 名时，不应标 to_me = true。
+func TestDiscussSelfMentionNotToMe(t *testing.T) {
+	e := newDiscussEnv(t)
+	c, _ := e.h.loadDiscuss(e.ctx, e.code)
+	dev, _ := c.sessionMember(e.devKey)
+	e.ok(e.sessionSay(e.devKey, "关于 @"+dev.Name+" 刚才提到的方案"))
+	var out discussMessagesBody
+	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"/messages?session_key="+e.devKey+"&latest=true", nil), 200, &out)
+	if len(out.Messages) == 0 {
+		t.Fatal("应读到自己发的消息")
+	}
+	last := out.Messages[len(out.Messages)-1]
+	if last.ToMe {
+		t.Fatalf("自己发的消息不应标 to_me：%+v", last)
+	}
+}
