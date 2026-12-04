@@ -7,6 +7,7 @@ import { useWorkbench } from '../app/inbox'
 import { useScope } from '../app/scope'
 import { Num } from '../app/scopeSwitch'
 import { globalNav, navCount, scopedNav, useShellInfo } from '../app/shellNav'
+import { MoreChannels } from '../app/discuss/side'
 
 // 「更多」页（R-510，R-520 方向 C）：手机底部导航最后一格。当前空间在顶栏标题位（点开空间切换），这里不再重复。
 // 两组：当前空间（资源库、用量、项目设置 / 工作空间设置）是一张列表卡；全局（凭据、设备、设置）是三个等宽小格，和桌面侧栏的层级一致。
@@ -40,6 +41,8 @@ export default function MorePage() {
   return (
     <div className="mx-auto max-w-xl">
       <h1 className="sr-only">{t.nav.more}</h1>
+      {/* 讨论（R-556）：进行中的讨论放在最上面一组 */}
+      <MoreChannels Head={Head} />
       <Head>{t.nav.scoped}</Head>
       <div className="overflow-hidden rounded-card bg-surface shadow-sh1">
         {rest.map((n) => {

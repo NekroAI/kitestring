@@ -10,7 +10,7 @@ export type Scope = { kind: 'all' } | { kind: 'project'; id: string } | { kind: 
 export const ALL: Scope = { kind: 'all' }
 
 // 范围内的页面（第一段）。settings 只在单项目 / 工作空间范围里有：全部范围下落到工作台。
-export const SECTIONS = ['', 'requirements', 'comms', 'link', 'assets', 'shares', 'usage', 'settings', 'more'] as const
+export const SECTIONS = ['', 'requirements', 'comms', 'link', 'assets', 'shares', 'usage', 'settings', 'more', 'discuss'] as const
 export type Section = (typeof SECTIONS)[number]
 
 const isSection = (s: string): s is Section => (SECTIONS as readonly string[]).includes(s)
@@ -97,6 +97,7 @@ export function switchScopePath(pathname: string, search: string, to: Scope): st
   const cur = parseScope(pathname)
   let sec: Section = cur ? sectionOf(cur.rest) : ''
   if (sec === 'settings' && to.kind === 'all') sec = ''
+  if (sec === 'discuss') sec = '' // 讨论（R-556）是具体的一个，换范围回工作台
   return scopedPath(to, sec, keepDrawers(search))
 }
 
