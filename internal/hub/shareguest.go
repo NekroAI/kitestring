@@ -774,16 +774,23 @@ func (h *Hub) handleGuestFile(w http.ResponseWriter, r *http.Request) {
 
 // guestServeFile 按访客的分享范围返回附件 r.PathValue("id")；范围外的一律 404（加速地址的签名链接也走这里，R-369）。
 func (h *Hub) guestServeFile(w http.ResponseWriter, r *http.Request, g *guestCtx) {
+	if h.guestFileOK(w, r, g) {
+		h.handleDownload(w, r)
+	}
+}
+
+// guestFileOK 判断访客能不能取附件 r.PathValue("id")；不能时已写好错误响应（R-585 隔离打开的签发也用它）。
+func (h *Hub) guestFileOK(w http.ResponseWriter, r *http.Request, g *guestCtx) bool {
 	owners, err := h.store.FileOwners(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+		return false
 	}
 	// 资源库素材的文件（R-365）：原文件（主文件、附件）按分享的下载开关，关时带 download 的请求和直接打开一律拒绝；下载记次数
 	assetOK, orig, _, err := h.guestAssetFile(r.Context(), g, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+		return false
 	}
 	allowed := false
 	for _, o := range owners {
@@ -800,7 +807,7 @@ func (h *Hub) guestServeFile(w http.ResponseWriter, r *http.Request, g *guestCtx
 		if orig && wantsDownload(r) {
 			if !g.share.AllowDownload {
 				writeErr(w, http.StatusForbidden, shareNoDownload)
-				return
+				return false
 			}
 			if r.Method == http.MethodGet && r.Header.Get("Range") == "" {
 				_ = h.store.CountShareDownload(r.Context(), g.link.ID)
@@ -817,9 +824,9 @@ func (h *Hub) guestServeFile(w http.ResponseWriter, r *http.Request, g *guestCtx
 	}
 	if !allowed {
 		writeErr(w, http.StatusNotFound, shareNotIncluded)
-		return
+		return false
 	}
-	h.handleDownload(w, r)
+	return true
 }
 
 // guestRecheck 是实时通道复查链接是否仍可用的间隔（撤回、改密码时另外立即断开）。

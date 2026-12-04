@@ -978,6 +978,15 @@ func (h *Hub) flushTellHold(sessionKey string) {
 
 // decisionsChanged 在决策变化后刷新相关设备的下行缓存并通知 Web。
 func (h *Hub) decisionsChanged(ctx context.Context, d store.Decision) {
+	h.notifyDecision(ctx, d, false)
+}
+
+// decisionsChangedNow 同 decisionsChanged，但团队消息不进短窗口合并，立即唤醒（R-583）。
+func (h *Hub) decisionsChangedNow(ctx context.Context, d store.Decision) {
+	h.notifyDecision(ctx, d, true)
+}
+
+func (h *Hub) notifyDecision(ctx context.Context, d store.Decision, now bool) {
 	h.broker.publish("decisions", "sessions", "requirements")
 	if d.SessionKey == "" {
 		return
@@ -986,7 +995,7 @@ func (h *Hub) decisionsChanged(ctx context.Context, d store.Decision) {
 		h.deferAssetReview(d)
 		return
 	}
-	if d.Status == store.DecAnswered && isCoalescableTell(d) {
+	if !now && d.Status == store.DecAnswered && isCoalescableTell(d) {
 		if delay := h.tellCoalesceDelay(ctx); delay > 0 {
 			h.deferTell(d, delay)
 			return

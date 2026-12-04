@@ -1698,5 +1698,5 @@ export default function SettingsPage({ version }: { version: string }) {
     ...tabs.map((x) => ({ id: x.id, label: t.settings.sections[x.id], icon: x.icon, body: body[x.id] })),
     { id: 'about', label: t.settings.sections.about, icon: Info, body: <About version={version} />, foot: true },
   ]
-  return <SettingsFrame title={t.settings.title} cats={cats} />
+  return <SettingsFrame title={t.settings.title} cats={cats} defaultTab="harness" />
 }

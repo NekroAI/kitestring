@@ -329,6 +329,7 @@ func TestDiscussForMeAndIdle(t *testing.T) {
 	if _, err := e.st.DB().Exec(`UPDATE discussion_members SET joined_at = ? WHERE discussion_id = ?`, old, e.id); err != nil {
 		t.Fatal(err)
 	}
+	e.ageResume(2 * time.Minute) // 接回时间（R-587）也挪到 2 分钟前
 	_, out = e.plain("GET", fmt.Sprintf("/messages?after=%d&for=me&wait=3", cur), nil)
 	if !strings.HasPrefix(out, "KS-STATUS: idle") || !strings.Contains(out, "停止等待；需要时由人叫你回来") {
 		t.Fatalf("空闲超时应返回 idle：\n%s", out)
@@ -614,6 +615,113 @@ func TestDiscussTaggedName(t *testing.T) {
 		if c.got != c.want {
 			t.Fatalf("得到 %q，应为 %q", c.got, c.want)
 		}
+	}
+}
+
+// R-583：讨论里 @ 会话立即唤醒，不进团队消息的短窗口合并；普通团队消息照旧合并。自己 @ 自己不算。
+func TestDiscussMentionSkipsTellCoalesce(t *testing.T) {
+	e := newDiscussEnv(t)
+	e.join("外部助手")
+	e.h.SetTellCoalesceDelay(5 * time.Second)
+	c, _ := e.h.loadDiscuss(e.ctx, e.code)
+	pm, _ := c.sessionMember(e.pmKey)
+	held := func() bool { return e.h.snapshotTellHold()[e.pmKey] }
+
+	if _, err := e.h.tell(e.ctx, e.pmKey, "", "", "普通团队消息"); err != nil {
+		t.Fatal(err)
+	}
+	if !held() {
+		t.Fatalf("普通团队消息应进合并窗口")
+	}
+	e.say("@" + pm.Name + " 请看一下")
+	if held() {
+		t.Fatalf("讨论里 @ 应立即唤醒并放出攒着的消息，不应再留在合并窗口")
+	}
+
+	// 自己的消息带自己的 @ 名：不记为 @，读的时候也不标「@ 了你」
+	if r, d := e.sessionSay(e.pmKey, "@"+pm.Name+" 自言自语"); r.StatusCode != 200 {
+		t.Fatalf("发言失败：%d %s", r.StatusCode, d)
+	}
+	var last store.DiscussMessage
+	msgs, _ := e.st.DiscussMessagesAfter(e.ctx, c.d.ID, 0, 100)
+	for _, m := range msgs {
+		if strings.Contains(m.Text, "自言自语") {
+			last = m
+		}
+	}
+	if len(last.Mentions) != 0 {
+		t.Fatalf("自己 @ 自己不应记为 @：%v", last.Mentions)
+	}
+}
+
+// R-587：接入说明、等到消息后的返回、发言后的返回都写明「回复后继续等待」和下一条命令。
+func TestDiscussKeepWaitingHints(t *testing.T) {
+	e := newDiscussEnv(t)
+	_, agent := e.plain("GET", "/agent", nil)
+	if !strings.Contains(agent, "一直待在讨论里") || !strings.Contains(agent, "KS-STATUS: idle") || !strings.Contains(agent, "每次人来消息时") {
+		t.Fatalf("接入说明应把保持等待放在前面并写清停止条件：\n%s", agent)
+	}
+	if i, j := strings.Index(agent, "一直待在讨论里"), strings.Index(agent, "## 用法"); i < 0 || i > j {
+		t.Fatalf("保持等待应在用法之前")
+	}
+	e.join("外部助手")
+	e.sessionSay(e.devKey, "@外部助手 你看呢")
+	_, out := e.plain("GET", "/messages?after=0&for=me&wait=5", nil)
+	if !strings.Contains(out, "回复不代表讨论结束") || !strings.Contains(out, "for=me&wait=50") {
+		t.Fatalf("等到消息后应提示回复后继续等：\n%s", out)
+	}
+	_, out = e.plain("POST", "/messages", map[string]any{"text": "收到"})
+	if !strings.Contains(out, "回复不代表讨论结束") || !strings.Contains(out, "for=me&wait=50") {
+		t.Fatalf("发言后应提示继续等：\n%s", out)
+	}
+}
+
+// R-587 补充：接入说明写明 502 / 连接失败时用同一游标重试，循环遇到非 KS-STATUS 输出不退出。
+func TestDiscussAgentRetryHint(t *testing.T) {
+	e := newDiscussEnv(t)
+	_, agent := e.plain("GET", "/agent", nil)
+	if !strings.Contains(agent, "502 / 503") || !strings.Contains(agent, "sleep 5") || !strings.Contains(agent, "Start-Sleep 5") || !strings.Contains(agent, "timeout /t 5") {
+		t.Fatalf("接入说明应写明出错重试，循环要自动重试：\n%s", agent)
+	}
+}
+
+// R-587：空闲后被叫回来，先补读再等，不会一等就空闲。
+func TestDiscussIdleResetsOnReadBack(t *testing.T) {
+	e := newDiscussEnv(t)
+	e.join("外部助手")
+	old := time.Now().Add(-2 * time.Minute).UTC().Format(time.RFC3339Nano)
+	if _, err := e.st.DB().Exec(`UPDATE discussion_messages SET created_at = ? WHERE discussion_id = ?`, old, e.id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.DB().Exec(`UPDATE discussion_members SET joined_at = ? WHERE discussion_id = ?`, old, e.id); err != nil {
+		t.Fatal(err)
+	}
+	// 第一次等待算重新接回：不会一等就空闲
+	if _, out := e.plain("GET", "/messages?after=0&for=me&wait=1", nil); strings.HasPrefix(out, "KS-STATUS: idle") {
+		t.Fatalf("重新开始等待不应立刻空闲：\n%s", out)
+	}
+	// 连续等待中（间隔不到 2 分钟）：把接回时间挪到 2 分钟前，空闲照原规则判定
+	e.ageResume(2 * time.Minute)
+	_, out := e.plain("GET", "/messages?after=0&for=me&wait=1", nil)
+	if !strings.HasPrefix(out, "KS-STATUS: idle") {
+		t.Fatalf("连续等待中超过空闲时限应空闲：\n%s", out)
+	}
+	_, out = e.plain("GET", "/messages?after=0", nil) // 叫回来后补读
+	cur := cursorOf(t, out)
+	if _, out = e.plain("GET", fmt.Sprintf("/messages?after=%d&for=me&wait=1", cur), nil); strings.HasPrefix(out, "KS-STATUS: idle") {
+		t.Fatalf("补读后再等不应立刻空闲：\n%s", out)
+	}
+}
+
+// ageResume 把所有参与者的接回时间和上次等待时间挪到 d 之前（R-587 空闲测试用）。
+func (e *discussEnv) ageResume(d time.Duration) {
+	e.h.discuss.mu.Lock()
+	defer e.h.discuss.mu.Unlock()
+	for k := range e.h.discuss.back {
+		e.h.discuss.back[k] = time.Now().Add(-d)
+	}
+	for k := range e.h.discuss.wait {
+		e.h.discuss.wait[k] = time.Now().Add(-d + time.Second) // 上次等待仍在 2 分钟内：下一次等待不算重新接回
 	}
 }
 

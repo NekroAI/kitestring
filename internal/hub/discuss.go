@@ -54,6 +54,44 @@ type discussHub struct {
 	postGrace          time.Duration
 	sessionMentionTTL  time.Duration
 	now                func() time.Time
+	back               map[string]time.Time // 参与者重新接回的时间：补读（非 for=me 的读取），或隔了 discussResumeGap 以上重新开始等待；空闲从这里重新算（R-587）
+	wait               map[string]time.Time // 参与者上一次 for=me 等待请求的时间
+}
+
+// discussResumeGap：两次等待请求相隔超过它，算中断后重新接回（R-587）。只在内存里，Hub 重启后第一次等待也算重新接回。
+const discussResumeGap = 2 * time.Minute
+
+// waiting 记下参与者 member 发起了一次 for=me 等待；距上一次超过 discussResumeGap（或从没等过）就算重新接回。
+func (d *discussHub) waiting(member string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.wait == nil {
+		d.wait = map[string]time.Time{}
+	}
+	if d.back == nil {
+		d.back = map[string]time.Time{}
+	}
+	now := time.Now()
+	if prev, ok := d.wait[member]; !ok || now.Sub(prev) > discussResumeGap {
+		d.back[member] = now
+	}
+	d.wait[member] = now
+}
+
+// readBack 记下参与者 member 刚补读过讨论。
+func (d *discussHub) readBack(member string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.back == nil {
+		d.back = map[string]time.Time{}
+	}
+	d.back[member] = time.Now()
+}
+
+func (d *discussHub) lastBack(member string) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.back[member]
 }
 
 func (d *discussHub) waitCh(id string) <-chan struct{} {
@@ -378,7 +416,7 @@ func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (d
 		}
 		return res, huma.Error422UnprocessableEntity(discussTooLongWeb(n))
 	}
-	ments := c.mentions(text)
+	ments := slices.DeleteFunc(c.mentions(text), func(id string) bool { return id == in.from.ID }) // 自己的消息里带自己的 @ 名不算 @ 自己（R-583）
 	msg, err := h.store.AddDiscussMessage(ctx, store.DiscussMessage{DiscussionID: c.d.ID, MemberID: in.from.ID, Kind: store.MsgText, Text: text, Files: in.files, Mentions: ments, Via: in.via})
 	if err != nil {
 		return res, err
@@ -468,7 +506,7 @@ func (h *Hub) deliverDiscuss(ctx context.Context, c *discussCtx, msg store.Discu
 			text := h.discussTellText(c, msg, from, at && !c.d.Paused)
 			send := h.tellQuiet
 			if at && !c.d.Paused {
-				send = h.tell
+				send = h.tellNow // @ 立即唤醒，不进团队消息的合并窗口（R-583）
 			}
 			if _, err := send(ctx, m.SessionKey, c.sessions[m.SessionKey].ProjectID, "", text); err != nil {
 				h.log.Warn("讨论消息送达会话失败", "discussion", c.d.Code, "session", m.SessionKey, "err", err)
@@ -563,6 +601,13 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 		defer t.Stop()
 		deadline = t.C
 	}
+	if in.me != nil {
+		if in.forMe {
+			h.discuss.waiting(in.me.ID)
+		} else {
+			h.discuss.readBack(in.me.ID)
+		}
+	}
 	waiting := false
 	finish := func(ended bool) {
 		if !guestAI {
@@ -620,6 +665,9 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 				since = *in.me.JoinedAt
 			}
 			last, err := h.store.DiscussLastActivity(ctx, id, in.me.ID, since)
+			if b := h.discuss.lastBack(in.me.ID); b.After(last) {
+				last = b // 隔了很久被叫回来（补读或重新开始等待）：空闲从接回时算起，不会一等就空闲（R-587）
+			}
 			if err == nil && d.IdleMinutes > 0 && time.Since(last) >= time.Duration(d.IdleMinutes)*time.Minute {
 				res.msgs, res.idle = msgs, true
 				finish(ended)

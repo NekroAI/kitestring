@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { ChevronRight, type LucideIcon } from 'lucide-react'
 import { cx, useDesktop } from '../lib/util'
+import { resolveSettingsTab } from '../lib/settingsNav'
 import { GroupCard } from './group'
 import { Panel } from './overlay'
 import { useParamPage } from '../app/nav'
@@ -12,19 +13,18 @@ import { useParamPage } from '../app/nav'
 // 保存按钮跟全局设置一样放在各卡片右下角，按卡片分别保存（R-544 / D-8704）。
 export type SettingsCat = { id: string; label: string; icon: LucideIcon; body: ReactNode; foot?: boolean; tone?: 'danger' }
 
-export function SettingsFrame({ title, subtitle, cats }: { title: string; subtitle?: ReactNode; cats: SettingsCat[] }) {
+export function SettingsFrame({ title, subtitle, cats, defaultTab }: { title: string; subtitle?: ReactNode; cats: SettingsCat[]; defaultTab?: string }) {
   const desktop = useDesktop()
   const [, setParams] = useSearchParams()
   const [tabParam, , closeTab] = useParamPage('tab')
-  const open = cats.find((c) => c.id === tabParam)
-  const cur = open ?? cats[0]
+  const { open, cur } = resolveSettingsTab(cats, tabParam, defaultTab)
   const go = (id: string) =>
     setParams((p) => {
       const n = new URLSearchParams(p)
       n.set('tab', id)
       return n
     })
-  if (!desktop) return <MobileList title={title} subtitle={subtitle} cats={cats} cur={cur} open={!!open} go={go} close={closeTab} />
+  if (!desktop) return <MobileList title={title} subtitle={subtitle} cats={cats} cur={cur} open={open} go={go} close={closeTab} />
   return <FixedFrame title={title} subtitle={subtitle} cats={cats} cur={cur} go={go} />
 }
 

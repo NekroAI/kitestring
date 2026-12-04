@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { ChevronDown, Copy, EyeOff, Globe, Link2, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
-import { errMsg, type Decision } from '../../api/client'
+import { errMsg, type Decision, type Session } from '../../api/client'
 import { discussOps, inviteText, useDiscussInvites, useDiscussion, type BgWarning, type Discussion } from '../../api/discuss'
 import { useSessions, useShareCandidates } from '../../api/queries'
 import { t } from '../../i18n'
 import { buildTree, expiryAt, keyOf, type ExpiryChoice, type ShareItem } from '../../lib/share'
 import { copyText, cx, useNow } from '../../lib/util'
 import { Badge, Button, Checkbox, Input, Skeleton, Textarea } from '../../ui/base'
+import { ItemList } from '../../ui/overlay'
+import { askedFirst, discussPickable } from '../../lib/discuss'
+import { assignSort, sessionItems } from '../assign'
 import { RefChip } from '../../ui/refmark'
-import { displayState, RoleBadge, RoleTag, StatusPill as SessionPill } from '../../ui/marks'
+import { displayState, RoleBadge, StatusPill as SessionPill } from '../../ui/marks'
 import { DraftField, DraftHint, useDraft } from '../draft'
 import { decDraftKey, decKey } from '../outbox'
 import { done, PendingCover, schedule, usePending } from '../verdict'
@@ -215,9 +218,10 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
   const tree = useMemo(() => buildTree(cands.data ?? []), [cands.data])
   const all = sessions.data?.sessions ?? []
   const asker = all.find((v) => v.key === d.session_key)
-  const projectSessions = all.filter((s) => s.project_id === x.project_id && ((!s.ended_at && s.state !== 'ended') || f.sessions.includes(s.key)))
-  const asked = x.request?.sessions ?? [] // 申请里点名的会话排前面（按申请时的名单，勾选时不跳动）
-  projectSessions.sort((a, b) => Number(asked.includes(b.key)) - Number(asked.includes(a.key)))
+  // 会话选择器（R-578）：只列本项目在线的会话；申请里点名的（即使已结束 / 已换班）和已勾上的照旧列出，点名的排前面（勾选时不跳动）
+  const asked = x.request?.sessions ?? []
+  const projectSessions = askedFirst(assignSort(discussPickable(all, x.project_id, [...asked, ...f.sessions]), x.project_id), asked)
+  const toggle = (s: Session) => set({ sessions: f.sessions.includes(s.key) ? f.sessions.filter((k) => k !== s.key) : [...f.sessions, s.key] })
   const key = decKey(d.code)
   const pend = usePending(key)
   const dr = useDraft<{ text: string }>(decDraftKey(d.code), { text: '' })
@@ -350,17 +354,7 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
         <Group name={A.gDiscuss} hint={shared ? A.gDiscussHint : A.internalHint} />
         <Sec title={A.sessions} hint={A.sessionsHint}>
           {projectSessions.length ? (
-            <div className="grid gap-2 rounded-xl border border-line bg-surface px-3 py-2.5">
-              {projectSessions.map((s) => (
-                <Checkbox key={s.key} checked={f.sessions.includes(s.key)} onChange={(on) => set({ sessions: on ? [...f.sessions, s.key] : f.sessions.filter((k) => k !== s.key) })}>
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    {s.role && <RoleTag role={s.role} />}
-                    <span className="truncate">「{sessionTitle(s)}」</span>
-                    <span className="shrink-0 text-fg-3">{s.device_name}</span>
-                  </span>
-                </Checkbox>
-              ))}
-            </div>
+            <ItemList multi items={sessionItems(projectSessions, x.project_id, toggle, { checked: (s) => f.sessions.includes(s.key), doing: true })} />
           ) : (
             <p className="text-[13px] text-fg-3">{A.noSessions}</p>
           )}

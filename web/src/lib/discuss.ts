@@ -2,6 +2,7 @@
 // 和后端 internal/hub/discuss.go 的规则一致（名字 2～16 字只用中文、字母、数字、- 和 _；@ 取能匹配上的最长名字；正文上限 2000 字）。
 
 import { linkURL } from './share.ts'
+import { isSessionEnded, type SessionStateInput } from './sessionState.ts'
 
 // MSG_MAX：消息正文字数上限（按字符数，和后端 utf8.RuneCountInString 一致）。
 export const MSG_MAX = 2000
@@ -283,3 +284,21 @@ export function sameRun(a: { member_id?: string; kind: string; created_at: strin
 // 和分享页一样按 linkURL（url，没有时当前地址 + path）换成完整链接。
 export const inviteText = (x: { text: string; path: string; url?: string }, origin: string = location.origin) =>
   x.text.split('{{BASE}}' + x.path).join(linkURL(x, origin))
+
+// ---------- 参与讨论的会话（R-578） ----------
+
+export type PickSession = SessionStateInput & { key: string; project_id?: string | null; ended_at?: string | null; offline_at?: string | null; stopped_at?: string | null }
+
+// discussLive：能拉进讨论的会话——没结束、没换班、没归档、没失联、没下线、没在停下。
+export const discussLive = (s: PickSession) => !s.ended_at && !isSessionEnded(s) && s.state !== 'lost' && !s.offline_at && !s.stopped_at
+
+// discussPickable：会话选择器里列出的会话。只列本项目在线的；keep 里的（申请里预选的、已经勾上的）不论状态都留下，
+// 免得预选悄悄丢掉；skip 里的（已在讨论里的）不列。保持传入顺序。
+export function discussPickable<T extends PickSession>(sessions: T[], projectId: string | null | undefined, keep: readonly string[] = [], skip: readonly string[] = []): T[] {
+  return sessions.filter((s) => (s.project_id ?? '') === (projectId ?? '') && !skip.includes(s.key) && (keep.includes(s.key) || discussLive(s)))
+}
+
+// askedFirst：申请里点名的会话排前面（按申请时的名单，勾选时不跳动），其余保持原顺序。
+export function askedFirst<T extends { key: string }>(list: T[], asked: readonly string[]): T[] {
+  return [...list].sort((a, b) => Number(asked.includes(b.key)) - Number(asked.includes(a.key)))
+}

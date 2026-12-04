@@ -48,6 +48,15 @@ func seatHolder(x store.Session) bool {
 
 // tell 给会话 to 送一条团队消息；to 为空时不送。
 func (h *Hub) tell(ctx context.Context, to, projectID, reqID, text string) (store.Decision, error) {
+	return h.sendTell(ctx, to, projectID, reqID, text, false)
+}
+
+// tellNow 和 tell 一样，但立即唤醒、不进短窗口合并（R-583）：讨论里被 @ 要和用户答复一样 0 延迟。
+func (h *Hub) tellNow(ctx context.Context, to, projectID, reqID, text string) (store.Decision, error) {
+	return h.sendTell(ctx, to, projectID, reqID, text, true)
+}
+
+func (h *Hub) sendTell(ctx context.Context, to, projectID, reqID, text string, now bool) (store.Decision, error) {
 	if to == "" {
 		return store.Decision{}, nil
 	}
@@ -58,7 +67,11 @@ func (h *Hub) tell(ctx context.Context, to, projectID, reqID, text string) (stor
 		return d, err
 	}
 	markTold(ctx, reqID, to) // 需求订阅提醒不重复送（R-249 P4）
-	h.decisionsChanged(ctx, d)
+	if now {
+		h.decisionsChangedNow(ctx, d)
+	} else {
+		h.decisionsChanged(ctx, d)
+	}
 	return d, nil
 }
 

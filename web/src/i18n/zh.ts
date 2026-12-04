@@ -1467,7 +1467,7 @@ export const zh = {
     longFile: '消息全文.md',
     uploading: '附件上传中',
     // 附件
-    preview: '预览',
+    preview: '查看',
     download: '下载',
     // 参与者面板
     readOnline: '在线',
@@ -2721,6 +2721,21 @@ export const zh = {
     previewMore: (n: number) => `只显示前 ${n} 行`,
     previewFailed: '读不到这个文件的内容，可以下载后查看',
     empty: '（空文件）',
+    // 统一查看器（R-585）
+    rendered: '排版',
+    source: '源码',
+    table: '表格',
+    isolated: '在隔离环境打开',
+    viewSource: '查看源码',
+    isolatedHint: '页面在独立环境里运行，读不到纸鸢的登录状态和数据，外部链接已停用。',
+    isolatedFailed: '无法在隔离环境打开，刷新页面后重试。',
+    encoding: (e: string) => `编码 ${e}`,
+    previewBytes: (mb: number) => `文件较大，只显示前 ${mb} MB`,
+    pdfPages: (n: number) => `共 ${n} 页`,
+    zoomIn: '放大',
+    zoomOut: '缩小',
+    noPreview: '这类文件不能在网页里查看，下载后用本机应用打开。',
+    noPreviewNoDl: '这类文件不能在网页里查看。',
     proxyTooLarge: '文件超过了服务器前面反向代理允许的大小，需要调大代理的上传上限（如 client_max_body_size）',
   },
 

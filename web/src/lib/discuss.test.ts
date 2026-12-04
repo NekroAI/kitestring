@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiActivitySummary, aiReadMarks, aiUnreadCount, anyMention, applyMention, charCount, filterMentions, firstUnread, groupMembers, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, segments, sideMark, unreadAfter, validName, dayLabel, sameRun, inviteText } from './discuss.ts'
+import { aiActivitySummary, aiReadMarks, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
 
 const people = [
   { id: 'me', name: 'Miose' },
@@ -222,4 +222,42 @@ test('AI 已读标记、未读计数与实时活动摘要（R-588）', () => {
     offlineMentions('@运阳的 Codex @已停 AI @主助理', members, 'owner').map((m) => m.id),
     ['g3'],
   )
+})
+
+// R-578：参与讨论的会话只列在线的，申请预选的不论状态都留下
+test('会话选择器：已结束、已换班、已归档、失联、已下线、停下中的不列；别的项目不列；已在讨论里的不列', () => {
+  const T = '2026-12-04T09:00:00Z'
+  const ss = [
+    { key: 'pm', project_id: 'p1', state: 'parked' },
+    { key: 'dev', project_id: 'p1', state: 'running' },
+    { key: 'idle', project_id: 'p1', state: 'waiting_reply' },
+    { key: 'ended', project_id: 'p1', state: 'ended', ended_at: T },
+    { key: 'retired', project_id: 'p1', state: 'waiting_reply', retired_at: T, last_active_at: '2026-12-04T09:00:30Z' },
+    { key: 'done', project_id: 'p1', state: 'waiting_reply', done_at: T, last_active_at: '2026-12-04T08:00:00Z' },
+    { key: 'lost', project_id: 'p1', state: 'lost' },
+    { key: 'offline', project_id: 'p1', state: 'parked', offline_at: T },
+    { key: 'stopping', project_id: 'p1', state: 'running', stopped_at: T },
+    { key: 'other', project_id: 'p2', state: 'parked' },
+  ]
+  assert.deepEqual(discussPickable(ss, 'p1').map((s) => s.key), ['pm', 'dev', 'idle'])
+  assert.deepEqual(discussPickable(ss, 'p1', [], ['dev']).map((s) => s.key), ['pm', 'idle'])
+})
+
+test('会话选择器：换班后用户又亲手说话的会话照实际状态算在线', () => {
+  const s = { key: 'back', project_id: 'p1', state: 'running', retired_at: '2026-12-04T09:00:00Z', last_user_input_at: '2026-12-04T09:10:00Z' }
+  assert.deepEqual(discussPickable([s], 'p1').map((x) => x.key), ['back'])
+})
+
+test('会话选择器：申请预选的会话即使已结束 / 已换班也保留可见，并排在最前', () => {
+  const ss = [
+    { key: 'pm', project_id: 'p1', state: 'parked' },
+    { key: 'retired', project_id: 'p1', state: 'waiting_reply', retired_at: '2026-12-04T09:00:00Z' },
+    { key: 'ended', project_id: 'p1', state: 'ended', ended_at: '2026-12-04T09:00:00Z' },
+    { key: 'dev', project_id: 'p1', state: 'running' },
+  ]
+  const asked = ['ended', 'dev']
+  const list = askedFirst(discussPickable(ss, 'p1', asked), asked)
+  assert.deepEqual(list.map((s) => s.key), ['ended', 'dev', 'pm'])
+  // 已勾上的（keep）也留下，取消勾选后不在 keep 里就不再列出
+  assert.deepEqual(discussPickable(ss, 'p1', ['retired']).map((s) => s.key), ['pm', 'retired', 'dev'])
 })
