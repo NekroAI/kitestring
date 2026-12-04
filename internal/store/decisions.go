@@ -221,6 +221,9 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 	}
 	d.Options = []string{}
 	_ = json.Unmarshal([]byte(options), &d.Options)
+	if d.Approval && len(d.Options) == 0 { // 旧数据：自动生成的批准类决策 options 存成了 null（R-559）
+		d.Options = ApprovalOptions()
+	}
 	d.OptionFiles = [][]FileRef{}
 	_ = json.Unmarshal([]byte(optFiles), &d.OptionFiles)
 	d.ContextFiles = parseFiles(ctxFiles)
@@ -249,6 +252,9 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 func (s *Store) CreateDecision(ctx context.Context, d Decision) (Decision, error) {
 	if strings.TrimSpace(d.Question) == "" {
 		return d, errors.New("问题不能为空")
+	}
+	if d.Approval && len(d.Options) == 0 {
+		d.Options = ApprovalOptions() // 批准类决策一律「批准 / 拒绝」两项（R-559）
 	}
 	opts, _ := json.Marshal(d.Options)
 	id := protocol.NewID()
@@ -425,6 +431,7 @@ func (s *Store) AnswerDecisionPoints(ctx context.Context, ref, answer string, fi
 	if d.TimedOut {
 		return d, fmt.Errorf("%s 已超时，按规则视为拒绝；需要的话请 Agent 重新提", d.Code)
 	}
+	answer = FillApprovalAnswer(d, answer, verdict)
 	if strings.TrimSpace(answer) == "" && len(files) == 0 {
 		return d, errors.New("答复不能为空")
 	}
@@ -447,6 +454,21 @@ func (s *Store) AnswerDecisionPoints(ctx context.Context, ref, answer string, fi
 		s.OnWaitSettled(d.Code) // 在等这条决策的受阻需求自动解除（R-269）
 	}
 	return s.GetDecision(ctx, d.ID)
+}
+
+// FillApprovalAnswer：批准类决策带明确结论（approved / rejected）而正文为空时，补「批准」/「拒绝」（R-559），
+// 不再因为没有附言被拒收；其他情况原样返回。
+func FillApprovalAnswer(d Decision, answer, verdict string) string {
+	if !d.Approval || strings.TrimSpace(answer) != "" {
+		return answer
+	}
+	switch verdict {
+	case VerdictApproved:
+		return "批准"
+	case VerdictRejected:
+		return "拒绝"
+	}
+	return answer
 }
 
 // answerVerdict：批准类决策这次作答的结论。明确给出的为准；没给（旧客户端）时按所选选项文字定一次。
@@ -795,3 +817,6 @@ func (s *Store) ListProjectDecisions(ctx context.Context, f DecisionFilter) ([]D
 	args = append(args, limit)
 	return s.queryDecs(ctx, decSelect+` WHERE `+strings.Join(where, " AND ")+` ORDER BY x.seq DESC LIMIT ?`, args...)
 }
+
+// ApprovalOptions 是批准类决策的固定选项。
+func ApprovalOptions() []string { return []string{"批准", "拒绝"} }
