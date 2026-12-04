@@ -88,6 +88,12 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestRelayUndeliverable {
 		return "这条换班指令"
 	}
+	if d.RequestKind == store.RequestHookCreate {
+		return "开通外部事件接收地址的申请"
+	}
+	if d.RequestKind == store.RequestHookRule {
+		return "新增或修改唤醒分流规则的申请"
+	}
 	return "这个请求"
 }
 
@@ -115,6 +121,12 @@ func requestText(d store.Decision) string {
 	}
 	if d.RequestKind == store.RequestRelayUndeliverable {
 		return relayUndeliverableRequestText(d)
+	}
+	if d.RequestKind == store.RequestHookCreate {
+		return hookCreateRequestText(d)
+	}
+	if d.RequestKind == store.RequestHookRule {
+		return hookRuleRequestText(d)
 	}
 	what := requestWhat(d)
 	devs := d.RequestKind == store.RequestDevs

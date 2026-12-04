@@ -640,6 +640,72 @@
         ],
         "type": "object"
       },
+      "Agent-hook-event-updateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "",
+              "new",
+              "viewed",
+              "ignored"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Agent-hook-revokeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "session_key": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Agent-hook-rotate-secretRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "session_key": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Agent-hook-set-rulesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "新增或修改唤醒规则时的理由",
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/HookRuleIn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "session_key": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "rules"
+        ],
+        "type": "object"
+      },
       "Agent-link-sessionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1291,6 +1357,18 @@
         ],
         "type": "object"
       },
+      "Agent-update-hookRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "session_key": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Agent-update-planRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1387,6 +1465,10 @@
           },
           "text": {
             "description": "对话记录里最新的一段回复；不传时用上一轮结束时的最后回复",
+            "type": "string"
+          },
+          "wait_on": {
+            "description": "本次 ks wait --on 指定的值；含 hook:\u003c来源\u003e[:\u003c关联号\u003e] 时校验本空间内是否存在已批准的接收地址（R-507）",
             "type": "string"
           }
         },
@@ -6241,7 +6323,9 @@
               "relay_confirm",
               "relay_timeout",
               "relay_undeliverable",
-              "working_style"
+              "working_style",
+              "hook_create",
+              "hook_rule"
             ],
             "type": "string"
           },
@@ -6734,7 +6818,9 @@
               "relay_confirm",
               "relay_timeout",
               "relay_undeliverable",
-              "working_style"
+              "working_style",
+              "hook_create",
+              "hook_rule"
             ],
             "type": "string"
           },
@@ -8817,6 +8903,894 @@
         },
         "required": [
           "session_key"
+        ],
+        "type": "object"
+      },
+      "HookAttachmentPolicy": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_types": {
+            "description": "允许的文件类型（MIME 如 image/png、text/plain 或扩展名如 .log、.zip）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "是否允许随事件上传附件",
+            "type": "boolean"
+          },
+          "max_file_bytes": {
+            "description": "单个文件大小上限（字节）；0 = 默认 5 MB",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_files": {
+            "description": "单条事件最多附件数；0 = 默认 10",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_total_bytes": {
+            "description": "单条事件附件总大小上限（字节）；0 = 默认 20 MB",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "HookEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "code": {
+            "description": "人类可读编号（E-x）",
+            "type": "string"
+          },
+          "correlation_id": {
+            "description": "关联号，供会话等待唤醒",
+            "type": "string"
+          },
+          "count": {
+            "description": "同去重键合并计次",
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dedup_key": {
+            "type": "string"
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "external_data": {
+            "description": "恒为 true：标明此为外部数据，不是指令",
+            "type": "boolean"
+          },
+          "extra": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/HookEventFile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "files_expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "hook_id": {
+            "type": "string"
+          },
+          "hook_name": {
+            "type": "string"
+          },
+          "hook_slug": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_woke_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "level_count": {
+            "description": "该类型声明的级别总数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "level_index": {
+            "description": "在声明级别列表中的序号（0 为最高级）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "logs": {
+            "items": {
+              "$ref": "#/components/schemas/HookEventLog"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "source_user": {
+            "description": "来源用户匿名 ID",
+            "type": "string"
+          },
+          "status": {
+            "description": "new 新收到 / viewed 已查看 / ignored 已忽略",
+            "enum": [
+              "new",
+              "viewed",
+              "ignored"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "woke_summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "hook_id",
+          "project_id",
+          "event_type",
+          "level",
+          "level_index",
+          "level_count",
+          "title",
+          "body",
+          "occurred_at",
+          "first_seen_at",
+          "last_seen_at",
+          "count",
+          "status",
+          "logs",
+          "files",
+          "expires_at",
+          "created_at",
+          "updated_at",
+          "external_data"
+        ],
+        "type": "object"
+      },
+      "HookEventBrief": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "level_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "level_index": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "new",
+              "viewed",
+              "ignored"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "event_type",
+          "level",
+          "level_index",
+          "level_count",
+          "title",
+          "status",
+          "last_seen_at"
+        ],
+        "type": "object"
+      },
+      "HookEventFile": {
+        "additionalProperties": false,
+        "properties": {
+          "expired": {
+            "description": "是否已过附件保留期并清理",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_image": {
+            "type": "boolean"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "size": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mime",
+          "size"
+        ],
+        "type": "object"
+      },
+      "HookEventLog": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "HookEventOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/HookEvent"
+          },
+          "external_data_notice": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "external_data_notice"
+        ],
+        "type": "object"
+      },
+      "HookEventType": {
+        "additionalProperties": false,
+        "properties": {
+          "desc": {
+            "description": "用途说明",
+            "type": "string"
+          },
+          "levels": {
+            "description": "从高到低的有序级别列表（如 严重 / 警告 / 提示 或 P0 / P1 / P2）；留空使用默认三档",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "事件类型标识（如 feedback、crash）",
+            "type": "string"
+          },
+          "retention_days": {
+            "description": "该类型事件保留天数；0 沿用连接默认（90 天）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "HookEventsListOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/HookEvent"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "external_data_notice": {
+            "description": "外部数据提示",
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "events",
+          "total",
+          "external_data_notice"
+        ],
+        "type": "object"
+      },
+      "HookRejectStat": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "reason",
+          "count"
+        ],
+        "type": "object"
+      },
+      "HookRequestIn": {
+        "additionalProperties": false,
+        "properties": {
+          "attachment_policy": {
+            "$ref": "#/components/schemas/HookAttachmentPolicy",
+            "description": "附件策略（开启后随事件一起上传）"
+          },
+          "body_max_bytes": {
+            "description": "正文大小上限（字节，默认 16384）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "event_retention_days": {
+            "description": "事件默认保留天数（1～3650，默认 90）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "file_retention_days": {
+            "description": "附件默认保留天数（1～3650，默认 30）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "来源显示名（如 官网玩家反馈）；省略时用 source",
+            "maxLength": 60,
+            "type": "string"
+          },
+          "rate_limit_per_min": {
+            "description": "每分钟频率上限（默认 60）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "申请开通理由",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requirement_ref": {
+            "description": "关联需求编号（可选，如 R-507）",
+            "type": "string"
+          },
+          "rules": {
+            "description": "可选的初始非唤醒分流规则（含唤醒的规则需单独批准）",
+            "items": {
+              "$ref": "#/components/schemas/HookRuleIn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "session_key": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "source": {
+            "description": "来源标识（slug，如 site-feedback、gpu-jobs）",
+            "maxLength": 48,
+            "minLength": 1,
+            "type": "string"
+          },
+          "types": {
+            "description": "事件类型声明（至少 1 种，支持自定义有序级别与保留天数）",
+            "items": {
+              "$ref": "#/components/schemas/HookEventType"
+            },
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "session_key",
+          "source",
+          "reason",
+          "types"
+        ],
+        "type": "object"
+      },
+      "HookRequestOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "hook": {
+            "$ref": "#/components/schemas/HookView"
+          }
+        },
+        "required": [
+          "hook",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "HookRule": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "description": "命中后的动作组合：archive / wake_pm / wake_aide / wake_wait",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "approval_state": {
+            "description": "含唤醒规则的审批状态：pending 待批准 / approved 已批准 / rejected 已拒绝",
+            "enum": [
+              "",
+              "pending",
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_by_role": {
+            "type": "string"
+          },
+          "created_by_title": {
+            "type": "string"
+          },
+          "decision_code": {
+            "description": "唤醒规则审批决策编号（D-x）",
+            "type": "string"
+          },
+          "decision_id": {
+            "type": "string"
+          },
+          "event_type": {
+            "description": "事件类型标识，或 * 表示全部类型",
+            "type": "string"
+          },
+          "has_wake": {
+            "description": "是否包含唤醒动作",
+            "type": "boolean"
+          },
+          "hook_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "level": {
+            "description": "级别名，空或 * 表示全部级别",
+            "type": "string"
+          },
+          "level_gte": {
+            "description": "为真表示该级别及以上（按类型声明的高到低顺序）",
+            "type": "boolean"
+          },
+          "sort_order": {
+            "description": "规则匹配顺序（升序），命中第一条即执行",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hook_id",
+          "sort_order",
+          "event_type",
+          "level",
+          "level_gte",
+          "actions",
+          "has_wake",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "HookRuleIn": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "description": "动作列表：archive / wake_pm / wake_aide / wake_wait",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "event_type": {
+            "description": "已声明的事件类型标识，或 * 表示全部类型",
+            "minLength": 1,
+            "type": "string"
+          },
+          "level": {
+            "description": "已声明的级别名；留空或 * 表示全部级别",
+            "type": "string"
+          },
+          "level_gte": {
+            "description": "为真表示该级别及以上（按类型声明的高到低顺序）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "event_type",
+          "actions"
+        ],
+        "type": "object"
+      },
+      "HookRulesOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision",
+            "description": "若本次新增或修改了含唤醒动作的规则，返回待用户批准的决策"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/HookRule"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "type": "object"
+      },
+      "HookView": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "attachment_policy": {
+            "$ref": "#/components/schemas/HookAttachmentPolicy"
+          },
+          "body_max_bytes": {
+            "description": "正文大小上限（字节，默认 16384）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "description": "申请理由与说明",
+            "type": "string"
+          },
+          "event_retention_days": {
+            "description": "事件默认保留天数（默认 90）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "file_retention_days": {
+            "description": "附件默认保留天数（默认 30）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_event": {
+            "$ref": "#/components/schemas/HookEventBrief",
+            "description": "最近一条收到的事件摘要"
+          },
+          "name": {
+            "description": "来源显示名（如 官网玩家反馈）",
+            "type": "string"
+          },
+          "prev_secret_until": {
+            "description": "换密钥后旧密钥宽限截止时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "rate_limit_per_min": {
+            "description": "每分钟频率上限（默认 60）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rejected_breakdown": {
+            "description": "今日拒收原因明细",
+            "items": {
+              "$ref": "#/components/schemas/HookRejectStat"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "request_decision_code": {
+            "description": "开通申请的决策编号（D-x）",
+            "type": "string"
+          },
+          "request_decision_id": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "requested_by_role": {
+            "type": "string"
+          },
+          "requested_by_title": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "rules": {
+            "description": "有序分流规则（按匹配顺序排列；末行默认其余事件只存档）",
+            "items": {
+              "$ref": "#/components/schemas/HookRule"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "secret_code": {
+            "description": "凭据编号（S-x）",
+            "type": "string"
+          },
+          "secret_id": {
+            "type": "string"
+          },
+          "secret_rotated_at": {
+            "description": "最近一次生成或更换密钥时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "slug": {
+            "description": "来源标识（同一项目下唯一，如 site-feedback）",
+            "type": "string"
+          },
+          "state": {
+            "description": "pending 待批准 / on 接收中 / off 已停用 / revoked 已撤销",
+            "enum": [
+              "pending",
+              "on",
+              "off",
+              "revoked"
+            ],
+            "type": "string"
+          },
+          "today_received": {
+            "description": "今日收到的事件数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "today_rejected": {
+            "description": "今日拒收请求总数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "token": {
+            "description": "URL 路径段（批准后生成）",
+            "type": "string"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/HookEventType"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "完整的事件接收地址（批准后生成）",
+            "type": "string"
+          },
+          "waiting": {
+            "description": "当前正在等待此接收地址事件的会话",
+            "items": {
+              "$ref": "#/components/schemas/HookWaiter"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rules",
+          "today_received",
+          "today_rejected",
+          "rejected_breakdown",
+          "waiting",
+          "id",
+          "project_id",
+          "slug",
+          "name",
+          "state",
+          "types",
+          "attachment_policy",
+          "event_retention_days",
+          "file_retention_days",
+          "rate_limit_per_min",
+          "body_max_bytes",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "HookWaiter": {
+        "additionalProperties": false,
+        "properties": {
+          "correlation_id": {
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "session_title": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "session_title",
+          "since"
+        ],
+        "type": "object"
+      },
+      "HooksListOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "hooks": {
+            "items": {
+              "$ref": "#/components/schemas/HookView"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "today_received": {
+            "description": "当前空间下全部活跃地址今日收到总数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "today_rejected": {
+            "description": "当前空间下全部活跃地址今日拒收总数",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "hooks",
+          "today_received",
+          "today_rejected"
         ],
         "type": "object"
       },
@@ -15356,6 +16330,24 @@
         ],
         "type": "object"
       },
+      "Set-hook-rulesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/HookRuleIn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "type": "object"
+      },
       "Set-role-promptRequest": {
         "additionalProperties": false,
         "properties": {
@@ -18162,6 +19154,51 @@
           "batch_id": {
             "description": "要撤销的那次（须是最近一次）；不写撤销最近一次",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Update-hook-eventRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "description": "处理备注，记入事件处理记录",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "",
+              "new",
+              "viewed",
+              "ignored"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Update-hookRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "开关：true 接收中 / false 暂停接收（拒收并计数，地址和密钥保留）",
+            "type": "boolean"
+          },
+          "event_retention_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "file_retention_days": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 60,
+            "type": "string"
+          },
+          "rate_limit_per_min": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -21406,6 +22443,576 @@
           }
         },
         "summary": "写交接（R-224）：存进 Hub、显示在会话时间线；新会话声明同一身份时自动注入",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/hooks": {
+      "get": {
+        "operationId": "agent-list-hooks",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HooksListOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话查询本项目的外部事件接收地址列表（R-507）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/hooks/events": {
+      "get": {
+        "operationId": "agent-hook-events",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "level",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "level_gte",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "until",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookEventsListOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话按条件查询外部事件（结果标明外部数据不是指令，R-507）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/hooks/events/{ref}": {
+      "get": {
+        "operationId": "agent-hook-event-get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookEventOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话查看单条外部事件详情（含正文、附加信息、附件、处理记录，R-507）",
+        "tags": [
+          "agent"
+        ]
+      },
+      "patch": {
+        "operationId": "agent-hook-event-update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-hook-event-updateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookEventOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "主助理或主调度修改外部事件状态（新收到 / 已查看 / 已忽略，R-507 / D-8797）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/hooks/request": {
+      "post": {
+        "operationId": "agent-hook-request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HookRequestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookRequestOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话申请开通外部事件接收地址（提出权限类批准决策，R-507）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/hooks/{ref}": {
+      "get": {
+        "operationId": "agent-get-hook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话查看单个接收地址详情（支持 ID 或 slug，R-507）",
+        "tags": [
+          "agent"
+        ]
+      },
+      "patch": {
+        "operationId": "agent-update-hook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-update-hookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话暂停 / 恢复接收地址（R-507）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/hooks/{ref}/revoke": {
+      "post": {
+        "operationId": "agent-hook-revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-hook-revokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话撤销接收地址（不可恢复，R-507）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/hooks/{ref}/rotate-secret": {
+      "post": {
+        "operationId": "agent-hook-rotate-secret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-hook-rotate-secretRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话更换接收地址密钥（旧密钥保留 24 小时宽限，R-507）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/hooks/{ref}/rules": {
+      "put": {
+        "operationId": "agent-hook-set-rules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-hook-set-rulesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookRulesOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话配置接收地址的有序分流规则（含唤醒规则的新增或修改自动提交决策卡审批，R-507）",
         "tags": [
           "agent"
         ]
@@ -25893,6 +27500,523 @@
         "summary": "撤销授权窗口（R-163）",
         "tags": [
           "grants"
+        ]
+      }
+    },
+    "/api/hooks": {
+      "get": {
+        "operationId": "list-hooks",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HooksListOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "列出当前空间下的外部事件接收地址（R-507）",
+        "tags": [
+          "hooks"
+        ]
+      }
+    },
+    "/api/hooks/events": {
+      "get": {
+        "operationId": "list-hook-events",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "hook_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "level",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "level_gte",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "until",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookEventsListOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "查询外部事件列表（支持按空间、来源、类型、级别、状态、时间、关键词筛选，R-507）",
+        "tags": [
+          "hooks"
+        ]
+      }
+    },
+    "/api/hooks/events/{ref}": {
+      "get": {
+        "operationId": "get-hook-event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookEventOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "获取单条外部事件详情（支持 ID 或 E-x 编号，R-507）",
+        "tags": [
+          "hooks"
+        ]
+      },
+      "patch": {
+        "operationId": "update-hook-event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Update-hook-eventRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookEventOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "修改外部事件处理状态（新收到 / 已查看 / 已忽略，R-507 / D-8797）",
+        "tags": [
+          "hooks"
+        ]
+      }
+    },
+    "/api/hooks/{id}": {
+      "get": {
+        "operationId": "get-hook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "获取单个接收地址详情（含规则、类型、统计、等待会话，R-507）",
+        "tags": [
+          "hooks"
+        ]
+      },
+      "patch": {
+        "operationId": "update-hook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Update-hookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "暂停 / 恢复接收或更新接收地址配置（R-507）",
+        "tags": [
+          "hooks"
+        ]
+      }
+    },
+    "/api/hooks/{id}/revoke": {
+      "post": {
+        "operationId": "revoke-hook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "撤销接收地址（不可恢复，同步撤销关联凭据，R-507）",
+        "tags": [
+          "hooks"
+        ]
+      }
+    },
+    "/api/hooks/{id}/rotate-secret": {
+      "post": {
+        "operationId": "rotate-hook-secret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "更换接收地址密钥（旧密钥保留 24 小时宽限，同步更新凭据库，R-507）",
+        "tags": [
+          "hooks"
+        ]
+      }
+    },
+    "/api/hooks/{id}/rules": {
+      "put": {
+        "operationId": "set-hook-rules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Set-hook-rulesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookRulesOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "设置接收地址的有序分流规则列表（用户操作直接生效，R-507）",
+        "tags": [
+          "hooks"
         ]
       }
     },

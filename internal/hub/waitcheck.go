@@ -10,6 +10,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
@@ -152,14 +153,60 @@ func (h *Hub) registerAgentWaitCheck(api huma.API) {
 			Body struct {
 				Text         string `json:"text,omitempty" doc:"对话记录里最新的一段回复；不传时用上一轮结束时的最后回复"`
 				AfterTimeout bool   `json:"after_timeout,omitempty" doc:"ks wait 超时醒来后的复查（R-272）：常驻会话空等累计到点时记为下线、返回写交接下线的指示"`
+				WaitOn       string `json:"wait_on,omitempty" doc:"本次 ks wait --on 指定的值；含 hook:<来源>[:<关联号>] 时校验本空间内是否存在已批准的接收地址（R-507）"`
 			}
 		}) (*struct{ Body waitCheck }, error) {
+			if err := h.validateWaitOnHooks(ctx, in.Key, in.Body.WaitOn); err != nil {
+				return nil, err
+			}
 			c, err := h.checkWait(ctx, in.Key, in.Body.Text, in.Body.AfterTimeout)
 			if err != nil {
 				return nil, err
 			}
 			return &struct{ Body waitCheck }{Body: c}, nil
 		})
+}
+
+// validateWaitOnHooks 校验 ks wait --on hook:<来源>[:<关联号>]：只能等待本空间内已批准（未撤销）的接收地址（R-507 §4）。
+func (h *Hub) validateWaitOnHooks(ctx context.Context, sessionKey, waitOn string) error {
+	targets := protocol.ParseHookWaitItems(waitOn)
+	if len(targets) == 0 {
+		return nil
+	}
+	x, err := h.store.GetSession(ctx, sessionKey)
+	if err != nil {
+		return apiErr(err)
+	}
+	if x.ProjectID == "" {
+		return huma.Error400BadRequest("当前会话未归属项目，无法等待外部事件")
+	}
+	peers, err := h.store.SpacePeerProjectIDs(ctx, x.ProjectID)
+	if err != nil || len(peers) == 0 {
+		peers = []string{x.ProjectID}
+	}
+	hooks, err := h.store.ListHooks(ctx, peers)
+	if err != nil {
+		return apiErr(err)
+	}
+	for _, t := range targets {
+		found := false
+		for _, hk := range hooks {
+			if hk.Slug != t.Source {
+				continue
+			}
+			if hk.State == store.HookStateOn || hk.State == store.HookStateOff {
+				found = true
+				break
+			}
+			if hk.State == store.HookStatePending {
+				return huma.Error403Forbidden(fmt.Sprintf("接收地址「%s」（%s）尚未批准，不能等待其事件", hk.Name, t.Source))
+			}
+		}
+		if !found {
+			return huma.Error404NotFound(fmt.Sprintf("本空间内找不到已批准的接收地址 %q（只能等待本空间内已批准的接收地址）", t.Source))
+		}
+	}
+	return nil
 }
 
 // registerSessionReply：在会话面板上直接给会话发一句话（R-117、R-239）。用留言的送达通道（kind = note，不关联需求）：
