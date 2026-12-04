@@ -7,7 +7,7 @@ import { AlertTriangle, Archive, ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp
 import { api, errMsg, unwrap } from '../api/client'
 import { refreshTopics, useHookEvent, useHookEvents, useHooks, type HookEvent, type HookEventType, type HookRule, type HookView } from '../api/queries'
 import { t } from '../i18n'
-import { absTime, copyText, cx, duration, relTime, useNow, usePref } from '../lib/util'
+import { absTime, copyText, cx, duration, formatAbs, formatAbsDate, relTime, useNow, usePref } from '../lib/util'
 import { fmtSize } from '../lib/files'
 import {
   ACTIONS,
@@ -49,10 +49,11 @@ const L = t.link
 const PAGE = 100
 
 const ts = (iso?: string | null) => (iso ? Date.parse(iso) : 0)
-const isToday = (iso: string, now: number) => new Date(iso).toDateString() === new Date(now).toDateString()
-const hm = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
-const md = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: '2-digit', day: '2-digit' })
-const when = (iso: string, now: number) => (isToday(iso, now) ? hm(iso) : md(iso))
+// 事件行的时间：今天写时分，更早只写日期（copywriting.md 3.9）
+const when = (iso: string, now: number) => {
+  const t = new Date(iso).getTime()
+  return new Date(t).toDateString() === new Date(now).toDateString() ? formatAbs(t, now) : formatAbsDate(t, now)
+}
 const chip = (on: boolean) =>
   cx('inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', on ? 'border-accent/60 bg-accent-soft text-accent' : 'border-line bg-surface text-fg-2 hover:border-line-strong')
 const rejectedN = (h: HookView) => h.today_rejected ?? (h.rejected_breakdown ?? []).reduce((s, r) => s + r.count, 0)
@@ -221,7 +222,7 @@ function EvRow({ e, now, showSrc, onOpen, selected }: { e: HookEvent; now: numbe
       )}
     >
       <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
-        <span className="w-11 shrink-0 text-fg-3 tabular">{when(e.last_seen_at, now)}</span>
+        <span className="min-w-11 shrink-0 whitespace-nowrap text-fg-3 tabular">{when(e.last_seen_at, now)}</span>
         <LevelMark level={e.level} index={e.level_index} count={e.level_count} />
         {showSrc && (
           <Tip content={e.hook_name || e.hook_slug} truncated>

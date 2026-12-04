@@ -4,7 +4,7 @@ import { Check, ChevronDown, ChevronRight, ListChecks } from 'lucide-react'
 import type { Requirement, Schemas } from '../api/client'
 import { useDecisions, useRequirement } from '../api/queries'
 import { t } from '../i18n'
-import { cx, useMedia, useNow } from '../lib/util'
+import { cx, formatAbs, formatAbsDate, useMedia, useNow } from '../lib/util'
 import { Button, Tip } from '../ui/base'
 import { Ctx, type CtxItem } from '../ui/contextMenu'
 import { RoleTag } from '../ui/marks'
@@ -299,10 +299,7 @@ export function firstSentence(md: string, max = 90) {
   return one.length > max ? one.slice(0, max) + '…' : one
 }
 
-const mmdd = (iso: string) => {
-  const d = new Date(iso)
-  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
+const mmdd = (iso: string) => formatAbsDate(Date.parse(iso))
 
 // 悬停浮层的内容：标题、一句话说明、状态 · 谁记下 · 日期、决策进度。
 function Peek({ r }: { r: Requirement }) {
@@ -388,11 +385,7 @@ function ageText(iso: string, now: number) {
   if (m < 1440) return t.pool.ageH(Math.floor(m / 60))
   return t.pool.ageD(Math.floor(m / 1440))
 }
-const createdAt = (iso: string) => {
-  const d = new Date(iso)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 ${p(d.getHours())}:${p(d.getMinutes())}`
-}
+const createdAt = (iso: string) => formatAbs(Date.parse(iso))
 
 // Tile：需求块。编号、标记（设计 / 计划）、两行标题；左侧 3px 色条按着色取值；右上角常驻写从创建算起放了多久（3 天前 / 5 小时前 / 20 分钟前 / 刚刚），悬停看创建时间。
 export function Tile({ r, faded }: { r: Requirement; faded?: boolean }) {

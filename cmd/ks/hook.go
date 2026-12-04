@@ -245,7 +245,7 @@ func hookRequest(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "POST", "/hub/api/agent/hooks/request", body, &out); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/hooks/request", body, &out); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -271,7 +271,7 @@ func hookList(args []string) error {
 	var out map[string]any
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "GET", "/hub/api/agent/hooks?"+q.Encode(), nil, &out); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "GET", "/agent/hooks?"+q.Encode(), nil, &out); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -329,7 +329,7 @@ func hookGet(args []string) error {
 	var out map[string]any
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "GET", "/hub/api/agent/hooks/"+url.PathEscape(ref)+"?"+q.Encode(), nil, &out); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "GET", "/agent/hooks/"+url.PathEscape(ref)+"?"+q.Encode(), nil, &out); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -389,7 +389,7 @@ func hookRules(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "PUT", "/hub/api/agent/hooks/"+url.PathEscape(ref)+"/rules", body, &out); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "PUT", "/agent/hooks/"+url.PathEscape(ref)+"/rules", body, &out); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -459,7 +459,7 @@ func hookEvents(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "GET", "/hub/api/agent/hooks/events?"+q.Encode(), nil, &out); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "GET", "/agent/hooks/events?"+q.Encode(), nil, &out); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -502,7 +502,7 @@ func hookEventGet(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "GET", "/hub/api/agent/hooks/events/"+url.PathEscape(ref), nil, &out); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "GET", "/agent/hooks/events/"+url.PathEscape(ref), nil, &out); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -570,7 +570,7 @@ func hookEventMark(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "PATCH", "/hub/api/agent/hooks/events/"+url.PathEscape(ref), body, &out); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "PATCH", "/agent/hooks/events/"+url.PathEscape(ref), body, &out); err != nil {
 		return err
 	}
 	if *asJSON {
@@ -598,7 +598,7 @@ func hookToggle(args []string, enabled bool) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "PATCH", "/hub/api/agent/hooks/"+url.PathEscape(ref), body, nil); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "PATCH", "/agent/hooks/"+url.PathEscape(ref), body, nil); err != nil {
 		return err
 	}
 	if enabled {
@@ -630,7 +630,7 @@ func hookRotate(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "POST", "/hub/api/agent/hooks/"+url.PathEscape(ref)+"/rotate-secret", body, &out); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/hooks/"+url.PathEscape(ref)+"/rotate-secret", body, &out); err != nil {
 		return err
 	}
 	fmt.Printf("已为 %s 更换密钥（凭据 %s 已更新，旧密钥 24 小时内仍可用）。\n", ref, out.SecretCode)
@@ -655,7 +655,7 @@ func hookRevoke(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err := client.New(15*time.Second).Do(ctx, "POST", "/hub/api/agent/hooks/"+url.PathEscape(ref)+"/revoke", body, nil); err != nil {
+	if err := client.New(15*time.Second).Do(ctx, "POST", "/agent/hooks/"+url.PathEscape(ref)+"/revoke", body, nil); err != nil {
 		return err
 	}
 	fmt.Printf("已撤销接收地址 %s（不可恢复，关联凭据已同步撤销）。\n", ref)

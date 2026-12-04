@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/timefmt"
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/NekroAI/kitestring/internal/notify"
@@ -248,7 +249,7 @@ func (h *Hub) openAwayGrants(ctx context.Context, a store.Away) []string {
 			continue
 		}
 		if g, err := h.store.ActiveGrant(ctx, p.ID); err == nil {
-			note := fmt.Sprintf("%s 已有生效中的授权窗口 %s（至 %s），沿用", p.Name, g.Code, g.ExpiresAt.Local().Format("01-02 15:04"))
+			note := fmt.Sprintf("%s 已有生效中的授权窗口 %s（至 %s），沿用", p.Name, g.Code, timefmt.Abs(g.ExpiresAt))
 			if cg, _ := clampGrantByAway(g, a.Scope); cg.MaxRisk != g.MaxRisk {
 				note += fmt.Sprintf("；离开期间代答上限收窄到%s（离开结束后恢复为%s）", riskZh[cg.MaxRisk], riskZh[g.MaxRisk])
 				if _, err := h.tell(ctx, key, p.ID, "", fmt.Sprintf("用户暂时离开了（%s，预估 %s）。离开期间你的代答上限收窄到%s（取离开范围与窗口 %s 中较严的）；离开结束后恢复。", a.Code, expect, riskZh[cg.MaxRisk], g.Code)); err != nil {
@@ -280,7 +281,7 @@ func (h *Hub) openGrant(ctx context.Context, projectID, key, maxRisk string, exp
 	h.tellGrant(ctx, g, intro+fmt.Sprintf("用户开了授权窗口 %s：到 %s 前，你可以代用户答复本项目%s以内的决策（decision_answer / ks decision answer，必须写理由、你自己的风险判断和硬规则核对 hard_check，风险档取提问方与你判断中更高的一档）。硬规则永不代答：批准方案 / 计划、设计选型、产品方向、语义 / 接口 / 权限变更、门禁 / 评测、不可逆或对外操作、验收。拿不准的留给用户，要用户尽快看的用 ks away escalate 推给用户。",
 		g.Code, g.ExpiresAt.Local().Format("01-02 15:04"), riskZh[g.MaxRisk]))
 	h.scheduleGrantExpiry(g)
-	h.onSettingsChanged(ctx, g.ProjectID, fmt.Sprintf("用户开了授权窗口 %s：授权给%s，到 %s 前可代答%s以内的决策。", g.Code, h.actorName(ctx, g.SessionKey), g.ExpiresAt.Local().Format("01-02 15:04"), riskZh[g.MaxRisk]), g.SessionKey) // 被授权的主助理已由 tellGrant 告诉（R-171）
+	h.onSettingsChanged(ctx, g.ProjectID, fmt.Sprintf("用户开了授权窗口 %s：授权给%s，到 %s 前可代答%s以内的决策。", g.Code, h.actorName(ctx, g.SessionKey), timefmt.Abs(g.ExpiresAt), riskZh[g.MaxRisk]), g.SessionKey) // 被授权的主助理已由 tellGrant 告诉（R-171）
 	return g, nil
 }
 

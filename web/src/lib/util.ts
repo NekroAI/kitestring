@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from 'clsx'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
+import { formatAbs, formatAbsDate } from './absTime'
 
 export const cx = (...v: ClassValue[]) => clsx(v)
 
@@ -52,10 +53,12 @@ export function shortDuration(iso?: string | null, now = Date.now()): string {
   return t.time.shortDays(Math.floor(h / 24))
 }
 
-export function absTime(iso?: string | null): string {
+export { formatAbs, formatAbsDate }
+
+export function absTime(iso?: string | null, now: number = Date.now()): string {
   const v = ts(iso)
   if (!v) return t.time.never
-  return new Date(v).toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+  return formatAbs(v, now)
 }
 
 export function clockTime(iso?: string | null): string {

@@ -17,7 +17,7 @@ func TestAmendChanges(t *testing.T) {
 	after.Projects, after.Names = []string{"a", "b"}, []string{"甲", "乙"}
 	after.Days, after.Allowed, after.Disk = 30, []string{"w", "sh -c *"}, true
 	got := strings.Join(amendChanges(before, after), "；")
-	for _, w := range []string{"项目：甲 → 甲、乙", "有效期：至 11-09 12:00 → 30 天", "允许的命令：加上「sh -c *」，去掉「sh -c ./x --prod」", "写入磁盘：不允许 → 允许"} {
+	for _, w := range []string{"项目：甲 → 甲、乙", "有效期：至 11 月 9 日 12:00 → 30 天", "允许的命令：加上「sh -c *」，去掉「sh -c ./x --prod」", "写入磁盘：不允许 → 允许"} {
 		if !strings.Contains(got, w) {
 			t.Fatalf("改动说明应含 %q：%s", w, got)
 		}

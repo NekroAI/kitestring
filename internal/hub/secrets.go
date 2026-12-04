@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/timefmt"
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
@@ -321,7 +322,7 @@ const secretLogExpire = "expire"
 func secretScope(x store.Secret) string {
 	exp := "长期有效"
 	if x.ExpiresAt != nil {
-		exp = "有效期至 " + x.ExpiresAt.Local().Format("01-02 15:04")
+		exp = "有效期至 " + timefmt.Abs(*x.ExpiresAt)
 	}
 	cmds := "不限命令"
 	if len(x.Allowed) > 0 {

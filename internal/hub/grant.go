@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/timefmt"
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/NekroAI/kitestring/internal/roles"
@@ -328,7 +329,7 @@ func (h *Hub) registerAgentGrant(api huma.API) {
 				return out, nil
 			}
 			out.Body.Grant, out.Body.Mine = &g, g.SessionKey == x.Key
-			out.Body.Notice = fmt.Sprintf("授权窗口 %s 生效中：至 %s，可代答%s以内的决策", g.Code, g.ExpiresAt.Local().Format("01-02 15:04"), riskZh[g.MaxRisk])
+			out.Body.Notice = fmt.Sprintf("授权窗口 %s 生效中：至 %s，可代答%s以内的决策", g.Code, timefmt.Abs(g.ExpiresAt), riskZh[g.MaxRisk])
 			if !out.Body.Mine {
 				out.Body.Notice += "（授权给的是另一个会话，你不能代答）"
 			}

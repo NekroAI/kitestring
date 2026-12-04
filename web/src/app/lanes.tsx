@@ -7,7 +7,7 @@ import { serverNow, useConnected } from '../api/queries'
 import { t } from '../i18n'
 import { addCell, agentEnd, axisX, barHeight, cellX, coarse, emptyCell, gridTicks, hitRate, hitTone, inWindow, LONG_TOOL, laneAxis, makeAxis, shellEnd, shellLive, spanEnd, zoomSpec, ZOOMS, type Agent, type Axis, type Cold, type SessionMeta, type Shell, type TokCell, type Zoom } from '../lib/lanedata'
 import { modelShort, type ModelUse } from '../lib/model'
-import { cx, duration, pathBase, shortDuration, wan } from '../lib/util'
+import { absTime, cx, duration, pathBase, shortDuration, wan } from '../lib/util'
 import { Tip } from '../ui/base'
 import { spring } from '../ui/gesture'
 import { Ctx } from '../ui/contextMenu'
@@ -357,7 +357,7 @@ export function setOffline(v: boolean) {
 }
 
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
-const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', weekday: 'short' })
+const day = (t: number) => `${new Date(t).getMonth() + 1} 月 ${new Date(t).getDate()} 日`
 const mday = (t: number) => `${new Date(t).getMonth() + 1}/${new Date(t).getDate()}` // 轴上一天只有几十像素：只写月 / 日
 const iso = (t: number) => new Date(t).toISOString()
 
@@ -707,7 +707,7 @@ function stateLabel(s: Session, tone: Tone, now: number) {
 export function StateTag({ s, tone, now }: { s: Session; tone: Tone; now: number }) {
   const { word, el } = stateLabel(s, tone, now)
   return (
-    <Tip content={t.stateSince(t.state[displayState(s)] ?? word, duration(s.state_since, now), new Date(s.state_since).toLocaleString())}>
+    <Tip content={t.stateSince(t.state[displayState(s)] ?? word, duration(s.state_since, now), absTime(s.state_since))}>
       <span className={cx('inline-flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-1.5 text-[11.5px] leading-4 whitespace-nowrap tabular', pill[tone])}>
         <Lamp tone={tone} k={s.key} />
         {word}

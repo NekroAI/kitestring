@@ -8,7 +8,7 @@ import { refreshTopics, useComms, useProjects } from '../api/queries'
 import { api, unwrap } from '../api/client'
 import { t } from '../i18n'
 import { dayStart, matches, matchesRelay, mergeCommsTimeline, rangeStart, sortCommsProjects, type CommsFilter, type CommsKind, type CommsRange } from '../lib/comms'
-import { cx, duration, shortDuration, useDesktop, useMedia, useNow, usePref, wan } from '../lib/util'
+import { cx, duration, formatAbsDate, shortDuration, useDesktop, useMedia, useNow, usePref, wan } from '../lib/util'
 import { Badge, Button, Card, ErrorState, Input, PageHeader, Segmented, Skeleton, Tip } from '../ui/base'
 import { Menu, type MenuItem } from '../ui/overlay'
 import { ToolMark } from '../ui/marks'
@@ -34,7 +34,7 @@ const roleList = ['pm', 'aide', 'advisor', 'reviewer', 'dev']
 const ts = (iso?: string | null) => (iso ? Date.parse(iso) : 0)
 const isToday = (iso: string, now: number) => new Date(iso).toDateString() === new Date(now).toDateString()
 const hm = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
-const md = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: '2-digit', day: '2-digit' })
+const md = (iso: string) => formatAbsDate(Date.parse(iso))
 const when = (iso: string, now: number) => (isToday(iso, now) ? hm(iso) : md(iso))
 const roleName = (role?: string) => (role ? t.role[role] : '') || ''
 

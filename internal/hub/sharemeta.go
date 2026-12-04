@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/NekroAI/kitestring/internal/store"
+	"github.com/NekroAI/kitestring/internal/timefmt"
 )
 
 // 分享链接的预览摘要（R-286）：访客页是前端渲染，IM 抓取方只读服务端返回的 HTML，
@@ -111,7 +112,7 @@ func (h *Hub) shareSummary(ctx context.Context, token string) (string, string) {
 			done++
 		}
 		if u := rq.UpdatedAt.UnixNano(); u > at {
-			at, latest = u, rq.UpdatedAt.Local().Format("01-02 15:04")
+			at, latest = u, timefmt.Abs(rq.UpdatedAt)
 		}
 	}
 	return x.Name, ogShareDesc(len(sc.Reqs), done, latest)

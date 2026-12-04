@@ -5,7 +5,7 @@ import type { Schemas } from '../api/client'
 import { t } from '../i18n'
 import { modelShort } from '../lib/model'
 import { groupWakes, promptKey, replyKey, toolLine, wakeCounts, wakeKind } from '../lib/turns'
-import { absTime, copyText, cx, shortDuration } from '../lib/util'
+import { absTime, copyText, cx, formatAbs, shortDuration } from '../lib/util'
 import { Badge, Tip } from '../ui/base'
 import { RoleTag } from '../ui/marks'
 import { Md } from '../ui/markdown'
@@ -33,12 +33,10 @@ function Dim({ id, hit, children, className }: { id: string; hit: Hit; children:
   )
 }
 
-// hm：今天的写「17:35」，更早的写「11-03 17:35」。
+// hm：按文案规范 3.9：今天「17:35」，今年「11 月 3 日 17:35」，跨年「2025 年 11 月 3 日」。
 export function hm(iso?: string | null): string {
   if (!iso) return ''
-  const d = new Date(iso)
-  const clock = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
-  return d.toDateString() === new Date().toDateString() ? clock : `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${clock}`
+  return formatAbs(new Date(iso).getTime())
 }
 
 const At = ({ at }: { at: string }) => (
