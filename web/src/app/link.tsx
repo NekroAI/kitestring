@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { AlertTriangle, ArrowDown, ArrowUp, BellRing, ChevronDown, ChevronRight, Copy, Inbox, KeyRound, Pencil, Plus, Radio, Search, ShieldAlert, Trash2, Unplug } from 'lucide-react'
@@ -22,11 +22,11 @@ import {
   ruleEffective,
   ruleLevel,
   sameRules,
+  urlPartial,
   shadowedBy,
   sortRules,
   toRuleIn,
   toggleAction,
-  wakeChanged,
   type EventRange,
   type EventStatus,
   type LevelOption,
@@ -55,7 +55,6 @@ const chip = (on: boolean) =>
   cx('inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', on ? 'border-accent/60 bg-accent-soft text-accent' : 'border-line bg-surface text-fg-2 hover:border-line-strong')
 const rejectedN = (h: HookView) => h.today_rejected ?? (h.rejected_breakdown ?? []).reduce((s, r) => s + r.count, 0)
 const pendingWakes = (h: HookView) => (h.rules ?? []).filter((r) => r.has_wake && r.approval_state === 'pending')
-const absUrl = (u?: string) => (u && u.startsWith('/') ? `${window.location.origin}${u}` : u || '')
 const byWho = (title?: string, role?: string) => (role && role !== 'user' && t.role[role]) || title || ''
 
 // ---------- 标记 ----------
@@ -494,8 +493,6 @@ function RulesView({ h }: { h: HookView }) {
   const types = h.types ?? []
   const [edit, setEdit] = useState<Draft[] | null>(null)
   const [busy, setBusy] = useState(false)
-  const pend = pendingWakes(h)
-  const lock = pend.length > 0 ? L.rules.pendingLock(pend[0].decision_code || '') : ''
   const canEdit = h.state !== 'revoked'
   const save = async () => {
     if (!edit) return
@@ -503,7 +500,7 @@ function RulesView({ h }: { h: HookView }) {
     const r = await api.setRules(h, edit.map(({ key: _k, ...x }) => x))
     setBusy(false)
     if (!r) return
-    toast.success(r.decision?.code ? L.rules.submitted(r.decision.code) : L.rules.saved)
+    toast.success(L.rules.saved)
     setEdit(null)
   }
   const head = (
@@ -539,7 +536,6 @@ function RulesView({ h }: { h: HookView }) {
           <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setEdit([...edit, toDraft({ event_type: '*', level: '', level_gte: false, actions: ['archive'] })])}>
             {L.rules.add}
           </Button>
-          {wakeChanged(rules, edit) && <span className="text-[12.5px] text-wait">{L.rules.wakeNote}</span>}
           <span className="ml-auto flex gap-2">
             <Button size="sm" onClick={() => setEdit(null)}>
               {t.common.cancel}
@@ -564,15 +560,10 @@ function RulesView({ h }: { h: HookView }) {
       </Card>
       <div className="flex flex-wrap items-center gap-2">
         {canEdit && (
-          <Tip content={lock} disabled={!lock}>
-            <span>
-              <Button size="sm" icon={<Pencil className="size-3.5" />} disabled={!!lock || !types.length} onClick={() => setEdit(rules.map(toDraft))}>
-                {L.rules.edit}
-              </Button>
-            </span>
-          </Tip>
+          <Button size="sm" icon={<Pencil className="size-3.5" />} disabled={!types.length} onClick={() => setEdit(rules.map(toDraft))}>
+            {L.rules.edit}
+          </Button>
         )}
-        {lock && <span className="text-[12.5px] text-wait">{lock}</span>}
       </div>
       <p className="px-1 text-[12.5px] leading-relaxed text-fg-3">{L.rules.note}</p>
     </div>
@@ -632,8 +623,9 @@ function AddrHead({ h, compact, multi }: { h: HookView; compact?: boolean; multi
   const openRef = useOpenRef()
   const rej = rejectedN(h)
   const grace = h.prev_secret_until && ts(h.prev_secret_until) > now ? h.prev_secret_until : ''
-  // 没配访问地址时 Hub 给的是 /in/… 路径，补上当前网址的来源，复制出去就能用
-  const url = absUrl(h.url)
+  // 没配访问地址时 Hub 只给 /in/… 相对路径（url_complete=false），不自行补全，提示去设置里配
+  const url = h.url || ''
+  const partial = urlPartial(h)
   const rotate = async () => {
     if (!(await confirm({ title: L.rotateTitle(h.name), description: L.rotateDesc(h.secret_code || ''), confirmText: L.rotateOk }))) return
     if (await api.rotate(h)) toast.success(L.rotated)
@@ -675,7 +667,7 @@ function AddrHead({ h, compact, multi }: { h: HookView; compact?: boolean; multi
             <Tip content={url} truncated>
               <span className={cx('min-w-0 truncate font-mono text-[12.5px]', h.state === 'revoked' ? 'text-fg-3 line-through' : 'text-fg')}>{url}</span>
             </Tip>
-            {url && h.state !== 'revoked' && (
+            {url && !partial && h.state !== 'revoked' && (
               <Tip content={L.copyAddr}>
                 <button type="button" aria-label={L.copyAddr} onClick={async () => (await copyText(url)) && toast.success(L.copied)} className="shrink-0 rounded p-1 text-fg-3 hover:bg-hover hover:text-fg">
                   <Copy className="size-3.5" />
@@ -683,6 +675,18 @@ function AddrHead({ h, compact, multi }: { h: HookView; compact?: boolean; multi
               </Tip>
             )}
           </span>
+          {partial && h.state !== 'revoked' && (
+            <>
+              <span />
+              <span className="text-[12.5px] text-wait">
+                {L.urlHint[0]}
+                <Link to="/settings?tab=access" className="underline underline-offset-2 hover:text-fg">
+                  {L.urlHint[1]}
+                </Link>
+                {L.urlHint[2]}
+              </span>
+            </>
+          )}
           <span className="text-fg-3">{L.secret}</span>
           <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-fg-2">
             {h.secret_code && <RefChip code={h.secret_code} />}

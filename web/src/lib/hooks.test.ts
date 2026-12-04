@@ -14,11 +14,11 @@ import {
   ruleLevel,
   ruleMatches,
   sameRules,
+  urlPartial,
   shadowedBy,
   sortRules,
   toRuleIn,
   toggleAction,
-  wakeChanged,
   type RuleLike,
   type TypeLike,
 } from './hooks.ts'
@@ -115,10 +115,6 @@ test('提交的规则格式与改动判断', () => {
   const a = [rule({ event_type: 'crash', level: '严重', actions: ['wake_pm'] })]
   assert.equal(sameRules(a, [rule({ event_type: 'crash', level: '严重', actions: ['wake_pm'] })]), true)
   assert.equal(sameRules(a, [rule({ event_type: 'crash', level: '严重', level_gte: true, actions: ['wake_pm'] })]), false)
-  const before = [rule({ event_type: 'crash', actions: ['wake_pm'] }), rule({ event_type: 'feedback' })]
-  assert.equal(wakeChanged(before, [before[1], before[0]]), false, '只调顺序不算改唤醒规则')
-  assert.equal(wakeChanged(before, [before[0], rule({ event_type: 'feedback', level: '严重' })]), false, '只改只存档规则')
-  assert.equal(wakeChanged(before, [rule({ event_type: 'crash', actions: ['wake_pm', 'wake_wait'] }), before[1]]), true)
 })
 
 test('级别筛选选项：先列某级及以上，再列各级，同名去重', () => {
@@ -155,4 +151,10 @@ test('工作空间范围按项目分组，保持顺序', () => {
     { id: 'c', project_id: 'p1', project_name: 'rollcall-squad' },
   ])
   assert.deepEqual(g.map((x) => [x.name, x.items.map((i) => i.id)]), [['rollcall-squad', ['a', 'c']], ['kitestring', ['b']]])
+})
+
+test('地址是否完整：未配访问地址时只有相对路径，不补全', () => {
+  assert.equal(urlPartial({ url: '/in/abc', url_complete: false }), true)
+  assert.equal(urlPartial({ url: 'https://h.example/in/abc', url_complete: true }), false)
+  assert.equal(urlPartial({ url: '', url_complete: false }), false, '未批准没有地址')
 })

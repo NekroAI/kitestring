@@ -116,11 +116,8 @@ export const toRuleIn = (r: RuleLike): RuleIn => ({
 const ruleKey = (r: RuleIn) => `${r.event_type}\0${r.level}\0${r.level_gte}\0${[...r.actions].sort().join(',')}`
 export const sameRules = (a: RuleLike[], b: RuleLike[]) => a.length === b.length && a.every((r, i) => ruleKey(toRuleIn(r)) === ruleKey(toRuleIn(b[i])))
 
-// wakeChanged：编辑后的列表里，有没有新增或改动过的含唤醒规则（原样保留的不算）
-export function wakeChanged(before: RuleLike[], after: RuleLike[]): boolean {
-  const old = new Set(before.filter((r) => hasWake(r.actions)).map((r) => ruleKey(toRuleIn(r))))
-  return after.some((r) => hasWake(r.actions) && !old.has(ruleKey(toRuleIn(r))))
-}
+// urlPartial：地址只是相对路径（Hub 还没配访问地址），不能复制出去用，也不在前端自行补全
+export const urlPartial = (h: { url?: string; url_complete?: boolean }) => !!h.url && !h.url_complete
 
 // levelOptions：级别筛选的选项。每种声明列表各列一遍：除最低级外先列「某级及以上」，再列各级；同名去重，保持声明顺序。
 export type LevelOption = { level: string; gte: boolean }
