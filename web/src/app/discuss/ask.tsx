@@ -36,7 +36,7 @@ function Sec({ title, hint, children, right }: { title: string; hint?: ReactNode
   return (
     <section>
       <div className="mb-2 flex items-center gap-2">
-        <h4 className="text-xs font-semibold tracking-wide text-fg-3">{title}</h4>
+        <h4 className="text-[13px] font-medium text-fg-2">{title}</h4>
         {right}
       </div>
       {children}
@@ -99,12 +99,14 @@ type Form = {
 function initForm(x: Discussion): Form {
   const r = x.request
   const exp = r?.expires_at
+  // 申请写的是天数：7 天 / 30 天对上快捷项，其它天数用自定义日期
+  const days = exp ? Math.round((new Date(exp).getTime() - new Date(x.created_at).getTime()) / 86_400_000) : 0
   return {
     title: x.title,
     items: (r?.items ?? []).map((i) => ({ kind: i.kind, ref: i.ref, auto: !!i.auto, excluded: !!i.excluded })),
     sessions: r?.sessions ?? [],
     guests: r?.guests ?? [],
-    exp: exp ? 'custom' : 'forever',
+    exp: !exp ? 'forever' : days === 7 ? '7' : days === 30 ? '30' : 'custom',
     date: exp ? isoDay(new Date(exp)) : isoDay(new Date(Date.now() + 7 * 86_400_000)),
     bgPublic: x.bg_public,
     bgInternal: x.bg_internal,
@@ -141,6 +143,8 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
   const all = sessions.data?.sessions ?? []
   const asker = all.find((v) => v.key === d.session_key)
   const projectSessions = all.filter((s) => s.project_id === x.project_id && ((!s.ended_at && s.state !== 'ended') || f.sessions.includes(s.key)))
+  const asked = x.request?.sessions ?? [] // 申请里点名的会话排前面（按申请时的名单，勾选时不跳动）
+  projectSessions.sort((a, b) => Number(asked.includes(b.key)) - Number(asked.includes(a.key)))
   const key = decKey(d.code)
   const pend = usePending(key)
   const dr = useDraft<{ text: string }>(decDraftKey(d.code), { text: '' })
@@ -273,9 +277,7 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
             )
           )}
         </Sec>
-        <Sec title={t.share.expiry}>
-          <ExpiryPicker exp={f.exp} date={f.date} onChange={(exp, date) => set({ exp, date })} />
-        </Sec>
+        <ExpiryPicker exp={f.exp} date={f.date} onChange={(exp, date) => set({ exp, date })} />
         <Group name={A.gDiscuss} hint={shared ? A.gDiscussHint : A.internalHint} />
         <Sec title={A.sessions} hint={A.sessionsHint}>
           {projectSessions.length ? (
@@ -321,8 +323,8 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
           </div>
         </Sec>
         <Sec title={A.idle} hint={t.discuss.idleHint}>
-          <div className="flex items-center gap-2">
-            <Input type="number" min={1} max={1440} value={String(f.idle)} aria-label={A.idle} onChange={(e) => set({ idle: Math.max(1, Math.min(1440, Number(e.target.value) || 30)) })} className="w-[96px]" />
+          <div className="flex w-[160px] items-center gap-2">
+            <Input type="number" min={1} max={1440} value={String(f.idle)} aria-label={A.idle} onChange={(e) => set({ idle: Math.max(1, Math.min(1440, Number(e.target.value) || 30)) })} />
             <span className="text-[13px] text-fg-3">{t.discuss.idleUnit}</span>
           </div>
         </Sec>

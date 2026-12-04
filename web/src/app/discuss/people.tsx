@@ -246,7 +246,8 @@ function IdleRow({ d, editable }: { d: Discussion; editable: boolean }) {
             onChange={(e) => setV(e.target.value)}
             onBlur={() => void save()}
             onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            className="h-7 w-[72px] text-right text-[12.5px]"
+            style={{ height: 28, width: 72 }}
+            className="text-right text-[12.5px]"
           />
           <span className="text-fg-3">{D.idleUnit}</span>
         </span>
