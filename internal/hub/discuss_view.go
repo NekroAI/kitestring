@@ -109,7 +109,7 @@ func (h *Hub) msgViews(c *discussCtx, msgs []store.DiscussMessage, me string) []
 			v.FromName, v.FromKind, v.FromLabel = c.name(p), p.Kind, c.label(p)
 		}
 		for _, id := range m.Mentions {
-			if id == me {
+			if id == me && m.MemberID != me { // 旧消息里自己 @ 自己的不算（R-583）
 				v.ToMe = true
 			}
 		}
