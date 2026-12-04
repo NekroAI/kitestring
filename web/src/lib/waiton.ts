@@ -18,9 +18,10 @@ export type WReq = {
   offered_to?: string
   offer_delivered_at?: string
   offer_overdue_at?: string
+  no_owner_overdue_at?: string
 }
 export type WDec = { code: string; status: string; requirement_code?: string }
-export type WSes = { key: string; state: string; last_active_at: string }
+export type WSes = { key: string; state: string; last_active_at: string; role?: string }
 
 // 受阻需求本身进来的原因：bare 没写等什么；gone 等的那条已经结束（仍标受阻）；missing 指向的编号不存在
 export type BlockedWhy = 'bare' | 'gone' | 'missing'
@@ -31,6 +32,7 @@ export type Attention = {
   drafts: WReq[] // 被受阻需求等着定稿的草稿
   stalled: { r: WReq; since: string }[] // since：最后一次动静
   unstarted: { r: WReq; since: string }[] // 指派后未开始处理（R-278）；since：指派送达的时间
+  unowned: { r: WReq; since: string }[] // 进行中且关联会话全部结束、无在线主调度（R-537）
 }
 
 // 会话在跑：正在干活或在后台干活；等你授权的另算一件（会话本身在「要你处理」里）
@@ -93,7 +95,19 @@ export function attention(reqs: WReq[], decs: WDec[], sessions: WSes[], now: num
   }
 
   const stalled: Attention['stalled'] = []
+  const unowned: Attention['unowned'] = []
   for (const r of reqs) {
+    if (r.status === 'in_progress' && r.no_owner_overdue_at) {
+      // 无会话处理时长取关联处理会话最后一次活跃时间（回退 no_owner_overdue_at），与停滞口径一致（R-537）
+      let since = ''
+      for (const k of r.sessions) {
+        const s = S.get(k)
+        if (!s || s.role === 'aide' || s.role === 'advisor' || s.role === 'reviewer') continue
+        if (s.last_active_at && s.last_active_at > since) since = s.last_active_at
+      }
+      unowned.push({ r, since: since || r.no_owner_overdue_at })
+      continue
+    }
     if (r.status !== 'in_progress' || (pendingOn.get(r.code)?.length ?? 0) > 0) continue
     const linked = r.sessions.map((k) => S.get(k)).filter((x): x is WSes => !!x)
     if (linked.some((s) => busy.has(s.state))) continue
@@ -108,7 +122,7 @@ export function attention(reqs: WReq[], decs: WDec[], sessions: WSes[], now: num
     if (r.status === 'ready' && r.offered_to && r.offer_overdue_at) unstarted.push({ r, since: r.offer_delivered_at || r.offer_overdue_at })
   }
 
-  return { waitedBy, blocked: blocked.sort((a, b) => byCode(a.r.code, b.r.code)), drafts: [...drafts.values()].sort((a, b) => byCode(a.code, b.code)), stalled, unstarted: unstarted.sort((a, b) => byCode(a.r.code, b.r.code)) }
+  return { waitedBy, blocked: blocked.sort((a, b) => byCode(a.r.code, b.r.code)), drafts: [...drafts.values()].sort((a, b) => byCode(a.code, b.code)), stalled, unstarted: unstarted.sort((a, b) => byCode(a.r.code, b.r.code)), unowned: unowned.sort((a, b) => byCode(a.r.code, b.r.code)) }
 }
 
 function byCode(a: string, b: string) {

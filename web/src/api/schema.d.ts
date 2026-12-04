@@ -6131,6 +6131,16 @@ export interface components {
              * @description 提醒后仍没开始处理、进「待处理」的时间（R-278）
              */
             offer_overdue_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）
+             */
+            no_owner_notified_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）
+             */
+            no_owner_overdue_at?: string;
             /** Format: date-time */
             offered_at?: string;
             offered_to?: string;
@@ -6886,6 +6896,16 @@ export interface components {
              * @description 提醒后仍没开始处理、进「待处理」的时间（R-278）
              */
             offer_overdue_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）
+             */
+            no_owner_notified_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）
+             */
+            no_owner_overdue_at?: string;
             /** Format: date-time */
             offered_at?: string;
             offered_to?: string;
@@ -7842,6 +7862,16 @@ export interface components {
              * @description 提醒后仍没开始处理、进「待处理」的时间（R-278）
              */
             offer_overdue_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）
+             */
+            no_owner_notified_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）
+             */
+            no_owner_overdue_at?: string;
             /** Format: date-time */
             offered_at?: string;
             offered_to?: string;
@@ -7933,6 +7963,16 @@ export interface components {
              * @description 提醒后仍没开始处理、进「待处理」的时间（R-278）
              */
             offer_overdue_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）
+             */
+            no_owner_notified_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）
+             */
+            no_owner_overdue_at?: string;
             /** Format: date-time */
             offered_at?: string;
             offered_to?: string;
@@ -8104,6 +8144,16 @@ export interface components {
              * @description 提醒后仍没开始处理、进「待处理」的时间（R-278）
              */
             offer_overdue_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）
+             */
+            no_owner_notified_at?: string;
+            /**
+             * Format: date-time
+             * @description 进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）
+             */
+            no_owner_overdue_at?: string;
             /** Format: date-time */
             offered_at?: string;
             offered_to?: string;
@@ -8318,6 +8368,11 @@ export interface components {
              * @description 指派送达后超时未开始的待开始需求
              */
             unstarted: number;
+            /**
+             * Format: int64
+             * @description 进行中且关联会话全部结束、无在线主调度的需求（R-537）
+             */
+            unowned: number;
             /** Format: int64 */
             waiting_sessions: number;
         };

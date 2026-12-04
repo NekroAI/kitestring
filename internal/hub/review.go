@@ -246,6 +246,9 @@ func (h *Hub) assignQuiet(ctx context.Context, ref, sessionKey, comment, by stri
 	if err := h.store.LinkSession(ctx, r.ID, x.Key); err != nil {
 		return store.Decision{}, apiErr(err)
 	}
+	if r.Status == store.ReqInProgress {
+		h.clearNoOwnerOnLink(ctx, r.ID, x.Key)
+	}
 	if r.Status == store.ReqDraft || r.Status == store.ReqDone {
 		actx := store.WithActor(ctx, store.Actor{Via: "assign"})
 		if by != "" {

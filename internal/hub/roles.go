@@ -58,7 +58,7 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 					}
 				}
 			}
-			demoted, handoff, backlog, err := h.setRole(ctx, in.Body.SessionKey, role)
+			demoted, handoff, backlog, inherited, err := h.setRole(ctx, in.Body.SessionKey, role)
 			if err != nil {
 				return nil, apiErr(err)
 			}
@@ -74,7 +74,7 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 			ov, notes := "", ""
 			if roles.Member(role) {
 				if x, err := h.store.GetSession(ctx, in.Body.SessionKey); err == nil {
-					ov = h.overview(ctx, x, role, overviewHead, gitWait) // 接手概览（R-245）：按身份从记录生成，交接只写纸鸢里没有的
+					ov = h.overviewWithInherited(ctx, x, role, overviewHead, gitWait, inherited) // 接手概览（R-245、R-537）：按身份从记录生成，含上一任手上的需求
 				}
 				notes = h.roleNotes(ctx, in.Body.SessionKey)
 			}
@@ -93,13 +93,14 @@ const roleUsage = "身份只能是 aide（主助理）、advisor（顾问）、r
 // setRole 设置会话身份；接任主调度 / 主助理时通知被降级的旧会话，并把身份下发给相关设备。
 // 同项目同身份有上一任写好的交接时一并接任（R-224）：返回要注入的交接内容，上一任交出身份。
 // 上一任是空等下线的（R-272）：它积压的点名消息和未答决策转给本会话，返回转了几条。
-func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, int, error) {
+// 接任主调度 / 开发时，上一任关联的进行中、受阻需求自动关联到本会话并返回，供接手概览单列（R-537）。
+func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, int, []store.Requirement, error) {
 	if !roles.Valid(role) {
-		return nil, "", 0, huma.Error400BadRequest(roleUsage)
+		return nil, "", 0, nil, huma.Error400BadRequest(roleUsage)
 	}
 	x, err := h.store.GetSession(ctx, key)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, nil, err
 	}
 	// 先记下接任前各个下线会话（SetRole 会清掉被接任者的身份）
 	offline := map[string]store.Session{}
@@ -114,7 +115,7 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 	}
 	demoted, err := h.store.SetRole(ctx, key, role)
 	if err != nil {
-		return nil, "", 0, err
+		return nil, "", 0, nil, err
 	}
 	if role != "" && x.RetiredAt != nil {
 		_ = h.store.SetRetired(ctx, key, false) // 交出身份的会话重新声明身份：回到正常
@@ -124,11 +125,38 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 	}
 	_ = h.store.ResetIdleWait(ctx, key, time.Time{})
 	h.clearIdle(ctx, key) // 重新声明身份：待命超时从头算（R-229）
-	handoff, demoted := h.takeOver(ctx, x, role, demoted)
+	handoff, demoted, handoffFrom := h.takeOver(ctx, x, role, demoted)
 	backlog := 0
 	for _, k := range demoted {
 		if o, ok := offline[k]; ok {
 			backlog += h.takeOverOffline(ctx, o, x)
+		}
+	}
+	// 主调度 / 开发接任：自动把上一任名下进行中、受阻需求关联到接任会话（R-537）
+	var inherited []store.Requirement
+	if (role == roles.PM || role == roles.Dev) && x.ProjectID != "" {
+		preds := make([]string, 0, len(demoted)+1)
+		seenPred := map[string]bool{key: true}
+		for _, k := range demoted {
+			if k != "" && !seenPred[k] {
+				seenPred[k] = true
+				preds = append(preds, k)
+			}
+		}
+		if handoffFrom != "" && !seenPred[handoffFrom] {
+			seenPred[handoffFrom] = true
+			preds = append(preds, handoffFrom)
+		}
+		if len(preds) > 0 {
+			if reqs, terr := h.store.TransferActiveReqs(ctx, x.ProjectID, preds, key); terr != nil {
+				h.log.Warn("转交上一任进行中/受阻需求失败", "err", terr)
+			} else if len(reqs) > 0 {
+				inherited = reqs
+				for _, r := range inherited {
+					h.closeStaleNoOwner(ctx, r.ID)
+				}
+				h.broker.publish("requirements", "decisions")
+			}
 		}
 	}
 	devices := map[string]bool{x.DeviceID: true}
@@ -174,7 +202,7 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 	}
 	h.onRoleChange(ctx, x, role, olds) // 接任 / 不再担任身份：只告知本项目其他在线会话（R-319）
 	h.sessionChanged(key)
-	return demoted, handoff, backlog, nil
+	return demoted, handoff, backlog, inherited, nil
 }
 
 // pendingCodes 列出会话提的、还等用户答复的决策编号（交出身份通知里写明它们的去向，R-229）。

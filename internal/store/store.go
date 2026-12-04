@@ -333,6 +333,9 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// R-510：项目置顶（范围切换器优先展示）
 	{"projects", "pinned", "INTEGER NOT NULL DEFAULT 0"},
 	{"projects", "pinned_at", "TEXT NOT NULL DEFAULT ''"},
+	// R-537：进行中需求关联会话全部结束超过设定时长（30 分钟）的提醒与兜底进待处理时间；有人接任或离开进行中即清空
+	{"requirements", "no_owner_notified_at", "TEXT NOT NULL DEFAULT ''"},
+	{"requirements", "no_owner_overdue_at", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

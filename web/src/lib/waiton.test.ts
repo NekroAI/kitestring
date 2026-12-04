@@ -100,3 +100,19 @@ test('指派后未开始处理（R-278）：只认 Hub 记下的 offer_overdue_a
   assert.deepEqual(a.unstarted.map((x) => x.r.code), ['R-1'])
   assert.equal(a.unstarted[0].since, ago(25)) // 等了多久从送达算
 })
+
+test('进行中无会话处理（R-537）：只认 Hub 记下的 no_owner_overdue_at，不与停滞重复，接任清空或离开进行中后退出', () => {
+  const s: WSes[] = [
+    { key: 'c:old-pm', state: 'ended', last_active_at: ago(45), role: 'pm' },
+    { key: 'c:aide', state: 'parked', last_active_at: ago(1), role: 'aide' },
+  ]
+  const reqs = [
+    req('R-1', 'in_progress', { sessions: ['c:old-pm', 'c:aide'], updated_at: ago(300), no_owner_overdue_at: ago(10) }), // 既超时又久无进展：只进 unowned，不重复进 stalled，时长按已结束处理会话算
+    req('R-2', 'in_progress', { updated_at: ago(300) }), // 无 no_owner_overdue_at：照常进 stalled
+    req('R-3', 'blocked', { no_owner_overdue_at: ago(10) }), // 非进行中不进 unowned
+  ]
+  const a = attention(reqs, [], s, now)
+  assert.deepEqual(a.unowned.map((x) => x.r.code), ['R-1'])
+  assert.equal(a.unowned[0].since, ago(45))
+  assert.deepEqual(a.stalled.map((x) => x.r.code), ['R-2'])
+})

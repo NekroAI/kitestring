@@ -80,7 +80,7 @@ function useAskSource() {
     if (p === 's' && s) return { key, kind: s.state === 'waiting_approval' ? 'permit' : 'question', title: sessionTitle(s), at: s.state_since, counted: true, s, projectId: s.project_id ?? '', projectName: s.project_name ?? '' }
     if (p === 'r') return { key, kind: 'review', title: id, at: '', counted: true, code: id, projectId: '', projectName: '' }
     // 等你的事（R-243）：已经不在队列里（刚处理完）时仍打开那条需求
-    const reqKind = ({ b: 'blocked', w: 'waited', t: 'stalled', u: 'unstarted' } as const)[p as 'b' | 'w' | 't' | 'u']
+    const reqKind = ({ b: 'blocked', w: 'waited', t: 'stalled', u: 'unstarted', n: 'unowned' } as const)[p as 'b' | 'w' | 't' | 'u' | 'n']
     if (reqKind) return { key, kind: reqKind, title: id, at: '', counted: true, code: id, projectId: '', projectName: '' }
     return undefined
   }
@@ -132,7 +132,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
   // 再往外一件的需求详情先取好（邻件本身已画在带子上）
   const reviewCode = (k?: string) => {
     const a = k ? find(k) : undefined
-    return a?.kind === 'review' || a?.kind === 'blocked' || a?.kind === 'waited' || a?.kind === 'stalled' || a?.kind === 'unstarted' ? a.code : a?.d?.requirement_code || undefined // 挂了需求的决策也打开需求（R-241）
+    return a?.kind === 'review' || a?.kind === 'blocked' || a?.kind === 'waited' || a?.kind === 'stalled' || a?.kind === 'unstarted' || a?.kind === 'unowned' ? a.code : a?.d?.requirement_code || undefined // 挂了需求的决策也打开需求（R-241）
   }
   const liveBefore = (k: string) => order.slice(0, order.indexOf(k)).reverse().find((x) => live.has(x))
   const liveAfter = (k: string) => order.slice(order.indexOf(k) + 1).find((x) => live.has(x))
@@ -325,7 +325,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
 // projectBit：审批抽屉顶栏标明所属项目（R-510）。打开需求的几类（待验收、受阻、挂了需求的决策等）在需求抽屉头部已写项目并带切换，
 // 决策来源行已写项目名的只给切换，其余写项目名 + 范围外时的「切到该项目」（设计原则第 5 条）。
 function projectBit(a: Ask) {
-  if (a.kind === 'review' || a.kind === 'blocked' || a.kind === 'waited' || a.kind === 'stalled' || a.kind === 'unstarted') return null
+  if (a.kind === 'review' || a.kind === 'blocked' || a.kind === 'waited' || a.kind === 'stalled' || a.kind === 'unstarted' || a.kind === 'unowned') return null
   const d = a.d
   if (d && (a.kind === 'decide' || a.kind === 'approve' || a.kind === 'request') && d.requirement_code && !isStatusReq(d) && !d.request_kind) return null
   if (d?.session_key) return <ScopeJump projectId={a.projectId} />
@@ -361,7 +361,7 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
       />
     )
   // 等你的事（R-243）：打开这条需求，顶上一句写明为什么在这里、谁在等它；改状态、发消息都在需求里做
-  if (a.kind === 'blocked' || a.kind === 'waited' || a.kind === 'stalled' || a.kind === 'unstarted')
+  if (a.kind === 'blocked' || a.kind === 'waited' || a.kind === 'stalled' || a.kind === 'unstarted' || a.kind === 'unowned')
     return (
       <ReqView
         refId={a.code!}
@@ -410,6 +410,8 @@ function WhyHere({ a }: { a: Ask }) {
         ? t.ask.whyStalled(roughDuration(a.at, now))
         : a.kind === 'unstarted'
           ? t.ask.whyUnstarted(offeredName(a), roughDuration(a.at, now))
+          : a.kind === 'unowned'
+            ? t.ask.whyUnowned(roughDuration(a.at, now))
         : a.blockedWhy === 'gone' || a.blockedWhy === 'missing'
           ? t.ask.whyBlockedGone(r?.blocked_on ?? '')
           : t.ask.whyBlocked

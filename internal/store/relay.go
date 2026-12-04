@@ -581,6 +581,9 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 			if n, _ := r.RowsAffected(); n > 0 {
 				res.LinkedReqs++
 			}
+			if _, err := t.ExecContext(ctx, `UPDATE requirements SET no_owner_notified_at = '', no_owner_overdue_at = '' WHERE id = ? AND (no_owner_notified_at <> '' OR no_owner_overdue_at <> '')`, rid); err != nil {
+				return err
+			}
 		}
 
 		// 5. 过户换班间隙发给旧会话的待送达消息与待答决策（排除 kind = role）

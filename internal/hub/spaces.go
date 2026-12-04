@@ -108,7 +108,7 @@ func toIDSet(ids []string) map[string]bool {
 type ScopePendingProject struct {
 	ProjectID       string `json:"project_id"`
 	Name            string `json:"name"`
-	Todo            int    `json:"todo" doc:"需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 停滞 + 指派未开始）"`
+	Todo            int    `json:"todo" doc:"需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 停滞 + 指派未开始 + 无会话处理）"`
 	Decisions       int    `json:"decisions"`
 	Reviews         int    `json:"reviews"`
 	Orphans         int    `json:"orphans" doc:"已答复但目标会话已结束/失联的待转交决策"`
@@ -119,6 +119,7 @@ type ScopePendingProject struct {
 	Drafts          int    `json:"drafts" doc:"被受阻需求等着定稿的草稿"`
 	Stalled         int    `json:"stalled" doc:"停滞的进行中需求"`
 	Unstarted       int    `json:"unstarted" doc:"指派送达后超时未开始的待开始需求"`
+	Unowned         int    `json:"unowned" doc:"进行中且关联会话全部结束、无在线主调度的需求（R-537）"`
 	CommsStuck      int    `json:"comms_stuck" doc:"卡住的团队消息数（同通讯黄标）"`
 	AssetsPending   int    `json:"assets_pending" doc:"待审素材数（同资源库黄标）"`
 }
@@ -465,7 +466,10 @@ func (h *Hub) computeScopesPending(ctx context.Context) (*scopesPendingOut, erro
 	}
 
 	for _, r := range reqs {
-		if r.Status == store.ReqInProgress && pendingOn[r.Code] == 0 {
+		if r.Status == store.ReqInProgress && r.NoOwnerOverdueAt != nil {
+			pid, pname := reqProj(r, ownerOf(r))
+			addItem(pid, pname, func(p *ScopePendingProject) { p.Unowned++ })
+		} else if r.Status == store.ReqInProgress && pendingOn[r.Code] == 0 {
 			hasBusy := false
 			last := r.UpdatedAt
 			for _, k := range r.Sessions {
@@ -530,7 +534,7 @@ func (h *Hub) computeScopesPending(ctx context.Context) (*scopesPendingOut, erro
 	out.Body.Projects = make([]ScopePendingProject, 0, len(projOrder))
 	for _, pid := range projOrder {
 		x := byProj[pid]
-		x.Todo = x.Decisions + x.Reviews + x.Orphans + x.WaitingSessions + x.Plans + x.Guests + x.Blocked + x.Drafts + x.Stalled + x.Unstarted
+		x.Todo = x.Decisions + x.Reviews + x.Orphans + x.WaitingSessions + x.Plans + x.Guests + x.Blocked + x.Drafts + x.Stalled + x.Unstarted + x.Unowned
 		out.Body.Total += x.Todo
 		out.Body.Projects = append(out.Body.Projects, *x)
 	}

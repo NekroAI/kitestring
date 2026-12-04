@@ -100,6 +100,11 @@ func (h *Hub) workingStyleNote(ctx context.Context, projectID string) string {
 
 // overview 生成会话 x 以 role 接手时的概览（head 是标题）；没有可写的内容时返回空。
 func (h *Hub) overview(ctx context.Context, x store.Session, role, head string, wait time.Duration) string {
+	return h.overviewWithInherited(ctx, x, role, head, wait, nil)
+}
+
+// overviewWithInherited 同 overview，接任主调度 / 开发时若承接了上一任名下进行中 / 受阻需求，在接手概览单列（R-537）。
+func (h *Hub) overviewWithInherited(ctx context.Context, x store.Session, role, head string, wait time.Duration, inherited []store.Requirement) string {
 	if x.ProjectID == "" {
 		return ""
 	}
@@ -112,6 +117,9 @@ func (h *Hub) overview(ctx context.Context, x store.Session, role, head string, 
 	}
 	if head == overviewHead { // 接任时：本项目当前在线的会话和身份（R-319）
 		secs = append(secs, h.onlineSection(ctx, x.ProjectID, x.Key))
+		if (role == roles.PM || role == roles.Dev) && len(inherited) > 0 {
+			secs = append(secs, ovSection{title: "上一任手上的需求（已自动关联给你）", lines: formatActiveReqLines(inherited)})
+		}
 	}
 	switch role {
 	case roles.PM:
@@ -146,27 +154,32 @@ func reqName(r store.Requirement) string {
 	return fmt.Sprintf("%s「%s」", r.Code, oneLineClip(r.Title, 40))
 }
 
+func formatActiveReqLines(list []store.Requirement) []string {
+	cp := append([]store.Requirement(nil), list...)
+	sortQueue(cp)
+	lines := make([]string, 0, len(cp))
+	for _, r := range cp {
+		l := reqName(r) + reqStatusName[r.Status]
+		if r.Status == store.ReqBlocked {
+			switch {
+			case r.BlockedOn != "" && r.BlockedReason != "":
+				l += "，在等 " + r.BlockedOn + "：" + oneLineClip(r.BlockedReason, 40)
+			case r.BlockedOn != "":
+				l += "，在等 " + r.BlockedOn
+			case r.BlockedReason != "":
+				l += "：" + oneLineClip(r.BlockedReason, 40)
+			}
+		}
+		lines = append(lines, l)
+	}
+	return lines
+}
+
 func (h *Hub) pmOverview(ctx context.Context, x store.Session, wait time.Duration) []ovSection {
 	var out []ovSection
 	// 进行中 / 受阻
 	if list, err := h.store.ListRequirements(ctx, x.ProjectID, []string{store.ReqInProgress, store.ReqBlocked}); err == nil {
-		sortQueue(list)
-		var lines []string
-		for _, r := range list {
-			l := reqName(r) + reqStatusName[r.Status]
-			if r.Status == store.ReqBlocked {
-				switch {
-				case r.BlockedOn != "" && r.BlockedReason != "":
-					l += "，在等 " + r.BlockedOn + "：" + oneLineClip(r.BlockedReason, 40)
-				case r.BlockedOn != "":
-					l += "，在等 " + r.BlockedOn
-				case r.BlockedReason != "":
-					l += "：" + oneLineClip(r.BlockedReason, 40)
-				}
-			}
-			lines = append(lines, l)
-		}
-		out = append(out, ovSection{title: "进行中 / 受阻的需求", lines: lines})
+		out = append(out, ovSection{title: "进行中 / 受阻的需求", lines: formatActiveReqLines(list)})
 	}
 	// 已放行待排
 	if list, err := h.store.ListRequirements(ctx, x.ProjectID, []string{store.ReqReady}); err == nil {

@@ -1407,6 +1407,9 @@ func (h *Hub) registerWeb(api huma.API) {
 				return nil, apiErr(err)
 			}
 			if r.Status == store.ReqInProgress {
+				if !in.Body.Unlink {
+					h.clearNoOwnerOnLink(ctx, r.ID, in.Body.SessionKey)
+				}
 				h.syncPMIdleWait(ctx, r.ProjectID, time.Now())
 			}
 			h.broker.publish("requirements", "sessions")
@@ -1756,6 +1759,9 @@ func (h *Hub) registerAgent(api huma.API) {
 			}
 			if in.Body.SessionKey != "" {
 				_ = h.store.LinkSession(ctx, r.ID, in.Body.SessionKey)
+				if r.Status == store.ReqInProgress {
+					h.clearNoOwnerOnLink(ctx, r.ID, in.Body.SessionKey)
+				}
 			}
 			if before.Status == store.ReqInProgress || r.Status == store.ReqInProgress {
 				h.syncPMIdleWait(ctx, r.ProjectID, time.Now())
@@ -2140,6 +2146,9 @@ func (h *Hub) registerAgent(api huma.API) {
 			}
 			if err := h.store.LinkSession(ctx, r.ID, in.Key); err != nil {
 				return nil, apiErr(err)
+			}
+			if r.Status == store.ReqInProgress {
+				h.clearNoOwnerOnLink(ctx, r.ID, in.Key)
 			}
 			out := &linkOut{}
 			ctx = store.WithActor(ctx, store.Actor{Session: x.Key, Via: "link"})

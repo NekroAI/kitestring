@@ -69,6 +69,9 @@ type Requirement struct {
 	OfferDeliveredAt *time.Time `json:"offer_delivered_at,omitempty" doc:"指派送达接收方的时间（R-278）"`
 	OfferNudgedAt    *time.Time `json:"offer_nudged_at,omitempty" doc:"送达后迟迟没开始处理，纸鸢再提醒一次的时间（R-278）"`
 	OfferOverdueAt   *time.Time `json:"offer_overdue_at,omitempty" doc:"提醒后仍没开始处理、进「待处理」的时间（R-278）"`
+	// 进行中无会话处理（R-537）：NoOwnerNotifiedAt 是已提醒主调度的时间；NoOwnerOverdueAt 是无在线主调度时进用户「待处理」的时间。有人接手或离开进行中即清空
+	NoOwnerNotifiedAt *time.Time `json:"no_owner_notified_at,omitempty" doc:"进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）"`
+	NoOwnerOverdueAt  *time.Time `json:"no_owner_overdue_at,omitempty" doc:"进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）"`
 	Evidence         []Evidence `json:"evidence,omitempty"`
 	Reviews          []Evidence `json:"reviews,omitempty"`  // 审查员的审查意见（R-88）：不改状态、不算验收证据
 	Feedback         []Decision `json:"feedback,omitempty"` // 用户的修改意见（时间倒序）
@@ -133,6 +136,7 @@ func parseRef(ref, prefix string) (seq int, isSeq bool) {
 const reqSelect = `SELECT r.id, r.seq, COALESCE(r.project_id, ''), COALESCE(p.name, ''), r.title, r.detail, r.status, r.priority, r.source, r.acceptance, r.doc_link, r.files, r.created_by, r.created_at, r.updated_at, r.kind,
 	(SELECT COUNT(*) FROM decisions d WHERE d.requirement_id = r.id AND d.status = 'pending'),
 	COALESCE(ps.plan_id, ''), COALESCE(pl.seq, 0), COALESCE(ps.seq, 0), COALESCE(ps.title, ''), COALESCE(ps.status, ''), r.offered_to, r.offered_at, r.offer_delivered_at, r.offer_nudged_at, r.offer_overdue_at,
+	r.no_owner_notified_at, r.no_owner_overdue_at,
 	COALESCE((SELECT x.seq || char(31) || x.assigned_by || char(31) || x.context || char(31) || x.answer || char(31) || x.created_at FROM decisions x
 		WHERE x.requirement_id = r.id AND x.kind = 'release' AND x.close_reason = '' ORDER BY x.seq DESC LIMIT 1), ''), r.from_decision, r.blocked_on, r.blocked_reason
 	FROM requirements r LEFT JOIN projects p ON p.id = r.project_id
@@ -149,14 +153,16 @@ func normKind(k string) string {
 func scanReq(row interface{ Scan(...any) error }) (Requirement, error) {
 	var r Requirement
 	var seq, planSeq int
-	var created, updated, files, offeredAt, release, offerDelivered, offerNudged, offerOverdue string
+	var created, updated, files, offeredAt, release, offerDelivered, offerNudged, offerOverdue, noOwnerNotified, noOwnerOverdue string
 	err := row.Scan(&r.ID, &seq, &r.ProjectID, &r.ProjectName, &r.Title, &r.Detail, &r.Status, &r.Priority, &r.Source, &r.Acceptance, &r.DocLink, &files, &r.CreatedBy, &created, &updated, &r.Kind, &r.PendingDecisions,
-		&r.PlanID, &planSeq, &r.StageSeq, &r.StageTitle, &r.StageStatus, &r.OfferedTo, &offeredAt, &offerDelivered, &offerNudged, &offerOverdue, &release, &r.FromDecision, &r.BlockedOn, &r.BlockedReason)
+		&r.PlanID, &planSeq, &r.StageSeq, &r.StageTitle, &r.StageStatus, &r.OfferedTo, &offeredAt, &offerDelivered, &offerNudged, &offerOverdue, &noOwnerNotified, &noOwnerOverdue, &release, &r.FromDecision, &r.BlockedOn, &r.BlockedReason)
 	r.Release = parseRelease(release)
 	r.OfferedAt = parseNullTS(sql.NullString{String: offeredAt, Valid: offeredAt != ""})
 	r.OfferDeliveredAt = parseNullTS(sql.NullString{String: offerDelivered, Valid: offerDelivered != ""})
 	r.OfferNudgedAt = parseNullTS(sql.NullString{String: offerNudged, Valid: offerNudged != ""})
 	r.OfferOverdueAt = parseNullTS(sql.NullString{String: offerOverdue, Valid: offerOverdue != ""})
+	r.NoOwnerNotifiedAt = parseNullTS(sql.NullString{String: noOwnerNotified, Valid: noOwnerNotified != ""})
+	r.NoOwnerOverdueAt = parseNullTS(sql.NullString{String: noOwnerOverdue, Valid: noOwnerOverdue != ""})
 	r.Files = parseFiles(files)
 	r.Code = reqCode(seq)
 	r.NextActor = nextActor(r.Status, r.PendingDecisions)
@@ -430,10 +436,13 @@ func (s *Store) SetRequirementStatus(ctx context.Context, ref, status string) (R
 	}
 	var voided []string
 	err = s.tx(ctx, func(t *sql.Tx) error {
-		// 状态一变，“已交给某会话”的记录就作废：再回到待开始时重新排队
+		// 状态一变，“已交给某会话”与“无会话处理提醒”的记录就作废：再回到待开始时重新排队，再回到进行中时重新计时
 		if _, err := t.ExecContext(ctx, `UPDATE requirements SET status = ?, offered_to = CASE WHEN status = ? THEN offered_to ELSE '' END, offered_at = CASE WHEN status = ? THEN offered_at ELSE '' END,
 			offer_delivered_at = CASE WHEN status = ? THEN offer_delivered_at ELSE '' END, offer_nudged_at = CASE WHEN status = ? THEN offer_nudged_at ELSE '' END,
-			offer_overdue_at = CASE WHEN status = ? THEN offer_overdue_at ELSE '' END, updated_at = ? WHERE id = ?`, status, status, status, status, status, status, now(), cur.ID); err != nil {
+			offer_overdue_at = CASE WHEN status = ? THEN offer_overdue_at ELSE '' END,
+			no_owner_notified_at = CASE WHEN status = ? THEN no_owner_notified_at ELSE '' END,
+			no_owner_overdue_at = CASE WHEN status = ? THEN no_owner_overdue_at ELSE '' END,
+			updated_at = ? WHERE id = ?`, status, status, status, status, status, status, status, status, now(), cur.ID); err != nil {
 			return err
 		}
 		if status != ReqBlocked && (cur.BlockedOn != "" || cur.BlockedReason != "") {
@@ -523,6 +532,135 @@ func (s *Store) SetOfferStage(ctx context.Context, reqID, sessionKey, col string
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// SetNoOwnerStage 记下进行中需求无会话处理提醒 / 进待处理的进度（R-537）：col 是 no_owner_notified_at 或 no_owner_overdue_at。
+// 只在需求仍在进行中、这一列还没记时写；写了返回 true。
+func (s *Store) SetNoOwnerStage(ctx context.Context, reqID, col string, at time.Time) (bool, error) {
+	switch col {
+	case "no_owner_notified_at", "no_owner_overdue_at":
+	default:
+		return false, fmt.Errorf("未知的列：%s", col)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE requirements SET `+col+` = ? WHERE id = ? AND status = ? AND `+col+` = ''`, ts(at.UTC()), reqID, ReqInProgress)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// ClearNoOwner 清除需求的无会话处理提醒与进待处理记录（R-537）；原本有记录时返回 true。
+func (s *Store) ClearNoOwner(ctx context.Context, reqID string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE requirements SET no_owner_notified_at = '', no_owner_overdue_at = '' WHERE id = ? AND (no_owner_notified_at <> '' OR no_owner_overdue_at <> '')`, reqID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// ActiveReqsOfSessions 列出指定会话组在项目 projectID 名下关联的进行中 / 受阻需求（R-537）。
+func (s *Store) ActiveReqsOfSessions(ctx context.Context, projectID string, keys []string) ([]Requirement, error) {
+	var clean []string
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if k != "" && !seen[k] {
+			seen[k] = true
+			clean = append(clean, k)
+		}
+	}
+	if len(clean) == 0 {
+		return nil, nil
+	}
+	ph := strings.Repeat("?,", len(clean))
+	ph = ph[:len(ph)-1]
+	args := make([]any, 0, len(clean)+3)
+	args = append(args, ReqInProgress, ReqBlocked)
+	q := reqSelect + ` WHERE r.status IN (?, ?) AND EXISTS (SELECT 1 FROM requirement_sessions rs WHERE rs.requirement_id = r.id AND rs.session_key IN (` + ph + `))`
+	for _, k := range clean {
+		args = append(args, k)
+	}
+	if projectID != "" {
+		q += ` AND r.project_id = ?`
+		args = append(args, projectID)
+	}
+	q += ` ORDER BY r.seq`
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Requirement
+	for rows.Next() {
+		r, err := scanReq(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	ids := make([]string, len(out))
+	for i := range out {
+		ids[i] = out[i].ID
+	}
+	sessMap, err := s.reqSessionsOf(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if ss := sessMap[out[i].ID]; len(ss) > 0 {
+			out[i].Sessions = ss
+		}
+	}
+	return out, nil
+}
+
+// TransferActiveReqs 把上一任会话（fromKeys）在项目 projectID 名下关联的进行中 / 受阻需求自动关联给接任会话 toKey，
+// 并清除无会话处理提醒标记（R-537）。保留旧会话的关联历史。返回转交的需求列表。
+func (s *Store) TransferActiveReqs(ctx context.Context, projectID string, fromKeys []string, toKey string) ([]Requirement, error) {
+	if toKey == "" || len(fromKeys) == 0 {
+		return nil, nil
+	}
+	list, err := s.ActiveReqsOfSessions(ctx, projectID, fromKeys)
+	if err != nil || len(list) == 0 {
+		return list, err
+	}
+	tsNow := now()
+	err = s.tx(ctx, func(t *sql.Tx) error {
+		for _, r := range list {
+			if _, err := t.ExecContext(ctx, `INSERT INTO requirement_sessions(requirement_id, session_key, linked_at) VALUES(?, ?, ?) ON CONFLICT DO NOTHING`, r.ID, toKey, tsNow); err != nil {
+				return err
+			}
+			if _, err := t.ExecContext(ctx, `UPDATE requirements SET no_owner_notified_at = '', no_owner_overdue_at = '' WHERE id = ? AND (no_owner_notified_at <> '' OR no_owner_overdue_at <> '')`, r.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		list[i].NoOwnerNotifiedAt = nil
+		list[i].NoOwnerOverdueAt = nil
+		has := false
+		for _, k := range list[i].Sessions {
+			if k == toKey {
+				has = true
+				break
+			}
+		}
+		if !has {
+			list[i].Sessions = append(list[i].Sessions, toKey)
+		}
+	}
+	return list, nil
 }
 
 // RequirementsUpdatedBetween 返回时间窗内有变化的需求。

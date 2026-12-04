@@ -1142,9 +1142,12 @@ func (h *Hub) takeoverRelay(ctx context.Context, in *relayTakeoverIn) (*relayTak
 		// 向近 24 小时互动过的在线同伴及本项目主调度 / 主助理发 fyi 只告知换班通告
 		notifiedPeers = h.notifyRelayPeers(ctx, hd, oldSess, newSess, prePeers, now)
 
+		if res.LinkedReqs > 0 {
+			h.closeStaleNoOwner(ctx, "")
+		}
 		h.sessionChanged(hd.FromSession)
 		h.sessionChanged(newSess.Key)
-		h.broker.publish("sessions", "decisions", "comms")
+		h.broker.publish("sessions", "decisions", "comms", "requirements")
 	}
 
 	// 组装返回给新会话的完整接棒输出（含近期与同伴往来消息摘要）
@@ -1337,7 +1340,11 @@ func (h *Hub) buildRelayTakeoverOutput(ctx context.Context, hd store.RelayHandof
 		b.WriteString(h.rolePromptFor(ctx, newSess.Role))
 		if roles.Member(newSess.Role) {
 			b.WriteString(h.roleNotes(ctx, newSess.Key))
-			b.WriteString(h.overview(ctx, newSess, newSess.Role, overviewHead, gitWaitQuick))
+			var inherited []store.Requirement
+			if (newSess.Role == roles.PM || newSess.Role == roles.Dev) && newSess.ProjectID != "" && hd.FromSession != "" {
+				inherited, _ = h.store.ActiveReqsOfSessions(ctx, newSess.ProjectID, []string{hd.FromSession})
+			}
+			b.WriteString(h.overviewWithInherited(ctx, newSess, newSess.Role, overviewHead, gitWaitQuick, inherited))
 		}
 	}
 

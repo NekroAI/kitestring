@@ -15,7 +15,7 @@ import { isWorkingStyleReq, WorkingStyleReqLine } from './workingStyleReq'
 import { isSecretReq } from '../lib/secrets'
 import { SecretReqLine } from './secrets'
 import { DraftMark, dropDraft } from './draft'
-import { Check, CirclePause, Flag, Hourglass, Inbox, KeyRound, Map as MapIcon, MessageCircleQuestionMark, MessageSquareText, OctagonAlert, Shuffle, Snowflake, Stamp, Timer, Undo2, UserCheck } from 'lucide-react'
+import { Check, CirclePause, Flag, Hourglass, Inbox, KeyRound, Map as MapIcon, MessageCircleQuestionMark, MessageSquareText, OctagonAlert, Shuffle, Snowflake, Stamp, Timer, Undo2, UserCheck, UserX } from 'lucide-react'
 import { SwipeRow, type RowAction } from '../ui/gesture'
 import { useAskReason } from '../ui/overlay'
 import { composeAnswer, decKey, useOutbox } from './outbox'
@@ -34,7 +34,7 @@ import type { ShareComment } from '../api/queries'
 // v:留言 ID 待收的访客留言（R-281：放入需求或忽略）。
 // 只认明确记录（R-239）：会话只在对话里写了问句、没提决策的，不进这里。
 
-export type AskKind = 'review' | 'decide' | 'approve' | 'request' | 'plan' | 'stage' | 'orphan' | 'permit' | 'question' | 'proxy' | 'blocked' | 'waited' | 'stalled' | 'unstarted' | 'guest'
+export type AskKind = 'review' | 'decide' | 'approve' | 'request' | 'plan' | 'stage' | 'orphan' | 'permit' | 'question' | 'proxy' | 'blocked' | 'waited' | 'stalled' | 'unstarted' | 'unowned' | 'guest'
 
 export type Ask = {
   key: string
@@ -60,7 +60,7 @@ type WB = ReturnType<typeof useWorkbench>
 // 越小越靠前：决策 / 批准 → 会话在等你 → 验收 → 计划 / 阶段 → 转交；同类里等得越久越靠前。
 // 受阻 / 被等着定稿的草稿和计划同档（解开它工作才能往下走）；停滞和转交同档。
 // 访客留言不挡任何进行中的工作，排在最后（R-281）。
-const rank: Record<AskKind, number> = { approve: 0, request: 0, decide: 0, permit: 1, question: 1, review: 2, stage: 3, plan: 3, waited: 3, blocked: 3, orphan: 4, stalled: 4, unstarted: 3, guest: 5, proxy: 9 }
+const rank: Record<AskKind, number> = { approve: 0, request: 0, decide: 0, permit: 1, question: 1, review: 2, stage: 3, plan: 3, waited: 3, blocked: 3, orphan: 4, stalled: 4, unstarted: 3, unowned: 3, guest: 5, proxy: 9 }
 
 // buildAsks：从工作台数据算出全部条目（工作台、侧栏角标、抽屉队列同一口径）。
 export function buildAsks(wb: WB): Ask[] {
@@ -116,6 +116,11 @@ export function buildAsks(wb: WB): Ask[] {
     const r = full(x.r.code)
     const s = r?.offered_to ? byKey.get(r.offered_to) : undefined
     if (r) push({ ...reqAsk(r, 'unstarted', x.since), key: `u:${r.code}`, ...(s ? { s } : {}) })
+  }
+  // 进行中且关联会话全部结束、无在线主调度（R-537）：归到项目级，不挂在主助理等非处理会话泳道上
+  for (const x of att.unowned) {
+    const r = full(x.r.code)
+    if (r) push({ ...reqAsk(r, 'unowned', x.since), key: `n:${r.code}`, s: undefined })
   }
   for (const x of wb.plans) {
     const st = gateStage(x)
@@ -253,6 +258,7 @@ const kindTone: Record<AskKind, string> = {
   waited: 'text-wait',
   stalled: 'text-reply',
   unstarted: 'text-wait',
+  unowned: 'text-wait',
   guest: 'text-accent',
   permit: 'text-wait',
   question: 'text-reply',
@@ -272,6 +278,7 @@ const kindIcon: Record<AskKind, [typeof Stamp, string]> = {
   waited: [Hourglass, 'bg-wait-soft text-wait'],
   stalled: [Timer, 'bg-reply-soft text-reply'],
   unstarted: [CirclePause, 'bg-wait-soft text-wait'],
+  unowned: [UserX, 'bg-wait-soft text-wait'],
   guest: [MessageSquareText, 'bg-accent-soft text-accent'],
   permit: [KeyRound, 'bg-wait-soft text-wait'],
   question: [MessageCircleQuestionMark, 'bg-reply-soft text-reply'],
@@ -350,6 +357,8 @@ function statusLine(a: Ask, now: number): React.ReactNode {
       return t.ask.stalledLine(roughDuration(a.at, now))
     case 'unstarted':
       return t.ask.unstartedLine(roughDuration(a.at, now))
+    case 'unowned':
+      return t.ask.unownedLine(roughDuration(a.at, now))
     case 'guest': {
       const on = a.gc && a.gc.target_kind !== 'stage' ? guestTarget(a.gc) : ''
       return (

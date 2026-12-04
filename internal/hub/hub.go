@@ -488,6 +488,7 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.reviewWatch(ctx)  // 提交评审 30 分钟没动静的，照常弹给用户（R-237）
 	go h.devIdleWatch(ctx) // 待命超时的开发会话：提示收尾，不再送订阅事件（R-229）
 	go h.startWatch(ctx)   // 指派送达后迟迟没开始处理：再提醒一次，仍没开始就进「待处理」（R-278）
+	go h.noOwnerWatch(ctx) // 进行中需求关联会话全部结束超过 30 分钟：提醒主调度 / 主助理，无主调度时进「待处理」（R-537）
 	go h.noticeWatch(ctx)  // 只告知的记录目标会话结束时直接关掉，不进待转交（R-265）
 	go h.awayLoop(ctx)     // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
 	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查（R-367）

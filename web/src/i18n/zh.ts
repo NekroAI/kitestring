@@ -1663,7 +1663,7 @@ export const zh = {
   },
   // 审批抽屉与「待处理」条目（R-177）
   ask: {
-    kind: { review: '验收', decide: '决策', approve: '批准', request: '请求', plan: '计划', stage: '阶段验收', orphan: '转交', permit: '授权', question: '提问', proxy: '代答', blocked: '受阻', waited: '待定稿', stalled: '停滞', unstarted: '未开始', guest: '访客留言' } as Record<string, string>,
+    kind: { review: '验收', decide: '决策', approve: '批准', request: '请求', plan: '计划', stage: '阶段验收', orphan: '转交', permit: '授权', question: '提问', proxy: '代答', blocked: '受阻', waited: '待定稿', stalled: '停滞', unstarted: '未开始', unowned: '无会话处理', guest: '访客留言' } as Record<string, string>,
     // 待处理里的等待关系（R-243）：受阻指向、被等着定稿的草稿、停滞的进行中需求
     waitedBy: (by: string[]) => `${joinCodes(by)} 等待这条需求`,
     waitedDraft: (by: string[]) => `${joinCodes(by)} 等待这条草稿定稿`,
@@ -1674,10 +1674,13 @@ export const zh = {
     stalledLine: (dur: string) => `进行中，已 ${dur}无进展，且无会话处理`,
     // 指派后未开始处理（R-278）：哪条需求（条目标题）、指派给了谁（条目头上的会话）、等了多久
     unstartedLine: (dur: string) => `已指派，送达 ${dur}仍未开始处理`,
+    // 进行中但关联会话全部结束、无在线主调度（R-537）
+    unownedLine: (dur: string) => `进行中，已无会话处理 ${dur}`,
     whyWaited: (by: string[]) => `${joinCodes(by)} 受阻，等待这条草稿定稿。定稿（改为待开始或补充清楚）后，相关工作才能继续。`,
     whyBlocked: '这条需求标为受阻，但未指明等待哪条需求或决策，不会自动推进。条件已满足就修改状态；等待其他需求时，让会话把受阻指向那条需求。',
     whyBlockedGone: (on: string) => `这条需求等待的 ${on} 已结束，但仍标为受阻。确认能否继续，或修改状态。`,
     whyUnstarted: (who: string, dur: string) => `这条需求已指派${who ? `，指派对象「${who}」` : ''}在送达 ${dur}后仍未开始处理，纸鸢已提醒过一次。可以给会话发送消息、改为指派其他会话，或修改状态。提醒时长在项目设置中调整。`,
+    whyUnowned: (dur: string) => `这条需求标为进行中，但关联会话已全部结束超过 30 分钟，且项目暂无在线主调度（已待处理 ${dur}）。可以指派给其他会话，或修改状态。`,
     whyStalled: (dur: string) => `这条需求标为进行中，但需求和关联会话已 ${dur}无进展，且无会话处理。可以给会话发送消息让其继续，或修改状态。停滞时长在项目设置中调整。`,
     score: (pass: number, total: number) => `达标 ${pass} / ${total}`,
     rec: (rec: string) => `推荐：${rec}`,

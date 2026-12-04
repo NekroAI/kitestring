@@ -280,17 +280,17 @@ func handoffText(hd store.Handoff, role string) string {
 	return b.String()
 }
 
-// takeOver：会话声明身份后接任同项目同身份的最新交接；旧会话交出身份（身份清除、标记交出身份）并收到通知。返回要注入的交接内容。
-func (h *Hub) takeOver(ctx context.Context, x store.Session, role string, demoted []string) (string, []string) {
+// takeOver：会话声明身份后接任同项目同身份的最新交接；旧会话交出身份（身份清除、标记交出身份）并收到通知。返回要注入的交接内容、更新后的被降级列表与交接来源会话键。
+func (h *Hub) takeOver(ctx context.Context, x store.Session, role string, demoted []string) (string, []string, string) {
 	if !roles.Member(role) || x.ProjectID == "" {
-		return "", demoted
+		return "", demoted, ""
 	}
 	hd, err := h.store.TakeHandoff(ctx, x.ProjectID, role, x.Key)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			h.log.Warn("读取交接失败", "err", err)
 		}
-		return "", demoted
+		return "", demoted, ""
 	}
 	old, err := h.store.GetSession(ctx, hd.FromSession)
 	if err == nil {
@@ -313,7 +313,7 @@ func (h *Hub) takeOver(ctx context.Context, x store.Session, role string, demote
 		h.pushRoles(ctx, old.DeviceID)
 		h.sessionChanged(old.Key)
 	}
-	return handoffText(hd, role), demoted
+	return handoffText(hd, role), demoted, hd.FromSession
 }
 
 // retiredNote：被接任后交出身份的旧会话收到的通知（R-224；R-229 起没写交接直接 ks role 接任也交出身份）。

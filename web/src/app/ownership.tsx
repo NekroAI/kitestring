@@ -4,7 +4,7 @@ import type { Requirement, Session } from '../api/client'
 import { useDecisions, useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { cx } from '../lib/util'
-import { StatusDot, displayState } from '../ui/marks'
+import { StatusDot, displayState, isSessionEnded } from '../ui/marks'
 import { useOpenSession } from './nav'
 import { sessionTitle } from './SessionCard'
 import { Linkify } from '../ui/refmark'
@@ -16,7 +16,7 @@ import { Linkify } from '../ui/refmark'
 export type OwnTone = 'draft' | 'locked' | 'queued' | 'sent' | 'working' | 'nobody' | 'off'
 export type Own = { tone: OwnTone; short: string; text: string; session?: Session; canAssign?: boolean }
 
-const live = (s?: Session) => !!s && s.state !== 'ended' && s.state !== 'lost' && !s.done_at
+const live = (s?: Session) => !!s && !isSessionEnded(s) && s.state !== 'lost' && !s.offline_at && !s.stopped_at
 
 export function useOwnership() {
   const sessions = useSessions()

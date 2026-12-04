@@ -263,6 +263,7 @@ func (g *guestCtx) decision(d store.Decision) store.Decision {
 func (g *guestCtx) requirement(r store.Requirement) store.Requirement {
 	r.ProjectID = ""
 	r.OfferedTo, r.OfferedAt, r.OfferDeliveredAt, r.OfferNudgedAt, r.OfferOverdueAt = "", nil, nil, nil, nil
+	r.NoOwnerNotifiedAt, r.NoOwnerOverdueAt = nil, nil
 	var ss []string
 	for _, k := range r.Sessions {
 		if g.inScopeSession(k) {

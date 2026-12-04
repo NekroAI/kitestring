@@ -166,7 +166,7 @@ export function useWorkbench(keep?: (projectId: string | null | undefined) => bo
       attention: att,
       reqs: rs,
       guests: guestQ.data ?? [],
-      todo: all.reduce((n, th) => n + th.items, 0) + pl.length + att.blocked.length + att.drafts.length + att.stalled.length + att.unstarted.length + (guestQ.data?.length ?? 0),
+      todo: all.reduce((n, th) => n + th.items, 0) + pl.length + att.blocked.length + att.drafts.length + att.stalled.length + att.unstarted.length + att.unowned.length + (guestQ.data?.length ?? 0),
     }
   }, [sessions, decisions, reqs, plans, plansQ.isPending, projectsQ.data, minute, guestQ.data, keep])
 }
