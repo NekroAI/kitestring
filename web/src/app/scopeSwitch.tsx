@@ -2,19 +2,22 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { Dialog as RDialog } from 'radix-ui'
 import { AnimatePresence, motion } from 'motion/react'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, FolderGit2, Globe, Layers, Pin, Plus, Search } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, FolderGit2, Layers, Pin, Plus, Search } from 'lucide-react'
 import { useProjects } from '../api/queries'
-import { spaceCount, usePinAction, useSpaces, type Space } from '../api/workspaces'
+import { spaceCount, useColorAction, usePinAction, useSpaces, type Space } from '../api/workspaces'
 import type { Project } from '../api/client'
 import { t } from '../i18n'
 import { ALL, sameScope, switchScopePath, type Scope } from '../lib/scope'
 import { allProjectsList, scopeMenu } from '../lib/scopeMenu'
+import { autoColor, COLOR_KEYS, colorOf, isColorKey, PALETTE, SPACE_TONE, spaceCells, type ColorKey } from '../lib/projectColor'
+import { Ctx, type CtxItem } from '../ui/contextMenu'
 import { cx, useDesktop } from '../lib/util'
 import { Tip } from '../ui/base'
 import { Logo } from './Shell'
 import { useScope } from './scope'
 
 // 空间切换（R-520，方向 C「题签」）：
+// 项目条目右键（手机长按）可改项目印的颜色（R-535）。
 // - 桌面：侧栏顶部的空间标题（小字「纸鸢」+ 文楷大字空间名 + 一行说明），折叠后是一枚「印」；
 // - 手机：顶栏标题位的空间名 ▾。
 // 两处点开的是同一份下拉：搜索、所有项目、置顶、最近活跃、工作空间；底部「全部项目」进二级列表（可搜索、可置顶、含隐藏项目），以及新建 / 管理工作空间。
@@ -42,34 +45,53 @@ export function useGoScope() {
 
 // ---------- 印：范围的字形方块 ----------
 
-// 项目印的底色：朱砂、黛蓝、绀紫、石绿、藤黄、青碧，按项目 ID 取，同一个项目各处颜色一致
-const TONES = [
-  ['#d55a47', '#a8362a'],
-  ['#4f86c6', '#2f5d8c'],
-  ['#8a6fd0', '#5a3f9e'],
-  ['#47a37d', '#2f7a5b'],
-  ['#d49d36', '#a06c0c'],
-  ['#3f9db1', '#1f6a80'],
-]
-const ALL_TONE = ['#4f7fb4', '#2c5583']
-const SPACE_TONE = ['#4aa682', '#2b6e52']
-function toneOf(id: string) {
-  let h = 0
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0
-  return TONES[h % TONES.length]
-}
-
-// Seal：所有项目是地球，工作空间是层叠图标，项目是文楷首字
+// 印的颜色（R-535）：项目用自己的颜色（服务端项目设置，空 = 按 ID 自动取色，自动池不含朱砂）；
+// 所有项目是纸面中性底 + 朱砂原色纸鸢，和 kitestring 的朱砂实底印区分开；
+// 工作空间按成员顺序取前 2～4 个项目的颜色分格（2 个左右二分、3 个一左两右、4 个田字格），1 个成员整块用它的颜色，空工作空间是石绿 + 层叠图标。
 const sealSize = {
   xs: 'size-[22px] rounded-[7px] text-[12px] [&_svg]:size-[13px]',
   sm: 'size-[26px] rounded-[8px] text-[14px] [&_svg]:size-[15px]',
   lg: 'size-[38px] rounded-[11px] text-[19px] [&_svg]:size-[19px]',
 }
+// 纸鸢图形在 viewBox 里四周留白，比线条图标放大一些才和首字一样醒目
+const kiteSize = { xs: 'size-[19px]!', sm: 'size-[22px]!', lg: 'size-[32px]!' }
+const grad = (k: ColorKey | readonly [string, string]) => {
+  const [a, b] = typeof k === 'string' ? PALETTE[k] : k
+  return `linear-gradient(145deg, ${a}, ${b})`
+}
+
 export function Seal({ kind, id = '', name = '', size = 'xs', className }: { kind: Scope['kind']; id?: string; name?: string; size?: keyof typeof sealSize; className?: string }) {
-  const [a, b] = kind === 'all' ? ALL_TONE : kind === 'workspace' ? SPACE_TONE : toneOf(id)
+  const projects = useProjects().data?.projects ?? []
+  const spaces = useSpaces().data ?? []
+  const shell = cx('seal shrink-0 overflow-hidden font-display text-white uppercase', sealSize[size], className)
+  const box = cx(shell, 'flex items-center justify-center')
+  if (kind === 'all')
+    return (
+      <span aria-hidden data-seal="all" className={cx(box, 'seal-paper')}>
+        <Logo className={kiteSize[size]} />
+      </span>
+    )
+  if (kind === 'workspace') {
+    const cells = spaceCells(spaces.find((w) => w.id === id)?.project_ids ?? [], projects)
+    if (cells.length > 1)
+      return (
+        <span aria-hidden data-seal="workspace" data-cells={cells.join(' ')} className={cx(shell, 'seal-grid grid grid-cols-2 grid-rows-2 gap-px')}>
+          {cells.map((c, i) => (
+            <span key={i} style={{ backgroundImage: grad(c) }} className={cx(c === 'ink' && 'seal-ink-cell', cells.length === 2 && 'row-span-2', cells.length === 3 && i === 0 && 'row-span-2')} />
+          ))}
+        </span>
+      )
+    const one = cells[0]
+    return (
+      <span aria-hidden data-seal="workspace" data-cells={one ?? ''} style={{ backgroundImage: grad(one ?? SPACE_TONE) }} className={cx(box, one === 'ink' && 'seal-ink')}>
+        {!one && <Layers />}
+      </span>
+    )
+  }
+  const c = colorOf(projects.find((p) => p.id === id), id)
   return (
-    <span aria-hidden style={{ backgroundImage: `linear-gradient(145deg, ${a}, ${b})` }} className={cx('seal flex shrink-0 items-center justify-center font-display text-white uppercase', sealSize[size], className)}>
-      {kind === 'all' ? <Globe /> : kind === 'workspace' ? <Layers /> : ([...name.trim()][0] ?? '·')}
+    <span aria-hidden data-seal="project" data-color={c} style={{ backgroundImage: grad(c) }} className={cx(box, c === 'ink' && 'seal-ink')}>
+      {[...name.trim()][0] ?? '·'}
     </span>
   )
 }
@@ -251,8 +273,33 @@ const GroupLabel = ({ children, right }: { children: ReactNode; right?: ReactNod
   </div>
 )
 
-type RowProps = { to: Scope; name: string; sub?: string; n: number; big: boolean; hidden?: boolean; pin?: { on: boolean; toggle: () => void }; onDone: () => void }
-function ScopeRow({ to, name, sub, n, big, hidden, pin, onDone }: RowProps) {
+// 色块：右键颜色菜单里每种颜色前面的小方块
+const Swatch = ({ c }: { c: ColorKey }) => <span style={{ backgroundImage: grad(c) }} className={cx('seal block size-4 rounded-[5px]', c === 'ink' && 'seal-ink')} />
+
+// colorItems：项目条目右键（手机长按）的颜色菜单：色板 + 「自动」（R-535）
+function useColorItems() {
+  const setColor = useColorAction()
+  return (p: Project): CtxItem[] => {
+    const cur = isColorKey(p.color) ? p.color : ''
+    return [
+      { type: 'label', label: `${p.name}${t.common.sep}${t.scope.color}` },
+      ...COLOR_KEYS.map((k): CtxItem => ({ label: t.scope.colorNames[k], icon: <Swatch c={k} />, checked: cur === k, onSelect: () => cur !== k && void setColor(p.id, k) })),
+      { type: 'separator' },
+      { label: t.scope.colorAuto, hint: t.scope.colorAutoHint, icon: <Swatch c={autoColor(p.id)} />, checked: !cur, onSelect: () => cur && void setColor(p.id, '') },
+    ]
+  }
+}
+
+type RowProps = { to: Scope; name: string; sub?: string; n: number; big: boolean; hidden?: boolean; pin?: { on: boolean; toggle: () => void }; menu?: CtxItem[]; onDone: () => void }
+function ScopeRow({ menu, ...props }: RowProps) {
+  if (!menu) return <ScopeRowBody {...props} />
+  return (
+    <Ctx items={menu} className="rounded-[10px]">
+      <ScopeRowBody {...props} />
+    </Ctx>
+  )
+}
+function ScopeRowBody({ to, name, sub, n, big, hidden, pin, onDone }: Omit<RowProps, 'menu'>) {
   const { scope } = useScope()
   const go = useGoScope()
   const cur = sameScope(scope, to)
@@ -313,8 +360,9 @@ function MenuBody({ q, setQ, byProject, total, big, onDrill, onDone }: BodyProps
   const projects = useProjects().data?.projects ?? []
   const spaces = useSpaces().data ?? []
   const pin = usePin()
+  const colors = useColorItems()
   const m = scopeMenu(projects, spaces, q, scope.kind === 'project' ? scope.id : undefined)
-  const prow = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} onDone={onDone} />
+  const prow = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} menu={colors(p)} onDone={onDone} />
   const wrow = (w: Space) => <ScopeRow key={w.id} to={{ kind: 'workspace', id: w.id }} name={w.name} sub={t.spaces.projectCount(w.project_ids.length)} n={spaceCount(w, byProject)} big={big} onDone={onDone} />
   const goSpaces = (search = '') => {
     onDone()
@@ -370,8 +418,9 @@ function MenuBody({ q, setQ, byProject, total, big, onDrill, onDone }: BodyProps
 function AllProjectsList({ q, setQ, byProject, big, onBack, onDone }: BodyProps & { onBack: () => void }) {
   const projects = useProjects().data?.projects ?? []
   const pin = usePin()
+  const colors = useColorItems()
   const { shown, hidden } = allProjectsList(projects, q)
-  const row = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} onDone={onDone} />
+  const row = (p: Project) => <ScopeRow key={p.id} to={{ kind: 'project', id: p.id }} name={p.name} hidden={p.hidden} n={byProject.get(p.id) ?? 0} big={big} pin={pin(p)} menu={colors(p)} onDone={onDone} />
   return (
     <>
       <div className="mb-1 flex h-[34px] shrink-0 items-center gap-1.5 text-sm font-semibold text-fg">

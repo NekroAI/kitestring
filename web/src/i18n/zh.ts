@@ -919,6 +919,11 @@ export const zh = {
     pickProject: '选择项目',
     jump: '切到该项目',
     pickProjectHint: '当前空间包含多个项目，先选择所属项目。',
+    // 项目印的颜色（R-535）：项目条目右键（手机长按）改色，存在服务端
+    color: '颜色',
+    colorAuto: '自动',
+    colorAutoHint: '按项目自动取色',
+    colorNames: { cinnabar: '朱砂', amber: '藤黄', slate: '灰靛', ink: '暖墨', violet: '紫藤', indigo: '黛蓝', purple: '绀紫', jade: '石绿', teal: '青碧' },
   },
   // 工作空间（R-510）：放几个有关联、要协同开发的项目；一个项目可同时属于多个工作空间。和「通知设置」无关
   spaces: {
@@ -1645,6 +1650,7 @@ export const zh = {
     saveSpaceProjects: '调整工作空间的项目',
     pinProject: '置顶项目',
     unpinProject: '取消置顶项目',
+    colorProject: '修改项目颜色',
     dismissNeed: '撤下开会话提示',
     save: '保存设置',
     login: '登录',

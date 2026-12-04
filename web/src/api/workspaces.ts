@@ -85,6 +85,27 @@ export function usePinAction() {
   )
 }
 
+// useColorAction：项目印改色（R-535），存在项目上，多设备一致；color 为空恢复自动。先改本地缓存让各处项目印立即变色，失败回滚。
+export function useColorAction() {
+  const qc = useQueryClient()
+  return useCallback(
+    async (id: string, color: string) => {
+      type Data = { projects?: { id: string; color?: string }[] | null }
+      const prev = qc.getQueryData<Data>(['projects'])
+      qc.setQueryData<Data>(['projects'], (d) => (d ? { ...d, projects: (d.projects ?? []).map((p) => (p.id === id ? { ...p, color } : p)) } : d))
+      try {
+        await unwrap(api.POST('/api/projects/{id}/color', { params: { path: { id } }, body: { color } }))
+      } catch (e) {
+        qc.setQueryData(['projects'], prev)
+        toast.error(errMsg(e, t.fail.colorProject), { duration: 8000 })
+      } finally {
+        void qc.invalidateQueries({ queryKey: ['projects'] })
+      }
+    },
+    [qc],
+  )
+}
+
 // spaceCount：工作空间的待处理数 = 成员项目的计数之和（与工作台同一口径）。
 export function spaceCount(s: Space, byProject: Map<string, number>): number {
   return s.project_ids.reduce((n, id) => n + (byProject.get(id) ?? 0), 0)
