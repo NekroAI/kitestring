@@ -7413,6 +7413,16 @@
           "next_actor": {
             "type": "string"
           },
+          "no_owner_notified_at": {
+            "description": "进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "no_owner_overdue_at": {
+            "description": "进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）",
+            "format": "date-time",
+            "type": "string"
+          },
           "offer_delivered_at": {
             "description": "指派送达接收方的时间（R-278）",
             "format": "date-time",
@@ -9568,6 +9578,16 @@
             "type": "string"
           },
           "next_actor": {
+            "type": "string"
+          },
+          "no_owner_notified_at": {
+            "description": "进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "no_owner_overdue_at": {
+            "description": "进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）",
+            "format": "date-time",
             "type": "string"
           },
           "notices": {
@@ -12537,6 +12557,16 @@
           "next_actor": {
             "type": "string"
           },
+          "no_owner_notified_at": {
+            "description": "进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "no_owner_overdue_at": {
+            "description": "进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）",
+            "format": "date-time",
+            "type": "string"
+          },
           "notices": {
             "description": "同项目已有同名未关闭需求时的提示；仍照常新建",
             "items": {
@@ -12846,6 +12876,16 @@
             "type": "string"
           },
           "next_actor": {
+            "type": "string"
+          },
+          "no_owner_notified_at": {
+            "description": "进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "no_owner_overdue_at": {
+            "description": "进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）",
+            "format": "date-time",
             "type": "string"
           },
           "offer_delivered_at": {
@@ -13367,6 +13407,16 @@
             "type": "string"
           },
           "next_actor": {
+            "type": "string"
+          },
+          "no_owner_notified_at": {
+            "description": "进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "no_owner_overdue_at": {
+            "description": "进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）",
+            "format": "date-time",
             "type": "string"
           },
           "offer_delivered_at": {
@@ -13891,7 +13941,12 @@
             "type": "integer"
           },
           "todo": {
-            "description": "需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 停滞 + 指派未开始）",
+            "description": "需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 停滞 + 指派未开始 + 无会话处理）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unowned": {
+            "description": "进行中且关联会话全部结束、无在线主调度的需求（R-537）",
             "format": "int64",
             "type": "integer"
           },
@@ -13919,6 +13974,7 @@
           "drafts",
           "stalled",
           "unstarted",
+          "unowned",
           "comms_stuck",
           "assets_pending"
         ],
