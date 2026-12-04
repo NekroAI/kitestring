@@ -77,8 +77,39 @@ export function groupByDay<T extends { at: string }>(logs: T[]): { day: string; 
   return out
 }
 
-// normCommand：允许的命令去掉多余空白；空串返回空。
-export const normCommand = (s: string) => s.trim().split(/\s+/).filter(Boolean).join(' ')
+// normCommand：允许的命令去掉引号外的多余空白（引号内与反斜杠转义原样保留）；空串返回空。
+export function normCommand(s: string): string {
+  let out = ''
+  let quote: '' | "'" | '"' = ''
+  let space = false
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (quote === "'") {
+      out += ch
+      if (ch === "'") quote = ''
+      continue
+    }
+    if (quote === '"') {
+      out += ch
+      if (ch === '\\' && i + 1 < s.length) out += s[++i]
+      else if (ch === '"') quote = ''
+      continue
+    }
+    if (/\s/.test(ch)) {
+      space = true
+      continue
+    }
+    if (space && out) out += ' '
+    space = false
+    if (ch === '\\' && i + 1 < s.length) {
+      out += ch + s[++i]
+      continue
+    }
+    out += ch
+    if (ch === "'" || ch === '"') quote = ch
+  }
+  return out
+}
 
 // addCommand：往允许的命令里加一条（去空白、去重）。
 export function addCommand(list: string[], s: string): string[] {

@@ -71,10 +71,14 @@ test('取用记录按本地日期分组，组内顺序不变', () => {
   )
 })
 
-test('允许的命令：去空白、去重；重新申请时并上这次要的', () => {
+test('允许的命令：去空白、去重；引号内空格原样保留；重新申请时并上这次要的', () => {
   assert.deepEqual(addCommand(['wrangler whoami'], '  wrangler   whoami '), ['wrangler whoami'])
   assert.deepEqual(addCommand([], '   '), [])
   assert.deepEqual(unionCommands(['a *'], ['b', 'a  *']), ['a *', 'b'])
+  assert.deepEqual(addCommand([], `  sh   -c   'printf  %s  "$X" | cmd'  `), [`sh -c 'printf  %s  "$X" | cmd'`])
+  assert.deepEqual(addCommand([`sh -c 'printf  %s  "$X" | cmd'`], `sh  -c 'printf  %s  "$X" | cmd'`), [`sh -c 'printf  %s  "$X" | cmd'`])
+  assert.deepEqual(addCommand([], `  sh  -c  "echo   \\"a  b\\"" `), [`sh -c "echo   \\"a  b\\""`])
+  assert.deepEqual(addCommand([], `  echo   a\\  b `), [`echo a\\  b`])
 })
 
 test('保存前检查：没填过的字段都要有值；只发填了的值', () => {

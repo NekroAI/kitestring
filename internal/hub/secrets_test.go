@@ -54,6 +54,228 @@ func TestCommandAllowed(t *testing.T) {
 	}
 }
 
+// 凭据（R-322）：允许的命令按 shell 引号规则切参数（单引号、双引号、转义）；引号内按字面精确匹配（含 *），引号外 * 照旧作通配符。
+func TestCommandAllowedQuotesAndEscapes(t *testing.T) {
+	viaPath := func(p string) program { return program{path: p, viaPath: true} }
+	sh := viaPath("/bin/sh")
+	echo := viaPath("/bin/echo")
+	curl := viaPath("/usr/bin/curl")
+	cases := []struct {
+		name    string
+		allowed []string
+		prog    program
+		argv    []string
+		want    bool
+	}{
+		{
+			name:    "单引号整段脚本精确匹配",
+			allowed: []string{`sh -c 'printf %s "$X" | cmd'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", `printf %s "$X" | cmd`},
+			want:    true,
+		},
+		{
+			name:    "单引号脚本差一个字符就拒绝",
+			allowed: []string{`sh -c 'printf %s "$X" | cmd'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", `printf %s "$X" | cmd2`},
+			want:    false,
+		},
+		{
+			name:    "单引号内多空格原样匹配",
+			allowed: []string{`sh -c 'echo   a   b'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", `echo   a   b`},
+			want:    true,
+		},
+		{
+			name:    "单引号内多空格不匹配单空格",
+			allowed: []string{`sh -c 'echo   a   b'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", `echo a b`},
+			want:    false,
+		},
+		{
+			name:    "双引号转义",
+			allowed: []string{`sh -c "printf %s \"\$X\" | cmd"`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", `printf %s "$X" | cmd`},
+			want:    true,
+		},
+		{
+			name:    "双引号内非特殊反斜杠原样保留",
+			allowed: []string{`sh -c "printf 'a\nb'"`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", `printf 'a\nb'`},
+			want:    true,
+		},
+		{
+			name:    "相邻引号段拼成一个参数（POSIX 单引号转义）",
+			allowed: []string{`sh -c 'it'\''s ok'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", `it's ok`},
+			want:    true,
+		},
+		{
+			name:    "引号外反斜杠转义空格",
+			allowed: []string{`echo hello\ world`},
+			prog:    echo,
+			argv:    []string{"/bin/echo", "hello world"},
+			want:    true,
+		},
+		{
+			name:    "引号内 * 按字面匹配（不放宽）",
+			allowed: []string{`sh -c 'ls *.txt'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", "ls *.txt"},
+			want:    true,
+		},
+		{
+			name:    "引号内 * 不作通配符",
+			allowed: []string{`sh -c 'ls *.txt'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", "ls foo.txt"},
+			want:    false,
+		},
+		{
+			name:    "单独引号内 * 只匹配字面 *，不当末尾任意参数",
+			allowed: []string{`sh -c '*'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", "*"},
+			want:    true,
+		},
+		{
+			name:    "单独引号内 * 不匹配其他参数",
+			allowed: []string{`sh -c '*'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", "foo"},
+			want:    false,
+		},
+		{
+			name:    "单独引号内 * 不匹配多参数",
+			allowed: []string{`sh -c '*'`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", "*", "extra"},
+			want:    false,
+		},
+		{
+			name:    "反斜杠转义 * 按字面匹配",
+			allowed: []string{`echo \*`},
+			prog:    echo,
+			argv:    []string{"/bin/echo", "*"},
+			want:    true,
+		},
+		{
+			name:    "反斜杠转义 * 不作通配符",
+			allowed: []string{`echo \*`},
+			prog:    echo,
+			argv:    []string{"/bin/echo", "abc"},
+			want:    false,
+		},
+		{
+			name:    "引号内前缀接引号外 * 作通配符",
+			allowed: []string{`curl -H "Authorization: Bearer "* https://api.example.com/*`},
+			prog:    curl,
+			argv:    []string{"/usr/bin/curl", "-H", "Authorization: Bearer tok123", "https://api.example.com/v1"},
+			want:    true,
+		},
+		{
+			name:    "空引号表示空字符串参数",
+			allowed: []string{`echo '' ""`},
+			prog:    echo,
+			argv:    []string{"/bin/echo", "", ""},
+			want:    true,
+		},
+		{
+			name:    "空引号不匹配缺少参数",
+			allowed: []string{`echo ''`},
+			prog:    echo,
+			argv:    []string{"/bin/echo"},
+			want:    false,
+		},
+		{
+			name:    "未闭合引号的规则不匹配（fail-closed）",
+			allowed: []string{`sh -c 'echo hi`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", "echo hi"},
+			want:    false,
+		},
+		{
+			name:    "Windows 带空格绝对路径用引号括起",
+			allowed: []string{`'C:\Program Files\Git\bin\sh.exe' -c 'echo hi'`},
+			prog:    program{path: `C:\Program Files\Git\bin\sh.exe`},
+			argv:    []string{`C:\Program Files\Git\bin\sh.exe`, "-c", "echo hi"},
+			want:    true,
+		},
+		{
+			name:    "存量规则（S-3/S-4 用 * 代空格且含双引号变量）改后仍匹配",
+			allowed: []string{`sh -c printf*"$GITHUB_TOKEN"*|*npx*wrangler*secret*put*GITHUB_TOKEN*--name*nekro-ai-portal`},
+			prog:    sh,
+			argv:    []string{"/bin/sh", "-c", `printf %s "$GITHUB_TOKEN" | npx wrangler secret put GITHUB_TOKEN --name nekro-ai-portal`},
+			want:    true,
+		},
+	}
+	for _, c := range cases {
+		if got := commandAllowed(c.allowed, c.argv, c.prog); got != c.want {
+			t.Errorf("%s：allowed=%v argv=%v → %v，应为 %v", c.name, c.allowed, c.argv, got, c.want)
+		}
+	}
+}
+
+func TestNormAllowedQuotes(t *testing.T) {
+	got, err := normAllowed([]string{
+		"  wrangler   whoami ",
+		"wrangler whoami",
+		"  sh   -c   'printf  %s  \"$X\" | cmd'  ",
+		"sh -c 'printf  %s  \"$X\" | cmd'",
+		`  echo   a\  b  `,
+		"   ",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"wrangler whoami",
+		`sh -c 'printf  %s  "$X" | cmd'`,
+		`echo a\  b`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("normAllowed 整理结果不对：\ngot:  %q\nwant: %q", got, want)
+	}
+	for _, bad := range []string{"sh -c 'unclosed", `sh -c "unclosed`, `echo \`} {
+		if _, err := normAllowed([]string{bad}); err == nil {
+			t.Errorf("非法引号 / 转义 %q 应报错", bad)
+		}
+	}
+}
+
+func TestSecretCommandDeniedHint(t *testing.T) {
+	h := New(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	x := store.Secret{
+		Code: "S-7",
+		Allowed: []string{
+			`sh -c printf %s "$X" | cmd`,
+			`sh -c 'printf %s "$X" | other'`,
+		},
+	}
+	const secretVal = "tok-super-secret-9999"
+	argv := []string{"/bin/sh", "-c", `printf %s "` + secretVal + `" | cmd`}
+	hint := h.secretCommandDeniedHint(x, argv, map[string]string{"TOKEN": secretVal})
+	for _, want := range []string{
+		`实际命令（3 个参数）：["/bin/sh", "-c", "printf %s \"[已隐去]\" | cmd"]`,
+		`sh -c printf %s "$X" | cmd（7 个参数：["sh", "-c", "printf", "%s", "$X", "|", "cmd"]）`,
+		`sh -c 'printf %s "$X" | other'（3 个参数：["sh", "-c", "printf %s \"$X\" | other"]）`,
+		`ks secret amend S-7`,
+	} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("被拒提示缺少 %q：\n%s", want, hint)
+		}
+	}
+	if strings.Contains(hint, secretVal) {
+		t.Fatalf("被拒提示不应泄露敏感值：%s", hint)
+	}
+}
+
 // Windows 设备解析出的路径（Hub 可能在别的系统上判定）：裸程序名不分大小写、可省 .exe / .cmd；
 // 绝对路径的规则 / 与 \ 等同、不分大小写；写了路径的仍不算按 PATH 找到。
 func TestCommandAllowedWindowsPaths(t *testing.T) {

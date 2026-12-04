@@ -490,6 +490,7 @@ func (h *Hub) buildDeviceConfig(s Settings, dev store.Device, hubID string) prot
 		AccelURL:      effectiveDeviceAccelURL(s, dev.RouteConfig),
 		HubID:         hubID,
 		MainURL:       mainURL,
+		PublicURL:     strings.TrimSuffix(strings.TrimSpace(s.PublicURL), "/"),
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/NekroAI/kitestring/internal/copyrules"
+	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
 // 后端生成、显示在网页上的状态标签按 docs/copywriting.md 的术语表（docs/copywriting-rules.json，与前端共用），R-274。
@@ -67,6 +68,27 @@ func TestPushTitles(t *testing.T) {
 	} {
 		if got != want {
 			t.Errorf("得到「%s」，应为「%s」", got, want)
+		}
+	}
+}
+
+// R-561：未填写对外地址的提示文案通过界面文案规则检查，术语与网页 urlHint 一致。
+func TestPublicURLHintsFollowCopyRules(t *testing.T) {
+	r, err := copyrules.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"PublicURLStatusHint": protocol.PublicURLStatusHint,
+		"PublicURLHookHint":   protocol.PublicURLHookHint,
+	} {
+		if bad := r.Check(text); len(bad) > 0 {
+			t.Errorf("%s「%s」：%s", name, text, strings.Join(bad, "；"))
+		}
+		for _, must := range []string{"未填写对外地址", "外部服务无法使用", "「设置 → 访问地址」"} {
+			if !strings.Contains(text, must) {
+				t.Errorf("%s 缺少标准术语 %q：%s", name, must, text)
+			}
 		}
 	}
 }

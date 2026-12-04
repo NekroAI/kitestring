@@ -4,6 +4,7 @@ import type { Plan, Session } from '../api/client'
 import { usePlans } from '../api/queries'
 import { buildAsks, useStaying, type Ask } from './asks'
 import { t } from '../i18n'
+import { fitRows, recentQueryLimit } from '../lib/recentFit'
 import { cx, loadPref, relTime, savePref } from '../lib/util'
 import { Skeleton, Tip } from '../ui/base'
 import { useSettled } from '../ui/motion'
@@ -166,10 +167,7 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
   const [fit, setFit] = useState(0)
   useEffect(() => {
     if (!box || !fill) return
-    const calc = () => {
-      const row = box.querySelector('li')?.getBoundingClientRect().height || 29
-      setFit(Math.max(4, Math.floor((box.clientHeight - 2) / row)))
-    }
+    const calc = () => setFit(fitRows(box.clientHeight, box.querySelector('li')?.getBoundingClientRect().height))
     const ro = new ResizeObserver(calc)
     ro.observe(box)
     calc()
@@ -179,11 +177,14 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
   const [mine, setMine] = useRecentMine()
   // 按范围查询（R-510）：单项目传项目，工作空间传工作空间
   const { query } = useScope()
-  const { items: recent, loading } = useRecent(query, fill && fit ? fit : limit, mine)
+  // 查询条数与显示条数分开（R-562）：按栏高算出的条数只用来截取显示。原先切换按钮按显示条数定，
+  // 显示 4 条时按钮收起、标题栏变矮、列表区变高又算出 5 条、按钮再出现，如此往复，标题栏和末行反复闪动。
+  const { items: all, loading } = useRecent(query, recentQueryLimit(fill, fit, limit), mine)
+  const recent = useMemo(() => all.slice(0, fill && fit ? fit : limit), [all, fill, fit, limit])
   // 首次加载（数据陆续到齐、按栏高算出条数）这段时间里的出现不算进场（R-216）
   const still = !useSettled(recent.length > 0 && (!fill || fit > 0))
   return (
-    <Panel title={t.desk.recentTitle} fill={fill} className={cx('flex min-h-0 flex-col', className)} right={showRecentFilter(recent.length, mine) && <RecentFilter mine={mine} onChange={setMine} />}>
+    <Panel title={t.desk.recentTitle} fill={fill} className={cx('flex min-h-0 flex-col', className)} right={showRecentFilter(all.length, mine) && <RecentFilter mine={mine} onChange={setMine} />}>
       {recent.length ? (
         <ul ref={setBox} className="desk-scroll relative -ml-1.5 -mr-2 min-h-0 flex-1 overflow-y-auto pr-2">
           <span aria-hidden className="absolute top-2.5 bottom-2.5 left-[10px] w-px bg-line-strong" />

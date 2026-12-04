@@ -10892,6 +10892,10 @@
             "description": "url 是否含对外访问地址前缀；为 false 且 url 非空时表示尚未在设置中配置对外地址，仅返回相对路径",
             "type": "boolean"
           },
+          "url_hint": {
+            "description": "未填写对外地址且 url 为相对路径时的提示说明（R-561）",
+            "type": "string"
+          },
           "waiting": {
             "description": "当前正在等待此接收地址事件的会话",
             "items": {
@@ -10962,6 +10966,10 @@
               "null"
             ]
           },
+          "public_url": {
+            "description": "Hub 设置里的对外地址（未填写时为空，R-561）",
+            "type": "string"
+          },
           "today_received": {
             "description": "当前空间下全部活跃地址今日收到总数",
             "format": "int64",
@@ -10971,6 +10979,10 @@
             "description": "当前空间下全部活跃地址今日拒收总数",
             "format": "int64",
             "type": "integer"
+          },
+          "url_hint": {
+            "description": "未填写对外地址时的提示说明（R-561）",
+            "type": "string"
           }
         },
         "required": [

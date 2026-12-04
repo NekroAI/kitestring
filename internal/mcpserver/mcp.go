@@ -270,7 +270,7 @@ type secretRequestIn struct {
 	Fields      []secretFieldArg `json:"fields" jsonschema:"所需各值（可多个，一次授权）"`
 	Requirement string           `json:"requirement,omitempty" jsonschema:"关联需求 R-x"`
 	Days        *int             `json:"days,omitempty" jsonschema:"建议有效期（天），默认 7；0 = 长期"`
-	Allowed     []string         `json:"allowed,omitempty" jsonschema:"建议允许的命令，如 \"wrangler pages deploy *\"；不写 = 不限，范围越小越易批"`
+	Allowed     []string         `json:"allowed,omitempty" jsonschema:"建议允许的命令，如 \"wrangler pages deploy *\" 或 \"sh -c 'printf %s \\\"$X\\\" | cmd'\"（含空格参数用引号括起，引号外 * 作通配符）；不写 = 不限，范围越小越易批"`
 }
 
 type secretAmendIn struct {
