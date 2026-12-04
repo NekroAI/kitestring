@@ -98,8 +98,11 @@ test('工具槽：空和非空时按钮一样多、内边距一样，清空只�
 
 test('工具槽在触屏多行框里挪到框内最下面一行，文字占满宽度（R-532）', () => {
   // 桌面照旧右侧留槽宽；触屏右边只留 12px、底部留一行按钮的高度
-  assert.equal(slotPad(1), 'pr-10 pointer-coarse:pr-3 pointer-coarse:pb-11')
-  assert.equal(slotPad(2), 'pr-[68px] pointer-coarse:pr-3 pointer-coarse:pb-11')
+  assert.equal(slotPad(1), 'pr-10 pointer-coarse:pr-3 pointer-coarse:pb-11 pointer-coarse:placeholder-shown:pb-2 pointer-coarse:placeholder-shown:pr-12')
+  assert.equal(slotPad(2), 'pr-[68px] pointer-coarse:pr-3 pointer-coarse:pb-11 pointer-coarse:placeholder-shown:pb-2 pointer-coarse:placeholder-shown:pr-[84px]')
+  // 空着时（R-540）：一行高，按钮留在右侧；清空隐藏时只给回形针留宽
+  assert.equal(slotPad(2, false, 1), 'pr-[68px] pointer-coarse:pr-3 pointer-coarse:pb-11 pointer-coarse:placeholder-shown:pb-2 pointer-coarse:placeholder-shown:pr-12')
+  assert.equal(slotPad(1, false, 0), 'pr-10 pointer-coarse:pr-3 pointer-coarse:pb-11 pointer-coarse:placeholder-shown:pb-2')
   // 单行框仍在右侧
   assert.equal(slotPad(2, true), 'pr-[68px] pointer-coarse:pr-[84px]')
   assert.equal(slotPad(0, true), '')

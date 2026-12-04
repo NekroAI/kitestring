@@ -140,11 +140,16 @@ export function slotTools(o: { attach?: boolean; clear?: boolean; revert?: boole
 // 触屏多行框（R-532）：槽挪到框内最下面一行（按钮 36px），文字占满整个宽度，底部留出这一行；右边只留普通的 12px。
 // 触屏单行框（single，如搜索、标题）：仍在右侧，和右侧的 × 一样（R-317）。
 const SLOT_PAD = ['', 'pr-10', 'pr-[68px]', 'pr-[98px]']
+// 触屏多行框空着时（R-540）：框只有一行高，按钮仍在这一行右侧（槽贴框底，一行高时正好竖直居中），右侧照单行框留宽；
+// 一写字才长出底部那一行。按内容而不按聚焦切换：聚焦那一刻改高度会和 iOS 弹键盘时的滚动抢。
 const COARSE_SINGLE = ['', 'pointer-coarse:pr-12', 'pointer-coarse:pr-[84px]', 'pointer-coarse:pr-[122px]']
-export const slotPad = (n: number, single = false) => {
+const COARSE_EMPTY = ['', 'pointer-coarse:placeholder-shown:pr-12', 'pointer-coarse:placeholder-shown:pr-[84px]', 'pointer-coarse:placeholder-shown:pr-[122px]']
+// shown：空着时真正露出来的按钮数（清空没东西可清时隐藏，空框右侧只给回形针留宽，占位文字多露几个字）；不传按 n。
+export const slotPad = (n: number, single = false, shown = n) => {
   const i = Math.max(0, Math.min(n, SLOT_PAD.length - 1))
   if (!i) return ''
-  return `${SLOT_PAD[i]} ${single ? COARSE_SINGLE[i] : 'pointer-coarse:pr-3 pointer-coarse:pb-11'}`
+  const e = Math.max(0, Math.min(shown, i))
+  return `${SLOT_PAD[i]} ${single ? COARSE_SINGLE[i] : `pointer-coarse:pr-3 pointer-coarse:pb-11 pointer-coarse:placeholder-shown:pb-2${e ? ' ' + COARSE_EMPTY[e] : ''}`}`
 }
 
 // clearPlan：点「清空」时清哪些、清完是什么。

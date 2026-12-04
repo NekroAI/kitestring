@@ -9,7 +9,7 @@ import { DraftField, useDraft } from '../app/draft'
 import { clamp, G, noDrag, PagerBind, rub, scrollerOf, scrollsX, spring, springTo, useDrag, type DragStart, type PagerHandle } from './gesture'
 
 // FullSheet：手机上的全屏编辑页（R-72）。header 里放取消 / 提交，键盘挡不住。
-// 键盘弹起时整页缩到键盘上方（data-kb="fill"，R-531），聚焦的输入框由 lib/keyboard.ts 滚进可见区。
+// 键盘弹起时内容区让到键盘上方、整页仍铺满（data-kb="fill"，R-531、R-540），聚焦的输入框由 lib/keyboard.ts 滚进可见区。
 export function FullSheet({ open, onClose, title, header, children }: { open: boolean; onClose: () => void; title: string; header: ReactNode; children: ReactNode }) {
   return (
     <RDialog.Root open={open} onOpenChange={(o) => !o && onClose()}>

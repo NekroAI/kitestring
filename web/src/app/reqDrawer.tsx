@@ -94,6 +94,31 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
   // 决策、提交、验收建议是分头加载的，到齐前时间线还会变长：用户没动过滚动之前，每次变化都重新停到最新证据的开头
   const touched = useRef(false)
   const seen = useRef(0)
+  // 手机全屏页（R-540）：顶上的验收建议往下翻时收起、往上翻再出来。只认手指翻动（程序把时间线停到最新证据不算）；
+  // 收起 / 出来会改变滚动区高度，滚到底时浏览器跟着改 scrollTop，所以切换后 300ms 内不再判断，免得来回抖。
+  const root = useRef<HTMLDivElement>(null)
+  const lastY = useRef(0)
+  const acc = useRef(0)
+  const quiet = useRef(0)
+  const foldHead = (el: HTMLElement) => {
+    const y = el.scrollTop
+    const d = y - lastY.current
+    lastY.current = y
+    const box = root.current
+    if (!box || !touched.current || performance.now() < quiet.current) return
+    if (d * acc.current < 0) acc.current = 0
+    acc.current += d
+    const hidden = box.dataset.headHidden !== undefined
+    const flip = hidden ? acc.current < -24 || y < 8 : acc.current > 24 && y > 40
+    if (!flip) return
+    if (hidden) delete box.dataset.headHidden
+    else box.dataset.headHidden = ''
+    acc.current = 0
+    quiet.current = performance.now() + 300
+  }
+  useLayoutEffect(() => {
+    if (root.current) delete root.current.dataset.headHidden
+  }, [r?.id])
   useLayoutEffect(() => {
     if (!r) return
     touched.current = false
@@ -129,7 +154,7 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
 
   return (
     <AnnotateTarget.Provider value={(f) => setIncoming((x) => [...x, f])}>
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={root} className="relative flex min-h-0 flex-1 flex-col">
       {r && <Seal k={r.code} className="bg-transparent" />}
       {top}
       {q.isError && q.error instanceof ApiError && q.error.status === 404 ? null : q.isError ? ( // 刚被删除：列表马上会收起这一条，不闪报错
@@ -145,6 +170,7 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
             onScroll={(e) => {
               const el = e.currentTarget
               stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+              foldHead(el)
             }}
             onTouchStart={() => (touched.current = true)}
             data-req-scroll=""

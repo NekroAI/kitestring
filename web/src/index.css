@@ -189,7 +189,7 @@
 /*
  * 键盘上方的可见区（R-531，lib/keyboard.ts）：iOS 弹键盘不缩布局视口，固定元素照旧按整屏排，底部的输入框落在键盘后面。
  * 键盘弹着时，固定定位的层按 visual viewport 重排：
- *   fill   全屏详情页、全屏编辑页、看图 / 标注：上沿跟着可见区，高度等于可见区，底部的输入框正好贴在键盘上方
+ *   fill   全屏详情页、全屏编辑页、看图 / 标注：整页仍铺满，内容区上下让出可见区之外的部分，底部的输入框正好贴在键盘上方
  *   inset  iPad 上的右侧抽屉：同上，四周留 8px
  *   bottom 底部弹层：底边抬到键盘上沿，最高不超过可见区
  *   center 居中对话框：居中到可见区，最高不超过可见区
@@ -209,10 +209,13 @@ html[data-keyboard] {
     box-shadow: 0 -10px 22px -14px rgb(0 0 0 / 0.6);
   }
 }
+/* fill：仍铺满整个布局视口，上下内边距把内容挤进可见区，键盘和输入辅助条后面是这一页自己的底（R-539 返工，R-540） */
 html[data-keyboard] [data-kb='fill'] {
-  top: var(--viewport-top, 0px);
-  bottom: auto;
-  height: var(--viewport-height, 100dvh);
+  top: 0;
+  bottom: 0;
+  height: auto;
+  padding-top: var(--viewport-top, 0px);
+  padding-bottom: var(--keyboard-inset, 0px);
 }
 html[data-keyboard] [data-kb='inset'] {
   top: calc(var(--viewport-top, 0px) + 0.5rem);
@@ -236,19 +239,29 @@ html[data-keyboard] [data-kb='top'] {
   max-height: calc(var(--viewport-height, 100dvh) - max(0.75rem, var(--safe-t)) - 0.75rem);
 }
 /*
- * 键盘上方不露底（R-539，lib/keyboard.ts 的 data-kb-cover）：在全屏页里打字时，背后不含这一层的 body 子树藏起，
- * html / body 换成这一层的底色。iOS 输入辅助条与全屏页下沿之间、辅助条两侧圆角和半透明处、visual viewport 平移时晚一帧的上沿，
- * 原来透出背后的列表，现在只透出同色的底。visibility 不改排版，收起键盘后列表原样、滚动位置不变。
+ * 占位文字只占一行（R-540）：手机上（触屏或窄屏）输入框的占位文字不换行，放不下就末尾省略号；框的高度只按 minRows 算
+ * （ui/base.tsx 的 Textarea 空着时不按内容量高），不再被长占位撑成两三行。一写字就恢复正常换行。
  */
-html[data-kb-cover],
-html[data-kb-cover] body {
-  background-color: var(--kb-under, var(--surface));
+@media (pointer: coarse), (max-width: 767.98px) {
+  textarea:placeholder-shown {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  textarea::placeholder,
+  input::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  input:placeholder-shown {
+    text-overflow: ellipsis;
+  }
 }
-html[data-kb-cover] body::before {
-  display: none;
-}
-html[data-kb-cover] body > :not([data-kb-active]):not(:has([data-kb-active])) {
-  visibility: hidden;
+/* 手机验收页顶上的一行验收建议（R-540，app/morning.tsx 的 AdviceTop）：往下翻内容时收起，键盘弹起时也收起 */
+[data-head-hidden] [data-advice-fold],
+html[data-keyboard] [data-advice-fold] {
+  grid-template-rows: 0fr;
 }
 /* 键盘弹着时弹层里的多行输入框滚到头不再带着外面滚（R-539）：只滚输入区或上层页面 */
 html[data-keyboard] :is([role='dialog'], [data-kb]) textarea {

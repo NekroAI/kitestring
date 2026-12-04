@@ -217,7 +217,8 @@ export function DraftField<T extends DraftData>({ h, empty, revert, noClear, sin
   const focus = () => box.current?.querySelector<HTMLElement>('textarea, input')?.focus()
   return (
     <div ref={box} className={cx('relative', className)}>
-      {children(slotPad(n, single))}
+      {/* 空着时清空、恢复原文都隐藏，只给回形针留宽（R-540） */}
+      {children(slotPad(n, single, plan.can || (revert && h.dirty) ? n : reserved > 0 ? 1 : 0))}
       <ToolSlot single={single} offset={reserved}>
         {revert && (
           <SlotButton

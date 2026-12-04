@@ -190,11 +190,12 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   outer,
 ) {
   const inner = useRef<HTMLTextAreaElement | null>(null)
+  // 按内容长高；空着时只按 minRows 的行数，占位文字再长也不把框撑高（R-540：手机上占位文字单行省略，见 index.css）
   useLayoutEffect(() => {
     const el = inner.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${el.scrollHeight + 2}px`
+    if (el.value) el.style.height = `${el.scrollHeight + 2}px`
   }, [value])
   return (
     <textarea

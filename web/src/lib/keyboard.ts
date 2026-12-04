@@ -101,6 +101,8 @@ function installTouchGuard(): () => void {
     x = t.clientX
     y = t.clientY
     const target = e.target instanceof Element ? e.target : null
+    // 手指按在输入框里：多半是拖选文字、移动光标（长按放大镜），一律放行，不拿滚动穿透去换拖选（R-539 返工）
+    if (target?.closest('textarea, input, [contenteditable="true"], [contenteditable=""]')) return
     const layer = target?.closest(LAYER) ?? null
     // 弹层叠着弹层时，手指所在的那一层就是根；不在任何弹层里（背后的页面、遮罩之外）一律拦
     if (blocksTouch(target && layer ? scrollChain(target, layer) : [], dx, dy, !!layer)) e.preventDefault()
@@ -113,11 +115,13 @@ function installTouchGuard(): () => void {
   }
 }
 
-// ---------- 键盘上方的缺口（R-539）----------
-// 全屏页按 visual viewport 缩到键盘上方后，它下沿和键盘之间、以及 iOS 输入辅助条两侧的圆角与半透明处，透出来的是布局视口底部——
-// 也就是背后的列表；visual viewport 平移时全屏页晚一帧跟上，上沿也会闪出一条。所以打字的输入框在全屏页（data-kb="fill"）里时：
-// 给 <html> 标 data-kb-cover，把背后不含这一层的 body 子树藏起（visibility，不改排版和滚动位置），html / body 底色换成这一层的底色，
-// 缺口里只看得到同色的底。收起键盘即复原。
+// ---------- 键盘上方的缺口（R-539 返工，R-540）----------
+// 全屏页原来缩成 visual viewport 那么高：它下沿到键盘之间、iOS 输入辅助条（iOS 26 是半透明浮动胶囊）后面露出的是布局视口底部，
+// 也就是背后另一页的列表。R-539 第一版在打字时把背后整页藏起、html 底色铺满：真机上辅助条上方多出一块平底，验收页内容超高时
+// 附言框还被全屏页下沿裁掉半截，看着像被这块平底硬切（用户退回；超高另由 R-540 的顶部建议收起解决）。
+// 现在从根上不留缺口：键盘弹着时全屏页照旧铺满整个布局视口（index.css 的 [data-kb='fill']），只用上下内边距把内容挤进可见区：
+// 上内边距 = visual viewport 的上沿，下内边距 = 键盘挡住的高度。辅助条和键盘后面是全屏页自己的底，没有另外叠的层，
+// 背后的页面也一直被全屏页盖着，平移时晚一帧也不会闪出来。全屏页本身透明（底色画在里层）时，把里层的底色借到外层内边距上。
 
 const clear = (c: string) => !c || c === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(c)
 function surfaceOf(el: HTMLElement): string {
@@ -159,20 +163,18 @@ export function installKeyboardFlag(root: HTMLElement = document.documentElement
   let saved: number | null = null
   let opened = false
   let unguard: (() => void) | null = null
-  let cover: HTMLElement | null = null
-  const setCover = (fill: HTMLElement | null) => {
-    if (fill === cover) return
-    delete cover?.dataset.kbActive
-    cover = fill
-    if (fill) {
-      fill.dataset.kbActive = ''
-      root.dataset.kbCover = ''
-      const c = surfaceOf(fill)
-      if (c) root.style.setProperty('--kb-under', c)
-      else root.style.removeProperty('--kb-under')
-    } else {
-      delete root.dataset.kbCover
-      root.style.removeProperty('--kb-under')
+  // 键盘弹着时借了底色的全屏页（外层透明、底色在里层的那种），收起时还原
+  let painted: HTMLElement[] = []
+  const paint = (on: boolean) => {
+    for (const el of painted) el.style.removeProperty('background-color')
+    painted = []
+    if (!on) return
+    for (const el of document.querySelectorAll<HTMLElement>('[data-kb="fill"]')) {
+      if (!clear(getComputedStyle(el).backgroundColor)) continue
+      const c = surfaceOf(el)
+      if (!c) continue
+      el.style.backgroundColor = c
+      painted.push(el)
     }
   }
   const update = () => {
@@ -186,19 +188,19 @@ export function installKeyboardFlag(root: HTMLElement = document.documentElement
     const scale = vv?.scale ?? 1
     const open = keyboardOpen({ coarse: !!touch?.matches, editing: !!el, covered: vv ? layoutHeight - vv.height : 0, resized: full - window.innerHeight, scale })
     const box = vv ? keyboardBox({ open, layoutHeight, vvHeight: vv.height, vvTop: vv.offsetTop, scale }) : null
-    // 焦点在弹层（全屏页、抽屉、底部弹层、对话框）里时拦滚动穿透；在全屏页里时把背后藏起、底色铺满（R-539）
+    // 焦点在弹层（全屏页、抽屉、底部弹层、对话框）里时拦滚动穿透（R-539）
     const layer = open && el ? el.closest('[role="dialog"], [data-kb]') : null
     if (layer && !unguard) unguard = installTouchGuard()
     else if (!layer && unguard) {
       unguard()
       unguard = null
     }
-    setCover(open && el ? el.closest<HTMLElement>('[data-kb="fill"]') : null)
     const key = open ? `${box?.top},${box?.height},${box?.inset}` : ''
     if (key === last) return
     last = key
     if (open) root.dataset.keyboard = 'open'
     else delete root.dataset.keyboard
+    paint(!!box)
     if (box) {
       root.style.setProperty('--viewport-top', `${box.top}px`)
       root.style.setProperty('--viewport-height', `${box.height}px`)
@@ -243,7 +245,7 @@ export function installKeyboardFlag(root: HTMLElement = document.documentElement
     document.removeEventListener('focusout', settle)
     unguard?.()
     unguard = null
-    setCover(null)
+    paint(false)
     delete root.dataset.keyboard
     root.style.removeProperty('--viewport-top')
     root.style.removeProperty('--viewport-height')

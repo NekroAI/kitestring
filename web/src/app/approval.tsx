@@ -19,7 +19,7 @@ import { ProxyNote, OverrideBox } from './grant'
 import { useWorkbench } from './inbox'
 import { useGoBack, useOpenSession } from './nav'
 import { PeekScope, RefPeek, usePeek } from './peek'
-import { AdviceNote } from './morning'
+import { AdviceTop } from './morning'
 import { PlanBody } from './plans'
 import { BackButton, DrawerSkeleton, ReqView } from './reqDrawer'
 import { Callout, sessionTitle } from './SessionCard'
@@ -352,10 +352,8 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
         top={
           <>
             {top}
-            {/* 参谋的验收建议（R-165）挂在抽屉顶上 */}
-            <div className="shrink-0 px-4 empty:hidden sm:px-5 [&>p]:mt-0 [&>p]:mb-1">
-              <AdviceNote code={a.code!} />
-            </div>
+            {/* 参谋的验收建议（R-165）挂在抽屉顶上；手机上收成一行（R-540） */}
+            <AdviceTop code={a.code!} />
           </>
         }
       />

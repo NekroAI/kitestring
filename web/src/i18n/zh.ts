@@ -44,11 +44,11 @@ export const zh = {
     pass: (s: Scene) => VERB[s].pass,
     back: (s: Scene) => VERB[s].back,
     undo: '撤销',
-    note: (s: Scene) => `附言（${VERB[s].back}时必填，可附图片或文件）`,
+    note: (s: Scene) => `附言（${VERB[s].back}时必填）`,
     // 主助理建议退回时（R-242）：同意建议可以不写附言，按钮改成「按建议退回」，建议原文会一起送给接手的会话
     backByAdvice: '按建议退回',
-    noteByAdvice: '附言（选填，主助理的建议会一并送达会话；可附图片或文件）',
-    noteOptional: '附言（可选，可附图片或文件）',
+    noteByAdvice: '附言（选填，主助理的建议会一并送达）',
+    noteOptional: '附言（可选）',
     needNote: (s: Scene) => (s === 'accept' || s === 'plan' || s === 'asset' ? `${VERB[s].back}需写明修改意见` : `${VERB[s].back}需写明理由`),
     // 撤销条：「3 秒后通过」「R-12 · 3 秒后退回」「D-8 · 3 秒后拒绝」「R-12 · 3 秒后改为进行中」
     pending: (act: string, s: number | string) => `${s} 秒后${act}`,
@@ -496,7 +496,7 @@ export const zh = {
     notFound: '素材不存在或已删除',
     // 审核（R-351 第 4 步）：通过 / 返工沿用 3 秒撤销期，意见送回提交素材的会话，已结束时送同项目主调度
     review: {
-      note: '意见（返工时必填，可附图片或文件）',
+      note: '意见（返工时必填）',
       sendTo: (name: string) => `意见送达「${name}」`,
       sendToSession: '意见送达提交素材的会话',
       sendToPM: '提交素材的会话已结束，意见送达主调度',
@@ -2193,7 +2193,7 @@ export const zh = {
     position: (i: number, n: number, review: boolean) => `${i} / ${n}${review ? ' 待验收' : ''}`,
     allReviewed: (project: string) => `「${project}」的待验收需求已全部处理`,
     lineAsk: (n: number) => `${n} 个提问等待回答`,
-    notePlaceholder: '留言给处理该需求的会话，可附图片或文件',
+    notePlaceholder: '留言给处理该需求的会话',
     notePlaceholderShort: '留言给处理需求的会话',
     noteSend: '留言',
     noteSent: '已留言，会话下次接收消息时送达',
@@ -3062,11 +3062,12 @@ export const zh = {
     copy: '复制',
     // 输入框
     to: (who: string) => `发给${who}…`,
-    phParked: '会话待命，发送后立即送达',
-    phBusy: '会话运行中，消息在本轮结束后送达',
+    // 回复框的占位：会话状态顶栏已写，这里只说何时送达，手机上一行放得下（R-540）
+    phParked: '发送后立即送达',
+    phBusy: '本轮结束后送达',
     phOffline: '会话已下线，需先接任',
-    phOfflinePlain: '会话已下线，消息会排队，待下次激活或接班时送达',
-    phIdle: '本轮已结束，消息在你下次在终端发消息时送达',
+    phOfflinePlain: '下次激活或接班时送达',
+    phIdle: '你下次在终端发消息时送达',
     phEnded: '会话已结束，无法发送消息',
     send: '发送',
     keys: '发送',
@@ -3520,6 +3521,9 @@ export const zh = {
     blocked: '受阻',
     verdict: { pass: `建议${ACC.pass}`, return: `建议${ACC.back}` } as Record<string, string>,
     held: '未代答：',
+    // 手机验收页顶上的验收建议默认一行，点开看全文（R-540）
+    adviceMore: '展开验收建议',
+    adviceLess: '收起验收建议',
   },
   // 顶部简报条与暂时离开（R-212、R-210、R-490）
   brief: {
