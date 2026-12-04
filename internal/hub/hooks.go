@@ -61,7 +61,8 @@ type HookWaiter struct {
 // HookView 是网页和 Agent 接口返回的接收地址完整视图。
 type HookView struct {
 	store.Hook
-	URL               string                 `json:"url,omitempty" doc:"完整的事件接收地址（批准后生成）"`
+	URL               string                 `json:"url,omitempty" doc:"事件接收地址（批准后生成；已配对外访问地址时为完整地址，未配时为相对路径 /in/<token>）"`
+	URLComplete       bool                   `json:"url_complete" doc:"url 是否含对外访问地址前缀；为 false 且 url 非空时表示尚未在设置中配置对外地址，仅返回相对路径"`
 	Rules             []store.HookRule       `json:"rules" doc:"有序分流规则（按匹配顺序排列；末行默认其余事件只存档）"`
 	TodayReceived     int                    `json:"today_received" doc:"今日收到的事件数"`
 	TodayRejected     int                    `json:"today_rejected" doc:"今日拒收请求总数"`
@@ -133,18 +134,30 @@ type hookRequestOut struct {
 	}
 }
 
-func (h *Hub) hookURL(ctx context.Context, token string) string {
+func hookURLWithBase(base, token string) (string, bool) {
 	if token == "" {
-		return ""
+		return "", false
 	}
+	base = strings.TrimSuffix(strings.TrimSpace(base), "/")
+	if base != "" {
+		return base + "/in/" + token, true
+	}
+	return "/in/" + token, false
+}
+
+func (h *Hub) hookURL(ctx context.Context, token string) string {
 	base := ""
 	if s, err := h.Settings(ctx); err == nil {
-		base = strings.TrimSuffix(strings.TrimSpace(s.PublicURL), "/")
+		base = s.PublicURL
 	}
-	if base != "" {
-		return base + "/in/" + token
-	}
-	return "/in/" + token
+	u, _ := hookURLWithBase(base, token)
+	return u
+}
+
+func hookRuleSig(r store.HookRule) string {
+	acts := slices.Clone(r.Actions)
+	slices.Sort(acts)
+	return fmt.Sprintf("%s|%s|%v|%s", r.EventType, r.Level, r.LevelGTE, strings.Join(acts, ","))
 }
 
 func (h *Hub) buildHookViews(ctx context.Context, hooks []store.Hook) ([]HookView, int, int, error) {
@@ -190,6 +203,11 @@ func (h *Hub) buildHookViews(ctx context.Context, hooks []store.Hook) ([]HookVie
 		}
 		peerCache[pid] = p
 		return p
+	}
+
+	publicBase := ""
+	if s, err := h.Settings(ctx); err == nil {
+		publicBase = s.PublicURL
 	}
 
 	out := make([]HookView, 0, len(hooks))
@@ -250,9 +268,11 @@ func (h *Hub) buildHookViews(ctx context.Context, hooks []store.Hook) ([]HookVie
 				}
 			}
 		}
+		urlStr, urlComplete := hookURLWithBase(publicBase, hk.Token)
 		out = append(out, HookView{
 			Hook:              hk,
-			URL:               h.hookURL(ctx, hk.Token),
+			URL:               urlStr,
+			URLComplete:       urlComplete,
 			Rules:             rules,
 			TodayReceived:     recv,
 			TodayRejected:     rejSum,
@@ -1095,7 +1115,30 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 		if err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
+		existing, err := h.store.ListHookRules(ctx, hk.ID)
+		if err != nil {
+			return nil, apiErr(err)
+		}
+		// 只有用户本次新增或改动的规则视为用户直接批准；原样保留的规则沿用原审批状态（待批准仍待批准、被拒仍被拒）与原决策关联。
+		existingBySig := map[string][]store.HookRule{}
+		for _, er := range existing {
+			sig := hookRuleSig(er)
+			existingBySig[sig] = append(existingBySig[sig], er)
+		}
 		for i := range rules {
+			sig := hookRuleSig(rules[i])
+			if queue := existingBySig[sig]; len(queue) > 0 {
+				prev := queue[0]
+				existingBySig[sig] = queue[1:]
+				rules[i].ID = prev.ID
+				rules[i].ApprovalState = prev.ApprovalState
+				rules[i].DecisionID = prev.DecisionID
+				rules[i].CreatedBy = prev.CreatedBy
+				rules[i].CreatedByRole = prev.CreatedByRole
+				rules[i].CreatedByTitle = prev.CreatedByTitle
+				rules[i].CreatedAt = prev.CreatedAt
+				continue
+			}
 			rules[i].CreatedBy = "user"
 			rules[i].CreatedByRole = "user"
 			rules[i].CreatedByTitle = "你"
@@ -1607,15 +1650,10 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 			return nil, apiErr(err)
 		}
 		// 保留未改动的已批准唤醒规则的审批状态；新增或修改的唤醒规则须重新审批
-		ruleSig := func(r store.HookRule) string {
-			acts := slices.Clone(r.Actions)
-			slices.Sort(acts)
-			return fmt.Sprintf("%s|%s|%v|%s", r.EventType, r.Level, r.LevelGTE, strings.Join(acts, ","))
-		}
 		approvedBySig := map[string]store.HookRule{}
 		for _, er := range existing {
 			if er.HasWake && er.ApprovalState == store.HookRuleApproved {
-				approvedBySig[ruleSig(er)] = er
+				approvedBySig[hookRuleSig(er)] = er
 			}
 		}
 		whoTitle := me.Title
@@ -1630,7 +1668,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 			if !nextRules[i].HasWake {
 				continue
 			}
-			if prev, ok := approvedBySig[ruleSig(nextRules[i])]; ok {
+			if prev, ok := approvedBySig[hookRuleSig(nextRules[i])]; ok {
 				nextRules[i].ApprovalState = store.HookRuleApproved
 				nextRules[i].DecisionID = prev.DecisionID
 				nextRules[i].CreatedBy = prev.CreatedBy

@@ -796,3 +796,218 @@ func TestHookEventsQueryAndRoleStatusUpdate(t *testing.T) {
 		t.Fatalf("want status viewed, got %s", updOut.Event.Status)
 	}
 }
+
+func TestHookUserSetRulesPreservesApprovalState(t *testing.T) {
+	e := newHookTestEnv(t)
+	hv, _ := e.createAndApproveHook("rules-preserve", []store.HookEventType{
+		{Name: "crash", Desc: "崩溃", Levels: []string{"P0", "P1", "P2"}},
+		{Name: "bug", Desc: "缺陷", Levels: []string{"P0", "P1", "P2"}},
+	}, store.HookAttachmentPolicy{}, 60)
+
+	// 1. Agent 申请两条含唤醒规则：先提交一条被拒的 bug/P1→wake_aide，再保留它并新增待批准的 crash/P0→wake_pm + 只存档规则
+	resp, data := e.doAgent(http.MethodPut, "/api/agent/hooks/"+hv.Slug+"/rules", map[string]any{
+		"session_key": e.pmKey,
+		"reason":      "bug P1 唤醒主助理",
+		"rules": []map[string]any{
+			{"event_type": "bug", "level": "P1", "level_gte": false, "actions": []string{store.HookActWakeAide}},
+		},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("agent set rule 1 failed: %d %s", resp.StatusCode, string(data))
+	}
+	var out1 struct {
+		Rules    []store.HookRule `json:"rules"`
+		Decision *store.Decision  `json:"decision"`
+	}
+	_ = json.Unmarshal(data, &out1)
+	if out1.Decision == nil {
+		t.Fatalf("expected decision for wake rule")
+	}
+	// 拒绝第一条规则 → approval_state=rejected
+	e.answerDecision(out1.Decision.Code, false)
+
+	// 直接补一条待批准唤醒规则（保持被拒规则也在列表里）
+	rejectedRule, err := e.st.ListHookRules(e.ctx, hv.ID)
+	if err != nil || len(rejectedRule) != 1 || rejectedRule[0].ApprovalState != store.HookRuleRejected {
+		t.Fatalf("expected 1 rejected rule, got %+v err=%v", rejectedRule, err)
+	}
+	pendingDec, err := e.st.CreateDecision(e.ctx, store.Decision{
+		Kind:        store.KindDecision,
+		SessionKey:  e.pmKey,
+		ProjectID:   e.projID,
+		Question:    "批准 crash P0 唤醒主调度",
+		Approval:    true,
+		RequestKind: store.RequestHookRule,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := []store.HookRule{
+		{
+			HookID:         hv.ID,
+			EventType:      "crash",
+			Level:          "P0",
+			Actions:        []string{store.HookActWakePM},
+			HasWake:        true,
+			ApprovalState:  store.HookRulePending,
+			DecisionID:     pendingDec.ID,
+			CreatedBy:      e.pmKey,
+			CreatedByRole:  "pm",
+			CreatedByTitle: "PM",
+		},
+		rejectedRule[0],
+		{
+			HookID:         hv.ID,
+			EventType:      "crash",
+			Level:          "P2",
+			Actions:        []string{store.HookActArchive},
+			HasWake:        false,
+			CreatedBy:      e.pmKey,
+			CreatedByRole:  "pm",
+			CreatedByTitle: "PM",
+		},
+	}
+	if _, err := e.st.ReplaceHookRules(e.ctx, hv.ID, initial); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 用户只修改第 3 条只存档规则，并新增第 4 条用户唤醒规则，原样保留前两条（待批准 + 被拒）
+	resp, data = e.doWeb(http.MethodPut, "/api/hooks/"+hv.ID+"/rules", map[string]any{
+		"rules": []map[string]any{
+			{"event_type": "crash", "level": "P0", "level_gte": false, "actions": []string{store.HookActWakePM}},
+			{"event_type": "bug", "level": "P1", "level_gte": false, "actions": []string{store.HookActWakeAide}},
+			{"event_type": "crash", "level": "", "level_gte": false, "actions": []string{store.HookActArchive}},
+			{"event_type": "bug", "level": "P0", "level_gte": false, "actions": []string{store.HookActWakePM}},
+		},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("user PUT rules failed: %d %s", resp.StatusCode, string(data))
+	}
+	var savedOut struct {
+		Rules    []store.HookRule `json:"rules"`
+		Decision *store.Decision  `json:"decision"`
+	}
+	_ = json.Unmarshal(data, &savedOut)
+	if savedOut.Decision != nil {
+		t.Fatalf("user PUT rules should not raise decision: %+v", savedOut.Decision)
+	}
+	if len(savedOut.Rules) != 4 {
+		t.Fatalf("want 4 rules, got %d", len(savedOut.Rules))
+	}
+	// 原样保留的待批准规则仍是 pending 且保留原 decision_id
+	if savedOut.Rules[0].ApprovalState != store.HookRulePending || savedOut.Rules[0].DecisionID != pendingDec.ID {
+		t.Fatalf("unchanged pending rule must stay pending with decision_id=%s, got %+v", pendingDec.ID, savedOut.Rules[0])
+	}
+	// 原样保留的被拒规则仍是 rejected 且保留原 decision_id
+	if savedOut.Rules[1].ApprovalState != store.HookRuleRejected || savedOut.Rules[1].DecisionID != out1.Decision.ID {
+		t.Fatalf("unchanged rejected rule must stay rejected with decision_id=%s, got %+v", out1.Decision.ID, savedOut.Rules[1])
+	}
+	// 修改后的只存档规则归属用户
+	if savedOut.Rules[2].CreatedBy != "user" || savedOut.Rules[2].HasWake {
+		t.Fatalf("modified archive rule unexpected: %+v", savedOut.Rules[2])
+	}
+	// 用户新增的唤醒规则直接批准生效
+	if savedOut.Rules[3].ApprovalState != store.HookRuleApproved || savedOut.Rules[3].CreatedBy != "user" || savedOut.Rules[3].DecisionID != "" {
+		t.Fatalf("user-added wake rule must be directly approved: %+v", savedOut.Rules[3])
+	}
+
+	// 3. 原待批准决策仍能正常批准生效（decision_id 没丢）
+	e.answerDecision(pendingDec.Code, true)
+	afterApprove, _ := e.st.ListHookRules(e.ctx, hv.ID)
+	if afterApprove[0].ApprovalState != store.HookRuleApproved {
+		t.Fatalf("approving preserved decision should approve rule 0, got %+v", afterApprove[0])
+	}
+
+	// 4. 用户直接修改被拒规则（P1 → P1+）→ 视为用户改动，直接批准生效
+	resp, data = e.doWeb(http.MethodPut, "/api/hooks/"+hv.ID+"/rules", map[string]any{
+		"rules": []map[string]any{
+			{"event_type": "crash", "level": "P0", "level_gte": false, "actions": []string{store.HookActWakePM}},
+			{"event_type": "bug", "level": "P1", "level_gte": true, "actions": []string{store.HookActWakeAide}},
+		},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("user modify rejected rule failed: %d %s", resp.StatusCode, string(data))
+	}
+	var modOut struct {
+		Rules []store.HookRule `json:"rules"`
+	}
+	_ = json.Unmarshal(data, &modOut)
+	if modOut.Rules[0].ApprovalState != store.HookRuleApproved {
+		t.Fatalf("rule 0 should remain approved: %+v", modOut.Rules[0])
+	}
+	if modOut.Rules[1].ApprovalState != store.HookRuleApproved || modOut.Rules[1].CreatedBy != "user" || modOut.Rules[1].DecisionID != "" {
+		t.Fatalf("user-modified wake rule must become directly approved: %+v", modOut.Rules[1])
+	}
+}
+
+func TestHookViewURLAndCompleteness(t *testing.T) {
+	e := newHookTestEnv(t)
+
+	// 1. 待批准地址尚无 token：url 为空，url_complete=false
+	resp, data := e.doAgent(http.MethodPost, "/api/agent/hooks/request", map[string]any{
+		"session_key": e.pmKey,
+		"source":      "url-check",
+		"name":        "地址检查",
+		"reason":      "验证完整地址与相对路径",
+		"types":       []store.HookEventType{{Name: "ping", Desc: "测试"}},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("request hook failed: %d %s", resp.StatusCode, string(data))
+	}
+	var reqOut struct {
+		Hook     HookView       `json:"hook"`
+		Decision store.Decision `json:"decision"`
+	}
+	_ = json.Unmarshal(data, &reqOut)
+	if reqOut.Hook.URL != "" || reqOut.Hook.URLComplete {
+		t.Fatalf("pending hook want empty url & url_complete=false, got url=%q complete=%v", reqOut.Hook.URL, reqOut.Hook.URLComplete)
+	}
+
+	// 2. 批准后、未配 public_url：回相对路径 /in/<token> 且 url_complete=false
+	e.answerDecision(reqOut.Decision.Code, true)
+	resp, data = e.doWeb(http.MethodGet, "/api/hooks/"+reqOut.Hook.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get hook failed: %d %s", resp.StatusCode, string(data))
+	}
+	if !strings.Contains(string(data), `"url_complete":false`) {
+		t.Fatalf("expected explicit url_complete:false in json: %s", string(data))
+	}
+	var hvNoBase HookView
+	_ = json.Unmarshal(data, &hvNoBase)
+	if hvNoBase.URL != "/in/"+hvNoBase.Token || hvNoBase.URLComplete {
+		t.Fatalf("without public_url want relative /in/<token> & url_complete=false, got url=%q complete=%v", hvNoBase.URL, hvNoBase.URLComplete)
+	}
+
+	// 3. 配了 public_url 后：回完整地址且 url_complete=true（单个与列表接口一致）
+	resp, data = e.doWeb(http.MethodPut, "/api/settings", map[string]any{
+		"public_url":       "https://ks.example.com/",
+		"summary_base_url": "",
+		"summary_model":    "",
+		"notify_default":   map[string]any{},
+		"ai":               map[string]any{},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("set public_url failed: %d %s", resp.StatusCode, string(data))
+	}
+	resp, data = e.doWeb(http.MethodGet, "/api/hooks/"+reqOut.Hook.ID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get hook with public_url failed: %d %s", resp.StatusCode, string(data))
+	}
+	var hvFull HookView
+	_ = json.Unmarshal(data, &hvFull)
+	wantURL := "https://ks.example.com/in/" + hvNoBase.Token
+	if hvFull.URL != wantURL || !hvFull.URLComplete {
+		t.Fatalf("with public_url want url=%q complete=true, got url=%q complete=%v", wantURL, hvFull.URL, hvFull.URLComplete)
+	}
+	resp, data = e.doWeb(http.MethodGet, "/api/hooks?project="+e.projID, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list hooks failed: %d %s", resp.StatusCode, string(data))
+	}
+	var listOut struct {
+		Hooks []HookView `json:"hooks"`
+	}
+	_ = json.Unmarshal(data, &listOut)
+	if len(listOut.Hooks) != 1 || listOut.Hooks[0].URL != wantURL || !listOut.Hooks[0].URLComplete {
+		t.Fatalf("list hooks mismatch: %+v", listOut.Hooks)
+	}
+}
