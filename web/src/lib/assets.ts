@@ -6,8 +6,8 @@ export type AssetStatus = 'wip' | 'pending' | 'approved' | 'rework'
 export const ASSET_STATUSES: AssetStatus[] = ['wip', 'pending', 'approved', 'rework']
 
 export type FileLite = { id: string; name: string; mime: string; size: number }
-// AssetKind：part GLB 零件 / image 独立的图（含 SVG，R-387）/ audio 音效（R-381）/ font 字体（TTF / OTF / WOFF2，R-387）
-export type AssetKind = 'part' | 'image' | 'audio' | 'font'
+// AssetKind：part GLB 零件 / image 独立的图（含 SVG，R-387）/ audio 音效（R-381）/ font 字体（TTF / OTF / WOFF2，R-387）/ doc 文档（MD / TXT / PDF，R-586）
+export type AssetKind = 'part' | 'image' | 'audio' | 'font' | 'doc'
 // AudioLite（R-381）：音效的时长、声道、响度等；wave 是均分若干段的峰值（0–100）；declared 是取自 asset.json 声明的字段
 export type AudioLite = {
   codec?: string
@@ -83,19 +83,20 @@ export function fileTypesOf(a: Pick<AssetLite, 'latest'>): string[] {
 }
 
 // MediaKind（R-397）：文件类型的种类，标签写成「种类 · 文件类型」（模型 · GLB、图片 · PNG），按种类分色。
-export type MediaKind = 'model' | 'image' | 'audio' | 'video' | 'font' | 'other'
+export type MediaKind = 'model' | 'image' | 'audio' | 'video' | 'font' | 'doc' | 'other'
 const MEDIA_EXT: Record<Exclude<MediaKind, 'other'>, string[]> = {
   model: ['GLB', 'GLTF', 'FBX', 'OBJ', 'BLEND', 'USD', 'USDZ', 'USDA', 'USDC', 'STL', 'DAE', 'PLY', '3DS', 'VOX'],
   image: ['PNG', 'JPG', 'WEBP', 'GIF', 'SVG', 'BMP', 'TGA', 'PSD', 'EXR', 'HDR', 'KTX2', 'DDS', 'TIF', 'TIFF', 'AVIF'],
   audio: ['OGG', 'WAV', 'MP3', 'FLAC', 'M4A', 'AAC', 'OPUS'],
   video: ['MP4', 'WEBM', 'MOV', 'MKV', 'AVI', 'M4V'],
   font: ['TTF', 'OTF', 'WOFF2', 'WOFF', 'TTC'],
+  doc: ['MD', 'MARKDOWN', 'TXT', 'PDF'],
 }
 
 // mediaKindOf：按文件类型（扩展名）定种类；扩展名不认识时看 mime 的大类（model/ image/ audio/ video/），都不是归「其他」。
 export function mediaKindOf(type: string, mime = ''): MediaKind {
   const x = type.toUpperCase()
-  for (const k of ['model', 'image', 'audio', 'video', 'font'] as const) if (MEDIA_EXT[k].includes(x)) return k
+  for (const k of ['model', 'image', 'audio', 'video', 'font', 'doc'] as const) if (MEDIA_EXT[k].includes(x)) return k
   const m = mime.split('/')[0].toLowerCase()
   return m === 'model' || m === 'image' || m === 'audio' || m === 'video' || m === 'font' ? m : 'other'
 }
@@ -448,7 +449,7 @@ export const isSvg = (f?: Pick<FileLite, 'mime'> | null) => f?.mime === 'image/s
 
 // coverOf：图片墙和大图用哪张图。独立的图就是它自己；零件、音效优先用特写（文件名带 closeup），否则第一张预览图；都没有返回 null（音效画波形）。
 export function coverOf(kind: AssetKind, v?: VersionLite | null): FileLite | null {
-  if (!v) return null
+  if (!v || kind === 'doc') return null // 文档（R-586）的「预览图」是正文里引用的图片，不当封面
   if (kind === 'image') return isImg(v.file) ? v.file! : null
   const ps = (v.previews ?? []).filter(isImg)
   return ps.find((p) => /closeup/i.test(p.name)) ?? ps[0] ?? null
@@ -532,12 +533,16 @@ export const glbOf = (kind: AssetKind, v?: VersionLite | null) => (kind === 'par
 // defaultView（R-395）：详情打开时先看什么——有 GLB 的零件先看 3D，其余看大图。
 // 音效（R-381）先听：详情打开时是试听。
 // 字体（R-387）先看字形。
-export const defaultView = (kind: AssetKind, v?: VersionLite | null): 'model' | 'image' | 'audio' | 'font' => (fontOf(kind, v) ? 'font' : audioOf(kind, v) ? 'audio' : glbOf(kind, v) ? 'model' : 'image')
+// 文档（R-586）直接看正文。
+export const defaultView = (kind: AssetKind, v?: VersionLite | null): 'model' | 'image' | 'audio' | 'font' | 'doc' =>
+  docOf(kind, v) ? 'doc' : fontOf(kind, v) ? 'font' : audioOf(kind, v) ? 'audio' : glbOf(kind, v) ? 'model' : 'image'
 
 // detailViews（R-395）：详情的视图切换，有 GLB 时 3D 排在最前（默认看它），其后大图、对比、3D 对比。
 // 音效（R-381）：试听排最前；有封面图时才有大图、对比。
 // 字体（R-387）：字形排最前；有封面图时才有大图。
-export function detailViews(o: { glb: boolean; pair: boolean; pair3d: boolean; audio?: boolean; font?: boolean; image?: boolean }): ('image' | 'model' | 'audio' | 'font' | 'compare' | 'compare3d')[] {
+// 文档（R-586）只有正文一个视图。
+export function detailViews(o: { glb: boolean; pair: boolean; pair3d: boolean; audio?: boolean; font?: boolean; image?: boolean; doc?: boolean }): ('image' | 'model' | 'audio' | 'font' | 'doc' | 'compare' | 'compare3d')[] {
+  if (o.doc) return ['doc']
   return [
     ...(o.font ? (['font'] as const) : []),
     ...(o.audio ? (['audio'] as const) : []),
@@ -547,6 +552,59 @@ export function detailViews(o: { glb: boolean; pair: boolean; pair3d: boolean; a
     ...(o.pair3d ? (['compare3d'] as const) : []),
   ]
 }
+
+// docOf（R-586）：文档的主文件；别的素材没有。
+export const docOf = (kind: AssetKind, v?: VersionLite | null) => (kind === 'doc' && v?.file ? v.file : null)
+
+// 文档之间的相对链接（R-586）：文档的素材 id 是「命名空间:相对路径」，正文里的相对路径按当前这篇的路径解析成目标的素材 id。
+// 外链（带协议）、站内绝对路径返回 null，照常当外链；只有 #锚点的返回同一篇。
+export type DocRef = { uid: string; hash: string }
+export function resolveDocRef(fromUid: string, href: string): DocRef | null {
+  const i = fromUid.indexOf(':')
+  if (i < 0) return null
+  const h = href.trim()
+  if (!h || h.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(h)) return null
+  const hi = h.indexOf('#')
+  const rawPath = (hi >= 0 ? h.slice(0, hi) : h).split('?')[0]
+  let hash = hi >= 0 ? h.slice(hi + 1) : ''
+  try {
+    hash = decodeURIComponent(hash)
+  } catch {
+    /* 原样 */
+  }
+  if (!rawPath) return { uid: fromUid, hash }
+  let rel = rawPath
+  try {
+    rel = decodeURIComponent(rawPath)
+  } catch {
+    /* 原样 */
+  }
+  const dir = fromUid.slice(i + 1).split('/').slice(0, -1)
+  for (const seg of rel.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      if (!dir.length) return { uid: '', hash } // 跑出推送目录
+      dir.pop()
+    } else dir.push(seg)
+  }
+  return { uid: `${fromUid.slice(0, i)}:${dir.join('/')}`, hash }
+}
+
+// docImage（R-586）：正文里相对引用的图片——推送时按路径挂在这篇上（预览图的 view 是相对推送目录的路径）。
+export function docImage(fromUid: string, src: string, previews: PreviewLite[] | null | undefined): PreviewLite | null {
+  const r = resolveDocRef(fromUid, src)
+  if (!r?.uid) return null
+  const path = r.uid.slice(r.uid.indexOf(':') + 1)
+  return (previews ?? []).find((p) => p.view === path) ?? null
+}
+
+// headingSlug（R-586）：标题的锚点，按 GitHub 的写法（小写、去标点、空格换成 -），文档里的 #章节 链接靠它跳。
+export const headingSlug = (text: string) =>
+  text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '')
+    .replace(/\s/g, '-')
 
 // fontOf（R-387）：字体的主文件；别的素材没有。
 export const fontOf = (kind: AssetKind, v?: VersionLite | null) => (kind === 'font' && v?.file ? v.file : null)

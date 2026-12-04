@@ -493,3 +493,31 @@ test('分段筛选后没有素材就不显示，没筛选时照常显示（R-510
   assert.equal(segmentShown(0, false), true)
   assert.equal(segmentShown(3, true), true)
 })
+
+// R-586：文档素材——id 是「命名空间:相对路径」，正文里的相对链接、相对图片按这篇的路径解析
+test('文档的相对链接和图片', async () => {
+  const { resolveDocRef, docImage, headingSlug, docOf } = await import('./assets.ts')
+  const from = 'lore:势力/北境.md'
+  assert.deepEqual(resolveDocRef(from, '../races/elf.md'), { uid: 'lore:races/elf.md', hash: '' })
+  assert.deepEqual(resolveDocRef(from, '南境.md#历史'), { uid: 'lore:势力/南境.md', hash: '历史' })
+  assert.deepEqual(resolveDocRef(from, './%E5%8D%97%E5%A2%83.md'), { uid: 'lore:势力/南境.md', hash: '' })
+  assert.deepEqual(resolveDocRef(from, '#气候'), { uid: from, hash: '气候' })
+  assert.deepEqual(resolveDocRef(from, '../../x.md'), { uid: '', hash: '' }) // 跑出推送目录
+  assert.equal(resolveDocRef(from, 'https://example.com/a.md'), null)
+  assert.equal(resolveDocRef(from, 'mailto:a@example.com'), null)
+  assert.equal(resolveDocRef(from, '/abs.md'), null)
+  const map = { id: 'm', name: 'map.png', mime: 'image/png', size: 1, view: '势力/img/map.png' }
+  assert.equal(docImage(from, 'img/map.png', [map]), map)
+  assert.equal(docImage(from, 'img/other.png', [map]), null)
+  assert.equal(docImage(from, 'https://example.com/a.png', [map]), null)
+  assert.equal(headingSlug('Hello World! 北境 历史'), 'hello-world-北境-历史')
+  const md = { id: 'd', name: 'a.md', mime: 'text/markdown', size: 1 }
+  const v = { id: 'v', version: 1, batch: '', branch: '', commit: '', created_at: '', file: md, previews: [map] }
+  assert.equal(docOf('doc', v), md)
+  assert.equal(docOf('image', v), null)
+  assert.equal(coverOf('doc', v), null) // 正文里的图不当封面
+  assert.equal(defaultView('doc', v), 'doc')
+  assert.deepEqual(detailViews({ glb: false, pair: false, pair3d: false, doc: true }), ['doc'])
+  assert.equal(mediaKindOf('MD', 'text/markdown'), 'doc')
+  assert.equal(mediaKindOf('PDF', 'application/pdf'), 'doc')
+})

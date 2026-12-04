@@ -60,6 +60,8 @@
   --kind-video-soft: #f6e5d8;
   --kind-font: #2b4c8c;
   --kind-font-soft: #e1e8f5;
+  --kind-doc: #4c5560;
+  --kind-doc-soft: #e4e7ea;
   color-scheme: light;
 }
 
@@ -112,6 +114,8 @@
   --kind-video-soft: #42302a;
   --kind-font: #a3bdf2;
   --kind-font-soft: #262f47;
+  --kind-doc: #b9c3ce;
+  --kind-doc-soft: #2d333b;
   color-scheme: dark;
 }
 
@@ -341,6 +345,8 @@ html[data-keyboard] :is([role='dialog'], [data-kb]) textarea {
   --color-kind-video-soft: var(--kind-video-soft);
   --color-kind-font: var(--kind-font);
   --color-kind-font-soft: var(--kind-font-soft);
+  --color-kind-doc: var(--kind-doc);
+  --color-kind-doc-soft: var(--kind-doc-soft);
   --shadow-xs: var(--shadow-sm);
   --shadow-card: var(--shadow);
   --shadow-pop: var(--shadow-lg);

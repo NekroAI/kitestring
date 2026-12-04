@@ -17,6 +17,7 @@ const (
 	AssetImage = "image" // 独立的图：目录图、概念图、动作对比图，主文件就是图
 	AssetAudio = "audio" // 音效（R-381）：主文件是 OGG（Vorbis / Opus）或 WAV，可挂预览图当封面
 	AssetFont  = "font"  // 字体（R-387）：主文件是 TTF / OTF / WOFF2，网页上显示字形预览；SVG 归独立的图
+	AssetDoc   = "doc"   // 文档（R-586）：主文件是 Markdown / 纯文本 / PDF，每篇一件；ks asset push --docs 推整个目录，素材 id 是「命名空间:相对路径」
 )
 
 // AssetAudioInfo 是音效素材的音频信息（R-381）。能从文件读的由推送端读（WAV 全部；OGG 读文件头，响度、峰值、波形要本机有 ffmpeg 解码），
@@ -45,7 +46,7 @@ type AssetFile struct {
 // AssetItem 是一条素材（manifest 里的一项，或预览目录里一张独立的图）。
 type AssetItem struct {
 	Key       string          `json:"key" doc:"素材 ID：manifest 的 id；独立的图用文件名（去扩展名）"`
-	Kind      string          `json:"kind" enum:"part,image,audio,font" doc:"part = GLB 零件，image = 独立的图（含 SVG，R-387），audio = 音效（R-381），font = 字体（TTF / OTF / WOFF2，R-387）"`
+	Kind      string          `json:"kind" enum:"part,image,audio,font,doc" doc:"part = GLB 零件，image = 独立的图（含 SVG，R-387），audio = 音效（R-381），font = 字体（TTF / OTF / WOFF2，R-387），doc = 文档（MD / TXT / PDF，R-586）"`
 	Category  string          `json:"category,omitempty" doc:"类别（manifest 的 category，或目录图 / 概念图 / 对比图）"`
 	Group     string          `json:"group,omitempty" doc:"同一用途的候选分组（概念图 A / B 版去掉末尾的 _A / _B）"`
 	Name      string          `json:"name,omitempty" doc:"R-400：素材的中文名（asset.json 的 display.name，可选，推送方按需传）；有时网页以它作主标题、素材 id 作副标题，可按它搜索"`
@@ -163,6 +164,39 @@ func CheckAssetID(id string) string {
 		return "冒号后只能用字母、数字和 _ . - /，不能以 / 或 . 结尾"
 	}
 	return ""
+}
+
+// 文档（R-586）的素材 id 是「命名空间:相对路径」（如 lore:势力/北境.md），路径照抄文件在目录里的位置，网页按它解析文档间的相对链接。
+// 文件名常是中文，所以冒号后除了字母、数字和 _ . - / 还认各国文字和空格；其余规则同 CheckAssetID。
+var docPathRe = regexp.MustCompile(`^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_ ./-]*$`)
+
+// CheckDocID 校验文档的素材 id，合格返回空，不合格返回一句原因（接在 id 后面）。
+func CheckDocID(id string) string {
+	ns, path, ok := strings.Cut(id, ":")
+	switch {
+	case !ok:
+		return "要带命名空间，写成「命名空间:路径」，如 lore:factions/north.md"
+	case len([]rune(id)) > 128:
+		return "太长（最多 128 个字）"
+	case !assetNSRe.MatchString(ns):
+		return "的命名空间只能用小写字母、数字和 _ . -，且以字母或数字开头"
+	case !docPathRe.MatchString(path) || strings.Contains(path, "//") || strings.HasSuffix(path, "/") || strings.HasSuffix(path, ".") || strings.HasSuffix(path, " ") || strings.Contains(path, " /") || strings.Contains(path, "/ "):
+		return "冒号后只能用文字、数字、空格和 _ . - /，不能以 / 或 . 结尾，每段不能以空格开头或结尾"
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+			return "的路径里不能有以 . 开头的一段"
+		}
+	}
+	return ""
+}
+
+// CheckKindID 按素材种类校验 id：文档用 CheckDocID，其余用 CheckAssetID。
+func CheckKindID(kind, id string) string {
+	if kind == AssetDoc {
+		return CheckDocID(id)
+	}
+	return CheckAssetID(id)
 }
 
 // VariantSep 连接素材 id 和变体名：core:weapon.carbine@desert（R-380）。素材 id 里不会有 @。

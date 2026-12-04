@@ -12,7 +12,7 @@ import { downloadUrl, NoDownloadContext } from '../ui/attach'
 import { DraftField, useDraft } from '../app/draft'
 import { FrameChip, useFrameSink } from '../app/animBar'
 import type { Frame } from '../lib/anim'
-import { AssetDrawer, AssetExtrasContext, AssetSplit, AssetSearch, CompareDrawer, FacetMenu, SectionWall, useSplit, WallGrid, type AssetExtras, type Detail } from '../app/assets'
+import { AssetDrawer, AssetExtrasContext, AssetNavContext, AssetSplit, AssetSearch, CompareDrawer, FacetMenu, SectionWall, useSplit, WallGrid, type AssetExtras, type AssetNav, type Detail } from '../app/assets'
 import { DirBrowser, SortMenu, useAssetSort, dirParams, useBrowse } from '../app/assetDir'
 import { gk, guestAssetDetail, postComment, postUpload, useGuestAssets, useMyComments } from './data'
 import { mineText } from './slots'
@@ -55,9 +55,13 @@ export function GuestAssets({ token }: { token: string }) {
     [useDetail, token, perm, allow],
   )
 
+  // 文档之间的相对链接（R-586）只在分享里的素材中找
+  const nav: AssetNav = { list: all, open: (code) => set({ asset: code, cmp: null }), missing: t.asset.doc.linkNotShared }
+
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />
   return (
     // 和所有者的资源库页一样铺满宽度（R-383），图片墙宽屏上一行放得更多；整页在访客上下文里，自动缩略图只在本页渲染、不回传
+    <AssetNavContext.Provider value={nav}>
     <AssetExtrasContext.Provider value={extras}>
     <NoDownloadContext.Provider value={!allow}>
     <div className="w-full px-4 py-5 sm:px-6 lg:px-8" data-guest-assets="">
@@ -106,6 +110,7 @@ export function GuestAssets({ token }: { token: string }) {
     </div>
     </NoDownloadContext.Provider>
     </AssetExtrasContext.Provider>
+    </AssetNavContext.Provider>
   )
 }
 

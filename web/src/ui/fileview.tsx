@@ -6,7 +6,8 @@ import { cx } from '../lib/util'
 import { accelFetch } from '../lib/accel'
 import type { FileOpts } from '../lib/accelcore'
 import { clipLines, CSV_ROWS, csvDelim, decodeText, ext, fmtSize, HIGHLIGHT_BYTES, langOf, parseCSV, typeLabel, VIEW_BYTES, VIEW_LINES, viewKind, type Decoded } from '../lib/files'
-import { Md } from './markdown'
+import { docAnchor, Md, type MdDoc } from './markdown'
+import { headingSlug } from '../lib/assets'
 import { Segmented } from './base'
 
 // 统一查看器的内容面板（R-585）：看图（ui/attach.tsx 的 Lightbox）里，图片、录屏以外的文件按类型换面板，放在浅色纸面上。
@@ -18,6 +19,9 @@ import { Segmented } from './base'
 export type FileSrc = { file: (id: string, o?: FileOpts) => string; isolated: (id: string) => string }
 
 type F = { id: string; name: string; mime: string; size: number }
+
+// DocView：资源库文档（R-586）嵌在素材详情里时的选项：md 处理相对链接和图片，hash 是打开后要跳到的标题，fill 铺满外框（不当浮层里的纸面）。
+export type DocView = { md: MdDoc; hash?: string; fill?: boolean }
 
 // readHead：取文件开头至多 limit 字节；cut 表示文件比这长
 async function readHead(url: string, limit: number, signal: AbortSignal): Promise<{ bytes: Uint8Array; cut: boolean }> {
@@ -167,10 +171,23 @@ function Csv({ text, name }: { text: string; name: string }) {
 const MoreRows = ({ n }: { n: number }) => <div className="shrink-0 border-t border-line px-4 py-2 text-[12px] text-fg-3">{t.attach.previewMore(n)}</div>
 
 // TextDoc：Markdown、CSV、HTML、代码、纯文字共用：取回文字后按类型显示
-function TextDoc({ f, src, noDl, kind }: { f: F; src: FileSrc; noDl: boolean; kind: 'markdown' | 'csv' | 'html' | 'code' | 'text' }) {
+function TextDoc({ f, src, noDl, kind, doc }: { f: F; src: FileSrc; noDl: boolean; kind: 'markdown' | 'csv' | 'html' | 'code' | 'text'; doc?: DocView }) {
   const state = useText(f, src)
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered')
   const [iso, setIso] = useState<Load<string> | null>(null)
+  const paper = useRef<HTMLDivElement>(null)
+  // 资源库文档（R-586）：#章节 在本篇里跳；别的相对链接交给 doc.md.link
+  const md = useMemo<MdDoc | undefined>(() => {
+    if (!doc) return undefined
+    return {
+      ...doc.md,
+      link: (href) => (href.startsWith('#') ? () => scrollToHeading(paper.current, href.slice(1)) : doc.md.link(href)),
+    }
+  }, [doc])
+  const loaded = state !== 'loading' && state !== 'error'
+  useEffect(() => {
+    if (loaded && doc?.hash) scrollToHeading(paper.current, doc.hash)
+  }, [loaded, doc?.hash])
   if (state === 'loading') return <Spin />
   if (state === 'error') return <Failed />
   const { text: raw, encoding, cut } = state
@@ -239,8 +256,8 @@ function TextDoc({ f, src, noDl, kind }: { f: F; src: FileSrc; noDl: boolean; ki
       )
   } else if (kind === 'markdown' && mode === 'rendered') {
     body = (
-      <div className="min-h-0 flex-1 touch-pan-y overflow-auto overscroll-contain px-5 py-5 select-text [scrollbar-width:thin] sm:px-10 sm:py-8">
-        <Md text={clip.text} className="mx-auto max-w-[46rem] text-[15px] leading-[1.75] break-words" />
+      <div ref={paper} className="min-h-0 flex-1 touch-pan-y overflow-auto overscroll-contain px-5 py-5 select-text [scrollbar-width:thin] sm:px-10 sm:py-8">
+        <Md text={clip.text} doc={md} className="mx-auto max-w-[46rem] text-[15px] leading-[1.75] break-words" />
       </div>
     )
   } else if (kind === 'csv' && mode === 'rendered') {
@@ -255,6 +272,19 @@ function TextDoc({ f, src, noDl, kind }: { f: F; src: FileSrc; noDl: boolean; ki
       {note && !showIso && <Foot note={note} f={f} src={src} noDl={noDl} />}
     </>
   )
+}
+
+// scrollToHeading：滚到正文里的标题（#章节；按标题文字生成的锚点找，原样的也试一次）
+export function scrollToHeading(root: HTMLElement | null, hash: string) {
+  if (!root || !hash) return
+  let h = hash
+  try {
+    h = decodeURIComponent(hash)
+  } catch {
+    /* 原样 */
+  }
+  const el = root.querySelector(`#${CSS.escape(docAnchor(headingSlug(h)))}`) ?? root.querySelector(`#${CSS.escape(docAnchor(h))}`)
+  el?.scrollIntoView({ block: 'start' })
 }
 
 // ---------- PDF ----------
@@ -398,7 +428,8 @@ function Info({ f, src, noDl, audio }: { f: F; src: FileSrc; noDl: boolean; audi
 }
 
 // DocPane：查看器里图片、录屏以外的一页。active：当前页；相邻页先不取内容，翻到时再取（PDF、大文件不白下载）。
-export function DocPane({ f, room, active, src, noDl, phone }: { f: F; room: { w: number; h: number }; active: boolean; src: FileSrc; noDl: boolean; phone: boolean }) {
+// doc：资源库文档嵌在素材详情里（R-586），见 DocView。
+export function DocPane({ f, room, active, src, noDl, phone, doc }: { f: F; room: { w: number; h: number }; active: boolean; src: FileSrc; noDl: boolean; phone: boolean; doc?: DocView }) {
   const kind = viewKind(f)
   const [seen, setSeen] = useState(active)
   if (active && !seen) setSeen(true)
@@ -406,8 +437,8 @@ export function DocPane({ f, room, active, src, noDl, phone }: { f: F; room: { w
   return (
     <div
       data-doc-pane={kind}
-      className={cx('doc-paper pointer-events-auto flex flex-col overflow-hidden shadow-pop', phone ? '' : 'rounded-lg')}
-      style={{ width: phone ? room.w : Math.min(room.w || wide, wide), height: room.h || undefined }}
+      className={cx('doc-paper pointer-events-auto flex flex-col overflow-hidden', doc?.fill ? 'h-full w-full' : 'shadow-pop', !doc?.fill && !phone && 'rounded-lg')}
+      style={doc?.fill ? undefined : { width: phone ? room.w : Math.min(room.w || wide, wide), height: room.h || undefined }}
     >
       {!seen ? (
         <Spin />
@@ -421,7 +452,7 @@ export function DocPane({ f, room, active, src, noDl, phone }: { f: F; room: { w
       ) : kind === 'audio' || kind === 'other' || kind === 'image' || kind === 'video' ? (
         <Info f={f} src={src} noDl={noDl} audio={kind === 'audio'} />
       ) : (
-        <TextDoc key={f.id} f={f} src={src} noDl={noDl} kind={kind} />
+        <TextDoc key={f.id} f={f} src={src} noDl={noDl} kind={kind} doc={doc} />
       )}
     </div>
   )

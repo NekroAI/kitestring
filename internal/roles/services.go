@@ -31,9 +31,9 @@ var Services = []Service{
 - 取用：ks secret run S-x -- <命令>，值只作为这条命令的环境变量出现；命令里写编号 S-x，ks secret list 看能用的。
 - 被拒（命令不在范围、到期、没授权写盘）或要换 Token：ks secret amend S-x --reason 理由（--add-allow、--replace 等）。
 - 不要打印、回显值，不要让用户在终端里输入或粘贴凭据。完整用法见 ks secret help 或 ks help secret detail。`},
-	{Name: "asset", Aliases: []string{"资源库", "素材", "assets"}, Title: "把素材、音效、字体推进资源库给用户审核", Text: `资源库（ks asset push，MCP 工具 asset_push）：用户网页审核。
+	{Name: "asset", Aliases: []string{"资源库", "素材", "assets"}, Title: "把素材、音效、字体、文档推进资源库给用户审核", Text: `资源库（ks asset push，MCP asset_push）：用户网页审核。
 - ks asset push asset.json [--dry-run]：id 带命名空间，写法见 ks asset help；有错整批不推（--skip-invalid）。
-- 重推同一 id 记新版本；没连 Hub 先排队。已在用的旧素材加 --baseline（批准后整批过）。
+- 文档目录加 --docs 命名空间。重推同一 id 记新版本；离线先排队。旧素材加 --baseline（批准后整批过）。
 - 具名变体各是一条（id@变体名）；旧条目迁新 id：ks asset supersede --map。
 - display 可选：name 中文名、animations 动作表；网页能看什么见 ks asset help，挂件 / 参照见 ks help asset compose。
 - 查询：先 summary，再 list --status / --category / --id 'core:weapon.*' / --q；单件 get <id|A-x>，别整表拉 --json。

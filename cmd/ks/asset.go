@@ -24,6 +24,9 @@ const assetUsage = `用法：
       给目录时逐个找下面的 asset.json；--category、--id 只推其中一部分；--batch 给每件素材再带上一个批次。
       推送前先在本地逐件校验并报告；有错时整批不推（--skip-invalid 只推合格的），--dry-run 只校验不推送。
       预览图文件名写「<名字>__<机位>.png」（名字不含冒号），挂不上的逐个列出。字段、项目配置和命名规则见 ks asset help。
+  ks asset push <目录>... --docs <命名空间> [--category 类别] [--id 前缀*] [--dry-run] [--skip-invalid] [--status wip] [--baseline] [--req R-x] [--project 项目]
+      推文档（世界观设定这类资料）：目录里的 md / txt / pdf 每篇一件素材，素材 id 是「命名空间:相对路径」，
+      类别、细类取前两级目录；Markdown 之间的相对链接在网页上可以跳转，引用的图片一并推送。写法见 ks asset help。
       --baseline：申请标为已在用（游戏里已经在用的历史素材）。推送后自动提一条批准类决策给用户，批准后整批记为通过、不进待审，
       拒绝则照常待审；之后有新版本照常回到待审。只用于真正已在用的历史素材。
   ks asset push [manifest.json] --previews <目录> [--previews <目录>] --batch <批次> [--category 类别] [--dry-run] [--status wip] [--req R-x] [--project 项目] [--branch 分支] [--commit 提交]
@@ -36,7 +39,7 @@ const assetUsage = `用法：
       --json 默认只给精简字段（id、类别、状态、版本、批次、预览图个数），--full 才给完整内容；不要整表拉 --json，先用 summary 和筛选。
   ks asset get <素材 id|A-x> [--history] [--json]   素材的最新版本和最近 3 条审核意见；--history 才给历史版本和全部审核记录
   ks asset queue                 本机排队等补传、或被 Hub 拒收的推送
-  ks asset review <A-x|素材 id>... | [--id 前缀*] [--batch 批次] [--category 类别] [--status 状态] [--kind part|image|audio|font]  --approve | --rework --comment 意见  [--dry-run]
+  ks asset review <A-x|素材 id>... | [--id 前缀*] [--batch 批次] [--category 类别] [--status 状态] [--kind part|image|audio|font|doc]  --approve | --rework --comment 意见  [--dry-run]
       批量通过 / 返工本项目的素材（只限用户在网页上授权了的会话，默认不开）：给素材或筛选条件，--dry-run 只预检件数。
       意见按收件会话合并成一条送达。ks asset review --undo 撤销本会话最近一次批量审核。
   ks asset supersede <旧条目> <新素材> | --map <对照表|-> | --clear <旧条目>... [--dry-run] [--project 项目] [--json]
@@ -57,7 +60,7 @@ func runAsset(args []string) error {
 		}
 	}
 	if sub == "help" || sub == "-h" || sub == "--help" {
-		fmt.Print(assetUsage + "\n\n" + assetpush.FormatHelp + "\n" + assetpush.SupersedeMapHelp + "\n")
+		fmt.Print(assetUsage + "\n\n" + assetpush.FormatHelp + "\n" + assetpush.DocsHelp + "\n\n" + assetpush.SupersedeMapHelp + "\n")
 		return nil
 	}
 	var previews stringList
@@ -87,7 +90,8 @@ func runAsset(args []string) error {
 	approve := fs.Bool("approve", false, "review：批量通过")
 	rework := fs.Bool("rework", false, "review：批量返工（要写 --comment）")
 	comment := fs.String("comment", "", "review：共用的意见")
-	kind := fs.String("kind", "", "review：只审这个类型（part / image / audio / font）")
+	kind := fs.String("kind", "", "review：只审这个类型（part / image / audio / font / doc）")
+	docs := fs.String("docs", "", "push：按文档目录推送，值是命名空间（如 lore）；目录里的 md / txt / pdf 每篇一件素材")
 	undo := fs.Bool("undo", false, "review：撤销本会话最近一次批量审核")
 	mapFile := fs.String("map", "", "supersede：取代对照表（文件路径，- 读标准输入）")
 	clear := fs.Bool("clear", false, "supersede：取消这些旧条目的取代标记")
@@ -95,7 +99,7 @@ func runAsset(args []string) error {
 		return err
 	}
 	allowed := map[string][]string{
-		"push":      {"previews", "batch", "category", "id", "status", "req", "project", "branch", "commit", "json", "dry-run", "skip-invalid", "categories", "baseline"},
+		"push":      {"previews", "batch", "category", "id", "status", "req", "project", "branch", "commit", "json", "dry-run", "skip-invalid", "categories", "baseline", "docs"},
 		"review":    {"id", "batch", "category", "status", "kind", "approve", "rework", "comment", "dry-run", "undo", "json"},
 		"list":      {"id", "q", "sort", "batch", "category", "status", "project", "json", "limit", "offset", "all", "full"},
 		"summary":   {"project", "json"},
@@ -118,8 +122,11 @@ func runAsset(args []string) error {
 		if *baseline && *status == store.AssetWIP {
 			return errors.New("--baseline（申请标为已在用）不能和 --status wip 一起用")
 		}
-		if fs.NArg() >= 1 && assetpush.IsAssetJSON(fs.Arg(0)) {
-			return pushByID(ctx, assetpush.IDOptions{Paths: fs.Args(), Previews: previews, Batch: *batch, Categories: *categories, OnlyCat: *category, OnlyID: *id, SkipInvalid: *skipInvalid,
+		if *docs != "" && (fs.NArg() == 0 || len(previews) > 0) {
+			return errors.New("--docs 要给放着文档的目录（ks asset push <目录> --docs <命名空间>），不和 --previews 一起用")
+		}
+		if fs.NArg() >= 1 && (*docs != "" || assetpush.IsAssetJSON(fs.Arg(0))) {
+			return pushByID(ctx, assetpush.IDOptions{Paths: fs.Args(), Docs: *docs, Previews: previews, Batch: *batch, Categories: *categories, OnlyCat: *category, OnlyID: *id, SkipInvalid: *skipInvalid,
 				Status: *status, Branch: *branch, Commit: *commit, Project: *project, Requirement: *req, SessionKey: cliSession(*session)}, *baseline, *dryRun, *asJSON)
 		}
 		if fs.NArg() > 1 {

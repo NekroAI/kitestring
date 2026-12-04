@@ -27,7 +27,7 @@ const FormatHelp = `asset.json 的写法（ks asset push <asset.json 或目录>�
 {
   "id": "core:weapon.carbine",          必填：命名空间:名字。命名空间用小写字母、数字和 _ . -；名字用字母、数字和 _ . - /
   "category": "weapon",                 必填：类别
-  "file": "carbine.glb",                主文件（GLB、图片、SVG、音效 OGG / WAV 或字体 TTF / OTF / WOFF2），相对 asset.json；不写时取 variants 里默认变体的文件
+  "file": "carbine.glb",                主文件（GLB、图片、SVG、音效 OGG / WAV、字体 TTF / OTF / WOFF2 或文档 MD / TXT / PDF），相对 asset.json；不写时取 variants 里默认变体的文件
   "variants": {"default": {"files": {"model": "carbine.glb"}}, "desert": {"file": "carbine_desert.glb", "previews": ["previews/carbine@desert__front.png"]}},
                                         可选：具名变体。默认变体（default_variant，没写时是 default）就是素材本身；
                                         其余变体各是一条素材「core:weapon.carbine@desert」，有自己的版本和审核，网页上可并排比较。
@@ -99,7 +99,8 @@ type IDOptions struct {
 	Project     string
 	Requirement string
 	SessionKey  string
-	NoFFmpeg    bool // 不用本机 ffmpeg 解 OGG（测试用；默认有 ffmpeg 就用它测 OGG 的响度、峰值和波形）
+	Docs        string // R-586：--docs 的命名空间；不为空时 Paths 是文档目录，每篇文档一件素材（见 DocsHelp）
+	NoFFmpeg    bool   // 不用本机 ffmpeg 解 OGG（测试用；默认有 ffmpeg 就用它测 OGG 的响度、峰值和波形）
 }
 
 // Check 是一件素材的本地校验结果。
@@ -107,6 +108,7 @@ type Check struct {
 	ID       string   `json:"id"`
 	Source   string   `json:"source" doc:"来自哪个 asset.json"`
 	Category string   `json:"category,omitempty"`
+	Subtype  string   `json:"subtype,omitempty" doc:"细类（文档按第二级目录，R-586）"`
 	Kind     string   `json:"kind,omitempty"`
 	File     string   `json:"file,omitempty"`
 	Views    []string `json:"views,omitempty" doc:"预览图的机位"`
@@ -689,6 +691,9 @@ func matchID(filter, id string) bool {
 // BuildByID 读 asset.json（文件或目录），做推送前的本地校验，返回推送内容（只含合格的素材）和逐件报告。
 // 有错的素材：SkipInvalid 时跳过，否则调用方应不推送（报告照样给出）。读不了文件、JSON 无效时返回 error。
 func BuildByID(o IDOptions) (protocol.AssetPush, Report, error) {
+	if o.Docs != "" {
+		return buildDocs(o)
+	}
 	p := protocol.AssetPush{ByID: true, Status: o.Status, Project: o.Project, Requirement: o.Requirement, SessionKey: o.SessionKey, Branch: o.Branch, Commit: o.Commit}
 	rep := Report{Paths: o.Paths, Items: []Check{}}
 	if len(o.Paths) == 0 {
@@ -709,6 +714,9 @@ func BuildByID(o IDOptions) (protocol.AssetPush, Report, error) {
 			return p, rep, err
 		}
 		if len(found) == 0 {
+			if docs, _ := findDocs(path); len(docs) > 0 {
+				return p, rep, fmt.Errorf("%s 下面没有 asset.json；推文档目录（md、txt、pdf）要加 --docs <命名空间>，如 --docs lore", path)
+			}
 			return p, rep, fmt.Errorf("%s 下面没有 asset.json", path)
 		}
 		files = append(files, found...)
@@ -845,6 +853,11 @@ func BuildByID(o IDOptions) (protocol.AssetPush, Report, error) {
 				it.Audio, errs, warns = audioInfo(file, e.Audio, !o.NoFFmpeg)
 				c.Errors, c.Warnings, c.Audio = append(c.Errors, errs...), append(c.Warnings, warns...), AudioText(it.Audio)
 			case "":
+				if IsDocFile(file) { // 文档（R-586）也可单独写 asset.json，改类别、细类、中文名
+					it.Kind = protocol.AssetDoc
+					checkDocFile(file, c)
+					break
+				}
 				c.Errors = append(c.Errors, "文件类型不支持："+filepath.Base(file)+unsupportedType)
 			}
 			c.Kind = it.Kind
@@ -1061,6 +1074,9 @@ func BuildByID(o IDOptions) (protocol.AssetPush, Report, error) {
 		if len(c.Errors) > 0 && it.Parent == "" {
 			badMain[it.Key] = true
 		}
+		if it.Kind == protocol.AssetDoc {
+			c.Subtype = metaSubtypeOf(it.Meta)
+		}
 		c.Hints = hintsOf(*c)
 		rep.Items = append(rep.Items, *c)
 		if len(c.Errors) == 0 {
@@ -1230,6 +1246,9 @@ func ReportText(rep Report) string {
 		if c.Category != "" {
 			parts = append(parts, c.Category)
 		}
+		if c.Subtype != "" {
+			parts = append(parts, "细类 "+c.Subtype)
+		}
 		if k := kindLabel(c.Kind, c.File); k != "" {
 			parts = append(parts, k)
 		}
@@ -1270,4 +1289,13 @@ func level(c Check) int {
 		return 1
 	}
 	return 0
+}
+
+// metaSubtypeOf 取项目字段里的细类（asset.json 的 subtype）。
+func metaSubtypeOf(meta json.RawMessage) string {
+	var m struct {
+		Subtype string `json:"subtype"`
+	}
+	_ = json.Unmarshal(meta, &m)
+	return m.Subtype
 }

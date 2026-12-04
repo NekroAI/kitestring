@@ -21,8 +21,8 @@ func TestBuildAudio(t *testing.T) {
 	     "audio": {"loudness_lufs": -14.5, "peak_dbfs": -0.8},
 	     "previews": ["hit__cover.png"]},
 	    {"id": "broken", "category": "ui", "file": "broken.wav"},
-	    {"id": "readme", "category": "ui", "file": "notes.txt"}
-	  ]}`, "hit__cover.png", "notes.txt")
+	    {"id": "readme", "category": "ui", "file": "notes.docx"}
+	  ]}`, "hit__cover.png", "notes.docx")
 	put := func(name string, b []byte) {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
 			t.Fatal(err)

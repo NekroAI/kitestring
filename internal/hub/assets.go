@@ -79,8 +79,23 @@ func checkAssetFile(path, mime string) error {
 	case mime == assetfmt.MimeSVG:
 		_, err := assetfmt.SVGFile(path)
 		return err
+	case assetfmt.IsDocMime(mime): // 文档（R-586）：PDF 查文件头与结尾，文本查不含二进制内容
+		return assetfmt.Doc(path, mime)
 	}
 	return nil
+}
+
+// docFileOK：已存的附件按文件名 name 能不能当文档（R-586）——内容同 sha256 的附件被复用时，原来记的类型可能不是文档类型。
+func (h *Hub) docFileOK(name, fileID string) error {
+	b, err := os.ReadFile(h.readPath(fileID))
+	if err != nil {
+		return err
+	}
+	m := assetfmt.DocMime(name, b[:min(len(b), 512)])
+	if m == "" {
+		return errors.New("不是文档")
+	}
+	return assetfmt.DocBytes(b, m)
 }
 
 // isAssetImage：独立的图的主文件——能直接显示的图片，或 SVG（R-387，网页上只用 <img> 加载）。
@@ -120,6 +135,8 @@ func (h *Hub) handleAssetFile(w http.ResponseWriter, r *http.Request) {
 			return fmt.Sprintf("音效不能超过 %d MB（按设置里的其他文件上限）", maxFile>>20)
 		case assetfmt.IsFontMime(mime):
 			return fmt.Sprintf("字体不能超过 %d MB（按设置里的其他文件上限）", maxFile>>20)
+		case assetfmt.IsDocMime(mime):
+			return fmt.Sprintf("文档不能超过 %d MB（按设置里的其他文件上限）", maxFile>>20)
 		}
 		return fmt.Sprintf("图片不能超过 %d MB（可在设置里调整）", maxImage>>20)
 	}
@@ -140,14 +157,17 @@ func (h *Hub) handleAssetFile(w http.ResponseWriter, r *http.Request) {
 	head = head[:n]
 	typ := assetFileMime(head)
 	if typ == "" {
-		writeErr(w, http.StatusBadRequest, "资源库只收 GLB 模型、图片（PNG、JPEG、WebP、GIF、SVG）、音效（OGG、WAV）和字体（TTF、OTF、WOFF2）："+filepath.Base(hdr.Filename))
+		typ = assetfmt.DocMime(hdr.Filename, head) // 文档（R-586）：PDF 看文件头，Markdown / 纯文本按扩展名再查是文字
+	}
+	if typ == "" {
+		writeErr(w, http.StatusBadRequest, "资源库只收 GLB 模型、图片（PNG、JPEG、WebP、GIF、SVG）、音效（OGG、WAV）、字体（TTF、OTF、WOFF2）和文档（MD、TXT、PDF）："+filepath.Base(hdr.Filename))
 		return
 	}
 	limit := maxImage
 	switch {
 	case typ == glbMime:
 		limit = maxGLB
-	case audiometa.IsAudioMime(typ), assetfmt.IsFontMime(typ):
+	case audiometa.IsAudioMime(typ), assetfmt.IsFontMime(typ), assetfmt.IsDocMime(typ):
 		limit = maxFile
 	}
 	tmp, err := os.CreateTemp(h.filesDir, "upload-*")
@@ -230,7 +250,7 @@ type assetListIn struct {
 	Batch      string `query:"batch"`
 	Category   string `query:"category"`
 	Status     string `query:"status" enum:"wip,pending,approved,rework,"`
-	Kind       string `query:"kind" enum:"part,image,audio,font,"`
+	Kind       string `query:"kind" enum:"part,image,audio,font,doc,"`
 	Q          string `query:"q" doc:"R-400：关键字，按素材 id 和中文名找（不分大小写）"`
 	ID         string `query:"id" doc:"R-376：素材 id（如 core:weapon.carbine）或编号 A-x；末尾带 * 按前缀查（如 core:weapon.*）"`
 	SessionKey string `query:"session_key" doc:"Agent 用：不写 project 时列会话所在项目"`
@@ -504,7 +524,7 @@ func (h *Hub) pushAssets(ctx context.Context, p protocol.AssetPush) (protocol.As
 			}
 			if it.Parent != "" {
 				// 变体（R-380）：key 是「素材 id@变体名」，按素材 id 校验
-			} else if msg := protocol.CheckAssetID(it.Key); msg != "" {
+			} else if msg := protocol.CheckKindID(it.Kind, it.Key); msg != "" {
 				return res, fmt.Errorf("素材 id %s %s", it.Key, msg)
 			}
 			if strings.TrimSpace(it.Category) == "" {
@@ -548,8 +568,16 @@ func (h *Hub) pushAssets(ctx context.Context, p protocol.AssetPush) (protocol.As
 			if !assetfmt.IsFontMime(f.Mime) {
 				return res, fmt.Errorf("字体 %s 的主文件要是 TTF、OTF 或 WOFF2：%s", it.Key, f.Name)
 			}
+		case protocol.AssetDoc:
+			if !p.ByID {
+				return res, fmt.Errorf("文档 %s 只能按素材 id 推送（ks asset push --docs）", it.Key)
+			}
+			// 推送前按 sha256 去重时可能复用了内容相同的别的附件（类型记成别的），按推送的文件名再认一次
+			if !assetfmt.IsDocMime(f.Mime) && h.docFileOK(it.File.Name, f.ID) != nil {
+				return res, fmt.Errorf("文档 %s 的主文件要是 Markdown、纯文本或 PDF：%s", it.Key, f.Name)
+			}
 		default:
-			return res, fmt.Errorf("素材 %s 的类型只能是 part（GLB 零件）、image（独立的图）、audio（音效）或 font（字体）", it.Key)
+			return res, fmt.Errorf("素材 %s 的类型只能是 part（GLB 零件）、image（独立的图）、audio（音效）、font（字体）或 doc（文档）", it.Key)
 		}
 		if it.Kind != protocol.AssetAudio {
 			it.Audio = nil
