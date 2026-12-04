@@ -701,11 +701,16 @@ func (h *Hub) addSessionMember(ctx context.Context, c *discussCtx, x store.Sessi
 	if m, ok := c.sessionMember(x.Key); ok {
 		return m, nil
 	}
-	fallback := x.Tool
-	if x.Role != "" {
-		fallback = x.Role
+	// @ 名：主调度、主助理（每项目唯一）用身份名，外人一看就懂；其余用会话名，没有时用身份名或工具名
+	fallback := atNameFrom(x.Tool, "session")
+	if n := roles.Name(x.Role); n != "" {
+		fallback = n
 	}
-	name := uniqueName(atNameFrom(x.DisplayName(), atNameFrom(fallback, "session")), c.taken(""))
+	name := fallback
+	if !roles.Unique(x.Role) {
+		name = atNameFrom(x.Name, fallback)
+	}
+	name = uniqueName(name, c.taken(""))
 	m, err := h.store.AddDiscussMember(ctx, store.DiscussMember{DiscussionID: c.d.ID, Kind: store.MemberSession, SessionKey: x.Key, Name: name, Model: x.Model})
 	if err != nil {
 		return m, err

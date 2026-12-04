@@ -9,6 +9,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
@@ -97,6 +98,10 @@ func (h *Hub) resolveSessionRef(ctx context.Context, projectID, ref string) (str
 	if x, err := h.store.GetSession(ctx, ref); err == nil {
 		return x.Key, nil
 	}
+	role, _ := roles.Resolve(ref) // 也认身份名和别称：主调度、主助理、PM……
+	if role == "" {
+		role = ref
+	}
 	peers, _ := h.store.SpacePeerProjectIDs(ctx, projectID)
 	if len(peers) == 0 {
 		peers = []string{projectID}
@@ -110,7 +115,7 @@ func (h *Hub) resolveSessionRef(ctx context.Context, projectID, ref string) (str
 			if !seatHolder(x) {
 				continue
 			}
-			if strings.EqualFold(x.Name, ref) || strings.EqualFold(x.Title, ref) || x.Role == ref {
+			if strings.EqualFold(x.Name, ref) || strings.EqualFold(x.Title, ref) || x.Role == role {
 				return x.Key, nil
 			}
 		}
