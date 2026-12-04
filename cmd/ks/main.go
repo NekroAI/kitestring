@@ -148,7 +148,11 @@ func main() {
 	case "uninstall":
 		err = runInstall(args, true)
 	case "hook":
-		os.Exit(hookcli.Run(args, os.Stdin, os.Stdout))
+		if len(args) > 0 && isInboundHookSubcmd(args[0]) {
+			err = runHook(args)
+		} else {
+			os.Exit(hookcli.Run(args, os.Stdin, os.Stdout))
+		}
 	case "mcp":
 		err = mcpserver.Run(signalContext(), mcpClient(args))
 	case "req":

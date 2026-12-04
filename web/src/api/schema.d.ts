@@ -7258,8 +7258,10 @@ export interface components {
             types: components["schemas"]["HookEventType"][] | null;
             /** Format: date-time */
             updated_at: string;
-            /** @description 完整的事件接收地址（批准后生成） */
+            /** @description 事件接收地址（批准后生成；已配对外访问地址时为完整地址，未配时为相对路径 /in/<token>） */
             url?: string;
+            /** @description url 是否含对外访问地址前缀；为 false 且 url 非空时表示尚未在设置中配置对外地址，仅返回相对路径 */
+            url_complete: boolean;
             /** @description 当前正在等待此接收地址事件的会话 */
             waiting: components["schemas"]["HookWaiter"][] | null;
         };

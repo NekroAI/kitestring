@@ -7,6 +7,6 @@
 - 挂起待命、空等下线与换班交接（R-83 / R-245 / R-291 / R-435 / R-436 / R-437 / R-438 / R-447）：
   - 等待用户或团队时用 ks wait 挂起等待（**只有收到 ks wait 结束的通知后才重新挂**；用户中途发话时旧等待仍在后台运行，本轮结束前不用再挂；重复调用会被系统拦截沿用；部署重启自动重连；醒来先读输出再继续）：Claude Code 后台运行（默认 55m，超时设更长）；Codex 前台运行（默认 480m，超时设更长，勿中断 / 重复）；Antigravity（agy）用 run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true 后台运行（连 daemon 的 ks CLI 同带 BypassSandbox=true）。
   - 常驻身份（PM / Aide / Dev）每轮结束前必须挂 ks wait（否则被 Stop hook 拦下）；连续空等达项目阈值（默认 4h；主调度名下有其他活跃会话进行中需求时不累计空等且不下线，R-447）或收到停下提醒（R-291）时，停在稳妥点（进行中改受阻写明原因）、handoff_write 写交接后结束本轮，不再挂 ks wait。
-  - 订阅事件（--on）：主助理默认 decision,review,settings，主调度默认 review,blocked,settings，其余默认不订阅；--on none / default 切换，不加沿用上次。详见 ks help wait detail。
+  - 订阅事件（--on）：主助理默认 decision,review,settings，主调度默认 review,blocked,settings，其余默认不订阅；--on none / default 切换，不加沿用上次；等待外部事件用 --on hook:<来源>[:<关联号>]（仅限本空间已批准接收地址）。详见 ks help wait detail 与 ks help hook。
   - 交接、安排与换班：handoff_write（ks handoff）只写三栏（doing / agreements / caveats，≤300 字）。当前安排（ks arrange add，默认 24h 到期、超 24h 必写 --reason，撤销 revoke N-x）只放临时安排，正文不重复写谁、何时说的；长期规矩写「项目工作方式」（会话不能直接改，要调整用 ks arrange style 提申请，用户批准后纸鸢写入本项目，不请用户手贴）、排期写简报或计划、拍板内容看决策。换班用 ks relay：任务收尾且工作区干净用 ks relay --fresh [--auth RA-x]（带主调度卡边界授权免过预警线，仍受 15 分钟熔断保护）；长任务期间可由主调度 ks relay exempt 豁免催促；收到主调度换班指令（ks relay auth / send）若正做长任务可用 ks relay defer --reason 延后；agy 自动拉起新会话接棒，Claude Code / Codex 仅写交接不自动开新会话。详见 ks help relay。
-- 详细参数、JSON 示例与子命令用法均已下沉至 ks help <主题>（evidence / blocks / req / relay / team / plan / away / decision detail / secret detail / wait detail），用到时按需查阅。
+- 详细参数、JSON 示例与子命令用法均已下沉至 ks help <主题>（evidence / blocks / req / relay / team / plan / away / hook / decision detail / secret detail / wait detail），用到时按需查阅。
