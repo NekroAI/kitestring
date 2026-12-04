@@ -13,7 +13,7 @@ import { Sheet, type CtxItem } from '../ui/contextMenu'
 import { assignPickerTarget, closeAssignPicker, openAssignPicker, subscribeAssignPicker } from '../lib/assignPicker'
 import { assignOrder, crossProject as crossProjectOf, readyOrder, sameProject, type AssignKey } from '../lib/assignOrder'
 import { useActions } from './actions'
-import { sessionTitle } from './SessionCard'
+import { sessionNow, sessionTitle } from './SessionCard'
 
 // 把需求交给某个会话开工（D-14）。选会话时按“能不能马上接手”分三组：
 // 待命中的会立刻开工；其它活跃会话在你下次和它对话（或它进入待命）时收到；你收起的会话要你回终端唤醒。
@@ -81,8 +81,10 @@ const live = (s: Session) => s.state !== 'ended' && s.state !== 'lost'
 const keyOf = (s: Session): AssignKey => ({ project_id: s.project_id, role: s.role, group: targetGroup(s), heavy: heavy(s), last_active_at: s.last_active_at })
 
 export function assignCandidates(sessions: Session[], projectId?: string | null): Session[] {
-  return sessions.filter(live).sort((a, b) => assignOrder(keyOf(a), keyOf(b), projectId))
+  return assignSort(sessions.filter(live), projectId)
 }
+// assignSort：按指派列表的顺序排（不筛选）；讨论参与者的会话选择器也用这个顺序（R-578）
+export const assignSort = (list: Session[], projectId?: string | null) => [...list].sort((a, b) => assignOrder(keyOf(a), keyOf(b), projectId))
 
 // defaultTarget：新建需求时默认交给谁——同项目里待命的会话，其次一小时内活跃过的；收起的不算。
 // 按能不能马上接手挑（readyOrder），不按列表里身份的先后：主助理排在列表第一，但不该默认把活交给它。
@@ -99,12 +101,21 @@ export const crossProject = (projectId: string | null | undefined, s: Session) =
 // 送达时机看每行的图标（闪电 = 立即开始）和右侧状态；没有项目时仍按送达时机分组。
 export function targetItems(sessions: Session[], projectId: string | null | undefined, onPick: (s: Session) => void, opts: { exclude?: string; checked?: string } = {}): MenuItem[] {
   const list = assignCandidates(sessions, projectId).filter((s) => s.key !== opts.exclude)
+  return sessionItems(list, projectId, onPick, { checked: (s) => opts.checked === s.key, limit: projectId ? 15 : 10 })
+}
+
+// sessionItems：会话选择器的条目（R-578 从 targetItems 抽出）：指派、负责会话、转交决策用下拉菜单，讨论参与者用 ItemList 就地展开，
+// 行的样式和信息一致。list 已筛好、排好序；分组同 targetItems。
+// doing：第二行写此刻在做的事 · 工具 · 设备（讨论选人时同一项目，项目名不用重复写）；不写时第二行是项目 · 设备。
+// limit：每组最多几条，0 表示不限。
+export function sessionItems(list: Session[], projectId: string | null | undefined, onPick: (s: Session) => void, opts: { checked?: (s: Session) => boolean; doing?: boolean; limit?: number } = {}): MenuItem[] {
+  const cut = (xs: Session[]) => (opts.limit ? xs.slice(0, opts.limit) : xs)
   const groups = projectId
     ? [
-        { label: t.assign.here, part: list.filter((s) => sameProject(s, projectId)).slice(0, 15) },
-        { label: t.assign.elsewhere, part: list.filter((s) => !sameProject(s, projectId)).slice(0, 15) },
+        { label: t.assign.here, part: cut(list.filter((s) => sameProject(s, projectId))) },
+        { label: t.assign.elsewhere, part: cut(list.filter((s) => !sameProject(s, projectId))) },
       ]
-    : (['now', 'later', 'stale'] as const).map((g) => ({ label: t.assign.group[g], part: list.filter((s) => targetGroup(s) === g).slice(0, 10) }))
+    : (['now', 'later', 'stale'] as const).map((g) => ({ label: t.assign.group[g], part: cut(list.filter((s) => targetGroup(s) === g)) }))
   const out: MenuItem[] = []
   for (const { label, part } of groups) {
     if (!part.length) continue
@@ -122,12 +133,12 @@ export function targetItems(sessions: Session[], projectId: string | null | unde
         ),
         hint: (
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate">{[s.project_name, s.device_name].filter(Boolean).join(t.common.sep)}</span>
+            <span className="truncate">{(opts.doing ? [sessionNow(s), t.tool[s.tool] ?? s.tool, s.device_name] : [s.project_name, s.device_name]).filter(Boolean).join(t.common.sep)}</span>
             <CtxMark s={s} />
           </span>
         ),
         icon: targetGroup(s) === 'now' ? <Zap className="text-accent" /> : <StatusDot state={displayState(s)} />,
-        checked: opts.checked === s.key,
+        checked: opts.checked?.(s),
         onSelect: () => onPick(s),
       })
   }

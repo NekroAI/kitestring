@@ -5,10 +5,12 @@ import { errMsg } from '../../api/client'
 import { discussOps, inviteText, useDiscussInvites, type Discussion, type Member } from '../../api/discuss'
 import { useSessions, useShare } from '../../api/queries'
 import { t } from '../../i18n'
-import { readState } from '../../lib/discuss'
+import { discussPickable, readState } from '../../lib/discuss'
 import { copyText, cx, relTime, useNow } from '../../lib/util'
 import { Button, Input, Textarea, Tip } from '../../ui/base'
-import { Modal, useConfirm } from '../../ui/overlay'
+import { ItemList, Modal, useConfirm } from '../../ui/overlay'
+import { assignSort, sessionItems } from '../assign'
+import { sessionTitle } from '../SessionCard'
 import { RefChip } from '../../ui/refmark'
 import { Avatar } from './avatar'
 import { nameOf, tagOf, type Viewer } from './chat'
@@ -111,8 +113,9 @@ function AddMember({ d }: { d: Discussion }) {
   const [open, setOpen] = useState(false)
   const [guest, setGuest] = useState('')
   const sessions = useSessions()
-  const inIt = new Set(d.members.map((m) => m.session_key).filter(Boolean))
-  const cands = (sessions.data?.sessions ?? []).filter((s) => s.project_id === d.project_id && !s.ended_at && s.state !== 'ended' && !inIt.has(s.key))
+  // 会话选择器同审批卡（R-578）：只列本项目在线、还没在讨论里的会话
+  const inIt = d.members.map((m) => m.session_key ?? '').filter(Boolean)
+  const cands = assignSort(discussPickable(sessions.data?.sessions ?? [], d.project_id, [], inIt), d.project_id)
   const add = async (body: { session_key?: string; guest?: string }, label: string) => {
     try {
       await discussOps.add(d.id, body)
@@ -129,19 +132,11 @@ function AddMember({ d }: { d: Discussion }) {
         {D.addMember}
       </Button>
       <Modal open={open} onClose={() => setOpen(false)} title={D.addMember}>
-        <div className="grid gap-5">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
           <div>
             <div className="mb-1.5 text-[13px] font-medium text-fg-2">{D.addSession}</div>
             {cands.length ? (
-              <div className="grid gap-1 rounded-xl border border-line p-1.5">
-                {cands.map((s) => (
-                  <button key={s.key} type="button" onClick={() => void add({ session_key: s.key }, s.title || s.key)} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13.5px] text-fg hover:bg-hover">
-                    <Avatar p={{ kind: 'session', name: s.title || '', tool: s.tool, model: s.model, color: 0 }} size={22} />
-                    <span className="min-w-0 flex-1 truncate">{`「${s.title || s.key}」`}</span>
-                    {s.role && <span className="shrink-0 text-xs text-fg-3">{t.role[s.role as keyof typeof t.role] ?? ''}</span>}
-                  </button>
-                ))}
-              </div>
+              <ItemList items={sessionItems(cands, d.project_id, (s) => void add({ session_key: s.key }, sessionTitle(s)), { doing: true })} />
             ) : (
               <p className="text-xs text-fg-3">{D.noSessionLeft}</p>
             )}

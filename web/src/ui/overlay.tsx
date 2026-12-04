@@ -764,6 +764,47 @@ function MenuItems({ items }: { items: MenuItem[] }) {
   )
 }
 
+// ItemList：把菜单条目就地排成常驻列表（R-578），和下拉菜单同一套条目与样式。讨论参与者这类要一直展开的会话选择器用它；
+// multi 时是多选：行首一个勾选框，点一行切换，checked 表示已选。
+export function ItemList({ items, multi, className }: { items: MenuItem[]; multi?: boolean; className?: string }) {
+  return (
+    <div role="group" className={cx('min-w-0 rounded-xl border border-line bg-surface p-1', className)}>
+      {items.map((it, i) =>
+        it.type === 'separator' ? (
+          <div key={i} className="my-1 h-px bg-line" />
+        ) : it.type === 'label' ? (
+          <div key={i} className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-fg-3">
+            {it.label}
+          </div>
+        ) : it.type === 'sub' ? null : (
+          <button
+            key={i}
+            type="button"
+            disabled={it.disabled}
+            role={multi ? 'checkbox' : undefined}
+            aria-checked={multi ? !!it.checked : undefined}
+            onClick={it.onSelect}
+            className={cx(itemCls, 'w-full text-left hover:bg-hover focus-visible:bg-hover disabled:opacity-40', it.danger ? 'text-danger' : 'text-fg')}
+          >
+            {multi && (
+              <span className={cx('flex size-4 shrink-0 items-center justify-center rounded-[4px] border', it.checked ? 'border-accent bg-accent text-bg' : 'border-line-strong')}>
+                {it.checked && <Check className="size-3" strokeWidth={3} />}
+              </span>
+            )}
+            {it.icon && <span className="flex size-4 shrink-0 items-center justify-center text-fg-3 [&_svg]:size-4">{it.icon}</span>}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{it.label}</span>
+              {it.hint && <span className="block truncate text-xs text-fg-3">{it.hint}</span>}
+            </span>
+            {it.trailing && <span className="flex shrink-0 items-center gap-1.5">{it.trailing}</span>}
+            {!multi && it.checked && <Check className="size-4 shrink-0 text-accent" />}
+          </button>
+        ),
+      )}
+    </div>
+  )
+}
+
 // open / onOpenChange：可选受控（R-539：跨项目确认框里点「重选会话」重新打开会话列表）
 export function Menu({ trigger, items, align = 'end', width, open, onOpenChange }: { trigger: ReactNode; items: MenuItem[]; align?: 'start' | 'end' | 'center'; width?: string; open?: boolean; onOpenChange?: (o: boolean) => void }) {
   return (
