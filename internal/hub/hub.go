@@ -275,6 +275,8 @@ type Hub struct {
 	dirtyTmr    *time.Timer
 	orphans     map[string]deviceOrphans            // deviceID → daemon 上报的残留进程 / 已脱离进程（R-209，只在内存里，daemon 连上就重报）
 	stops       map[string]chan protocol.StopResult // 停止请求 → 等 daemon 回结果
+	kills       map[string]chan protocol.KillResult // 远程结束会话请求（R-592）→ 等 daemon 回结果
+	killTimers  map[string]*time.Timer              // 写完交接后等待本轮 Stop 的兜底结束定时器（R-592）
 	gits        map[string]chan protocol.GitResult  // 合入 / 部署查询（R-245）→ 等 daemon 回结果
 	wakes       map[string]chan protocol.WakeResult // 唤醒空闲会话请求（R-470）→ 等 daemon 回结果
 	deploy      string                              // 正在运行的 ks 的构建提交（version.Commit；测试可改）
@@ -310,6 +312,8 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		dirty:       map[string]bool{},
 		orphans:     map[string]deviceOrphans{},
 		stops:       map[string]chan protocol.StopResult{},
+		kills:       map[string]chan protocol.KillResult{},
+		killTimers:  map[string]*time.Timer{},
 		gits:        map[string]chan protocol.GitResult{},
 		wakes:       map[string]chan protocol.WakeResult{},
 		deploy:      version.Commit,
@@ -660,6 +664,11 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	}
 	h.trackIdleWait(ctx, prev, next, ev) // 会话连续空等起点与用户激活恢复（R-272、R-436）
 	h.trackStopped(ctx, next, ev)        // 停下中的会话结束本轮、不再待命时记为已下线（R-291）
+	h.maybeKillAfterStop(ctx, next, ev)  // 预约「收尾后结束」的会话本轮结束后自动结束进程（R-592）
+	if next.State == store.StateEnded && next.KillAfterStop {
+		h.cancelKillTimer(key)
+		_ = h.store.SetKillAfterStop(ctx, key, false, false, false)
+	}
 	h.onSessionEnded(ctx, prev, next)    // 有身份的会话结束：只告知本项目其他在线会话（R-319）
 	if ev.Name == "Stop" && reply != "" {
 		if err := h.store.SetLastReply(ctx, key, reply, ev.Time); err != nil {
@@ -706,6 +715,10 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		// 后台任务不生成标题 / 摘要，不占模型额度（R-179）
 	case ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto:
 		h.clearIdle(ctx, key) // 你在终端给它发了消息：待命超时的开发恢复正常（R-229）
+		if next.KillAfterStop {
+			h.cancelKillTimer(key)
+			_ = h.store.SetKillAfterStop(ctx, key, false, false, false)
+		}
 		if next.DigestDone != "" {
 			_ = h.store.ClearDigest(ctx, key)
 		}
@@ -759,6 +772,7 @@ func (h *Hub) sessionChanged(key string) {
 				if x.Parked || x.State == store.StateParked || x.State == store.StateIdle || x.State == store.StateEnded || x.State == store.StateLost {
 					h.discuss.clearSessionKey(x.Key)
 				}
+				h.enrichSessionKillInfo(ctx, &x)
 				h.broker.publishSession(x)
 			} else {
 				h.broker.publish("sessions")

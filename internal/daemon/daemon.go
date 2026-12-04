@@ -89,6 +89,7 @@ type Daemon struct {
 	tools         toolsState             // 各会话的 Kitestring 工具版本（R-59）
 	tasks         taskState              // 后台 shell 与子代理线索（R-162）
 	orph          orphanState            // 残留进程 / 已脱离的后台进程（R-209）
+	killSess      killSessionHooks       // 测试注入：远程结束会话进程与关闭终端（R-592）
 	direct        chan protocol.Envelope // 不落盘、连着 Hub 时直接发的消息（残留进程列表、停止结果）
 	orphanKick    chan struct{}
 	usage         *usageScanner // token 用量（R-206）
@@ -278,7 +279,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}
@@ -385,6 +386,10 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 	case protocol.MsgStopProc:
 		if e.StopProc != nil {
 			go d.handleStop(*e.StopProc)
+		}
+	case protocol.MsgKillSession:
+		if e.KillSession != nil {
+			go d.handleKillSession(*e.KillSession)
 		}
 	case protocol.MsgGitCheck:
 		if e.GitCheck != nil {

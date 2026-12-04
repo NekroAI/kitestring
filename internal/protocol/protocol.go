@@ -214,6 +214,8 @@ const (
 	MsgOrphans     = "orphans"      // daemon → hub：本机会话结束后还在跑（或已脱离 Agent）的后台进程全集（覆盖式，R-209）
 	MsgStopProc    = "stop_proc"    // hub → daemon：停止其中一个（daemon 核对 pid + 启动时间后才发信号）
 	MsgStopResult  = "stop_result"  // daemon → hub：停止结果
+	MsgKillSession = "kill_session" // hub → daemon：核对 pid + 启动时间后结束会话的 Agent 进程，可选关闭所属终端（R-592）
+	MsgKillResult  = "kill_result"  // daemon → hub：结束会话进程结果（R-592）
 	MsgUsage       = "usage"        // daemon → hub：按分钟汇总的 token 用量与冷启动（只有数字，R-206）
 	MsgUsageAck    = "usage_ack"    // hub → daemon：已存下的用量批次（Ack 里是批次号）
 	MsgShells      = "shells"       // daemon → hub：后台命令的起止、结果与最后一行输出摘要（R-208，有变化的才发）
@@ -294,6 +296,8 @@ type Envelope struct {
 	Orphans     []OrphanProc      `json:"orphans,omitempty"`
 	StopProc    *StopProc         `json:"stop_proc,omitempty"`
 	StopResult  *StopResult       `json:"stop_result,omitempty"`
+	KillSession *KillSession      `json:"kill_session,omitempty"`
+	KillResult  *KillResult       `json:"kill_result,omitempty"`
 	GitCheck    *GitCheck         `json:"git_check,omitempty"`
 	GitResult   *GitResult        `json:"git_result,omitempty"`
 	WakeSession *WakeSession      `json:"wake_session,omitempty"`
@@ -435,6 +439,61 @@ type StopResult struct {
 	Signals int    `json:"signals,omitempty"`   // 发了信号的进程数
 }
 
+// KillSessionTarget 是要远程结束的一个会话终端实例（进程号@启动时间，R-592）。
+type KillSessionTarget struct {
+	Instance string `json:"instance"`
+	Pid      int    `json:"pid"`
+	Start    string `json:"start"`
+}
+
+// KillSession 是 Hub 转来的远程结束会话进程请求（R-592）。
+// Force 为假时请进程退出（SIGTERM），为真时强制结束（SIGKILL）；Windows 均为 TerminateProcess。
+// CloseTerminal 为真时，Agent 进程退出后按安全边界关闭所属终端（tmux 窗格或非 tmux 上一级交互 shell；Windows 忽略）。
+// KillBgTasks 为真时，连同这个会话开出、仍在跑的后台任务（不含 ks wait）一起结束（先请退出，几秒未退自动强制结束）。
+type KillSession struct {
+	ReqID         string              `json:"req_id"`
+	SessionKey    string              `json:"session_key"`
+	Tool          string              `json:"tool"`
+	Targets       []KillSessionTarget `json:"targets"`
+	Force         bool                `json:"force,omitempty"`
+	CloseTerminal bool                `json:"close_terminal,omitempty"`
+	KillBgTasks   bool                `json:"kill_bg_tasks,omitempty"`
+}
+
+// 终端关闭结果（R-592）。
+const (
+	TermClosed      = "closed"      // 已关闭对应 tmux 窗格或交互终端
+	TermKept        = "kept"        // 按安全边界保留终端（窗格/shell 内有其他进程，或上级不是交互 shell）
+	TermUnsupported = "unsupported" // 平台不支持关闭终端（如 Windows）
+)
+
+// KillTargetResult 是单个终端实例的结束结果（R-592）。
+type KillTargetResult struct {
+	Instance       string `json:"instance"`
+	Pid            int    `json:"pid"`
+	Result         string `json:"result"`
+	Signal         string `json:"signal,omitempty"`
+	Detail         string `json:"detail,omitempty"`
+	Terminal       string `json:"terminal,omitempty"`
+	TerminalDetail string `json:"terminal_detail,omitempty"`
+}
+
+// KillResult 是 daemon 对 KillSession 的汇总结果（R-592）。
+type KillResult struct {
+	ReqID          string             `json:"req_id"`
+	Result         string             `json:"result"`
+	Signal         string             `json:"signal,omitempty"`
+	Detail         string             `json:"detail,omitempty"`
+	Terminal       string             `json:"terminal,omitempty"`
+	TerminalDetail string             `json:"terminal_detail,omitempty"`
+	Targets        []KillTargetResult `json:"targets,omitempty"`
+	BgTotal        int                `json:"bg_total,omitempty"`
+	BgKilled       int                `json:"bg_killed,omitempty"`
+	BgRemain       int                `json:"bg_remain,omitempty"`
+	BgDetail       string             `json:"bg_detail,omitempty"`
+	Waited         int                `json:"waited_ms,omitempty"`
+}
+
 // SessionInstance 是 Hub 记着的一个未结束会话的终端实例（进程号@启动时间）。
 type SessionInstance struct {
 	Key          string `json:"key"`
@@ -442,10 +501,11 @@ type SessionInstance struct {
 	PrevInstance string `json:"prev_instance,omitempty"`
 }
 
-// Daemon 能力标识（随 MsgHello 上报，供 Hub 判断旧版 daemon 兼容性，R-470 / R-554）。
+// Daemon 能力标识（随 MsgHello 上报，供 Hub 判断旧版 daemon 兼容性，R-470 / R-554 / R-592）。
 const (
 	CapWakeSession = "wake_session"
 	CapDeviceRoute = "device_route"
+	CapKillSession = "kill_session"
 )
 
 // DeviceAccel 是设备向 Hub 上报的加速地址链路状态（R-554）。

@@ -161,3 +161,79 @@ func killProc(pid int, force bool) error {
 	}
 	return err
 }
+
+// supportsTerminalClose 表示当前平台支持远程结束会话后按安全边界关闭所属终端（macOS / Linux 支持，R-592）。
+const supportsTerminalClose = true
+
+// killTermShell 给交互式 shell 发 SIGHUP（交互式 zsh / bash 默认忽略 SIGTERM，SIGHUP 才会干净退出并关闭终端，R-592）。
+func killTermShell(pid int) error {
+	err := syscall.Kill(pid, syscall.SIGHUP)
+	if errors.Is(err, syscall.ESRCH) {
+		return errProcGone
+	}
+	return err
+}
+
+// readProcEnvVars 读取单个进程的指定环境变量（如 TMUX、TMUX_PANE，R-592）。
+// Linux 读 /proc/<pid>/environ；macOS 用 ps -E 取命令行后附带的环境变量（同一键出现多次取最后一次，避开命令行参数里的同名文本）。
+func readProcEnvVars(pid int, keys ...string) map[string]string {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[string]string{}
+	if len(want) == 0 || pid <= 1 {
+		return out
+	}
+	switch runtime.GOOS {
+	case "linux":
+		b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+		if err != nil {
+			return out
+		}
+		for _, kv := range bytes.Split(b, []byte{0}) {
+			k, v, ok := strings.Cut(string(kv), "=")
+			if ok && want[k] {
+				out[k] = v
+			}
+		}
+	default:
+		cmd := exec.Command("ps", "-E", "-ww", "-o", "command=", "-p", strconv.Itoa(pid))
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		b, err := cmd.Output()
+		if err != nil {
+			return out
+		}
+		for _, tok := range strings.Fields(string(b)) {
+			k, v, ok := strings.Cut(tok, "=")
+			if ok && want[k] {
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
+// tmuxPanePid 查询指定 tmux socket 和 pane 的根进程号（R-592）。
+func tmuxPanePid(socket, pane string) (int, bool) {
+	if socket == "" || !strings.HasPrefix(pane, "%") {
+		return 0, false
+	}
+	out, err := exec.Command("tmux", "-S", socket, "display-message", "-p", "-t", pane, "#{pane_pid}").Output()
+	if err != nil {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || pid <= 1 {
+		return 0, false
+	}
+	return pid, true
+}
+
+// tmuxKillPane 只关闭指定的一格 tmux pane，同窗口其他格和其他窗口不受影响（R-592）。
+func tmuxKillPane(socket, pane string) error {
+	if socket == "" || !strings.HasPrefix(pane, "%") {
+		return errors.New("无效的 tmux 窗格标识")
+	}
+	return exec.Command("tmux", "-S", socket, "kill-pane", "-t", pane).Run()
+}

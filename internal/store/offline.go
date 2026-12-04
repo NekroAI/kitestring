@@ -55,7 +55,7 @@ func (s *Store) SetOffline(ctx context.Context, key string, at *time.Time) (bool
 	if at != nil {
 		args[0] = ts(at.UTC())
 	} else {
-		q = `UPDATE sessions SET offline_at = '', stopped_at = '', idle_wait_since = '' WHERE key = ? AND (offline_at <> '' OR stopped_at <> '')`
+		q = `UPDATE sessions SET offline_at = '', stopped_at = '', idle_wait_since = '', kill_after_stop = 0, kill_close_terminal = 0, kill_bg_tasks = 0 WHERE key = ? AND (offline_at <> '' OR stopped_at <> '' OR kill_after_stop <> 0)`
 		args = []any{key}
 	}
 	res, err := s.db.ExecContext(ctx, q, args...)
@@ -141,6 +141,78 @@ func (s *Store) querySessions(ctx context.Context, q string, args ...any) ([]Ses
 			return nil, err
 		}
 		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// SetKillAfterStop 记下或清除「收尾后结束」待执行标记、是否同时关闭终端与是否同时结束后台任务（R-592）。
+func (s *Store) SetKillAfterStop(ctx context.Context, key string, enabled, closeTerminal, killBgTasks bool) error {
+	e, c, b := 0, 0, 0
+	if enabled {
+		e = 1
+		if closeTerminal {
+			c = 1
+		}
+		if killBgTasks {
+			b = 1
+		}
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET kill_after_stop = ?, kill_close_terminal = ?, kill_bg_tasks = ? WHERE key = ?`, e, c, b, key)
+	return err
+}
+
+// ClaimKillAfterStop 原子消费一次「收尾后结束」标记，防止重复触发（R-592）。
+func (s *Store) ClaimKillAfterStop(ctx context.Context, key string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET kill_after_stop = 0 WHERE key = ? AND kill_after_stop = 1`, key)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// MarkSessionEnded 远程结束会话进程成功后立即落库：标为已结束，清待命 / 多终端 / 保活 / 待结束标记；
+// 常驻身份（markOffline=true）同时记为已下线（R-592）。
+func (s *Store) MarkSessionEnded(ctx context.Context, key string, at time.Time, markOffline bool) error {
+	nowStr := ts(at.UTC())
+	if markOffline {
+		_, err := s.db.ExecContext(ctx, `UPDATE sessions SET
+			state = ?, state_detail = '', wait_kind = '', state_since = ?,
+			ended_at = CASE WHEN ended_at IS NULL OR ended_at = '' THEN ? ELSE ended_at END,
+			offline_at = CASE WHEN offline_at IS NULL OR offline_at = '' THEN ? ELSE offline_at END,
+			parked = 0, parked_until = '', prev_instance = '', subagents = 0, tasks = '[]',
+			keep_online_until = NULL, relay_exempt_until = NULL, relay_exempt_reason = '', relay_exempt_by = '',
+			kill_after_stop = 0, kill_close_terminal = 0, kill_bg_tasks = 0
+			WHERE key = ?`, StateEnded, nowStr, nowStr, nowStr, key)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET
+		state = ?, state_detail = '', wait_kind = '', state_since = ?,
+		ended_at = CASE WHEN ended_at IS NULL OR ended_at = '' THEN ? ELSE ended_at END,
+		parked = 0, parked_until = '', prev_instance = '', subagents = 0, tasks = '[]',
+		keep_online_until = NULL, relay_exempt_until = NULL, relay_exempt_reason = '', relay_exempt_by = '',
+		kill_after_stop = 0, kill_close_terminal = 0, kill_bg_tasks = 0
+		WHERE key = ?`, StateEnded, nowStr, nowStr, key)
+	return err
+}
+
+// ActiveInstanceSharing 统计每台设备上同一个非空 instance 关联的未结束会话数（不含后台占位），
+// 用来防误杀共享同一进程的多会话实例（R-592）。
+func (s *Store) ActiveInstanceSharing(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT device_id, instance, COUNT(*) FROM sessions
+		WHERE background = 0 AND state <> ? AND instance <> '' GROUP BY device_id, instance HAVING COUNT(*) > 1`, StateEnded)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var dev, inst string
+		var n int
+		if err := rows.Scan(&dev, &inst, &n); err != nil {
+			return nil, err
+		}
+		out[dev+"|"+inst] = n
 	}
 	return out, rows.Err()
 }

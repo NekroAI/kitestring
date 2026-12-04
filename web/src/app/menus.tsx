@@ -17,6 +17,8 @@ import { allStatuses, priorities, toFields, useSetStatus } from './requirements'
 import { ReqGlyph } from '../ui/refmark'
 import { sessionTitle } from './SessionCard'
 import { canHandoff, canKeepOnline, canRelayExempt, canStop, canWebFreshRelay, HandoffIcon, KEEP_ONLINE_PRESETS, keepOnlineActive, RELAY_EXEMPT_PRESETS, relayExemptActive, StopIcon, useRequestHandoff, useStopSession } from './compact'
+import { KillIcon, useKillSession } from './killSession'
+import { canShowKill, killDisabledReason } from '../lib/killSession'
 import { useScopedTo } from './scope'
 import { ALL, scopedPath } from '../lib/scope'
 
@@ -32,6 +34,7 @@ export function useSessionMenu() {
   const { markDone, keepOnline, relayExempt, freshRelayAuth } = useActions()
   const handoff = useRequestHandoff()
   const stop = useStopSession()
+  const kill = useKillSession()
   return (s: Session): CtxItem[] => {
     const reqs = s.requirements.filter((r) => r.status !== 'done' && r.status !== 'shelved')
     const canDone = s.state !== 'ended'
@@ -164,6 +167,23 @@ export function useSessionMenu() {
         : []),
       ...(canHandoff(s) ? [{ label: t.menu.handoff, hint: t.menu.handoffHint, icon: <HandoffIcon />, onSelect: () => void handoff(s) }] : []),
       ...(canStop(s) ? [{ label: t.stop.action, hint: t.stop.hint, icon: <StopIcon />, onSelect: () => void stop(s, sessionTitle(s)) }] : []),
+      ...(canShowKill(s)
+        ? (() => {
+            const disabledReason = killDisabledReason(s, t.kill)
+            return [
+              {
+                label: t.kill.action,
+                hint: disabledReason ?? t.kill.hint,
+                icon: <KillIcon />,
+                danger: !disabledReason,
+                disabled: !!disabledReason,
+                onSelect: () => {
+                  if (!disabledReason) kill(s)
+                },
+              },
+            ]
+          })()
+        : []),
       { type: 'separator' },
       ...(s.tool !== 'dsh'
         ? [

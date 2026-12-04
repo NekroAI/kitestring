@@ -11387,6 +11387,127 @@
         ],
         "type": "object"
       },
+      "KillSessionInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "close_terminal": {
+            "description": "true = 同时关闭所属终端（tmux 窗格或交互式终端；Windows 忽略）",
+            "type": "boolean"
+          },
+          "force": {
+            "description": "true = 强制结束（正常停止超时后用户二次确认）",
+            "type": "boolean"
+          },
+          "kill_bg_tasks": {
+            "description": "true = 同时结束这个会话开出、仍在跑的非 ks wait 后台任务（D-9947）",
+            "type": "boolean"
+          },
+          "mode": {
+            "description": "immediate 立即结束（默认）；graceful 收尾后结束（先送停下提醒，写完交接或结束本轮后自动结束）",
+            "enum": [
+              "",
+              "immediate",
+              "graceful"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "KillSessionOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "bg_detail": {
+            "type": "string"
+          },
+          "bg_killed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "bg_remain": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "bg_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "draining",
+              "exited",
+              "running",
+              "killed",
+              "failed",
+              "refused",
+              "gone"
+            ],
+            "type": "string"
+          },
+          "signal": {
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/KillTargetResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "terminal": {
+            "type": "string"
+          },
+          "terminal_detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "message"
+        ],
+        "type": "object"
+      },
+      "KillTargetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "pid": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "result": {
+            "type": "string"
+          },
+          "signal": {
+            "type": "string"
+          },
+          "terminal": {
+            "type": "string"
+          },
+          "terminal_detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance",
+          "pid",
+          "result"
+        ],
+        "type": "object"
+      },
       "LaneAgent": {
         "additionalProperties": false,
         "properties": {
@@ -17435,6 +17556,15 @@
           "key": {
             "type": "string"
           },
+          "kill_after_stop": {
+            "type": "boolean"
+          },
+          "kill_bg_tasks": {
+            "type": "boolean"
+          },
+          "kill_close_terminal": {
+            "type": "boolean"
+          },
           "last_active_at": {
             "format": "date-time",
             "type": "string"
@@ -17517,6 +17647,19 @@
             "format": "date-time",
             "type": "string"
           },
+          "remote_kill": {
+            "type": "boolean"
+          },
+          "remote_kill_bg_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "remote_kill_reason": {
+            "type": "string"
+          },
+          "remote_kill_terminal": {
+            "type": "boolean"
+          },
           "requirements": {
             "items": {
               "$ref": "#/components/schemas/RequirementRef"
@@ -17577,6 +17720,10 @@
               "array",
               "null"
             ]
+          },
+          "terminal_count": {
+            "format": "int64",
+            "type": "integer"
           },
           "ticks": {
             "items": {
@@ -17659,7 +17806,8 @@
           "ticks",
           "tasks",
           "requirements",
-          "pending_decisions"
+          "pending_decisions",
+          "remote_kill_terminal"
         ],
         "type": "object"
       },
@@ -33918,6 +34066,57 @@
           }
         },
         "summary": "设置、续期或取消会话锁定在线（R-421）",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/kill": {
+      "post": {
+        "operationId": "kill-session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillSessionInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KillSessionOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "远程结束会话进程（R-592）：支持收尾后结束或立即结束，并可选同时关闭终端与后台任务",
         "tags": [
           "sessions"
         ]
