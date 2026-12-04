@@ -86,10 +86,12 @@ func TestLaneLiveAndBackfillAgree(t *testing.T) {
 	ctx := context.Background()
 	base := time.Now().Add(-30 * time.Minute).Truncate(time.Minute)
 	evs := sample(base)
+	// 查询终点固定一次：三次查询各自取 time.Now() 会在整分钟交界差 1 分钟（R-406）。
+	to := time.Now().Add(time.Minute)
 
 	live, _ := openTemp(t)
 	applyLive(t, live, evs)
-	got, err := live.Lanes(ctx, base.Add(-time.Hour), time.Now().Add(time.Minute), false)
+	got, err := live.Lanes(ctx, base.Add(-time.Hour), to, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +139,7 @@ func TestLaneLiveAndBackfillAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { re.Close() })
-	back, err := re.Lanes(ctx, base.Add(-time.Hour), time.Now().Add(time.Minute), false)
+	back, err := re.Lanes(ctx, base.Add(-time.Hour), to, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +150,7 @@ func TestLaneLiveAndBackfillAgree(t *testing.T) {
 	// 只补一次：再打开不重复累加
 	re.Close()
 	re, _ = Open(p)
-	again, _ := re.Lanes(ctx, base.Add(-time.Hour), time.Now().Add(time.Minute), false)
+	again, _ := re.Lanes(ctx, base.Add(-time.Hour), to, false)
 	if !reflect.DeepEqual(again.Rows, got.Rows) {
 		t.Fatalf("再次打开后 = %+v", again.Rows)
 	}
