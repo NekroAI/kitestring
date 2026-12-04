@@ -26,6 +26,7 @@ import { Callout, sessionTitle } from './SessionCard'
 import { isStatusReq, StatusReqNote } from './statusReq'
 import { isWorkingStyleReq, WorkingStyleReqNote } from './workingStyleReq'
 import { isSecretReq, SecretRequestBody } from './secrets'
+import { DiscussRequestBody, isDiscussReq } from './discuss/ask'
 import { useAdvance, usePendingMap } from './verdict'
 import { GuestNoteBody } from './guestNote'
 import { useScope } from './scope'
@@ -381,6 +382,8 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
     if (!d || (d.status !== 'pending' && !sealed)) return <Gone top={top} />
     // 凭据申请（R-295）：填值、改授权后保存，或拒绝
     if (isSecretReq(d)) return <SecretRequestBody key={d.code} d={d} top={top} />
+    // 分享申请（R-556）：改标题、内容、参与会话、访客、有效期、讨论背景后批准，或拒绝
+    if (isDiscussReq(d)) return <DiscussRequestBody key={d.code} d={d} top={top} />
     // 挂了需求的决策（R-241）：打开这条需求，决策是时间线的最后一步，原地作答；改状态申请、限时请求照旧用决策卡
     if (d.requirement_code && !isStatusReq(d) && !d.request_kind) return <ReqView key={d.code} refId={d.requirement_code} top={top} focus={d.code} />
     return (

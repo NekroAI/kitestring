@@ -794,14 +794,16 @@ const decDerivedKeys: readonly (readonly string[])[] = [...commsOnlyKeys, ['deci
 // 主题 → 需要失效的查询前缀（全量需求 / 决策列表由增量同步器处理，避免整份重拉）。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
   sessions: [['sessions'], ['scopes']],
-  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes'], ['hooks']],
+  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes'], ['hooks'], ['discussions']],
   comms: [...commsOnlyKeys, ['scopes']],
   grants: [['grants'], ['morning']],
   morning: [['morning']],
   away: [['away'], ['morning'], ['grants']],
   requirements: [...reqDerivedKeys, ['plans'], ['morning'], ['session-turns'], ['shares'], ['activity'], ['scopes']],
   plans: [['plans'], ['shares'], ['activity']],
-  shares: [['shares']],
+  shares: [['shares'], ['discussions']],
+  // 访客讨论（R-556）：有人发言、参与者变化、暂停 / 恢复
+  discussions: [['discussions']],
   secrets: [['secrets']],
   devices: [['devices'], ['sessions']],
   projects: [['projects'], ['sessions'], ...reqDerivedKeys, ['plans'], ['morning'], ['session-turns'], ['activity'], ['scopes']],

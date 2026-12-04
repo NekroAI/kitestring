@@ -18,6 +18,7 @@ import SecretsPage from './pages/Secrets'
 import AssetsPage from './pages/Assets'
 import UsagePage from './pages/Usage'
 import MorePage from './pages/More'
+import DiscussPage from './pages/Discuss'
 
 function Splash() {
   return (
@@ -76,6 +77,8 @@ export default function App() {
             <Route path="settings" element={<ScopeSettings />} />
             {/* 手机底部导航的「更多」页（R-510）：入口只在手机布局 */}
             <Route path="more" element={<MorePage />} />
+            {/* 讨论（R-556）：侧栏 / 「更多」里的讨论 */}
+            <Route path="discuss/:id" element={<DiscussPage />} />
             <Route path="*" element={<ScopeHome />} />
           </Route>
         ))}

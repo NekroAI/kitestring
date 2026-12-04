@@ -18,6 +18,7 @@ import { AskItem, guestAsk, useStaying } from './asks'
 import { useWorkbench } from './inbox'
 import { useOpenAsk } from './nav'
 import { rememberProject, useScopedTo, useWriteTarget } from './scope'
+import { DiscussCard } from './discuss/shareCard'
 
 // 分享（R-281）：所有者这一侧的列表、详情、新建 / 编辑。访客页（/s/<token>）见第 3 段，访客留言见第 4 段。
 
@@ -31,7 +32,7 @@ export function dayText(iso?: string | null) {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
-const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+export const isoDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 
 function countParts(c: { plans: number; stages?: number; reqs: number; sessions: number; assets?: number }) {
   return [c.plans && t.share.plans(c.plans), c.stages && t.share.stages(c.stages), c.reqs && t.share.reqs(c.reqs), c.sessions && t.share.sessions(c.sessions), c.assets && t.share.assets(c.assets)].filter(Boolean) as string[]
@@ -392,7 +393,7 @@ function useShareOps() {
 }
 
 // ExpiryPicker：有效期（7 天 / 30 天 / 永久 / 自定义），下面一行写到期日或「撤回前一直有效」。
-function ExpiryPicker({ exp, date, onChange }: { exp: ExpiryChoice; date: string; onChange: (exp: ExpiryChoice, date: string) => void }) {
+export function ExpiryPicker({ exp, date, onChange }: { exp: ExpiryChoice; date: string; onChange: (exp: ExpiryChoice, date: string) => void }) {
   const at = expiryAt(exp, date)
   return (
     <div>
@@ -643,6 +644,8 @@ export function ShareDetail({ x }: { x: Share }) {
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-4">
+          {/* 讨论（R-556）：绑定这条分享的讨论和每位访客的邀请 */}
+          <DiscussCard shareId={x.id} />
           <Inbox x={x} />
           <Card className="p-4 sm:p-5">
             <h2 className="mb-1 text-xs font-semibold tracking-wide text-fg-3">{t.share.links}</h2>
@@ -692,7 +695,7 @@ function normRefs(tree: ShareTree, items: ShareItem[]): ShareItem[] {
 
 const closedReq = (s?: string) => s === 'done' || s === 'shelved'
 
-function TreePicker({ tree, items, onChange, preset }: { tree: ShareTree; items: ShareItem[]; onChange: (items: ShareItem[]) => void; preset?: string }) {
+export function TreePicker({ tree, items, onChange, preset }: { tree: ShareTree; items: ShareItem[]; onChange: (items: ShareItem[]) => void; preset?: string }) {
   const r = useMemo(() => resolve(tree, items), [tree, items])
   const [q, setQ] = useState('')
   const [showClosed, setShowClosed] = useState(false)
