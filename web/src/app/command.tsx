@@ -116,7 +116,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
         case 'go-link':
           return nav(sc.to('link'))
         case 'go-settings':
-          return nav('/settings?tab=harness')
+          return nav('/settings')
         case 'next':
         case 'prev':
           if (drawer) return emit('ks:req-step', a === 'next' ? 1 : -1)

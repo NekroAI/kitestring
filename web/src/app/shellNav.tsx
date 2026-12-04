@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import { ArrowLeftRight, BarChart3, Box, FolderCog, KeyRound, Layers, LayoutDashboard, ListTodo, Monitor, Settings2, Share2, Webhook } from 'lucide-react'
 import { t } from '../i18n'
 import type { Section } from '../lib/scope'
+import { isGlobalNavActive } from '../lib/settingsNav'
 import type { ScopeValue } from './scope'
 
 // 导航项（R-510）：侧栏、手机底部导航和「更多」页共用一份。
@@ -29,9 +30,9 @@ export function scopedNav(sc: ScopeValue): ScopedItem[] {
 export type GlobalKey = 'secrets' | 'devices' | 'settings'
 export type GlobalItem = { key: GlobalKey; to: string; label: string; icon: typeof Share2; keys?: string; active: (pathname: string, tab: string | null) => boolean }
 export const globalNav: GlobalItem[] = [
-  { key: 'secrets', to: '/secrets', label: t.nav.secrets, icon: KeyRound, active: (p) => p === '/secrets' },
-  { key: 'devices', to: '/settings?tab=devices', label: t.nav.devices, icon: Monitor, active: (p, tab) => p === '/settings' && (!tab || tab === 'devices') },
-  { key: 'settings', to: '/settings?tab=harness', label: t.nav.settings, icon: Settings2, keys: 'G S', active: (p, tab) => p === '/settings' && !!tab && tab !== 'devices' },
+  { key: 'secrets', to: '/secrets', label: t.nav.secrets, icon: KeyRound, active: (p, tab) => isGlobalNavActive('secrets', p, tab) },
+  { key: 'devices', to: '/settings?tab=devices', label: t.nav.devices, icon: Monitor, active: (p, tab) => isGlobalNavActive('devices', p, tab) },
+  { key: 'settings', to: '/settings', label: t.nav.settings, icon: Settings2, keys: 'G S', active: (p, tab) => isGlobalNavActive('settings', p, tab) },
 ]
 
 // 通讯旁的黄色数字（R-249，R-478）：长时间未送达、用户能处理的消息（常驻会话超过 30 分钟未收到）；只是排队的待送达不算。不进「待处理」，所以用黄色而不是朱砂
