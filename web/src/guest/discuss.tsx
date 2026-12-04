@@ -108,9 +108,9 @@ export default function GuestDiscuss({ token }: { token: string }) {
   useEffect(() => {
     if (atBottom && lastSeq && document.visibilityState === 'visible') saveSeen(token, lastSeq)
   }, [atBottom, lastSeq, token])
-  // 消息多了以后背景默认收起，只在第一次进来时展开
+  // 第一次进来时背景展开；读过、消息也多了以后默认收起（按打开页面时记下的读到位置判断）
   useEffect(() => {
-    if (feed.ready && feed.msgs.length > 6 && loadSeen(token)) setBgOpen(false)
+    if (feed.ready && feed.msgs.length > 6 && seenAtOpen.current) setBgOpen(false)
   }, [feed.ready]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (q.isPending) return <Loading />
