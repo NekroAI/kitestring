@@ -116,6 +116,8 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("/api/share/", guestMethodGuard(guestMux))
 	root.Handle("GET /api/share/{token}/files/{id}", http.HandlerFunc(h.handleGuestFile))
 	root.Handle("GET /api/share/{token}/stream", http.HandlerFunc(h.serveGuestStream))
+	// SSE 被反向代理缓冲时的长轮询（R-556）
+	root.Handle("GET /api/share/{token}/poll", http.HandlerFunc(h.serveGuestPoll))
 	root.Handle("POST /api/share/{token}/uploads", http.HandlerFunc(h.handleGuestUpload)) // 访客上传（R-365），只进待收队列
 	// 访客讨论（R-556）：访客页的附件；外部 AI 用 curl 访问 /s/<token>/… 的纯文本接口（只认访客令牌）
 	root.Handle("POST /api/share/{token}/discussion/files", http.HandlerFunc(h.handleGuestDiscussUpload))
@@ -132,6 +134,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("GET /api/device/ping", h.requireDevice(http.HandlerFunc(h.handleDevicePing)))
 	root.Handle("POST /api/device/context", h.requireDevice(http.HandlerFunc(h.handleDeviceContextSync)))
 	root.Handle("/api/stream", h.requireWeb(http.HandlerFunc(h.broker.serve)))
+	root.Handle("GET /api/stream/poll", h.requireWeb(http.HandlerFunc(h.broker.servePoll))) // SSE 被反向代理缓冲时的长轮询（R-556）
 	webUploader := func(*http.Request) string { return "user" }
 	devUploader := func(r *http.Request) string { d, _ := deviceFrom(r.Context()); return "device:" + d.ID }
 	root.Handle("POST /api/files", h.requireWeb(h.handleUpload(webUploader)))

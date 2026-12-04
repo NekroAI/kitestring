@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,11 +19,30 @@ import (
 // 每条消息带一个递增序号 rev。会话列表接口返回查询开始时的 rev，网页把列表请求在途期间收到的、
 // 序号更新的会话推送重新叠加上去，旧的列表结果不会盖掉新的推送。
 // 慢客户端的缓冲区满了丢消息时，记下“欠账”，缓过来后补发一次全量重拉，不会漏。
+//
+// 反向代理缓冲了 SSE、网页收不到 hello 时，网页改用长轮询（R-556，GET /api/stream/poll）：
+// broker 留着最近 ringSize 条消息（带 rev），长轮询按游标补发；游标早于留存范围或 Hub 重启过（boot 不同）就让网页全量重拉。
 type broker struct {
 	mu     sync.Mutex
 	rev    int64
 	subs   map[*sub]struct{}
 	guests map[*guestSub]struct{} // 分享访客的实时通道（R-281）：只收「有变化」的信号，不带数据
+	ring   [ringSize]pollEvent    // 最近的消息，按 rev % ringSize 存放
+	wake   chan struct{}          // 每来一条消息就关闭并换新，叫醒等待中的长轮询
+	boot   string                 // 本次启动的标识，Hub 重启后 rev 从头计，靠它识别旧游标
+}
+
+// ringSize：长轮询能补发的最近消息条数。
+const ringSize = 256
+
+// pollWaitMax：长轮询单次最长等待（秒）。外网反代链路实测 50 秒以内的请求不受影响。
+const pollWaitMax = 50
+
+// pollEvent 是长轮询返回的一条消息，event / data 与 SSE 里的同名字段一致。
+type pollEvent struct {
+	Rev   int64  `json:"rev"`
+	Event string `json:"event"`
+	Data  string `json:"data"`
 }
 
 // guestSub 是一个访客的实时连接：任何变化都只往 ch 里放一个信号（满了就是已有信号待处理，天然合并），
@@ -57,7 +77,14 @@ func (s *sub) settle(w http.ResponseWriter) {
 // allTopics 是全量重拉时让网页失效的全部数据类型；resync 标记让前端对增量列表（需求 / 决策）回退整份拉取（R-536）。
 const allTopics = "resync,sessions,requirements,decisions,projects,devices,plans,settings,lanes,shares,secrets"
 
-func newBroker() *broker { return &broker{subs: map[*sub]struct{}{}, guests: map[*guestSub]struct{}{}} }
+func newBroker() *broker {
+	return &broker{
+		subs:   map[*sub]struct{}{},
+		guests: map[*guestSub]struct{}{},
+		wake:   make(chan struct{}),
+		boot:   strconv.FormatInt(time.Now().UnixNano(), 36),
+	}
+}
 
 // Rev 返回当前序号（会话列表在查询前读取）。
 func (b *broker) Rev() int64 {
@@ -66,11 +93,16 @@ func (b *broker) Rev() int64 {
 	return b.rev
 }
 
-func (b *broker) send(msg func(rev int64) string) {
+// send 发出一条消息：data 按序号生成 SSE 的 data 行内容。
+func (b *broker) send(event string, data func(rev int64) string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rev++
-	m := msg(b.rev)
+	d := data(b.rev)
+	m := "event: " + event + "\ndata: " + d + "\n\n"
+	b.ring[b.rev%ringSize] = pollEvent{Rev: b.rev, Event: event, Data: d}
+	close(b.wake)
+	b.wake = make(chan struct{})
 	for s := range b.subs {
 		select {
 		case s.ch <- m:
@@ -113,17 +145,17 @@ func (b *broker) dropGuests(shareID, linkID string) {
 
 func (b *broker) publish(topics ...string) {
 	data, _ := json.Marshal(strings.Join(topics, ","))
-	b.send(func(int64) string { return fmt.Sprintf("event: changed\ndata: %s\n\n", data) })
+	b.send("changed", func(int64) string { return string(data) })
 }
 
 // publishSession 推送一个会话的最新完整数据。
 func (b *broker) publishSession(x store.Session) {
-	b.send(func(rev int64) string {
+	b.send("session", func(rev int64) string {
 		data, _ := json.Marshal(struct {
 			Rev     int64         `json:"rev"`
 			Session store.Session `json:"session"`
 		}{rev, x})
-		return fmt.Sprintf("event: session\ndata: %s\n\n", data)
+		return string(data)
 	})
 }
 
@@ -168,4 +200,89 @@ func (b *broker) serve(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		}
 	}
+}
+
+// since 返回 after 之后留存的全部消息；ok 为 false 表示游标对不上（早于留存范围或比当前还新），要全量重拉。调用方持锁。
+func (b *broker) since(after int64) (out []pollEvent, ok bool) {
+	if after > b.rev || after < 0 {
+		return nil, false
+	}
+	oldest := max(b.rev-ringSize+1, 1)
+	if after+1 < oldest {
+		return nil, false
+	}
+	for r := after + 1; r <= b.rev; r++ {
+		out = append(out, b.ring[r%ringSize])
+	}
+	return out, true
+}
+
+// pollOut 是长轮询的响应。Hello 为 true 表示握手（没带 after），网页按 SSE 的 hello 处理；
+// Now 是服务端时间（毫秒），网页据此对齐时钟，对应 SSE 的 hello / ping。
+type pollOut struct {
+	Hello  bool        `json:"hello,omitempty"`
+	Boot   string      `json:"boot"`
+	Rev    int64       `json:"rev"`
+	Now    int64       `json:"now"`
+	Events []pollEvent `json:"events"`
+}
+
+// servePoll 是 /api/stream 的长轮询版本（R-556），给 SSE 被反向代理缓冲的网页用：
+//   - 不带 after：握手，立即返回当前 rev 与 boot；
+//   - after=<rev>&boot=<boot>&wait=<秒>：返回 after 之后的全部消息；没有就等到有新消息或 wait 到时（上限 50 秒）；
+//     游标早于留存范围、boot 对不上（Hub 重启过）时返回一条全量重拉的 changed，与 SSE 的欠账补发同义。
+func (b *broker) servePoll(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	out := pollOut{Boot: b.boot, Events: []pollEvent{}}
+	if q.Get("after") == "" {
+		out.Hello = true
+		out.Rev = b.Rev()
+		writePoll(w, &out)
+		return
+	}
+	after, err := strconv.ParseInt(q.Get("after"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "after 须为整数")
+		return
+	}
+	wait, _ := strconv.Atoi(q.Get("wait"))
+	wait = min(max(wait, 0), pollWaitMax)
+	timer := time.NewTimer(time.Duration(wait) * time.Second)
+	defer timer.Stop()
+	for {
+		b.mu.Lock()
+		rev, wake := b.rev, b.wake
+		evs, ok := b.since(after)
+		b.mu.Unlock()
+		if !ok || q.Get("boot") != b.boot {
+			data, _ := json.Marshal(allTopics)
+			out.Rev = rev
+			out.Events = []pollEvent{{Rev: rev, Event: "changed", Data: string(data)}}
+			writePoll(w, &out)
+			return
+		}
+		if len(evs) > 0 || wait == 0 {
+			out.Rev = rev
+			if len(evs) > 0 {
+				out.Events = evs
+				out.Rev = evs[len(evs)-1].Rev
+			}
+			writePoll(w, &out)
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-timer.C:
+			wait = 0 // 到时：再看一眼，没有新消息就返回空列表
+		case <-wake:
+		}
+	}
+}
+
+func writePoll(w http.ResponseWriter, out *pollOut) {
+	out.Now = time.Now().UnixMilli()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(out)
 }

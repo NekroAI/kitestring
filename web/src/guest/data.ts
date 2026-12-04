@@ -4,6 +4,7 @@ import { ApiError, type Schemas } from '../api/client'
 import { normAssetDetail, normVersion } from '../api/queries'
 import { t } from '../i18n'
 import { accelPostForm } from '../lib/accel'
+import { LiveLink, LiveRefused, POLL_WAIT } from '../lib/live'
 
 // 访客页的数据（R-281 第 3 段）：只调 /api/share/<token>/…（免登录、只读），不用所有者的接口客户端，
 // 也不会触发所有者的「未登录跳登录页」。设了访问密码时，输对后服务端发一个只在这条链接路径下有效的 cookie。
@@ -114,55 +115,62 @@ export function useGuestSession(token: string, key: string) {
 
 // useGuestLive：访客的实时通道。内容有变化（changed）时重取这条链接下的数据（不重取访问信息，免得每次都记一次访问）；
 // 链接撤回、分享撤回或到期、改了密码（gone）时重取访问信息，页面随之换成被拒绝或输密码。断线自动重连。
+// 事件流被反向代理缓冲（3 秒收不到 hello）时改用 /poll 长轮询（R-556，lib/live.ts），访客页不提示。
 export function useGuestLive(token: string, enabled: boolean) {
   const qc = useQueryClient()
   const [live, setLive] = useState(true)
   useEffect(() => {
     if (!enabled) return
-    let es: EventSource | null = null
-    let timer: number | undefined
-    let stopped = false
     let ever = false
+    let cursor = { rev: 0, boot: '' }
     const refresh = () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'guest' && q.queryKey[1] === token && q.queryKey[2] !== 'meta' })
     const recheck = () => qc.invalidateQueries({ queryKey: gk.meta(token) })
-    const connect = () => {
-      if (stopped) return
-      es = new EventSource(`${base(token)}/stream`)
-      es.addEventListener('hello', () => {
+    const get = async (q: string, signal: AbortSignal) => {
+      const res = await fetch(`${base(token)}/poll${q}`, { signal, cache: 'no-store' })
+      if (!res.ok) throw res.status >= 400 && res.status < 500 ? new LiveRefused(String(res.status)) : new Error(String(res.status))
+      const r = (await res.json()) as { event: string; rev: number; boot: string }
+      cursor = { rev: r.rev, boot: r.boot }
+      return r
+    }
+    const link = new LiveLink({
+      sse: `${base(token)}/stream`,
+      events: ['changed', 'gone'],
+      handshake: async (signal) => {
+        await get('', signal)
+        return ''
+      },
+      poll: async (signal) => {
+        const r = await get(`?after=${cursor.rev}&boot=${encodeURIComponent(cursor.boot)}&wait=${POLL_WAIT}`, signal)
+        if (r.event === 'changed') return { events: [{ event: 'changed', data: '' }], delay: 2000 } // 与 SSE 一样最多 2 秒刷新一次
+        if (r.event === 'gone') return { events: [{ event: 'gone', data: '' }] }
+        return { events: [] }
+      },
+      onHello: () => {
         setLive(true)
         if (ever) void refresh() // 重连后补上断线期间的变化
         ever = true
-      })
-      es.addEventListener('changed', () => void refresh())
-      es.addEventListener('gone', () => {
-        stopped = true
-        es?.close()
-        void recheck()
-      })
-      es.onerror = () => {
-        setLive(false)
-        if (es && es.readyState === EventSource.CLOSED) {
-          // 服务端拒绝（链接失效、要重新输密码）时浏览器不会自己重连：先确认链接还能用，再重连
-          es = null
+      },
+      onEvent: (event) => {
+        if (event === 'changed') void refresh()
+        if (event === 'gone') {
+          link.stop()
           void recheck()
-          timer = window.setTimeout(connect, 3000)
         }
-      }
-    }
-    connect()
+      },
+      onDown: (refused) => {
+        setLive(false)
+        // 服务端拒绝（链接失效、要重新输密码）：先确认链接还能用，连接层 3 秒后重连
+        if (refused) void recheck()
+      },
+    })
+    link.start()
     const onWake = () => {
-      if (document.visibilityState === 'visible' && es?.readyState !== EventSource.OPEN) {
-        es?.close()
-        if (timer) window.clearTimeout(timer)
-        connect()
-      }
+      if (document.visibilityState === 'visible' && !link.open) link.reconnect()
     }
     document.addEventListener('visibilitychange', onWake)
     return () => {
-      stopped = true
-      if (timer) window.clearTimeout(timer)
+      link.stop()
       document.removeEventListener('visibilitychange', onWake)
-      es?.close()
     }
   }, [token, enabled, qc])
   return live

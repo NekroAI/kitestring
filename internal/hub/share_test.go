@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -452,7 +453,7 @@ func TestShareGuestBoundary(t *testing.T) {
 		e.do(g, m, base+"/overview", map[string]any{}, nil, 405)
 	}
 	// 访客 token 也不能读所有者接口
-	for _, p := range []string{"/api/shares", "/api/requirements", "/api/sessions", "/api/files/" + fIn.ID, "/api/stream", "/api/agent/requirements"} {
+	for _, p := range []string{"/api/shares", "/api/requirements", "/api/sessions", "/api/files/" + fIn.ID, "/api/stream", "/api/stream/poll", "/api/agent/requirements"} {
 		e.do(&http.Client{}, "GET", p, nil, nil, 401, "Authorization", "Bearer "+tok, "Cookie", "ks_session="+tok)
 	}
 }
@@ -513,6 +514,74 @@ func TestShareGuestStream(t *testing.T) {
 	r2.Body.Close()
 	if r2.StatusCode != http.StatusGone {
 		t.Fatalf("撤回后实时通道应拒绝：%d", r2.StatusCode)
+	}
+}
+
+// 访客的长轮询（R-556）：握手给出游标；之后有变化立即返回 changed，没有就等到变化、链接撤回（gone）或到时（timeout）。
+func TestShareGuestPoll(t *testing.T) {
+	e := newShareEnv(t)
+	v := e.createShare(map[string]any{"name": "长轮询", "links": []string{"小王"}, "items": []map[string]any{{"kind": "req", "ref": e.ra.Code, "auto": true}}})
+	l := linkByName(v, "小王")
+	poll := func(q string) (int, guestPollOut) {
+		t.Helper()
+		resp, err := http.Get(e.srv.URL + "/api/share/" + l.Token + "/poll" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out guestPollOut
+		if resp.StatusCode == 200 {
+			if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return resp.StatusCode, out
+	}
+	_, hello := poll("")
+	if hello.Event != "hello" || hello.Boot == "" || hello.Now <= 0 {
+		t.Fatalf("握手不对：%+v", hello)
+	}
+	cur := fmt.Sprintf("?after=%d&boot=%s", hello.Rev, hello.Boot)
+	// 等待中来了变化：立即返回 changed
+	got := make(chan guestPollOut, 1)
+	go func() { _, o := poll(cur + "&wait=10"); got <- o }()
+	time.Sleep(150 * time.Millisecond)
+	e.h.broker.publish("requirements")
+	var ch guestPollOut
+	select {
+	case ch = <-got:
+		if ch.Event != "changed" || ch.Rev <= hello.Rev {
+			t.Fatalf("应返回 changed 和新游标：%+v", ch)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("有变化时长轮询没返回")
+	}
+	// 旧游标（两次轮询之间有过变化）立即返回 changed；boot 不同也一样
+	if _, o := poll(cur + "&wait=10"); o.Event != "changed" {
+		t.Fatalf("旧游标应立即返回 changed：%+v", o)
+	}
+	if _, o := poll(fmt.Sprintf("?after=%d&boot=old&wait=10", ch.Rev)); o.Event != "changed" {
+		t.Fatalf("boot 不同应立即返回 changed：%+v", o)
+	}
+	// 一直没变化：到时返回 timeout
+	cur = fmt.Sprintf("?after=%d&boot=%s", ch.Rev, ch.Boot)
+	if _, o := poll(cur + "&wait=1"); o.Event != "timeout" || o.Rev != ch.Rev {
+		t.Fatalf("没有变化应到时返回 timeout：%+v", o)
+	}
+	// 等待中链接被撤回：返回 gone
+	go func() { _, o := poll(cur + "&wait=10"); got <- o }()
+	time.Sleep(150 * time.Millisecond)
+	e.do(e.owner, "PUT", "/api/shares/"+v.ID+"/links/"+l.ID, map[string]any{"revoked": true}, nil, 200)
+	select {
+	case o := <-got:
+		if o.Event != "gone" {
+			t.Fatalf("链接撤回应返回 gone：%+v", o)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("链接撤回时长轮询没返回")
+	}
+	if code, _ := poll(cur + "&wait=1"); code != http.StatusGone {
+		t.Fatalf("撤回后长轮询应拒绝：%d", code)
 	}
 }
 

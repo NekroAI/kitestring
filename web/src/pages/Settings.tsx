@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpCircle, Bell, BellRing, CheckCircle2, ChevronDown, ChevronRight, Cpu, ExternalLink, FileText, FolderGit2, Globe, HardDrive, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
-import { qk, useDevices, useProjects, usePush, useSettings } from '../api/queries'
+import { qk, useConnected, useDevices, useProjects, usePush, useSettings, useStreamBuffered } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelBoot, accelDownAt, useAccel } from '../lib/accel'
 import { deviceAccelEnabled, summarizeDeviceAccel } from '../lib/accelcore'
@@ -1401,7 +1401,29 @@ function Access() {
           </div>
         </Field>
         <AccelUrl />
+        <LiveStatus />
       </Card>
+    </div>
+  )
+}
+
+// 实时推送的连接诊断（R-556）：事件流被反向代理缓冲、已改用长轮询时在这里标明，界面别处不提示。
+function LiveStatus() {
+  const L = t.settings.account.live
+  const connected = useConnected()
+  const buffered = useStreamBuffered()
+  const text = !connected ? L.down : buffered ? L.buffered : L.on
+  const tone = !connected ? 'text-wait' : buffered ? 'text-fg-2' : 'text-run'
+  const dot = !connected ? 'bg-wait' : buffered ? 'bg-fg-3/50' : 'bg-run'
+  return (
+    <div className="mt-4" data-live-status={!connected ? 'down' : buffered ? 'poll' : 'sse'}>
+      <div className="mb-1.5 text-xs font-medium text-fg-2">
+        <Label hint={L.tip}>{L.label}</Label>
+      </div>
+      <div className={cx('flex items-center gap-1.5 text-xs', tone)}>
+        <span className={cx('size-1.5 shrink-0 rounded-full', dot)} />
+        <span>{text}</span>
+      </div>
     </div>
   )
 }
