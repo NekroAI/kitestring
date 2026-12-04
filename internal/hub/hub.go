@@ -254,9 +254,10 @@ const settingsKey = "hub_settings"
 type Hub struct {
 	store    *store.Store
 	log      *slog.Logger
-	broker   *broker
-	logins   *loginLimiter
-	guests   *loginLimiter // 分享访问密码的错误次数（R-281），和网页登录分开计
+	broker      *broker
+	logins      *loginLimiter
+	guests      *loginLimiter // 分享访问密码的错误次数（R-281），和网页登录分开计
+	hookLimiter *hookRateLimiter // 外部事件接收地址频率限制（R-507）
 	ai       aiGuard
 	filesDir string
 	files    filesState // 附件目录可用状态（R-353）
@@ -295,6 +296,7 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		broker:      newBroker(),
 		logins:      newLoginLimiter(),
 		guests:      newLoginLimiter(),
+		hookLimiter: newHookRateLimiter(),
 		conns:       map[string]*deviceConn{},
 		lostTmr:     map[string]*time.Timer{},
 		notified:    map[string]time.Time{},
@@ -494,7 +496,8 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.awayLoop(ctx)     // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
 	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查（R-367）
 	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
-	go h.relayWatch(ctx)   // 定向交接单超时自动失效兜底（R-426）
+	go h.relayWatch(ctx)        // 定向交接单超时自动失效兜底（R-426）
+	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）
 	srv := &http.Server{Addr: addr, Handler: h.slowRequests(h.Handler(web)), ReadHeaderTimeout: 10 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()

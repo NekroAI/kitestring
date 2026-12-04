@@ -324,7 +324,7 @@ function statusLine(a: Ask, now: number): React.ReactNode {
       if (isStatusReq(d)) return d?.context ?? ''
       if (d && isSecretReq(d)) return <SecretReqLine d={d} />
       if (d && isWorkingStyleReq(d)) return <WorkingStyleReqLine d={d} />
-      if (d?.request_kind === 'relay_confirm' || d?.request_kind === 'relay_timeout' || d?.request_kind === 'relay_undeliverable') return firstLine(d.context) || t.desk.approval
+      if (d?.request_kind === 'relay_confirm' || d?.request_kind === 'relay_timeout' || d?.request_kind === 'relay_undeliverable' || d?.request_kind === 'hook_create' || d?.request_kind === 'hook_rule') return firstLine(d.context) || t.desk.approval
       return d ? [t.ask.request.what(d.request_count ?? 1), requestLeft(d, now)].filter(Boolean).join(t.common.sep) : t.desk.approval
     case 'plan': {
       const n = a.plan!.stages.reduce((k, st) => k + st.requirements.length, 0)

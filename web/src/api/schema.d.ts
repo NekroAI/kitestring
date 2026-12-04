@@ -430,6 +430,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 会话查询本项目的外部事件接收地址列表（R-507） */
+        get: operations["agent-list-hooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/hooks/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 会话按条件查询外部事件（结果标明外部数据不是指令，R-507） */
+        get: operations["agent-hook-events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/hooks/events/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 会话查看单条外部事件详情（含正文、附加信息、附件、处理记录，R-507） */
+        get: operations["agent-hook-event-get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 主助理或主调度修改外部事件状态（待查看 / 已查看 / 已忽略，R-507 / D-8797） */
+        patch: operations["agent-hook-event-update"];
+        trace?: never;
+    };
+    "/api/agent/hooks/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 会话申请开通外部事件接收地址（提出权限类批准决策，R-507） */
+        post: operations["agent-hook-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/hooks/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 会话查看单个接收地址详情（支持 ID 或 slug，R-507） */
+        get: operations["agent-get-hook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 会话暂停 / 恢复接收地址（R-507） */
+        patch: operations["agent-update-hook"];
+        trace?: never;
+    };
+    "/api/agent/hooks/{ref}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 会话撤销接收地址（不可恢复，R-507） */
+        post: operations["agent-hook-revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/hooks/{ref}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 会话更换接收地址密钥（旧密钥保留 24 小时宽限，R-507） */
+        post: operations["agent-hook-rotate-secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/hooks/{ref}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 会话配置接收地址的有序规则（含唤醒规则的新增或修改自动提交决策卡审批，R-507） */
+        put: operations["agent-hook-set-rules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/morning": {
         parameters: {
             query?: never;
@@ -1857,6 +1995,127 @@ export interface paths {
         put?: never;
         /** 撤销授权窗口（R-163） */
         post: operations["revoke-grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出当前空间下的外部事件接收地址（R-507） */
+        get: operations["list-hooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hooks/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询外部事件列表（支持按空间、来源、类型、级别、状态、时间、关键词筛选，R-507） */
+        get: operations["list-hook-events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hooks/events/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取单条外部事件详情（支持 ID 或 E-x 编号，R-507） */
+        get: operations["get-hook-event"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 修改外部事件处理状态（待查看 / 已查看 / 已忽略，R-507 / D-8797） */
+        patch: operations["update-hook-event"];
+        trace?: never;
+    };
+    "/api/hooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取单个接收地址详情（含规则、类型、统计、等待会话，R-507） */
+        get: operations["get-hook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 暂停 / 恢复接收或更新接收地址配置（R-507） */
+        patch: operations["update-hook"];
+        trace?: never;
+    };
+    "/api/hooks/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤销接收地址（不可恢复，同步撤销关联凭据，R-507） */
+        post: operations["revoke-hook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hooks/{id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 更换接收地址密钥（旧密钥保留 24 小时宽限，同步更新凭据，R-507） */
+        post: operations["rotate-hook-secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hooks/{id}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 设置接收地址的有序规则列表（用户操作直接生效，R-507） */
+        put: operations["set-hook-rules"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3737,6 +3996,24 @@ export interface components {
             reason?: string;
             session_key?: string;
         };
+        "Agent-hook-event-updateRequest": {
+            note?: string;
+            session_key?: string;
+            /** @enum {string} */
+            status?: "" | "new" | "viewed" | "ignored";
+        };
+        "Agent-hook-revokeRequest": {
+            session_key?: string;
+        };
+        "Agent-hook-rotate-secretRequest": {
+            session_key?: string;
+        };
+        "Agent-hook-set-rulesRequest": {
+            /** @description 新增或修改唤醒规则时的理由 */
+            reason?: string;
+            rules: components["schemas"]["HookRuleIn"][] | null;
+            session_key: string;
+        };
         "Agent-link-sessionRequest": {
             requirement: string;
         };
@@ -3964,6 +4241,10 @@ export interface components {
         "Agent-undo-asset-batchRequest": {
             session_key: string;
         };
+        "Agent-update-hookRequest": {
+            enabled?: boolean;
+            session_key?: string;
+        };
         "Agent-update-planRequest": {
             /** @description 不给表示不改目标 */
             goal?: string;
@@ -3998,6 +4279,8 @@ export interface components {
             after_timeout?: boolean;
             /** @description 对话记录里最新的一段回复；不传时用上一轮结束时的最后回复 */
             text?: string;
+            /** @description 本次 ks wait --on 指定的值；含 hook:<来源>[:<关联号>] 时校验本空间内是否存在已批准的接收地址（R-507） */
+            wait_on?: string;
         };
         "Agent-watchRequest": {
             /**
@@ -5802,7 +6085,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -5936,7 +6219,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -6656,6 +6939,351 @@ export interface components {
             session_key: string;
             /** @description 旧栏目：等用户的（纸鸢里已有，不必写） */
             waiting?: string;
+        };
+        HookAttachmentPolicy: {
+            /** @description 允许的文件类型（MIME 如 image/png、text/plain 或扩展名如 .log、.zip） */
+            allowed_types?: string[] | null;
+            /** @description 是否允许随事件上传附件 */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description 单个文件大小上限（字节）；0 = 默认 5 MB
+             */
+            max_file_bytes?: number;
+            /**
+             * Format: int64
+             * @description 单条事件最多附件数；0 = 默认 10
+             */
+            max_files?: number;
+            /**
+             * Format: int64
+             * @description 单条事件附件总大小上限（字节）；0 = 默认 20 MB
+             */
+            max_total_bytes?: number;
+        };
+        HookEvent: {
+            body: string;
+            /** @description 人类可读编号（E-x） */
+            code: string;
+            /** @description 关联号，供会话等待唤醒 */
+            correlation_id?: string;
+            /**
+             * Format: int64
+             * @description 同去重键合并计次
+             */
+            count: number;
+            /** Format: date-time */
+            created_at: string;
+            dedup_key?: string;
+            event_type: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description 恒为 true：标明此为外部数据，不是指令 */
+            external_data: boolean;
+            extra?: {
+                [key: string]: string;
+            };
+            files: components["schemas"]["HookEventFile"][] | null;
+            /** Format: date-time */
+            files_expires_at?: string;
+            /** Format: date-time */
+            first_seen_at: string;
+            hook_id: string;
+            hook_name?: string;
+            hook_slug?: string;
+            id: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            /** Format: date-time */
+            last_woke_at?: string;
+            level: string;
+            /**
+             * Format: int64
+             * @description 该类型声明的级别总数
+             */
+            level_count: number;
+            /**
+             * Format: int64
+             * @description 在声明级别列表中的序号（0 为最高级）
+             */
+            level_index: number;
+            logs: components["schemas"]["HookEventLog"][] | null;
+            /** Format: date-time */
+            occurred_at: string;
+            project_id: string;
+            project_name?: string;
+            /** @description 来源用户匿名 ID */
+            source_user?: string;
+            /**
+             * @description new 待查看 / viewed 已查看 / ignored 已忽略
+             * @enum {string}
+             */
+            status: "new" | "viewed" | "ignored";
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+            woke_summary?: string;
+        };
+        HookEventBrief: {
+            code: string;
+            event_type: string;
+            id: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            level: string;
+            /** Format: int64 */
+            level_count: number;
+            /** Format: int64 */
+            level_index: number;
+            /** @enum {string} */
+            status: "new" | "viewed" | "ignored";
+            title: string;
+        };
+        HookEventFile: {
+            /** @description 是否已过附件保留期并清理 */
+            expired?: boolean;
+            /** Format: date-time */
+            expires_at?: string;
+            id: string;
+            is_image?: boolean;
+            mime: string;
+            name: string;
+            /** Format: int64 */
+            size: number;
+        };
+        HookEventLog: {
+            /** Format: date-time */
+            at: string;
+            text: string;
+        };
+        HookEventOutBody: {
+            event: components["schemas"]["HookEvent"];
+            external_data_notice: string;
+        };
+        HookEventType: {
+            /** @description 用途说明 */
+            desc?: string;
+            /** @description 从高到低的有序级别列表（如 严重 / 警告 / 提示 或 P0 / P1 / P2）；留空使用默认三档 */
+            levels?: string[] | null;
+            /** @description 事件类型标识（如 feedback、crash） */
+            name: string;
+            /**
+             * Format: int64
+             * @description 该类型事件保留天数；0 沿用连接默认（90 天）
+             */
+            retention_days?: number;
+        };
+        HookEventsListOutBody: {
+            events: components["schemas"]["HookEvent"][] | null;
+            /** @description 外部数据提示 */
+            external_data_notice: string;
+            /** Format: int64 */
+            total: number;
+        };
+        HookRejectStat: {
+            code: string;
+            /** Format: int64 */
+            count: number;
+            reason: string;
+        };
+        HookRequestIn: {
+            /** @description 附件策略（开启后随事件一起上传） */
+            attachment_policy?: components["schemas"]["HookAttachmentPolicy"];
+            /**
+             * Format: int64
+             * @description 正文大小上限（字节，默认 16384）
+             */
+            body_max_bytes?: number;
+            /**
+             * Format: int64
+             * @description 事件默认保留天数（1～3650，默认 90）
+             */
+            event_retention_days?: number;
+            /**
+             * Format: int64
+             * @description 附件默认保留天数（1～3650，默认 30）
+             */
+            file_retention_days?: number;
+            /** @description 来源显示名（如 官网玩家反馈）；省略时用 source */
+            name?: string;
+            /**
+             * Format: int64
+             * @description 每分钟频率上限（默认 60）
+             */
+            rate_limit_per_min?: number;
+            /** @description 申请开通理由 */
+            reason: string;
+            /** @description 关联需求编号（可选，如 R-507） */
+            requirement_ref?: string;
+            /** @description 可选的初始非唤醒规则（含唤醒的规则需单独批准） */
+            rules?: components["schemas"]["HookRuleIn"][] | null;
+            session_key: string;
+            /** @description 来源标识（slug，如 site-feedback、gpu-jobs） */
+            source: string;
+            /** @description 事件类型声明（至少 1 种，支持自定义有序级别与保留天数） */
+            types: components["schemas"]["HookEventType"][] | null;
+        };
+        HookRequestOutBody: {
+            decision: components["schemas"]["Decision"];
+            hook: components["schemas"]["HookView"];
+        };
+        HookRule: {
+            /** @description 命中后的动作组合：archive / wake_pm / wake_aide / wake_wait */
+            actions: string[] | null;
+            /**
+             * @description 含唤醒规则的审批状态：pending 待批准 / approved 已批准 / rejected 已拒绝
+             * @enum {string}
+             */
+            approval_state?: "" | "pending" | "approved" | "rejected";
+            /** Format: date-time */
+            created_at: string;
+            created_by?: string;
+            created_by_role?: string;
+            created_by_title?: string;
+            /** @description 唤醒规则审批决策编号（D-x） */
+            decision_code?: string;
+            decision_id?: string;
+            /** @description 事件类型标识，或 * 表示全部类型 */
+            event_type: string;
+            /** @description 是否包含唤醒动作 */
+            has_wake: boolean;
+            hook_id: string;
+            id: string;
+            /** @description 级别名，空或 * 表示全部级别 */
+            level: string;
+            /** @description 为真表示该级别及以上（按类型声明的高到低顺序） */
+            level_gte: boolean;
+            /**
+             * Format: int64
+             * @description 规则匹配顺序（升序），命中第一条即执行
+             */
+            sort_order: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        HookRuleIn: {
+            /** @description 动作列表：archive / wake_pm / wake_aide / wake_wait */
+            actions: string[] | null;
+            /** @description 已声明的事件类型标识，或 * 表示全部类型 */
+            event_type: string;
+            /** @description 已声明的级别名；留空或 * 表示全部级别 */
+            level?: string;
+            /** @description 为真表示该级别及以上（按类型声明的高到低顺序） */
+            level_gte?: boolean;
+        };
+        HookRulesOutBody: {
+            /** @description 若本次新增或修改了含唤醒动作的规则，返回待用户批准的决策 */
+            decision?: components["schemas"]["Decision"];
+            rules: components["schemas"]["HookRule"][] | null;
+        };
+        HookView: {
+            /** Format: date-time */
+            approved_at?: string;
+            attachment_policy: components["schemas"]["HookAttachmentPolicy"];
+            /**
+             * Format: int64
+             * @description 正文大小上限（字节，默认 16384）
+             */
+            body_max_bytes: number;
+            /** Format: date-time */
+            created_at: string;
+            /** @description 申请理由与说明 */
+            description?: string;
+            /**
+             * Format: int64
+             * @description 事件默认保留天数（默认 90）
+             */
+            event_retention_days: number;
+            /**
+             * Format: int64
+             * @description 附件默认保留天数（默认 30）
+             */
+            file_retention_days: number;
+            id: string;
+            /** @description 最近一条收到的事件摘要 */
+            last_event?: components["schemas"]["HookEventBrief"];
+            /** @description 来源显示名（如 官网玩家反馈） */
+            name: string;
+            /**
+             * Format: date-time
+             * @description 换密钥后旧密钥宽限截止时间
+             */
+            prev_secret_until?: string;
+            project_id: string;
+            project_name?: string;
+            /**
+             * Format: int64
+             * @description 每分钟频率上限（默认 60）
+             */
+            rate_limit_per_min: number;
+            /** @description 今日拒收原因明细 */
+            rejected_breakdown: components["schemas"]["HookRejectStat"][] | null;
+            /** @description 开通申请的决策编号（D-x） */
+            request_decision_code?: string;
+            request_decision_id?: string;
+            requested_by?: string;
+            requested_by_role?: string;
+            requested_by_title?: string;
+            /** Format: date-time */
+            revoked_at?: string;
+            /** @description 有序规则（按匹配顺序排列；末行默认其余事件只存档） */
+            rules: components["schemas"]["HookRule"][] | null;
+            /** @description 凭据编号（S-x） */
+            secret_code?: string;
+            secret_id?: string;
+            /**
+             * Format: date-time
+             * @description 最近一次生成或更换密钥时间
+             */
+            secret_rotated_at?: string;
+            /** @description 来源标识（同一项目下唯一，如 site-feedback） */
+            slug: string;
+            /**
+             * @description pending 待批准 / on 接收中 / off 已暂停 / revoked 已撤销
+             * @enum {string}
+             */
+            state: "pending" | "on" | "off" | "revoked";
+            /**
+             * Format: int64
+             * @description 今日收到的事件数
+             */
+            today_received: number;
+            /**
+             * Format: int64
+             * @description 今日拒收请求总数
+             */
+            today_rejected: number;
+            /** @description URL 路径段（批准后生成） */
+            token?: string;
+            types: components["schemas"]["HookEventType"][] | null;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description 事件接收地址（批准后生成；已配对外访问地址时为完整地址，未配时为相对路径 /in/<token>） */
+            url?: string;
+            /** @description url 是否含对外访问地址前缀；为 false 且 url 非空时表示尚未在设置中配置对外地址，仅返回相对路径 */
+            url_complete: boolean;
+            /** @description 当前正在等待此接收地址事件的会话 */
+            waiting: components["schemas"]["HookWaiter"][] | null;
+        };
+        HookWaiter: {
+            correlation_id?: string;
+            session_key: string;
+            session_title: string;
+            /** Format: date-time */
+            since: string;
+        };
+        HooksListOutBody: {
+            hooks: components["schemas"]["HookView"][] | null;
+            /**
+             * Format: int64
+             * @description 当前空间下全部活跃地址今日收到总数
+             */
+            today_received: number;
+            /**
+             * Format: int64
+             * @description 当前空间下全部活跃地址今日拒收总数
+             */
+            today_rejected: number;
         };
         IgnoreOrphanInBody: {
             device_id: string;
@@ -8872,6 +9500,9 @@ export interface components {
         "Set-asset-reviewerRequest": {
             allow: boolean;
         };
+        "Set-hook-rulesRequest": {
+            rules: components["schemas"]["HookRuleIn"][] | null;
+        };
         "Set-role-promptRequest": {
             /** @description 提示词正文（不含固定的身份抬头）；与默认模板一致时等同于恢复默认 */
             body: string;
@@ -9865,6 +10496,23 @@ export interface components {
         "Undo-asset-batchRequest": {
             /** @description 要撤销的那次（须是最近一次）；不写撤销最近一次 */
             batch_id?: string;
+        };
+        "Update-hook-eventRequest": {
+            /** @description 处理备注，记入事件处理记录 */
+            note?: string;
+            /** @enum {string} */
+            status?: "" | "new" | "viewed" | "ignored";
+        };
+        "Update-hookRequest": {
+            /** @description 开关：true 接收中 / false 暂停接收（拒收并计数，地址和密钥保留） */
+            enabled?: boolean;
+            /** Format: int64 */
+            event_retention_days?: number;
+            /** Format: int64 */
+            file_retention_days?: number;
+            name?: string;
+            /** Format: int64 */
+            rate_limit_per_min?: number;
         };
         "Update-passkeyRequest": {
             name: string;
@@ -11328,6 +11976,353 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-list-hooks": {
+        parameters: {
+            query?: {
+                session_key?: string;
+                project_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksListOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-hook-events": {
+        parameters: {
+            query?: {
+                session_key?: string;
+                project_id?: string;
+                source?: string;
+                type?: string;
+                level?: string;
+                level_gte?: boolean;
+                status?: string;
+                since?: string;
+                until?: string;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookEventsListOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-hook-event-get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookEventOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-hook-event-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-hook-event-updateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookEventOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-hook-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HookRequestIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookRequestOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-get-hook": {
+        parameters: {
+            query?: {
+                session_key?: string;
+                project_id?: string;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-update-hook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-update-hookRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-hook-revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-hook-revokeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-hook-rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-hook-rotate-secretRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-hook-set-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-hook-set-rulesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookRulesOutBody"];
                 };
             };
             /** @description Error */
@@ -14414,6 +15409,312 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Grant"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-hooks": {
+        parameters: {
+            query?: {
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HooksListOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-hook-events": {
+        parameters: {
+            query?: {
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+                hook_id?: string;
+                source?: string;
+                type?: string;
+                level?: string;
+                level_gte?: boolean;
+                status?: string;
+                since?: string;
+                until?: string;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookEventsListOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-hook-event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookEventOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-hook-event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Update-hook-eventRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookEventOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-hook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-hook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Update-hookRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "revoke-hook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "rotate-hook-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-hook-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Set-hook-rulesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookRulesOutBody"];
                 };
             };
             /** @description Error */

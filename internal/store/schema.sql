@@ -983,3 +983,108 @@ CREATE TABLE IF NOT EXISTS change_log (
 	deleted INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS change_log_kind_rev ON change_log(kind, rev);
+
+-- 通用连接能力第一期（R-507）：外部事件接收地址（Webhook）、有序分流规则、事件存档、每日拒收计数。
+-- hooks 绑定「项目 + slug（来源标识）」；state：pending 待批准 / on 接收中 / off 暂停接收 / revoked 已撤销（不可恢复）。
+-- 密钥明文进凭据库（secret_id 指向 secrets.id）；这里只存 SHA-256 哈希用于鉴权，换密钥后旧哈希保留 24 小时宽限。
+CREATE TABLE IF NOT EXISTS hooks (
+	id                     TEXT PRIMARY KEY,
+	project_id             TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	slug                   TEXT NOT NULL,
+	name                   TEXT NOT NULL,
+	description            TEXT NOT NULL DEFAULT '',
+	state                  TEXT NOT NULL DEFAULT 'pending', -- pending | on | off | revoked
+	token                  TEXT NOT NULL DEFAULT '',
+	secret_id              TEXT NOT NULL DEFAULT '',
+	secret_hash            TEXT NOT NULL DEFAULT '',
+	prev_secret_hash       TEXT NOT NULL DEFAULT '',
+	prev_secret_until      TEXT NOT NULL DEFAULT '',
+	secret_rotated_at      TEXT NOT NULL DEFAULT '',
+	types_json             TEXT NOT NULL DEFAULT '[]',
+	attachment_policy_json TEXT NOT NULL DEFAULT '{}',
+	event_retention_days   INTEGER NOT NULL DEFAULT 90,
+	file_retention_days    INTEGER NOT NULL DEFAULT 30,
+	rate_limit_per_min     INTEGER NOT NULL DEFAULT 60,
+	body_max_bytes         INTEGER NOT NULL DEFAULT 16384,
+	request_decision_id    TEXT NOT NULL DEFAULT '',
+	requested_by           TEXT NOT NULL DEFAULT '',
+	requested_by_role      TEXT NOT NULL DEFAULT '',
+	requested_by_title     TEXT NOT NULL DEFAULT '',
+	approved_at            TEXT NOT NULL DEFAULT '',
+	revoked_at             TEXT NOT NULL DEFAULT '',
+	created_at             TEXT NOT NULL,
+	updated_at             TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hooks_project ON hooks(project_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS hooks_project_slug_live ON hooks(project_id, slug) WHERE state != 'revoked';
+CREATE UNIQUE INDEX IF NOT EXISTS hooks_token ON hooks(token) WHERE token != '';
+
+-- 分流规则（R-507 / D-8766 / D-8797）：按 sort_order 升序匹配，命中第一条生效规则即执行；待批准或被拒绝的唤醒规则视为不存在。
+-- actions_json：["archive"|"wake_pm"|"wake_aide"|"wake_wait"]；level_gte = 1 表示「该级别及以上」。不产生任何需求。
+CREATE TABLE IF NOT EXISTS hook_rules (
+	id               TEXT PRIMARY KEY,
+	hook_id          TEXT NOT NULL REFERENCES hooks(id) ON DELETE CASCADE,
+	sort_order       INTEGER NOT NULL DEFAULT 0,
+	event_type       TEXT NOT NULL,
+	level            TEXT NOT NULL DEFAULT '',
+	level_gte        INTEGER NOT NULL DEFAULT 0,
+	actions_json     TEXT NOT NULL DEFAULT '["archive"]',
+	has_wake         INTEGER NOT NULL DEFAULT 0,
+	approval_state   TEXT NOT NULL DEFAULT '', -- '' | pending | approved | rejected
+	decision_id      TEXT NOT NULL DEFAULT '',
+	created_by       TEXT NOT NULL DEFAULT '',
+	created_by_role  TEXT NOT NULL DEFAULT '',
+	created_by_title TEXT NOT NULL DEFAULT '',
+	created_at       TEXT NOT NULL,
+	updated_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hook_rules_hook ON hook_rules(hook_id, sort_order, created_at);
+CREATE INDEX IF NOT EXISTS hook_rules_decision ON hook_rules(decision_id) WHERE decision_id != '';
+
+-- 外部事件（R-507 / D-8797）：独立存表、不产生需求；编号 E-<seq>；同去重键合并计次与最近时间；按连接保留期到期自动清理。
+CREATE TABLE IF NOT EXISTS hook_events (
+	id               TEXT PRIMARY KEY,
+	seq              INTEGER NOT NULL UNIQUE, -- E-<seq>
+	hook_id          TEXT NOT NULL REFERENCES hooks(id) ON DELETE CASCADE,
+	project_id       TEXT NOT NULL,
+	event_type       TEXT NOT NULL,
+	level            TEXT NOT NULL,
+	level_index      INTEGER NOT NULL DEFAULT 0,
+	level_count      INTEGER NOT NULL DEFAULT 3,
+	title            TEXT NOT NULL,
+	body             TEXT NOT NULL DEFAULT '',
+	dedup_key        TEXT NOT NULL DEFAULT '',
+	correlation_id   TEXT NOT NULL DEFAULT '',
+	source_user      TEXT NOT NULL DEFAULT '',
+	extra_json       TEXT NOT NULL DEFAULT '{}',
+	occurred_at      TEXT NOT NULL,
+	first_seen_at    TEXT NOT NULL,
+	last_seen_at     TEXT NOT NULL,
+	count            INTEGER NOT NULL DEFAULT 1,
+	status           TEXT NOT NULL DEFAULT 'new', -- new | viewed | ignored
+	woke_summary     TEXT NOT NULL DEFAULT '',
+	last_woke_at     TEXT NOT NULL DEFAULT '',
+	logs_json        TEXT NOT NULL DEFAULT '[]',
+	files_json       TEXT NOT NULL DEFAULT '[]',
+	expires_at       TEXT NOT NULL,
+	files_expires_at TEXT NOT NULL DEFAULT '',
+	created_at       TEXT NOT NULL,
+	updated_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hook_events_hook_last ON hook_events(hook_id, last_seen_at);
+CREATE INDEX IF NOT EXISTS hook_events_proj_last ON hook_events(project_id, last_seen_at);
+CREATE INDEX IF NOT EXISTS hook_events_dedup ON hook_events(hook_id, dedup_key) WHERE dedup_key != '';
+CREATE INDEX IF NOT EXISTS hook_events_expires ON hook_events(expires_at);
+CREATE INDEX IF NOT EXISTS hook_events_files_expires ON hook_events(files_expires_at) WHERE files_expires_at != '';
+
+-- 每日拒收计数（R-507）：按接收地址、日期、错误码与原因明细累计，供卡片与详情显示。
+CREATE TABLE IF NOT EXISTS hook_rejections (
+	hook_id    TEXT NOT NULL REFERENCES hooks(id) ON DELETE CASCADE,
+	day        TEXT NOT NULL, -- YYYY-MM-DD (UTC)
+	code       TEXT NOT NULL,
+	reason     TEXT NOT NULL,
+	count      INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (hook_id, day, code, reason)
+);
+CREATE INDEX IF NOT EXISTS hook_rejections_day ON hook_rejections(day);

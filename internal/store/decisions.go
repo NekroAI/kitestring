@@ -110,7 +110,7 @@ type Decision struct {
 	// 批准前需求状态被改动过，申请自动作废：Voided 为真，答复送回申请方。
 	// working_style = 会话申请改「项目工作方式」（R-493）：RequestFrom 是申请时的全文，RequestTo 是申请改成的全文；
 	// 批准后纸鸢写入决策所属项目，批准前项目工作方式已被改动则作废。
-	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style"`
+	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style,hook_create,hook_rule"`
 	RequestCount int        `json:"request_count,omitempty"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	TimedOut     bool       `json:"timed_out,omitempty"`
@@ -165,6 +165,12 @@ const RequestRelayUndeliverable = "relay_undeliverable"
 
 // RequestWorkingStyle：会话申请改「项目工作方式」（R-493）——用户批准后纸鸢写入决策所属项目，拒绝不改。
 const RequestWorkingStyle = "working_style"
+
+// RequestHookCreate：会话申请开通外部事件接收地址（R-507）——用户批准后生成接收地址和密钥存为凭据。
+const RequestHookCreate = "hook_create"
+
+// RequestHookRule：会话新增或修改含唤醒动作的规则（R-507）——用户批准后规则生效，拒绝或待批前视为不存在。
+const RequestHookRule = "hook_rule"
 
 // VoidAnswer 是作废的改状态申请写进 answer 的文字；送给申请方的完整说明由 hub 拼。
 const VoidAnswer = "已作废"

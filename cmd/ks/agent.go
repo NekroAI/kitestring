@@ -900,7 +900,7 @@ func runWait(args []string) error {
 	setFlagUsage(fs, "ks wait [--timeout 30m] [--on decision,review,...|default|none] [--session tool:id]（无位置参数）")
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	timeout := fs.Duration("timeout", 0, "最长等待时间，如 30m。不填按纸鸢全局设置里当前工具的单次待命时长（默认：Claude Code 55 分钟、Codex 480 分钟、Antigravity 480 分钟）；超过该上限按上限截断")
-	on := fs.String("on", "", "还要被哪些项目事件唤醒（R-164）：decision（有人提决策）、review（交验收）、blocked（需求受阻）、stage（阶段交小结）、settings（用户在网页改了项目设置：放行开关、自动派发、授权窗口）、status（用户在网页改了需求状态），逗号分隔；none 不订阅，default 按身份默认（Adv：decision,review,settings；PM：review,blocked,settings；其它不订阅）。不填沿用上次")
+	on := fs.String("on", "", "还要被哪些项目事件唤醒（R-164 / R-507）：decision（有人提决策）、review（交验收）、blocked（需求受阻）、stage（阶段交小结）、settings（用户在网页改了项目设置）、status（用户在网页改了需求状态）、hook:<来源>[:<关联号>]（等待本空间已批准接收地址的外部事件），逗号分隔；none 不订阅，default 按身份默认。不填沿用上次")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
@@ -939,6 +939,7 @@ func runWait(args []string) error {
 		AlreadyWaiting bool   `json:"already_waiting"`
 		MaxWait        string `json:"max_wait"`
 		IdleLeft       string `json:"idle_left"`
+		Error          string `json:"error"`
 	}
 	if !dsh {
 		cq := url.Values{}
@@ -948,6 +949,10 @@ func runWait(args []string) error {
 		cq.Set("dedupe", "1")
 		cctx, ccancel := context.WithTimeout(context.Background(), 8*time.Second)
 		if err := client.New(8*time.Second).Do(cctx, "GET", "/wait/check?"+cq.Encode(), nil, &check); err == nil {
+			if check.Error != "" {
+				ccancel()
+				return fmt.Errorf("%s", check.Error)
+			}
 			if check.AlreadyWaiting {
 				ccancel()
 				fmt.Println("[Kitestring] 本会话已有运行中的 ks wait，沿用旧等待。")

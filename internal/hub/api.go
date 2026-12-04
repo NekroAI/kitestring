@@ -99,6 +99,8 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerAssetBatchAgent(agentAPI)
 	h.registerAssetLinksWeb(webAPI) // 变体、取代与删除（R-380）
 	h.registerAssetLinksAgent(agentAPI)
+	h.registerHooksWeb(webAPI) // 外部事件接收（R-507）
+	h.registerHooksAgent(agentAPI)
 
 	root := http.NewServeMux()
 	root.Handle("/api/auth/", publicMux)
@@ -133,6 +135,8 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("GET /api/share/{token}/accel", http.HandlerFunc(h.handleGuestAccelKey))
 	root.Handle("/p/{token}/{path...}", http.HandlerFunc(h.handleProto))
 	root.Handle("/p/g/{link}/{proto}/{sig}/{path...}", http.HandlerFunc(h.handleGuestProto))
+	// 外部事件接收（R-507）：不认网页登录，按请求头密钥鉴权
+	root.Handle("POST /in/{token}", http.HandlerFunc(h.handleHookIngest))
 	root.Handle("/api/", h.requireWeb(webMux))
 	if web != nil {
 		root.Handle("/", h.accelPage(h.shareMeta(web)))
@@ -221,6 +225,8 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerAssetBatchAgent(api)
 	h.registerAssetLinksWeb(api)
 	h.registerAssetLinksAgent(api)
+	h.registerHooksWeb(api)
+	h.registerHooksAgent(api)
 	return api.OpenAPI()
 }
 
@@ -1200,6 +1206,8 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.applyAssetBaseline(ctx, d)                             // 申请标为已在用：批准 → 整批通过，拒绝 → 普通待审（R-393）
 				h.afterSecretRequest(ctx, d, answerNote(d.Answer, "拒绝")) // 拒绝凭据申请 → 没填过值的凭据删除（R-295）
 				h.applyRelayConfirm(ctx, d)                              // 防打断换班确认 / 超时兜底确认（R-438 / D-5932）
+				h.applyHookCreate(ctx, d)                                // 批准开通外部事件接收地址 → 生成地址与凭据（R-507）
+				h.applyHookRule(ctx, d)                                  // 批准 / 拒绝外部事件唤醒规则（R-507）
 				h.watchDecisionAnswered(ctx, d, "")                      // 关联决策被作答，告诉订阅了这条需求的会话（R-249 P4）
 				out.Body.Decisions = append(out.Body.Decisions, d)
 				if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
@@ -1248,8 +1256,10 @@ func (h *Hub) registerWeb(api huma.API) {
 	decisionAction("close-decision", "close", func(ctx context.Context, ref string, b map[string]string) (store.Decision, error) {
 		d, err := h.store.CloseDecision(ctx, ref, b["reason"], b["replaced_by"])
 		if err == nil {
-			h.afterSecretRequest(ctx, d, "")      // 关闭凭据申请：没填过值的凭据随之删除（R-295）
+			h.afterSecretRequest(ctx, d, "")              // 关闭凭据申请：没填过值的凭据随之删除（R-295）
 			h.afterRelayConfirmClose(ctx, d, b["reason"]) // 关闭防打断换班确认 → 同步取消待确认换班指令（R-438）
+			h.afterHookCreateClose(ctx, d)                // 关闭接收地址开通申请 → 删除未批准记录（R-507）
+			h.afterHookRuleClose(ctx, d)                  // 关闭唤醒规则审批 → 标为已拒绝（R-507）
 		}
 		return d, err
 	})

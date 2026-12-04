@@ -4,6 +4,7 @@ import type { CatNames } from '../lib/assets'
 import { applyListDelta, cmpDecision, cmpRequirement, createDeltaSync, type DeltaSyncController } from '../lib/deltaSync'
 import { flushDelay } from '../lib/liveGate'
 import { api, unwrap, type Plan, type Requirement, type Schemas, type Session } from './client'
+import type { paths } from './schema'
 
 const normSession = (x: Omit<Session, 'requirements' | 'activity'> & { requirements?: Session['requirements'] | null; activity?: number[] | null }): Session => ({ ...x, requirements: x.requirements ?? [], activity: x.activity ?? [], ticks: x.ticks ?? [] })
 const normReq = (x: Omit<Requirement, 'sessions'> & { sessions?: string[] | null }): Requirement => ({ ...x, sessions: x.sessions ?? [] })
@@ -610,6 +611,40 @@ export function useComms(scope: ScopeArg, since: string, dayStart: string, ended
   })
 }
 
+// 连接（R-507）：外部事件接收地址与事件。挂在 hooks 主题下（Hub 收到事件、改规则、审批后推送），决策变了（开通、唤醒规则审批）也刷新。
+export type HookView = Schemas['HookView']
+export type HookEvent = Schemas['HookEvent']
+export type HookRule = Schemas['HookRule']
+export type HookEventType = Schemas['HookEventType']
+export function useHooks(scope: ScopeArg) {
+  const q = sq(scope)
+  return useQuery({
+    queryKey: ['hooks', 'list', q.project_id ?? '', q.space_id ?? ''],
+    queryFn: () => unwrap(api.GET('/api/hooks', { params: { query: q } })),
+    select: (d) => ({ ...d, hooks: d.hooks ?? [] }),
+    placeholderData: (prev) => prev,
+  })
+}
+
+export type HookEventsQuery = NonNullable<paths['/api/hooks/events']['get']['parameters']['query']>
+export function useHookEvents(query: HookEventsQuery) {
+  return useQuery({
+    queryKey: ['hooks', 'events', JSON.stringify(query)],
+    queryFn: () => unwrap(api.GET('/api/hooks/events', { params: { query } })),
+    select: (d) => ({ ...d, events: d.events ?? [] }),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useHookEvent(ref: string | null) {
+  return useQuery({
+    queryKey: ['hooks', 'event', ref ?? ''],
+    queryFn: () => unwrap(api.GET('/api/hooks/events/{ref}', { params: { path: { ref: ref! } } })),
+    enabled: !!ref,
+    retry: false,
+  })
+}
+
 // 导航「通讯」旁的黄色数字：所有项目里长时间未送达、用户能处理的消息（R-478，D-6576）。
 export function useCommsPending() {
   return useQuery({
@@ -759,7 +794,7 @@ const decDerivedKeys: readonly (readonly string[])[] = [...commsOnlyKeys, ['deci
 // 主题 → 需要失效的查询前缀（全量需求 / 决策列表由增量同步器处理，避免整份重拉）。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
   sessions: [['sessions'], ['scopes']],
-  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes']],
+  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes'], ['hooks']],
   comms: [...commsOnlyKeys, ['scopes']],
   grants: [['grants'], ['morning']],
   morning: [['morning']],

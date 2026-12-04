@@ -358,5 +358,122 @@ func copyTexts() map[string]string {
 	} {
 		out[k] = v
 	}
+	hookCopyTexts(out)
 	return out
+}
+
+// ---------- 连接（R-507）：事件状态、处理记录、唤醒摘要、申请决策卡、接收密钥凭据（术语见 copywriting.md 5.13） ----------
+
+// hookEventStatusZh 是外部事件的状态（statusSets.hookEvent），与前端 link.evStatus 一致。
+var hookEventStatusZh = map[string]string{store.HookEvNew: "待查看", store.HookEvViewed: "已查看", store.HookEvIgnored: "已忽略"}
+
+// hookActZh 是规则动作的显示名，与前端 link.act 一致。
+var hookActZh = map[string]string{store.HookActArchive: "只存档", store.HookActWakePM: "唤醒主调度", store.HookActWakeAide: "唤醒主助理", store.HookActWakeWait: "唤醒等待的会话"}
+
+// 事件详情「处理记录」里的条目（时间线句式，copywriting.md 3.7）。
+const (
+	hookLogReceived    = "纸鸢收到了事件"
+	hookLogWakeSkipped = "未唤醒：同一去重键 10 分钟内已唤醒过"
+)
+
+func hookLogMerged(n int) string {
+	return fmt.Sprintf("纸鸢第 %d 次收到同一去重键的事件，已合并", n)
+}
+
+// hookLogWoke：who 是身份名，或已加「」的会话名；corr 非空时注明关联号。
+func hookLogWoke(who, corr string) string {
+	s := "按规则唤醒了" + who
+	if corr != "" {
+		s += "（关联号 " + corr + "）"
+	}
+	return s
+}
+
+// hookLogStatus：actor 改了事件状态（status 为空表示只写备注）。
+func hookLogStatus(actor, status, note string) string {
+	s := actor
+	if status != "" {
+		s += "标为" + status
+		if note != "" {
+			s += "：" + note
+		}
+		return s
+	}
+	return s + "备注：" + note
+}
+
+// hookWokeSummary 是事件列表上「已唤醒」标记的悬停说明。
+func hookWokeSummary(names []string) string { return "已唤醒" + strings.Join(names, "、") }
+
+// 开通申请与唤醒规则的决策卡（问题写成陈述，与 need.go 等后端决策一致）。
+func hookCreateQuestion(name, slug string) string {
+	return fmt.Sprintf("开通接收地址「%s」（%s）", name, slug)
+}
+
+func hookCreateContext(reason string) string {
+	return "申请理由：" + reason + "\n批准后生成接收地址和密钥，密钥存为凭据。之后可以随时暂停接收、更换密钥或撤销。"
+}
+
+func hookRuleQuestion(name string, n int) string {
+	return fmt.Sprintf("为「%s」启用 %d 条唤醒规则", name, n)
+}
+
+func hookRuleContext(name, slug string, n int) string {
+	return fmt.Sprintf("「%s」（%s）有 %d 条唤醒规则新增或修改。批准后生效，批准前不参与匹配。同一去重键 10 分钟内最多唤醒一次，唤醒消息只含来源、类型、标题和事件编号。", name, slug, n)
+}
+
+const (
+	hookCreateTableTitle = "接收设置"
+	hookTypesTableTitle  = "事件类型"
+	hookRuleTableTitle   = "待批准的唤醒规则"
+	hookAttachNone       = "不接收"
+)
+
+func hookAttachDesc(kinds string, fileMB, totalMB int64, n, days int) string {
+	return fmt.Sprintf("%s · 单个不超过 %d MB · 每条最多 %d 个、合计不超过 %d MB · 保留 %d 天", kinds, fileMB, n, totalMB, days)
+}
+
+// 批准开通时生成的凭据：名称、用途和取用记录里的原因。
+func hookSecretName(project, name, slug string) string {
+	if project != "" {
+		return fmt.Sprintf("接收密钥：%s / %s（%s）", project, name, slug)
+	}
+	return fmt.Sprintf("接收密钥：%s（%s）", name, slug)
+}
+
+func hookSecretPurpose(name, slug string) string {
+	return fmt.Sprintf("接收地址「%s」（%s）的密钥和地址，外部服务部署时取用。", name, slug)
+}
+
+func hookSecretCreated(name, slug string) string {
+	return fmt.Sprintf("批准接收地址「%s」（%s）时生成", name, slug)
+}
+
+const hookSecretRotated = "更换了接收密钥"
+
+func hookSecretRevoked(name string) string { return fmt.Sprintf("接收地址「%s」已撤销", name) }
+
+// hookCopyTexts 给 copyTexts 登记本节的文字。
+func hookCopyTexts(out map[string]string) {
+	for k, v := range hookEventStatusZh {
+		out["hookEventStatusZh."+k] = v
+	}
+	for k, v := range hookActZh {
+		out["hookActZh."+k] = v
+	}
+	for k, v := range map[string]string{
+		"hookLogReceived": hookLogReceived, "hookLogWakeSkipped": hookLogWakeSkipped, "hookLogMerged": hookLogMerged(3),
+		"hookLogWoke": hookLogWoke("主调度", ""), "hookLogWokeCorr": hookLogWoke("「甲」", "job-42"),
+		"hookLogStatus": hookLogStatus("你", "已查看", ""), "hookLogStatusNote": hookLogStatus("主助理", "已忽略", "重复上报"), "hookLogNote": hookLogStatus("你", "", "已转需求"),
+		"hookWokeSummary":    hookWokeSummary([]string{"主调度", "「甲」"}),
+		"hookCreateQuestion": hookCreateQuestion("官网反馈", "site-feedback"), "hookCreateContext": hookCreateContext("收集反馈"),
+		"hookRuleQuestion": hookRuleQuestion("官网反馈", 2), "hookRuleContext": hookRuleContext("官网反馈", "site-feedback", 2),
+		"hookCreateTableTitle": hookCreateTableTitle, "hookTypesTableTitle": hookTypesTableTitle, "hookRuleTableTitle": hookRuleTableTitle,
+		"hookAttachNone": hookAttachNone, "hookAttachDesc": hookAttachDesc("image/*、.log", 5, 20, 10, 30),
+		"hookSecretName": hookSecretName("纸鸢", "官网反馈", "site-feedback"), "hookSecretName0": hookSecretName("", "官网反馈", "site-feedback"),
+		"hookSecretPurpose": hookSecretPurpose("官网反馈", "site-feedback"), "hookSecretCreated": hookSecretCreated("官网反馈", "site-feedback"),
+		"hookSecretRotated": hookSecretRotated, "hookSecretRevoked": hookSecretRevoked("官网反馈"),
+	} {
+		out[k] = v
+	}
 }

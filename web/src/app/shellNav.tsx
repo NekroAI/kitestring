@@ -1,19 +1,20 @@
 import { createContext, useContext } from 'react'
-import { ArrowLeftRight, BarChart3, Box, FolderCog, KeyRound, Layers, LayoutDashboard, ListTodo, Monitor, Settings2, Share2 } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, Box, FolderCog, KeyRound, Layers, LayoutDashboard, ListTodo, Monitor, Settings2, Share2, Webhook } from 'lucide-react'
 import { t } from '../i18n'
 import type { Section } from '../lib/scope'
 import type { ScopeValue } from './scope'
 
 // 导航项（R-510）：侧栏、手机底部导航和「更多」页共用一份。
 
-// 范围内：工作台、需求、通讯、资源库、分享、用量；单项目多「项目设置」，工作空间多「工作空间设置」。
-// mobile：手机底部导航常驻的四项，其余进「更多」页。
+// 范围内：工作台、需求、通讯、连接、资源库、分享、用量；连接（R-507）紧跟通讯：一个是会话之间的消息，一个是外部服务发进来的事件。单项目多「项目设置」，工作空间多「工作空间设置」。
+// mobile：手机底部导航常驻的四项，其余进「更多」页（胶囊只有五格，连接和资源库、用量一样放「更多」）。
 export type ScopedItem = { page: Section; label: string; icon: typeof Share2; keys?: string; mobile?: boolean }
 export function scopedNav(sc: ScopeValue): ScopedItem[] {
   const out: ScopedItem[] = [
     { page: '', label: t.nav.home, icon: LayoutDashboard, keys: 'G H', mobile: true },
     { page: 'requirements', label: t.nav.requirements, icon: ListTodo, keys: 'G R', mobile: true },
     { page: 'comms', label: t.nav.comms, icon: ArrowLeftRight, keys: 'G C', mobile: true },
+    { page: 'link', label: t.nav.link, icon: Webhook, keys: 'G L' },
     { page: 'assets', label: t.nav.assets, icon: Box },
     { page: 'shares', label: t.nav.shares, icon: Share2, mobile: true },
     { page: 'usage', label: t.nav.usage, icon: BarChart3 },

@@ -19,6 +19,7 @@ test('解析范围路径', () => {
   assert.deepEqual(parseScope('/all/shares/new'), { scope: ALL, rest: '/shares/new' })
   assert.deepEqual(parseScope('/proj/01ABC'), { scope: P('01ABC'), rest: '' })
   assert.deepEqual(parseScope('/proj/01ABC/comms'), { scope: P('01ABC'), rest: '/comms' })
+  assert.equal(sectionOf('/link'), 'link')
   assert.deepEqual(parseScope('/proj/a%20b/'), { scope: P('a b'), rest: '' })
   assert.deepEqual(parseScope('/w/w1/settings'), { scope: W('w1'), rest: '/settings' })
   assert.equal(parseScope('/proj'), null)
@@ -83,6 +84,9 @@ test('旧链接跳转', () => {
   assert.equal(legacyTarget('/projects', '', fb), '/all/')
   assert.equal(legacyTarget('/comms', '', fb), '/proj/last/comms')
   assert.equal(legacyTarget('/comms', '?project=01X&unsent=1', ALL), '/proj/01X/comms?unsent=1')
+  // 以前通讯页的「连接」页签（R-507）：现在是单独的连接页，其余参数带着走
+  assert.equal(legacyTarget('/comms', '?tab=link&addr=h1', fb), '/proj/last/link?addr=h1')
+  assert.equal(legacyTarget('/comms', '?project=01X&tab=link', ALL), '/proj/01X/link')
   assert.equal(legacyTarget('/shares/abc', '', fb), '/proj/last/shares/abc')
   assert.equal(legacyTarget('/shares/new', '?with=R-1', ALL), '/all/shares/new?with=R-1')
   assert.equal(legacyTarget('/shares/abc/edit', '', ALL), '/all/shares/abc/edit')

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { useSearchParams } from 'react-router'
+import { Navigate, useSearchParams } from 'react-router'
 import { useScope } from '../app/scope'
 import { ArrowRight, ArrowRightLeft, BellOff, ChevronDown, ChevronRight, Radio, Search, X } from 'lucide-react'
 import { refreshTopics, useComms, useProjects } from '../api/queries'
@@ -440,7 +440,19 @@ function QueueHead({ dot, label, n, hint }: { dot: string; label: string; n: num
   )
 }
 
+// 以前「连接」是通讯页的页签（?tab=link），现在是单独的连接页（R-507）：旧链接原样带着其余参数跳过去
 export default function CommsPage() {
+  const [params] = useSearchParams()
+  const sc = useScope()
+  if (params.get('tab') === 'link') {
+    const n = new URLSearchParams(params)
+    n.delete('tab')
+    return <Navigate replace to={sc.to('link', n.toString())} />
+  }
+  return <CommsBody />
+}
+
+function CommsBody() {
   const now = useNow()
   const desktop = useDesktop()
   const twoCol = useMedia('(min-width: 1024px)')
