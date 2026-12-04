@@ -127,6 +127,9 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	d.accel = newAccelState()
+	d.accel.onDown = func(base, reason string) {
+		d.log.Warn("加速地址暂不可用，约 10 分钟内设备文件改走主地址", "accel", base, "reason", reason)
+	}
 	if d.usage, err = openUsage(q.db); err != nil {
 		q.close()
 		return nil, fmt.Errorf("打开用量记录失败：%w", err)

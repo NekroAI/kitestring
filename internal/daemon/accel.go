@@ -38,6 +38,7 @@ type accelState struct {
 	now       func() time.Time
 	probe     func(ctx context.Context, base string) error // 测试替换
 	probeWait time.Duration
+	onDown    func(base, reason string) // 记不可用时写日志
 	client    *http.Client
 }
 
@@ -53,6 +54,9 @@ func newAccelState() *accelState {
 
 // setBase 换加速地址（Hub 下发配置时）；地址变了清掉之前记的不可用。
 func (a *accelState) setBase(base string) {
+	if a == nil {
+		return
+	}
 	base = strings.TrimSuffix(strings.TrimSpace(base), "/")
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -81,6 +85,9 @@ func (a *accelState) ping(ctx context.Context, base string) error {
 
 // pick 返回这次文件请求该用的加速地址；空表示走主地址（没设、暂不可用或探测失败）。
 func (a *accelState) pick(ctx context.Context) string {
+	if a == nil { // 测试里直接拼的 Daemon 没有这一项：只走主地址
+		return ""
+	}
 	a.mu.Lock()
 	base, now := a.base, a.now()
 	if base == "" || now.Before(a.downUntil) {
@@ -112,16 +119,28 @@ func (a *accelState) markDown(base, reason string) {
 		return
 	}
 	a.downUntil, a.probedAt, a.lastErr = a.now().Add(accelDownFor), time.Time{}, reason
+	if a.onDown != nil {
+		go a.onDown(base, reason)
+	}
 }
 
 func (a *accelState) noteVia(via string) {
+	if a == nil {
+		return
+	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.base == "" {
+		return
+	}
 	a.lastVia, a.lastAt = via, a.now()
-	a.mu.Unlock()
 }
 
 // status 给 ks status：state 为 off（没设或设备链路关了）/ on（在用加速地址）/ down（已回退主地址）/ unknown（还没用过）。
 func (a *accelState) status() map[string]any {
+	if a == nil {
+		return map[string]any{"state": "off"}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	st := map[string]any{"base": a.base}
@@ -223,6 +242,7 @@ func accelSpoolDir() string { return filepath.Join(Home(), "accel-spool") }
 // 有时先落盘正文，经 fileDo 发出（失败改主地址重发）。
 func (d *Daemon) handleFileProxy(w http.ResponseWriter, r *http.Request) {
 	if d.accel.pick(r.Context()) == "" {
+		d.accel.noteVia("main")
 		d.proxy.ServeHTTP(w, r)
 		return
 	}
