@@ -42,6 +42,7 @@ func TestRegisteredToolsMatchProtocolInventory(t *testing.T) {
 	tl.registerCommits(s)
 	tl.registerAssets(s)
 	tl.registerHooks(s)
+	tl.registerDiscuss(s)
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	go func() { _ = s.Run(ctx, serverTransport) }()
