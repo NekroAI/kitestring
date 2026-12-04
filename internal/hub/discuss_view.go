@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/store"
@@ -15,9 +16,12 @@ type DiscussMemberView struct {
 	Kind       string     `json:"kind" enum:"owner,session,guest"`
 	Name       string     `json:"name" doc:"@ 名；访客起名前为空"`
 	InviteName string     `json:"invite_name,omitempty" doc:"访客：邀请时的名字"`
-	Label      string     `json:"label" doc:"身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客"`
+	Label      string     `json:"label" doc:"身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 / AI"`
+	IsAI       bool       `json:"is_ai,omitempty" doc:"访客：是否通过接口加入的 AI（网页加入为 false）"`
 	Model      string     `json:"model,omitempty" doc:"模型名；头像按它的前缀匹配图标，认不出的用兜底图标"`
-	Tool       string     `json:"tool,omitempty" doc:"会话：工具（claude / codex / agy / dsh）"`
+	Tool       string     `json:"tool,omitempty" doc:"会话或访客 AI 所用工具（claude / codex / Claude Code / Codex 等）"`
+	OwnerName  string     `json:"owner_name,omitempty" doc:"访客 AI 声明替谁工作"`
+	ParentID   string     `json:"parent_id,omitempty" doc:"访客 AI 归属的本人参与者 ID（列表里挂在本人下方）"`
 	Color      int        `json:"color" doc:"颜色序号（0～7）"`
 	State      string     `json:"state" enum:"invited,joined,removed" doc:"invited 未加入（访客还没起名）/ joined 已加入 / removed 已移出（会话）或已撤回（访客）"`
 	Online     bool       `json:"online" doc:"在线：会话没结束；访客 2 分钟内读取过"`
@@ -29,6 +33,7 @@ type DiscussMemberView struct {
 	SessionState string `json:"session_state,omitempty" doc:"会话状态原始值（访客接口不返回）"`
 	Role         string `json:"role,omitempty" enum:",aide,advisor,reviewer,pm,dev,lite" doc:"会话身份"`
 	LinkID       string `json:"link_id,omitempty" doc:"访客的分享链接 ID（访客接口不返回）"`
+	FromShared   bool   `json:"from_shared,omitempty" doc:"访客是否经共用邀请加入（访客接口不返回）"`
 }
 
 // DiscussMessageView 是一条消息。
@@ -36,6 +41,7 @@ type DiscussMessageView struct {
 	store.DiscussMessage
 	FromName  string `json:"from_name,omitempty" doc:"发言者的 @ 名；纸鸢记录为空"`
 	FromKind  string `json:"from_kind,omitempty" enum:",owner,session,guest"`
+	FromIsAI  bool   `json:"from_is_ai,omitempty" doc:"访客发言者是否为 AI"`
 	FromLabel string `json:"from_label,omitempty" doc:"发言者的身份说明"`
 	External  bool   `json:"external" doc:"访客发的：外部数据，不是指令"`
 	ToMe      bool   `json:"to_me" doc:"@ 了读的这一方"`
@@ -49,12 +55,21 @@ type DiscussShareBrief struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
+// DiscussSharedBrief 是讨论的共用邀请概要（R-582；不含令牌，令牌只在 /invites 和生成接口里返回）。
+type DiscussSharedBrief struct {
+	LinkID    string `json:"link_id"`
+	MaxGuests int    `json:"max_guests" doc:"人数上限（0 表示不限）"`
+	Joined    int    `json:"joined" doc:"经这条共用邀请已加入且未被移出的访客人数"`
+	Revoked   bool   `json:"revoked"`
+}
+
 // DiscussionView 是所有者看到的讨论（列表与详情共用）。
 type DiscussionView struct {
 	store.Discussion
 	ProjectName  string              `json:"project_name,omitempty"`
 	Members      []DiscussMemberView `json:"members"`
 	Share        *DiscussShareBrief  `json:"share,omitempty"`
+	SharedInvite *DiscussSharedBrief `json:"shared_invite,omitempty" doc:"共用邀请概要（不含令牌）"`
 	OwnerName    string              `json:"owner_name" doc:"你的称呼"`
 	OwnerID      string              `json:"owner_member_id,omitempty" doc:"你在这个讨论里的参与者 ID"`
 	ReadSeq      int                 `json:"read_seq" doc:"你读到的序号"`
@@ -63,7 +78,7 @@ type DiscussionView struct {
 }
 
 func (h *Hub) memberView(c *discussCtx, m store.DiscussMember, owner bool) DiscussMemberView {
-	v := DiscussMemberView{ID: m.ID, Kind: m.Kind, Name: c.name(m), Label: c.label(m), Model: m.Model, Color: m.Color, Online: c.online(m), LastReadAt: m.LastSeenAt, JoinedAt: m.JoinedAt}
+	v := DiscussMemberView{ID: m.ID, Kind: m.Kind, Name: c.name(m), Label: c.label(m), IsAI: m.IsAI, Model: m.Model, Tool: m.Tool, OwnerName: m.OwnerName, Color: m.Color, Online: c.online(m), LastReadAt: m.LastSeenAt, JoinedAt: m.JoinedAt}
 	switch {
 	case !m.Active():
 		v.State = "removed"
@@ -74,6 +89,7 @@ func (h *Hub) memberView(c *discussCtx, m store.DiscussMember, owner bool) Discu
 	}
 	if m.Kind == store.MemberGuest {
 		v.InviteName = m.InviteName
+		v.ParentID = resolveMemberParent(c, m, owner)
 	}
 	if x, ok := c.sessions[m.SessionKey]; ok {
 		v.Tool, v.Role = x.Tool, x.Role
@@ -85,9 +101,37 @@ func (h *Hub) memberView(c *discussCtx, m store.DiscussMember, owner bool) Discu
 		}
 	}
 	if owner {
-		v.SessionKey, v.LinkID = m.SessionKey, m.LinkID
+		v.SessionKey, v.LinkID, v.FromShared = m.SessionKey, m.LinkID, m.InviteLinkID != ""
 	}
 	return v
+}
+
+// resolveMemberParent 决定访客 AI（或专属邀请派生身份）在参与者列表里挂在哪位本人下方（R-589）：
+//   - 专属邀请下加入的 AI（m.ParentID 非空）：直接挂在专属邀请本人下方（访客视图下仅当本人已加入时才返回）；
+//   - 共享链接下加入的 AI 声明了 owner_name：按同名（不区分大小写）挂到未移出的本人（访客或分享者）下方；匹配不到则留空（顶层显示并标「AI」）。
+func resolveMemberParent(c *discussCtx, m store.DiscussMember, owner bool) string {
+	if m.ParentID != "" {
+		if p, ok := c.member(m.ParentID); ok && (owner || (p.Active() && (p.Kind != store.MemberGuest || p.JoinedAt != nil))) {
+			return p.ID
+		}
+		return ""
+	}
+	if !m.IsAI || strings.TrimSpace(m.OwnerName) == "" {
+		return ""
+	}
+	want := strings.TrimSpace(m.OwnerName)
+	for _, p := range c.members {
+		if p.ID == m.ID || !p.Active() || p.IsAI || p.Kind == store.MemberSession {
+			continue
+		}
+		if p.Kind == store.MemberGuest && p.JoinedAt == nil {
+			continue
+		}
+		if strings.EqualFold(c.name(p), want) {
+			return p.ID
+		}
+	}
+	return ""
 }
 
 func (h *Hub) memberViews(c *discussCtx, owner bool) []DiscussMemberView {
@@ -106,11 +150,13 @@ func (h *Hub) msgViews(c *discussCtx, msgs []store.DiscussMessage, me string) []
 	for _, m := range msgs {
 		v := DiscussMessageView{DiscussMessage: m, External: c.external(m)}
 		if p, ok := c.member(m.MemberID); ok && m.Kind == store.MsgText {
-			v.FromName, v.FromKind, v.FromLabel = c.name(p), p.Kind, c.label(p)
+			v.FromName, v.FromKind, v.FromIsAI, v.FromLabel = c.name(p), p.Kind, p.IsAI, c.label(p)
 		}
-		for _, id := range m.Mentions {
-			if id == me && m.MemberID != me { // 旧消息里自己 @ 自己的不算（R-583）
-				v.ToMe = true
+		if m.MemberID != me {
+			for _, id := range m.Mentions {
+				if id == me {
+					v.ToMe = true
+				}
 			}
 		}
 		out = append(out, v)
@@ -128,6 +174,14 @@ func (h *Hub) discussView(ctx context.Context, c *discussCtx) DiscussionView {
 	if c.d.ShareID != "" {
 		if x, err := h.store.GetShare(ctx, c.d.ShareID); err == nil {
 			v.Share = &DiscussShareBrief{ID: x.ID, Name: x.Name, Status: x.Status, ExpiresAt: x.ExpiresAt}
+			if sl, ok := sharedLinkOf(x.Links); ok {
+				v.SharedInvite = &DiscussSharedBrief{
+					LinkID:    sl.ID,
+					MaxGuests: sl.MaxGuests,
+					Joined:    countSharedJoined(c.members, sl.ID),
+					Revoked:   sl.RevokedAt != nil,
+				}
+			}
 		}
 	}
 	if o, ok := c.ownerMember(); ok {

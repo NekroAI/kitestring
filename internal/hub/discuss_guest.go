@@ -31,12 +31,34 @@ func (h *Hub) guestDiscuss(ctx context.Context, g *guestCtx) (*discussCtx, store
 	if err != nil {
 		return nil, store.DiscussMember{}, err
 	}
+	if g.link.Shared {
+		return c, store.DiscussMember{DiscussionID: d.ID, Kind: store.MemberGuest, LinkID: g.link.ID}, nil
+	}
 	for _, m := range c.members {
 		if m.Kind == store.MemberGuest && m.LinkID == g.link.ID {
 			if !m.Active() {
 				return nil, m, huma.Error410Gone(shareLinkRevoked)
 			}
 			return c, m, nil
+		}
+	}
+	// R-589 / D-9625：专属邀请根链接在本人已认领并换取个人凭证链接后，换浏览器 / 清空本地再次打开时不再冒认原身份，而是返回未起名占位（重新起名加入）。
+	if g.link.FromLinkID == "" {
+		hasOrigin := false
+		allRemoved := true
+		for _, m := range c.members {
+			if m.Kind == store.MemberGuest && m.OriginLinkID == g.link.ID {
+				hasOrigin = true
+				if m.Active() {
+					allRemoved = false
+				}
+			}
+		}
+		if hasOrigin {
+			if allRemoved {
+				return nil, store.DiscussMember{}, huma.Error410Gone(shareLinkRevoked)
+			}
+			return c, store.DiscussMember{DiscussionID: d.ID, Kind: store.MemberGuest, LinkID: g.link.ID}, nil
 		}
 	}
 	if d.Status != store.DiscussActive {
@@ -92,6 +114,12 @@ type GuestDiscussion struct {
 	Me          DiscussMemberView   `json:"me" doc:"这条邀请对应的参与者；name 为空表示还没起名，发言前先起名"`
 	Cursor      int                 `json:"cursor" doc:"最新一条的序号"`
 	AgentPath   string              `json:"agent_path" doc:"给 AI 的接入说明路径 /s/<token>/agent"`
+	Shared      bool                `json:"shared,omitempty" doc:"当前通过共用邀请查看（起名加入后会签发个人专属令牌）"`
+	MaxGuests   int                 `json:"max_guests,omitempty" doc:"共用邀请的人数上限（0 表示不限）"`
+	Joined      int                 `json:"joined,omitempty" doc:"经这条共用邀请已加入的人数"`
+	Token       string              `json:"token,omitempty" doc:"经共用邀请起名加入后签发的个人令牌"`
+	Path        string              `json:"path,omitempty" doc:"经共用邀请起名加入后签发的个人访客路径 /s/<token>"`
+	Renamed     bool                `json:"renamed,omitempty" doc:"名字重复时自动加后缀区分"`
 }
 
 type guestDiscussIn struct {
@@ -100,9 +128,15 @@ type guestDiscussIn struct {
 }
 
 func (h *Hub) guestDiscussView(c *discussCtx, me store.DiscussMember, g *guestCtx) GuestDiscussion {
-	return GuestDiscussion{Code: c.d.Code, Title: c.d.Title, BgPublic: c.d.BgPublic, Rules: discussRules(), Status: c.d.Status, Paused: c.d.Paused, OwnerName: c.owner,
+	v := GuestDiscussion{Code: c.d.Code, Title: c.d.Title, BgPublic: c.d.BgPublic, Rules: discussRules(), Status: c.d.Status, Paused: c.d.Paused, OwnerName: c.owner,
 		ExpiresAt: g.share.ExpiresAt, IdleMinutes: c.d.IdleMinutes, Members: h.memberViews(c, false), Me: h.memberView(c, me, false), Cursor: c.d.LastSeq,
 		AgentPath: shareGuestPath(g.link.Token) + "/agent"}
+	if g.link.Shared {
+		v.Shared = true
+		v.MaxGuests = g.link.MaxGuests
+		v.Joined = countSharedJoined(c.members, g.link.ID)
+	}
+	return v
 }
 
 // discussRules 是通用发言规矩（D-8998 第 2 点：纸鸢默认附带，会话申请时不用写）。
@@ -129,10 +163,12 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, me.ID, store.MemberUpdate{Seen: true})
+			if me.ID != "" {
+				_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, me.ID, store.MemberUpdate{Seen: true})
+			}
 			return &struct{ Body GuestDiscussion }{h.guestDiscussView(c, me, g)}, nil
 		})
-	huma.Register(api, huma.Operation{OperationID: "guest-discussion-join", Method: http.MethodPost, Path: "/api/share/{token}/discussion/join", Tags: tag, Summary: "访客：起名（2～16 字，中文、字母、数字、- 和 _），可带模型"},
+	huma.Register(api, huma.Operation{OperationID: "guest-discussion-join", Method: http.MethodPost, Path: "/api/share/{token}/discussion/join", Tags: tag, Summary: "访客（网页）：起名加入（2～24 字），返回个人身份凭证令牌存浏览器本地；重名拒绝并给建议名"},
 		func(ctx context.Context, in *struct {
 			Token  string `path:"token"`
 			Cookie string `cookie:"ks_share"`
@@ -140,19 +176,40 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 				Name  string `json:"name"`
 				Model string `json:"model,omitempty" maxLength:"60"`
 			}
-		}) (*struct{ Body GuestDiscussion }, error) {
+		}) (*struct {
+			SetCookie string `header:"Set-Cookie"`
+			Body      GuestDiscussion
+		}, error) {
 			g, err := h.guestAuth(ctx, in.Token, in.Cookie)
 			if err != nil {
 				return nil, err
 			}
-			c, me, err := h.guestDiscuss(ctx, g)
+			c, _, err := h.guestDiscuss(ctx, g)
 			if err != nil {
 				return nil, err
 			}
-			if me, err = h.joinGuest(ctx, c, me, in.Body.Name, in.Body.Model); err != nil {
+			out := &struct {
+				SetCookie string `header:"Set-Cookie"`
+				Body      GuestDiscussion
+			}{}
+			m, pl, err := h.joinGuestWeb(ctx, c, g, in.Body.Name)
+			if err != nil {
 				return nil, err
 			}
-			return &struct{ Body GuestDiscussion }{h.guestDiscussView(c, me, g)}, nil
+			g2 := *g
+			g2.link = pl
+			v := h.guestDiscussView(c, m, &g2)
+			if pl.Token != g.link.Token {
+				v.Token, v.Path = pl.Token, shareGuestPath(pl.Token)
+				if g.share.PasswordHash != "" {
+					if sig, err := h.guestSig(ctx, g.share, pl); err == nil {
+						ck := http.Cookie{Name: guestCookie, Value: sig, Path: "/api/share/" + pl.Token, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(webSessionTTL.Seconds())}
+						out.SetCookie = ck.String()
+					}
+				}
+			}
+			out.Body = v
+			return out, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "guest-discussion-messages", Method: http.MethodGet, Path: "/api/share/{token}/discussion/messages", Tags: tag,
 		Summary: "访客：讨论消息（after 取之后的，可带 wait 等待；不带 after 时按 before 往前翻）"},
@@ -173,7 +230,11 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			return h.memberMessages(ctx, c, &me, optAfter(in.After), in.Before, in.Limit, in.Wait, in.For == "me")
+			var mp *store.DiscussMember
+			if me.ID != "" {
+				mp = &me
+			}
+			return h.memberMessages(ctx, c, mp, optAfter(in.After), in.Before, in.Limit, in.Wait, in.For == "me")
 		})
 	huma.Register(api, huma.Operation{OperationID: "guest-discussion-post", Method: http.MethodPost, Path: "/api/share/{token}/discussion/messages", Tags: tag,
 		Summary: "访客：发言（先起名；正文上限 2000 字，超出拒收：页面先问是否转成文件）"},
@@ -243,7 +304,9 @@ func (h *Hub) memberMessages(ctx context.Context, c *discussCtx, me *store.Discu
 			out.Body.HasMore, msgs = true, msgs[1:]
 		}
 		out.Body.Cursor = c.d.LastSeq
-		_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, me.ID, store.MemberUpdate{Seen: true})
+		if me != nil {
+			_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, me.ID, store.MemberUpdate{Seen: true})
+		}
 	}
 	if n := len(msgs); n > 0 && msgs[n-1].Seq > out.Body.Cursor {
 		out.Body.Cursor = msgs[n-1].Seq
@@ -251,9 +314,13 @@ func (h *Hub) memberMessages(ctx context.Context, c *discussCtx, me *store.Discu
 	if c2, err := h.loadDiscuss(ctx, c.d.ID); err == nil {
 		c = c2
 	}
-	out.Body.Messages = h.msgViews(c, msgs, me.ID)
+	meID := ""
+	if me != nil {
+		meID = me.ID
+	}
+	out.Body.Messages = h.msgViews(c, msgs, meID)
 	out.Body.Status, out.Body.Paused = c.d.Status, c.d.Paused
-	if me.Kind != store.MemberOwner && out.Body.Cursor > me.ReadSeq {
+	if me != nil && me.Kind != store.MemberOwner && out.Body.Cursor > me.ReadSeq {
 		cur := out.Body.Cursor
 		_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, me.ID, store.MemberUpdate{ReadSeq: &cur})
 	}
@@ -261,19 +328,106 @@ func (h *Hub) memberMessages(ctx context.Context, c *discussCtx, me *store.Discu
 }
 
 func (h *Hub) guestPost(ctx context.Context, g *guestCtx, body discussPostIn, via string) (discussPostResult, *discussCtx, store.DiscussMember, error) {
-	c, me, err := h.guestDiscuss(ctx, g)
+	var (
+		c   *discussCtx
+		me  store.DiscussMember
+		err error
+	)
+	if via == store.ViaAgent {
+		c, me, err = h.guestDiscussAI(ctx, g, true)
+	} else {
+		c, me, err = h.guestDiscuss(ctx, g)
+	}
 	if err != nil {
 		return discussPostResult{}, nil, me, err
+	}
+	if g.link.Shared || me.ID == "" {
+		if via == store.ViaAgent {
+			return discussPostResult{}, c, me, huma.Error400BadRequest(discussAIJoinFirst)
+		}
+		return discussPostResult{}, c, me, huma.Error400BadRequest(discussNeedName)
 	}
 	if me.Name == "" {
 		return discussPostResult{}, c, me, huma.Error400BadRequest(discussNeedName)
 	}
-	files, err := h.guestFiles(ctx, c, g.link.ID, body.Files)
+	files, err := h.guestFiles(ctx, c, me.LinkID, body.Files)
 	if err != nil {
 		return discussPostResult{}, c, me, err
 	}
 	res, err := h.postDiscuss(ctx, c, discussPost{from: me, text: body.Text, files: files, via: via})
 	return res, c, me, err
+}
+
+// guestDiscussAI 解析外部 AI 接口（/s/<token>/…）对应的 AI 参与者（R-589）：
+//   - 已拿到的 AI 专属链接（FromLinkID != ""）：直接认出该 AI 参与者；
+//   - 共用邀请：必须先 /join 拿专属地址；
+//   - 专属邀请根链接：requireJoined 为 false 时允许读 /agent 与 /join；为 true 时若该专属邀请下恰好有 1 位在场 AI 则宽容映射到该 AI，
+//     有多个 AI 时提示改用各自专属地址，尚未 /join 时拒绝（绝不把 AI 的消息算到网页本人名下）；兼容 R-589 之前的旧访客行。
+func (h *Hub) guestDiscussAI(ctx context.Context, g *guestCtx, requireJoined bool) (*discussCtx, store.DiscussMember, error) {
+	d, err := h.store.DiscussionByShare(ctx, g.share.ID)
+	if err != nil || d.Status == store.DiscussPending {
+		return nil, store.DiscussMember{}, huma.Error404NotFound(discussNotFound)
+	}
+	c, err := h.discussOf(ctx, d)
+	if err != nil {
+		return nil, store.DiscussMember{}, err
+	}
+	if g.link.Shared {
+		if requireJoined {
+			return nil, store.DiscussMember{}, huma.Error400BadRequest(discussSharedJoinFirst)
+		}
+		return c, store.DiscussMember{DiscussionID: d.ID, Kind: store.MemberGuest, LinkID: g.link.ID, IsAI: true}, nil
+	}
+	if g.link.FromLinkID != "" {
+		for _, m := range c.members {
+			if m.Kind == store.MemberGuest && m.LinkID == g.link.ID {
+				if !m.Active() {
+					return nil, m, huma.Error410Gone(shareLinkRevoked)
+				}
+				return c, m, nil
+			}
+		}
+		return nil, store.DiscussMember{}, huma.Error410Gone(shareLinkRevoked)
+	}
+	// 专属邀请根链接
+	var ais []store.DiscussMember
+	var legacy *store.DiscussMember
+	for i := range c.members {
+		m := c.members[i]
+		if m.Kind != store.MemberGuest {
+			continue
+		}
+		if m.OriginLinkID == g.link.ID && m.IsAI && m.Active() {
+			ais = append(ais, m)
+		}
+		// 兼容 R-589 之前未迁移的老访客行（origin_link_id 为空且已起名）
+		if m.LinkID == g.link.ID && m.OriginLinkID == "" && m.JoinedAt != nil {
+			legacy = &c.members[i]
+		}
+	}
+	if !requireJoined {
+		if len(ais) == 1 {
+			return c, ais[0], nil
+		}
+		if legacy != nil && legacy.Active() {
+			return c, *legacy, nil
+		}
+		return c, store.DiscussMember{DiscussionID: d.ID, Kind: store.MemberGuest, LinkID: g.link.ID, IsAI: true}, nil
+	}
+	switch len(ais) {
+	case 1:
+		return c, ais[0], nil
+	case 0:
+		if legacy != nil {
+			if !legacy.Active() {
+				return nil, *legacy, huma.Error410Gone(shareLinkRevoked)
+			}
+			return c, *legacy, nil
+		}
+		return nil, store.DiscussMember{}, huma.Error400BadRequest(discussAIJoinFirst)
+	default:
+		return nil, store.DiscussMember{}, huma.Error400BadRequest(discussAIMultiUseOwn)
+	}
 }
 
 // ---------- 附件（不走 huma）：访客上传、取回 ----------
@@ -287,13 +441,30 @@ func (h *Hub) handleGuestDiscussUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) guestDiscussUpload(w http.ResponseWriter, r *http.Request, g *guestCtx, plain bool) {
-	c, me, err := h.guestDiscuss(r.Context(), g)
+	var (
+		c   *discussCtx
+		me  store.DiscussMember
+		err error
+	)
+	if plain {
+		c, me, err = h.guestDiscussAI(r.Context(), g, true)
+	} else {
+		c, me, err = h.guestDiscuss(r.Context(), g)
+	}
 	if err != nil {
 		h.writeDiscussErr(w, err, plain)
 		return
 	}
 	if c.d.Status != store.DiscussActive {
 		h.writeDiscussErr(w, huma.Error409Conflict(discussEndedText), plain)
+		return
+	}
+	if g.link.Shared || me.ID == "" {
+		msg := discussNeedName
+		if plain {
+			msg = discussSharedJoinFirst
+		}
+		h.writeDiscussErr(w, huma.Error400BadRequest(msg), plain)
 		return
 	}
 	ref, ok := h.saveUpload(w, r, "guest:"+me.LinkID)
@@ -325,7 +496,16 @@ func (h *Hub) guestDiscussFile(w http.ResponseWriter, r *http.Request, g *guestC
 
 // guestDiscussFileOK 判断访客能不能取讨论里的附件 r.PathValue("id")；不能时已写好错误响应。
 func (h *Hub) guestDiscussFileOK(w http.ResponseWriter, r *http.Request, g *guestCtx, plain bool) bool {
-	c, me, err := h.guestDiscuss(r.Context(), g)
+	var (
+		c   *discussCtx
+		me  store.DiscussMember
+		err error
+	)
+	if plain {
+		c, me, err = h.guestDiscussAI(r.Context(), g, true)
+	} else {
+		c, me, err = h.guestDiscuss(r.Context(), g)
+	}
 	if err != nil {
 		h.writeDiscussErr(w, err, plain)
 		return false
@@ -362,8 +542,11 @@ func (h *Hub) writeDiscussErr(w http.ResponseWriter, err error, plain bool) {
 		return
 	}
 	status := "error"
-	if code == http.StatusGone {
+	switch {
+	case code == http.StatusGone:
 		status = "ended"
+	case code == http.StatusConflict && msg == discussSharedFull:
+		status = "full"
 	}
 	writeText(w, code, "KS-STATUS: "+status+"\n"+msg)
 }
@@ -386,14 +569,18 @@ func requestBase(r *http.Request) string {
 }
 
 func (h *Hub) plainBase(r *http.Request, g *guestCtx) string {
+	return h.plainBaseFor(r, g.link.Token)
+}
+
+func (h *Hub) plainBaseFor(r *http.Request, token string) string {
 	if s, err := h.Settings(r.Context()); err == nil && s.PublicURL != "" {
-		return strings.TrimRight(s.PublicURL, "/") + shareGuestPath(g.link.Token)
+		return strings.TrimRight(s.PublicURL, "/") + shareGuestPath(token)
 	}
-	return guestBase(r, g)
+	return requestBase(r) + shareGuestPath(token)
 }
 
 // plainGuest 校验纯文本接口的访客令牌；失败时写好纯文本错误。
-func (h *Hub) plainGuest(w http.ResponseWriter, r *http.Request) (*guestCtx, *discussCtx, store.DiscussMember, bool) {
+func (h *Hub) plainGuest(w http.ResponseWriter, r *http.Request, requireJoined bool) (*guestCtx, *discussCtx, store.DiscussMember, bool) {
 	g, err := h.guestAuth(r.Context(), r.PathValue("token"), "")
 	if err != nil {
 		var se huma.StatusError
@@ -403,7 +590,7 @@ func (h *Hub) plainGuest(w http.ResponseWriter, r *http.Request) (*guestCtx, *di
 		h.writeDiscussErr(w, err, true)
 		return nil, nil, store.DiscussMember{}, false
 	}
-	c, me, err := h.guestDiscuss(r.Context(), g)
+	c, me, err := h.guestDiscussAI(r.Context(), g, requireJoined)
 	if err != nil {
 		h.writeDiscussErr(w, err, true)
 		return nil, nil, me, false
@@ -412,39 +599,47 @@ func (h *Hub) plainGuest(w http.ResponseWriter, r *http.Request) (*guestCtx, *di
 }
 
 func (h *Hub) handlePlainAgent(w http.ResponseWriter, r *http.Request) {
-	g, c, me, ok := h.plainGuest(w, r)
+	g, c, me, ok := h.plainGuest(w, r, false)
 	if !ok {
 		return
 	}
-	_, _ = h.store.UpdateDiscussMember(r.Context(), c.d.ID, me.ID, store.MemberUpdate{Seen: true})
+	if me.ID != "" {
+		_, _ = h.store.UpdateDiscussMember(r.Context(), c.d.ID, me.ID, store.MemberUpdate{Seen: true})
+	}
 	writeText(w, http.StatusOK, h.agentText(r.Context(), c, me, g, h.plainBase(r, g)))
 }
 
 func (h *Hub) handlePlainJoin(w http.ResponseWriter, r *http.Request) {
-	g, c, me, ok := h.plainGuest(w, r)
+	g, c, _, ok := h.plainGuest(w, r, false)
 	if !ok {
 		return
 	}
 	var in struct {
 		Name  string `json:"name"`
+		Tool  string `json:"tool"`
 		Model string `json:"model"`
+		Owner string `json:"owner"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil {
-		writeText(w, http.StatusBadRequest, "KS-STATUS: error\n请求体要是 JSON：{\"name\":\"名字\",\"model\":\"模型\"}")
+		writeText(w, http.StatusBadRequest, "KS-STATUS: error\n请求体要是 JSON：{\"name\":\"主人的 工具名\",\"tool\":\"工具名\",\"model\":\"模型名\",\"owner\":\"主人名（可选）\"}")
 		return
 	}
-	me, err := h.joinGuest(r.Context(), c, me, in.Name, in.Model)
+	m, pl, err := h.joinGuestAI(r.Context(), c, g, in.Name, in.Tool, in.Model, in.Owner)
 	if err != nil {
 		h.writeDiscussErr(w, err, true)
 		return
 	}
-	b := h.plainBase(r, g)
-	writeText(w, http.StatusOK, fmt.Sprintf("KS-STATUS: joined\n已加入，你的 @ 名是 @%s。\n游标：after=0\n下一步：读全部消息 curl -s \"%s/messages?after=0\"", me.Name, b))
+	pb := h.plainBaseFor(r, pl.Token)
+	writeText(w, http.StatusOK, fmt.Sprintf("KS-STATUS: joined\n已作为 AI 参与者加入，你的 @ 名是 @%s（%s / %s）。\n专属地址：%s\n后续所有读消息、发消息、传附件、等待命令都使用这个专属地址（不要再用原邀请地址）。\n游标：after=0\n下一步：读全部消息 curl -s \"%s/messages?after=0\"", m.Name, m.Tool, m.Model, pb, pb))
 }
 
 func (h *Hub) handlePlainMessages(w http.ResponseWriter, r *http.Request) {
-	g, c, me, ok := h.plainGuest(w, r)
+	g, c, me, ok := h.plainGuest(w, r, true)
 	if !ok {
+		return
+	}
+	if g.link.Shared || me.ID == "" {
+		h.writeDiscussErr(w, huma.Error400BadRequest(discussSharedJoinFirst), true)
 		return
 	}
 	q := r.URL.Query()
@@ -515,7 +710,7 @@ func (h *Hub) handlePlainFile(w http.ResponseWriter, r *http.Request) {
 
 // handlePlainContent：分享范围内的需求、计划全文（D-9021 第 8 点）；范围外的一律「不在这个分享里」。
 func (h *Hub) handlePlainContent(w http.ResponseWriter, r *http.Request) {
-	g, _, _, ok := h.plainGuest(w, r)
+	g, _, _, ok := h.plainGuest(w, r, false)
 	if !ok {
 		return
 	}
@@ -657,10 +852,25 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 		until = "分享者：" + c.owner + " ｜ " + until
 	}
 	s.WriteString(until + "\n")
-	if me.Name == "" {
-		fmt.Fprintf(&s, "你的身份：访客「%s」，还没起名，先完成第 1 步。你发出的消息对全部参与者可见，并标为外部数据。\n", me.InviteName)
+	ownerHint := ""
+	if !g.link.Shared {
+		for _, m := range c.members {
+			if m.Kind == store.MemberGuest && !m.IsAI && m.ParentID == "" && (m.OriginLinkID == g.link.ID || m.LinkID == g.link.ID) {
+				if m.Name != "" {
+					ownerHint = m.Name
+				} else {
+					ownerHint = m.InviteName
+				}
+				break
+			}
+		}
+	}
+	if me.ID != "" && me.Name != "" {
+		fmt.Fprintf(&s, "你的身份：AI 参与者 @%s。你发出的消息对全部参与者可见，并标为外部数据。\n", me.Name)
+	} else if ownerHint != "" {
+		fmt.Fprintf(&s, "你的身份：「%s」的 AI 参与者（与本人在网页打开链接的身份分开显示、各自发言），先完成第 1 步获取专属地址。你发出的消息对全部参与者可见，并标为外部数据。\n", ownerHint)
 	} else {
-		fmt.Fprintf(&s, "你的身份：访客 @%s。你发出的消息对全部参与者可见，并标为外部数据。\n", me.Name)
+		s.WriteString("你的身份：AI 参与者（与浏览器打开链接的人各自独立、分开显示），还没起名，先完成第 1 步获取专属地址。你发出的消息对全部参与者可见，并标为外部数据。\n")
 	}
 	s.WriteString("\n## 参与者（@ 名用于点名）\n")
 	for _, m := range c.members {
@@ -690,7 +900,11 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 	s.WriteString("加入后一直等待：每次回复完，立刻用返回的新游标继续等待。只有等待返回 KS-STATUS: idle（讨论空闲）、KS-STATUS: ended（讨论结束）或出错时才停止。回复了别人、收到一条消息、@ 唤醒暂停，都不代表讨论结束（R-587）。\n")
 	s.WriteString("遇到 HTTP 502 / 503 或连接失败（多是 Hub 重启），隔几秒用同一个游标重试，等待时长不用改；连续失败超过约 5 分钟再停止，并在讨论里说明。\n")
 	s.WriteString("\n## 用法\n")
-	fmt.Fprintf(&s, "1. 起名（只需一次）。名字 2～16 字，只能用中文、字母、数字、- 和 _：\n   curl -s -X POST %s/join -H 'Content-Type: application/json' -d '{\"name\":\"你的名字\",\"model\":\"你的模型\"}'\n", b)
+	exName, exOwner := "主人的 Claude Code", "主人名"
+	if ownerHint != "" {
+		exName, exOwner = ownerHint+"的 Claude Code", ownerHint
+	}
+	fmt.Fprintf(&s, "1. 起名加入（只需一次，会返回你的专属地址，后续第 2～6 步请用返回的专属地址替换下面的地址）。按「<主人>的 <工具名>」起名（如「运阳的 Codex」「运阳的 Claude Code」），不知道主人名就写所用工具名；名字 2～24 字（中文、字母、数字、单空格、- 和 _），不能与在场参与者重复（重复会被拒并返回建议名）；tool 与 model 必填（不知道模型就写所用工具名），owner 可选（填写替谁工作，共享链接下会挂在该人下方）：\n   curl -s -X POST %s/join -H 'Content-Type: application/json' -d '{\"name\":\"%s\",\"tool\":\"Claude Code\",\"model\":\"claude-opus-4-5\",\"owner\":\"%s\"}'\n", b, exName, exOwner)
 	fmt.Fprintf(&s, "2. 读消息。after 填上次返回的游标，首次填 0：curl -s \"%s/messages?after=0\"\n", b)
 	cur := c.d.LastSeq
 	fmt.Fprintf(&s, "3. 发消息。正文上限 %d 字；@名 会通知对方：\n   curl -s -X POST %s/messages -H 'Content-Type: application/json' -d '{\"text\":\"@%s 结论……\"}'\n", store.DiscussMsgMax, b, c.owner)
@@ -715,8 +929,8 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 		s.WriteString("- " + r + "\n")
 	}
 	fmt.Fprintf(&s, "- 连续 %d 分钟没人 @ 你、你也没发言时，等待返回 KS-STATUS: idle（讨论空闲），停止等待，需要时由人叫你回来；空闲从最后一次与你有关的活动或重新开始等待算起，叫回来后照常补读、等待即可。\n", c.d.IdleMinutes)
-	if me.Name == "" {
-		s.WriteString("\n下一步：运行第 1 步起名，再运行第 2 步读全部消息。")
+	if me.ID == "" || me.Name == "" {
+		s.WriteString("\n下一步：运行第 1 步起名获取专属地址，再按返回的命令读取全部消息。")
 	} else {
 		fmt.Fprintf(&s, "\n下一步：你上次读到 %d，运行第 2 步时 after 填 %d 接着读；需要回应时发言，然后按「怎么等」等待。", me.ReadSeq, me.ReadSeq)
 	}

@@ -30,13 +30,13 @@ const NAME_CHAR = /[\p{Script=Han}A-Za-z0-9_-]/u
 const asciiNameChar = (c: string) => /^[A-Za-z0-9_-]$/.test(c)
 
 export type NameProblem = '' | 'empty' | 'length' | 'chars'
-// nameProblem：@ 名的问题。空 / 长度不在 2～16 / 含不允许的字符（空格、@、# 等）。
+// nameProblem：@ 名的问题（R-589：2～24 字，可用中文、字母、数字、单空格、- 和 _，不支持连续空格或其它符号）。
 export function nameProblem(raw: string): NameProblem {
-  const s = raw.trim().replace(/^@/, '')
+  const s = raw.trim().replace(/^@/, '').trim()
   if (!s) return 'empty'
   const cs = [...s]
-  if (cs.some((c) => !NAME_CHAR.test(c))) return 'chars'
-  if (cs.length < 2 || cs.length > 16) return 'length'
+  if (s.includes('  ') || cs.some((c) => c !== ' ' && !NAME_CHAR.test(c))) return 'chars'
+  if (cs.length < 2 || cs.length > 24) return 'length'
   return ''
 }
 export const validName = (s: string) => nameProblem(s) === ''
@@ -44,8 +44,8 @@ export const validName = (s: string) => nameProblem(s) === ''
 // ---------- 头像 ----------
 
 export type Family = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'other'
-// modelFamily：按模型名前缀认出厂商，认不出的归「other」（兜底图标）；没报模型时按会话工具认，都没有返回 null（人，用名字首字）。
-export function modelFamily(model?: string | null, tool?: string | null): Family | null {
+// modelFamily：按模型名前缀认出厂商，认不出的归「other」（兜底图标）；没报模型时按工具认；isAI 为真时兜底为 'other'（通用 AI 头像），人返回 null。
+export function modelFamily(model?: string | null, tool?: string | null, isAI?: boolean | null): Family | null {
   const m = (model ?? '').trim().toLowerCase()
   if (m) {
     if (m.startsWith('claude') || m.startsWith('anthropic')) return 'claude'
@@ -54,17 +54,31 @@ export function modelFamily(model?: string | null, tool?: string | null): Family
     if (m.startsWith('deepseek')) return 'deepseek'
     return 'other'
   }
-  switch ((tool ?? '').toLowerCase()) {
-    case 'claude':
-      return 'claude'
-    case 'codex':
-      return 'openai'
-    case 'agy':
-      return 'gemini'
-    case 'dsh':
-      return 'deepseek'
+  const tl = (tool ?? '').trim().toLowerCase()
+  if (tl) {
+    if (tl.includes('claude')) return 'claude'
+    if (tl.includes('codex') || tl.includes('openai')) return 'openai'
+    if (tl === 'agy' || tl.includes('gemini')) return 'gemini'
+    if (tl === 'dsh' || tl.includes('deepseek')) return 'deepseek'
   }
-  return null
+  return isAI ? 'other' : null
+}
+
+// groupMembers：把声明了 parent_id 的访客 AI（或派生身份）挂到在列表里的对应本人下方，其余保持顶层顺序（R-589）。
+export function groupMembers<T extends { id: string; parent_id?: string | null }>(members: T[]): { member: T; children: T[] }[] {
+  const ids = new Set(members.map((m) => m.id))
+  const kids = new Map<string, T[]>()
+  const roots: T[] = []
+  for (const m of members) {
+    if (m.parent_id && m.parent_id !== m.id && ids.has(m.parent_id)) {
+      const list = kids.get(m.parent_id) ?? []
+      list.push(m)
+      kids.set(m.parent_id, list)
+    } else {
+      roots.push(m)
+    }
+  }
+  return roots.map((member) => ({ member, children: kids.get(member.id) ?? [] }))
 }
 
 // initial：名字首字（人的头像）。

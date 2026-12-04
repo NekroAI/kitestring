@@ -1795,7 +1795,7 @@
             "type": "integer"
           },
           "guests": {
-            "description": "访客名单，每位访客一条邀请",
+            "description": "专属访客名单（可选），每位访客一条专属邀请；不写时只生成共用邀请",
             "items": {
               "type": "string"
             },
@@ -1821,6 +1821,13 @@
               "null"
             ]
           },
+          "max_guests": {
+            "description": "共用邀请的人数上限（0 表示不限；省略默认 10）",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
           "quote": {
             "description": "用户的原话（审批卡上原样显示）",
             "maxLength": 500,
@@ -1844,6 +1851,10 @@
               "array",
               "null"
             ]
+          },
+          "shared_invite": {
+            "description": "是否默认生成一条共用邀请（省略为 true）",
+            "type": "boolean"
           },
           "title": {
             "description": "标题（分享名称也用它）",
@@ -7466,7 +7477,7 @@
             "type": "boolean"
           },
           "guests": {
-            "description": "访客名单（每位访客一条邀请）",
+            "description": "专属访客名单（可选，每位访客一条专属邀请）",
             "items": {
               "type": "string"
             },
@@ -7483,7 +7494,7 @@
             "type": "integer"
           },
           "items": {
-            "description": "分享内容；为空且没有访客时不建分享（只有内部会话的讨论）",
+            "description": "分享内容；为空且没有邀请时不建分享（只有内部会话的讨论）",
             "items": {
               "$ref": "#/components/schemas/ShareItemIn"
             },
@@ -7491,6 +7502,13 @@
               "array",
               "null"
             ]
+          },
+          "max_guests": {
+            "description": "共用邀请的人数上限（0 表示不限；省略时沿用申请或默认 10）",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
           },
           "note": {
             "description": "附言，随结果送达申请方",
@@ -7506,6 +7524,10 @@
               "array",
               "null"
             ]
+          },
+          "shared_invite": {
+            "description": "是否默认生成一条共用邀请（省略时沿用申请或默认 true）",
+            "type": "boolean"
           },
           "title": {
             "maxLength": 80,
@@ -7570,12 +7592,20 @@
             "format": "int64",
             "type": "integer"
           },
+          "from_shared": {
+            "description": "访客是否经共用邀请加入（访客接口不返回）",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
           "invite_name": {
             "description": "访客：邀请时的名字",
             "type": "string"
+          },
+          "is_ai": {
+            "description": "访客：是否通过接口加入的 AI（网页加入为 false）",
+            "type": "boolean"
           },
           "joined_at": {
             "format": "date-time",
@@ -7590,7 +7620,7 @@
             "type": "string"
           },
           "label": {
-            "description": "身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客",
+            "description": "身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 / AI",
             "type": "string"
           },
           "last_read_at": {
@@ -7613,6 +7643,14 @@
           "online": {
             "description": "在线：会话没结束；访客 2 分钟内读取过",
             "type": "boolean"
+          },
+          "owner_name": {
+            "description": "访客 AI 声明替谁工作",
+            "type": "string"
+          },
+          "parent_id": {
+            "description": "访客 AI 归属的本人参与者 ID（列表里挂在本人下方）",
+            "type": "string"
           },
           "role": {
             "description": "会话身份",
@@ -7649,7 +7687,7 @@
             "type": "string"
           },
           "tool": {
-            "description": "会话：工具（claude / codex / agy / dsh）",
+            "description": "会话或访客 AI 所用工具（claude / codex / Claude Code / Codex 等）",
             "type": "string"
           }
         },
@@ -7686,6 +7724,10 @@
               "array",
               "null"
             ]
+          },
+          "from_is_ai": {
+            "description": "访客发言者是否为 AI",
+            "type": "boolean"
           },
           "from_kind": {
             "enum": [
@@ -7882,7 +7924,7 @@
             "type": "string"
           },
           "guests": {
-            "description": "访客名单（每位访客一条邀请）",
+            "description": "专属访客名单（可选，每位访客一条专属邀请）",
             "items": {
               "type": "string"
             },
@@ -7897,7 +7939,7 @@
             "type": "integer"
           },
           "items": {
-            "description": "分享内容：需求、计划、阶段、资源库等；为空且没有访客时不建分享",
+            "description": "分享内容：需求、计划、阶段、资源库等；为空且没有邀请时不建分享",
             "items": {
               "$ref": "#/components/schemas/ShareItem"
             },
@@ -7905,6 +7947,11 @@
               "array",
               "null"
             ]
+          },
+          "max_guests": {
+            "description": "共用邀请的人数上限（0 表示不限；省略用默认）",
+            "format": "int64",
+            "type": "integer"
           },
           "quote": {
             "description": "你的原话（会话据此拟申请）",
@@ -7923,6 +7970,10 @@
               "array",
               "null"
             ]
+          },
+          "shared_invite": {
+            "description": "是否默认生成一条共用邀请（省略为 true）",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7961,10 +8012,81 @@
         ],
         "type": "object"
       },
+      "DiscussSharedBrief": {
+        "additionalProperties": false,
+        "properties": {
+          "joined": {
+            "description": "经这条共用邀请已加入且未被移出的访客人数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "link_id": {
+            "type": "string"
+          },
+          "max_guests": {
+            "description": "人数上限（0 表示不限）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "link_id",
+          "max_guests",
+          "joined",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "DiscussSharedInvite": {
+        "additionalProperties": false,
+        "properties": {
+          "joined": {
+            "description": "已加入且未被移出的访客人数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "link_id": {
+            "type": "string"
+          },
+          "max_guests": {
+            "description": "人数上限（0 表示不限）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "path": {
+            "description": "访客链接路径 /s/\u003ctoken\u003e",
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "text": {
+            "description": "共用邀请文字（链接按对外地址拼；没填时用 {{BASE}} 占位，网页换成当前地址）",
+            "type": "string"
+          },
+          "url": {
+            "description": "按对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link_id",
+          "max_guests",
+          "joined",
+          "revoked",
+          "path",
+          "text"
+        ],
+        "type": "object"
+      },
       "Discussion-invitesResponse": {
         "additionalProperties": false,
         "properties": {
           "invites": {
+            "description": "个人专属邀请",
             "items": {
               "$ref": "#/components/schemas/DiscussInvite"
             },
@@ -7972,6 +8094,10 @@
               "array",
               "null"
             ]
+          },
+          "shared": {
+            "$ref": "#/components/schemas/DiscussSharedInvite",
+            "description": "共用邀请（如果有）"
           }
         },
         "required": [
@@ -8089,6 +8215,10 @@
           "share_id": {
             "description": "绑定的分享；只有内部会话参与的讨论为空",
             "type": "string"
+          },
+          "shared_invite": {
+            "$ref": "#/components/schemas/DiscussSharedBrief",
+            "description": "共用邀请概要（不含令牌）"
           },
           "status": {
             "description": "pending 待批准 / active 进行中 / ended 已结束",
@@ -9244,6 +9374,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "joined": {
+            "description": "经这条共用邀请已加入的人数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_guests": {
+            "description": "共用邀请的人数上限（0 表示不限）",
+            "format": "int64",
+            "type": "integer"
+          },
           "me": {
             "$ref": "#/components/schemas/DiscussMemberView",
             "description": "这条邀请对应的参与者；name 为空表示还没起名，发言前先起名"
@@ -9262,7 +9402,15 @@
             "description": "分享者的称呼",
             "type": "string"
           },
+          "path": {
+            "description": "经共用邀请起名加入后签发的个人访客路径 /s/\u003ctoken\u003e",
+            "type": "string"
+          },
           "paused": {
+            "type": "boolean"
+          },
+          "renamed": {
+            "description": "名字重复时自动加后缀区分",
             "type": "boolean"
           },
           "rules": {
@@ -9275,6 +9423,10 @@
               "null"
             ]
           },
+          "shared": {
+            "description": "当前通过共用邀请查看（起名加入后会签发个人专属令牌）",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "active",
@@ -9283,6 +9435,10 @@
             "type": "string"
           },
           "title": {
+            "type": "string"
+          },
+          "token": {
+            "description": "经共用邀请起名加入后签发的个人令牌",
             "type": "string"
           }
         },
@@ -14009,6 +14165,19 @@
         ],
         "type": "object"
       },
+      "Regenerate-discussion-shared-inviteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "max_guests": {
+            "description": "新共用邀请人数上限（0 表示不限）；省略沿用旧上限",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "Reject-discussion-requestRequest": {
         "additionalProperties": false,
         "properties": {
@@ -18536,6 +18705,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "from_link_id": {
+            "description": "经哪条共用邀请加入生成的个人链接",
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -18546,6 +18719,11 @@
           "last_visit_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "max_guests": {
+            "description": "共用邀请的人数上限；0 表示不限",
+            "format": "int64",
+            "type": "integer"
           },
           "name": {
             "type": "string"
@@ -18569,6 +18747,10 @@
           },
           "share_id": {
             "type": "string"
+          },
+          "shared": {
+            "description": "共用邀请：谁拿到都能加入、首次进入自己起名",
+            "type": "boolean"
           },
           "token": {
             "type": "string"
@@ -20516,6 +20698,23 @@
         "required": [
           "removed"
         ],
+        "type": "object"
+      },
+      "Update-discussion-shared-inviteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "max_guests": {
+            "description": "人数上限（0 表示不限）",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "revoked": {
+            "description": "true 撤回共用邀请",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "Update-discussionRequest": {
@@ -29472,7 +29671,7 @@
             "description": "Error"
           }
         },
-        "summary": "每位访客的邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法",
+        "summary": "讨论的共用邀请与个人专属邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法",
         "tags": [
           "discussions"
         ]
@@ -29953,6 +30152,108 @@
           }
         },
         "summary": "继续：解除 @ 唤醒的暂停，连续 AI 发言重新计数",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/shared-invite": {
+      "put": {
+        "operationId": "update-discussion-shared-invite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Update-discussion-shared-inviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussSharedInvite"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "修改共用邀请的人数上限，或撤回共用邀请（撤回后新人不能加入，已加入的不受影响）",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/shared-invite/regenerate": {
+      "post": {
+        "operationId": "regenerate-discussion-shared-invite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Regenerate-discussion-shared-inviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussSharedInvite"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "重新生成共用邀请：撤回旧共用邀请并生成新链接，已加入的访客不受影响",
         "tags": [
           "discussions"
         ]
@@ -34585,7 +34886,14 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -34598,7 +34906,7 @@
             "description": "Error"
           }
         },
-        "summary": "访客：起名（2～16 字，中文、字母、数字、- 和 _），可带模型",
+        "summary": "访客（网页）：起名加入（2～24 字），返回个人身份凭证令牌存浏览器本地；重名拒绝并给建议名",
         "tags": [
           "share-guest"
         ]

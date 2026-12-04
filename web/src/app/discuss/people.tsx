@@ -1,11 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { Copy, EyeOff, Globe, Plus, X } from 'lucide-react'
+import { Copy, EyeOff, Globe, Link2, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
 import { discussOps, inviteText, useDiscussInvites, type Discussion, type Member } from '../../api/discuss'
 import { useSessions, useShare } from '../../api/queries'
 import { t } from '../../i18n'
-import { discussPickable, readState } from '../../lib/discuss'
+import { discussPickable, groupMembers, readState } from '../../lib/discuss'
 import { copyText, cx, relTime, useNow } from '../../lib/util'
 import { Button, Input, Textarea, Tip } from '../../ui/base'
 import { ItemList, Modal, useConfirm } from '../../ui/overlay'
@@ -44,32 +44,56 @@ function useMemberOps(d: Discussion | undefined) {
   const confirm = useConfirm()
   const invites = useDiscussInvites(d?.id, !!d?.share_id)
   const copyInvite = async (m: Member) => {
-    const x = (invites.data ?? []).find((i) => i.member_id === m.id) ?? (await invites.refetch()).data?.find((i) => i.member_id === m.id)
+    const x = (invites.data?.invites ?? []).find((i) => i.member_id === m.id) ?? (await invites.refetch()).data?.invites.find((i) => i.member_id === m.id)
     if (!x) return
     if (await copyText(inviteText(x))) toast.success(D.invitedCopied(nameOf(m)))
     else toast.error(errMsg(new Error(''), D.fail.copy))
   }
+  const copyShared = async () => {
+    const s = invites.data?.shared ?? (await invites.refetch()).data?.shared
+    if (!s || s.revoked) return
+    if (await copyText(inviteText(s))) toast.success(D.sharedCopied)
+    else toast.error(errMsg(new Error(''), D.fail.copy))
+  }
   const setRemoved = async (m: Member, removed: boolean) => {
     const guest = m.kind === 'guest'
-    if (removed && !(await confirm({ title: guest ? D.revokeTitle(nameOf(m)) : D.removeTitle(nameOf(m)), description: guest ? D.revokeDesc : D.removeDesc, confirmText: guest ? D.revoke : D.remove, danger: true }))) return
+    const exclusive = guest && !m.from_shared && !m.is_ai && !m.parent_id
+    if (
+      removed &&
+      !(await confirm({
+        title: exclusive ? D.revokeTitle(nameOf(m)) : guest ? D.removeGuestTitle(nameOf(m)) : D.removeTitle(nameOf(m)),
+        description: exclusive ? D.revokeDesc : guest ? D.removeGuestDesc : D.removeDesc,
+        confirmText: exclusive ? D.revoke : D.remove,
+        danger: true,
+      }))
+    )
+      return
     try {
       await discussOps.setRemoved(d!.id, m.id, removed)
-      toast.success(removed ? (guest ? D.revokedToast(nameOf(m)) : D.removedToast(nameOf(m))) : D.restored(nameOf(m)))
+      toast.success(removed ? (exclusive ? D.revokedToast(nameOf(m)) : D.removedToast(nameOf(m))) : D.restored(nameOf(m)))
     } catch (e) {
       toast.error(errMsg(e, D.fail.member))
     }
   }
-  return { copyInvite, setRemoved }
+  return { copyInvite, copyShared, setRemoved }
 }
 
-function PersonRow({ m, me, viewer, now, ops, live }: { m: Member; me: string; viewer: Viewer; now: number; ops?: ReturnType<typeof useMemberOps>; live: boolean }) {
+function PersonRow({ m, me, viewer, now, ops, live, nested = false }: { m: Member; me: string; viewer: Viewer; now: number; ops?: ReturnType<typeof useMemberOps>; live: boolean; nested?: boolean }) {
   const gone = m.state === 'removed'
+  const exclusiveGuest = m.kind === 'guest' && !m.from_shared && !m.is_ai && !m.parent_id
   const tag = m.id === me ? D.you : m.kind === 'owner' ? (m.name === D.owner ? '' : D.owner) : tagOf(m, viewer)
-  const sub = [m.kind === 'session' && m.session_title ? `「${m.session_title}」` : '', m.model, m.kind === 'owner' ? '' : readText(m, now)].filter(Boolean).join(t.common.sep)
-  const stateTag = gone ? (m.kind === 'guest' ? D.memberState.revoked : D.memberState.removed) : m.state === 'invited' ? D.memberState.invited : ''
+  const sub = [
+    m.kind === 'session' && m.session_title ? `「${m.session_title}」` : '',
+    m.kind === 'guest' && m.is_ai ? m.tool : '',
+    m.model,
+    m.kind === 'owner' ? '' : readText(m, now),
+  ]
+    .filter((v, i, arr) => !!v && (i === 0 || arr[i - 1] !== v))
+    .join(t.common.sep)
+  const stateTag = gone ? (exclusiveGuest ? D.memberState.revoked : D.memberState.removed) : m.state === 'invited' ? D.memberState.invited : ''
   return (
-    <div data-member={m.kind} className={cx('group flex items-center gap-2.5 rounded-lg px-2 py-2', gone && 'opacity-70')}>
-      <Avatar p={m} size={32} />
+    <div data-member={m.is_ai ? 'guest-ai' : m.kind} data-nested={nested ? '' : undefined} className={cx('group flex items-center gap-2.5 rounded-lg px-2', nested ? 'py-1.5' : 'py-2', gone && 'opacity-70')}>
+      <Avatar p={m} size={nested ? 26 : 32} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={cx('truncate text-[13.5px] font-medium', gone ? 'text-fg-3' : 'text-fg')}>{m.name ? `@${m.name}` : nameOf(m)}</span>
@@ -91,7 +115,7 @@ function PersonRow({ m, me, viewer, now, ops, live }: { m: Member; me: string; v
             </Button>
           ) : (
             <>
-              {m.kind === 'guest' && (
+              {exclusiveGuest && (
                 <Tip content={D.copyInvite}>
                   <Button size="icon-sm" variant="ghost" aria-label={D.copyInvite} onClick={() => void ops.copyInvite(m)}>
                     <Copy className="size-[15px]" />
@@ -99,7 +123,7 @@ function PersonRow({ m, me, viewer, now, ops, live }: { m: Member; me: string; v
                 </Tip>
               )}
               <Button size="sm" variant="ghost" className="px-2 text-danger hover:text-danger" onClick={() => void ops.setRemoved(m, true)}>
-                {m.kind === 'guest' ? D.revoke : D.remove}
+                {exclusiveGuest ? D.revoke : D.remove}
               </Button>
             </>
           )}
@@ -143,7 +167,7 @@ function AddMember({ d }: { d: Discussion }) {
           </div>
           {d.share_id && (
             <div>
-              <div className="mb-1.5 text-[13px] font-medium text-fg-2">{D.addGuest}</div>
+              <div className="mb-1.5 text-[13px] font-medium text-fg-2">{D.addExclusive}</div>
               <form
                 className="flex gap-2"
                 onSubmit={(e) => {
@@ -153,7 +177,7 @@ function AddMember({ d }: { d: Discussion }) {
               >
                 <Input value={guest} maxLength={40} placeholder={D.addGuestPh} aria-label={D.addGuestPh} onChange={(e) => setGuest(e.target.value)} />
                 <Button type="submit" variant="primary" disabled={!guest.trim()}>
-                  {D.addGuest}
+                  {D.addExclusive}
                 </Button>
               </form>
               <p className="mt-1.5 text-xs text-fg-3">{D.addGuestHint}</p>
@@ -276,9 +300,10 @@ export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules
   const owner = viewer === 'owner' && !!d
   const memberOps = useMemberOps(owner ? d : undefined)
   const ops = owner ? memberOps : undefined
-  const order = useMemo(() => {
+  const grouped = useMemo(() => {
     const rank = (m: Member) => (m.kind === 'owner' ? 0 : m.kind === 'session' ? 1 : 2) + (m.state === 'removed' ? 10 : 0)
-    return [...members].sort((a, b) => rank(a) - rank(b))
+    const sorted = [...members].sort((a, b) => rank(a) - rank(b))
+    return groupMembers(sorted)
   }, [members])
   const count = members.filter((m) => m.state !== 'removed' && m.state !== 'invited').length
   const saveBg = (k: 'bg_public' | 'bg_internal') => async (v: string) => {
@@ -307,8 +332,29 @@ export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {order.map((m) => (
-          <PersonRow key={m.id} m={m} me={me} viewer={viewer} now={now} ops={ops} live={!!live} />
+        {owner && live && d!.shared_invite && !d!.shared_invite.revoked && (
+          <div data-people-shared="" className="mx-1 mb-2 flex items-center gap-2 rounded-lg border border-line bg-surface-2/60 px-2.5 py-2">
+            <Link2 className="size-3.5 shrink-0 text-accent" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[12.5px] font-medium text-fg">{D.sharedInvite}</div>
+              <div className="text-[11.5px] text-fg-3 tabular">{D.sharedJoined(d!.shared_invite.joined, d!.shared_invite.max_guests)}</div>
+            </div>
+            <Button size="sm" variant="secondary" icon={<Copy className="size-3.5" />} onClick={() => void ops?.copyShared()}>
+              {D.copyInvite}
+            </Button>
+          </div>
+        )}
+        {grouped.map(({ member: m, children }) => (
+          <div key={m.id}>
+            <PersonRow m={m} me={me} viewer={viewer} now={now} ops={ops} live={!!live} />
+            {children.length > 0 && (
+              <div className="ml-5 border-l border-line pl-1.5">
+                {children.map((ch) => (
+                  <PersonRow key={ch.id} m={ch} me={me} viewer={viewer} now={now} ops={ops} live={!!live} nested />
+                ))}
+              </div>
+            )}
+          </div>
         ))}
         {owner && d!.share_id && (
           <>

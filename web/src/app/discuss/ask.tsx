@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ChevronDown, EyeOff, Globe, Plus, X } from 'lucide-react'
+import { Link } from 'react-router'
+import { ChevronDown, Copy, EyeOff, Globe, Link2, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg, type Decision, type Session } from '../../api/client'
-import { discussOps, useDiscussion, type BgWarning, type Discussion } from '../../api/discuss'
+import { discussOps, inviteText, useDiscussInvites, useDiscussion, type BgWarning, type Discussion } from '../../api/discuss'
 import { useSessions, useShareCandidates } from '../../api/queries'
 import { t } from '../../i18n'
 import { buildTree, expiryAt, keyOf, type ExpiryChoice, type ShareItem } from '../../lib/share'
-import { cx, useNow } from '../../lib/util'
-import { Button, Input, Skeleton, Textarea } from '../../ui/base'
+import { copyText, cx, useNow } from '../../lib/util'
+import { Badge, Button, Checkbox, Input, Skeleton, Textarea } from '../../ui/base'
 import { ItemList } from '../../ui/overlay'
 import { askedFirst, discussPickable } from '../../lib/discuss'
 import { assignSort, sessionItems } from '../assign'
@@ -17,6 +18,7 @@ import { DraftField, DraftHint, useDraft } from '../draft'
 import { decDraftKey, decKey } from '../outbox'
 import { done, PendingCover, schedule, usePending } from '../verdict'
 import { useOpenSession } from '../nav'
+import { useScopedTo } from '../scope'
 import { sessionTitle } from '../SessionCard'
 import { ExpiryPicker, isoDay, TreePicker } from '../shares'
 
@@ -91,6 +93,8 @@ type Form = {
   title: string
   items: ShareItem[]
   sessions: string[]
+  sharedInvite: boolean
+  maxGuests: number
   guests: string[]
   exp: ExpiryChoice
   date: string
@@ -108,6 +112,8 @@ function initForm(x: Discussion): Form {
     title: x.title,
     items: (r?.items ?? []).map((i) => ({ kind: i.kind, ref: i.ref, auto: !!i.auto, excluded: !!i.excluded })),
     sessions: r?.sessions ?? [],
+    sharedInvite: r?.shared_invite ?? true,
+    maxGuests: r?.max_guests ?? 10,
     guests: r?.guests ?? [],
     exp: !exp ? 'forever' : days === 7 ? '7' : days === 30 ? '30' : 'custom',
     date: exp ? isoDay(new Date(exp)) : isoDay(new Date(Date.now() + 7 * 86_400_000)),
@@ -115,6 +121,72 @@ function initForm(x: Discussion): Form {
     bgInternal: x.bg_internal,
     idle: r?.idle_minutes || x.idle_minutes || 30,
   }
+}
+
+function ApprovedDiscussBody({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) {
+  const to = useScopedTo()
+  const invites = useDiscussInvites(x.id, !!x.share_id)
+  const shared = invites.data?.shared
+  const exclusives = (invites.data?.invites ?? []).filter((i) => i.state !== 'removed')
+  const copy = async (text: string, name?: string) => {
+    if (await copyText(text)) toast.success(name ? t.discuss.invitedCopied(name) : t.discuss.sharedCopied)
+    else toast.error(errMsg(new Error(''), t.discuss.fail.copy))
+  }
+  return (
+    <div data-discuss-approved={d.code} className="flex min-h-0 flex-1 flex-col">
+      {top}
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 pt-2 pb-6 sm:px-6">
+        <div>
+          <div className="flex items-center gap-2">
+            {d.project_name && <span className="text-[12.5px] text-fg-3">{d.project_name}</span>}
+            <Badge tone="run">{A.approvedHead}</Badge>
+          </div>
+          <h3 className="mt-1 font-display text-[22px] leading-snug font-semibold text-fg">{x.title}</h3>
+          <p className="mt-1 text-[13px] text-fg-3">{A.approvedHint}</p>
+        </div>
+        {shared && !shared.revoked && (
+          <div data-approved-shared="" className="rounded-xl border border-line bg-surface p-3.5">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <Link2 className="size-4 text-accent" />
+              <span className="text-[13.5px] font-semibold text-fg">{t.discuss.sharedInvite}</span>
+              <span className="text-xs text-fg-3 tabular">{t.discuss.sharedJoined(shared.joined, shared.max_guests)}</span>
+              <Button size="sm" variant="primary" icon={<Copy className="size-3.5" />} className="ml-auto" onClick={() => void copy(inviteText(shared))}>
+                {t.discuss.copyInvite}
+              </Button>
+            </div>
+            <pre className="rounded-lg border border-line bg-surface-2 px-3 py-2.5 font-mono text-[12px] leading-relaxed break-all whitespace-pre-wrap text-fg-2">{inviteText(shared)}</pre>
+          </div>
+        )}
+        {exclusives.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="text-[13px] font-medium text-fg-2">{t.discuss.exclusiveInvites}</div>
+            {exclusives.map((r) => (
+              <div key={r.member_id} className="rounded-xl border border-line bg-surface p-3">
+                <div className="mb-1.5 flex items-center gap-2">
+                  <span className="text-[13.5px] font-semibold text-fg">{r.invite_name}</span>
+                  <span className="text-xs text-fg-3">{t.discuss.memberState[r.state]}</span>
+                  <Button size="sm" variant="secondary" icon={<Copy className="size-3.5" />} className="ml-auto" onClick={() => void copy(inviteText(r), r.invite_name)}>
+                    {t.discuss.copyInvite}
+                  </Button>
+                </div>
+                <pre className="rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-[12px] leading-relaxed break-all whitespace-pre-wrap text-fg-2">{inviteText(r)}</pre>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-6">
+        {x.share_id && (
+          <Link to={to(`shares/${x.share_id}`)}>
+            <Button variant="secondary">{t.discuss.manageShare}</Button>
+          </Link>
+        )}
+        <Link to={to(`discuss/${x.id}`)}>
+          <Button variant="primary">{A.openDiscuss}</Button>
+        </Link>
+      </footer>
+    </div>
+  )
 }
 
 export function DiscussRequestBody({ d, top }: { d: Decision; top: ReactNode }) {
@@ -131,6 +203,7 @@ export function DiscussRequestBody({ d, top }: { d: Decision; top: ReactNode }) 
         </div>
       </div>
     )
+  if (d.verdict === 'approved' || x.status !== 'pending') return <ApprovedDiscussBody key={x.id + d.code} d={d} x={x} top={top} />
   return <AskForm key={x.id + d.code} d={d} x={x} top={top} />
 }
 
@@ -154,7 +227,7 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
   const dr = useDraft<{ text: string }>(decDraftKey(d.code), { text: '' })
   const note = dr.value.text
   const guests = f.guests.map((g) => g.trim()).filter(Boolean)
-  const shared = f.items.length > 0 || guests.length > 0
+  const shared = f.sharedInvite || f.items.length > 0 || guests.length > 0
 
   // 对外背景检查：停手 400 毫秒后问一次后端
   const [warnings, setWarnings] = useState<BgWarning[]>([])
@@ -177,6 +250,8 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
       items: f.items,
       sessions: f.sessions,
       guests,
+      shared_invite: f.sharedInvite,
+      ...(f.sharedInvite ? { max_guests: f.maxGuests } : {}),
       ...(at ? { expires_at: at.toISOString() } : { forever: true }),
       bg_public: f.bgPublic.trim(),
       bg_internal: f.bgInternal.trim(),
@@ -284,12 +359,40 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
             <p className="text-[13px] text-fg-3">{A.noSessions}</p>
           )}
         </Sec>
+        <Sec title={t.discuss.sharedInvite} hint={A.sharedHint}>
+          <div className="space-y-2.5 rounded-xl border border-line bg-surface px-3 py-2.5">
+            <Checkbox checked={f.sharedInvite} onChange={(on) => set({ sharedInvite: on })}>
+              {A.sharedLabel}
+            </Checkbox>
+            {f.sharedInvite && (
+              <div className="flex flex-wrap items-center gap-2 pl-6">
+                <span className="text-[13px] text-fg-2">{A.maxGuests}</span>
+                <div className="flex w-[110px] items-center gap-1.5">
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={String(f.maxGuests)}
+                    aria-label={A.maxGuests}
+                    onChange={(e) => {
+                      const v = Number(e.target.value)
+                      set({ maxGuests: Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 0 })
+                    }}
+                    style={{ height: 30 }}
+                  />
+                  <span className="shrink-0 text-xs text-fg-3">{t.discuss.sharedLimitUnit}</span>
+                </div>
+                <span className="text-xs text-fg-3">{A.maxGuestsHint}</span>
+              </div>
+            )}
+          </div>
+        </Sec>
         <Sec
           title={A.guests}
           hint={A.guestsHint}
           right={
             <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} className="ml-auto h-7" onClick={() => set({ guests: [...f.guests, ''] })}>
-              {A.addGuest}
+              {A.addExclusive}
             </Button>
           }
         >

@@ -24,9 +24,9 @@ export type Viewer = 'owner' | 'guest'
 export const nameOf = (m: Member) => m.name || m.invite_name || ''
 // tagOf：名字旁的小标签。会话写身份，访客写「访客」；你本人在访客页写「分享者」（没设称呼、名字就是「分享者」时不重复），在自己的网页上不写。
 // 主调度、主助理的 @ 名就是身份名，不再重复写身份。
-export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name'>, viewer: Viewer): string {
+export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name' | 'is_ai'>, viewer: Viewer): string {
   if (m.kind === 'owner') return viewer === 'guest' && m.name !== D.owner ? D.owner : ''
-  if (m.kind === 'guest') return D.guest
+  if (m.kind === 'guest') return m.is_ai ? D.guestAI : D.guest
   const r = (m.role && roleName(m.role)) || m.label
   return r === m.name ? '' : r
 }
@@ -143,7 +143,7 @@ type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; memb
 // Group：同一个人连续发的几条，头像和名字只画一次
 function Group({ items, who, me, viewer, members, compact, src, files }: GroupProps) {
   const first = items[0]
-  const p: Member = who ?? { id: first.member_id ?? '', kind: (first.from_kind || 'guest') as Member['kind'], name: first.from_name || D.removedMember, label: first.from_label ?? '', color: 0, online: false, state: 'removed' }
+  const p: Member = who ?? { id: first.member_id ?? '', kind: (first.from_kind || 'guest') as Member['kind'], is_ai: first.from_is_ai, name: first.from_name || D.removedMember, label: first.from_label ?? '', color: 0, online: false, state: 'removed' }
   const mine = p.id === me
   const ext = first.external && viewer === 'owner'
   const c = colorOf(p)

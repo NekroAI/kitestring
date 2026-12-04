@@ -18,8 +18,11 @@ import (
 
 const discussUsage = `用法：
   ks discuss request --title <标题> [--quote 用户原话] [--reason 说明] [--item R-x ...] [--with 会话 ...]
-                     [--guest 访客名 ...] [--days 7|30|N|0] [--bg-public 对外背景] [--bg-internal 内部背景] [--idle 30]
-      提分享申请（含讨论）：进入用户的待处理，用户可改后批准。--days 0 表示永久；--idle 是空闲时限（分钟）。
+                     [--max-guests 10|0] [--no-shared] [--guest 专属访客名 ...]
+                     [--days 7|30|N|0] [--bg-public 对外背景] [--bg-internal 内部背景] [--idle 30]
+      提分享申请（含讨论）：进入用户的待处理，用户可改后批准。
+      默认生成一条共用邀请（--max-guests 设人数上限，默认 10，0 表示不限；--no-shared 关闭共用邀请）；
+      --guest 可选，写了则额外生成对应的个人专属邀请。--days 0 表示永久；--idle 是空闲时限（分钟）。
       通用发言规矩纸鸢默认附带，讨论背景只写本次的背景和约束。
   ks discuss list
       本会话参与的讨论（含待批准的申请）。
@@ -111,7 +114,9 @@ func discussRequest(args []string) error {
 	var items, sessions, guests multiFlag
 	fs.Var(&items, "item", "分享内容：R-x / P-x（可重复）")
 	fs.Var(&sessions, "with", "参与讨论的会话：会话名、身份或会话键（可重复）")
-	fs.Var(&guests, "guest", "访客名字（可重复，每位一条邀请）")
+	fs.Var(&guests, "guest", "专属访客名字（可选、可重复，每位一条专属邀请；不写只生成共用邀请）")
+	maxGuests := fs.Int("max-guests", -1, "共用邀请人数上限（0 表示不限；不写默认 10）")
+	noShared := fs.Bool("no-shared", false, "不生成共用邀请（仅专属邀请或仅内部会话）")
 	days := fs.Int("days", 7, "有效期天数：7 / 30 / 自定义；0 表示永久")
 	bgPub := fs.String("bg-public", "", "讨论背景（对外）")
 	bgInt := fs.String("bg-internal", "", "讨论背景（内部，只给我方会话）")
@@ -129,6 +134,12 @@ func discussRequest(args []string) error {
 	}
 	body := map[string]any{"session_key": key, "title": *title, "quote": *quote, "reason": *reason, "sessions": []string(sessions), "guests": []string(guests),
 		"days": *days, "bg_public": *bgPub, "bg_internal": *bgInt, "idle_minutes": *idle}
+	if *noShared {
+		body["shared_invite"] = false
+	}
+	if *maxGuests >= 0 {
+		body["max_guests"] = *maxGuests
+	}
 	var its []map[string]string
 	for _, it := range items {
 		ref := strings.ToUpper(strings.TrimSpace(it))

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { anyMention, applyMention, charCount, filterMentions, firstUnread, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, segments, sideMark, unreadAfter, validName, dayLabel, sameRun, inviteText, discussPickable, askedFirst } from './discuss.ts'
+import { anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
 
 const people = [
   { id: 'me', name: 'Miose' },
@@ -20,6 +20,9 @@ test('头像：按模型名前缀匹配，认不出的兜底，没报模型按�
   assert.equal(modelFamily('deepseek-v4'), 'deepseek')
   assert.equal(modelFamily('kimi-k3'), 'other')
   assert.equal(modelFamily('', 'codex'), 'openai')
+  assert.equal(modelFamily('', 'Claude Code', true), 'claude')
+  assert.equal(modelFamily('', 'Cursor', true), 'other')
+  assert.equal(modelFamily('', '', true), 'other')
   assert.equal(modelFamily(undefined, 'dsh'), 'deepseek')
   assert.equal(modelFamily(undefined, 'agy'), 'gemini')
   assert.equal(modelFamily('', ''), null)
@@ -69,16 +72,39 @@ test('2000 字：按字符数（中文、emoji 各算 1），首尾空白不计�
   assert.ok(s.endsWith('…'))
 })
 
-test('名字校验：2～16 字，只用中文、字母、数字、- 和 _', () => {
+test('名字校验：2～24 字，可用中文、字母、数字、单空格、- 和 _', () => {
   assert.equal(validName('阿宁'), true)
   assert.equal(validName('ning-gpt_2'), true)
   assert.equal(validName('@阿宁'), true) // 开头的 @ 去掉
+  assert.equal(validName('运阳的 Codex'), true)
+  assert.equal(validName('运阳的 Claude Code'), true)
   assert.equal(nameProblem(''), 'empty')
   assert.equal(nameProblem('宁'), 'length')
-  assert.equal(nameProblem('a'.repeat(17)), 'length')
-  assert.equal(nameProblem('Ning Ma'), 'chars')
+  assert.equal(nameProblem('a'.repeat(25)), 'length')
+  assert.equal(nameProblem('运阳  Codex'), 'chars') // 连续空格
   assert.equal(nameProblem('a#b'), 'chars')
   assert.equal(nameProblem('ning.gpt'), 'chars')
+})
+
+test('R-589：含空格的 AI 名与本人名 @ 互不串扰，groupMembers 将 AI 挂在本人下方', () => {
+  const ms = [
+    { id: 'h1', name: '运阳' },
+    { id: 'a1', name: '运阳的 Codex', parent_id: 'h1' },
+    { id: 'a2', name: '独立 Codex', parent_id: '' },
+    { id: 'a3', name: '悬空 AI', parent_id: 'missing' },
+  ]
+  assert.deepEqual(mentioned('@运阳 请看一下', ms), ['h1'])
+  assert.deepEqual(mentioned('@运阳的 Codex 请评审', ms), ['a1'])
+  assert.deepEqual(mentioned('@运阳 和 @运阳的 Codex 都看看', ms), ['h1', 'a1'])
+  const grouped = groupMembers(ms)
+  assert.equal(grouped.length, 3)
+  assert.equal(grouped[0].member.id, 'h1')
+  assert.deepEqual(
+    grouped[0].children.map((c) => c.id),
+    ['a1'],
+  )
+  assert.equal(grouped[1].member.id, 'a2')
+  assert.equal(grouped[2].member.id, 'a3')
 })
 
 test('侧栏：@ 你时显示朱砂 @ 不显示数字，否则显示未读数；暂停只在进行中时标', () => {

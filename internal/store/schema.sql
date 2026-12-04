@@ -697,7 +697,10 @@ CREATE TABLE IF NOT EXISTS share_links (
 	visits        INTEGER NOT NULL DEFAULT 0,
 	perm          TEXT NOT NULL DEFAULT 'comment',
 	downloads     INTEGER NOT NULL DEFAULT 0,
-	last_download_at TEXT NOT NULL DEFAULT ''
+	last_download_at TEXT NOT NULL DEFAULT '',
+	shared        INTEGER NOT NULL DEFAULT 0, -- R-582：1 = 访客讨论的共用邀请链接
+	max_guests    INTEGER NOT NULL DEFAULT 0, -- R-582：共用邀请人数上限（0 = 不限）
+	from_link_id  TEXT NOT NULL DEFAULT ''    -- R-582：由哪条共用邀请加入生成的个人链接
 );
 CREATE INDEX IF NOT EXISTS share_links_share ON share_links(share_id);
 
@@ -1124,6 +1127,12 @@ CREATE TABLE IF NOT EXISTS discussion_members (
 	kind             TEXT NOT NULL, -- owner / session / guest
 	session_key      TEXT NOT NULL DEFAULT '',
 	link_id          TEXT NOT NULL DEFAULT '',
+	invite_link_id   TEXT NOT NULL DEFAULT '', -- R-582：经哪条共用邀请加入（个人专属邀请为空）
+	origin_link_id   TEXT NOT NULL DEFAULT '', -- R-589：专属邀请的根链接 ID（撤回专属邀请时连同名下人与 AI 一起失效）
+	parent_id        TEXT NOT NULL DEFAULT '', -- R-589：专属邀请下 AI 归属的本人参与者 ID
+	is_ai            INTEGER NOT NULL DEFAULT 0, -- R-589：访客侧是否通过接口接入的 AI（网页加入为 0，接口加入为 1）
+	tool             TEXT NOT NULL DEFAULT '', -- R-589：访客 AI 所用工具名（如 Codex、Claude Code）
+	owner_name       TEXT NOT NULL DEFAULT '', -- R-589：访客 AI 声明的归属人称呼（共享链接下按同名挂到对应人下方）
 	invite_name      TEXT NOT NULL DEFAULT '', -- 访客：邀请时的名字
 	name             TEXT NOT NULL DEFAULT '', -- @ 名（访客起名前为空）
 	model            TEXT NOT NULL DEFAULT '',

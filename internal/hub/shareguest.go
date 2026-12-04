@@ -112,11 +112,27 @@ func (h *Hub) linkShare(ctx context.Context, l store.ShareLink) (store.Share, st
 	}
 	switch {
 	case l.RevokedAt != nil:
+		if l.Shared {
+			return x, l, huma.Error410Gone(discussSharedRevoked)
+		}
 		return x, l, huma.Error410Gone(shareLinkRevoked)
 	case x.Status == store.ShareRevoked:
 		return x, l, huma.Error410Gone(shareRevokedText)
 	case x.Status == store.ShareExpired:
 		return x, l, huma.Error410Gone(shareExpiredText)
+	}
+	// R-589：专属邀请派生的个人 / AI 链接，若父专属邀请已撤回则同时失效（共用邀请撤回不影响已加入者）。
+	if l.FromLinkID != "" {
+		if parent, err := h.store.GetShareLink(ctx, x.ID, l.FromLinkID); err == nil && !parent.Shared && parent.RevokedAt != nil {
+			return x, l, huma.Error410Gone(shareLinkRevoked)
+		}
+	}
+	if l.Shared && l.MaxGuests > 0 {
+		if d, err := h.store.DiscussionByShare(ctx, x.ID); err == nil {
+			if n, err := h.store.CountSharedLinkActiveGuests(ctx, d.ID, l.ID); err == nil && n >= l.MaxGuests {
+				return x, l, huma.Error409Conflict(discussSharedFull)
+			}
+		}
 	}
 	return x, l, nil
 }
@@ -501,7 +517,11 @@ func (h *Hub) registerShareGuest(api huma.API) {
 			}
 			_ = h.store.TouchShareLink(ctx, l.ID)
 			out := &guestMetaOut{}
-			out.Body.Name, out.Body.Guest, out.Body.NeedsPassword, out.Body.ExpiresAt = x.Name, l.Name, x.HasPassword, x.ExpiresAt
+			guestName := l.Name
+			if l.Shared {
+				guestName = ""
+			}
+			out.Body.Name, out.Body.Guest, out.Body.NeedsPassword, out.Body.ExpiresAt = x.Name, guestName, x.HasPassword, x.ExpiresAt
 			out.Body.Perm, out.Body.AllowDownload = l.Perm, x.AllowDownload
 			out.Body.Unlocked = h.unlocked(ctx, x, l, in.Cookie)
 			return out, nil

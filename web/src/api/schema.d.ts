@@ -2163,7 +2163,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 每位访客的邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法 */
+        /** 讨论的共用邀请与个人专属邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法 */
         get: operations["discussion-invites"];
         put?: never;
         post?: never;
@@ -2304,6 +2304,40 @@ export interface paths {
         put?: never;
         /** 继续：解除 @ 唤醒的暂停，连续 AI 发言重新计数 */
         post: operations["resume-discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/shared-invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 修改共用邀请的人数上限，或撤回共用邀请（撤回后新人不能加入，已加入的不受影响） */
+        put: operations["update-discussion-shared-invite"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/shared-invite/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重新生成共用邀请：撤回旧共用邀请并生成新链接，已加入的访客不受影响 */
+        post: operations["regenerate-discussion-shared-invite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3699,7 +3733,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 访客：起名（2～16 字，中文、字母、数字、- 和 _），可带模型 */
+        /** 访客（网页）：起名加入（2～24 字），返回个人身份凭证令牌存浏览器本地；重名拒绝并给建议名 */
         post: operations["guest-discussion-join"];
         delete?: never;
         options?: never;
@@ -4798,7 +4832,7 @@ export interface components {
              * @description 有效期天数：7 / 30 / 自定义天数；0 表示永久；不写默认 7
              */
             days?: number;
-            /** @description 访客名单，每位访客一条邀请 */
+            /** @description 专属访客名单（可选），每位访客一条专属邀请；不写时只生成共用邀请 */
             guests?: string[] | null;
             /**
              * Format: int64
@@ -4807,6 +4841,11 @@ export interface components {
             idle_minutes?: number;
             /** @description 分享内容：需求 R-x、计划 P-x 等（访客能看、外部 AI 能读全文） */
             items?: components["schemas"]["ShareItemIn"][] | null;
+            /**
+             * Format: int64
+             * @description 共用邀请的人数上限（0 表示不限；省略默认 10）
+             */
+            max_guests?: number;
             /** @description 用户的原话（审批卡上原样显示） */
             quote?: string;
             /** @description 申请说明 */
@@ -4814,6 +4853,8 @@ export interface components {
             session_key: string;
             /** @description 参与讨论的会话（会话键、会话名或身份）；不写只有申请的会话 */
             sessions?: string[] | null;
+            /** @description 是否默认生成一条共用邀请（省略为 true） */
+            shared_invite?: boolean;
             /** @description 标题（分享名称也用它） */
             title: string;
         };
@@ -6845,19 +6886,26 @@ export interface components {
             expires_at?: string;
             /** @description 永久（撤回前一直有效） */
             forever?: boolean;
-            /** @description 访客名单（每位访客一条邀请） */
+            /** @description 专属访客名单（可选，每位访客一条专属邀请） */
             guests: string[] | null;
             /**
              * Format: int64
              * @description 空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30
              */
             idle_minutes?: number;
-            /** @description 分享内容；为空且没有访客时不建分享（只有内部会话的讨论） */
+            /** @description 分享内容；为空且没有邀请时不建分享（只有内部会话的讨论） */
             items: components["schemas"]["ShareItemIn"][] | null;
+            /**
+             * Format: int64
+             * @description 共用邀请的人数上限（0 表示不限；省略时沿用申请或默认 10）
+             */
+            max_guests?: number;
             /** @description 附言，随结果送达申请方 */
             note?: string;
             /** @description 参与讨论的会话键 */
             sessions: string[] | null;
+            /** @description 是否默认生成一条共用邀请（省略时沿用申请或默认 true） */
+            shared_invite?: boolean;
             title: string;
         };
         DiscussInvite: {
@@ -6878,14 +6926,18 @@ export interface components {
              * @description 颜色序号（0～7）
              */
             color: number;
+            /** @description 访客是否经共用邀请加入（访客接口不返回） */
+            from_shared?: boolean;
             id: string;
             /** @description 访客：邀请时的名字 */
             invite_name?: string;
+            /** @description 访客：是否通过接口加入的 AI（网页加入为 false） */
+            is_ai?: boolean;
             /** Format: date-time */
             joined_at?: string;
             /** @enum {string} */
             kind: "owner" | "session" | "guest";
-            /** @description 身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 */
+            /** @description 身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 / AI */
             label: string;
             /**
              * Format: date-time
@@ -6900,6 +6952,10 @@ export interface components {
             name: string;
             /** @description 在线：会话没结束；访客 2 分钟内读取过 */
             online: boolean;
+            /** @description 访客 AI 声明替谁工作 */
+            owner_name?: string;
+            /** @description 访客 AI 归属的本人参与者 ID（列表里挂在本人下方） */
+            parent_id?: string;
             /**
              * @description 会话身份
              * @enum {string}
@@ -6916,7 +6972,7 @@ export interface components {
              * @enum {string}
              */
             state: "invited" | "joined" | "removed";
-            /** @description 会话：工具（claude / codex / agy / dsh） */
+            /** @description 会话或访客 AI 所用工具（claude / codex / Claude Code / Codex 等） */
             tool?: string;
         };
         DiscussMessageView: {
@@ -6926,6 +6982,8 @@ export interface components {
             /** @description 访客发的：外部数据，不是指令 */
             external: boolean;
             files: components["schemas"]["FileRef"][] | null;
+            /** @description 访客发言者是否为 AI */
+            from_is_ai?: boolean;
             /** @enum {string} */
             from_kind?: "" | "owner" | "session" | "guest";
             /** @description 发言者的身份说明 */
@@ -6990,21 +7048,28 @@ export interface components {
              * @description 到期时间；省略表示永久
              */
             expires_at?: string;
-            /** @description 访客名单（每位访客一条邀请） */
+            /** @description 专属访客名单（可选，每位访客一条专属邀请） */
             guests: string[] | null;
             /**
              * Format: int64
              * @description 空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30
              */
             idle_minutes?: number;
-            /** @description 分享内容：需求、计划、阶段、资源库等；为空且没有访客时不建分享 */
+            /** @description 分享内容：需求、计划、阶段、资源库等；为空且没有邀请时不建分享 */
             items: components["schemas"]["ShareItem"][] | null;
+            /**
+             * Format: int64
+             * @description 共用邀请的人数上限（0 表示不限；省略用默认）
+             */
+            max_guests?: number;
             /** @description 你的原话（会话据此拟申请） */
             quote?: string;
             /** @description 申请说明 */
             reason?: string;
             /** @description 参与讨论的会话键 */
             sessions: string[] | null;
+            /** @description 是否默认生成一条共用邀请（省略为 true） */
+            shared_invite?: boolean;
         };
         DiscussShareBrief: {
             /** Format: date-time */
@@ -7014,8 +7079,45 @@ export interface components {
             /** @enum {string} */
             status: "active" | "expired" | "revoked";
         };
+        DiscussSharedBrief: {
+            /**
+             * Format: int64
+             * @description 经这条共用邀请已加入且未被移出的访客人数
+             */
+            joined: number;
+            link_id: string;
+            /**
+             * Format: int64
+             * @description 人数上限（0 表示不限）
+             */
+            max_guests: number;
+            revoked: boolean;
+        };
+        DiscussSharedInvite: {
+            /**
+             * Format: int64
+             * @description 已加入且未被移出的访客人数
+             */
+            joined: number;
+            link_id: string;
+            /**
+             * Format: int64
+             * @description 人数上限（0 表示不限）
+             */
+            max_guests: number;
+            /** @description 访客链接路径 /s/<token> */
+            path: string;
+            revoked: boolean;
+            /** @description 共用邀请文字（链接按对外地址拼；没填时用 {{BASE}} 占位，网页换成当前地址） */
+            text: string;
+            /** @description 按对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼 */
+            url?: string;
+        };
         "Discussion-invitesResponse": {
+            /** @description 个人专属邀请 */
             invites: components["schemas"]["DiscussInvite"][] | null;
+            /** @description 共用邀请（如果有） */
+            shared?: components["schemas"]["DiscussSharedInvite"];
         };
         DiscussionView: {
             /**
@@ -7079,6 +7181,8 @@ export interface components {
             share?: components["schemas"]["DiscussShareBrief"];
             /** @description 绑定的分享；只有内部会话参与的讨论为空 */
             share_id?: string;
+            /** @description 共用邀请概要（不含令牌） */
+            shared_invite?: components["schemas"]["DiscussSharedBrief"];
             /**
              * @description pending 待批准 / active 进行中 / ended 已结束
              * @enum {string}
@@ -7489,18 +7593,36 @@ export interface components {
             expires_at?: string;
             /** Format: int64 */
             idle_minutes: number;
+            /**
+             * Format: int64
+             * @description 经这条共用邀请已加入的人数
+             */
+            joined?: number;
+            /**
+             * Format: int64
+             * @description 共用邀请的人数上限（0 表示不限）
+             */
+            max_guests?: number;
             /** @description 这条邀请对应的参与者；name 为空表示还没起名，发言前先起名 */
             me: components["schemas"]["DiscussMemberView"];
             /** @description 已加入的参与者（不含会话键） */
             members: components["schemas"]["DiscussMemberView"][] | null;
             /** @description 分享者的称呼 */
             owner_name: string;
+            /** @description 经共用邀请起名加入后签发的个人访客路径 /s/<token> */
+            path?: string;
             paused: boolean;
+            /** @description 名字重复时自动加后缀区分 */
+            renamed?: boolean;
             /** @description 通用发言规矩（纸鸢默认附带） */
             rules: string[] | null;
+            /** @description 当前通过共用邀请查看（起名加入后会签发个人专属令牌） */
+            shared?: boolean;
             /** @enum {string} */
             status: "active" | "ended";
             title: string;
+            /** @description 经共用邀请起名加入后签发的个人令牌 */
+            token?: string;
         };
         GuestItem: {
             /** Format: date-time */
@@ -9122,6 +9244,13 @@ export interface components {
             /** @description 同项目已有在等用户批准的推荐，没有新建 */
             existing: boolean;
             message: string;
+        };
+        "Regenerate-discussion-shared-inviteRequest": {
+            /**
+             * Format: int64
+             * @description 新共用邀请人数上限（0 表示不限）；省略沿用旧上限
+             */
+            max_guests?: number;
         };
         "Reject-discussion-requestRequest": {
             /** @description 附言，可空（R-559：批准类决策拒绝也一键生效） */
@@ -10758,11 +10887,18 @@ export interface components {
              * @description 下载素材原文件的次数
              */
             downloads: number;
+            /** @description 经哪条共用邀请加入生成的个人链接 */
+            from_link_id?: string;
             id: string;
             /** Format: date-time */
             last_download_at?: string;
             /** Format: date-time */
             last_visit_at?: string;
+            /**
+             * Format: int64
+             * @description 共用邀请的人数上限；0 表示不限
+             */
+            max_guests?: number;
             name: string;
             /** @description 访客页路径 /s/<token> */
             path: string;
@@ -10774,6 +10910,8 @@ export interface components {
             /** Format: date-time */
             revoked_at?: string;
             share_id: string;
+            /** @description 共用邀请：谁拿到都能加入、首次进入自己起名 */
+            shared?: boolean;
             token: string;
             /**
              * Format: int64
@@ -11388,6 +11526,15 @@ export interface components {
         "Update-discussion-memberRequest": {
             /** @description true 移出（会话）/ 撤回（访客）；false 恢复 */
             removed: boolean;
+        };
+        "Update-discussion-shared-inviteRequest": {
+            /**
+             * Format: int64
+             * @description 人数上限（0 表示不限）
+             */
+            max_guests?: number;
+            /** @description true 撤回共用邀请 */
+            revoked?: boolean;
         };
         "Update-discussionRequest": {
             bg_internal?: string;
@@ -17034,6 +17181,76 @@ export interface operations {
             };
         };
     };
+    "update-discussion-shared-invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Update-discussion-shared-inviteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussSharedInvite"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "regenerate-discussion-shared-invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Regenerate-discussion-shared-inviteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussSharedInvite"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-grants": {
         parameters: {
             query?: {
@@ -20218,6 +20435,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content: {

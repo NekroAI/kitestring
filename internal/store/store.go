@@ -344,6 +344,17 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"devices", "route_config", "TEXT NOT NULL DEFAULT ''"},
 	{"devices", "route_status", "TEXT NOT NULL DEFAULT ''"},
 	{"devices", "capabilities", "TEXT NOT NULL DEFAULT ''"},
+	// R-582：访客讨论共用邀请（shared、max_guests、from_link_id）与参与者来源共用邀请（invite_link_id）
+	{"share_links", "shared", "INTEGER NOT NULL DEFAULT 0"},
+	{"share_links", "max_guests", "INTEGER NOT NULL DEFAULT 0"},
+	{"share_links", "from_link_id", "TEXT NOT NULL DEFAULT ''"},
+	{"discussion_members", "invite_link_id", "TEXT NOT NULL DEFAULT ''"},
+	// R-589：访客的人与 AI 分成两个参与者（专属根链接、归属人、是否 AI、工具名、声明主人）
+	{"discussion_members", "origin_link_id", "TEXT NOT NULL DEFAULT ''"},
+	{"discussion_members", "parent_id", "TEXT NOT NULL DEFAULT ''"},
+	{"discussion_members", "is_ai", "INTEGER NOT NULL DEFAULT 0"},
+	{"discussion_members", "tool", "TEXT NOT NULL DEFAULT ''"},
+	{"discussion_members", "owner_name", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。
