@@ -214,6 +214,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
   const scene = d.request_kind ? 'request' : approval ? 'approval' : 'answer' // Agent 的限时请求（R-169）同样是「批准 / 拒绝」
   const picks = multi ? currentPicks(d, draft.picks) : []
   const picked = multi && picks.every((c) => c >= 0)
+  const verdictOpts = options.length >= 2 ? options : ['批准', '拒绝'] // 批准类单点：选项缺失（旧数据）也一键生效（R-559）
   const answer = multi ? (picked ? picksText(d, picks, draft.note) : '') : composeAnswer(draft, options)
   // 没选推荐项时，给一个可选的一句话理由框（R-157）：不填照常发送，不增加必填步骤
   const deviates = multi
@@ -242,12 +243,12 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
 
   const choose = (c: number | 'other') => setDraft(d.code, { choice: draft.choice === c ? null : c })
   // 回答 / 批准 / 拒绝（R-161、R-176）：都先进撤销期（发件箱），卡片底部换成同一个撤销条。
-  // 批准类单点：批准 = 选项 0，拒绝 = 选项 1（发出去的答复是后端给的选项文字，后端送给 Agent 时写明是用户明确拒绝）；拒绝必须附意见。
+  // 批准类单点：批准 = 选项 0，拒绝 = 选项 1（发出去的答复是后端给的选项文字，后端送给 Agent 时写明是用户明确拒绝）；拒绝与批准一样一键生效，附言可选（R-559）。
   const files = draft.files?.map((f) => f.id)
   const busyUpload = () => (uploadsBusy() ? (toast(t.attach.wait), true) : false) // 附件没传完先不发
   const submit = () => {
     if (busyUpload()) return
-    if (approval && !multi) return send([{ code: d.code, answer: composeAnswer({ ...draft, choice: 0 }, options), files, act: 'pass', scene }])
+    if (approval && !multi) return send([{ code: d.code, answer: composeAnswer({ ...draft, choice: 0 }, verdictOpts), files, act: 'pass', scene }])
     if (!answer) return
     const act = approval ? 'pass' : 'answer'
     if (multi) {
@@ -258,11 +259,11 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
   const back = () => {
     if (busyUpload()) return
     if (multi) send([{ code: d.code, answer: draft.note.trim(), files, reject: true, act: 'back', scene }])
-    else send([{ code: d.code, answer: composeAnswer({ ...draft, choice: 1 }, options), files, act: 'back', scene }])
+    else send([{ code: d.code, answer: composeAnswer({ ...draft, choice: 1 }, verdictOpts), files, act: 'back', scene }])
   }
   const onKey = (e: KeyboardEvent) => {
     if (sendingAt) return
-    if (verdictKey(e, { pass: submit, back: approval ? () => (draft.note.trim() || draft.files?.length ? back() : noteRef.current?.focus()) : undefined })) return
+    if (verdictKey(e, { pass: submit, back: approval ? back : undefined })) return
     if ((e.target as HTMLElement).tagName === 'TEXTAREA' || multi || approval) return
     const k = Number(e.key)
     if (k >= 1 && k <= options.length) choose(k - 1)
@@ -422,7 +423,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
           <div className="flex items-start gap-2.5 rounded-xl bg-accent-soft/60 px-3 py-2.5 text-sm">
             <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
             <div className="min-w-0 flex-1 leading-relaxed break-words text-fg-2">{rec}</div>
-            {options.length === 0 && (
+            {options.length === 0 && !approval && (
               <Button size="sm" variant="soft" onClick={() => setDraft(d.code, { note: rec })}>
                 {t.decision.useRecommendation}
               </Button>
@@ -467,6 +468,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
             canPass={approval && !multi ? true : !!answer}
             onPass={submit}
             onBack={approval ? back : undefined}
+            backNoteOptional={approval && !multi}
             extra={
               <div className={cx('flex items-center gap-1', !free && 'w-full sm:w-auto')}>
                 <Button size="sm" variant="ghost" className="text-fg-3 hover:text-danger" onClick={closeIt}>

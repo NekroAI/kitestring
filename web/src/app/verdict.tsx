@@ -630,6 +630,7 @@ export type VerdictProps = {
   onIncoming?: () => void
   onPass: () => void
   onBack?: () => void
+  backNoteOptional?: boolean // 否定也不要求附言（批准类单点决策：拒绝一键生效，R-559）
   backByAdvice?: boolean // 主助理建议退回（R-242）：不写附言也能退回，按钮写「按建议退回」
   canPass?: boolean
   disabled?: boolean
@@ -674,7 +675,7 @@ export function Verdict(p: VerdictProps) {
   // 否定（退回 / 拒绝）必须附意见：没写就先把焦点放到附言框，并提示要写什么
   const back = () => {
     if (off || !p.onBack) return
-    if (!hasNote && !p.backByAdvice) {
+    if (!hasNote && !p.backByAdvice && !p.backNoteOptional) {
       setNeed(true)
       ref.current?.focus()
       return
@@ -688,7 +689,7 @@ export function Verdict(p: VerdictProps) {
       ref={ref}
       minRows={p.minRows ?? 1}
       value={p.note}
-      placeholder={need ? t.verdict.needNote(scene) : (p.placeholder ?? (mode === 'answer' ? t.verdict.noteOptional : p.backByAdvice ? t.verdict.noteByAdvice : t.verdict.note(scene)))}
+      placeholder={need ? t.verdict.needNote(scene) : (p.placeholder ?? (mode === 'answer' || p.backNoteOptional ? t.verdict.noteOptional : p.backByAdvice ? t.verdict.noteByAdvice : t.verdict.note(scene)))}
       aria-invalid={need || undefined}
       onChange={(e) => p.onNote(e.target.value)}
       onKeyDown={(e) => verdictKey(e, { pass, back: mode === 'verdict' ? back : undefined })}

@@ -1011,3 +1011,77 @@ func TestHookViewURLAndCompleteness(t *testing.T) {
 		t.Fatalf("list hooks mismatch: %+v", listOut.Hooks)
 	}
 }
+
+// R-559：自动生成的开通申请 / 唤醒规则审批带「批准 / 拒绝」选项，网页只给结论不给正文也能作答；
+// options 为 null 的旧决策读取时补齐，同样能直接作答。
+func TestHookAutoApprovalAnswerWithoutText(t *testing.T) {
+	e := newHookTestEnv(t)
+	answerBare := func(ref, verdict string) {
+		t.Helper()
+		resp, data := e.doWeb(http.MethodPost, "/api/decisions/answers", map[string]any{
+			"answers": []map[string]any{{"ref": ref, "answer": "", "verdict": verdict, "reject": verdict == store.VerdictRejected}},
+		})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("answer %s status=%d body=%s", ref, resp.StatusCode, string(data))
+		}
+	}
+	req := func(slug string) store.Decision {
+		t.Helper()
+		resp, data := e.doAgent(http.MethodPost, "/api/agent/hooks/request", map[string]any{
+			"session_key": e.pmKey, "source": slug, "name": "测试来源-" + slug, "reason": "测试",
+			"types": []store.HookEventType{{Name: "crash", Desc: "崩溃", Levels: []string{"P0"}}}, "rate_limit_per_min": 60,
+		})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("request: %d %s", resp.StatusCode, string(data))
+		}
+		var out struct {
+			Decision store.Decision `json:"decision"`
+		}
+		_ = json.Unmarshal(data, &out)
+		if len(out.Decision.Options) != 2 || out.Decision.Options[0] != "批准" || out.Decision.Options[1] != "拒绝" {
+			t.Fatalf("options = %v", out.Decision.Options)
+		}
+		return out.Decision
+	}
+	d1 := req("bare-a")
+	answerBare(d1.Code, store.VerdictApproved)
+	got, _ := e.st.GetDecision(e.ctx, d1.ID)
+	if got.Answer != "批准" || got.Verdict != store.VerdictApproved {
+		t.Fatalf("answer=%q verdict=%q", got.Answer, got.Verdict)
+	}
+	d2 := req("bare-b")
+	answerBare(d2.Code, store.VerdictRejected)
+	got, _ = e.st.GetDecision(e.ctx, d2.ID)
+	if got.Answer != "拒绝" || got.Verdict != store.VerdictRejected {
+		t.Fatalf("answer=%q verdict=%q", got.Answer, got.Verdict)
+	}
+
+	// 唤醒规则审批
+	hv, _ := e.createAndApproveHook("bare-rule", []store.HookEventType{{Name: "crash", Desc: "崩溃", Levels: []string{"P0"}}}, store.HookAttachmentPolicy{}, 60)
+	resp, data := e.doAgent(http.MethodPut, "/api/agent/hooks/"+hv.Slug+"/rules", map[string]any{
+		"session_key": e.pmKey, "reason": "唤醒",
+		"rules": []map[string]any{{"event_type": "crash", "level": "P0", "actions": []string{store.HookActWakePM}}},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rules: %d %s", resp.StatusCode, string(data))
+	}
+	var ro struct {
+		Decision *store.Decision `json:"decision"`
+	}
+	_ = json.Unmarshal(data, &ro)
+	if ro.Decision == nil || len(ro.Decision.Options) != 2 {
+		t.Fatalf("rule decision = %+v", ro.Decision)
+	}
+	answerBare(ro.Decision.Code, store.VerdictApproved)
+
+	// 旧数据：options 存成 null
+	d3 := req("bare-c")
+	if _, err := e.st.DB().ExecContext(e.ctx, `UPDATE decisions SET options = 'null' WHERE id = ?`, d3.ID); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := e.st.GetDecision(e.ctx, d3.ID)
+	if len(old.Options) != 2 {
+		t.Fatalf("legacy options = %v", old.Options)
+	}
+	answerBare(d3.Code, store.VerdictApproved)
+}
