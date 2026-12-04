@@ -62,7 +62,7 @@ function useMemberOps(d: Discussion | undefined) {
 
 function PersonRow({ m, me, viewer, now, ops, live }: { m: Member; me: string; viewer: Viewer; now: number; ops?: ReturnType<typeof useMemberOps>; live: boolean }) {
   const gone = m.state === 'removed'
-  const tag = m.id === me ? D.you : tagOf(m, viewer) || D.owner
+  const tag = m.id === me ? D.you : m.kind === 'owner' ? D.owner : tagOf(m, viewer)
   const sub = [m.kind === 'session' && m.session_title ? `「${m.session_title}」` : '', m.model, m.kind === 'owner' ? '' : readText(m, now)].filter(Boolean).join(t.common.sep)
   const stateTag = gone ? (m.kind === 'guest' ? D.memberState.revoked : D.memberState.removed) : m.state === 'invited' ? D.memberState.invited : ''
   return (
@@ -231,7 +231,7 @@ function IdleRow({ d, editable }: { d: Discussion; editable: boolean }) {
     setV(null)
   }
   return (
-    <div className="mx-2 flex items-center gap-2 text-[12.5px] text-fg-2">
+    <div className="mx-2 mt-4 flex items-center gap-2 text-[12.5px] text-fg-2">
       <Tip content={D.idleHint}>
         <span className="underline decoration-dotted underline-offset-2">{D.idle}</span>
       </Tip>
@@ -339,7 +339,6 @@ export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules
         )}
         {owner && (
           <>
-            <Head>{D.idle}</Head>
             <IdleRow d={d!} editable={!!live} />
           </>
         )}

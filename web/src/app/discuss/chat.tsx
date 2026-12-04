@@ -22,10 +22,12 @@ export type Viewer = 'owner' | 'guest'
 
 export const nameOf = (m: Member) => m.name || m.invite_name || ''
 // tagOf：名字旁的小标签。会话写身份，访客写「访客」；你本人在访客页写「分享者」，在自己的网页上不写。
-export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label'>, viewer: Viewer): string {
+// 主调度、主助理的 @ 名就是身份名，不再重复写身份。
+export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name'>, viewer: Viewer): string {
   if (m.kind === 'owner') return viewer === 'guest' ? D.owner : ''
   if (m.kind === 'guest') return D.guest
-  return (m.role && roleName(m.role)) || m.label
+  const r = (m.role && roleName(m.role)) || m.label
+  return r === m.name ? '' : r
 }
 
 // Body：正文里的 @ 画成带颜色的标记；@ 的是正在看的人时用朱砂底。
@@ -216,7 +218,8 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
     const p = prev.current
     if (!p.placed) {
       const line = unreadFrom ? el.querySelector<HTMLElement>('[data-unread-line]') : null
-      if (line) el.scrollTop = Math.max(0, line.offsetTop - 48)
+      // 未读分隔线放在可视区上方约四分之一处，上面留一点已读的内容作参照
+      if (line) el.scrollTop = Math.max(0, el.scrollTop + line.getBoundingClientRect().top - el.getBoundingClientRect().top - Math.round(el.clientHeight / 4))
       else el.scrollTop = el.scrollHeight
       p.placed = true
     } else if (p.first && first < p.first) {
