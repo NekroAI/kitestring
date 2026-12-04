@@ -167,6 +167,10 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 				r.SetURL(hub)
 			}
 			r.Out.URL.Path = "/api" + r.In.URL.Path // /agent/... → /api/agent/...
+			r.Out.URL.RawPath = ""
+			if r.In.URL.RawPath != "" { // 转义过的路径（如带 / 的文档素材 id「lore:势力/北境.md」，R-586）原样转发，不把 %2F 拆成两段
+				r.Out.URL.RawPath = "/api" + r.In.URL.RawPath
+			}
 			r.Out.Header.Set("Authorization", "Bearer "+cfg.Token)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {

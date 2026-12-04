@@ -273,7 +273,13 @@ export const zh = {
     sort: { label: '排序', recent: '最近更新', name: '名称', seq: '推送先后' },
     fileType: '文件类型',
     // 类型标签的种类（R-397）：标签写成「种类 · 文件类型」，如「模型 · GLB」
-    media: { model: '模型', image: '图片', audio: '音频', video: '视频', font: '字体', other: '其他' } as Record<string, string>,
+    media: { model: '模型', image: '图片', audio: '音频', video: '视频', font: '字体', doc: '文档', other: '其他' } as Record<string, string>,
+    // 文档（R-586）：正文里的相对链接、相对引用的图片找不到时
+    doc: {
+      linkMissing: '资源库里没有这篇',
+      linkNotShared: '这篇不在分享里',
+      imageMissing: (path: string) => `图片未随文档推送：${path}`,
+    },
     // 宽屏分栏（R-396）：右侧详情栏没选素材时
     detail: '素材详情',
     splitEmpty: '点选素材查看详情',
@@ -305,7 +311,7 @@ export const zh = {
       variants: (n: number) => `${n} 个变体`,
       variantsOf: '变体',
     },
-    view: { image: '大图', model: '3D', audio: '试听', font: '字形', compare: '对比', compare3d: '3D 对比' } as Record<string, string>,
+    view: { image: '大图', model: '3D', audio: '试听', font: '字形', doc: '正文', compare: '对比', compare3d: '3D 对比' } as Record<string, string>,
     compareBy: { image: '图片', model: '3D' },
     noPreview: '暂无预览图',
     // 只有 GLB、没有预览图的零件（R-383）：页面按模型自动生成缩略图，标明是自动生成的

@@ -275,6 +275,8 @@ func shareUploadKindMismatch(kind string) string {
 		return "音效的新版本只能是 OGG 或 WAV，可以收下为附件"
 	case protocol.AssetFont:
 		return "字体的新版本只能是 TTF、OTF 或 WOFF2，可以收下为附件"
+	case protocol.AssetDoc:
+		return "文档的新版本由会话重新推送，访客上传的文件可以收下为附件"
 	}
 	return "独立的图的新版本只能是图片，可以收下为附件"
 }
@@ -335,7 +337,7 @@ func copyTexts() map[string]string {
 		"pushDeviceLostTitle": pushDeviceLostTitle("甲"), "pushDeviceLostBody": pushDeviceLostBody,
 		"pushNeedDevsTitle": pushNeedDevsTitle(2, "甲"), "pushNeedDevsBody": pushNeedDevsBody("甲"),
 		"pushGuestCommentTitle": pushGuestCommentTitle("小王"), "pushGuestUploadTitle": pushGuestUploadTitle("小王"), "pushGuestBody": pushGuestBody("A-3「wheel」v2", "颜色再亮一点"),
-		"shareUploadTooBig": shareUploadTooBig(50, 10, 50), "shareUploadKindMismatch": shareUploadKindMismatch(protocol.AssetPart), "shareUploadKindMismatch2": shareUploadKindMismatch(protocol.AssetImage), "shareUploadKindMismatch3": shareUploadKindMismatch(protocol.AssetAudio), "shareUploadKindMismatch4": shareUploadKindMismatch(protocol.AssetFont),
+		"shareUploadTooBig": shareUploadTooBig(50, 10, 50), "shareUploadKindMismatch": shareUploadKindMismatch(protocol.AssetPart), "shareUploadKindMismatch2": shareUploadKindMismatch(protocol.AssetImage), "shareUploadKindMismatch3": shareUploadKindMismatch(protocol.AssetAudio), "shareUploadKindMismatch4": shareUploadKindMismatch(protocol.AssetFont), "shareUploadKindMismatch5": shareUploadKindMismatch(protocol.AssetDoc),
 		"pushTestTitle": pushTestTitle, "pushTestBody": pushTestBody, "notifyTestTitle": notifyTestTitle, "notifyTestBody": notifyTestBody,
 		"awaySettledTitle": awaySettledTitle, "awaySettledPushTitle": awaySettledPushTitle, "awaySettledReason": awaySettledReason,
 		"awayProxyQuiet": awayProxyQuiet, "awayNoGrant": awayNoGrant, "awayPlanUserOnly": awayPlanUserOnly, "awayNoAdvice": awayNoAdvice,

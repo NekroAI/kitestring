@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -288,5 +289,25 @@ func TestMainRouteEndToEndWS(t *testing.T) {
 	cfgDisk, _ = LoadConfig()
 	if cfgDisk.HubURL != srvB.URL {
 		t.Fatalf("WS 失败回滚后不应把坏地址写入 config.json：%+v", cfgDisk)
+	}
+}
+
+// R-586：转发 /agent/... 时转义过的路径原样带上——文档素材 id 带 /（rollcall:design/map.md），%2F 不能被拆成两段。
+func TestProxyKeepsEscapedPath(t *testing.T) {
+	var got string
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.EscapedPath()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hub.Close()
+	d, _ := newRouteTestDaemon(t, hub.URL, "kst_test")
+	rec := httptest.NewRecorder()
+	d.proxy.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/agent/assets/"+url.PathEscape("lore:势力/北境.md")+"?project=p", nil))
+	if want := "/api/agent/assets/" + url.PathEscape("lore:势力/北境.md"); got != want {
+		t.Fatalf("转发的路径：%s，应为 %s", got, want)
+	}
+	d.proxy.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/agent/ping-check", nil))
+	if got != "/api/agent/ping-check" {
+		t.Fatalf("普通路径：%s", got)
 	}
 }

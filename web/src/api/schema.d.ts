@@ -5006,10 +5006,10 @@ export interface components {
             /** @description manifest 的 id；独立的图是文件名去扩展名；按素材 id 推送的等于 uid */
             key: string;
             /**
-             * @description part GLB 零件 / image 独立的图（含 SVG） / audio 音效（R-381） / font 字体（R-387）
+             * @description part GLB 零件 / image 独立的图（含 SVG） / audio 音效（R-381） / font 字体（R-387） / doc 文档（R-586）
              * @enum {string}
              */
-            kind: "part" | "image" | "audio" | "font";
+            kind: "part" | "image" | "audio" | "font" | "doc";
             /** @description 最新版本 */
             latest?: components["schemas"]["AssetVersion"];
             /** @description 这是哪件素材的变体（变体条目才有） */
@@ -5123,7 +5123,7 @@ export interface components {
             /** @description 素材 id 或编号 A-x；末尾带 * 按前缀查 */
             id?: string;
             /** @enum {string} */
-            kind?: "part" | "image" | "audio" | "font" | "";
+            kind?: "part" | "image" | "audio" | "font" | "doc" | "";
             /** @description 项目 ID（Agent 用时固定为会话所在项目） */
             project?: string;
             /** @enum {string} */
@@ -5262,10 +5262,10 @@ export interface components {
             /** @description manifest 的 id；独立的图是文件名去扩展名；按素材 id 推送的等于 uid */
             key: string;
             /**
-             * @description part GLB 零件 / image 独立的图（含 SVG） / audio 音效（R-381） / font 字体（R-387）
+             * @description part GLB 零件 / image 独立的图（含 SVG） / audio 音效（R-381） / font 字体（R-387） / doc 文档（R-586）
              * @enum {string}
              */
-            kind: "part" | "image" | "audio" | "font";
+            kind: "part" | "image" | "audio" | "font" | "doc";
             /** @description 最新版本 */
             latest?: components["schemas"]["AssetVersion"];
             /** @description 这是哪件素材的变体（变体条目才有） */
@@ -5389,10 +5389,10 @@ export interface components {
             /** @description 素材 ID：manifest 的 id；独立的图用文件名（去扩展名） */
             key: string;
             /**
-             * @description part = GLB 零件，image = 独立的图（含 SVG，R-387），audio = 音效（R-381），font = 字体（TTF / OTF / WOFF2，R-387）
+             * @description part = GLB 零件，image = 独立的图（含 SVG，R-387），audio = 音效（R-381），font = 字体（TTF / OTF / WOFF2，R-387），doc = 文档（MD / TXT / PDF，R-586）
              * @enum {string}
              */
-            kind: "part" | "image" | "audio" | "font";
+            kind: "part" | "image" | "audio" | "font" | "doc";
             /** @description asset.json：许可（CC0、自有……） */
             license?: string;
             /** @description 旧 manifest：这一项的原文；asset.json：纸鸢不认识的项目特有字段（原样） */
@@ -5664,6 +5664,8 @@ export interface components {
             compose?: components["schemas"]["AssetCompose"][] | null;
             /** Format: date-time */
             created_at: string;
+            /** @description 文档开头一小段（R-586）：Hub 收文档时从正文取的纯文本（Markdown 去掉标记，最多约 240 字），图片墙封面显示；PDF 和别的素材没有 */
+            excerpt?: string;
             /** @description 主文件：零件的 GLB，独立的图本身 */
             file?: components["schemas"]["FileRef"];
             id: string;
@@ -10680,10 +10682,10 @@ export interface components {
             /** @description 素材的 key */
             asset_key?: string;
             /**
-             * @description part 零件 / image 独立的图 / audio 音效 / font 字体
+             * @description part 零件 / image 独立的图 / audio 音效 / font 字体 / doc 文档
              * @enum {string}
              */
-            asset_kind?: "part" | "image" | "audio" | "font" | "";
+            asset_kind?: "part" | "image" | "audio" | "font" | "doc" | "";
             /**
              * Format: int64
              * @description 素材现在的最新版本
@@ -10750,10 +10752,10 @@ export interface components {
             /** @description 素材的 key */
             asset_key?: string;
             /**
-             * @description part 零件 / image 独立的图 / audio 音效 / font 字体
+             * @description part 零件 / image 独立的图 / audio 音效 / font 字体 / doc 文档
              * @enum {string}
              */
-            asset_kind?: "part" | "image" | "audio" | "font" | "";
+            asset_kind?: "part" | "image" | "audio" | "font" | "doc" | "";
             /**
              * Format: int64
              * @description 素材现在的最新版本
@@ -12372,7 +12374,7 @@ export interface operations {
                 batch?: string;
                 category?: string;
                 status?: "wip" | "pending" | "approved" | "rework" | "";
-                kind?: "part" | "image" | "audio" | "font" | "";
+                kind?: "part" | "image" | "audio" | "font" | "doc" | "";
                 /** @description R-400：关键字，按素材 id 和中文名找（不分大小写） */
                 q?: string;
                 /** @description R-376：素材 id（如 core:weapon.carbine）或编号 A-x；末尾带 * 按前缀查（如 core:weapon.*） */
@@ -12428,7 +12430,7 @@ export interface operations {
                 batch?: string;
                 category?: string;
                 status?: "wip" | "pending" | "approved" | "rework" | "";
-                kind?: "part" | "image" | "audio" | "font" | "";
+                kind?: "part" | "image" | "audio" | "font" | "doc" | "";
                 /** @description R-400：关键字，按素材 id 和中文名找（不分大小写） */
                 q?: string;
                 /** @description R-376：素材 id（如 core:weapon.carbine）或编号 A-x；末尾带 * 按前缀查（如 core:weapon.*） */
@@ -15420,7 +15422,7 @@ export interface operations {
                 batch?: string;
                 category?: string;
                 status?: "wip" | "pending" | "approved" | "rework" | "";
-                kind?: "part" | "image" | "audio" | "font" | "";
+                kind?: "part" | "image" | "audio" | "font" | "doc" | "";
                 /** @description R-400：关键字，按素材 id 和中文名找（不分大小写） */
                 q?: string;
                 /** @description R-376：素材 id（如 core:weapon.carbine）或编号 A-x；末尾带 * 按前缀查（如 core:weapon.*） */

@@ -2,17 +2,18 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useM
 import { useSearchParams } from 'react-router'
 import { useScope } from './scope'
 import { useQueryClient } from '@tanstack/react-query'
-import { AudioLines, Box as BoxIcon, Type, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Image as ImageIcon, Images, Layers, ListChecks, Maximize2, Search, SplitSquareHorizontal, X } from 'lucide-react'
+import { AudioLines, Box as BoxIcon, FileText, Type, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Image as ImageIcon, Images, Layers, ListChecks, Maximize2, Search, SplitSquareHorizontal, X } from 'lucide-react'
 import { api, unwrap } from '../api/client'
 import { useAsset, useAssets, useProjects } from '../api/queries'
 import { t } from '../i18n'
 import { toast } from 'sonner'
 import { accelPostForm } from '../lib/accel'
 import { copyText, cx, relTime, useDesktop, useMedia, useNow, usePref } from '../lib/util'
-import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable, type CatNames } from '../lib/assets'
+import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, docOf, docImage, resolveDocRef, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable, type CatNames } from '../lib/assets'
 import { Badge, Button, Card, Empty, ErrorState, Input, Segmented, Skeleton, Tip } from '../ui/base'
 import { Menu, Panel, PanelBack } from '../ui/overlay'
-import { fileUrl, Lightbox, ThumbImg, Thumbs, type ViewShot } from '../ui/attach'
+import { fileUrl, FileSrcContext, Lightbox, NoDownloadContext, ThumbImg, Thumbs, type ViewShot } from '../ui/attach'
+import { DocPane, scrollToHeading, type DocView } from '../ui/fileview'
 import { ReviewBar, ReviewHistory, ReviewNav } from './assetReview'
 import { AssetLinks, DeleteAsset } from './assetLinks'
 import { browseAssets, CountPills, DirBrowser, SortMenu, useAssetSort, dirParams, sectionDir, sectionLabel, sectionHint, KeyHint, useBrowse, type Browse } from './assetDir'
@@ -45,6 +46,12 @@ const Viewer3D = lazy(() => import('./viewer3d'))
 // 底栏换成访客的留言、上传、下载，不显示审核记录。
 export type AssetExtras = { useDetail: typeof useAsset; footer: (a: Detail, shown: number) => ReactNode }
 export const AssetExtrasContext = createContext<AssetExtras | null>(null)
+
+// AssetNav：文档之间的相对链接（R-586）在哪些素材里找、怎么打开。所有者页是本项目全部素材，访客页是分享里的；missing 是找不到时的说明。
+export type AssetNav = { list: AssetLite[]; open: (code: string) => void; missing: string }
+export const AssetNavContext = createContext<AssetNav | null>(null)
+// 跨篇跳转带的 #章节：打开目标文档后滚到那里（只用一次）
+let pendingDocHash = ''
 
 const tone: Record<AssetStatus, 'neutral' | 'wait' | 'run' | 'danger'> = { wip: 'neutral', pending: 'wait', approved: 'run', rework: 'danger' }
 // AssetBadge：素材状态；传了 code 时撤销期里先按审核后的状态显示（结果立刻到位）。
@@ -136,9 +143,10 @@ export function AssetsPage() {
   const ws = useWallSelect(order)
   const exitSelect = ws.exit
   useEffect(() => exitSelect(), [project, merged]) // eslint-disable-line react-hooks/exhaustive-deps
+  const nav = useMemo<AssetNav>(() => ({ list: all, open: (code) => set({ asset: code, cmp: null }), missing: t.asset.doc.linkMissing }), [all, set])
 
   return (
-    <>
+    <AssetNavContext.Provider value={nav}>
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 lg:mb-5">
         <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.asset.title}</h1>
         {!sc.projectId && segs.length > 0 && (
@@ -265,7 +273,7 @@ export function AssetsPage() {
       {stage && <ReviewStage review={review} code={params.get('asset')} all={all} />}
       <AssetDrawer code={stage || split ? null : params.get('asset')} review={review.on ? review : undefined} onClose={() => set({ asset: null, rv: null })} />
       <CompareDrawer gkey={params.get('cmp')} all={all} onClose={() => set({ cmp: null })} onOpen={(code) => set({ asset: code, cmp: null })} />
-    </>
+    </AssetNavContext.Provider>
   )
 }
 
@@ -571,6 +579,77 @@ function useCover(a: Pick<AssetLite, 'code' | 'kind'>, v: VersionLite | null | u
   return null
 }
 
+// DocStage（R-586）：文档的正文，用统一查看器的面板（Markdown、纯文本、PDF）。Markdown 之间的相对链接跳到对应的那篇，
+// #章节 在本篇里跳；相对引用的图片按推送时记下的路径显示；找不到的链接标灰。
+function DocStage({ a, v, file }: { a: Detail; v: Ver; file: FileLite }) {
+  const nav = useContext(AssetNavContext)
+  const src = useContext(FileSrcContext)
+  const noDl = useContext(NoDownloadContext)
+  const [hash] = useState(() => {
+    const h = pendingDocHash
+    pendingDocHash = ''
+    return h
+  })
+  const uid = a.uid ?? ''
+  const doc = useMemo<DocView>(
+    () => ({
+      fill: true,
+      hash,
+      md: {
+        link: (href) => {
+          const r = resolveDocRef(uid, href)
+          if (!r) return null
+          if (r.uid === uid) return () => scrollToHeading(document.querySelector('[data-stage="doc"]'), r.hash)
+          const to = nav?.list.find((x) => x.uid === r.uid && x.project_id === a.project_id)
+          if (!to || !nav) return 'missing'
+          return () => {
+            pendingDocHash = r.hash
+            nav.open(to.code)
+          }
+        },
+        image: (s) => {
+          if (!resolveDocRef(uid, s)) return null
+          const p = docImage(uid, s, v.previews)
+          return p ? src.file(p.id) : 'missing'
+        },
+        missingLink: nav?.missing ?? t.asset.doc.linkMissing,
+        missingImage: t.asset.doc.imageMissing,
+      },
+    }),
+    [uid, hash, nav, a.project_id, v.previews, src],
+  )
+  return <DocPane f={file} room={{ w: 0, h: 0 }} active src={src} noDl={noDl} phone={false} doc={doc} />
+}
+
+// DocCover：文档的封面（R-586）——像阅读软件的书架，一页纸上写标题和正文开头几行（Hub 收文档时取好的 excerpt，不下载全文）。
+// 纸面和查看器同一张（doc-paper，浅色宣纸、深色暗纸）；格子太小（胶片条、版本行）或 PDF 没有文字时只放文档图标。
+export function DocCover({ v, className }: { v?: VersionLite | null; className?: string }) {
+  const title = v?.name || (v?.file?.name ?? '').replace(/\.[^.]+$/, '')
+  const paras = (v?.excerpt ?? '').split('\n').filter(Boolean)
+  const icon = <FileText className="size-9" strokeWidth={1.3} />
+  return (
+    <div className={cx('doc-paper @container h-full w-full', className)} data-doc-cover={paras.length ? 'excerpt' : 'icon'}>
+      {paras.length === 0 ? (
+        <div className="flex h-full w-full items-center justify-center text-fg-3">{icon}</div>
+      ) : (
+        <>
+          <div className="flex h-full w-full items-center justify-center text-fg-3 @[9rem]:hidden">{icon}</div>
+          <div className="hidden h-full w-full overflow-hidden px-4 pt-9 pb-2 shadow-[inset_7px_0_9px_-7px_rgb(0_0_0/0.18)] [mask-image:linear-gradient(to_bottom,#000_70%,transparent)] @[9rem]:block">
+            <div className="font-display truncate text-[14px] leading-snug text-fg">{title}</div>
+            <div className="mt-1.5 text-[11.5px] leading-[1.7] text-fg-2" data-doc-excerpt="">
+              {paras.map((p, i) => (
+                <p key={i} className="indent-[2em]">
+                  {p}
+                </p>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 // AssetCover：一张封面，自动生成的在角上标明。tag = false 时不标（胶片条这类很小的格子只在悬停说明里写）。
 export function AssetCover({ a, v, className, tag = true }: { a: Pick<AssetLite, 'code' | 'kind'>; v?: VersionLite | null; className?: string; tag?: boolean }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null)
@@ -582,6 +661,8 @@ export function AssetCover({ a, v, className, tag = true }: { a: Pick<AssetLite,
         <AudioCover v={v} />
       ) : !c && a.kind === 'font' ? (
         <FontCover file={v?.file} />
+      ) : !c && a.kind === 'doc' ? (
+        <DocCover v={v} />
       ) : svg && c?.id ? (
         <SvgImg id={c.id} className="h-full w-full" pad="p-[12%]" />
       ) : !c ? (
@@ -605,6 +686,7 @@ const kindTone: Record<MediaKind, string> = {
   audio: 'bg-kind-audio-soft text-kind-audio',
   video: 'bg-kind-video-soft text-kind-video',
   font: 'bg-kind-font-soft text-kind-font',
+  doc: 'bg-kind-doc-soft text-kind-doc',
   other: 'bg-sunken text-fg-2',
 }
 
@@ -723,7 +805,7 @@ export function GroupCard({ tile, active, onOpen }: { tile: Extract<WallTile, { 
 
 // ---------- 素材抽屉 ----------
 
-type View = 'image' | 'model' | 'audio' | 'font' | 'compare' | 'compare3d'
+type View = 'image' | 'model' | 'audio' | 'font' | 'doc' | 'compare' | 'compare3d'
 
 const inField = (el: HTMLElement) => !!el.closest?.('input, textarea, [contenteditable=true], [role=menu]')
 // 有别的弹层（看大图、别的抽屉）盖在上面时不拦截按键
@@ -993,11 +1075,13 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
   const sound = audioOf(a.kind, v)
   // 字体（R-387）：先看字形；有封面图时才有大图
   const font = fontOf(a.kind, v)
-  const views: View[] = detailViews({ glb: !!glb, pair: !!pair, pair3d: !!pair3d, audio: !!sound, font: !!font, image: !!coverOf(a.kind, v) })
+  // 文档（R-586）：正文用统一查看器的面板，嵌在详情里
+  const docFile = docOf(a.kind, v)
+  const views: View[] = detailViews({ glb: !!glb, pair: !!pair, pair3d: !!pair3d, audio: !!sound, font: !!font, image: !!coverOf(a.kind, v), doc: !!docFile })
   // 有 GLB 的零件打开时直接看 3D（R-395），可切回大图；只有图片的照旧看大图
   const [view, setView] = useState<View>(() => defaultView(a.kind, v))
   const cur = views.includes(view) ? view : views[0]
-  const previews = a.kind !== 'image' ? (v?.previews ?? []).filter((p) => p.mime.startsWith('image/')) : []
+  const previews = a.kind !== 'image' && a.kind !== 'doc' ? (v?.previews ?? []).filter((p) => p.mime.startsWith('image/')) : []
   const cover = coverOf(a.kind, v)
   const [pick, setPick] = useState<string | null>(null)
   // 只有 GLB 的零件：大图看自动生成的缩略图（R-383），标明是自动生成的
@@ -1013,7 +1097,7 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
     [t.asset.meta.category, a.category],
     [t.asset.meta.subtype, v?.subtype],
     [t.asset.meta.fileType, fileTagsOf({ latest: v }).length ? <FileTypeTags tags={fileTagsOf({ latest: v })} /> : ''],
-    [t.asset.meta.previews, v?.previews?.length ? t.asset.previewCount(v.previews.length) : ''],
+    [t.asset.meta.previews, v?.previews?.length && a.kind !== 'doc' ? t.asset.previewCount(v.previews.length) : ''],
     [t.asset.meta.branch, v?.branch],
     [t.asset.meta.commit, v?.commit ? <span className="font-mono text-[12px]">{v.commit.slice(0, 10)}</span> : ''],
     [t.asset.meta.triangles, v && fmtTris(v.triangles, v.budget) ? <span className={cx(overBudget(v.triangles, v.budget) && 'text-danger')} title={overBudget(v.triangles, v.budget) ? t.asset.overBudget : undefined}>{fmtTris(v.triangles, v.budget)}</span> : ''],
@@ -1057,7 +1141,7 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
           value: x,
           label: (
             <span className="flex items-center gap-1.5">
-              {x === 'image' ? <ImageIcon className="size-3.5" /> : x === 'audio' ? <AudioLines className="size-3.5" /> : x === 'font' ? <Type className="size-3.5" /> : x === 'model' ? <BoxIcon className="size-3.5" /> : x === 'compare3d' ? <Columns2 className="size-3.5" /> : <SplitSquareHorizontal className="size-3.5" />}
+              {x === 'image' ? <ImageIcon className="size-3.5" /> : x === 'doc' ? <FileText className="size-3.5" /> : x === 'audio' ? <AudioLines className="size-3.5" /> : x === 'font' ? <Type className="size-3.5" /> : x === 'model' ? <BoxIcon className="size-3.5" /> : x === 'compare3d' ? <Columns2 className="size-3.5" /> : <SplitSquareHorizontal className="size-3.5" />}
               {x === 'compare' && pair ? `${t.asset.view.compare} ${t.asset.ver(pair.before.version)}` : x === 'compare3d' && pair3d ? `${t.asset.view.compare3d} ${t.asset.ver(pair3d.before.version)}` : t.asset.view[x]}
             </span>
           ),
@@ -1067,8 +1151,10 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
   )
 
   const stageBox = (
-    <div className={cx('relative w-full overflow-hidden rounded-xl border border-line bg-[radial-gradient(ellipse_at_50%_40%,var(--color-surface-2),var(--color-sunken))]', onStage ? 'min-h-0 flex-1' : 'aspect-[4/3]')} data-stage={cur}>
-      {cur === 'audio' && sound ? (
+    <div className={cx('relative w-full overflow-hidden rounded-xl border border-line bg-[radial-gradient(ellipse_at_50%_40%,var(--color-surface-2),var(--color-sunken))]', onStage ? 'min-h-0 flex-1' : cur === 'doc' ? 'h-[min(72vh,52rem)]' : 'aspect-[4/3]')} data-stage={cur}>
+      {cur === 'doc' && docFile && v ? (
+        <DocStage key={docFile.id} a={a} v={v} file={docFile} />
+      ) : cur === 'audio' && sound ? (
         <AudioStage key={sound.id} file={sound} audio={v?.audio} />
       ) : cur === 'font' && font ? (
         <FontStage key={font.id} file={font} />
@@ -1395,6 +1481,8 @@ export function CompareDrawer({ gkey, all, onClose, onOpen }: { gkey: string | n
                         <img src={fileUrl(f.id)} alt="" className="h-full w-full object-contain" draggable={false} />
                       </button>
                     </Lightbox>
+                  ) : m.kind === 'doc' ? (
+                    <DocCover v={m.latest} className="absolute inset-0" />
                   ) : m.kind === 'font' ? (
                     // 字体（R-387）：并排比较时各自写「Aa 永」
                     <FontCover file={m.latest?.file} className="absolute inset-0" />

@@ -60,6 +60,8 @@
   --kind-video-soft: #f6e5d8;
   --kind-font: #2b4c8c;
   --kind-font-soft: #e1e8f5;
+  --kind-doc: #4c5560;
+  --kind-doc-soft: #e4e7ea;
   color-scheme: light;
 }
 
@@ -112,6 +114,8 @@
   --kind-video-soft: #42302a;
   --kind-font: #a3bdf2;
   --kind-font-soft: #262f47;
+  --kind-doc: #b9c3ce;
+  --kind-doc-soft: #2d333b;
   color-scheme: dark;
 }
 
@@ -341,6 +345,8 @@ html[data-keyboard] :is([role='dialog'], [data-kb]) textarea {
   --color-kind-video-soft: var(--kind-video-soft);
   --color-kind-font: var(--kind-font);
   --color-kind-font-soft: var(--kind-font-soft);
+  --color-kind-doc: var(--kind-doc);
+  --color-kind-doc-soft: var(--kind-doc-soft);
   --shadow-xs: var(--shadow-sm);
   --shadow-card: var(--shadow);
   --shadow-pop: var(--shadow-lg);
@@ -1040,15 +1046,26 @@ nav.fixed {
 .md th, .md td:not(:last-child) { white-space: nowrap; }
 .md td:last-child { min-width: 12em; }
 
-/* 查看器的纸面（R-585）：文档、代码、表格、PDF 一律放在浅色纸面上，暗色主题下也一样（看图外框是深色）。
-   在这里重设一组浅色令牌，里面的 Md、表格照常用语义色。 */
+/* 查看器的纸面（R-585、R-586）：文档、代码、表格、PDF 放在一张纸上，在这里重设一组令牌，里面的 Md、表格照常用语义色。
+   浅色是米白宣纸；深色是黛蓝夜里的一张暗纸（比卡片略深、字比界面正文略暗一档），夜里打开不刺眼。
+   纸纹沿用全站的纸面纹理（R-520，body::before 那张），但为了正文好读，颗粒和云絮只取四分之一左右的浓度。 */
 .doc-paper {
   --bg: #f4f0e6; --bg-sunken: #ece6d9; --surface: #fcfaf4; --surface-2: #f7f3ea; --surface-3: #efe9dc; --surface-hover: #f0eadd;
   --line: #e3dccb; --line-strong: #d3c9b3; --fg: #23211d; --fg-2: #4f493c; --fg-3: #776f5f;
   --accent: #2f5d8c; --accent-soft: #e3eaf2; --wait: #9a6508; --wait-soft: #f5ead2; --wash: rgb(60 45 20 / 0.055); --wash-2: rgb(60 45 20 / 0.09);
+  --checker-a: #efe9dc; --checker-b: #fcfaf4;
   color-scheme: light;
-  background: var(--surface);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .22 0 0 0 0 .1 0 0 0 .5 0'/%3E%3C/filter%3E%3Cfilter id='m' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0125' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .45 0 0 0 0 .28 2.6 0 0 0 -1.15'/%3E%3C/filter%3E%3Cfilter id='f' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0125 .25' numOctaves='2' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .4 0 0 0 0 .22 8 0 0 0 -4.9'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)' opacity='.12'/%3E%3Crect width='240' height='240' filter='url(%23m)' opacity='.1'/%3E%3Crect width='240' height='240' filter='url(%23f)' opacity='.1'/%3E%3C/svg%3E");
   color: var(--fg);
+}
+.dark .doc-paper {
+  --bg: #161b27; --bg-sunken: #12161f; --surface: #1a1f2b; --surface-2: #212736; --surface-3: #283043; --surface-hover: #242b3b;
+  --line: rgb(190 210 240 / 0.1); --line-strong: rgb(190 210 240 / 0.18); --fg: #ddd7c8; --fg-2: #b8b1a1; --fg-3: #8f8a7c;
+  --accent: #8db3e2; --accent-soft: #26364f; --wait: #e8b54a; --wait-soft: #3a3428; --wash: rgb(200 215 240 / 0.045); --wash-2: rgb(200 215 240 / 0.08);
+  --checker-a: #2b3141; --checker-b: #343b4d;
+  color-scheme: dark;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .78 0 0 0 0 .84 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Cfilter id='m' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0125' numOctaves='3' seed='5' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .55 0 0 0 0 .65 0 0 0 0 .9 2.4 0 0 0 -1.1'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)' opacity='.09'/%3E%3Crect width='240' height='240' filter='url(%23m)' opacity='.04'/%3E%3C/svg%3E");
 }
 /* 代码着色（highlight.js 的类名，lowlight 输出）：浅色纸面上的一套墨色 */
 .doc-code .hljs-comment, .doc-code .hljs-quote { color: #8a816f; font-style: italic; }
@@ -1062,6 +1079,16 @@ nav.fixed {
 .doc-code .hljs-deletion { color: #a3243b; }
 .doc-code .hljs-emphasis { font-style: italic; }
 .doc-code .hljs-strong { font-weight: 600; }
+/* 深色纸面上的一套：同样的色相，调亮、降饱和，和界面深色主题的状态色同一路 */
+.dark .doc-code .hljs-comment, .dark .doc-code .hljs-quote { color: #8b8778; }
+.dark .doc-code .hljs-keyword, .dark .doc-code .hljs-selector-tag, .dark .doc-code .hljs-literal, .dark .doc-code .hljs-doctag, .dark .doc-code .hljs-meta .hljs-keyword { color: #e8907c; }
+.dark .doc-code .hljs-string, .dark .doc-code .hljs-regexp, .dark .doc-code .hljs-addition, .dark .doc-code .hljs-meta .hljs-string { color: #8fcca7; }
+.dark .doc-code .hljs-number, .dark .doc-code .hljs-symbol, .dark .doc-code .hljs-bullet, .dark .doc-code .hljs-variable.constant_ { color: #e2b36a; }
+.dark .doc-code .hljs-title, .dark .doc-code .hljs-section, .dark .doc-code .hljs-title.function_, .dark .doc-code .hljs-selector-id, .dark .doc-code .hljs-selector-class { color: #8db3e2; }
+.dark .doc-code .hljs-type, .dark .doc-code .hljs-built_in, .dark .doc-code .hljs-title.class_, .dark .doc-code .hljs-params { color: #b9a2ea; }
+.dark .doc-code .hljs-attr, .dark .doc-code .hljs-attribute, .dark .doc-code .hljs-name, .dark .doc-code .hljs-tag, .dark .doc-code .hljs-property { color: #7cc4d6; }
+.dark .doc-code .hljs-meta, .dark .doc-code .hljs-link { color: #9a9585; }
+.dark .doc-code .hljs-deletion { color: #f08aa0; }
 
 /* 印记（R-96）：悬停或聚焦任一编号，同页所有同一对象一起亮起来。 */
 .ref-chip.lit { background: var(--lit); border-color: var(--accent); }

@@ -94,7 +94,7 @@ func pickMainFile(files map[string]string) string {
 	return ""
 }
 
-// kindLabel 是校验报告里的类型：GLB / 图片（SVG 写明）/ 音效 / 字体。
+// kindLabel 是校验报告里的类型：GLB / 图片（SVG 写明）/ 音效 / 字体 / 文档。
 func kindLabel(kind, file string) string {
 	switch kind {
 	case protocol.AssetPart:
@@ -108,6 +108,8 @@ func kindLabel(kind, file string) string {
 		return "音效"
 	case protocol.AssetFont:
 		return "字体 · " + strings.ToUpper(strings.TrimPrefix(filepath.Ext(file), "."))
+	case protocol.AssetDoc:
+		return "文档 · " + docLabel[strings.ToLower(filepath.Ext(file))]
 	}
 	return ""
 }

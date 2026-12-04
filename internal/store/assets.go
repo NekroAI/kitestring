@@ -54,7 +54,7 @@ type Asset struct {
 	Key           string         `json:"key" doc:"manifest 的 id；独立的图是文件名去扩展名；按素材 id 推送的等于 uid"`
 	UID           string         `json:"uid,omitempty" doc:"R-376：素材 id（带命名空间，如 core:weapon.carbine）；旧的按批次推送的条目为空"`
 	Batches       []string       `json:"batches" doc:"素材带过的全部批次（多值）；旧条目是 [batch]"`
-	Kind          string         `json:"kind" enum:"part,image,audio,font" doc:"part GLB 零件 / image 独立的图（含 SVG） / audio 音效（R-381） / font 字体（R-387）"`
+	Kind          string         `json:"kind" enum:"part,image,audio,font,doc" doc:"part GLB 零件 / image 独立的图（含 SVG） / audio 音效（R-381） / font 字体（R-387） / doc 文档（R-586）"`
 	Category      string         `json:"category"`
 	Group         string         `json:"group,omitempty" doc:"同一用途的候选分组（概念图 A / B 版），并排比较用"`
 	Status        string         `json:"status" enum:"wip,pending,approved,rework"`
@@ -91,6 +91,7 @@ type AssetVersion struct {
 	Meta      json.RawMessage          `json:"meta,omitempty" doc:"旧 manifest：这一项的原文；asset.json：项目特有字段（原样）"`
 	Subtype   string                   `json:"subtype,omitempty" doc:"细类（R-394）：asset.json 的 subtype 字段（在项目字段里），资源库按类别 → 细类 → 素材 → 变体分层浏览"`
 	Name      string                   `json:"name,omitempty" doc:"中文名（R-400）：asset.json 的 display.name，推送方按需传；没有时为空，网页只显示素材 id"`
+	Excerpt   string                   `json:"excerpt,omitempty" doc:"文档开头一小段（R-586）：Hub 收文档时从正文取的纯文本（Markdown 去掉标记，最多约 240 字），图片墙封面显示；PDF 和别的素材没有"`
 	Source    string                   `json:"source,omitempty" doc:"来源（R-376）"`
 	License   string                   `json:"license,omitempty" doc:"许可（R-376）"`
 	Variants  json.RawMessage          `json:"variants,omitempty" doc:"asset.json 里具名变体的原文（R-376 先存下，R-380 拆成各自的版本与审核）"`
@@ -342,11 +343,11 @@ func pushAsset(ctx context.Context, t *sql.Tx, n NewAssetPush, it protocol.Asset
 	if n.Batch == "" {
 		vbatches = batchesJSON(batches)
 	}
-	if _, err := t.ExecContext(ctx, `INSERT INTO asset_versions(id, asset_id, version, push_id, batch, branch, commit_sha, file_id, previews, triangles, budget, size, pixels, meta, digest, submitter_kind, submitter_ref, submitter_name, created_at, batches, source, license, variants, audio, name)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := t.ExecContext(ctx, `INSERT INTO asset_versions(id, asset_id, version, push_id, batch, branch, commit_sha, file_id, previews, triangles, budget, size, pixels, meta, digest, submitter_kind, submitter_ref, submitter_name, created_at, batches, source, license, variants, audio, name, excerpt)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		vid, id, version, n.PushID, n.Batch, n.Branch, n.Commit, fileID, previewsJSON(previews), it.Triangles, it.Budget,
 		jsonOrEmpty(it.Size), jsonOrEmpty(it.Pixels), string(it.Meta), digest, n.Submitter.Kind, n.Submitter.Ref, n.Submitter.Name, at,
-		vbatches, it.Source, it.License, string(it.Variants), audioJSON(it.Audio), it.Name); err != nil {
+		vbatches, it.Source, it.License, string(it.Variants), audioJSON(it.Audio), it.Name, it.Excerpt); err != nil {
 		return r, err
 	}
 	reqSet := ""
@@ -427,7 +428,7 @@ type AssetFilter struct {
 const assetCols = `a.id, a.seq, a.project_id, a.batch, a.key, a.kind, a.category, a.grp, a.status, a.version, a.submitter_kind, a.submitter_ref, a.submitter_name, a.requirement_id, a.status_at, a.created_at, a.updated_at, a.uid, a.batches,
 	COALESCE((SELECT 'D-' || d.seq FROM asset_baselines b JOIN decisions d ON d.id = b.decision_id WHERE b.id = a.baseline_id AND b.status = 'pending'), '')`
 
-const versionCols = `v.id, v.version, v.batch, v.branch, v.commit_sha, v.file_id, v.previews, v.triangles, v.budget, v.size, v.pixels, v.meta, v.submitter_kind, v.submitter_ref, v.submitter_name, v.created_at, v.batches, v.source, v.license, v.variants, v.auto_thumb, v.audio, v.name`
+const versionCols = `v.id, v.version, v.batch, v.branch, v.commit_sha, v.file_id, v.previews, v.triangles, v.budget, v.size, v.pixels, v.meta, v.submitter_kind, v.submitter_ref, v.submitter_name, v.created_at, v.batches, v.source, v.license, v.variants, v.auto_thumb, v.audio, v.name, v.excerpt`
 
 func scanAsset(row interface{ Scan(...any) error }, extra ...any) (Asset, error) {
 	var a Asset
@@ -457,7 +458,7 @@ type versionRow struct {
 
 func (r *versionRow) dst() []any {
 	return []any{&r.v.ID, &r.v.Version, &r.v.Batch, &r.v.Branch, &r.v.Commit, &r.fileID, &r.previews, &r.v.Triangles, &r.v.Budget, &r.size, &r.pixels, &r.meta, &r.v.Submitter.Kind, &r.v.Submitter.Ref, &r.v.Submitter.Name, &r.crtd,
-		&r.batches, &r.v.Source, &r.v.License, &r.variants, &r.autoThumb, &r.audio, &r.v.Name}
+		&r.batches, &r.v.Source, &r.v.License, &r.variants, &r.autoThumb, &r.audio, &r.v.Name, &r.v.Excerpt}
 }
 
 func (s *Store) finishVersion(ctx context.Context, r versionRow) AssetVersion {
