@@ -47,15 +47,15 @@ export const accel = new AccelState(boot?.base ?? '', !!boot?.on, {
 })
 accel.dl = boot ? boot.dl !== false : true
 accel.up = !!boot?.up
-// 只开上传时页面加载没探测：记着不可用就当已知，否则等 installAccel 探测
+// 只开上传时页面加载没探测：记着不可用就当已知，否则等 installAccel 探测；已切回时一并读出重新检测时刻供设置页展示
 accel.known = !boot || boot.dl !== false
-if (boot && !accel.known) {
+if (boot && !accel.on) {
   try {
     accel.downAt = downUntil(localStorage.getItem(DOWN_KEY))
   } catch {
     accel.downAt = 0
   }
-  if (accel.downAt > Date.now()) accel.known = true
+  if (!accel.known && accel.downAt > Date.now()) accel.known = true
 }
 
 // 签名密钥：首次用启动脚本发出的请求；快过期或还没取到（例如刚登录）时按需重取，最多 10 秒一次。
@@ -228,6 +228,9 @@ export function useAccel() {
     () => (accel.base ? (accel.on ? 'on' : accel.known ? 'down' : 'checking') : 'off'),
   )
 }
+
+// accelDownAt：已切回主线路时的预计重新检测时间戳（毫秒），0 表示未知或未切回
+export const accelDownAt = () => accel.downAt
 
 // accelBoot：这次页面加载时的加速地址与两条网页链路的开关（设置页据此判断改过的设置是否要刷新才生效）
 export const accelBoot = () => ({ base: boot?.base ?? '', dl: !!boot && boot.dl !== false, up: !!boot?.up })

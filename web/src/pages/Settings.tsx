@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
 import { qk, useDevices, useProjects, usePush, useSettings } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
-import { accelBoot, useAccel } from '../lib/accel'
+import { accelBoot, accelDownAt, useAccel } from '../lib/accel'
 import { summarizeDeviceAccel } from '../lib/accelcore'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
 import { t } from '../i18n'
@@ -126,32 +126,36 @@ function hhmm(iso?: string | null): string {
 
 function DeviceAccelLine({ d, enabled, now }: { d: Device; enabled: boolean; now: number }) {
   const A = t.settings.devices.accel
+  const T = t.settings.account.accel
   let text: string
   let tone = 'text-fg-3'
   let dot = 'bg-fg-3/50'
   let err: string | undefined
   if (!enabled || d.accel?.state === 'off') {
-    text = A.off
+    text = T.status.off
   } else if (!d.accel) {
     text = A.old
   } else if (d.accel.state === 'on') {
-    text = A.on
+    text = T.status.on
     tone = 'text-run'
     dot = 'bg-run'
   } else if (d.accel.state === 'down') {
     const retryMs = d.accel.retry_at ? Date.parse(d.accel.retry_at) : 0
     const at = retryMs > now ? hhmm(d.accel.retry_at) : ''
-    text = at ? A.downRetry(at) : A.down
+    text = at ? T.downRetry(at) : T.status.down
     tone = 'text-wait'
     dot = 'bg-wait'
     err = d.accel.last_error || undefined
   } else {
-    text = A.unknown
+    text = T.status.checking
   }
   return (
     <div className={cx('mt-1 flex items-center gap-1.5 text-xs', tone)} data-device-accel={d.accel?.state ?? (enabled ? 'old' : 'off')}>
       <span className={cx('size-1.5 shrink-0 rounded-full', dot)} />
-      <span className="truncate">{text}</span>
+      <span className="truncate">
+        <span className="text-fg-3">{A.label}</span>
+        {text}
+      </span>
       {err && <Hint>{err}</Hint>}
     </div>
   )
@@ -1124,14 +1128,16 @@ function AccelUrl() {
 type AccelLink = 'web_download' | 'device' | 'web_upload'
 const accelLinks: AccelLink[] = ['web_download', 'device', 'web_upload']
 
-// 加速地址的使用范围（R-554）：三条链路各一个开关，旁边显示本机当前在用加速地址还是已改回当前地址。
+// 加速地址的使用范围（R-554）：三条链路各一个开关，旁边显示当前正在使用加速线路还是已切回主线路。
 // 网页两条看这次页面加载时的状态（改过开关要刷新才生效）；设备那条汇总在线设备的上报状态，点击跳转设备页查看明细。
 function AccelScope() {
+  const now = useNow()
   const q = useSettings()
   const devices = useDevices()
   const [, setParams] = useSearchParams()
   const save = useSaveSettings()
   const state = useAccel()
+  const downAt = accelDownAt()
   const T = t.settings.account.accel
   const use = q.data?.accel_use
   if (!use) return null
@@ -1153,16 +1159,21 @@ function AccelScope() {
       n.set('tab', 'devices')
       return n
     })
+  const webDown = () => {
+    const at = downAt > now ? hhmm(new Date(downAt).toISOString()) : ''
+    return at ? T.downRetry(at) : T.status.down
+  }
   const status = (k: AccelLink) => {
     if (!use[k]) return T.status.off
     if (k === 'device') return devSummary()
     if (boot.base !== q.data?.accel_url || (k === 'web_download' ? !boot.dl : !boot.up)) return T.reloadState
-    return state === 'on' ? T.status.on : state === 'checking' ? T.status.checking : T.status.down
+    return state === 'on' ? T.status.on : state === 'checking' ? T.status.checking : webDown()
   }
   const tone = (k: AccelLink) => {
     if (!use[k]) return 'text-fg-3'
     if (k === 'device') return devSum.down > 0 ? 'text-wait' : devSum.on > 0 ? 'text-run' : 'text-fg-3'
-    return status(k) === T.status.on ? 'text-run' : status(k) === T.status.down ? 'text-wait' : 'text-fg-3'
+    if (boot.base !== q.data?.accel_url || (k === 'web_download' ? !boot.dl : !boot.up)) return 'text-fg-3'
+    return state === 'on' ? 'text-run' : state === 'down' ? 'text-wait' : 'text-fg-3'
   }
   return (
     <div className="mt-4">
@@ -1182,7 +1193,7 @@ function AccelScope() {
                   onClick={goDevices}
                   title={T.deviceLinkTip}
                   data-accel-device-summary=""
-                  className={cx('mt-0.5 inline-flex items-center gap-0.5 text-xs hover:underline', tone(k))}
+                  className={cx('mt-0.5 inline-flex items-center gap-0.5 text-left text-xs hover:underline', tone(k))}
                 >
                   <span>{status(k)}</span>
                   <ChevronRight className="size-3.5 shrink-0 opacity-75" />

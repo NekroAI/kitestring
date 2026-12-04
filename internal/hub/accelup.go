@@ -36,7 +36,7 @@ const (
 	accelUpTTL      = 15 * time.Minute
 	accelUpMaxAhead = 20 * time.Minute
 	accelUpPath     = "/api/accel/up"
-	accelUpOff      = "加速地址的网页上传已关闭"
+	accelUpOff      = "网页上传已关闭加速线路"
 )
 
 // 三条链路

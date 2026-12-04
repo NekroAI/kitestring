@@ -88,7 +88,7 @@ func (a *accelState) ping(ctx context.Context, base string) error {
 	}
 	resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("检测返回 HTTP %d", resp.StatusCode)
+		return fmt.Errorf("返回 HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
@@ -296,19 +296,19 @@ func (d *Daemon) fileDo(ctx context.Context, method, path string, hdr http.Heade
 				d.accel.noteVia("accel")
 				return resp, nil
 			}
-			reason := fmt.Sprintf("加速地址返回 HTTP %d", resp.StatusCode)
+			reason := fmt.Sprintf("加速线路返回 HTTP %d", resp.StatusCode)
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 			resp.Body.Close()
 			if down {
 				d.accel.markDown(base, reason)
 			}
-			d.log.Warn("加速地址上的文件请求失败，改用主地址", "path", path, "reason", reason)
+			d.log.Warn("加速线路文件请求失败，切回主线路", "path", path, "reason", reason)
 		} else {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			d.accel.markDown(base, "请求失败："+err.Error())
-			d.log.Warn("加速地址连不上，改用主地址，约 10 分钟后再试", "path", path, "err", err)
+			d.log.Warn("加速线路不可用，切回主线路，约 10 分钟后重新检测", "path", path, "err", err)
 		}
 	}
 	resp, err := send(d.cfg.HubURL, http.DefaultClient)
