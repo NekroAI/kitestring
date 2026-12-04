@@ -50,11 +50,7 @@ type Options struct {
 	Restart func(exe string) error
 }
 
-// Run 执行 ks update。
-func Run(ctx context.Context, o Options) error {
-	if o.Out == nil {
-		o.Out = os.Stdout
-	}
+func (o *Options) defaults(timeout time.Duration) {
 	if o.Base == "" {
 		o.Base = os.Getenv("KS_UPDATE_BASE")
 	}
@@ -66,8 +62,59 @@ func Run(ctx context.Context, o Options) error {
 		o.Repo = DefaultRepo
 	}
 	if o.Client == nil {
-		o.Client = &http.Client{Timeout: 5 * time.Minute}
+		o.Client = &http.Client{Timeout: timeout}
 	}
+}
+
+// 检查结果的状态（R-544，网页「关于」里的检查更新用）。
+const (
+	StatusLatest = "latest" // 已是最新版
+	StatusNewer  = "newer"  // 有新版本
+	StatusAhead  = "ahead"  // 当前比最新发布版还新
+	StatusDev    = "dev"    // 开发构建，不和发布版比
+)
+
+// CheckResult 是一次检查更新的结果。
+type CheckResult struct {
+	Current string
+	Latest  string // 最新发布版，不带前导 v
+	Status  string // StatusLatest / StatusNewer / StatusAhead / StatusDev
+}
+
+// Check 只查最新发布版并和当前版本比较，不下载、不安装（网页「关于」的检查更新用，R-544）。
+// 只用到 Base、Repo、Current、Client。
+func Check(ctx context.Context, o Options) (CheckResult, error) {
+	o.defaults(15 * time.Second)
+	tag, err := latestTag(ctx, o)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	latest := strings.TrimPrefix(tag, "v")
+	r := CheckResult{Current: o.Current, Latest: latest}
+	cur, curOK := parseVersion(o.Current)
+	lat, latOK := parseVersion(latest)
+	if !latOK {
+		return CheckResult{}, fmt.Errorf("最新发布版的版本号 %s 无法识别", tag)
+	}
+	switch {
+	case !curOK:
+		r.Status = StatusDev
+	case compare(cur, lat) == 0:
+		r.Status = StatusLatest
+	case compare(cur, lat) > 0:
+		r.Status = StatusAhead
+	default:
+		r.Status = StatusNewer
+	}
+	return r, nil
+}
+
+// Run 执行 ks update。
+func Run(ctx context.Context, o Options) error {
+	if o.Out == nil {
+		o.Out = os.Stdout
+	}
+	o.defaults(5 * time.Minute)
 	if o.GOOS != "darwin" && o.GOOS != "linux" && o.GOOS != "windows" {
 		return fmt.Errorf("暂不支持 %s，发布版只有 macOS、Linux 与 Windows", o.GOOS)
 	}

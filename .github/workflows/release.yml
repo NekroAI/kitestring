@@ -37,7 +37,7 @@ jobs:
           # 每个包只有一个文件：kitestring-<版本>-<darwin|linux>-<arm64|amd64>.tar.gz，内含 ks、LICENSE、README（macOS 另有 ks-launcher）；
           # Windows 是 kitestring-<版本>-windows-<arm64|amd64>.zip，内含 ks.exe（与 install.ps1、ks update 一致）
           v=$(tr -d '[:space:]' < VERSION)
-          ldflags="-s -w -X github.com/NekroAI/kitestring/internal/version.Version=$v -X github.com/NekroAI/kitestring/internal/version.Commit=$(git rev-parse --short HEAD)"
+          ldflags="-s -w -X github.com/NekroAI/kitestring/internal/version.Version=$v -X github.com/NekroAI/kitestring/internal/version.Commit=$(git rev-parse --short HEAD) -X github.com/NekroAI/kitestring/internal/version.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           mkdir -p dist
           for target in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
             os=${target%/*} arch=${target#*/}

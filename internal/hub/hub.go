@@ -284,6 +284,7 @@ type Hub struct {
 	pricingMu     sync.Mutex   // 模型价格同步互斥（R-422）
 	pricingURL    string       // 可在测试里覆盖的 models.dev 价格源地址
 	pricingClient *http.Client // 可在测试里覆盖的 HTTP 客户端
+	updateBase    string       // 检查更新的下载源（R-544；空 = $KS_UPDATE_BASE 或 GitHub，测试可改）
 }
 
 // New 创建 Hub。

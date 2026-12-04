@@ -124,6 +124,29 @@
         ],
         "type": "object"
       },
+      "AboutInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "build_time": {
+            "description": "构建时间（UTC，RFC 3339），开发构建为空",
+            "type": "string"
+          },
+          "commit": {
+            "description": "构建时的提交号（短），开发构建为空",
+            "type": "string"
+          },
+          "version": {
+            "description": "版本号；发布版是 X.Y.Z，源码构建是 git describe 的结果（如 0.5.6-15-g227d0ba）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commit",
+          "build_time"
+        ],
+        "type": "object"
+      },
       "Activity": {
         "additionalProperties": false,
         "properties": {
@@ -18173,6 +18196,35 @@
         ],
         "type": "object"
       },
+      "UpdateCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "description": "当前版本",
+            "type": "string"
+          },
+          "latest": {
+            "description": "最新发布版（不带前导 v）",
+            "type": "string"
+          },
+          "status": {
+            "description": "latest 已是最新；newer 有新版本；ahead 比最新发布版还新；dev 源码构建，不和发布版比",
+            "enum": [
+              "latest",
+              "newer",
+              "ahead",
+              "dev"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "latest",
+          "status"
+        ],
+        "type": "object"
+      },
       "UsageColdCauseStat": {
         "additionalProperties": false,
         "properties": {
@@ -19783,6 +19835,68 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/about": {
+      "get": {
+        "operationId": "get-about",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AboutInfo"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "正在运行的 Hub 的版本、提交号与构建时间（设置「关于」，R-544）",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/about/check-update": {
+      "post": {
+        "operationId": "check-update",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateCheck"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "查 GitHub 上的最新发布版并和当前版本比较，只查不装（R-544）",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/api/activity": {
       "get": {
         "operationId": "list-activity",

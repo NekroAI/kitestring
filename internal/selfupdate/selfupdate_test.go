@@ -361,3 +361,28 @@ func TestUpdateWindowsZip(t *testing.T) {
 		t.Fatalf("应只剩 ks.exe（旧文件、上次留下的 .old-*、临时文件都清掉）：%v", names)
 	}
 }
+
+// R-544：网页「关于」的检查更新只查不装，按当前版本给出四种状态。
+func TestCheck(t *testing.T) {
+	s := serve(t, release{tag: "v0.3.0"})
+	for _, c := range []struct{ cur, want string }{
+		{"0.2.0", StatusNewer},
+		{"0.3.0", StatusLatest},
+		{"v0.3.0", StatusLatest},
+		{"0.4.1", StatusAhead},
+		{"0.2.0-3-gabc1234", StatusDev},
+		{"dev", StatusDev},
+	} {
+		r, err := Check(context.Background(), Options{Base: s.URL, Current: c.cur})
+		if err != nil || r.Status != c.want || r.Latest != "0.3.0" || r.Current != c.cur {
+			t.Fatalf("Check(%s) = %+v %v，想要 %s", c.cur, r, err, c.want)
+		}
+	}
+	none := serve(t, release{})
+	if _, err := Check(context.Background(), Options{Base: none.URL, Current: "0.2.0"}); err == nil || !strings.Contains(err.Error(), "还没有发布版本") {
+		t.Fatalf("没有发布版时 = %v", err)
+	}
+	if _, err := Check(context.Background(), Options{Base: "http://127.0.0.1:1", Current: "0.2.0"}); err == nil || !strings.Contains(err.Error(), "连不上") {
+		t.Fatalf("连不上时 = %v", err)
+	}
+}

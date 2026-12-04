@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 正在运行的 Hub 的版本、提交号与构建时间（设置「关于」，R-544） */
+        get: operations["get-about"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/about/check-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查 GitHub 上的最新发布版并和当前版本比较，只查不装（R-544） */
+        post: operations["check-update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/activity": {
         parameters: {
             query?: never;
@@ -3526,6 +3560,14 @@ export interface components {
             since?: string;
             /** Format: date-time */
             week_start: string;
+        };
+        AboutInfo: {
+            /** @description 构建时间（UTC，RFC 3339），开发构建为空 */
+            build_time: string;
+            /** @description 构建时的提交号（短），开发构建为空 */
+            commit: string;
+            /** @description 版本号；发布版是 X.Y.Z，源码构建是 git describe 的结果（如 0.5.6-15-g227d0ba） */
+            version: string;
         };
         Activity: {
             /**
@@ -9831,6 +9873,17 @@ export interface components {
             name: string;
             notify: components["schemas"]["NotifyConfig"];
         };
+        UpdateCheck: {
+            /** @description 当前版本 */
+            current: string;
+            /** @description 最新发布版（不带前导 v） */
+            latest: string;
+            /**
+             * @description latest 已是最新；newer 有新版本；ahead 比最新发布版还新；dev 源码构建，不和发布版比
+             * @enum {string}
+             */
+            status: "latest" | "newer" | "ahead" | "dev";
+        };
         UsageColdCauseStat: {
             cause: string;
             /** Format: int64 */
@@ -10336,6 +10389,64 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "get-about": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AboutInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "check-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateCheck"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-activity": {
         parameters: {
             query?: {

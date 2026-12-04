@@ -1,7 +1,9 @@
 # 显示的版本号与 VERSION 文件、Release 包一致，不带前导 v（标签仍叫 v0.2.0）
 VERSION ?= $(patsubst v%,%,$(shell git describe --tags --always --dirty 2>/dev/null || echo dev))
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
-LDFLAGS := -s -w -X github.com/NekroAI/kitestring/internal/version.Version=$(VERSION) -X github.com/NekroAI/kitestring/internal/version.Commit=$(COMMIT)
+# 构建时间（UTC），网页「关于」显示（R-544）
+BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -s -w -X github.com/NekroAI/kitestring/internal/version.Version=$(VERSION) -X github.com/NekroAI/kitestring/internal/version.Commit=$(COMMIT) -X github.com/NekroAI/kitestring/internal/version.BuildTime=$(BUILD_TIME)
 
 .PHONY: build test vet clean deploy
 
