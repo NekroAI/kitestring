@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { Layers, Pencil, Plus, Trash2 } from 'lucide-react'
+import { FolderGit2, Layers, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useProjects } from '../api/queries'
 import { useSpaceActions, useSpaces, type Space } from '../api/workspaces'
 import { t } from '../i18n'
 import { scopedPath, searchProjects } from '../lib/scope'
+import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, PageHeader, Tip } from '../ui/base'
 import { Modal, useConfirm } from '../ui/overlay'
 import { useScope } from '../app/scope'
@@ -186,33 +187,29 @@ export function SpaceSettingsPage() {
       </Card>
     )
   const names = space.project_ids.map((id) => (projects.data?.projects ?? []).find((p) => p.id === id)).filter((p) => !!p)
-  return (
-    <div className="max-w-3xl">
-      <PageHeader
-        title={t.spaces.settingsTitle}
-        subtitle={space.name}
-        actions={
-          <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>
-            {t.spaces.editProjects}
-          </Button>
-        }
-      />
-      <Card className="divide-y divide-line">
-        {names.length ? (
-          names.map((p) => (
-            <Link key={p.id} to={scopedPath({ kind: 'project', id: p.id })} className="block px-4 py-2.5 hover:bg-hover/60">
-              <span className="block truncate text-sm text-fg">{p.name}</span>
-              {p.remote && <span className="block truncate font-mono text-xs text-fg-3">{p.remote}</span>}
-            </Link>
-          ))
-        ) : (
-          <p className="px-4 py-3 text-sm text-fg-3">{t.spaces.noProjects}</p>
-        )}
-      </Card>
-      <div className="mt-8">
+  const cats: SettingsCat[] = [
+    { id: 'projects', label: t.projects.cats.spaceProjects, icon: FolderGit2, body: (
+      <div className="space-y-3">
+        <Button icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>{t.spaces.editProjects}</Button>
+        <Card className="divide-y divide-line">
+          {names.length ? (
+            names.map((p) => (
+              <Link key={p.id} to={scopedPath({ kind: 'project', id: p.id })} className="block px-4 py-2.5 hover:bg-hover/60">
+                <span className="block truncate text-sm text-fg">{p.name}</span>
+                {p.remote && <span className="block truncate font-mono text-xs text-fg-3">{p.remote}</span>}
+              </Link>
+            ))
+          ) : (
+            <p className="px-4 py-3 text-sm text-fg-3">{t.spaces.noProjects}</p>
+          )}
+        </Card>
+      </div>
+    ) },
+    { id: 'remove', label: t.projects.cats.spaceRemove, icon: Trash2, tone: 'danger', foot: true, body: (
+      <div className="max-w-xl space-y-3">
+        <p className="text-sm leading-relaxed text-fg-2">{t.spaces.removeBody}</p>
         <Button
-          variant="ghost"
-          className="text-danger"
+          variant="danger"
           icon={<Trash2 className="size-4" />}
           onClick={async () => {
             if (!(await confirm({ title: t.spaces.removeConfirm(space.name), description: t.spaces.removeBody, danger: true, confirmText: t.common.delete }))) return
@@ -222,7 +219,12 @@ export function SpaceSettingsPage() {
           {t.spaces.remove}
         </Button>
       </div>
+    ) },
+  ]
+  return (
+    <>
+      <SettingsFrame title={t.spaces.settingsTitle} subtitle={space.name} cats={cats} />
       <SpaceEditor open={editing} space={space} onClose={() => setEditing(false)} />
-    </div>
+    </>
   )
 }

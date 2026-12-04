@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { FolderGit2, HardDrive, Merge } from 'lucide-react'
+import { FolderGit2, HardDrive, Merge, ScrollText, Settings2, Timer, Users } from 'lucide-react'
+import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { toast } from 'sonner'
 import { useProjects, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { cx, relTime, shortPath, useNow } from '../lib/util'
 import { scopedPath } from '../lib/scope'
-import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, PageHeader, Segmented, Switch, Textarea } from '../ui/base'
+import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, Segmented, Switch, Textarea } from '../ui/base'
 import { buildIdleTogglePatch } from '../lib/projectSettings'
 import { Menu, useConfirm } from '../ui/overlay'
 import { useActions } from '../app/actions'
@@ -14,16 +15,6 @@ import { useScope } from '../app/scope'
 
 // 项目设置（R-510）：原项目页（/projects）的设置弹窗、本机路径、隐藏、合并项目搬到单项目范围的「项目设置」页。
 // 常驻身份、需要开发、需求进展、最近动态、全部停下改放工作台。
-
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <section className="mb-8">
-      <h2 className="mb-2.5 text-[13px] font-semibold text-fg-2">{title}</h2>
-      {hint && <p className="-mt-1.5 mb-2.5 text-xs leading-relaxed text-fg-3">{hint}</p>}
-      {children}
-    </section>
-  )
-}
 
 export default function ProjectSettingsPage() {
   const { project: proj, projectId, missing } = useScope()
@@ -68,13 +59,13 @@ function ProjectSettingsForm({ id }: { id: string }) {
   const [idleOfflineEnabled, setIdleOfflineEnabled] = useState(proj?.idle_offline_enabled ?? true)
   const rawOffline = proj?.idle_offline_minutes ?? 0
   const [offline, setOffline] = useState(rawOffline > 0 ? String(rawOffline) : '')
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState('')
   const now = useNow()
 
   // 服务端的值变了（别的标签页保存、会话申请被批准写入工作方式）且这里没改过时跟着更新
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
-    if (dirty || !proj) return
+    if (dirty.size || !proj) return
     setName(proj.name)
     setDoc(proj.doc_root)
     setWs(proj.workspace_id ?? '')
@@ -110,26 +101,29 @@ function ProjectSettingsForm({ id }: { id: string }) {
       navigate(scopedPath({ kind: 'project', id: into.id }, 'settings'))
     }
   }
-  const save = async () => {
-    if (!idleToggleRes.ok || wsBad) return
-    setSaving(true)
+  // 按卡片分别保存（R-544，与全局设置一致）：只提交这张卡片的字段；名称、文档根目录、工作空间接口必填，别的卡片保存时用服务端的值
+  type CardId = 'general' | 'collab' | 'style' | 'timers'
+  const save = async (card: CardId) => {
+    if (card === 'timers' && !idleToggleRes.ok) return
+    if (card === 'style' && wsBad) return
+    setSaving(card)
+    const g = card === 'general'
     const ok = await updateProject(p.id, {
-      name: name.trim(),
-      doc_root: doc,
-      workspace_id: ws || undefined,
-      auto_dispatch: auto,
-      hidden,
-      agent_release: release,
-      commit_on_accept: commitOnAccept,
-      model_policy: policy as 'economy' | 'balanced' | 'quality',
-      working_style: workingStyle.trim(),
-      stall_minutes: stallMin,
-      start_nudge_minutes: nudgeMin,
-      ...idleToggleRes.patch,
+      name: g ? name.trim() : (proj?.name ?? p.name),
+      doc_root: g ? doc : (proj?.doc_root ?? p.docRoot),
+      workspace_id: (g ? ws : (proj?.workspace_id ?? '')) || undefined,
+      ...(g && { hidden }),
+      ...(card === 'collab' && { auto_dispatch: auto, agent_release: release, commit_on_accept: commitOnAccept, model_policy: policy as 'economy' | 'balanced' | 'quality' }),
+      ...(card === 'style' && { working_style: workingStyle.trim() }),
+      ...(card === 'timers' && idleToggleRes.ok && { stall_minutes: stallMin, start_nudge_minutes: nudgeMin, ...idleToggleRes.patch }),
     })
-    setSaving(false)
+    setSaving('')
     if (ok) {
-      setDirty(false)
+      setDirty((d) => {
+        const n = new Set(d)
+        n.delete(card)
+        return n
+      })
       toast.success(t.common.saved)
     }
   }
@@ -146,16 +140,23 @@ function ProjectSettingsForm({ id }: { id: string }) {
     return [...m.entries()]
   }, [sessions.data, id])
 
-  return (
-    <div className="max-w-3xl">
-      <PageHeader
-        title={t.nav.projectSettings}
-        subtitle={<span className="font-mono text-xs">{proj?.remote || t.settings.projects.local}</span>}
-      />
-      {/* 任何改动都先记为未保存，保存后才同步服务端的新值 */}
-      <div onChangeCapture={() => setDirty(true)} onClickCapture={(e) => (e.target as HTMLElement).closest('button, [role="switch"], [role="checkbox"], [role="radio"]') && setDirty(true)}>
-        <Card className="p-4 sm:p-5">
-      <div className="space-y-4">
+  const blocked: Record<CardId, boolean> = { general: !name.trim(), collab: false, style: wsBad, timers: !idleToggleRes.ok }
+  const touch = (card: CardId) => setDirty((d) => (d.has(card) ? d : new Set(d).add(card)))
+  const editable = (card: CardId, node: React.ReactNode) => (
+    <Card className="p-4 sm:p-5" data-project-card={card}>
+      <div className="space-y-4" onChangeCapture={() => touch(card)} onClickCapture={(e) => (e.target as HTMLElement).closest('button, [role="switch"], [role="checkbox"], [role="radio"]') && touch(card)}>
+        {node}
+      </div>
+      <div className="mt-4 flex justify-end">
+        <Button variant="primary" loading={saving === card} disabled={!dirty.has(card) || blocked[card]} onClick={() => void save(card)}>
+          {t.common.save}
+        </Button>
+      </div>
+    </Card>
+  )
+  const C = t.projects.cats
+  const cats: SettingsCat[] = [
+    { id: 'general', label: C.general, icon: Settings2, body: editable('general', <>
         <Field label={t.settings.projects.name}>
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
@@ -169,6 +170,11 @@ function ProjectSettingsForm({ id }: { id: string }) {
             items={[{ label: t.settings.projects.noWorkspace, checked: !ws, onSelect: () => setWs('') }, ...workspaces.map((w) => ({ label: w.name, checked: w.id === ws, onSelect: () => setWs(w.id) }))]}
           />
         </Field>
+        <Checkbox checked={hidden} onChange={setHidden} hint={t.projects.hideHint}>
+          {t.projects.hide}
+        </Checkbox>
+    </>) },
+    { id: 'collab', label: C.collab, icon: Users, body: editable('collab', <>
         <Checkbox checked={auto} onChange={setAuto} hint={t.projects.autoDispatchHint}>
           {t.projects.autoDispatch}
         </Checkbox>
@@ -183,6 +189,8 @@ function ProjectSettingsForm({ id }: { id: string }) {
           <Segmented value={policy} onChange={setPolicy} options={Object.entries(t.projects.modelPolicyOptions).map(([value, label]) => ({ value, label }))} />
           <span className="mt-1.5 block text-xs leading-relaxed text-fg-3">{t.projects.modelPolicyHints[policy]}</span>
         </div>
+    </>) },
+    { id: 'style', label: C.style, icon: ScrollText, body: editable('style', <>
         {/* 项目工作方式（R-481）：项目级长期协作规矩，仅用户可编辑，接任 / 声明身份 / 压缩后自动带上 */}
         <div>
           <div className="mb-1.5 flex items-baseline justify-between gap-2">
@@ -198,6 +206,8 @@ function ProjectSettingsForm({ id }: { id: string }) {
             </span>
           )}
         </div>
+    </>) },
+    { id: 'timers', label: C.timers, icon: Timer, body: editable('timers', <>
         {/* 开发待命超时（R-229、R-475 / D-6559）：分组卡片 + 右侧开关，关闭时保留原自定义分钟数 */}
         <div className="space-y-2.5 rounded-xl border border-line bg-sunken/40 p-3.5" data-project-setting="dev-idle">
           <div className="flex items-start justify-between gap-3">
@@ -279,21 +289,8 @@ function ProjectSettingsForm({ id }: { id: string }) {
             )}
           </p>
         </div>
-        <Checkbox checked={hidden} onChange={setHidden} hint={t.projects.hideHint}>
-          {t.projects.hide}
-        </Checkbox>
-      </div>
-        </Card>
-        <div className="sticky bottom-[calc(var(--chrome-bottom)+12px)] z-10 mt-4 flex justify-end gap-2 pc:bottom-4">
-          <Button variant="primary" loading={saving} disabled={!dirty || !name.trim() || !idleToggleRes.ok || wsBad} onClick={() => void save()}>
-            {t.common.save}
-          </Button>
-        </div>
-      </div>
-
-      {paths.length > 0 && (
-        <div className="mt-8">
-          <Section title={t.projects.paths}>
+    </>) },
+    ...(paths.length ? [{ id: 'paths', label: C.paths, icon: HardDrive, body: (
             <Card className="divide-y divide-line">
               {paths.map(([dev, set]) => (
                 <div key={dev} className="flex items-start gap-3 px-4 py-2.5">
@@ -309,13 +306,10 @@ function ProjectSettingsForm({ id }: { id: string }) {
                 </div>
               ))}
             </Card>
-          </Section>
-        </div>
-      )}
-
-      <div className={cx(paths.length ? '' : 'mt-8')}>
-        {others.length > 0 && (
-          <Section title={t.projects.mergeLabel} hint={t.projects.mergeHint}>
+    ) }] : []),
+    ...(others.length ? [{ id: 'merge', label: C.merge, icon: Merge, tone: 'danger' as const, foot: true, body: (
+      <div className="max-w-xl space-y-3">
+        <p className="text-sm leading-relaxed text-fg-2">{t.projects.mergeHint}</p>
             <Menu
               align="start"
               width="min-w-[260px]"
@@ -326,9 +320,8 @@ function ProjectSettingsForm({ id }: { id: string }) {
               }
               items={others.map((x) => ({ label: x.name, hint: x.remote, onSelect: () => void merge(x) }))}
             />
-          </Section>
-        )}
       </div>
-    </div>
-  )
+    ) }] : []),
+  ]
+  return <SettingsFrame title={t.nav.projectSettings} subtitle={<span className="font-mono text-xs">{proj?.remote || t.settings.projects.local}</span>} cats={cats} />
 }

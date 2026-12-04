@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, BellRing, CheckCircle2, ChevronDown, ChevronRight, Cpu, FileText, FolderGit2, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
+import { ArrowUpCircle, Bell, BellRing, CheckCircle2, ChevronDown, ChevronRight, Cpu, ExternalLink, FileText, FolderGit2, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
 import { qk, useDevices, useProjects, usePush, useSettings, useTokenPrices } from '../api/queries'
@@ -9,15 +9,14 @@ import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelConfiguredBase, useAccel } from '../lib/accel'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
 import { t } from '../i18n'
-import { absTime, cx, relTime, useDesktop, useNow } from '../lib/util'
+import { absTime, copyText, cx, relTime, useNow } from '../lib/util'
 import { useTheme, type ThemePref } from '../lib/theme'
 import { usePenOnly } from '../ui/annotate'
 import { roleNameIn, useRoleLang, type RoleLang } from '../i18n/roles'
 import { RoleTag } from '../ui/marks'
-import { Badge, Button, Card, Empty, ErrorState, Field, Input, PageHeader, Segmented, Skeleton, Switch, Textarea, Tip } from '../ui/base'
-import { Modal, Panel, useConfirm } from '../ui/overlay'
-import { GroupCard } from '../ui/group'
-import { useParamPage } from '../app/nav'
+import { Badge, Button, Card, Empty, ErrorState, Field, Input, Segmented, Skeleton, Switch, Textarea, Tip } from '../ui/base'
+import { Modal, useConfirm } from '../ui/overlay'
+import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { useActions, useBusy } from '../app/actions'
 import { DeviceGuide } from '../app/deviceGuide'
 import { HarnessSettings } from '../app/HarnessSettings'
@@ -1178,19 +1177,161 @@ function Account({ version }: { version: string }) {
   )
 }
 
+// 关于（R-544）：版本、提交号、构建时间来自 Hub（/api/about，构建时写入）。
+// 源码构建的版本串是 git describe（如 0.5.6-15-g227d0ba），拆出基准版本和之后的提交数。
+function parseVersion(v: string) {
+  const dirty = v.endsWith('-dirty')
+  const core = dirty ? v.slice(0, -6) : v
+  const m = core.match(/^(.+?)-(\d+)-g([0-9a-f]{7,})$/)
+  if (m) return { base: m[1], ahead: Number(m[2]), commit: m[3], dirty }
+  if (/^[0-9a-f]{7,40}$/.test(core)) return { base: '', ahead: 0, commit: core, dirty }
+  return { base: core, ahead: 0, commit: '', dirty }
+}
+
+const REPO = 'https://github.com/NekroAI/kitestring'
+const UPDATE_CMD = 'ks update'
+
+function AboutRow({ k, children, mono }: { k: string; children: ReactNode; mono?: boolean }) {
+  return (
+    <div className="flex min-h-12 items-center gap-4 px-4 py-2.5 sm:px-5">
+      <dt className="w-20 shrink-0 text-[13px] text-fg-3">{k}</dt>
+      <dd className={cx('min-w-0 flex-1 truncate text-sm text-fg', mono && 'font-mono text-[13px]')}>{children}</dd>
+    </div>
+  )
+}
+
+type UpdateCheck = Schemas['UpdateCheck']
+
+function updateText(r: UpdateCheck) {
+  const A = t.settings.about
+  if (r.status === 'newer') return A.updNewer(r.latest, r.current)
+  if (r.status === 'latest') return A.updLatest(r.latest)
+  if (r.status === 'ahead') return A.updAhead(r.latest)
+  return A.updDev(r.latest)
+}
+
+function About({ version }: { version: string }) {
+  const A = t.settings.about
+  const info = useQuery({ queryKey: ['about'], queryFn: () => unwrap(api.GET('/api/about')), staleTime: 5 * 60_000 })
+  const ver = info.data?.version || version
+  const v = parseVersion(ver)
+  const commit = info.data?.commit || v.commit
+  const built = info.data?.build_time
+  const q = useSettings()
+  const devices = useDevices()
+  const list = (devices.data ?? []).filter((d) => !d.revoked)
+  const online = list.filter((d) => d.online).length
+  const hub = q.data?.public_url || window.location.origin
+  const [checking, setChecking] = useState(false)
+  const [res, setRes] = useState<{ ok: true; r: UpdateCheck } | { ok: false; msg: string } | null>(null)
+  const check = async () => {
+    setChecking(true)
+    try {
+      setRes({ ok: true, r: await unwrap(api.POST('/api/about/check-update')) })
+    } catch (e) {
+      setRes({ ok: false, msg: errMsg(e, A.check) })
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <div className="max-w-2xl space-y-5">
+      <Card className="relative overflow-hidden" data-about="">
+        <div className="flex items-stretch gap-5 p-5 sm:gap-7 sm:p-7">
+          {/* 题签：竖排书名条 + 朱印 */}
+          <div className="seal-paper relative flex w-[58px] shrink-0 flex-col items-center rounded-[6px] border border-line-strong px-2 pt-3.5 pb-2.5 shadow-xs sm:w-[64px]">
+            <span className="font-display text-[26px] leading-[1.15] font-semibold tracking-[0.18em] text-fg [writing-mode:vertical-rl] sm:text-[28px]">{A.name}</span>
+            <span className="mt-auto flex size-9 items-center justify-center rounded-[5px] bg-seal/10 ring-1 ring-seal/40">
+              <svg viewBox="0 0 128 128" aria-hidden className="size-6">
+                <g transform="rotate(-10 64 64)">
+                  <polygon points="64,10 22,54 64,54" fill="#D9503D" />
+                  <polygon points="64,10 64,54 106,54" fill="#EE7A60" />
+                  <polygon points="22,54 64,118 64,54" fill="#A9311F" />
+                  <polygon points="64,54 64,118 106,54" fill="#C2402D" />
+                </g>
+              </svg>
+            </span>
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="text-[13px] font-medium tracking-[0.2em] text-fg-3 uppercase">Kitestring</div>
+            <p className="mt-2 font-display text-[17px] leading-relaxed text-fg-2 sm:text-[19px]">{A.tagline}</p>
+            <div className="mt-auto flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-5">
+              <span className="font-display text-[34px] leading-none font-semibold text-fg tabular sm:text-[40px]">{v.base || ver}</span>
+              {v.ahead > 0 && <span className="text-xs text-fg-3">{A.ahead(v.ahead)}{v.dirty ? t.common.sep + A.dirty : ''}</span>}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card className="overflow-hidden">
+        <dl className="divide-y divide-line">
+          <AboutRow k={A.commit} mono>
+            {commit ? (
+              <a href={`${REPO}/commit/${commit}`} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                {commit}
+              </a>
+            ) : (
+              <span className="text-fg-3">{A.none}</span>
+            )}
+          </AboutRow>
+          <AboutRow k={A.built}>{built ? <span className="tabular">{fullTime(built)}</span> : <span className="text-fg-3">{info.isPending ? '' : A.none}</span>}</AboutRow>
+          <AboutRow k={A.hub} mono>{hub}</AboutRow>
+          <AboutRow k={A.devices}>{devices.data ? A.devicesCount(list.length, online) : ''}</AboutRow>
+          <AboutRow k={A.license}>GNU AGPL-3.0</AboutRow>
+          <AboutRow k={A.source}>
+            <a href={REPO} target="_blank" rel="noreferrer" className="font-mono text-[13px] text-accent hover:underline">
+              github.com/NekroAI/kitestring
+            </a>
+          </AboutRow>
+        </dl>
+      </Card>
+
+      <Card className="space-y-3 p-4 sm:p-5" data-about-update="">
+        <div className="text-sm font-semibold text-fg">{A.update}</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-1 basis-56 items-center gap-2 rounded-lg border border-line bg-sunken/60 py-1.5 pr-1.5 pl-3">
+            <code className="min-w-0 flex-1 truncate font-mono text-[13px] text-fg">{UPDATE_CMD}</code>
+            <Button size="sm" variant="ghost" onClick={async () => (await copyText(UPDATE_CMD)) && toast.success(A.copied)}>
+              {t.common.copy}
+            </Button>
+          </div>
+          <Button loading={checking} icon={<RefreshCw className="size-4" />} onClick={() => void check()}>
+            {A.check}
+          </Button>
+        </div>
+        {res && (
+          <p role="status" className={cx('flex items-start gap-1.5 text-[13px] leading-relaxed', !res.ok ? 'text-danger' : res.r.status === 'newer' ? 'text-fg' : 'text-fg-2')}>
+            {res.ok && res.r.status === 'newer' ? <ArrowUpCircle className="mt-0.5 size-4 shrink-0 text-accent" /> : res.ok ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" /> : <XCircle className="mt-0.5 size-4 shrink-0" />}
+            <span>{res.ok ? updateText(res.r) : res.msg}</span>
+          </p>
+        )}
+        <p className="text-xs leading-relaxed text-fg-3">{A.updateHint}</p>
+      </Card>
+
+      <div className="grid gap-2.5 sm:grid-cols-3">
+        {[
+          { label: A.changelog, href: `${REPO}/blob/main/CHANGELOG.md`, icon: History },
+          { label: A.releases, href: `${REPO}/releases`, icon: Tag },
+          { label: A.docs, href: `${REPO}/blob/main/docs/install.zh-CN.md`, icon: FileText },
+        ].map((l) => (
+          <a key={l.label} href={l.href} target="_blank" rel="noreferrer" className="press flex h-12 items-center gap-2.5 rounded-xl border border-line bg-surface px-3.5 text-sm text-fg shadow-xs hover:bg-hover">
+            <l.icon className="size-4 shrink-0 text-fg-3" />
+            <span className="min-w-0 flex-1 truncate">{l.label}</span>
+            <ExternalLink className="size-3.5 shrink-0 text-fg-3" />
+          </a>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// 构建时间写全：年月日 时:分（本地时区）
+function fullTime(iso: string) {
+  return new Date(iso).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
 export default function SettingsPage({ version }: { version: string }) {
-  const [, setParams] = useSearchParams()
   const saveSettings = useSaveSettings()
-  const desktop = useDesktop()
-  const [tabParam, , closeTab] = useParamPage('tab')
-  const openTab = tabs.find((x) => x.id === tabParam)?.id
-  const tab = (openTab ?? 'devices') as Tab
-  const go = (id: Tab) =>
-    setParams((p) => {
-      const n = new URLSearchParams(p)
-      n.set('tab', id)
-      return n
-    })
   const body: Record<Tab, ReactNode> = {
     devices: <Devices />,
     harness: <HarnessSettings saveSettings={saveSettings} />,
@@ -1200,45 +1341,9 @@ export default function SettingsPage({ version }: { version: string }) {
     appearance: <Appearance />,
     account: <Account version={version} />,
   }
-  // 手机（R-510）：分组列表，每节一行；点进去是全屏页（?tab=，浏览器返回键回到列表），页签不再横向截断。
-  // 用量、分享、凭据、资源库的手机入口在底部导航的「更多」里
-  if (!desktop)
-    return (
-      <>
-        <h1 className="mb-4 font-display text-h-page text-fg">{t.settings.title}</h1>
-        <GroupCard inset={58}>
-          {tabs.map((x) => (
-            <button key={x.id} onClick={() => go(x.id)} className="press flex h-[52px] w-full items-center gap-3 bg-surface pr-3 pl-3.5 text-left active:scale-100">
-              <span className="flex size-[30px] shrink-0 items-center justify-center rounded-chip bg-surface-3 text-fg-2">
-                <x.icon className="size-[17px]" />
-              </span>
-              <span className="min-w-0 flex-1 truncate text-[16px] text-fg">{t.settings.sections[x.id]}</span>
-              <ChevronRight className="size-4 shrink-0 text-fg-3" />
-            </button>
-          ))}
-        </GroupCard>
-        <Panel open={!!openTab} onClose={closeTab} title={t.settings.sections[tab]}>
-          {body[tab]}
-        </Panel>
-      </>
-    )
-  return (
-    <>
-      <PageHeader title={t.settings.title} />
-      <div className="grid grid-cols-1 gap-6 pc:grid-cols-[164px_minmax(0,1fr)] lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-10">
-        <nav className="hidden space-y-0.5 pc:block">
-          {tabs.map((x) => (
-            <button key={x.id} onClick={() => go(x.id)} className={cx('flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium transition-colors', tab === x.id ? 'bg-surface text-fg shadow-xs' : 'text-fg-2 hover:bg-hover hover:text-fg')}>
-              <x.icon className="size-[18px] shrink-0 text-fg-3" />
-              {t.settings.sections[x.id]}
-            </button>
-          ))}
-        </nav>
-        <div key={tab} className="rise min-w-0 max-w-3xl">
-          <h2 className="mb-4 hidden text-lg font-semibold text-fg pc:block">{t.settings.sections[tab]}</h2>
-          {body[tab]}
-        </div>
-      </div>
-    </>
-  )
+  const cats: SettingsCat[] = [
+    ...tabs.map((x) => ({ id: x.id, label: t.settings.sections[x.id], icon: x.icon, body: body[x.id] })),
+    { id: 'about', label: t.settings.sections.about, icon: Info, body: <About version={version} />, foot: true },
+  ]
+  return <SettingsFrame title={t.settings.title} cats={cats} />
 }
