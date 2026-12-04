@@ -243,7 +243,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
 
   const choose = (c: number | 'other') => setDraft(d.code, { choice: draft.choice === c ? null : c })
   // 回答 / 批准 / 拒绝（R-161、R-176）：都先进撤销期（发件箱），卡片底部换成同一个撤销条。
-  // 批准类单点：批准 = 选项 0，拒绝 = 选项 1（发出去的答复是后端给的选项文字，后端送给 Agent 时写明是用户明确拒绝）；拒绝必须附意见。
+  // 批准类单点：批准 = 选项 0，拒绝 = 选项 1（发出去的答复是后端给的选项文字，后端送给 Agent 时写明是用户明确拒绝）；拒绝与批准一样一键生效，附言可选（R-559）。
   const files = draft.files?.map((f) => f.id)
   const busyUpload = () => (uploadsBusy() ? (toast(t.attach.wait), true) : false) // 附件没传完先不发
   const submit = () => {
@@ -263,7 +263,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
   }
   const onKey = (e: KeyboardEvent) => {
     if (sendingAt) return
-    if (verdictKey(e, { pass: submit, back: approval ? () => (draft.note.trim() || draft.files?.length ? back() : noteRef.current?.focus()) : undefined })) return
+    if (verdictKey(e, { pass: submit, back: approval ? back : undefined })) return
     if ((e.target as HTMLElement).tagName === 'TEXTAREA' || multi || approval) return
     const k = Number(e.key)
     if (k >= 1 && k <= options.length) choose(k - 1)
@@ -468,6 +468,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
             canPass={approval && !multi ? true : !!answer}
             onPass={submit}
             onBack={approval ? back : undefined}
+            backNoteOptional={approval && !multi}
             extra={
               <div className={cx('flex items-center gap-1', !free && 'w-full sm:w-auto')}>
                 <Button size="sm" variant="ghost" className="text-fg-3 hover:text-danger" onClick={closeIt}>
