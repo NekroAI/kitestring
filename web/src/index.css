@@ -209,6 +209,17 @@ html[data-keyboard] {
     box-shadow: 0 -10px 22px -14px rgb(0 0 0 / 0.6);
   }
 }
+/*
+ * 键盘弹着时全屏页底部输入区的底色一直铺到键盘上沿（R-539 返工）：带输入区的全屏页不再用外层的下内边距让位，
+ * 改成输入区自己的下内边距吃掉键盘高度，输入区的底色连同内容一起落在键盘上沿，输入辅助条浮在这层底色上，下沿不再露出页面底色形成切线；
+ * 不另叠遮盖层。上沿的分隔阴影保持（阴影只向上投）。
+ */
+html[data-keyboard] [data-kb='fill']:has([data-composer]) {
+  padding-bottom: 0;
+}
+html[data-keyboard] [data-kb='fill'] [data-composer] {
+  padding-bottom: calc(0.75rem + var(--keyboard-inset, 0px));
+}
 /* fill：仍铺满整个布局视口，上下内边距把内容挤进可见区，键盘和输入辅助条后面是这一页自己的底（R-539 返工，R-540） */
 html[data-keyboard] [data-kb='fill'] {
   top: 0;
