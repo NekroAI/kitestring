@@ -355,7 +355,7 @@ func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (d
 		}
 		return res, huma.Error422UnprocessableEntity(discussTooLongWeb(n))
 	}
-	ments := c.mentions(text)
+	ments := slices.DeleteFunc(c.mentions(text), func(id string) bool { return id == in.from.ID }) // 自己的消息里带自己的 @ 名不算 @ 自己（R-583）
 	msg, err := h.store.AddDiscussMessage(ctx, store.DiscussMessage{DiscussionID: c.d.ID, MemberID: in.from.ID, Kind: store.MsgText, Text: text, Files: in.files, Mentions: ments, Via: in.via})
 	if err != nil {
 		return res, err
@@ -430,7 +430,7 @@ func (h *Hub) deliverDiscuss(ctx context.Context, c *discussCtx, msg store.Discu
 			text := h.discussTellText(c, msg, from, at && !c.d.Paused)
 			send := h.tellQuiet
 			if at && !c.d.Paused {
-				send = h.tell
+				send = h.tellNow // @ 立即唤醒，不进团队消息的合并窗口（R-583）
 			}
 			if _, err := send(ctx, m.SessionKey, c.sessions[m.SessionKey].ProjectID, "", text); err != nil {
 				h.log.Warn("讨论消息送达会话失败", "discussion", c.d.Code, "session", m.SessionKey, "err", err)

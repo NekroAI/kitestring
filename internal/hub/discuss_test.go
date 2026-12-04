@@ -604,3 +604,39 @@ func TestDiscussTaggedName(t *testing.T) {
 		}
 	}
 }
+
+// R-583：讨论里 @ 会话立即唤醒，不进团队消息的短窗口合并；普通团队消息照旧合并。自己 @ 自己不算。
+func TestDiscussMentionSkipsTellCoalesce(t *testing.T) {
+	e := newDiscussEnv(t)
+	e.join("外部助手")
+	e.h.SetTellCoalesceDelay(5 * time.Second)
+	c, _ := e.h.loadDiscuss(e.ctx, e.code)
+	pm, _ := c.sessionMember(e.pmKey)
+	held := func() bool { return e.h.snapshotTellHold()[e.pmKey] }
+
+	if _, err := e.h.tell(e.ctx, e.pmKey, "", "", "普通团队消息"); err != nil {
+		t.Fatal(err)
+	}
+	if !held() {
+		t.Fatalf("普通团队消息应进合并窗口")
+	}
+	e.say("@" + pm.Name + " 请看一下")
+	if held() {
+		t.Fatalf("讨论里 @ 应立即唤醒并放出攒着的消息，不应再留在合并窗口")
+	}
+
+	// 自己的消息带自己的 @ 名：不记为 @，读的时候也不标「@ 了你」
+	if r, d := e.sessionSay(e.pmKey, "@"+pm.Name+" 自言自语"); r.StatusCode != 200 {
+		t.Fatalf("发言失败：%d %s", r.StatusCode, d)
+	}
+	var last store.DiscussMessage
+	msgs, _ := e.st.DiscussMessagesAfter(e.ctx, c.d.ID, 0, 100)
+	for _, m := range msgs {
+		if strings.Contains(m.Text, "自言自语") {
+			last = m
+		}
+	}
+	if len(last.Mentions) != 0 {
+		t.Fatalf("自己 @ 自己不应记为 @：%v", last.Mentions)
+	}
+}
