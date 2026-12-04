@@ -294,10 +294,10 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 func discussRequestContext(r store.DiscussRequest, ap discussApproveIn) string {
 	var b strings.Builder
 	if r.Quote != "" {
-		fmt.Fprintf(&b, "用户原话：%s\n", r.Quote)
+		fmt.Fprintf(&b, "你的原话：%s\n", r.Quote)
 	}
 	if r.Reason != "" {
-		fmt.Fprintf(&b, "说明：%s\n", r.Reason)
+		fmt.Fprintf(&b, "申请说明：%s\n", r.Reason)
 	}
 	fmt.Fprintf(&b, "分享内容 %d 项，参与会话 %d 个，访客 %d 位。", len(r.Items), len(r.Sessions), len(r.Guests))
 	if r.ExpiresAt == nil {

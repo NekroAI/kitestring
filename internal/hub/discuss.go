@@ -228,6 +228,27 @@ func (c *discussCtx) taken(except string) map[string]bool {
 	return t
 }
 
+// tagged 是纯文本里参与者的写法「名字（身份说明，附加信息）」；名字就是身份说明（主调度、没设称呼的分享者）时不重复写。
+func (c *discussCtx) tagged(m store.DiscussMember, prefix string, extra ...string) string {
+	return taggedName(prefix+c.name(m), c.name(m), c.label(m), extra...)
+}
+
+func taggedName(shown, name, label string, extra ...string) string {
+	var parts []string
+	if label != "" && label != name {
+		parts = append(parts, label)
+	}
+	for _, x := range extra {
+		if x != "" {
+			parts = append(parts, x)
+		}
+	}
+	if len(parts) == 0 {
+		return shown
+	}
+	return shown + "（" + strings.Join(parts, "，") + "）"
+}
+
 // label 是参与者的身份说明：分享者 / 会话的身份 / 访客。
 func (c *discussCtx) label(m store.DiscussMember) string {
 	switch m.Kind {
@@ -430,11 +451,11 @@ func (h *Hub) deliverDiscuss(ctx context.Context, c *discussCtx, msg store.Discu
 // discussTellText 是送给会话的讨论消息（团队消息正文，第一句是不含工具名的事实）。
 func (h *Hub) discussTellText(c *discussCtx, msg store.DiscussMessage, from store.DiscussMember, wake bool) string {
 	var b strings.Builder
-	who := c.name(from)
+	who := c.tagged(from, "")
 	if wake {
-		fmt.Fprintf(&b, "讨论 %s「%s」#%d：%s（%s）@ 了你。", c.d.Code, brief(c.d.Title, 30), msg.Seq, who, c.label(from))
+		fmt.Fprintf(&b, "讨论 %s「%s」#%d：%s@ 了你。", c.d.Code, brief(c.d.Title, 30), msg.Seq, who)
 	} else {
-		fmt.Fprintf(&b, "讨论 %s「%s」#%d：%s（%s）发了消息。", c.d.Code, brief(c.d.Title, 30), msg.Seq, who, c.label(from))
+		fmt.Fprintf(&b, "讨论 %s「%s」#%d：%s发了消息。", c.d.Code, brief(c.d.Title, 30), msg.Seq, who)
 	}
 	b.WriteString("\n")
 	if from.Kind == store.MemberGuest {

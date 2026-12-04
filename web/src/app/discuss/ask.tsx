@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, EyeOff, Globe, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg, type Decision } from '../../api/client'
@@ -149,8 +149,6 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
   const pend = usePending(key)
   const dr = useDraft<{ text: string }>(decDraftKey(d.code), { text: '' })
   const note = dr.value.text
-  const [need, setNeed] = useState(false)
-  const noteRef = useRef<HTMLTextAreaElement>(null)
   const guests = f.guests.map((g) => g.trim()).filter(Boolean)
   const shared = f.items.length > 0 || guests.length > 0
 
@@ -195,13 +193,9 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
         ),
     })
   }
+  // 拒绝和批准一样一键生效，附言可选（R-559：所有单点批准类决策）
   const reject = () => {
     if (pend) return
-    if (!note.trim()) {
-      setNeed(true)
-      noteRef.current?.focus()
-      return
-    }
     const n = note.trim()
     schedule(key, {
       act: 'back',
@@ -325,7 +319,7 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
         <Sec title={A.idle} hint={t.discuss.idleHint}>
           <div className="flex w-[160px] items-center gap-2">
             <Input type="number" min={1} max={1440} value={String(f.idle)} aria-label={A.idle} onChange={(e) => set({ idle: Math.max(1, Math.min(1440, Number(e.target.value) || 30)) })} />
-            <span className="text-[13px] text-fg-3">{t.discuss.idleUnit}</span>
+            <span className="shrink-0 text-[13px] whitespace-nowrap text-fg-3">{t.discuss.idleUnit}</span>
           </div>
         </Sec>
       </div>
@@ -333,16 +327,11 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
         <DraftField h={dr}>
           {(pad) => (
             <Textarea
-              ref={noteRef}
               minRows={1}
               value={note}
-              aria-invalid={need || undefined}
-              placeholder={need ? A.noteRequired : A.notePh}
-              onChange={(e) => {
-                dr.set({ text: e.target.value })
-                if (e.target.value.trim()) setNeed(false)
-              }}
-              className={cx(pad, need && 'border-danger/60 ring-2 ring-danger/20 placeholder:text-danger/80')}
+              placeholder={A.notePh}
+              onChange={(e) => dr.set({ text: e.target.value })}
+              className={pad}
             />
           )}
         </DraftField>

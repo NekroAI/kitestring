@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, ApiError, unwrap, type Schemas } from './client'
 import { t } from '../i18n'
 import { mergeMessages } from '../lib/discuss'
+export { inviteText } from '../lib/discuss'
 
 // 访客讨论（R-556）：所有者网页的讨论接口。挂在 discussions 主题下（有人发言、参与者变化、暂停 / 恢复时 Hub 推送），决策变了（分享申请批准 / 拒绝）也刷新。
 
@@ -58,8 +59,6 @@ export function useOwnerName() {
   })
 }
 
-// inviteText：邀请文字里没填对外地址时的占位 {{BASE}} 换成当前地址。
-export const inviteText = (x: Invite, origin = location.origin) => x.text.split('{{BASE}}').join(origin)
 
 // ---------- 所有者的写操作 ----------
 
@@ -74,7 +73,7 @@ export const discussOps = {
   setRemoved: (ref: string, member: string, removed: boolean) => unwrap(api.PUT('/api/discussions/{ref}/members/{member}', { params: { path: { ref, member } }, body: { removed } })),
   add: (ref: string, body: { session_key?: string; guest?: string }) => unwrap(api.POST('/api/discussions/{ref}/members', { params: { path: { ref } }, body })),
   approve: (ref: string, body: ApproveIn) => unwrap(api.POST('/api/discussions/{ref}/approve', { params: { path: { ref } }, body })),
-  reject: (ref: string, note: string) => unwrap(api.POST('/api/discussions/{ref}/reject', { params: { path: { ref } }, body: { note } })),
+  reject: (ref: string, note: string) => unwrap(api.POST('/api/discussions/{ref}/reject', { params: { path: { ref } }, body: { note: note || undefined } })),
   lint: (body: { bg_public: string; bg_internal: string; items: Schemas['ShareItemIn'][] }) => unwrap(api.POST('/api/discussions/lint-background', { body })).then((d) => d.warnings ?? []),
   setOwnerName: (name: string) => unwrap(api.PUT('/api/discussion-owner-name', { body: { name } })),
 }

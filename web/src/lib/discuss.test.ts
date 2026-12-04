@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { anyMention, applyMention, charCount, filterMentions, firstUnread, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, segments, sideMark, unreadAfter, validName, dayLabel, sameRun } from './discuss.ts'
+import { anyMention, applyMention, charCount, filterMentions, firstUnread, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, segments, sideMark, unreadAfter, validName, dayLabel, sameRun, inviteText } from './discuss.ts'
 
 const people = [
   { id: 'me', name: 'Miose' },
@@ -137,4 +137,11 @@ test('日期分隔与连续发言分组', () => {
   assert.equal(sameRun(a, { ...a, created_at: new Date(2026, 11, 4, 9, 4).toISOString() }), true)
   assert.equal(sameRun(a, { ...a, created_at: new Date(2026, 11, 4, 9, 6).toISOString() }), false)
   assert.equal(sameRun(a, { ...a, member_id: 'g' }), false)
+})
+
+test('inviteText：有 url 时原样使用，没填对外地址时用当前地址 + path 替换占位', () => {
+  const text = 'AI 助手：运行 curl -s https://ks.example.com/s/kss_a/agent 读取接入说明，按说明参与。'
+  assert.equal(inviteText({ text, path: '/s/kss_a', url: 'https://ks.example.com/s/kss_a' }, 'http://127.0.0.1:7310'), text)
+  const ph = 'curl -s {{BASE}}/s/kss_a/agent\n用浏览器打开 {{BASE}}/s/kss_a/d'
+  assert.equal(inviteText({ text: ph, path: '/s/kss_a' }, 'http://127.0.0.1:7310'), 'curl -s http://127.0.0.1:7310/s/kss_a/agent\n用浏览器打开 http://127.0.0.1:7310/s/kss_a/d')
 })

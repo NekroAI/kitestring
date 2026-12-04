@@ -31,7 +31,7 @@ const (
 	discussAddWhom        = "选择要加入的会话或填写访客名字"
 	discussMemberNotFound = "参与者不存在"
 	discussNotMember      = "不是这个讨论的参与者"
-	discussSecretBlocked  = "消息像是含有密钥、令牌或密码，未发送：去掉这部分后重发"
+	discussSecretBlocked  = "消息疑似含有密钥、令牌或密码，未发送：删除这部分后重新发送"
 	discussNeedName       = "发言前先起名"
 	discussPasswordPlain  = "这个分享设了访问密码，命令行无法进入：用浏览器打开链接参加讨论"
 	discussSysResume      = "@ 唤醒已恢复"
@@ -72,7 +72,7 @@ func discussSysRemoved(kind, name string) string {
 	return "「" + name + "」已移出讨论"
 }
 
-func discussSysRestored(name string) string { return "「" + name + "」已恢复参与讨论" }
+func discussSysRestored(name string) string { return "「" + name + "」重新加入了讨论" }
 
 func discussSysEnded(reason string) string {
 	switch reason {
@@ -96,10 +96,12 @@ func discussNoteRemoved(name string) string {
 	return "「" + name + "」已移出讨论，收不到这条消息"
 }
 
-func discussNameTaken(name string) string { return "名字「" + name + "」已被使用，换一个" }
+func discussNameTaken(name string) string {
+	return "名字「" + name + "」已被使用，换用其他名字"
+}
 
 func discussOwnerNameTaken(name, code string) string {
-	return "名字「" + name + "」已被 " + code + " 里的参与者使用，换一个"
+	return "名字「" + name + "」已被 " + code + " 里的参与者使用，换用其他名字"
 }
 
 func discussSessionUnknown(key string) string {
@@ -113,17 +115,21 @@ func discussSessionOtherProject(name string) string {
 // pushDiscussTitle / pushDiscussBody 是有人在讨论里 @ 你时的推送（copywriting.md 3.7）。
 func pushDiscussTitle(code string) string { return "讨论 @ 你 " + code }
 
-func pushDiscussBody(who, text string) string { return "「" + who + "」：" + text }
+func pushDiscussBody(who, text string) string { return "「" + who + "」@ 了你：" + text }
 
 // discussInviteText 是一位访客的邀请文字：AI 运行 curl、人用浏览器打开两种用法（D-9021 第 4 点）。
+// owner 是你设置的称呼；没设置（仍是默认的「分享者」）时不写名字，只写有效期。
 func discussInviteText(title, owner string, exp *time.Time, invite, link string) string {
 	until := "撤回前一直有效"
 	if exp != nil {
 		until = exp.Local().Format("1 月 2 日") + "到期"
 	}
+	if owner = strings.TrimSpace(owner); owner != "" && owner != discussOwnerDefault {
+		until = "分享者「" + owner + "」，" + until
+	}
 	return strings.Join([]string{
-		fmt.Sprintf("你被邀请参加一次讨论：「%s」（分享者 %s，%s）。", title, owner, until),
-		fmt.Sprintf("AI 助手：运行 curl -s %s/agent ，读取接入说明后按说明参与。", link),
+		fmt.Sprintf("你被邀请参加一次讨论：「%s」（%s）。", title, until),
+		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明，按说明参与。", link),
 		fmt.Sprintf("本人参加：用浏览器打开 %s/d", link),
 		fmt.Sprintf("这条邀请只给「%s」使用，到期或撤回后失效。", invite),
 	}, "\n")
@@ -155,6 +161,7 @@ func discussCopyTexts(out map[string]string) {
 		"discussSessionOtherProject": discussSessionOtherProject("甲"), "pushDiscussTitle": pushDiscussTitle("T-3"), "pushDiscussBody": pushDiscussBody("甲", "内容"),
 		"discussInviteText":  discussInviteText("标题", "甲", &exp, "阿宁", "https://ks.example.com/s/kss_x"),
 		"discussInviteText0": discussInviteText("标题", "甲", nil, "阿宁", "https://ks.example.com/s/kss_x"),
+		"discussInviteTextD": discussInviteText("标题", discussOwnerDefault, &exp, "阿宁", "https://ks.example.com/s/kss_x"),
 	} {
 		out[k] = v
 	}

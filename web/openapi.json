@@ -14001,14 +14001,11 @@
         "additionalProperties": false,
         "properties": {
           "note": {
+            "description": "附言，可空（R-559：批准类决策拒绝也一键生效）",
             "maxLength": 500,
-            "minLength": 1,
             "type": "string"
           }
         },
-        "required": [
-          "note"
-        ],
         "type": "object"
       },
       "Reject-secret-requestRequest": {
@@ -29810,7 +29807,7 @@
             "description": "Error"
           }
         },
-        "summary": "拒绝分享申请（附言必填），答复送回申请方",
+        "summary": "拒绝分享申请（附言可选），答复送回申请方",
         "tags": [
           "discussions"
         ]

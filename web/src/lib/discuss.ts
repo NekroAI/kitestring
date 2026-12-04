@@ -1,6 +1,8 @@
 // 访客讨论（R-556）的纯函数：头像匹配、@ 解析与补全、长度上限、名字校验、侧栏未读 / @ 计数、读取时间。
 // 和后端 internal/hub/discuss.go 的规则一致（名字 2～16 字只用中文、字母、数字、- 和 _；@ 取能匹配上的最长名字；正文上限 2000 字）。
 
+import { linkURL } from './share.ts'
+
 // MSG_MAX：消息正文字数上限（按字符数，和后端 utf8.RuneCountInString 一致）。
 export const MSG_MAX = 2000
 
@@ -198,3 +200,8 @@ export function dayLabel(iso: string, now = Date.now()): string {
 export function sameRun(a: { member_id?: string; kind: string; created_at: string }, b: { member_id?: string; kind: string; created_at: string }): boolean {
   return a.kind === 'text' && b.kind === 'text' && !!a.member_id && a.member_id === b.member_id && dayKey(a.created_at) === dayKey(b.created_at) && new Date(b.created_at).getTime() - new Date(a.created_at).getTime() < 5 * 60_000
 }
+
+// inviteText：邀请文字里的访客链接。填了对外地址时接口直接给 url、text 已是完整文字；没填时 text 里是 {{BASE}}<path> 占位，
+// 和分享页一样按 linkURL（url，没有时当前地址 + path）换成完整链接。
+export const inviteText = (x: { text: string; path: string; url?: string }, origin: string = location.origin) =>
+  x.text.split('{{BASE}}' + x.path).join(linkURL(x, origin))

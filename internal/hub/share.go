@@ -278,7 +278,7 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				return nil, huma.Error400BadRequest("分享名称不能为空")
 			}
 			if b.ExpiresAt != nil && !b.ExpiresAt.After(time.Now()) {
-				return nil, huma.Error400BadRequest("到期时间已过，请选一个以后的时间")
+				return nil, huma.Error400BadRequest(shareExpiryPast)
 			}
 			items, err := h.store.NormShareItems(ctx, toItems(b.Items))
 			if err != nil {
@@ -329,7 +329,7 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				u.ExpiresAt = &none
 			case b.ExpiresAt != nil:
 				if !b.ExpiresAt.After(time.Now()) {
-					return nil, huma.Error400BadRequest("到期时间已过，请选一个以后的时间")
+					return nil, huma.Error400BadRequest(shareExpiryPast)
 				}
 				u.ExpiresAt = &b.ExpiresAt
 			}
@@ -384,7 +384,7 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				u.ExpiresAt = &none
 			case in.Body.ExpiresAt != nil:
 				if !in.Body.ExpiresAt.After(time.Now()) {
-					return nil, huma.Error400BadRequest("到期时间已过，请选一个以后的时间")
+					return nil, huma.Error400BadRequest(shareExpiryPast)
 				}
 				u.ExpiresAt = &in.Body.ExpiresAt
 			case x.ExpiresAt != nil && !x.ExpiresAt.After(time.Now()):

@@ -15,6 +15,8 @@ var (
 	// 仓库路径：含目录分隔的相对路径（internal/hub、web/src/x.ts）、绝对路径、~ 开头、Windows 盘符
 	lintPathRe = regexp.MustCompile(`(?:~|[A-Za-z]:\\|/)?[A-Za-z0-9_.\-]+(?:[/\\][A-Za-z0-9_.\-]+)+`)
 	lintWordRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_\-]{3,}`)
+	// lintCodeOnly：整个词就是一个编号（R-554）。编号由编号检查按分享范围判断，不当作内部背景里的词
+	lintCodeOnly = regexp.MustCompile(`^[RDPSAETNH]-\d+$`)
 )
 
 // lintBackground 返回对外背景里要标红的位置（按字计）；同一处只报一种，按位置排序。
@@ -49,6 +51,9 @@ func lintBackground(public, internal string, inScope map[string]bool) []BgWarnin
 	// 内部背景里的词：英文词（4 个字母起）原样比；中文按连续的汉字段取 4 字以上的片段，取最长的那个
 	low := strings.ToLower(public)
 	for _, w := range uniqueStrings(lintWordRe.FindAllString(internal, -1)) {
+		if lintCodeOnly.MatchString(strings.ToUpper(w)) {
+			continue
+		}
 		lw := strings.ToLower(w)
 		for i := 0; ; {
 			j := strings.Index(low[i:], lw)

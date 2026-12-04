@@ -2251,7 +2251,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 拒绝分享申请（附言必填），答复送回申请方 */
+        /** 拒绝分享申请（附言可选），答复送回申请方 */
         post: operations["reject-discussion-request"];
         delete?: never;
         options?: never;
@@ -9118,7 +9118,8 @@ export interface components {
             message: string;
         };
         "Reject-discussion-requestRequest": {
-            note: string;
+            /** @description 附言，可空（R-559：批准类决策拒绝也一键生效） */
+            note?: string;
         };
         "Reject-secret-requestRequest": {
             /** @description 附言 */

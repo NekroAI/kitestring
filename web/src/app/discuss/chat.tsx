@@ -21,10 +21,10 @@ export type FileRef = { id: string; name: string; mime: string; size: number }
 export type Viewer = 'owner' | 'guest'
 
 export const nameOf = (m: Member) => m.name || m.invite_name || ''
-// tagOf：名字旁的小标签。会话写身份，访客写「访客」；你本人在访客页写「分享者」，在自己的网页上不写。
+// tagOf：名字旁的小标签。会话写身份，访客写「访客」；你本人在访客页写「分享者」（没设称呼、名字就是「分享者」时不重复），在自己的网页上不写。
 // 主调度、主助理的 @ 名就是身份名，不再重复写身份。
 export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name'>, viewer: Viewer): string {
-  if (m.kind === 'owner') return viewer === 'guest' ? D.owner : ''
+  if (m.kind === 'owner') return viewer === 'guest' && m.name !== D.owner ? D.owner : ''
   if (m.kind === 'guest') return D.guest
   const r = (m.role && roleName(m.role)) || m.label
   return r === m.name ? '' : r

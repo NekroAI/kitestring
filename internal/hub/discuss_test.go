@@ -504,3 +504,77 @@ func TestDiscussLintBackground(t *testing.T) {
 		t.Fatalf("背景检查结果不对：%+v", w)
 	}
 }
+
+// 分享范围内的编号同时写在对外、内部两栏时不标红；范围外的照旧标「分享范围外的编号」，不报成内部背景里的词。
+func TestDiscussLintBackgroundInScopeCode(t *testing.T) {
+	w := lintBackground("参考 R-554 和 R-9 的结论", "R-554 已合入；R-9 是内部需求", map[string]bool{"R-554": true})
+	if len(w) != 1 || w[0].Text != "R-9" || w[0].Kind != "out_of_scope" {
+		t.Fatalf("范围内编号不应标红，范围外编号应标「分享范围外的编号」：%+v", w)
+	}
+}
+
+// 没设「你的称呼」时邀请文字不写「分享者 分享者」，只写有效期；设了称呼写「分享者「x」」。
+func TestDiscussInviteTextOwner(t *testing.T) {
+	exp := time.Date(2026, 12, 11, 12, 0, 0, 0, time.Local)
+	first := func(s string) string { return strings.SplitN(s, "\n", 2)[0] }
+	if got := first(discussInviteText("房间匹配", discussOwnerDefault, &exp, "阿宁", "https://ks.example.com/s/x")); got != "你被邀请参加一次讨论：「房间匹配」（12 月 11 日到期）。" {
+		t.Fatalf("默认称呼：%s", got)
+	}
+	if got := first(discussInviteText("房间匹配", "Miose", nil, "阿宁", "https://ks.example.com/s/x")); got != "你被邀请参加一次讨论：「房间匹配」（分享者「Miose」，撤回前一直有效）。" {
+		t.Fatalf("自定义称呼：%s", got)
+	}
+}
+
+// 分享申请是批准类决策：带「批准 / 拒绝」两项（R-559 的 CreateDecision 兜底）；审批卡上不写附言也能拒绝，
+// 通用作答接口一键批准时按申请原样开始讨论。
+func TestDiscussRequestApprovalOneClick(t *testing.T) {
+	e := newDiscussEnv(t)
+	raise := func(title string) AgentDiscussion {
+		var req AgentDiscussion
+		e.mustJSON(e.a("POST", "/api/agent/discussions/request", map[string]any{
+			"session_key": e.devKey, "title": title, "quote": "再聊一次", "items": []map[string]string{}, "guests": []string{"小周"}, "days": 7,
+		}), 200, &req)
+		d, err := e.st.GetDecision(e.ctx, req.DecisionRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !d.Approval || len(d.Options) != 2 || d.Options[0] != "批准" || d.Options[1] != "拒绝" {
+			t.Fatalf("分享申请应是带「批准 / 拒绝」的批准类决策：%v %v", d.Approval, d.Options)
+		}
+		return req
+	}
+	// 审批卡拒绝：不写附言
+	r1 := raise("拒绝的申请")
+	e.mustJSON(e.w("POST", "/api/discussions/"+r1.DecisionRef+"/reject", map[string]any{}), 200, nil)
+	d1, _ := e.st.GetDecision(e.ctx, r1.DecisionRef)
+	if d1.Verdict != store.VerdictRejected || d1.Answer != "拒绝" {
+		t.Fatalf("不写附言拒绝应记「拒绝」：%q %q", d1.Answer, d1.Verdict)
+	}
+	if _, err := e.st.DiscussionByDecision(e.ctx, d1.ID); err == nil {
+		t.Fatal("拒绝后待批准的讨论应删除")
+	}
+	// 通用作答接口（决策卡）一键批准：正文为空也生效，按申请原样开始讨论
+	r2 := raise("一键批准的申请")
+	e.mustJSON(e.w("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{"ref": r2.DecisionRef, "answer": "", "verdict": store.VerdictApproved}},
+	}), 200, nil)
+	d2, _ := e.st.GetDecision(e.ctx, r2.DecisionRef)
+	x, err := e.st.DiscussionByDecision(e.ctx, d2.ID)
+	if err != nil || d2.Answer != "批准" || x.Status != store.DiscussActive || x.ShareID == "" {
+		t.Fatalf("一键批准应开始讨论并建分享：%q %+v %v", d2.Answer, x, err)
+	}
+}
+
+// 纯文本里参与者的写法：名字就是身份说明时不写成「@主调度（主调度）」「@分享者（分享者）」。
+func TestDiscussTaggedName(t *testing.T) {
+	for _, c := range []struct{ got, want string }{
+		{taggedName("@主调度", "主调度", "主调度", "claude-opus-5-5"), "@主调度（claude-opus-5-5）"},
+		{taggedName("@分享者", "分享者", "分享者"), "@分享者"},
+		{taggedName("@Miose", "Miose", "分享者"), "@Miose（分享者）"},
+		{taggedName("@阿宁", "阿宁", "访客", "外部数据", "@ 了你"), "@阿宁（访客，外部数据，@ 了你）"},
+	} {
+		if c.got != c.want {
+			t.Fatalf("得到 %q，应为 %q", c.got, c.want)
+		}
+	}
+}

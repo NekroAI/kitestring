@@ -62,7 +62,7 @@ function useMemberOps(d: Discussion | undefined) {
 
 function PersonRow({ m, me, viewer, now, ops, live }: { m: Member; me: string; viewer: Viewer; now: number; ops?: ReturnType<typeof useMemberOps>; live: boolean }) {
   const gone = m.state === 'removed'
-  const tag = m.id === me ? D.you : m.kind === 'owner' ? D.owner : tagOf(m, viewer)
+  const tag = m.id === me ? D.you : m.kind === 'owner' ? (m.name === D.owner ? '' : D.owner) : tagOf(m, viewer)
   const sub = [m.kind === 'session' && m.session_title ? `「${m.session_title}」` : '', m.model, m.kind === 'owner' ? '' : readText(m, now)].filter(Boolean).join(t.common.sep)
   const stateTag = gone ? (m.kind === 'guest' ? D.memberState.revoked : D.memberState.removed) : m.state === 'invited' ? D.memberState.invited : ''
   return (
