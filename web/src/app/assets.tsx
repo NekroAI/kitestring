@@ -621,6 +621,35 @@ function DocStage({ a, v, file }: { a: Detail; v: Ver; file: FileLite }) {
   return <DocPane f={file} room={{ w: 0, h: 0 }} active src={src} noDl={noDl} phone={false} doc={doc} />
 }
 
+// DocCover：文档的封面（R-586）——像阅读软件的书架，一页纸上写标题和正文开头几行（Hub 收文档时取好的 excerpt，不下载全文）。
+// 纸面和查看器同一张（doc-paper，浅色宣纸、深色暗纸）；格子太小（胶片条、版本行）或 PDF 没有文字时只放文档图标。
+export function DocCover({ v, className }: { v?: VersionLite | null; className?: string }) {
+  const title = v?.name || (v?.file?.name ?? '').replace(/\.[^.]+$/, '')
+  const paras = (v?.excerpt ?? '').split('\n').filter(Boolean)
+  const icon = <FileText className="size-9" strokeWidth={1.3} />
+  return (
+    <div className={cx('doc-paper @container h-full w-full', className)} data-doc-cover={paras.length ? 'excerpt' : 'icon'}>
+      {paras.length === 0 ? (
+        <div className="flex h-full w-full items-center justify-center text-fg-3">{icon}</div>
+      ) : (
+        <>
+          <div className="flex h-full w-full items-center justify-center text-fg-3 @[9rem]:hidden">{icon}</div>
+          <div className="hidden h-full w-full overflow-hidden px-4 pt-9 pb-2 shadow-[inset_7px_0_9px_-7px_rgb(0_0_0/0.18)] [mask-image:linear-gradient(to_bottom,#000_70%,transparent)] @[9rem]:block">
+            <div className="font-display truncate text-[14px] leading-snug text-fg">{title}</div>
+            <div className="mt-1.5 text-[11.5px] leading-[1.7] text-fg-2" data-doc-excerpt="">
+              {paras.map((p, i) => (
+                <p key={i} className="indent-[2em]">
+                  {p}
+                </p>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 // AssetCover：一张封面，自动生成的在角上标明。tag = false 时不标（胶片条这类很小的格子只在悬停说明里写）。
 export function AssetCover({ a, v, className, tag = true }: { a: Pick<AssetLite, 'code' | 'kind'>; v?: VersionLite | null; className?: string; tag?: boolean }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null)
@@ -633,10 +662,7 @@ export function AssetCover({ a, v, className, tag = true }: { a: Pick<AssetLite,
       ) : !c && a.kind === 'font' ? (
         <FontCover file={v?.file} />
       ) : !c && a.kind === 'doc' ? (
-        // 文档（R-586）：纸面上一个文档图标
-        <div className="flex h-full w-full items-center justify-center text-fg-3" data-doc-cover="">
-          <FileText className="size-9" strokeWidth={1.3} />
-        </div>
+        <DocCover v={v} />
       ) : svg && c?.id ? (
         <SvgImg id={c.id} className="h-full w-full" pad="p-[12%]" />
       ) : !c ? (
@@ -1455,6 +1481,8 @@ export function CompareDrawer({ gkey, all, onClose, onOpen }: { gkey: string | n
                         <img src={fileUrl(f.id)} alt="" className="h-full w-full object-contain" draggable={false} />
                       </button>
                     </Lightbox>
+                  ) : m.kind === 'doc' ? (
+                    <DocCover v={m.latest} className="absolute inset-0" />
                   ) : m.kind === 'font' ? (
                     // 字体（R-387）：并排比较时各自写「Aa 永」
                     <FontCover file={m.latest?.file} className="absolute inset-0" />

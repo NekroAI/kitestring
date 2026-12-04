@@ -446,7 +446,7 @@ export function DocPane({ f, room, active, src, noDl, phone, doc }: { f: F; room
         <PdfDoc f={f} src={src} />
       ) : kind === 'svg' ? (
         // SVG 只当图片显示（图片模式不执行脚本，服务端另带 svgCSP）
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[repeating-conic-gradient(#efe9dc_0_25%,#fcfaf4_0_50%)] bg-[length:20px_20px] p-6">
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[repeating-conic-gradient(var(--checker-a)_0_25%,var(--checker-b)_0_50%)] bg-[length:20px_20px] p-6">
           <img src={src.file(f.id)} alt={f.name} className="max-h-full max-w-full" />
         </div>
       ) : kind === 'audio' || kind === 'other' || kind === 'image' || kind === 'video' ? (

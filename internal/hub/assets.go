@@ -98,6 +98,21 @@ func (h *Hub) docFileOK(name, fileID string) error {
 	return assetfmt.DocBytes(b, m)
 }
 
+// docExcerpt：文档开头一小段（R-586），图片墙封面用；只读文件开头 64KB，读不到时为空。
+func (h *Hub) docExcerpt(name string, f store.FileRef) string {
+	fh, err := os.Open(h.readPath(f.ID))
+	if err != nil {
+		return ""
+	}
+	defer fh.Close()
+	b, _ := io.ReadAll(io.LimitReader(fh, 64<<10))
+	m := f.Mime
+	if !assetfmt.IsDocMime(m) {
+		m = assetfmt.DocMime(name, b[:min(len(b), 512)])
+	}
+	return assetfmt.DocExcerpt(b, m)
+}
+
 // isAssetImage：独立的图的主文件——能直接显示的图片，或 SVG（R-387，网页上只用 <img> 加载）。
 func isAssetImage(mime string) bool { return protocol.IsImage(mime) || mime == assetfmt.MimeSVG }
 
@@ -576,6 +591,7 @@ func (h *Hub) pushAssets(ctx context.Context, p protocol.AssetPush) (protocol.As
 			if !assetfmt.IsDocMime(f.Mime) && h.docFileOK(it.File.Name, f.ID) != nil {
 				return res, fmt.Errorf("文档 %s 的主文件要是 Markdown、纯文本或 PDF：%s", it.Key, f.Name)
 			}
+			it.Excerpt = h.docExcerpt(it.File.Name, f)
 		default:
 			return res, fmt.Errorf("素材 %s 的类型只能是 part（GLB 零件）、image（独立的图）、audio（音效）、font（字体）或 doc（文档）", it.Key)
 		}

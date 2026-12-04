@@ -37,6 +37,7 @@ export type VersionLite = {
   audio?: AudioLite | null
   subtype?: string
   name?: string
+  excerpt?: string // R-586：文档开头一小段（纯文本，段落之间一个换行）
   variants?: unknown
   created_at: string
   compose?: ComposeItem[] | null // R-407：挂件和比例参照（只在素材详情里有）

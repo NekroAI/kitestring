@@ -5664,6 +5664,8 @@ export interface components {
             compose?: components["schemas"]["AssetCompose"][] | null;
             /** Format: date-time */
             created_at: string;
+            /** @description 文档开头一小段（R-586）：Hub 收文档时从正文取的纯文本（Markdown 去掉标记，最多约 240 字），图片墙封面显示；PDF 和别的素材没有 */
+            excerpt?: string;
             /** @description 主文件：零件的 GLB，独立的图本身 */
             file?: components["schemas"]["FileRef"];
             id: string;

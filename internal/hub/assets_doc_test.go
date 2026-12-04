@@ -57,6 +57,9 @@ func TestPushDocHub(t *testing.T) {
 	if err != nil || north.Kind != protocol.AssetDoc || north.Status != store.AssetWIP || north.Latest.File.Mime != assetfmt.MimeMarkdown {
 		t.Fatalf("存下的文档：%+v %v", north.Asset, err)
 	}
+	if north.Latest.Excerpt != "见 精灵。" {
+		t.Fatalf("开头一小段：%q", north.Latest.Excerpt)
+	}
 
 	// 内容相同的附件被复用（类型记成别的）也能当文档
 	other := e.assetFile("notes.md", "application/octet-stream", []byte("# 南境\n"))

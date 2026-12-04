@@ -67,6 +67,8 @@ type AssetItem struct {
 	// 素材本身（默认变体）Parent 为空、Variant 是默认变体名
 	Variant string `json:"variant,omitempty" doc:"asset.json：变体名（素材本身写默认变体名）"`
 	Parent  string `json:"parent,omitempty" doc:"asset.json：这条是哪个素材 id 的变体；素材本身不写"`
+	// R-586：文档开头一小段，由 Hub 收下时从文件算（不收推送方给的值）
+	Excerpt string `json:"-"`
 }
 
 // AssetPush 是一次推送（一批素材）。
