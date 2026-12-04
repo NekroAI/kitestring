@@ -7,7 +7,7 @@ import { Panel } from './overlay'
 import { useParamPage } from '../app/nav'
 
 // 设置页外框（R-544）：全局设置、项目设置、工作空间设置共用。
-// 桌面：标题和左侧分类固定，右侧内容自己滚动；窗口矮时左栏自己滚动；foot 的分类（关于、危险操作）沉到左栏底部，分隔线隔开。
+// 桌面：整体最大宽 1080px 并在主区域水平居中（R-553）；标题和左侧分类固定，右侧内容自己滚动；窗口矮时左栏自己滚动；foot 的分类（关于、危险操作）沉到左栏底部，分隔线隔开。
 // 手机：分类是一级列表（foot 的单独一组），点进去是二级全屏页（?tab=，浏览器返回键回到列表）。
 // 保存按钮跟全局设置一样放在各卡片右下角，按卡片分别保存（R-544 / D-8704）。
 export type SettingsCat = { id: string; label: string; icon: LucideIcon; body: ReactNode; foot?: boolean; tone?: 'danger' }
@@ -57,7 +57,7 @@ function FixedFrame({ title, subtitle, cats, cur, go }: { title: string; subtitl
   const foot = cats.filter((c) => c.foot)
   // 高度 = 视口减去主区上内边距（pc:pt-9）和下内边距（pc:pb-10 抵掉 -mb-5 后剩 20px），整页不滚
   return (
-    <div data-settings-frame="" className="-mb-5 flex h-[calc(100dvh-36px-20px)] min-h-[420px] gap-6 lg:gap-10">
+    <div data-settings-frame="" className="mx-auto -mb-5 flex h-[calc(100dvh-36px-20px)] min-h-[420px] w-full max-w-[1080px] gap-6 lg:gap-10">
       <aside className="flex w-[164px] shrink-0 flex-col lg:w-[200px]">
         <div className="shrink-0 pb-5">
           <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{title}</h1>
