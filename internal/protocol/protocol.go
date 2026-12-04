@@ -253,6 +253,12 @@ type DeviceRouteStatus struct {
 	MainError string `json:"main_error,omitempty"`
 }
 
+// 未填写对外地址时的统一提示（R-561），术语与网页 urlHint、docs/copywriting.md 保持一致。
+const (
+	PublicURLStatusHint = "未填写对外地址，外部服务无法使用接收地址等链接。Hub 若能从公网访问，请用户在「设置 → 访问地址」中填写。"
+	PublicURLHookHint   = "未填写对外地址，外部服务无法使用这个地址。Hub 若能从公网访问，请用户在「设置 → 访问地址」中填写。"
+)
+
 // DeviceConfig 是 Hub 下发给 daemon 的运行配置。
 type DeviceConfig struct {
 	// SendLastReply 为真时 daemon 在 Stop 事件中附带截断的最后回复，供 Hub 生成摘要（D3 / D7）。
@@ -266,6 +272,8 @@ type DeviceConfig struct {
 	HubID string `json:"hub_id,omitempty"`
 	// MainURL：单设备自定义的期望主地址（R-554）；空表示跟随设备接入时的地址。
 	MainURL string `json:"main_url,omitempty"`
+	// PublicURL：Hub 设置里的对外地址（R-561，设置 → 访问地址）；空表示未填写。
+	PublicURL string `json:"public_url,omitempty"`
 }
 
 // Envelope 是 WebSocket 上的统一消息外壳。

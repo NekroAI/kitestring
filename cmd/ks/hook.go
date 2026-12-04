@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/client"
+	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
@@ -277,26 +278,45 @@ func hookList(args []string) error {
 	if *asJSON {
 		return printJSON(out)
 	}
+	fmt.Print(formatHookListText(out))
+	return nil
+}
+
+func formatHookListText(out map[string]any) string {
+	var b strings.Builder
 	raw, _ := json.Marshal(out["hooks"])
 	var hooks []struct {
 		Slug                string `json:"slug"`
 		Name                string `json:"name"`
 		State               string `json:"state"`
 		URL                 string `json:"url"`
+		URLComplete         bool   `json:"url_complete"`
+		URLHint             string `json:"url_hint"`
 		SecretCode          string `json:"secret_code"`
 		RequestDecisionCode string `json:"request_decision_code"`
 		TodayReceived       int    `json:"today_received"`
 		TodayRejected       int    `json:"today_rejected"`
 	}
 	_ = json.Unmarshal(raw, &hooks)
+	hint, _ := out["url_hint"].(string)
 	if len(hooks) == 0 {
-		fmt.Println("暂无外部事件接收地址。用 ks hook request 申请。")
-		return nil
+		b.WriteString("暂无外部事件接收地址。用 ks hook request 申请。\n")
+		if hint != "" {
+			b.WriteString("提示：" + hint + "\n")
+		}
+		return b.String()
 	}
+	hasIncomplete := false
 	for _, h := range hooks {
 		extra := ""
 		if h.URL != "" {
 			extra += "  " + h.URL
+			if !h.URLComplete && h.State != "revoked" {
+				hasIncomplete = true
+				if h.URLHint != "" {
+					hint = h.URLHint
+				}
+			}
 		}
 		if h.SecretCode != "" {
 			extra += "  凭据 " + h.SecretCode
@@ -304,9 +324,30 @@ func hookList(args []string) error {
 		if h.State == "pending" && h.RequestDecisionCode != "" {
 			extra += "  待批准 " + h.RequestDecisionCode
 		}
-		fmt.Printf("- %s（%s）[%s]  今日收到 %d / 拒收 %d%s\n", h.Name, h.Slug, h.State, h.TodayReceived, h.TodayRejected, extra)
+		fmt.Fprintf(&b, "- %s（%s）[%s]  今日收到 %d / 拒收 %d%s\n", h.Name, h.Slug, h.State, h.TodayReceived, h.TodayRejected, extra)
 	}
-	return nil
+	if hasIncomplete && hint == "" {
+		hint = protocol.PublicURLHookHint
+	}
+	if hint != "" {
+		b.WriteString("提示：" + hint + "\n")
+	}
+	return b.String()
+}
+
+func ensureHookURLHint(out map[string]any) {
+	if out == nil {
+		return
+	}
+	if s, _ := out["url_hint"].(string); s != "" {
+		return
+	}
+	u, _ := out["url"].(string)
+	complete, _ := out["url_complete"].(bool)
+	state, _ := out["state"].(string)
+	if u != "" && !complete && state != "revoked" {
+		out["url_hint"] = protocol.PublicURLHookHint
+	}
 }
 
 func hookGet(args []string) error {
@@ -332,6 +373,7 @@ func hookGet(args []string) error {
 	if err := client.New(15*time.Second).Do(ctx, "GET", "/agent/hooks/"+url.PathEscape(ref)+"?"+q.Encode(), nil, &out); err != nil {
 		return err
 	}
+	ensureHookURLHint(out)
 	if *asJSON {
 		return printJSON(out)
 	}

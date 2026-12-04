@@ -977,8 +977,37 @@ func TestHookViewURLAndCompleteness(t *testing.T) {
 	if hvNoBase.URL != "/in/"+hvNoBase.Token || hvNoBase.URLComplete {
 		t.Fatalf("without public_url want relative /in/<token> & url_complete=false, got url=%q complete=%v", hvNoBase.URL, hvNoBase.URLComplete)
 	}
+	if hvNoBase.URLHint != protocol.PublicURLHookHint {
+		t.Fatalf("without public_url want url_hint=%q, got %q", protocol.PublicURLHookHint, hvNoBase.URLHint)
+	}
+	// Agent 接口同样返回 url_hint（单个与列表一致）
+	resp, data = e.doAgent(http.MethodGet, "/api/agent/hooks/url-check?session_key="+e.pmKey, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("agent get hook failed: %d %s", resp.StatusCode, string(data))
+	}
+	var agentNoBase HookView
+	_ = json.Unmarshal(data, &agentNoBase)
+	if agentNoBase.URL != "/in/"+hvNoBase.Token || agentNoBase.URLComplete || agentNoBase.URLHint != protocol.PublicURLHookHint {
+		t.Fatalf("agent get without public_url mismatch: url=%q complete=%v hint=%q", agentNoBase.URL, agentNoBase.URLComplete, agentNoBase.URLHint)
+	}
+	resp, data = e.doAgent(http.MethodGet, "/api/agent/hooks?session_key="+e.pmKey, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("agent list hooks failed: %d %s", resp.StatusCode, string(data))
+	}
+	var agentListNoBase struct {
+		Hooks     []HookView `json:"hooks"`
+		PublicURL string     `json:"public_url"`
+		URLHint   string     `json:"url_hint"`
+	}
+	_ = json.Unmarshal(data, &agentListNoBase)
+	if agentListNoBase.PublicURL != "" || agentListNoBase.URLHint != protocol.PublicURLHookHint || len(agentListNoBase.Hooks) != 1 || agentListNoBase.Hooks[0].URLHint != protocol.PublicURLHookHint {
+		t.Fatalf("agent list without public_url mismatch: %+v", agentListNoBase)
+	}
+	if got := e.h.deviceConfig(Settings{}).PublicURL; got != "" {
+		t.Fatalf("empty settings deviceConfig.PublicURL want empty, got %q", got)
+	}
 
-	// 3. 配了 public_url 后：回完整地址且 url_complete=true（单个与列表接口一致）
+	// 3. 配了 public_url 后：回完整地址且 url_complete=true、无 url_hint（单个与列表接口一致）
 	resp, data = e.doWeb(http.MethodPut, "/api/settings", map[string]any{
 		"public_url":       "https://ks.example.com/",
 		"summary_base_url": "",
@@ -989,6 +1018,9 @@ func TestHookViewURLAndCompleteness(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("set public_url failed: %d %s", resp.StatusCode, string(data))
 	}
+	if s, err := e.h.Settings(context.Background()); err != nil || e.h.deviceConfig(s).PublicURL != "https://ks.example.com" {
+		t.Fatalf("deviceConfig.PublicURL mismatch: err=%v got=%q", err, e.h.deviceConfig(s).PublicURL)
+	}
 	resp, data = e.doWeb(http.MethodGet, "/api/hooks/"+reqOut.Hook.ID, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("get hook with public_url failed: %d %s", resp.StatusCode, string(data))
@@ -996,19 +1028,34 @@ func TestHookViewURLAndCompleteness(t *testing.T) {
 	var hvFull HookView
 	_ = json.Unmarshal(data, &hvFull)
 	wantURL := "https://ks.example.com/in/" + hvNoBase.Token
-	if hvFull.URL != wantURL || !hvFull.URLComplete {
-		t.Fatalf("with public_url want url=%q complete=true, got url=%q complete=%v", wantURL, hvFull.URL, hvFull.URLComplete)
+	if hvFull.URL != wantURL || !hvFull.URLComplete || hvFull.URLHint != "" {
+		t.Fatalf("with public_url want url=%q complete=true empty hint, got url=%q complete=%v hint=%q", wantURL, hvFull.URL, hvFull.URLComplete, hvFull.URLHint)
+	}
+	resp, data = e.doAgent(http.MethodGet, "/api/agent/hooks?session_key="+e.pmKey, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("agent list hooks with public_url failed: %d %s", resp.StatusCode, string(data))
+	}
+	var agentListFull struct {
+		Hooks     []HookView `json:"hooks"`
+		PublicURL string     `json:"public_url"`
+		URLHint   string     `json:"url_hint"`
+	}
+	_ = json.Unmarshal(data, &agentListFull)
+	if agentListFull.PublicURL != "https://ks.example.com" || agentListFull.URLHint != "" || len(agentListFull.Hooks) != 1 || agentListFull.Hooks[0].URL != wantURL || !agentListFull.Hooks[0].URLComplete || agentListFull.Hooks[0].URLHint != "" {
+		t.Fatalf("agent list with public_url mismatch: %+v", agentListFull)
 	}
 	resp, data = e.doWeb(http.MethodGet, "/api/hooks?project="+e.projID, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("list hooks failed: %d %s", resp.StatusCode, string(data))
 	}
 	var listOut struct {
-		Hooks []HookView `json:"hooks"`
+		Hooks     []HookView `json:"hooks"`
+		PublicURL string     `json:"public_url"`
+		URLHint   string     `json:"url_hint"`
 	}
 	_ = json.Unmarshal(data, &listOut)
-	if len(listOut.Hooks) != 1 || listOut.Hooks[0].URL != wantURL || !listOut.Hooks[0].URLComplete {
-		t.Fatalf("list hooks mismatch: %+v", listOut.Hooks)
+	if len(listOut.Hooks) != 1 || listOut.Hooks[0].URL != wantURL || !listOut.Hooks[0].URLComplete || listOut.PublicURL != "https://ks.example.com" || listOut.URLHint != "" {
+		t.Fatalf("list hooks mismatch: %+v", listOut)
 	}
 }
 

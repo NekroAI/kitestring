@@ -7313,6 +7313,8 @@ export interface components {
             url?: string;
             /** @description url 是否含对外访问地址前缀；为 false 且 url 非空时表示尚未在设置中配置对外地址，仅返回相对路径 */
             url_complete: boolean;
+            /** @description 未填写对外地址且 url 为相对路径时的提示说明（R-561） */
+            url_hint?: string;
             /** @description 当前正在等待此接收地址事件的会话 */
             waiting: components["schemas"]["HookWaiter"][] | null;
         };
@@ -7325,6 +7327,8 @@ export interface components {
         };
         HooksListOutBody: {
             hooks: components["schemas"]["HookView"][] | null;
+            /** @description Hub 设置里的对外地址（未填写时为空，R-561） */
+            public_url?: string;
             /**
              * Format: int64
              * @description 当前空间下全部活跃地址今日收到总数
@@ -7335,6 +7339,8 @@ export interface components {
              * @description 当前空间下全部活跃地址今日拒收总数
              */
             today_rejected: number;
+            /** @description 未填写对外地址时的提示说明（R-561） */
+            url_hint?: string;
         };
         IgnoreOrphanInBody: {
             device_id: string;
