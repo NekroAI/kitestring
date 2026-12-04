@@ -10,7 +10,7 @@ import { firstUnread } from '../lib/discuss'
 import { cx, useMedia, usePref } from '../lib/util'
 import { Button, Empty, ErrorState, Tip } from '../ui/base'
 import { BottomSheet, Menu, Modal, useConfirm } from '../ui/overlay'
-import { fileUrl, downloadUrl, uploadFile } from '../ui/attach'
+import { defaultSrc, uploadFile } from '../ui/attach'
 import { useScope } from '../app/scope'
 import { ExpiryPicker, isoDay } from '../app/shares'
 import { Avatar } from '../app/discuss/avatar'
@@ -197,7 +197,6 @@ export default function DiscussPage() {
     feed.add({ ...r.message, files: r.message.files ?? [], mentions: r.message.mentions ?? [] })
     return r.notes
   }
-  const href = (fid: string, dl?: boolean) => (dl ? downloadUrl(fid) : fileUrl(fid))
   const stream = d && (
     <Stream
       msgs={feed.msgs}
@@ -210,7 +209,7 @@ export default function DiscussPage() {
       hasMore={feed.hasMore}
       onOlder={feed.loadOlder}
       onResume={resume}
-      href={href}
+      src={defaultSrc}
       compact={!pc}
       ready={feed.ready}
       onBottom={setAtBottom}

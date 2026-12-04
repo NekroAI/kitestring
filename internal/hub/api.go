@@ -115,6 +115,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	// 分享访客（R-281）：只认路径里的访客 token，只有读、输密码和访客留言；附件和实时通道不走 huma
 	root.Handle("/api/share/", guestMethodGuard(guestMux))
 	root.Handle("GET /api/share/{token}/files/{id}", http.HandlerFunc(h.handleGuestFile))
+	root.Handle("GET /api/share/{token}/files/{id}/isolated", http.HandlerFunc(h.handleGuestFileIsolated))
 	root.Handle("GET /api/share/{token}/stream", http.HandlerFunc(h.serveGuestStream))
 	// SSE 被反向代理缓冲时的长轮询（R-556）
 	root.Handle("GET /api/share/{token}/poll", http.HandlerFunc(h.serveGuestPoll))
@@ -122,6 +123,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	// 访客讨论（R-556）：访客页的附件；外部 AI 用 curl 访问 /s/<token>/… 的纯文本接口（只认访客令牌）
 	root.Handle("POST /api/share/{token}/discussion/files", http.HandlerFunc(h.handleGuestDiscussUpload))
 	root.Handle("GET /api/share/{token}/discussion/files/{id}", http.HandlerFunc(h.handleGuestDiscussFile))
+	root.Handle("GET /api/share/{token}/discussion/files/{id}/isolated", http.HandlerFunc(h.handleGuestDiscussFileIsolated))
 	root.Handle("GET /s/{token}/agent", http.HandlerFunc(h.handlePlainAgent))
 	root.Handle("POST /s/{token}/join", http.HandlerFunc(h.handlePlainJoin))
 	root.Handle("GET /s/{token}/messages", http.HandlerFunc(h.handlePlainMessages))
@@ -139,6 +141,8 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	devUploader := func(r *http.Request) string { d, _ := deviceFrom(r.Context()); return "device:" + d.ID }
 	root.Handle("POST /api/files", h.requireWeb(h.handleUpload(webUploader)))
 	root.Handle("GET /api/files/{id}", h.requireWeb(http.HandlerFunc(h.handleDownload)))
+	// HTML 附件在隔离环境打开（R-585）：签发 /p/f/ 下的签名地址，内容按原型的隔离方式返回
+	root.Handle("GET /api/files/{id}/isolated", h.requireWeb(http.HandlerFunc(h.handleFileIsolated)))
 	root.Handle("POST /api/agent/files", h.requireDevice(h.handleUpload(devUploader)))
 	root.Handle("GET /api/agent/files/{id}", h.requireDevice(http.HandlerFunc(h.handleDownload)))
 	// 可交互原型（R-197）：Agent 交原型包；原型在隔离路径里打开，不认登录（令牌或访客签名就是凭据）
@@ -157,6 +161,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("OPTIONS "+accelUpPath, http.HandlerFunc(h.handleAccelUpPreflight))
 	root.Handle("/p/{token}/{path...}", http.HandlerFunc(h.handleProto))
 	root.Handle("/p/g/{link}/{proto}/{sig}/{path...}", http.HandlerFunc(h.handleGuestProto))
+	root.Handle("/p/f/{scope}/{exp}/{sig}/{id}/{name}", http.HandlerFunc(h.handleIsolated))
 	// 外部事件接收（R-507）：不认网页登录，按请求头密钥鉴权
 	root.Handle("POST /in/{token}", http.HandlerFunc(h.handleHookIngest))
 	root.Handle("/api/", h.requireWeb(webMux))

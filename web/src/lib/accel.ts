@@ -108,6 +108,9 @@ export function accelFileUrl(id: string, o: FileOpts = {}) {
   return accel.fileUrl(id, o)
 }
 
+// isolatedApi：签发「在隔离环境打开」地址的接口（R-585），和附件地址同一个前缀（访客页是分享下的地址）。不经加速地址。
+export const isolatedApi = (id: string) => `${accel.mainBase}${encodeURIComponent(id)}/isolated`
+
 // accelReady：渲染前等签名密钥（只在经加速地址加载时等，最多 2 秒），免得首屏的图先从主地址取一遍。
 export function accelReady(): Promise<void> {
   if (!boot || !accel.on) return Promise.resolve()

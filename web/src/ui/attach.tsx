@@ -14,12 +14,14 @@ import { Button, Tip } from './base'
 import { G, tracker, useStrip } from './gesture'
 import { wheelImage, WheelKind } from '../lib/wheelKind'
 import { useSettings } from '../api/queries'
-import { accelFetch, accelFileUrl, accelUpload, setAccelScope } from '../lib/accel'
+import { accelFileUrl, accelUpload, isolatedApi, setAccelScope } from '../lib/accel'
 import { UpError } from '../lib/accelcore'
-import { fmtSize, isImage, isMedia, isText, isVideo, kindOf, limitFor, previewText, PREVIEW_BYTES, typeLabel, viewable, type FileKind } from '../lib/files'
+import { fmtSize, isImage, isMedia, isVideo, kindOf, limitFor, typeLabel, type FileKind } from '../lib/files'
+import { DocPane, type FileSrc } from './fileview'
 
 // 附件：任何可以写字的地方都可以附任意文件（粘贴、拖拽、选择文件，R-221）。
-// 图片、录屏显示缩略图并进统一看图；其它文件显示为文件块（图标、文件名、大小），文本类在看图里直接看内容，其余点了下载。
+// 图片、录屏显示缩略图；其它文件显示为文件块（图标、文件名、大小）。点了都进统一查看器（R-585）：
+// 图片、录屏照旧看图，Markdown、代码、CSV、PDF、HTML 源码等按类型在浅色纸面上显示，其它类型显示文件信息与下载。
 
 // title / boxes：证据截图的一句话标题与改动框（R-183），只有证据的附图有
 export type FileRef = { id: string; name: string; mime: string; size: number; title?: string | null; boxes?: Box[] | null }
@@ -39,6 +41,7 @@ export const viewUrl = (id: string, full = false) => (full ? fileUrl(id) : thumb
 // 先量好宽度再给 src，只升不降（窗口变宽会换更清楚的档，变窄不换）。
 export function ThumbImg({ id, ...rest }: { id: string } & Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src'>) {
   const ref = useRef<HTMLImageElement>(null)
+  const src = useContext(FileSrcContext)
   const [tier, setTier] = useState<ThumbTier | null>(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -52,9 +55,15 @@ export function ThumbImg({ id, ...rest }: { id: string } & Omit<React.ImgHTMLAtt
     ro.observe(el)
     return () => ro.disconnect()
   }, [id])
-  return <img ref={ref} src={tier === null ? undefined : thumbUrl(id, tier)} {...rest} />
+  return <img ref={ref} src={tier === null ? undefined : src.file(id, { w: tier })} {...rest} />
 }
 export const downloadUrl = (id: string) => accelFileUrl(id, { download: true })
+
+// FileSrcContext：查看器、缩略图从哪里取文件（R-585）。默认是附件地址（访客页由 setFileBase 换成分享下的地址）；
+// 讨论的访客页换成讨论附件的地址，查看器不碰 /api/files。
+export const defaultSrc: FileSrc = { file: accelFileUrl, isolated: isolatedApi }
+export const FileSrcContext = createContext<FileSrc>(defaultSrc)
+export type { FileSrc }
 // NoDownloadContext：为真时不显示下载按钮（R-365：资源库分享关了下载时的访客页），看图、播放照常。
 export const NoDownloadContext = createContext(false)
 export { isVideo }
@@ -241,8 +250,9 @@ function Still({ src, alt }: { src: string; alt: string }) {
 }
 
 function Preview({ f }: { f: FileRef }) {
-  if (isVideo(f.mime)) return <video src={`${fileUrl(f.id)}#t=0.1`} muted playsInline preload="metadata" className="size-full object-cover" />
-  if (f.mime === 'image/gif') return <Still src={fileUrl(f.id)} alt={f.name} />
+  const src = useContext(FileSrcContext)
+  if (isVideo(f.mime)) return <video src={`${src.file(f.id)}#t=0.1`} muted playsInline preload="metadata" className="size-full object-cover" />
+  if (f.mime === 'image/gif') return <Still src={src.file(f.id)} alt={f.name} />
   return <ThumbImg id={f.id} alt={f.name} className="size-full object-cover" loading="lazy" />
 }
 
@@ -279,10 +289,11 @@ export function Thumb({ f, onRemove, onAnnotate, size = 'md', group }: { f: File
 
 export function Thumbs({ files, size }: { files?: FileRef[] | null; size?: 'sm' | 'md' }) {
   if (!files?.length) return null
-  const group = files.filter(viewable)
+  // 同组的全部文件都能在查看器里左右切换（R-585：不再只含图片和文本）
+  const group = files
   return (
     <div className="flex flex-wrap gap-2">
-      {files.map((f) => (
+      {group.map((f) => (
         <Thumb key={f.id} f={f} size={size} group={group} />
       ))}
     </div>
@@ -290,6 +301,12 @@ export function Thumbs({ files, size }: { files?: FileRef[] | null; size?: 'sm' 
 }
 
 const KIND_ICON: Record<FileKind, LucideIcon> = { json: FileJson, table: FileSpreadsheet, code: FileCode, text: FileText, archive: FileArchive, pdf: FileText, image: FileImage, audio: FileAudio, video: FileVideo, file: FileIcon }
+
+// KindIcon：按类型的文件图标（查看器胶片里的文件）
+function KindIcon({ f, className }: { f: { name: string; mime: string }; className?: string }) {
+  const Icon = KIND_ICON[kindOf(f)]
+  return <Icon className={className} />
+}
 
 // FileIconBox：文件块左边的类型图标
 function FileIconBox({ f, className }: { f: { name: string; mime: string }; className?: string }) {
@@ -301,10 +318,9 @@ function FileIconBox({ f, className }: { f: { name: string; mime: string }; clas
   )
 }
 
-// FileChip：非图片附件的文件块——图标、文件名、类型与大小；文本类点了在看图里看内容，其它点了下载。
+// FileChip：非图片附件的文件块——图标、文件名、类型与大小；点了进查看器（R-585：不再点了直接下载，下载在查看器顶栏）。
 // 高度与缩略图一致（sm 48px / md 64px），一行里和图片排在一起不跳。
 export function FileChip({ f, onRemove, size = 'md', group }: { f: FileRef; onRemove?: () => void; size?: 'sm' | 'md'; group?: FileRef[] }) {
-  const noDl = useContext(NoDownloadContext)
   const meta = [typeLabel(f), fmtSize(f.size)].filter(Boolean).join(' · ')
   const body = (
     <>
@@ -318,97 +334,17 @@ export function FileChip({ f, onRemove, size = 'md', group }: { f: FileRef; onRe
   const cls = cx('flex w-[13.5rem] max-w-full items-center gap-2 rounded-lg border border-line bg-surface px-2 transition hover:border-line-strong hover:bg-sunken/60', size === 'sm' ? 'h-12' : 'h-16')
   return (
     <span className="group relative inline-flex max-w-full shrink-0">
-      {isText(f) ? (
-        <Lightbox f={f} group={group}>
-          <button type="button" className={cls} title={f.name} aria-label={t.attach.previewOf(f.name)}>
-            {body}
-          </button>
-        </Lightbox>
-      ) : noDl ? (
-        <span className={cls} title={f.name}>
+      <Lightbox f={f} group={group}>
+        <button type="button" className={cls} title={f.name} aria-label={t.attach.previewOf(f.name)}>
           {body}
-        </span>
-      ) : (
-        <a href={downloadUrl(f.id)} download={f.name} className={cls} title={t.attach.downloadOf(f.name)} onClick={(e) => e.stopPropagation()}>
-          {body}
-        </a>
-      )}
+        </button>
+      </Lightbox>
       {onRemove && (
         <button onClick={onRemove} aria-label={t.attach.remove} className="absolute -top-1.5 -right-1.5 flex size-5 pointer-coarse:size-7 items-center justify-center rounded-full border border-line bg-surface text-fg-2 shadow-xs opacity-0 transition group-hover:opacity-100 hover:text-danger focus:opacity-100 max-lg:opacity-100 pointer-coarse:opacity-100">
           <X className="size-3" />
         </button>
       )}
     </span>
-  )
-}
-
-// TextPane：看图里预览文本文件的前若干行（只当纯文字显示，不执行任何内容）。
-function TextPane({ f, room }: { f: FileRef; room: { w: number; h: number } }) {
-  const [state, setState] = useState<{ text: string; lines: number; more: boolean } | 'loading' | 'error'>('loading')
-  useEffect(() => {
-    let off = false
-    const ctl = new AbortController()
-    ;(async () => {
-      try {
-        const res = await accelFetch(fileUrl(f.id), { credentials: 'same-origin', signal: ctl.signal })
-        if (!res.ok || !res.body) throw new Error(String(res.status))
-        // 只读前一段：大日志不整个下载
-        const reader = res.body.getReader()
-        const chunks: Uint8Array[] = []
-        let n = 0
-        let cut = false
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          chunks.push(value)
-          n += value.length
-          if (n >= PREVIEW_BYTES) {
-            cut = true
-            void reader.cancel()
-            break
-          }
-        }
-        const buf = new Uint8Array(Math.min(n, PREVIEW_BYTES))
-        let o = 0
-        for (const c of chunks) {
-          const take = Math.min(c.length, buf.length - o)
-          buf.set(c.subarray(0, take), o)
-          o += take
-          if (o >= buf.length) break
-        }
-        const raw = new TextDecoder('utf-8', { fatal: false }).decode(buf)
-        if (!off) setState(previewText(cut ? raw.replace(/[^\n]*$/, '') : raw, f, cut))
-      } catch (e) {
-        if (!off && !(e instanceof DOMException && e.name === 'AbortError')) setState('error')
-      }
-    })()
-    return () => {
-      off = true
-      ctl.abort()
-    }
-  }, [f])
-  return (
-    <div className="pointer-events-auto flex flex-col overflow-hidden rounded-lg border border-white/12 bg-[#1b1916] shadow-pop" style={{ width: Math.min(room.w || 960, 960), height: room.h || undefined }}>
-      {state === 'loading' ? (
-        <div className="flex flex-1 items-center justify-center text-white/60">
-          <Loader2 className="size-5 animate-spin" />
-        </div>
-      ) : state === 'error' ? (
-        <div className="flex flex-1 items-center justify-center px-6 text-center text-[13px] text-white/70">{t.attach.previewFailed}</div>
-      ) : (
-        <>
-          <pre className="min-h-0 flex-1 touch-pan-y overflow-auto overscroll-contain px-4 py-3 font-mono text-[12.5px] leading-[1.6] whitespace-pre-wrap break-words text-white/90 select-text [scrollbar-width:thin]">{state.text || t.attach.empty}</pre>
-          {state.more && (
-            <div className="flex shrink-0 items-center justify-between gap-3 border-t border-white/12 px-4 py-2 text-[12px] text-white/60">
-              <span>{t.attach.previewMore(state.lines)}</span>
-              <a href={downloadUrl(f.id)} download={f.name} className="shrink-0 text-white/85 underline-offset-2 hover:text-white hover:underline">
-                {t.attach.downloadFull}
-              </a>
-            </div>
-          )}
-        </>
-      )}
-    </div>
   )
 }
 
@@ -426,9 +362,10 @@ export type ViewShot = FileRef & { before?: FileRef | null; cites?: Cite[] | nul
 // focus：打开时直接放大到这张图的第几个框（验收点旁边的证据小图点进来时）。
 export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; group?: ViewShot[]; focus?: number | null; children: ReactNode }) {
   const noDl = useContext(NoDownloadContext)
+  const src = useContext(FileSrcContext)
   const [open, setOpen] = useState(false)
   const stop = (e: SyntheticEvent) => e.stopPropagation()
-  // 同组里能看的（图片、录屏）；不在组里就只看这一张
+  // 同组的全部文件（R-585 起图片以外的也在组里）；不在组里就只看这一张
   const list: ViewShot[] = group?.some((x) => x.id === f.id) ? group : [f]
   const start = Math.max(0, list.findIndex((x) => x.id === f.id))
   const n = list.length
@@ -492,11 +429,14 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
   // 预取前后两张，切换时不闪白
   useEffect(() => {
     if (!open || n < 2) return
-    for (const x of [at(k + 1), at(k - 1), at(k + 2), at(k - 2)]) if (isImage(x.mime)) new Image().src = viewUrl(x.id)
+    for (const x of [at(k + 1), at(k - 1), at(k + 2), at(k - 2)]) if (isImage(x.mime)) new Image().src = src.file(x.id, { w: 1920 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, k])
 
   const nav: Nav | undefined = n > 1 ? { i: idxOf(k), n, go, begin, move, end, wheel } : undefined
+  // 全是图片、录屏时按「图 i / n」计数，混有文件时写「i / n」
+  const allMedia = list.every((x) => isMedia(x.mime))
+  const curMeta = isMedia(cur.mime) ? '' : [typeLabel(cur), fmtSize(cur.size)].filter(Boolean).join(' · ')
   const pages = n > 1 ? [k - 1, k, k + 1] : [0]
   const boxes = cur.boxes ?? []
   const cites = cur.cites
@@ -543,10 +483,11 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
             <Dialog.Content forceMount aria-describedby={undefined} data-ks-modal="" data-viewer="" data-kb="fill" {...shield} className="fixed inset-0 z-[70] flex flex-col overflow-hidden text-white outline-none">
               <Dialog.Title className="sr-only">{shotTitle(cur)}</Dialog.Title>
               <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 text-[13px] sm:flex-nowrap sm:px-4">
-                {nav && <span className="shrink-0 text-white/55 tabular">{t.proof.figure(nav.i + 1)} / {nav.n}</span>}
+                {nav && <span className="shrink-0 text-white/55 tabular">{allMedia ? `${t.proof.figure(nav.i + 1)} / ${nav.n}` : t.attach.position(nav.i + 1, nav.n)}</span>}
                 <span className="min-w-0 flex-1 truncate font-medium max-sm:order-last max-sm:line-clamp-2 max-sm:basis-full max-sm:whitespace-normal" title={shotTitle(cur)}>
                   {shotTitle(cur)}
                 </span>
+                {curMeta && <span className="shrink-0 text-white/55 tabular max-sm:hidden">{curMeta}</span>}
                 <span className="ml-auto flex shrink-0 items-center gap-2.5">
                   {hasBefore && (
                     <span className="inline-flex shrink-0 rounded-lg border border-white/25 bg-black/40 p-0.5" role="group" aria-label={t.viewer.toggleHint} title={t.viewer.toggleHint}>
@@ -564,7 +505,7 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
                     </button>
                   )}
                   {!noDl && (
-                    <a href={downloadUrl(cur.id)} download={cur.name} aria-label={t.attach.download} title={t.attach.download} className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white/12 text-white transition hover:bg-white/25 active:scale-95">
+                    <a href={src.file(cur.id, { download: true })} download={cur.name} aria-label={t.attach.download} title={t.attach.download} className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white/12 text-white transition hover:bg-white/25 active:scale-95">
                       <Download className="size-[17px]" />
                     </a>
                   )}
@@ -595,6 +536,9 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
                         }}
                         padRight={j === k ? sideW : at(j).boxes?.length || at(j).cites?.length ? sideW : 0}
                         padBottom={j === k ? sideH : 0}
+                        phone={phone}
+                        src={src}
+                        noDl={noDl}
                       />
                     </div>
                   ))}
@@ -655,16 +599,16 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
                       className={cx('relative h-[58px] w-[92px] shrink-0 overflow-hidden rounded-[7px] border-2 bg-white/5 transition', i === nav.i ? 'border-white' : 'border-transparent opacity-70 hover:opacity-100')}
                     >
                       {isVideo(x.mime) ? (
-                        <video src={`${fileUrl(x.id)}#t=0.1`} muted playsInline preload="metadata" className="size-full object-cover object-left-top" />
+                        <video src={`${src.file(x.id)}#t=0.1`} muted playsInline preload="metadata" className="size-full object-cover object-left-top" />
                       ) : isImage(x.mime) ? (
                         <ThumbImg id={x.id} alt="" loading="lazy" className="size-full object-cover object-left-top" />
                       ) : (
-                        <span className="flex size-full flex-col items-center gap-1 px-1.5 pt-2 text-white/75">
-                          <FileText className="size-4 shrink-0" />
+                        <span className="flex size-full flex-col items-center gap-1 px-1.5 pt-1.5 pb-4 text-white/75">
+                          <KindIcon f={x} className="size-4 shrink-0" />
                           <span className="block w-full truncate text-center text-[10.5px]">{x.name}</span>
                         </span>
                       )}
-                      <span className="absolute bottom-[3px] left-[3px] rounded-[4px] bg-black/60 px-1 text-[10.5px] leading-[15px] tabular">{t.proof.figure(i + 1)}</span>
+                      <span className="absolute bottom-[3px] left-[3px] rounded-[4px] bg-black/60 px-1 text-[10.5px] leading-[15px] tabular">{allMedia ? t.proof.figure(i + 1) : i + 1}</span>
                     </button>
                   ))}
                 </motion.div>
@@ -702,6 +646,9 @@ function Viewer({
   onUnfocus,
   padRight = 0,
   padBottom = 0,
+  phone = false,
+  src,
+  noDl = false,
 }: {
   f: ViewShot
   onClose: () => void
@@ -715,6 +662,9 @@ function Viewer({
   onUnfocus?: () => void
   padRight?: number
   padBottom?: number
+  phone?: boolean
+  src: FileSrc
+  noDl?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -737,9 +687,9 @@ function Viewer({
   const [annotating, setAnnotating] = useState(false)
   const onBackdrop = useRef(false) // 按下时是否在图片外（指针捕获后 click 的 target 不可靠）
   const video = isVideo(f.mime)
-  const text = !video && !isImage(f.mime) // 文本文件：只预览内容，不缩放、不标注
+  const text = !video && !isImage(f.mime) // 图片、录屏以外的文件：按类型显示（R-585），不缩放、不标注
   const still = video || text // 不接管缩放、平移
-  const src = before && f.before ? f.before : f
+  const shot = before && f.before ? f.before : f
 
   useLayoutEffect(() => {
     const el = area.current
@@ -851,6 +801,9 @@ function Viewer({
   const onDown = (e: ReactPointerEvent) => {
     onBackdrop.current = e.target === e.currentTarget
     if (video || (text && e.pointerType !== 'touch')) return // 鼠标在文本上是选文字
+    // 能横向滚动的表格、代码、放大的 PDF：手指左右拖是滚动，不翻页
+    const px = text ? (e.target as HTMLElement).closest?.<HTMLElement>('[data-pan-x]') : null
+    if (px && px.scrollWidth > px.clientWidth + 1) return
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     moved.current = false
@@ -936,18 +889,19 @@ function Viewer({
         className={cx('absolute inset-0 overflow-hidden', !text && 'select-none', !still ? 'touch-none' : text && 'touch-pan-y', v.s > 1 && 'cursor-grab active:cursor-grabbing')}
         style={{ opacity: fade }}
       >
-        <div ref={area} className="pointer-events-none absolute flex items-center justify-center" style={{ left: 16, top: 8, right: 16 + padRight, bottom: 16 + padBottom }}>
+        {/* 手机上文档占满（R-585） */}
+        <div ref={area} className="pointer-events-none absolute flex items-center justify-center" style={text && phone ? { left: 0, top: 0, right: 0, bottom: 0 } : { left: 16, top: 8, right: 16 + padRight, bottom: 16 + padBottom }}>
           <motion.div initial={intro ? { opacity: 0, scale: 0.94 } : false} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }} transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }} className="pointer-events-none flex items-center justify-center">
             {text ? (
-              <TextPane f={f} room={room} />
+              <DocPane f={f} room={room} active={active} src={src} noDl={noDl} phone={phone} />
             ) : video ? (
-              <video src={fileUrl(f.id)} controls autoPlay playsInline className="pointer-events-auto rounded-lg bg-black shadow-pop" style={{ maxWidth: room.w || undefined, maxHeight: room.h || undefined }} />
+              <video src={src.file(f.id)} controls autoPlay playsInline className="pointer-events-auto rounded-lg bg-black shadow-pop" style={{ maxWidth: room.w || undefined, maxHeight: room.h || undefined }} />
             ) : (
               // 图和改动框包在同一个容器里一起缩放、平移（R-183）
               <div className="pointer-events-auto relative shrink-0 rounded-lg shadow-pop" style={style}>
                 <img
-                  key={src.id}
-                  src={viewUrl(src.id, full)}
+                  key={shot.id}
+                  src={full ? src.file(shot.id) : src.file(shot.id, { w: 1920 })}
                   alt={shotTitle(f)}
                   draggable={false}
                   onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
@@ -999,7 +953,7 @@ function Viewer({
         )}
       {target && (
         <Annotator
-          src={fileUrl(src.id)}
+          src={src.file(shot.id)}
           name={f.name}
           open={annotating}
           onClose={() => setAnnotating(false)}
@@ -1066,7 +1020,7 @@ export function AttachZone({ value, onChange, children, className, listClassName
       </div>
       <div className={cx('flex flex-wrap items-center gap-2', (value.length || pending.length || !compact) && 'mt-2', listClassName)}>
         {value.map((f) => (
-          <Thumb key={f.id} f={f} size="sm" onRemove={() => remove(f.id)} onAnnotate={() => setAnnotating(f)} group={value.filter(viewable)} />
+          <Thumb key={f.id} f={f} size="sm" onRemove={() => remove(f.id)} onAnnotate={() => setAnnotating(f)} group={value} />
         ))}
         {pending.map((p) => (
           <span key={p.key} className={cx('relative h-12 shrink-0', p.kind === 'file' ? 'w-[13.5rem] max-w-full' : 'w-12')}>

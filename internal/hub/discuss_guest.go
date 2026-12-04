@@ -318,16 +318,23 @@ func (h *Hub) handleGuestDiscussFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) guestDiscussFile(w http.ResponseWriter, r *http.Request, g *guestCtx, plain bool) {
+	if h.guestDiscussFileOK(w, r, g, plain) {
+		h.handleDownload(w, r)
+	}
+}
+
+// guestDiscussFileOK 判断访客能不能取讨论里的附件 r.PathValue("id")；不能时已写好错误响应。
+func (h *Hub) guestDiscussFileOK(w http.ResponseWriter, r *http.Request, g *guestCtx, plain bool) bool {
 	c, me, err := h.guestDiscuss(r.Context(), g)
 	if err != nil {
 		h.writeDiscussErr(w, err, plain)
-		return
+		return false
 	}
 	if ok, err := h.guestMayFile(r.Context(), c, me.LinkID, r.PathValue("id")); err != nil || !ok {
 		h.writeDiscussErr(w, huma.Error404NotFound(shareNotIncluded), plain)
-		return
+		return false
 	}
-	h.handleDownload(w, r)
+	return true
 }
 
 // ---------- 纯文本接口（外部 AI 用 curl） ----------

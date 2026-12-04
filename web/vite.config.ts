@@ -1,9 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { pdfjsCmaps, pdfjsVersion } from './scripts/pdfjs-cmaps.mjs'
+
 // 开发时把 /api（含 SSE）代理到本机 Hub。
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), pdfjsCmaps()],
+  define: { __PDFJS_VERSION__: JSON.stringify(pdfjsVersion) },
   server: {
     proxy: {
       '/api': {
