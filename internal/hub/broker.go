@@ -54,8 +54,8 @@ func (s *sub) settle(w http.ResponseWriter) {
 	}
 }
 
-// allTopics 是全量重拉时让网页失效的全部数据类型。
-const allTopics = "sessions,requirements,decisions,projects,devices,plans,settings,lanes,shares,secrets"
+// allTopics 是全量重拉时让网页失效的全部数据类型；resync 标记让前端对增量列表（需求 / 决策）回退整份拉取（R-536）。
+const allTopics = "resync,sessions,requirements,decisions,projects,devices,plans,settings,lanes,shares,secrets"
 
 func newBroker() *broker { return &broker{subs: map[*sub]struct{}{}, guests: map[*guestSub]struct{}{}} }
 

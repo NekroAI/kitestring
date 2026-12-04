@@ -1628,6 +1628,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/decisions/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 since_rev 增量拉取决策变更（R-536） */
+        get: operations["list-decision-changes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/decisions/{ref}": {
         parameters: {
             query?: never;
@@ -2280,6 +2297,23 @@ export interface paths {
         get: operations["list-requirements"];
         put?: never;
         post: operations["create-requirement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/requirements/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 since_rev 增量拉取需求变更（R-536） */
+        get: operations["list-requirement-changes"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5739,6 +5773,19 @@ export interface components {
             replaces: components["schemas"]["ChainDec"][] | null;
             requirements: components["schemas"]["ChainReq"][] | null;
         };
+        DecisionDelta: {
+            /** @description 自 since_rev 以来被删除（或移出当前过滤范围）的决策 ID */
+            deleted: string[] | null;
+            /** @description 自 since_rev 以来新增或修改的决策 */
+            items: components["schemas"]["Decision"][] | null;
+            /** @description 为 true 表示无法增量同步（版本对不上、日志已裁剪、项目改名或批量变更过大），前端需回退整份拉取 */
+            reset: boolean;
+            /**
+             * Format: int64
+             * @description 本次查询对应的最新变更版本号
+             */
+            rev: number;
+        };
         DecisionRaisedOutBody: {
             /** @description 团队消息（R-319）：消息说的是哪个会话下线 / 不再担任身份 */
             about_key?: string;
@@ -5848,6 +5895,11 @@ export interface components {
         };
         DecisionsOutBody: {
             decisions: components["schemas"]["Decision"][] | null;
+            /**
+             * Format: int64
+             * @description 查询开始时的变更版本号：网页后续按 since_rev 拉取增量（R-536）
+             */
+            rev: number;
         };
         "Delete-pushRequest": {
             ref: string;
@@ -7839,6 +7891,11 @@ export interface components {
         };
         ReqsOutBody: {
             requirements: components["schemas"]["Requirement"][] | null;
+            /**
+             * Format: int64
+             * @description 查询开始时的变更版本号：网页后续按 since_rev 拉取增量（R-536）
+             */
+            rev: number;
             statuses: string[] | null;
         };
         Requirement: {
@@ -7900,6 +7957,19 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        RequirementDelta: {
+            /** @description 自 since_rev 以来被删除（或移出当前过滤范围）的需求 ID */
+            deleted: string[] | null;
+            /** @description 自 since_rev 以来新增或修改的需求（与列表视图字段一致） */
+            items: components["schemas"]["Requirement"][] | null;
+            /** @description 为 true 表示无法增量同步（版本对不上、日志已裁剪、项目改名或批量变更过大），前端需回退整份拉取 */
+            reset: boolean;
+            /**
+             * Format: int64
+             * @description 本次查询对应的最新变更版本号
+             */
+            rev: number;
         };
         RequirementRef: {
             code: string;
@@ -13699,6 +13769,42 @@ export interface operations {
             };
         };
     };
+    "list-decision-changes": {
+        parameters: {
+            query?: {
+                /** @description 上次列表或增量返回的 rev */
+                since_rev?: number;
+                status?: ("pending" | "answered" | "delivered" | "closed")[] | null;
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionDelta"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-decision": {
         parameters: {
             query?: never;
@@ -15216,6 +15322,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Requirement"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-requirement-changes": {
+        parameters: {
+            query?: {
+                /** @description 上次列表或增量返回的 rev */
+                since_rev?: number;
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+                status?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequirementDelta"];
                 };
             };
             /** @description Error */

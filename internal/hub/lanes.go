@@ -171,6 +171,11 @@ func (h *Hub) laneMaintenance(ctx context.Context) {
 		} else if n > 0 {
 			h.log.Info("已把 30 天前的泳道时间线压成小时级", "minutes", n)
 		}
+		if n, err := h.store.PruneChangeLog(ctx); err != nil {
+			h.log.Warn("裁剪增量变更日志失败", "err", err)
+		} else if n > 0 {
+			h.log.Info("已裁剪旧的增量变更日志", "removed", n)
+		}
 		h.lanes.mu.Lock()
 		h.lanes.tracker.Expire(time.Now().Add(-24 * time.Hour))
 		h.lanes.mu.Unlock()

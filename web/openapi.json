@@ -6348,6 +6348,47 @@
         ],
         "type": "object"
       },
+      "DecisionDelta": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "description": "自 since_rev 以来被删除（或移出当前过滤范围）的决策 ID",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "自 since_rev 以来新增或修改的决策",
+            "items": {
+              "$ref": "#/components/schemas/Decision"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "reset": {
+            "description": "为 true 表示无法增量同步（版本对不上、日志已裁剪、项目改名或批量变更过大），前端需回退整份拉取",
+            "type": "boolean"
+          },
+          "rev": {
+            "description": "本次查询对应的最新变更版本号",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev",
+          "reset",
+          "items",
+          "deleted"
+        ],
+        "type": "object"
+      },
       "DecisionRaisedOutBody": {
         "additionalProperties": false,
         "properties": {
@@ -6748,10 +6789,16 @@
               "array",
               "null"
             ]
+          },
+          "rev": {
+            "description": "查询开始时的变更版本号：网页后续按 since_rev 拉取增量（R-536）",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
-          "decisions"
+          "decisions",
+          "rev"
         ],
         "type": "object"
       },
@@ -12707,6 +12754,11 @@
               "null"
             ]
           },
+          "rev": {
+            "description": "查询开始时的变更版本号：网页后续按 since_rev 拉取增量（R-536）",
+            "format": "int64",
+            "type": "integer"
+          },
           "statuses": {
             "items": {
               "type": "string"
@@ -12719,7 +12771,8 @@
         },
         "required": [
           "requirements",
-          "statuses"
+          "statuses",
+          "rev"
         ],
         "type": "object"
       },
@@ -12911,6 +12964,47 @@
           "sessions",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "RequirementDelta": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "description": "自 since_rev 以来被删除（或移出当前过滤范围）的需求 ID",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "自 since_rev 以来新增或修改的需求（与列表视图字段一致）",
+            "items": {
+              "$ref": "#/components/schemas/Requirement"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "reset": {
+            "description": "为 true 表示无法增量同步（版本对不上、日志已裁剪、项目改名或批量变更过大），前端需回退整份拉取",
+            "type": "boolean"
+          },
+          "rev": {
+            "description": "本次查询对应的最新变更版本号",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev",
+          "reset",
+          "items",
+          "deleted"
         ],
         "type": "object"
       },
@@ -24938,6 +25032,94 @@
         ]
       }
     },
+    "/api/decisions/changes": {
+      "get": {
+        "operationId": "list-decision-changes",
+        "parameters": [
+          {
+            "description": "上次列表或增量返回的 rev",
+            "explode": false,
+            "in": "query",
+            "name": "since_rev",
+            "schema": {
+              "description": "上次列表或增量返回的 rev",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "items": {
+                "enum": [
+                  "pending",
+                  "answered",
+                  "delivered",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionDelta"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "按 since_rev 增量拉取决策变更（R-536）",
+        "tags": [
+          "decisions"
+        ]
+      }
+    },
     "/api/decisions/{ref}": {
       "get": {
         "operationId": "get-decision",
@@ -27068,6 +27250,88 @@
             "description": "Error"
           }
         },
+        "tags": [
+          "requirements"
+        ]
+      }
+    },
+    "/api/requirements/changes": {
+      "get": {
+        "operationId": "list-requirement-changes",
+        "parameters": [
+          {
+            "description": "上次列表或增量返回的 rev",
+            "explode": false,
+            "in": "query",
+            "name": "since_rev",
+            "schema": {
+              "description": "上次列表或增量返回的 rev",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementDelta"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "按 since_rev 增量拉取需求变更（R-536）",
         "tags": [
           "requirements"
         ]

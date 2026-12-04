@@ -973,3 +973,13 @@ CREATE TABLE IF NOT EXISTS asset_attachments (
 	created_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS asset_attachments_asset ON asset_attachments(asset_id, created_at);
+
+-- 实时推送增量变更日志（R-536）：由触发器自动记下需求与决策的新增 / 修改 / 删除，
+-- 网页收到推送后按 since_rev 只取改动条目局部更新缓存；item_id = '*' 表示需整份重拉（如项目改名 / 删除）。
+CREATE TABLE IF NOT EXISTS change_log (
+	rev     INTEGER PRIMARY KEY AUTOINCREMENT,
+	kind    TEXT NOT NULL,
+	item_id TEXT NOT NULL,
+	deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS change_log_kind_rev ON change_log(kind, rev);

@@ -81,6 +81,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("补录泳道时间线失败：%w", err)
 	}
+	if err := ensureChangeTriggers(db); err != nil { // 增量变更日志触发器（R-536）
+		db.Close()
+		return nil, fmt.Errorf("初始化增量变更触发器失败：%w", err)
+	}
 	rd := sql.OpenDB(&timedConnector{dsn: dsn + "&_pragma=query_only(1)", drv: drv, slow: slow})
 	rd.SetMaxOpenConns(readConns)
 	rd.SetMaxIdleConns(readConns)

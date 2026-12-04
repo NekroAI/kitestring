@@ -314,8 +314,29 @@ func (s *Store) ListRequirements(ctx context.Context, projectID string, statuses
 
 // ListRequirementsIn 按多个项目 ID（空切片 = 全部项目）与状态列出需求（R-510）。
 func (s *Store) ListRequirementsIn(ctx context.Context, projectIDs []string, statuses []string) ([]Requirement, error) {
+	return s.listRequirementsWhere(ctx, nil, projectIDs, statuses)
+}
+
+// ListRequirementsByIDs 按 ID 列表批量读取需求的列表视图（与 ListRequirementsIn 字段完全一致，R-536 增量拉取用）。
+func (s *Store) ListRequirementsByIDs(ctx context.Context, ids []string, projectIDs []string, statuses []string) ([]Requirement, error) {
+	clean := cleanIDs(ids)
+	if len(clean) == 0 {
+		return []Requirement{}, nil
+	}
+	return s.listRequirementsWhere(ctx, clean, projectIDs, statuses)
+}
+
+func (s *Store) listRequirementsWhere(ctx context.Context, ids []string, projectIDs []string, statuses []string) ([]Requirement, error) {
 	q := reqSelect + ` WHERE 1 = 1`
 	var args []any
+	if len(ids) == 1 {
+		q += ` AND r.id = ?`
+		args = append(args, ids[0])
+	} else if len(ids) > 1 {
+		ph, iArgs := inPlaceholders(ids)
+		q += ` AND r.id IN (` + ph + `)`
+		args = append(args, iArgs...)
+	}
 	pids := cleanIDs(projectIDs)
 	if len(pids) == 1 {
 		q += ` AND r.project_id = ?`
@@ -349,12 +370,15 @@ func (s *Store) ListRequirementsIn(ctx context.Context, projectIDs []string, sta
 		return nil, err
 	}
 	rows.Close()
-	// 关联会话、评审验证情况按批查回来，不逐条查（R-382）
-	ids := make([]string, len(out))
-	for i := range out {
-		ids[i] = out[i].ID
+	if len(out) == 0 {
+		return out, nil
 	}
-	links, err := s.reqSessionsOf(ctx, ids)
+	// 关联会话、评审验证情况按批查回来，不逐条查（R-382）
+	foundIDs := make([]string, len(out))
+	for i := range out {
+		foundIDs[i] = out[i].ID
+	}
+	links, err := s.reqSessionsOf(ctx, foundIDs)
 	if err != nil {
 		return nil, err
 	}

@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { useSearchParams } from 'react-router'
 import { useScope } from '../app/scope'
 import { ArrowRight, ArrowRightLeft, BellOff, ChevronDown, ChevronRight, Radio, Search, X } from 'lucide-react'
-import { useComms, useProjects } from '../api/queries'
+import { refreshTopics, useComms, useProjects } from '../api/queries'
 import { api, unwrap } from '../api/client'
 import { t } from '../i18n'
 import { dayStart, matches, matchesRelay, mergeCommsTimeline, rangeStart, sortCommsProjects, type CommsFilter, type CommsKind, type CommsRange } from '../lib/comms'
@@ -349,7 +349,7 @@ function StuckCard({ list, now, sessions, onPick, onOpen, onOpenSession, isSelec
     setBusy(code)
     try {
       await unwrap(api.POST('/api/comms/deliveries/{code}/dismiss', { params: { path: { code } } }))
-      await qc.invalidateQueries({ queryKey: ['decisions'] })
+      refreshTopics(qc, ['comms'])
       toast.success(t.comms.stuck.dismissed)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e))

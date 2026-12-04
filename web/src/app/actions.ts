@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type NotifyConfig, type ReqFields } from '../api/client'
-import { qk } from '../api/queries'
+import { qk, refreshTopics } from '../api/queries'
 import { t } from '../i18n'
 
 const fail = t.fail // 每个写操作的中文说法，失败提示用（R-236）
@@ -23,7 +23,7 @@ export type PlanBody = {
 
 export function useActions() {
   const qc = useQueryClient()
-  const refresh = useCallback((...keys: string[]) => keys.forEach((k) => void qc.invalidateQueries({ queryKey: [k] })), [qc])
+  const refresh = useCallback((...keys: string[]) => refreshTopics(qc, keys), [qc])
 
   // what：这件事的中文说法（「关闭 D-964」），失败提示写成「关闭 D-964 未成功：原因。未做改动，可重试。」（R-236）
   const run = useCallback(async <T,>(fn: () => Promise<T>, keys: string[], what?: string): Promise<T | undefined> => {

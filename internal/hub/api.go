@@ -454,7 +454,12 @@ type projectIn struct {
 type decisionsOut struct {
 	Body struct {
 		Decisions []store.Decision `json:"decisions"`
+		Rev       int64            `json:"rev" doc:"查询开始时的变更版本号：网页后续按 since_rev 拉取增量（R-536）"`
 	}
+}
+
+type decisionChangesOut struct {
+	Body store.DecisionDelta
 }
 
 type decisionOut struct {
@@ -480,7 +485,12 @@ type reqsOut struct {
 	Body struct {
 		Requirements []store.Requirement `json:"requirements"`
 		Statuses     []string            `json:"statuses"`
+		Rev          int64               `json:"rev" doc:"查询开始时的变更版本号：网页后续按 since_rev 拉取增量（R-536）"`
 	}
+}
+
+type reqChangesOut struct {
+	Body store.RequirementDelta
 }
 
 type reqOut struct {
@@ -1059,6 +1069,11 @@ func (h *Hub) registerWeb(api huma.API) {
 				return nil, err
 			}
 			out := &decisionsOut{}
+			rev, err := h.store.ChangeRev(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out.Body.Rev = rev
 			if restricted && len(pids) == 0 {
 				out.Body.Decisions = []store.Decision{}
 				return out, nil
@@ -1080,6 +1095,28 @@ func (h *Hub) registerWeb(api huma.API) {
 			out.Body.Decisions = list
 			return out, nil
 		})
+	huma.Register(api, huma.Operation{OperationID: "list-decision-changes", Method: http.MethodGet, Path: "/api/decisions/changes", Tags: tag("decisions"), Summary: "按 since_rev 增量拉取决策变更（R-536）"},
+		func(ctx context.Context, in *struct {
+			SinceRev   int64    `query:"since_rev" doc:"上次列表或增量返回的 rev"`
+			Status     []string `query:"status" enum:"pending,answered,delivered,closed"`
+			ProjectID  string   `query:"project_id"`
+			ProjectIDs string   `query:"project_ids"`
+			SpaceID    string   `query:"space_id"`
+		}) (*decisionChangesOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			if err != nil {
+				return nil, err
+			}
+			if restricted && len(pids) == 0 {
+				rev, err := h.store.ChangeRev(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &decisionChangesOut{Body: store.DecisionDelta{Rev: rev, Items: []store.Decision{}, Deleted: []string{}}}, nil
+			}
+			delta, err := h.store.DecisionChanges(ctx, in.SinceRev, in.Status, pids)
+			return &decisionChangesOut{Body: delta}, err
+		})
 	huma.Register(api, huma.Operation{OperationID: "get-decision", Method: http.MethodGet, Path: "/api/decisions/{ref}", Tags: tag("decisions"), Summary: "查询单条决策详情（不受最近 500 条列表上限限制，R-432）"},
 		func(ctx context.Context, in *refPath) (*decisionOut, error) {
 			d, err := h.store.GetDecision(ctx, in.Ref)
@@ -1087,9 +1124,8 @@ func (h *Hub) registerWeb(api huma.API) {
 		})
 	huma.Register(api, huma.Operation{OperationID: "answer-decisions", Method: http.MethodPost, Path: "/api/decisions/answers", Tags: tag("decisions"), Summary: "批量作答"},
 		func(ctx context.Context, in *answersIn) (*decisionsOut, error) {
-			out := &decisionsOut{Body: struct {
-				Decisions []store.Decision `json:"decisions"`
-			}{Decisions: []store.Decision{}}}
+			out := &decisionsOut{}
+			out.Body.Decisions = []store.Decision{}
 			devices := map[string]bool{}
 			for _, a := range in.Body.Answers {
 				files, err := h.store.ResolveFiles(ctx, a.Files)
@@ -1217,12 +1253,39 @@ func (h *Hub) registerWeb(api huma.API) {
 			}
 			out := &reqsOut{}
 			out.Body.Statuses = store.ReqStatuses
+			rev, err := h.store.ChangeRev(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out.Body.Rev = rev
 			if restricted && len(pids) == 0 {
 				out.Body.Requirements = []store.Requirement{}
 				return out, nil
 			}
 			out.Body.Requirements, err = h.store.ListRequirementsIn(ctx, pids, in.Status)
 			return out, err
+		})
+	huma.Register(api, huma.Operation{OperationID: "list-requirement-changes", Method: http.MethodGet, Path: "/api/requirements/changes", Tags: tag("requirements"), Summary: "按 since_rev 增量拉取需求变更（R-536）"},
+		func(ctx context.Context, in *struct {
+			SinceRev   int64    `query:"since_rev" doc:"上次列表或增量返回的 rev"`
+			ProjectID  string   `query:"project_id"`
+			ProjectIDs string   `query:"project_ids"`
+			SpaceID    string   `query:"space_id"`
+			Status     []string `query:"status"`
+		}) (*reqChangesOut, error) {
+			pids, restricted, err := h.resolveScopeProjects(ctx, in.ProjectID, in.ProjectIDs, in.SpaceID)
+			if err != nil {
+				return nil, err
+			}
+			if restricted && len(pids) == 0 {
+				rev, err := h.store.ChangeRev(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &reqChangesOut{Body: store.RequirementDelta{Rev: rev, Items: []store.Requirement{}, Deleted: []string{}}}, nil
+			}
+			delta, err := h.store.RequirementChanges(ctx, in.SinceRev, pids, in.Status)
+			return &reqChangesOut{Body: delta}, err
 		})
 	huma.Register(api, huma.Operation{OperationID: "create-requirement", Method: http.MethodPost, Path: "/api/requirements", Tags: tag("requirements")},
 		func(ctx context.Context, in *struct{ Body ReqFields }) (*reqOut, error) {

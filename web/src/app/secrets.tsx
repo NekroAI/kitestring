@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Ban, Check, ChevronDown, Eye, EyeOff, KeyRound, Pencil, Plus, Search, ShieldCheck, X } from 'lucide-react'
 import { api, errMsg, unwrap, type Decision } from '../api/client'
-import { useProjects, useSecret, useSecrets, useSessions, type SecretLog, type SecretView } from '../api/queries'
+import { refreshTopics, useProjects, useSecret, useSecrets, useSessions, type SecretLog, type SecretView } from '../api/queries'
 import { t } from '../i18n'
 import { cx, relTime, useNow } from '../lib/util'
 import { addCommand, amendKind, canMaskText, secretInputProps, secretRun, authDiff, logNote, missingReplace, replaceFields, replaceLabels, changedPlain, diffEmpty, isAmend, isSecretReq, DEFAULT_TTL, KEEP_TTL, expiryOf, filledValues, filterSecrets, groupByDay, missingValues, envFromLabel, envOK, plainMap, shownValues, splitRedacted, statusCounts, timeLeft, TTL_DAYS, unionCommands, valueHint } from '../lib/secrets'
@@ -311,7 +311,7 @@ function useSecretApi() {
     try {
       const r = await fn()
       refresh()
-      for (const k of also) void qc.invalidateQueries({ queryKey: [k] })
+      if (also.length) refreshTopics(qc, also)
       return r
     } catch (e) {
       toast.error(errMsg(e, what), { duration: 8000 })

@@ -1,8 +1,9 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { CatNames } from '../lib/assets'
+import { applyListDelta, cmpDecision, cmpRequirement, createDeltaSync, type DeltaSyncController } from '../lib/deltaSync'
 import { flushDelay } from '../lib/liveGate'
-import { api, unwrap, type Decision, type Plan, type Requirement, type Schemas, type Session } from './client'
+import { api, unwrap, type Plan, type Requirement, type Schemas, type Session } from './client'
 
 const normSession = (x: Omit<Session, 'requirements' | 'activity'> & { requirements?: Session['requirements'] | null; activity?: number[] | null }): Session => ({ ...x, requirements: x.requirements ?? [], activity: x.activity ?? [], ticks: x.ticks ?? [] })
 const normReq = (x: Omit<Requirement, 'sessions'> & { sessions?: string[] | null }): Requirement => ({ ...x, sessions: x.sessions ?? [] })
@@ -15,7 +16,9 @@ export const qk = {
   session: (key: string) => ['sessions', 'detail', key] as const,
   turns: (key: string) => ['session-turns', key] as const,
   bgSessions: ['sessions', 'background'] as const,
-  requirements: ['requirements'] as const,
+  decisions: ['decisions', 'all'] as const,
+  decision: (ref: string) => ['decisions', 'detail', ref] as const,
+  requirements: ['requirements', 'all'] as const,
   requirement: (ref: string) => ['requirements', 'detail', ref] as const,
   plans: ['plans'] as const,
   devices: ['devices'] as const,
@@ -130,12 +133,13 @@ export function useSessionTurns(key: string | null) {
 
 export type DecisionStatus = 'pending' | 'answered' | 'delivered' | 'closed'
 
-// 全部决策一次取回，在前端按状态分组（单用户场景数量很小）。
+// 全部决策一次取回，在前端按状态分组；实时推送后按 rev 增量同步（R-536）。
+type RawDecisions = Awaited<ReturnType<typeof fetchDecisions>>
 const fetchDecisions = () => unwrap(api.GET('/api/decisions'))
-const selDecisions = (d: Awaited<ReturnType<typeof fetchDecisions>>) => d.decisions ?? []
+const selDecisions = (d: RawDecisions) => d.decisions ?? []
 export function useDecisions() {
   return useQuery({
-    queryKey: ['decisions', 'all'],
+    queryKey: qk.decisions,
     queryFn: fetchDecisions,
     select: selDecisions,
   })
@@ -145,14 +149,14 @@ export function useDecisions() {
 export function useDecision(ref: string | null) {
   const qc = useQueryClient()
   return useQuery({
-    queryKey: ['decisions', 'detail', ref ?? ''],
+    queryKey: qk.decision(ref ?? ''),
     queryFn: () => unwrap(api.GET('/api/decisions/{ref}', { params: { path: { ref: ref! } } })),
     initialData: () => {
       if (!ref) return undefined
-      const list = qc.getQueryData<{ decisions?: Decision[] | null }>(['decisions', 'all'])?.decisions
+      const list = qc.getQueryData<RawDecisions>(qk.decisions)?.decisions
       return list?.find((x) => x.code === ref || x.id === ref)
     },
-    initialDataUpdatedAt: () => qc.getQueryState(['decisions', 'all'])?.dataUpdatedAt,
+    initialDataUpdatedAt: () => qc.getQueryState(qk.decisions)?.dataUpdatedAt,
     enabled: !!ref,
     retry: false,
   })
@@ -222,8 +226,9 @@ export function useActivity(scope: ScopeArg, limit: number, mine: boolean) {
   })
 }
 
+type RawRequirements = Awaited<ReturnType<typeof fetchRequirements>>
 const fetchRequirements = () => unwrap(api.GET('/api/requirements'))
-const selRequirements = (d: Awaited<ReturnType<typeof fetchRequirements>>) => (d.requirements ?? []).map(normReq)
+const selRequirements = (d: RawRequirements) => (d.requirements ?? []).map(normReq)
 export function useRequirements() {
   return useQuery({
     queryKey: qk.requirements,
@@ -635,20 +640,136 @@ export function useCommsRelay(code: string | null) {
   })
 }
 
-// 主题 → 需要失效的查询前缀。
+// 增量同步控制器（R-536）：需求列表与决策列表按 rev 增量拉取并局部更新，
+// 版本对不上 / reset / 网络失败 / 慢客户端 resync 时自动回退整份拉取。
+const DECISION_LIST_LIMIT = 500
+const reqSyncMap = new WeakMap<QueryClient, DeltaSyncController>()
+const decSyncMap = new WeakMap<QueryClient, DeltaSyncController>()
+let deltaInFlight = 0
+
+function trackDelta<T>(fn: () => Promise<T>): Promise<T> {
+  deltaInFlight++
+  return fn().finally(() => {
+    deltaInFlight--
+  })
+}
+
+function getReqSync(qc: QueryClient): DeltaSyncController {
+  let ctrl = reqSyncMap.get(qc)
+  if (!ctrl) {
+    ctrl = createDeltaSync({
+      getRev: () => qc.getQueryData<RawRequirements>(qk.requirements)?.rev,
+      fetchDelta: (sinceRev) =>
+        trackDelta(async () => {
+          const delta = await unwrap(api.GET('/api/requirements/changes', { params: { query: { since_rev: sinceRev } } }))
+          const old = qc.getQueryData<RawRequirements>(qk.requirements)
+          if (!old) return 'reset'
+          const prevList = old.requirements ?? []
+          const res = applyListDelta({
+            current: prevList,
+            currentRev: old.rev,
+            delta,
+            compare: cmpRequirement,
+          })
+          if (res.status === 'reset') return 'reset'
+          if (res.status === 'applied') {
+            qc.setQueryData<RawRequirements>(qk.requirements, { ...old, rev: res.rev, requirements: res.list })
+            for (const r of delta.items ?? []) {
+              void qc.invalidateQueries({ queryKey: qk.requirement(r.code), exact: true })
+              void qc.invalidateQueries({ queryKey: qk.requirement(r.id), exact: true })
+            }
+            for (const id of delta.deleted ?? []) {
+              const prev = prevList.find((x) => x.id === id)
+              if (prev) qc.removeQueries({ queryKey: qk.requirement(prev.code), exact: true })
+              qc.removeQueries({ queryKey: qk.requirement(id), exact: true })
+            }
+          }
+          return 'applied'
+        }),
+      refetchFull: () =>
+        trackDelta(async () => {
+          await qc.invalidateQueries({ queryKey: qk.requirements, exact: true })
+          void qc.invalidateQueries({ queryKey: ['requirements', 'detail'] })
+        }),
+    })
+    reqSyncMap.set(qc, ctrl)
+  }
+  return ctrl
+}
+
+function getDecSync(qc: QueryClient): DeltaSyncController {
+  let ctrl = decSyncMap.get(qc)
+  if (!ctrl) {
+    ctrl = createDeltaSync({
+      getRev: () => qc.getQueryData<RawDecisions>(qk.decisions)?.rev,
+      fetchDelta: (sinceRev) =>
+        trackDelta(async () => {
+          const delta = await unwrap(api.GET('/api/decisions/changes', { params: { query: { since_rev: sinceRev } } }))
+          const old = qc.getQueryData<RawDecisions>(qk.decisions)
+          if (!old) return 'reset'
+          const prevList = old.decisions ?? []
+          const res = applyListDelta({
+            current: prevList,
+            currentRev: old.rev,
+            delta,
+            compare: cmpDecision,
+            limit: DECISION_LIST_LIMIT,
+          })
+          if (res.status === 'reset') return 'reset'
+          if (res.status === 'applied') {
+            qc.setQueryData<RawDecisions>(qk.decisions, { ...old, rev: res.rev, decisions: res.list })
+            for (const d of delta.items ?? []) {
+              // 单条详情结构与列表项完全一致，若已打开则原地更新，省去二次请求
+              if (qc.getQueryData(qk.decision(d.code)) !== undefined) qc.setQueryData(qk.decision(d.code), d)
+              if (qc.getQueryData(qk.decision(d.id)) !== undefined) qc.setQueryData(qk.decision(d.id), d)
+            }
+            for (const id of delta.deleted ?? []) {
+              const prev = prevList.find((x) => x.id === id)
+              if (prev) qc.removeQueries({ queryKey: qk.decision(prev.code), exact: true })
+              qc.removeQueries({ queryKey: qk.decision(id), exact: true })
+            }
+          }
+          return 'applied'
+        }),
+      refetchFull: () =>
+        trackDelta(async () => {
+          await qc.invalidateQueries({ queryKey: qk.decisions, exact: true })
+          void qc.invalidateQueries({ queryKey: ['decisions', 'detail'] })
+        }),
+    })
+    decSyncMap.set(qc, ctrl)
+  }
+  return ctrl
+}
+
+// 需求 / 决策的轻量派生查询（主列表 ['requirements', 'all'] 与 ['decisions', 'all'] 走上面的增量同步，不放进这里）
+const reqDerivedKeys: readonly (readonly string[])[] = [
+  ['requirements', 'pool'],
+  ['requirements', 'today'],
+  ['requirements', 'commits'],
+]
+const commsOnlyKeys: readonly (readonly string[])[] = [
+  ['decisions', 'comms'],
+  ['decisions', 'comms-pending'],
+  ['decisions', 'comms-message'],
+  ['decisions', 'comms-relay'],
+]
+const decDerivedKeys: readonly (readonly string[])[] = [...commsOnlyKeys, ['decisions', 'chain']]
+
+// 主题 → 需要失效的查询前缀（全量需求 / 决策列表由增量同步器处理，避免整份重拉）。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
   sessions: [['sessions'], ['scopes']],
-  decisions: [['decisions'], ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes']],
-  comms: [['decisions'], ['scopes']],
+  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes']],
+  comms: [...commsOnlyKeys, ['scopes']],
   grants: [['grants'], ['morning']],
   morning: [['morning']],
   away: [['away'], ['morning'], ['grants']],
-  requirements: [['requirements'], ['plans'], ['morning'], ['session-turns'], ['shares'], ['activity'], ['scopes']],
+  requirements: [...reqDerivedKeys, ['plans'], ['morning'], ['session-turns'], ['shares'], ['activity'], ['scopes']],
   plans: [['plans'], ['shares'], ['activity']],
   shares: [['shares']],
   secrets: [['secrets']],
   devices: [['devices'], ['sessions']],
-  projects: [['projects'], ['sessions'], ['requirements'], ['plans'], ['morning'], ['session-turns'], ['activity'], ['scopes']],
+  projects: [['projects'], ['sessions'], ...reqDerivedKeys, ['plans'], ['morning'], ['session-turns'], ['activity'], ['scopes']],
   // 工作空间（R-510）
   spaces: [['spaces'], ['scopes']],
   settings: [['settings'], ['usage']],
@@ -660,11 +781,33 @@ const topicKeys: Record<string, readonly (readonly string[])[]> = {
 // laneSink：泳道时间线（R-205）的实时推送与断线后补拉，由 app/laneFeed 接上。
 export const laneSink: { push: (p: unknown) => void; resync: () => void } = { push: () => {}, resync: () => {} }
 
-function invalidateTopics(qc: QueryClient, topics: string[]) {
+// refreshTopics：按主题刷新缓存；需求与决策主列表默认增量拉取，带 resync 标记时强制整份重拉。
+// 供 SSE 推送与前端写操作（actions.ts）共用，避免写操作后也整份重拉 1MB+ 列表。
+export function refreshTopics(qc: QueryClient, topics: string[]) {
+  const resync = topics.includes('resync')
+  const wantReq = resync || topics.includes('requirements') || topics.includes('projects')
+  const wantDec = resync || topics.includes('decisions') || topics.includes('comms')
+  if (wantReq) void getReqSync(qc).sync({ forceFull: resync })
+  if (wantDec) void getDecSync(qc).sync({ forceFull: resync })
+
+  const seen = new Set<string>()
+  const invalidate = (key: readonly string[]) => {
+    const id = key.join('\0')
+    if (seen.has(id)) return
+    seen.add(id)
+    void qc.invalidateQueries({ queryKey: key })
+  }
   for (const topic of topics) {
-    if (topic === 'lanes') laneSink.resync() // 推送丢过（慢客户端），泳道时间线补拉一次
-    for (const key of topicKeys[topic] ?? []) {
-      void qc.invalidateQueries({ queryKey: key })
+    if (topic === 'resync') continue
+    if (topic === 'lanes') {
+      laneSink.resync() // 推送丢过（慢客户端），泳道时间线补拉一次
+      continue
+    }
+    const mapped = topicKeys[topic]
+    if (mapped) {
+      for (const key of mapped) invalidate(key)
+    } else {
+      invalidate([topic])
     }
   }
 }
@@ -676,8 +819,8 @@ let flushTimer: number | undefined
 let touching = 0
 let lastInput = 0
 let gateQc: QueryClient | null = null
-// liveQueued：有攒着还没补拉的主题（提交后等数据到位时一并等它，lib/settle.ts）
-export const liveQueued = () => queued.size > 0
+// liveQueued：有攒着还没补拉的主题或正在进行的增量同步（提交后等数据到位时一并等它，lib/settle.ts）
+export const liveQueued = () => queued.size > 0 || deltaInFlight > 0
 const flush = () => {
   flushTimer = undefined
   if (!gateQc || !queued.size) return
@@ -688,7 +831,7 @@ const flush = () => {
   }
   const topics = [...queued]
   queued.clear()
-  invalidateTopics(gateQc, topics)
+  refreshTopics(gateQc, topics)
 }
 function queueTopics(qc: QueryClient, topics: string[]) {
   gateQc = qc
@@ -787,8 +930,13 @@ export function useLiveUpdates(enabled: boolean) {
         syncClock((ev as MessageEvent<string>).data)
         setConnected(true)
         setLive(true)
-        // 重连后补齐断线期间错过的变化。
+        // 重连后补齐断线期间错过的变化：清掉断线前攒的增量主题，直接全量重拉（R-536）。
         if (everConnected) {
+          queued.clear()
+          if (flushTimer !== undefined) {
+            window.clearTimeout(flushTimer)
+            flushTimer = undefined
+          }
           void qc.invalidateQueries()
           laneSink.resync()
         }
