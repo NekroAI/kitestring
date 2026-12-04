@@ -59,7 +59,7 @@ function Items({ items }: { items: CtxItem[] }) {
 }
 
 // Sheet：触屏上的操作面板——从底部升起、整行可点，比浮动菜单好按，也不会超出屏幕。
-function Sheet({ items, open, onClose }: { items: CtxItem[]; open: boolean; onClose: () => void }) {
+export function Sheet({ items, open, onClose }: { items: CtxItem[]; open: boolean; onClose: () => void }) {
   const [sub, setSub] = useState<number | null>(null)
   const run = (fn: () => void) => {
     onClose()

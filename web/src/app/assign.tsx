@@ -1,7 +1,7 @@
 import { Send, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Session } from '../api/client'
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { usePlans, useProjects, useSessions, useSettings } from '../api/queries'
 import { t } from '../i18n'
 import { RoleTag, StatusDot, displayState, presence } from '../ui/marks'
@@ -9,7 +9,8 @@ import { Menu, useConfirm, type MenuItem } from '../ui/overlay'
 import { Button, Tip } from '../ui/base'
 import { cx, wan } from '../lib/util'
 import { ctxLevel, DEFAULT_COMPACT, DEFAULT_WINDOW, type CtxLevel } from '../lib/ctx'
-import type { CtxItem } from '../ui/contextMenu'
+import { Sheet, type CtxItem } from '../ui/contextMenu'
+import { assignPickerTarget, closeAssignPicker, openAssignPicker, subscribeAssignPicker } from '../lib/assignPicker'
 import { assignOrder, crossProject as crossProjectOf, readyOrder, sameProject, type AssignKey } from '../lib/assignOrder'
 import { useActions } from './actions'
 import { sessionTitle } from './SessionCard'
@@ -209,4 +210,15 @@ export function AssignButton({ code, projectId, inline }: { code: string; projec
       items={targetItems(sessions.data?.sessions ?? [], projectId, (s) => void pick(code, s, { projectId, reselect: () => setOpen(true) }))}
     />
   )
+}
+
+// AssignPickerHost：右键菜单里确认框点「重选会话」后，重新打开会话列表（R-539）。挂在应用根上。
+export function AssignPickerHost() {
+  const target = useSyncExternalStore(subscribeAssignPicker, assignPickerTarget)
+  const sessions = useSessions()
+  const pick = useAssign()
+  const items = target
+    ? assignItems(sessions.data?.sessions ?? [], target.projectId, (s) => void pick(target.code, s, { projectId: target.projectId, reselect: () => openAssignPicker(target.code, target.projectId) }))
+    : []
+  return <Sheet items={items} open={!!target} onClose={closeAssignPicker} />
 }

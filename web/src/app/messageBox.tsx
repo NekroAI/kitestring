@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ArrowUp, ClipboardList, Plus } from 'lucide-react'
 import type { Session } from '../api/client'
 import { useRequirements } from '../api/queries'
@@ -33,6 +34,7 @@ const rank: Record<string, number> = { P0: 0, P1: 1, P2: 2, P3: 3 }
 function GiveButton({ s, onNew }: { s: Session; onNew: () => void }) {
   const reqs = useRequirements()
   const assign = useAssign()
+  const [open, setOpen] = useState(false)
   // 能交给它开工的需求：没做完、没锁在计划后面阶段、不是它已经在做的；同项目、高优先级排前面
   const givable = (reqs.data ?? [])
     .filter((r) => ['draft', 'ready', 'in_progress', 'blocked'].includes(r.status) && r.stage_status !== 'locked' && !(r.status === 'in_progress' && r.sessions.includes(s.key)) && r.offered_to !== s.key)
@@ -41,6 +43,8 @@ function GiveButton({ s, onNew }: { s: Session; onNew: () => void }) {
     <Menu
       align="start"
       width="min-w-[300px]"
+      open={open}
+      onOpenChange={setOpen}
       trigger={
         <span className="inline-flex">
           <Tip content={t.turns.giveTip}>
@@ -57,7 +61,7 @@ function GiveButton({ s, onNew }: { s: Session; onNew: () => void }) {
           label: `${r.code} ${r.title}`,
           icon: <ReqGlyph status={r.status} />,
           hint: [t.reqStatus[r.status], r.priority, r.project_id !== s.project_id && r.project_name].filter(Boolean).join(t.common.sep),
-          onSelect: () => void assign(r.code, s, { projectId: r.project_id }),
+          onSelect: () => void assign(r.code, s, { projectId: r.project_id, reselect: () => setOpen(true) }),
         })),
       ]}
     />
