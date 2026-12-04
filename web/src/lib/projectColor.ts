@@ -22,9 +22,6 @@ export const COLOR_KEYS = Object.keys(PALETTE) as ColorKey[]
 // 自动取色池：不含朱砂（留给纸鸢自己），也不含只为个别项目准备的暖墨、紫藤、灰靛
 export const AUTO_POOL: readonly ColorKey[] = ['indigo', 'purple', 'jade', 'amber', 'teal']
 
-// 空工作空间的底色：沿用原来的石绿
-export const SPACE_TONE = ['#4aa682', '#2b6e52'] as const
-
 export const isColorKey = (c: string | undefined | null): c is ColorKey => !!c && Object.hasOwn(PALETTE, c)
 
 // autoColor：按项目 ID 取色，同一个项目各处颜色一致
@@ -41,7 +38,7 @@ export function colorOf(p: Colored | undefined, id = p?.id ?? ''): ColorKey {
   return isColorKey(p?.color) ? p.color : autoColor(id)
 }
 
-// spaceCells：工作空间印的分格颜色——按工作空间里的成员顺序取前 4 个项目的颜色；已删除的成员跳过
+// spaceCells：工作空间印框的分段颜色——按工作空间里的成员顺序取前 4 个项目的颜色；已删除的成员跳过
 export function spaceCells(memberIds: readonly string[], projects: readonly Colored[]): ColorKey[] {
   const byId = new Map(projects.map((p) => [p.id, p]))
   const out: ColorKey[] = []
@@ -52,4 +49,19 @@ export function spaceCells(memberIds: readonly string[], projects: readonly Colo
     if (out.length === 4) break
   }
   return out
+}
+
+// frameRing：工作空间朱文框印（R-535，D-8483）的印框背景，按成员颜色分段，段间留小缺口像印章崩口。
+// 起点转 -45°，4 段时四条边各一段、缺口落在四角；2 段是右上一段、左下一段；3 段从 -60° 起均分。
+// 框段用各色的浅端；深色主题下暖墨、灰靛太暗，由 index.css 的 --seal-line-<色> 调亮。1 个成员整圈一色，空工作空间一圈淡灰。
+export const FRAME_GAP = 7
+export function frameRing(cells: readonly ColorKey[]): string {
+  const n = cells.length
+  if (n === 0) return 'var(--seal-line-empty)'
+  const line = (c: ColorKey) => `var(--seal-line-${c}, ${PALETTE[c][0]})`
+  if (n === 1) return line(cells[0])
+  const seg = 360 / n
+  const g = FRAME_GAP / 2
+  const stops = cells.map((c, i) => `${line(c)} ${i * seg + g}deg ${(i + 1) * seg - g}deg, transparent ${(i + 1) * seg - g}deg ${(i + 1) * seg + g}deg`)
+  return `conic-gradient(from ${n === 3 ? -60 : -45}deg, transparent 0deg ${g}deg, ${stops.join(', ')})`
 }

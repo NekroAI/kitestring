@@ -9,7 +9,7 @@ import type { Project } from '../api/client'
 import { t } from '../i18n'
 import { ALL, sameScope, switchScopePath, type Scope } from '../lib/scope'
 import { allProjectsList, scopeMenu } from '../lib/scopeMenu'
-import { autoColor, COLOR_KEYS, colorOf, isColorKey, PALETTE, SPACE_TONE, spaceCells, type ColorKey } from '../lib/projectColor'
+import { autoColor, COLOR_KEYS, colorOf, frameRing, isColorKey, PALETTE, spaceCells, type ColorKey } from '../lib/projectColor'
 import { Ctx, type CtxItem } from '../ui/contextMenu'
 import { cx, useDesktop } from '../lib/util'
 import { Tip } from '../ui/base'
@@ -47,7 +47,7 @@ export function useGoScope() {
 
 // 印的颜色（R-535）：项目用自己的颜色（服务端项目设置，空 = 按 ID 自动取色，自动池不含朱砂）；
 // 所有项目是纸面中性底 + 朱砂原色纸鸢，和 kitestring 的朱砂实底印区分开；
-// 工作空间按成员顺序取前 2～4 个项目的颜色分格（2 个左右二分、3 个一左两右、4 个田字格），1 个成员整块用它的颜色，空工作空间是石绿 + 层叠图标。
+// 工作空间是朱文框印：宣纸底、墨色首字，印框按前 2～4 个成员项目的颜色分段（见 frameRing），1 个成员整圈一色，空工作空间淡灰框。
 const sealSize = {
   xs: 'size-[22px] rounded-[7px] text-[12px] [&_svg]:size-[13px]',
   sm: 'size-[26px] rounded-[8px] text-[14px] [&_svg]:size-[15px]',
@@ -59,6 +59,9 @@ const grad = (k: ColorKey | readonly [string, string]) => {
   const [a, b] = typeof k === 'string' ? PALETTE[k] : k
   return `linear-gradient(145deg, ${a}, ${b})`
 }
+
+// 工作空间朱文框印的框宽（框的分段着色见 lib/projectColor.ts 的 frameRing）
+const frameWidth = { xs: 2, sm: 2, lg: 3 }
 
 export function Seal({ kind, id = '', name = '', size = 'xs', className }: { kind: Scope['kind']; id?: string; name?: string; size?: keyof typeof sealSize; className?: string }) {
   const projects = useProjects().data?.projects ?? []
@@ -73,18 +76,10 @@ export function Seal({ kind, id = '', name = '', size = 'xs', className }: { kin
     )
   if (kind === 'workspace') {
     const cells = spaceCells(spaces.find((w) => w.id === id)?.project_ids ?? [], projects)
-    if (cells.length > 1)
-      return (
-        <span aria-hidden data-seal="workspace" data-cells={cells.join(' ')} className={cx(shell, 'seal-grid grid grid-cols-2 grid-rows-2 gap-px')}>
-          {cells.map((c, i) => (
-            <span key={i} style={{ backgroundImage: grad(c) }} className={cx(c === 'ink' && 'seal-ink-cell', cells.length === 2 && 'row-span-2', cells.length === 3 && i === 0 && 'row-span-2')} />
-          ))}
-        </span>
-      )
-    const one = cells[0]
     return (
-      <span aria-hidden data-seal="workspace" data-cells={one ?? ''} style={{ backgroundImage: grad(one ?? SPACE_TONE) }} className={cx(box, one === 'ink' && 'seal-ink')}>
-        {!one && <Layers />}
+      <span aria-hidden data-seal="workspace" data-cells={cells.join(' ')} className={cx('seal-frame relative flex shrink-0 items-center justify-center overflow-hidden font-display uppercase', sealSize[size], className)}>
+        <span className="seal-frame-ring absolute inset-0" style={{ padding: frameWidth[size], background: frameRing(cells) }} />
+        <span className="relative leading-none">{[...name.trim()][0] ?? '·'}</span>
       </span>
     )
   }

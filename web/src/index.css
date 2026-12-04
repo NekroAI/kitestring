@@ -450,15 +450,27 @@ html[data-keyboard] [data-kb='top'] {
       inset 0 0 0 1px rgb(255 255 255 / 0.3),
       inset 0 1px 0 rgb(255 255 255 / 0.22);
   }
-  /* 工作空间分格印（R-535）：格子之间 1px 分隔线，22px 下也看得清 */
-  .seal-grid {
-    background: rgb(255 255 255 / 0.92);
+  /* 工作空间的朱文框印（R-535，D-8483）：宣纸底、墨色首字，印框由 frameRing 的渐变 + 遮罩挖空中间画出 */
+  .seal-frame {
+    --seal-line-empty: var(--line-strong);
+    background: #fbf7ec;
+    color: #2a2620;
   }
-  .dark .seal-grid {
-    background: rgb(8 10 16 / 0.85);
+  /* 深色主题：墨底亮字；暖墨、灰靛框段调亮，否则糊进底色 */
+  .dark .seal-frame {
+    --seal-line-ink: #a39d90;
+    --seal-line-slate: #7d9ad0;
+    --seal-line-empty: rgb(190 210 240 / 0.32);
+    background: #0d1018;
+    color: #ece6d8;
   }
-  .dark .seal-ink-cell {
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+  .seal-frame-ring {
+    border-radius: inherit;
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
   }
   /* 侧栏（R-520）：右边一道极细的折痕，不用整条描边 */
   .side-paper {
