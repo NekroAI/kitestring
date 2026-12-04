@@ -463,7 +463,7 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
               >
                 <Avatar p={m} size={26} />
                 <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-fg">@{m.name}</span>
-                <span className="shrink-0 text-xs text-fg-3">{tagOf(m, viewer) || D.you}</span>
+                <span className="shrink-0 text-xs text-fg-3">{m.id === me ? D.you : tagOf(m, viewer)}</span>
               </button>
             ))}
             {!cands.length && <div className="px-3 py-2 text-[13px] text-fg-3">{D.noMatch}</div>}
