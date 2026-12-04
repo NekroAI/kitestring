@@ -169,8 +169,15 @@ func TestEditRequirement(t *testing.T) {
 	mustFail(err, "没有批准", "被拒绝的批准")
 	dPlain := raise(map[string]any{"question": "用哪个？", "options": []string{"A", "B"}, "requirement": r2.Code})
 	answer(dPlain.Code, "批准 A")
-	_, err = edit(r2.Code, "claude:dev", map[string]any{"acceptance": "1. 新", "approval": dPlain.Code})
-	mustFail(err, "不是批准类", "普通决策")
+	// R-593（D-9957）：用户本人答过、挂在该需求上的普通决策也可作依据，修改记录标「按 D-x 改」
+	if _, err = edit(r2.Code, "claude:dev", map[string]any{"acceptance": "1. 按普通决策", "approval": dPlain.Code}); err != nil {
+		t.Fatalf("用户答过的普通决策应可作依据：%v", err)
+	}
+	if es := edits(get(r2.Code)); !strings.Contains(es[0].Answer, "按 "+dPlain.Code+" 改") || es[0].FromDecision != dPlain.Code {
+		t.Fatalf("修改记录应写按哪条决策改：%+v", es[0])
+	} else if b, ok := store.EditBasisOf(es[0]); !ok || b.Kind != store.EditBasisDecision || b.Decision != dPlain.Code {
+		t.Fatalf("修改记录应带决策依据：%+v %v", b, ok)
+	}
 	dOther := raise(map[string]any{"question": "改验收标准？", "approval": true, "requirement": r1.Code})
 	answer(dOther.Code, "批准")
 	_, err = edit(r2.Code, "claude:dev", map[string]any{"acceptance": "1. 新", "approval": dOther.Code})
@@ -353,12 +360,13 @@ func TestEditRequirementMultiPointApproval(t *testing.T) {
 	if gotR2.Acceptance != "1. R2 新验收" {
 		t.Fatalf("r2 验收标准未更新：%q", gotR2.Acceptance)
 	}
-	// 同一决策不能放行 r1（指向 r1 的子点是非批准类，且点 2 显式指向 r2 不继承 r1）
-	_, err = edit(r1.Code, map[string]any{"acceptance": "1. R1 偷改", "approval": dCross.Code})
-	mustFail(err, "不是批准类", "指向 r1 的子点非批准类")
-	// 同一决策不能放行 r3（指向 r3 的子点是非批准类）
-	_, err = edit(r3.Code, map[string]any{"acceptance": "1. R3 偷改", "approval": dCross.Code})
-	mustFail(err, "不是批准类", "指向 r3 的子点非批准类")
+	// R-593：指向 r1 / r3 的普通子点用户也答过（选了 A / CSV），可以作为依据
+	if _, err = edit(r1.Code, map[string]any{"acceptance": "1. R1 按点 1 改", "approval": dCross.Code}); err != nil {
+		t.Fatalf("指向 r1 的普通子点用户答过，应可作依据：%v", err)
+	}
+	if _, err = edit(r3.Code, map[string]any{"acceptance": "1. R3 按点 3 改", "approval": dCross.Code}); err != nil {
+		t.Fatalf("指向 r3 的普通子点用户答过，应可作依据：%v", err)
+	}
 
 	// 3. 同需求继承批准：顶层挂在 r1 上，子点未填 requirement，继承 r1
 	dInherit, err := raise(map[string]any{
@@ -379,7 +387,7 @@ func TestEditRequirementMultiPointApproval(t *testing.T) {
 	}
 	// 不指向 r3 -> 拒绝
 	_, err = edit(r3.Code, map[string]any{"acceptance": "1. R3 无关", "approval": dInherit.Code})
-	mustFail(err, "没有指向 "+r3.Code+" 的批准类子点", "子点不指向该需求")
+	mustFail(err, "没有指向 "+r3.Code+" 的子点", "子点不指向该需求")
 
 	// 4. 顶层 approval = true 的多点决策：堵住顶层 verdict 掩盖子点拒绝的漏洞
 	dTopApp, err := raise(map[string]any{
@@ -455,5 +463,5 @@ func TestEditRequirementMultiPointApproval(t *testing.T) {
 	}
 	e.call("POST", "/api/decisions/"+dClosed.Code+"/close", map[string]any{"reason": "不再需要"}, nil)
 	_, err = edit(r2.Code, map[string]any{"acceptance": "1. 关闭不该过", "approval": dClosed.Code})
-	mustFail(err, "已关闭或失效", "已关闭的多点决策")
+	mustFail(err, "已撤回、关闭或失效", "已关闭的多点决策")
 }

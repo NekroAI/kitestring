@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -17,8 +19,9 @@ import (
 // 改需求内容（R-134）：Agent 可以改标题、描述、验收标准、优先级、类型。规则：
 //   - 谁能改：关联了这条需求的会话（创建者建需求时自动关联）、同项目的 主调度 / 主助理；其他会话（包括没关联的 Dev）拒绝；
 //   - 已完成、已搁置的需求不能改；
-//   - 进行中 / 阻塞 / 待验收时改验收标准，要带 approval = 这条需求上一条用户已批准的批准类决策（Adv 不能代答批准类），
-//     免得 Agent 悄悄放宽验收标准；草稿 / 待开始可以直接改；
+//   - 进行中 / 阻塞 / 待验收时改验收标准要有用户本人的依据（R-593）：user_said = 用户原话（本会话 30 分钟内有用户亲手输入），
+//     或 approval = 用户本人答过、挂在这条需求上的决策；都没有就先请用户批准，免得 Agent 悄悄放宽验收标准；
+//     按依据改的修改在时间线上标明依据，用户可以一键撤回；草稿 / 待开始可以直接改；
 //   - 标题沿用 R-129 的清洗：去掉开头的编号前缀；
 //   - 每次修改记成一条修改记录进时间线：谁、什么身份、改了哪些字段的改前改后、理由。
 
@@ -32,16 +35,46 @@ type editIn struct {
 		Priority   *string `json:"priority,omitempty" enum:"P0,P1,P2,P3" doc:"新优先级；不传表示不改"`
 		Kind       *string `json:"kind,omitempty" enum:"feature,design" doc:"新类型：design = 设计类，feature = 普通；不传表示不改"`
 		Reason     string  `json:"reason,omitempty" doc:"为什么改（建议写，会显示在时间线上）"`
-		Approval   string  `json:"approval,omitempty" doc:"进行中 / 受阻 / 待验收时改验收标准必填：用户已批准的批准类决策编号（D-x），或包含指向该需求的已批准子点的多点决策编号（R-471）"`
+		Approval   string  `json:"approval,omitempty" doc:"进行中 / 受阻 / 待验收时改验收标准的依据之一：用户本人答过、挂在该需求上的决策编号（D-x，不限批准类，含多点决策与附言；R-471、R-593）；与 user_said 二选一"`
+		UserSaid   string  `json:"user_said,omitempty" doc:"进行中 / 受阻 / 待验收时改验收标准的依据之一：用户在对话里说这次改动的原话（R-593，最长 1000 字）；要求本会话 30 分钟内有用户亲手输入；与 approval 二选一"`
 		// R-241：这次修改依据的决策，时间线上连在那条决策下面（因此改了…）；带了 approval 时就是它，可不写
 		FromDecision string `json:"from_decision,omitempty" doc:"这次修改是按哪条决策的答复改的（D-x）：时间线上连在那条决策下面；带了 approval 时默认就是它"`
 	}
 }
 
-// editApprovalHint 是进行中之后改验收标准被拒时给的下一步。
+// editApprovalHint 是进行中之后改验收标准被拒时给的下一步：三种依据的用法（R-593，D-9957）。
 func editApprovalHint(r store.Requirement) string {
-	return fmt.Sprintf(`先请用户批准新的验收标准，批准后带上决策编号再改。可用单点批准决策（MCP）：decision_raise {"requirement": "%s", "approval": true, "question": "%s 的验收标准要改成下面这样，批准吗？", "context": "原验收标准：……\n新验收标准：……\n为什么改：……"}；也可用多点打包决策的批准子点（跨需求打包时在子点写 "requirement": "%s"，未填则继承顶层需求）：points: [{"question": "批准修改 %s 验收标准？", "approval": true, "requirement": "%s"}]。用户批准后：req_edit {"ref": "%s", "acceptance": "……", "approval": "D-x"}（ks：ks req edit %s --acceptance ... --approval D-x）`,
-		r.Code, r.Code, r.Code, r.Code, r.Code, r.Code, r.Code)
+	return fmt.Sprintf(`改验收标准要有用户本人的依据，三选一：
+① 用户在对话里说清了怎么改：带上用户原话改，req_edit {"ref": "%s", "acceptance": "……", "user_said": "用户原话"}（ks：ks req edit %s --acceptance ... --user-said "用户原话"）；要求本会话 %d 分钟内有用户亲手输入（自动消息、resume、compact、换班首轮不算），只摘用户说这次改动的原话，不要转述或补充；
+② 用户在挂在 %s 上的决策里答过（不限批准类，含多点决策和附言；主助理代答、已撤回、用户拒绝的不算）：approval 填该决策编号，req_edit {"ref": "%s", "acceptance": "……", "approval": "D-x"}（ks：--approval D-x）；
+③ 都没有（包括会话自己想改、用户没说过的）：先请用户批准，decision_raise {"requirement": "%s", "approval": true, "question": "%s 的验收标准要改成下面这样，批准吗？", "context": "原验收标准：……\n新验收标准：……\n为什么改：……"}（多点决策可用批准子点，跨需求时子点写 "requirement": "%s"），用户批准后按 ② 带 approval 再改。
+按 ①② 改的会在时间线上标明依据，用户可以一键撤回。`,
+		r.Code, r.Code, int(editSaidWindow/time.Minute), r.Code, r.Code, r.Code, r.Code, r.Code)
+}
+
+// 按用户原话改（R-593，D-9957）：会话带上用户原话，Hub 只认本会话 editSaidWindow 内有用户亲手输入
+// （sessions.last_user_input_at，R-438：已排除自动消息、resume、compact、换班首轮）；原话最长 editSaidMax 字，超了整条拒收（原则 13）。
+const (
+	editSaidWindow = 30 * time.Minute
+	editSaidMax    = 1000
+)
+
+// editUserSaid 检查调用会话 x 能不能凭 said 改验收标准。
+func editUserSaid(r store.Requirement, x store.Session, said string, now time.Time) error {
+	if n := utf8.RuneCountInString(said); n > editSaidMax {
+		return huma.Error400BadRequest(fmt.Sprintf("user_said 最长 %d 字，这次 %d 字：只摘用户说这次改动的那几句原话", editSaidMax, n))
+	}
+	at := x.LastUserInputAt
+	switch {
+	case at == nil || at.IsZero():
+		return huma.Error403Forbidden(fmt.Sprintf("本会话没有用户亲手输入的记录（自动消息、resume、compact、换班首轮不算），不能按用户原话改 %s 的验收标准。\n%s", r.Code, editApprovalHint(r)))
+	case at.After(now.Add(time.Minute)):
+		return huma.Error403Forbidden(fmt.Sprintf("本会话最近一次用户输入的时间晚于现在，无法核实，不能按用户原话改 %s 的验收标准。\n%s", r.Code, editApprovalHint(r)))
+	case now.Sub(*at) > editSaidWindow:
+		return huma.Error403Forbidden(fmt.Sprintf("本会话最近一次用户亲手输入在 %d 分钟前，超过 %d 分钟，不能按用户原话改 %s 的验收标准；用户重新说过后再改，或按下面其他依据改。\n%s",
+			int(now.Sub(*at)/time.Minute), int(editSaidWindow/time.Minute), r.Code, editApprovalHint(r)))
+	}
+	return nil
 }
 
 // editCheck 检查 callerKey 能不能改 r，返回调用者会话。
@@ -86,51 +119,47 @@ func pointChoiceVerdict(d store.Decision, i int, p blocks.Block) string {
 	return p.Items[c].Verdict
 }
 
-// editApproved 检查 ref 是不是可用于放行 r 修改验收标准的用户已批准决策（R-134、R-471）：
-//   - 单点决策（无 points）：要求挂在 r 上、approval = true 且用户本人批准（d.Verdict == approved）；
-//   - 多点决策（含 points）：要求整条决策已答复、未关闭/失效、非主助理代答、未被整条拒绝，
-//     且所有指向 r 的批准类子点（p.Approval == true）中无一被拒绝、至少有一个被明确选为批准。
+// editApproved 检查 ref 能不能作为 r 进行中之后改验收标准的依据（R-134、R-471、R-593）：
+// 必须是用户本人答过、挂在 r 上的决策（不限批准类，含多点决策与附言）；主助理代答（未被用户推翻）、
+// 已撤回 / 关闭 / 超时 / 作废、用户拒绝的不算；修改、放行、团队消息等记录和各类申请（凭据、改状态等）不是决策，不算。
+//   - 单点决策：挂在 r 上，用户已答复；批准类须用户批准（verdict = approved），其它类不能被拒绝；
+//   - 多点决策：至少一个子点指向 r（子点写了 requirement 只认它，没写继承顶层）；整条未被拒绝；
+//     指向 r 的批准子点中无一被拒绝，有批准子点时至少一个已明确批准。
 func (h *Hub) editApproved(ctx context.Context, r store.Requirement, ref string) error {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return huma.Error403Forbidden(fmt.Sprintf("%s 已在%s，改验收标准要用户批准。%s", r.Code, map[string]string{store.ReqInProgress: "进行中", store.ReqBlocked: "受阻", store.ReqReview: "待验收"}[r.Status], editApprovalHint(r)))
+		return huma.Error403Forbidden(fmt.Sprintf("%s 已在%s，改验收标准要有用户的依据。\n%s", r.Code, map[string]string{store.ReqInProgress: "进行中", store.ReqBlocked: "受阻", store.ReqReview: "待验收"}[r.Status], editApprovalHint(r)))
 	}
 	d, err := h.store.GetDecision(ctx, ref)
 	if err != nil {
-		return huma.Error400BadRequest(fmt.Sprintf("找不到决策 %s。%s", ref, editApprovalHint(r)))
+		return huma.Error400BadRequest(fmt.Sprintf("找不到决策 %s。\n%s", ref, editApprovalHint(r)))
 	}
 	if d.Kind != store.KindDecision {
-		return huma.Error403Forbidden(fmt.Sprintf("%s 不是批准类决策（approval = true）。%s", d.Code, editApprovalHint(r)))
+		return huma.Error403Forbidden(fmt.Sprintf("%s 不是用户答复的决策（是修改、放行、留言或消息记录），不能作为改验收标准的依据。\n%s", d.Code, editApprovalHint(r)))
+	}
+	if d.RequestKind != "" {
+		return huma.Error403Forbidden(fmt.Sprintf("%s 是会话的申请（凭据、改状态、开会话等），不是对需求内容的决策，不能作为改验收标准的依据。\n%s", d.Code, editApprovalHint(r)))
 	}
 	if r.ProjectID != "" && d.ProjectID != "" && d.ProjectID != r.ProjectID {
-		return huma.Error403Forbidden(fmt.Sprintf("%s 不属于 %s 所在的项目，不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
+		return huma.Error403Forbidden(fmt.Sprintf("%s 不属于 %s 所在的项目，不能作为改验收标准的依据。\n%s", d.Code, r.Code, editApprovalHint(r)))
+	}
+	switch {
+	case len(d.Points) == 0 && d.RequirementID != r.ID:
+		return huma.Error403Forbidden(fmt.Sprintf("%s 不是 %s 上的决策，不能作为改验收标准的依据。\n%s", d.Code, r.Code, editApprovalHint(r)))
+	case d.Status == store.DecPending:
+		return huma.Error403Forbidden(fmt.Sprintf("%s 用户还没答复，等用户答复后再改", d.Code))
+	case d.Status == store.DecClosed || d.TimedOut || d.Voided || d.AnsweredAt == nil:
+		return huma.Error403Forbidden(fmt.Sprintf("%s 已撤回、关闭或失效，不能作为改验收标准的依据。\n%s", d.Code, editApprovalHint(r)))
+	case d.ProxyBy != "" && d.OverriddenAt == nil:
+		return huma.Error403Forbidden(fmt.Sprintf("%s 是主助理代答的，改验收标准要用户本人答过的决策。\n%s", d.Code, editApprovalHint(r)))
+	case d.Verdict == store.VerdictRejected:
+		return huma.Error403Forbidden(fmt.Sprintf("用户没有批准 %s（答复：%s），不能改验收标准", d.Code, brief(d.Answer, 60)))
 	}
 	if len(d.Points) == 0 {
-		switch {
-		case d.RequirementID != r.ID:
-			return huma.Error403Forbidden(fmt.Sprintf("%s 不是 %s 上的决策，不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
-		case !d.Approval:
-			return huma.Error403Forbidden(fmt.Sprintf("%s 不是批准类决策（approval = true）。%s", d.Code, editApprovalHint(r)))
-		case d.Status == store.DecPending:
-			return huma.Error403Forbidden(fmt.Sprintf("%s 用户还没答复，等用户批准后再改", d.Code))
-		case d.Status == store.DecClosed || d.TimedOut || d.Voided:
-			return huma.Error403Forbidden(fmt.Sprintf("%s 已关闭或失效，不能用来批准改验收标准。%s", d.Code, editApprovalHint(r)))
-		case d.ProxyBy != "" && d.OverriddenAt == nil:
-			return huma.Error403Forbidden(fmt.Sprintf("%s 是主助理代答的，改验收标准要用户本人批准。%s", d.Code, editApprovalHint(r)))
-		case d.Verdict != store.VerdictApproved: // 读结论字段，不看答复文字（R-239）
+		if d.Approval && d.Verdict != store.VerdictApproved { // 批准类读结论字段，不看答复文字（R-239）
 			return huma.Error403Forbidden(fmt.Sprintf("用户没有批准 %s（答复：%s），不能改验收标准", d.Code, brief(d.Answer, 60)))
 		}
 		return nil
-	}
-	switch {
-	case d.Status == store.DecPending:
-		return huma.Error403Forbidden(fmt.Sprintf("%s 用户还没答复，等用户批准后再改", d.Code))
-	case d.Status == store.DecClosed || d.TimedOut || d.Voided:
-		return huma.Error403Forbidden(fmt.Sprintf("%s 已关闭或失效，不能用来批准改验收标准。%s", d.Code, editApprovalHint(r)))
-	case d.ProxyBy != "" && d.OverriddenAt == nil:
-		return huma.Error403Forbidden(fmt.Sprintf("%s 是主助理代答的，改验收标准要用户本人批准。%s", d.Code, editApprovalHint(r)))
-	case d.Verdict == store.VerdictRejected:
-		return huma.Error403Forbidden(fmt.Sprintf("用户没有批准 %s（答复：%s），不能改验收标准", d.Code, brief(d.Answer, 60)))
 	}
 	var matchedAny, matchedApproval bool
 	var approvedCount int
@@ -153,19 +182,15 @@ func (h *Hub) editApproved(ctx context.Context, r store.Requirement, ref string)
 			approvedCount++
 		}
 	}
-	if rejectedTitle != "" {
+	switch {
+	case !matchedAny:
+		return huma.Error403Forbidden(fmt.Sprintf("%s 中没有指向 %s 的子点，不能作为改验收标准的依据。\n%s", d.Code, r.Code, editApprovalHint(r)))
+	case rejectedTitle != "":
 		return huma.Error403Forbidden(fmt.Sprintf("%s 中指向 %s 的批准子点「%s」已被用户拒绝，不能改验收标准", d.Code, r.Code, brief(rejectedTitle, 40)))
+	case matchedApproval && approvedCount == 0:
+		return huma.Error403Forbidden(fmt.Sprintf("%s 中指向 %s 的批准子点尚未获用户批准，不能改验收标准。\n%s", d.Code, r.Code, editApprovalHint(r)))
 	}
-	if approvedCount > 0 {
-		return nil
-	}
-	if matchedApproval {
-		return huma.Error403Forbidden(fmt.Sprintf("%s 中指向 %s 的批准子点尚未获用户批准，不能改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
-	}
-	if matchedAny {
-		return huma.Error403Forbidden(fmt.Sprintf("%s 中指向 %s 的子点不是批准类（approval = true），不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
-	}
-	return huma.Error403Forbidden(fmt.Sprintf("%s 中没有指向 %s 的批准类子点，不能用来批准改验收标准。%s", d.Code, r.Code, editApprovalHint(r)))
+	return nil
 }
 
 var editLabels = map[string]string{"title": "标题", "detail": "描述", "acceptance": "验收标准", "priority": "优先级", "kind": "类型"}
@@ -230,12 +255,28 @@ func (h *Hub) registerAgentEdit(api huma.API) {
 			if len(changes) == 0 {
 				return nil, huma.Error400BadRequest(fmt.Sprintf("没有要改的内容：给出 title / detail / acceptance / priority / kind 中至少一项，且与 %s 现在的不同", cur.Code))
 			}
-			approval := ""
+			approval, said := strings.TrimSpace(b.Approval), strings.TrimSpace(b.UserSaid)
+			if approval != "" && said != "" {
+				return nil, huma.Error400BadRequest("approval 和 user_said 只填一个：用户在对话里说的带原话（user_said），用户在决策里答过的带决策编号（approval）")
+			}
+			var basis store.EditBasis
 			if next.Acceptance != cur.Acceptance && (cur.Status == store.ReqInProgress || cur.Status == store.ReqBlocked || cur.Status == store.ReqReview) {
-				if err := h.editApproved(ctx, cur, b.Approval); err != nil {
-					return nil, err
+				if said != "" {
+					if err := editUserSaid(cur, x, said, time.Now().UTC()); err != nil {
+						return nil, err
+					}
+					basis = store.EditBasis{Kind: store.EditBasisSaid, Said: said}
+				} else {
+					if err := h.editApproved(ctx, cur, approval); err != nil {
+						return nil, err
+					}
+					if d, err := h.store.GetDecision(ctx, approval); err == nil {
+						approval = d.Code
+					}
+					basis = store.EditBasis{Kind: store.EditBasisDecision, Decision: approval}
 				}
-				approval = strings.TrimSpace(b.Approval)
+			} else {
+				approval = "" // 不需要依据时不记（沿用 R-134：草稿 / 待开始、没改验收标准时 approval 不起作用）
 			}
 			from, err := h.fromDecision(ctx, b.FromDecision) // 依据的决策（R-241），先校验再改
 			if err != nil {
@@ -253,16 +294,16 @@ func (h *Hub) registerAgentEdit(api huma.API) {
 			if r := strings.TrimSpace(b.Reason); r != "" {
 				note += "：" + r
 			}
-			if approval != "" {
-				if d, err := h.store.GetDecision(ctx, approval); err == nil {
-					approval = d.Code
-				}
-				note += "（验收标准已获用户批准 " + approval + "）"
+			switch basis.Kind {
+			case store.EditBasisDecision:
+				note += "（按 " + approval + " 改）"
 				if from == "" {
 					from = approval
 				}
+			case store.EditBasisSaid:
+				note += "（按用户原话改）"
 			}
-			if _, err := h.store.CreateEdit(ctx, cur, x.Key, x.Role, note, from, changes); err != nil {
+			if _, err := h.store.CreateEdit(ctx, cur, x.Key, x.Role, note, from, changes, basis); err != nil {
 				return nil, apiErr(err)
 			}
 			r, err := h.store.GetRequirement(ctx, cur.ID)
@@ -301,6 +342,121 @@ func (h *Hub) tellEdited(ctx context.Context, r store.Requirement, by store.Sess
 		}
 		if _, err := h.tell(ctx, k, r.ProjectID, r.ID, msg); err != nil {
 			h.log.Warn("通知需求被修改失败", "err", err)
+		}
+	}
+}
+
+// editWithdrawnReason 是用户撤回修改后写在那条修改记录上的说明（R-593）。
+const editWithdrawnReason = "用户撤回，已恢复改前的内容"
+
+// registerEditWithdraw：用户在需求时间线上一键撤回按依据（用户原话 / 用户答过的决策）改的修改（R-593）。
+// 只在网页路由上挂：会话不能替用户撤回。改后的字段之后又被改过时拒绝，免得覆盖掉后来的修改。
+func (h *Hub) registerEditWithdraw(api huma.API) {
+	huma.Register(api, huma.Operation{OperationID: "withdraw-requirement-edit", Method: http.MethodPost, Path: "/api/requirements/{ref}/edits/{code}/withdraw", Tags: []string{"requirements"},
+		Summary: "撤回会话按你的原话或决策做的修改：恢复改前的内容，修改记录标为已撤回，并通知改的会话（R-593）"},
+		func(ctx context.Context, in *struct {
+			Ref  string `path:"ref"`
+			Code string `path:"code" doc:"修改记录的编号（D-x）"`
+		}) (*reqOut, error) {
+			r, err := h.store.GetRequirement(ctx, in.Ref)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			d, err := h.store.GetDecision(ctx, in.Code)
+			if err != nil || d.Kind != store.KindEdit || d.RequirementID != r.ID {
+				return nil, huma.Error404NotFound(fmt.Sprintf("%s 上没有修改记录 %s", r.Code, in.Code))
+			}
+			basis, ok := store.EditBasisOf(d)
+			if !ok {
+				return nil, huma.Error400BadRequest(fmt.Sprintf("%s 不是按原话或决策做的修改，不能一键撤回，可直接编辑需求", d.Code))
+			}
+			if d.CloseReason != "" {
+				return nil, huma.Error409Conflict(fmt.Sprintf("%s 已撤回", d.Code))
+			}
+			changes := store.EditChanges(d)
+			next := r
+			next.Status = "" // 只改内容，不动状态
+			var names []string
+			for _, c := range changes {
+				var now string
+				switch c.Field {
+				case "title":
+					now, next.Title = r.Title, c.Before
+				case "detail":
+					now, next.Detail = r.Detail, c.Before
+				case "acceptance":
+					now, next.Acceptance = r.Acceptance, c.Before
+				case "priority":
+					now, next.Priority = r.Priority, c.Before
+				case "kind":
+					now = kindLabel(r.Kind)
+					next.Kind = "feature"
+					if c.Before == kindLabel("design") {
+						next.Kind = "design"
+					}
+				default:
+					continue
+				}
+				if now != c.After {
+					return nil, huma.Error409Conflict(fmt.Sprintf("%s之后又改过，不能一键撤回 %s，可直接编辑需求", c.Label, d.Code))
+				}
+				names = append(names, c.Label)
+			}
+			if len(names) == 0 {
+				return nil, huma.Error400BadRequest(fmt.Sprintf("%s 没有可恢复的内容", d.Code))
+			}
+			if ok, err := h.store.WithdrawEdit(ctx, d.ID, editWithdrawnReason); err != nil {
+				return nil, apiErr(err)
+			} else if !ok {
+				return nil, huma.Error409Conflict(fmt.Sprintf("%s 已撤回", d.Code))
+			}
+			if _, err := h.store.UpdateRequirement(ctx, next); err != nil {
+				return nil, apiErr(err)
+			}
+			r2, err := h.store.GetRequirement(ctx, r.ID)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			h.tellEditWithdrawn(ctx, r2, d, basis, names)
+			ev := evDetail
+			if r2.Acceptance != r.Acceptance {
+				ev = evAcceptance
+			}
+			h.reqEvent(ctx, r2, ev, d.AssignedBy, "撤回了 "+d.Code+" 的修改，"+strings.Join(names, "、")+"恢复为改前的内容")
+			h.broker.publish("requirements", "sessions", "decisions", "plans")
+			return &reqOut{Body: r2}, nil
+		})
+}
+
+// tellEditWithdrawn：告诉改的会话（以及在做这条需求的其他会话）修改被用户撤回了，按恢复后的内容做。
+func (h *Hub) tellEditWithdrawn(ctx context.Context, r store.Requirement, d store.Decision, basis store.EditBasis, names []string) {
+	how := "按用户原话"
+	if basis.Kind == store.EditBasisDecision {
+		how = "按 " + basis.Decision
+	}
+	fields := strings.Join(names, "、")
+	told := map[string]bool{}
+	if k := d.AssignedBy; k != "" {
+		told[k] = true
+		msg := fmt.Sprintf("%s「%s」：用户撤回了你%s做的修改 %s，%s已恢复为改前的内容。按恢复后的内容做，不要再按那次修改改回去；要改先和用户确认（req_get %s 查看）。", r.Code, brief(r.Title, 40), how, d.Code, fields, r.Code)
+		if _, err := h.tell(ctx, k, r.ProjectID, r.ID, msg); err != nil {
+			h.log.Warn("通知修改被撤回失败", "err", err)
+		}
+	}
+	if r.Status != store.ReqInProgress && r.Status != store.ReqBlocked {
+		return
+	}
+	msg := fmt.Sprintf("%s「%s」：用户撤回了 %s（%s改），%s已恢复为改前的内容，按恢复后的内容做（req_get %s 查看）。", r.Code, brief(r.Title, 40), d.Code, how, fields, r.Code)
+	for _, k := range r.Sessions {
+		if told[k] {
+			continue
+		}
+		s, err := h.store.GetSession(ctx, k)
+		if err != nil || s.State == store.StateEnded || s.State == store.StateLost || s.DoneAt != nil {
+			continue
+		}
+		if _, err := h.tell(ctx, k, r.ProjectID, r.ID, msg); err != nil {
+			h.log.Warn("通知修改被撤回失败", "err", err)
 		}
 	}
 }

@@ -63,6 +63,9 @@ export function useActions() {
       send(() => unwrap(api.POST('/api/decisions/{ref}/override', { params: { path: { ref } }, body: { answer } })), ['grants', 'decisions', 'requirements', 'sessions', 'morning'], fail.override(ref)),
     withdrawRelease: (ref: string, reason = '') =>
       run(() => unwrap(api.POST('/api/requirements/{ref}/release/withdraw', { params: { path: { ref } }, body: { reason } })), ['requirements', 'sessions', 'decisions', 'plans', 'morning'], fail.withdraw(ref)),
+    // 撤回按依据改的修改（R-593）：恢复改前的内容，通知改的会话
+    withdrawEdit: (ref: string, code: string) =>
+      run(() => unwrap(api.POST('/api/requirements/{ref}/edits/{code}/withdraw', { params: { path: { ref, code } } })), ['requirements', 'sessions', 'decisions', 'plans'], fail.withdrawEdit(code)),
     closeDecision: (ref: string, why: { reason?: string; replaced_by?: string } = {}) => run(() => unwrap(api.POST('/api/decisions/{ref}/close', { params: { path: { ref } }, body: why })), ['decisions', 'sessions', 'requirements'], fail.close(ref)),
     review: (items: { ref: string; verdict: 'accept' | 'revise'; comment?: string; files?: string[] }[]) =>
       send(() => unwrap(api.POST('/api/reviews', { body: { items } })), ['requirements', 'decisions', 'sessions', 'morning'], fail.review(items)),

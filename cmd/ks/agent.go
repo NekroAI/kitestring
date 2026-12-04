@@ -114,7 +114,7 @@ var reqFlags = map[string][]string{
 	"list":     {"all"},
 	"get":      {},
 	"create":   {"title", "detail", "acceptance", "status", "from-decision", "priority", "image", "project"},
-	"edit":     {"title", "detail", "acceptance", "priority", "type", "approval", "reason", "from-decision"},
+	"edit":     {"title", "detail", "acceptance", "priority", "type", "approval", "user-said", "reason", "from-decision"},
 	"status":   {"reason", "reason-kind", "on", "waiting-on"},
 	"request":  {"reason"},
 	"evidence": {"kind", "link", "verdict", "details", "blocks", "todo", "aside", "image", "images", "video", "reason", "prototype", "body"},
@@ -131,7 +131,7 @@ var reqUsage = map[string]string{
 	"list":     "ks req list [--all] [--session tool:id]",
 	"get":      "ks req get <R-编号> [--session tool:id]",
 	"create":   "ks req create --title <标题> [--detail ...] [--acceptance ...] [--priority P0-P3] [--project <项目>] [--image <图>]",
-	"edit":     "ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason <理由>] [--approval D-x]",
+	"edit":     "ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason <理由>] [--user-said <用户原话> | --approval D-x]",
 	"status":   "ks req status <R-编号> <状态> [--on|--waiting-on R-x|D-x] [--reason <理由>] [--reason-kind duplicate|changed|dropped|other]",
 	"request":  "ks req request <R-编号> <ready|draft> --reason <一句理由>",
 	"evidence": "ks req evidence <R-编号> [--body <证据正文>] [<证据正文>] [--verdict <结论>] [--blocks <块.json>] [--image <图>]",
@@ -412,7 +412,8 @@ func runReq(args []string) error {
 	priority := fs.String("priority", "", "create / edit：优先级 P0-P3")
 	project := fs.String("project", "", "create：记进哪个项目（项目名、git remote 或项目 ID，R-358）；不写记进会话所在项目；找不到或有重名时报错并列出可选项目，不会记进当前项目")
 	fs.String("type", "", "edit：需求类型 design（设计类）/ feature（普通）")
-	approval := fs.String("approval", "", "edit：进行中之后改验收标准时，用户已批准的批准类决策编号（D-x）")
+	approval := fs.String("approval", "", "edit：进行中 / 受阻 / 待验收时改验收标准的依据之一：用户本人答过、挂在这条需求上的决策编号（D-x，不限批准类，含多点决策与附言；主助理代答、已撤回、用户拒绝的不算）")
+	userSaid := fs.String("user-said", "", "edit：进行中 / 受阻 / 待验收时改验收标准的依据之一：用户在对话里说这次改动的原话（最长 1000 字，只摘原话不转述）；要求本会话 30 分钟内有用户亲手输入；与 --approval 二选一")
 	kind := fs.String("kind", "manual", "evidence：证据类型")
 	link := fs.String("link", "", "evidence：链接")
 	to := fs.String("to", "", "assign：交给哪个 Dev 会话（tool:session_id），auto 由 hub 挑")
@@ -488,9 +489,16 @@ func runReq(args []string) error {
 	case "edit":
 		// 改需求内容（R-134）：只发给出的字段，没给的不改
 		if fs.NArg() < 1 {
-			return fmt.Errorf("用法：ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason 为什么改] [--approval D-x（进行中之后改验收标准必填）]")
+			return fmt.Errorf("用法：ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason 为什么改] [--user-said 用户原话 | --approval D-x（进行中 / 受阻 / 待验收时改验收标准要有其一，都没有先请用户批准）]")
 		}
 		body := editBody(fs, key, *reason, *approval)
+		if *userSaid != "" {
+			// 按用户原话改（R-593）：Hub 认的是这个会话最近有没有用户亲手输入，所以只能以当前对话的身份提交，不能用 --session 冒用别的会话
+			if detected := currentSession(""); *session != "" && detected != "" && detected != *session {
+				return fmt.Errorf("--session %s 与自动识别的当前会话 %s 不一致：带 --user-said 改需求只认当前对话，不能冒用别的会话", *session, detected)
+			}
+			body["user_said"] = *userSaid
+		}
 		if *fromDec != "" {
 			body["from_decision"] = *fromDec
 		}
