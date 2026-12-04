@@ -1,4 +1,4 @@
-// 屏幕键盘（R-510，R-531）：键盘弹起时在 <html> 上标 data-keyboard，并写出键盘之外看得见的那块区域，
+// 屏幕键盘（R-510，R-531，R-543）：键盘弹起时在 <html> 上标 data-keyboard（cover / resize，见 keyboardMode），并写出键盘之外看得见的那块区域，
 // 固定定位的全屏页、抽屉、底部弹层、对话框照着它排（index.css 的 [data-kb]），输入框始终完整露在键盘上方；收起后变量撤掉，排版复原。
 // 做法照搬 nekro-nxt apps/web/src/keyboard-viewport.ts（同为 AGPL-3.0，NekroAI）并按纸鸢调整：
 // - iOS（Safari 与主屏应用）弹键盘不缩布局视口，只缩小并平移 visual viewport：固定元素仍按整屏排，底部的输入框落在键盘后面。
@@ -37,6 +37,14 @@ export function keyboardBox(o: { open: boolean; layoutHeight: number; vvHeight: 
   const top = Math.max(0, Math.round(o.vvTop))
   const height = Math.round(o.vvHeight)
   return { top, height, inset: Math.max(0, Math.round(o.layoutHeight - o.vvTop - o.vvHeight)) }
+}
+
+// keyboardMode：写在 <html data-keyboard> 上的值（R-543）。cover = iOS，键盘盖在布局视口上（有 keyboardBox）；
+// resize = Android，布局视口缩到键盘上沿；'' = 没弹键盘。手机底部导航只在 resize 时藏起来（index.css），两种都不改排版。
+export type KeyboardMode = '' | 'cover' | 'resize'
+export function keyboardMode(open: boolean, box: ViewportBox | null): KeyboardMode {
+  if (!open) return ''
+  return box ? 'cover' : 'resize'
 }
 
 // revealDelta：输入框 [top, bottom] 要露在可见区 [top, bottom] 里（各留 margin），所在滚动区该滚多少（正数往下滚，0 不用滚）。
@@ -195,10 +203,11 @@ export function installKeyboardFlag(root: HTMLElement = document.documentElement
       unguard()
       unguard = null
     }
-    const key = open ? `${box?.top},${box?.height},${box?.inset}` : ''
+    const mode = keyboardMode(open, box)
+    const key = open ? `${mode},${box?.top},${box?.height},${box?.inset}` : ''
     if (key === last) return
     last = key
-    if (open) root.dataset.keyboard = 'open'
+    if (mode) root.dataset.keyboard = mode
     else delete root.dataset.keyboard
     paint(!!box)
     if (box) {
