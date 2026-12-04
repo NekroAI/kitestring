@@ -112,35 +112,48 @@ var launchctl = func(args ...string) ([]byte, error) {
 // launchdPause 是等待 launchd 的间隔，测试替换。
 var launchdPause = time.Sleep
 
-const bootstrapAttempts = 5
+const (
+	bootstrapAttempts = 5
+	bootoutPollTries  = 20 // 最多等 10 秒（与 scripts/deploy.sh 的 reload_service 一致）
+)
 
-// bootstrap 载入服务。bootout 是异步的，旧实例还没卸完时 bootstrap 会报 5（Input/output error）：
-// 先等旧实例卸载（最多约 5 秒），仍报 5 或 37（操作进行中）时隔 1 秒重试，最多 5 次（R-367）。
-func bootstrap(o Options, domain, label, path string) error {
-	args := []string{"bootstrap", domain, path}
-	if o.DryRun {
-		fmt.Fprintf(o.Out, "  将执行：launchctl %s\n", strings.Join(args, " "))
-		return nil
-	}
-	for i := 0; i < 10; i++ {
-		if _, err := launchctl("print", domain+"/"+label); err != nil {
+// bootstrapWith 执行 launchd 卸载后的载入：先轮询 print 等旧实例卸载完成，再执行 bootstrap，
+// 遇 5（Input/output error）或 37（操作进行中）时隔 1 秒重试，最多 5 次（R-367 / R-389）。
+func bootstrapWith(execFn func(args ...string) ([]byte, error), pause func(time.Duration), domain, label, path string) ([]byte, error) {
+	for i := 0; i < bootoutPollTries; i++ {
+		if _, err := execFn("print", domain+"/"+label); err != nil {
 			break // 已卸载
 		}
-		launchdPause(500 * time.Millisecond)
+		pause(500 * time.Millisecond)
 	}
+	args := []string{"bootstrap", domain, path}
 	var out []byte
 	var err error
 	for n := 1; n <= bootstrapAttempts; n++ {
-		if out, err = launchctl(args...); err == nil {
-			return nil
+		if out, err = execFn(args...); err == nil {
+			return out, nil
 		}
 		var ec interface{ ExitCode() int }
 		if !errors.As(err, &ec) || (ec.ExitCode() != 5 && ec.ExitCode() != 37) {
 			break
 		}
 		if n < bootstrapAttempts {
-			launchdPause(time.Second)
+			pause(time.Second)
 		}
 	}
-	return fmt.Errorf("launchctl %s：%v %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	return out, err
+}
+
+// bootstrap 载入服务。bootout 是异步的，旧实例还没卸完时 bootstrap 会报 5（Input/output error）：
+// 先等旧实例卸载（最多约 10 秒），仍报 5 或 37（操作进行中）时隔 1 秒重试，最多 5 次（R-367）。
+func bootstrap(o Options, domain, label, path string) error {
+	args := []string{"bootstrap", domain, path}
+	if o.DryRun {
+		fmt.Fprintf(o.Out, "  将执行：launchctl %s\n", strings.Join(args, " "))
+		return nil
+	}
+	if out, err := bootstrapWith(launchctl, launchdPause, domain, label, path); err != nil {
+		return fmt.Errorf("launchctl %s：%v %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }

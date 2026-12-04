@@ -54,14 +54,14 @@ func RestartServices(exe string, o RestartOptions) (int, error) {
 	restarted := 0
 	for _, role := range []string{"hub", "daemon"} {
 		name := serviceName(role)
-		var path, cmd string
+		var path, cmd, domain, label string
 		var args []string
 		switch o.GOOS {
 		case "darwin":
-			label := launchLabel + "." + role
+			label = launchLabel + "." + role
 			path = filepath.Join(o.Home, "Library", "LaunchAgents", label+".plist")
 			cmd = firstNonEmpty(o.Launchctl, os.Getenv("KS_LAUNCHCTL"), "launchctl")
-			domain := firstNonEmpty(o.Domain, os.Getenv("LAUNCHD_PREFIX"), fmt.Sprintf("gui/%d", os.Getuid()))
+			domain = firstNonEmpty(o.Domain, os.Getenv("LAUNCHD_PREFIX"), fmt.Sprintf("gui/%d", os.Getuid()))
 			args = []string{"kickstart", "-k", domain + "/" + label}
 		case "linux":
 			unit := "kitestring-" + role + ".service"
@@ -84,14 +84,28 @@ func RestartServices(exe string, o RestartOptions) (int, error) {
 			fmt.Fprintf(o.Out, "! %s用的不是 %s，未重启（%s）\n", strings.TrimLeft(name, " "), exe, path)
 			continue
 		}
-		if o.GOOS == "windows" {
-			// /end 让 conhost 退出，带 --service 的 ks 随之退出；等它收尾（Hub 最多 5 秒）再 /run 换上新版本
-			if _, err := o.Exec(cmd, "/end", "/tn", taskName(role)); err == nil {
-				o.Pause(serviceStopWait)
+		if o.GOOS == "darwin" && role == "daemon" {
+			// R-389（与 scripts/deploy.sh 的 restart_daemon / reload_service 一致）：
+			// daemon 直接运行 ks，换程序后一律 bootout + bootstrap，不用 kickstart -k，
+			// 避免换程序与重启之间 LaunchAgents 扫描导致 BTM 换条目编号、kickstart 违反启动约束（EX_CONFIG 78）。
+			// hub 经固定启动器 ks-launcher 运行，启动器不换，仍用 kickstart -k。
+			runCtl := func(ctlArgs ...string) ([]byte, error) {
+				return o.Exec(cmd, ctlArgs...)
 			}
-		}
-		if out, err := o.Exec(cmd, args...); err != nil {
-			return restarted, fmt.Errorf("重启%s失败：%s %s：%v %s", name, cmd, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+			_, _ = runCtl("bootout", domain+"/"+label)
+			if out, err := bootstrapWith(runCtl, o.Pause, domain, label, path); err != nil {
+				return restarted, fmt.Errorf("重启%s失败：%s bootstrap %s %s：%v %s", name, cmd, domain, path, err, strings.TrimSpace(string(out)))
+			}
+		} else {
+			if o.GOOS == "windows" {
+				// /end 让 conhost 退出，带 --service 的 ks 随之退出；等它收尾（Hub 最多 5 秒）再 /run 换上新版本
+				if _, err := o.Exec(cmd, "/end", "/tn", taskName(role)); err == nil {
+					o.Pause(serviceStopWait)
+				}
+			}
+			if out, err := o.Exec(cmd, args...); err != nil {
+				return restarted, fmt.Errorf("重启%s失败：%s %s：%v %s", name, cmd, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+			}
 		}
 		fmt.Fprintf(o.Out, "✓ 已重启%s\n", strings.TrimRight(name, " "))
 		restarted++
