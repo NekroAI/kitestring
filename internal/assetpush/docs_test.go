@@ -35,7 +35,7 @@ func TestBuildDocs(t *testing.T) {
 		"maps/world.pdf":         "%PDF-1.4\n%%EOF\n",
 		"notes.txt":              "纯文本\n",
 		".hidden/x.md":           "# 隐藏\n",
-		"bad?.md":                "# 坏名字\n",
+		"bad#1.md":               "# 坏名字\n",
 		"img/unused.png":         "x",
 	})
 	p, rep, err := BuildByID(IDOptions{Paths: []string{dir}, Docs: "lore", Status: "wip"})
@@ -49,7 +49,7 @@ func TestBuildDocs(t *testing.T) {
 	if len(rep.Items) != 7 {
 		t.Fatalf("应找到 7 篇（跳过隐藏目录和图片）：%+v", rep.Items)
 	}
-	if c := byID["lore:bad?.md"]; len(c.Errors) == 0 {
+	if c := byID["lore:bad#1.md"]; len(c.Errors) == 0 {
 		t.Fatalf("文件名不能做 id 的要报错：%+v", c)
 	}
 	if len(p.Items) != 6 || rep.Bad() != 1 {
