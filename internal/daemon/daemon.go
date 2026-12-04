@@ -42,6 +42,7 @@ type Daemon struct {
 	commits *commitScan // 新提交采集（R-156）
 	kick    chan struct{}
 	proxy   *httputil.ReverseProxy
+	accel   *accelState // 设备文件走加速地址（R-554）
 
 	mu           sync.Mutex
 	connected    bool
@@ -125,6 +126,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	}
 	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
 	d.toolCond = sync.NewCond(&d.mu)
+	d.accel = newAccelState()
 	if d.usage, err = openUsage(q.db); err != nil {
 		q.close()
 		return nil, fmt.Errorf("打开用量记录失败：%w", err)
@@ -173,6 +175,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// 插件直接上报的 token 用量（目前是 DSH）：写进同一个 usage_minutes 表，随原有批次发给 Hub。
 	mux.HandleFunc("POST /usage", d.handleUsage)
 	mux.Handle("/agent/", d.watchTools(d.proxy))
+	// 文件上传下载可走加速地址（R-554），失败改主地址
+	fileProxy := d.watchTools(http.HandlerFunc(d.handleFileProxy))
+	mux.Handle("POST /agent/files", fileProxy)
+	mux.Handle("GET /agent/files/{id}", fileProxy)
+	mux.Handle("POST /agent/prototypes", fileProxy)
+	mux.Handle("POST /agent/assets/files", fileProxy)
 	// 资源库推送（R-351）：文件先进本机暂存区和队列，Hub 连不上时补传
 	mux.HandleFunc("POST /assets/push", d.handleAssetPush)
 	mux.HandleFunc("GET /assets/queue", d.handleAssetQueue)
@@ -370,6 +378,7 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 			d.mu.Lock()
 			d.devCfg = *e.Config
 			d.mu.Unlock()
+			d.accel.setBase(e.Config.AccelURL)
 		}
 	}
 }
@@ -398,6 +407,7 @@ func (d *Daemon) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"version":       version.Version,
 	}
 	d.mu.Unlock()
+	st["accel"] = d.accel.status() // 设备文件是否在用加速地址（R-554）
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(st)
 }
@@ -1476,12 +1486,7 @@ func (d *Daemon) fetchAttachment(f protocol.File) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(d.cfg.HubURL, "/")+"/api/agent/files/"+url.PathEscape(f.ID), nil)
-	if err != nil {
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+d.cfg.Token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := d.fileDo(ctx, http.MethodGet, "/api/agent/files/"+url.PathEscape(f.ID), nil, -1, nil) // 可走加速地址（R-554）
 	if err != nil {
 		d.log.Warn("下载附图失败", "file", f.ID, "err", err)
 		return
