@@ -373,7 +373,7 @@ var hookActZh = map[string]string{store.HookActArchive: "只存档", store.HookA
 // 事件详情「处理记录」里的条目（时间线句式，copywriting.md 3.7）。
 const (
 	hookLogReceived    = "纸鸢收到了事件"
-	hookLogWakeSkipped = "纸鸢未唤醒：同一去重键 10 分钟内已唤醒过"
+	hookLogWakeSkipped = "未唤醒：同一去重键 10 分钟内已唤醒过"
 )
 
 func hookLogMerged(n int) string {
@@ -382,7 +382,7 @@ func hookLogMerged(n int) string {
 
 // hookLogWoke：who 是身份名，或已加「」的会话名；corr 非空时注明关联号。
 func hookLogWoke(who, corr string) string {
-	s := "纸鸢按规则唤醒了" + who
+	s := "按规则唤醒了" + who
 	if corr != "" {
 		s += "（关联号 " + corr + "）"
 	}
