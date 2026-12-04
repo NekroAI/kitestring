@@ -762,7 +762,11 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 					if err != nil {
 						return nil, err
 					}
-					if _, err := h.store.DB().ExecContext(ctx, `UPDATE discussion_members SET link_id = ? WHERE id = ?`, l.ID, m.ID); err != nil {
+					orig := ""
+					if !m.IsAI && m.ParentID == "" {
+						orig = l.ID
+					}
+					if _, err := h.store.DB().ExecContext(ctx, `UPDATE discussion_members SET link_id = ?, origin_link_id = ? WHERE id = ?`, l.ID, orig, m.ID); err != nil {
 						return nil, err
 					}
 				}
@@ -880,10 +884,15 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 				base = s.PublicURL
 			}
 			for _, m := range c.members {
-				if m.Kind != store.MemberGuest || m.InviteLinkID != "" {
+				// 专属邀请列表只列专属邀请根成员（共用邀请加入者、专属邀请下的 AI 与派生身份不重复列）
+				if m.Kind != store.MemberGuest || m.InviteLinkID != "" || m.IsAI || m.ParentID != "" {
 					continue
 				}
-				i := slices.IndexFunc(x.Links, func(l store.ShareLink) bool { return l.ID == m.LinkID })
+				lid := m.OriginLinkID
+				if lid == "" {
+					lid = m.LinkID
+				}
+				i := slices.IndexFunc(x.Links, func(l store.ShareLink) bool { return l.ID == lid })
 				if i < 0 {
 					continue
 				}

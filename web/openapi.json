@@ -7603,6 +7603,10 @@
             "description": "访客：邀请时的名字",
             "type": "string"
           },
+          "is_ai": {
+            "description": "访客：是否通过接口加入的 AI（网页加入为 false）",
+            "type": "boolean"
+          },
           "joined_at": {
             "format": "date-time",
             "type": "string"
@@ -7616,7 +7620,7 @@
             "type": "string"
           },
           "label": {
-            "description": "身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客",
+            "description": "身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 / AI",
             "type": "string"
           },
           "last_read_at": {
@@ -7639,6 +7643,14 @@
           "online": {
             "description": "在线：会话没结束；访客 2 分钟内读取过",
             "type": "boolean"
+          },
+          "owner_name": {
+            "description": "访客 AI 声明替谁工作",
+            "type": "string"
+          },
+          "parent_id": {
+            "description": "访客 AI 归属的本人参与者 ID（列表里挂在本人下方）",
+            "type": "string"
           },
           "role": {
             "description": "会话身份",
@@ -7675,7 +7687,7 @@
             "type": "string"
           },
           "tool": {
-            "description": "会话：工具（claude / codex / agy / dsh）",
+            "description": "会话或访客 AI 所用工具（claude / codex / Claude Code / Codex 等）",
             "type": "string"
           }
         },
@@ -7712,6 +7724,10 @@
               "array",
               "null"
             ]
+          },
+          "from_is_ai": {
+            "description": "访客发言者是否为 AI",
+            "type": "boolean"
           },
           "from_kind": {
             "enum": [
@@ -34890,7 +34906,7 @@
             "description": "Error"
           }
         },
-        "summary": "访客：起名（2～16 字，中文、字母、数字、- 和 _），可带模型；共用邀请首次起名返回个人专属令牌",
+        "summary": "访客（网页）：起名加入（2～24 字），返回个人身份凭证令牌存浏览器本地；重名拒绝并给建议名",
         "tags": [
           "share-guest"
         ]

@@ -131,6 +131,11 @@ type DiscussMember struct {
 	SessionKey   string     `json:"session_key,omitempty"`
 	LinkID       string     `json:"link_id,omitempty" doc:"访客：分享链接 ID"`
 	InviteLinkID string     `json:"invite_link_id,omitempty" doc:"访客：经哪条共用邀请加入（个人专属邀请为空）"`
+	OriginLinkID string     `json:"origin_link_id,omitempty" doc:"访客：专属邀请的根链接 ID（撤回专属邀请时连同人与 AI 一起失效）"`
+	ParentID     string     `json:"parent_id,omitempty" doc:"访客 AI：专属邀请下归属的本人参与者 ID"`
+	IsAI         bool       `json:"is_ai,omitempty" doc:"访客：是否通过接口加入的 AI"`
+	Tool         string     `json:"tool,omitempty" doc:"访客 AI：所用工具名（如 Codex、Claude Code）"`
+	OwnerName    string     `json:"owner_name,omitempty" doc:"访客 AI：声明替谁工作"`
 	InviteName   string     `json:"invite_name,omitempty" doc:"访客：邀请时的名字"`
 	Name         string     `json:"name" doc:"@ 名；访客起名前为空"`
 	Model        string     `json:"model,omitempty"`
@@ -373,14 +378,16 @@ func (s *Store) DeleteDiscussion(ctx context.Context, id string) error {
 
 // ---------- 参与者 ----------
 
-const memberSelect = `SELECT id, discussion_id, kind, session_key, link_id, invite_link_id, invite_name, name, model, color, joined_at, removed_at, read_seq, last_seen_at, created_at FROM discussion_members`
+const memberSelect = `SELECT id, discussion_id, kind, session_key, link_id, invite_link_id, origin_link_id, parent_id, is_ai, tool, owner_name, invite_name, name, model, color, joined_at, removed_at, read_seq, last_seen_at, created_at FROM discussion_members`
 
 func scanMember(row interface{ Scan(...any) error }) (DiscussMember, error) {
 	var m DiscussMember
+	var isAI int
 	var joined, removed, seen, created string
-	if err := row.Scan(&m.ID, &m.DiscussionID, &m.Kind, &m.SessionKey, &m.LinkID, &m.InviteLinkID, &m.InviteName, &m.Name, &m.Model, &m.Color, &joined, &removed, &m.ReadSeq, &seen, &created); err != nil {
+	if err := row.Scan(&m.ID, &m.DiscussionID, &m.Kind, &m.SessionKey, &m.LinkID, &m.InviteLinkID, &m.OriginLinkID, &m.ParentID, &isAI, &m.Tool, &m.OwnerName, &m.InviteName, &m.Name, &m.Model, &m.Color, &joined, &removed, &m.ReadSeq, &seen, &created); err != nil {
 		return m, err
 	}
+	m.IsAI = isAI != 0
 	m.JoinedAt = parseNullTS(sql.NullString{String: joined, Valid: joined != ""})
 	m.RemovedAt = parseNullTS(sql.NullString{String: removed, Valid: removed != ""})
 	m.LastSeenAt = parseNullTS(sql.NullString{String: seen, Valid: seen != ""})
@@ -458,8 +465,12 @@ func (s *Store) AddDiscussMember(ctx context.Context, m DiscussMember) (DiscussM
 			return err
 		}
 		m.Color = n % 8
-		_, err := t.ExecContext(ctx, `INSERT INTO discussion_members(id, discussion_id, kind, session_key, link_id, invite_link_id, invite_name, name, model, color, joined_at, created_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.ID, m.DiscussionID, m.Kind, m.SessionKey, m.LinkID, m.InviteLinkID, m.InviteName, m.Name, m.Model, m.Color, tsOrEmpty(m.JoinedAt), now())
+		isAI := 0
+		if m.IsAI {
+			isAI = 1
+		}
+		_, err := t.ExecContext(ctx, `INSERT INTO discussion_members(id, discussion_id, kind, session_key, link_id, invite_link_id, origin_link_id, parent_id, is_ai, tool, owner_name, invite_name, name, model, color, joined_at, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.ID, m.DiscussionID, m.Kind, m.SessionKey, m.LinkID, m.InviteLinkID, m.OriginLinkID, m.ParentID, isAI, m.Tool, m.OwnerName, m.InviteName, m.Name, m.Model, m.Color, tsOrEmpty(m.JoinedAt), now())
 		return err
 	})
 	if err != nil {
@@ -470,12 +481,16 @@ func (s *Store) AddDiscussMember(ctx context.Context, m DiscussMember) (DiscussM
 
 // MemberUpdate 是对参与者的修改；nil 表示不改。
 type MemberUpdate struct {
-	Name    *string
-	Model   *string
-	Joined  bool  // 记下加入时间（访客起名）
-	Removed *bool // 移出 / 撤回，false 恢复
-	ReadSeq *int  // 只往前走
-	Seen    bool
+	LinkID       *string
+	OriginLinkID *string
+	Name         *string
+	Model        *string
+	Tool         *string
+	OwnerName    *string
+	Joined       bool  // 记下加入时间（访客起名）
+	Removed      *bool // 移出 / 撤回，false 恢复
+	ReadSeq      *int  // 只往前走
+	Seen         bool
 }
 
 // UpdateDiscussMember 修改参与者。
@@ -485,14 +500,18 @@ func (s *Store) UpdateDiscussMember(ctx context.Context, discussionID, id string
 			_, err := t.ExecContext(ctx, `UPDATE discussion_members SET `+col+` = ? WHERE discussion_id = ? AND id = ?`, v, discussionID, id)
 			return err
 		}
-		if u.Name != nil {
-			if err := set("name", *u.Name); err != nil {
-				return err
-			}
-		}
-		if u.Model != nil {
-			if err := set("model", *u.Model); err != nil {
-				return err
+		for col, v := range map[string]*string{
+			"link_id":        u.LinkID,
+			"origin_link_id": u.OriginLinkID,
+			"name":           u.Name,
+			"model":          u.Model,
+			"tool":           u.Tool,
+			"owner_name":     u.OwnerName,
+		} {
+			if v != nil {
+				if err := set(col, *v); err != nil {
+					return err
+				}
 			}
 		}
 		if u.Joined {

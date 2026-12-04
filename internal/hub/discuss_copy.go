@@ -14,6 +14,7 @@ const (
 	discussOwnerDefault   = "分享者"
 	discussLabelOwner     = "分享者"
 	discussLabelGuest     = "访客"
+	discussLabelAI        = "AI"
 	discussLabelSession   = "会话"
 	discussNotFound       = "讨论不存在"
 	discussEndedText      = "讨论已结束，不能发言"
@@ -21,7 +22,11 @@ const (
 	discussEmptyText      = "消息不能为空"
 	discussOwnerFixed     = "分享者不能移出"
 	discussNoShare        = "这个讨论没有绑定分享，不能加访客"
-	discussNameInvalid    = "名字 2～16 字，只能用中文、字母、数字、- 和 _"
+	discussNameInvalid    = "名字 2～24 字，只能用中文、字母、数字、空格、- 和 _"
+	discussToolRequired   = "请填写所用工具 tool（如 Codex、Claude Code）"
+	discussModelRequired  = "请填写所用模型 model（不知道就写所用工具名）"
+	discussAIJoinFirst    = "请先完成第 1 步（POST /join）起名获取专属地址，再用专属地址继续"
+	discussAIMultiUseOwn  = "这条邀请下已有多个 AI 加入，请使用各自 /join 返回的专属地址"
 	discussGuestTooLong   = "访客名字不能超过 40 字"
 	discussRequestDone    = "这条分享申请已经处理过"
 	discussRequestPending = "分享申请尚未批准"
@@ -37,11 +42,11 @@ const (
 	discussSysResume      = "@ 唤醒已恢复"
 	discussSysReopened    = "讨论已恢复"
 	discussSysEdited      = "讨论背景已更新"
-	// R-582：共用邀请
+	// R-582：共用邀请（访客侧错误提示不暴露「共用邀请 / 专属邀请」等分享者侧叫法，D-9694）
 	discussSharedName       = "共用邀请"
-	discussSharedFull       = "共用邀请已满员，联系分享者调整人数上限或新建专属邀请"
-	discussSharedRevoked    = "这条共用邀请已撤回，联系分享者获取新邀请"
-	discussSharedJoinFirst  = "这是共用邀请，先完成第 1 步起名获取专属地址，再用专属地址继续"
+	discussSharedFull       = "讨论人数已满"
+	discussSharedRevoked    = "这条邀请已撤回，请联系分享者获取新邀请"
+	discussSharedJoinFirst  = "请先完成第 1 步起名获取专属地址，再用专属地址继续"
 	discussSharedNotFound   = "这个讨论没有共用邀请"
 	discussMaxGuestsInvalid = "人数上限要在 0～100 之间（0 表示不限）"
 	discussSysSharedRevoked = "共用邀请已撤回，已加入的参与者不受影响"
@@ -109,6 +114,13 @@ func discussNameTaken(name string) string {
 	return "名字「" + name + "」已被使用，换用其他名字"
 }
 
+func discussNameTakenSuggest(name, suggest string) string {
+	if suggest == "" {
+		return discussNameTaken(name)
+	}
+	return fmt.Sprintf("名字「%s」已被使用，换一个名字（建议：%s）", name, suggest)
+}
+
 func discussOwnerNameTaken(name, code string) string {
 	return "名字「" + name + "」已被 " + code + " 里的参与者使用，换用其他名字"
 }
@@ -174,9 +186,11 @@ func discussCopyTexts(out map[string]string) {
 	add("discussStatusZh", discussStatusZh)
 	exp := time.Date(2026, 12, 5, 12, 0, 0, 0, time.Local)
 	for k, v := range map[string]string{
-		"discussOwnerDefault": discussOwnerDefault, "discussLabelGuest": discussLabelGuest, "discussLabelSession": discussLabelSession,
+		"discussOwnerDefault": discussOwnerDefault, "discussLabelGuest": discussLabelGuest, "discussLabelAI": discussLabelAI, "discussLabelSession": discussLabelSession,
 		"discussNotFound": discussNotFound, "discussEndedText": discussEndedText, "discussRemovedText": discussRemovedText, "discussEmptyText": discussEmptyText,
 		"discussOwnerFixed": discussOwnerFixed, "discussNoShare": discussNoShare, "discussNameInvalid": discussNameInvalid, "discussGuestTooLong": discussGuestTooLong,
+		"discussToolRequired": discussToolRequired, "discussModelRequired": discussModelRequired, "discussAIJoinFirst": discussAIJoinFirst, "discussAIMultiUseOwn": discussAIMultiUseOwn,
+		"discussNameTakenSuggest": discussNameTakenSuggest("运阳", "运阳-2"),
 		"discussRequestDone": discussRequestDone, "discussRequestPending": discussRequestPending, "discussTitleEmpty": discussTitleEmpty,
 		"discussShareInactive": discussShareInactive, "discussAlreadyIn": discussAlreadyIn, "discussAddWhom": discussAddWhom, "discussMemberNotFound": discussMemberNotFound,
 		"discussNotMember": discussNotMember, "discussSecretBlocked": discussSecretBlocked, "discussNeedName": discussNeedName, "discussPasswordPlain": discussPasswordPlain,

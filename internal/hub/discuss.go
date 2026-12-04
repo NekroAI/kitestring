@@ -72,18 +72,29 @@ func (d *discussHub) signal(id string) {
 
 // ---------- 名字与 @ ----------
 
-// validDiscussName：@ 名 2～16 字，只用中文、字母、数字、- 和 _（避免 @ 解析出错）。
+// validDiscussName：@ 名 2～24 字，只用中文、字母、数字、单空格、- 和 _（支持「运阳的 Codex」「运阳的 Claude Code」；避免首尾空格、连续空格和 @ 解析出错）。
+const discussNameMax = 24
+
 func validDiscussName(s string) bool {
 	n := utf8.RuneCountInString(s)
-	if n < 2 || n > 16 {
+	if n < 2 || n > discussNameMax {
 		return false
 	}
-	for _, r := range s {
+	prevSpace := false
+	for i, r := range s {
+		if r == ' ' {
+			if i == 0 || prevSpace {
+				return false
+			}
+			prevSpace = true
+			continue
+		}
+		prevSpace = false
 		if !nameRune(r) {
 			return false
 		}
 	}
-	return true
+	return !prevSpace
 }
 
 func nameRune(r rune) bool {
@@ -121,8 +132,8 @@ func uniqueName(name string, taken map[string]bool) string {
 	for i := 2; ; i++ {
 		suf := fmt.Sprintf("-%d", i)
 		base := []rune(name)
-		if len(base)+len(suf) > 16 {
-			base = base[:16-len(suf)]
+		if len(base)+len(suf) > discussNameMax {
+			base = base[:discussNameMax-len(suf)]
 		}
 		c := string(base) + suf
 		if !taken[strings.ToLower(c)] {
@@ -217,11 +228,11 @@ func (c *discussCtx) sessionMember(key string) (store.DiscussMember, bool) {
 	return store.DiscussMember{}, false
 }
 
-// taken 是已用的 @ 名（小写），除了 except 这位。
+// taken 是当前在场（未移出）参与者的 @ 名（小写），除了 except 这位。
 func (c *discussCtx) taken(except string) map[string]bool {
 	t := map[string]bool{strings.ToLower(c.owner): true}
 	for _, m := range c.members {
-		if m.ID != except && m.Name != "" {
+		if m.ID != except && m.Active() && m.Name != "" {
 			t[strings.ToLower(m.Name)] = true
 		}
 	}
@@ -249,12 +260,15 @@ func taggedName(shown, name, label string, extra ...string) string {
 	return shown + "（" + strings.Join(parts, "，") + "）"
 }
 
-// label 是参与者的身份说明：分享者 / 会话的身份 / 访客。
+// label 是参与者的身份说明：分享者 / 会话的身份 / 访客 / AI。
 func (c *discussCtx) label(m store.DiscussMember) string {
 	switch m.Kind {
 	case store.MemberOwner:
 		return discussLabelOwner
 	case store.MemberGuest:
+		if m.IsAI {
+			return discussLabelAI
+		}
 		return discussLabelGuest
 	}
 	if x, ok := c.sessions[m.SessionKey]; ok && x.Role != "" {
@@ -676,7 +690,7 @@ func discussReopenTell(d store.Discussion) string {
 
 // ---------- 参与者 ----------
 
-// setMemberRemoved 移出 / 恢复会话，撤回 / 恢复访客（访客同时撤回 / 恢复它的分享链接）。
+// setMemberRemoved 移出 / 恢复会话，撤回 / 恢复访客（专属邀请根撤回时连同名下人与 AI 一起失效；AI 或共用邀请访客只移出自己）。
 func (h *Hub) setMemberRemoved(ctx context.Context, c *discussCtx, m store.DiscussMember, removed bool) (store.DiscussMember, error) {
 	if m.Kind == store.MemberOwner {
 		return m, huma.Error400BadRequest(discussOwnerFixed)
@@ -684,12 +698,43 @@ func (h *Hub) setMemberRemoved(ctx context.Context, c *discussCtx, m store.Discu
 	if m.Active() == !removed {
 		return m, nil
 	}
-	if m.Kind == store.MemberGuest && m.LinkID != "" && c.d.ShareID != "" {
-		if _, err := h.store.UpdateShareLink(ctx, c.d.ShareID, m.LinkID, nil, &removed); err != nil && !errors.Is(err, store.ErrNotFound) {
-			return m, err
+	exclusiveRoot := m.Kind == store.MemberGuest && m.InviteLinkID == "" && m.ParentID == "" && !m.IsAI
+	rootLink := m.OriginLinkID
+	if rootLink == "" {
+		rootLink = m.LinkID
+	}
+	if m.Kind == store.MemberGuest && c.d.ShareID != "" {
+		if exclusiveRoot && rootLink != "" {
+			if _, err := h.store.UpdateShareLink(ctx, c.d.ShareID, rootLink, nil, &removed); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return m, err
+			}
+			if removed {
+				h.broker.dropGuests(c.d.ShareID, rootLink)
+			}
 		}
-		if removed {
-			h.broker.dropGuests(c.d.ShareID, m.LinkID)
+		if m.LinkID != "" && (!exclusiveRoot || m.LinkID != rootLink) {
+			if _, err := h.store.UpdateShareLink(ctx, c.d.ShareID, m.LinkID, nil, &removed); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return m, err
+			}
+			if removed {
+				h.broker.dropGuests(c.d.ShareID, m.LinkID)
+			}
+		}
+		// R-589：撤回专属邀请时，连同这条专属邀请下的人与 AI 一起失效。
+		if exclusiveRoot && removed {
+			for _, child := range c.members {
+				if child.ID == m.ID || child.Kind != store.MemberGuest || !child.Active() {
+					continue
+				}
+				if child.ParentID != m.ID && (rootLink == "" || child.OriginLinkID != rootLink) {
+					continue
+				}
+				if child.LinkID != "" {
+					_, _ = h.store.UpdateShareLink(ctx, c.d.ShareID, child.LinkID, nil, &removed)
+					h.broker.dropGuests(c.d.ShareID, child.LinkID)
+				}
+				_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, child.ID, store.MemberUpdate{Removed: &removed})
+			}
 		}
 		h.broker.publish("shares")
 	}
@@ -702,7 +747,7 @@ func (h *Hub) setMemberRemoved(ctx context.Context, c *discussCtx, m store.Discu
 		name = m.InviteName
 	}
 	if removed {
-		h.addDiscussSys(ctx, c, store.SysRemoved, m.ID, discussSysRemoved(m.Kind, name, m.InviteLinkID != ""))
+		h.addDiscussSys(ctx, c, store.SysRemoved, m.ID, discussSysRemoved(m.Kind, name, !exclusiveRoot))
 	} else {
 		h.addDiscussSys(ctx, c, store.SysRestored, m.ID, discussSysRestored(name))
 	}
@@ -750,7 +795,7 @@ func (h *Hub) addGuestMember(ctx context.Context, c *discussCtx, invite string) 
 	if err != nil {
 		return store.DiscussMember{}, err
 	}
-	m, err := h.store.AddDiscussMember(ctx, store.DiscussMember{DiscussionID: c.d.ID, Kind: store.MemberGuest, LinkID: l.ID, InviteName: invite})
+	m, err := h.store.AddDiscussMember(ctx, store.DiscussMember{DiscussionID: c.d.ID, Kind: store.MemberGuest, LinkID: l.ID, OriginLinkID: l.ID, InviteName: invite})
 	if err != nil {
 		return m, err
 	}
@@ -759,14 +804,15 @@ func (h *Hub) addGuestMember(ctx context.Context, c *discussCtx, invite string) 
 	return m, nil
 }
 
-// joinGuest：访客起名（2～16 字，不重名），可带模型；起过名的再调用只改模型和名字。
+// joinGuest：已有身份链接的访客改名（或兼容旧专属链接），名字与在场参与者重复时拒绝并给建议名。
 func (h *Hub) joinGuest(ctx context.Context, c *discussCtx, m store.DiscussMember, name, model string) (store.DiscussMember, error) {
 	name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
 	if !validDiscussName(name) {
 		return m, huma.Error400BadRequest(discussNameInvalid)
 	}
-	if c.taken(m.ID)[strings.ToLower(name)] {
-		return m, huma.Error409Conflict(discussNameTaken(name))
+	taken := c.taken(m.ID)
+	if taken[strings.ToLower(name)] {
+		return m, huma.Error409Conflict(discussNameTakenSuggest(name, uniqueName(name, taken)))
 	}
 	model = strings.TrimSpace(model)
 	if utf8.RuneCountInString(model) > 60 {
@@ -836,70 +882,281 @@ func (h *Hub) createSharedInvite(ctx context.Context, c *discussCtx, maxGuests i
 	return l, nil
 }
 
-// joinSharedGuest：访客通过共用邀请首次起名加入（R-582）。加互斥锁防并发超限；名字重复自动加 -2 / -3 区分；
-// 为这位访客签发独立的个人分享链接和参与者记录，后续撤回共用邀请不影响已加入者，也可单独移出。
-func (h *Hub) joinSharedGuest(ctx context.Context, c *discussCtx, g *guestCtx, name, model string) (store.DiscussMember, store.ShareLink, bool, error) {
+// joinGuestWeb：人类访客在浏览器通过共用邀请或专属邀请加入（R-582 / R-589 / D-9625）。
+// 每次加入签发独立的个人身份凭证链接（pl.Token 存浏览器本地），名字与在场参与者重复时拒绝并给出建议名；
+// 专属邀请下首次加入认领预建的本人席位（并保留 origin_link_id 供复制邀请与联动撤回），换浏览器或清空本地时按新参与者加入。
+func (h *Hub) joinGuestWeb(ctx context.Context, c *discussCtx, g *guestCtx, name string) (store.DiscussMember, store.ShareLink, error) {
 	name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
 	if !validDiscussName(name) {
-		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error400BadRequest(discussNameInvalid)
-	}
-	model = strings.TrimSpace(model)
-	if utf8.RuneCountInString(model) > 60 {
-		model = string([]rune(model)[:60])
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error400BadRequest(discussNameInvalid)
 	}
 	h.sharedJoinMu.Lock()
 	defer h.sharedJoinMu.Unlock()
 
 	sl, err := h.store.GetShareLink(ctx, g.share.ID, g.link.ID)
 	if err != nil {
-		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error404NotFound(shareLinkInvalid)
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error404NotFound(shareLinkInvalid)
 	}
 	if sl.RevokedAt != nil {
-		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error410Gone(discussSharedRevoked)
+		if sl.Shared {
+			return store.DiscussMember{}, store.ShareLink{}, huma.Error410Gone(discussSharedRevoked)
+		}
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error410Gone(shareLinkRevoked)
 	}
 	d, err := h.store.GetDiscussion(ctx, c.d.ID)
 	if err != nil {
-		return store.DiscussMember{}, store.ShareLink{}, false, err
+		return store.DiscussMember{}, store.ShareLink{}, err
 	}
 	if d.Status != store.DiscussActive {
-		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error409Conflict(discussEndedText)
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussEndedText)
 	}
 	c2, err := h.discussOf(ctx, d)
 	if err != nil {
-		return store.DiscussMember{}, store.ShareLink{}, false, err
+		return store.DiscussMember{}, store.ShareLink{}, err
 	}
-	if sl.MaxGuests > 0 && countSharedJoined(c2.members, sl.ID) >= sl.MaxGuests {
-		return store.DiscussMember{}, store.ShareLink{}, false, huma.Error409Conflict(discussSharedFull)
+	// 已经持有个人身份凭证链接的访客改名
+	if !sl.Shared && sl.FromLinkID != "" {
+		for _, m := range c2.members {
+			if m.Kind == store.MemberGuest && m.LinkID == sl.ID {
+				if !m.Active() {
+					return store.DiscussMember{}, store.ShareLink{}, huma.Error410Gone(shareLinkRevoked)
+				}
+				m, err := h.joinGuest(ctx, c2, m, name, "")
+				if err != nil {
+					return store.DiscussMember{}, store.ShareLink{}, err
+				}
+				*c = *c2
+				return m, sl, nil
+			}
+		}
 	}
-	actual := uniqueName(name, c2.taken(""))
-	renamed := actual != name
-	pl, err := h.store.CreateShareLinkFrom(ctx, g.share.ID, actual, randomToken(sharePrefix), sl.Perm, sl.ID)
+	if sl.Shared && sl.MaxGuests > 0 && countSharedJoined(c2.members, sl.ID) >= sl.MaxGuests {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussSharedFull)
+	}
+	taken := c2.taken("")
+	if taken[strings.ToLower(name)] {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussNameTakenSuggest(name, uniqueName(name, taken)))
+	}
+	pl, err := h.store.CreateShareLinkFrom(ctx, g.share.ID, name, randomToken(sharePrefix), sl.Perm, sl.ID)
 	if err != nil {
-		return store.DiscussMember{}, store.ShareLink{}, false, err
+		return store.DiscussMember{}, store.ShareLink{}, err
+	}
+	var m store.DiscussMember
+	if sl.Shared {
+		now := time.Now().UTC()
+		m, err = h.store.AddDiscussMember(ctx, store.DiscussMember{
+			DiscussionID: c2.d.ID,
+			Kind:         store.MemberGuest,
+			LinkID:       pl.ID,
+			InviteLinkID: sl.ID,
+			InviteName:   name,
+			Name:         name,
+			JoinedAt:     &now,
+		})
+		if err != nil {
+			return store.DiscussMember{}, store.ShareLink{}, err
+		}
+		if m2, err := h.store.UpdateDiscussMember(ctx, c2.d.ID, m.ID, store.MemberUpdate{Seen: true}); err == nil {
+			m = m2
+		}
+		c2.members = append(c2.members, m)
+	} else {
+		// 专属邀请：优先认领预建的未加入本人席位；已被认领（换浏览器 / 清空本地，D-9625）则按新人类参与者加入并挂在同一专属根链接下
+		var unclaimed *store.DiscussMember
+		rootID := ""
+		for i := range c2.members {
+			x := c2.members[i]
+			if x.Kind != store.MemberGuest || x.IsAI || x.ParentID != "" {
+				continue
+			}
+			if x.OriginLinkID == sl.ID || x.LinkID == sl.ID {
+				rootID = x.ID
+				if x.JoinedAt == nil && x.Active() {
+					unclaimed = &c2.members[i]
+				}
+			}
+		}
+		if unclaimed != nil {
+			orig := sl.ID
+			m, err = h.store.UpdateDiscussMember(ctx, c2.d.ID, unclaimed.ID, store.MemberUpdate{
+				LinkID:       &pl.ID,
+				OriginLinkID: &orig,
+				Name:         &name,
+				Joined:       true,
+				Seen:         true,
+			})
+			if err != nil {
+				return store.DiscussMember{}, store.ShareLink{}, err
+			}
+			for i := range c2.members {
+				if c2.members[i].ID == m.ID {
+					c2.members[i] = m
+				}
+			}
+		} else {
+			now := time.Now().UTC()
+			m, err = h.store.AddDiscussMember(ctx, store.DiscussMember{
+				DiscussionID: c2.d.ID,
+				Kind:         store.MemberGuest,
+				LinkID:       pl.ID,
+				OriginLinkID: sl.ID,
+				ParentID:     rootID,
+				InviteName:   name,
+				Name:         name,
+				JoinedAt:     &now,
+			})
+			if err != nil {
+				return store.DiscussMember{}, store.ShareLink{}, err
+			}
+			if m2, err := h.store.UpdateDiscussMember(ctx, c2.d.ID, m.ID, store.MemberUpdate{Seen: true}); err == nil {
+				m = m2
+			}
+			c2.members = append(c2.members, m)
+		}
+	}
+	*c = *c2
+	h.addDiscussSys(ctx, c, store.SysJoin, m.ID, discussSysJoin(name))
+	h.broker.publish("shares")
+	h.discussChanged(c.d.ID)
+	return m, pl, nil
+}
+
+// joinGuestAI：外部 AI 通过接口（/s/<token>/join）加入（R-589），无论专属邀请还是共用邀请都建独立 AI 参与者与专属凭证链接。
+// 必须提供 name、tool、model，可选 owner；名字与在场参与者重复时拒绝并返回建议名；
+// 专属邀请下自动挂到对应本人下方（撤回专属邀请时一并失效）；共享链接下记录 owner_name，与在场本人同名时挂在其下方。
+func (h *Hub) joinGuestAI(ctx context.Context, c *discussCtx, g *guestCtx, name, tool, model, ownerName string) (store.DiscussMember, store.ShareLink, error) {
+	name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+	if !validDiscussName(name) {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error400BadRequest(discussNameInvalid)
+	}
+	tool = strings.TrimSpace(tool)
+	if tool == "" {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error400BadRequest(discussToolRequired)
+	}
+	if utf8.RuneCountInString(tool) > 40 {
+		tool = string([]rune(tool)[:40])
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error400BadRequest(discussModelRequired)
+	}
+	if utf8.RuneCountInString(model) > 60 {
+		model = string([]rune(model)[:60])
+	}
+	ownerName = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ownerName), "@"))
+	if utf8.RuneCountInString(ownerName) > 30 {
+		ownerName = string([]rune(ownerName)[:30])
+	}
+
+	h.sharedJoinMu.Lock()
+	defer h.sharedJoinMu.Unlock()
+
+	sl, err := h.store.GetShareLink(ctx, g.share.ID, g.link.ID)
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error404NotFound(shareLinkInvalid)
+	}
+	if sl.RevokedAt != nil {
+		if sl.Shared {
+			return store.DiscussMember{}, store.ShareLink{}, huma.Error410Gone(discussSharedRevoked)
+		}
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error410Gone(shareLinkRevoked)
+	}
+	d, err := h.store.GetDiscussion(ctx, c.d.ID)
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, err
+	}
+	if d.Status != store.DiscussActive {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussEndedText)
+	}
+	c2, err := h.discussOf(ctx, d)
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, err
+	}
+	// 已拿到专属地址的 AI 再次 /join：更新自己的名字 / 工具 / 模型 / 主人
+	if !sl.Shared && sl.FromLinkID != "" {
+		for _, m := range c2.members {
+			if m.Kind == store.MemberGuest && m.IsAI && m.LinkID == sl.ID {
+				if !m.Active() {
+					return store.DiscussMember{}, store.ShareLink{}, huma.Error410Gone(shareLinkRevoked)
+				}
+				taken := c2.taken(m.ID)
+				if taken[strings.ToLower(name)] {
+					return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussNameTakenSuggest(name, uniqueName(name, taken)))
+				}
+				m, err := h.store.UpdateDiscussMember(ctx, c2.d.ID, m.ID, store.MemberUpdate{Name: &name, Tool: &tool, Model: &model, OwnerName: &ownerName, Seen: true})
+				if err != nil {
+					return store.DiscussMember{}, store.ShareLink{}, err
+				}
+				for i := range c2.members {
+					if c2.members[i].ID == m.ID {
+						c2.members[i] = m
+					}
+				}
+				*c = *c2
+				h.discussChanged(c.d.ID)
+				return m, sl, nil
+			}
+		}
+	}
+	if sl.Shared && sl.MaxGuests > 0 && countSharedJoined(c2.members, sl.ID) >= sl.MaxGuests {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussSharedFull)
+	}
+	taken := c2.taken("")
+	if taken[strings.ToLower(name)] {
+		return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussNameTakenSuggest(name, uniqueName(name, taken)))
+	}
+	aiLink, err := h.store.CreateShareLinkFrom(ctx, g.share.ID, name, randomToken(sharePrefix), sl.Perm, sl.ID)
+	if err != nil {
+		return store.DiscussMember{}, store.ShareLink{}, err
+	}
+	var inviteLinkID, originLinkID, parentID string
+	if sl.Shared {
+		inviteLinkID = sl.ID
+	} else {
+		originLinkID = sl.ID
+		// 找到这条专属邀请对应的本人参与者，把 AI 挂在其下方
+		for _, x := range c2.members {
+			if x.Kind == store.MemberGuest && !x.IsAI && x.ParentID == "" && (x.OriginLinkID == sl.ID || x.LinkID == sl.ID) {
+				parentID = x.ID
+				if ownerName == "" {
+					if x.Name != "" {
+						ownerName = x.Name
+					} else {
+						ownerName = x.InviteName
+					}
+				}
+				break
+			}
+		}
 	}
 	now := time.Now().UTC()
 	m, err := h.store.AddDiscussMember(ctx, store.DiscussMember{
 		DiscussionID: c2.d.ID,
 		Kind:         store.MemberGuest,
-		LinkID:       pl.ID,
-		InviteLinkID: sl.ID,
-		InviteName:   actual,
-		Name:         actual,
+		LinkID:       aiLink.ID,
+		InviteLinkID: inviteLinkID,
+		OriginLinkID: originLinkID,
+		ParentID:     parentID,
+		IsAI:         true,
+		Tool:         tool,
+		OwnerName:    ownerName,
+		InviteName:   name,
+		Name:         name,
 		Model:        model,
 		JoinedAt:     &now,
 	})
 	if err != nil {
-		return store.DiscussMember{}, store.ShareLink{}, false, err
+		return store.DiscussMember{}, store.ShareLink{}, err
 	}
 	if m2, err := h.store.UpdateDiscussMember(ctx, c2.d.ID, m.ID, store.MemberUpdate{Seen: true}); err == nil {
 		m = m2
 	}
 	c2.members = append(c2.members, m)
 	*c = *c2
-	h.addDiscussSys(ctx, c, store.SysJoin, m.ID, discussSysJoin(actual))
+	h.addDiscussSys(ctx, c, store.SysJoin, m.ID, discussSysJoin(name))
 	h.broker.publish("shares")
 	h.discussChanged(c.d.ID)
-	return m, pl, renamed, nil
+	return m, aiLink, nil
 }
 
 // ---------- 密钥识别（参与会话发送前拦下） ----------

@@ -5,7 +5,7 @@ import { errMsg } from '../../api/client'
 import { discussOps, inviteText, useDiscussInvites, type Discussion, type Member } from '../../api/discuss'
 import { useSessions, useShare } from '../../api/queries'
 import { t } from '../../i18n'
-import { readState } from '../../lib/discuss'
+import { groupMembers, readState } from '../../lib/discuss'
 import { copyText, cx, relTime, useNow } from '../../lib/util'
 import { Button, Input, Textarea, Tip } from '../../ui/base'
 import { Modal, useConfirm } from '../../ui/overlay'
@@ -55,7 +55,7 @@ function useMemberOps(d: Discussion | undefined) {
   }
   const setRemoved = async (m: Member, removed: boolean) => {
     const guest = m.kind === 'guest'
-    const exclusive = guest && !m.from_shared
+    const exclusive = guest && !m.from_shared && !m.is_ai && !m.parent_id
     if (
       removed &&
       !(await confirm({
@@ -76,15 +76,22 @@ function useMemberOps(d: Discussion | undefined) {
   return { copyInvite, copyShared, setRemoved }
 }
 
-function PersonRow({ m, me, viewer, now, ops, live }: { m: Member; me: string; viewer: Viewer; now: number; ops?: ReturnType<typeof useMemberOps>; live: boolean }) {
+function PersonRow({ m, me, viewer, now, ops, live, nested = false }: { m: Member; me: string; viewer: Viewer; now: number; ops?: ReturnType<typeof useMemberOps>; live: boolean; nested?: boolean }) {
   const gone = m.state === 'removed'
-  const exclusiveGuest = m.kind === 'guest' && !m.from_shared
+  const exclusiveGuest = m.kind === 'guest' && !m.from_shared && !m.is_ai && !m.parent_id
   const tag = m.id === me ? D.you : m.kind === 'owner' ? (m.name === D.owner ? '' : D.owner) : tagOf(m, viewer)
-  const sub = [m.kind === 'session' && m.session_title ? `「${m.session_title}」` : '', m.model, m.kind === 'owner' ? '' : readText(m, now)].filter(Boolean).join(t.common.sep)
+  const sub = [
+    m.kind === 'session' && m.session_title ? `「${m.session_title}」` : '',
+    m.kind === 'guest' && m.is_ai ? m.tool : '',
+    m.model,
+    m.kind === 'owner' ? '' : readText(m, now),
+  ]
+    .filter((v, i, arr) => !!v && (i === 0 || arr[i - 1] !== v))
+    .join(t.common.sep)
   const stateTag = gone ? (exclusiveGuest ? D.memberState.revoked : D.memberState.removed) : m.state === 'invited' ? D.memberState.invited : ''
   return (
-    <div data-member={m.kind} className={cx('group flex items-center gap-2.5 rounded-lg px-2 py-2', gone && 'opacity-70')}>
-      <Avatar p={m} size={32} />
+    <div data-member={m.is_ai ? 'guest-ai' : m.kind} data-nested={nested ? '' : undefined} className={cx('group flex items-center gap-2.5 rounded-lg px-2', nested ? 'py-1.5' : 'py-2', gone && 'opacity-70')}>
+      <Avatar p={m} size={nested ? 26 : 32} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={cx('truncate text-[13.5px] font-medium', gone ? 'text-fg-3' : 'text-fg')}>{m.name ? `@${m.name}` : nameOf(m)}</span>
@@ -298,9 +305,10 @@ export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules
   const owner = viewer === 'owner' && !!d
   const memberOps = useMemberOps(owner ? d : undefined)
   const ops = owner ? memberOps : undefined
-  const order = useMemo(() => {
+  const grouped = useMemo(() => {
     const rank = (m: Member) => (m.kind === 'owner' ? 0 : m.kind === 'session' ? 1 : 2) + (m.state === 'removed' ? 10 : 0)
-    return [...members].sort((a, b) => rank(a) - rank(b))
+    const sorted = [...members].sort((a, b) => rank(a) - rank(b))
+    return groupMembers(sorted)
   }, [members])
   const count = members.filter((m) => m.state !== 'removed' && m.state !== 'invited').length
   const saveBg = (k: 'bg_public' | 'bg_internal') => async (v: string) => {
@@ -341,8 +349,17 @@ export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules
             </Button>
           </div>
         )}
-        {order.map((m) => (
-          <PersonRow key={m.id} m={m} me={me} viewer={viewer} now={now} ops={ops} live={!!live} />
+        {grouped.map(({ member: m, children }) => (
+          <div key={m.id}>
+            <PersonRow m={m} me={me} viewer={viewer} now={now} ops={ops} live={!!live} />
+            {children.length > 0 && (
+              <div className="ml-5 border-l border-line pl-1.5">
+                {children.map((ch) => (
+                  <PersonRow key={ch.id} m={ch} me={me} viewer={viewer} now={now} ops={ops} live={!!live} nested />
+                ))}
+              </div>
+            )}
+          </div>
         ))}
         {owner && d!.share_id && (
           <>

@@ -38,20 +38,34 @@ function saveSeen(token: string, seq: number) {
   }
 }
 
-// 共用邀请首次加入后在本机记住签发的个人令牌，同一浏览器再打开共用链接时自动跳到自己的专属地址（R-582）
-const sharedJoinedKey = (token: string) => `ks.guest.shared.joined.${token}`
-export function loadSharedJoined(token: string): string {
+// 访客首次加入后在本机记住 Hub 签发的个人身份凭证（连同名字），同一浏览器再次打开原邀请链接时直接接上原身份，不用重新起名（R-582 / R-589 / D-9625）。
+// 兼容 R-582 旧键格式（纯 token 字符串）；本地存储读写失败（无痕模式等）时页面照常可用。
+const guestJoinedKey = (token: string) => `ks.guest.shared.joined.${token}`
+export function loadGuestJoined(token: string): string {
   try {
-    return localStorage.getItem(sharedJoinedKey(token)) || ''
+    const raw = localStorage.getItem(guestJoinedKey(token))
+    if (!raw) return ''
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw) as { token?: string }
+      return typeof parsed.token === 'string' ? parsed.token : ''
+    }
+    return raw
   } catch {
     return ''
   }
 }
-export function saveSharedJoined(sharedToken: string, personalToken: string) {
+export function saveGuestJoined(inviteToken: string, personalToken: string, name?: string) {
   try {
-    localStorage.setItem(sharedJoinedKey(sharedToken), personalToken)
+    localStorage.setItem(guestJoinedKey(inviteToken), JSON.stringify({ token: personalToken, name: name ?? '' }))
   } catch {
     // 无痕模式等：不记
+  }
+}
+export function clearGuestJoined(inviteToken: string) {
+  try {
+    localStorage.removeItem(guestJoinedKey(inviteToken))
+  } catch {
+    // 无痕模式等：忽略
   }
 }
 
@@ -74,26 +88,30 @@ function NameGate({ token, compact }: { token: string; compact: boolean }) {
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [touched, setTouched] = useState(false)
+  const [serverErr, setServerErr] = useState('')
   const [busy, setBusy] = useState(false)
   const problem = nameProblem(name)
-  const shown = touched && problem && problem !== 'empty' ? problem : name && problem === 'chars' ? problem : ''
+  const shown = serverErr || (touched && problem && problem !== 'empty' ? G.nameErr[problem] : name && problem === 'chars' ? G.nameErr[problem] : '')
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setTouched(true)
+    setServerErr('')
     if (problem || busy) return
     setBusy(true)
     try {
       const res = await guestOps.join(token, name.trim().replace(/^@/, ''))
       if (res.token) {
-        saveSharedJoined(token, res.token)
-        toast.success(res.renamed ? G.joinedRenamed(res.me.name) : G.joined)
-        nav(`/s/${encodeURIComponent(res.token)}/d`, { replace: true })
+        saveGuestJoined(token, res.token, res.me.name)
+        toast.success(G.joined)
+        nav(`/s/${encodeURIComponent(res.token)}/d`, { replace: true, state: { fromInvite: token } })
         return
       }
       toast.success(G.joined)
       await qc.invalidateQueries({ queryKey: guestDiscussKey(token) })
     } catch (e) {
-      toast.error(errMsg(e, D.fail.join))
+      const msg = errMsg(e, D.fail.join)
+      setServerErr(msg)
+      toast.error(msg)
     } finally {
       setBusy(false)
     }
@@ -104,8 +122,19 @@ function NameGate({ token, compact }: { token: string; compact: boolean }) {
       <p className="mt-0.5 text-[12.5px] text-fg-3">{G.gateSub}</p>
       <div className="mt-2.5 flex max-w-lg items-start gap-2">
         <label className="grid min-w-0 flex-1 gap-1">
-          <Input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name && setTouched(true)} aria-invalid={!!shown} maxLength={17} aria-label={G.name} placeholder={G.name} />
-          <span className={shown ? 'text-[12.5px] text-danger' : 'text-[12.5px] text-fg-3'}>{shown ? G.nameErr[shown] : G.nameHint}</span>
+          <Input
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value)
+              if (serverErr) setServerErr('')
+            }}
+            onBlur={() => name && setTouched(true)}
+            aria-invalid={!!shown}
+            maxLength={25}
+            aria-label={G.name}
+            placeholder={G.name}
+          />
+          <span className={shown ? 'text-[12.5px] text-danger' : 'text-[12.5px] text-fg-3'}>{shown || G.nameHint}</span>
         </label>
         <Button type="submit" variant="primary" loading={busy} disabled={!!problem}>
           {G.join}

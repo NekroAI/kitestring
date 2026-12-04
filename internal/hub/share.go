@@ -440,6 +440,24 @@ func (h *Hub) registerShareWeb(api huma.API) {
 			}
 			if in.Body.Revoked != nil && *in.Body.Revoked {
 				h.broker.dropGuests(in.ID, in.Link)
+				// R-589：从分享页直接撤回专属邀请时，连同其下的人与 AI 参与者一起失效。
+				if !l.Shared && l.FromLinkID == "" {
+					if d, derr := h.store.DiscussionByShare(ctx, in.ID); derr == nil {
+						if c, cerr := h.discussOf(ctx, d); cerr == nil {
+							rev := true
+							for _, m := range c.members {
+								if m.Kind == store.MemberGuest && m.Active() && (m.OriginLinkID == l.ID || m.LinkID == l.ID) {
+									if m.LinkID != "" && m.LinkID != l.ID {
+										_, _ = h.store.UpdateShareLink(ctx, in.ID, m.LinkID, nil, &rev)
+										h.broker.dropGuests(in.ID, m.LinkID)
+									}
+									_, _ = h.store.UpdateDiscussMember(ctx, d.ID, m.ID, store.MemberUpdate{Removed: &rev})
+								}
+							}
+							h.discussChanged(d.ID)
+						}
+					}
+				}
 			}
 			h.broker.publish("shares")
 			return &shareLinkOut{Body: h.linkView(ctx, l)}, nil

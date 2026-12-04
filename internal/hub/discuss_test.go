@@ -113,8 +113,12 @@ func (e *discussEnv) plain(method, path string, body any) (int, string) {
 
 func (e *discussEnv) join(name string) {
 	e.t.Helper()
-	if code, out := e.plain("POST", "/join", map[string]string{"name": name, "model": "gpt-x"}); code != 200 || !strings.Contains(out, "KS-STATUS: joined") {
+	code, out := e.plain("POST", "/join", map[string]string{"name": name, "tool": "Codex", "model": "gpt-x"})
+	if code != 200 || !strings.Contains(out, "KS-STATUS: joined") {
 		e.t.Fatalf("起名失败 %d：%s", code, out)
+	}
+	if idx := strings.Index(out, "/s/kss_"); idx >= 0 {
+		e.token = strings.SplitN(strings.TrimPrefix(out[idx:], "/s/"), "\n", 2)[0]
 	}
 }
 
@@ -198,14 +202,14 @@ func TestDiscussGuestAuth(t *testing.T) {
 		t.Fatal("错的令牌不应能读")
 	}
 	resp.Body.Close()
-	// 撤回这位访客（链接一并撤回）→ 410；恢复后能用
+	// 撤回这位访客（链接一并撤回）→ 410；恢复后能读 /agent
 	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+e.guest, map[string]any{"removed": true}), 200, nil)
-	if code, out := e.plain("GET", "/messages?after=0", nil); code != 410 {
+	if code, out := e.plain("GET", "/agent", nil); code != 410 {
 		t.Fatalf("撤回后应 410，得到 %d：%s", code, out)
 	}
 	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+e.guest, map[string]any{"removed": false}), 200, nil)
-	if code, out := e.plain("GET", "/messages?after=0", nil); code != 200 {
-		t.Fatalf("恢复后应能读，得到 %d：%s", code, out)
+	if code, out := e.plain("GET", "/agent", nil); code != 200 {
+		t.Fatalf("恢复后应能读 /agent，得到 %d：%s", code, out)
 	}
 	// 分享到期 → 讨论结束、访客 410、会话收到结束通知
 	c, _ := e.h.loadDiscuss(e.ctx, e.code)
@@ -228,8 +232,8 @@ func TestDiscussGuestAuth(t *testing.T) {
 
 func TestDiscussCursorAndLongPoll(t *testing.T) {
 	e := newDiscussEnv(t)
-	// 没起名不能发言，能先读
-	if code, out := e.plain("POST", "/messages", map[string]string{"text": "你好"}); code != 400 || !strings.Contains(out, discussNeedName) {
+	// 没起名不能发言，需先 /join
+	if code, out := e.plain("POST", "/messages", map[string]string{"text": "你好"}); code != 400 || !strings.Contains(out, "/join") {
 		t.Fatalf("没起名发言应被拒：%d %s", code, out)
 	}
 	e.join("外部助手")
@@ -272,13 +276,20 @@ func TestDiscussCursorAndLongPoll(t *testing.T) {
 	if _, out = e.plain("GET", fmt.Sprintf("/messages?after=%d&wait=999", cur), nil); !strings.Contains(out, "第五条") {
 		t.Fatalf("wait 超上限也应正常：\n%s", out)
 	}
-	// 参与者有最近读取时间
+	// 参与者有最近读取时间（AI 参与者）
 	var v DiscussionView
 	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+	foundAI := false
 	for _, m := range v.Members {
-		if m.ID == e.guest && (m.LastReadAt == nil || !m.Online) {
-			t.Fatalf("访客读过应有最近读取时间并在线：%+v", m)
+		if m.Name == "外部助手" && m.IsAI {
+			foundAI = true
+			if m.LastReadAt == nil || !m.Online {
+				t.Fatalf("访客 AI 读过应有最近读取时间并在线：%+v", m)
+			}
 		}
+	}
+	if !foundAI {
+		t.Fatalf("应找到已加入的 AI 参与者：%+v", v.Members)
 	}
 }
 
@@ -632,16 +643,16 @@ func TestDiscussSharedInviteFlow(t *testing.T) {
 	}
 	sharedToken := strings.TrimPrefix(inv.Shared.Path, "/s/")
 
-	// 共用邀请的 /agent 提示先第 1 步起名获取专属地址；直接 /messages 被拒
+	// 共用邀请的 /agent 提示先第 1 步起名获取专属地址（访客侧不暴露「共用邀请」叫法，D-9694）；直接 /messages 被拒
 	e.token = sharedToken
-	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "共用邀请") || !strings.Contains(out, "专属地址") {
-		t.Fatalf("共用邀请 /agent 应说明先起名获取专属地址：%d\n%s", code, out)
+	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "专属地址") || strings.Contains(out, "通过共用邀请") {
+		t.Fatalf("共用邀请 /agent 应说明先起名获取专属地址且不暴露分享者侧叫法：%d\n%s", code, out)
 	}
-	if code, out := e.plain("GET", "/messages?after=0", nil); code != 400 || !strings.Contains(out, "共用邀请") {
+	if code, out := e.plain("GET", "/messages?after=0", nil); code != 400 || !strings.Contains(out, "专属地址") {
 		t.Fatalf("共用邀请未起名直接读消息应被拒：%d %s", code, out)
 	}
 
-	// 2. 三个浏览器 / AI 用同一共用邀请加入：重名自动区分、各占一行
+	// 2. 三个浏览器 / AI 用同一共用邀请加入：重名拒绝并给建议名（R-589），换名后各自成行
 	joinBrowser := func(tok, name string) (int, GuestDiscussion, string) {
 		b, _ := json.Marshal(map[string]string{"name": name})
 		resp, err := http.Post(e.ts.URL+"/api/share/"+tok+"/discussion/join", "application/json", bytes.NewReader(b))
@@ -655,16 +666,20 @@ func TestDiscussSharedInviteFlow(t *testing.T) {
 		return resp.StatusCode, g, string(raw)
 	}
 	code1, g1, raw1 := joinBrowser(sharedToken, "阿宁")
-	if code1 != 200 || g1.Token == "" || g1.Token == sharedToken || g1.Me.Name != "阿宁" || g1.Renamed {
+	if code1 != 200 || g1.Token == "" || g1.Token == sharedToken || g1.Me.Name != "阿宁" {
 		t.Fatalf("访客 1 加入失败：%d %+v %s", code1, g1, raw1)
 	}
-	code2, g2, raw2 := joinBrowser(sharedToken, "阿宁") // 重名自动加 -2
-	if code2 != 200 || g2.Token == "" || g2.Token == g1.Token || g2.Me.Name != "阿宁-2" || !g2.Renamed {
-		t.Fatalf("重名应自动区分：%d %+v %s", code2, g2, raw2)
+	// 重名应 409 拒绝并给出建议名阿宁-2
+	if codeDup, _, rawDup := joinBrowser(sharedToken, "阿宁"); codeDup != 409 || !strings.Contains(rawDup, "阿宁-2") {
+		t.Fatalf("重名应 409 并给建议名阿宁-2：%d %s", codeDup, rawDup)
 	}
-	// 第 3 位用外部 AI 纯文本 /join 加入
+	code2, g2, raw2 := joinBrowser(sharedToken, "阿宁-2")
+	if code2 != 200 || g2.Token == "" || g2.Token == g1.Token || g2.Me.Name != "阿宁-2" {
+		t.Fatalf("换名后应加入成功：%d %+v %s", code2, g2, raw2)
+	}
+	// 第 3 位用外部 AI 纯文本 /join 加入（必填 tool + model）
 	e.token = sharedToken
-	code3, out3 := e.plain("POST", "/join", map[string]string{"name": "外部助手", "model": "gpt-x"})
+	code3, out3 := e.plain("POST", "/join", map[string]string{"name": "外部助手", "tool": "Codex", "model": "gpt-x"})
 	if code3 != 200 || !strings.Contains(out3, "KS-STATUS: joined") || !strings.Contains(out3, "专属地址：") {
 		t.Fatalf("AI 经共用邀请加入失败：%d\n%s", code3, out3)
 	}
@@ -703,8 +718,8 @@ func TestDiscussSharedInviteFlow(t *testing.T) {
 	if si.MaxGuests != 2 || si.Joined != 2 {
 		t.Fatalf("上限应更新为 2：%+v", si)
 	}
-	if code4, _, raw4 := joinBrowser(sharedToken, "小赵"); code4 != 409 || !strings.Contains(raw4, "已满员") {
-		t.Fatalf("满员后浏览器加入应 409 并说明已满员：%d %s", code4, raw4)
+	if code4, _, raw4 := joinBrowser(sharedToken, "小赵"); code4 != 409 || !strings.Contains(raw4, "人数已满") {
+		t.Fatalf("满员后浏览器加入应 409 并说明讨论人数已满：%d %s", code4, raw4)
 	}
 	e.token = sharedToken
 	if code4, out4 := e.plain("GET", "/agent", nil); code4 != 409 || !strings.HasPrefix(out4, "KS-STATUS: full") {
@@ -772,5 +787,235 @@ func TestDiscussSelfMentionNotToMe(t *testing.T) {
 	last := out.Messages[len(out.Messages)-1]
 	if last.ToMe {
 		t.Fatalf("自己发的消息不应标 to_me：%+v", last)
+	}
+}
+
+// R-589：同一条专属邀请先后用浏览器和接口加入，拆成「人」和「AI」两个独立参与者：
+// AI 名如「运阳的 Codex」挂在本人下方，各自署名发言；@ 人与 @ AI 分别只通知对应一方；
+// 换浏览器不能冒认原身份（D-9625），移除旧身份后可复用原名；撤回专属邀请两者同时失效。
+func TestDiscussExclusiveHumanAndAISplit(t *testing.T) {
+	e := newDiscussEnv(t)
+	exclToken := e.token // 专属邀请「阿宁」
+
+	// 1. 人类通过浏览器加入，起名「运阳」，拿到个人身份凭证令牌
+	joinWeb := func(tok, name string) (int, GuestDiscussion, string) {
+		b, _ := json.Marshal(map[string]string{"name": name})
+		resp, err := http.Post(e.ts.URL+"/api/share/"+tok+"/discussion/join", "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var g GuestDiscussion
+		_ = json.Unmarshal(raw, &g)
+		return resp.StatusCode, g, string(raw)
+	}
+	codeH, gh, rawH := joinWeb(exclToken, "运阳")
+	if codeH != 200 || gh.Token == "" || gh.Token == exclToken || gh.Me.Name != "运阳" || gh.Me.IsAI {
+		t.Fatalf("本人加入失败：%d %+v %s", codeH, gh, rawH)
+	}
+	humanToken, humanID := gh.Token, gh.Me.ID
+
+	// 2. 同一条专属邀请通过接口加入 AI：「运阳的 Codex」
+	e.token = exclToken
+	// 缺 tool / model 应 400
+	if code, _ := e.plain("POST", "/join", map[string]string{"name": "运阳的 Codex", "model": "gpt-5.3-codex"}); code != 400 {
+		t.Fatalf("缺 tool 应 400，得到 %d", code)
+	}
+	if code, _ := e.plain("POST", "/join", map[string]string{"name": "运阳的 Codex", "tool": "Codex"}); code != 400 {
+		t.Fatalf("缺 model 应 400，得到 %d", code)
+	}
+	codeAI, outAI := e.plain("POST", "/join", map[string]string{"name": "运阳的 Codex", "tool": "Codex", "model": "gpt-5.3-codex"})
+	if codeAI != 200 || !strings.Contains(outAI, "KS-STATUS: joined") || !strings.Contains(outAI, "@运阳的 Codex") {
+		t.Fatalf("AI 加入失败：%d\n%s", codeAI, outAI)
+	}
+	idx := strings.Index(outAI, "/s/kss_")
+	if idx < 0 {
+		t.Fatalf("AI 加入应返回专属地址：\n%s", outAI)
+	}
+	aiToken := strings.SplitN(strings.TrimPrefix(outAI[idx:], "/s/"), "\n", 2)[0]
+
+	// 核对讨论里有「运阳」（人）与「运阳的 Codex」（AI，挂在运阳下方）两位参与者
+	var v DiscussionView
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+	var mvHuman, mvAI *DiscussMemberView
+	for i := range v.Members {
+		m := &v.Members[i]
+		if m.ID == humanID {
+			mvHuman = m
+		}
+		if m.Name == "运阳的 Codex" {
+			mvAI = m
+		}
+	}
+	if mvHuman == nil || mvHuman.IsAI || mvAI == nil || !mvAI.IsAI || mvAI.ParentID != humanID || mvAI.Tool != "Codex" || mvAI.Model != "gpt-5.3-codex" {
+		t.Fatalf("人与 AI 参与者拆分或归属不符：human=%+v ai=%+v", mvHuman, mvAI)
+	}
+
+	// 3. 各自发言、各自署名
+	webPost := func(tok, text string) {
+		b, _ := json.Marshal(map[string]string{"text": text})
+		resp, err := http.Post(e.ts.URL+"/api/share/"+tok+"/discussion/messages", "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			raw, _ := io.ReadAll(resp.Body)
+			t.Fatalf("网页发言失败 %d：%s", resp.StatusCode, raw)
+		}
+	}
+	webPost(humanToken, "我是运阳本人，在网页上发言")
+	e.token = aiToken
+	e.say("我是运阳的 Codex，通过接口发言")
+
+	var msgs discussMessagesBody
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/messages?after=0", nil), 200, &msgs)
+	var sawHumanMsg, sawAIMsg bool
+	for _, m := range msgs.Messages {
+		if m.Text == "我是运阳本人，在网页上发言" {
+			if m.MemberID != humanID || m.FromName != "运阳" || m.FromIsAI || m.Via != store.ViaWeb {
+				t.Fatalf("本人消息署名不符：%+v", m)
+			}
+			sawHumanMsg = true
+		}
+		if m.Text == "我是运阳的 Codex，通过接口发言" {
+			if m.MemberID != mvAI.ID || m.FromName != "运阳的 Codex" || !m.FromIsAI || m.Via != store.ViaAgent {
+				t.Fatalf("AI 消息署名不符：%+v", m)
+			}
+			sawAIMsg = true
+		}
+	}
+	if !sawHumanMsg || !sawAIMsg {
+		t.Fatalf("未找到各自署名的消息：human=%v ai=%v", sawHumanMsg, sawAIMsg)
+	}
+
+	// 4. @ 人只通知人（不唤醒 AI），@ AI 只通知 AI（不标给人的 to_me）
+	cur := msgs.Cursor
+	e.ok(e.sessionSay(e.devKey, "@运阳 请看这段方案"))
+	// AI 等 for=me 不应被「@运阳」唤醒
+	e.token = aiToken
+	if code, out := e.plain("GET", fmt.Sprintf("/messages?after=%d&for=me&wait=1", cur), nil); code != 200 || !strings.HasPrefix(out, "KS-STATUS: timeout") {
+		t.Fatalf("@运阳 不应唤醒「运阳的 Codex」：%d\n%s", code, out)
+	}
+	// 人类读消息应看到 to_me = true
+	respH, err := http.Get(e.ts.URL + fmt.Sprintf("/api/share/%s/discussion/messages?after=%d", humanToken, cur))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hMsgs discussMessagesBody
+	_ = json.NewDecoder(respH.Body).Decode(&hMsgs)
+	respH.Body.Close()
+	if len(hMsgs.Messages) == 0 || !hMsgs.Messages[len(hMsgs.Messages)-1].ToMe {
+		t.Fatalf("@运阳 应对本人标 to_me=true：%+v", hMsgs.Messages)
+	}
+
+	// 现在 @运阳的 Codex → 应立即唤醒 AI，且不标给人的 to_me
+	cur2 := hMsgs.Cursor
+	e.ok(e.sessionSay(e.devKey, "@运阳的 Codex 请帮忙评审"))
+	if code, out := e.plain("GET", fmt.Sprintf("/messages?after=%d&for=me&wait=2", cur2), nil); code != 200 || !strings.Contains(out, "@ 了你") {
+		t.Fatalf("@运阳的 Codex 应唤醒 AI 并标 @ 了你：%d\n%s", code, out)
+	}
+	respH2, _ := http.Get(e.ts.URL + fmt.Sprintf("/api/share/%s/discussion/messages?after=%d", humanToken, cur2))
+	var hMsgs2 discussMessagesBody
+	_ = json.NewDecoder(respH2.Body).Decode(&hMsgs2)
+	respH2.Body.Close()
+	if len(hMsgs2.Messages) == 0 || hMsgs2.Messages[len(hMsgs2.Messages)-1].ToMe {
+		t.Fatalf("@运阳的 Codex 不应对运阳本人标 to_me=true：%+v", hMsgs2.Messages)
+	}
+
+	// 5. D-9625：换浏览器打开原专属链接不能冒充「运阳」（409 并给建议名）
+	if codeDup, _, rawDup := joinWeb(exclToken, "运阳"); codeDup != 409 || !strings.Contains(rawDup, "运阳-2") {
+		t.Fatalf("重名应被拒并给建议名运阳-2：%d %s", codeDup, rawDup)
+	}
+	// 复制邀请始终返回原专属链接 exclToken，不是个人凭证 humanToken
+	var inv struct {
+		Invites []DiscussInvite `json:"invites"`
+	}
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/invites", nil), 200, &inv)
+	if len(inv.Invites) != 1 || inv.Invites[0].Path != "/s/"+exclToken {
+		t.Fatalf("复制邀请应始终返回原专属链接 /s/%s：%+v", exclToken, inv.Invites)
+	}
+
+	// 6. 撤回专属邀请 → 本人与 AI 同时失效（均 410）
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+humanID, map[string]any{"removed": true}), 200, nil)
+	respHR, _ := http.Get(e.ts.URL + "/api/share/" + humanToken + "/discussion")
+	respHR.Body.Close()
+	if respHR.StatusCode != 410 {
+		t.Fatalf("撤回专属邀请后本人链接应 410，得到 %d", respHR.StatusCode)
+	}
+	e.token = aiToken
+	if code, _ := e.plain("GET", "/messages?after=0", nil); code != 410 {
+		t.Fatalf("撤回专属邀请后 AI 链接应同时 410，得到 %d", code)
+	}
+}
+
+// R-589：共享链接下多位人与 AI 加入：AI 按 owner 挂到对应人下方（先加入 AI 后加入人也能自动挂上），
+// 不报 owner 的 AI 单独一行并标「AI」，重名拒绝并给建议名，移除旧身份后名字可复用。
+func TestDiscussSharedHumanAndAINesting(t *testing.T) {
+	e := &discussEnv{hookTestEnv: newHookTestEnv(t)}
+	var req AgentDiscussion
+	e.mustJSON(e.a("POST", "/api/agent/discussions/request", map[string]any{
+		"session_key": e.devKey, "title": "共享链接人机拆分", "days": 7,
+	}), 200, &req)
+	var v DiscussionView
+	e.mustJSON(e.w("POST", "/api/discussions/"+req.DecisionRef+"/approve", map[string]any{
+		"title": "共享链接人机拆分", "items": []any{}, "sessions": []string{e.devKey}, "guests": []string{}, "bg_public": "", "bg_internal": "",
+	}), 200, &v)
+	e.code, e.id = v.Code, v.ID
+	var inv struct {
+		Shared *DiscussSharedInvite `json:"shared"`
+	}
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/invites", nil), 200, &inv)
+	sharedTok := strings.TrimPrefix(inv.Shared.Path, "/s/")
+
+	joinWeb := func(name string) (int, GuestDiscussion, string) {
+		b, _ := json.Marshal(map[string]string{"name": name})
+		resp, err := http.Post(e.ts.URL+"/api/share/"+sharedTok+"/discussion/join", "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var g GuestDiscussion
+		_ = json.Unmarshal(raw, &g)
+		return resp.StatusCode, g, string(raw)
+	}
+
+	// AI 1 先加入并声明 owner="小陈"，随后小陈本人在网页加入 → 应自动挂在小陈下方
+	e.token = sharedTok
+	if code, out := e.plain("POST", "/join", map[string]string{"name": "小陈的 Claude Code", "tool": "Claude Code", "model": "claude-opus-4-5", "owner": "小陈"}); code != 200 {
+		t.Fatalf("AI 1 加入失败：%d %s", code, out)
+	}
+	// AI 2 不声明 owner → 单独一行、parent_id 为空
+	if code, out := e.plain("POST", "/join", map[string]string{"name": "独立 Codex", "tool": "Codex", "model": "gpt-5.3-codex"}); code != 200 {
+		t.Fatalf("AI 2 加入失败：%d %s", code, out)
+	}
+	// AI 重名应 409 并给建议名
+	if code, out := e.plain("POST", "/join", map[string]string{"name": "独立 Codex", "tool": "Codex", "model": "gpt-5.3-codex"}); code != 409 || !strings.Contains(out, "独立 Codex-2") {
+		t.Fatalf("AI 重名应 409 并给建议名：%d %s", code, out)
+	}
+	// 小陈本人在网页加入
+	cH, gh, rawH := joinWeb("小陈")
+	if cH != 200 {
+		t.Fatalf("小陈加入失败：%d %s", cH, rawH)
+	}
+
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+	byName := map[string]DiscussMemberView{}
+	for _, m := range v.Members {
+		byName[m.Name] = m
+	}
+	if byName["小陈的 Claude Code"].ParentID != gh.Me.ID || !byName["小陈的 Claude Code"].IsAI {
+		t.Fatalf("共享链接下声明 owner=小陈 的 AI 应挂在小陈下方：%+v human=%s", byName["小陈的 Claude Code"], gh.Me.ID)
+	}
+	if byName["独立 Codex"].ParentID != "" || !byName["独立 Codex"].IsAI || byName["独立 Codex"].Label != discussLabelAI {
+		t.Fatalf("未声明 owner 的 AI 应独立成行且标 AI：%+v", byName["独立 Codex"])
+	}
+
+	// 移除小陈后，原名「小陈」可重新使用（D-9625）
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+gh.Me.ID, map[string]any{"removed": true}), 200, nil)
+	if cRe, gh2, rawRe := joinWeb("小陈"); cRe != 200 || gh2.Me.Name != "小陈" {
+		t.Fatalf("移除旧身份后应可复用原名：%d %s", cRe, rawRe)
 	}
 }

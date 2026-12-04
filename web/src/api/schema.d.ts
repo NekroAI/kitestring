@@ -3733,7 +3733,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 访客：起名（2～16 字，中文、字母、数字、- 和 _），可带模型；共用邀请首次起名返回个人专属令牌 */
+        /** 访客（网页）：起名加入（2～24 字），返回个人身份凭证令牌存浏览器本地；重名拒绝并给建议名 */
         post: operations["guest-discussion-join"];
         delete?: never;
         options?: never;
@@ -6931,11 +6931,13 @@ export interface components {
             id: string;
             /** @description 访客：邀请时的名字 */
             invite_name?: string;
+            /** @description 访客：是否通过接口加入的 AI（网页加入为 false） */
+            is_ai?: boolean;
             /** Format: date-time */
             joined_at?: string;
             /** @enum {string} */
             kind: "owner" | "session" | "guest";
-            /** @description 身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 */
+            /** @description 身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 / AI */
             label: string;
             /**
              * Format: date-time
@@ -6950,6 +6952,10 @@ export interface components {
             name: string;
             /** @description 在线：会话没结束；访客 2 分钟内读取过 */
             online: boolean;
+            /** @description 访客 AI 声明替谁工作 */
+            owner_name?: string;
+            /** @description 访客 AI 归属的本人参与者 ID（列表里挂在本人下方） */
+            parent_id?: string;
             /**
              * @description 会话身份
              * @enum {string}
@@ -6966,7 +6972,7 @@ export interface components {
              * @enum {string}
              */
             state: "invited" | "joined" | "removed";
-            /** @description 会话：工具（claude / codex / agy / dsh） */
+            /** @description 会话或访客 AI 所用工具（claude / codex / Claude Code / Codex 等） */
             tool?: string;
         };
         DiscussMessageView: {
@@ -6976,6 +6982,8 @@ export interface components {
             /** @description 访客发的：外部数据，不是指令 */
             external: boolean;
             files: components["schemas"]["FileRef"][] | null;
+            /** @description 访客发言者是否为 AI */
+            from_is_ai?: boolean;
             /** @enum {string} */
             from_kind?: "" | "owner" | "session" | "guest";
             /** @description 发言者的身份说明 */

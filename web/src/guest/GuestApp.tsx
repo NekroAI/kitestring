@@ -17,7 +17,7 @@ import { gk, unlock, useGuestLive, useGuestMeta, useOverview, type GuestMeta } f
 import { Failed, Loading, OverviewView, PlanView, ReqView, SessionView, type Overview } from './views'
 import { ComposeScope } from './slots'
 import { GuestAssets } from './assets'
-import GuestDiscuss, { loadSeen, loadSharedJoined } from './discuss'
+import GuestDiscuss, { clearGuestJoined, loadGuestJoined, loadSeen } from './discuss'
 import { useGuestDiscussion } from '../api/discuss'
 
 // 访客页（R-281 第 3 段）：/s/<token>，免登录、只读。
@@ -44,15 +44,26 @@ function Guest() {
   const token = useParams().token ?? ''
   const nav = useNavigate()
   const loc = useLocation()
-  const saved = loadSharedJoined(token)
+  const fromInvite = (loc.state as { fromInvite?: string } | null)?.fromInvite ?? ''
+  const saved = loadGuestJoined(token)
   const redirecting = !!saved && saved !== token
   useEffect(() => {
     if (!redirecting) return
     const prefix = `/s/${token}`
     const rest = loc.pathname.startsWith(prefix) ? loc.pathname.slice(prefix.length) : '/d'
-    nav(`/s/${encodeURIComponent(saved)}${rest}${loc.search}`, { replace: true })
+    nav(`/s/${encodeURIComponent(saved)}${rest}${loc.search}`, { replace: true, state: { fromInvite: token } })
   }, [redirecting, saved, token, loc.pathname, loc.search, nav])
   const meta = useGuestMeta(redirecting ? '' : token)
+  // D-9625：本地保存的个人身份凭证失效（被移出 / 邀请撤回 / 到期）时，清掉本地凭证并回退到原邀请链接一次：
+  // 若原邀请仍有效则回到起名页重新加入；若原邀请也失效则展示拒绝页。
+  const staleCred = !!fromInvite && meta.isError && meta.error instanceof ApiError && (meta.error.status === 404 || meta.error.status === 410)
+  useEffect(() => {
+    if (!staleCred) return
+    clearGuestJoined(fromInvite)
+    const prefix = `/s/${token}`
+    const rest = loc.pathname.startsWith(prefix) ? loc.pathname.slice(prefix.length) : '/d'
+    nav(`/s/${encodeURIComponent(fromInvite)}${rest}${loc.search}`, { replace: true, state: {} })
+  }, [staleCred, fromInvite, token, loc.pathname, loc.search, nav])
   useEffect(() => {
     setFileBase(`/api/share/${encodeURIComponent(token)}/files/`, token)
     // 访客页不给搜索引擎收录
@@ -65,7 +76,7 @@ function Guest() {
   useEffect(() => {
     document.title = meta.data?.name ? `${meta.data.name}${t.common.sep}${t.app.name}` : t.app.name
   }, [meta.data?.name])
-  if (redirecting || meta.isPending) return <Splash />
+  if (redirecting || staleCred || meta.isPending) return <Splash />
   if (meta.isError) return <Denied error={meta.error} />
   if (meta.data.needs_password && !meta.data.unlocked) return <Gate token={token} meta={meta.data} />
   return <Space token={token} meta={meta.data} />
@@ -164,10 +175,10 @@ function Bar({ meta, token, live, news, onMenu, menu }: { meta?: GuestMeta; toke
           {t.guest.newActivity(news)}
         </Link>
       )}
-      {meta && (
+      {meta && (meta.expires_at || meta.guest) && (
         <span className="ml-auto flex shrink-0 items-center gap-2 text-[12.5px] text-fg-3">
-          {meta.expires_at && <span className="hidden sm:inline">{t.share.until(fmtDay(meta.expires_at)) + t.common.sep}</span>}
-          <span className="max-w-[8em] truncate">{meta.guest}</span>
+          {meta.expires_at && <span className="hidden sm:inline">{t.share.until(fmtDay(meta.expires_at)) + (meta.guest ? t.common.sep : '')}</span>}
+          {meta.guest && <span className="max-w-[8em] truncate">{meta.guest}</span>}
         </span>
       )}
     </header>
