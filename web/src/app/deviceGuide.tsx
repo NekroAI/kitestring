@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { t } from '../i18n'
 import { useDevices } from '../api/queries'
 import { copyText, cx } from '../lib/util'
-import { DOCS_URL, DSH_VERSION, LINGER_CMD, NOHUP_CMD, STATUS_CMD, defaultPlatform, dshCmd, dshSupported, installCmd, isLoopback, logHint, loginCmd, toolsCmd, type Platform, type Tool } from '../lib/deviceGuide'
+import { DEFAULT_TOOLS, DOCS_URL, DSH_VERSION, LINGER_CMD, NOHUP_CMD, STATUS_CMD, defaultPlatform, dshCmd, dshSupported, installCmd, isLoopback, logHint, loginCmd, toolsCmd, type Platform, type Tool } from '../lib/deviceGuide'
 import { Button, Segmented, Tip } from '../ui/base'
 import { Modal } from '../ui/overlay'
 
@@ -57,7 +57,7 @@ const toolLabel: Record<Tool, string> = { claude: 'Claude Code', codex: 'Codex',
 export function DeviceGuide({ open, deviceId, name, token, onClose }: { open: boolean; deviceId: string; name: string; token: string | null; onClose: () => void }) {
   const G = t.settings.devices.g
   const [platform, setPlatform] = useState<Platform>(() => defaultPlatform(navigator.userAgent))
-  const [tools, setTools] = useState<Tool[]>(['claude', 'codex'])
+  const [tools, setTools] = useState<Tool[]>(() => [...DEFAULT_TOOLS])
   const dev = useDevices().data?.find((d) => d.id === deviceId)
   const hub = window.location.origin
   const loop = isLoopback(window.location.hostname) ? window.location.hostname : ''
@@ -100,7 +100,7 @@ export function DeviceGuide({ open, deviceId, name, token, onClose }: { open: bo
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[13px] text-fg-3">{G.tools}</span>
-          {(['claude', 'codex', 'agy', 'dsh'] as Tool[]).filter((x) => x !== 'dsh' || dshSupported(platform)).map((x) => {
+          {DEFAULT_TOOLS.filter((x) => x !== 'dsh' || dshSupported(platform)).map((x) => {
             const on = tools.includes(x)
             return (
               <button

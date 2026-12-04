@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { defaultPlatform, dshCmd, installCmd, isLoopback, loginCmd, toolsCmd, TOKEN_PLACEHOLDER } from './deviceGuide.ts'
+import { DEFAULT_TOOLS, defaultPlatform, dshCmd, dshSupported, installCmd, isLoopback, loginCmd, toolsCmd, TOKEN_PLACEHOLDER } from './deviceGuide.ts'
 
 test('macOS 与 Linux 安装命令为单行，装完后当前终端立即可用 ks', () => {
   const want = 'curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"'
@@ -13,6 +13,20 @@ test('macOS 与 Linux 安装命令为单行，装完后当前终端立即可用 
 test('登录命令带完整令牌；重开指引没有令牌时写占位', () => {
   assert.equal(loginCmd('https://ks.example.com', 'kst_abc'), 'ks login --hub https://ks.example.com --token kst_abc')
   assert.equal(loginCmd('https://ks.example.com', null), `ks login --hub https://ks.example.com --token ${TOKEN_PLACEHOLDER}`)
+})
+
+test('默认全选全部四个 Harness，手动取消后命令里去掉它（R-552）', () => {
+  assert.deepEqual(DEFAULT_TOOLS, ['claude', 'codex', 'agy', 'dsh'])
+  assert.equal(toolsCmd(DEFAULT_TOOLS), 'ks install')
+  // macOS / Linux 支持 DSH，Windows 自动过滤 DSH 但其余三个照旧全选
+  assert.equal(dshSupported('mac') && DEFAULT_TOOLS.includes('dsh'), true)
+  assert.equal(dshSupported('linux') && DEFAULT_TOOLS.includes('dsh'), true)
+  assert.equal(dshSupported('windows') && DEFAULT_TOOLS.includes('dsh'), false)
+  // 手动取消任一 Harness
+  assert.equal(toolsCmd(DEFAULT_TOOLS.filter((t) => t !== 'agy')), 'ks install claude codex daemon')
+  assert.equal(toolsCmd(DEFAULT_TOOLS.filter((t) => t !== 'codex')), 'ks install claude agy daemon')
+  assert.equal(toolsCmd(DEFAULT_TOOLS.filter((t) => t !== 'claude')), 'ks install codex agy daemon')
+  assert.equal(toolsCmd(DEFAULT_TOOLS.filter((t) => t !== 'dsh')), 'ks install')
 })
 
 test('ks install 全选时用默认命令，部分勾选时只装对应目标加 daemon，DSH 不影响它', () => {

@@ -3,6 +3,8 @@
 
 export type Platform = 'mac' | 'linux' | 'windows'
 export type Tool = 'claude' | 'codex' | 'agy' | 'dsh'
+// 打开接入指引默认全选所有 Harness，用户手动取消才不装（R-552）；当前平台不支持的（如 Windows 上的 DSH）由 dshSupported 过滤。
+export const DEFAULT_TOOLS: readonly Tool[] = ['claude', 'codex', 'agy', 'dsh']
 
 export const INSTALL_URL = 'https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh'
 export const INSTALL_PS_URL = 'https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.ps1'
