@@ -3102,6 +3102,8 @@ export const zh = {
       prompts: '身份提示词',
       ai: '智能',
       appearance: '外观',
+      access: '访问地址',
+      storage: '存储',
       account: '账户',
       about: '关于',
     } as Record<string, string>,
@@ -3338,22 +3340,6 @@ export const zh = {
         weekNote: '本日从今天 0 点起，本周从周一 0 点起。',
       },
       privacy: '开启进展摘要、标题或回复要点后，每轮最后一条回复（截断到 1500 字）会发送到 Hub。',
-    },
-
-    // 模型价格（R-206 / R-422）
-    prices: {
-      title: '模型定价',
-      hint: '模型单价自动同步与手动覆盖已统一收纳在「用量」页的「模型定价」抽屉中，保存后工作台泳道与用量看板同步生效。',
-      openUsage: '模型定价',
-      summary: (synced: number, manual: number, unpriced: number) => `已同步 ${synced} · 手动 ${manual} · 未定价 ${unpriced}`,
-      unit: '每百万 token 的价格',
-      currency: '货币符号',
-      model: '模型',
-      cols: { in: '输入', out: '输出', cw: '写缓存', cr: '读缓存' },
-      incomplete: '价格未填全，不显示金额',
-      add: '添加模型',
-      addPlaceholder: '模型名，如 claude-opus-5-5',
-      empty: '暂无有用量记录的模型。会话运行后，用到的模型会显示在这里。',
     },
 
     harness: {

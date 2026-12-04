@@ -1,10 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpCircle, Bell, BellRing, CheckCircle2, ChevronDown, ChevronRight, Cpu, ExternalLink, FileText, FolderGit2, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
+import { ArrowUpCircle, Bell, BellRing, CheckCircle2, ChevronDown, Cpu, ExternalLink, FileText, FolderGit2, Globe, HardDrive, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
-import { qk, useDevices, useProjects, usePush, useSettings, useTokenPrices } from '../api/queries'
+import { qk, useDevices, useProjects, usePush, useSettings } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelConfiguredBase, useAccel } from '../lib/accel'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
@@ -22,9 +21,8 @@ import { DeviceGuide } from '../app/deviceGuide'
 import { HarnessSettings } from '../app/HarnessSettings'
 import { canMaskText, secretInputProps } from '../lib/secrets'
 import { fmtSize } from '../lib/files'
-import { useScopedTo } from '../app/scope'
 
-type Tab = 'devices' | 'harness' | 'notify' | 'prompts' | 'ai' | 'appearance' | 'account'
+type Tab = 'devices' | 'harness' | 'notify' | 'prompts' | 'ai' | 'appearance' | 'access' | 'storage' | 'account'
 const tabs: { id: Tab; icon: LucideIcon }[] = [
   { id: 'devices', icon: Monitor },
   { id: 'harness', icon: Cpu },
@@ -32,6 +30,8 @@ const tabs: { id: Tab; icon: LucideIcon }[] = [
   { id: 'prompts', icon: ScrollText },
   { id: 'ai', icon: Sparkles },
   { id: 'appearance', icon: Palette },
+  { id: 'access', icon: Globe },
+  { id: 'storage', icon: HardDrive },
   { id: 'account', icon: User },
 ]
 
@@ -693,41 +693,7 @@ function Appearance() {
       </div>
       <RoleNamesGroup />
       <AnnotateGroup />
-      <TokenPricesGroup />
     </>
-  )
-}
-
-// 模型价格（R-206，选填）：默认不填、不显示金额。每个模型四项（每百万 token）都填了，泳道标签和悬停里才附金额；
-// 没填全的这一行写明不显示金额，不替用户猜缺的项。模型列表 = 近 30 天用到的 + 已经填过的 + 手动添加的。
-function TokenPricesGroup() {
-  const scopedTo = useScopedTo()
-  const q = useTokenPrices()
-  const L = t.settings.prices
-  const resolved = q.data?.resolved ?? []
-  const synced = resolved.filter((r) => r.source === 'synced').length
-  const manual = resolved.filter((r) => r.source === 'manual').length
-  const unpriced = resolved.filter((r) => r.source === 'unpriced').length
-  return (
-    <Group title={L.title} hint={L.hint}>
-      <Card className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5" data-token-prices>
-        <div className="min-w-0 space-y-1">
-          <div className="text-sm font-medium text-fg">{L.unit}</div>
-          {q.isPending ? (
-            <Skeleton className="h-4 w-40" />
-          ) : (
-            <div className="text-xs text-fg-3 tabular">{L.summary(synced, manual, unpriced)}</div>
-          )}
-        </div>
-        <Link
-          to={scopedTo('usage', 'pricing=1')}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-sm font-medium text-fg shadow-xs transition-colors hover:border-line-strong hover:bg-hover"
-        >
-          <span>{L.openUsage}</span>
-          <ChevronRight className="size-4 text-fg-3" />
-        </Link>
-      </Card>
-    </Group>
   )
 }
 
@@ -1112,27 +1078,15 @@ function AccelUrl() {
   )
 }
 
-function Account({ version }: { version: string }) {
+// 访问地址（R-544 / D-8710，原在「账户」）：对外地址与加速地址
+function Access() {
   const q = useSettings()
   const save = useSaveSettings()
-  const { logout } = useActions()
   const [url, setUrl] = useState('')
-  const [pw, setPw] = useState({ old: '', next: '' })
   const [busy, wrap] = useBusy()
-  const [busy2, wrap2] = useBusy()
   useEffect(() => {
     if (q.data) setUrl(q.data.public_url)
   }, [q.data])
-  const changePw = () =>
-    wrap2(async () => {
-      try {
-        await unwrap(api.POST('/api/password', { body: { old: pw.old, new: pw.next } }))
-        setPw({ old: '', next: '' })
-        toast.success(t.settings.account.passwordChanged)
-      } catch (e) {
-        toast.error(errMsg(e, t.fail.save))
-      }
-    })
   return (
     <div className="max-w-xl space-y-6">
       <Card className="p-4 sm:p-5">
@@ -1146,11 +1100,37 @@ function Account({ version }: { version: string }) {
         </Field>
         <AccelUrl />
       </Card>
+    </div>
+  )
+}
+
+// 存储（R-544 / D-8710，原在「账户」）：存储位置与用量、上传上限
+function StorageTab() {
+  return (
+    <div className="max-w-xl space-y-6">
       <Storage />
       <UploadLimits />
-      <DevRequestLimit />
-      <CompactLimit />
-      <Passkeys />
+    </div>
+  )
+}
+
+// 账户（R-544 / D-8710）：只放密码、通行密钥、退出登录；版本号挪到「关于」
+function Account() {
+  const { logout } = useActions()
+  const [pw, setPw] = useState({ old: '', next: '' })
+  const [busy2, wrap2] = useBusy()
+  const changePw = () =>
+    wrap2(async () => {
+      try {
+        await unwrap(api.POST('/api/password', { body: { old: pw.old, new: pw.next } }))
+        setPw({ old: '', next: '' })
+        toast.success(t.settings.account.passwordChanged)
+      } catch (e) {
+        toast.error(errMsg(e, t.fail.save))
+      }
+    })
+  return (
+    <div className="max-w-xl space-y-6">
       <Card className="space-y-4 p-4 sm:p-5">
         <div className="text-sm font-semibold text-fg">{t.settings.account.password}</div>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -1167,8 +1147,8 @@ function Account({ version }: { version: string }) {
           </Button>
         </div>
       </Card>
-      <div className="flex items-center justify-between">
-        <span className="text-xs text-fg-3">{t.settings.account.version(version)}</span>
+      <Passkeys />
+      <div className="flex justify-end">
         <Button variant="danger" icon={<LogOut className="size-4" />} onClick={() => void logout()}>
           {t.settings.account.logout}
         </Button>
@@ -1334,12 +1314,20 @@ export default function SettingsPage({ version }: { version: string }) {
   const saveSettings = useSaveSettings()
   const body: Record<Tab, ReactNode> = {
     devices: <Devices />,
-    harness: <HarnessSettings saveSettings={saveSettings} />,
+    harness: (
+      <div className="space-y-4">
+        <HarnessSettings saveSettings={saveSettings} />
+        <DevRequestLimit />
+        <CompactLimit />
+      </div>
+    ),
     notify: <Notify />,
     prompts: <RolePrompts />,
     ai: <AI />,
     appearance: <Appearance />,
-    account: <Account version={version} />,
+    access: <Access />,
+    storage: <StorageTab />,
+    account: <Account />,
   }
   const cats: SettingsCat[] = [
     ...tabs.map((x) => ({ id: x.id, label: t.settings.sections[x.id], icon: x.icon, body: body[x.id] })),
