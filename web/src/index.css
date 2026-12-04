@@ -235,6 +235,25 @@ html[data-keyboard] [data-kb='top'] {
   top: calc(var(--viewport-top, 0px) + max(0.75rem, var(--safe-t)));
   max-height: calc(var(--viewport-height, 100dvh) - max(0.75rem, var(--safe-t)) - 0.75rem);
 }
+/*
+ * 键盘上方不露底（R-539，lib/keyboard.ts 的 data-kb-cover）：在全屏页里打字时，背后不含这一层的 body 子树藏起，
+ * html / body 换成这一层的底色。iOS 输入辅助条与全屏页下沿之间、辅助条两侧圆角和半透明处、visual viewport 平移时晚一帧的上沿，
+ * 原来透出背后的列表，现在只透出同色的底。visibility 不改排版，收起键盘后列表原样、滚动位置不变。
+ */
+html[data-kb-cover],
+html[data-kb-cover] body {
+  background-color: var(--kb-under, var(--surface));
+}
+html[data-kb-cover] body::before {
+  display: none;
+}
+html[data-kb-cover] body > :not([data-kb-active]):not(:has([data-kb-active])) {
+  visibility: hidden;
+}
+/* 键盘弹着时弹层里的多行输入框滚到头不再带着外面滚（R-539）：只滚输入区或上层页面 */
+html[data-keyboard] :is([role='dialog'], [data-kb]) textarea {
+  overscroll-behavior: contain;
+}
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-1: 0ms;

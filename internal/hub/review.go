@@ -287,15 +287,47 @@ func (h *Hub) assignQuiet(ctx context.Context, ref, sessionKey, comment, by stri
 	return d, nil
 }
 
+// moveToSessionProject 把需求移到会话所在的项目（R-539）：会话没有项目或已经同项目时什么都不做。
+// 订阅者照常收到一条「移到项目」的告知。
+func (h *Hub) moveToSessionProject(ctx context.Context, ref, sessionKey string) error {
+	r, err := h.store.GetRequirement(ctx, ref)
+	if err != nil {
+		return apiErr(err)
+	}
+	x, err := h.store.GetSession(ctx, sessionKey)
+	if err != nil {
+		return apiErr(err)
+	}
+	if x.ProjectID == "" || x.ProjectID == r.ProjectID {
+		return nil
+	}
+	moved, err := h.store.MoveRequirement(ctx, r.ID, x.ProjectID)
+	if err != nil {
+		return apiErr(err)
+	}
+	name := x.ProjectName
+	if p, err := h.store.GetProject(ctx, x.ProjectID); err == nil && p.Name != "" {
+		name = p.Name
+	}
+	h.reqEvent(ctx, moved, evDetail, "", "移到项目「"+name+"」")
+	return nil
+}
+
 func (h *Hub) registerReview(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "assign-requirement", Method: http.MethodPost, Path: "/api/requirements/{ref}/assign", Tags: []string{"requirements"}, Summary: "把需求交给某个会话（关联、放到待开始并送达；Agent 开始做时才进入进行中）"},
 		func(ctx context.Context, in *struct {
 			Ref  string `path:"ref"`
 			Body struct {
-				SessionKey string `json:"session_key" minLength:"1"`
-				Comment    string `json:"comment,omitempty"`
+				SessionKey  string `json:"session_key" minLength:"1"`
+				Comment     string `json:"comment,omitempty"`
+				MoveProject bool   `json:"move_project,omitempty" doc:"会话在别的项目时，先把需求移到会话所在的项目再指派（R-539，网页上确认过）"`
 			}
 		}) (*decisionOut, error) {
+			if in.Body.MoveProject {
+				if err := h.moveToSessionProject(ctx, in.Ref, in.Body.SessionKey); err != nil {
+					return nil, err
+				}
+			}
 			d, err := h.assign(ctx, in.Ref, in.Body.SessionKey, in.Body.Comment, "")
 			if err != nil {
 				return nil, err

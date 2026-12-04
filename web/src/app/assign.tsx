@@ -1,14 +1,16 @@
 import { Send, Zap } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Session } from '../api/client'
-import { usePlans, useSessions, useSettings } from '../api/queries'
+import { useState } from 'react'
+import { usePlans, useProjects, useSessions, useSettings } from '../api/queries'
 import { t } from '../i18n'
 import { RoleTag, StatusDot, displayState, presence } from '../ui/marks'
-import { Menu, type MenuItem } from '../ui/overlay'
+import { Menu, useConfirm, type MenuItem } from '../ui/overlay'
 import { Button, Tip } from '../ui/base'
 import { cx, wan } from '../lib/util'
 import { ctxLevel, DEFAULT_COMPACT, DEFAULT_WINDOW, type CtxLevel } from '../lib/ctx'
 import type { CtxItem } from '../ui/contextMenu'
+import { assignOrder, crossProject as crossProjectOf, readyOrder, sameProject, type AssignKey } from '../lib/assignOrder'
 import { useActions } from './actions'
 import { sessionTitle } from './SessionCard'
 
@@ -73,36 +75,40 @@ export function targetGroup(s: Session): TargetGroup {
   return 'later'
 }
 
-export function assignCandidates(sessions: Session[], projectId?: string | null): Session[] {
-  const order: Record<TargetGroup, number> = { now: 0, later: 1, stale: 2 }
-  return sessions
-    .filter((s) => s.state !== 'ended' && s.state !== 'lost')
-    .sort(
-      (a, b) =>
-        order[targetGroup(a)] - order[targetGroup(b)] ||
-        Number((b.project_id ?? '') === (projectId ?? '')) - Number((a.project_id ?? '') === (projectId ?? '')) ||
-        heavy(a) - heavy(b) || // 同等条件下先推荐上下文轻的会话
+// 顺序见 lib/assignOrder（R-539）：本项目在前；在线的主助理、主调度排前；已归档的靠后
+const live = (s: Session) => s.state !== 'ended' && s.state !== 'lost'
+const keyOf = (s: Session): AssignKey => ({ project_id: s.project_id, role: s.role, group: targetGroup(s), heavy: heavy(s), last_active_at: s.last_active_at })
 
-        b.last_active_at.localeCompare(a.last_active_at),
-    )
+export function assignCandidates(sessions: Session[], projectId?: string | null): Session[] {
+  return sessions.filter(live).sort((a, b) => assignOrder(keyOf(a), keyOf(b), projectId))
 }
 
 // defaultTarget：新建需求时默认交给谁——同项目里待命的会话，其次一小时内活跃过的；收起的不算。
+// 按能不能马上接手挑（readyOrder），不按列表里身份的先后：主助理排在列表第一，但不该默认把活交给它。
 export function defaultTarget(sessions: Session[], projectId?: string | null): Session | undefined {
-  const same = assignCandidates(sessions, projectId).filter((s) => (s.project_id ?? '') === (projectId ?? '') && targetGroup(s) !== 'stale')
+  const same = sessions.filter((s) => live(s) && sameProject(s, projectId) && targetGroup(s) !== 'stale').sort((a, b) => readyOrder(keyOf(a), keyOf(b)))
   const light = same.filter((s) => ctxLoad(s)?.level !== 'high') // 很重的会话不默认推荐
   return light.find((s) => targetGroup(s) === 'now') ?? light.find((s) => Date.now() - Date.parse(s.last_active_at) < 3600_000)
 }
 
-// targetItems：按分组生成菜单项（下拉菜单与右键菜单共用）。
+// crossProject：需求和会话分属两个项目时，指派前要确认把需求移过去（R-539）
+export const crossProject = (projectId: string | null | undefined, s: Session) => crossProjectOf(projectId, s.project_id)
+
+// targetItems：生成菜单项（下拉菜单与右键菜单共用）。有项目时按「本项目」「其他项目」分组（R-539），
+// 送达时机看每行的图标（闪电 = 立即开始）和右侧状态；没有项目时仍按送达时机分组。
 export function targetItems(sessions: Session[], projectId: string | null | undefined, onPick: (s: Session) => void, opts: { exclude?: string; checked?: string } = {}): MenuItem[] {
   const list = assignCandidates(sessions, projectId).filter((s) => s.key !== opts.exclude)
+  const groups = projectId
+    ? [
+        { label: t.assign.here, part: list.filter((s) => sameProject(s, projectId)).slice(0, 15) },
+        { label: t.assign.elsewhere, part: list.filter((s) => !sameProject(s, projectId)).slice(0, 15) },
+      ]
+    : (['now', 'later', 'stale'] as const).map((g) => ({ label: t.assign.group[g], part: list.filter((s) => targetGroup(s) === g).slice(0, 10) }))
   const out: MenuItem[] = []
-  for (const g of ['now', 'later', 'stale'] as const) {
-    const part = list.filter((s) => targetGroup(s) === g).slice(0, 10)
+  for (const { label, part } of groups) {
     if (!part.length) continue
     if (out.length) out.push({ type: 'separator' })
-    out.push({ type: 'label', label: t.assign.group[g] })
+    out.push({ type: 'label', label })
     for (const s of part)
       out.push({
         // 第一行只放标题；身份标和状态作为一组靠右、上下居中（R-173），标题过长只截断标题；第二行放项目 · 设备 · 上下文（R-60）
@@ -119,7 +125,7 @@ export function targetItems(sessions: Session[], projectId: string | null | unde
             <CtxMark s={s} />
           </span>
         ),
-        icon: g === 'now' ? <Zap className="text-accent" /> : <StatusDot state={displayState(s)} />,
+        icon: targetGroup(s) === 'now' ? <Zap className="text-accent" /> : <StatusDot state={displayState(s)} />,
         checked: opts.checked === s.key,
         onSelect: () => onPick(s),
       })
@@ -129,12 +135,34 @@ export function targetItems(sessions: Session[], projectId: string | null | unde
 
 export const targetLabel = (s: Session) => [sessionTitle(s), s.device_name].filter(Boolean).join(t.common.sep)
 
+// useAssign：指派。会话在别的项目时先弹确认框（R-539），确认后需求移到会话所在的项目再指派；
+// 点「重选会话」（或关掉确认框）不指派，有 reselect 时重新打开会话列表。
+// moved：新建需求时已经直接建在会话的项目里，完成提示照样说移到了哪里。
+export type AssignOpts = { projectId?: string | null; reselect?: () => void; moved?: { to: string } }
 export function useAssign() {
   const { assign, updatePlan } = useActions()
   const plans = usePlans()
-  return async (code: string, s: Session) => {
-    if (!(await assign(code, s.key))) return
-    toast.success(t.assign.done(code, sessionTitle(s), targetGroup(s)))
+  const projects = useProjects()
+  const confirm = useConfirm()
+  const nameOf = (id?: string | null) => projects.data?.projects.find((p) => p.id === id)?.name ?? ''
+  return async (code: string, s: Session, o: AssignOpts = {}) => {
+    const move = crossProject(o.projectId, s)
+    const to = s.project_name || nameOf(s.project_id)
+    if (move) {
+      const ok = await confirm({
+        title: t.assign.move.title(to),
+        description: t.assign.move.bodyOld(sessionTitle(s), to, code, nameOf(o.projectId)),
+        confirmText: t.assign.move.confirm,
+        cancelText: t.assign.move.reselect,
+      })
+      if (!ok) {
+        if (o.reselect) window.setTimeout(o.reselect, 60) // 等确认框关掉、焦点回去之后再打开列表
+        return
+      }
+    }
+    if (!(await assign(code, s.key, '', move))) return
+    const movedTo = move ? to : o.moved?.to
+    toast.success(movedTo ? t.assign.move.done(code, movedTo, sessionTitle(s), targetGroup(s)) : t.assign.done(code, sessionTitle(s), targetGroup(s)))
     // 手动把计划里的需求交给别人：顺手问一句是否把计划的负责会话也改过去（R-99）；顾问 / 审查员不能当负责会话
     const plan = (plans.data ?? []).find((x) => (x.status === 'active' || x.status === 'draft') && x.stages.some((st) => st.requirements.some((r) => r.code === code)))
     if (plan && plan.owner_session !== s.key && s.role !== 'advisor' && s.role !== 'reviewer' && s.role !== 'aide') {
@@ -160,10 +188,13 @@ export function assignItems(sessions: Session[], projectId: string | null | unde
 export function AssignButton({ code, projectId, inline }: { code: string; projectId?: string | null; inline?: boolean }) {
   const sessions = useSessions()
   const pick = useAssign()
+  const [open, setOpen] = useState(false)
   const list = assignCandidates(sessions.data?.sessions ?? [], projectId)
   return (
     <Menu
       width="w-80"
+      open={open}
+      onOpenChange={setOpen}
       trigger={
         inline ? (
           <button disabled={!list.length} className="press tap -my-1 ml-auto shrink-0 rounded-md px-1.5 py-1 font-semibold disabled:opacity-40">
@@ -175,7 +206,7 @@ export function AssignButton({ code, projectId, inline }: { code: string; projec
           </Button>
         )
       }
-      items={targetItems(sessions.data?.sessions ?? [], projectId, (s) => void pick(code, s))}
+      items={targetItems(sessions.data?.sessions ?? [], projectId, (s) => void pick(code, s, { projectId, reselect: () => setOpen(true) }))}
     />
   )
 }

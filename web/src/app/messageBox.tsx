@@ -57,7 +57,7 @@ function GiveButton({ s, onNew }: { s: Session; onNew: () => void }) {
           label: `${r.code} ${r.title}`,
           icon: <ReqGlyph status={r.status} />,
           hint: [t.reqStatus[r.status], r.priority, r.project_id !== s.project_id && r.project_name].filter(Boolean).join(t.common.sep),
-          onSelect: () => void assign(r.code, s),
+          onSelect: () => void assign(r.code, s, { projectId: r.project_id }),
         })),
       ]}
     />

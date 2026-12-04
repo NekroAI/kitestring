@@ -2492,6 +2492,19 @@ export const zh = {
     },
     menu: '指派给会话',
     group: { now: '立即开始 · 待命中', later: '稍后送达 · 下次发消息或会话待命时', stale: '已归档 · 需回到终端唤醒' },
+    // 指派列表按项目分组（R-539）：本项目在前，送达时机看每行的图标和状态
+    here: '本项目',
+    elsewhere: '其他项目',
+    // 指派给其他项目的会话（R-539）：先确认把需求移到会话所在的项目
+    move: {
+      title: (to: string) => `移到「${to}」再指派？`,
+      bodyNew: (who: string, to: string, from: string) => `会话「${who}」属于项目「${to}」，这条需求选的是「${from}」。指派后需求记在「${to}」，在那里排期和验收。`,
+      bodyOld: (who: string, to: string, code: string, from: string) => `会话「${who}」属于项目「${to}」，${code} 在「${from}」。指派后 ${code} 移到「${to}」，留言、证据和关联的决策一并带过去。`,
+      confirm: '移到并指派',
+      reselect: '重选会话',
+      done: (code: string, to: string, who: string, g: 'now' | 'later' | 'stale') =>
+        `${code} 已移到「${to}」，并指派给「${who}」，` + (g === 'now' ? '会话待命中，立即开始处理' : g === 'later' ? '会话下次待命或你发送消息时送达' : '会话已归档，需回到终端唤醒'),
+    },
     when: { now: '立即开始', later: '稍后送达', stale: '需唤醒' },
   },
   reviewer: {

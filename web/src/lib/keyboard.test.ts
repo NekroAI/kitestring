@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isTextField, keyboardBox, keyboardOpen, revealDelta } from './keyboard.ts'
+import { blocksTouch, isTextField, keyboardBox, keyboardOpen, revealDelta } from './keyboard.ts'
 
 test('isTextField：只认会弹键盘的输入框', () => {
   assert.equal(isTextField('textarea', '', false), true)
@@ -50,4 +50,23 @@ test('revealDelta：输入框滚进键盘上方的可见区（R-531）', () => {
   assert.equal(revealDelta({ top: 0, bottom: 900 }, vis), 412)
   // 可见区小到放不下留白：不动
   assert.equal(revealDelta({ top: 600, bottom: 660 }, { top: 0, bottom: 20 }), 0)
+})
+
+test('blocksTouch：键盘弹着时只放行能朝这个方向继续滚的区域，滑不动就拦，不让它去滚背后的页面（R-539）', () => {
+  const box = (top: number, height: number, client: number, scrollable = true) => ({ top, height, client, scrollable })
+  // 不在弹层里（背后的页面）一律拦
+  assert.equal(blocksTouch([], 0, 10, false), true)
+  // 输入框和全屏页都滚不动（内容没满）：拦
+  assert.equal(blocksTouch([box(0, 100, 100), box(0, 400, 400)], 0, -10, true), true)
+  // 输入框里还能往下翻：放行
+  assert.equal(blocksTouch([box(0, 300, 100), box(0, 400, 400)], 0, -10, true), false)
+  // 输入框已在底、全屏页还能往下翻：放行（滚上层页面）
+  assert.equal(blocksTouch([box(200, 300, 100), box(0, 900, 400)], 0, -10, true), false)
+  // 手指往下（内容往上翻）而各级都在顶：拦
+  assert.equal(blocksTouch([box(0, 300, 100), box(0, 900, 400)], 0, 10, true), true)
+  // 不可滚的元素（overflow visible）不算
+  assert.equal(blocksTouch([box(50, 300, 100, false)], 0, 10, true), true)
+  // 横滑交给翻页等手势、没动不拦
+  assert.equal(blocksTouch([], 20, 5, true), false)
+  assert.equal(blocksTouch([], 0, 0, true), false)
 })

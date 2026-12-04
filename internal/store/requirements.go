@@ -425,6 +425,35 @@ func (s *Store) UpdateRequirement(ctx context.Context, r Requirement) (Requireme
 	return s.GetRequirement(ctx, cur.ID)
 }
 
+// MoveRequirement 把需求移到另一个项目（R-539，指派给其他项目的会话时）：留言、指派、证据请求等挂在需求上的决策一并改到新项目；
+// 证据、关联会话、状态变化按需求 ID 记，本来就跟着走。提交记录属于仓库所在的项目，不动。
+func (s *Store) MoveRequirement(ctx context.Context, ref, projectID string) (Requirement, error) {
+	cur, err := s.GetRequirement(ctx, ref)
+	if err != nil {
+		return cur, err
+	}
+	if projectID == "" {
+		return cur, errors.New("目标项目为空")
+	}
+	if cur.ProjectID == projectID {
+		return cur, nil
+	}
+	if _, err := s.GetProject(ctx, projectID); err != nil {
+		return cur, err
+	}
+	err = s.tx(ctx, func(t *sql.Tx) error {
+		if _, err := t.ExecContext(ctx, `UPDATE requirements SET project_id = ?, updated_at = ? WHERE id = ?`, projectID, now(), cur.ID); err != nil {
+			return err
+		}
+		_, err := t.ExecContext(ctx, `UPDATE decisions SET project_id = ? WHERE requirement_id = ?`, projectID, cur.ID)
+		return err
+	})
+	if err != nil {
+		return cur, err
+	}
+	return s.GetRequirement(ctx, cur.ID)
+}
+
 // SetRequirementStatus 修改需求状态；从“待验收”退回（未进入已完成）时作废已有证据（D19）。
 func (s *Store) SetRequirementStatus(ctx context.Context, ref, status string) (Requirement, error) {
 	if !ValidReqStatus(status) {

@@ -50,6 +50,84 @@ export function revealDelta(field: { top: number; bottom: number }, vis: { top: 
   return 0
 }
 
+// ---------- 键盘弹着时的滚动穿透（R-539）----------
+// iOS 键盘弹起后布局视口比 visual viewport 高，手指在输入区里滑，滑不动的部分会去平移 visual viewport、滚背后的文档：
+// 全屏页跟着 visual viewport 重排，一帧帧追着跑，看起来就是上层来回抽搐、底下的列表在滚。
+// Radix 弹层自带的滚动锁（react-remove-scroll）在输入框里有选区时一律放行（为了 iOS 拖选文字），打字时正好失效。
+// 所以键盘弹着、焦点在弹层里时，另挂一个 touchmove：手指下从目标到弹层根，有能朝这个方向继续滚的区域（含多行输入框）才放行，
+// 否则 preventDefault——只滚输入区或上层页面，底层和 visual viewport 都不动。键盘收起就摘掉（R-531：平时不在 document 上挂非被动 touchmove）。
+
+export type ScrollBox = { top: number; height: number; client: number; scrollable: boolean }
+
+// blocksTouch：这一下纵向滑动（dy > 0 手指往下 = 内容往上翻）要不要拦。chain 是从手指下的元素到弹层根的各级；inside = 手指在弹层里。
+export function blocksTouch(chain: ScrollBox[], dx: number, dy: number, inside: boolean): boolean {
+  if (!inside) return true
+  if (Math.abs(dy) < 0.5 || Math.abs(dx) > Math.abs(dy)) return false // 横滑交给翻页、拖动等手势
+  for (const b of chain) {
+    if (!b.scrollable || b.height <= b.client + 1) continue
+    if (dy > 0 ? b.top > 0.5 : b.top + b.client < b.height - 0.5) return false
+  }
+  return true
+}
+
+// 浮在弹层上的菜单、下拉列表也算「里面」
+const LAYER = '[role="dialog"], [data-kb], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
+
+function scrollChain(target: Element, stop: Element): ScrollBox[] {
+  const out: ScrollBox[] = []
+  for (let p: Element | null = target; p; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY
+    out.push({ top: p.scrollTop, height: p.scrollHeight, client: p.clientHeight, scrollable: p.tagName === 'TEXTAREA' || oy === 'auto' || oy === 'scroll' })
+    if (p === stop) break
+  }
+  return out
+}
+
+// installTouchGuard：键盘弹着、焦点在弹层里时挂上；返回摘掉的函数
+function installTouchGuard(): () => void {
+  let x = 0
+  let y = 0
+  const start = (e: TouchEvent) => {
+    x = e.touches[0]?.clientX ?? 0
+    y = e.touches[0]?.clientY ?? 0
+  }
+  const move = (e: TouchEvent) => {
+    if (!e.cancelable) return // 已经在滚（iOS 滚动开始后 touchmove 不可取消），交给 overscroll-behavior
+    const t = e.touches[0]
+    if (!t) return
+    if (e.touches.length > 1) return e.preventDefault()
+    const dx = t.clientX - x
+    const dy = t.clientY - y
+    x = t.clientX
+    y = t.clientY
+    const target = e.target instanceof Element ? e.target : null
+    const layer = target?.closest(LAYER) ?? null
+    // 弹层叠着弹层时，手指所在的那一层就是根；不在任何弹层里（背后的页面、遮罩之外）一律拦
+    if (blocksTouch(target && layer ? scrollChain(target, layer) : [], dx, dy, !!layer)) e.preventDefault()
+  }
+  document.addEventListener('touchstart', start, { passive: true, capture: true })
+  document.addEventListener('touchmove', move, { passive: false, capture: true })
+  return () => {
+    document.removeEventListener('touchstart', start, { capture: true })
+    document.removeEventListener('touchmove', move, { capture: true })
+  }
+}
+
+// ---------- 键盘上方的缺口（R-539）----------
+// 全屏页按 visual viewport 缩到键盘上方后，它下沿和键盘之间、以及 iOS 输入辅助条两侧的圆角与半透明处，透出来的是布局视口底部——
+// 也就是背后的列表；visual viewport 平移时全屏页晚一帧跟上，上沿也会闪出一条。所以打字的输入框在全屏页（data-kb="fill"）里时：
+// 给 <html> 标 data-kb-cover，把背后不含这一层的 body 子树藏起（visibility，不改排版和滚动位置），html / body 底色换成这一层的底色，
+// 缺口里只看得到同色的底。收起键盘即复原。
+
+const clear = (c: string) => !c || c === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(c)
+function surfaceOf(el: HTMLElement): string {
+  for (let p: Element | null = el, i = 0; p && i < 3; p = p.firstElementChild, i++) {
+    const c = getComputedStyle(p).backgroundColor
+    if (!clear(c)) return c
+  }
+  return ''
+}
+
 const editingNow = () => {
   const el = document.activeElement
   return el instanceof HTMLElement && isTextField(el.tagName, (el as HTMLInputElement).type ?? '', el.isContentEditable) ? el : null
@@ -80,6 +158,23 @@ export function installKeyboardFlag(root: HTMLElement = document.documentElement
   // 在全屏页 / 抽屉里打字时 iOS 可能把背后的文档顶走：记下聚焦前的位置，键盘收起后滚回去
   let saved: number | null = null
   let opened = false
+  let unguard: (() => void) | null = null
+  let cover: HTMLElement | null = null
+  const setCover = (fill: HTMLElement | null) => {
+    if (fill === cover) return
+    delete cover?.dataset.kbActive
+    cover = fill
+    if (fill) {
+      fill.dataset.kbActive = ''
+      root.dataset.kbCover = ''
+      const c = surfaceOf(fill)
+      if (c) root.style.setProperty('--kb-under', c)
+      else root.style.removeProperty('--kb-under')
+    } else {
+      delete root.dataset.kbCover
+      root.style.removeProperty('--kb-under')
+    }
+  }
   const update = () => {
     if (window.innerWidth !== width) {
       width = window.innerWidth // 转屏后重新量
@@ -91,6 +186,14 @@ export function installKeyboardFlag(root: HTMLElement = document.documentElement
     const scale = vv?.scale ?? 1
     const open = keyboardOpen({ coarse: !!touch?.matches, editing: !!el, covered: vv ? layoutHeight - vv.height : 0, resized: full - window.innerHeight, scale })
     const box = vv ? keyboardBox({ open, layoutHeight, vvHeight: vv.height, vvTop: vv.offsetTop, scale }) : null
+    // 焦点在弹层（全屏页、抽屉、底部弹层、对话框）里时拦滚动穿透；在全屏页里时把背后藏起、底色铺满（R-539）
+    const layer = open && el ? el.closest('[role="dialog"], [data-kb]') : null
+    if (layer && !unguard) unguard = installTouchGuard()
+    else if (!layer && unguard) {
+      unguard()
+      unguard = null
+    }
+    setCover(open && el ? el.closest<HTMLElement>('[data-kb="fill"]') : null)
     const key = open ? `${box?.top},${box?.height},${box?.inset}` : ''
     if (key === last) return
     last = key
@@ -138,6 +241,9 @@ export function installKeyboardFlag(root: HTMLElement = document.documentElement
     window.removeEventListener('resize', update)
     document.removeEventListener('focusin', onFocusIn)
     document.removeEventListener('focusout', settle)
+    unguard?.()
+    unguard = null
+    setCover(null)
     delete root.dataset.keyboard
     root.style.removeProperty('--viewport-top')
     root.style.removeProperty('--viewport-height')

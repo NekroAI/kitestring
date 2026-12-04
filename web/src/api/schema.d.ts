@@ -4839,6 +4839,8 @@ export interface components {
         };
         "Assign-requirementRequest": {
             comment?: string;
+            /** @description 会话在别的项目时，先把需求移到会话所在的项目再指派（R-539，网页上确认过） */
+            move_project?: boolean;
             session_key: string;
         };
         AssignOutBody: {

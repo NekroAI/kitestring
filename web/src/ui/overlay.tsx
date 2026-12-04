@@ -578,7 +578,8 @@ export function Modal({ open, onClose, title, description, children, footer, wid
 
 // ---------- 确认框 ----------
 
-type ConfirmOpts = { title: ReactNode; description?: ReactNode; confirmText?: string; danger?: boolean }
+// cancelText：取消按钮的说法（默认「取消」；R-539 跨项目指派用「重选会话」）
+type ConfirmOpts = { title: ReactNode; description?: ReactNode; confirmText?: string; cancelText?: string; danger?: boolean }
 const ConfirmCtx = createContext<(o: ConfirmOpts) => Promise<boolean>>(async () => false)
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
@@ -604,7 +605,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         description={opts?.description}
         footer={
           <>
-            <Button onClick={() => done(false)}>{t.common.cancel}</Button>
+            <Button onClick={() => done(false)}>{opts?.cancelText ?? t.common.cancel}</Button>
             <Button variant={opts?.danger ? 'danger' : 'primary'} onClick={() => done(true)} autoFocus>
               {opts?.confirmText ?? t.common.confirm}
             </Button>
@@ -763,9 +764,10 @@ function MenuItems({ items }: { items: MenuItem[] }) {
   )
 }
 
-export function Menu({ trigger, items, align = 'end', width }: { trigger: ReactNode; items: MenuItem[]; align?: 'start' | 'end' | 'center'; width?: string }) {
+// open / onOpenChange：可选受控（R-539：跨项目确认框里点「重选会话」重新打开会话列表）
+export function Menu({ trigger, items, align = 'end', width, open, onOpenChange }: { trigger: ReactNode; items: MenuItem[]; align?: 'start' | 'end' | 'center'; width?: string; open?: boolean; onOpenChange?: (o: boolean) => void }) {
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

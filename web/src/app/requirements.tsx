@@ -5,12 +5,13 @@ import { toast } from 'sonner'
 import type { ReqFields, Requirement } from '../api/client'
 import { Md } from '../ui/markdown'
 import { useProjects, useSessions } from '../api/queries'
-import { defaultTarget, targetGroup, targetItems, targetLabel, useAssign } from './assign'
+import { crossProject, defaultTarget, targetGroup, targetItems, targetLabel, useAssign } from './assign'
+import { sessionTitle } from './SessionCard'
 import { t } from '../i18n'
 import { cx, useDesktop, usePref } from '../lib/util'
 import { rememberProject, useWriteTarget } from './scope'
 import { Badge, Button, Switch, Textarea, Tip } from '../ui/base'
-import { FullSheet, Menu, Panel, PanelBack, PanelX, useAskReason, type MenuItem } from '../ui/overlay'
+import { FullSheet, Menu, Panel, PanelBack, PanelX, useAskReason, useConfirm, type MenuItem } from '../ui/overlay'
 import { done, schedule, usePendingMap, useReqVerdict } from './verdict'
 import { displayState, presence, PriorityDot, RoleTag, StatusDot } from '../ui/marks'
 import { useActions, useBusy } from './actions'
@@ -327,13 +328,31 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
     if (open && outOfSpace && wt.candidates.length) dr.set({ project_id: undefined })
   }, [open, outOfSpace]) // eslint-disable-line react-hooks/exhaustive-deps
   const needPick = wt.multi && !defaultSession && !f.project_id && !noProj
-  const submit = (send: boolean) =>
-    wrap(async () => {
-      if (!f.title.trim() || needPick) return
-      const r = await createReq({ ...f, title: f.title.trim(), files: files.map((x) => x.id) })
+  const confirm = useConfirm()
+  const [pickOpen, setPickOpen] = useState(false)
+  const submit = async (send: boolean) => {
+    if (!f.title.trim() || needPick || busy) return
+    // 指派给其他项目的会话（R-539）：先确认（确认框开着时不算提交中），确认后需求直接建在会话所在的项目；「重选会话」回到会话列表
+    const move = !!to && send && crossProject(f.project_id, to)
+    const toName = to?.project_name || projects.data?.projects.find((p) => p.id === to?.project_id)?.name || ''
+    if (move && to) {
+      const ok = await confirm({
+        title: t.assign.move.title(toName),
+        description: t.assign.move.bodyNew(sessionTitle(to), toName, proj?.name ?? ''),
+        confirmText: t.assign.move.confirm,
+        cancelText: t.assign.move.reselect,
+      })
+      if (!ok) {
+        window.setTimeout(() => setPickOpen(true), 60)
+        return
+      }
+    }
+    const projectId = move && to ? to.project_id : f.project_id
+    await wrap(async () => {
+      const r = await createReq({ ...f, project_id: projectId, title: f.title.trim(), files: files.map((x) => x.id) })
       if (!r) return
-      rememberProject(f.project_id)
-      if (to && send) await assign(r.code, to)
+      rememberProject(projectId)
+      if (to && send) await assign(r.code, to, move ? { moved: { to: toName } } : {})
       else {
         if (to) await linkReq(r.code, to.key)
         // 建完直接打开这条需求时不再弹提示：它就在眼前，提示条反而盖住抽屉（R-72）
@@ -351,6 +370,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
         }
       }
     })
+  }
   const desktop = useDesktop()
   const proj = projects.data?.projects.find((p) => p.id === f.project_id)
   // 项目菜单：单项目、全部范围列全部项目和「无项目」；工作空间范围只列其中的项目
@@ -440,8 +460,10 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
             <Menu
               align="start"
               width="w-80"
+              open={pickOpen}
+              onOpenChange={setPickOpen}
               trigger={
-                <button className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm text-fg hover:bg-hover">
+                <button data-assign-pick="" className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm text-fg hover:bg-hover">
                   {to && (targetGroup(to) === 'now' ? <Zap className="size-4 shrink-0 text-accent" /> : <StatusDot state={displayState(to)} />)}
                   <span className="min-w-0 flex-1 truncate">{to ? targetLabel(to) : t.assign.nobody}</span>
                   {to?.role && <RoleTag role={to.role} presence={presence(to) || undefined} />}

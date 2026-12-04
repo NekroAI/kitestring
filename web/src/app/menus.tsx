@@ -191,7 +191,7 @@ export function useReqMenu() {
     // 待验收：只给「去验收」，打开抽屉在底部判断（R-177：审批只在抽屉里做，不在菜单里就地通过 / 退回）
     ...(r.status === 'review' ? [{ label: t.desk.review, icon: <Check />, onSelect: () => openReq(r.code) }] : []),
     ...(r.status !== 'done' && r.status !== 'shelved'
-      ? [{ type: 'sub' as const, label: t.assign.menu, icon: <Send />, items: assignItems(sessions.data?.sessions ?? [], r.project_id, (s) => void pick(r.code, s)) }]
+      ? [{ type: 'sub' as const, label: t.assign.menu, icon: <Send />, items: assignItems(sessions.data?.sessions ?? [], r.project_id, (s) => void pick(r.code, s, { projectId: r.project_id })) }]
       : []),
     r.kind === 'design'
       ? { label: t.design.unmake, icon: <Palette />, onSelect: () => void updateReq(r.code, { ...toFields(r), kind: 'feature' }) }

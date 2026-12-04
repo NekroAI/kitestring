@@ -78,8 +78,9 @@ export function useActions() {
       run(() => unwrap(api.PUT('/api/asset-reviewers/{key}', { params: { path: { key } }, body: { allow } })), ['sessions'], allow ? fail.allowAssetReviewer : fail.denyAssetReviewer),
     note: (ref: string, comment: string, files: string[]) =>
       send(() => unwrap(api.POST('/api/requirements/{ref}/notes', { params: { path: { ref } }, body: { comment, files } })), ['requirements', 'decisions', 'sessions'], fail.note(ref)),
-    assign: (ref: string, sessionKey: string, comment = '') =>
-      run(() => unwrap(api.POST('/api/requirements/{ref}/assign', { params: { path: { ref } }, body: { session_key: sessionKey, comment } })), ['requirements', 'decisions', 'sessions'], fail.assign(ref)),
+    // move：会话在别的项目时先把需求移过去再指派（R-539，确认过才传）
+    assign: (ref: string, sessionKey: string, comment = '', move = false) =>
+      run(() => unwrap(api.POST('/api/requirements/{ref}/assign', { params: { path: { ref } }, body: { session_key: sessionKey, comment, ...(move ? { move_project: true } : {}) } })), ['requirements', 'decisions', 'sessions'], fail.assign(ref)),
     askReview: (ref: string, sessionKey: string, comment = '') =>
       run(() => unwrap(api.POST('/api/requirements/{ref}/reviewer', { params: { path: { ref } }, body: { session_key: sessionKey, comment } })), ['requirements', 'decisions'], fail.askReview(ref)),
     // 在会话面板上给会话发一句话（R-117、R-239）：送达方式同留言，挂着 ks wait 时立刻唤醒
