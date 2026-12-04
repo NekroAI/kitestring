@@ -213,3 +213,21 @@ func TestWorkingStyleRequestGuidanceR493(t *testing.T) {
 		}
 	}
 }
+
+// R-561：全部身份提示词与 ks help hook 注明 Hub 对外地址见 ks status。
+func TestPublicURLGuidanceR561(t *testing.T) {
+	want := "Hub 的对外地址见 ks status，接外部服务时用它"
+	for _, r := range All {
+		p := Prompt(r)
+		if !strings.Contains(p, want) {
+			t.Errorf("%s 提示词缺失 R-561 引导 %q", r, want)
+		}
+	}
+	g, ok := FindHelp("hook")
+	if !ok {
+		t.Fatal("ks help hook 应命中帮助手册")
+	}
+	if !strings.Contains(g.Text, want) {
+		t.Errorf("ks help hook 缺失 R-561 引导 %q", want)
+	}
+}

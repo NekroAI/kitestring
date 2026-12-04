@@ -63,6 +63,7 @@ type HookView struct {
 	store.Hook
 	URL               string                 `json:"url,omitempty" doc:"事件接收地址（批准后生成；已配对外访问地址时为完整地址，未配时为相对路径 /in/<token>）"`
 	URLComplete       bool                   `json:"url_complete" doc:"url 是否含对外访问地址前缀；为 false 且 url 非空时表示尚未在设置中配置对外地址，仅返回相对路径"`
+	URLHint           string                 `json:"url_hint,omitempty" doc:"未填写对外地址且 url 为相对路径时的提示说明（R-561）"`
 	Rules             []store.HookRule       `json:"rules" doc:"有序规则（按匹配顺序排列；末行默认其余事件只存档）"`
 	TodayReceived     int                    `json:"today_received" doc:"今日收到的事件数"`
 	TodayRejected     int                    `json:"today_rejected" doc:"今日拒收请求总数"`
@@ -76,6 +77,8 @@ type hooksListOut struct {
 		Hooks         []HookView `json:"hooks"`
 		TodayReceived int        `json:"today_received" doc:"当前空间下全部活跃地址今日收到总数"`
 		TodayRejected int        `json:"today_rejected" doc:"当前空间下全部活跃地址今日拒收总数"`
+		PublicURL     string     `json:"public_url,omitempty" doc:"Hub 设置里的对外地址（未填写时为空，R-561）"`
+		URLHint       string     `json:"url_hint,omitempty" doc:"未填写对外地址时的提示说明（R-561）"`
 	}
 }
 
@@ -269,10 +272,15 @@ func (h *Hub) buildHookViews(ctx context.Context, hooks []store.Hook) ([]HookVie
 			}
 		}
 		urlStr, urlComplete := hookURLWithBase(publicBase, hk.Token)
+		urlHint := ""
+		if urlStr != "" && !urlComplete && hk.State != store.HookStateRevoked {
+			urlHint = protocol.PublicURLHookHint
+		}
 		out = append(out, HookView{
 			Hook:              hk,
 			URL:               urlStr,
 			URLComplete:       urlComplete,
+			URLHint:           urlHint,
 			Rules:             rules,
 			TodayReceived:     recv,
 			TodayRejected:     rejSum,
@@ -293,6 +301,28 @@ func (h *Hub) buildHookView(ctx context.Context, hk store.Hook) (HookView, error
 		return HookView{}, store.ErrNotFound
 	}
 	return list[0], nil
+}
+
+func (h *Hub) fillHooksListMeta(ctx context.Context, out *hooksListOut) {
+	pub := ""
+	if s, err := h.Settings(ctx); err == nil {
+		pub = strings.TrimSuffix(strings.TrimSpace(s.PublicURL), "/")
+	}
+	out.Body.PublicURL = pub
+	if pub == "" {
+		hasIncomplete := false
+		for _, hk := range out.Body.Hooks {
+			if hk.URL != "" && !hk.URLComplete && hk.State != store.HookStateRevoked {
+				hasIncomplete = true
+				break
+			}
+		}
+		if hasIncomplete {
+			out.Body.URLHint = protocol.PublicURLHookHint
+		} else {
+			out.Body.URLHint = protocol.PublicURLStatusHint
+		}
+	}
 }
 
 // ---------- 校验与规范化 ----------
@@ -859,6 +889,7 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 		out := &hooksListOut{}
 		if restricted && len(ids) == 0 {
 			out.Body.Hooks = []HookView{}
+			h.fillHooksListMeta(ctx, out)
 			return out, nil
 		}
 		hooks, err := h.store.ListHooks(ctx, ids)
@@ -872,6 +903,7 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 		out.Body.Hooks = views
 		out.Body.TodayReceived = recv
 		out.Body.TodayRejected = rej
+		h.fillHooksListMeta(ctx, out)
 		return out, nil
 	})
 
@@ -1433,6 +1465,7 @@ func (h *Hub) registerHooksAgent(api huma.API) {
 		out.Body.Hooks = views
 		out.Body.TodayReceived = recv
 		out.Body.TodayRejected = rej
+		h.fillHooksListMeta(ctx, out)
 		return out, nil
 	})
 

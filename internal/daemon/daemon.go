@@ -59,6 +59,7 @@ type Daemon struct {
 	mainClient       *http.Client       // 探测主地址用的 HTTP 客户端（R-554）
 	saveConfigFn     func(Config) error // 默认 SaveConfig，测试可替换（R-554）
 	devCfg           protocol.DeviceConfig
+	hasDevCfg        bool // 已收到过 Hub 下发的 MsgConfig（R-561）
 	decisions    []protocol.Decision
 	decisionsSeq int64
 	sessions     map[string]*sessionInfo
@@ -415,6 +416,7 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 		if e.Config != nil {
 			d.mu.Lock()
 			d.devCfg = *e.Config
+			d.hasDevCfg = true
 			d.mu.Unlock()
 			d.accel.setBase(e.Config.AccelURL)
 			d.kickAccel()
@@ -500,15 +502,21 @@ func (d *Daemon) wake() {
 
 func (d *Daemon) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	d.mu.Lock()
+	publicURL := strings.TrimSuffix(strings.TrimSpace(d.devCfg.PublicURL), "/")
+	hasDevCfg := d.hasDevCfg
 	st := map[string]any{
 		"connected":     d.connected,
 		"hub":           normHubURL(d.cfg.HubURL),
+		"public_url":    publicURL,
 		"queue":         d.q.size(),
 		"decisions":     len(d.decisions),
 		"decisions_seq": d.decisionsSeq,
 		"version":       version.Version,
 	}
 	d.mu.Unlock()
+	if publicURL == "" && hasDevCfg {
+		st["public_url_hint"] = protocol.PublicURLStatusHint
+	}
 	st["accel"] = d.accel.status() // 设备文件是否在用加速地址（R-554）
 	st["route"] = d.routeReport()  // 主地址与未切换状态（R-554）
 	w.Header().Set("Content-Type", "application/json")
