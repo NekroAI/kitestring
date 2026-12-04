@@ -29,7 +29,7 @@ import (
 //   - 有序分流规则：按顺序匹配，命中第一条生效规则即执行（动作只有两类：只存档、唤醒主调度 / 主助理 / 等待的会话）；
 //     末行默认「其余事件：只存档」。凡含唤醒动作的规则，新增或修改都要用户决策卡批准，批准前视为不存在。
 //   - 会话可用 ks wait --on hook:<来源>[:<关联号>] 等待本空间内已批准接收地址的事件。
-//   - 网页通讯页新增「连接」页签查看接收地址、规则、事件类型与事件流；按保留期后台自动清理到期事件与附件。
+//   - 网页侧栏「连接」页（一级菜单，D-8910 从通讯页拆出）查看接收地址、规则、事件类型与事件流；按保留期后台自动清理到期事件与附件。
 
 const (
 	hookSecretGrace    = 24 * time.Hour
@@ -774,8 +774,8 @@ func hookCreateBlocks(slug, name, reason string, types []store.HookEventType, ap
 	}
 	return []blocks.Block{
 		{
-			Type:  "table",
-			Title: "接收地址配置",
+			Type:    "table",
+			Title:   "接收地址配置",
 			Columns: []string{"项目", "内容"},
 			Rows: [][]string{
 				{"来源名称", fmt.Sprintf("%s（%s）", name, slug)},

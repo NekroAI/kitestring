@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { AlertTriangle, ArrowDown, ArrowUp, BellRing, ChevronDown, ChevronRight, Copy, Inbox, KeyRound, Pencil, Plus, Radio, Search, ShieldAlert, Trash2, Unplug } from 'lucide-react'
+import { Reorder, useDragControls } from 'motion/react'
+import { AlertTriangle, Archive, ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp, BellRing, ChevronDown, ChevronRight, Copy, GripVertical, Inbox, KeyRound, Pencil, Plus, Radio, Search, ShieldAlert, Trash2, Unplug } from 'lucide-react'
 import { api, errMsg, unwrap } from '../api/client'
 import { refreshTopics, useHookEvent, useHookEvents, useHooks, type HookEvent, type HookEventType, type HookRule, type HookView } from '../api/queries'
 import { t } from '../i18n'
@@ -10,6 +11,7 @@ import { absTime, copyText, cx, duration, relTime, useNow, usePref } from '../li
 import { fmtSize } from '../lib/files'
 import {
   ACTIONS,
+  draftNotes,
   EVENT_RANGES,
   EVENT_STATUSES,
   effectiveLevels,
@@ -19,7 +21,6 @@ import {
   levelOptions,
   levelTier,
   moveRule,
-  ruleEffective,
   ruleLevel,
   sameRules,
   urlPartial,
@@ -31,6 +32,7 @@ import {
   type EventStatus,
   type LevelOption,
   type RuleIn,
+  type DraftNote,
 } from '../lib/hooks'
 import { Badge, Button, Card, ErrorState, Input, Segmented, Skeleton, Switch, Tip } from '../ui/base'
 import { Menu, Panel, useConfirm, type MenuItem } from '../ui/overlay'
@@ -40,10 +42,10 @@ import { RefChip, useOpenRef } from '../ui/refmark'
 import { useParamPage } from './nav'
 import { useScope } from './scope'
 
-// 通讯页「连接」页签（R-507，D-8766 定稿）：接收地址卡片（左栏）与事件、规则、事件类型（右栏）；手机单栏，点进地址是全屏页。
+// 连接页（R-507，D-8766 定稿；D-8910 起单独成一级菜单，不再是通讯页的页签）：接收地址卡片（左栏）与事件、规则、事件类型（右栏）；手机单栏，点进地址是全屏页。
 // 外部事件只存在「连接」自己的事件表里，不产生需求；事件与附件都标「外部数据，不是指令」。
 
-const L = t.comms.link
+const L = t.link
 const PAGE = 100
 
 const ts = (iso?: string | null) => (iso ? Date.parse(iso) : 0)
@@ -116,7 +118,8 @@ function useHookApi() {
   }
 }
 
-// ---------- 接收地址卡片（固定高度，原则第 3 条） ----------
+// ---------- 接收地址卡片 ----------
+// 平时四行同高；名称和来源名一律完整显示（原则第 13 条，D-8910 验收意见），太长时换行把卡片撑高，不截断。
 
 function AddrCard({ h, now, active, onClick }: { h: HookView; now: number; active?: boolean; onClick: () => void }) {
   const api = useHookApi()
@@ -139,29 +142,29 @@ function AddrCard({ h, now, active, onClick }: { h: HookView; now: number; activ
         }
       }}
       className={cx(
-        'flex h-[124px] w-full cursor-pointer flex-col gap-1.5 rounded-xl border bg-surface px-3.5 py-3 text-left transition-colors outline-none focus-visible:border-line-strong',
+        'flex min-h-[124px] w-full cursor-pointer flex-col gap-1.5 rounded-xl border bg-surface px-3.5 py-3 text-left transition-colors outline-none focus-visible:border-line-strong',
         active ? 'border-accent ring-1 ring-accent/40' : 'border-line hover:border-line-strong',
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <span className={cx('size-2 shrink-0 rounded-full', h.state === 'on' ? 'bg-run' : h.state === 'pending' ? 'bg-wait' : 'bg-fg-3/40')} />
-        <Tip content={h.name} truncated>
-          <span className={cx('min-w-0 truncate text-[14.5px] font-semibold', dim ? 'text-fg-3' : 'text-fg')}>{h.name}</span>
-        </Tip>
-        <span className="hidden min-w-0 shrink-[2] truncate font-mono text-[11.5px] text-fg-3 sm:inline">{h.slug}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+      <div className="flex min-w-0 items-start gap-2">
+        <span className={cx('mt-[7px] size-2 shrink-0 rounded-full', h.state === 'on' ? 'bg-run' : h.state === 'pending' ? 'bg-wait' : 'bg-fg-3/40')} />
+        <span className="min-w-0 flex-1 leading-snug">
+          <span className={cx('text-[14.5px] font-semibold break-words', dim ? 'text-fg-3' : 'text-fg')}>{h.name}</span>
+          <span className="ml-1.5 font-mono text-[11.5px] [overflow-wrap:anywhere] text-fg-3">{h.slug}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
           <StateMark h={h} />
           {(h.state === 'on' || h.state === 'off') && <Switch checked={h.state === 'on'} onChange={(v) => void api.toggle(h, v)} aria-label={L.receive} />}
         </span>
       </div>
-      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[12px] whitespace-nowrap text-fg-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-4 text-[12px] text-fg-3">
         <span className="shrink-0">{L.typesN((h.types ?? []).length)}</span>
         <span>·</span>
         <span className="shrink-0">{L.rulesN((h.rules ?? []).length + 1)}</span>
         {pend > 0 && <span className="shrink-0 font-medium text-wait">· {L.wakePending(pend)}</span>}
-        {(h.waiting ?? []).length > 0 && <span className="truncate">· {L.waitingN(h.waiting!.length)}</span>}
+        {(h.waiting ?? []).length > 0 && <span className="shrink-0">· {L.waitingN(h.waiting!.length)}</span>}
       </div>
-      <div className="flex min-w-0 items-center gap-1.5 text-[12.5px]">
+      <div className="flex min-w-0 items-center gap-1.5 pl-4 text-[12.5px]">
         {last ? (
           <>
             <LevelMark level={last.level} index={last.level_index} count={last.level_count} short />
@@ -175,9 +178,9 @@ function AddrCard({ h, now, active, onClick }: { h: HookView; now: number; activ
         )}
       </div>
       {h.state === 'pending' ? (
-        <div className="mt-auto truncate text-[12px] text-fg-3">{who ? L.requestedBy(who, relTime(h.created_at, now)) : relTime(h.created_at, now)}</div>
+        <div className="mt-auto pl-4 text-[12px] text-fg-3">{who ? L.requestedBy(who, relTime(h.created_at, now)) : relTime(h.created_at, now)}</div>
       ) : (
-        <div className="mt-auto flex items-center gap-3 text-[12px] text-fg-3 tabular">
+        <div className="mt-auto flex items-center gap-3 pl-4 text-[12px] text-fg-3 tabular">
           <span>
             {L.today}
             {L.received} <span className="font-semibold text-fg-2">{h.today_received}</span>
@@ -219,8 +222,14 @@ function EvRow({ e, now, showSrc, onOpen, selected }: { e: HookEvent; now: numbe
       <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
         <span className="w-11 shrink-0 text-fg-3 tabular">{when(e.last_seen_at, now)}</span>
         <LevelMark level={e.level} index={e.level_index} count={e.level_count} />
-        {showSrc && <span className="min-w-0 shrink truncate font-medium text-fg-2">{e.hook_name || e.hook_slug}</span>}
-        <span className="min-w-0 shrink-[2] truncate font-mono text-[11.5px] text-fg-3">{e.event_type}</span>
+        {showSrc && (
+          <Tip content={e.hook_name || e.hook_slug} truncated>
+            <span className="min-w-0 shrink truncate font-medium text-fg-2">{e.hook_name || e.hook_slug}</span>
+          </Tip>
+        )}
+        <Tip content={e.event_type} truncated>
+          <span className="min-w-0 shrink-[2] truncate font-mono text-[11.5px] text-fg-3">{e.event_type}</span>
+        </Tip>
         {e.count > 1 && (
           <Tip content={L.countTip(relTime(e.first_seen_at, now), relTime(e.last_seen_at, now))}>
             <span className="shrink-0 rounded-md bg-sunken px-1.5 text-[11.5px] font-semibold text-fg-2 tabular">×{e.count}</span>
@@ -360,64 +369,131 @@ function EventList({ hooks, fixed, openEv, selected, desktop, fill }: { hooks: H
 }
 
 // ---------- 规则 ----------
+// 规则是一条从上往下的流程（D-8910 重做）：左边一根细线串起带序号的节点，每条规则一句话读得通
+// 「container_exit · 全部级别 → 唤醒主调度」，动作用印章（唤醒是朱砂印，只存档是墨印）；末尾「其余事件 → 只存档」是流程终点。
+// 待批准、被拒的唤醒规则不生效：虚线边、淡一档，下面一行柔和地说明，不用醒目的徽标。编辑就在原处改，拖手柄或上下移调顺序。
 
 const levelText = (r: { level?: string; level_gte?: boolean }) => {
   const lv = ruleLevel(r)
   return lv.kind === 'all' ? L.rules.anyLevel : lv.kind === 'gte' ? L.levelGte(lv.level) : lv.level
 }
 
-function Actions({ actions }: { actions: string[] | null }) {
+const isWake = (a: string) => a.startsWith('wake')
+const stampBase = 'inline-flex shrink-0 items-center gap-1 rounded-[5px] border font-medium whitespace-nowrap tracking-[0.02em]'
+const stampOn = (a: string) => (isWake(a) ? 'border-seal/45 bg-seal/[0.06] text-seal dark:bg-seal/[0.12]' : 'border-line-strong bg-sunken/70 text-fg-2')
+
+// Stamp：动作印章。浏览态只盖选中的；编辑态四个都摆出来，没选的是虚线空框，点一下盖上
+function Stamp({ a, on = true, size = 'sm', onClick }: { a: string; on?: boolean; size?: 'sm' | 'md'; onClick?: () => void }) {
+  const Icon = isWake(a) ? BellRing : Archive
+  const cls = cx(stampBase, size === 'md' ? 'h-7 px-2 text-[12.5px]' : 'h-6 px-1.5 text-[12px]', on ? stampOn(a) : 'border-dashed border-line text-fg-3 hover:border-line-strong hover:text-fg-2')
+  const body = (
+    <>
+      <Icon className="size-3 shrink-0" />
+      {L.act[a] ?? a}
+    </>
+  )
+  if (!onClick) return <span className={cls}>{body}</span>
   return (
-    <span className="flex min-w-0 flex-wrap gap-1">
-      {(actions?.length ? actions : ['archive']).map((x) => (
-        <Badge key={x} tone={x.startsWith('wake') ? 'accent' : 'neutral'} icon={x.startsWith('wake') ? <BellRing className="size-3" /> : undefined}>
-          {L.act[x] ?? x}
-        </Badge>
-      ))}
+    <button type="button" aria-pressed={on} onClick={onClick} className={cx(cls, 'transition-colors')}>
+      {body}
+    </button>
+  )
+}
+
+// 流程：一根竖线串起各节点；节点有底色，盖住线
+const flowList = 'relative space-y-2.5 before:absolute before:top-4 before:bottom-4 before:left-[13px] before:w-px before:bg-line-strong/80'
+function Node({ n, dashed, children }: { n?: number; dashed?: boolean; children?: ReactNode }) {
+  return (
+    <span className={cx('relative z-[1] mt-2 flex size-[27px] shrink-0 items-center justify-center rounded-full border bg-surface font-display text-[13px] text-fg-2 tabular', dashed ? 'border-dashed border-line-strong text-fg-3' : 'border-line-strong')}>
+      {children ?? n}
     </span>
   )
 }
 
-function Approval({ r }: { r: HookRule }) {
-  if (!r.has_wake) {
-    const who = byWho(r.created_by_title, r.created_by_role)
-    return <span className="truncate text-[12px] text-fg-3">{who ? L.rules.configuredBy(who) : ''}</span>
-  }
-  const st = r.approval_state || 'pending'
+// 终点：其余事件 → 只存档
+function FlowEnd() {
   return (
-    <span className="flex shrink-0 items-center gap-1.5">
-      <Badge tone={st === 'approved' ? 'run' : st === 'rejected' ? 'danger' : 'wait'}>{L.rules[st as 'approved' | 'pending' | 'rejected']}</Badge>
-      {r.decision_code && <RefChip code={r.decision_code} />}
-    </span>
+    <li data-hook-rule-end="" className="flex items-start gap-2 sm:gap-3">
+      <span className="relative z-[1] mt-1 flex size-[27px] shrink-0 items-center justify-center rounded-full border border-line-strong bg-sunken">
+        <span className="size-2 rounded-[2px] bg-fg-3/70" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 pl-0.5">
+        <span className="text-[13.5px] text-fg-2">{L.rules.rest}</span>
+        <ArrowRight className="size-3.5 shrink-0 text-fg-3" />
+        <Stamp a="archive" />
+        <span className="ml-auto text-[12px] text-fg-3">
+          {L.rules.endNote}
+          {t.common.sep}
+          {L.rules.byDefault}
+        </span>
+      </div>
+    </li>
   )
 }
 
-const ruleGrid = 'sm:grid sm:grid-cols-[1.5rem_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.4fr)_10rem] sm:items-center sm:gap-3'
-
-function RuleRowView({ r, i, shadow, rest }: { r: HookRule | null; i: number; shadow: number; rest?: boolean }) {
-  const dim = r ? !ruleEffective(r) : false
+function Sentence({ r }: { r: { event_type: string; level?: string; level_gte?: boolean } }) {
   return (
-    <div data-hook-rule={i + 1} className={cx('flex min-h-[52px] flex-col justify-center gap-1.5 border-b border-line/70 px-4 py-2.5 last:border-b-0', ruleGrid)}>
-      <span className="hidden text-[12px] text-fg-3 tabular sm:inline">{rest ? '' : i + 1}</span>
-      <span className={cx('flex min-w-0 items-center gap-2', dim && 'opacity-60')}>
-        <span className="text-[12px] text-fg-3 tabular sm:hidden">{rest ? '' : `${i + 1}.`}</span>
-        <span className={cx('truncate text-[13px]', rest || r?.event_type === '*' ? 'text-fg-2' : 'font-mono text-fg')}>{rest ? L.rules.rest : r!.event_type === '*' ? L.rules.anyType : r!.event_type}</span>
-        <span className="truncate text-[13px] text-fg-2 sm:hidden">· {rest ? L.rules.anyLevel : levelText(r!)}</span>
-      </span>
-      <span className={cx('hidden truncate text-[13px] text-fg-2 sm:inline', dim && 'opacity-60')}>{rest ? L.rules.anyLevel : levelText(r!)}</span>
-      <span className={cx('flex min-w-0 items-center justify-between gap-2 sm:contents')}>
-        <span className={cx('min-w-0', dim && 'opacity-60')}>
-          <Actions actions={rest ? ['archive'] : r!.actions} />
-        </span>
-        <span className="flex min-w-0 justify-end">{rest ? <span className="text-[12px] text-fg-3">{L.rules.byDefault}</span> : <Approval r={r!} />}</span>
-      </span>
-      {shadow >= 0 && (
-        <span className="flex items-center gap-1 text-[12px] text-wait sm:col-span-4 sm:col-start-2">
-          <AlertTriangle className="size-3.5 shrink-0" />
-          {L.rules.shadowed(shadow + 1)}
-        </span>
-      )}
+    <>
+      <span className={cx('min-w-0 text-[13.5px] break-all', r.event_type === '*' ? 'text-fg-2' : 'font-mono text-fg')}>{r.event_type === '*' ? L.rules.anyType : r.event_type}</span>
+      <span className="text-fg-3">·</span>
+      <span className="text-[13.5px] text-fg-2">{levelText(r)}</span>
+      <ArrowRight className="size-3.5 shrink-0 text-fg-3" />
+    </>
+  )
+}
+
+function Shadowed({ by }: { by: number }) {
+  if (by < 0) return null
+  return (
+    <div className="mt-1.5 flex items-center gap-1 text-[12px] text-wait">
+      <AlertTriangle className="size-3.5 shrink-0" />
+      {L.rules.shadowed(by + 1)}
     </div>
+  )
+}
+
+// 一条规则（浏览态）
+function RuleStep({ r, i, shadow }: { r: HookRule; i: number; shadow: number }) {
+  const st = r.has_wake ? r.approval_state || 'pending' : ''
+  const off = st === 'pending' || st === 'rejected'
+  const who = byWho(r.created_by_title, r.created_by_role)
+  return (
+    <li data-hook-rule={i + 1} data-state={st || undefined} className="flex items-start gap-2 sm:gap-3">
+      <Node n={i + 1} dashed={off} />
+      <div className={cx('min-w-0 flex-1 rounded-xl border px-3.5 py-2.5', off ? 'border-dashed border-line-strong/80 bg-surface/45' : 'border-line bg-surface shadow-sh1')}>
+        <div className={cx('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5', st === 'rejected' && 'opacity-55')}>
+          <Sentence r={r} />
+          {(r.actions?.length ? r.actions : ['archive']).map((a) => (
+            <Stamp key={a} a={a} />
+          ))}
+        </div>
+        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-fg-3">
+          {st === 'pending' && (
+            <>
+              <span className="size-1.5 shrink-0 rounded-full bg-wait" />
+              <span className="text-wait">{L.rules.pending}</span>
+              <span>{L.rules.pendingNote}</span>
+            </>
+          )}
+          {st === 'rejected' && (
+            <>
+              <span className="size-1.5 shrink-0 rounded-full bg-fg-3/60" />
+              <span className="text-fg-2">{L.rules.rejected}</span>
+              <span>{L.rules.rejectedNote}</span>
+            </>
+          )}
+          {st === 'approved' && (
+            <>
+              <span className="size-1.5 shrink-0 rounded-full bg-run" />
+              <span>{L.rules.approved}</span>
+            </>
+          )}
+          {!st && who && <span>{L.rules.configuredBy(who)}</span>}
+          {r.decision_code && <RefChip code={r.decision_code} />}
+        </div>
+        <Shadowed by={shadow} />
+      </div>
+    </li>
   )
 }
 
@@ -425,7 +501,11 @@ type Draft = RuleIn & { key: number }
 let draftSeq = 0
 const toDraft = (r: HookRule | RuleIn): Draft => ({ ...toRuleIn(r), key: ++draftSeq })
 
-function RuleRowEdit({ r, i, n, types, shadow, onChange, onMove, onRemove }: { r: Draft; i: number; n: number; types: HookEventType[]; shadow: number; onChange: (r: Draft) => void; onMove: (d: -1 | 1) => void; onRemove: () => void }) {
+const noteText: Record<DraftNote, string> = { '': '', apply: L.rules.applyOnSave, 'keep-pending': L.rules.keepPending, 'keep-rejected': L.rules.keepRejected }
+
+// 一条规则（编辑态）：句子里的类型、级别就地点开改，印章点一下盖上 / 揭掉；左边手柄拖动，右边上下移、删除
+function RuleStepEdit({ r, i, n, types, shadow, note, onChange, onMove, onRemove }: { r: Draft; i: number; n: number; types: HookEventType[]; shadow: number; note: DraftNote; onChange: (r: Draft) => void; onMove: (d: -1 | 1) => void; onRemove: () => void }) {
+  const drag = useDragControls()
   const levels = r.event_type === '*' ? [...new Set(types.flatMap((x) => effectiveLevels(x)))] : effectiveLevels(types.find((x) => x.name === r.event_type))
   const typeItems: MenuItem[] = [
     { label: L.rules.anyType, checked: r.event_type === '*', onSelect: () => onChange({ ...r, event_type: '*' }) },
@@ -441,49 +521,75 @@ function RuleRowEdit({ r, i, n, types, shadow, onChange, onMove, onRemove }: { r
     ...levels.slice(0, -1).map((l) => ({ label: L.levelGte(l), checked: r.level === l && r.level_gte, onSelect: () => onChange({ ...r, level: l, level_gte: true }) })),
     ...levels.map((l) => ({ label: l, checked: r.level === l && !r.level_gte, onSelect: () => onChange({ ...r, level: l, level_gte: false }) })),
   ]
-  const iconBtn = 'flex size-7 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-35 disabled:hover:bg-transparent'
+  const pick = 'inline-flex h-7 max-w-full items-center gap-1 rounded-md border-b border-dashed border-line-strong px-1.5 text-[13.5px] transition-colors hover:bg-hover data-[state=open]:bg-hover'
+  const iconBtn = 'tap flex size-7 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-hover hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-fg-3'
   return (
-    <div data-hook-rule-edit={i + 1} className="flex flex-col gap-2 border-b border-line/70 px-4 py-3 last:border-b-0">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="w-5 shrink-0 text-[12px] text-fg-3 tabular">{i + 1}</span>
-        <Menu align="start" width="min-w-[200px] max-w-[320px]" trigger={<button className={cx(chip(false), r.event_type !== '*' && 'font-mono')}>{r.event_type === '*' ? L.rules.anyType : r.event_type}<ChevronDown className="size-3.5" /></button>} items={typeItems} />
-        <Menu align="start" trigger={<button className={chip(false)}>{levelText(r)}<ChevronDown className="size-3.5" /></button>} items={levelItems} />
-        <span className="ml-auto flex items-center">
-          <Tip content={L.rules.up}>
-            <button type="button" aria-label={L.rules.up} className={iconBtn} disabled={i === 0} onClick={() => onMove(-1)}>
-              <ArrowUp className="size-4" />
+    <Reorder.Item
+      as="li"
+      value={r.key}
+      dragListener={false}
+      dragControls={drag}
+      data-hook-rule-edit={i + 1}
+      className="relative flex items-start gap-2 sm:gap-3"
+      whileDrag={{ scale: 1.01, zIndex: 5 }}
+    >
+      <Node n={i + 1} />
+      <div className="min-w-0 flex-1 rounded-xl border border-line-strong/80 bg-surface py-2 pr-1.5 pl-1 shadow-sh1">
+        <div className="flex min-w-0 items-start gap-1">
+          <Tip content={L.rules.drag}>
+            <button
+              type="button"
+              aria-label={L.rules.drag}
+              onPointerDown={(e) => drag.start(e)}
+              className="mt-0.5 flex h-7 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-fg-3 hover:bg-hover hover:text-fg active:cursor-grabbing"
+            >
+              <GripVertical className="size-4" />
             </button>
           </Tip>
-          <Tip content={L.rules.down}>
-            <button type="button" aria-label={L.rules.down} className={iconBtn} disabled={i === n - 1} onClick={() => onMove(1)}>
-              <ArrowDown className="size-4" />
-            </button>
-          </Tip>
-          <Tip content={L.rules.remove}>
-            <button type="button" aria-label={L.rules.remove} className={cx(iconBtn, 'hover:text-danger')} onClick={onRemove}>
-              <Trash2 className="size-4" />
-            </button>
-          </Tip>
-        </span>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
+            <Menu align="start" width="min-w-[200px] max-w-[320px]" trigger={<button className={cx(pick, r.event_type === '*' ? 'text-fg-2' : 'font-mono text-fg')}><span className="min-w-0 break-all">{r.event_type === '*' ? L.rules.anyType : r.event_type}</span><ChevronDown className="size-3.5 shrink-0 text-fg-3" /></button>} items={typeItems} />
+            <span className="text-fg-3">·</span>
+            <Menu align="start" trigger={<button className={cx(pick, 'text-fg-2')}>{levelText(r)}<ChevronDown className="size-3.5 shrink-0 text-fg-3" /></button>} items={levelItems} />
+          </div>
+          <span className="flex shrink-0 items-center">
+            <Tip content={L.rules.up}>
+              <button type="button" aria-label={L.rules.up} className={iconBtn} disabled={i === 0} onClick={() => onMove(-1)}>
+                <ArrowUp className="size-4" />
+              </button>
+            </Tip>
+            <Tip content={L.rules.down}>
+              <button type="button" aria-label={L.rules.down} className={iconBtn} disabled={i === n - 1} onClick={() => onMove(1)}>
+                <ArrowDown className="size-4" />
+              </button>
+            </Tip>
+            <Tip content={L.rules.remove}>
+              <button type="button" aria-label={L.rules.remove} className={cx(iconBtn, 'hover:text-danger')} onClick={onRemove}>
+                <Trash2 className="size-4" />
+              </button>
+            </Tip>
+          </span>
+        </div>
+        <div className="mt-1.5 flex min-w-0 items-start gap-1.5 pl-6">
+          <ArrowRight className="mt-[7px] size-3.5 shrink-0 text-fg-3" />
+          <span className="flex flex-wrap gap-1.5">
+            {ACTIONS.map((a) => (
+              <Stamp key={a} a={a} size="md" on={r.actions.includes(a)} onClick={() => onChange({ ...r, actions: toggleAction(r.actions, a) })} />
+            ))}
+          </span>
+        </div>
+        {(note || shadow >= 0) && (
+          <div className="pl-6">
+            {note && (
+              <div className={cx('mt-1.5 flex items-center gap-1.5 pl-1.5 text-[12px]', note === 'keep-pending' ? 'text-wait' : 'text-fg-3')}>
+                <span className={cx('size-1.5 shrink-0 rounded-full', note === 'keep-pending' ? 'bg-wait' : note === 'apply' ? 'bg-run' : 'bg-fg-3/60')} />
+                {noteText[note]}
+              </div>
+            )}
+            <Shadowed by={shadow} />
+          </div>
+        )}
       </div>
-      <div className="flex flex-wrap gap-1.5 pl-[26px]">
-        {ACTIONS.map((a) => {
-          const on = r.actions.includes(a)
-          return (
-            <button key={a} type="button" aria-pressed={on} onClick={() => onChange({ ...r, actions: toggleAction(r.actions, a) })} className={cx(chip(on), 'h-7 text-[12.5px]')}>
-              {a.startsWith('wake') && <BellRing className="size-3" />}
-              {L.act[a]}
-            </button>
-          )
-        })}
-      </div>
-      {shadow >= 0 && (
-        <span className="flex items-center gap-1 pl-[26px] text-[12px] text-wait">
-          <AlertTriangle className="size-3.5 shrink-0" />
-          {L.rules.shadowed(shadow + 1)}
-        </span>
-      )}
-    </div>
+    </Reorder.Item>
   )
 }
 
@@ -503,69 +609,77 @@ function RulesView({ h }: { h: HookView }) {
     toast.success(L.rules.saved)
     setEdit(null)
   }
-  const head = (
-    <div className={cx('hidden border-b border-line bg-sunken/60 px-4 py-2 text-[12px] text-fg-3', ruleGrid)}>
-      <span />
-      <span>{L.rules.type}</span>
-      <span>{L.rules.level}</span>
-      <span>{L.rules.action}</span>
-      <span className="text-right">{L.rules.approval}</span>
+  const head = (right?: ReactNode) => (
+    <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2 px-0.5">
+      <ArrowDownToLine className="size-3.5 shrink-0 text-fg-3" />
+      <span className="min-w-0 flex-1 text-[12.5px] text-fg-3">{L.rules.flow}</span>
+      {right}
     </div>
   )
+  const note = <p className="mt-4 px-0.5 text-[12.5px] leading-relaxed text-fg-3">{L.rules.note}</p>
   if (edit) {
     const changed = !sameRules(rules, edit)
+    const notes = draftNotes(edit, rules)
     return (
-      <div className="space-y-3">
-        <Card className="overflow-hidden p-0">
+      <div data-hook-rules="edit">
+        {head()}
+        <Reorder.Group as="ol" axis="y" values={edit.map((r) => r.key)} onReorder={(keys: number[]) => setEdit(keys.map((k) => edit.find((x) => x.key === k)!))} className={flowList}>
           {edit.map((r, i) => (
-            <RuleRowEdit
+            <RuleStepEdit
               key={r.key}
               r={r}
               i={i}
               n={edit.length}
               types={types}
               shadow={shadowedBy(edit, i, types)}
+              note={notes[i]}
               onChange={(x) => setEdit(edit.map((y, j) => (j === i ? x : y)))}
               onMove={(d) => setEdit(moveRule(edit, i, d))}
               onRemove={() => setEdit(edit.filter((_, j) => j !== i))}
             />
           ))}
-          <RuleRowView r={null} i={edit.length} shadow={-1} rest />
-        </Card>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setEdit([...edit, toDraft({ event_type: '*', level: '', level_gte: false, actions: ['archive'] })])}>
-            {L.rules.add}
+          <li className="flex items-start gap-2 sm:gap-3">
+            <Node dashed>
+              <Plus className="size-3.5" />
+            </Node>
+            <button
+              type="button"
+              onClick={() => setEdit([...edit, toDraft({ event_type: '*', level: '', level_gte: false, actions: ['archive'] })])}
+              className="mt-0.5 flex h-10 min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-dashed border-line-strong px-3.5 text-[13px] text-fg-3 transition-colors hover:border-fg-3 hover:bg-hover/50 hover:text-fg"
+            >
+              {L.rules.add}
+            </button>
+          </li>
+          <FlowEnd />
+        </Reorder.Group>
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+          <Button size="sm" onClick={() => setEdit(null)}>
+            {t.common.cancel}
           </Button>
-          <span className="ml-auto flex gap-2">
-            <Button size="sm" onClick={() => setEdit(null)}>
-              {t.common.cancel}
-            </Button>
-            <Button size="sm" variant="primary" disabled={!changed || busy} onClick={() => void save()}>
-              {L.rules.save}
-            </Button>
-          </span>
+          <Button size="sm" variant="primary" disabled={!changed || busy} onClick={() => void save()}>
+            {L.rules.save}
+          </Button>
         </div>
-        <p className="px-1 text-[12.5px] leading-relaxed text-fg-3">{L.rules.note}</p>
+        {note}
       </div>
     )
   }
   return (
-    <div className="space-y-3">
-      <Card className="overflow-hidden p-0">
-        {head}
-        {rules.map((r, i) => (
-          <RuleRowView key={r.id} r={r} i={i} shadow={shadowedBy(rules, i, types)} />
-        ))}
-        <RuleRowView r={null} i={rules.length} shadow={-1} rest />
-      </Card>
-      <div className="flex flex-wrap items-center gap-2">
-        {canEdit && (
+    <div data-hook-rules="view">
+      {head(
+        canEdit && (
           <Button size="sm" icon={<Pencil className="size-3.5" />} disabled={!types.length} onClick={() => setEdit(rules.map(toDraft))}>
             {L.rules.edit}
           </Button>
-        )}
-      </div>
-      <p className="px-1 text-[12.5px] leading-relaxed text-fg-3">{L.rules.note}</p>
+        ),
+      )}
+      <ol className={flowList}>
+        {rules.map((r, i) => (
+          <RuleStep key={r.id} r={r} i={i} shadow={shadowedBy(rules, i, types)} />
+        ))}
+        <FlowEnd />
+      </ol>
+      {note}
     </div>
   )
 }
@@ -584,7 +698,7 @@ function TypesView({ h }: { h: HookView }) {
           return (
             <div key={x.name} data-hook-type={x.name} className="flex min-h-[56px] flex-col justify-center gap-1 border-b border-line/70 px-4 py-2.5 last:border-b-0">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="min-w-0 shrink-0 truncate font-mono text-[13px] text-fg sm:w-40">{x.name}</span>
+                <span className="min-w-0 shrink-0 font-mono text-[13px] break-all text-fg sm:w-40">{x.name}</span>
                 <span className="hidden min-w-0 flex-1 text-[13px] text-fg-2 sm:block">{x.desc || <span className="text-fg-3">{L.types.noDesc}</span>}</span>
                 <span className="ml-auto shrink-0 text-[12px] text-fg-3">{L.types.keep(x.retention_days || h.event_retention_days)}</span>
               </div>
@@ -637,11 +751,13 @@ function AddrHead({ h, compact, multi }: { h: HookView; compact?: boolean; multi
   return (
     <Card data-hook-head={h.slug} className="mb-3 shrink-0 p-4 max-pc:rounded-card max-pc:border-0 max-pc:shadow-sh1">
       {!compact && (
-        <div className="mb-3 flex min-w-0 items-center gap-2">
-          <h2 className="min-w-0 truncate text-[17px] font-semibold text-fg">{h.name}</h2>
-          <span className="min-w-0 shrink-[2] truncate font-mono text-[12px] text-fg-3">{h.slug}</span>
-          {multi && <span className="shrink-0 rounded-md bg-sunken px-1.5 py-0.5 text-[12px] text-fg-2">{h.project_name}</span>}
-          <StateMark h={h} />
+        <div className="mb-3 flex min-w-0 items-start gap-2">
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="min-w-0 text-[17px] leading-snug font-semibold break-words text-fg">{h.name}</h2>
+            <span className="min-w-0 font-mono text-[12px] [overflow-wrap:anywhere] text-fg-3">{h.slug}</span>
+            {multi && <span className="rounded-md bg-sunken px-1.5 py-0.5 text-[12px] text-fg-2">{h.project_name}</span>}
+            <StateMark h={h} />
+          </span>
           {(h.state === 'on' || h.state === 'off') && (
             <span className="ml-auto flex shrink-0 items-center gap-2 text-[13px] text-fg-2">
               {L.receive}
@@ -664,9 +780,7 @@ function AddrHead({ h, compact, multi }: { h: HookView; compact?: boolean; multi
         <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-[13px] sm:gap-x-6">
           <span className="text-fg-3">{L.addr}</span>
           <span className="flex min-w-0 items-center gap-1.5">
-            <Tip content={url} truncated>
-              <span className={cx('min-w-0 truncate font-mono text-[12.5px]', h.state === 'revoked' ? 'text-fg-3 line-through' : 'text-fg')}>{url}</span>
-            </Tip>
+            <span className={cx('min-w-0 font-mono text-[12.5px] break-all', h.state === 'revoked' ? 'text-fg-3 line-through' : 'text-fg')}>{url}</span>
             {url && !partial && h.state !== 'revoked' && (
               <Tip content={L.copyAddr}>
                 <button type="button" aria-label={L.copyAddr} onClick={async () => (await copyText(url)) && toast.success(L.copied)} className="shrink-0 rounded p-1 text-fg-3 hover:bg-hover hover:text-fg">
@@ -968,9 +1082,9 @@ function EmptyLink() {
   )
 }
 
-// ---------- 页签主体 ----------
+// ---------- 页面主体 ----------
 
-export function LinkTab({ desktop, fillH, setBodyEl }: { desktop: boolean; fillH?: number; setBodyEl?: (el: HTMLDivElement | null) => void }) {
+export function LinkBody({ desktop, fillH, setBodyEl }: { desktop: boolean; fillH?: number; setBodyEl?: (el: HTMLDivElement | null) => void }) {
   const now = useNow()
   const sc = useScope()
   const multi = sc.scope.kind !== 'project'
@@ -1028,7 +1142,7 @@ export function LinkTab({ desktop, fillH, setBodyEl }: { desktop: boolean; fillH
     <>
       {groups.map((g) => (
         <div key={g.id} className="space-y-2">
-          {multi && <div className="truncate px-1 pt-1 text-[12px] font-medium text-fg-3">{g.name}</div>}
+          {multi && <div className="px-1 pt-1 text-[12px] font-medium break-words text-fg-3">{g.name}</div>}
           {g.items.map((h) => (
             <AddrCard key={h.id} h={h} now={now} active={desktop && selHook?.id === h.id} onClick={() => pick(h.id)} />
           ))}

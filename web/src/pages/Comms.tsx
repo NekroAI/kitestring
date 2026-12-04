@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { useSearchParams } from 'react-router'
+import { Navigate, useSearchParams } from 'react-router'
 import { useScope } from '../app/scope'
 import { ArrowRight, ArrowRightLeft, BellOff, ChevronDown, ChevronRight, Radio, Search, X } from 'lucide-react'
 import { refreshTopics, useComms, useProjects } from '../api/queries'
@@ -16,8 +16,7 @@ import { RefChip } from '../ui/refmark'
 import { useFillHeight } from '../app/pool'
 import { useParamPage } from '../app/nav'
 import { Panel } from '../ui/overlay'
-import { GroupCard, GroupHead, LineTabs } from '../ui/group'
-import { LinkTab } from '../app/link'
+import { GroupCard, GroupHead } from '../ui/group'
 import { CommsDrawer, CommsRelayDrawer, PeerChip, commsDeliverTone, commsDotOf, commsStatusDot, relayStatusLabel, relayStatusTone, type CommsMsg, type CommsRcpt, type CommsRelay, type CommsSess } from '../app/CommsDrawer'
 
 // 通讯页（R-249，D-1063 方案 B；R-424 全屏双栏独立滚动与消息详情抽屉）：左栏在线会话，右栏按时间列会话之间的消息和广播、送达状态。只看，不发。
@@ -441,7 +440,19 @@ function QueueHead({ dot, label, n, hint }: { dot: string; label: string; n: num
   )
 }
 
+// 以前「连接」是通讯页的页签（?tab=link），现在是单独的连接页（R-507）：旧链接原样带着其余参数跳过去
 export default function CommsPage() {
+  const [params] = useSearchParams()
+  const sc = useScope()
+  if (params.get('tab') === 'link') {
+    const n = new URLSearchParams(params)
+    n.delete('tab')
+    return <Navigate replace to={sc.to('link', n.toString())} />
+  }
+  return <CommsBody />
+}
+
+function CommsBody() {
   const now = useNow()
   const desktop = useDesktop()
   const twoCol = useMedia('(min-width: 1024px)')
@@ -469,20 +480,6 @@ export default function CommsPage() {
   const [showSys, setShowSys] = usePref('ks.comms.sys', false)
   const [q, setQ] = useState('')
   const [offOpen, setOffOpen] = useState(false)
-  // 页签（R-507）：消息 / 连接，记在网址 ?tab=link 上，刷新和返回都还在
-  const pageTab = params.get('tab') === 'link' ? 'link' : 'msg'
-  const setPageTab = (v: 'msg' | 'link') =>
-    setParams(
-      (p) => {
-        const n = new URLSearchParams(p)
-        if (v === 'link') n.set('tab', 'link')
-        else n.delete('tab')
-        for (const k of ['addr', 'ev', 'msg', 'relay', 'chat', 'session']) n.delete(k)
-        return n
-      },
-      { replace: true },
-    )
-  const tabs = <LineTabs className="mb-4 px-0" value={pageTab} onChange={setPageTab} items={(['msg', 'link'] as const).map((v) => ({ v, label: t.comms.tabs[v] }))} />
 
   const since = rangeStart(range, now).toISOString()
   const day = dayStart(now).toISOString()
@@ -756,13 +753,8 @@ export default function CommsPage() {
         <div className="mb-4 flex min-w-0 items-center gap-3">
           <h1 className="shrink-0 font-display text-h-page text-fg">{t.comms.title}</h1>
           <span className="flex-1" />
-          {pageTab === 'msg' && <Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />}
+          <Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />
         </div>
-        {tabs}
-        {pageTab === 'link' ? (
-          <LinkTab desktop={false} />
-        ) : (
-          <>
         {stuckCard}
         {comms.isError ? (
           <ErrorState error={comms.error} onRetry={() => comms.refetch()} />
@@ -793,8 +785,6 @@ export default function CommsPage() {
             </GroupCard>
           </section>
         )}
-          </>
-        )}
         {chatPage}
         <CommsDrawer code={openMsgCode} initial={selectedInitial} localAll={localAll} sessions={sessions} now={now} onClose={closeMsg} onSelect={selectMsgCode} onPickSession={pickSession} />
         <CommsRelayDrawer code={openRelayCode} initial={selectedRelayInitial} sessions={sessions} now={now} onClose={closeRelay} onPickSession={pickSession} />
@@ -805,14 +795,11 @@ export default function CommsPage() {
     <div className="min-w-0">
       <PageHeader
         title={t.comms.title}
-        subtitle={pageTab === 'link' ? t.comms.link.subtitle : t.comms.subtitle}
-        actions={pageTab === 'msg' ? <Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} /> : undefined}
+        subtitle={
+t.comms.subtitle
+        }
+        actions={<Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />}
       />
-      {tabs}
-      {pageTab === 'link' ? (
-        <LinkTab desktop fillH={fillH} setBodyEl={setBodyEl} />
-      ) : (
-        <>
       {/* 手机上会话列表很长：长时间未送达放到页首，进来先看到能处理的事 */}
       {!desktop && stuckCard}
       {comms.isError ? (
@@ -856,8 +843,6 @@ export default function CommsPage() {
             {feed}
           </section>
         </div>
-      )}
-        </>
       )}
 
       <CommsDrawer

@@ -116,6 +116,27 @@ export const toRuleIn = (r: RuleLike): RuleIn => ({
 const ruleKey = (r: RuleIn) => `${r.event_type}\0${r.level}\0${r.level_gte}\0${[...r.actions].sort().join(',')}`
 export const sameRules = (a: RuleLike[], b: RuleLike[]) => a.length === b.length && a.every((r, i) => ruleKey(toRuleIn(r)) === ruleKey(toRuleIn(b[i])))
 
+// draftNotes：编辑态里每条规则保存后的审批去向，与 Hub PUT /api/hooks/{id}/rules 一致（internal/hub/hooks.go hookRuleSig）：
+// 和原有某条规则一模一样（不看位置，同样的规则按先后一一对应）的沿用原状态——待批准仍待批准（keep-pending）、被拒仍不生效（keep-rejected）、
+// 已批准照旧（''）；新增或改过的含唤醒规则由你保存，直接生效（apply）；只存档规则总是 ''。
+export type DraftNote = '' | 'apply' | 'keep-pending' | 'keep-rejected'
+export function draftNotes(drafts: RuleLike[], existing: RuleLike[]): DraftNote[] {
+  const pool = new Map<string, RuleLike[]>()
+  for (const r of existing) {
+    const k = ruleKey(toRuleIn(r))
+    pool.set(k, [...(pool.get(k) ?? []), r])
+  }
+  return drafts.map((d) => {
+    const k = ruleKey(toRuleIn(d))
+    const q = pool.get(k)
+    const from = q?.shift()
+    if (!hasWake(d.actions)) return ''
+    if (!from) return 'apply'
+    const st = from.approval_state || 'pending'
+    return st === 'pending' ? 'keep-pending' : st === 'rejected' ? 'keep-rejected' : ''
+  })
+}
+
 // urlPartial：地址只是相对路径（Hub 还没配访问地址），不能复制出去用，也不在前端自行补全
 export const urlPartial = (h: { url?: string; url_complete?: boolean }) => !!h.url && !h.url_complete
 

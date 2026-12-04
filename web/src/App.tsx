@@ -12,6 +12,7 @@ import ProjectSettingsPage from './pages/ProjectSettings'
 import SpacesPage, { SpaceSettingsPage } from './pages/Spaces'
 import { ScopeEntry, useScope } from './app/scope'
 import CommsPage from './pages/Comms'
+import LinkPage from './pages/Link'
 import SharesPage from './pages/Shares'
 import SecretsPage from './pages/Secrets'
 import AssetsPage from './pages/Assets'
@@ -65,6 +66,7 @@ export default function App() {
             <Route index element={<WorkbenchPage />} />
             <Route path="requirements" element={<RequirementsPage />} />
             <Route path="comms" element={<CommsPage />} />
+            <Route path="link" element={<LinkPage />} />
             <Route path="usage" element={<UsagePage />} />
             <Route path="shares" element={<SharesPage mode="list" />} />
             <Route path="shares/new" element={<SharesPage mode="new" />} />

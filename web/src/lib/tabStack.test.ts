@@ -12,6 +12,8 @@ test('tabOf：网址归到底部导航的哪一格（R-532）', () => {
   // 「更多」里的页面和全局页面
   assert.equal(tabOf('/all/assets'), 'more')
   assert.equal(tabOf('/proj/01ABC/usage'), 'more')
+  // 连接（R-507）：胶囊满了，和资源库、用量一样归「更多」
+  assert.equal(tabOf('/w/01XYZ/link'), 'more')
   assert.equal(tabOf('/all/more'), 'more')
   assert.equal(tabOf('/secrets'), 'more')
   assert.equal(tabOf('/settings'), 'more')

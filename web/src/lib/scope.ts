@@ -2,7 +2,7 @@
 //   全部       /all/…
 //   单个项目   /proj/<项目 ID>/…（/p/ 已被原型沙箱占用）
 //   工作空间   /w/<工作空间 ID>/…
-// 前缀后面是范围内的页面：工作台（空）、需求、通讯、资源库、分享、用量、设置（项目设置 / 工作空间设置）、更多（手机底部导航的「更多」页）。
+// 前缀后面是范围内的页面：工作台（空）、需求、通讯、连接、资源库、分享、用量、设置（项目设置 / 工作空间设置）、更多（手机底部导航的「更多」页）。
 // 凭据、设备、全局设置、工作空间管理不带前缀。这里只放纯函数，网页上的 context 见 app/scope.tsx。
 
 export type Scope = { kind: 'all' } | { kind: 'project'; id: string } | { kind: 'workspace'; id: string }
@@ -10,7 +10,7 @@ export type Scope = { kind: 'all' } | { kind: 'project'; id: string } | { kind: 
 export const ALL: Scope = { kind: 'all' }
 
 // 范围内的页面（第一段）。settings 只在单项目 / 工作空间范围里有：全部范围下落到工作台。
-export const SECTIONS = ['', 'requirements', 'comms', 'assets', 'shares', 'usage', 'settings', 'more'] as const
+export const SECTIONS = ['', 'requirements', 'comms', 'link', 'assets', 'shares', 'usage', 'settings', 'more'] as const
 export type Section = (typeof SECTIONS)[number]
 
 const isSection = (s: string): s is Section => (SECTIONS as readonly string[]).includes(s)
@@ -142,9 +142,13 @@ export function legacyTarget(pathname: string, search: string, fallback: Scope):
     return scopedPath({ kind: 'project', id }, '', qs(q))
   }
 
-  // 通讯：?project= 变成范围
+  // 通讯：?project= 变成范围；?tab=link 是以前通讯页里的「连接」页签，现在是单独的连接页（R-507）
   if (path === '/comms') {
     const s = take('project') ?? fallback
+    if (q.get('tab') === 'link') {
+      q.delete('tab')
+      return scopedPath(s, 'link', qs(q))
+    }
     return scopedPath(s, 'comms', qs(q))
   }
   // 资源库：?p= 是项目

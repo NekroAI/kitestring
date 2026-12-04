@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  draftNotes,
   effectiveLevels,
   eventQuery,
   filterActive,
@@ -157,4 +158,22 @@ test('地址是否完整：未配访问地址时只有相对路径，不补全',
   assert.equal(urlPartial({ url: '/in/abc', url_complete: false }), true)
   assert.equal(urlPartial({ url: 'https://h.example/in/abc', url_complete: true }), false)
   assert.equal(urlPartial({ url: '', url_complete: false }), false, '未批准没有地址')
+})
+
+// 编辑态的审批去向（D-8910）：与 Hub hookRuleSig 一致，原样保留的沿用原状态，新增或改过的唤醒规则保存后直接生效
+test('draftNotes 原样保留沿用原状态，改过的唤醒规则直接生效', () => {
+  const existing = [
+    { event_type: 'container_exit', level: '', actions: ['wake_pm'], has_wake: true, approval_state: 'pending' },
+    { event_type: 'mem_high', level: '警告', level_gte: true, actions: ['wake_pm'], has_wake: true, approval_state: 'rejected' },
+    { event_type: 'crash', level: '', actions: ['wake_aide'], has_wake: true, approval_state: 'approved' },
+    { event_type: '*', level: '', actions: ['archive'], has_wake: false, approval_state: '' },
+  ]
+  // 换了位置也算原样保留
+  const drafts = [existing[1], existing[0], existing[2], existing[3]].map((r) => ({ ...r }))
+  assert.deepEqual(draftNotes(drafts, existing), ['keep-rejected', 'keep-pending', '', ''])
+  // 改了级别、新增一条唤醒、新增一条只存档
+  const changed = [{ ...existing[0], level: '严重' }, { event_type: 'job_failed', level: '', actions: ['wake_wait'] }, { event_type: 'job_done', level: '', actions: ['archive'] }]
+  assert.deepEqual(draftNotes(changed, existing), ['apply', 'apply', ''])
+  // 同样的规则复制成两条：只有第一条对应原来那条
+  assert.deepEqual(draftNotes([existing[0], existing[0]], existing), ['keep-pending', 'apply'])
 })

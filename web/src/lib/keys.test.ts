@@ -50,6 +50,7 @@ test('G 序列', () => {
   assert.deepEqual(g, { action: null, pendingG: true })
   assert.equal(resolveKey({ key: 'h' }, { ...base, pendingG: true }).action, 'go-home')
   assert.equal(resolveKey({ key: 'r' }, { ...base, pendingG: true, drawer: true, reviewing: true }).action, 'go-reqs')
+  assert.equal(resolveKey({ key: 'l' }, { ...base, pendingG: true }).action, 'go-link')
   assert.deepEqual(resolveKey({ key: 'x' }, { ...base, pendingG: true }), { action: null, pendingG: false })
 })
 

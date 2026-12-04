@@ -491,7 +491,7 @@ function ShellBody() {
     document.title = total ? `(${total}) ${t.app.fullName}` : t.app.fullName
   }, [total])
   const home = sc.section === ''
-  const full = home || sc.section === 'assets' || sc.section === 'comms'
+  const full = home || sc.section === 'assets' || sc.section === 'comms' || sc.section === 'link'
 
   const info = useMemo(() => ({ counts, byProject, total, outside, connected, version }), [counts.todo, counts.unsent, counts.guests, counts.assets, byProject, total, outside, connected, version]) // eslint-disable-line react-hooks/exhaustive-deps
 
