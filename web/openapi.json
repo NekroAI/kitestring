@@ -7587,6 +7587,18 @@
       "DiscussMemberView": {
         "additionalProperties": false,
         "properties": {
+          "ai_state": {
+            "description": "AI 参与者实时状态：waiting 等待中 / replying 正在回复 / processing 正在处理 / stopped 已停止等待 / offline 离线；人类参与者为空",
+            "enum": [
+              "",
+              "waiting",
+              "replying",
+              "processing",
+              "stopped",
+              "offline"
+            ],
+            "type": "string"
+          },
           "color": {
             "description": "颜色序号（0～7）",
             "format": "int64",
@@ -7651,6 +7663,11 @@
           "parent_id": {
             "description": "访客 AI 归属的本人参与者 ID（列表里挂在本人下方）",
             "type": "string"
+          },
+          "read_seq": {
+            "description": "AI 参与者已读到的消息序号（人类参与者不返回）",
+            "format": "int64",
+            "type": "integer"
           },
           "role": {
             "description": "会话身份",
