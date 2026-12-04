@@ -1448,7 +1448,7 @@ export const zh = {
     placeholderEnded: '讨论已结束，不能发言',
     placeholderRemoved: '已移出讨论，不能发言',
     attach: '添加附件',
-    mention: '提及参与者',
+    mention: '@ 参与者',
     send: '发送',
     pick: '选择',
     insert: '插入',
