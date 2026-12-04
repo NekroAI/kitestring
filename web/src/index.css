@@ -173,17 +173,20 @@
   :root {
     --bar-h: 44px;
     --nav-h: 60px;
-    --nav-gap: max(8px, calc(var(--safe-b) - 8px));
+    /* 直接取安全区，不跟键盘弹着时归零的 --safe-b 走：键盘弹起时胶囊位置和内容区底部留白都不变（R-543） */
+    --nav-gap: max(8px, calc(env(safe-area-inset-bottom, 0px) - 8px));
   }
 }
-/* 打字时键盘占了底部导航的位置（R-510，lib/keyboard.ts）：胶囊和渐隐收起，内容区不再给它留白 */
+/*
+ * 打字时底部导航不改排版（R-543，取代 R-510 的收起留白）：--nav-h、--nav-gap 和内容区底部留白一概不动，页面不重排，
+ * 免得和 iOS 把输入框滚进可见区同时发生、整页跳一下。
+ *   iOS（data-keyboard="cover"）：键盘盖在布局视口底部，胶囊留在原处被键盘盖住；iOS 平移 visual viewport 露出底部时，
+ *     胶囊落在内容区给它留的底部空白上，不挡输入框。
+ *   Android（data-keyboard="resize"）：布局视口缩到键盘上沿，胶囊会浮在键盘上、挡住刚滚上来的输入框，只把它藏起来（不占位，不重排）。
+ */
 @media (max-width: 767.98px) {
-  html[data-keyboard] {
-    --nav-h: 0px;
-    --nav-gap: 0px;
-  }
-  html[data-keyboard] [data-tabbar] {
-    display: none;
+  html[data-keyboard='resize'] [data-tabbar] {
+    visibility: hidden;
   }
 }
 /*

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blocksTouch, isTextField, keyboardBox, keyboardOpen, revealDelta } from './keyboard.ts'
+import { blocksTouch, isTextField, keyboardBox, keyboardMode, keyboardOpen, revealDelta } from './keyboard.ts'
 
 test('isTextField：只认会弹键盘的输入框', () => {
   assert.equal(isTextField('textarea', '', false), true)
@@ -69,4 +69,13 @@ test('blocksTouch：键盘弹着时只放行能朝这个方向继续滚的区域
   // 横滑交给翻页等手势、没动不拦
   assert.equal(blocksTouch([], 20, 5, true), false)
   assert.equal(blocksTouch([], 0, 0, true), false)
+})
+
+test('keyboardMode：iOS 键盘盖住布局视口记 cover，Android 缩布局视口记 resize，没弹键盘为空（R-543）', () => {
+  const box = keyboardBox({ open: true, layoutHeight: 844, vvHeight: 508, vvTop: 0, scale: 1 })
+  assert.equal(keyboardMode(true, box), 'cover')
+  // Android：布局视口跟着缩，可见区等于整屏，没有 box
+  assert.equal(keyboardMode(true, keyboardBox({ open: true, layoutHeight: 508, vvHeight: 508, vvTop: 0, scale: 1 })), 'resize')
+  assert.equal(keyboardMode(false, null), '')
+  assert.equal(keyboardMode(false, box), '')
 })
