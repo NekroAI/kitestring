@@ -149,8 +149,8 @@ func TestR435DuplicateWaitAndD1192Replay(t *testing.T) {
 func TestR435TieredWakeupCoalescing(t *testing.T) {
 	// kickDelay 是包级变量，前面的排队用例把它留在 300ms：机器慢时「建需求 → 关联开发」超过 300ms，
 	// 待开始需求会在关联生效前被排给 PM，PM 一挂等待就被「待开始需求」提前唤醒（Windows CI 偶发）。本用例不测排队，推迟到用例结束后（R-406）。
-	hub.SetKickDelay(time.Hour)
-	t.Cleanup(func() { hub.SetKickDelay(300 * time.Millisecond) })
+	old := hub.SetKickDelay(time.Hour)
+	t.Cleanup(func() { hub.SetKickDelay(old) })
 	e := setup(t)
 	cwd, _ := os.Getwd()
 	c := client.New(30 * time.Second)
