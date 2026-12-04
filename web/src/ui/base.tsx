@@ -298,7 +298,7 @@ function clipped(el: Element | null) {
   for (const x of el.querySelectorAll('.truncate, [class*="line-clamp"]')) if (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1) return true
   return false
 }
-export function Tip({ content, children, side = 'top', truncated }: { content: ReactNode; children: ReactNode; side?: 'top' | 'bottom' | 'left' | 'right'; truncated?: boolean }) {
+export function Tip({ content, children, side = 'top', truncated, disabled }: { content: ReactNode; children: ReactNode; side?: 'top' | 'bottom' | 'left' | 'right'; truncated?: boolean; disabled?: boolean }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLButtonElement>(null)
   const press = useRef<{ x: number; y: number } | null>(null)
@@ -318,7 +318,7 @@ export function Tip({ content, children, side = 'top', truncated }: { content: R
     press.current = null
   }
   return (
-    <Tooltip.Root open={open} onOpenChange={(o) => setOpen(o && (!truncated || clipped(ref.current)))}>
+    <Tooltip.Root open={disabled ? false : open} onOpenChange={(o) => setOpen(!disabled && o && (!truncated || clipped(ref.current)))}>
       <Tooltip.Trigger
         asChild
         ref={ref}

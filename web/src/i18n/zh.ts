@@ -1311,6 +1311,7 @@ export const zh = {
     system: '跟随系统',
     light: '浅色',
     dark: '深色',
+    label: (name: string) => `外观：${name}`,
   },
   tool: {
     claude: 'Claude Code',

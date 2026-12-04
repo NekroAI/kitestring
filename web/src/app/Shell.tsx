@@ -1,12 +1,14 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
+import { DropdownMenu } from 'radix-ui'
 import { RefIndexProvider } from '../ui/refmark'
-import { FolderGit2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, WifiOff } from 'lucide-react'
+import { Check, Contrast, FolderGit2, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Sun, WifiOff } from 'lucide-react'
 import { useAuthStatus, useCommsPending, useLiveUpdates } from '../api/queries'
 import { useScopesPending } from '../api/workspaces'
 import { t } from '../i18n'
 import { cx, relTime, useMedia, useNow } from '../lib/util'
 import { readCollapsed, tierOf, WIDE_MIN, writeCollapsed, type SideTier } from '../lib/sidebar'
+import { useTheme, type ThemePref } from '../lib/theme'
 import { Tip } from '../ui/base'
 import { useWorkbench } from './inbox'
 import { useTodo } from './desk'
@@ -54,10 +56,69 @@ function Count({ n, tone = 'seal' }: { n: number; tone?: 'seal' | 'wait' }) {
 
 const tabOf = (search: string) => new URLSearchParams(search).get('tab')
 
-// 侧栏（R-520，方向 C「题签」）：
-// 顶部是当前空间的题签（点开空间切换），下面是范围内的功能（以文字为主，选中项左侧朱砂竖线），
-// 「— 全局 —」细线下凭据、设备、设置三格横排；底部只有收起按钮，断线时左边出现红色提示。点开侧栏里的每一项都是切换页面。
-// 可折叠成图标栏（R-18）：⌘\ 或底部按钮切换，按宽度档记在本机（lib/sidebar.ts）；折叠后空间变成一枚「印」，名称在悬停提示里。
+// 主题切换（R-538）：深色（月亮）/ 浅色（太阳）/ 跟随系统（半圆），点开三选一小菜单，与「设置 → 外观」共享同一份状态。
+const THEME_OPTS: { v: ThemePref; icon: typeof Sun; label: () => string }[] = [
+  { v: 'system', icon: Contrast, label: () => t.theme.system },
+  { v: 'light', icon: Sun, label: () => t.theme.light },
+  { v: 'dark', icon: Moon, label: () => t.theme.dark },
+]
+
+function ThemeToggle({ collapsed }: { collapsed: boolean }) {
+  const [pref, setPref] = useTheme()
+  const [open, setOpen] = useState(false)
+  const Icon = pref === 'dark' ? Moon : pref === 'light' ? Sun : Contrast
+  const tip = t.theme.label(t.theme[pref])
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <Tip side={collapsed ? 'right' : 'top'} content={tip} disabled={open}>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            data-theme-toggle=""
+            data-theme-pref={pref}
+            aria-label={tip}
+            className={cx('flex size-[30px] items-center justify-center rounded-lg text-fg-3 transition hover:bg-wash-2 hover:text-fg', open && 'bg-wash-2 text-fg')}
+          >
+            <Icon className="size-4" />
+          </button>
+        </DropdownMenu.Trigger>
+      </Tip>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          side={collapsed ? 'right' : 'top'}
+          align={collapsed ? 'end' : 'start'}
+          sideOffset={6}
+          collisionPadding={8}
+          onCloseAutoFocus={(e) => e.preventDefault()}
+          className="menu-pop z-50 min-w-[144px] rounded-xl border border-line bg-surface p-1 shadow-pop"
+        >
+          {THEME_OPTS.map((o) => {
+            const active = pref === o.v
+            return (
+              <DropdownMenu.Item
+                key={o.v}
+                data-theme-opt={o.v}
+                onSelect={() => setPref(o.v)}
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-fg outline-none select-none data-[highlighted]:bg-hover pointer-coarse:py-2.5"
+              >
+                <span className={cx('flex size-4 shrink-0 items-center justify-center [&_svg]:size-4', active ? 'text-accent' : 'text-fg-3')}>
+                  <o.icon />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{o.label()}</span>
+                {active && <Check className="size-4 shrink-0 text-accent" />}
+              </DropdownMenu.Item>
+            )
+          })}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
+// 侧栏（R-520，方向 C「题签」；R-538 底部区域）：
+// 顶部是当前空间的题签（点开空间切换）与搜索，中间是当前空间内的导航（独立纵向滚动，窗口矮时不与底部重叠），
+// 底部固定区域是「— 全局 —」三格（凭据、设备、设置）紧贴最底一行（左主题切换、右收起按钮，断线时显示红色提示）。
+// 可折叠成图标栏（R-18）：⌘\ 或底部按钮切换，按宽度档记在本机（lib/sidebar.ts）；折叠后空间变成一枚「印」，全局三图标和主题按钮在收起按钮正上方。
 type SideProps = { counts: Counts; commsSearch: string; outside: number; connected: boolean; collapsed: boolean; onToggle: () => void }
 function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle }: SideProps) {
   const sc = useScope()
@@ -69,34 +130,37 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
   const bar = "before:absolute before:top-[9px] before:bottom-[9px] before:left-[-14px] before:w-[3px] before:rounded-r-[3px] before:bg-seal before:content-['']"
   const itemCls = (active: boolean) =>
     cx(
-      'relative flex items-center rounded-[9px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--ring) [&_svg]:shrink-0',
+      'relative flex shrink-0 items-center rounded-[9px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--ring) [&_svg]:shrink-0',
       c ? 'h-[38px] w-10 justify-center [&_svg]:size-[18px]' : 'h-[35px] w-full gap-[11px] px-2.5 text-sm [&_svg]:size-4',
       active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3',
     )
   return (
-    <aside className={cx('side-paper fixed inset-y-0 left-0 z-30 hidden flex-col overflow-x-hidden overflow-y-auto transition-[width] duration-200 ease-out pc:flex', c ? 'w-[68px] items-center px-3.5' : 'w-[248px] px-3.5')}>
-      <ScopeTitle collapsed={c} outside={outside} />
-      {/* 搜索与命令（R-127）：⌘K 也能打开 */}
-      <Tip side="right" content={c ? withKey(t.cmd.open, 'mod K') : null}>
-        <button
-          onClick={openPalette}
-          aria-label={t.cmd.open}
-          className={cx(
-            'flex shrink-0 items-center rounded-[9px] text-[13px] whitespace-nowrap text-fg-3 transition-colors hover:text-fg-2',
-            c ? 'mt-2.5 mb-1.5 h-9 w-10 justify-center hover:bg-wash' : 'mt-3 mb-3.5 h-8 w-full gap-[9px] bg-wash px-2.5 hover:bg-wash-2',
-          )}
-        >
-          <Search className="size-4 shrink-0" />
-          {!c && (
-            <>
-              <span className="flex-1 text-left">{t.cmd.open}</span>
-              <span className="text-[11px] tracking-[0.08em] text-fg-3/70">{modKey}K</span>
-            </>
-          )}
-        </button>
-      </Tip>
-      {/* 范围内的功能 */}
-      <nav className="flex flex-col gap-px" aria-label={t.nav.scoped}>
+    <aside className={cx('side-paper fixed inset-y-0 left-0 z-30 hidden flex-col overflow-hidden transition-[width] duration-200 ease-out pc:flex', c ? 'w-[68px]' : 'w-[248px]')}>
+      <div className={cx('flex shrink-0 flex-col px-3.5', c && 'items-center')}>
+        <ScopeTitle collapsed={c} outside={outside} />
+        {/* 搜索与命令（R-127）：⌘K 也能打开 */}
+        <Tip side="right" content={c ? withKey(t.cmd.open, 'mod K') : null}>
+          <button
+            onClick={openPalette}
+            aria-label={t.cmd.open}
+            className={cx(
+              'flex shrink-0 items-center rounded-[9px] text-[13px] whitespace-nowrap text-fg-3 transition-colors hover:text-fg-2',
+              c ? 'mt-2.5 mb-1.5 h-9 w-10 justify-center hover:bg-wash' : 'mt-3 mb-3.5 h-8 w-full gap-[9px] bg-wash px-2.5 hover:bg-wash-2',
+            )}
+          >
+            <Search className="size-4 shrink-0" />
+            {!c && (
+              <>
+                <span className="flex-1 text-left">{t.cmd.open}</span>
+                <span className="text-[11px] tracking-[0.08em] text-fg-3/70">{modKey}K</span>
+              </>
+            )}
+          </button>
+        </Tip>
+      </div>
+
+      {/* 范围内的功能：独立纵向滚动，窗口矮时不与底部区域重叠 */}
+      <nav data-sidebar-nav="" className={cx('flex min-h-0 flex-1 flex-col gap-px overflow-x-hidden overflow-y-auto px-3.5 pb-2', c && 'items-center')} aria-label={t.nav.scoped}>
         {scopedNav(sc).map((n) => {
           const k = navCount(n.page, counts)
           const to = n.page === 'comms' ? sc.to('comms', commsSearch) : sc.to(n.page)
@@ -113,54 +177,59 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
         })}
       </nav>
 
-      {/* 全局：细线标题下三格横排；折叠时竖排图标 */}
-      {c ? (
-        <div aria-hidden className="mx-auto my-3.5 h-px w-6 shrink-0 bg-line-strong" />
-      ) : (
-        <div className="mx-0.5 mt-5 mb-2 flex shrink-0 items-center gap-2.5 text-[11px] tracking-[0.3em] text-fg-3/75 before:h-px before:flex-1 before:bg-linear-to-r before:from-transparent before:to-line-strong after:h-px after:flex-1 after:bg-linear-to-r after:from-line-strong after:to-transparent">
-          {t.nav.global}
-        </div>
-      )}
-      <nav className={cx('shrink-0', c ? 'flex flex-col gap-0.5' : 'grid grid-cols-3 gap-1')} aria-label={t.nav.global}>
-        {globalNav.map((n) => {
-          const active = n.active(pathname, tab)
-          const tip = n.key === 'devices' ? <DevicesTip /> : c ? (n.keys ? withKey(n.label, n.keys) : n.label) : null
-          return (
-            <Tip key={n.key} side="right" content={tip}>
-              <Link
-                to={n.to}
-                aria-label={n.label}
-                aria-current={active ? 'page' : undefined}
-                className={cx(
-                  'relative flex items-center justify-center rounded-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--ring) [&_svg]:size-[18px]',
-                  c ? 'h-[38px] w-10' : 'h-[58px] flex-col gap-1.5 text-[12.5px]',
-                  active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', c && bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3',
-                )}
-              >
-                <n.icon />
-                {!c && <span>{n.label}</span>}
-                {n.key === 'devices' && <DevicesDot className={c ? 'top-2 right-2' : 'top-3 left-[calc(50%+6px)]'} />}
-              </Link>
-            </Tip>
-          )
-        })}
-      </nav>
-
-      {/* 底部：连接正常时不显示状态（R-520 D-7878），断线时左边出现红色提示；右边收起按钮 */}
-      <div className={cx('mt-auto flex shrink-0 items-center gap-1 pt-2.5 pb-3', c ? 'flex-col' : 'w-full')}>
-        {!connected && (
-          <Tip side="right" content={t.conn.offline}>
-            <span role="status" className="flex h-7 items-center gap-1.5 rounded-[7px] px-1.5 text-xs whitespace-nowrap text-danger">
-              <WifiOff className="size-3.5 shrink-0 animate-pulse" />
-              {!c && t.conn.offlineShort}
-            </span>
-          </Tip>
+      {/* 底部区域（R-538）：固定在侧栏底部，包含「全局」三格与最底一行（主题切换 + 收起按钮） */}
+      <div data-sidebar-bottom="" className={cx('flex shrink-0 flex-col px-3.5', c && 'items-center')}>
+        {/* 全局：细线标题下三格横排；折叠时竖排图标 */}
+        {c ? (
+          <div aria-hidden className="mx-auto my-2.5 h-px w-6 shrink-0 bg-line-strong" />
+        ) : (
+          <div className="mx-0.5 mt-2 mb-2 flex shrink-0 items-center gap-2.5 text-[11px] tracking-[0.3em] text-fg-3/75 before:h-px before:flex-1 before:bg-linear-to-r before:from-transparent before:to-line-strong after:h-px after:flex-1 after:bg-linear-to-r after:from-line-strong after:to-transparent">
+            {t.nav.global}
+          </div>
         )}
-        <Tip side="right" content={withKey(c ? t.nav.expand : t.nav.collapse, 'mod \\')}>
-          <button onClick={onToggle} aria-label={c ? t.nav.expand : t.nav.collapse} className={cx('flex size-[30px] items-center justify-center rounded-lg text-fg-3 transition hover:bg-wash-2 hover:text-fg', !c && 'ml-auto')}>
-            {c ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-          </button>
-        </Tip>
+        <nav className={cx('shrink-0', c ? 'flex flex-col gap-0.5' : 'grid grid-cols-3 gap-1')} aria-label={t.nav.global}>
+          {globalNav.map((n) => {
+            const active = n.active(pathname, tab)
+            const tip = n.key === 'devices' ? <DevicesTip /> : c ? (n.keys ? withKey(n.label, n.keys) : n.label) : null
+            return (
+              <Tip key={n.key} side="right" content={tip}>
+                <Link
+                  to={n.to}
+                  aria-label={n.label}
+                  aria-current={active ? 'page' : undefined}
+                  className={cx(
+                    'relative flex items-center justify-center rounded-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--ring) [&_svg]:size-[18px]',
+                    c ? 'h-[38px] w-10' : 'h-[58px] flex-col gap-1.5 text-[12.5px]',
+                    active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', c && bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3',
+                  )}
+                >
+                  <n.icon />
+                  {!c && <span>{n.label}</span>}
+                  {n.key === 'devices' && <DevicesDot className={c ? 'top-2 right-2' : 'top-3 left-[calc(50%+6px)]'} />}
+                </Link>
+              </Tip>
+            )
+          })}
+        </nav>
+
+        {/* 最底一行：连接正常时不显示状态（R-520 D-7878），断线时出现红色提示；展开态左主题右收起，折叠态主题在收起正上方 */}
+        <div className={cx('flex shrink-0 items-center gap-1 pt-2.5 pb-3', c ? 'flex-col' : 'w-full')}>
+          {!c && <ThemeToggle collapsed={false} />}
+          {!connected && (
+            <Tip side="right" content={t.conn.offline}>
+              <span role="status" className="flex h-7 items-center gap-1.5 rounded-[7px] px-1.5 text-xs whitespace-nowrap text-danger">
+                <WifiOff className="size-3.5 shrink-0 animate-pulse" />
+                {!c && t.conn.offlineShort}
+              </span>
+            </Tip>
+          )}
+          {c && <ThemeToggle collapsed={true} />}
+          <Tip side="right" content={withKey(c ? t.nav.expand : t.nav.collapse, 'mod \\')}>
+            <button onClick={onToggle} aria-label={c ? t.nav.expand : t.nav.collapse} className={cx('flex size-[30px] items-center justify-center rounded-lg text-fg-3 transition hover:bg-wash-2 hover:text-fg', !c && 'ml-auto')}>
+              {c ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+            </button>
+          </Tip>
+        </div>
       </div>
     </aside>
   )
