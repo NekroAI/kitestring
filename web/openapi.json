@@ -147,6 +147,29 @@
         ],
         "type": "object"
       },
+      "AccelUse": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "description": "设备上传下载文件（证据、附图、原型、资源库文件）走加速地址",
+            "type": "boolean"
+          },
+          "web_download": {
+            "description": "网页下载（静态文件、附件、缩略图、原型、资源库文件）走加速地址",
+            "type": "boolean"
+          },
+          "web_upload": {
+            "description": "网页上传与访客上传走加速地址",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "web_download",
+          "device",
+          "web_upload"
+        ],
+        "type": "object"
+      },
       "Activity": {
         "additionalProperties": false,
         "properties": {
@@ -15376,6 +15399,10 @@
             "description": "加速地址（R-369），空字符串表示不用；不传表示不修改",
             "type": "string"
           },
+          "accel_use": {
+            "$ref": "#/components/schemas/AccelUse",
+            "description": "加速地址的使用范围（R-554），不传表示不修改"
+          },
           "ai": {
             "$ref": "#/components/schemas/AIFeatures"
           },
@@ -15491,6 +15518,10 @@
             "description": "加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用",
             "type": "string"
           },
+          "accel_use": {
+            "$ref": "#/components/schemas/AccelUse",
+            "description": "加速地址的使用范围（R-554）：三条链路各一个开关，默认全开"
+          },
           "ai": {
             "$ref": "#/components/schemas/AIFeatures"
           },
@@ -15585,6 +15616,7 @@
         "required": [
           "public_url",
           "accel_url",
+          "accel_use",
           "ai",
           "summary_base_url",
           "summary_model",

@@ -3569,6 +3569,14 @@ export interface components {
             /** @description 版本号；发布版是 X.Y.Z，源码构建是 git describe 的结果（如 0.5.6-15-g227d0ba） */
             version: string;
         };
+        AccelUse: {
+            /** @description 设备上传下载文件（证据、附图、原型、资源库文件）走加速地址 */
+            device: boolean;
+            /** @description 网页下载（静态文件、附件、缩略图、原型、资源库文件）走加速地址 */
+            web_download: boolean;
+            /** @description 网页上传与访客上传走加速地址 */
+            web_upload: boolean;
+        };
         Activity: {
             /**
              * @description 主语：user 你 / agent 会话 / system 纸鸢
@@ -8879,6 +8887,8 @@ export interface components {
         SettingsInBody: {
             /** @description 加速地址（R-369），空字符串表示不用；不传表示不修改 */
             accel_url?: string;
+            /** @description 加速地址的使用范围（R-554），不传表示不修改 */
+            accel_use?: components["schemas"]["AccelUse"];
             ai: components["schemas"]["AIFeatures"];
             /**
              * Format: int64
@@ -8942,6 +8952,8 @@ export interface components {
         SettingsView: {
             /** @description 加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用 */
             accel_url: string;
+            /** @description 加速地址的使用范围（R-554）：三条链路各一个开关，默认全开 */
+            accel_use: components["schemas"]["AccelUse"];
             ai: components["schemas"]["AIFeatures"];
             /**
              * Format: int64

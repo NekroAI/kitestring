@@ -230,6 +230,9 @@ type DeviceConfig struct {
 	SendLastReply bool `json:"send_last_reply"`
 	// ContextRelay 按 Harness 配置的 3 档上下文提醒与换班阈值（R-426）。
 	ContextRelay map[string]ContextRelayPolicy `json:"context_relay,omitempty"`
+	// AccelURL：设备上传下载文件走的加速地址（R-554）；空表示只走主地址（没设加速地址、关了设备链路，或 Hub 是老版本）。
+	// 只用于文件：POST /api/agent/files、/api/agent/prototypes、/api/agent/assets/files 与 GET /api/agent/files/{id}；接口 JSON 和长连接仍走主地址。
+	AccelURL string `json:"accel_url,omitempty"`
 }
 
 // Envelope 是 WebSocket 上的统一消息外壳。

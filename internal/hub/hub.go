@@ -42,6 +42,8 @@ type Settings struct {
 	PublicURL string `json:"public_url"`
 	// AccelURL：加速地址（R-369），同一个 Hub 的另一条入口；空表示不用
 	AccelURL      string             `json:"accel_url,omitempty"`
+	// AccelOff：加速地址各链路的关闭开关（R-554）；零值表示全开
+	AccelOff      AccelOff           `json:"accel_off,omitempty"`
 	SummaryMode   string             `json:"summary_mode,omitempty"` // 旧版字段，仅用于迁移
 	Summary       summary.Config     `json:"summary"`                // Hub 侧模型（OpenAI 兼容接口）
 	AI            AIFeatures         `json:"ai"`
@@ -445,6 +447,7 @@ func (h *Hub) deviceConfig(s Settings) protocol.DeviceConfig {
 	return protocol.DeviceConfig{
 		SendLastReply: s.Summary.Enabled() && s.AI.needsReply(),
 		ContextRelay:  s.contextRelayByTool(),
+		AccelURL:      s.accelFor(accelLinkDevice),
 	}
 }
 

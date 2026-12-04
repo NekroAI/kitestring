@@ -131,6 +131,11 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("GET /api/accel/f/{id}", http.HandlerFunc(h.handleAccelFile))
 	root.Handle("GET /api/accel/key", h.requireWeb(http.HandlerFunc(h.handleAccelKey)))
 	root.Handle("GET /api/share/{token}/accel", http.HandlerFunc(h.handleGuestAccelKey))
+	// 加速地址的网页上传（R-554）：凭据从主地址取（要登录或通过访客校验），上传到加速地址时凭据就是身份
+	root.Handle("POST /api/accel/up-token", h.requireWeb(http.HandlerFunc(h.handleAccelUpToken)))
+	root.Handle("POST /api/share/{token}/accel-up", http.HandlerFunc(h.handleGuestAccelUp))
+	root.Handle("POST "+accelUpPath, http.HandlerFunc(h.handleAccelUpload))
+	root.Handle("OPTIONS "+accelUpPath, http.HandlerFunc(h.handleAccelUpPreflight))
 	root.Handle("/p/{token}/{path...}", http.HandlerFunc(h.handleProto))
 	root.Handle("/p/g/{link}/{proto}/{sig}/{path...}", http.HandlerFunc(h.handleGuestProto))
 	root.Handle("/api/", h.requireWeb(webMux))
@@ -560,6 +565,7 @@ func (h *Hub) toReq(ctx context.Context, f ReqFields) (store.Requirement, error)
 type SettingsView struct {
 	PublicURL     string             `json:"public_url"`
 	AccelURL      string             `json:"accel_url" doc:"加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用"`
+	AccelUse      AccelUse           `json:"accel_use" doc:"加速地址的使用范围（R-554）：三条链路各一个开关，默认全开"`
 	AI            AIFeatures         `json:"ai"`
 	SummaryBase   string             `json:"summary_base_url"`
 	SummaryModel  string             `json:"summary_model"`
@@ -583,6 +589,7 @@ type settingsIn struct {
 	Body struct {
 		PublicURL     string             `json:"public_url"`
 		AccelURL      *string            `json:"accel_url,omitempty" doc:"加速地址（R-369），空字符串表示不用；不传表示不修改"`
+		AccelUse      *AccelUse          `json:"accel_use,omitempty" doc:"加速地址的使用范围（R-554），不传表示不修改"`
 		AI            AIFeatures         `json:"ai"`
 		SummaryBase   string             `json:"summary_base_url"`
 		SummaryModel  string             `json:"summary_model"`
@@ -613,7 +620,7 @@ func (h *Hub) settingsView(ctx context.Context) (*settingsOut, error) {
 	}
 	img, vid, file := s.Upload.bytes()
 	return &settingsOut{Body: SettingsView{
-		PublicURL: s.PublicURL, AccelURL: s.AccelURL, AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
+		PublicURL: s.PublicURL, AccelURL: s.AccelURL, AccelUse: s.AccelOff.use(), AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
 		SummaryKeySet: s.Summary.APIKey != "", NotifyDefault: s.NotifyDefault, NotifyEvents: notify.AllEvents,
 		ImageMB: int(img >> 20), VideoMB: int(vid >> 20), FileMB: int(file >> 20), PrototypeMB: int(s.Upload.protoBytes() >> 20), GLBMB: int(s.Upload.glbBytes() >> 20), DevRequestMin: h.devRequestMinutes(ctx, 0), CompactTokens: s.compactTokens(),
 		WaitMaxByTool: s.waitMaxByTool(), IdleOfflineByTool: s.idleOfflineByTool(), ContextRelayByTool: s.contextRelayByTool(), TellCoalesceSeconds: s.tellCoalesceSeconds(),
@@ -1454,6 +1461,9 @@ func (h *Hub) registerWeb(api huma.API) {
 					return nil, huma.Error422UnprocessableEntity(err.Error())
 				}
 				cur.AccelURL = a
+			}
+			if b.AccelUse != nil {
+				cur.AccelOff = b.AccelUse.off()
 			}
 			cur.AI = b.AI
 			cur.Summary.BaseURL = strings.TrimSpace(b.SummaryBase)

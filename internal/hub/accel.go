@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // 加速地址（R-369）：设置里可以填同一个 Hub 的另一条入口（例如家里宽带直连的 https://ks.dir.example.com:8081）。
@@ -54,14 +53,6 @@ func normalizeAccelURL(raw string) (string, error) {
 		return "", errors.New("加速地址格式不正确，应写成 https://主机名:端口")
 	}
 	return s, nil
-}
-
-func (h *Hub) accelBase(ctx context.Context) string {
-	s, err := h.Settings(ctx)
-	if err != nil {
-		return ""
-	}
-	return s.AccelURL
 }
 
 // accelMaster 取签名主密钥：首次用到时生成并存进设置，之后缓存在内存里。
@@ -118,7 +109,7 @@ type accelKeyView struct {
 }
 
 func (h *Hub) writeAccelKey(w http.ResponseWriter, r *http.Request, scope, extra string) {
-	v := accelKeyView{Base: h.accelBase(r.Context())}
+	v := accelKeyView{Base: h.accelLink(r.Context(), accelLinkWebDownload)} // 网页下载关了（R-554）不发密钥
 	if v.Base != "" {
 		master, err := h.accelMaster(r.Context())
 		if err != nil {
@@ -170,35 +161,8 @@ func (h *Hub) handleAccelFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, accelBadLink)
 		return
 	}
-	var g *guestCtx
-	extra := ""
-	switch {
-	case scope == accelScopeUser:
-	case strings.HasPrefix(scope, accelSharePre):
-		l, err := h.store.ShareLinkByID(ctx, strings.TrimPrefix(scope, accelSharePre))
-		if err != nil {
-			writeErr(w, http.StatusForbidden, accelBadLink)
-			return
-		}
-		x, l, err := h.linkShare(ctx, l)
-		if err != nil {
-			var se huma.StatusError
-			if errors.As(err, &se) {
-				writeErr(w, se.GetStatus(), se.Error())
-			} else {
-				writeErr(w, http.StatusForbidden, accelBadLink)
-			}
-			return
-		}
-		sc, err := h.store.ResolveShare(ctx, x.Items)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		g = &guestCtx{share: x, link: l, scope: sc}
-		extra = x.PasswordHash
-	default:
-		writeErr(w, http.StatusForbidden, accelBadLink)
+	g, extra, ok := h.accelScopeCtx(w, ctx, scope)
+	if !ok {
 		return
 	}
 	master, err := h.accelMaster(ctx)
