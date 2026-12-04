@@ -478,9 +478,11 @@ func (h *Hub) handlePlainPost(w http.ResponseWriter, r *http.Request) {
 	if c.d.Paused {
 		s.WriteString("提示：@ 唤醒已暂停，有人发言或分享者点「继续」后恢复。\n")
 	}
-	cur := res.msg.Seq - 1 // 之前没读完的话游标停在发言前，等的时候一并补上
-	if me.ReadSeq >= cur {
-		cur = res.msg.Seq
+	// 之前读完了就跳过自己这条；没读完就停在上次读到的位置，等的时候把中间没读的一并补上
+	// （外网实测：@ 两条紧挨着到达，等待只带回第一条，回复后游标若停在发言前一条会漏掉第二条）。
+	cur := res.msg.Seq
+	if me.ReadSeq < res.msg.Seq-1 {
+		cur = me.ReadSeq
 	}
 	fmt.Fprintf(&s, "游标：after=%d\n下一步：等与你有关的新消息 curl -s \"%s/messages?after=%d&for=me&wait=50\"", cur, b, cur)
 	writeText(w, http.StatusOK, s.String())

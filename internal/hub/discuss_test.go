@@ -323,6 +323,32 @@ func TestDiscussForMeAndIdle(t *testing.T) {
 	}
 }
 
+// 等待只带回第一条 @，第二条在回复前到达：回复返回的游标不能越过没读的第二条。
+func TestDiscussPostCursorKeepsUnread(t *testing.T) {
+	e := newDiscussEnv(t)
+	e.join("外部助手")
+	e.sessionSay(e.devKey, "@外部助手 第一条")
+	_, out := e.plain("GET", "/messages?after=0&for=me&wait=5", nil)
+	if !strings.Contains(out, "第一条") {
+		t.Fatalf("应等到第一条：\n%s", out)
+	}
+	read := cursorOf(t, out)
+	e.sessionSay(e.devKey, "@外部助手 第二条")
+	_, out = e.plain("POST", "/messages", map[string]any{"text": "收到第一条"})
+	cur := cursorOf(t, out)
+	if cur != read {
+		t.Fatalf("没读完时回复后的游标应停在上次读到的 %d，实际 %d：\n%s", read, cur, out)
+	}
+	if _, out = e.plain("GET", fmt.Sprintf("/messages?after=%d&for=me&wait=5", cur), nil); !strings.Contains(out, "第二条") {
+		t.Fatalf("用回复返回的游标再等应拿到第二条：\n%s", out)
+	}
+	// 读完了再回复：游标跳过自己这条
+	_, out = e.plain("POST", "/messages", map[string]any{"text": "收到第二条"})
+	if _, out2 := e.plain("GET", fmt.Sprintf("/messages?after=%d", cursorOf(t, out)), nil); strings.Contains(out2, "收到第二条") {
+		t.Fatalf("读完后回复的游标应跳过自己这条：\n%s", out2)
+	}
+}
+
 func TestDiscussMentionWakeAndQuiet(t *testing.T) {
 	e := newDiscussEnv(t)
 	e.join("外部助手")
