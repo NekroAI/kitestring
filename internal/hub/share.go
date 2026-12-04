@@ -351,6 +351,9 @@ func (h *Hub) registerShareWeb(api huma.API) {
 			if u.PasswordHash != nil {
 				h.broker.dropGuests(in.ID, "") // 改了密码：已输过旧密码的访客要重新输
 			}
+			if u.ExpiresAt != nil {
+				h.syncDiscussions(ctx, in.ID) // 有效期改了：绑定的讨论按新状态结束或恢复（R-556）
+			}
 			return h.shareResp(ctx, in.ID, true)
 		})
 	huma.Register(api, huma.Operation{OperationID: "revoke-share", Method: http.MethodPost, Path: "/api/shares/{id}/revoke", Tags: tag, Summary: "撤回分享：所有链接下一次访问即拒绝"},
@@ -359,6 +362,7 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				return nil, apiErr(err)
 			}
 			h.broker.dropGuests(in.ID, "")
+			h.syncDiscussions(ctx, in.ID) // 绑定的讨论随之结束（R-556）
 			return h.shareResp(ctx, in.ID, true)
 		})
 	huma.Register(api, huma.Operation{OperationID: "enable-share", Method: http.MethodPost, Path: "/api/shares/{id}/enable", Tags: tag, Summary: "重新启用已撤回或已失效的分享"},
@@ -394,6 +398,7 @@ func (h *Hub) registerShareWeb(api huma.API) {
 			if err := h.store.SetShareRevoked(ctx, in.ID, false); err != nil {
 				return nil, apiErr(err)
 			}
+			h.syncDiscussions(ctx, in.ID) // 绑定的讨论恢复（R-556）
 			return h.shareResp(ctx, in.ID, true)
 		})
 	huma.Register(api, huma.Operation{OperationID: "delete-share", Method: http.MethodDelete, Path: "/api/shares/{id}", Tags: tag, Summary: "删除分享和它的全部链接"},
@@ -402,6 +407,7 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				return nil, apiErr(err)
 			}
 			h.broker.dropGuests(in.ID, "")
+			h.syncDiscussions(ctx, in.ID) // 绑定的讨论随之结束（R-556）
 			h.broker.publish("shares")
 			return ok(), nil
 		})

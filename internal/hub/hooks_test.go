@@ -24,17 +24,17 @@ import (
 )
 
 type hookTestEnv struct {
-	t      *testing.T
-	ctx    context.Context
-	st     *store.Store
-	h      *Hub
-	ts     *httptest.Server
-	cookie string
-	devTok string
-	projID string
-	pmKey  string
+	t       *testing.T
+	ctx     context.Context
+	st      *store.Store
+	h       *Hub
+	ts      *httptest.Server
+	cookie  string
+	devTok  string
+	projID  string
+	pmKey   string
 	aideKey string
-	devKey string
+	devKey  string
 }
 
 func newHookTestEnv(t *testing.T) *hookTestEnv {
@@ -176,12 +176,12 @@ func (e *hookTestEnv) answerDecision(ref string, approve bool) {
 func (e *hookTestEnv) createAndApproveHook(slug string, types []store.HookEventType, ap store.HookAttachmentPolicy, rateLimit int) (HookView, string) {
 	e.t.Helper()
 	resp, data := e.doAgent(http.MethodPost, "/api/agent/hooks/request", map[string]any{
-		"session_key":       e.pmKey,
-		"source":            slug,
-		"name":              "测试来源-" + slug,
-		"reason":            "自动化测试开通",
-		"types":             types,
-		"attachment_policy": ap,
+		"session_key":        e.pmKey,
+		"source":             slug,
+		"name":               "测试来源-" + slug,
+		"reason":             "自动化测试开通",
+		"types":              types,
+		"attachment_policy":  ap,
 		"rate_limit_per_min": rateLimit,
 	})
 	if resp.StatusCode != http.StatusOK {

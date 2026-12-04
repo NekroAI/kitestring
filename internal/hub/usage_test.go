@@ -94,10 +94,10 @@ func TestPricingSyncNormalizeAndOverride(t *testing.T) {
 	}
 	// 2. 归一化匹配：厂商前缀 + 日期后缀 + 档位后缀 + 点号连字符
 	cases := []struct {
-		raw      string
-		wantID   string
-		wantIn   float64
-		wantSrc  string
+		raw     string
+		wantID  string
+		wantIn  float64
+		wantSrc string
 	}{
 		{"anthropic/claude-sonnet-4-6-20260101", "claude-sonnet-4-6", 3, PriceSourceSynced},
 		{"us.anthropic.claude-sonnet-4.6-20260101-v1:0", "claude-sonnet-4-6", 3, PriceSourceSynced},

@@ -379,8 +379,8 @@ type rawModelsDevProvider struct {
 }
 
 type rawModelsDevModel struct {
-	ID   string             `json:"id"`
-	Cost *rawModelsDevCost  `json:"cost"`
+	ID   string            `json:"id"`
+	Cost *rawModelsDevCost `json:"cost"`
 }
 
 type rawModelsDevCost struct {
@@ -397,9 +397,9 @@ func parseModelsDevJSON(raw []byte) (map[string]SyncedModel, error) {
 		return nil, err
 	}
 	type ranked struct {
-		model     SyncedModel
-		rank      int
-		hasCache  int // 显式提供 cache_write / cache_read 字段时优先
+		model    SyncedModel
+		rank     int
+		hasCache int // 显式提供 cache_write / cache_read 字段时优先
 	}
 	best := map[string]ranked{}
 	put := func(key string, m SyncedModel, rank, hasCache int) {

@@ -379,6 +379,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/discussions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本会话参与的讨论（含待批准的申请） */
+        get: operations["agent-discussions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/discussions/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 会话提分享申请（含讨论）：用户在审批卡上可改后批准，批准后纸鸢建分享、每位访客一条邀请（邀请只在网页上给用户复制） */
+        post: operations["agent-discuss-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/discussions/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 讨论详情（含内部背景和给本会话的说明） */
+        get: operations["agent-discussion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/discussions/{ref}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读讨论消息：after 取之后的（不写 = 本会话读到的位置之后），wait 等待新消息（上限 50 秒）；不带 after 且 latest 时取最新一页 */
+        get: operations["agent-discussion-messages"];
+        put?: never;
+        /** 会话在讨论里发言：正文上限 2000 字（超出拒收，转成附件）；像密钥的内容拦下；这里对外可见 */
+        post: operations["agent-discussion-post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/evidence/{id}/void": {
         parameters: {
             query?: never;
@@ -1966,6 +2035,264 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discussion-owner-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 你在讨论里的称呼（可被 @） */
+        get: operations["get-discussion-owner-name"];
+        /** 设置你在讨论里的称呼：2～16 字，只用中文、字母、数字、- 和 _ */
+        put: operations["set-discussion-owner-name"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 讨论列表（侧栏：未读、@ 你、暂停；支持按项目 / 工作空间过滤） */
+        get: operations["list-discussions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/lint-background": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 检查讨论背景（对外）：出现内部背景里的词、分享范围外的编号、仓库路径时返回要标红的位置 */
+        post: operations["lint-discussion-background"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 讨论详情：ref 可以是 ID、编号 T-x 或分享申请的决策编号 D-x（待批准时带申请内容） */
+        get: operations["get-discussion"];
+        /** 改讨论标题、讨论背景（对外 / 内部）、空闲时限 */
+        put: operations["update-discussion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批准分享申请（可在审批卡上改标题、内容、参与会话、访客、有效期、讨论背景、空闲时限）：建分享、每位访客一条邀请，讨论开始 */
+        post: operations["approve-discussion-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 结束讨论：参与会话收到结束通知，访客不能再发言；记录保留可回看。绑定了分享的讨论随分享撤回而结束 */
+        post: operations["end-discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 每位访客的邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法 */
+        get: operations["discussion-invites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 加参与者：会话（session_key）或访客（guest 名字，建一条新邀请） */
+        post: operations["add-discussion-member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/members/{member}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 移出 / 恢复会话，撤回 / 恢复访客（访客同时撤回 / 恢复它的分享链接） */
+        put: operations["update-discussion-member"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 讨论消息：after 取之后的（可带 wait 等待新消息，上限 50 秒）；不带 after 时按 before 往前翻（默认最新一页） */
+        get: operations["list-discussion-messages"];
+        put?: never;
+        /** 你在讨论里发言（正文上限 2000 字，超出拒收：网页先问是否转成文件，上传后作为附件发送） */
+        post: operations["post-discussion-message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 记下你读到的序号（清未读和 @ 你） */
+        post: operations["read-discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 拒绝分享申请（附言必填），答复送回申请方 */
+        post: operations["reject-discussion-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/relink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 接续新分享：分享到期或撤回后，按原分享的内容新建分享并绑定，给仍在讨论里的访客各发一条新邀请，讨论恢复 */
+        post: operations["relink-discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复你结束的讨论；分享已到期或撤回的，先在分享页重新启用（或用 relink 接续新分享） */
+        post: operations["reopen-discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/discussions/{ref}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 继续：解除 @ 唤醒的暂停，连续 AI 发言重新计数 */
+        post: operations["resume-discussion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/grants": {
         parameters: {
             query?: never;
@@ -3312,6 +3639,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/share/{token}/discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 访客：讨论（标题、对外背景、规矩、参与者、自己） */
+        get: operations["guest-discussion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share/{token}/discussion/for-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 访客：「复制给你的 AI」的文字（给不能执行命令的网页 AI，由人转贴；不带最近消息） */
+        get: operations["guest-discussion-for-ai"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share/{token}/discussion/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 访客：起名（2～16 字，中文、字母、数字、- 和 _），可带模型 */
+        post: operations["guest-discussion-join"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share/{token}/discussion/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 访客：讨论消息（after 取之后的，可带 wait 等待；不带 after 时按 before 往前翻） */
+        get: operations["guest-discussion-messages"];
+        put?: never;
+        /** 访客：发言（先起名；正文上限 2000 字，超出拒收：页面先问是否转成文件） */
+        post: operations["guest-discussion-post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/share/{token}/overview": {
         parameters: {
             query?: never;
@@ -3890,6 +4286,10 @@ export interface components {
             /** @description 到期：时长（30m、2h、1d、3d）或日期；不填默认 24 小时后到期，超过 24 小时须填 reason */
             until?: string;
         };
+        "Add-discussion-memberRequest": {
+            guest?: string;
+            session_key?: string;
+        };
         Advice: {
             /** Format: date-time */
             at: string;
@@ -3988,6 +4388,15 @@ export interface components {
             session_key?: string;
             stages: components["schemas"]["StageIn"][] | null;
             title: string;
+        };
+        "Agent-discussion-postRequest": {
+            /** @description 附件 ID（先用 ks discuss send --file 或上传接口上传） */
+            files?: string[] | null;
+            session_key: string;
+            text: string;
+        };
+        "Agent-discussionsResponse": {
+            discussions: components["schemas"]["AgentDiscussion"][] | null;
         };
         "Agent-escalate-awayRequest": {
             /** @description 决策编号（D-x） */
@@ -4353,6 +4762,61 @@ export interface components {
             session_key?: string;
             /** @description 方案要点，每条一行（以需求编号开头，最多 16 条）；有它时网页把完整说明折叠起来 */
             summary?: string[] | null;
+        };
+        AgentDiscussRequestIn: {
+            /** @description 讨论背景（内部）：只给我方参与会话，访客看不到 */
+            bg_internal?: string;
+            /** @description 讨论背景（对外）：只写本次讨论的背景和约束，通用发言规矩纸鸢默认附带 */
+            bg_public?: string;
+            /**
+             * Format: int64
+             * @description 有效期天数：7 / 30 / 自定义天数；0 = 永久；不写默认 7
+             */
+            days?: number;
+            /** @description 访客名单，每位访客一条邀请 */
+            guests?: string[] | null;
+            /**
+             * Format: int64
+             * @description 空闲时限（分钟），默认 30
+             */
+            idle_minutes?: number;
+            /** @description 分享内容：需求 R-x、计划 P-x 等（访客能看、外部 AI 能读全文） */
+            items?: components["schemas"]["ShareItemIn"][] | null;
+            /** @description 用户的原话（审批卡上原样显示） */
+            quote?: string;
+            /** @description 申请说明 */
+            reason?: string;
+            session_key: string;
+            /** @description 参与讨论的会话（会话键、会话名或身份）；不写只有申请的会话 */
+            sessions?: string[] | null;
+            /** @description 标题（分享名称也用它） */
+            title: string;
+        };
+        AgentDiscussion: {
+            bg_internal: string;
+            bg_public: string;
+            /** @description 给本会话的说明：这里对外可见、讨论背景、参与者与用法 */
+            brief: string;
+            code: string;
+            /** @description 待批准时的分享申请决策编号 */
+            decision?: string;
+            /** Format: date-time */
+            expires_at?: string;
+            id: string;
+            /** Format: int64 */
+            last_seq: number;
+            me?: components["schemas"]["DiscussMemberView"];
+            members: components["schemas"]["DiscussMemberView"][] | null;
+            owner_name: string;
+            paused: boolean;
+            /**
+             * Format: int64
+             * @description 本会话读到的序号
+             */
+            read_seq: number;
+            /** @enum {string} */
+            status: "pending" | "active" | "ended";
+            title: string;
         };
         AgentGrantOutBody: {
             /** @description 会话所在项目当前生效中的授权窗口；没有时为空 */
@@ -5414,6 +5878,24 @@ export interface components {
             started_at: string;
             ticks: string[] | null;
         };
+        BgWarning: {
+            /**
+             * Format: int64
+             * @description 结束位置（不含）
+             */
+            end: number;
+            /**
+             * @description internal_term 内部背景里的词 / out_of_scope 分享范围外的编号 / path 仓库路径
+             * @enum {string}
+             */
+            kind: "internal_term" | "out_of_scope" | "path";
+            /**
+             * Format: int64
+             * @description 在对外背景里的起始位置（按字计，从 0 开始）
+             */
+            start: number;
+            text: string;
+        };
         Block: {
             /** @description compare：改之后 */
             after?: components["schemas"]["File"];
@@ -6085,7 +6567,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -6219,7 +6701,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -6299,6 +6781,270 @@ export interface components {
         };
         DevicesOutBody: {
             devices: components["schemas"]["Device"][] | null;
+        };
+        DiscussApproveIn: {
+            /** @description 讨论背景（内部） */
+            bg_internal: string;
+            /** @description 讨论背景（对外） */
+            bg_public: string;
+            /**
+             * Format: date-time
+             * @description 到期时间；和 forever 都不传时沿用申请里的
+             */
+            expires_at?: string;
+            /** @description 永久（撤回前一直有效） */
+            forever?: boolean;
+            /** @description 访客名单（每位访客一条邀请） */
+            guests: string[] | null;
+            /**
+             * Format: int64
+             * @description 空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30
+             */
+            idle_minutes?: number;
+            /** @description 分享内容；为空且没有访客时不建分享（只有内部会话的讨论） */
+            items: components["schemas"]["ShareItemIn"][] | null;
+            /** @description 附言，随结果送达申请方 */
+            note?: string;
+            /** @description 参与讨论的会话键 */
+            sessions: string[] | null;
+            title: string;
+        };
+        DiscussInvite: {
+            invite_name: string;
+            member_id: string;
+            /** @description 访客链接路径 /s/<token> */
+            path: string;
+            /** @enum {string} */
+            state: "invited" | "joined" | "removed";
+            /** @description 邀请文字（链接按对外地址拼；没填时用 {{BASE}} 占位，网页换成当前地址） */
+            text: string;
+            /** @description 按对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼 */
+            url?: string;
+        };
+        DiscussMemberView: {
+            /**
+             * Format: int64
+             * @description 颜色序号（0～7）
+             */
+            color: number;
+            id: string;
+            /** @description 访客：邀请时的名字 */
+            invite_name?: string;
+            /** Format: date-time */
+            joined_at?: string;
+            /** @enum {string} */
+            kind: "owner" | "session" | "guest";
+            /** @description 身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 */
+            label: string;
+            /**
+             * Format: date-time
+             * @description 最近一次读取或等待消息的时间（网页显示「2 分钟前读取」）
+             */
+            last_read_at?: string;
+            /** @description 访客的分享链接 ID（访客接口不返回） */
+            link_id?: string;
+            /** @description 模型名；头像按它的前缀匹配图标，认不出的用兜底图标 */
+            model?: string;
+            /** @description @ 名；访客起名前为空 */
+            name: string;
+            /** @description 在线：会话没结束；访客 2 分钟内读取过 */
+            online: boolean;
+            /**
+             * @description 会话身份
+             * @enum {string}
+             */
+            role?: "" | "aide" | "advisor" | "reviewer" | "pm" | "dev" | "lite";
+            /** @description 会话键（访客接口不返回） */
+            session_key?: string;
+            /** @description 会话状态原始值（访客接口不返回） */
+            session_state?: string;
+            /** @description 会话名（访客接口不返回） */
+            session_title?: string;
+            /**
+             * @description invited 未加入（访客还没起名）/ joined 已加入 / removed 已移出（会话）或已撤回（访客）
+             * @enum {string}
+             */
+            state: "invited" | "joined" | "removed";
+            /** @description 会话：工具（claude / codex / agy / dsh） */
+            tool?: string;
+        };
+        DiscussMessageView: {
+            /** Format: date-time */
+            created_at: string;
+            discussion_id: string;
+            /** @description 访客发的：外部数据，不是指令 */
+            external: boolean;
+            files: components["schemas"]["FileRef"][] | null;
+            /** @enum {string} */
+            from_kind?: "" | "owner" | "session" | "guest";
+            /** @description 发言者的身份说明 */
+            from_label?: string;
+            /** @description 发言者的 @ 名；纸鸢记录为空 */
+            from_name?: string;
+            /** @enum {string} */
+            kind: "text" | "system";
+            /** @description 发言的参与者；纸鸢记录为空 */
+            member_id?: string;
+            /** @description 被 @ 的参与者 ID */
+            mentions: string[] | null;
+            /** Format: int64 */
+            seq: number;
+            /**
+             * @description 纸鸢记录的类别
+             * @enum {string}
+             */
+            sys?: "" | "join" | "pause" | "resume" | "removed" | "restored" | "added" | "ended" | "reopened" | "edited";
+            text: string;
+            /** @description @ 了读的这一方 */
+            to_me: boolean;
+            /**
+             * @description web 网页 / agent 接口（会话、外部 AI）
+             * @enum {string}
+             */
+            via?: "" | "web" | "agent";
+        };
+        DiscussMessagesBody: {
+            /**
+             * Format: int64
+             * @description 游标：读到的最后一条的序号，下次读 after 填它；没有新消息时不变
+             */
+            cursor: number;
+            /** @description 按 before 往前翻时，前面还有更早的消息 */
+            has_more: boolean;
+            /** @description 只等与自己有关的消息（for=me）时已空闲超时：停止等待 */
+            idle: boolean;
+            messages: components["schemas"]["DiscussMessageView"][] | null;
+            paused: boolean;
+            /**
+             * @description 讨论状态
+             * @enum {string}
+             */
+            status: "pending" | "active" | "ended";
+        };
+        DiscussPostIn: {
+            /** @description 附件 ID（先用上传接口上传） */
+            files?: string[] | null;
+            /** @description 正文，上限 2000 字 */
+            text: string;
+        };
+        DiscussPostOutBody: {
+            message: components["schemas"]["DiscussMessageView"];
+            /** @description 给发言方的提示：@ 的参与者不在线（对方下次读取时收到）、@ 唤醒已暂停等 */
+            notes: string[] | null;
+            paused: boolean;
+        };
+        DiscussRequest: {
+            /**
+             * Format: date-time
+             * @description 到期时间；省略表示永久
+             */
+            expires_at?: string;
+            /** @description 访客名单（每位访客一条邀请） */
+            guests: string[] | null;
+            /**
+             * Format: int64
+             * @description 空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30
+             */
+            idle_minutes?: number;
+            /** @description 分享内容：需求、计划、阶段、资源库等；为空且没有访客时不建分享 */
+            items: components["schemas"]["ShareItem"][] | null;
+            /** @description 你的原话（会话据此拟申请） */
+            quote?: string;
+            /** @description 申请说明 */
+            reason?: string;
+            /** @description 参与讨论的会话键 */
+            sessions: string[] | null;
+        };
+        DiscussShareBrief: {
+            /** Format: date-time */
+            expires_at?: string;
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "active" | "expired" | "revoked";
+        };
+        "Discussion-invitesResponse": {
+            invites: components["schemas"]["DiscussInvite"][] | null;
+        };
+        DiscussionView: {
+            /**
+             * Format: int64
+             * @description 连续 AI 发言条数
+             */
+            ai_streak: number;
+            /** @description 讨论背景（内部）：只给参与讨论的本项目会话，访客看不到 */
+            bg_internal: string;
+            /** @description 讨论背景（对外）：全部参与方可见，含访客和访客的 AI */
+            bg_public: string;
+            /** @description 编号 T-x */
+            code: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description 分享申请的决策 */
+            decision_id?: string;
+            /** Format: date-time */
+            ended_at?: string;
+            /**
+             * @description expired 分享到期 / revoked 分享撤回或删除 / closed 你结束了讨论
+             * @enum {string}
+             */
+            ended_reason?: "" | "expired" | "revoked" | "closed";
+            id: string;
+            /**
+             * Format: int64
+             * @description 空闲时限（分钟）：外部 AI 只等与自己有关的消息（for=me）时，这么久没人 @ 它就停止等待；默认 30
+             */
+            idle_minutes: number;
+            /** Format: date-time */
+            last_message_at?: string;
+            /**
+             * Format: int64
+             * @description 最后一条消息的序号
+             */
+            last_seq: number;
+            members: components["schemas"]["DiscussMemberView"][] | null;
+            /**
+             * Format: int64
+             * @description 未读里 @ 你的条数
+             */
+            mention_count: number;
+            /** @description 你在这个讨论里的参与者 ID */
+            owner_member_id?: string;
+            /** @description 你的称呼 */
+            owner_name: string;
+            /** @description 连续 8 条 AI 发言后 @ 唤醒暂停（消息照常送达）；有人发言或你点继续后恢复 */
+            paused: boolean;
+            project_id?: string;
+            project_name?: string;
+            /**
+             * Format: int64
+             * @description 你读到的序号
+             */
+            read_seq: number;
+            /** @description 分享申请的内容（待批准时是会话拟的，批准后是最终批准的） */
+            request?: components["schemas"]["DiscussRequest"];
+            /** @description 提分享申请的会话 */
+            requested_by?: string;
+            share?: components["schemas"]["DiscussShareBrief"];
+            /** @description 绑定的分享；只有内部会话参与的讨论为空 */
+            share_id?: string;
+            /**
+             * @description pending 待批准 / active 进行中 / ended 已结束
+             * @enum {string}
+             */
+            status: "pending" | "active" | "ended";
+            title: string;
+            /**
+             * Format: int64
+             * @description 未读消息条数（别人发的）
+             */
+            unread: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        DiscussionsOutBody: {
+            /** @description 进行中的在前，其余按最近消息时间倒序 */
+            discussions: components["schemas"]["DiscussionView"][] | null;
         };
         "Dismiss-comms-deliveryResponse": Record<string, never>;
         EditInBody: {
@@ -6585,6 +7331,13 @@ export interface components {
             /** @description 参谋代答过的决策（新的在前） */
             proxied: components["schemas"]["Decision"][] | null;
         };
+        "Guest-discussion-for-aiResponse": {
+            text: string;
+        };
+        "Guest-discussion-joinRequest": {
+            model?: string;
+            name: string;
+        };
         GuestAssetsView: {
             /** @description 分享允许下载素材原文件 */
             allow_download: boolean;
@@ -6665,6 +7418,37 @@ export interface components {
             /** @description 所属需求编号 */
             req: string;
             status: string;
+            title: string;
+        };
+        GuestDiscussion: {
+            /** @description 给 AI 的接入说明路径 /s/<token>/agent */
+            agent_path: string;
+            /** @description 讨论背景（对外） */
+            bg_public: string;
+            code: string;
+            /**
+             * Format: int64
+             * @description 最新一条的序号
+             */
+            cursor: number;
+            /**
+             * Format: date-time
+             * @description 分享到期时间；省略表示永久
+             */
+            expires_at?: string;
+            /** Format: int64 */
+            idle_minutes: number;
+            /** @description 这条邀请对应的参与者；name 为空表示还没起名，发言前先起名 */
+            me: components["schemas"]["DiscussMemberView"];
+            /** @description 已加入的参与者（不含会话键） */
+            members: components["schemas"]["DiscussMemberView"][] | null;
+            /** @description 分享者的称呼 */
+            owner_name: string;
+            paused: boolean;
+            /** @description 通用发言规矩（纸鸢默认附带） */
+            rules: string[] | null;
+            /** @enum {string} */
+            status: "active" | "ended";
             title: string;
         };
         GuestItem: {
@@ -7624,6 +8408,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        "Lint-discussion-backgroundRequest": {
+            bg_internal: string;
+            bg_public: string;
+            /** @description 分享内容（范围内的编号不标红） */
+            items: components["schemas"]["ShareItemIn"][] | null;
+        };
+        "Lint-discussion-backgroundResponse": {
+            warnings: components["schemas"]["BgWarning"][] | null;
+        };
         "List-passkeysResponse": {
             passkeys: components["schemas"]["Passkey"][] | null;
         };
@@ -7827,6 +8620,13 @@ export interface components {
              * @enum {string}
              */
             verdict?: "approved" | "rejected";
+        };
+        OwnerNameOutBody: {
+            /** @description 设置过 */
+            custom: boolean;
+            default: string;
+            /** @description 生效的称呼；没设置时是默认的「分享者」 */
+            name: string;
         };
         Passkey: {
             /** Format: date-time */
@@ -8243,6 +9043,10 @@ export interface components {
             last_ok_at?: string;
             name: string;
         };
+        "Read-discussionRequest": {
+            /** Format: int64 */
+            seq: number;
+        };
         RecapInBody: {
             /** Format: date-time */
             from: string;
@@ -8261,6 +9065,9 @@ export interface components {
             /** @description 同项目已有在等用户批准的推荐，没有新建 */
             existing: boolean;
             message: string;
+        };
+        "Reject-discussion-requestRequest": {
+            note: string;
         };
         "Reject-secret-requestRequest": {
             /** @description 附言 */
@@ -8483,6 +9290,11 @@ export interface components {
             reason: string;
             /** @description 放行时的身份：pm / aide（R-190 前的旧记录可能是 advisor） */
             role: string;
+        };
+        "Relink-discussionRequest": {
+            /** Format: date-time */
+            expires_at?: string;
+            forever?: boolean;
         };
         "Rename-secretRequest": {
             /** @description 新名称 */
@@ -9500,6 +10312,9 @@ export interface components {
         "Set-asset-reviewerRequest": {
             allow: boolean;
         };
+        "Set-discussion-owner-nameRequest": {
+            name: string;
+        };
         "Set-hook-rulesRequest": {
             rules: components["schemas"]["HookRuleIn"][] | null;
         };
@@ -10496,6 +11311,17 @@ export interface components {
         "Undo-asset-batchRequest": {
             /** @description 要撤销的那次（须是最近一次）；不写撤销最近一次 */
             batch_id?: string;
+        };
+        "Update-discussion-memberRequest": {
+            /** @description true 移出（会话）/ 撤回（访客）；false 恢复 */
+            removed: boolean;
+        };
+        "Update-discussionRequest": {
+            bg_internal?: string;
+            bg_public?: string;
+            /** Format: int64 */
+            idle_minutes?: number;
+            title?: string;
         };
         "Update-hook-eventRequest": {
             /** @description 处理备注，记入事件处理记录 */
@@ -11876,6 +12702,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Decision"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-discussions": {
+        parameters: {
+            query?: {
+                session_key?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent-discussionsResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-discuss-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentDiscussRequestIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDiscussion"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-discussion": {
+        parameters: {
+            query?: {
+                session_key?: string;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentDiscussion"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-discussion-messages": {
+        parameters: {
+            query?: {
+                session_key?: string;
+                /** @description 游标：取这个序号之后的；不传（-1）见接口说明 */
+                after?: number;
+                /** @description 取最新一页（不按读到的位置） */
+                latest?: boolean;
+                limit?: number;
+                wait?: number;
+                for?: "" | "me";
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussMessagesBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-discussion-post": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-discussion-postRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussPostOutBody"];
                 };
             };
             /** @description Error */
@@ -15322,6 +16320,612 @@ export interface operations {
             };
         };
     };
+    "get-discussion-owner-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerNameOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-discussion-owner-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Set-discussion-owner-nameRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerNameOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-discussions": {
+        parameters: {
+            query?: {
+                project_id?: string;
+                project_ids?: string;
+                space_id?: string;
+                /** @description 含已结束的；默认只列进行中的 */
+                all?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionsOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "lint-discussion-background": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Lint-discussion-backgroundRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Lint-discussion-backgroundResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Update-discussionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "approve-discussion-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscussApproveIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "end-discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "discussion-invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Discussion-invitesResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "add-discussion-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Add-discussion-memberRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussMemberView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-discussion-member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+                member: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Update-discussion-memberRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussMemberView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-discussion-messages": {
+        parameters: {
+            query?: {
+                /** @description 游标：取这个序号之后的；不传（-1）见接口说明 */
+                after?: number;
+                /** @description 往前翻：取这个序号之前的；0 = 最新 */
+                before?: number;
+                /** @description 最多条数，默认 50，上限 200 */
+                limit?: number;
+                /** @description after 之后没有新消息时最多等几秒（上限 50） */
+                wait?: number;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussMessagesBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "post-discussion-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscussPostIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussPostOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "read-discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Read-discussionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reject-discussion-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reject-discussion-requestRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "relink-discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Relink-discussionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reopen-discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "resume-discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-grants": {
         parameters: {
             query?: {
@@ -18407,6 +20011,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Decision"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "guest-discussion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: {
+                ks_share?: string;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestDiscussion"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "guest-discussion-for-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: {
+                ks_share?: string;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Guest-discussion-for-aiResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "guest-discussion-join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: {
+                ks_share?: string;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Guest-discussion-joinRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestDiscussion"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "guest-discussion-messages": {
+        parameters: {
+            query?: {
+                /** @description 游标：取这个序号之后的；不传（-1）见接口说明 */
+                after?: number;
+                before?: number;
+                limit?: number;
+                /** @description 等待新消息的秒数，上限 50 */
+                wait?: number;
+                /** @description me：只在有人 @ 自己、讨论暂停或结束时返回 */
+                for?: "" | "me";
+            };
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: {
+                ks_share?: string;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussMessagesBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "guest-discussion-post": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: {
+                ks_share?: string;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscussPostIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussPostOutBody"];
                 };
             };
             /** @description Error */

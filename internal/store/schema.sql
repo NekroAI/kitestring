@@ -1088,3 +1088,67 @@ CREATE TABLE IF NOT EXISTS hook_rejections (
 	PRIMARY KEY (hook_id, day, code, reason)
 );
 CREATE INDEX IF NOT EXISTS hook_rejections_day ON hook_rejections(day);
+
+-- 访客讨论（R-556 / D-8998 / D-9021）：讨论是独立对象，访客入口借用分享，一个讨论绑定一个分享（只有内部会话的讨论不绑分享）。
+-- 讨论负责参与者、讨论背景（对外 / 内部）、消息记录与暂停状态；分享负责邀请链接、访客能看的内容、到期与撤回。
+-- status：pending 待批准（会话提的分享申请，request_* 列是申请内容）/ active 进行中 / ended 已结束（分享到期、撤回或你结束）。
+CREATE TABLE IF NOT EXISTS discussions (
+	id               TEXT PRIMARY KEY,
+	seq              INTEGER NOT NULL UNIQUE, -- T-<seq>
+	project_id       TEXT NOT NULL DEFAULT '',
+	share_id         TEXT NOT NULL DEFAULT '',
+	title            TEXT NOT NULL,
+	bg_public        TEXT NOT NULL DEFAULT '',
+	bg_internal      TEXT NOT NULL DEFAULT '',
+	status           TEXT NOT NULL DEFAULT 'active',
+	paused           INTEGER NOT NULL DEFAULT 0, -- 连续 AI 发言达上限，@ 唤醒暂停
+	ai_streak        INTEGER NOT NULL DEFAULT 0, -- 连续 AI 发言条数
+	last_seq         INTEGER NOT NULL DEFAULT 0, -- 最后一条消息的序号
+	last_message_at  TEXT NOT NULL DEFAULT '',
+	ended_at         TEXT NOT NULL DEFAULT '',
+	ended_reason     TEXT NOT NULL DEFAULT '', -- expired / revoked / closed
+	decision_id      TEXT NOT NULL DEFAULT '', -- 分享申请的决策
+	requested_by     TEXT NOT NULL DEFAULT '', -- 申请的会话
+	request_json     TEXT NOT NULL DEFAULT '', -- 申请内容（分享内容、参与会话、访客、有效期、你的原话）
+	idle_minutes     INTEGER NOT NULL DEFAULT 30, -- 外部 AI 只等与自己有关的消息时，这么久没人 @ 它就停止等待（第八节）
+	created_at       TEXT NOT NULL,
+	updated_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS discussions_share ON discussions(share_id) WHERE share_id != '';
+CREATE INDEX IF NOT EXISTS discussions_decision ON discussions(decision_id) WHERE decision_id != '';
+
+-- 讨论的参与者：owner 你本人 / session 参与讨论的会话 / guest 访客（每位访客一条分享链接，令牌即链接的 token）。
+CREATE TABLE IF NOT EXISTS discussion_members (
+	id               TEXT PRIMARY KEY,
+	discussion_id    TEXT NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+	kind             TEXT NOT NULL, -- owner / session / guest
+	session_key      TEXT NOT NULL DEFAULT '',
+	link_id          TEXT NOT NULL DEFAULT '',
+	invite_name      TEXT NOT NULL DEFAULT '', -- 访客：邀请时的名字
+	name             TEXT NOT NULL DEFAULT '', -- @ 名（访客起名前为空）
+	model            TEXT NOT NULL DEFAULT '',
+	color            INTEGER NOT NULL DEFAULT 0,
+	joined_at        TEXT NOT NULL DEFAULT '',
+	removed_at       TEXT NOT NULL DEFAULT '', -- 会话被移出 / 访客被撤回
+	read_seq         INTEGER NOT NULL DEFAULT 0, -- 读到的序号（你和会话）
+	last_seen_at     TEXT NOT NULL DEFAULT '',
+	created_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS discussion_members_disc ON discussion_members(discussion_id);
+CREATE INDEX IF NOT EXISTS discussion_members_session ON discussion_members(session_key) WHERE session_key != '';
+CREATE INDEX IF NOT EXISTS discussion_members_link ON discussion_members(link_id) WHERE link_id != '';
+
+-- 讨论消息：每个讨论内序号递增；kind = text 发言 / system 纸鸢记录（加入、暂停、继续、移出、结束……）。
+CREATE TABLE IF NOT EXISTS discussion_messages (
+	discussion_id    TEXT NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+	seq              INTEGER NOT NULL,
+	member_id        TEXT NOT NULL DEFAULT '',
+	kind             TEXT NOT NULL DEFAULT 'text',
+	sys              TEXT NOT NULL DEFAULT '', -- system 消息的类别
+	text             TEXT NOT NULL DEFAULT '',
+	files_json       TEXT NOT NULL DEFAULT '[]',
+	mentions_json    TEXT NOT NULL DEFAULT '[]', -- 被 @ 的参与者 ID
+	via              TEXT NOT NULL DEFAULT '', -- web 网页 / agent 接口（会话、外部 AI）
+	created_at       TEXT NOT NULL,
+	PRIMARY KEY (discussion_id, seq)
+);

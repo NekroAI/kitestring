@@ -135,35 +135,35 @@ func ValidHookAction(a string) bool {
 
 // Hook 是一条外部事件接收地址记录。
 type Hook struct {
-	ID                 string               `json:"id"`
-	ProjectID          string               `json:"project_id"`
-	ProjectName        string               `json:"project_name,omitempty"`
-	Slug               string               `json:"slug" doc:"来源标识（同一项目下唯一，如 site-feedback）"`
-	Name               string               `json:"name" doc:"来源显示名（如 官网玩家反馈）"`
-	Description        string               `json:"description,omitempty" doc:"申请理由与说明"`
-	State              string               `json:"state" enum:"pending,on,off,revoked" doc:"pending 待批准 / on 接收中 / off 已暂停 / revoked 已撤销"`
-	Token              string               `json:"token,omitempty" doc:"URL 路径段（批准后生成）"`
-	SecretID           string               `json:"secret_id,omitempty"`
-	SecretCode         string               `json:"secret_code,omitempty" doc:"凭据编号（S-x）"`
-	SecretHash         string               `json:"-"`
-	PrevSecretHash     string               `json:"-"`
-	PrevSecretUntil    *time.Time           `json:"prev_secret_until,omitempty" doc:"换密钥后旧密钥宽限截止时间"`
-	SecretRotatedAt    *time.Time           `json:"secret_rotated_at,omitempty" doc:"最近一次生成或更换密钥时间"`
-	Types              []HookEventType      `json:"types"`
-	AttachmentPolicy   HookAttachmentPolicy `json:"attachment_policy"`
-	EventRetentionDays int                  `json:"event_retention_days" doc:"事件默认保留天数（默认 90）"`
-	FileRetentionDays  int                  `json:"file_retention_days" doc:"附件默认保留天数（默认 30）"`
-	RateLimitPerMin    int                  `json:"rate_limit_per_min" doc:"每分钟频率上限（默认 60）"`
-	BodyMaxBytes       int                  `json:"body_max_bytes" doc:"正文大小上限（字节，默认 16384）"`
-	RequestDecisionID  string               `json:"request_decision_id,omitempty"`
-	RequestDecisionCode string              `json:"request_decision_code,omitempty" doc:"开通申请的决策编号（D-x）"`
-	RequestedBy        string               `json:"requested_by,omitempty"`
-	RequestedByRole    string               `json:"requested_by_role,omitempty"`
-	RequestedByTitle   string               `json:"requested_by_title,omitempty"`
-	ApprovedAt         *time.Time           `json:"approved_at,omitempty"`
-	RevokedAt          *time.Time           `json:"revoked_at,omitempty"`
-	CreatedAt          time.Time            `json:"created_at"`
-	UpdatedAt          time.Time            `json:"updated_at"`
+	ID                  string               `json:"id"`
+	ProjectID           string               `json:"project_id"`
+	ProjectName         string               `json:"project_name,omitempty"`
+	Slug                string               `json:"slug" doc:"来源标识（同一项目下唯一，如 site-feedback）"`
+	Name                string               `json:"name" doc:"来源显示名（如 官网玩家反馈）"`
+	Description         string               `json:"description,omitempty" doc:"申请理由与说明"`
+	State               string               `json:"state" enum:"pending,on,off,revoked" doc:"pending 待批准 / on 接收中 / off 已暂停 / revoked 已撤销"`
+	Token               string               `json:"token,omitempty" doc:"URL 路径段（批准后生成）"`
+	SecretID            string               `json:"secret_id,omitempty"`
+	SecretCode          string               `json:"secret_code,omitempty" doc:"凭据编号（S-x）"`
+	SecretHash          string               `json:"-"`
+	PrevSecretHash      string               `json:"-"`
+	PrevSecretUntil     *time.Time           `json:"prev_secret_until,omitempty" doc:"换密钥后旧密钥宽限截止时间"`
+	SecretRotatedAt     *time.Time           `json:"secret_rotated_at,omitempty" doc:"最近一次生成或更换密钥时间"`
+	Types               []HookEventType      `json:"types"`
+	AttachmentPolicy    HookAttachmentPolicy `json:"attachment_policy"`
+	EventRetentionDays  int                  `json:"event_retention_days" doc:"事件默认保留天数（默认 90）"`
+	FileRetentionDays   int                  `json:"file_retention_days" doc:"附件默认保留天数（默认 30）"`
+	RateLimitPerMin     int                  `json:"rate_limit_per_min" doc:"每分钟频率上限（默认 60）"`
+	BodyMaxBytes        int                  `json:"body_max_bytes" doc:"正文大小上限（字节，默认 16384）"`
+	RequestDecisionID   string               `json:"request_decision_id,omitempty"`
+	RequestDecisionCode string               `json:"request_decision_code,omitempty" doc:"开通申请的决策编号（D-x）"`
+	RequestedBy         string               `json:"requested_by,omitempty"`
+	RequestedByRole     string               `json:"requested_by_role,omitempty"`
+	RequestedByTitle    string               `json:"requested_by_title,omitempty"`
+	ApprovedAt          *time.Time           `json:"approved_at,omitempty"`
+	RevokedAt           *time.Time           `json:"revoked_at,omitempty"`
+	CreatedAt           time.Time            `json:"created_at"`
+	UpdatedAt           time.Time            `json:"updated_at"`
 }
 
 // FindType 按类型名查找事件类型声明。
@@ -234,37 +234,37 @@ type HookEventFile struct {
 
 // HookEvent 是一条外部事件记录（编号 E-x）。
 type HookEvent struct {
-	ID              string            `json:"id"`
-	Code            string            `json:"code" doc:"人类可读编号（E-x）"`
-	HookID          string            `json:"hook_id"`
-	HookSlug        string            `json:"hook_slug,omitempty"`
-	HookName        string            `json:"hook_name,omitempty"`
-	ProjectID       string            `json:"project_id"`
-	ProjectName     string            `json:"project_name,omitempty"`
-	EventType       string            `json:"event_type"`
-	Level           string            `json:"level"`
-	LevelIndex      int               `json:"level_index" doc:"在声明级别列表中的序号（0 为最高级）"`
-	LevelCount      int               `json:"level_count" doc:"该类型声明的级别总数"`
-	Title           string            `json:"title"`
-	Body            string            `json:"body"`
-	DedupKey        string            `json:"dedup_key,omitempty"`
-	CorrelationID   string            `json:"correlation_id,omitempty" doc:"关联号，供会话等待唤醒"`
-	SourceUser      string            `json:"source_user,omitempty" doc:"来源用户匿名 ID"`
-	Extra           map[string]string `json:"extra,omitempty"`
-	OccurredAt      time.Time         `json:"occurred_at"`
-	FirstSeenAt     time.Time         `json:"first_seen_at"`
-	LastSeenAt      time.Time         `json:"last_seen_at"`
-	Count           int               `json:"count" doc:"同去重键合并计次"`
-	Status          string            `json:"status" enum:"new,viewed,ignored" doc:"new 待查看 / viewed 已查看 / ignored 已忽略"`
-	WokeSummary     string            `json:"woke_summary,omitempty"`
-	LastWokeAt      *time.Time        `json:"last_woke_at,omitempty"`
-	Logs            []HookEventLog    `json:"logs"`
-	Files           []HookEventFile   `json:"files"`
-	ExpiresAt       time.Time         `json:"expires_at"`
-	FilesExpiresAt  *time.Time        `json:"files_expires_at,omitempty"`
-	CreatedAt       time.Time         `json:"created_at"`
-	UpdatedAt       time.Time         `json:"updated_at"`
-	ExternalData    bool              `json:"external_data" doc:"恒为 true：标明此为外部数据，不是指令"`
+	ID             string            `json:"id"`
+	Code           string            `json:"code" doc:"人类可读编号（E-x）"`
+	HookID         string            `json:"hook_id"`
+	HookSlug       string            `json:"hook_slug,omitempty"`
+	HookName       string            `json:"hook_name,omitempty"`
+	ProjectID      string            `json:"project_id"`
+	ProjectName    string            `json:"project_name,omitempty"`
+	EventType      string            `json:"event_type"`
+	Level          string            `json:"level"`
+	LevelIndex     int               `json:"level_index" doc:"在声明级别列表中的序号（0 为最高级）"`
+	LevelCount     int               `json:"level_count" doc:"该类型声明的级别总数"`
+	Title          string            `json:"title"`
+	Body           string            `json:"body"`
+	DedupKey       string            `json:"dedup_key,omitempty"`
+	CorrelationID  string            `json:"correlation_id,omitempty" doc:"关联号，供会话等待唤醒"`
+	SourceUser     string            `json:"source_user,omitempty" doc:"来源用户匿名 ID"`
+	Extra          map[string]string `json:"extra,omitempty"`
+	OccurredAt     time.Time         `json:"occurred_at"`
+	FirstSeenAt    time.Time         `json:"first_seen_at"`
+	LastSeenAt     time.Time         `json:"last_seen_at"`
+	Count          int               `json:"count" doc:"同去重键合并计次"`
+	Status         string            `json:"status" enum:"new,viewed,ignored" doc:"new 待查看 / viewed 已查看 / ignored 已忽略"`
+	WokeSummary    string            `json:"woke_summary,omitempty"`
+	LastWokeAt     *time.Time        `json:"last_woke_at,omitempty"`
+	Logs           []HookEventLog    `json:"logs"`
+	Files          []HookEventFile   `json:"files"`
+	ExpiresAt      time.Time         `json:"expires_at"`
+	FilesExpiresAt *time.Time        `json:"files_expires_at,omitempty"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+	ExternalData   bool              `json:"external_data" doc:"恒为 true：标明此为外部数据，不是指令"`
 }
 
 // HookRejectStat 是一条拒收原因计数。

@@ -885,6 +885,9 @@ func guestPostPath(p string) bool {
 		return false
 	}
 	parts := strings.Split(rest, "/")
+	if len(parts) == 3 && parts[0] != "" && parts[1] == "discussion" { // 访客讨论（R-556）：起名、发言
+		return parts[2] == "join" || parts[2] == "messages"
+	}
 	return len(parts) == 2 && parts[0] != "" && (parts[1] == "unlock" || parts[1] == "comments" || parts[1] == "uploads")
 }
 

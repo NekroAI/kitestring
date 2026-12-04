@@ -98,39 +98,39 @@ func wakeAbilityAt(x store.Session, at time.Time) (now bool, why string) {
 
 // RosterEntry 是在线会话列表里的一个会话。
 type RosterEntry struct {
-	Key             string                 `json:"key"`
-	Name            string                 `json:"name" doc:"会话名（R-416）：自报的，没自报时是默认名「目录名-工具」；--to 可填它"`
-	Note            string                 `json:"note" doc:"会话自报的一句说明（R-416）"`
-	Title           string                 `json:"title" doc:"此刻在做什么：模型按最近一轮生成的标题，没有时用最近一条消息"`
-	Role            string                 `json:"role" doc:"身份；空为无身份"`
-	RoleName        string                 `json:"role_name" doc:"身份中文名；无身份写「无身份」"`
-	Harness         string                 `json:"harness" doc:"所用工具：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity"`
-	Tool            string                 `json:"tool"`
-	Client          string                 `json:"client"`
-	Model           string                 `json:"model" doc:"当前模型（如 gemini-4-neon-high、claude-opus-5-5、gpt-5.4）"`
-	DeviceID        string                 `json:"device_id" doc:"设备 ID"`
-	Device          string                 `json:"device" doc:"设备名"`
-	DeviceHostname  string                 `json:"device_hostname" doc:"设备主机名"`
-	Platform        string                 `json:"platform" doc:"设备系统与架构，如 darwin/arm64、windows/amd64"`
-	DeviceVersion   string                 `json:"device_version" doc:"设备上的 ks 版本"`
-	DeviceOnline    bool                   `json:"device_online" doc:"设备当前是否在线"`
-	Project         string                 `json:"project"`
-	ContextTokens   int                    `json:"context_tokens" doc:"最近一轮结束时的上下文 token 数"`
-	ContextMax      int                    `json:"context_max" doc:"上下文窗口上限；未知时为 0"`
-	Branch          string                 `json:"branch" doc:"当前 Git 分支"`
-	Cwd             string                 `json:"cwd" doc:"工作目录"`
-	ActiveSubagents int                    `json:"active_subagents" doc:"运行中的子任务数"`
-	WaitingMessages int                    `json:"waiting_messages" doc:"待送达的团队消息数（不含只告知）"`
+	Key               string                 `json:"key"`
+	Name              string                 `json:"name" doc:"会话名（R-416）：自报的，没自报时是默认名「目录名-工具」；--to 可填它"`
+	Note              string                 `json:"note" doc:"会话自报的一句说明（R-416）"`
+	Title             string                 `json:"title" doc:"此刻在做什么：模型按最近一轮生成的标题，没有时用最近一条消息"`
+	Role              string                 `json:"role" doc:"身份；空为无身份"`
+	RoleName          string                 `json:"role_name" doc:"身份中文名；无身份写「无身份」"`
+	Harness           string                 `json:"harness" doc:"所用工具：Claude Code / 启动命令名（如 claude-x）/ Codex 终端 / Codex App / DSH / Antigravity"`
+	Tool              string                 `json:"tool"`
+	Client            string                 `json:"client"`
+	Model             string                 `json:"model" doc:"当前模型（如 gemini-4-neon-high、claude-opus-5-5、gpt-5.4）"`
+	DeviceID          string                 `json:"device_id" doc:"设备 ID"`
+	Device            string                 `json:"device" doc:"设备名"`
+	DeviceHostname    string                 `json:"device_hostname" doc:"设备主机名"`
+	Platform          string                 `json:"platform" doc:"设备系统与架构，如 darwin/arm64、windows/amd64"`
+	DeviceVersion     string                 `json:"device_version" doc:"设备上的 ks 版本"`
+	DeviceOnline      bool                   `json:"device_online" doc:"设备当前是否在线"`
+	Project           string                 `json:"project"`
+	ContextTokens     int                    `json:"context_tokens" doc:"最近一轮结束时的上下文 token 数"`
+	ContextMax        int                    `json:"context_max" doc:"上下文窗口上限；未知时为 0"`
+	Branch            string                 `json:"branch" doc:"当前 Git 分支"`
+	Cwd               string                 `json:"cwd" doc:"工作目录"`
+	ActiveSubagents   int                    `json:"active_subagents" doc:"运行中的子任务数"`
+	WaitingMessages   int                    `json:"waiting_messages" doc:"待送达的团队消息数（不含只告知）"`
 	KeepOnlineUntil   *time.Time             `json:"keep_online_until,omitempty" doc:"锁定在线截止时间（未到期时非空，R-421）"`
 	RelayExemptUntil  *time.Time             `json:"relay_exempt_until,omitempty" doc:"长任务换班豁免截止时间（未到期时非空，R-437）"`
 	RelayExemptReason string                 `json:"relay_exempt_reason,omitempty" doc:"长任务换班豁免理由（R-437）"`
-	Status          string                 `json:"status" enum:"standby,busy,online,offline" doc:"standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束（含失联）"`
-	StatusLabel     string                 `json:"status_label"`
-	WakeNow         bool                   `json:"wake_now" doc:"现在发消息能否立即送达"`
-	WakeWhy         string                 `json:"wake_why" doc:"能 / 不能立即送达的原因"`
-	Open            []store.RequirementRef `json:"open" doc:"手上的需求：待开始、进行中、受阻"`
-	Me              bool                   `json:"me,omitempty" doc:"就是调用者自己"`
-	LastActiveAt    string                 `json:"last_active_at"`
+	Status            string                 `json:"status" enum:"standby,busy,online,offline" doc:"standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束（含失联）"`
+	StatusLabel       string                 `json:"status_label"`
+	WakeNow           bool                   `json:"wake_now" doc:"现在发消息能否立即送达"`
+	WakeWhy           string                 `json:"wake_why" doc:"能 / 不能立即送达的原因"`
+	Open              []store.RequirementRef `json:"open" doc:"手上的需求：待开始、进行中、受阻"`
+	Me                bool                   `json:"me,omitempty" doc:"就是调用者自己"`
+	LastActiveAt      string                 `json:"last_active_at"`
 }
 
 type rosterOut struct {
@@ -301,36 +301,36 @@ func (h *Hub) toRosterEntry(x store.Session, me string, at time.Time, waiting in
 		waiting = 0
 	}
 	e := RosterEntry{
-		Key:             x.Key,
-		Name:            x.Name,
-		Note:            x.Note,
-		Title:           x.Title,
-		Role:            x.Role,
-		RoleName:        roles.Name(x.Role),
-		Harness:         x.Harness(),
-		Tool:            x.Tool,
-		Client:          x.Client,
-		Model:           x.Model,
-		DeviceID:        x.DeviceID,
-		Device:          x.DeviceName,
-		DeviceHostname:  x.DeviceHostname,
-		Platform:        x.DevicePlatform,
-		DeviceVersion:   x.DeviceVersion,
-		DeviceOnline:    h.deviceOnline(x),
-		Project:         x.ProjectName,
-		ContextTokens:   x.ContextTokens,
-		ContextMax:      x.ContextMax,
-		Branch:          x.Branch,
-		Cwd:             x.Cwd,
-		ActiveSubagents: activeSubagentCount(x, at),
+		Key:               x.Key,
+		Name:              x.Name,
+		Note:              x.Note,
+		Title:             x.Title,
+		Role:              x.Role,
+		RoleName:          roles.Name(x.Role),
+		Harness:           x.Harness(),
+		Tool:              x.Tool,
+		Client:            x.Client,
+		Model:             x.Model,
+		DeviceID:          x.DeviceID,
+		Device:            x.DeviceName,
+		DeviceHostname:    x.DeviceHostname,
+		Platform:          x.DevicePlatform,
+		DeviceVersion:     x.DeviceVersion,
+		DeviceOnline:      h.deviceOnline(x),
+		Project:           x.ProjectName,
+		ContextTokens:     x.ContextTokens,
+		ContextMax:        x.ContextMax,
+		Branch:            x.Branch,
+		Cwd:               x.Cwd,
+		ActiveSubagents:   activeSubagentCount(x, at),
 		WaitingMessages:   waiting,
 		KeepOnlineUntil:   keepUntil,
 		RelayExemptUntil:  exemptUntil,
 		RelayExemptReason: exemptReason,
-		Status:          x.AvailabilityAt(at),
-		Open:            []store.RequirementRef{},
-		Me:              x.Key == me,
-		LastActiveAt:    x.LastActiveAt.UTC().Format("2006-01-02T15:04:05Z"),
+		Status:            x.AvailabilityAt(at),
+		Open:              []store.RequirementRef{},
+		Me:                x.Key == me,
+		LastActiveAt:      x.LastActiveAt.UTC().Format("2006-01-02T15:04:05Z"),
 	}
 	if e.RoleName == "" {
 		e.RoleName = "无身份"

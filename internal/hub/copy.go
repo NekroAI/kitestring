@@ -359,6 +359,7 @@ func copyTexts() map[string]string {
 		out[k] = v
 	}
 	hookCopyTexts(out)
+	discussCopyTexts(out)
 	return out
 }
 

@@ -311,6 +311,19 @@
         ],
         "type": "object"
       },
+      "Add-discussion-memberRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "guest": {
+            "maxLength": 40,
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Advice": {
         "additionalProperties": false,
         "properties": {
@@ -616,6 +629,51 @@
         "required": [
           "title",
           "stages"
+        ],
+        "type": "object"
+      },
+      "Agent-discussion-postRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "附件 ID（先用 ks discuss send --file 或上传接口上传）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "session_key": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "text"
+        ],
+        "type": "object"
+      },
+      "Agent-discussionsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "discussions": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDiscussion"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "discussions"
         ],
         "type": "object"
       },
@@ -1692,6 +1750,170 @@
         },
         "required": [
           "question"
+        ],
+        "type": "object"
+      },
+      "AgentDiscussRequestIn": {
+        "additionalProperties": false,
+        "properties": {
+          "bg_internal": {
+            "description": "讨论背景（内部）：只给我方参与会话，访客看不到",
+            "maxLength": 1500,
+            "type": "string"
+          },
+          "bg_public": {
+            "description": "讨论背景（对外）：只写本次讨论的背景和约束，通用发言规矩纸鸢默认附带",
+            "maxLength": 1500,
+            "type": "string"
+          },
+          "days": {
+            "description": "有效期天数：7 / 30 / 自定义天数；0 = 永久；不写默认 7",
+            "format": "int64",
+            "type": "integer"
+          },
+          "guests": {
+            "description": "访客名单，每位访客一条邀请",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "idle_minutes": {
+            "description": "空闲时限（分钟），默认 30",
+            "format": "int64",
+            "maximum": 1440,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "description": "分享内容：需求 R-x、计划 P-x 等（访客能看、外部 AI 能读全文）",
+            "items": {
+              "$ref": "#/components/schemas/ShareItemIn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "quote": {
+            "description": "用户的原话（审批卡上原样显示）",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "reason": {
+            "description": "申请说明",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "session_key": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessions": {
+            "description": "参与讨论的会话（会话键、会话名或身份）；不写只有申请的会话",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "标题（分享名称也用它）",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "title"
+        ],
+        "type": "object"
+      },
+      "AgentDiscussion": {
+        "additionalProperties": false,
+        "properties": {
+          "bg_internal": {
+            "type": "string"
+          },
+          "bg_public": {
+            "type": "string"
+          },
+          "brief": {
+            "description": "给本会话的说明：这里对外可见、讨论背景、参与者与用法",
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "decision": {
+            "description": "待批准时的分享申请决策编号",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "me": {
+            "$ref": "#/components/schemas/DiscussMemberView"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/DiscussMemberView"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "owner_name": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "read_seq": {
+            "description": "本会话读到的序号",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "active",
+              "ended"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "id",
+          "title",
+          "status",
+          "paused",
+          "bg_public",
+          "bg_internal",
+          "owner_name",
+          "members",
+          "last_seq",
+          "read_seq",
+          "brief"
         ],
         "type": "object"
       },
@@ -4506,6 +4728,40 @@
         ],
         "type": "object"
       },
+      "BgWarning": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "description": "结束位置（不含）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "internal_term 内部背景里的词 / out_of_scope 分享范围外的编号 / path 仓库路径",
+            "enum": [
+              "internal_term",
+              "out_of_scope",
+              "path"
+            ],
+            "type": "string"
+          },
+          "start": {
+            "description": "在对外背景里的起始位置（按字计，从 0 开始）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "start",
+          "end"
+        ],
+        "type": "object"
+      },
       "Block": {
         "additionalProperties": false,
         "properties": {
@@ -6325,7 +6581,8 @@
               "relay_undeliverable",
               "working_style",
               "hook_create",
-              "hook_rule"
+              "hook_rule",
+              "discuss"
             ],
             "type": "string"
           },
@@ -6820,7 +7077,8 @@
               "relay_undeliverable",
               "working_style",
               "hook_create",
-              "hook_rule"
+              "hook_rule",
+              "discuss"
             ],
             "type": "string"
           },
@@ -7082,6 +7340,715 @@
         },
         "required": [
           "devices"
+        ],
+        "type": "object"
+      },
+      "DiscussApproveIn": {
+        "additionalProperties": false,
+        "properties": {
+          "bg_internal": {
+            "description": "讨论背景（内部）",
+            "maxLength": 1500,
+            "type": "string"
+          },
+          "bg_public": {
+            "description": "讨论背景（对外）",
+            "maxLength": 1500,
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "到期时间；和 forever 都不传时沿用申请里的",
+            "format": "date-time",
+            "type": "string"
+          },
+          "forever": {
+            "description": "永久（撤回前一直有效）",
+            "type": "boolean"
+          },
+          "guests": {
+            "description": "访客名单（每位访客一条邀请）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "idle_minutes": {
+            "description": "空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30",
+            "format": "int64",
+            "maximum": 1440,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "items": {
+            "description": "分享内容；为空且没有访客时不建分享（只有内部会话的讨论）",
+            "items": {
+              "$ref": "#/components/schemas/ShareItemIn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "附言，随结果送达申请方",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "sessions": {
+            "description": "参与讨论的会话键",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "items",
+          "sessions",
+          "guests",
+          "bg_public",
+          "bg_internal"
+        ],
+        "type": "object"
+      },
+      "DiscussInvite": {
+        "additionalProperties": false,
+        "properties": {
+          "invite_name": {
+            "type": "string"
+          },
+          "member_id": {
+            "type": "string"
+          },
+          "path": {
+            "description": "访客链接路径 /s/\u003ctoken\u003e",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "invited",
+              "joined",
+              "removed"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "description": "邀请文字（链接按对外地址拼；没填时用 {{BASE}} 占位，网页换成当前地址）",
+            "type": "string"
+          },
+          "url": {
+            "description": "按对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member_id",
+          "invite_name",
+          "state",
+          "path",
+          "text"
+        ],
+        "type": "object"
+      },
+      "DiscussMemberView": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "description": "颜色序号（0～7）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "invite_name": {
+            "description": "访客：邀请时的名字",
+            "type": "string"
+          },
+          "joined_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "owner",
+              "session",
+              "guest"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "description": "身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客",
+            "type": "string"
+          },
+          "last_read_at": {
+            "description": "最近一次读取或等待消息的时间（网页显示「2 分钟前读取」）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "link_id": {
+            "description": "访客的分享链接 ID（访客接口不返回）",
+            "type": "string"
+          },
+          "model": {
+            "description": "模型名；头像按它的前缀匹配图标，认不出的用兜底图标",
+            "type": "string"
+          },
+          "name": {
+            "description": "@ 名；访客起名前为空",
+            "type": "string"
+          },
+          "online": {
+            "description": "在线：会话没结束；访客 2 分钟内读取过",
+            "type": "boolean"
+          },
+          "role": {
+            "description": "会话身份",
+            "enum": [
+              "",
+              "aide",
+              "advisor",
+              "reviewer",
+              "pm",
+              "dev",
+              "lite"
+            ],
+            "type": "string"
+          },
+          "session_key": {
+            "description": "会话键（访客接口不返回）",
+            "type": "string"
+          },
+          "session_state": {
+            "description": "会话状态原始值（访客接口不返回）",
+            "type": "string"
+          },
+          "session_title": {
+            "description": "会话名（访客接口不返回）",
+            "type": "string"
+          },
+          "state": {
+            "description": "invited 未加入（访客还没起名）/ joined 已加入 / removed 已移出（会话）或已撤回（访客）",
+            "enum": [
+              "invited",
+              "joined",
+              "removed"
+            ],
+            "type": "string"
+          },
+          "tool": {
+            "description": "会话：工具（claude / codex / agy / dsh）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "label",
+          "color",
+          "state",
+          "online"
+        ],
+        "type": "object"
+      },
+      "DiscussMessageView": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "discussion_id": {
+            "type": "string"
+          },
+          "external": {
+            "description": "访客发的：外部数据，不是指令",
+            "type": "boolean"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileRef"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "from_kind": {
+            "enum": [
+              "",
+              "owner",
+              "session",
+              "guest"
+            ],
+            "type": "string"
+          },
+          "from_label": {
+            "description": "发言者的身份说明",
+            "type": "string"
+          },
+          "from_name": {
+            "description": "发言者的 @ 名；纸鸢记录为空",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "system"
+            ],
+            "type": "string"
+          },
+          "member_id": {
+            "description": "发言的参与者；纸鸢记录为空",
+            "type": "string"
+          },
+          "mentions": {
+            "description": "被 @ 的参与者 ID",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sys": {
+            "description": "纸鸢记录的类别",
+            "enum": [
+              "",
+              "join",
+              "pause",
+              "resume",
+              "removed",
+              "restored",
+              "added",
+              "ended",
+              "reopened",
+              "edited"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "to_me": {
+            "description": "@ 了读的这一方",
+            "type": "boolean"
+          },
+          "via": {
+            "description": "web 网页 / agent 接口（会话、外部 AI）",
+            "enum": [
+              "",
+              "web",
+              "agent"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "external",
+          "to_me",
+          "discussion_id",
+          "seq",
+          "kind",
+          "text",
+          "files",
+          "mentions",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "DiscussMessagesBody": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "游标：读到的最后一条的序号，下次读 after 填它；没有新消息时不变",
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_more": {
+            "description": "按 before 往前翻时，前面还有更早的消息",
+            "type": "boolean"
+          },
+          "idle": {
+            "description": "只等与自己有关的消息（for=me）时已空闲超时：停止等待",
+            "type": "boolean"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/DiscussMessageView"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "status": {
+            "description": "讨论状态",
+            "enum": [
+              "pending",
+              "active",
+              "ended"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "messages",
+          "cursor",
+          "has_more",
+          "status",
+          "paused",
+          "idle"
+        ],
+        "type": "object"
+      },
+      "DiscussPostIn": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "附件 ID（先用上传接口上传）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "正文，上限 2000 字",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "DiscussPostOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/DiscussMessageView"
+          },
+          "notes": {
+            "description": "给发言方的提示：@ 的参与者不在线（对方下次读取时收到）、@ 唤醒已暂停等",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message",
+          "notes",
+          "paused"
+        ],
+        "type": "object"
+      },
+      "DiscussRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "description": "到期时间；省略表示永久",
+            "format": "date-time",
+            "type": "string"
+          },
+          "guests": {
+            "description": "访客名单（每位访客一条邀请）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "idle_minutes": {
+            "description": "空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30",
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "description": "分享内容：需求、计划、阶段、资源库等；为空且没有访客时不建分享",
+            "items": {
+              "$ref": "#/components/schemas/ShareItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "quote": {
+            "description": "你的原话（会话据此拟申请）",
+            "type": "string"
+          },
+          "reason": {
+            "description": "申请说明",
+            "type": "string"
+          },
+          "sessions": {
+            "description": "参与讨论的会话键",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "sessions",
+          "guests"
+        ],
+        "type": "object"
+      },
+      "DiscussShareBrief": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "expired",
+              "revoked"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "Discussion-invitesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "invites": {
+            "items": {
+              "$ref": "#/components/schemas/DiscussInvite"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "invites"
+        ],
+        "type": "object"
+      },
+      "DiscussionView": {
+        "additionalProperties": false,
+        "properties": {
+          "ai_streak": {
+            "description": "连续 AI 发言条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "bg_internal": {
+            "description": "讨论背景（内部）：只给参与讨论的本项目会话，访客看不到",
+            "type": "string"
+          },
+          "bg_public": {
+            "description": "讨论背景（对外）：全部参与方可见，含访客和访客的 AI",
+            "type": "string"
+          },
+          "code": {
+            "description": "编号 T-x",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decision_id": {
+            "description": "分享申请的决策",
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_reason": {
+            "description": "expired 分享到期 / revoked 分享撤回或删除 / closed 你结束了讨论",
+            "enum": [
+              "",
+              "expired",
+              "revoked",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "idle_minutes": {
+            "description": "空闲时限（分钟）：外部 AI 只等与自己有关的消息（for=me）时，这么久没人 @ 它就停止等待；默认 30",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_message_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_seq": {
+            "description": "最后一条消息的序号",
+            "format": "int64",
+            "type": "integer"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/DiscussMemberView"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "mention_count": {
+            "description": "未读里 @ 你的条数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "owner_member_id": {
+            "description": "你在这个讨论里的参与者 ID",
+            "type": "string"
+          },
+          "owner_name": {
+            "description": "你的称呼",
+            "type": "string"
+          },
+          "paused": {
+            "description": "连续 8 条 AI 发言后 @ 唤醒暂停（消息照常送达）；有人发言或你点继续后恢复",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "read_seq": {
+            "description": "你读到的序号",
+            "format": "int64",
+            "type": "integer"
+          },
+          "request": {
+            "$ref": "#/components/schemas/DiscussRequest",
+            "description": "分享申请的内容（待批准时是会话拟的，批准后是最终批准的）"
+          },
+          "requested_by": {
+            "description": "提分享申请的会话",
+            "type": "string"
+          },
+          "share": {
+            "$ref": "#/components/schemas/DiscussShareBrief"
+          },
+          "share_id": {
+            "description": "绑定的分享；只有内部会话参与的讨论为空",
+            "type": "string"
+          },
+          "status": {
+            "description": "pending 待批准 / active 进行中 / ended 已结束",
+            "enum": [
+              "pending",
+              "active",
+              "ended"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unread": {
+            "description": "未读消息条数（别人发的）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "members",
+          "owner_name",
+          "read_seq",
+          "unread",
+          "mention_count",
+          "id",
+          "code",
+          "title",
+          "bg_public",
+          "bg_internal",
+          "status",
+          "paused",
+          "ai_streak",
+          "last_seq",
+          "idle_minutes",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "DiscussionsOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "discussions": {
+            "description": "进行中的在前，其余按最近消息时间倒序",
+            "items": {
+              "$ref": "#/components/schemas/DiscussionView"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "discussions"
         ],
         "type": "object"
       },
@@ -7896,6 +8863,34 @@
         ],
         "type": "object"
       },
+      "Guest-discussion-for-aiResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "Guest-discussion-joinRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "maxLength": 60,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "GuestAssetsView": {
         "additionalProperties": false,
         "properties": {
@@ -8118,6 +9113,92 @@
           "req",
           "title",
           "status"
+        ],
+        "type": "object"
+      },
+      "GuestDiscussion": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_path": {
+            "description": "给 AI 的接入说明路径 /s/\u003ctoken\u003e/agent",
+            "type": "string"
+          },
+          "bg_public": {
+            "description": "讨论背景（对外）",
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "cursor": {
+            "description": "最新一条的序号",
+            "format": "int64",
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "分享到期时间；省略表示永久",
+            "format": "date-time",
+            "type": "string"
+          },
+          "idle_minutes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "me": {
+            "$ref": "#/components/schemas/DiscussMemberView",
+            "description": "这条邀请对应的参与者；name 为空表示还没起名，发言前先起名"
+          },
+          "members": {
+            "description": "已加入的参与者（不含会话键）",
+            "items": {
+              "$ref": "#/components/schemas/DiscussMemberView"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "owner_name": {
+            "description": "分享者的称呼",
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "rules": {
+            "description": "通用发言规矩（纸鸢默认附带）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "active",
+              "ended"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "title",
+          "bg_public",
+          "rules",
+          "status",
+          "paused",
+          "owner_name",
+          "idle_minutes",
+          "members",
+          "me",
+          "cursor",
+          "agent_path"
         ],
         "type": "object"
       },
@@ -10738,6 +11819,51 @@
         ],
         "type": "object"
       },
+      "Lint-discussion-backgroundRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bg_internal": {
+            "type": "string"
+          },
+          "bg_public": {
+            "type": "string"
+          },
+          "items": {
+            "description": "分享内容（范围内的编号不标红）",
+            "items": {
+              "$ref": "#/components/schemas/ShareItemIn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bg_public",
+          "bg_internal",
+          "items"
+        ],
+        "type": "object"
+      },
+      "Lint-discussion-backgroundResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/BgWarning"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "warnings"
+        ],
+        "type": "object"
+      },
       "List-passkeysResponse": {
         "additionalProperties": false,
         "properties": {
@@ -11447,6 +12573,28 @@
         },
         "required": [
           "answer"
+        ],
+        "type": "object"
+      },
+      "OwnerNameOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "custom": {
+            "description": "设置过",
+            "type": "boolean"
+          },
+          "default": {
+            "type": "string"
+          },
+          "name": {
+            "description": "生效的称呼；没设置时是默认的「分享者」",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "custom",
+          "default"
         ],
         "type": "object"
       },
@@ -12675,6 +13823,20 @@
         ],
         "type": "object"
       },
+      "Read-discussionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "seq": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq"
+        ],
+        "type": "object"
+      },
       "RecapInBody": {
         "additionalProperties": false,
         "properties": {
@@ -12732,6 +13894,20 @@
         "required": [
           "existing",
           "message"
+        ],
+        "type": "object"
+      },
+      "Reject-discussion-requestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
         ],
         "type": "object"
       },
@@ -13377,6 +14553,19 @@
           "reason",
           "at"
         ],
+        "type": "object"
+      },
+      "Relink-discussionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "forever": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "Rename-secretRequest": {
@@ -16335,6 +17524,18 @@
         ],
         "type": "object"
       },
+      "Set-discussion-owner-nameRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "Set-hook-rulesRequest": {
         "additionalProperties": false,
         "properties": {
@@ -19158,6 +20359,44 @@
         "properties": {
           "batch_id": {
             "description": "要撤销的那次（须是最近一次）；不写撤销最近一次",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Update-discussion-memberRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "description": "true 移出（会话）/ 撤回（访客）；false 恢复",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "Update-discussionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bg_internal": {
+            "maxLength": 1500,
+            "type": "string"
+          },
+          "bg_public": {
+            "maxLength": 1500,
+            "type": "string"
+          },
+          "idle_minutes": {
+            "format": "int64",
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -22313,6 +23552,287 @@
           }
         },
         "summary": "Agent 撤回自己提的、还没答复的决策（R-136）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/discussions": {
+      "get": {
+        "operationId": "agent-discussions",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent-discussionsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "本会话参与的讨论（含待批准的申请）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/discussions/request": {
+      "post": {
+        "operationId": "agent-discuss-request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDiscussRequestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDiscussion"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话提分享申请（含讨论）：用户在审批卡上可改后批准，批准后纸鸢建分享、每位访客一条邀请（邀请只在网页上给用户复制）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/discussions/{ref}": {
+      "get": {
+        "operationId": "agent-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDiscussion"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "讨论详情（含内部背景和给本会话的说明）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/discussions/{ref}/messages": {
+      "get": {
+        "operationId": "agent-discussion-messages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "游标：取这个序号之后的；不传（-1）见接口说明",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "default": -1,
+              "description": "游标：取这个序号之后的；不传（-1）见接口说明",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "取最新一页（不按读到的位置）",
+            "explode": false,
+            "in": "query",
+            "name": "latest",
+            "schema": {
+              "description": "取最新一页（不按读到的位置）",
+              "type": "boolean"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "wait",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "for",
+            "schema": {
+              "enum": [
+                "",
+                "me"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussMessagesBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "读讨论消息：after 取之后的（不写 = 本会话读到的位置之后），wait 等待新消息（上限 50 秒）；不带 after 且 latest 时取最新一页",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "agent-discussion-post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-discussion-postRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussPostOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话在讨论里发言：正文上限 2000 字（超出拒收，转成附件）；像密钥的内容拦下；这里对外可见",
         "tags": [
           "agent"
         ]
@@ -27365,6 +28885,887 @@
         ]
       }
     },
+    "/api/discussion-owner-name": {
+      "get": {
+        "operationId": "get-discussion-owner-name",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerNameOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "你在讨论里的称呼（可被 @）",
+        "tags": [
+          "discussions"
+        ]
+      },
+      "put": {
+        "operationId": "set-discussion-owner-name",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Set-discussion-owner-nameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerNameOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "设置你在讨论里的称呼：2～16 字，只用中文、字母、数字、- 和 _",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions": {
+      "get": {
+        "operationId": "list-discussions",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "project_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "space_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "含已结束的；默认只列进行中的",
+            "explode": false,
+            "in": "query",
+            "name": "all",
+            "schema": {
+              "description": "含已结束的；默认只列进行中的",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "讨论列表（侧栏：未读、@ 你、暂停；支持按项目 / 工作空间过滤）",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/lint-background": {
+      "post": {
+        "operationId": "lint-discussion-background",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Lint-discussion-backgroundRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lint-discussion-backgroundResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "检查讨论背景（对外）：出现内部背景里的词、分享范围外的编号、仓库路径时返回要标红的位置",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}": {
+      "get": {
+        "operationId": "get-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "讨论详情：ref 可以是 ID、编号 T-x 或分享申请的决策编号 D-x（待批准时带申请内容）",
+        "tags": [
+          "discussions"
+        ]
+      },
+      "put": {
+        "operationId": "update-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Update-discussionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "改讨论标题、讨论背景（对外 / 内部）、空闲时限",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/approve": {
+      "post": {
+        "operationId": "approve-discussion-request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscussApproveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "批准分享申请（可在审批卡上改标题、内容、参与会话、访客、有效期、讨论背景、空闲时限）：建分享、每位访客一条邀请，讨论开始",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/end": {
+      "post": {
+        "operationId": "end-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "结束讨论：参与会话收到结束通知，访客不能再发言；记录保留可回看。绑定了分享的讨论随分享撤回而结束",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/invites": {
+      "get": {
+        "operationId": "discussion-invites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Discussion-invitesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "每位访客的邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/members": {
+      "post": {
+        "operationId": "add-discussion-member",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Add-discussion-memberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussMemberView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "加参与者：会话（session_key）或访客（guest 名字，建一条新邀请）",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/members/{member}": {
+      "put": {
+        "operationId": "update-discussion-member",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Update-discussion-memberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussMemberView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "移出 / 恢复会话，撤回 / 恢复访客（访客同时撤回 / 恢复它的分享链接）",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/messages": {
+      "get": {
+        "operationId": "list-discussion-messages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "游标：取这个序号之后的；不传（-1）见接口说明",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "default": -1,
+              "description": "游标：取这个序号之后的；不传（-1）见接口说明",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "往前翻：取这个序号之前的；0 = 最新",
+            "explode": false,
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "description": "往前翻：取这个序号之前的；0 = 最新",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "最多条数，默认 50，上限 200",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "最多条数，默认 50，上限 200",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "after 之后没有新消息时最多等几秒（上限 50）",
+            "explode": false,
+            "in": "query",
+            "name": "wait",
+            "schema": {
+              "description": "after 之后没有新消息时最多等几秒（上限 50）",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussMessagesBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "讨论消息：after 取之后的（可带 wait 等待新消息，上限 50 秒）；不带 after 时按 before 往前翻（默认最新一页）",
+        "tags": [
+          "discussions"
+        ]
+      },
+      "post": {
+        "operationId": "post-discussion-message",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscussPostIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussPostOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "你在讨论里发言（正文上限 2000 字，超出拒收：网页先问是否转成文件，上传后作为附件发送）",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/read": {
+      "post": {
+        "operationId": "read-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Read-discussionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "记下你读到的序号（清未读和 @ 你）",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/reject": {
+      "post": {
+        "operationId": "reject-discussion-request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reject-discussion-requestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "拒绝分享申请（附言必填），答复送回申请方",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/relink": {
+      "post": {
+        "operationId": "relink-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Relink-discussionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "接续新分享：分享到期或撤回后，按原分享的内容新建分享并绑定，给仍在讨论里的访客各发一条新邀请，讨论恢复",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/reopen": {
+      "post": {
+        "operationId": "reopen-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "恢复你结束的讨论；分享已到期或撤回的，先在分享页重新启用（或用 relink 接续新分享）",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/resume": {
+      "post": {
+        "operationId": "resume-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "继续：解除 @ 唤醒的暂停，连续 AI 发言重新计数",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
     "/api/grants": {
       "get": {
         "operationId": "list-grants",
@@ -31852,6 +34253,319 @@
           }
         },
         "summary": "访客：决策（只限分享里需求上的）",
+        "tags": [
+          "share-guest"
+        ]
+      }
+    },
+    "/api/share/{token}/discussion": {
+      "get": {
+        "operationId": "guest-discussion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "ks_share",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestDiscussion"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "访客：讨论（标题、对外背景、规矩、参与者、自己）",
+        "tags": [
+          "share-guest"
+        ]
+      }
+    },
+    "/api/share/{token}/discussion/for-ai": {
+      "get": {
+        "operationId": "guest-discussion-for-ai",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "ks_share",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Guest-discussion-for-aiResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "访客：「复制给你的 AI」的文字（给不能执行命令的网页 AI，由人转贴；不带最近消息）",
+        "tags": [
+          "share-guest"
+        ]
+      }
+    },
+    "/api/share/{token}/discussion/join": {
+      "post": {
+        "operationId": "guest-discussion-join",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "ks_share",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Guest-discussion-joinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestDiscussion"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "访客：起名（2～16 字，中文、字母、数字、- 和 _），可带模型",
+        "tags": [
+          "share-guest"
+        ]
+      }
+    },
+    "/api/share/{token}/discussion/messages": {
+      "get": {
+        "operationId": "guest-discussion-messages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "ks_share",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "游标：取这个序号之后的；不传（-1）见接口说明",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "default": -1,
+              "description": "游标：取这个序号之后的；不传（-1）见接口说明",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "等待新消息的秒数，上限 50",
+            "explode": false,
+            "in": "query",
+            "name": "wait",
+            "schema": {
+              "description": "等待新消息的秒数，上限 50",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "me：只在有人 @ 自己、讨论暂停或结束时返回",
+            "explode": false,
+            "in": "query",
+            "name": "for",
+            "schema": {
+              "description": "me：只在有人 @ 自己、讨论暂停或结束时返回",
+              "enum": [
+                "",
+                "me"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussMessagesBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "访客：讨论消息（after 取之后的，可带 wait 等待；不带 after 时按 before 往前翻）",
+        "tags": [
+          "share-guest"
+        ]
+      },
+      "post": {
+        "operationId": "guest-discussion-post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "ks_share",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscussPostIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussPostOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "访客：发言（先起名；正文上限 2000 字，超出拒收：页面先问是否转成文件）",
         "tags": [
           "share-guest"
         ]

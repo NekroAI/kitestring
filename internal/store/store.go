@@ -342,15 +342,15 @@ var addedColumns = []struct{ table, column, ddl string }{
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。
 var columnFills = map[string]func(*sql.DB) error{
-	"sessions.wait_kind":        fillWaitKind,
-	"decisions.verdict":         fillVerdict,
-	"decisions.rec_option":      fillRecOption,
-	"decisions.fyi":             fillTellFYI,
-	"secrets.seq":               fillSecretSeq,
-	"lane_tokens.device_id":     fillUsageDeviceID("lane_tokens"),
+	"sessions.wait_kind":         fillWaitKind,
+	"decisions.verdict":          fillVerdict,
+	"decisions.rec_option":       fillRecOption,
+	"decisions.fyi":              fillTellFYI,
+	"secrets.seq":                fillSecretSeq,
+	"lane_tokens.device_id":      fillUsageDeviceID("lane_tokens"),
 	"lane_token_hours.device_id": fillUsageDeviceID("lane_token_hours"),
-	"lane_colds.device_id":      fillUsageDeviceID("lane_colds"),
-	"projects.color":            fillProjectColor,
+	"lane_colds.device_id":       fillUsageDeviceID("lane_colds"),
+	"projects.color":             fillProjectColor,
 }
 
 // fillProjectColor：颜色列刚补上时，给纸鸢自己的项目（名为 kitestring）配上朱砂（R-535）；

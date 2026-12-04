@@ -101,6 +101,9 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerAssetLinksAgent(agentAPI)
 	h.registerHooksWeb(webAPI) // 外部事件接收（R-507）
 	h.registerHooksAgent(agentAPI)
+	h.registerDiscussWeb(webAPI) // 访客讨论（R-556）
+	h.registerDiscussAgent(agentAPI)
+	h.registerDiscussGuest(guestAPI)
 
 	root := http.NewServeMux()
 	root.Handle("/api/auth/", publicMux)
@@ -114,6 +117,16 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("GET /api/share/{token}/files/{id}", http.HandlerFunc(h.handleGuestFile))
 	root.Handle("GET /api/share/{token}/stream", http.HandlerFunc(h.serveGuestStream))
 	root.Handle("POST /api/share/{token}/uploads", http.HandlerFunc(h.handleGuestUpload)) // 访客上传（R-365），只进待收队列
+	// 访客讨论（R-556）：访客页的附件；外部 AI 用 curl 访问 /s/<token>/… 的纯文本接口（只认访客令牌）
+	root.Handle("POST /api/share/{token}/discussion/files", http.HandlerFunc(h.handleGuestDiscussUpload))
+	root.Handle("GET /api/share/{token}/discussion/files/{id}", http.HandlerFunc(h.handleGuestDiscussFile))
+	root.Handle("GET /s/{token}/agent", http.HandlerFunc(h.handlePlainAgent))
+	root.Handle("POST /s/{token}/join", http.HandlerFunc(h.handlePlainJoin))
+	root.Handle("GET /s/{token}/messages", http.HandlerFunc(h.handlePlainMessages))
+	root.Handle("POST /s/{token}/messages", http.HandlerFunc(h.handlePlainPost))
+	root.Handle("POST /s/{token}/files", http.HandlerFunc(h.handlePlainUpload))
+	root.Handle("GET /s/{token}/files/{id}", http.HandlerFunc(h.handlePlainFile))
+	root.Handle("GET /s/{token}/content/{code}", http.HandlerFunc(h.handlePlainContent))
 	root.Handle("/api/agent/", h.requireDevice(agentMux))
 	root.Handle("/api/device/ws", h.requireDevice(http.HandlerFunc(h.serveDeviceWS)))
 	root.Handle("POST /api/device/context", h.requireDevice(http.HandlerFunc(h.handleDeviceContextSync)))
@@ -218,6 +231,9 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerAgentArrange(api)
 	h.registerSecretsWeb(api)
 	h.registerSecretsAgent(api)
+	h.registerDiscussWeb(api)
+	h.registerDiscussAgent(api)
+	h.registerDiscussGuest(api)
 	h.registerAssetsWeb(api)
 	h.registerAssetReviewWeb(api)
 	h.registerAssetsAgent(api)
@@ -564,22 +580,22 @@ func (h *Hub) toReq(ctx context.Context, f ReqFields) (store.Requirement, error)
 
 // SettingsView 是返回给 Web 的配置，隐藏 API key。
 type SettingsView struct {
-	PublicURL     string             `json:"public_url"`
-	AccelURL      string             `json:"accel_url" doc:"加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用"`
-	AI            AIFeatures         `json:"ai"`
-	SummaryBase   string             `json:"summary_base_url"`
-	SummaryModel  string             `json:"summary_model"`
-	SummaryKeySet bool               `json:"summary_api_key_set"`
-	NotifyDefault store.NotifyConfig `json:"notify_default"`
-	NotifyEvents  []string           `json:"notify_events"`
-	ImageMB       int                `json:"upload_image_mb" doc:"图片大小上限（MB）"`
-	VideoMB       int                `json:"upload_video_mb" doc:"录屏大小上限（MB）"`
-	FileMB        int                `json:"upload_file_mb" doc:"其它文件（图片、录屏以外）大小上限（MB）"`
-	PrototypeMB   int                `json:"upload_prototype_mb" doc:"可交互原型包（zip）大小上限（MB，R-197）"`
-	GLBMB         int                `json:"upload_glb_mb" doc:"资源库 GLB 模型大小上限（MB，R-351）"`
-	DevRequestMin int                `json:"dev_request_minutes" doc:"PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝"`
-	CompactTokens      int                                    `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
-	WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
+	PublicURL           string                                 `json:"public_url"`
+	AccelURL            string                                 `json:"accel_url" doc:"加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用"`
+	AI                  AIFeatures                             `json:"ai"`
+	SummaryBase         string                                 `json:"summary_base_url"`
+	SummaryModel        string                                 `json:"summary_model"`
+	SummaryKeySet       bool                                   `json:"summary_api_key_set"`
+	NotifyDefault       store.NotifyConfig                     `json:"notify_default"`
+	NotifyEvents        []string                               `json:"notify_events"`
+	ImageMB             int                                    `json:"upload_image_mb" doc:"图片大小上限（MB）"`
+	VideoMB             int                                    `json:"upload_video_mb" doc:"录屏大小上限（MB）"`
+	FileMB              int                                    `json:"upload_file_mb" doc:"其它文件（图片、录屏以外）大小上限（MB）"`
+	PrototypeMB         int                                    `json:"upload_prototype_mb" doc:"可交互原型包（zip）大小上限（MB，R-197）"`
+	GLBMB               int                                    `json:"upload_glb_mb" doc:"资源库 GLB 模型大小上限（MB，R-351）"`
+	DevRequestMin       int                                    `json:"dev_request_minutes" doc:"PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝"`
+	CompactTokens       int                                    `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
+	WaitMaxByTool       map[string]int                         `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
 	IdleOfflineByTool   map[string]int                         `json:"idle_offline_by_tool" doc:"按工具设置的全局默认空等下线时长（分钟，R-436）：claude / codex / agy 均支持 60～1440，默认 240；项目可单独覆盖"`
 	ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 < warn < advise < limit"`
 	TellCoalesceSeconds int                                    `json:"tell_coalesce_seconds" doc:"普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：0 表示立即唤醒不合并，默认 20，范围 0～120"`
@@ -587,21 +603,21 @@ type SettingsView struct {
 
 type settingsIn struct {
 	Body struct {
-		PublicURL     string             `json:"public_url"`
-		AccelURL      *string            `json:"accel_url,omitempty" doc:"加速地址（R-369），空字符串表示不用；不传表示不修改"`
-		AI            AIFeatures         `json:"ai"`
-		SummaryBase   string             `json:"summary_base_url"`
-		SummaryModel  string             `json:"summary_model"`
-		SummaryKey    string             `json:"summary_api_key,omitempty" doc:"留空表示不修改"`
-		NotifyDefault store.NotifyConfig `json:"notify_default"`
-		ImageMB       int                `json:"upload_image_mb,omitempty" minimum:"0" maximum:"4096" doc:"图片大小上限（MB），0 或留空用默认 10"`
-		VideoMB       int                `json:"upload_video_mb,omitempty" minimum:"0" maximum:"4096" doc:"录屏大小上限（MB），0 或留空用默认 50"`
-		FileMB        int                `json:"upload_file_mb,omitempty" minimum:"0" maximum:"4096" doc:"其它文件大小上限（MB），0 或留空用默认 20"`
-		PrototypeMB   int                `json:"upload_prototype_mb,omitempty" minimum:"0" maximum:"4096" doc:"可交互原型包（zip）大小上限（MB），0 或留空用默认 20"`
-		GLBMB         int                `json:"upload_glb_mb,omitempty" minimum:"0" maximum:"4096" doc:"资源库 GLB 模型大小上限（MB），0 或留空用默认 50"`
-		DevRequestMin int                `json:"dev_request_minutes,omitempty" minimum:"0" maximum:"1440" doc:"PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30"`
-		CompactTokens      int                                    `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
-		WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
+		PublicURL           string                                 `json:"public_url"`
+		AccelURL            *string                                `json:"accel_url,omitempty" doc:"加速地址（R-369），空字符串表示不用；不传表示不修改"`
+		AI                  AIFeatures                             `json:"ai"`
+		SummaryBase         string                                 `json:"summary_base_url"`
+		SummaryModel        string                                 `json:"summary_model"`
+		SummaryKey          string                                 `json:"summary_api_key,omitempty" doc:"留空表示不修改"`
+		NotifyDefault       store.NotifyConfig                     `json:"notify_default"`
+		ImageMB             int                                    `json:"upload_image_mb,omitempty" minimum:"0" maximum:"4096" doc:"图片大小上限（MB），0 或留空用默认 10"`
+		VideoMB             int                                    `json:"upload_video_mb,omitempty" minimum:"0" maximum:"4096" doc:"录屏大小上限（MB），0 或留空用默认 50"`
+		FileMB              int                                    `json:"upload_file_mb,omitempty" minimum:"0" maximum:"4096" doc:"其它文件大小上限（MB），0 或留空用默认 20"`
+		PrototypeMB         int                                    `json:"upload_prototype_mb,omitempty" minimum:"0" maximum:"4096" doc:"可交互原型包（zip）大小上限（MB），0 或留空用默认 20"`
+		GLBMB               int                                    `json:"upload_glb_mb,omitempty" minimum:"0" maximum:"4096" doc:"资源库 GLB 模型大小上限（MB），0 或留空用默认 50"`
+		DevRequestMin       int                                    `json:"dev_request_minutes,omitempty" minimum:"0" maximum:"1440" doc:"PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30"`
+		CompactTokens       int                                    `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
+		WaitMaxByTool       map[string]int                         `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
 		IdleOfflineByTool   map[string]int                         `json:"idle_offline_by_tool,omitempty" doc:"按工具设置的全局默认空等下线时长（分钟，R-436）：0 或未填保持当前/默认；范围 claude / codex / agy 均为 60～1440"`
 		ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 < warn < advise < limit"`
 		TellCoalesceSeconds *int                                   `json:"tell_coalesce_seconds,omitempty" minimum:"0" maximum:"120" doc:"普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：不传保持当前，0 表示立即唤醒不合并，默认 20，范围 0～120"`
@@ -1208,6 +1224,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.applyRelayConfirm(ctx, d)                              // 防打断换班确认 / 超时兜底确认（R-438 / D-5932）
 				h.applyHookCreate(ctx, d)                                // 批准开通外部事件接收地址 → 生成地址与凭据（R-507）
 				h.applyHookRule(ctx, d)                                  // 批准 / 拒绝外部事件唤醒规则（R-507）
+				h.applyDiscussRequest(ctx, d)                            // 批准分享申请（按申请原样）/ 拒绝（R-556）
 				h.watchDecisionAnswered(ctx, d, "")                      // 关联决策被作答，告诉订阅了这条需求的会话（R-249 P4）
 				out.Body.Decisions = append(out.Body.Decisions, d)
 				if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
@@ -1260,6 +1277,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			h.afterRelayConfirmClose(ctx, d, b["reason"]) // 关闭防打断换班确认 → 同步取消待确认换班指令（R-438）
 			h.afterHookCreateClose(ctx, d)                // 关闭接收地址开通申请 → 删除未批准记录（R-507）
 			h.afterHookRuleClose(ctx, d)                  // 关闭唤醒规则审批 → 标为已拒绝（R-507）
+			h.afterDiscussRequestClose(ctx, d)            // 关闭分享申请 → 删除待批准的讨论（R-556）
 		}
 		return d, err
 	})
