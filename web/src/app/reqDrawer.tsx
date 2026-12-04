@@ -271,22 +271,27 @@ function PageHead({ r }: { r: Requirement }) {
   const assignable = r.status !== 'done' && r.status !== 'shelved' && r.status !== 'review'
   const assign = assignable ? <AssignButton code={r.code} projectId={r.project_id} inline /> : null
   return (
-    <div className="px-4 pt-1 pb-4">
+    <div data-head-title="" className="px-4 pt-1 pb-4">
       <EditableText wrap draftKey={`edit:${r.code}:title`} value={r.title} placeholder={t.reqs.titlePlaceholder} onSave={(v) => v && save({ title: v })} boxClassName="-mx-3" className="h-auto py-1 font-display text-h-sheet" />
-      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-meta text-fg-3">
-        <ProjGlyph />
-        <span className="min-w-0 truncate">{r.project_name || t.reqs.noProject}</span>
-        <ScopeJump projectId={r.project_id} />
-        <span aria-hidden>·</span>
-        <CreatedBy r={r} />
-        <span aria-hidden>·</span>
-        <span className="shrink-0 whitespace-nowrap">{relTime(r.created_at, now)}</span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 empty:hidden">
-        <PlanBadge r={r} className="px-2 py-0.5 text-xs" />
-        <DesignBadge r={r} className="px-2 py-0.5 text-xs" />
-        <ReleaseBadge r={r} />
-        <ReviewBadge r={r} />
+      {/* 键盘弹起时（R-540）：项目 · 作者 · 时间、附带标记收起不占位，标题只留一行，给内容让位（index.css 的 data-head-fold / data-head-title） */}
+      <div data-head-fold="" className="grid grid-rows-[1fr] transition-[grid-template-rows] duration-200 ease-out">
+        <div className="min-h-0 overflow-hidden">
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-meta text-fg-3">
+            <ProjGlyph />
+            <span className="min-w-0 truncate">{r.project_name || t.reqs.noProject}</span>
+            <ScopeJump projectId={r.project_id} />
+            <span aria-hidden>·</span>
+            <CreatedBy r={r} />
+            <span aria-hidden>·</span>
+            <span className="shrink-0 whitespace-nowrap">{relTime(r.created_at, now)}</span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 empty:hidden">
+            <PlanBadge r={r} className="px-2 py-0.5 text-xs" />
+            <DesignBadge r={r} className="px-2 py-0.5 text-xs" />
+            <ReleaseBadge r={r} />
+            <ReviewBadge r={r} />
+          </div>
+        </div>
       </div>
       {own ? (
         <OwnLine r={r} action={assign} className="mt-3 rounded-field px-3 py-2" />

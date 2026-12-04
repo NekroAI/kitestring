@@ -186,6 +186,8 @@ export function EditableText({ value, onSave, placeholder, multiline, wrap, clas
     'block w-full min-w-0 rounded-lg border border-transparent bg-transparent px-3 text-[15px] text-fg transition-[border,background,box-shadow] placeholder:text-fg-3 hover:border-line focus:border-accent focus:bg-surface focus:ring-3 focus:ring-[var(--ring)] focus:outline-none sm:text-sm',
     className,
   )
+  // 换行标题（R-540）：触屏上框底留一行放清空 / 恢复按钮，但这两个按钮要改过才出现；没改时不留，免得标题下面空一截
+  const titlePad = (pad: string) => (dr.dirty ? pad : pad.replace(' pointer-coarse:pb-11', '').replace(' pointer-coarse:placeholder-shown:pb-2', ''))
   const field = (pad: string) =>
     wrap ? (
       <Textarea
@@ -201,7 +203,7 @@ export function EditableText({ value, onSave, placeholder, multiline, wrap, clas
           }
         }}
         unstyled
-        className={cx(cls, 'resize-none', pad)}
+        className={cx(cls, 'resize-none', titlePad(pad))}
       />
     ) : multiline ? (
       <Textarea value={v} minRows={2} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={commit} unstyled className={cx(cls, 'resize-none py-2 leading-relaxed', pad)} />

@@ -263,6 +263,16 @@ html[data-keyboard] [data-kb='top'] {
 html[data-keyboard] [data-advice-fold] {
   grid-template-rows: 0fr;
 }
+/* 手机详情页键盘弹起时（R-540，app/reqDrawer.tsx 的 PageHead）：项目 · 作者 · 时间、附带标记收起不占位，标题只留一行（末尾省略）；正在改标题时不收 */
+html[data-keyboard] [data-head-fold] {
+  grid-template-rows: 0fr;
+}
+html[data-keyboard] [data-head-title] textarea:not(:focus) {
+  height: 2.2rem !important;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 /* 键盘弹着时弹层里的多行输入框滚到头不再带着外面滚（R-539）：只滚输入区或上层页面 */
 html[data-keyboard] :is([role='dialog'], [data-kb]) textarea {
   overscroll-behavior: contain;

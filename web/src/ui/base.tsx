@@ -196,7 +196,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
     if (!el) return
     el.style.height = 'auto'
     if (el.value) el.style.height = `${el.scrollHeight + 2}px`
-  }, [value])
+  }, [value, className])
   return (
     <textarea
       ref={(el) => {
