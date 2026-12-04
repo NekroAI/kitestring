@@ -88,7 +88,7 @@ func (a *accelState) ping(ctx context.Context, base string) error {
 	}
 	resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("探测返回 HTTP %d", resp.StatusCode)
+		return fmt.Errorf("检测返回 HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
@@ -113,7 +113,7 @@ func (a *accelState) pick(ctx context.Context) string {
 		if ctx.Err() != nil {
 			return ""
 		}
-		a.markDown(base, "探测失败："+err.Error())
+		a.markDown(base, "检测失败："+err.Error())
 		return ""
 	}
 	var rep protocol.DeviceAccel

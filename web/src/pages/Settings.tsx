@@ -1138,7 +1138,7 @@ function AccelScope() {
   const boot = accelBoot()
   const devSum = summarizeDeviceAccel(devices.data ?? [])
   const devSummary = () => {
-    if (!devices.data) return T.checking
+    if (!devices.data) return T.status.checking
     if (devSum.online === 0) return T.deviceNone
     const parts: string[] = []
     if (devSum.on) parts.push(T.deviceOn(devSum.on))
@@ -1154,15 +1154,15 @@ function AccelScope() {
       return n
     })
   const status = (k: AccelLink) => {
-    if (!use[k]) return T.offState
+    if (!use[k]) return T.status.off
     if (k === 'device') return devSummary()
     if (boot.base !== q.data?.accel_url || (k === 'web_download' ? !boot.dl : !boot.up)) return T.reloadState
-    return state === 'on' ? T.inUse : state === 'checking' ? T.checking : T.fellBack
+    return state === 'on' ? T.status.on : state === 'checking' ? T.status.checking : T.status.down
   }
   const tone = (k: AccelLink) => {
     if (!use[k]) return 'text-fg-3'
     if (k === 'device') return devSum.down > 0 ? 'text-wait' : devSum.on > 0 ? 'text-run' : 'text-fg-3'
-    return status(k) === T.inUse ? 'text-run' : status(k) === T.fellBack ? 'text-wait' : 'text-fg-3'
+    return status(k) === T.status.on ? 'text-run' : status(k) === T.status.down ? 'text-wait' : 'text-fg-3'
   }
   return (
     <div className="mt-4">

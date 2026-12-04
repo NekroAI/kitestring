@@ -69,7 +69,8 @@
     "share": ["生效中", "已失效", "已撤回"],
     "secret": ["生效中", "待填写", "已失效", "已撤回"],
     "secretResult": ["已完成", "失败", "已拒绝", "未上报结果"],
-    "asset": ["制作中", "待审", "通过", "返工"]
+    "asset": ["制作中", "待审", "通过", "返工"],
+    "accel": ["在用加速地址", "已改回当前地址", "检测中", "只走当前地址", "未知"]
   },
   "statusKeys": {
     "state.*": ["session"],
@@ -83,7 +84,8 @@
     "share.status.*": ["share"],
     "secret.status.*": ["secret"],
     "secret.result.*": ["secretResult"],
-    "asset.status.*": ["asset"]
+    "asset.status.*": ["asset"],
+    "settings.account.accel.status.*": ["accel"]
   },
   "buttons": [
     "spaces.create", "settings.about.check", "spaces.rename", "spaces.remove", "spaces.editProjects", "scope.pin", "scope.unpin", "scope.backAll", "scope.jump", "scope.viewAll",
