@@ -1040,6 +1040,29 @@ nav.fixed {
 .md th, .md td:not(:last-child) { white-space: nowrap; }
 .md td:last-child { min-width: 12em; }
 
+/* 查看器的纸面（R-585）：文档、代码、表格、PDF 一律放在浅色纸面上，暗色主题下也一样（看图外框是深色）。
+   在这里重设一组浅色令牌，里面的 Md、表格照常用语义色。 */
+.doc-paper {
+  --bg: #f4f0e6; --bg-sunken: #ece6d9; --surface: #fcfaf4; --surface-2: #f7f3ea; --surface-3: #efe9dc; --surface-hover: #f0eadd;
+  --line: #e3dccb; --line-strong: #d3c9b3; --fg: #23211d; --fg-2: #4f493c; --fg-3: #776f5f;
+  --accent: #2f5d8c; --accent-soft: #e3eaf2; --wait: #9a6508; --wait-soft: #f5ead2; --wash: rgb(60 45 20 / 0.055); --wash-2: rgb(60 45 20 / 0.09);
+  color-scheme: light;
+  background: var(--surface);
+  color: var(--fg);
+}
+/* 代码着色（highlight.js 的类名，lowlight 输出）：浅色纸面上的一套墨色 */
+.doc-code .hljs-comment, .doc-code .hljs-quote { color: #8a816f; font-style: italic; }
+.doc-code .hljs-keyword, .doc-code .hljs-selector-tag, .doc-code .hljs-literal, .doc-code .hljs-doctag, .doc-code .hljs-meta .hljs-keyword { color: #8e3a2c; }
+.doc-code .hljs-string, .doc-code .hljs-regexp, .doc-code .hljs-addition, .doc-code .hljs-meta .hljs-string { color: #2f6b4f; }
+.doc-code .hljs-number, .doc-code .hljs-symbol, .doc-code .hljs-bullet, .doc-code .hljs-variable.constant_ { color: #9a5b08; }
+.doc-code .hljs-title, .doc-code .hljs-section, .doc-code .hljs-title.function_, .doc-code .hljs-selector-id, .doc-code .hljs-selector-class { color: #2f5d8c; }
+.doc-code .hljs-type, .doc-code .hljs-built_in, .doc-code .hljs-title.class_, .doc-code .hljs-params { color: #5a3f9e; }
+.doc-code .hljs-attr, .doc-code .hljs-attribute, .doc-code .hljs-name, .doc-code .hljs-tag, .doc-code .hljs-property { color: #1f6a80; }
+.doc-code .hljs-meta, .doc-code .hljs-link { color: #776f5f; }
+.doc-code .hljs-deletion { color: #a3243b; }
+.doc-code .hljs-emphasis { font-style: italic; }
+.doc-code .hljs-strong { font-weight: 600; }
+
 /* 印记（R-96）：悬停或聚焦任一编号，同页所有同一对象一起亮起来。 */
 .ref-chip.lit { background: var(--lit); border-color: var(--accent); }
 /* 随句子折行的印记（R-225）：跟文字一样断行，边框和底色在每一行各画一段 */

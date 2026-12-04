@@ -13,6 +13,7 @@ import { Avatar } from '../app/discuss/avatar'
 import { Composer, Stream } from '../app/discuss/chat'
 import { PeoplePanel, shareUntil } from '../app/discuss/people'
 import { Failed, Loading } from './views'
+import type { FileSrc } from '../ui/attach'
 
 // 访客讨论页（R-556）：/s/<token>/d。对方不装纸鸢，浏览器打开邀请里的链接即可。
 // 可以先看对话，发言前在输入框处起名（也是别人 @ 你的名字）。「复制给你的 AI」复制接入说明（不含最近消息，AI 接入后通过接口读取），由人转贴给网页上的 AI。
@@ -133,7 +134,8 @@ export default function GuestDiscuss({ token }: { token: string }) {
     feed.add({ ...r.message, files: r.message.files ?? [], mentions: r.message.mentions ?? [] })
     return r.notes
   }
-  const href = (id: string, dl?: boolean) => guestOps.fileUrl(token, id, dl)
+  // 讨论附件只走讨论附件的地址（R-585）：查看器、缩略图、下载、隔离打开都不碰 /api/files
+  const src: FileSrc = { file: (id, o) => guestOps.fileOpt(token, id, o), isolated: (id) => guestOps.isolatedUrl(token, id) }
   const panel = <PeoplePanel me={me} viewer="guest" members={gd.members} bgPublic={gd.bg_public} rules={gd.rules} onClose={pc ? () => setPeople(false) : undefined} />
   return (
     <div data-guest-discuss="" className="relative flex h-full">
@@ -173,7 +175,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
             unreadFrom={unreadFrom}
             hasMore={feed.hasMore}
             onOlder={feed.loadOlder}
-            href={href}
+            src={src}
             compact={narrow}
             ready={feed.ready}
             onBottom={setAtBottom}

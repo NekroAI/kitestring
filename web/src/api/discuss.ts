@@ -116,6 +116,9 @@ export const guestOps = {
   forAI: (token: string) => gcall<{ text: string }>(`${gbase(token)}/for-ai`).then((d) => d.text),
   page: (token: string, q: PageQuery) => gcall<Schemas['DiscussMessagesBody']>(`${gbase(token)}/messages?${pageQS(q)}`).then(normPage),
   fileUrl: (token: string, id: string, download = false) => `${gbase(token)}/files/${encodeURIComponent(id)}${download ? '?download=1' : ''}`,
+  // 访客页查看器取讨论附件（R-585）：缩略图档位、下载、隔离打开都在讨论附件地址下，不碰 /api/files
+  fileOpt: (token: string, id: string, o: { w?: number; download?: boolean } = {}) => `${gbase(token)}/files/${encodeURIComponent(id)}${o.download ? '?download=1' : o.w ? `?w=${o.w}` : ''}`,
+  isolatedUrl: (token: string, id: string) => `${gbase(token)}/files/${encodeURIComponent(id)}/isolated`,
   upload: async (token: string, file: File) => {
     const fd = new FormData()
     fd.append('file', file, file.name)

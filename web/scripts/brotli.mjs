@@ -9,7 +9,7 @@ let n = 0
 let before = 0
 let after = 0
 for (const f of readdirSync(dir)) {
-  if (!/\.(js|css|svg|json|txt|html)$/.test(f)) continue
+  if (!/\.(m?js|css|svg|json|txt|html)$/.test(f)) continue
   const raw = readFileSync(join(dir, f))
   if (raw.length < 1024) continue
   const br = brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length } })

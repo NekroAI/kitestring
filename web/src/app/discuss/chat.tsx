@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AtSign, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, ShieldAlert, X } from 'lucide-react'
+import { AtSign, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
 import type { Member, Msg } from '../../api/discuss'
@@ -11,6 +11,7 @@ import { Button, Kbd, Tip } from '../../ui/base'
 import { Modal } from '../../ui/overlay'
 import { roleName } from '../../i18n/roles'
 import { useDraft } from '../draft'
+import { FileSrcContext, Lightbox, ThumbImg, type FileSrc } from '../../ui/attach'
 import { Avatar, colorOf } from './avatar'
 
 // 讨论界面（R-556）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」、访客消息要不要标外部数据。
@@ -56,34 +57,40 @@ function Body({ text, members, me }: { text: string; members: Member[]; me: stri
   )
 }
 
-export function FileCard({ f, href }: { f: FileRef; href: (id: string, download?: boolean) => string }) {
+// FileCard：讨论里的文件卡。点卡片或「查看」进统一查看器（R-585），整个讨论的附件为一组左右切换；
+// md（含正文过长转成的「消息全文.md」）、PDF 等都在页面里看，不再在新标签打开原文件（那样会直接下载）。
+export function FileCard({ f, src, group }: { f: FileRef; src: FileSrc; group: FileRef[] }) {
   const img = isImage(f.mime)
   return (
-    <div data-file-card="" className="mt-2 flex items-center gap-3 rounded-[10px] border border-line bg-surface px-3 py-2.5 whitespace-normal">
-      {img ? (
-        <a href={href(f.id)} target="_blank" rel="noopener" className="block size-9 shrink-0 overflow-hidden rounded-lg bg-surface-2">
-          <img src={href(f.id)} alt="" className="size-full object-cover" loading="lazy" />
-        </a>
-      ) : (
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-kind-font-soft text-kind-font">
-          <FileText className="size-[18px]" />
-        </span>
-      )}
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[13.5px] font-medium text-fg">{f.name}</div>
-        <div className="text-xs text-fg-3 tabular">{fmtSize(f.size)}</div>
-      </div>
-      <Tip content={D.preview}>
-        <a href={href(f.id)} target="_blank" rel="noopener" aria-label={D.preview} className="flex size-8 items-center justify-center rounded-lg text-fg-3 hover:bg-hover hover:text-fg">
-          <Eye className="size-4" />
-        </a>
-      </Tip>
-      <Tip content={D.download}>
-        <a href={href(f.id, true)} download={f.name} aria-label={D.download} className="flex size-8 items-center justify-center rounded-lg text-fg-3 hover:bg-hover hover:text-fg">
-          <Download className="size-4" />
-        </a>
-      </Tip>
-    </div>
+    <FileSrcContext.Provider value={src}>
+      <Lightbox f={f} group={group}>
+        <div data-file-card="" role="button" tabIndex={0} aria-label={t.attach.previewOf(f.name)} className="mt-2 flex cursor-pointer items-center gap-3 rounded-[10px] border border-line bg-surface px-3 py-2.5 whitespace-normal transition hover:border-line-strong">
+          {img ? (
+            <span className="block size-9 shrink-0 overflow-hidden rounded-lg bg-surface-2">
+              <ThumbImg id={f.id} alt="" className="size-full object-cover" loading="lazy" />
+            </span>
+          ) : (
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-kind-font-soft text-kind-font">
+              <FileText className="size-[18px]" />
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13.5px] font-medium text-fg">{f.name}</div>
+            <div className="text-xs text-fg-3 tabular">{fmtSize(f.size)}</div>
+          </div>
+          <Tip content={D.preview}>
+            <span aria-hidden className="flex size-8 items-center justify-center rounded-lg text-fg-3 hover:bg-hover hover:text-fg">
+              <Eye className="size-4" />
+            </span>
+          </Tip>
+          <Tip content={D.download}>
+            <a href={src.file(f.id, { download: true })} download={f.name} aria-label={D.download} onClick={(e) => e.stopPropagation()} className="flex size-8 items-center justify-center rounded-lg text-fg-3 hover:bg-hover hover:text-fg">
+              <Download className="size-4" />
+            </a>
+          </Tip>
+        </div>
+      </Lightbox>
+    </FileSrcContext.Provider>
   )
 }
 
@@ -131,10 +138,10 @@ function PauseLine({ text, viewer, live, onResume }: { text: string; viewer: Vie
   )
 }
 
-type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; members: Member[]; compact: boolean; href: (id: string, download?: boolean) => string }
+type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; members: Member[]; compact: boolean; src: FileSrc; files: FileRef[] }
 
 // Group：同一个人连续发的几条，头像和名字只画一次
-function Group({ items, who, me, viewer, members, compact, href }: GroupProps) {
+function Group({ items, who, me, viewer, members, compact, src, files }: GroupProps) {
   const first = items[0]
   const p: Member = who ?? { id: first.member_id ?? '', kind: (first.from_kind || 'guest') as Member['kind'], name: first.from_name || D.removedMember, label: first.from_label ?? '', color: 0, online: false, state: 'removed' }
   const mine = p.id === me
@@ -166,19 +173,11 @@ function Group({ items, who, me, viewer, members, compact, href }: GroupProps) {
           >
             {m.text && <Body text={m.text} members={members} me={me} />}
             {m.files.map((f) => (
-              <FileCard key={f.id} f={f} href={href} />
+              <FileCard key={f.id} f={f} src={src} group={files} />
             ))}
             <span className="float-right mt-1.5 ml-3 translate-y-0.5 text-[11px] text-fg-3 tabular">{clock(m.created_at)}</span>
           </div>
         ))}
-        {ext && (
-          <Tip content={D.externalTip}>
-            <span data-external="" className="flex items-center gap-1 px-1 text-[11.5px] text-fg-3">
-              <ShieldAlert className="size-3.5" />
-              {D.external}
-            </span>
-          </Tip>
-        )}
       </div>
     </div>
   )
@@ -195,13 +194,14 @@ export type StreamProps = {
   hasMore: boolean
   onOlder: () => Promise<void>
   onResume?: () => Promise<void>
-  href: (id: string, download?: boolean) => string
+  src: FileSrc // 取附件的地址（R-585）：工作台是附件地址，访客页是讨论附件的地址
   compact?: boolean
   ready: boolean
   onBottom?: (atBottom: boolean) => void
 }
 
-export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, hasMore, onOlder, onResume, href, compact, ready, onBottom }: StreamProps) {
+export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, hasMore, onOlder, onResume, src, compact, ready, onBottom }: StreamProps) {
+  const files = useMemo(() => msgs.flatMap((m) => m.files), [msgs]) // 整个讨论的附件为一组
   const ref = useRef<HTMLDivElement>(null)
   const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
   const lastPause = useMemo(() => [...msgs].reverse().find((m) => m.sys === 'pause')?.seq ?? 0, [msgs])
@@ -244,7 +244,7 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
   const out: ReactNode[] = []
   let run: Msg[] = []
   const flush = () => {
-    if (run.length) out.push(<Group key={run[0].seq} items={run} who={byId.get(run[0].member_id ?? '')} me={me} viewer={viewer} members={members} compact={!!compact} href={href} />)
+    if (run.length) out.push(<Group key={run[0].seq} items={run} who={byId.get(run[0].member_id ?? '')} me={me} viewer={viewer} members={members} compact={!!compact} src={src} files={files} />)
     run = []
   }
   let day = ''
