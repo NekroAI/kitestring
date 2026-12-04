@@ -16,7 +16,8 @@ import { RefChip } from '../ui/refmark'
 import { useFillHeight } from '../app/pool'
 import { useParamPage } from '../app/nav'
 import { Panel } from '../ui/overlay'
-import { GroupCard, GroupHead } from '../ui/group'
+import { GroupCard, GroupHead, LineTabs } from '../ui/group'
+import { LinkTab } from '../app/link'
 import { CommsDrawer, CommsRelayDrawer, PeerChip, commsDeliverTone, commsDotOf, commsStatusDot, relayStatusLabel, relayStatusTone, type CommsMsg, type CommsRcpt, type CommsRelay, type CommsSess } from '../app/CommsDrawer'
 
 // 通讯页（R-249，D-1063 方案 B；R-424 全屏双栏独立滚动与消息详情抽屉）：左栏在线会话，右栏按时间列会话之间的消息和广播、送达状态。只看，不发。
@@ -468,6 +469,20 @@ export default function CommsPage() {
   const [showSys, setShowSys] = usePref('ks.comms.sys', false)
   const [q, setQ] = useState('')
   const [offOpen, setOffOpen] = useState(false)
+  // 页签（R-507）：消息 / 连接，记在网址 ?tab=link 上，刷新和返回都还在
+  const pageTab = params.get('tab') === 'link' ? 'link' : 'msg'
+  const setPageTab = (v: 'msg' | 'link') =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p)
+        if (v === 'link') n.set('tab', 'link')
+        else n.delete('tab')
+        for (const k of ['addr', 'ev', 'msg', 'relay', 'chat', 'session']) n.delete(k)
+        return n
+      },
+      { replace: true },
+    )
+  const tabs = <LineTabs className="mb-4 px-0" value={pageTab} onChange={setPageTab} items={(['msg', 'link'] as const).map((v) => ({ v, label: t.comms.tabs[v] }))} />
 
   const since = rangeStart(range, now).toISOString()
   const day = dayStart(now).toISOString()
@@ -741,8 +756,13 @@ export default function CommsPage() {
         <div className="mb-4 flex min-w-0 items-center gap-3">
           <h1 className="shrink-0 font-display text-h-page text-fg">{t.comms.title}</h1>
           <span className="flex-1" />
-          <Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />
+          {pageTab === 'msg' && <Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />}
         </div>
+        {tabs}
+        {pageTab === 'link' ? (
+          <LinkTab desktop={false} />
+        ) : (
+          <>
         {stuckCard}
         {comms.isError ? (
           <ErrorState error={comms.error} onRetry={() => comms.refetch()} />
@@ -773,6 +793,8 @@ export default function CommsPage() {
             </GroupCard>
           </section>
         )}
+          </>
+        )}
         {chatPage}
         <CommsDrawer code={openMsgCode} initial={selectedInitial} localAll={localAll} sessions={sessions} now={now} onClose={closeMsg} onSelect={selectMsgCode} onPickSession={pickSession} />
         <CommsRelayDrawer code={openRelayCode} initial={selectedRelayInitial} sessions={sessions} now={now} onClose={closeRelay} onPickSession={pickSession} />
@@ -783,11 +805,14 @@ export default function CommsPage() {
     <div className="min-w-0">
       <PageHeader
         title={t.comms.title}
-        subtitle={
-t.comms.subtitle
-        }
-        actions={<Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} />}
+        subtitle={pageTab === 'link' ? t.comms.link.subtitle : t.comms.subtitle}
+        actions={pageTab === 'msg' ? <Segmented size="sm" value={range} onChange={setRange} options={(['h1', 'h6', 'today', 'week'] as const).map((v) => ({ value: v, label: t.comms.range[v] }))} /> : undefined}
       />
+      {tabs}
+      {pageTab === 'link' ? (
+        <LinkTab desktop fillH={fillH} setBodyEl={setBodyEl} />
+      ) : (
+        <>
       {/* 手机上会话列表很长：长时间未送达放到页首，进来先看到能处理的事 */}
       {!desktop && stuckCard}
       {comms.isError ? (
@@ -831,6 +856,8 @@ t.comms.subtitle
             {feed}
           </section>
         </div>
+      )}
+        </>
       )}
 
       <CommsDrawer
