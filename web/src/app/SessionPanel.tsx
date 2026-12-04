@@ -15,6 +15,8 @@ import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions } from './actions'
 import { CtxRing, ctxLoad } from './assign'
 import { canHandoff, canRelayExempt, canStop, canWebFreshRelay, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, RelayDirectiveModal, relayExemptActive, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { KillIcon, useKillSession } from './killSession'
+import { canShowKill, killDisabledReason } from '../lib/killSession'
 import { RelayResumeGuide, relayStatusLabel, relayStatusTone, type CommsRelay } from './CommsDrawer'
 import { canMessage, MessageBox } from './messageBox'
 import { PeekScope, RefPeek, usePeek } from './peek'
@@ -638,6 +640,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const relays = (q.data?.relays ?? []) as CommsRelay[]
   const requestHandoff = useRequestHandoff()
   const stop = useStopSession()
+  const kill = useKillSession()
   const navigate = useNavigate()
   const pages = useMemo(() => tq.data?.pages ?? [], [tq.data])
   const objs = useMemo(() => sortObjects(pages[0]?.objects ?? []), [pages])
@@ -715,6 +718,23 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
           : []),
         ...(canHandoff(s) ? [{ label: t.handoff.action, hint: t.menu.handoffHint, icon: <HandoffIcon className="size-3.5" />, onSelect: () => void requestHandoff(s) }] : []),
         ...(canStop(s) ? [{ label: t.stop.action, hint: t.stop.hint, icon: <StopIcon className="size-3.5" />, onSelect: () => void stop(s, sessionTitle(s)) }] : []),
+        ...(canShowKill(s)
+          ? (() => {
+              const disabledReason = killDisabledReason(s, t.kill)
+              return [
+                {
+                  label: t.kill.action,
+                  hint: disabledReason ?? t.kill.hint,
+                  icon: <KillIcon className="size-3.5" />,
+                  danger: !disabledReason,
+                  disabled: !!disabledReason,
+                  onSelect: () => {
+                    if (!disabledReason) kill(s)
+                  },
+                },
+              ]
+            })()
+          : []),
         { label: t.turns.giveNew, icon: <ListChecks className="size-3.5" />, onSelect: () => openNewReq(`s:${s.key}`) },
         ...((s.requirements ?? []).filter((r) => r.status !== 'done' && r.status !== 'shelved').length
           ? [

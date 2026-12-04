@@ -318,3 +318,16 @@ func killProc(pid int, force bool) error {
 	defer windows.CloseHandle(h)
 	return windows.TerminateProcess(h, 1)
 }
+
+// supportsTerminalClose：Windows 不关闭终端窗口，只结束会话进程（R-592）。
+const supportsTerminalClose = false
+
+func killTermShell(pid int) error {
+	return errors.New("Windows 不支持关闭终端窗口")
+}
+
+func readProcEnvVars(pid int, keys ...string) map[string]string { return nil }
+
+func tmuxPanePid(socket, pane string) (int, bool) { return 0, false }
+
+func tmuxKillPane(socket, pane string) error { return errors.New("Windows 不支持 tmux") }

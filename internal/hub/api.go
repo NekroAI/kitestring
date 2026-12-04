@@ -85,6 +85,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerHandoffWeb(webAPI)
 	h.registerRelayWeb(webAPI)
 	h.registerStopWeb(webAPI)
+	h.registerKillWeb(webAPI)
 	h.registerKeepOnlineWeb(webAPI)
 	h.registerHandoffAgent(agentAPI)
 	h.registerRelayAgent(agentAPI)
@@ -237,6 +238,7 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerHandoffWeb(api)
 	h.registerRelayWeb(api)
 	h.registerStopWeb(api)
+	h.registerKillWeb(api)
 	h.registerKeepOnlineWeb(api)
 	h.registerHandoffAgent(api)
 	h.registerRelayAgent(api)
@@ -712,6 +714,7 @@ func (h *Hub) registerWeb(api huma.API) {
 					}
 					list = filtered
 				}
+				h.enrichSessionsKillInfo(ctx, list)
 				out.Body.Sessions = list
 			}
 			out.Body.Devices, err = h.store.ListDevices(ctx)
@@ -724,6 +727,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			if out.Body.Session, err = h.store.GetSession(ctx, in.Key); err != nil {
 				return nil, apiErr(err)
 			}
+			h.enrichSessionKillInfo(ctx, &out.Body.Session)
 			if out.Body.Events, err = h.store.SessionEvents(ctx, in.Key, 50); err != nil {
 				return nil, err
 			}
@@ -751,6 +755,9 @@ func (h *Hub) registerWeb(api huma.API) {
 			out := &sessionDetailOut{}
 			var err error
 			out.Body.Session, err = h.store.GetSession(ctx, in.Key)
+			if err == nil {
+				h.enrichSessionKillInfo(ctx, &out.Body.Session)
+			}
 			out.Body.Events = []protocol.Event{}
 			return out, apiErr(err)
 		})

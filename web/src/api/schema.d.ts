@@ -3415,6 +3415,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{key}/kill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 远程结束会话进程（R-592）：支持收尾后结束或立即结束，并可选同时关闭终端与后台任务 */
+        post: operations["kill-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{key}/relay-auth": {
         parameters: {
             query?: never;
@@ -8352,6 +8369,46 @@ export interface components {
             next_turn: boolean;
             session: components["schemas"]["Session"];
         };
+        KillSessionInBody: {
+            /** @description true = 同时关闭所属终端（tmux 窗格或交互式终端；Windows 忽略） */
+            close_terminal?: boolean;
+            /** @description true = 强制结束（正常停止超时后用户二次确认） */
+            force?: boolean;
+            /** @description true = 同时结束这个会话开出、仍在跑的非 ks wait 后台任务（D-9947） */
+            kill_bg_tasks?: boolean;
+            /**
+             * @description immediate 立即结束（默认）；graceful 收尾后结束（先送停下提醒，写完交接或结束本轮后自动结束）
+             * @enum {string}
+             */
+            mode?: "" | "immediate" | "graceful";
+        };
+        KillSessionOutBody: {
+            bg_detail?: string;
+            /** Format: int64 */
+            bg_killed?: number;
+            /** Format: int64 */
+            bg_remain?: number;
+            /** Format: int64 */
+            bg_total?: number;
+            detail?: string;
+            message: string;
+            /** @enum {string} */
+            result: "draining" | "exited" | "running" | "killed" | "failed" | "refused" | "gone";
+            signal?: string;
+            targets?: components["schemas"]["KillTargetResult"][] | null;
+            terminal?: string;
+            terminal_detail?: string;
+        };
+        KillTargetResult: {
+            detail?: string;
+            instance: string;
+            /** Format: int64 */
+            pid: number;
+            result: string;
+            signal?: string;
+            terminal?: string;
+            terminal_detail?: string;
+        };
         LaneAgent: {
             a: string;
             /**
@@ -10403,6 +10460,9 @@ export interface components {
             /** Format: date-time */
             keep_online_until?: string;
             key: string;
+            kill_after_stop?: boolean;
+            kill_bg_tasks?: boolean;
+            kill_close_terminal?: boolean;
             /** Format: date-time */
             last_active_at: string;
             last_prompt: string;
@@ -10433,6 +10493,11 @@ export interface components {
             relay_exempt_reason?: string;
             /** Format: date-time */
             relay_exempt_until?: string;
+            remote_kill?: boolean;
+            /** Format: int64 */
+            remote_kill_bg_count?: number;
+            remote_kill_reason?: string;
+            remote_kill_terminal: boolean;
             requirements: components["schemas"]["RequirementRef"][] | null;
             /** Format: date-time */
             retired_at?: string;
@@ -10451,6 +10516,8 @@ export interface components {
             subagents: number;
             summary: string;
             tasks: components["schemas"]["BgTask"][] | null;
+            /** Format: int64 */
+            terminal_count?: number;
             ticks: string[] | null;
             title: string;
             tool: string;
@@ -19749,6 +19816,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeepOnlineOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "kill-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KillSessionInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KillSessionOutBody"];
                 };
             };
             /** @description Error */

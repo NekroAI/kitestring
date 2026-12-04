@@ -238,6 +238,7 @@ func (h *Hub) writeHandoff(ctx context.Context, in *handoffWriteIn) (string, err
 		h.closePendingRelayInboxForSession(ctx, x.Key, "handoff:"+hd.ID, "目标会话已完成交接")
 	}
 	h.stoppedOffline(ctx, x) // 停下中的会话写完交接：记为已下线（R-291）
+	h.scheduleKillAfterHandoff(x) // 预约「收尾后结束」的会话写完交接后启动兜底结束（R-592）
 	h.sessionChanged(x.Key)
 	h.broker.publish("sessions", "comms")
 	msg := fmt.Sprintf("交接已存，用户在你的会话时间线上能看到。用户会在项目目录运行 %s 开新会话；新会话声明%s时自动读到这份交接和纸鸢生成的接手概览，你随即交出身份。在那之前照常待命；要补充就再调一次 handoff_write（覆盖这一份）。", takeoverCmd(x.Role), roles.Display(x.Role))

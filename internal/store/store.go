@@ -355,6 +355,10 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"discussion_members", "is_ai", "INTEGER NOT NULL DEFAULT 0"},
 	{"discussion_members", "tool", "TEXT NOT NULL DEFAULT ''"},
 	{"discussion_members", "owner_name", "TEXT NOT NULL DEFAULT ''"},
+	// R-592：远程结束会话进程——「收尾后结束」待执行标记、是否同时关闭终端与是否同时结束后台任务
+	{"sessions", "kill_after_stop", "INTEGER NOT NULL DEFAULT 0"},
+	{"sessions", "kill_close_terminal", "INTEGER NOT NULL DEFAULT 0"},
+	{"sessions", "kill_bg_tasks", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

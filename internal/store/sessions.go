@@ -107,6 +107,16 @@ type Session struct {
 	// LastUserInputAt：真实的用户亲手输入时间（排除 SourceAuto、resume、compact 与 relay 自动拉起首轮，R-438 / D-5932），
 	// 用于换班指令防打断保护（近 10 分钟内有用户输入转入网页「待处理」待确认）。
 	LastUserInputAt *time.Time `json:"last_user_input_at,omitempty"`
+	// KillAfterStop / KillCloseTerminal / KillBgTasks：用户选了「收尾后结束」等待写完交接或本轮结束后自动结束进程（R-592）。
+	KillAfterStop     bool `json:"kill_after_stop,omitempty"`
+	KillCloseTerminal bool `json:"kill_close_terminal,omitempty"`
+	KillBgTasks       bool `json:"kill_bg_tasks,omitempty"`
+	// 以下由 Hub 在返回会话列表 / 详情时按设备连接与能力动态填充（不存库，R-592）。
+	RemoteKill        bool   `json:"remote_kill,omitempty"`          // 是否支持且此刻可执行远程结束
+	RemoteKillReason  string `json:"remote_kill_reason,omitempty"`   // 不可远程结束时的原因（如「设备离线」「该会话不支持远程结束」）
+	RemoteKillTerm    bool   `json:"remote_kill_terminal"`           // 所在设备是否支持同时关闭终端（macOS / Linux 为 true，Windows 为 false）
+	RemoteKillBgCount int    `json:"remote_kill_bg_count,omitempty"` // 会话开出、仍在跑的后台任务数（不含 ks wait，D-9947）
+	TerminalCount     int    `json:"terminal_count,omitempty"`       // 记录到的终端实例数（同一对话多终端打开时 > 1）
 }
 
 // KeepOnlineActive 表示会话在 now 时刻是否处于锁定在线状态（R-421）。
@@ -188,7 +198,7 @@ const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, 
 	s.client, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
-	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at
+	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
@@ -199,7 +209,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 		&x.Client, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
-		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt)
+		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
 		_ = json.Unmarshal([]byte(tasks), &x.Tasks)

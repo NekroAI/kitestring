@@ -123,7 +123,7 @@
     "decision.reassign", "decision.closeIt", "decision.resend", "decision.useRecommendation", "decision.pointNote", "decision.pointNoteFold",
     "orphans.stop", "orphans.confirmOk", "orphans.forceOk", "orphans.ignoreAct", "orphans.unignore",
     "desk.replySend", "desk.review", "desk.decide", "desk.view", "desk.handle", "desk.reply",
-    "menu.openSession", "menu.openReq", "menu.openPlan", "menu.markDone", "menu.markStopped", "menu.undoDone", "menu.copyResume", "menu.copySessionId", "menu.handoff", "stop.action", "stop.all", "stop.allProjects", "keepOnline.action", "keepOnline.clear", "relayExempt.action", "relayExempt.clear", "freshRelay.action", "freshRelay.submit",
+    "menu.openSession", "menu.openReq", "menu.openPlan", "menu.markDone", "menu.markStopped", "menu.undoDone", "menu.copyResume", "menu.copySessionId", "menu.handoff", "stop.action", "stop.all", "stop.allProjects", "kill.action", "kill.modeGraceful", "kill.modeImmediate", "kill.forceSubmit", "keepOnline.action", "keepOnline.clear", "relayExempt.action", "relayExempt.clear", "freshRelay.action", "freshRelay.submit",
     "menu.status", "menu.priority", "menu.copyCode", "menu.copyLink", "ask.open", "ask.prev", "ask.next", "ask.openSession", "session.give", "session.message",
     "turns.give", "turns.send", "orphans.ignore", "handoff.copyCmd", "brief.reportOpen", "away.start", "away.confirm", "away.end", "morning.withdraw",
     "share.create", "share.menu", "share.enable", "share.revoke", "share.revokeOk", "share.preview", "share.copyLink", "share.revokeLink", "share.restoreLink",
@@ -151,6 +151,7 @@
     { "key": "share.capTo", "rules": ["spacing"], "reason": "同上：版本号 v2 连写（R-365 素材只给到这一版）" },
     { "key": "share.inbox.onAsset", "rules": ["spacing"], "reason": "同上：版本号 v2 连写（R-365 访客留言针对的素材版本）" },
     { "key": "guest.onAsset", "rules": ["spacing"], "reason": "同上：版本号 v2 连写（R-365 访客页留言针对的版本）" },
-    { "key": "discuss.guestPage.copyForAi", "rules": ["button"], "reason": "「复制给你的 AI」是用户在 D-9021 定的按钮名（R-556），给访客页上不能执行命令的网页 AI 用；缩短会失去「你的」这层指向" }
+    { "key": "discuss.guestPage.copyForAi", "rules": ["button"], "reason": "「复制给你的 AI」是用户在 D-9021 定的按钮名（R-556），给访客页上不能执行命令的网页 AI 用；缩短会失去「你的」这层指向" },
+    { "key": "kill.modeGraceful", "rules": ["forbidden"], "reason": "「收尾后结束」是用户在 D-9932 明确指定的结束方式名称（R-592）" }
   ]
 }

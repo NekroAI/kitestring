@@ -51,6 +51,16 @@ func (c *deviceConn) supportsWakeSession() bool {
 	return c.caps[protocol.CapWakeSession]
 }
 
+// supportsKillSession 判断该连接上的 daemon 是否支持远程结束会话进程（R-592）。
+func (c *deviceConn) supportsKillSession() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	if !c.helloSeen {
+		return true
+	}
+	return c.caps[protocol.CapKillSession]
+}
+
 func (c *deviceConn) send(e protocol.Envelope) {
 	select {
 	case <-c.done:
@@ -255,6 +265,10 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 	case protocol.MsgStopResult:
 		if e.StopResult != nil {
 			h.stopDone(*e.StopResult)
+		}
+	case protocol.MsgKillResult:
+		if e.KillResult != nil {
+			h.killDone(*e.KillResult)
 		}
 	case protocol.MsgGitResult:
 		if e.GitResult != nil {

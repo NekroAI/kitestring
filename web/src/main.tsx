@@ -6,6 +6,7 @@ import { Toaster } from 'sonner'
 import { ApiError, setUnauthorizedHandler } from './api/client'
 import { liveQueued, qk } from './api/queries'
 import { AssignPickerHost } from './app/assign'
+import { KillSessionProvider } from './app/killSession'
 import { OutboxProvider } from './app/outbox'
 import { setSettle, UndoDock } from './app/verdict'
 import { waitIdle } from './lib/settle'
@@ -108,12 +109,14 @@ function renderOwner() {
       <BrowserRouter>
         <TipProvider delayDuration={700} skipDelayDuration={300}>
           <ConfirmProvider>
-            <OutboxProvider>
-              <App />
-            </OutboxProvider>
-            {/* 撤销期的顶部浮动条：受影响的元素不在屏幕上时才出现（R-201） */}
-            <UndoDock />
-            <AssignPickerHost />
+            <KillSessionProvider>
+              <OutboxProvider>
+                <App />
+              </OutboxProvider>
+              {/* 撤销期的顶部浮动条：受影响的元素不在屏幕上时才出现（R-201） */}
+              <UndoDock />
+              <AssignPickerHost />
+            </KillSessionProvider>
           </ConfirmProvider>
         </TipProvider>
         <Toaster position="top-center" richColors closeButton toastOptions={{ className: 'font-sans' }} />
