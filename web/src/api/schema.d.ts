@@ -3058,6 +3058,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/requirements/{ref}/edits/{code}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤回会话按你的原话或决策做的修改：恢复改前的内容，修改记录标为已撤回，并通知改的会话（R-593） */
+        post: operations["withdraw-requirement-edit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/requirements/{ref}/links": {
         parameters: {
             query?: never;
@@ -7234,7 +7251,7 @@ export interface components {
         EditInBody: {
             /** @description 新验收标准；进行中之后改要带 approval；不传表示不改 */
             acceptance?: string;
-            /** @description 进行中 / 受阻 / 待验收时改验收标准必填：用户已批准的批准类决策编号（D-x），或包含指向该需求的已批准子点的多点决策编号（R-471） */
+            /** @description 进行中 / 受阻 / 待验收时改验收标准的依据之一：用户本人答过、挂在该需求上的决策编号（D-x，不限批准类，含多点决策与附言；R-471、R-593）；与 user_said 二选一 */
             approval?: string;
             /** @description 新描述；不传表示不改 */
             detail?: string;
@@ -7256,6 +7273,8 @@ export interface components {
             session_key: string;
             /** @description 新标题；开头的编号前缀会被去掉（R-129）；不传表示不改 */
             title?: string;
+            /** @description 进行中 / 受阻 / 待验收时改验收标准的依据之一：用户在对话里说这次改动的原话（R-593，最长 1000 字）；要求本会话 30 分钟内有用户亲手输入；与 approval 二选一 */
+            user_said?: string;
         };
         ErrorDetail: {
             /** @description Where the error occurred, e.g. 'body.items[3].tags' or 'path.thing-id' */
@@ -19055,6 +19074,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReqCommits"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "withdraw-requirement-edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+                /** @description 修改记录的编号（D-x） */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Requirement"];
                 };
             };
             /** @description Error */

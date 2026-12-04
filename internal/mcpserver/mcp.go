@@ -301,7 +301,8 @@ type reqEditIn struct {
 	Priority     *string `json:"priority,omitempty" jsonschema:"新优先级 P0 到 P3；不传不改"`
 	Kind         *string `json:"kind,omitempty" jsonschema:"新类型：design / feature；不传不改"`
 	Reason       string  `json:"reason,omitempty" jsonschema:"修改理由，一句话显示在时间线上"`
-	Approval     string  `json:"approval,omitempty" jsonschema:"进行中后改验收标准必填：用户已批准的批准类决策编号（D-x），或包含指向该需求的已批准子点的多点决策编号"`
+	Approval     string  `json:"approval,omitempty" jsonschema:"进行中 / 受阻 / 待验收改验收标准的依据之一：用户本人答过、挂在该需求上的决策编号（D-x，不限批准类，含多点决策与附言）；与 user_said 二选一"`
+	UserSaid     string  `json:"user_said,omitempty" jsonschema:"进行中 / 受阻 / 待验收改验收标准的依据之一：用户在对话里说这次改动的原话（只摘原话，最长 1000 字）；本会话 30 分钟内须有用户亲手输入；与 approval 二选一"`
 	FromDecision string  `json:"from_decision,omitempty" jsonschema:"依据哪条决策修改（D-x）；带 approval 时默认就是它"`
 }
 
@@ -604,9 +605,9 @@ func (t *tools) register(s *mcp.Server) {
 			b, _ := json.MarshalIndent(out, "", "  ")
 			return text(string(b)), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "req_edit", Description: "在原需求上修改标题、描述、验收标准、优先级或类型（写 reason；仅关联会话及 PM / Aide / Adv 可改，已完成 / 已搁置不可改）。进行中 / 受阻 / 待验收改验收标准须先 decision_raise（单点 approval = true 或多点指向该需求的批准子点）获批并填 approval = D-x。详见 ks help req。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "req_edit", Description: "在原需求上修改标题、描述、验收标准、优先级或类型（写 reason；仅关联会话及 PM / Aide / Adv 可改，已完成 / 已搁置不可改）。进行中 / 受阻 / 待验收改验收标准要有用户本人的依据：用户在对话里说清了带 user_said = 原话（本会话 30 分钟内须有用户亲手输入）；用户在该需求的决策里答过填 approval = D-x（不限批准类）；都没有或会话自己想改，先 decision_raise（approval = true）获批再填 approval。详见 ks help req。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqEditIn) (*mcp.CallToolResult, any, error) {
-			body := map[string]any{"session_key": t.sessionKey(ctx, req), "reason": in.Reason, "approval": in.Approval, "from_decision": in.FromDecision}
+			body := map[string]any{"session_key": t.sessionKey(ctx, req), "reason": in.Reason, "approval": in.Approval, "user_said": in.UserSaid, "from_decision": in.FromDecision}
 			dropEmpty(body)
 			for k, v := range map[string]*string{"title": in.Title, "detail": in.Detail, "acceptance": in.Acceptance, "priority": in.Priority, "kind": in.Kind} {
 				if v != nil {

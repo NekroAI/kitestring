@@ -21,7 +21,8 @@ import { CommitTags, shortSha, useReqCommits } from './commits'
 import { isStatusReq, StatusArrow, statusTone } from './statusReq'
 import { Who } from './who'
 import { releaseKey, useWithdrawRelease } from './requirements'
-import { PendingBar } from './verdict'
+import { done, PendingBar, schedule, usePendingMap } from './verdict'
+import { useActions } from './actions'
 import { PlanSummary } from './points'
 import { approvedOf } from '../lib/waiting'
 import { GuestNoteContent, GuestSource } from './guestNote'
@@ -116,14 +117,14 @@ function StatusFlow({ c }: { c: StatusChange }) {
 
 // EditDiff：修改记录（R-134）的改前改后。标题、优先级、类型这类短字段一行「改前 → 改后」；
 // 描述、验收标准默认收起，点开上下对照。行是 [字段, 中文名, 改前, 改后]。
-function EditDiff({ rows }: { rows: (string[] | null)[] }) {
+function EditDiff({ rows, open }: { rows: (string[] | null)[]; open?: boolean }) {
   return (
     <div className="space-y-1.5 text-sm">
       {rows.map((row) => {
         const [field, label, before, after] = row ?? []
         if (field === 'detail' || field === 'acceptance') {
           return (
-            <details key={field} className="rounded-xl bg-sunken/60 px-3 py-2">
+            <details key={field} open={open} className="rounded-xl bg-sunken/60 px-3 py-2">
               <summary className="cursor-pointer text-fg-2 select-none marker:text-fg-3">
                 <span className="font-medium">{label}</span>
                 <span className="ml-1.5 text-xs text-fg-3">{t.timeline.editExpand}</span>
@@ -156,6 +157,35 @@ function EditDiff({ rows }: { rows: (string[] | null)[] }) {
 
 const Act = ({ children }: { children: ReactNode }) => <span className="text-fg-2">{children}</span>
 
+// 按依据改的修改（R-593）：修改记录里 id = basis 的表，一行 [kind, 决策编号, 原话]；kind = said 按你的原话、decision 按你答过的决策
+type EditBasis = { kind: 'said' | 'decision'; decision: string; said: string }
+function editBasis(f: Decision): EditBasis | undefined {
+  const row = f.blocks?.find((b) => b.id === 'basis')?.rows?.[0]
+  if (!row || (row[0] !== 'said' && row[0] !== 'decision')) return undefined
+  return { kind: row[0], decision: row[1] ?? '', said: row[2] ?? '' }
+}
+// 改后的字段之后又被改过时不能一键撤回（Hub 也会拒），按钮换成一句说明
+function editStale(r: Requirement, rows: (string[] | null)[]) {
+  const cur: Record<string, string | undefined> = { title: r.title, detail: r.detail, acceptance: r.acceptance, priority: r.priority }
+  return rows.some((row) => !!row && row[0] in cur && (cur[row[0]] ?? '') !== (row[3] ?? ''))
+}
+export const editKey = (code: string) => `edit:${code}`
+function useWithdrawEdit() {
+  const { withdrawEdit } = useActions()
+  const pend = usePendingMap()
+  return {
+    pending: (code: string) => pend.has(editKey(code)),
+    withdraw: (ref: string, code: string, after?: () => void) =>
+      schedule(editKey(code), {
+        act: 'move',
+        label: t.timeline.editWithdraw,
+        subject: code,
+        beacon: { method: 'POST', url: `/api/requirements/${encodeURIComponent(ref)}/edits/${encodeURIComponent(code)}/withdraw`, body: {} },
+        commit: () => done(withdrawEdit(ref, code), after),
+      }),
+  }
+}
+
 // focus（R-241）：从「要你处理」点开挂在这条需求上的待答决策时，它是时间线的最后一步、原地作答；
 // 早期的记录折叠起来（只留最近几步），证据都收成一行，打开时停在这条决策上。
 const KEEP = 3
@@ -168,6 +198,7 @@ export function ReqTimeline({ r, decisions, focus, only }: { r: Requirement; dec
   useEffect(() => setEarly(false), [r.id, focus])
   const morning = useMorning()
   const wr = useWithdrawRelease()
+  const we = useWithdrawEdit()
   const commitsQ = useReqCommits(r.code)
   const [opened, setOpened] = useState<Set<string>>(() => new Set()) // 点开的旧证据
   const toggle = (id: string) =>
@@ -380,7 +411,11 @@ export function ReqTimeline({ r, decisions, focus, only }: { r: Requirement; dec
     }
     // 修改记录（R-134）：Agent 改了标题 / 描述 / 验收标准 / 优先级 / 类型，记下是谁、什么身份、改前改后
     if (f.kind === 'edit') {
-      const rows = f.blocks?.find((b) => b.type === 'table')?.rows ?? []
+      const rows = (f.blocks?.find((b) => b.id === 'edit') ?? f.blocks?.find((b) => b.type === 'table'))?.rows ?? []
+      const basis = editBasis(f)
+      const withdrawn = !!basis && !!f.close_reason
+      // 依据已在头部标出，说明末尾的「（按 D-x 改）」「（按用户原话改）」不再重复（这句后缀是写给会话看的）
+      const note = basis ? (f.answer ?? '').replace(/（按(用户原话| D-\d+ )改）$/, '') : f.answer
       entries.push({
         at,
         key: f.id,
@@ -389,25 +424,56 @@ export function ReqTimeline({ r, decisions, focus, only }: { r: Requirement; dec
           <Node
             now={now}
             at={at}
+            muted={withdrawn}
             head={
               <>
                 <Who actor="agent" session={f.assigned_by} role={f.context} title={f.by_title} className="max-w-[16em]" />
                 <Act>{t.proof.edited}</Act>
-                {f.from_decision && (
+                {basis?.kind === 'said' && <Badge tone="accent">{t.timeline.editBySaid}</Badge>}
+                {basis?.kind === 'decision' && (
+                  <span className="inline-flex items-center gap-1">
+                    {t.timeline.editByDecision}
+                    <RefChip code={basis.decision} />
+                    {t.timeline.editByDecisionTail}
+                  </span>
+                )}
+                {f.from_decision && !(basis?.kind === 'decision' && basis.decision === f.from_decision) && (
                   <span className="inline-flex items-center gap-1">
                     {t.timeline.editFrom}
                     <RefChip code={f.from_decision} />
                   </span>
                 )}
+                {withdrawn && <Badge tone="neutral">{t.timeline.withdrawn}</Badge>}
               </>
             }
           >
-            {!!f.answer && (
+            {!!note && (
               <p className="text-sm text-fg-2">
-                <Linkify text={f.answer} />
+                <Linkify text={note} />
               </p>
             )}
-            <EditDiff rows={rows} />
+            {basis?.kind === 'said' && !!basis.said && (
+              <blockquote className="rounded-xl border-l-2 border-accent/60 bg-accent-soft/40 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap text-fg">
+                <p className="mb-0.5 text-xs text-fg-3">{t.timeline.editSaid}</p>
+                {basis.said}
+              </blockquote>
+            )}
+            <EditDiff rows={rows} open={!!basis && !withdrawn} />
+            {withdrawn && <p className="text-sm text-fg-2">{t.timeline.editWithdrawnNote}</p>}
+            {basis && !withdrawn && (
+              <div>
+                {we.pending(f.code) ? (
+                  <PendingBar k={editKey(f.code)} />
+                ) : editStale(r, rows) ? (
+                  <p className="text-xs text-fg-3">{t.timeline.editStale}</p>
+                ) : (
+                  <Button size="sm" onClick={() => we.withdraw(r.code, f.code, () => toast(t.timeline.editWithdrawn))}>
+                    <Undo2 className="size-3.5" />
+                    {t.timeline.editWithdraw}
+                  </Button>
+                )}
+              </div>
+            )}
           </Node>
         ),
       })
