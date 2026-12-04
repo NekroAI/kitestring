@@ -152,7 +152,7 @@ func hookAcceptsRelayReminder(tool, rawEvent, mappedEvent string) bool {
 
 // syncContextToHub 通过 Hub 同步接口确认写入会话实测上下文，消除刚跨过预警线立即执行 ks relay 时的异步 WS 竞态（R-427）。
 func (d *Daemon) syncContextToHub(ctx context.Context, sc protocol.SessionContext) error {
-	if strings.TrimSpace(d.cfg.HubURL) == "" || sc.Key == "" || sc.Used <= 0 {
+	if d.currentHubURL() == "" || sc.Key == "" || sc.Used <= 0 {
 		return fmt.Errorf("missing hub url or context")
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)

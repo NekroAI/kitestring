@@ -13,8 +13,9 @@ import (
 
 // Config 是 daemon 配置文件内容。
 type Config struct {
-	HubURL string `json:"hub_url"` // 例：http://hub.example:7310
-	Token  string `json:"token"`
+	HubURL       string `json:"hub_url"`                  // 例：http://hub.example:7310
+	OriginHubURL string `json:"origin_hub_url,omitempty"` // 首次按 Hub 下发切主地址前保留的接入地址，恢复「跟随设备接入时的地址」时用（R-554）
+	Token        string `json:"token"`
 }
 
 // Home 返回 Kitestring 本机目录，可用 KS_HOME（或兼容别名 KITESTRING_HOME）覆盖（测试与多实例用）。

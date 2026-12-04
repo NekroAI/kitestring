@@ -20,7 +20,7 @@ import App from './App'
 import './index.css'
 
 initTheme()
-// 屏幕键盘弹起时标 data-keyboard，手机上收起底部导航（R-510）
+// 屏幕键盘弹起时标 data-keyboard，弹层按键盘上方的可见区重排；页面本身和底部导航不改排版（R-510，R-531，R-543）
 installKeyboardFlag()
 registerSW()
 // 加速地址（R-369）：加载失败逐个回主地址

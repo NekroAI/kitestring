@@ -142,6 +142,11 @@ export class AccelState {
   private subs = new Set<() => void>()
   readonly base: string
   on: boolean
+  // R-554：网页下载（dl）、网页上传（up）两条链路的开关，来自网页入口的配置；known 表示已探测过（只开上传时页面加载不探测）
+  dl = true
+  up = false
+  known = true
+  downAt = 0
   private env: AccelEnv
 
   constructor(base: string, on: boolean, env: AccelEnv) {
@@ -162,7 +167,7 @@ export class AccelState {
 
   // usable：加速地址可用、且有没快过期的签名密钥
   usable() {
-    return this.on && keyUsable(this.key, this.env.now())
+    return this.dl && this.on && keyUsable(this.key, this.env.now())
   }
 
   fileUrl(id: string, o: FileOpts = {}) {
@@ -171,14 +176,24 @@ export class AccelState {
 
   // asset：原型这类自带凭据的公开地址（以 / 开头）在可用时加上加速地址前缀
   asset(path: string) {
-    return this.on && path.startsWith('/') ? this.base + path : path
+    return this.dl && this.on && path.startsWith('/') ? this.base + path : path
+  }
+
+  // upReady：网页上传这次能不能走加速地址（R-554）。没开上传链路时不走；已知可用直接走；记着不可用且没到期时不走；否则探测一次。
+  upReady(): Promise<boolean> {
+    if (!this.base || !this.up) return Promise.resolve(false)
+    if (this.on) return Promise.resolve(true)
+    if (this.downAt > this.env.now()) return Promise.resolve(false)
+    return this.recheck()
   }
 
   // markDown：记住一段时间不可用，到期后重新探测
   markDown() {
     const until = this.env.now() + DOWN_MS
-    const was = this.on
+    const was = this.on || !this.known
     this.on = false
+    this.known = true
+    this.downAt = until
     this.env.save(JSON.stringify({ down: until }))
     this.env.onDown?.(until)
     if (was) {
@@ -196,6 +211,8 @@ export class AccelState {
           this.checking = null
           if (ok && !this.on) {
             this.on = true
+            this.known = true
+            this.downAt = 0
             this.env.save('{}')
             this.emit()
           } else if (!ok) this.markDown()
@@ -218,4 +235,98 @@ export class AccelState {
     if (main !== null && this.on) void this.recheck()
     return main
   }
+}
+
+
+// ---------- 网页上传经加速地址（R-554） ----------
+// 上传凭据由主地址发（POST /api/accel/up-token，访客 /api/share/<token>/accel-up），15 分钟有效；离过期不到 2 分钟就重取。
+export type UpToken = { base: string; url?: string; exp?: number }
+export const upTokenUsable = (t: UpToken | null, now: number) => !!t && !!t.url && (t.exp ?? 0) * 1000 - now > 2 * 60_000
+
+// UpError：一次上传失败。status 0 = 连不上，-1 = 超时（卡住没进度）；fromHub 表示响应是 Hub 的 JSON（不是反向代理的页面）。
+export class UpError extends Error {
+  status: number
+  fromHub: boolean
+  cancelled: boolean
+  constructor(msg: string, status: number, fromHub = false, cancelled = false) {
+    super(msg)
+    this.status = status
+    this.fromHub = fromHub
+    this.cancelled = cancelled
+  }
+}
+
+// upFallback：经加速地址上传失败后要不要改当前地址重传；down 表示同时记下加速地址暂不可用。
+// 凭据被拒（401 / 403）只换凭据；Hub 自己判的错（大小、格式）当前地址也一样，不重传；反向代理拦下的 413 换当前地址试。
+export function upFallback(status: number, fromHub: boolean): { retry: boolean; down: boolean } {
+  if (status <= 0 || status >= 500 || status === 404 || status === 405 || status === 421) return { retry: true, down: true }
+  if (status === 401 || status === 403) return { retry: true, down: false }
+  if (status === 413 && !fromHub) return { retry: true, down: false }
+  return { retry: false, down: false }
+}
+
+// uploadVia：先经加速地址（target 为空就跳过）传，失败按 upFallback 改当前地址重传。
+export async function uploadVia<T>(
+  target: string | null,
+  main: string,
+  send: (url: string, viaAccel: boolean) => Promise<T>,
+  onFail: (f: { down: boolean; err: unknown }) => void,
+): Promise<T> {
+  if (target) {
+    try {
+      return await send(target, true)
+    } catch (err) {
+      if (!(err instanceof UpError) || err.cancelled) throw err
+      const f = upFallback(err.status, err.fromHub)
+      if (!f.retry) throw err
+      onFail({ down: f.down, err })
+    }
+  }
+  return send(main, false)
+}
+
+// ---------- 设备加速地址汇总（R-554） ----------
+
+export type DeviceAccelInfo = {
+  state: 'on' | 'down' | 'off' | 'unknown'
+  retry_at?: string
+  last_error?: string
+}
+
+export type DeviceRouteConfig = {
+  main_url?: string
+  accel_mode?: 'follow' | 'custom' | 'off'
+  accel_url?: string
+}
+
+export type DeviceAccelSummary = {
+  online: number
+  on: number
+  down: number
+  pending: number
+  off: number
+  old: number
+}
+
+// deviceAccelEnabled 按「单设备配置 > 全局配置」判断某台设备是否启用了加速线路（R-554）。
+export function deviceAccelEnabled(route: DeviceRouteConfig | undefined, globalUrl: string, globalDeviceOn: boolean): boolean {
+  const mode = route?.accel_mode || 'follow'
+  if (mode === 'off') return false
+  if (mode === 'custom') return !!route?.accel_url
+  return !!globalUrl && globalDeviceOn
+}
+
+// summarizeDeviceAccel 汇总未移除的在线设备的加速地址状态：供「设置 → 访问地址」展示。
+export function summarizeDeviceAccel(devices: readonly { online: boolean; revoked: boolean; accel?: DeviceAccelInfo }[]): DeviceAccelSummary {
+  const s: DeviceAccelSummary = { online: 0, on: 0, down: 0, pending: 0, off: 0, old: 0 }
+  for (const d of devices) {
+    if (d.revoked || !d.online) continue
+    s.online++
+    if (!d.accel) s.old++
+    else if (d.accel.state === 'on') s.on++
+    else if (d.accel.state === 'down') s.down++
+    else if (d.accel.state === 'off') s.off++
+    else s.pending++
+  }
+  return s
 }

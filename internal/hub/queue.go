@@ -157,7 +157,8 @@ func (h *Hub) dispatch(ctx context.Context, sessionKey string) {
 var kickDelay = 4 * time.Second
 
 // SetKickDelay 调整攒批的等待时间（测试用）。
-func SetKickDelay(d time.Duration) { kickDelay = d }
+// SetKickDelay 改排队攒批的等待时长并返回原值，测试用完按原值恢复。
+func SetKickDelay(d time.Duration) time.Duration { old := kickDelay; kickDelay = d; return old }
 
 // kick 在需求变为待开始（或关联了会话）后调用：排给的会话如果已经空闲，稍等片刻后整批送过去。
 // 正在运行的会话等这一轮结束再送，不打断它。

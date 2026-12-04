@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
-import { AccelState, DOWN_KEY, type AccelKey, type FileOpts } from './accelcore'
+import { AccelState, DOWN_KEY, downUntil, UpError, upTokenUsable, uploadVia, type AccelKey, type FileOpts, type UpToken } from './accelcore'
 
 // 加速地址（R-369）在浏览器里的部分。网页入口的启动脚本（internal/hub/accelpage.go）已探测过加速地址，
 // 结果在 window.__KS_ACCEL：on 表示这次经加速地址加载；keyP 是和探测并行发出的签名密钥请求。没设加速地址时没有这个对象，
 // 这里的一切都不生效，附件地址与改动前相同。
 
-type Boot = { base: string; on?: boolean; keyUrl?: string; keyP?: Promise<AccelKey | null> }
+// dl / up：网页下载、网页上传两条链路的开关（R-554）；老页面没有这两个字段时按只开下载处理
+type Boot = { base: string; on?: boolean; keyUrl?: string; keyP?: Promise<AccelKey | null>; dl?: boolean; up?: boolean }
 const boot: Boot | undefined = typeof window === 'undefined' ? undefined : (window as unknown as { __KS_ACCEL?: Boot }).__KS_ACCEL
 
 const PROBE_MS = 3000
@@ -44,6 +45,18 @@ export const accel = new AccelState(boot?.base ?? '', !!boot?.on, {
   later: (fn, ms) => window.setTimeout(fn, ms),
   onDown: (until) => tellSW({ type: 'accel-down', until }),
 })
+accel.dl = boot ? boot.dl !== false : true
+accel.up = !!boot?.up
+// 只开上传时页面加载没探测：记着不可用就当已知，否则等 installAccel 探测；已切回时一并读出重新检测时刻供设置页展示
+accel.known = !boot || boot.dl !== false
+if (boot && !accel.on) {
+  try {
+    accel.downAt = downUntil(localStorage.getItem(DOWN_KEY))
+  } catch {
+    accel.downAt = 0
+  }
+  if (!accel.known && accel.downAt > Date.now()) accel.known = true
+}
 
 // 签名密钥：首次用启动脚本发出的请求；快过期或还没取到（例如刚登录）时按需重取，最多 10 秒一次。
 let keyUrl = boot?.keyUrl ?? '/api/accel/key'
@@ -76,6 +89,11 @@ export function refreshKey(force = false): Promise<void> {
 // 访客页换范围：附件取分享里的，签名密钥向访客接口取（R-365 的访客也走加速）
 export function setAccelScope(mainBase: string, guestToken?: string) {
   accel.mainBase = mainBase
+  const up = guestToken ? `/api/share/${encodeURIComponent(guestToken)}/accel-up` : '/api/accel/up-token'
+  if (up !== upUrl) {
+    upUrl = up
+    upTok = null
+  }
   const next = guestToken ? `/api/share/${encodeURIComponent(guestToken)}/accel` : '/api/accel/key'
   if (next !== keyUrl) {
     keyUrl = next
@@ -86,7 +104,7 @@ export function setAccelScope(mainBase: string, guestToken?: string) {
 
 // fileUrl：附件地址。加速地址可用且有签名密钥时给签名链接，否则给主地址（与改动前相同）。
 export function accelFileUrl(id: string, o: FileOpts = {}) {
-  if (accel.on && !accel.usable()) void refreshKey()
+  if (accel.dl && accel.on && !accel.usable()) void refreshKey()
   return accel.fileUrl(id, o)
 }
 
@@ -102,6 +120,7 @@ export function accelReady(): Promise<void> {
 // 按需加载的脚本块失败（还没有 Service Worker 接管时）记不可用并刷新一次，刷新后从主地址加载。
 export function installAccel() {
   if (!accel.base) return
+  if (!accel.known && accel.up) void accel.recheck() // 只开上传：后台探测一次，设置页据此显示
   window.addEventListener('error', onResourceError, true)
   navigator.serviceWorker?.addEventListener('message', (e: MessageEvent) => {
     if (e.data?.type === 'accel-down' && accel.on) accel.markDown()
@@ -154,6 +173,47 @@ export async function accelFetch(url: string, init?: RequestInit): Promise<Respo
   }
 }
 
+// ---------- 网页上传经加速地址（R-554） ----------
+
+let upUrl = '/api/accel/up-token'
+let upTok: UpToken | null = null
+
+// upTarget：这次上传的加速地址（带凭据）；不该走或取不到凭据时为空
+async function upTarget(): Promise<string | null> {
+  if (!(await accel.upReady())) return null
+  if (!upTokenUsable(upTok, Date.now()) || upTok?.base !== accel.base) {
+    upTok = await fetch(upUrl, { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
+      .then((r) => (r.ok ? (r.json() as Promise<UpToken>) : null))
+      .catch(() => null)
+  }
+  if (!upTok?.url || upTok.base !== accel.base) return null
+  return accel.base + upTok.url
+}
+
+// accelUpload：上传一个文件。网页上传链路开着且加速地址可用时经加速地址（不带 cookie，凭据在地址里），
+// 失败或超时改当前地址 mainUrl 重传；连不上记下约 10 分钟不可用。send 按地址发一次，经加速地址时失败要抛 UpError。
+export async function accelUpload<T>(mainUrl: string, send: (url: string, viaAccel: boolean) => Promise<T>): Promise<T> {
+  return uploadVia(await upTarget(), mainUrl, send, ({ down }) => {
+    if (down) accel.markDown()
+    else upTok = null
+  })
+}
+
+// accelPostForm：用 fetch 传一个表单（不需要进度的地方：访客上传、3D 缩略图回传）。返回最终的响应，调用方照旧解析。
+export function accelPostForm(mainUrl: string, body: FormData): Promise<Response> {
+  return accelUpload(mainUrl, async (url, viaAccel) => {
+    if (!viaAccel) return fetch(url, { method: 'POST', body, credentials: 'same-origin' })
+    let r: Response
+    try {
+      r = await fetch(url, { method: 'POST', body, mode: 'cors', credentials: 'omit', cache: 'no-store' })
+    } catch {
+      throw new UpError('', 0)
+    }
+    if (!r.ok) throw new UpError('', r.status, (r.headers.get('Content-Type') ?? '').includes('json'))
+    return r
+  })
+}
+
 // useAccel：设置页显示本机当前是否经加速地址加载
 export function useAccel() {
   return useSyncExternalStore(
@@ -165,8 +225,15 @@ export function useAccel() {
         keySubs.delete(f)
       }
     },
-    () => (accel.base ? (accel.on ? 'on' : 'down') : 'off'),
+    () => (accel.base ? (accel.on ? 'on' : accel.known ? 'down' : 'checking') : 'off'),
   )
 }
 
-export const accelConfiguredBase = () => boot?.base ?? ''
+// accelDownAt：已切回主线路时的预计重新检测时间戳（毫秒），0 表示未知或未切回
+export const accelDownAt = () => accel.downAt
+
+// accelBoot：这次页面加载时的加速地址与两条网页链路的开关（设置页据此判断改过的设置是否要刷新才生效）
+export const accelBoot = () => ({ base: boot?.base ?? '', dl: !!boot && boot.dl !== false, up: !!boot?.up })
+
+// Service Worker 只在网页下载经加速地址时才需要知道加速地址
+export const accelDownloadBase = () => (boot && boot.dl !== false ? boot.base : '')

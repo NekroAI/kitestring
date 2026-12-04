@@ -366,6 +366,7 @@ func (h *Hub) registerAgentGrant(api huma.API) {
 				choices = b.Choices
 				pointNotes = b.PointNotes
 			}
+			answer = store.FillApprovalAnswer(d0, answer, b.Verdict)
 			if answer == "" {
 				return nil, huma.Error400BadRequest("答复不能为空")
 			}

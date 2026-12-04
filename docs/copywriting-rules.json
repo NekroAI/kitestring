@@ -62,7 +62,13 @@
     { "word": "用不了", "use": "无法使用" },
     { "word": "自家", "use": "自有" },
     { "word": "分流规则", "use": "规则" },
-    { "word": "凭据库", "use": "凭据" }
+    { "word": "凭据库", "use": "凭据" },
+    { "word": "在用加速地址", "use": "正在使用加速线路" },
+    { "word": "已改回当前地址", "use": "已切回主线路" },
+    { "word": "只走当前地址", "use": "只走主线路" },
+    { "word": "改回当前地址", "use": "切回主线路" },
+    { "word": "改回主地址", "use": "切回主线路" },
+    { "word": "已回退", "use": "已切回主线路" }
   ],
   "statusSets": {
     "session": ["运行中", "等待授权", "等待回答", "待回复", "后台运行", "待命", "空闲", "已归档", "已结束", "失联"],
@@ -81,7 +87,8 @@
     "hookEvent": ["待查看", "已查看", "已忽略"],
     "hookRule": ["已批准", "待批准", "已拒绝"],
     "discussion": ["待批准", "进行中", "已结束"],
-    "discussMember": ["未加入", "已加入", "已移出", "已撤回"]
+    "discussMember": ["未加入", "已加入", "已移出", "已撤回"],
+    "accel": ["正在使用加速线路", "已切回主线路", "检测中", "只走主线路", "未知"]
   },
   "statusKeys": {
     "state.*": ["session"],
@@ -102,7 +109,8 @@
     "link.rules.pending": ["hookRule"],
     "link.rules.rejected": ["hookRule"],
     "discuss.status.*": ["discussion"],
-    "discuss.memberState.*": ["discussMember"]
+    "discuss.memberState.*": ["discussMember"],
+    "settings.account.accel.status.*": ["accel"]
   },
   "buttons": [
     "spaces.create", "settings.about.check", "spaces.rename", "spaces.remove", "spaces.editProjects", "scope.pin", "scope.unpin", "scope.backAll", "scope.jump", "scope.viewAll",
@@ -126,7 +134,8 @@
     "comms.detail.copyBody", "comms.detail.rawShow", "comms.detail.rawHide", "comms.relay.copyResume",
     "discuss.resume", "discuss.send", "discuss.longKeep", "discuss.longSend", "discuss.loadOlder", "discuss.copyInvite", "discuss.revoke", "discuss.remove", "discuss.restore", "discuss.addMember", "discuss.addGuest", "discuss.manageShare", "discuss.end", "discuss.endOk", "discuss.reopen", "discuss.relink",
     "discuss.card.open", "discuss.ask.addContent", "discuss.ask.doneContent", "discuss.ask.addGuest", "discuss.ask.reject", "discuss.ask.approve", "discuss.guestPage.join", "discuss.guestPage.copyForAi",
-    "link.clear", "link.ev.ignore", "link.ev.markViewed", "link.ev.unignore", "link.more", "link.revoke", "link.rotate", "link.rules.add", "link.rules.edit", "link.rules.save", "link.viewDecision", "link.rotateOk", "link.revokeOk"
+    "link.clear", "link.ev.ignore", "link.ev.markViewed", "link.ev.unignore", "link.more", "link.revoke", "link.rotate", "link.rules.add", "link.rules.edit", "link.rules.save", "link.viewDecision", "link.rotateOk", "link.revokeOk",
+    "settings.devices.route.toggle"
   ],
   "buttonMax": 6,
   "allow": [

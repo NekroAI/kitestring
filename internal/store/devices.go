@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
@@ -11,27 +14,156 @@ import (
 
 // Device 是一台接入的设备。
 type Device struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Hostname  string     `json:"hostname"`
-	Platform  string     `json:"platform"`
-	Version   string     `json:"version"`
-	Revoked   bool       `json:"revoked"`
-	Online    bool       `json:"online"`
-	LastSeen  *time.Time `json:"last_seen,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
+	ID            string                      `json:"id"`
+	Name          string                      `json:"name"`
+	Hostname      string                      `json:"hostname"`
+	Platform      string                      `json:"platform"`
+	Version       string                      `json:"version"`
+	Revoked       bool                        `json:"revoked"`
+	Online        bool                        `json:"online"`
+	LastSeen      *time.Time                  `json:"last_seen,omitempty"`
+	Accel         *protocol.DeviceAccel       `json:"accel,omitempty" doc:"设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略"`
+	RouteConfig   *protocol.DeviceRouteConfig `json:"route_config,omitempty" doc:"单设备线路设置（R-554）：自定义主地址与加速地址覆盖"`
+	RouteStatus   *protocol.DeviceRouteStatus `json:"route_status,omitempty" doc:"设备上报的主地址当前值与未切换原因（R-554）"`
+	SupportsRoute bool                        `json:"supports_route" doc:"设备版本是否支持单设备线路设置（R-554）"`
+	CreatedAt     time.Time                   `json:"created_at"`
 }
 
-const deviceCols = `id, name, hostname, platform, version, revoked, online, last_seen, created_at`
+const deviceCols = `id, name, hostname, platform, version, revoked, online, last_seen, accel, route_config, route_status, capabilities, created_at`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var lastSeen sql.NullString
+	var accelRaw, routeCfgRaw, routeStRaw, capsRaw string
 	var created string
-	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.Platform, &d.Version, &d.Revoked, &d.Online, &lastSeen, &created)
+	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.Platform, &d.Version, &d.Revoked, &d.Online, &lastSeen, &accelRaw, &routeCfgRaw, &routeStRaw, &capsRaw, &created)
 	d.LastSeen = parseNullTS(lastSeen)
 	d.CreatedAt = parseTS(created)
+	if accelRaw != "" {
+		var a protocol.DeviceAccel
+		if json.Unmarshal([]byte(accelRaw), &a) == nil && a.State != "" {
+			d.Accel = &a
+		}
+	}
+	if routeCfgRaw != "" {
+		var rc protocol.DeviceRouteConfig
+		if json.Unmarshal([]byte(routeCfgRaw), &rc) == nil {
+			if rc.AccelMode == "" {
+				rc.AccelMode = protocol.DeviceAccelFollow
+			}
+			d.RouteConfig = &rc
+		}
+	}
+	if routeStRaw != "" {
+		var rs protocol.DeviceRouteStatus
+		if json.Unmarshal([]byte(routeStRaw), &rs) == nil && (rs.HubURL != "" || rs.TargetMainURL != "" || rs.MainError != "") {
+			d.RouteStatus = &rs
+		}
+	}
+	if capsRaw != "" {
+		var caps []string
+		if json.Unmarshal([]byte(capsRaw), &caps) == nil {
+			d.SupportsRoute = slices.Contains(caps, protocol.CapDeviceRoute)
+		}
+	}
 	return d, err
+}
+
+func cleanDeviceMsg(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\r", " "), "\n", " "))
+	r := []rune(s)
+	if len(r) > 160 {
+		return string(r[:160]) + "…"
+	}
+	return s
+}
+
+func encodeDeviceRouteConfig(rc protocol.DeviceRouteConfig) string {
+	clean := protocol.DeviceRouteConfig{
+		MainURL:   strings.TrimSuffix(strings.TrimSpace(rc.MainURL), "/"),
+		AccelMode: strings.TrimSpace(rc.AccelMode),
+		AccelURL:  strings.TrimSuffix(strings.TrimSpace(rc.AccelURL), "/"),
+	}
+	switch clean.AccelMode {
+	case protocol.DeviceAccelCustom:
+	case protocol.DeviceAccelOff:
+		clean.AccelURL = ""
+	default:
+		clean.AccelMode = protocol.DeviceAccelFollow
+		clean.AccelURL = ""
+	}
+	if clean.MainURL == "" && clean.AccelMode == protocol.DeviceAccelFollow {
+		return ""
+	}
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func encodeDeviceRouteStatus(rs *protocol.DeviceRouteStatus) string {
+	if rs == nil {
+		return ""
+	}
+	clean := protocol.DeviceRouteStatus{
+		HubURL:        strings.TrimSuffix(strings.TrimSpace(rs.HubURL), "/"),
+		TargetMainURL: strings.TrimSuffix(strings.TrimSpace(rs.TargetMainURL), "/"),
+		MainError:     cleanDeviceMsg(rs.MainError),
+	}
+	if clean.HubURL == "" && clean.TargetMainURL == "" && clean.MainError == "" {
+		return ""
+	}
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func encodeCapabilities(caps []string) string {
+	if len(caps) == 0 {
+		return ""
+	}
+	clean := make([]string, 0, len(caps))
+	for _, c := range caps {
+		if c = strings.TrimSpace(c); c != "" && !slices.Contains(clean, c) {
+			clean = append(clean, c)
+		}
+	}
+	if len(clean) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func encodeDeviceAccel(a *protocol.DeviceAccel) string {
+	if a == nil {
+		return ""
+	}
+	st := strings.TrimSpace(a.State)
+	switch st {
+	case "on", "down", "off", "unknown":
+	default:
+		st = "unknown"
+	}
+	clean := protocol.DeviceAccel{State: st, RetryAt: a.RetryAt}
+	if errMsg := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(a.LastError, "\r", " "), "\n", " ")); errMsg != "" {
+		r := []rune(errMsg)
+		if len(r) > 160 {
+			errMsg = string(r[:160]) + "…"
+		}
+		clean.LastError = errMsg
+	}
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // CreateDevice 新建设备，tokenHash 为设备 token 的哈希。
@@ -114,14 +246,40 @@ func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 	return err
 }
 
-// SetDeviceOnline 更新设备在线状态；hello 非空时同时更新设备信息。
+// SetDeviceOnline 更新设备在线状态；hello 非空时同时更新设备信息、能力集、加速地址与主地址状态。
 func (s *Store) SetDeviceOnline(ctx context.Context, id string, online bool, hello *protocol.Hello) error {
 	if hello != nil {
-		_, err := s.db.ExecContext(ctx, `UPDATE devices SET online = ?, last_seen = ?, hostname = ?, platform = ?, version = ? WHERE id = ?`,
-			online, now(), hello.Hostname, hello.Platform, hello.Version, id)
+		_, err := s.db.ExecContext(ctx, `UPDATE devices SET online = ?, last_seen = ?, hostname = ?, platform = ?, version = ?, accel = ?, route_status = ?, capabilities = ? WHERE id = ?`,
+			online, now(), hello.Hostname, hello.Platform, hello.Version, encodeDeviceAccel(hello.Accel), encodeDeviceRouteStatus(hello.Route), encodeCapabilities(hello.Capabilities), id)
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE devices SET online = ?, last_seen = ? WHERE id = ?`, online, now(), id)
+	return err
+}
+
+// SetDeviceAccel 更新设备上报的加速地址链路状态（R-554）。
+func (s *Store) SetDeviceAccel(ctx context.Context, id string, accel *protocol.DeviceAccel) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE devices SET accel = ?, last_seen = ? WHERE id = ?`, encodeDeviceAccel(accel), now(), id)
+	return err
+}
+
+// SetDeviceRouteConfig 更新用户在网页上为单台设备配置的线路设置（R-554），同时清掉旧的主地址未切换报错（保留当前上报的 hub_url）。
+func (s *Store) SetDeviceRouteConfig(ctx context.Context, id string, cfg protocol.DeviceRouteConfig) error {
+	d, err := s.GetDevice(ctx, id)
+	if err != nil {
+		return err
+	}
+	var nextStatus *protocol.DeviceRouteStatus
+	if d.RouteStatus != nil && d.RouteStatus.HubURL != "" {
+		nextStatus = &protocol.DeviceRouteStatus{HubURL: d.RouteStatus.HubURL}
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE devices SET route_config = ?, route_status = ? WHERE id = ?`, encodeDeviceRouteConfig(cfg), encodeDeviceRouteStatus(nextStatus), id)
+	return err
+}
+
+// SetDeviceRouteStatus 更新设备上报的主地址当前值与未切换原因（R-554）。
+func (s *Store) SetDeviceRouteStatus(ctx context.Context, id string, st *protocol.DeviceRouteStatus) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE devices SET route_status = ?, last_seen = ? WHERE id = ?`, encodeDeviceRouteStatus(st), now(), id)
 	return err
 }
 
