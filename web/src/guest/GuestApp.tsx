@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { Ban, Images, List, X } from 'lucide-react'
+import { Ban, Images, List, MessagesSquare, X } from 'lucide-react'
 import { ApiError } from '../api/client'
 import { t } from '../i18n'
 import { actKey, freshOf, guestPath, guestTree, navRows, navSessions, refIndex } from '../lib/guest'
@@ -17,6 +17,8 @@ import { gk, unlock, useGuestLive, useGuestMeta, useOverview, type GuestMeta } f
 import { Failed, Loading, OverviewView, PlanView, ReqView, SessionView, type Overview } from './views'
 import { ComposeScope } from './slots'
 import { GuestAssets } from './assets'
+import GuestDiscuss, { loadSeen } from './discuss'
+import { useGuestDiscussion } from '../api/discuss'
 
 // 访客页（R-281 第 3 段）：/s/<token>，免登录、只读。
 // 和所有者的网页完全分开：不挂所有者的导航、设置和任何写操作入口，不调所有者的接口（不会借访客页拿到所有者的登录态），
@@ -222,6 +224,7 @@ function Space({ token, meta }: { token: string; meta: GuestMeta }) {
                     <Route path="p/:code" element={<PlanRoute token={token} />} />
                     <Route path="s/:key" element={<SessionRoute token={token} ov={ov.data} />} />
                     <Route path="a" element={<GuestAssets token={token} />} />
+                    <Route path="d" element={<GuestDiscuss token={token} />} />
                     <Route path="*" element={<OverviewView ov={ov.data} token={token} reqs={reqs} fresh={fresh} />} />
                   </Routes>
                   </ComposeScope>
@@ -253,6 +256,7 @@ function Tree({ token, ov }: { token: string; ov: Overview }) {
   const rows = useMemo(() => navRows(guestTree(ov.nodes ?? [])), [ov.nodes])
   const sess = useMemo(() => navSessions(guestTree(ov.nodes ?? [])), [ov.nodes])
   const sessions = new Map(ov.sessions.map((s) => [s.key, s]))
+  const disc = useGuestDiscussion(token) // 讨论（R-556）：分享绑定了讨论时目录第二项是「讨论」
   const item = 'flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-lg py-1 pr-2 text-left text-[13px] text-fg-2 transition-colors'
   const link = ({ isActive }: { isActive: boolean }) => cx(item, isActive ? 'bg-surface text-fg shadow-[0_1px_2px_rgb(70_50_18/0.06)]' : 'hover:bg-hover hover:text-fg')
   return (
@@ -260,6 +264,13 @@ function Tree({ token, ov }: { token: string; ov: Overview }) {
       <NavLink end to={guestPath(token)} className={link} style={{ paddingLeft: 8 }}>
         <span className="truncate">{t.guest.overview}</span>
       </NavLink>
+      {disc.data && (
+        <NavLink to={`${guestPath(token)}/d`} className={link} style={{ paddingLeft: 8 }} data-guest-nav-discuss="">
+          <MessagesSquare className="size-3.5 shrink-0 text-accent" />
+          <span className="truncate">{t.discuss.guestPage.nav}</span>
+          {disc.data.cursor > loadSeen(token) && <span aria-label={t.discuss.guestPage.newMark} className="ml-auto size-2 shrink-0 rounded-full bg-seal" />}
+        </NavLink>
+      )}
       {ov.assets > 0 && (
         <NavLink to={guestPath(token, 'assets')} className={link} style={{ paddingLeft: 8 }} data-guest-nav-assets="">
           <Images className="size-3.5 shrink-0 text-accent" />

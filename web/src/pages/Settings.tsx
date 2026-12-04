@@ -18,6 +18,8 @@ import { Modal, useConfirm } from '../ui/overlay'
 import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { useActions, useBusy } from '../app/actions'
 import { DeviceGuide } from '../app/deviceGuide'
+import { discussOps, useOwnerName } from '../api/discuss'
+import { nameProblem } from '../lib/discuss'
 import { HarnessSettings } from '../app/HarnessSettings'
 import { canMaskText, secretInputProps } from '../lib/secrets'
 import { fmtSize } from '../lib/files'
@@ -1115,6 +1117,44 @@ function StorageTab() {
 }
 
 // 账户（R-544 / D-8710）：只放密码、通行密钥、退出登录；版本号挪到「关于」
+// 你的称呼（R-556）：讨论里参与者用它 @ 你；不填时为「分享者」
+function OwnerName() {
+  const q = useOwnerName()
+  const [v, setV] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const cur = q.data?.custom ? q.data.name : ''
+  const val = v ?? cur
+  const problem = val.trim() ? nameProblem(val) : ''
+  const qc = useQueryClient()
+  const save = async () => {
+    setBusy(true)
+    try {
+      await discussOps.setOwnerName(val.trim().replace(/^@/, ''))
+      await qc.invalidateQueries({ queryKey: ['discussions'] })
+      setV(null)
+      toast.success(t.discuss.ownerName.saved)
+    } catch (e) {
+      toast.error(errMsg(e, t.discuss.fail.ownerName))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Card className="space-y-3 p-4 sm:p-5" data-owner-name="">
+      <div className="text-sm font-semibold text-fg">{t.discuss.ownerName.title}</div>
+      <Field label={t.discuss.ownerName.label} hint={t.discuss.ownerName.hint}>
+        <div className="flex gap-2">
+          <Input value={val} maxLength={17} placeholder={q.data?.default ?? ''} aria-invalid={!!problem} onChange={(e) => setV(e.target.value)} className="max-w-[280px]" />
+          <Button variant="primary" loading={busy} disabled={v === null || v.trim() === cur || !!problem} onClick={() => void save()}>
+            {t.common.save}
+          </Button>
+        </div>
+      </Field>
+      {problem && <p className="text-[12.5px] text-danger">{t.discuss.guestPage.nameErr[problem]}</p>}
+    </Card>
+  )
+}
+
 function Account() {
   const { logout } = useActions()
   const [pw, setPw] = useState({ old: '', next: '' })
@@ -1131,6 +1171,7 @@ function Account() {
     })
   return (
     <div className="max-w-xl space-y-6">
+      <OwnerName />
       <Card className="space-y-4 p-4 sm:p-5">
         <div className="text-sm font-semibold text-fg">{t.settings.account.password}</div>
         <div className="grid gap-3 sm:grid-cols-2">
