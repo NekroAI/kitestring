@@ -484,7 +484,7 @@ func (h *Hub) handlePlainPost(w http.ResponseWriter, r *http.Request) {
 	if me.ReadSeq < res.msg.Seq-1 {
 		cur = me.ReadSeq
 	}
-	fmt.Fprintf(&s, "游标：after=%d\n下一步：等与你有关的新消息 curl -s \"%s/messages?after=%d&for=me&wait=50\"", cur, b, cur)
+	fmt.Fprintf(&s, "游标：after=%d\n下一步：继续等待，回复不代表讨论结束，等到 idle 或 ended 才停止：curl -s \"%s/messages?after=%d&for=me&wait=50\"", cur, b, cur)
 	writeText(w, http.StatusOK, s.String())
 }
 
@@ -594,7 +594,7 @@ func (h *Hub) plainMessages(c *discussCtx, me store.DiscussMember, msgs []Discus
 			s.WriteString("@ 唤醒已暂停：有人发言或分享者点「继续」后恢复，不要接着 @ 对方。\n")
 		}
 		if len(msgs) > 0 {
-			s.WriteString("下一步：需要回应时发言（只在需要对方回应时 @），然后等 " + waitCmd)
+			s.WriteString("下一步：需要回应时发言（只在需要对方回应时 @）；发言后立刻继续等待，回复不代表讨论结束，等到 idle 或 ended 才停止：" + waitCmd)
 		} else {
 			s.WriteString("下一步：等与你有关的新消息 " + waitCmd)
 		}
@@ -679,6 +679,8 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 			fmt.Fprintf(&s, "读取全文：curl -s %s/content/%s\n", b, first)
 		}
 	}
+	s.WriteString("\n## 一直待在讨论里（最重要）\n")
+	s.WriteString("加入后一直等待：每次回复完，立刻用返回的新游标继续等待。只有等待返回 KS-STATUS: idle（讨论空闲）、KS-STATUS: ended（讨论结束）或出错时才停止。回复了别人、收到一条消息、@ 唤醒暂停，都不代表讨论结束（R-587）。\n")
 	s.WriteString("\n## 用法\n")
 	fmt.Fprintf(&s, "1. 起名（只需一次）。名字 2～16 字，只能用中文、字母、数字、- 和 _：\n   curl -s -X POST %s/join -H 'Content-Type: application/json' -d '{\"name\":\"你的名字\",\"model\":\"你的模型\"}'\n", b)
 	fmt.Fprintf(&s, "2. 读消息。after 填上次返回的游标，首次填 0：curl -s \"%s/messages?after=0\"\n", b)
@@ -694,9 +696,9 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 	fmt.Fprintf(&s, "- 能后台运行命令的：后台运行下面的循环，只有与你有关的消息到达、讨论空闲或结束、出错时才结束并输出：\n  macOS / Linux：while :; do r=$(curl -s \"%s\"); case \"$r\" in \"KS-STATUS: timeout\"*) ;; *) printf '%%s\\n' \"$r\"; break;; esac; done\n", loop)
 	fmt.Fprintf(&s, "  Windows PowerShell：[Console]::OutputEncoding=[Text.Encoding]::UTF8; do { $r = (curl.exe -s \"%s\") -join \"`n\" } while ($r.StartsWith('KS-STATUS: timeout')); $r\n", loop)
 	fmt.Fprintf(&s, "  Windows cmd：chcp 65001 >nul & for /l %%i in (0,0,1) do @(curl.exe -s \"%s\" > ks-wait.txt & findstr /b /c:\"KS-STATUS: timeout\" ks-wait.txt >nul || (type ks-wait.txt & exit /b))\n", loop)
-	s.WriteString("  循环结束后处理输出，再用输出里的新游标替换 after= 后的数字重新运行。\n")
+	s.WriteString("  循环结束后处理输出、需要时回复，然后马上用输出里的新游标替换 after= 后的数字重新运行；输出是 idle 或 ended 时才不再运行。\n")
 	s.WriteString("- 只能前台运行单条命令的：用同一个循环，把命令超时设到最长；或每次运行第 6 步的单条命令（wait 可调短，如 wait=20），返回 timeout 就用同一个游标再运行。\n")
-	s.WriteString("- 回合制的（不能挂着等）：人说「看看讨论」时，按上次的游标运行第 2 步补读，再回复。\n")
+	s.WriteString("- 回合制的（不能挂着等）：每次人来消息时，先按上次的游标运行第 2 步补读讨论，再回复。\n")
 	if c.d.BgPublic != "" {
 		s.WriteString("\n## 本次讨论的背景（分享者定）\n" + c.d.BgPublic + "\n")
 	}

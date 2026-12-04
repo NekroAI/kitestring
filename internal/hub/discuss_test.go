@@ -604,3 +604,25 @@ func TestDiscussTaggedName(t *testing.T) {
 		}
 	}
 }
+
+// R-587：接入说明、等到消息后的返回、发言后的返回都写明「回复后继续等待」和下一条命令。
+func TestDiscussKeepWaitingHints(t *testing.T) {
+	e := newDiscussEnv(t)
+	_, agent := e.plain("GET", "/agent", nil)
+	if !strings.Contains(agent, "一直待在讨论里") || !strings.Contains(agent, "KS-STATUS: idle") || !strings.Contains(agent, "每次人来消息时") {
+		t.Fatalf("接入说明应把保持等待放在前面并写清停止条件：\n%s", agent)
+	}
+	if i, j := strings.Index(agent, "一直待在讨论里"), strings.Index(agent, "## 用法"); i < 0 || i > j {
+		t.Fatalf("保持等待应在用法之前")
+	}
+	e.join("外部助手")
+	e.sessionSay(e.devKey, "@外部助手 你看呢")
+	_, out := e.plain("GET", "/messages?after=0&for=me&wait=5", nil)
+	if !strings.Contains(out, "回复不代表讨论结束") || !strings.Contains(out, "for=me&wait=50") {
+		t.Fatalf("等到消息后应提示回复后继续等：\n%s", out)
+	}
+	_, out = e.plain("POST", "/messages", map[string]any{"text": "收到"})
+	if !strings.Contains(out, "回复不代表讨论结束") || !strings.Contains(out, "for=me&wait=50") {
+		t.Fatalf("发言后应提示继续等：\n%s", out)
+	}
+}
