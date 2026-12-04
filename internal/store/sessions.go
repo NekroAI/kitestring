@@ -26,9 +26,9 @@ const (
 
 // Session 是一个 agent 实例会话。
 type Session struct {
-	Key            string     `json:"key"`
-	Tool           string     `json:"tool"`
-	SessionID      string     `json:"session_id"`
+	Key         string     `json:"key"`
+	Tool        string     `json:"tool"`
+	SessionID   string     `json:"session_id"`
 	DeviceID       string     `json:"device_id"`
 	DeviceName     string     `json:"device_name"`
 	DeviceHostname string     `json:"-"` // 从 devices 表联查，供名册 / 工人池使用（R-430），不改变 /api/sessions 既有结构
@@ -36,31 +36,31 @@ type Session struct {
 	DeviceVersion  string     `json:"-"`
 	DeviceOnline   bool       `json:"-"`
 	ProjectID      string     `json:"project_id,omitempty"`
-	ProjectName    string     `json:"project_name,omitempty"`
-	Client         string     `json:"client"`
-	Profile        string     `json:"profile,omitempty"`     // Claude 配置显示名（R-240）；默认目录为空
-	ProfileDir     string     `json:"profile_dir,omitempty"` // CLAUDE_CONFIG_DIR 路径
-	Launcher       string     `json:"launcher,omitempty"`    // 用户配的启动命令，如 claude-x
-	Model          string     `json:"model"`
-	Cwd            string     `json:"cwd"`
-	Branch         string     `json:"branch"`
-	Dirty          int        `json:"dirty"`
-	State          string     `json:"state"`
-	StateDetail    string     `json:"state_detail"`
-	WaitKind       string     `json:"wait_kind" enum:",approval,question"` // 在等你什么（R-239）：approval 等你授权，question 用提问工具在问你；由 hook 事件定，不看文字
-	LastPrompt     string     `json:"last_prompt"`
-	Summary        string     `json:"summary"`
-	StateSince     time.Time  `json:"state_since"` // 当前状态开始的时间
-	Turns          int        `json:"turns"`       // 用户提交过的轮数
-	TurnTools      int        `json:"turn_tools"`  // 本轮工具调用次数
-	LastTool       string     `json:"last_tool"`   // 最近一次工具动作简述
-	LastToolAt     *time.Time `json:"last_tool_at,omitempty"`
-	Subagents      int        `json:"subagents"` // 正在运行的子 agent 数
-	PermMode       string     `json:"permission_mode"`
-	Compactions    int        `json:"compactions"`
-	Worktree       bool       `json:"worktree"`
-	Activity       []int      `json:"activity"` // 最近 60 分钟每 5 分钟的事件数，旧 → 新
-	Title          string     `json:"title"`    // 模型生成的会话标题：此刻在做什么，每轮可能变
+	ProjectName string     `json:"project_name,omitempty"`
+	Client      string     `json:"client"`
+	Profile     string     `json:"profile,omitempty"`     // Claude 配置显示名（R-240）；默认目录为空
+	ProfileDir  string     `json:"profile_dir,omitempty"` // CLAUDE_CONFIG_DIR 路径
+	Launcher    string     `json:"launcher,omitempty"`    // 用户配的启动命令，如 claude-x
+	Model       string     `json:"model"`
+	Cwd         string     `json:"cwd"`
+	Branch      string     `json:"branch"`
+	Dirty       int        `json:"dirty"`
+	State       string     `json:"state"`
+	StateDetail string     `json:"state_detail"`
+	WaitKind    string     `json:"wait_kind" enum:",approval,question"` // 在等你什么（R-239）：approval 等你授权，question 用提问工具在问你；由 hook 事件定，不看文字
+	LastPrompt  string     `json:"last_prompt"`
+	Summary     string     `json:"summary"`
+	StateSince  time.Time  `json:"state_since"` // 当前状态开始的时间
+	Turns       int        `json:"turns"`       // 用户提交过的轮数
+	TurnTools   int        `json:"turn_tools"`  // 本轮工具调用次数
+	LastTool    string     `json:"last_tool"`   // 最近一次工具动作简述
+	LastToolAt  *time.Time `json:"last_tool_at,omitempty"`
+	Subagents   int        `json:"subagents"` // 正在运行的子 agent 数
+	PermMode    string     `json:"permission_mode"`
+	Compactions int        `json:"compactions"`
+	Worktree    bool       `json:"worktree"`
+	Activity    []int      `json:"activity"` // 最近 60 分钟每 5 分钟的事件数，旧 → 新
+	Title       string     `json:"title"`    // 模型生成的会话标题：此刻在做什么，每轮可能变
 	// Name / Note：会话自报的名字和一句说明（R-416），和模型生成的 Title 分开存、不被覆盖；没自报时 Name 是接入项目时定下的默认名（目录名-工具）
 	Name       string `json:"name"`
 	Note       string `json:"note"`

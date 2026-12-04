@@ -416,12 +416,12 @@ type AssetFilter struct {
 	Batch      string
 	Category   string
 	Status     string
-	Kind       string
-	Q          string // R-400：关键字，按素材 id、key、中文名找（不分大小写）
-	ID         string // R-376：素材 id（uid）或编号 A-x；末尾带 * 时按 id 前缀查（如 core:weapon.*）
-	Limit      int    // R-391：最多返回几条，0 不限
-	Offset     int    // R-391：跳过前几条（分页）
-	Sort       string // R-410：recent 最近更新在前 / name 名称自然排序 / seq 编号（推送先后）；空 = 原来的顺序（批次、编号）
+	Kind      string
+	Q         string // R-400：关键字，按素材 id、key、中文名找（不分大小写）
+	ID        string // R-376：素材 id（uid）或编号 A-x；末尾带 * 时按 id 前缀查（如 core:weapon.*）
+	Limit     int    // R-391：最多返回几条，0 不限
+	Offset    int    // R-391：跳过前几条（分页）
+	Sort      string // R-410：recent 最近更新在前 / name 名称自然排序 / seq 编号（推送先后）；空 = 原来的顺序（批次、编号）
 }
 
 const assetCols = `a.id, a.seq, a.project_id, a.batch, a.key, a.kind, a.category, a.grp, a.status, a.version, a.submitter_kind, a.submitter_ref, a.submitter_name, a.requirement_id, a.status_at, a.created_at, a.updated_at, a.uid, a.batches,

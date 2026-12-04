@@ -670,9 +670,9 @@ const wakeLookback = 30 * time.Minute
 // wakeTrack 顺着事件记下「上一轮之后」发生的待命结束、子任务结束，用来判断下一条自动注入的消息是谁送来的（R-287）。
 // ks wait 在 Claude Code 里是后台命令，它结束时会话收到的是一条普通的后台命令通知，只有对上 KsWaitEnd 才知道是纸鸢送达。
 type wakeTrack struct {
-	waitEnd  string    // 上一轮开始后最近一次待命结束的原因：delivered / timeout / canceled
+	waitEnd  string // 上一轮开始后最近一次待命结束的原因：delivered / timeout / canceled
 	subDone  time.Time // 主线程上一轮结束后最近一次子任务结束（早于 R-287 的记录靠它认子任务回报）
-	mainIdle bool      // 主线程上一轮已结束
+	mainIdle bool   // 主线程上一轮已结束
 }
 
 func (w *wakeTrack) see(ev protocol.Event) {

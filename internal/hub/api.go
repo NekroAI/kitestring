@@ -580,22 +580,22 @@ func (h *Hub) toReq(ctx context.Context, f ReqFields) (store.Requirement, error)
 
 // SettingsView 是返回给 Web 的配置，隐藏 API key。
 type SettingsView struct {
-	PublicURL           string                                 `json:"public_url"`
-	AccelURL            string                                 `json:"accel_url" doc:"加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用"`
-	AI                  AIFeatures                             `json:"ai"`
-	SummaryBase         string                                 `json:"summary_base_url"`
-	SummaryModel        string                                 `json:"summary_model"`
-	SummaryKeySet       bool                                   `json:"summary_api_key_set"`
-	NotifyDefault       store.NotifyConfig                     `json:"notify_default"`
-	NotifyEvents        []string                               `json:"notify_events"`
-	ImageMB             int                                    `json:"upload_image_mb" doc:"图片大小上限（MB）"`
-	VideoMB             int                                    `json:"upload_video_mb" doc:"录屏大小上限（MB）"`
-	FileMB              int                                    `json:"upload_file_mb" doc:"其它文件（图片、录屏以外）大小上限（MB）"`
-	PrototypeMB         int                                    `json:"upload_prototype_mb" doc:"可交互原型包（zip）大小上限（MB，R-197）"`
-	GLBMB               int                                    `json:"upload_glb_mb" doc:"资源库 GLB 模型大小上限（MB，R-351）"`
-	DevRequestMin       int                                    `json:"dev_request_minutes" doc:"PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝"`
-	CompactTokens       int                                    `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
-	WaitMaxByTool       map[string]int                         `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
+	PublicURL     string             `json:"public_url"`
+	AccelURL      string             `json:"accel_url" doc:"加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用"`
+	AI            AIFeatures         `json:"ai"`
+	SummaryBase   string             `json:"summary_base_url"`
+	SummaryModel  string             `json:"summary_model"`
+	SummaryKeySet bool               `json:"summary_api_key_set"`
+	NotifyDefault store.NotifyConfig `json:"notify_default"`
+	NotifyEvents  []string           `json:"notify_events"`
+	ImageMB       int                `json:"upload_image_mb" doc:"图片大小上限（MB）"`
+	VideoMB       int                `json:"upload_video_mb" doc:"录屏大小上限（MB）"`
+	FileMB        int                `json:"upload_file_mb" doc:"其它文件（图片、录屏以外）大小上限（MB）"`
+	PrototypeMB   int                `json:"upload_prototype_mb" doc:"可交互原型包（zip）大小上限（MB，R-197）"`
+	GLBMB         int                `json:"upload_glb_mb" doc:"资源库 GLB 模型大小上限（MB，R-351）"`
+	DevRequestMin int                `json:"dev_request_minutes" doc:"PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝"`
+	CompactTokens      int                                    `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
+	WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
 	IdleOfflineByTool   map[string]int                         `json:"idle_offline_by_tool" doc:"按工具设置的全局默认空等下线时长（分钟，R-436）：claude / codex / agy 均支持 60～1440，默认 240；项目可单独覆盖"`
 	ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 < warn < advise < limit"`
 	TellCoalesceSeconds int                                    `json:"tell_coalesce_seconds" doc:"普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：0 表示立即唤醒不合并，默认 20，范围 0～120"`
@@ -603,21 +603,21 @@ type SettingsView struct {
 
 type settingsIn struct {
 	Body struct {
-		PublicURL           string                                 `json:"public_url"`
-		AccelURL            *string                                `json:"accel_url,omitempty" doc:"加速地址（R-369），空字符串表示不用；不传表示不修改"`
-		AI                  AIFeatures                             `json:"ai"`
-		SummaryBase         string                                 `json:"summary_base_url"`
-		SummaryModel        string                                 `json:"summary_model"`
-		SummaryKey          string                                 `json:"summary_api_key,omitempty" doc:"留空表示不修改"`
-		NotifyDefault       store.NotifyConfig                     `json:"notify_default"`
-		ImageMB             int                                    `json:"upload_image_mb,omitempty" minimum:"0" maximum:"4096" doc:"图片大小上限（MB），0 或留空用默认 10"`
-		VideoMB             int                                    `json:"upload_video_mb,omitempty" minimum:"0" maximum:"4096" doc:"录屏大小上限（MB），0 或留空用默认 50"`
-		FileMB              int                                    `json:"upload_file_mb,omitempty" minimum:"0" maximum:"4096" doc:"其它文件大小上限（MB），0 或留空用默认 20"`
-		PrototypeMB         int                                    `json:"upload_prototype_mb,omitempty" minimum:"0" maximum:"4096" doc:"可交互原型包（zip）大小上限（MB），0 或留空用默认 20"`
-		GLBMB               int                                    `json:"upload_glb_mb,omitempty" minimum:"0" maximum:"4096" doc:"资源库 GLB 模型大小上限（MB），0 或留空用默认 50"`
-		DevRequestMin       int                                    `json:"dev_request_minutes,omitempty" minimum:"0" maximum:"1440" doc:"PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30"`
-		CompactTokens       int                                    `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
-		WaitMaxByTool       map[string]int                         `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
+		PublicURL     string             `json:"public_url"`
+		AccelURL      *string            `json:"accel_url,omitempty" doc:"加速地址（R-369），空字符串表示不用；不传表示不修改"`
+		AI            AIFeatures         `json:"ai"`
+		SummaryBase   string             `json:"summary_base_url"`
+		SummaryModel  string             `json:"summary_model"`
+		SummaryKey    string             `json:"summary_api_key,omitempty" doc:"留空表示不修改"`
+		NotifyDefault store.NotifyConfig `json:"notify_default"`
+		ImageMB       int                `json:"upload_image_mb,omitempty" minimum:"0" maximum:"4096" doc:"图片大小上限（MB），0 或留空用默认 10"`
+		VideoMB       int                `json:"upload_video_mb,omitempty" minimum:"0" maximum:"4096" doc:"录屏大小上限（MB），0 或留空用默认 50"`
+		FileMB        int                `json:"upload_file_mb,omitempty" minimum:"0" maximum:"4096" doc:"其它文件大小上限（MB），0 或留空用默认 20"`
+		PrototypeMB   int                `json:"upload_prototype_mb,omitempty" minimum:"0" maximum:"4096" doc:"可交互原型包（zip）大小上限（MB），0 或留空用默认 20"`
+		GLBMB         int                `json:"upload_glb_mb,omitempty" minimum:"0" maximum:"4096" doc:"资源库 GLB 模型大小上限（MB），0 或留空用默认 50"`
+		DevRequestMin int                `json:"dev_request_minutes,omitempty" minimum:"0" maximum:"1440" doc:"PM 推荐开 Dev 会话的批准时限（分钟），0 或留空用默认 30"`
+		CompactTokens      int                                    `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
+		WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
 		IdleOfflineByTool   map[string]int                         `json:"idle_offline_by_tool,omitempty" doc:"按工具设置的全局默认空等下线时长（分钟，R-436）：0 或未填保持当前/默认；范围 claude / codex / agy 均为 60～1440"`
 		ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 < warn < advise < limit"`
 		TellCoalesceSeconds *int                                   `json:"tell_coalesce_seconds,omitempty" minimum:"0" maximum:"120" doc:"普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：不传保持当前，0 表示立即唤醒不合并，默认 20，范围 0～120"`

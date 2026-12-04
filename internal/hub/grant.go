@@ -338,10 +338,10 @@ func (h *Hub) registerAgentGrant(api huma.API) {
 		func(ctx context.Context, in *struct {
 			Ref  string `path:"ref"`
 			Body struct {
-				SessionKey string   `json:"session_key,omitempty"`
-				Answer     string   `json:"answer,omitempty" doc:"答复；有要决策的点时是附言，可空"`
-				Reason     string   `json:"reason" doc:"为什么这样答、为什么不必等用户（必填）"`
-				Risk       string   `json:"risk" doc:"你自己的风险判断：low / medium / high（必填）；取它和提问方标的中更高的一档"`
+				SessionKey string `json:"session_key,omitempty"`
+				Answer     string `json:"answer,omitempty" doc:"答复；有要决策的点时是附言，可空"`
+				Reason     string `json:"reason" doc:"为什么这样答、为什么不必等用户（必填）"`
+				Risk       string `json:"risk" doc:"你自己的风险判断：low / medium / high（必填）；取它和提问方标的中更高的一档"`
 				Choices    []int    `json:"choices,omitempty" doc:"要决策的点：逐点选第几个（从 0 开始）"`
 				PointNotes []string `json:"point_notes,omitempty" doc:"要决策的点：逐点附言（R-433）"`
 				Verdict    string   `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：代答批准还是拒绝（R-239）；不填时按答复开头的「批准 / 拒绝」记一次"`

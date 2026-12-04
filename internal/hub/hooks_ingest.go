@@ -69,12 +69,12 @@ func (l *hookRateLimiter) allow(hookID string, limit int, now time.Time) bool {
 // ---------- PII 校验（D-7358 / R-507：来源用户字段像邮箱、手机号的拒收） ----------
 
 var (
-	piiEmailRe      = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
-	piiCNPhoneRe    = regexp.MustCompile(`(^|\D)(\+?86[\s\-]?)?1[3-9]\d[\s\-]?\d{4}[\s\-]?\d{4}(\D|$)`)
-	piiIntlPhoneRe  = regexp.MustCompile(`(^|\s)\+[1-9]\d{0,2}[\s\-]?\(?\d{2,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,4}(\s|$)`)
-	piiUSPhoneRe    = regexp.MustCompile(`(^|\D)\(\d{3}\)[\s\-]?\d{3}[\s\-]?\d{4}(\D|$)`)
-	piiDashPhoneRe  = regexp.MustCompile(`^\d{3,4}[\s\-]\d{3,4}[\s\-]\d{3,4}$`)
-	piiPureDigitsRe = regexp.MustCompile(`^\d{10,15}$`)
+	piiEmailRe       = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
+	piiCNPhoneRe     = regexp.MustCompile(`(^|\D)(\+?86[\s\-]?)?1[3-9]\d[\s\-]?\d{4}[\s\-]?\d{4}(\D|$)`)
+	piiIntlPhoneRe   = regexp.MustCompile(`(^|\s)\+[1-9]\d{0,2}[\s\-]?\(?\d{2,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,4}(\s|$)`)
+	piiUSPhoneRe     = regexp.MustCompile(`(^|\D)\(\d{3}\)[\s\-]?\d{3}[\s\-]?\d{4}(\D|$)`)
+	piiDashPhoneRe   = regexp.MustCompile(`^\d{3,4}[\s\-]\d{3,4}[\s\-]\d{3,4}$`)
+	piiPureDigitsRe  = regexp.MustCompile(`^\d{10,15}$`)
 )
 
 // looksLikeEmailOrPhone 检测来源用户字段是否像邮箱或手机号。

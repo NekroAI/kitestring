@@ -82,13 +82,13 @@ func TestParseRoleFilter(t *testing.T) {
 // 查已发消息时取正文：按会话键定位，标题里的冒号不影响；兼容 R-416/R-430 带 @设备 (系统) 署名格式。
 func TestSentText(t *testing.T) {
 	for in, want := range map[string]string{
-		"主调度 「接入：PM」（claude:a） 留言：R-1 好了":                                 "R-1 好了",
-		"主调度 「接入：PM」（claude:a） 广播：已部署":                                    "已部署",
-		"会话 「x」（claude:a） 留言（原本发给主助理；本项目现在没有主助理，请你处理或问用户）：问一下":            "问一下",
-		"主调度 「x」（claude:a） 回复 D-3：好":                                      "好",
+		"主调度 「接入：PM」（claude:a） 留言：R-1 好了":                               "R-1 好了",
+		"主调度 「接入：PM」（claude:a） 广播：已部署":                                  "已部署",
+		"会话 「x」（claude:a） 留言（原本发给主助理；本项目现在没有主助理，请你处理或问用户）：问一下":          "问一下",
+		"主调度 「x」（claude:a） 回复 D-3：好":                                    "好",
 		"「开发辅助-2」（轻接入 · 负责：联调）claude:a @nexus-win (windows) 留言：R-430 已就绪": "R-430 已就绪",
-		"「纸鸢主调度」（主调度）claude:a @nexus-mini (darwin) 广播：今晚发版":               "今晚发版",
-		"「纸鸢主调度」（主调度）claude:a @nexus-mini (darwin) 回复 D-12：收到":            "收到",
+		"「纸鸢主调度」（主调度）claude:a @nexus-mini (darwin) 广播：今晚发版":              "今晚发版",
+		"「纸鸢主调度」（主调度）claude:a @nexus-mini (darwin) 回复 D-12：收到":           "收到",
 	} {
 		if got := sentText(in, "claude:a"); got != want {
 			t.Errorf("%s → %q，应为 %q", in, got, want)

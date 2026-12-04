@@ -72,9 +72,9 @@ type Requirement struct {
 	// 进行中无会话处理（R-537）：NoOwnerNotifiedAt 是已提醒主调度的时间；NoOwnerOverdueAt 是无在线主调度时进用户「待处理」的时间。有人接手或离开进行中即清空
 	NoOwnerNotifiedAt *time.Time `json:"no_owner_notified_at,omitempty" doc:"进行中需求关联会话全部结束超时，已提醒主调度的时间（R-537）"`
 	NoOwnerOverdueAt  *time.Time `json:"no_owner_overdue_at,omitempty" doc:"进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）"`
-	Evidence          []Evidence `json:"evidence,omitempty"`
-	Reviews           []Evidence `json:"reviews,omitempty"`  // 审查员的审查意见（R-88）：不改状态、不算验收证据
-	Feedback          []Decision `json:"feedback,omitempty"` // 用户的修改意见（时间倒序）
+	Evidence         []Evidence `json:"evidence,omitempty"`
+	Reviews          []Evidence `json:"reviews,omitempty"`  // 审查员的审查意见（R-88）：不改状态、不算验收证据
+	Feedback         []Decision `json:"feedback,omitempty"` // 用户的修改意见（时间倒序）
 	// Release：最近一次没撤回的放行（R-166）——PM / Adv 把草稿改为待开始时留下的记录：谁、什么身份、为什么
 	Release *Release `json:"release,omitempty"`
 	// FromDecision：产生这条需求的决策（D-x，R-154），Agent 新建时声明

@@ -33,13 +33,13 @@ const (
 
 // UsageFilterIn 是 /api/usage 与 /api/usage/drilldown 共用的筛选查询参数（必须导出以便 Huma 反射绑定查询参数，R-423）。
 type UsageFilterIn struct {
-	Range      string `query:"range" enum:"today,7d,30d,90d,month,all,custom" default:"7d" doc:"时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义"`
-	From       string `query:"from" doc:"自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用"`
-	To         string `query:"to" doc:"自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用"`
-	TzOffset   int    `query:"tz_offset" default:"0" doc:"浏览器时区相对 UTC 的偏移分钟数（如东八区为 480）"`
-	DeviceID   string `query:"device_id" doc:"按设备 ID 筛选"`
-	Harness    string `query:"harness" doc:"按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh）"`
-	Model      string `query:"model" doc:"按模型筛选"`
+	Range     string `query:"range" enum:"today,7d,30d,90d,month,all,custom" default:"7d" doc:"时间范围：today 今日 / 7d 近 7 天 / 30d 近 30 天 / 90d 近 90 天 / month 本月 / all 全部历史累计 / custom 自定义"`
+	From      string `query:"from" doc:"自定义起点（YYYY-MM-DD 或 RFC3339），range=custom 时使用"`
+	To        string `query:"to" doc:"自定义终点（YYYY-MM-DD 含当天，或 RFC3339），range=custom 时使用"`
+	TzOffset  int    `query:"tz_offset" default:"0" doc:"浏览器时区相对 UTC 的偏移分钟数（如东八区为 480）"`
+	DeviceID  string `query:"device_id" doc:"按设备 ID 筛选"`
+	Harness   string `query:"harness" doc:"按 Harness 筛选（如 claude / claude:claude-x / codex / agy / dsh）"`
+	Model     string `query:"model" doc:"按模型筛选"`
 	ProjectID  string `query:"project_id" doc:"按项目 ID 筛选（__none__ 表示未归属项目）"`
 	ProjectIDs string `query:"project_ids" doc:"按多个项目 ID 筛选（逗号分隔，R-510）"`
 	SpaceID    string `query:"space_id" doc:"按工作空间 ID 筛选（R-510）"`

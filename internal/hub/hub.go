@@ -252,41 +252,41 @@ const settingsKey = "hub_settings"
 
 // Hub 是服务端核心。
 type Hub struct {
-	store       *store.Store
-	log         *slog.Logger
+	store    *store.Store
+	log      *slog.Logger
 	broker      *broker
 	logins      *loginLimiter
-	guests      *loginLimiter    // 分享访问密码的错误次数（R-281），和网页登录分开计
+	guests      *loginLimiter // 分享访问密码的错误次数（R-281），和网页登录分开计
 	hookLimiter *hookRateLimiter // 外部事件接收地址频率限制（R-507）
-	ai          aiGuard
-	filesDir    string
-	files       filesState // 附件目录可用状态（R-353）
+	ai       aiGuard
+	filesDir string
+	files    filesState // 附件目录可用状态（R-353）
 
-	mu                sync.Mutex
-	conns             map[string]*deviceConn // deviceID → 连接
-	lostTmr           map[string]*time.Timer
+	mu          sync.Mutex
+	conns       map[string]*deviceConn // deviceID → 连接
+	lostTmr     map[string]*time.Timer
 	notified          map[string]time.Time   // 通知去重键 → 上次发送时间
 	kicks             map[string]*time.Timer // 会话 → 待送达的整批需求（攒几秒再送，R-66）与延迟合并定时器
 	tellHold          map[string]time.Time   // 会话 → 正在攒批的非 fyi 团队消息首条入窗时间（R-435）
 	tellDelayOverride *time.Duration         // 测试可覆盖的非 fyi 团队消息合并窗口（R-435）
 	dirty             map[string]bool        // 待推送最新数据的会话（R-56，300ms 内合并）
-	dirtyTmr          *time.Timer
-	orphans           map[string]deviceOrphans            // deviceID → daemon 上报的残留进程 / 已脱离进程（R-209，只在内存里，daemon 连上就重报）
-	stops             map[string]chan protocol.StopResult // 停止请求 → 等 daemon 回结果
-	gits              map[string]chan protocol.GitResult  // 合入 / 部署查询（R-245）→ 等 daemon 回结果
-	wakes             map[string]chan protocol.WakeResult // 唤醒空闲会话请求（R-470）→ 等 daemon 回结果
-	deploy            string                              // 正在运行的 ks 的构建提交（version.Commit；测试可改）
-	lanes             *laneState                          // 泳道时间线（R-205）
-	watchMerges       map[string]*watchMerge              // 需求|会话 → 60 秒内可并入的只告知订阅提醒（R-249 P4，只在内存里）
-	accelKey          []byte                              // 加速地址签名链接的主密钥（R-369），首次用到时生成并存进设置
-	shareKey          []byte                              // 访客输对密码后的 cookie 签名密钥（R-281），首次用到时生成并存进设置
-	vault             *vault                              // 凭据主密钥与已知值脱敏器（R-295）
-	slowReq           atomic.Int64                        // 慢请求阈值（纳秒，R-374）；0 = 不记
-	pricingMu         sync.Mutex                          // 模型价格同步互斥（R-422）
-	pricingURL        string                              // 可在测试里覆盖的 models.dev 价格源地址
-	pricingClient     *http.Client                        // 可在测试里覆盖的 HTTP 客户端
-	updateBase        string                              // 检查更新的下载源（R-544；空 = $KS_UPDATE_BASE 或 GitHub，测试可改）
-	discuss           discussHub                          // 访客讨论的等待通道（R-556）
+	dirtyTmr    *time.Timer
+	orphans     map[string]deviceOrphans            // deviceID → daemon 上报的残留进程 / 已脱离进程（R-209，只在内存里，daemon 连上就重报）
+	stops       map[string]chan protocol.StopResult // 停止请求 → 等 daemon 回结果
+	gits        map[string]chan protocol.GitResult  // 合入 / 部署查询（R-245）→ 等 daemon 回结果
+	wakes       map[string]chan protocol.WakeResult // 唤醒空闲会话请求（R-470）→ 等 daemon 回结果
+	deploy      string                              // 正在运行的 ks 的构建提交（version.Commit；测试可改）
+	lanes       *laneState                          // 泳道时间线（R-205）
+	watchMerges map[string]*watchMerge              // 需求|会话 → 60 秒内可并入的只告知订阅提醒（R-249 P4，只在内存里）
+	accelKey    []byte                              // 加速地址签名链接的主密钥（R-369），首次用到时生成并存进设置
+	shareKey    []byte                              // 访客输对密码后的 cookie 签名密钥（R-281），首次用到时生成并存进设置
+	vault       *vault                              // 凭据主密钥与已知值脱敏器（R-295）
+	slowReq     atomic.Int64                        // 慢请求阈值（纳秒，R-374）；0 = 不记
+	pricingMu     sync.Mutex   // 模型价格同步互斥（R-422）
+	pricingURL    string       // 可在测试里覆盖的 models.dev 价格源地址
+	pricingClient *http.Client // 可在测试里覆盖的 HTTP 客户端
+	updateBase    string       // 检查更新的下载源（R-544；空 = $KS_UPDATE_BASE 或 GitHub，测试可改）
+	discuss       discussHub   // 访客讨论的等待通道（R-556）
 }
 
 // New 创建 Hub。
@@ -489,14 +489,14 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	h.backfillNames(ctx) // 没结束的会话补上默认名（R-416）
 	h.resumeRequestExpiry(ctx)
 	go h.laneMaintenance(ctx)
-	go h.reviewWatch(ctx)       // 提交评审 30 分钟没动静的，照常弹给用户（R-237）
-	go h.devIdleWatch(ctx)      // 待命超时的开发会话：提示收尾，不再送订阅事件（R-229）
-	go h.startWatch(ctx)        // 指派送达后迟迟没开始处理：再提醒一次，仍没开始就进「待处理」（R-278）
-	go h.noOwnerWatch(ctx)      // 进行中需求关联会话全部结束超过 30 分钟：提醒主调度 / 主助理，无主调度时进「待处理」（R-537）
-	go h.noticeWatch(ctx)       // 只告知的记录目标会话结束时直接关掉，不进待转交（R-265）
-	go h.awayLoop(ctx)          // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
-	go h.filesWatch(ctx)        // 附件目录：后台检查、不阻塞监听，不可用时定期重查（R-367）
-	go h.pricingLoop(ctx)       // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
+	go h.reviewWatch(ctx)  // 提交评审 30 分钟没动静的，照常弹给用户（R-237）
+	go h.devIdleWatch(ctx) // 待命超时的开发会话：提示收尾，不再送订阅事件（R-229）
+	go h.startWatch(ctx)   // 指派送达后迟迟没开始处理：再提醒一次，仍没开始就进「待处理」（R-278）
+	go h.noOwnerWatch(ctx) // 进行中需求关联会话全部结束超过 30 分钟：提醒主调度 / 主助理，无主调度时进「待处理」（R-537）
+	go h.noticeWatch(ctx)  // 只告知的记录目标会话结束时直接关掉，不进待转交（R-265）
+	go h.awayLoop(ctx)     // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
+	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查（R-367）
+	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
 	go h.relayWatch(ctx)        // 定向交接单超时自动失效兜底（R-426）
 	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）
 	go h.discussEndLoop(ctx)    // 讨论绑定的分享到期、撤回后结束讨论并通知参与会话（R-556）
@@ -593,8 +593,8 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 			return err
 		}
 	}
-	h.ensureName(ctx, next)     // 会话第一次归到项目时定下默认名（R-416），之后不再变
-	defer h.sessionChanged(key) // 存完工具版本、上下文占用等再推
+	h.ensureName(ctx, next)              // 会话第一次归到项目时定下默认名（R-416），之后不再变
+	defer h.sessionChanged(key)          // 存完工具版本、上下文占用等再推
 	if ev.Name == "SubagentStart" && ev.AgentID != "" && ev.AgentID != "*" {
 		if reclaimed, err := h.store.ReclaimLeakedSubagentSession(ctx, key, ev.Tool, ev.AgentID); err != nil {
 			h.log.Warn("回收泄露子任务空壳失败", "parent", key, "agent_id", ev.AgentID, "err", err)

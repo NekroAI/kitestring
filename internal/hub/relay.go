@@ -1892,12 +1892,12 @@ func (h *Hub) createRelayUndeliverableDecision(ctx context.Context, auth store.R
 		fromRole = target.Role
 	}
 	d, err := h.store.CreateDecision(ctx, store.Decision{
-		Kind:       store.KindDecision,
-		ProjectID:  auth.ProjectID,
-		SessionKey: ownerKey,
-		FromRole:   fromRole,
-		Question:   fmt.Sprintf("换班指令 %s 无法送达「%s」（空闲未待命）", auth.Code, shownTitle(target)),
-		Context:    ctxText,
+		Kind:        store.KindDecision,
+		ProjectID:   auth.ProjectID,
+		SessionKey:  ownerKey,
+		FromRole:    fromRole,
+		Question:    fmt.Sprintf("换班指令 %s 无法送达「%s」（空闲未待命）", auth.Code, shownTitle(target)),
+		Context:     ctxText,
 		Blocks: []blocks.Block{
 			{ID: "b1", Type: "table", Title: "换班指令摘要", Columns: []string{"项目", "内容"}, Rows: rows},
 		},
