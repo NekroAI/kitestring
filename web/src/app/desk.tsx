@@ -15,7 +15,7 @@ import { useOpenPlan } from './nav'
 import { needsApproval, planState, StageRail } from './plans'
 import { useRecent } from './recent'
 import { RecentFilter, showRecentFilter, useRecentMine } from './recentFilter'
-import { OfflineSeat, offlineSeats, Team } from './team'
+import { offlineSeats, Team } from './team'
 import { useScope } from './scope'
 
 // 工作台的周边部件（R-113 → R-147 → R-170）：顶部唯一的简报位（离开期间小结 / PM 简报，背后一条随活跃度起伏的风）、
@@ -238,8 +238,8 @@ export function RecentRail({ now, className, limit = 14, fill }: { now: number; 
 const groupSessions = (g: ProjectGroup) => [...g.active, ...g.threads.map((th) => th.s).filter((x): x is Session => !!x), ...offlineSeats(g.ended)]
 
 // TeamRail：左栏最底部的「常驻身份」（R-506 → R-516）：无底色、无阴影的贴底轻量信息区，
-// 用顶部分隔线与上方待处理工作卡明显隔离，一眼看出不是待办；主调度 / 主助理空等下线时下面接接任命令。
-export function TeamRail({ groups, now, className, flat }: { groups: ProjectGroup[]; now: number; className?: string; flat?: boolean }) {
+// 用顶部分隔线与上方待处理工作卡明显隔离，一眼看出不是待办；主调度 / 主助理空等下线只在那一行写「已下线」，不再接说明卡和接任命令（R-535）。
+export function TeamRail({ groups, className, flat }: { groups: ProjectGroup[]; className?: string; flat?: boolean }) {
   const sc = useScope()
   const rows = groups.filter((g) => groupSessions(g).some((s) => s.role === 'pm' || s.role === 'dev' || s.role === 'aide'))
   if (!rows.length) return null
@@ -251,21 +251,10 @@ export function TeamRail({ groups, now, className, flat }: { groups: ProjectGrou
         <h3 className="text-meta font-medium text-fg-3">{t.desk.teamTitle}</h3>
         <div className="mt-2 space-y-2.5">
           {rows.map((g) => {
-            const ss = groupSessions(g)
-            const off = offlineSeats(ss)
             return (
-              <div key={g.key}>
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  {!singleProject && <span className="min-w-0 shrink truncate text-[13px] font-medium text-fg-2">{g.name}</span>}
-                  <Team sessions={ss} />
-                </div>
-                {off.length > 0 && (
-                  <div className="mt-2 space-y-1.5">
-                    {off.map((s) => (
-                      <OfflineSeat key={s.key} s={s} now={now} />
-                    ))}
-                  </div>
-                )}
+              <div key={g.key} className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                {!singleProject && <span className="min-w-0 shrink truncate text-[13px] font-medium text-fg-2">{g.name}</span>}
+                <Team sessions={groupSessions(g)} />
               </div>
             )
           })}
@@ -276,33 +265,20 @@ export function TeamRail({ groups, now, className, flat }: { groups: ProjectGrou
   return (
     <section aria-label={t.desk.teamTitle} className={cx('shrink-0 border-t border-line px-1 pt-2.5', className)}>
       {singleProject ? (
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <span className="text-[11px] font-medium tracking-wide text-fg-3">{t.desk.teamTitle}</span>
-            <Team sessions={groupSessions(rows[0])} />
-          </div>
-          {offlineSeats(groupSessions(rows[0])).map((s) => (
-            <OfflineSeat key={s.key} s={s} now={now} />
-          ))}
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span className="text-[11px] font-medium tracking-wide text-fg-3">{t.desk.teamTitle}</span>
+          <Team sessions={groupSessions(rows[0])} />
         </div>
       ) : (
         <>
           <h3 className="mb-1.5 text-[11px] font-medium tracking-wide text-fg-3">{t.desk.teamTitle}</h3>
           <div className="desk-scroll max-h-36 space-y-1.5 overflow-y-auto pr-1">
-            {rows.map((g) => {
-              const ss = groupSessions(g)
-              return (
-                <div key={g.key} className="space-y-1.5">
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] text-fg-3">
-                    <span className="max-w-[8.5rem] truncate font-medium text-fg-2">{g.name}</span>
-                    <Team sessions={ss} />
-                  </div>
-                  {offlineSeats(ss).map((s) => (
-                    <OfflineSeat key={s.key} s={s} now={now} />
-                  ))}
-                </div>
-              )
-            })}
+            {rows.map((g) => (
+              <div key={g.key} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] text-fg-3">
+                <span className="max-w-[8.5rem] truncate font-medium text-fg-2">{g.name}</span>
+                <Team sessions={groupSessions(g)} />
+              </div>
+            ))}
           </div>
         </>
       )}

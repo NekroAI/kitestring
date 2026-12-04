@@ -1,4 +1,4 @@
-import { Copy, PowerOff, UserPlus } from 'lucide-react'
+import { Copy, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, errMsg, unwrap, type Project, type Session } from '../api/client'
@@ -9,11 +9,10 @@ import { useConfirm } from '../ui/overlay'
 import { presence, presenceDot } from '../ui/marks'
 import { ProjGlyph } from '../ui/refmark'
 import { useActions } from './actions'
-import { canStop, OfflineCmd, StopIcon } from './compact'
+import { canStop, StopIcon } from './compact'
 
 // 原项目页（/projects）上「这个项目的人手」相关的部件，R-510 去掉项目页后搬到工作台：
 //   Team：常驻身份一行（主调度 / 主助理在线状态、开发在线数），工作台左栏「常驻身份」用；
-//   OfflineSeat：主调度 / 主助理空等下线后的接任命令（R-272），接在「常驻身份」那一行下面；
 //   NeedDevs：你批准了开启开发会话后显示接入语（R-169），工作台左栏「待处理」上方；
 //   StopAll：「全部停下…」（R-291），单项目范围的工作台顶栏。
 
@@ -50,24 +49,8 @@ export function Team({ sessions }: { sessions: Session[] }) {
   )
 }
 
-// offlineSeats：空等交接下线、还没有新会话接任的主调度 / 主助理（接任后身份转走，自动消失）
+// offlineSeats：空等交接下线、还没有新会话接任的主调度 / 主助理（接任后身份转走，自动消失）；常驻身份那一行据此写「已下线」
 export const offlineSeats = (sessions: Session[]) => sessions.filter((s) => s.offline_at && !s.retired_at && (s.role === 'pm' || s.role === 'aide'))
-
-// OfflineSeat：一句说明 + 接任命令（R-272）。「已下线」几个字已在 Team 那一行写过，这里只写下线时间和做法。
-export function OfflineSeat({ s, now }: { s: Session; now: number }) {
-  return (
-    <div className="flex items-start gap-2 rounded-lg bg-sunken px-2.5 py-2">
-      <PowerOff className="mt-0.5 size-3.5 shrink-0 text-fg-3" />
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="text-[12px] leading-relaxed text-fg-2">
-          <span className="mr-1.5 text-fg-3 tabular">{t.session.offlineSince(relTime(s.offline_at, now))}</span>
-          {t.projects.offlineSeatHint}
-        </div>
-        <OfflineCmd role={s.role} />
-      </div>
-    </div>
-  )
-}
 
 // NeedDevs：你批准了主调度的推荐、要开开发会话（R-87 → R-169）：显示接入语。开发上线够数后由纸鸢自动清除。
 // showName：多项目范围下写明是哪个项目。

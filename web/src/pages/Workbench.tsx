@@ -423,7 +423,7 @@ export default function WorkbenchPage() {
               <TodaySummary phone />
             )}
             <RunPreview rows={desk.lanes} now={now} onAll={() => setTab('run')} />
-            <TeamRail groups={wb.projects} now={now} flat />
+            <TeamRail groups={wb.projects} flat />
           </>
         ) : (
           <>
@@ -453,7 +453,7 @@ export default function WorkbenchPage() {
         )}
       </motion.div>
       {/* 桌面常驻身份固定在左栏最底部（滚动区外），无底色轻量信息区，一眼区分于待处理卡片（R-516） */}
-      {!phone && !wb.loading && <TeamRail groups={wb.projects} now={now} />}
+      {!phone && !wb.loading && <TeamRail groups={wb.projects} />}
     </section>
   )
 

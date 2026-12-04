@@ -2372,7 +2372,6 @@ export const zh = {
     },
     idleOfflineOffHint: '已关闭，本项目会话不再累计空等，也不会自动下线。已下线的会话保持现状，已设置的分钟数会保留。',
     offlineSeat: (role: string) => rt`${role}已下线`,
-    offlineSeatHint: '待命累计超过「空等下线时长」，已写交接并下线。定向消息照常保留；回来后在项目目录运行：',
     devIdle: '开发待命超时',
     devIdleOffBadge: '不提醒',
     devIdleHint: '开发会话待命超过这个时长且没有指派的需求时，泳道上标「待命超时」并通知主调度，之后不再发送订阅提醒；指派和定向消息照常送达，指派后自动恢复。默认 30 分钟。',
