@@ -2,15 +2,15 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { Copy, EyeOff, Globe, Link2, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
-import { discussOps, inviteText, useDiscussInvites, type Discussion, type Member } from '../../api/discuss'
+import { discussOps, inviteText, useDiscussInvites, type Discussion, type Member, type Msg } from '../../api/discuss'
 import { useSessions, useShare } from '../../api/queries'
 import { t } from '../../i18n'
-import { groupMembers, readState } from '../../lib/discuss'
+import { aiUnreadCount, groupMembers, isAIMember, readState } from '../../lib/discuss'
 import { copyText, cx, relTime, useNow } from '../../lib/util'
 import { Button, Input, Textarea, Tip } from '../../ui/base'
 import { Modal, useConfirm } from '../../ui/overlay'
 import { RefChip } from '../../ui/refmark'
-import { Avatar } from './avatar'
+import { Avatar, aiDotClass } from './avatar'
 import { nameOf, tagOf, type Viewer } from './chat'
 
 // 参与者面板（R-556）：参与者（最近读取时间、复制邀请、撤回 / 移出 / 恢复）、分享内容、讨论背景（对外 / 内部两栏，可编辑）、空闲时限。
@@ -76,31 +76,49 @@ function useMemberOps(d: Discussion | undefined) {
   return { copyInvite, copyShared, setRemoved }
 }
 
-function PersonRow({ m, me, viewer, now, ops, live, nested = false }: { m: Member; me: string; viewer: Viewer; now: number; ops?: ReturnType<typeof useMemberOps>; live: boolean; nested?: boolean }) {
+function PersonRow({ m, me, viewer, now, ops, live, msgs, lastSeq, nested = false }: { m: Member; me: string; viewer: Viewer; now: number; ops?: ReturnType<typeof useMemberOps>; live: boolean; msgs?: Msg[]; lastSeq?: number; nested?: boolean }) {
   const gone = m.state === 'removed'
   const exclusiveGuest = m.kind === 'guest' && !m.from_shared && !m.is_ai && !m.parent_id
+  const ai = isAIMember(m) && !gone && m.state !== 'invited'
+  const aiState = ai ? (m.ai_state || (m.online ? 'waiting' : 'offline')) : ''
+  const aiStateLabel = aiState ? (D.aiState[aiState] ?? '') : ''
+  const aiUnread = ai ? aiUnreadCount(m, msgs ?? [], lastSeq ?? 0) : null
+  const aiReadLabel = aiUnread === null ? '' : aiUnread === 0 ? D.readLatest : D.readUnread(aiUnread)
   const tag = m.id === me ? D.you : m.kind === 'owner' ? (m.name === D.owner ? '' : D.owner) : tagOf(m, viewer)
-  const sub = [
+  const metaParts = [
     m.kind === 'session' && m.session_title ? `「${m.session_title}」` : '',
     m.kind === 'guest' && m.is_ai ? m.tool : '',
     m.model,
-    m.kind === 'owner' ? '' : readText(m, now),
-  ]
-    .filter((v, i, arr) => !!v && (i === 0 || arr[i - 1] !== v))
-    .join(t.common.sep)
+  ].filter((v, i, arr) => !!v && (i === 0 || arr[i - 1] !== v))
+  const sub = ai
+    ? metaParts.join(t.common.sep)
+    : [...metaParts, m.kind === 'owner' ? '' : readText(m, now)].filter((v, i, arr) => !!v && (i === 0 || arr[i - 1] !== v)).join(t.common.sep)
   const stateTag = gone ? (exclusiveGuest ? D.memberState.revoked : D.memberState.removed) : m.state === 'invited' ? D.memberState.invited : ''
+  const stateTone = aiState === 'replying' || aiState === 'processing' ? 'font-medium text-accent' : aiState === 'waiting' ? 'text-fg-2' : 'text-fg-3'
   return (
     <div data-member={m.is_ai ? 'guest-ai' : m.kind} data-nested={nested ? '' : undefined} className={cx('group flex items-center gap-2.5 rounded-lg px-2', nested ? 'py-1.5' : 'py-2', gone && 'opacity-70')}>
-      <Avatar p={m} size={nested ? 26 : 32} />
+      <Avatar p={m} size={nested ? 26 : 32} statusDot={ai} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={cx('truncate text-[13.5px] font-medium', gone ? 'text-fg-3' : 'text-fg')}>{m.name ? `@${m.name}` : nameOf(m)}</span>
           {tag && <span className="shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{tag}</span>}
           {stateTag && <span className="shrink-0 rounded-full bg-idle-soft px-1.5 text-[11px] leading-[16px] text-idle">{stateTag}</span>}
         </div>
+        {ai && aiStateLabel && (
+          <div data-ai-status={aiState} className="flex min-w-0 items-center gap-1 text-xs">
+            <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', aiDotClass(aiState))} />
+            <span className={cx('shrink-0', stateTone)}>{aiStateLabel}</span>
+            {aiReadLabel && (
+              <>
+                <span aria-hidden className="text-fg-3">{t.common.sep}</span>
+                <span data-ai-read="" className="truncate text-fg-3 tabular">{aiReadLabel}</span>
+              </>
+            )}
+          </div>
+        )}
         {sub && (
-          <div className="flex min-w-0 items-center gap-1 text-xs text-fg-3">
-            {m.online && m.kind !== 'owner' && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-run" />}
+          <div className={cx('flex min-w-0 items-center gap-1 text-fg-3', ai ? 'text-[11px]' : 'text-xs')}>
+            {!ai && m.online && m.kind !== 'owner' && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-run" />}
             <span className="truncate">{sub}</span>
           </div>
         )}
@@ -298,7 +316,7 @@ function ShareContent({ id }: { id: string }) {
   )
 }
 
-export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules, members: guestMembers }: { d?: Discussion; me: string; viewer: Viewer; onClose?: () => void; className?: string; bgPublic?: string; rules?: string[]; members?: Member[] }) {
+export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules, members: guestMembers, msgs, lastSeq }: { d?: Discussion; me: string; viewer: Viewer; onClose?: () => void; className?: string; bgPublic?: string; rules?: string[]; members?: Member[]; msgs?: Msg[]; lastSeq?: number }) {
   const now = useNow()
   const members = d?.members ?? guestMembers ?? []
   const live = d ? d.status === 'active' : true
@@ -351,11 +369,11 @@ export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules
         )}
         {grouped.map(({ member: m, children }) => (
           <div key={m.id}>
-            <PersonRow m={m} me={me} viewer={viewer} now={now} ops={ops} live={!!live} />
+            <PersonRow m={m} me={me} viewer={viewer} now={now} ops={ops} live={!!live} msgs={msgs} lastSeq={lastSeq ?? d?.last_seq} />
             {children.length > 0 && (
               <div className="ml-5 border-l border-line pl-1.5">
                 {children.map((ch) => (
-                  <PersonRow key={ch.id} m={ch} me={me} viewer={viewer} now={now} ops={ops} live={!!live} nested />
+                  <PersonRow key={ch.id} m={ch} me={me} viewer={viewer} now={now} ops={ops} live={!!live} msgs={msgs} lastSeq={lastSeq ?? d?.last_seq} nested />
                 ))}
               </div>
             )}

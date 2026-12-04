@@ -756,6 +756,9 @@ func (h *Hub) sessionChanged(key string) {
 		for k := range keys {
 			// 先读数据、后分配序号：列表若在两者之间查询，拿到的数据只会更新，下一次推送会再纠正
 			if x, err := h.store.GetSession(ctx, k); err == nil {
+				if x.Parked || x.State == store.StateParked || x.State == store.StateIdle || x.State == store.StateEnded || x.State == store.StateLost {
+					h.discuss.clearSessionKey(x.Key)
+				}
 				h.broker.publishSession(x)
 			} else {
 				h.broker.publish("sessions")

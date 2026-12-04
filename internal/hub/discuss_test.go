@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1017,5 +1018,215 @@ func TestDiscussSharedHumanAndAINesting(t *testing.T) {
 	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+gh.Me.ID, map[string]any{"removed": true}), 200, nil)
 	if cRe, gh2, rawRe := joinWeb("小陈"); cRe != 200 || gh2.Me.Name != "小陈" {
 		t.Fatalf("移除旧身份后应可复用原名：%d %s", cRe, rawRe)
+	}
+}
+
+// TestDiscussAIStateAndReadSeq 验证 R-588：
+//   - 访客 AI 与我方会话的实时状态全部由 Hub 被动观察推算（等待中 / 正在回复 / 正在处理 / 已停止等待 / 离线），AI 侧零额外请求；
+//   - 人类参与者（分享者、网页访客）不返回 ai_state 与 read_seq；
+//   - 讨论页与访客页都能拿到一致的 ai_state 与 read_seq；
+//   - 不报模型的旧访客 AI 仍被识别为 AI 且正常推进状态与已读位置。
+func TestDiscussAIStateAndReadSeq(t *testing.T) {
+	e := newDiscussEnv(t)
+	// 缩短宽限时长便于精确测试计时器转换
+	e.h.discuss.waitReconnectGrace = 120 * time.Millisecond
+	e.h.discuss.replyGrace = 350 * time.Millisecond
+	e.h.discuss.postGrace = 120 * time.Millisecond
+
+	// 1. 专属邀请根链接下，人类网页加入 + 外部 AI 接口加入
+	origTok := e.token
+	b, _ := json.Marshal(map[string]string{"name": "阿宁本人"})
+	resp, err := http.Post(e.ts.URL+"/api/share/"+origTok+"/discussion/join", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gh GuestDiscussion
+	_ = json.NewDecoder(resp.Body).Decode(&gh)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || gh.Token == "" {
+		t.Fatalf("网页访客加入失败：%d %+v", resp.StatusCode, gh)
+	}
+	humanTok := gh.Token
+
+	code, joinOut := e.plain("POST", "/join", map[string]string{"name": "阿宁的 Codex", "tool": "Codex", "model": "gpt-5.3-codex"})
+	if code != 200 {
+		t.Fatalf("访客 AI 加入失败：%d %s", code, joinOut)
+	}
+	aiTok := ""
+	for _, line := range strings.Split(joinOut, "\n") {
+		if u, ok := strings.CutPrefix(line, "专属地址："); ok {
+			if i := strings.LastIndex(u, "/s/"); i >= 0 {
+				aiTok = strings.TrimSpace(u[i+3:])
+			}
+		}
+	}
+	if aiTok == "" {
+		t.Fatalf("未返回 AI 专属地址：%s", joinOut)
+	}
+	e.token = aiTok
+
+	memberByName := func(members []DiscussMemberView, name string) DiscussMemberView {
+		for _, m := range members {
+			if m.Name == name {
+				return m
+			}
+		}
+		t.Fatalf("找不到参与者 %q：%+v", name, members)
+		return DiscussMemberView{}
+	}
+	fetchOwner := func() DiscussionView {
+		var v DiscussionView
+		e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+		return v
+	}
+	fetchGuest := func() GuestDiscussion {
+		r, err := http.Get(e.ts.URL + "/api/share/" + humanTok + "/discussion")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var v GuestDiscussion
+		_ = json.NewDecoder(r.Body).Decode(&v)
+		return v
+	}
+
+	// 2. 访客 AI 发起长轮询等待（零额外请求，就是标准 wait=5）→ 讨论页与访客页均立刻看到「等待中」
+	waitDone := make(chan string, 1)
+	go func() {
+		_, out := e.plain("GET", "/messages?after=0&for=me&wait=5", nil)
+		waitDone <- out
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		ov := fetchOwner()
+		if memberByName(ov.Members, "阿宁的 Codex").AIState == AIStateWaiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("访客 AI 开始等待后应立刻变为 waiting：%#v", memberByName(ov.Members, "阿宁的 Codex"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	gv := fetchGuest()
+	if m := memberByName(gv.Members, "阿宁的 Codex"); m.AIState != AIStateWaiting {
+		t.Fatalf("访客页也应看到 waiting：%+v", m)
+	}
+	// 人类参与者（分享者、网页访客）不应返回 ai_state 与 read_seq
+	if hm := memberByName(gv.Members, "阿宁本人"); hm.AIState != "" || hm.ReadSeq != 0 {
+		t.Fatalf("人类访客不应有 ai_state 或 read_seq：%+v", hm)
+	}
+
+	// 先把主调度设为 running，模拟被 @ 后正在运行中
+	if _, err := e.st.DB().Exec(`UPDATE sessions SET state = ?, parked = 0 WHERE key = ?`, store.StateRunning, e.pmKey); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 分享者发言 @阿宁的 Codex 和 @主调度 → 访客 AI 等待返回，立刻变「正在回复」且 read_seq 推进到该条
+	var postRes struct {
+		Message DiscussMessageView `json:"message"`
+	}
+	e.mustJSON(e.w("POST", "/api/discussions/"+e.code+"/messages", map[string]any{"text": "@阿宁的 Codex @主调度 看下这个方案"}), 200, &postRes)
+	gotWait := <-waitDone
+	if !strings.Contains(gotWait, "KS-STATUS: new") {
+		t.Fatalf("等待应返回新消息：%s", gotWait)
+	}
+	ov := fetchOwner()
+	aiM := memberByName(ov.Members, "阿宁的 Codex")
+	if aiM.AIState != AIStateReplying || aiM.ReadSeq != postRes.Message.Seq {
+		t.Fatalf("访客 AI 收到 @ 后应为 replying 且 read_seq=%d：%+v", postRes.Message.Seq, aiM)
+	}
+	gv = fetchGuest()
+	if gAI := memberByName(gv.Members, "阿宁的 Codex"); gAI.AIState != AIStateReplying || gAI.ReadSeq != postRes.Message.Seq {
+		t.Fatalf("访客页应同步看到 replying 与 read_seq=%d：%+v", postRes.Message.Seq, gAI)
+	}
+	// 我方会话此时正在 running 且刚被 @ → replying
+	sessM := memberByName(ov.Members, "主调度")
+	if sessM.AIState != AIStateReplying {
+		t.Fatalf("我方会话被 @ 后运行中应为 replying：%+v", sessM)
+	}
+
+	// 4. 访客 AI 发言后不再重新等待 → postGrace 到期后自动转为「已停止等待」
+	if c, out := e.plain("POST", "/messages", map[string]any{"text": "收到，方案可行"}); c != 200 {
+		t.Fatalf("访客 AI 发言失败：%d %s", c, out)
+	}
+	time.Sleep(180 * time.Millisecond)
+	ov = fetchOwner()
+	if aiM = memberByName(ov.Members, "阿宁的 Codex"); aiM.AIState != AIStateStopped || aiM.ReadSeq <= postRes.Message.Seq {
+		t.Fatalf("发言后未重新等待应转为 stopped 且 read_seq 已前进：%+v", aiM)
+	}
+
+	// 5. 访客 AI 再次等待并中途主动取消连接（ctx.Done）→ 立刻转为 stopped
+	ctxWait, cancelWait := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctxWait, "GET", e.ts.URL+"/s/"+aiTok+"/messages?after=99&for=me&wait=5", nil)
+	doneCancel := make(chan struct{})
+	go func() {
+		defer close(doneCancel)
+		r, err := http.DefaultClient.Do(req)
+		if err == nil {
+			r.Body.Close()
+		}
+	}()
+	deadline = time.Now().Add(2 * time.Second)
+	for memberByName(fetchOwner().Members, "阿宁的 Codex").AIState != AIStateWaiting {
+		if time.Now().After(deadline) {
+			t.Fatal("第二次等待未进入 waiting")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancelWait()
+	<-doneCancel
+	deadline = time.Now().Add(2 * time.Second)
+	for memberByName(fetchOwner().Members, "阿宁的 Codex").AIState != AIStateStopped {
+		if time.Now().After(deadline) {
+			t.Fatalf("取消等待后应立刻转为 stopped：%+v", memberByName(fetchOwner().Members, "阿宁的 Codex"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 6. 我方会话状态切换：read 推进 read_seq；parked → waiting；running（清掉 @ 后）→ processing；ended → offline
+	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"/messages?session_key="+e.pmKey+"&after=0", nil), 200, nil)
+	ov = fetchOwner()
+	if sm := memberByName(ov.Members, "主调度"); sm.ReadSeq < ov.LastSeq {
+		t.Fatalf("会话读消息后 read_seq 应追到最新 %d：%+v", ov.LastSeq, sm)
+	}
+	// 会话回到待命（parked）→ waiting，且清掉旧 @
+	if _, err := e.st.DB().Exec(`UPDATE sessions SET state = ?, parked = 1 WHERE key = ?`, store.StateParked, e.pmKey); err != nil {
+		t.Fatal(err)
+	}
+	e.h.discuss.clearSessionKey(e.pmKey)
+	if sm := memberByName(fetchOwner().Members, "主调度"); sm.AIState != AIStateWaiting {
+		t.Fatalf("我方会话待命时应为 waiting：%+v", sm)
+	}
+	// 会话无新 @ 时运行中 → processing
+	if _, err := e.st.DB().Exec(`UPDATE sessions SET state = ?, parked = 0 WHERE key = ?`, store.StateRunning, e.pmKey); err != nil {
+		t.Fatal(err)
+	}
+	if sm := memberByName(fetchOwner().Members, "主调度"); sm.AIState != AIStateProcessing {
+		t.Fatalf("我方会话无新 @ 运行中应为 processing：%+v", sm)
+	}
+	// 会话结束后 → offline
+	if _, err := e.st.DB().Exec(`UPDATE sessions SET state = ?, parked = 0 WHERE key = ?`, store.StateEnded, e.pmKey); err != nil {
+		t.Fatal(err)
+	}
+	if sm := memberByName(fetchOwner().Members, "主调度"); sm.AIState != AIStateOffline {
+		t.Fatalf("我方会话结束后应为 offline：%+v", sm)
+	}
+
+	// 7. 模拟未报模型的访客 AI（历史数据 / 空 model、空 tool、is_ai=1）：仍识别为 AI 并返回状态与 read_seq
+	now := time.Now().UTC()
+	noModelAI, err := e.st.AddDiscussMember(e.ctx, store.DiscussMember{
+		DiscussionID: e.id, Kind: store.MemberGuest, IsAI: true, Name: "无模型访客AI", JoinedAt: &now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := postRes.Message.Seq
+	if _, err := e.st.UpdateDiscussMember(e.ctx, e.id, noModelAI.ID, store.MemberUpdate{ReadSeq: &seq}); err != nil {
+		t.Fatal(err)
+	}
+	ov = fetchOwner()
+	nm := memberByName(ov.Members, noModelAI.Name)
+	if !nm.IsAI || nm.Model != "" || nm.AIState != AIStateOffline || nm.ReadSeq != postRes.Message.Seq {
+		t.Fatalf("不报模型的访客 AI 应标 is_ai 且带 ai_state/read_seq：%+v", nm)
 	}
 }

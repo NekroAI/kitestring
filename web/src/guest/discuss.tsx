@@ -11,7 +11,7 @@ import { copyText, cx, useMedia } from '../lib/util'
 import { Button, Input, Tip } from '../ui/base'
 import { BottomSheet } from '../ui/overlay'
 import { Avatar } from '../app/discuss/avatar'
-import { Composer, Stream } from '../app/discuss/chat'
+import { AIActivityBar, Composer, Stream } from '../app/discuss/chat'
 import { PeoplePanel, shareUntil } from '../app/discuss/people'
 import { Failed, Loading } from './views'
 
@@ -73,10 +73,17 @@ function HeadMeta({ g }: { g: GuestDiscussion }) {
   const live = g.members.filter((m) => m.state === 'joined')
   return (
     <span className="flex min-w-0 items-center gap-2 text-[12.5px] text-fg-3">
-      <span className="flex shrink-0 -space-x-1.5">
-        {live.slice(0, 4).map((m) => (
-          <Avatar key={m.id} p={m} size={18} className="ring-2 ring-surface" />
-        ))}
+      <span data-head-avatars="" className="flex shrink-0 items-center gap-1">
+        {live.slice(0, 5).map((m) => {
+          const tip = m.ai_state ? `${m.name}${t.common.sep}${D.aiState[m.ai_state] ?? ''}` : m.name
+          return (
+            <Tip key={m.id} content={tip}>
+              <span className="inline-flex">
+                <Avatar p={m} size={20} statusDot className="ring-1 ring-surface" />
+              </span>
+            </Tip>
+          )
+        })}
       </span>
       <span className="truncate">{[D.people(live.length), shareUntil(g.expires_at)].join(t.common.sep)}</span>
     </span>
@@ -185,7 +192,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
     return r.notes
   }
   const href = (id: string, dl?: boolean) => guestOps.fileUrl(token, id, dl)
-  const panel = <PeoplePanel me={me} viewer="guest" members={gd.members} bgPublic={gd.bg_public} rules={gd.rules} onClose={pc ? () => setPeople(false) : undefined} />
+  const panel = <PeoplePanel me={me} viewer="guest" members={gd.members} bgPublic={gd.bg_public} rules={gd.rules} msgs={feed.msgs} lastSeq={gd.cursor} onClose={pc ? () => setPeople(false) : undefined} />
   return (
     <div data-guest-discuss="" className="relative flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
@@ -231,7 +238,10 @@ export default function GuestDiscuss({ token }: { token: string }) {
           />
         </div>
         {active && !removed && !named ? (
-          <NameGate token={token} compact={narrow} />
+          <>
+            <AIActivityBar members={gd.members} active={active} compact={narrow} className={cx('shrink-0 border-t border-line bg-surface pt-2', narrow ? 'px-4' : 'px-5')} />
+            <NameGate token={token} compact={narrow} />
+          </>
         ) : (
           <Composer
             draftKey={`guestd:${token}`}

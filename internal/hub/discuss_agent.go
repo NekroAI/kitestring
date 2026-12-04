@@ -261,7 +261,7 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 				a := m.ReadSeq
 				after = &a
 			}
-			return h.memberMessages(ctx, c, &m, after, 0, in.Limit, in.Wait, in.For == "me")
+			return h.memberMessages(ctx, c, &m, after, 0, in.Limit, in.Wait, in.For == "me", false)
 		})
 	huma.Register(api, huma.Operation{OperationID: "agent-discussion-post", Method: http.MethodPost, Path: "/api/agent/discussions/{ref}/messages", Tags: tag,
 		Summary: "会话在讨论里发言：正文上限 2000 字（超出拒收，转成附件）；像密钥的内容拦下；这里对外可见"},

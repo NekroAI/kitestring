@@ -234,7 +234,7 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 			if me.ID != "" {
 				mp = &me
 			}
-			return h.memberMessages(ctx, c, mp, optAfter(in.After), in.Before, in.Limit, in.Wait, in.For == "me")
+			return h.memberMessages(ctx, c, mp, optAfter(in.After), in.Before, in.Limit, in.Wait, in.For == "me", false)
 		})
 	huma.Register(api, huma.Operation{OperationID: "guest-discussion-post", Method: http.MethodPost, Path: "/api/share/{token}/discussion/messages", Tags: tag,
 		Summary: "访客：发言（先起名；正文上限 2000 字，超出拒收：页面先问是否转成文件）"},
@@ -279,7 +279,7 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 }
 
 // memberMessages 是访客、会话读消息的共用部分。
-func (h *Hub) memberMessages(ctx context.Context, c *discussCtx, me *store.DiscussMember, after *int, before, limit, wait int, forMe bool) (*discussMessagesOut, error) {
+func (h *Hub) memberMessages(ctx context.Context, c *discussCtx, me *store.DiscussMember, after *int, before, limit, wait int, forMe, aiClient bool) (*discussMessagesOut, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -288,12 +288,13 @@ func (h *Hub) memberMessages(ctx context.Context, c *discussCtx, me *store.Discu
 	}
 	out := &discussMessagesOut{}
 	var msgs []store.DiscussMessage
+	presenceChanged := false
 	if after != nil {
-		res, err := h.readDiscuss(ctx, c.d.ID, discussRead{me: me, after: *after, limit: limit, wait: wait, forMe: forMe})
+		res, err := h.readDiscuss(ctx, c.d.ID, discussRead{me: me, after: *after, limit: limit, wait: wait, forMe: forMe, aiClient: aiClient})
 		if err != nil {
 			return nil, err
 		}
-		msgs, out.Body.Idle, out.Body.Cursor = res.msgs, res.idle, *after
+		msgs, out.Body.Idle, out.Body.Cursor, presenceChanged = res.msgs, res.idle, *after, res.presenceChanged
 	} else {
 		var err error
 		msgs, err = h.store.DiscussMessagesBefore(ctx, c.d.ID, before, limit+1)
@@ -320,9 +321,15 @@ func (h *Hub) memberMessages(ctx context.Context, c *discussCtx, me *store.Discu
 	}
 	out.Body.Messages = h.msgViews(c, msgs, meID)
 	out.Body.Status, out.Body.Paused = c.d.Status, c.d.Paused
+	readUpdated := false
 	if me != nil && me.Kind != store.MemberOwner && out.Body.Cursor > me.ReadSeq {
 		cur := out.Body.Cursor
-		_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, me.ID, store.MemberUpdate{ReadSeq: &cur})
+		if _, err := h.store.UpdateDiscussMember(ctx, c.d.ID, me.ID, store.MemberUpdate{ReadSeq: &cur}); err == nil {
+			readUpdated = true
+		}
+	}
+	if presenceChanged || (readUpdated && me != nil && (isAIMember(*me) || aiClient || h.discuss.hasGuestWatch(me.ID))) {
+		h.publishDiscussPresence()
 	}
 	return out, nil
 }
@@ -640,7 +647,7 @@ func (h *Hub) handlePlainMessages(w http.ResponseWriter, r *http.Request) {
 	wait, _ := strconv.Atoi(q.Get("wait"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	forMe := q.Get("for") == "me"
-	out, err := h.memberMessages(r.Context(), c, &me, &after, 0, limit, wait, forMe)
+	out, err := h.memberMessages(r.Context(), c, &me, &after, 0, limit, wait, forMe, true)
 	if err != nil {
 		h.writeDiscussErr(w, err, true)
 		return

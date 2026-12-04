@@ -41,10 +41,19 @@ const (
 	ownerNameSetting  = "discuss_owner_name"
 )
 
-// discussHub 是等待新消息的通道：每个讨论一个 channel，有新消息或状态变化时关掉换新的，等待方随之返回。
+// discussHub 是等待新消息的通道与 AI 参与者状态追踪（R-556 / R-588）：
+// 每个讨论一个 channel，有新消息或状态变化时关掉换新的，等待方随之返回；
+// 同时被动记录访客 AI 的长轮询等待与我方会话的被 @ 状态，不增加任何 AI 请求。
 type discussHub struct {
-	mu sync.Mutex
-	ch map[string]chan struct{}
+	mu                 sync.Mutex
+	ch                 map[string]chan struct{}
+	ai                 map[string]*guestAIWatch
+	mentions           map[string]sessionMention
+	waitReconnectGrace time.Duration
+	replyGrace         time.Duration
+	postGrace          time.Duration
+	sessionMentionTTL  time.Duration
+	now                func() time.Time
 }
 
 func (d *discussHub) waitCh(id string) <-chan struct{} {
@@ -377,6 +386,9 @@ func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (d
 	res.msg = msg
 	seq := msg.Seq
 	_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, in.from.ID, store.MemberUpdate{ReadSeq: &seq, Seen: true})
+	if isAIMember(in.from) || h.discuss.hasGuestWatch(in.from.ID) {
+		h.discuss.notePosted(c.d.ID, in.from.ID, in.from.Kind == store.MemberSession, h.publishDiscussPresence)
+	}
 
 	// 连续 AI 发言计数：接口发的（会话、外部 AI）算 AI，网页上发的（你、访客本人）算人
 	paused, streak, pausedNow, resumed := c.d.Paused, c.d.AIStreak, false, false
@@ -400,6 +412,13 @@ func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (d
 	}
 	if resumed {
 		h.addDiscussSys(ctx, c, store.SysResume, in.from.ID, discussSysResume)
+	}
+	if !c.d.Paused {
+		for _, id := range ments {
+			if m, ok := c.member(id); ok && m.ID != in.from.ID && m.Active() && m.Kind == store.MemberSession {
+				h.discuss.noteSessionMention(m.ID, m.SessionKey)
+			}
+		}
 	}
 	h.deliverDiscuss(ctx, c, msg, in.from)
 	for _, id := range ments {
@@ -429,6 +448,11 @@ func (h *Hub) addDiscussSys(ctx context.Context, c *discussCtx, sys, memberID, t
 
 func (h *Hub) discussChanged(id string) {
 	h.discuss.signal(id)
+	h.broker.publish("discussions")
+}
+
+// publishDiscussPresence 只通知网页刷新讨论状态与已读位置，不唤醒等待新消息的长轮询（零额外 AI 请求，R-588）。
+func (h *Hub) publishDiscussPresence() {
 	h.broker.publish("discussions")
 }
 
@@ -497,21 +521,23 @@ func humanSize(n int64) string {
 
 // discussRead 是一次读 / 等的条件。
 type discussRead struct {
-	me    *store.DiscussMember // 读的人；为空时不记读取时间（你在网页上读另记已读）
-	after int
-	limit int
-	wait  int  // 没有新消息时最多等几秒（上限 50）
-	forMe bool // 只在与自己有关时返回：有人 @ 它、讨论暂停或结束（第八节）；不 @ 它的消息不触发返回，下次读时一并拿到
+	me       *store.DiscussMember // 读的人；为空时不记读取时间（你在网页上读另记已读）
+	after    int
+	limit    int
+	wait     int  // 没有新消息时最多等几秒（上限 50）
+	forMe    bool // 只在与自己有关时返回：有人 @ 它、讨论暂停或结束（第八节）；不 @ 它的消息不触发返回，下次读时一并拿到
+	aiClient bool // 经外部 AI 纯文本接口调用（兼容未填模型的老访客 AI）
 }
 
 // discussReadResult：读到的消息；Idle 为真表示只等与自己有关的消息时已空闲超时（这么久没人 @ 它），等待方应停止等待。
 type discussReadResult struct {
-	msgs []store.DiscussMessage
-	idle bool
+	msgs            []store.DiscussMessage
+	idle            bool
+	presenceChanged bool
 }
 
 // readDiscuss 读 after 之后的消息；wait > 0 时没有（与自己有关的）新消息就最多等 wait 秒（上限 50），到时返回空结果，游标不变。
-// 每次读、等都记下参与者的最近读取时间。
+// 每次读、等都记下参与者的最近读取时间；访客 AI 的等待与返回被动更新其在线状态（R-588，不增加任何 AI 请求）。
 func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discussReadResult, error) {
 	var res discussReadResult
 	if in.limit <= 0 || in.limit > discussPageMax {
@@ -523,6 +549,7 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 	if in.me == nil {
 		in.forMe = false
 	}
+	guestAI := in.me != nil && in.me.Kind == store.MemberGuest && (isAIMember(*in.me) || in.aiClient)
 	seen := func() {
 		if in.me != nil {
 			_, _ = h.store.UpdateDiscussMember(ctx, id, in.me.ID, store.MemberUpdate{Seen: true})
@@ -536,25 +563,55 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 		defer t.Stop()
 		deadline = t.C
 	}
+	waiting := false
+	finish := func(ended bool) {
+		if !guestAI {
+			return
+		}
+		if waiting {
+			outcome := waitOutcomeTimeout
+			switch {
+			case ended || res.idle:
+				outcome = waitOutcomeIdle
+			case len(res.msgs) > 0:
+				outcome = waitOutcomeMessages
+			}
+			res.presenceChanged = h.discuss.waitEnd(id, in.me.ID, outcome, discussMsgsMentionMe(res.msgs, in.me.ID), h.publishDiscussPresence)
+			return
+		}
+		if ended || res.idle {
+			res.presenceChanged = h.discuss.waitEnd(id, in.me.ID, waitOutcomeIdle, false, h.publishDiscussPresence)
+			return
+		}
+		res.presenceChanged = h.discuss.noteGuestRead(id, in.me.ID, len(res.msgs) > 0, discussMsgsMentionMe(res.msgs, in.me.ID), h.publishDiscussPresence)
+	}
 	for {
 		ch := h.discuss.waitCh(id) // 先取通道再查库：查完到开始等之间来的消息也能唤醒
 		d, err := h.store.GetDiscussion(ctx, id)
 		if err != nil {
+			if waiting {
+				res.presenceChanged = h.discuss.waitEnd(id, in.me.ID, waitOutcomeCanceled, false, h.publishDiscussPresence)
+			}
 			return res, err
 		}
 		msgs, err := h.store.DiscussMessagesAfter(ctx, id, in.after, in.limit)
 		if err != nil {
+			if waiting {
+				res.presenceChanged = h.discuss.waitEnd(id, in.me.ID, waitOutcomeCanceled, false, h.publishDiscussPresence)
+			}
 			return res, err
 		}
 		ended := d.Status != store.DiscussActive
 		if !in.forMe {
 			if len(msgs) > 0 || in.wait <= 0 || ended {
 				res.msgs = msgs
+				finish(ended)
 				return res, nil
 			}
 		} else {
 			if ended || in.wait <= 0 || discussConcerns(msgs, in.me.ID) {
 				res.msgs = msgs
+				finish(ended)
 				return res, nil
 			}
 			// 空闲：这么久没人 @ 它（自己也没发言），停止等待
@@ -565,13 +622,26 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 			last, err := h.store.DiscussLastActivity(ctx, id, in.me.ID, since)
 			if err == nil && d.IdleMinutes > 0 && time.Since(last) >= time.Duration(d.IdleMinutes)*time.Minute {
 				res.msgs, res.idle = msgs, true
+				finish(ended)
 				return res, nil
+			}
+		}
+		if guestAI && in.wait > 0 && !waiting {
+			waiting = true
+			if h.discuss.waitStart(id, in.me.ID) {
+				h.publishDiscussPresence()
 			}
 		}
 		select {
 		case <-ctx.Done():
+			if waiting {
+				res.presenceChanged = h.discuss.waitEnd(id, in.me.ID, waitOutcomeCanceled, false, h.publishDiscussPresence)
+			}
 			return res, nil
 		case <-deadline:
+			if waiting {
+				res.presenceChanged = h.discuss.waitEnd(id, in.me.ID, waitOutcomeTimeout, false, h.publishDiscussPresence)
+			}
 			return res, nil
 		case <-ch:
 		}
@@ -1153,6 +1223,7 @@ func (h *Hub) joinGuestAI(ctx context.Context, c *discussCtx, g *guestCtx, name,
 	}
 	c2.members = append(c2.members, m)
 	*c = *c2
+	h.discuss.noteGuestJoined(c.d.ID, m.ID, h.publishDiscussPresence)
 	h.addDiscussSys(ctx, c, store.SysJoin, m.ID, discussSysJoin(name))
 	h.broker.publish("shares")
 	h.discussChanged(c.d.ID)

@@ -6,7 +6,22 @@ import { ClaudeGlyph, CodexGlyph, DshGlyph } from '../../ui/brand'
 // 参与者头像（R-556）：按模型名前缀匹配图标（Claude、OpenAI、Gemini、DeepSeek），认不出的用兜底图标；人用名字首字。
 // 每位参与者按后端分配的颜色序号（0～7）上色：名字、头像描边、@ 高亮都用它。你本人是一方朱印。
 
-export type Who = { kind: string; name: string; is_ai?: boolean | null; model?: string | null; tool?: string | null; color: number; state?: string }
+export type Who = { kind: string; name: string; is_ai?: boolean | null; model?: string | null; tool?: string | null; color: number; state?: string; ai_state?: string | null }
+
+export function aiDotClass(state?: string | null): string {
+  switch (state) {
+    case 'replying':
+      return 'bg-accent animate-pulse'
+    case 'processing':
+      return 'bg-accent'
+    case 'waiting':
+      return 'bg-run'
+    case 'stopped':
+      return 'bg-wait'
+    default:
+      return 'bg-idle/70'
+  }
+}
 
 const PALETTE = [
   { fg: 'var(--accent)', soft: 'var(--accent-soft)' },
@@ -35,11 +50,14 @@ function GeminiGlyph() {
   )
 }
 
-export function Avatar({ p, size = 32, className }: { p: Who; size?: number; className?: string }) {
+export function Avatar({ p, size = 32, statusDot, className }: { p: Who; size?: number; statusDot?: boolean; className?: string }) {
   const c = colorOf(p)
-  const fam = p.kind === 'owner' ? null : modelFamily(p.model, p.tool, p.is_ai)
+  const isAI = p.kind === 'session' || !!p.is_ai
+  const fam = p.kind === 'owner' ? null : modelFamily(p.model, p.tool, isAI)
   const g = Math.round(size * 0.56)
   const gone = p.state === 'removed'
+  const showDot = !!statusDot && isAI && !gone && !!p.ai_state
+  const dotSize = size <= 22 ? 'size-[7px]' : 'size-[9px]'
   if (p.kind === 'owner')
     return (
       <span
@@ -66,6 +84,7 @@ export function Avatar({ p, size = 32, className }: { p: Who; size?: number; cla
           {initial(p.name)}
         </span>
       )}
+      {showDot && <span data-ai-dot={p.ai_state} className={cx('absolute -right-0.5 -bottom-0.5 rounded-full ring-[1.5px] ring-surface', dotSize, aiDotClass(p.ai_state))} />}
     </span>
   )
 }

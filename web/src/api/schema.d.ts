@@ -6922,6 +6922,11 @@ export interface components {
         };
         DiscussMemberView: {
             /**
+             * @description AI 参与者实时状态：waiting 等待中 / replying 正在回复 / processing 正在处理 / stopped 已停止等待 / offline 离线；人类参与者为空
+             * @enum {string}
+             */
+            ai_state?: "" | "waiting" | "replying" | "processing" | "stopped" | "offline";
+            /**
              * Format: int64
              * @description 颜色序号（0～7）
              */
@@ -6956,6 +6961,11 @@ export interface components {
             owner_name?: string;
             /** @description 访客 AI 归属的本人参与者 ID（列表里挂在本人下方） */
             parent_id?: string;
+            /**
+             * Format: int64
+             * @description AI 参与者已读到的消息序号（人类参与者不返回）
+             */
+            read_seq?: number;
             /**
              * @description 会话身份
              * @enum {string}

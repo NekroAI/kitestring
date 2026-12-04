@@ -1,20 +1,20 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AtSign, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, ShieldAlert, X } from 'lucide-react'
+import { AtSign, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
 import type { Member, Msg } from '../../api/discuss'
 import { t } from '../../i18n'
-import { applyMention, charCount, clock, dayKey, dayLabel, filterMentions, longSummary, MSG_MAX, mentionQuery, offlineMentions, overLimit, sameRun, segments, unreadAfter } from '../../lib/discuss'
+import { aiActivitySummary, aiReadMarks, applyMention, charCount, clock, dayKey, dayLabel, filterMentions, longSummary, MSG_MAX, mentionQuery, offlineMentions, overLimit, sameRun, segments, unreadAfter } from '../../lib/discuss'
 import { fmtSize, isImage } from '../../lib/files'
 import { cx } from '../../lib/util'
 import { Button, Kbd, Tip } from '../../ui/base'
 import { Modal } from '../../ui/overlay'
 import { roleName } from '../../i18n/roles'
 import { useDraft } from '../draft'
-import { Avatar, colorOf } from './avatar'
+import { Avatar, aiDotClass, colorOf } from './avatar'
 
-// 讨论界面（R-556）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」、访客消息要不要标外部数据。
-// 形式参照聊天软件：别人的消息在左（头像、名字、身份），自己的在右；同一个人 5 分钟内连发的并成一组。
+// 讨论界面（R-556 / R-588）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」。
+// 形式参照聊天软件：别人的消息在左（头像、名字、身份），自己的在右；同一个人 5 分钟内连发的并成一组；消息下方显示已读到这里的 AI 头像。
 
 const D = t.discuss
 export type FileRef = { id: string; name: string; mime: string; size: number }
@@ -131,14 +131,13 @@ function PauseLine({ text, viewer, live, onResume }: { text: string; viewer: Vie
   )
 }
 
-type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; members: Member[]; compact: boolean; href: (id: string, download?: boolean) => string }
+type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; members: Member[]; readBy: Map<number, Member[]>; compact: boolean; href: (id: string, download?: boolean) => string }
 
-// Group：同一个人连续发的几条，头像和名字只画一次
-function Group({ items, who, me, viewer, members, compact, href }: GroupProps) {
+// Group：同一个人连续发的几条，头像和名字只画一次；每条下方画已读到这里的 AI 头像（只显示 AI，R-588）
+function Group({ items, who, me, viewer, members, readBy, compact, href }: GroupProps) {
   const first = items[0]
   const p: Member = who ?? { id: first.member_id ?? '', kind: (first.from_kind || 'guest') as Member['kind'], is_ai: first.from_is_ai, name: first.from_name || D.removedMember, label: first.from_label ?? '', color: 0, online: false, state: 'removed' }
   const mine = p.id === me
-  const ext = first.external && viewer === 'owner'
   const c = colorOf(p)
   const tag = tagOf(p, viewer)
   return (
@@ -153,32 +152,41 @@ function Group({ items, who, me, viewer, members, compact, href }: GroupProps) {
             {tag && <span className="rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{tag}</span>}
           </div>
         )}
-        {items.map((m) => (
-          <div
-            key={m.seq}
-            data-seq={m.seq}
-            className={cx(
-              'relative max-w-full rounded-[14px] px-3.5 py-2 text-[14px] leading-[1.65] break-words whitespace-pre-wrap text-fg',
-              mine ? 'rounded-tr-[5px] bg-accent-soft' : 'rounded-tl-[5px] border bg-surface shadow-[0_1px_1px_rgb(70_50_18/0.04)]',
-              !mine && (ext ? 'border-dashed border-line-strong' : 'border-line'),
-              m.to_me && !mine && 'ring-1 ring-seal/35',
-            )}
-          >
-            {m.text && <Body text={m.text} members={members} me={me} />}
-            {m.files.map((f) => (
-              <FileCard key={f.id} f={f} href={href} />
-            ))}
-            <span className="float-right mt-1.5 ml-3 translate-y-0.5 text-[11px] text-fg-3 tabular">{clock(m.created_at)}</span>
-          </div>
-        ))}
-        {ext && (
-          <Tip content={D.externalTip}>
-            <span data-external="" className="flex items-center gap-1 px-1 text-[11.5px] text-fg-3">
-              <ShieldAlert className="size-3.5" />
-              {D.external}
-            </span>
-          </Tip>
-        )}
+        {items.map((m) => {
+          const readers = readBy.get(m.seq)
+          return (
+            <Fragment key={m.seq}>
+              <div
+                data-seq={m.seq}
+                className={cx(
+                  'relative max-w-full rounded-[14px] px-3.5 py-2 text-[14px] leading-[1.65] break-words whitespace-pre-wrap text-fg',
+                  mine ? 'rounded-tr-[5px] bg-accent-soft' : 'rounded-tl-[5px] border border-line bg-surface shadow-[0_1px_1px_rgb(70_50_18/0.04)]',
+                  m.to_me && !mine && 'ring-1 ring-seal/35',
+                )}
+              >
+                {m.text && <Body text={m.text} members={members} me={me} />}
+                {m.files.map((f) => (
+                  <FileCard key={f.id} f={f} href={href} />
+                ))}
+                <span className="float-right mt-1.5 ml-3 translate-y-0.5 text-[11px] text-fg-3 tabular">{clock(m.created_at)}</span>
+              </div>
+              {readers && readers.length > 0 && (
+                <div data-read-marks={m.seq} className={cx('flex items-center gap-1 px-1', mine ? 'justify-end' : 'justify-start')}>
+                  <Tip content={D.readByTip(readers.map((r) => `@${nameOf(r)}`).join('、'))}>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-fg-3">
+                      <span className="flex -space-x-1">
+                        {readers.slice(0, 5).map((r) => (
+                          <Avatar key={r.id} p={r} size={16} className="ring-1 ring-bg" />
+                        ))}
+                      </span>
+                      {readers.length > 5 && <span className="tabular">+{readers.length - 5}</span>}
+                    </span>
+                  </Tip>
+                </div>
+              )}
+            </Fragment>
+          )
+        })}
       </div>
     </div>
   )
@@ -204,6 +212,7 @@ export type StreamProps = {
 export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, hasMore, onOlder, onResume, href, compact, ready, onBottom }: StreamProps) {
   const ref = useRef<HTMLDivElement>(null)
   const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
+  const readBy = useMemo(() => aiReadMarks(msgs, members), [msgs, members])
   const lastPause = useMemo(() => [...msgs].reverse().find((m) => m.sys === 'pause')?.seq ?? 0, [msgs])
   const now = Date.now()
 
@@ -244,7 +253,7 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
   const out: ReactNode[] = []
   let run: Msg[] = []
   const flush = () => {
-    if (run.length) out.push(<Group key={run[0].seq} items={run} who={byId.get(run[0].member_id ?? '')} me={me} viewer={viewer} members={members} compact={!!compact} href={href} />)
+    if (run.length) out.push(<Group key={run[0].seq} items={run} who={byId.get(run[0].member_id ?? '')} me={me} viewer={viewer} members={members} readBy={readBy} compact={!!compact} href={href} />)
     run = []
   }
   let day = ''
@@ -316,6 +325,29 @@ export type ComposerProps = {
 }
 
 const coarse = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+
+export function AIActivityBar({ members, active = true, compact, className }: { members: Member[]; active?: boolean; compact?: boolean; className?: string }) {
+  const activity = useMemo(() => aiActivitySummary(members), [members])
+  if (!active) return null
+  const activeAIs = activity.replying.length ? activity.replying : activity.processing
+  const activeText = activity.replying.length
+    ? D.aiReplyingLine(activity.replying.map(nameOf).join('、'))
+    : activity.processing.length
+      ? D.aiProcessingLine(activity.processing.map(nameOf).join('、'))
+      : ''
+  if (!activeText) return null
+  return (
+    <div data-ai-activity="" className={cx('flex items-center gap-2 text-[12px] text-fg-2', compact ? 'px-1' : 'px-1', className)}>
+      <span className="flex shrink-0 -space-x-1">
+        {activeAIs.slice(0, 3).map((m) => (
+          <Avatar key={m.id} p={m} size={16} className="ring-1 ring-surface" />
+        ))}
+      </span>
+      <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', aiDotClass(activity.replying.length ? 'replying' : 'processing'))} />
+      <span className="min-w-0 truncate">{activeText}</span>
+    </div>
+  )
+}
 
 export function Composer({ draftKey, members, me, viewer, disabled, compact, upload, send }: ComposerProps) {
   const draft = useDraft<{ text: string; files: FileRef[] }>(draftKey, { text: '', files: [] })
@@ -447,6 +479,7 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
 
   return (
     <div data-composer="" className={cx('relative shrink-0 border-t border-line bg-surface pt-2.5 pb-[max(0.75rem,var(--safe-b))]', compact ? 'px-3' : 'px-5')}>
+      <AIActivityBar members={members} active={!disabled} compact={compact} className="mb-1.5" />
       {showPop && (
         <div data-mention-pop="" className={cx('absolute bottom-[calc(100%-6px)] z-10 w-[300px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-line bg-surface shadow-pop', compact ? 'left-3' : 'left-5')}>
           <div className="max-h-[280px] overflow-y-auto py-1" role="listbox">
