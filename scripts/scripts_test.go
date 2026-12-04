@@ -2,6 +2,14 @@
 package scripts
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -249,4 +257,232 @@ func TestDeployDaemonReload(t *testing.T) {
 	if strings.Count(string(src), `kickstart -k "$LAUNCHD_PREFIX/$LAUNCHD_DAEMON"`) != 1 {
 		t.Fatal("daemon 的 kickstart -k 只应留在没有 plist 时的退路里")
 	}
+}
+
+// buildFakeRelease 造一个内存假发布源，供 install.sh 完整走通版本查询、下载、校验、安装与 PATH 配置。
+func buildFakeRelease(t *testing.T, tag string) *httptest.Server {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	ksScript := []byte("#!/bin/sh\necho \"ks " + tag + "\"\n")
+	if err := tw.WriteHeader(&tar.Header{Name: "ks", Mode: 0o755, Size: int64(len(ksScript))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(ksScript); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tarBytes := buf.Bytes()
+	sum := sha256.Sum256(tarBytes)
+	sumHex := hex.EncodeToString(sum[:])
+
+	v := strings.TrimPrefix(tag, "v")
+	var sums strings.Builder
+	archives := map[string][]byte{}
+	for _, osName := range []string{"darwin", "linux"} {
+		for _, arch := range []string{"arm64", "amd64"} {
+			name := fmt.Sprintf("kitestring-%s-%s-%s.tar.gz", v, osName, arch)
+			archives[name] = tarBytes
+			fmt.Fprintf(&sums, "%s  %s\n", sumHex, name)
+		}
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/NekroAI/kitestring/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/NekroAI/kitestring/releases/tag/"+tag, http.StatusFound)
+	})
+	mux.HandleFunc("/NekroAI/kitestring/releases/tag/"+tag, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/NekroAI/kitestring/releases/download/"+tag+"/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/NekroAI/kitestring/releases/download/"+tag+"/")
+		if name == "SHA256SUMS.txt" {
+			_, _ = w.Write([]byte(sums.String()))
+			return
+		}
+		if data, ok := archives[name]; ok {
+			_, _ = w.Write(data)
+			return
+		}
+		http.NotFound(w, r)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func runInstallSh(t *testing.T, extraEnv ...string) (string, int) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("install.sh 只在 macOS / Linux 上跑")
+	}
+	cmd := exec.Command("sh", "install.sh")
+	cmd.Env = append(os.Environ(), extraEnv...)
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return string(out), code
+}
+
+func makeFakeUnameDir(t *testing.T, sysname string) string {
+	t.Helper()
+	dir := t.TempDir()
+	realUname, err := exec.LookPath("uname")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"-s\" ]; then echo %s; else exec %s \"$@\"; fi\n", sysname, realUname)
+	if err := os.WriteFile(filepath.Join(dir, "uname"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// R-551：install.sh 自动把安装目录写入对应 shell 配置文件，去重、支持自定义目录、KS_NO_MODIFY_PATH=1 跳过。
+func TestInstallShModifyPath(t *testing.T) {
+	srv := buildFakeRelease(t, "v0.9.9")
+	baseEnv := func(home, shell string, extra ...string) []string {
+		env := []string{
+			"HOME=" + home,
+			"SHELL=" + shell,
+			"KS_RELEASE_BASE=" + srv.URL,
+			"KS_INSTALL_DIR=",
+			"KS_VERSION=",
+			"KS_NO_MODIFY_PATH=",
+		}
+		return append(env, extra...)
+	}
+
+	t.Run("zsh写入~/.zshrc且重复运行不重复写", func(t *testing.T) {
+		home := t.TempDir()
+		rc := filepath.Join(home, ".zshrc")
+		// 预先写一行没有末尾换行的内容，验证追加时不会拼坏原行
+		if err := os.WriteFile(rc, []byte("# existing"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, code := runInstallSh(t, baseEnv(home, "/bin/zsh")...)
+		if code != 0 {
+			t.Fatalf("install.sh 失败（%d）：%s", code, out)
+		}
+		if !strings.Contains(out, rc) {
+			t.Fatalf("输出应写明写入了哪个文件（%s）：%s", rc, out)
+		}
+		wantLine := `export PATH="$HOME/.local/bin:$PATH"`
+		got, err := os.ReadFile(rc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "# existing\n"+wantLine+"\n" {
+			t.Fatalf("~/.zshrc 内容不符：%q", string(got))
+		}
+		// 再次运行（PATH 里仍无新目录）：不重复写
+		out2, code2 := runInstallSh(t, baseEnv(home, "/bin/zsh")...)
+		if code2 != 0 {
+			t.Fatalf("重复运行失败（%d）：%s", code2, out2)
+		}
+		got2, _ := os.ReadFile(rc)
+		if strings.Count(string(got2), wantLine) != 1 {
+			t.Fatalf("重复运行写出了多行：%q", string(got2))
+		}
+	})
+
+	t.Run("bash在macOS写~/.bash_profile，Linux写~/.bashrc", func(t *testing.T) {
+		for _, tc := range []struct {
+			sysname string
+			rcName  string
+		}{
+			{"Darwin", ".bash_profile"},
+			{"Linux", ".bashrc"},
+		} {
+			home := t.TempDir()
+			fakeBin := makeFakeUnameDir(t, tc.sysname)
+			out, code := runInstallSh(t, baseEnv(home, "/bin/bash", "PATH="+fakeBin+":"+os.Getenv("PATH"))...)
+			if code != 0 {
+				t.Fatalf("%s 失败（%d）：%s", tc.sysname, code, out)
+			}
+			rc := filepath.Join(home, tc.rcName)
+			got, err := os.ReadFile(rc)
+			if err != nil {
+				t.Fatalf("%s 未写入 %s：%v（输出：%s）", tc.sysname, rc, err, out)
+			}
+			if !strings.Contains(string(got), `export PATH="$HOME/.local/bin:$PATH"`) {
+				t.Fatalf("%s 内容不符：%q", rc, string(got))
+			}
+		}
+	})
+
+	t.Run("fish写~/.config/fish/config.fish且支持自定义KS_INSTALL_DIR", func(t *testing.T) {
+		home := t.TempDir()
+		customDir := filepath.Join(t.TempDir(), "custom-bin")
+		out, code := runInstallSh(t, baseEnv(home, "/opt/homebrew/bin/fish", "KS_INSTALL_DIR="+customDir)...)
+		if code != 0 {
+			t.Fatalf("fish 失败（%d）：%s", code, out)
+		}
+		rc := filepath.Join(home, ".config", "fish", "config.fish")
+		wantLine := fmt.Sprintf(`set -gx PATH "%s" $PATH`, customDir)
+		got, err := os.ReadFile(rc)
+		if err != nil {
+			t.Fatalf("未创建 %s：%v", rc, err)
+		}
+		if strings.TrimSpace(string(got)) != wantLine {
+			t.Fatalf("fish 配置不符：got %q, want %q", string(got), wantLine)
+		}
+		if !strings.Contains(out, rc) {
+			t.Fatalf("输出应包含 %s：%s", rc, out)
+		}
+	})
+
+	t.Run("其他shell写~/.profile，自定义KS_INSTALL_DIR写该目录", func(t *testing.T) {
+		home := t.TempDir()
+		customDir := filepath.Join(t.TempDir(), "ks-bin")
+		out, code := runInstallSh(t, baseEnv(home, "/bin/dash", "KS_INSTALL_DIR="+customDir)...)
+		if code != 0 {
+			t.Fatalf("dash 失败（%d）：%s", code, out)
+		}
+		rc := filepath.Join(home, ".profile")
+		wantLine := fmt.Sprintf(`export PATH="%s:$PATH"`, customDir)
+		got, err := os.ReadFile(rc)
+		if err != nil {
+			t.Fatalf("未写入 %s：%v", rc, err)
+		}
+		if strings.TrimSpace(string(got)) != wantLine {
+			t.Fatalf("~/.profile 内容不符：got %q, want %q", string(got), wantLine)
+		}
+	})
+
+	t.Run("KS_NO_MODIFY_PATH=1不改配置文件", func(t *testing.T) {
+		home := t.TempDir()
+		out, code := runInstallSh(t, baseEnv(home, "/bin/zsh", "KS_NO_MODIFY_PATH=1")...)
+		if code != 0 {
+			t.Fatalf("KS_NO_MODIFY_PATH=1 失败（%d）：%s", code, out)
+		}
+		if _, err := os.Stat(filepath.Join(home, ".zshrc")); err == nil {
+			t.Fatalf("KS_NO_MODIFY_PATH=1 不应创建 ~/.zshrc（输出：%s）", out)
+		}
+		if !strings.Contains(out, "KS_NO_MODIFY_PATH") {
+			t.Fatalf("输出应提示已跳过修改 PATH：%s", out)
+		}
+	})
+
+	t.Run("安装目录已在PATH时不改配置文件", func(t *testing.T) {
+		home := t.TempDir()
+		binDir := filepath.Join(home, ".local", "bin")
+		out, code := runInstallSh(t, baseEnv(home, "/bin/zsh", "PATH="+binDir+":"+os.Getenv("PATH"))...)
+		if code != 0 {
+			t.Fatalf("已在 PATH 场景失败（%d）：%s", code, out)
+		}
+		if _, err := os.Stat(filepath.Join(home, ".zshrc")); err == nil {
+			t.Fatalf("目录已在 PATH 时不应创建 ~/.zshrc（输出：%s）", out)
+		}
+	})
 }

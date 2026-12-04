@@ -109,7 +109,7 @@
 **1. 安装 `ks`**：Hub 和每台写代码的设备都装（macOS 或 Linux）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Windows 在 PowerShell 里运行 `irm https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.ps1 | iex`，只有一台 Windows 电脑时 Hub 和 daemon 装在一起，见[安装说明 · Windows](docs/install.zh-CN.md#windows)。

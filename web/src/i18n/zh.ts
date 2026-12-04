@@ -3151,7 +3151,7 @@ export const zh = {
         linux: 'Linux',
         windows: 'Windows',
         install: '安装 ks',
-        installNote: '安装到 ~/.local/bin。后两行将其加入 PATH，之后打开的终端也能使用。',
+        installNote: '安装到 ~/.local/bin 并自动加入 PATH，当前和之后打开的终端都能使用。',
         installNoteWin: '在 PowerShell 中执行。安装到 ~\\.local\\bin 并加入 PATH，之后打开的终端也能使用。',
         installNoCurl: '没有 curl 时先安装，如 sudo apt update && sudo apt install -y curl。',
         login: '登录到 Hub',

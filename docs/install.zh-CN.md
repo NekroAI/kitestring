@@ -7,10 +7,10 @@ Kitestring 是一个二进制 `ks`，支持 macOS、Linux 与 Windows（arm64 / 
 ## 1. 安装 `ks`
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
-脚本按系统和架构下载对应版本，用 `SHA256SUMS.txt` 校验后装到 `~/.local/bin/ks`。`KS_VERSION=v0.1.0` 可固定版本，`KS_INSTALL_DIR` 可改安装目录。之后升级用 `ks update`（见[升级](#升级)）。
+脚本按系统和架构下载对应版本，用 `SHA256SUMS.txt` 校验后装到 `~/.local/bin/ks`，并在安装目录不在 `PATH` 中时自动写入当前 shell 配置文件（`~/.zshrc`、`~/.bash_profile` / `~/.bashrc`、`~/.config/fish/config.fish` 或 `~/.profile`）。`KS_VERSION=v0.1.0` 可固定版本，`KS_INSTALL_DIR` 可改安装目录，`KS_NO_MODIFY_PATH=1` 可跳过修改配置文件。之后升级用 `ks update`（见[升级](#升级)）。
 
 想手动安装：从 [Releases](https://github.com/NekroAI/kitestring/releases/latest) 下载 `kitestring-<版本>-<darwin|linux>-<arm64|amd64>.tar.gz`，对照 `SHA256SUMS.txt` 校验，把 `ks` 放到固定位置——`ks install` 会把它的绝对路径写进 agent 配置，之后不要再移动。
 
@@ -80,12 +80,10 @@ scripts/migrate-storage.sh delete-old ~/.kitestring/backups /Volumes/DataSSD/kit
 
 在网页「设置 → 设备」点「接入设备」，起个名字。弹出的接入指引按平台和你用的工具给出完整命令，照着执行就能连上；令牌只在这时显示一次。还没连上的设备，列表里显示「已创建，等它连上」，点「接入指引」可以再打开（不再显示令牌）。下面是同样的步骤。
 
-**1. 安装 `ks`**，并把 `~/.local/bin` 加进 PATH（macOS 写 `~/.zshrc`，Linux 写 `~/.bashrc`）：
+**1. 安装 `ks`**（安装到 `~/.local/bin` 并自动写入 shell 配置，末尾的 `export` 让当前终端立即可用）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 最小化的 Linux 可能没有 curl，先装上（如 `sudo apt update && sudo apt install -y curl`）。

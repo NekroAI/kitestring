@@ -109,7 +109,7 @@ A small daemon on each machine listens to your agents through their official hoo
 **1. Install `ks`** on every machine — the Hub and each machine you code on (macOS or Linux):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 On Windows, run `irm https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.ps1 | iex` in PowerShell; with a single Windows computer, run the Hub and the daemon on it together — see [Install · Windows](docs/install.md#windows).

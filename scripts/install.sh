@@ -1,12 +1,19 @@
 #!/bin/sh
-# 从 GitHub Release 安装 ks：判断系统与架构、下载、校验 SHA256、装到固定目录。
-# 用法：curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh
-# 环境变量：KS_VERSION（如 v0.1.0，默认最新版）、KS_INSTALL_DIR（默认 ~/.local/bin）。
+# 从 GitHub Release 安装 ks：判断系统与架构、下载、校验 SHA256、装到固定目录并按当前 shell 加入 PATH。
+# 用法：curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+# 环境变量：KS_VERSION（如 v0.1.0，默认最新版）、KS_INSTALL_DIR（默认 ~/.local/bin）、
+# KS_NO_MODIFY_PATH=1（跳过修改 shell 配置文件）、KS_RELEASE_BASE（下载源，默认 https://github.com，试跑 / 镜像用）。
 # 重跑即升级；ks install 写入的配置引用的是安装目录里的绝对路径，升级后重启常驻服务即可。
 set -eu
 
 REPO="NekroAI/kitestring"
+RELEASE_BASE="${KS_RELEASE_BASE:-https://github.com}"
+RELEASE_BASE="${RELEASE_BASE%/}"
 DIR="${KS_INSTALL_DIR:-$HOME/.local/bin}"
+case "$DIR" in
+  /) ;;
+  */) DIR="${DIR%/}" ;;
+esac
 
 fail() { echo "ks install: $*" >&2; exit 1; }
 
@@ -33,7 +40,7 @@ fi
 # 最新版从 releases/latest 的跳转地址里取，不走 API，避免匿名请求被限流。
 tag="${KS_VERSION:-}"
 if [ -z "$tag" ]; then
-  url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") ||
+  url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$RELEASE_BASE/$REPO/releases/latest") ||
     fail "查询最新版本失败"
   tag="${url##*/}"
   case "$tag" in v*) ;; *) fail "还没有发布版本（${url}）" ;; esac
@@ -41,7 +48,7 @@ fi
 v="${tag#v}"
 
 name="kitestring-$v-$os-$arch.tar.gz"
-base="https://github.com/$REPO/releases/download/$tag"
+base="$RELEASE_BASE/$REPO/releases/download/$tag"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -68,10 +75,71 @@ if [ -f "$tmp/ks-launcher" ]; then
 fi
 
 echo "✓ 已安装 $("$DIR/ks" version) → $DIR/ks"
-case ":$PATH:" in
-  *":$DIR:"*) ;;
-  *) echo "  $DIR 不在 PATH 中，请把它加入 shell 配置，例如：export PATH=\"$DIR:\$PATH\"" ;;
-esac
+configure_path() {
+  case ":$PATH:" in
+    *":$DIR:"*|*":$DIR/:"*) return 0 ;;
+  esac
+
+  shell_name="${SHELL:-}"
+  shell_name="${shell_name##*/}"
+  if [ "$DIR" = "$HOME/.local/bin" ]; then
+    path_dir="\$HOME/.local/bin"
+  else
+    path_dir="$DIR"
+  fi
+
+  case "$shell_name" in
+    zsh)
+      rc="$HOME/.zshrc"
+      line="export PATH=\"$path_dir:\$PATH\""
+      alt_line="export PATH=\"$DIR:\$PATH\""
+      ;;
+    bash)
+      if [ "$os" = darwin ]; then
+        rc="$HOME/.bash_profile"
+      else
+        rc="$HOME/.bashrc"
+      fi
+      line="export PATH=\"$path_dir:\$PATH\""
+      alt_line="export PATH=\"$DIR:\$PATH\""
+      ;;
+    fish)
+      rc="$HOME/.config/fish/config.fish"
+      line="set -gx PATH \"$path_dir\" \$PATH"
+      alt_line="set -gx PATH \"$DIR\" \$PATH"
+      ;;
+    *)
+      rc="$HOME/.profile"
+      line="export PATH=\"$path_dir:\$PATH\""
+      alt_line="export PATH=\"$DIR:\$PATH\""
+      ;;
+  esac
+
+  case "${KS_NO_MODIFY_PATH:-}" in
+    1|true|TRUE|yes|YES)
+      echo "  ${DIR} 不在 PATH 中（已设置 KS_NO_MODIFY_PATH，未修改 ${rc}）；如需手动加入：${line}"
+      return 0
+      ;;
+  esac
+
+  if [ -f "$rc" ] && { grep -Fxq -- "$line" "$rc" || grep -Fxq -- "$alt_line" "$rc"; }; then
+    echo "  PATH 配置已存在于 ${rc}"
+    return 0
+  fi
+
+  if mkdir -p "$(dirname "$rc")" && {
+    if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc")" ]; then
+      printf '\n' >> "$rc"
+    fi
+    printf '%s\n' "$line" >> "$rc"
+  }; then
+    echo "  已将 ${DIR} 加入 PATH（写入 ${rc}）"
+  else
+    echo "  未能写入 ${rc}，请手动加入 PATH：${line}" >&2
+  fi
+}
+
+configure_path
 cat <<EOF
 
 接下来（网页「设置 → 设备 → 接入设备」弹出的指引里有按平台写好的完整命令）：

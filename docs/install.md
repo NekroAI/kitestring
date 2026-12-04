@@ -7,10 +7,10 @@ Kitestring is a single binary, `ks`, for macOS, Linux and Windows (arm64 and x64
 ## 1. Install `ks`
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
-The script picks the right build for your system, verifies it against `SHA256SUMS.txt` and installs it to `~/.local/bin/ks`. Set `KS_VERSION=v0.1.0` to pin a version or `KS_INSTALL_DIR` to change the directory. To update later, use `ks update` (see [Updating](#updating)).
+The script picks the right build for your system, verifies it against `SHA256SUMS.txt`, installs it to `~/.local/bin/ks`, and adds the install directory to your shell profile (`~/.zshrc`, `~/.bash_profile` / `~/.bashrc`, `~/.config/fish/config.fish` or `~/.profile`) if it is not already on `PATH`. Set `KS_VERSION=v0.1.0` to pin a version, `KS_INSTALL_DIR` to change the directory, or `KS_NO_MODIFY_PATH=1` to skip editing shell profiles. To update later, use `ks update` (see [Updating](#updating)).
 
 Prefer to do it by hand? Download `kitestring-<version>-<darwin|linux>-<arm64|amd64>.tar.gz` below, check it against `SHA256SUMS.txt`, and put `ks` somewhere stable — `ks install` writes the binary's absolute path into your agent configuration, so don't move it afterwards.
 
@@ -80,12 +80,10 @@ scripts/migrate-storage.sh delete-old ~/.kitestring/backups /Volumes/DataSSD/kit
 
 In the web UI, open **Settings → Devices** and click **Add device**. The setup guide that opens gives the full commands for your platform and tools; the token is shown only this once. A device that has never connected is listed as waiting to connect, with a button that reopens the guide (without the token). The same steps:
 
-**1. Install `ks`** and put `~/.local/bin` on your PATH (`~/.zshrc` on macOS, `~/.bashrc` on Linux):
+**1. Install `ks`** (installs to `~/.local/bin` and adds it to your shell profile automatically; the trailing `export` makes `ks` available in the current terminal right away):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Minimal Linux installs may lack curl; install it first (e.g. `sudo apt update && sudo apt install -y curl`).

@@ -2,11 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultPlatform, dshCmd, installCmd, isLoopback, loginCmd, toolsCmd, TOKEN_PLACEHOLDER } from './deviceGuide.ts'
 
-test('安装命令按平台写对 shell 配置文件，并在当前终端加上 PATH', () => {
-  assert.match(installCmd('mac'), /install\.sh \| sh\n/)
-  assert.match(installCmd('mac'), />> ~\/\.zshrc/)
-  assert.match(installCmd('linux'), />> ~\/\.bashrc/)
-  assert.match(installCmd('linux'), /\nexport PATH="\$HOME\/\.local\/bin:\$PATH"$/)
+test('macOS 与 Linux 安装命令为单行，装完后当前终端立即可用 ks', () => {
+  const want = 'curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"'
+  assert.equal(installCmd('mac'), want)
+  assert.equal(installCmd('linux'), want)
+  assert.equal(installCmd('mac').includes('\n'), false)
+  assert.equal(installCmd('linux').includes('\n'), false)
 })
 
 test('登录命令带完整令牌；重开指引没有令牌时写占位', () => {

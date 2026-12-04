@@ -9,12 +9,12 @@ export const INSTALL_PS_URL = 'https://raw.githubusercontent.com/NekroAI/kitestr
 export const DOCS_URL = 'https://github.com/NekroAI/kitestring/blob/main/docs/install.zh-CN.md#3-每台开发设备'
 export const DSH_VERSION = '0.2.1-rc.4'
 
-// 安装 ks：install.sh 装到 ~/.local/bin，不改 shell 配置，所以这里把 PATH 一并写进去。
+// 安装 ks：install.sh 装到 ~/.local/bin 并自动写入对应 shell 配置（zsh / bash / fish / profile）；
+// curl | sh 在子进程里执行，改不了当前终端的 PATH，所以末尾串上 export 让当前终端立即可用。
 // Windows 在 PowerShell 里运行 install.ps1：装到 ~\.local\bin，自己写进用户的 PATH 和当前窗口的 $env:Path。
 export function installCmd(p: Platform): string {
   if (p === 'windows') return `irm ${INSTALL_PS_URL} | iex`
-  const rc = p === 'mac' ? '~/.zshrc' : '~/.bashrc'
-  return [`curl -fsSL ${INSTALL_URL} | sh`, `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ${rc}`, 'export PATH="$HOME/.local/bin:$PATH"'].join('\n')
+  return `curl -fsSL ${INSTALL_URL} | sh && export PATH="$HOME/.local/bin:$PATH"`
 }
 
 // 令牌只在创建时显示一次；重开指引时没有令牌，写占位。
