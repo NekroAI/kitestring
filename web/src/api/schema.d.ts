@@ -6006,6 +6006,8 @@ export interface components {
             tool_key?: string;
         };
         Device: {
+            /** @description 设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略 */
+            accel?: components["schemas"]["DeviceAccel"];
             /** Format: date-time */
             created_at: string;
             hostname: string;
@@ -6017,6 +6019,13 @@ export interface components {
             platform: string;
             revoked: boolean;
             version: string;
+        };
+        DeviceAccel: {
+            last_error?: string;
+            /** Format: date-time */
+            retry_at?: string;
+            /** @enum {string} */
+            state: "on" | "down" | "off" | "unknown";
         };
         DeviceCreatedBody: {
             device: components["schemas"]["Device"];

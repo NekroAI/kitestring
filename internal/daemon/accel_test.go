@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -278,6 +279,93 @@ func TestAccelRetry(t *testing.T) {
 		r, dn := accelRetry(c.method, c.code)
 		if r != c.retry || dn != c.down {
 			t.Errorf("%s %d → retry=%v down=%v", c.method, c.code, r, dn)
+		}
+	}
+}
+
+// 加速地址状态变化上报（R-554）：report / onChange 覆盖 off → unknown → on → down → on → off，
+// watchAccel 在连着 Hub 时收到配置后主动探测并上报，调用方取消 context 不误判 down。
+func TestAccelReportAndWatch(t *testing.T) {
+	main, acc := newFakeHub(t, "main"), newFakeHub(t, "accel")
+	d, clk := accelTestDaemon(t, main)
+
+	var seen []protocol.DeviceAccel
+	var mu sync.Mutex
+	d.accel.onChange = func(st protocol.DeviceAccel) {
+		mu.Lock()
+		seen = append(seen, st)
+		mu.Unlock()
+	}
+	if r := d.accel.report(); r.State != "off" {
+		t.Fatalf("初始 report 应为 off：%+v", r)
+	}
+	// setBase → unknown
+	sendAccelConfig(d, acc.srv.URL)
+	if r := d.accel.report(); r.State != "unknown" {
+		t.Fatalf("下发地址后应为 unknown：%+v", r)
+	}
+	// 已取消的 ctx 调 pick 不应误记 down
+	cctx, ccancel := context.WithCancel(context.Background())
+	ccancel()
+	if got := d.accel.pick(cctx); got != "" {
+		t.Fatalf("已取消 ctx 应返回空：%q", got)
+	}
+	if r := d.accel.report(); r.State != "unknown" {
+		t.Fatalf("取消 ctx 不应记 down：%+v", r)
+	}
+	// 探测成功 → on；再次 1 分钟后探测成功不重复触发 onChange
+	if got := d.accel.pick(context.Background()); got != acc.srv.URL {
+		t.Fatalf("探测应返回加速地址：%q", got)
+	}
+	clk.add(2 * time.Minute)
+	if got := d.accel.pick(context.Background()); got != acc.srv.URL {
+		t.Fatalf("复探应返回加速地址：%q", got)
+	}
+	// 失败 → down（带 retry_at 和 last_error）
+	acc.fail.Store(http.StatusBadGateway)
+	_, _ = proxyFile(t, d, "POST", "/agent/files", "x")
+	r := d.accel.report()
+	if r.State != "down" || r.RetryAt == nil || !strings.Contains(r.LastError, "502") {
+		t.Fatalf("失败后应为 down：%+v", r)
+	}
+	// 到期恢复 → on 且清空 last_error
+	acc.fail.Store(0)
+	clk.add(11 * time.Minute)
+	if got := d.accel.pick(context.Background()); got != acc.srv.URL {
+		t.Fatalf("到期应恢复：%q", got)
+	}
+	if r := d.accel.report(); r.State != "on" || r.LastError != "" || r.RetryAt != nil {
+		t.Fatalf("恢复后应为干净的 on：%+v", r)
+	}
+	// 关闭 → off
+	sendAccelConfig(d, "")
+	mu.Lock()
+	states := make([]string, len(seen))
+	for i, s := range seen {
+		states[i] = s.State
+	}
+	mu.Unlock()
+	if got := strings.Join(states, ","); got != "unknown,on,down,on,off" {
+		t.Fatalf("onChange 序列不对：%s", got)
+	}
+
+	// watchAccel：连着 Hub 时收到 MsgConfig 主动探测并通过 direct 通道发 MsgAccel
+	d2, _ := accelTestDaemon(t, main)
+	d2.setConnected(true)
+	wctx, wcancel := context.WithCancel(context.Background())
+	defer wcancel()
+	go d2.watchAccel(wctx)
+	sendAccelConfig(d2, acc.srv.URL)
+	deadline := time.After(3 * time.Second)
+	var gotOn bool
+	for !gotOn {
+		select {
+		case env := <-d2.direct:
+			if env.Type == protocol.MsgAccel && env.Accel != nil && env.Accel.State == "on" {
+				gotOn = true
+			}
+		case <-deadline:
+			t.Fatal("超时未收到 watchAccel 上报的 MsgAccel(on)")
 		}
 	}
 }

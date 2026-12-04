@@ -284,3 +284,33 @@ export async function uploadVia<T>(
   }
   return send(main, false)
 }
+
+// ---------- 设备加速地址汇总（R-554） ----------
+
+export type DeviceAccelInfo = {
+  state: 'on' | 'down' | 'off' | 'unknown'
+  retry_at?: string
+  last_error?: string
+}
+
+export type DeviceAccelSummary = {
+  online: number
+  on: number
+  down: number
+  pending: number
+  old: number
+}
+
+// summarizeDeviceAccel 汇总未移除的在线设备的加速地址状态：供「设置 → 访问地址」展示。
+export function summarizeDeviceAccel(devices: readonly { online: boolean; revoked: boolean; accel?: DeviceAccelInfo }[]): DeviceAccelSummary {
+  const s: DeviceAccelSummary = { online: 0, on: 0, down: 0, pending: 0, old: 0 }
+  for (const d of devices) {
+    if (d.revoked || !d.online) continue
+    s.online++
+    if (!d.accel) s.old++
+    else if (d.accel.state === 'on') s.on++
+    else if (d.accel.state === 'down') s.down++
+    else s.pending++
+  }
+  return s
+}

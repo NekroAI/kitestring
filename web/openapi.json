@@ -6946,6 +6946,10 @@
       "Device": {
         "additionalProperties": false,
         "properties": {
+          "accel": {
+            "$ref": "#/components/schemas/DeviceAccel",
+            "description": "设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -6985,6 +6989,31 @@
           "revoked",
           "online",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "DeviceAccel": {
+        "additionalProperties": false,
+        "properties": {
+          "last_error": {
+            "type": "string"
+          },
+          "retry_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "on",
+              "down",
+              "off",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },

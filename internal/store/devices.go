@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
@@ -11,27 +13,60 @@ import (
 
 // Device 是一台接入的设备。
 type Device struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	Hostname  string     `json:"hostname"`
-	Platform  string     `json:"platform"`
-	Version   string     `json:"version"`
-	Revoked   bool       `json:"revoked"`
-	Online    bool       `json:"online"`
-	LastSeen  *time.Time `json:"last_seen,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
+	ID        string                `json:"id"`
+	Name      string                `json:"name"`
+	Hostname  string                `json:"hostname"`
+	Platform  string                `json:"platform"`
+	Version   string                `json:"version"`
+	Revoked   bool                  `json:"revoked"`
+	Online    bool                  `json:"online"`
+	LastSeen  *time.Time            `json:"last_seen,omitempty"`
+	Accel     *protocol.DeviceAccel `json:"accel,omitempty" doc:"设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略"`
+	CreatedAt time.Time             `json:"created_at"`
 }
 
-const deviceCols = `id, name, hostname, platform, version, revoked, online, last_seen, created_at`
+const deviceCols = `id, name, hostname, platform, version, revoked, online, last_seen, accel, created_at`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var lastSeen sql.NullString
+	var accelRaw string
 	var created string
-	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.Platform, &d.Version, &d.Revoked, &d.Online, &lastSeen, &created)
+	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.Platform, &d.Version, &d.Revoked, &d.Online, &lastSeen, &accelRaw, &created)
 	d.LastSeen = parseNullTS(lastSeen)
 	d.CreatedAt = parseTS(created)
+	if accelRaw != "" {
+		var a protocol.DeviceAccel
+		if json.Unmarshal([]byte(accelRaw), &a) == nil && a.State != "" {
+			d.Accel = &a
+		}
+	}
 	return d, err
+}
+
+func encodeDeviceAccel(a *protocol.DeviceAccel) string {
+	if a == nil {
+		return ""
+	}
+	st := strings.TrimSpace(a.State)
+	switch st {
+	case "on", "down", "off", "unknown":
+	default:
+		st = "unknown"
+	}
+	clean := protocol.DeviceAccel{State: st, RetryAt: a.RetryAt}
+	if errMsg := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(a.LastError, "\r", " "), "\n", " ")); errMsg != "" {
+		r := []rune(errMsg)
+		if len(r) > 160 {
+			errMsg = string(r[:160]) + "…"
+		}
+		clean.LastError = errMsg
+	}
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // CreateDevice 新建设备，tokenHash 为设备 token 的哈希。
@@ -114,14 +149,20 @@ func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 	return err
 }
 
-// SetDeviceOnline 更新设备在线状态；hello 非空时同时更新设备信息。
+// SetDeviceOnline 更新设备在线状态；hello 非空时同时更新设备信息与加速地址状态。
 func (s *Store) SetDeviceOnline(ctx context.Context, id string, online bool, hello *protocol.Hello) error {
 	if hello != nil {
-		_, err := s.db.ExecContext(ctx, `UPDATE devices SET online = ?, last_seen = ?, hostname = ?, platform = ?, version = ? WHERE id = ?`,
-			online, now(), hello.Hostname, hello.Platform, hello.Version, id)
+		_, err := s.db.ExecContext(ctx, `UPDATE devices SET online = ?, last_seen = ?, hostname = ?, platform = ?, version = ?, accel = ? WHERE id = ?`,
+			online, now(), hello.Hostname, hello.Platform, hello.Version, encodeDeviceAccel(hello.Accel), id)
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE devices SET online = ?, last_seen = ? WHERE id = ?`, online, now(), id)
+	return err
+}
+
+// SetDeviceAccel 更新设备上报的加速地址链路状态（R-554）。
+func (s *Store) SetDeviceAccel(ctx context.Context, id string, accel *protocol.DeviceAccel) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE devices SET accel = ?, last_seen = ? WHERE id = ?`, encodeDeviceAccel(accel), now(), id)
 	return err
 }
 

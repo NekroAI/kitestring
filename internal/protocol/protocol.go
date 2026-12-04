@@ -222,6 +222,7 @@ const (
 	MsgGitResult   = "git_result"   // daemon → hub：查询结果
 	MsgWakeSession = "wake_session" // hub → daemon：唤醒空闲会话执行换班指令（R-470，仅支持的 Harness 如 agy）
 	MsgWakeResult  = "wake_result"  // daemon → hub：唤醒空闲会话结果（R-470）
+	MsgAccel       = "accel"        // daemon → hub：设备加速地址链路状态变化（R-554）
 )
 
 // DeviceConfig 是 Hub 下发给 daemon 的运行配置。
@@ -257,6 +258,7 @@ type Envelope struct {
 	GitResult   *GitResult        `json:"git_result,omitempty"`
 	WakeSession *WakeSession      `json:"wake_session,omitempty"`
 	WakeResult  *WakeResult       `json:"wake_result,omitempty"`
+	Accel       *DeviceAccel      `json:"accel,omitempty"` // 设备加速地址链路状态（R-554）
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`
@@ -404,12 +406,21 @@ const (
 	CapWakeSession = "wake_session"
 )
 
+// DeviceAccel 是设备向 Hub 上报的加速地址链路状态（R-554）。
+// State 取值：on（在用加速地址）、down（已改回主地址，暂不可用）、off（未用，没设加速地址或设备链路关了）、unknown（已配置、尚未探测或使用）。
+type DeviceAccel struct {
+	State     string     `json:"state" enum:"on,down,off,unknown"`
+	RetryAt   *time.Time `json:"retry_at,omitempty"`
+	LastError string     `json:"last_error,omitempty"`
+}
+
 // Hello 是 daemon 连接后上报的设备信息。
 type Hello struct {
-	Version      string   `json:"version"`
-	Hostname     string   `json:"hostname"`
-	Platform     string   `json:"platform"`
-	Capabilities []string `json:"capabilities,omitempty"`
+	Version      string       `json:"version"`
+	Hostname     string       `json:"hostname"`
+	Platform     string       `json:"platform"`
+	Capabilities []string     `json:"capabilities,omitempty"`
+	Accel        *DeviceAccel `json:"accel,omitempty"`
 }
 
 // Delivery 记录一次注入。

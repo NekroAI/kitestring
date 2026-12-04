@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
 // 设备上传下载文件走加速地址（R-554）。Hub 在下发的配置里带 accel_url（没设加速地址、关了设备链路或 Hub 是老版本时为空）。
@@ -38,7 +40,8 @@ type accelState struct {
 	now       func() time.Time
 	probe     func(ctx context.Context, base string) error // 测试替换
 	probeWait time.Duration
-	onDown    func(base, reason string) // 记不可用时写日志
+	onDown    func(base, reason string)       // 记不可用时写日志
+	onChange  func(st protocol.DeviceAccel)   // 状态变化时上报 Hub（R-554）
 	client    *http.Client
 }
 
@@ -59,9 +62,16 @@ func (a *accelState) setBase(base string) {
 	}
 	base = strings.TrimSuffix(strings.TrimSpace(base), "/")
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if base != a.base {
-		a.base, a.downUntil, a.probedAt, a.lastErr = base, time.Time{}, time.Time{}, ""
+	if base == a.base {
+		a.mu.Unlock()
+		return
+	}
+	a.base, a.downUntil, a.probedAt, a.lastErr = base, time.Time{}, time.Time{}, ""
+	rep := a.reportLocked(a.now())
+	cb := a.onChange
+	a.mu.Unlock()
+	if cb != nil {
+		cb(rep)
 	}
 }
 
@@ -100,27 +110,50 @@ func (a *accelState) pick(ctx context.Context) string {
 		return base
 	}
 	if err := a.probe(ctx, base); err != nil {
+		if ctx.Err() != nil {
+			return ""
+		}
 		a.markDown(base, "探测失败："+err.Error())
 		return ""
 	}
+	var rep protocol.DeviceAccel
+	var cb func(protocol.DeviceAccel)
 	a.mu.Lock()
 	if a.base == base {
-		a.probedAt = a.now()
+		now := a.now()
+		wasOn := !a.probedAt.IsZero()
+		a.probedAt = now
+		a.downUntil = time.Time{}
+		a.lastErr = ""
+		if !wasOn {
+			rep = a.reportLocked(now)
+			cb = a.onChange
+		}
 	}
 	a.mu.Unlock()
+	if cb != nil {
+		cb(rep)
+	}
 	return base
 }
 
 // markDown 记下加速地址暂不可用，约 10 分钟后再探测。
 func (a *accelState) markDown(base, reason string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.base != base {
+		a.mu.Unlock()
 		return
 	}
-	a.downUntil, a.probedAt, a.lastErr = a.now().Add(accelDownFor), time.Time{}, reason
-	if a.onDown != nil {
-		go a.onDown(base, reason)
+	now := a.now()
+	a.downUntil, a.probedAt, a.lastErr = now.Add(accelDownFor), time.Time{}, reason
+	rep := a.reportLocked(now)
+	onDown, onChange := a.onDown, a.onChange
+	a.mu.Unlock()
+	if onDown != nil {
+		go onDown(base, reason)
+	}
+	if onChange != nil {
+		onChange(rep)
 	}
 }
 
@@ -164,6 +197,56 @@ func (a *accelState) status() map[string]any {
 		st["last_at"] = a.lastAt.Format(time.RFC3339)
 	}
 	return st
+}
+
+func briefAccelErr(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\r", " "), "\n", " "))
+	r := []rune(s)
+	if len(r) > 160 {
+		return string(r[:160]) + "…"
+	}
+	return s
+}
+
+func (a *accelState) reportLocked(now time.Time) protocol.DeviceAccel {
+	switch {
+	case a.base == "":
+		return protocol.DeviceAccel{State: "off"}
+	case now.Before(a.downUntil):
+		t := a.downUntil
+		return protocol.DeviceAccel{State: "down", RetryAt: &t, LastError: briefAccelErr(a.lastErr)}
+	case !a.probedAt.IsZero():
+		return protocol.DeviceAccel{State: "on"}
+	default:
+		return protocol.DeviceAccel{State: "unknown"}
+	}
+}
+
+// report 构造上报给 Hub 的加速地址状态（R-554）。
+func (a *accelState) report() protocol.DeviceAccel {
+	if a == nil {
+		return protocol.DeviceAccel{State: "off"}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reportLocked(a.now())
+}
+
+// probeDue 返回当前是否需要主动探测，以及若处于回退冷却期需等多久再探测。
+func (a *accelState) probeDue() (need bool, wait time.Duration) {
+	if a == nil {
+		return false, 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.base == "" {
+		return false, 0
+	}
+	now := a.now()
+	if now.Before(a.downUntil) {
+		return false, a.downUntil.Sub(now)
+	}
+	return a.probedAt.IsZero(), 0
 }
 
 // accelRetry：加速地址回这些状态时改用主地址重试；down 表示同时记下暂不可用。

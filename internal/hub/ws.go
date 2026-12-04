@@ -191,6 +191,14 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 			h.log.Warn("更新设备信息失败", "err", err)
 		}
 		h.broker.publish("devices", "sessions")
+	case protocol.MsgAccel:
+		if e.Accel != nil {
+			if err := h.store.SetDeviceAccel(ctx, c.dev.ID, e.Accel); err != nil {
+				h.log.Warn("更新设备加速地址状态失败", "device", c.dev.Name, "err", err)
+				return
+			}
+			h.broker.publish("devices")
+		}
 	case protocol.MsgEvents:
 		acks := make([]string, 0, len(e.Events))
 		for _, ev := range e.Events {

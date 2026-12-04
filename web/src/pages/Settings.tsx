@@ -1,11 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpCircle, Bell, BellRing, CheckCircle2, ChevronDown, Cpu, ExternalLink, FileText, FolderGit2, Globe, HardDrive, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
+import { ArrowUpCircle, Bell, BellRing, CheckCircle2, ChevronDown, ChevronRight, Cpu, ExternalLink, FileText, FolderGit2, Globe, HardDrive, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
 import { qk, useDevices, useProjects, usePush, useSettings } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelBoot, useAccel } from '../lib/accel'
+import { summarizeDeviceAccel } from '../lib/accelcore'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
 import { t } from '../i18n'
 import { absTime, copyText, cx, relTime, useNow } from '../lib/util'
@@ -114,9 +116,53 @@ function useSaveSettings() {
 
 // ---------- 设备 ----------
 
+function hhmm(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+function DeviceAccelLine({ d, enabled, now }: { d: Device; enabled: boolean; now: number }) {
+  const A = t.settings.devices.accel
+  let text: string
+  let tone = 'text-fg-3'
+  let dot = 'bg-fg-3/50'
+  let err: string | undefined
+  if (!enabled || d.accel?.state === 'off') {
+    text = A.off
+  } else if (!d.accel) {
+    text = A.old
+  } else if (d.accel.state === 'on') {
+    text = A.on
+    tone = 'text-run'
+    dot = 'bg-run'
+  } else if (d.accel.state === 'down') {
+    const retryMs = d.accel.retry_at ? Date.parse(d.accel.retry_at) : 0
+    const at = retryMs > now ? hhmm(d.accel.retry_at) : ''
+    text = at ? A.downRetry(at) : A.down
+    tone = 'text-wait'
+    dot = 'bg-wait'
+    err = d.accel.last_error || undefined
+  } else {
+    text = A.unknown
+  }
+  return (
+    <div className={cx('mt-1 flex items-center gap-1.5 text-xs', tone)} data-device-accel={d.accel?.state ?? (enabled ? 'old' : 'off')}>
+      <span className={cx('size-1.5 shrink-0 rounded-full', dot)} />
+      <span className="truncate">{text}</span>
+      {err && <Hint>{err}</Hint>}
+    </div>
+  )
+}
+
 function Devices() {
   const now = useNow()
   const q = useDevices()
+  const settings = useSettings()
+  const accelConfigured = !!settings.data?.accel_url
+  const accelDeviceOn = !!settings.data?.accel_use?.device
   const { createDevice, revokeDevice, deleteDevice } = useActions()
   const confirm = useConfirm()
   const [adding, setAdding] = useState(false)
@@ -172,6 +218,7 @@ function Devices() {
                   {d.revoked && <Badge tone="danger">{t.settings.devices.revokedTag}</Badge>}
                 </div>
                 <div className="mt-0.5 truncate text-xs text-fg-3">{[d.online ? t.device.online : d.last_seen ? t.device.lastSeen(relTime(d.last_seen, now)) : d.revoked ? t.device.never : t.settings.devices.pending, d.hostname, d.platform, d.version].filter(Boolean).join(t.common.sep)}</div>
+                {accelConfigured && !d.revoked && d.online && <DeviceAccelLine d={d} enabled={accelDeviceOn} now={now} />}
               </div>
               {!d.revoked && !d.online && !d.last_seen && (
                 <Button size="sm" variant="ghost" className="text-fg-2" onClick={() => setGuide({ id: d.id, name: d.name, token: null })}>
@@ -1078,22 +1125,45 @@ type AccelLink = 'web_download' | 'device' | 'web_upload'
 const accelLinks: AccelLink[] = ['web_download', 'device', 'web_upload']
 
 // 加速地址的使用范围（R-554）：三条链路各一个开关，旁边显示本机当前在用加速地址还是已改回当前地址。
-// 网页两条看这次页面加载时的状态（改过开关要刷新才生效）；设备那条各设备不同，用 ks status 看。
+// 网页两条看这次页面加载时的状态（改过开关要刷新才生效）；设备那条汇总在线设备的上报状态，点击跳转设备页查看明细。
 function AccelScope() {
   const q = useSettings()
+  const devices = useDevices()
+  const [, setParams] = useSearchParams()
   const save = useSaveSettings()
   const state = useAccel()
   const T = t.settings.account.accel
   const use = q.data?.accel_use
   if (!use) return null
   const boot = accelBoot()
+  const devSum = summarizeDeviceAccel(devices.data ?? [])
+  const devSummary = () => {
+    if (!devices.data) return T.checking
+    if (devSum.online === 0) return T.deviceNone
+    const parts: string[] = []
+    if (devSum.on) parts.push(T.deviceOn(devSum.on))
+    if (devSum.down) parts.push(T.deviceDown(devSum.down))
+    if (devSum.pending) parts.push(T.devicePending(devSum.pending))
+    if (devSum.old) parts.push(T.deviceOld(devSum.old))
+    return parts.join(t.common.sep)
+  }
+  const goDevices = () =>
+    setParams((p) => {
+      const n = new URLSearchParams(p)
+      n.set('tab', 'devices')
+      return n
+    })
   const status = (k: AccelLink) => {
     if (!use[k]) return T.offState
-    if (k === 'device') return T.deviceState
+    if (k === 'device') return devSummary()
     if (boot.base !== q.data?.accel_url || (k === 'web_download' ? !boot.dl : !boot.up)) return T.reloadState
     return state === 'on' ? T.inUse : state === 'checking' ? T.checking : T.fellBack
   }
-  const tone = (k: AccelLink) => (use[k] && k !== 'device' && status(k) === T.inUse ? 'text-run' : use[k] && status(k) === T.fellBack ? 'text-wait' : 'text-fg-3')
+  const tone = (k: AccelLink) => {
+    if (!use[k]) return 'text-fg-3'
+    if (k === 'device') return devSum.down > 0 ? 'text-wait' : devSum.on > 0 ? 'text-run' : 'text-fg-3'
+    return status(k) === T.inUse ? 'text-run' : status(k) === T.fellBack ? 'text-wait' : 'text-fg-3'
+  }
   return (
     <div className="mt-4">
       <div className="mb-1.5 text-xs font-medium text-fg-2">
@@ -1106,7 +1176,20 @@ function AccelScope() {
               <div className="text-sm text-fg">
                 <Label hint={T.links[k].hint}>{T.links[k].label}</Label>
               </div>
-              <div className={cx('mt-0.5 text-xs', tone(k))}>{status(k)}</div>
+              {k === 'device' && use[k] ? (
+                <button
+                  type="button"
+                  onClick={goDevices}
+                  title={T.deviceLinkTip}
+                  data-accel-device-summary=""
+                  className={cx('mt-0.5 inline-flex items-center gap-0.5 text-xs hover:underline', tone(k))}
+                >
+                  <span>{status(k)}</span>
+                  <ChevronRight className="size-3.5 shrink-0 opacity-75" />
+                </button>
+              ) : (
+                <div className={cx('mt-0.5 text-xs', tone(k))}>{status(k)}</div>
+              )}
             </div>
             <Switch aria-label={T.links[k].label} checked={use[k]} onChange={(v) => void save({ accel_use: { ...use, [k]: v } })} />
           </div>

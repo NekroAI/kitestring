@@ -40,9 +40,10 @@ type Daemon struct {
 	q       *queue
 	git     *gitCache
 	commits *commitScan // 新提交采集（R-156）
-	kick    chan struct{}
-	proxy   *httputil.ReverseProxy
-	accel   *accelState // 设备文件走加速地址（R-554）
+	kick      chan struct{}
+	accelKick chan struct{}
+	proxy     *httputil.ReverseProxy
+	accel     *accelState // 设备文件走加速地址（R-554）
 
 	mu           sync.Mutex
 	connected    bool
@@ -124,11 +125,15 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
+	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	d.accel = newAccelState()
 	d.accel.onDown = func(base, reason string) {
 		d.log.Warn("加速地址暂不可用，约 10 分钟内设备文件改走主地址", "accel", base, "reason", reason)
+	}
+	d.accel.onChange = func(st protocol.DeviceAccel) {
+		d.reportAccel(st)
+		d.kickAccel()
 	}
 	if d.usage, err = openUsage(q.db); err != nil {
 		q.close()
@@ -241,7 +246,8 @@ func (d *Daemon) session(ctx context.Context) error {
 	defer ccancel()
 
 	host, _ := os.Hostname()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession}}}); err != nil {
+	acc := d.accel.report()
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession}, Accel: &acc}}); err != nil {
 		return err
 	}
 	d.setConnected(true)
@@ -250,6 +256,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	d.kickAssets()
 	d.usage.reset()
 	d.shells.reset()
+	go d.watchAccel(cctx)
 
 	readErr := make(chan error, 1)
 	acked := make(chan struct{}, 1)
@@ -382,6 +389,67 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 			d.devCfg = *e.Config
 			d.mu.Unlock()
 			d.accel.setBase(e.Config.AccelURL)
+			d.kickAccel()
+		}
+	}
+}
+
+func (d *Daemon) kickAccel() {
+	if d.accelKick == nil {
+		return
+	}
+	select {
+	case d.accelKick <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) reportAccel(st protocol.DeviceAccel) {
+	d.mu.Lock()
+	ok := d.connected
+	d.mu.Unlock()
+	if !ok {
+		return
+	}
+	cp := st
+	d.sendDirect(protocol.Envelope{Type: protocol.MsgAccel, Accel: &cp})
+}
+
+// watchAccel 在连着 Hub 时，收到加速地址配置后主动探测一次，并在回退冷却到期后重探，使网页及时看到设备加速状态（R-554）。
+func (d *Daemon) watchAccel(ctx context.Context) {
+	var timer *time.Timer
+	stopTimer := func() {
+		if timer != nil {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer = nil
+		}
+	}
+	defer stopTimer()
+	for {
+		stopTimer()
+		need, wait := d.accel.probeDue()
+		if need {
+			_ = d.accel.pick(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			_, wait = d.accel.probeDue()
+		}
+		var tc <-chan time.Time
+		if wait > 0 {
+			timer = time.NewTimer(wait)
+			tc = timer.C
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.accelKick:
+		case <-tc:
 		}
 	}
 }

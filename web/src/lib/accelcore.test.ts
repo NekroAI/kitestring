@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import { test } from 'node:test'
-import { AccelState, accelSig, downUntil, fromHex, hmacSha256, keyUsable, mainFileUrl, sha256, signedFileUrl, toHex, toMain, UpError, upFallback, upTokenUsable, uploadVia, type AccelKey } from './accelcore.ts'
+import { AccelState, accelSig, downUntil, fromHex, hmacSha256, keyUsable, mainFileUrl, sha256, signedFileUrl, summarizeDeviceAccel, toHex, toMain, UpError, upFallback, upTokenUsable, uploadVia, type AccelKey } from './accelcore.ts'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 
@@ -261,4 +261,22 @@ test('uploadVia：先加速、失败改主地址，Hub 判的错和取消不重�
   calls.length = 0
   assert.equal(await uploadVia(null, '/api/files', async (u, via) => (calls.push(u), via ? 'A' : 'M'), () => {}), 'M')
   assert.deepEqual(calls, ['/api/files'])
+})
+
+test('summarizeDeviceAccel：只统计未移除的在线设备，按在用 / 已回退 / 待检测 / 老版本分类', () => {
+  assert.deepEqual(summarizeDeviceAccel([]), { online: 0, on: 0, down: 0, pending: 0, old: 0 })
+  assert.deepEqual(
+    summarizeDeviceAccel([
+      { online: true, revoked: false, accel: { state: 'on' } },
+      { online: true, revoked: false, accel: { state: 'on' } },
+      { online: true, revoked: false, accel: { state: 'on' } },
+      { online: true, revoked: false, accel: { state: 'down', retry_at: '2026-12-04T07:50:00Z', last_error: '连接被拒' } },
+      { online: true, revoked: false, accel: { state: 'unknown' } },
+      { online: true, revoked: false, accel: { state: 'off' } },
+      { online: true, revoked: false }, // 老版本 ks 未上报
+      { online: false, revoked: false, accel: { state: 'on' } }, // 离线不计
+      { online: true, revoked: true, accel: { state: 'down' } }, // 已移除不计
+    ]),
+    { online: 7, on: 3, down: 1, pending: 2, old: 1 },
+  )
 })

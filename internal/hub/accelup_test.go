@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/store"
 )
 
 // 加速地址的使用范围（R-554）：三条链路各一个开关，默认全开；网页上传经加速地址用短期签名凭据。
@@ -276,5 +279,79 @@ func TestAccelPageLinks(t *testing.T) {
 	e.setAccel("https://ks.dir.example.com:8081", AccelUse{Device: true})
 	if got := serve(); got != accelTestIndex {
 		t.Fatalf("网页下载、上传都关时页面应原样返回：\n%s", got)
+	}
+}
+
+// 设备向 Hub 上报 accel 状态（R-554）：Hello 带初始状态、MsgAccel 更新并广播 devices、老版本 ks 不带时省略。
+func TestDeviceAccelReportToHub(t *testing.T) {
+	e := newShareEnv(t)
+	newDev, err := e.h.store.CreateDevice(e.ctx, "mac-new", HashToken("tok-new"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDev, err := e.h.store.CreateDevice(e.ctx, "mac-old", HashToken("tok-old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cNew := &deviceConn{dev: newDev, out: make(chan protocol.Envelope, 8)}
+	cOld := &deviceConn{dev: oldDev, out: make(chan protocol.Envelope, 8)}
+
+	// 新版设备 Hello 带 accel=on，老版设备不带 accel
+	e.h.handleDeviceMsg(e.ctx, cNew, protocol.Envelope{
+		Type:  protocol.MsgHello,
+		Hello: &protocol.Hello{Version: "0.6.0", Hostname: "new-host", Platform: "darwin/arm64", Accel: &protocol.DeviceAccel{State: "on"}},
+	})
+	e.h.handleDeviceMsg(e.ctx, cOld, protocol.Envelope{
+		Type:  protocol.MsgHello,
+		Hello: &protocol.Hello{Version: "0.5.6", Hostname: "old-host", Platform: "linux/amd64"},
+	})
+
+	var out struct {
+		Devices []store.Device `json:"devices"`
+	}
+	e.do(e.owner, "GET", "/api/devices", nil, &out, 200)
+	byName := map[string]store.Device{}
+	for _, d := range out.Devices {
+		byName[d.Name] = d
+	}
+	if byName["mac-new"].Accel == nil || byName["mac-new"].Accel.State != "on" {
+		t.Fatalf("mac-new 应为 on：%+v", byName["mac-new"].Accel)
+	}
+	if byName["mac-old"].Accel != nil {
+		t.Fatalf("老版本 mac-old 应无 accel：%+v", byName["mac-old"].Accel)
+	}
+
+	// 新版设备回退，经 MsgAccel 上报 down（带 retry_at 与 last_error）并触发 devices 广播
+	sb := &sub{ch: make(chan string, 8)}
+	e.h.broker.mu.Lock()
+	e.h.broker.subs[sb] = struct{}{}
+	e.h.broker.mu.Unlock()
+	defer func() {
+		e.h.broker.mu.Lock()
+		delete(e.h.broker.subs, sb)
+		e.h.broker.mu.Unlock()
+	}()
+	retry := time.Now().Add(10 * time.Minute).UTC().Truncate(time.Second)
+	e.h.handleDeviceMsg(e.ctx, cNew, protocol.Envelope{
+		Type:  protocol.MsgAccel,
+		Accel: &protocol.DeviceAccel{State: "down", RetryAt: &retry, LastError: "探测失败：connection refused"},
+	})
+	select {
+	case msg := <-sb.ch:
+		if !strings.Contains(msg, "devices") {
+			t.Fatalf("应广播 devices，实际 %q", msg)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("未收到 devices 广播")
+	}
+
+	out.Devices = nil
+	e.do(e.owner, "GET", "/api/devices", nil, &out, 200)
+	for _, d := range out.Devices {
+		if d.Name == "mac-new" {
+			if d.Accel == nil || d.Accel.State != "down" || d.Accel.RetryAt == nil || !d.Accel.RetryAt.Equal(retry) || !strings.Contains(d.Accel.LastError, "connection refused") {
+				t.Fatalf("回退后状态不对：%+v", d.Accel)
+			}
+		}
 	}
 }

@@ -3188,6 +3188,14 @@ export const zh = {
       deleteConfirm: (name: string) => `删除「${name}」后，名称可重新使用，设备的历史会话仍保留。`,
       deleted: '已删除',
       empty: '暂无设备',
+      accel: {
+        on: '加速地址：在用',
+        down: '加速地址：已改回主地址',
+        downRetry: (at: string) => `加速地址：已改回主地址，约 ${at} 再试`,
+        off: '加速地址：未用',
+        unknown: '加速地址：待检测',
+        old: '加速地址：未知（设备版本较旧）',
+      },
     },
 
     passkey: {
@@ -3436,7 +3444,12 @@ export const zh = {
         checking: '检测中',
         offState: '只走当前地址',
         reloadState: '刷新页面后生效',
-        deviceState: '各设备的情况用 ks status 查看',
+        deviceNone: '暂无在线设备',
+        deviceOn: (n: number) => `${n} 台在用`,
+        deviceDown: (n: number) => `${n} 台已回退`,
+        devicePending: (n: number) => `${n} 台待检测`,
+        deviceOld: (n: number) => `${n} 台未知`,
+        deviceLinkTip: '查看各设备状态',
       },
       upload: {
         title: '附件大小上限',
