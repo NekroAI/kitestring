@@ -15,6 +15,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/client"
 	"github.com/NekroAI/kitestring/internal/daemon"
 	"github.com/NekroAI/kitestring/internal/hookcli"
+	"github.com/NekroAI/kitestring/internal/hub"
 	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/store"
 )
@@ -146,6 +147,10 @@ func TestR435DuplicateWaitAndD1192Replay(t *testing.T) {
 // R-435（验收标准 2）：非 fyi 唤醒分级——普通非 fyi tell 与系统自动通知走短窗口合并为一次唤醒；
 // 用户答复 / 留言 / 退回 / 停下及带 reply_to 的裁定回复保持 0 延迟立刻唤醒，并顺带冲刷缓冲中的普通 tell。
 func TestR435TieredWakeupCoalescing(t *testing.T) {
+	// kickDelay 是包级变量，前面的排队用例把它留在 300ms：机器慢时「建需求 → 关联开发」超过 300ms，
+	// 待开始需求会在关联生效前被排给 PM，PM 一挂等待就被「待开始需求」提前唤醒（Windows CI 偶发）。本用例不测排队，推迟到用例结束后（R-406）。
+	hub.SetKickDelay(time.Hour)
+	t.Cleanup(func() { hub.SetKickDelay(300 * time.Millisecond) })
 	e := setup(t)
 	cwd, _ := os.Getwd()
 	c := client.New(30 * time.Second)
