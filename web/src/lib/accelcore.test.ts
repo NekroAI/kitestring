@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import { test } from 'node:test'
-import { AccelState, accelSig, downUntil, fromHex, hmacSha256, keyUsable, mainFileUrl, sha256, signedFileUrl, toHex, toMain, type AccelKey } from './accelcore.ts'
+import { AccelState, accelSig, downUntil, fromHex, hmacSha256, keyUsable, mainFileUrl, sha256, signedFileUrl, toHex, toMain, UpError, upFallback, upTokenUsable, uploadVia, type AccelKey } from './accelcore.ts'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 
@@ -147,4 +147,118 @@ test('同时多个文件失败只探测一次', async () => {
   await s.recheck()
   assert.equal(n, 1)
   assert.equal(s.on, false)
+})
+
+// ---------- R-554：使用范围与网页上传 ----------
+
+test('网页下载关了：即使加速地址可用、有密钥，附件和原型也走主地址', () => {
+  const { e, env } = fakeEnv(async () => true)
+  const s = new AccelState(key.base, true, env)
+  s.key = key
+  e.t = key.exp * 1000 - 30 * 60_000
+  assert.ok(s.fileUrl('01ABC').startsWith(key.base))
+  s.dl = false
+  assert.equal(s.fileUrl('01ABC'), '/api/files/01ABC')
+  assert.equal(s.asset('/p/tok/'), '/p/tok/')
+})
+
+test('网页上传：开关关了不走；可用直接走；记着不可用到期前不探测，到期后探测', async () => {
+  let up = true
+  let probes = 0
+  const { e, env } = fakeEnv(async () => {
+    probes++
+    return up
+  })
+  const s = new AccelState(key.base, false, env)
+  s.known = false
+  assert.equal(await s.upReady(), false, '上传链路没开')
+  s.up = true
+  assert.equal(await s.upReady(), true, '没探测过：探测一次，可用')
+  assert.equal(probes, 1)
+  assert.equal(s.known, true)
+  assert.equal(await s.upReady(), true)
+  assert.equal(probes, 1, '已知可用不再探测')
+
+  // 上传失败记不可用：10 分钟内直接走主地址，不探测
+  s.markDown()
+  assert.equal(s.downAt, e.t + 10 * 60_000)
+  assert.equal(await s.upReady(), false)
+  assert.equal(probes, 1)
+  e.t += 9 * 60_000
+  assert.equal(await s.upReady(), false)
+  // 到期后再探测：还不通就继续记不可用，通了就恢复
+  e.t += 2 * 60_000
+  up = false
+  assert.equal(await s.upReady(), false)
+  assert.equal(probes, 2)
+  e.t += 11 * 60_000
+  up = true
+  assert.equal(await s.upReady(), true)
+  assert.equal(s.on, true)
+})
+
+test('只开上传时首次探测失败也记不可用、通知设置页', async () => {
+  const { env } = fakeEnv(async () => false)
+  const s = new AccelState(key.base, false, env)
+  s.up = true
+  s.known = false
+  let changed = 0
+  s.subscribe(() => changed++)
+  assert.equal(await s.upReady(), false)
+  assert.equal(s.known, true)
+  assert.equal(changed, 1)
+})
+
+test('上传凭据快过期就重取', () => {
+  const now = 1_700_000_000_000
+  assert.equal(upTokenUsable(null, now), false)
+  assert.equal(upTokenUsable({ base: 'x' }, now), false, '没发凭据（开关关了）')
+  assert.equal(upTokenUsable({ base: 'x', url: '/api/accel/up?c=user', exp: now / 1000 + 15 * 60 }, now), true)
+  assert.equal(upTokenUsable({ base: 'x', url: '/api/accel/up?c=user', exp: now / 1000 + 60 }, now), false)
+})
+
+test('经加速地址上传失败后是否改主地址', () => {
+  assert.deepEqual(upFallback(0, false), { retry: true, down: true }, '连不上')
+  assert.deepEqual(upFallback(-1, false), { retry: true, down: true }, '超时')
+  assert.deepEqual(upFallback(502, false), { retry: true, down: true })
+  assert.deepEqual(upFallback(404, false), { retry: true, down: true })
+  assert.deepEqual(upFallback(403, true), { retry: true, down: false }, '凭据过期或伪造：换主地址，不记不可用')
+  assert.deepEqual(upFallback(413, false), { retry: true, down: false }, '加速地址前的反向代理拦下')
+  assert.deepEqual(upFallback(413, true), { retry: false, down: false }, 'Hub 的大小上限：主地址也一样')
+  assert.deepEqual(upFallback(400, true), { retry: false, down: false })
+})
+
+test('uploadVia：先加速、失败改主地址，Hub 判的错和取消不重传', async () => {
+  const calls: string[] = []
+  const fails: boolean[] = []
+  const run = (fail: UpError | null) =>
+    uploadVia(
+      'https://accel/api/accel/up?s=1',
+      '/api/files',
+      async (url, via) => {
+        calls.push(`${via ? 'accel' : 'main'}:${url}`)
+        if (via && fail) throw fail
+        return via ? 'A' : 'M'
+      },
+      ({ down }) => fails.push(down),
+    )
+  assert.equal(await run(null), 'A')
+  assert.equal(await run(new UpError('broken', 0)), 'M')
+  assert.equal(await run(new UpError('bad link', 403, true)), 'M')
+  await assert.rejects(run(new UpError('too big', 413, true)), /too big/)
+  await assert.rejects(run(new UpError('', -1, false, true)))
+  assert.deepEqual(fails, [true, false])
+  assert.deepEqual(calls, [
+    'accel:https://accel/api/accel/up?s=1',
+    'accel:https://accel/api/accel/up?s=1',
+    'main:/api/files',
+    'accel:https://accel/api/accel/up?s=1',
+    'main:/api/files',
+    'accel:https://accel/api/accel/up?s=1',
+    'accel:https://accel/api/accel/up?s=1',
+  ])
+  // 没有加速地址（开关关了、不可用）：只走主地址
+  calls.length = 0
+  assert.equal(await uploadVia(null, '/api/files', async (u, via) => (calls.push(u), via ? 'A' : 'M'), () => {}), 'M')
+  assert.deepEqual(calls, ['/api/files'])
 })

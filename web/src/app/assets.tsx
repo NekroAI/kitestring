@@ -7,6 +7,7 @@ import { api, unwrap } from '../api/client'
 import { useAsset, useAssets, useProjects } from '../api/queries'
 import { t } from '../i18n'
 import { toast } from 'sonner'
+import { accelPostForm } from '../lib/accel'
 import { copyText, cx, relTime, useDesktop, useMedia, useNow, usePref } from '../lib/util'
 import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable, type CatNames } from '../lib/assets'
 import { Badge, Button, Card, Empty, ErrorState, Input, Segmented, Skeleton, Tip } from '../ui/base'
@@ -506,7 +507,7 @@ const thumbJobs = new Map<string, Promise<string | null>>()
 async function saveAutoThumb(code: string, version: number, blob: Blob) {
   const fd = new FormData()
   fd.append('file', blob, `${code}-v${version}-auto.png`)
-  const r = await fetch('/api/files', { method: 'POST', body: fd, credentials: 'same-origin' })
+  const r = await accelPostForm('/api/files', fd) // 网页上传可经加速地址（R-554）
   if (!r.ok) throw new Error(String(r.status))
   const f = (await r.json()) as { id: string }
   await unwrap(api.POST('/api/assets/{ref}/auto-thumb', { params: { path: { ref: code } }, body: { version, file: f.id } }))

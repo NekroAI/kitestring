@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
 import { qk, useDevices, useProjects, usePush, useSettings } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
-import { accelConfiguredBase, useAccel } from '../lib/accel'
+import { accelBoot, useAccel } from '../lib/accel'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
 import { t } from '../i18n'
 import { absTime, copyText, cx, relTime, useNow } from '../lib/util'
@@ -84,6 +84,7 @@ function useSaveSettings() {
           body: {
             public_url: patch.public_url ?? s.public_url,
             accel_url: patch.accel_url,
+            accel_use: patch.accel_use,
             ai: patch.ai ?? s.ai,
             summary_base_url: patch.summary_base_url ?? s.summary_base_url,
             summary_model: patch.summary_model ?? s.summary_model,
@@ -1049,20 +1050,17 @@ function CompactLimit() {
   )
 }
 
-// 加速地址（R-369）：同一个 Hub 的另一条入口，可用时大文件从它加载；下面一行显示本机这次是否经它加载
+// 加速地址（R-369）：同一个 Hub 的另一条入口，可用时大文件经它传输；下面是使用范围（R-554）
 function AccelUrl() {
   const q = useSettings()
   const save = useSaveSettings()
   const [url, setUrl] = useState('')
   const [busy, wrap] = useBusy()
-  const state = useAccel()
   const saved = q.data?.accel_url ?? ''
   useEffect(() => {
     if (q.data) setUrl(q.data.accel_url)
   }, [q.data])
   const T = t.settings.account.accel
-  // 本机状态只在这次页面加载时的地址与已保存的一致时显示；改过地址要刷新后才生效
-  const changed = saved !== accelConfiguredBase()
   return (
     <Field className="mt-4" label={<Label hint={T.tip}>{T.label}</Label>}>
       <div className="flex gap-2">
@@ -1071,10 +1069,50 @@ function AccelUrl() {
           {t.common.save}
         </Button>
       </div>
-      {saved && (
-        <p className="mt-1.5 text-xs text-fg-3">{changed ? T.reload : state === 'on' ? T.on : T.down}</p>
-      )}
+      {saved && <AccelScope />}
     </Field>
+  )
+}
+
+type AccelLink = 'web_download' | 'device' | 'web_upload'
+const accelLinks: AccelLink[] = ['web_download', 'device', 'web_upload']
+
+// 加速地址的使用范围（R-554）：三条链路各一个开关，旁边显示本机当前在用加速地址还是已改回当前地址。
+// 网页两条看这次页面加载时的状态（改过开关要刷新才生效）；设备那条各设备不同，用 ks status 看。
+function AccelScope() {
+  const q = useSettings()
+  const save = useSaveSettings()
+  const state = useAccel()
+  const T = t.settings.account.accel
+  const use = q.data?.accel_use
+  if (!use) return null
+  const boot = accelBoot()
+  const status = (k: AccelLink) => {
+    if (!use[k]) return T.offState
+    if (k === 'device') return T.deviceState
+    if (boot.base !== q.data?.accel_url || (k === 'web_download' ? !boot.dl : !boot.up)) return T.reloadState
+    return state === 'on' ? T.inUse : state === 'checking' ? T.checking : T.fellBack
+  }
+  const tone = (k: AccelLink) => (use[k] && k !== 'device' && status(k) === T.inUse ? 'text-run' : use[k] && status(k) === T.fellBack ? 'text-wait' : 'text-fg-3')
+  return (
+    <div className="mt-4">
+      <div className="mb-1.5 text-xs font-medium text-fg-2">
+        <Label hint={T.scopeTip}>{T.scope}</Label>
+      </div>
+      <div className="divide-y divide-line rounded-lg border border-line">
+        {accelLinks.map((k) => (
+          <div key={k} className="flex items-center gap-3 px-3 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm text-fg">
+                <Label hint={T.links[k].hint}>{T.links[k].label}</Label>
+              </div>
+              <div className={cx('mt-0.5 text-xs', tone(k))}>{status(k)}</div>
+            </div>
+            <Switch aria-label={T.links[k].label} checked={use[k]} onChange={(v) => void save({ accel_use: { ...use, [k]: v } })} />
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 

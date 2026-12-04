@@ -14,7 +14,8 @@ import { Button, Tip } from './base'
 import { G, tracker, useStrip } from './gesture'
 import { wheelImage, WheelKind } from '../lib/wheelKind'
 import { useSettings } from '../api/queries'
-import { accelFetch, accelFileUrl, setAccelScope } from '../lib/accel'
+import { accelFetch, accelFileUrl, accelUpload, setAccelScope } from '../lib/accel'
+import { UpError } from '../lib/accelcore'
 import { fmtSize, isImage, isMedia, isText, isVideo, kindOf, limitFor, previewText, PREVIEW_BYTES, typeLabel, viewable, type FileKind } from '../lib/files'
 
 // 附件：任何可以写字的地方都可以附任意文件（粘贴、拖拽、选择文件，R-221）。
@@ -76,31 +77,45 @@ export const useUploading = () =>
 // iPhone 上选完大视频后，浏览器可能要先准备一阵才开始报进度，给足时间；真卡住了也可以手动取消。
 const STALL_MS = 120_000
 
-// uploadOne 上传一个文件，onProgress 报告 0～1 的进度。
-// 用 XHR 而不是 fetch：要上传进度；连接被反向代理掐断（例如超过它的大小上限）时也能及时报错，不会一直转圈。
+// 经加速地址上传时（R-554），这么久还没开始报进度就当加速地址不通，改当前地址重传。
+const ACCEL_START_MS = 30_000
+
+// uploadOne 上传一个文件，onProgress 报告 0～1 的进度。网页上传链路开着且加速地址可用时先经加速地址传，失败或超时改当前地址重传（R-554）。
 function uploadOne(file: File, onProgress: (p: number) => void, onXhr: (x: XMLHttpRequest) => void): Promise<FileRef> {
+  return accelUpload('/api/files', (url, viaAccel) => uploadTo(url, viaAccel, file, onProgress, onXhr))
+}
+
+// uploadTo 往一个地址传一次。
+// 用 XHR 而不是 fetch：要上传进度；连接被反向代理掐断（例如超过它的大小上限）时也能及时报错，不会一直转圈。
+// 经加速地址时不带 cookie（凭据在地址里），失败抛 UpError 交给 accelUpload 判断是否改当前地址。
+function uploadTo(url: string, viaAccel: boolean, file: File, onProgress: (p: number) => void, onXhr: (x: XMLHttpRequest) => void): Promise<FileRef> {
   return new Promise((resolve, reject) => {
     let sent = 0
+    let started = false
     const fd = new FormData()
     fd.append('file', file, file.name || (isMedia(file.type) ? 'image.png' : 'file'))
     const xhr = new XMLHttpRequest()
     let timer = 0
     const arm = () => {
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => xhr.abort(), STALL_MS)
+      timer = window.setTimeout(() => xhr.abort(), viaAccel && !started ? ACCEL_START_MS : STALL_MS)
     }
-    const fail = (msg: string) => {
+    const fail = (msg: string, status: number, fromHub = false, cancelled = false) => {
       window.clearTimeout(timer)
-      reject(new Error(msg))
+      reject(new UpError(msg, status, fromHub, cancelled))
     }
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) {
         sent = e.loaded / e.total
         onProgress(sent)
       }
+      if (e.loaded > 0) started = true
       arm()
     }
-    xhr.upload.onload = arm
+    xhr.upload.onload = () => {
+      started = true
+      arm()
+    }
     xhr.onload = () => {
       window.clearTimeout(timer)
       let body: unknown = null
@@ -110,20 +125,22 @@ function uploadOne(file: File, onProgress: (p: number) => void, onXhr: (x: XMLHt
         /* 不是 Hub 的 JSON */
       }
       // 413 且不是 Hub 的 JSON：被 Hub 前面的反向代理拦下了
-      if (xhr.status === 413 && !body) return reject(new Error(t.attach.proxyTooLarge))
-      if (xhr.status < 200 || xhr.status >= 300) return reject(new Error((body as { detail?: string } | null)?.detail || t.attach.failed))
+      if (xhr.status === 413 && !body) return fail(t.attach.proxyTooLarge, 413)
+      if (xhr.status < 200 || xhr.status >= 300) return fail((body as { detail?: string } | null)?.detail || t.attach.failed, xhr.status, !!body)
       resolve(body as FileRef)
     }
-    xhr.onerror = () => fail(t.attach.broken)
-    xhr.onabort = () => fail((xhr as XMLHttpRequest & { cancelled?: boolean }).cancelled ? '' : t.attach.stalled(Math.round(sent * 100)))
-    xhr.open('POST', '/api/files')
-    xhr.withCredentials = true
+    xhr.onerror = () => fail(t.attach.broken, 0)
+    xhr.onabort = () => {
+      const cancelled = !!(xhr as XMLHttpRequest & { cancelled?: boolean }).cancelled
+      fail(cancelled ? '' : t.attach.stalled(Math.round(sent * 100)), -1, false, cancelled)
+    }
+    xhr.open('POST', url)
+    xhr.withCredentials = !viaAccel
     onXhr(xhr)
     xhr.send(fd)
     arm()
   })
 }
-
 
 // uploadFile：直接上传一个文件（如 3D 查看里截的当前画面，R-392），不显示进度。
 export async function uploadFile(file: File): Promise<FileRef> {

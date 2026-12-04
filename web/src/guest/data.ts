@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { ApiError, type Schemas } from '../api/client'
 import { normAssetDetail, normVersion } from '../api/queries'
 import { t } from '../i18n'
+import { accelPostForm } from '../lib/accel'
 
 // 访客页的数据（R-281 第 3 段）：只调 /api/share/<token>/…（免登录、只读），不用所有者的接口客户端，
 // 也不会触发所有者的「未登录跳登录页」。设了访问密码时，输对后服务端发一个只在这条链接路径下有效的 cookie。
@@ -22,7 +23,10 @@ export type GuestAssets = Schemas['GuestAssetsView']
 const base = (token: string) => `/api/share/${encodeURIComponent(token)}`
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, { credentials: 'same-origin', ...init })
+  return parse<T>(await fetch(url, { credentials: 'same-origin', ...init }))
+}
+
+async function parse<T>(r: Response): Promise<T> {
   if (!r.ok) {
     let msg = ''
     try {
@@ -194,5 +198,5 @@ export async function postUpload(token: string, asset: string, version: number, 
   fd.set('version', String(version))
   fd.set('note', note)
   fd.set('file', file)
-  return call<GuestComment>(`${base(token)}/uploads`, { method: 'POST', body: fd })
+  return parse<GuestComment>(await accelPostForm(`${base(token)}/uploads`, fd)) // 访客上传可经加速地址（R-554）
 }
