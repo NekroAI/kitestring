@@ -61,7 +61,7 @@ function FixedFrame({ title, subtitle, cats, cur, go }: { title: string; subtitl
       <aside className="flex w-[164px] shrink-0 flex-col lg:w-[200px]">
         <div className="shrink-0 pb-5">
           <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{title}</h1>
-          {subtitle && <p className="mt-1 line-clamp-2 text-sm break-all text-fg-3">{subtitle}</p>}
+          {subtitle && <p className="mt-1 truncate text-sm text-fg-3">{subtitle}</p>}
         </div>
         <nav data-settings-nav="" className="-mr-1 -ml-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-1 pb-2 pl-3">
           {main.map((c) => (

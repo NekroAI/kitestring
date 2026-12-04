@@ -1305,9 +1305,11 @@ function About({ version }: { version: string }) {
   )
 }
 
-// 构建时间写全：年月日 时:分（本地时区）
+// 构建时间写全：2026-12-04 11:57（本地时区）
 function fullTime(iso: string) {
-  return new Date(iso).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+  const d = new Date(iso)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 export default function SettingsPage({ version }: { version: string }) {

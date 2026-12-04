@@ -323,5 +323,5 @@ function ProjectSettingsForm({ id }: { id: string }) {
       </div>
     ) }] : []),
   ]
-  return <SettingsFrame title={t.nav.projectSettings} subtitle={<span className="font-mono text-xs">{proj?.remote || t.settings.projects.local}</span>} cats={cats} />
+  return <SettingsFrame title={t.nav.projectSettings} subtitle={<span className="font-mono text-xs" title={proj?.remote || undefined}>{proj?.remote || t.settings.projects.local}</span>} cats={cats} />
 }
