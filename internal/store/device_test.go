@@ -116,3 +116,87 @@ func TestDeviceAccelPersistence(t *testing.T) {
 		t.Fatalf("老版本 Hello 不带 accel 应清空为 nil：%+v", got.Accel)
 	}
 }
+
+// 单设备线路配置、运行状态与能力集持久化（R-554）。
+func TestDeviceRoutePersistence(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "ks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d, err := s.CreateDevice(ctx, "local-mac", "h-route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.SupportsRoute || d.RouteConfig != nil || d.RouteStatus != nil {
+		t.Fatalf("新建设备线路字段应为空：%+v", d)
+	}
+
+	// 新版设备上报 CapDeviceRoute 与当前主地址
+	if err := s.SetDeviceOnline(ctx, d.ID, true, &protocol.Hello{
+		Version:      "0.6.1",
+		Hostname:     "local-mac",
+		Platform:     "darwin/arm64",
+		Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute},
+		Route:        &protocol.DeviceRouteStatus{HubURL: "https://ks.example.com/"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetDevice(ctx, d.ID)
+	if !got.SupportsRoute || got.RouteStatus == nil || got.RouteStatus.HubURL != "https://ks.example.com" {
+		t.Fatalf("新版设备能力与主地址应落库：%+v", got)
+	}
+
+	// 上报切换失败原因
+	if err := s.SetDeviceRouteStatus(ctx, d.ID, &protocol.DeviceRouteStatus{
+		HubURL:        "https://ks.example.com",
+		TargetMainURL: "http://127.0.0.1:9999/",
+		MainError:     "无法连接目标\nconnection refused",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetDevice(ctx, d.ID)
+	if got.RouteStatus == nil || got.RouteStatus.TargetMainURL != "http://127.0.0.1:9999" || strings.Contains(got.RouteStatus.MainError, "\n") {
+		t.Fatalf("未切换状态应规范化落库：%+v", got.RouteStatus)
+	}
+
+	// 保存新的线路配置应保留 hub_url 并清空旧的未切换报错
+	if err := s.SetDeviceRouteConfig(ctx, d.ID, protocol.DeviceRouteConfig{
+		MainURL:   "http://127.0.0.1:7310/",
+		AccelMode: protocol.DeviceAccelCustom,
+		AccelURL:  "http://127.0.0.1:8443/",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetDevice(ctx, d.ID)
+	if got.RouteConfig == nil || got.RouteConfig.MainURL != "http://127.0.0.1:7310" || got.RouteConfig.AccelMode != protocol.DeviceAccelCustom || got.RouteConfig.AccelURL != "http://127.0.0.1:8443" {
+		t.Fatalf("route_config 落库不对：%+v", got.RouteConfig)
+	}
+	if got.RouteStatus == nil || got.RouteStatus.HubURL != "https://ks.example.com" || got.RouteStatus.MainError != "" {
+		t.Fatalf("更新 route_config 后应保留 hub_url 并清掉旧报错：%+v", got.RouteStatus)
+	}
+
+	// 恢复默认（主地址空 + 跟随全局）时清掉 route_config
+	if err := s.SetDeviceRouteConfig(ctx, d.ID, protocol.DeviceRouteConfig{AccelMode: protocol.DeviceAccelFollow}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetDevice(ctx, d.ID)
+	if got.RouteConfig != nil {
+		t.Fatalf("默认配置应清空为 nil：%+v", got.RouteConfig)
+	}
+
+	// 老版本设备重连（无 CapDeviceRoute）：SupportsRoute 置 false，RouteStatus 清空
+	if err := s.SetDeviceOnline(ctx, d.ID, true, &protocol.Hello{
+		Version:      "0.5.6",
+		Hostname:     "local-mac",
+		Platform:     "darwin/arm64",
+		Capabilities: []string{protocol.CapWakeSession},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetDevice(ctx, d.ID)
+	if got.SupportsRoute || got.RouteStatus != nil {
+		t.Fatalf("老版本重连应清除 supports_route 与 route_status：%+v", got)
+	}
+}

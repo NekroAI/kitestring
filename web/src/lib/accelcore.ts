@@ -293,23 +293,39 @@ export type DeviceAccelInfo = {
   last_error?: string
 }
 
+export type DeviceRouteConfig = {
+  main_url?: string
+  accel_mode?: 'follow' | 'custom' | 'off'
+  accel_url?: string
+}
+
 export type DeviceAccelSummary = {
   online: number
   on: number
   down: number
   pending: number
+  off: number
   old: number
+}
+
+// deviceAccelEnabled 按「单设备配置 > 全局配置」判断某台设备是否启用了加速线路（R-554）。
+export function deviceAccelEnabled(route: DeviceRouteConfig | undefined, globalUrl: string, globalDeviceOn: boolean): boolean {
+  const mode = route?.accel_mode || 'follow'
+  if (mode === 'off') return false
+  if (mode === 'custom') return !!route?.accel_url
+  return !!globalUrl && globalDeviceOn
 }
 
 // summarizeDeviceAccel 汇总未移除的在线设备的加速地址状态：供「设置 → 访问地址」展示。
 export function summarizeDeviceAccel(devices: readonly { online: boolean; revoked: boolean; accel?: DeviceAccelInfo }[]): DeviceAccelSummary {
-  const s: DeviceAccelSummary = { online: 0, on: 0, down: 0, pending: 0, old: 0 }
+  const s: DeviceAccelSummary = { online: 0, on: 0, down: 0, pending: 0, off: 0, old: 0 }
   for (const d of devices) {
     if (d.revoked || !d.online) continue
     s.online++
     if (!d.accel) s.old++
     else if (d.accel.state === 'on') s.on++
     else if (d.accel.state === 'down') s.down++
+    else if (d.accel.state === 'off') s.off++
     else s.pending++
   }
   return s

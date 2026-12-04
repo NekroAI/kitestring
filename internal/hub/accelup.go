@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/store"
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -97,6 +98,22 @@ func (h *Hub) accelLink(ctx context.Context, link string) string {
 		return ""
 	}
 	return s.accelFor(link)
+}
+
+// effectiveDeviceAccelURL 按「单设备配置 > 全局配置」计算设备最终生效的加速地址（R-554）：
+//   - off（不使用）：始终返回空；
+//   - custom（自定义地址）：使用该设备自定义加速地址（即使全局未配或全局设备开关关闭）；
+//   - follow / 空（跟随全局）：跟随全局加速地址与全局「设备上传下载文件」开关。
+func effectiveDeviceAccelURL(s Settings, rc *protocol.DeviceRouteConfig) string {
+	if rc != nil {
+		switch rc.AccelMode {
+		case protocol.DeviceAccelOff:
+			return ""
+		case protocol.DeviceAccelCustom:
+			return rc.AccelURL
+		}
+	}
+	return s.accelFor(accelLinkDevice)
 }
 
 // accelUpSig 算上传凭据的签名。

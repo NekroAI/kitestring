@@ -391,7 +391,7 @@ func (d *Daemon) handleWaitCheck(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(map[string]any{"text": latestReply(tp), "after_timeout": after})
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(d.cfg.HubURL, "/")+"/api/agent/sessions/"+url.PathEscape(key)+"/wait-check", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.currentHubURL()+"/api/agent/sessions/"+url.PathEscape(key)+"/wait-check", bytes.NewReader(body))
 	if err != nil {
 		_, _ = w.Write([]byte("{}"))
 		return

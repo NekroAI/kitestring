@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import { test } from 'node:test'
-import { AccelState, accelSig, downUntil, fromHex, hmacSha256, keyUsable, mainFileUrl, sha256, signedFileUrl, summarizeDeviceAccel, toHex, toMain, UpError, upFallback, upTokenUsable, uploadVia, type AccelKey } from './accelcore.ts'
+import { AccelState, accelSig, deviceAccelEnabled, downUntil, fromHex, hmacSha256, keyUsable, mainFileUrl, sha256, signedFileUrl, summarizeDeviceAccel, toHex, toMain, UpError, upFallback, upTokenUsable, uploadVia, type AccelKey } from './accelcore.ts'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 
@@ -263,8 +263,8 @@ test('uploadVia：先加速、失败改主地址，Hub 判的错和取消不重�
   assert.deepEqual(calls, ['/api/files'])
 })
 
-test('summarizeDeviceAccel：只统计未移除的在线设备，按在用 / 已回退 / 待检测 / 老版本分类', () => {
-  assert.deepEqual(summarizeDeviceAccel([]), { online: 0, on: 0, down: 0, pending: 0, old: 0 })
+test('summarizeDeviceAccel：只统计未移除的在线设备，按在用 / 已切回 / 检测中 / 只走主线路 / 老版本分类', () => {
+  assert.deepEqual(summarizeDeviceAccel([]), { online: 0, on: 0, down: 0, pending: 0, off: 0, old: 0 })
   assert.deepEqual(
     summarizeDeviceAccel([
       { online: true, revoked: false, accel: { state: 'on' } },
@@ -277,6 +277,16 @@ test('summarizeDeviceAccel：只统计未移除的在线设备，按在用 / 已
       { online: false, revoked: false, accel: { state: 'on' } }, // 离线不计
       { online: true, revoked: true, accel: { state: 'down' } }, // 已移除不计
     ]),
-    { online: 7, on: 3, down: 1, pending: 2, old: 1 },
+    { online: 7, on: 3, down: 1, pending: 1, off: 1, old: 1 },
   )
+})
+
+test('deviceAccelEnabled：单设备加速地址覆盖优先级（不使用 / 自定义 / 跟随全局）', () => {
+  assert.equal(deviceAccelEnabled(undefined, 'https://accel.example.com', true), true)
+  assert.equal(deviceAccelEnabled(undefined, 'https://accel.example.com', false), false)
+  assert.equal(deviceAccelEnabled(undefined, '', true), false)
+  assert.equal(deviceAccelEnabled({ accel_mode: 'off' }, 'https://accel.example.com', true), false)
+  assert.equal(deviceAccelEnabled({ accel_mode: 'custom', accel_url: 'http://127.0.0.1:8080' }, '', false), true)
+  assert.equal(deviceAccelEnabled({ accel_mode: 'custom', accel_url: '' }, 'https://accel.example.com', true), false)
+  assert.equal(deviceAccelEnabled({ accel_mode: 'follow' }, 'https://accel.example.com', true), true)
 })

@@ -45,9 +45,20 @@ type Daemon struct {
 	proxy     *httputil.ReverseProxy
 	accel     *accelState // 设备文件走加速地址（R-554）
 
-	mu           sync.Mutex
-	connected    bool
-	devCfg       protocol.DeviceConfig
+	mu               sync.Mutex
+	connected        bool
+	hubParsed        *url.URL           // 当前主地址解析结果（切主地址时动态更新，R-554）
+	sessionCancel    context.CancelFunc // 取消当前 WS session 以切到新主地址（R-554）
+	switchReconnect  bool               // 本次 session 退出是主地址切换触发，立即重连不等退避（R-554）
+	pendingSwitch    *mainSwitch        // 待首次 WS 握手确认的新主地址（R-554）
+	rolledBackTarget string             // 刚因 WS 失败退回的目标主地址，跳过紧随其后的首条 deviceHello（R-554）
+	routeTarget      string             // 未能切换过去的期望主地址（R-554）
+	routeErr         string             // 主地址探测或切换失败原因（R-554）
+	mainSeq          int64              // 每次收到主地址配置递增，作废旧探测（R-554）
+	mainProbeCancel  context.CancelFunc // 取消进行中的主地址探测（R-554）
+	mainClient       *http.Client       // 探测主地址用的 HTTP 客户端（R-554）
+	saveConfigFn     func(Config) error // 默认 SaveConfig，测试可替换（R-554）
+	devCfg           protocol.DeviceConfig
 	decisions    []protocol.Decision
 	decisionsSeq int64
 	sessions     map[string]*sessionInfo
@@ -121,11 +132,13 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.HubURL = normHubURL(cfg.HubURL)
+	cfg.OriginHubURL = normHubURL(cfg.OriginHubURL)
 	hub, err := url.Parse(cfg.HubURL)
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
+	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	d.accel = newAccelState()
 	d.accel.onDown = func(base, reason string) {
@@ -147,7 +160,11 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	d.usage.onContext = d.noteContext
 	d.proxy = &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(hub)
+			if target := d.currentHubParsed(); target != nil {
+				r.SetURL(target)
+			} else {
+				r.SetURL(hub)
+			}
 			r.Out.URL.Path = "/api" + r.In.URL.Path // /agent/... → /api/agent/...
 			r.Out.Header.Set("Authorization", "Bearer "+cfg.Token)
 		},
@@ -195,7 +212,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
-	d.log.Info("daemon 已启动", "socket", sock, "hub", d.cfg.HubURL)
+	d.log.Info("daemon 已启动", "socket", sock, "hub", d.currentHubURL())
 	go d.watchInstances(ctx)
 	go d.watchTasks(ctx)
 	go d.watchUsage(ctx)
@@ -208,6 +225,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.setConnected(false)
 		if ctx.Err() != nil {
 			break
+		}
+		if d.takeSwitchReconnect() {
+			backoff = time.Second
+			continue
 		}
 		if time.Since(start) > time.Minute {
 			backoff = time.Second
@@ -230,28 +251,35 @@ func (d *Daemon) setConnected(v bool) {
 
 // session 维持一次 WebSocket 连接，直到出错。
 func (d *Daemon) session(ctx context.Context) error {
-	wsURL := strings.Replace(strings.TrimSuffix(d.cfg.HubURL, "/"), "http", "ws", 1) + "/api/device/ws"
+	hubBase := d.currentHubURL()
+	wsURL := strings.Replace(hubBase, "http", "ws", 1) + "/api/device/ws"
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + d.cfg.Token}}})
 	cancel()
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return errors.New("设备 token 无效或已吊销")
+			err = errors.New("设备 token 无效或已吊销")
 		}
+		d.rollbackMainSwitch(err)
 		return err
 	}
 	ws.SetReadLimit(4 << 20)
 	defer ws.CloseNow()
 	cctx, ccancel := context.WithCancel(ctx)
 	defer ccancel()
+	d.setSessionCancel(ccancel)
+	defer d.setSessionCancel(nil)
 
 	host, _ := os.Hostname()
 	acc := d.accel.report()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession}, Accel: &acc}}); err != nil {
+	rt := d.routeReport()
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute}, Accel: &acc, Route: &rt}}); err != nil {
+		d.rollbackMainSwitch(err)
 		return err
 	}
+	d.commitMainSwitch()
 	d.setConnected(true)
-	d.log.Info("已连接 Hub")
+	d.log.Info("已连接 Hub", "hub", hubBase)
 	d.resendOrphans()
 	d.kickAssets()
 	d.usage.reset()
@@ -390,6 +418,9 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 			d.mu.Unlock()
 			d.accel.setBase(e.Config.AccelURL)
 			d.kickAccel()
+			if e.Config.HubID != "" || e.Config.MainURL != "" {
+				d.handleMainConfig(e.Config.HubID, e.Config.MainURL)
+			}
 		}
 	}
 }
@@ -471,7 +502,7 @@ func (d *Daemon) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	d.mu.Lock()
 	st := map[string]any{
 		"connected":     d.connected,
-		"hub":           d.cfg.HubURL,
+		"hub":           normHubURL(d.cfg.HubURL),
 		"queue":         d.q.size(),
 		"decisions":     len(d.decisions),
 		"decisions_seq": d.decisionsSeq,
@@ -479,6 +510,7 @@ func (d *Daemon) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	}
 	d.mu.Unlock()
 	st["accel"] = d.accel.status() // 设备文件是否在用加速地址（R-554）
+	st["route"] = d.routeReport()  // 主地址与未切换状态（R-554）
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(st)
 }
@@ -1369,7 +1401,7 @@ const dshRoleNote = "[Kitestring] 你在 DeepSeek Harness（DSH）中：这一�
 func (d *Daemon) stateNote(key, source string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second) // Hub 可能要回头请本机查仓库（R-245，最多等 2 秒）
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(d.cfg.HubURL, "/")+"/api/agent/sessions/"+url.PathEscape(key)+"/state-note?source="+url.QueryEscape(source), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.currentHubURL()+"/api/agent/sessions/"+url.PathEscape(key)+"/state-note?source="+url.QueryEscape(source), nil)
 	if err != nil {
 		return ""
 	}

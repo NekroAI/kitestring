@@ -311,7 +311,7 @@ func (d *Daemon) fileDo(ctx context.Context, method, path string, hdr http.Heade
 			d.log.Warn("加速线路不可用，切回主线路，约 10 分钟后重新检测", "path", path, "err", err)
 		}
 	}
-	resp, err := send(d.cfg.HubURL, http.DefaultClient)
+	resp, err := send(d.currentHubURL(), http.DefaultClient)
 	if err == nil {
 		d.accel.noteVia("main")
 	}

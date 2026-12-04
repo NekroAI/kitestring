@@ -7,7 +7,7 @@ import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type
 import { qk, useDevices, useProjects, usePush, useSettings } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelBoot, accelDownAt, useAccel } from '../lib/accel'
-import { summarizeDeviceAccel } from '../lib/accelcore'
+import { deviceAccelEnabled, summarizeDeviceAccel } from '../lib/accelcore'
 import { passkeySupported, registerPasskey } from '../lib/passkey'
 import { t } from '../i18n'
 import { absTime, copyText, cx, relTime, useNow } from '../lib/util'
@@ -161,16 +161,155 @@ function DeviceAccelLine({ d, enabled, now }: { d: Device; enabled: boolean; now
   )
 }
 
+type DeviceMainMode = 'follow' | 'custom'
+type DeviceAccelMode = 'follow' | 'custom' | 'off'
+
+// 单台设备的线路设置面板（R-554）：主地址与加速地址两项，老版本设备显示提示并禁用。
+function DeviceRoutePanel({ d, globalAccelUrl, globalDeviceOn }: { d: Device; globalAccelUrl: string; globalDeviceOn: boolean }) {
+  const R = t.settings.devices.route
+  const qc = useQueryClient()
+  const [busy, wrap] = useBusy()
+  const oldUnsupported = (d.online || !!d.last_seen) && !d.supports_route
+
+  const initMainMode: DeviceMainMode = d.route_config?.main_url ? 'custom' : 'follow'
+  const initMainUrl = d.route_config?.main_url ?? ''
+  const initAccelMode: DeviceAccelMode = d.route_config?.accel_mode ?? 'follow'
+  const initAccelUrl = d.route_config?.accel_url ?? ''
+
+  const [mainMode, setMainMode] = useState<DeviceMainMode>(initMainMode)
+  const [mainUrl, setMainUrl] = useState(initMainUrl)
+  const [accelMode, setAccelMode] = useState<DeviceAccelMode>(initAccelMode)
+  const [accelUrl, setAccelUrl] = useState(initAccelUrl)
+
+  useEffect(() => {
+    setMainMode(initMainMode)
+    setMainUrl(initMainUrl)
+    setAccelMode(initAccelMode)
+    setAccelUrl(initAccelUrl)
+  }, [initMainMode, initMainUrl, initAccelMode, initAccelUrl])
+
+  const nextMain = mainMode === 'custom' ? mainUrl.trim() : ''
+  const nextAccel = accelMode === 'custom' ? accelUrl.trim() : ''
+  const dirty = nextMain !== initMainUrl || accelMode !== initAccelMode || nextAccel !== initAccelUrl
+  const retryFailed = !dirty && !!d.route_status?.main_error && mainMode === 'custom' && !!nextMain
+  const invalid = (mainMode === 'custom' && !nextMain) || (accelMode === 'custom' && !nextAccel)
+  const canSave = !oldUnsupported && !invalid && (dirty || retryFailed)
+
+  const save = () =>
+    wrap(async () => {
+      try {
+        await unwrap(
+          api.PUT('/api/devices/{id}/route', {
+            params: { path: { id: d.id } },
+            body: {
+              main_url: nextMain,
+              accel_mode: accelMode,
+              accel_url: nextAccel,
+            },
+          }),
+        )
+        await qc.invalidateQueries({ queryKey: qk.devices })
+        toast.success(d.online ? R.saved : R.savedOffline)
+      } catch (e) {
+        toast.error(errMsg(e, t.fail.save))
+      }
+    })
+
+  const globalDesc = !globalAccelUrl ? R.accelGlobalNone : globalDeviceOn ? R.accelGlobalVal(globalAccelUrl) : R.accelGlobalOff
+
+  return (
+    <div className="border-t border-line bg-sunken/35 px-4 py-3.5 sm:pl-[64px]" data-device-route-panel={d.id}>
+      {oldUnsupported && (
+        <div className="mb-3 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-fg-2" data-device-route-old="">
+          {R.oldUnsupported}
+        </div>
+      )}
+      <div className={cx('space-y-4', oldUnsupported && 'pointer-events-none opacity-55')} aria-disabled={oldUnsupported || undefined}>
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-fg-2">
+            <Label hint={R.mainTip}>{R.mainLabel}</Label>
+          </div>
+          <Segmented<DeviceMainMode>
+            value={mainMode}
+            onChange={(v) => {
+              if (!oldUnsupported) setMainMode(v)
+            }}
+            options={[
+              { value: 'follow', label: R.mainFollow },
+              { value: 'custom', label: R.mainCustom },
+            ]}
+          />
+          {mainMode === 'custom' && (
+            <Input
+              value={mainUrl}
+              disabled={oldUnsupported}
+              onChange={(e) => setMainUrl(e.target.value)}
+              placeholder={R.mainPlaceholder}
+              className="font-mono"
+              data-device-main-input=""
+            />
+          )}
+          <div className="font-mono text-xs break-all text-fg-3" data-device-main-current="">
+            {d.route_status?.hub_url ? R.mainCurrent(d.route_status.hub_url) : R.mainUnknown}
+          </div>
+          {d.route_status?.main_error && (
+            <div className="rounded-lg bg-wait-soft px-3 py-2 text-xs text-wait" data-device-main-error="">
+              {R.mainNotSwitched(d.route_status.main_error)}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-xs font-medium text-fg-2">
+            <Label hint={R.accelTip}>{R.accelLabel}</Label>
+          </div>
+          <Segmented<DeviceAccelMode>
+            value={accelMode}
+            onChange={(v) => {
+              if (!oldUnsupported) setAccelMode(v)
+            }}
+            options={[
+              { value: 'follow', label: R.accelFollow },
+              { value: 'custom', label: R.accelCustom },
+              { value: 'off', label: R.accelOff },
+            ]}
+          />
+          {accelMode === 'follow' && <div className="font-mono text-xs break-all text-fg-3">{globalDesc}</div>}
+          {accelMode === 'custom' && (
+            <Input
+              value={accelUrl}
+              disabled={oldUnsupported}
+              onChange={(e) => setAccelUrl(e.target.value)}
+              placeholder={R.accelPlaceholder}
+              className="font-mono"
+              data-device-accel-input=""
+            />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {!oldUnsupported && !d.online && <span className="mr-auto text-xs text-fg-3">{R.offlineHint}</span>}
+          <Button size="sm" variant="primary" loading={busy} disabled={!canSave} onClick={save} data-device-route-save="">
+            {t.common.save}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function Devices() {
   const now = useNow()
   const q = useDevices()
   const settings = useSettings()
-  const accelConfigured = !!settings.data?.accel_url
+  const globalAccelUrl = settings.data?.accel_url ?? ''
+  const accelConfigured = !!globalAccelUrl
   const accelDeviceOn = !!settings.data?.accel_use?.device
   const { createDevice, revokeDevice, deleteDevice } = useActions()
   const confirm = useConfirm()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
+  const [expanded, setExpanded] = useState<string | null>(null)
   const [busy, wrap] = useBusy()
   // 接入指引：新建后带令牌弹出；没连上过的设备从列表再打开时不带令牌（令牌只显示一次）
   const [guide, setGuide] = useState<{ id: string; name: string; token: string | null } | null>(null)
@@ -210,39 +349,66 @@ function Devices() {
         ) : !q.data.length ? (
           <Empty icon={<MonitorSmartphone />} title={t.settings.devices.empty} />
         ) : (
-          q.data.map((d) => (
-            <Row key={d.id} className={cx(d.revoked && 'opacity-55')}>
-              <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-sunken text-fg-2">
-                <Monitor className="size-[18px]" />
-                {!d.revoked && <span className={cx('absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface', d.online ? 'bg-run' : 'bg-fg-3/50')} />}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-sm font-medium text-fg">
-                  {d.name}
-                  {d.revoked && <Badge tone="danger">{t.settings.devices.revokedTag}</Badge>}
-                </div>
-                <div className="mt-0.5 truncate text-xs text-fg-3">{[d.online ? t.device.online : d.last_seen ? t.device.lastSeen(relTime(d.last_seen, now)) : d.revoked ? t.device.never : t.settings.devices.pending, d.hostname, d.platform, d.version].filter(Boolean).join(t.common.sep)}</div>
-                {accelConfigured && !d.revoked && d.online && <DeviceAccelLine d={d} enabled={accelDeviceOn} now={now} />}
+          q.data.map((d) => {
+            const open = !d.revoked && expanded === d.id
+            const mode = d.route_config?.accel_mode ?? 'follow'
+            const showAccelLine = !d.revoked && d.online && (accelConfigured || mode === 'custom' || mode === 'off')
+            const accelEnabled = deviceAccelEnabled(d.route_config, globalAccelUrl, accelDeviceOn)
+            return (
+              <div key={d.id} data-device-row={d.id}>
+                <Row className={cx(d.revoked && 'opacity-55')}>
+                  <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-sunken text-fg-2">
+                    <Monitor className="size-[18px]" />
+                    {!d.revoked && <span className={cx('absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface', d.online ? 'bg-run' : 'bg-fg-3/50')} />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-sm font-medium text-fg">
+                      {d.name}
+                      {d.revoked && <Badge tone="danger">{t.settings.devices.revokedTag}</Badge>}
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-fg-3">{[d.online ? t.device.online : d.last_seen ? t.device.lastSeen(relTime(d.last_seen, now)) : d.revoked ? t.device.never : t.settings.devices.pending, d.hostname, d.platform, d.version].filter(Boolean).join(t.common.sep)}</div>
+                    {showAccelLine && <DeviceAccelLine d={d} enabled={accelEnabled} now={now} />}
+                    {!open && !d.revoked && d.route_status?.main_error && (
+                      <div className="mt-1 truncate text-xs text-wait" title={t.settings.devices.route.mainNotSwitched(d.route_status.main_error)} data-device-row-main-error="">
+                        {t.settings.devices.route.mainNotSwitched(d.route_status.main_error)}
+                      </div>
+                    )}
+                  </div>
+                  {!d.revoked && !d.online && !d.last_seen && (
+                    <Button size="sm" variant="ghost" className="text-fg-2" onClick={() => setGuide({ id: d.id, name: d.name, token: null })}>
+                      {t.settings.devices.guide}
+                    </Button>
+                  )}
+                  {!d.revoked && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="shrink-0 text-fg-2"
+                      aria-expanded={open}
+                      data-device-route-toggle={d.id}
+                      onClick={() => setExpanded((cur) => (cur === d.id ? null : d.id))}
+                    >
+                      {t.settings.devices.route.toggle}
+                      <ChevronDown className={cx('size-3.5 transition-transform', open && 'rotate-180')} />
+                    </Button>
+                  )}
+                  {!d.revoked && (
+                    <Tip content={t.settings.devices.revoke}>
+                      <Button size="icon-sm" variant="ghost" className="text-fg-3 hover:text-danger" aria-label={t.settings.devices.revoke} onClick={() => revoke(d)}>
+                        <Trash2 className="size-4" />
+                      </Button>
+                    </Tip>
+                  )}
+                  {d.revoked && (
+                    <Button size="sm" variant="ghost" className="text-fg-2 hover:text-danger" onClick={() => remove(d)}>
+                      {t.settings.devices.delete}
+                    </Button>
+                  )}
+                </Row>
+                {open && <DeviceRoutePanel d={d} globalAccelUrl={globalAccelUrl} globalDeviceOn={accelDeviceOn} />}
               </div>
-              {!d.revoked && !d.online && !d.last_seen && (
-                <Button size="sm" variant="ghost" className="text-fg-2" onClick={() => setGuide({ id: d.id, name: d.name, token: null })}>
-                  {t.settings.devices.guide}
-                </Button>
-              )}
-              {!d.revoked && (
-                <Tip content={t.settings.devices.revoke}>
-                  <Button size="icon-sm" variant="ghost" className="text-fg-3 hover:text-danger" aria-label={t.settings.devices.revoke} onClick={() => revoke(d)}>
-                    <Trash2 className="size-4" />
-                  </Button>
-                </Tip>
-              )}
-              {d.revoked && (
-                <Button size="sm" variant="ghost" className="text-fg-2 hover:text-danger" onClick={() => remove(d)}>
-                  {t.settings.devices.delete}
-                </Button>
-              )}
-            </Row>
-          ))
+            )
+          })
         )}
         <Row className="bg-surface-2/50">
           {adding ? (
@@ -1121,6 +1287,7 @@ function AccelUrl() {
         </Button>
       </div>
       {saved && <AccelScope />}
+      <p className="mt-2.5 text-xs text-fg-3">{T.deviceNote}</p>
     </Field>
   )
 }
@@ -1150,6 +1317,7 @@ function AccelScope() {
     if (devSum.on) parts.push(T.deviceOn(devSum.on))
     if (devSum.down) parts.push(T.deviceDown(devSum.down))
     if (devSum.pending) parts.push(T.devicePending(devSum.pending))
+    if (devSum.off) parts.push(T.deviceOff(devSum.off))
     if (devSum.old) parts.push(T.deviceOld(devSum.old))
     return parts.join(t.common.sep)
   }

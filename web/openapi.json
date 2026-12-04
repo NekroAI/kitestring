@@ -6976,6 +6976,18 @@
           "revoked": {
             "type": "boolean"
           },
+          "route_config": {
+            "$ref": "#/components/schemas/DeviceRouteConfig",
+            "description": "单设备线路设置（R-554）：自定义主地址与加速地址覆盖"
+          },
+          "route_status": {
+            "$ref": "#/components/schemas/DeviceRouteStatus",
+            "description": "设备上报的主地址当前值与未切换原因（R-554）"
+          },
+          "supports_route": {
+            "description": "设备版本是否支持单设备线路设置（R-554）",
+            "type": "boolean"
+          },
           "version": {
             "type": "string"
           }
@@ -6988,6 +7000,7 @@
           "version",
           "revoked",
           "online",
+          "supports_route",
           "created_at"
         ],
         "type": "object"
@@ -7031,6 +7044,41 @@
           "device",
           "token"
         ],
+        "type": "object"
+      },
+      "DeviceRouteConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "accel_mode": {
+            "enum": [
+              "follow",
+              "custom",
+              "off"
+            ],
+            "type": "string"
+          },
+          "accel_url": {
+            "type": "string"
+          },
+          "main_url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DeviceRouteStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "hub_url": {
+            "type": "string"
+          },
+          "main_error": {
+            "type": "string"
+          },
+          "target_main_url": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DevicesOutBody": {
@@ -18227,6 +18275,29 @@
         },
         "type": "object"
       },
+      "Update-device-routeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "accel_mode": {
+            "description": "加速地址模式：follow 跟随全局 / custom 自定义 / off 不使用",
+            "enum": [
+              "follow",
+              "custom",
+              "off"
+            ],
+            "type": "string"
+          },
+          "accel_url": {
+            "description": "accel_mode 为 custom 时的自定义加速地址",
+            "type": "string"
+          },
+          "main_url": {
+            "description": "自定义主地址；留空表示跟随设备接入时的地址",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Update-passkeyRequest": {
         "additionalProperties": false,
         "properties": {
@@ -25809,6 +25880,57 @@
             "description": "Error"
           }
         },
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/devices/{id}/route": {
+      "put": {
+        "operationId": "update-device-route",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Update-device-routeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "配置单台设备的主地址与加速地址（R-554）",
         "tags": [
           "devices"
         ]

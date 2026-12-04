@@ -55,6 +55,31 @@ func normalizeAccelURL(raw string) (string, error) {
 	return s, nil
 }
 
+// normalizeMainURL 规范化单设备自定义主地址：留空表示跟随设备接入时的地址；只认 http / https 加主机。
+func normalizeMainURL(raw string) (string, error) {
+	s := strings.TrimSuffix(strings.TrimSpace(raw), "/")
+	if s == "" {
+		return "", nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", errors.New("主地址格式不正确，应写成 http://主机名:端口 或 https://主机名:端口")
+	}
+	return s, nil
+}
+
+// handleDevicePing 供设备切换主地址前探测目标是否连通、认证有效且属于同一个 Hub（R-554）。
+func (h *Hub) handleDevicePing(w http.ResponseWriter, r *http.Request) {
+	id, err := h.hubID(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]string{"hub_id": id})
+}
+
 // accelMaster 取签名主密钥：首次用到时生成并存进设置，之后缓存在内存里。
 func (h *Hub) accelMaster(ctx context.Context) ([]byte, error) {
 	h.mu.Lock()

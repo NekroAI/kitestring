@@ -421,7 +421,7 @@ func (d *Daemon) assetDone(id string) {
 	}
 }
 
-func (d *Daemon) hubURL(path string) string { return strings.TrimSuffix(d.cfg.HubURL, "/") + path }
+func (d *Daemon) hubURL(path string) string { return d.currentHubURL() + path }
 
 func (d *Daemon) hubJSON(ctx context.Context, path string, in, out any) error {
 	b, _ := json.Marshal(in)
