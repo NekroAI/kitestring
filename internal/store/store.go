@@ -336,6 +336,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// R-537：进行中需求关联会话全部结束超过设定时长（30 分钟）的提醒与兜底进待处理时间；有人接任或离开进行中即清空
 	{"requirements", "no_owner_notified_at", "TEXT NOT NULL DEFAULT ''"},
 	{"requirements", "no_owner_overdue_at", "TEXT NOT NULL DEFAULT ''"},
+	// R-535：项目印的颜色（色名，空 = 自动）
+	{"projects", "color", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。
@@ -348,6 +350,14 @@ var columnFills = map[string]func(*sql.DB) error{
 	"lane_tokens.device_id":     fillUsageDeviceID("lane_tokens"),
 	"lane_token_hours.device_id": fillUsageDeviceID("lane_token_hours"),
 	"lane_colds.device_id":      fillUsageDeviceID("lane_colds"),
+	"projects.color":            fillProjectColor,
+}
+
+// fillProjectColor：颜色列刚补上时，给纸鸢自己的项目（名为 kitestring）配上朱砂（R-535）；
+// 朱砂不在自动取色池里，留给纸鸢品牌。其余项目保持自动。
+func fillProjectColor(db *sql.DB) error {
+	_, err := db.Exec(`UPDATE projects SET color = 'cinnabar' WHERE color = '' AND lower(name) = 'kitestring'`)
+	return err
 }
 
 // sessionSnap 读会话现在的名字（没有时用标题，R-416）与身份，写记录时作为快照存下（R-195）。会话不存在时都为空。

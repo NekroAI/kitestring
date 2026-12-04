@@ -4884,6 +4884,19 @@
         ],
         "type": "object"
       },
+      "Color-projectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "description": "色名（cinnabar、amber、slate、ink、violet、indigo、purple、jade、teal），空字符串表示恢复自动",
+            "type": "string"
+          }
+        },
+        "required": [
+          "color"
+        ],
+        "type": "object"
+      },
       "CommentBody": {
         "additionalProperties": false,
         "properties": {
@@ -11270,6 +11283,9 @@
               "null"
             ]
           },
+          "color": {
+            "type": "string"
+          },
           "commit_on_accept": {
             "type": "boolean"
           },
@@ -11375,6 +11391,7 @@
           "auto_dispatch",
           "hidden",
           "pinned",
+          "color",
           "agent_release",
           "commit_on_accept",
           "model_policy",
@@ -26737,6 +26754,57 @@
             "description": "Error"
           }
         },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{id}/color": {
+      "post": {
+        "operationId": "color-project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Color-projectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "设置项目印的颜色（R-535）",
         "tags": [
           "projects"
         ]

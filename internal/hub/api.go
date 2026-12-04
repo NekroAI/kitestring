@@ -878,6 +878,19 @@ func (h *Hub) registerWeb(api huma.API) {
 			h.broker.publish("projects")
 			return ok(), nil
 		})
+	huma.Register(api, huma.Operation{OperationID: "color-project", Method: http.MethodPost, Path: "/api/projects/{id}/color", Tags: tag("projects"), Summary: "设置项目印的颜色（R-535）"},
+		func(ctx context.Context, in *struct {
+			ID   string `path:"id"`
+			Body struct {
+				Color string `json:"color" doc:"色名（cinnabar、amber、slate、ink、violet、indigo、purple、jade、teal），空字符串表示恢复自动"`
+			}
+		}) (*okBody, error) {
+			if err := h.store.SetProjectColor(ctx, in.ID, in.Body.Color); err != nil {
+				return nil, apiErr(err)
+			}
+			h.broker.publish("projects")
+			return ok(), nil
+		})
 	huma.Register(api, huma.Operation{OperationID: "merge-project", Method: http.MethodPost, Path: "/api/projects/{id}/merge", Tags: tag("projects"), Summary: "把项目并入另一个项目"},
 		func(ctx context.Context, in *struct {
 			ID   string `path:"id"`

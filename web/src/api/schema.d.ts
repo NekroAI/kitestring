@@ -2117,6 +2117,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/color": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设置项目印的颜色（R-535） */
+        post: operations["color-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/merge": {
         parameters: {
             query?: never;
@@ -5239,6 +5256,10 @@ export interface components {
             new: string;
             old: string;
         };
+        "Color-projectRequest": {
+            /** @description 色名（cinnabar、amber、slate、ink、violet、indigo、purple、jade、teal），空字符串表示恢复自动 */
+            color: string;
+        };
         CommentBody: {
             comment?: string;
             /** @description 附言里的图片 ID（先上传到 /api/files） */
@@ -7400,6 +7421,7 @@ export interface components {
             brief_by: string;
             brief_headline?: string;
             brief_look?: string[] | null;
+            color: string;
             commit_on_accept: boolean;
             /** Format: date-time */
             created_at: string;
@@ -14967,6 +14989,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProjectInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "color-project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Color-projectRequest"];
             };
         };
         responses: {

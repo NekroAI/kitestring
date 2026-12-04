@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -58,6 +60,8 @@ type Project struct {
 	// Pinned / PinnedAt：手动置顶的项目（R-510），在左下角范围切换器优先排在最前
 	Pinned   bool       `json:"pinned"`
 	PinnedAt *time.Time `json:"pinned_at,omitempty"`
+	// Color：项目印的颜色（R-535），取 ProjectColors 里的色名；空 = 自动（按项目 ID 取色）
+	Color string `json:"color"`
 	// AgentRelease：允许 PM / Adv 把草稿放行为待开始（R-166），须写理由、留痕、可撤回；默认关闭
 	AgentRelease bool `json:"agent_release"`
 	// CommitOnAccept：需求验收通过后，提示负责的 主调度 按项目设置提交属于它的改动（R-192）；纸鸢只送消息，不动仓库，不推送；默认关闭
@@ -211,7 +215,7 @@ func (s *Store) ResolveProject(ctx context.Context, deviceID, cwd string, git *p
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.remote, COALESCE(p.workspace_id, ''), p.doc_root,
-		       p.auto_dispatch, p.hidden, p.pinned, p.pinned_at, p.agent_release, p.commit_on_accept,
+		       p.auto_dispatch, p.hidden, p.pinned, p.pinned_at, p.color, p.agent_release, p.commit_on_accept,
 		       p.model_policy, p.working_style, p.working_style_at, p.working_style_ref, p.dev_idle_enabled, p.dev_idle_minutes, p.stall_minutes,
 		       p.start_nudge_minutes, p.idle_offline_enabled, p.idle_offline_minutes, p.wait_max_minutes,
 		       p.created_at, p.need_devs, p.need_reason, p.need_at,
@@ -239,7 +243,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var created, needAt, briefAt, briefLook, lastMsg, lastSess, wsAt, pinnedAt string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = parseTS(created)
@@ -313,8 +317,8 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	var p Project
 	var created, needAt, briefAt, briefLook, wsAt, pinnedAt string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, pinned, pinned_at, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, pinned, pinned_at, color, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -356,6 +360,25 @@ func (s *Store) SetProjectPinned(ctx context.Context, id string, pinned bool) er
 		pinnedAt = ts(time.Now())
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE projects SET pinned = ?, pinned_at = ? WHERE id = ?`, pinned, pinnedAt, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ProjectColors：项目印可选的颜色（R-535），与网页 web/src/lib/projectColor.ts 的色板一一对应。
+// 朱砂留给 kitestring 自己，不进自动取色池（自动取色在网页端按项目 ID 算，不存库）。
+var ProjectColors = []string{"cinnabar", "amber", "slate", "ink", "violet", "indigo", "purple", "jade", "teal"}
+
+// SetProjectColor 设置项目印的颜色（R-535）；color 为空表示恢复自动。不认识的色名整条拒绝。
+func (s *Store) SetProjectColor(ctx context.Context, id, color string) error {
+	if color != "" && !slices.Contains(ProjectColors, color) {
+		return fmt.Errorf("项目颜色 %q 不在色板里，可选：%s，或留空恢复自动", color, strings.Join(ProjectColors, "、"))
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET color = ? WHERE id = ?`, color, id)
 	if err != nil {
 		return err
 	}

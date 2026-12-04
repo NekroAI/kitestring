@@ -84,6 +84,21 @@ func TestSpacesAPIAndMultiProjectQueries(t *testing.T) {
 		t.Fatalf("expected p1 pinned in /api/projects")
 	}
 
+	// 1b. Project color API（R-535）：色板内的色名可设、空字符串恢复自动、色板外 400、项目不存在 404
+	call("POST", "/api/projects/"+p2+"/color", map[string]any{"color": "slate"}, nil, 200)
+	call("POST", "/api/projects/"+p2+"/color", map[string]any{"color": "red"}, nil, 400)
+	call("POST", "/api/projects/nope/color", map[string]any{"color": "jade"}, nil, 404)
+	call("GET", "/api/projects", nil, &projRes, 200)
+	for _, p := range projRes.Projects {
+		if p.ID == p2 && p.Color != "slate" {
+			t.Fatalf("expected p2 color slate, got %q", p.Color)
+		}
+	}
+	call("POST", "/api/projects/"+p2+"/color", map[string]any{"color": ""}, nil, 200)
+	if p, _ := st.GetProject(ctx, p2); p.Color != "" {
+		t.Fatalf("expected p2 color reset to auto, got %q", p.Color)
+	}
+
 	// 2. Spaces CRUD & members API
 	var sp1 store.Space
 	call("POST", "/api/spaces", map[string]any{"name": "核心联调", "description": "alpha+beta", "project_ids": []string{p1, p2}}, &sp1, 200)
