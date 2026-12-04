@@ -4795,7 +4795,7 @@ export interface components {
             bg_public?: string;
             /**
              * Format: int64
-             * @description 有效期天数：7 / 30 / 自定义天数；0 = 永久；不写默认 7
+             * @description 有效期天数：7 / 30 / 自定义天数；0 表示永久；不写默认 7
              */
             days?: number;
             /** @description 访客名单，每位访客一条邀请 */
@@ -6849,7 +6849,7 @@ export interface components {
             guests: string[] | null;
             /**
              * Format: int64
-             * @description 空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30
+             * @description 空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30
              */
             idle_minutes?: number;
             /** @description 分享内容；为空且没有访客时不建分享（只有内部会话的讨论） */
@@ -6994,7 +6994,7 @@ export interface components {
             guests: string[] | null;
             /**
              * Format: int64
-             * @description 空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30
+             * @description 空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30
              */
             idle_minutes?: number;
             /** @description 分享内容：需求、计划、阶段、资源库等；为空且没有访客时不建分享 */
@@ -7043,7 +7043,7 @@ export interface components {
             id: string;
             /**
              * Format: int64
-             * @description 空闲时限（分钟）：外部 AI 只等与自己有关的消息（for=me）时，这么久没人 @ 它就停止等待；默认 30
+             * @description 空闲时限（分钟）：外部 AI 只等与自己有关的消息（for=me）时，连续这段时间未被 @ 就停止等待；默认 30
              */
             idle_minutes: number;
             /** Format: date-time */

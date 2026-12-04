@@ -1790,7 +1790,7 @@
             "type": "string"
           },
           "days": {
-            "description": "有效期天数：7 / 30 / 自定义天数；0 = 永久；不写默认 7",
+            "description": "有效期天数：7 / 30 / 自定义天数；0 表示永久；不写默认 7",
             "format": "int64",
             "type": "integer"
           },
@@ -7476,7 +7476,7 @@
             ]
           },
           "idle_minutes": {
-            "description": "空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30",
+            "description": "空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30",
             "format": "int64",
             "maximum": 1440,
             "minimum": 0,
@@ -7892,7 +7892,7 @@
             ]
           },
           "idle_minutes": {
-            "description": "空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30",
+            "description": "空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30",
             "format": "int64",
             "type": "integer"
           },
@@ -8025,7 +8025,7 @@
             "type": "string"
           },
           "idle_minutes": {
-            "description": "空闲时限（分钟）：外部 AI 只等与自己有关的消息（for=me）时，这么久没人 @ 它就停止等待；默认 30",
+            "description": "空闲时限（分钟）：外部 AI 只等与自己有关的消息（for=me）时，连续这段时间未被 @ 就停止等待；默认 30",
             "format": "int64",
             "type": "integer"
           },

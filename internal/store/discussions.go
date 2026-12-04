@@ -80,7 +80,7 @@ type Discussion struct {
 	LastMessageAt *time.Time      `json:"last_message_at,omitempty"`
 	EndedAt       *time.Time      `json:"ended_at,omitempty"`
 	EndedReason   string          `json:"ended_reason,omitempty" enum:",expired,revoked,closed" doc:"expired 分享到期 / revoked 分享撤回或删除 / closed 你结束了讨论"`
-	IdleMinutes   int             `json:"idle_minutes" doc:"空闲时限（分钟）：外部 AI 只等与自己有关的消息（for=me）时，这么久没人 @ 它就停止等待；默认 30"`
+	IdleMinutes   int             `json:"idle_minutes" doc:"空闲时限（分钟）：外部 AI 只等与自己有关的消息（for=me）时，连续这段时间未被 @ 就停止等待；默认 30"`
 	DecisionID    string          `json:"decision_id,omitempty" doc:"分享申请的决策"`
 	RequestedBy   string          `json:"requested_by,omitempty" doc:"提分享申请的会话"`
 	Request       *DiscussRequest `json:"request,omitempty" doc:"分享申请的内容（待批准时是会话拟的，批准后是最终批准的）"`
@@ -96,7 +96,7 @@ type DiscussRequest struct {
 	Sessions    []string    `json:"sessions" doc:"参与讨论的会话键"`
 	Guests      []string    `json:"guests" doc:"访客名单（每位访客一条邀请）"`
 	ExpiresAt   *time.Time  `json:"expires_at,omitempty" doc:"到期时间；省略表示永久"`
-	IdleMinutes int         `json:"idle_minutes,omitempty" doc:"空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30"`
+	IdleMinutes int         `json:"idle_minutes,omitempty" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
 }
 
 // DiscussMember 是讨论的一位参与者。

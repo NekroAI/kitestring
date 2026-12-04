@@ -38,7 +38,7 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 		Items       []string `json:"items,omitempty" jsonschema:"分享内容：需求 R-x、计划 P-x"`
 		Sessions    []string `json:"sessions,omitempty" jsonschema:"一起参与的会话：会话名、身份或会话键"`
 		Guests      []string `json:"guests,omitempty" jsonschema:"访客名字，每位一条邀请"`
-		Days        *int     `json:"days,omitempty" jsonschema:"有效期天数：7 / 30 / 自定义；0 = 永久；不写默认 7"`
+		Days        *int     `json:"days,omitempty" jsonschema:"有效期天数：7 / 30 / 自定义；0 表示永久；不写默认 7"`
 		BgPublic    string   `json:"bg_public,omitempty" jsonschema:"讨论背景（对外）：访客能看到，只写本次的背景和约束；通用发言规矩纸鸢默认附带"`
 		BgInternal  string   `json:"bg_internal,omitempty" jsonschema:"讨论背景（内部）：只给我方参与会话"`
 		IdleMinutes int      `json:"idle_minutes,omitempty" jsonschema:"空闲时限（分钟），默认 30"`

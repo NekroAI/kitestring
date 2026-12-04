@@ -29,7 +29,7 @@ type discussApproveIn struct {
 	Forever     bool          `json:"forever,omitempty" doc:"永久（撤回前一直有效）"`
 	BgPublic    string        `json:"bg_public" maxLength:"1500" doc:"讨论背景（对外）"`
 	BgInternal  string        `json:"bg_internal" maxLength:"1500" doc:"讨论背景（内部）"`
-	IdleMinutes int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟）：外部 AI 这么久没人 @ 它就停止等待；0 用默认 30"`
+	IdleMinutes int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
 	Note        string        `json:"note,omitempty" maxLength:"500" doc:"附言，随结果送达申请方"`
 }
 

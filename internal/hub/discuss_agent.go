@@ -24,7 +24,7 @@ type agentDiscussRequestIn struct {
 	Items       []shareItemIn `json:"items,omitempty" doc:"分享内容：需求 R-x、计划 P-x 等（访客能看、外部 AI 能读全文）"`
 	Sessions    []string      `json:"sessions,omitempty" doc:"参与讨论的会话（会话键、会话名或身份）；不写只有申请的会话"`
 	Guests      []string      `json:"guests,omitempty" doc:"访客名单，每位访客一条邀请"`
-	Days        *int          `json:"days,omitempty" doc:"有效期天数：7 / 30 / 自定义天数；0 = 永久；不写默认 7"`
+	Days        *int          `json:"days,omitempty" doc:"有效期天数：7 / 30 / 自定义天数；0 表示永久；不写默认 7"`
 	BgPublic    string        `json:"bg_public,omitempty" maxLength:"1500" doc:"讨论背景（对外）：只写本次讨论的背景和约束，通用发言规矩纸鸢默认附带"`
 	BgInternal  string        `json:"bg_internal,omitempty" maxLength:"1500" doc:"讨论背景（内部）：只给我方参与会话，访客看不到"`
 	IdleMinutes int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟），默认 30"`
@@ -154,7 +154,7 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 				days = *b.Days
 			}
 			if days < 0 || days > 3650 {
-				return nil, huma.Error400BadRequest("有效期天数要在 0～3650 之间（0 = 永久）")
+				return nil, huma.Error400BadRequest("有效期天数要在 0～3650 之间（0 表示永久）")
 			}
 			if days == 0 {
 				ap.Forever = true

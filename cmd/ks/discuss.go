@@ -19,7 +19,7 @@ import (
 const discussUsage = `用法：
   ks discuss request --title <标题> [--quote 用户原话] [--reason 说明] [--item R-x ...] [--with 会话 ...]
                      [--guest 访客名 ...] [--days 7|30|N|0] [--bg-public 对外背景] [--bg-internal 内部背景] [--idle 30]
-      提分享申请（含讨论）：进入用户的待处理，用户可改后批准。--days 0 = 永久；--idle 是空闲时限（分钟）。
+      提分享申请（含讨论）：进入用户的待处理，用户可改后批准。--days 0 表示永久；--idle 是空闲时限（分钟）。
       通用发言规矩纸鸢默认附带，讨论背景只写本次的背景和约束。
   ks discuss list
       本会话参与的讨论（含待批准的申请）。
@@ -112,7 +112,7 @@ func discussRequest(args []string) error {
 	fs.Var(&items, "item", "分享内容：R-x / P-x（可重复）")
 	fs.Var(&sessions, "with", "参与讨论的会话：会话名、身份或会话键（可重复）")
 	fs.Var(&guests, "guest", "访客名字（可重复，每位一条邀请）")
-	days := fs.Int("days", 7, "有效期天数：7 / 30 / 自定义；0 = 永久")
+	days := fs.Int("days", 7, "有效期天数：7 / 30 / 自定义；0 表示永久")
 	bgPub := fs.String("bg-public", "", "讨论背景（对外）")
 	bgInt := fs.String("bg-internal", "", "讨论背景（内部，只给我方会话）")
 	idle := fs.Int("idle", 0, "空闲时限（分钟，默认 30）")
