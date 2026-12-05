@@ -201,7 +201,8 @@ func TestNoOwnerSweepAlertsAndEscalation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
+	// 基准取相对当前时间：scopesPending 按真实时钟筛活跃会话，写死日期会随时间推移而失效
+	base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	save := func(pid string, x store.Session, role string) {
 		t.Helper()
 		x.Tool, x.SessionID, x.DeviceID, x.ProjectID = protocol.ToolClaude, x.Key, dev.ID, pid
