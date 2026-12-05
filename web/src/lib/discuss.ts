@@ -326,3 +326,12 @@ export function msgRefCodes(msgs: { kind: string; text: string }[], max = 60): s
 
 // assetCodesOf：正文里引用的素材编号（消息下方画素材卡片）。
 export const assetCodesOf = (text: string) => refCodesOf(text).filter((c) => c.startsWith('A-'))
+
+// scopeApproval（R-621）：审批卡上「申请修改分享范围」批准时提交的内容。adding 是要加的（列表里显示的）；
+// 单独取消的（excluded，TreePicker 在带「包含以后新增的」的上级下取消某一项时生成）照原样带上，只从新加的上级里排除那一项，不当成加入。
+export function scopeApproval<T extends { kind: string; ref: string; auto: boolean; excluded: boolean }>(items: T[]) {
+  return {
+    adding: items.filter((it) => !it.excluded),
+    body: items.map((it) => ({ kind: it.kind, ref: it.ref, auto: it.auto, ...(it.excluded ? { excluded: true } : {}) })),
+  }
+}

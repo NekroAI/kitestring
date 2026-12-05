@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { useGuestDiscussRefs, type Msg } from '../api/discuss'
 import { t } from '../i18n'
 import { msgRefCodes } from '../lib/discuss'
@@ -8,6 +8,7 @@ import { Panel } from '../ui/overlay'
 import { refKind } from '../ui/refmark'
 import { AssetDrawer, AssetExtrasContext, AssetNavContext, type AssetExtras, type AssetNav } from '../app/assets'
 import { RefLayer } from '../app/discuss/refs'
+import { PeekContext } from '../app/nav'
 import { guestAssetDetail, useGuestAssets, useOverview } from './data'
 import { PlanView, ReqView } from './views'
 
@@ -18,8 +19,16 @@ export function GuestRefs({ token, msgs, children }: { token: string; msgs: Msg[
   const codes = useMemo(() => msgRefCodes(msgs), [msgs])
   const q = useGuestDiscussRefs(token, codes)
   const [open, setOpen] = useState<string | null>(null)
-  // 只打开查得到的（范围外的编号是虚线、本来就点不开）
-  const peek = useCallback((code: string) => setOpen(code), [])
+  // 需求、计划、素材在这里打开（范围外的编号是虚线、本来就点不开）；别的（决策等）交给外层访客页原来的处理
+  const outer = useContext(PeekContext)
+  const peek = useCallback(
+    (code: string) => {
+      const k = refKind(code)
+      if (k === 'req' || k === 'plan' || k === 'asset') return setOpen(code)
+      outer?.(code)
+    },
+    [outer],
+  )
   const kind = open ? refKind(open) : null
   return (
     <RefLayer refs={q.data ?? []} open={peek}>

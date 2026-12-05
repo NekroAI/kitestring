@@ -77,6 +77,21 @@ func discussItemUnknown(s string) string {
 	return "认不出分享内容「" + s + "」：写 R-x（需求）、P-x（计划）、A-x（素材）、batch:批次名或 cat:类别名"
 }
 
+// scopeForeign 是申请修改分享范围时要加的内容不属于讨论所在项目的提示：分享只能放本项目的内容（网页上的分享设置也是先选项目、只列本项目的内容）。
+func scopeForeign(discussion string, codes []string) string {
+	return "不能申请：" + strings.Join(codes, "、") + " 不属于讨论 " + discussion + " 所在的项目，分享只能放本项目的内容。去掉这些编号再申请"
+}
+
+// scopeForeignApprove 是批准时审批卡上的内容混进别的项目时的提示。
+func scopeForeignApprove(codes []string) string {
+	return "不能批准：" + strings.Join(codes, "、") + " 不属于这个讨论所在的项目，分享只能放本项目的内容。移除这些内容再批准"
+}
+
+// scopeDuplicate 是同一会话重复提同样的申请修改分享范围时的提示。
+func scopeDuplicate(dec string) string {
+	return "已经申请过（" + dec + "），还在等用户批准，不用重复申请；批准或拒绝后纸鸢会通知你"
+}
+
 func scopeAllIn(codes string) string { return codes + " 已经在分享里，访客能点开，直接在讨论里引用即可" }
 
 // scopeRequested 是会话提申请修改分享范围后看到的回执。

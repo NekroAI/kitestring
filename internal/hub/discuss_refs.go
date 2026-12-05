@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -338,6 +339,7 @@ type scopeRequest struct {
 	Items        []store.ShareItem `json:"items"`
 	Labels       []string          `json:"labels"`
 	Asked        []string          `json:"asked,omitempty"`
+	Failed       string            `json:"failed,omitempty"` // 批准了但没生效（分享已失效、讨论已结束等）的原因
 }
 
 func parseScopeRequest(d store.Decision) scopeRequest {
@@ -362,12 +364,13 @@ type ScopeRequestView struct {
 	Asked        []string          `json:"asked,omitempty" doc:"批准后：申请时的内容说明（用户可能增减过）"`
 	Scope        ShareScopeView    `json:"scope" doc:"分享现在的范围"`
 	Active       bool              `json:"active" doc:"讨论进行中、分享生效中，能批准"`
+	Failed       string            `json:"failed,omitempty" doc:"批准了但没有生效的原因（分享已到期 / 撤回、讨论已结束等），分享范围没变"`
 }
 
 func (h *Hub) scopeRequestView(ctx context.Context, d store.Decision) (ScopeRequestView, error) {
 	r := parseScopeRequest(d)
 	v := ScopeRequestView{Decision: d.Code, Status: d.Status, Verdict: d.Verdict, Discussion: r.Discussion, DiscussionID: r.DiscussionID, Title: r.Title,
-		ProjectID: d.ProjectID, Reason: r.Reason, Items: r.Items, Labels: r.Labels, Asked: r.Asked, Scope: ShareScopeView{Nodes: []ShareNode{}}}
+		ProjectID: d.ProjectID, Reason: r.Reason, Items: r.Items, Labels: r.Labels, Asked: r.Asked, Failed: r.Failed, Scope: ShareScopeView{Nodes: []ShareNode{}}}
 	if v.Items == nil {
 		v.Items = []store.ShareItem{}
 	}
@@ -412,9 +415,30 @@ func (h *Hub) applyScopeItems(ctx context.Context, x store.Discussion, add []sto
 	if x.Status != store.DiscussActive || sh.Status != store.ShareActive {
 		return nil, huma.Error409Conflict(scopeInactive)
 	}
+	bad, err := h.foreignItems(ctx, x, sh, add)
+	if err != nil {
+		return nil, apiErr(err)
+	}
+	if len(bad) > 0 {
+		return nil, huma.Error400BadRequest(scopeForeignApprove(bad))
+	}
+	// 单独取消（excluded）只用来从这次新加的上级里去掉某一项：原来就能看到的内容不能借此取消，只加不减
+	prev, err := h.store.ResolveShare(ctx, sh.Items)
+	if err != nil {
+		return nil, apiErr(err)
+	}
 	merged := slices.Clone(sh.Items)
+	var added []store.ShareItem
 	for _, it := range add {
 		i := slices.IndexFunc(merged, func(m store.ShareItem) bool { return m.Kind == it.Kind && m.Ref == it.Ref })
+		if it.Excluded {
+			if i >= 0 || visibleIn(prev, it) {
+				continue
+			}
+			merged = append(merged, store.ShareItem{Kind: it.Kind, Ref: it.Ref, Excluded: true})
+			continue
+		}
+		added = append(added, it)
 		if i < 0 {
 			merged = append(merged, it)
 			continue
@@ -425,6 +449,9 @@ func (h *Hub) applyScopeItems(ctx context.Context, x store.Discussion, add []sto
 			merged[i].Auto = true
 		}
 	}
+	if len(added) == 0 {
+		return nil, huma.Error400BadRequest(scopeItemsEmpty)
+	}
 	norm, err := h.store.NormShareItems(ctx, merged, sh.Items...)
 	if err != nil {
 		return nil, apiErr(err)
@@ -433,7 +460,58 @@ func (h *Hub) applyScopeItems(ctx context.Context, x store.Discussion, add []sto
 		return nil, apiErr(err)
 	}
 	h.broker.publish("shares")
-	return add, nil
+	return added, nil
+}
+
+// visibleIn：这一项在分享现有的范围里能不能看到（直接挂的或经上级带进来的）。
+func visibleIn(sc store.ShareScope, it store.ShareItem) bool {
+	switch it.Kind {
+	case store.ShareKindAssetBatch:
+		return sc.AssetBatches[it.Ref]
+	case store.ShareKindAssetCat:
+		return sc.AssetCats[it.Ref]
+	case store.ShareKindStage:
+		return sc.Stages[it.Ref]
+	case store.ShareKindSession:
+		return sc.Sessions[it.Ref]
+	}
+	return refInScope(sc, it.Kind, it.Ref)
+}
+
+// foreignItems：要加的内容里不属于分享所在项目（分享没记项目时取讨论的项目）的，返回编号。
+// 网页上的分享设置先选项目、只列本项目的内容，申请修改分享范围照同样的规则：申请时和批准时各查一次。
+func (h *Hub) foreignItems(ctx context.Context, x store.Discussion, sh store.Share, items []store.ShareItem) ([]string, error) {
+	pid := sh.ProjectID
+	if pid == "" {
+		pid = x.ProjectID
+	}
+	if pid == "" {
+		return nil, nil
+	}
+	sc, err := h.shareCandidates(ctx, pid)
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	for _, it := range items {
+		ok := false
+		switch it.Kind {
+		case store.ShareKindAssetBatch:
+			ok = sc.AssetBatches[it.Ref]
+		case store.ShareKindAssetCat:
+			ok = sc.AssetCats[it.Ref]
+		case store.ShareKindStage:
+			ok = sc.Stages[it.Ref]
+		case store.ShareKindSession:
+			ok = sc.Sessions[it.Ref]
+		default:
+			ok = refInScope(sc, it.Kind, it.Ref)
+		}
+		if !ok {
+			bad = append(bad, h.itemShort(ctx, it))
+		}
+	}
+	return bad, nil
 }
 
 // approveScope 批准申请：按（可能增减过的）内容改分享范围，记下实际加进去的，答复送回申请的会话，讨论里写一条纸鸢记录。
@@ -510,7 +588,14 @@ func (h *Hub) applyShareScopeRequest(ctx context.Context, d store.Decision) {
 		return
 	}
 	if err := h.approveScope(ctx, d, parseScopeRequest(d).Items, "", false); err != nil {
+		// 没生效要如实记下：答复会话时写明分享范围没变，审批卡上也标出来
 		h.log.Warn("按申请修改分享范围失败", "decision", d.Code, "err", err)
+		r := parseScopeRequest(d)
+		r.Failed = errDetail(err)
+		if b, e := json.Marshal(r); e == nil {
+			_ = h.store.SetRequestTo(ctx, d.ID, string(b))
+		}
+		h.broker.publish("decisions")
 	}
 }
 
@@ -522,6 +607,9 @@ func shareScopeRequestText(d store.Decision) string {
 	case store.VerdictRejected:
 		return rejectedText(what, answerNote(d.Answer, "拒绝")) + fmt.Sprintf("。讨论 %s 的分享范围没变，不要在讨论里引用这些编号。", r.Discussion)
 	case store.VerdictApproved:
+		if r.Failed != "" {
+			return fmt.Sprintf("用户批准了%s，但没有生效：%s。讨论 %s 的分享范围没变，不要在讨论里引用这些编号。", what, r.Failed, r.Discussion)
+		}
 	default:
 		return d.Answer
 	}
@@ -701,6 +789,14 @@ func (h *Hub) registerDiscussRefsAgent(api huma.API) {
 			if sh.Status != store.ShareActive {
 				return nil, huma.Error409Conflict(scopeInactive)
 			}
+			// 只能加讨论所在项目的内容（与网页上的分享设置同一规则）
+			bad, err := h.foreignItems(ctx, c.d, sh, items)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			if len(bad) > 0 {
+				return nil, huma.Error400BadRequest(scopeForeign(c.d.Code, bad))
+			}
 			// 已经在分享里的不再申请（批次、类别看是否已明确挂上）
 			var need []store.ShareItem
 			var have []string
@@ -723,6 +819,20 @@ func (h *Hub) registerDiscussRefsAgent(api huma.API) {
 			if len(need) == 0 {
 				return nil, huma.Error400BadRequest(scopeAllIn(strings.Join(have, "、")))
 			}
+			// 同一会话对同一讨论已有待批准的申请、覆盖了这次要加的全部内容：不再重复提
+			if pend, err := h.store.ListDecisions(ctx, []string{store.DecPending}, 500); err == nil {
+				for _, pd := range pend {
+					if pd.RequestKind != store.RequestShareScope || pd.SessionKey != m.SessionKey || pd.RequestFrom != c.d.ID {
+						continue
+					}
+					pr := parseScopeRequest(pd)
+					if !slices.ContainsFunc(need, func(it store.ShareItem) bool {
+						return !slices.ContainsFunc(pr.Items, func(p store.ShareItem) bool { return p.Kind == it.Kind && p.Ref == it.Ref })
+					}) {
+						return nil, huma.Error409Conflict(scopeDuplicate(pd.Code))
+					}
+				}
+			}
 			labels := h.itemLabels(ctx, need)
 			r := scopeRequest{Discussion: c.d.Code, DiscussionID: c.d.ID, Title: c.d.Title, Reason: reason, Items: need, Labels: labels}
 			js, _ := json.Marshal(r)
@@ -743,4 +853,13 @@ func (h *Hub) registerDiscussRefsAgent(api huma.API) {
 			out.Body.Message = scopeRequested(dec.Code, c.d.Code, labels, have)
 			return out, nil
 		})
+}
+
+// errDetail：接口错误给人看的那句（huma 错误取 detail）。
+func errDetail(err error) string {
+	var em *huma.ErrorModel
+	if errors.As(err, &em) && em.Detail != "" {
+		return em.Detail
+	}
+	return err.Error()
 }

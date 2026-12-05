@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiActivitySummary, aiReadMarks, assetCodesOf, msgRefCodes, refCodesOf, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
+import { aiActivitySummary, aiReadMarks, assetCodesOf, scopeApproval, msgRefCodes, refCodesOf, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
 
 const people = [
   { id: 'me', name: 'Miose' },
@@ -272,4 +272,16 @@ test('R-621：正文里引用的需求、计划、素材编号', () => {
   ]
   assert.deepEqual(msgRefCodes(msgs), ['A-3', 'A-10', 'R-2'])
   assert.deepEqual(msgRefCodes(msgs, 2), ['A-3', 'R-2']) // 超过上限时留最近的
+})
+
+test('R-621：审批卡取消勾选的条目不当成加入，提交时带上 excluded', () => {
+  const items = [
+    { kind: 'asset_batch', ref: 'p1/S1', auto: true, excluded: false },
+    { kind: 'asset', ref: 'a2', auto: false, excluded: true },
+    { kind: 'req', ref: 'r1', auto: false, excluded: false },
+  ]
+  const { adding, body } = scopeApproval(items)
+  assert.deepEqual(adding.map((x) => x.ref), ['p1/S1', 'r1'])
+  assert.deepEqual(body[1], { kind: 'asset', ref: 'a2', auto: false, excluded: true })
+  assert.equal('excluded' in body[0], false)
 })

@@ -8,8 +8,10 @@ import { useSessions, useShareCandidates } from '../../api/queries'
 import { t } from '../../i18n'
 import { buildTree, keyOf, type ShareItem } from '../../lib/share'
 import { useNow } from '../../lib/util'
+import { scopeApproval } from '../../lib/discuss'
 import { Badge, Button, Skeleton, Textarea } from '../../ui/base'
-import { RefChip } from '../../ui/refmark'
+import { Linkify, RefChip } from '../../ui/refmark'
+import { answerNote } from '../../lib/points'
 import { displayState, RoleBadge, StatusPill as SessionPill } from '../../ui/marks'
 import { DraftField, DraftHint, useDraft } from '../draft'
 import { decDraftKey, decKey } from '../outbox'
@@ -112,12 +114,15 @@ function ScopeForm({ d, x, top }: { d: Decision; x: ScopeRequest; top: ReactNode
     const n = tree.nodes.get(keyOf(it.kind, it.ref))
     return n?.code ?? (isCode(it.ref) ? it.ref : undefined)
   }
+  // 要加的：去掉单独取消的条目（它们只是从上级里排除，不是加入）
+  const { adding } = scopeApproval(items)
   const labelOf = (it: ShareItem) => labels.get(keyOf(it.kind, it.ref)) ?? tree.nodes.get(keyOf(it.kind, it.ref))?.title ?? it.ref
 
   const approve = () => {
     if (pend) return
-    if (!items.length) return void toast.error(S.none)
-    const body = items.map((it) => ({ kind: it.kind, ref: it.ref, auto: it.auto }))
+    if (!adding.length) return void toast.error(S.none)
+    // 单独取消的（excluded）照原样带上：只从这次新加的上级里去掉那一项，纸鸢不会借此取消原有范围
+    const { body } = scopeApproval(items)
     const n = note.trim()
     schedule(key, {
       act: 'pass',
@@ -125,7 +130,7 @@ function ScopeForm({ d, x, top }: { d: Decision; x: ScopeRequest; top: ReactNode
       subject: d.code,
       commit: async () =>
         done(
-          scopeOps.approve(d.code, body, n).then(
+          scopeOps.approve(d.code, body as Parameters<typeof scopeOps.approve>[1], n).then(
             () => (toast.success(S.approved), true),
             (e) => (toast.error(errMsg(e, t.discuss.fail.scopeApprove)), false),
           ),
@@ -174,9 +179,9 @@ function ScopeForm({ d, x, top }: { d: Decision; x: ScopeRequest; top: ReactNode
             <div className="rounded-xl border border-line bg-surface p-2">
               <TreePicker tree={tree} items={items} onChange={setItems} />
             </div>
-          ) : items.length ? (
+          ) : adding.length ? (
             <div className="grid gap-1 rounded-xl border border-line bg-surface p-1.5">
-              {items.map((it) => (
+              {adding.map((it) => (
                 <Row key={keyOf(it.kind, it.ref)} code={codeOf(it)} label={labelOf(it)} onRemove={() => setItems(items.filter((v) => v !== it))} />
               ))}
             </div>
@@ -195,7 +200,7 @@ function ScopeForm({ d, x, top }: { d: Decision; x: ScopeRequest; top: ReactNode
           <Button variant="danger" onClick={reject} disabled={!!pend} className="max-sm:ml-auto">
             {S.reject}
           </Button>
-          <Button variant="primary" onClick={approve} disabled={!!pend || !x.active || !items.length}>
+          <Button variant="primary" onClick={approve} disabled={!!pend || !x.active || !adding.length}>
             {S.approve}
           </Button>
         </div>
@@ -210,26 +215,36 @@ function ScopeDone({ d, x, top }: { d: Decision; x: ScopeRequest; top: ReactNode
   const to = useScopedTo()
   const ok = x.verdict === 'approved'
   const dropped = ok && x.asked ? x.asked.filter((l) => !x.labels.includes(l)) : []
+  // 你的附言（批准或拒绝时写的）：照拒绝决策卡的写法，取答复里选项之后的部分
+  const note = answerNote(d)
   return (
     <div data-scope-done={d.code} className="flex min-h-0 flex-1 flex-col">
       {top}
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 pt-2 pb-6 sm:px-6">
         <div className="flex items-center gap-2">
-          <Badge tone={ok ? 'run' : 'reply'}>{ok ? S.approvedHead : S.rejectedHead}</Badge>
+          <Badge tone={ok && !x.failed ? 'run' : 'reply'}>{x.failed ? S.failedHead : ok ? S.approvedHead : S.rejectedHead}</Badge>
         </div>
+        {x.failed && <p data-scope-failed="" className="rounded-lg bg-danger-soft/70 px-3 py-2 text-[13px] leading-relaxed text-danger">{S.failed(x.failed)}</p>}
         <Head d={d} x={x} />
         {x.reason && (
           <Sec title={S.reason}>
             <p className="text-[14px] leading-relaxed whitespace-pre-wrap text-fg-2">{x.reason}</p>
           </Sec>
         )}
-        <Sec title={ok ? S.added : S.add}>
+        <Sec title={ok && !x.failed ? S.added : S.add}>
           <div className="grid gap-1 rounded-xl border border-line bg-surface p-1.5">
             {x.labels.map((l, i) => (
               <Row key={i} label={l} code={x.items[i] ? codeIn(l) : undefined} />
             ))}
           </div>
         </Sec>
+        {note && (
+          <Sec title={t.decision.noteLabel}>
+            <p data-scope-note="" className="rounded-lg border-l-2 border-line-strong bg-surface-2 px-3 py-2 text-[14px] leading-relaxed whitespace-pre-wrap text-fg">
+              <Linkify text={note} />
+            </p>
+          </Sec>
+        )}
         {dropped.length > 0 && (
           <Sec title={S.dropped}>
             <div className="grid gap-1 rounded-xl border border-line bg-surface p-1.5 opacity-70">

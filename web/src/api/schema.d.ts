@@ -10360,6 +10360,8 @@ export interface components {
             /** @description 讨论编号 T-x */
             discussion: string;
             discussion_id: string;
+            /** @description 批准了但没有生效的原因（分享已到期 / 撤回、讨论已结束等），分享范围没变 */
+            failed?: string;
             /** @description 申请加进分享的内容（批准后是实际加进去的） */
             items: components["schemas"]["ShareItem"][] | null;
             /** @description 与 items 一一对应的说明 */

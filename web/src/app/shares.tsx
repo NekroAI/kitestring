@@ -718,6 +718,8 @@ export function TreePicker({ tree, items, onChange, preset }: { tree: ShareTree;
     }
     return s
   })
+  // 资源库的顶层（批次、类别、单个素材）：搜索要用到，必须写在 hit 之前（原来写在后面，一搜索就报错白屏）
+  const assetTops = [...tree.batches, ...tree.cats, ...tree.looseAssets]
   const needle = q.trim().toLowerCase()
   const hit = useMemo(() => {
     if (!needle) return null
@@ -733,7 +735,6 @@ export function TreePicker({ tree, items, onChange, preset }: { tree: ShareTree;
     return out
   }, [needle, tree]) // eslint-disable-line react-hooks/exhaustive-deps
   const loose = tree.loose.filter((k) => !closedReq(tree.nodes.get(k)?.status) || r.inc.has(k))
-  const assetTops = [...tree.batches, ...tree.cats, ...tree.looseAssets]
   const closedN = tree.loose.length - loose.length
 
   const row = (k: string, depth: number, via: string): ReactNode => {

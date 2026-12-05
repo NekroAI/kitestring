@@ -1634,6 +1634,8 @@ export const zh = {
       rejected: '已拒绝修改分享范围',
       approvedHead: '已批准',
       rejectedHead: '已拒绝',
+      failedHead: '批准未生效',
+      failed: (why: string) => `批准了但没有生效：${why}。分享范围没变，已告诉申请的会话。`,
       added: '已加进分享',
       dropped: '没有加',
       openDiscuss: '打开讨论',

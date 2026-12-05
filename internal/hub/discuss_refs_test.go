@@ -277,3 +277,104 @@ func TestDiscussOutOfScopeAndScopeRequest(t *testing.T) {
 }
 
 func sameTime(a, b *time.Time) bool { return (a == nil) == (b == nil) && (a == nil || a.Equal(*b)) }
+
+// 申请修改分享范围只能加讨论所在项目的内容（与网页上的分享设置同一规则）：申请时拒绝，批准时审批卡被增减成别的项目的内容也拒绝。
+func TestScopeRequestForeignProject(t *testing.T) {
+	e := newRefsEnv(t)
+	if _, err := e.st.DB().Exec(`INSERT INTO projects(id, name, created_at) VALUES('pother', 'other', ?)`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.st.CreateRequirement(e.ctx, store.Requirement{ProjectID: "pother", Title: "别的项目", Status: store.ReqInProgress, Priority: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bad struct{ Detail string }
+	e.mustJSON(e.a("POST", "/api/agent/discussions/"+e.code+"/scope", map[string]any{"session_key": e.devKey, "add": []string{e.reqOut, other.Code}, "reason": "想给访客看"}), 400, &bad)
+	if !strings.Contains(bad.Detail, other.Code) || !strings.Contains(bad.Detail, "不属于讨论 "+e.code) || strings.Contains(bad.Detail, e.reqOut+"、") {
+		t.Fatalf("跨项目的申请应拒绝并写明编号：%+v", bad)
+	}
+	decs, _ := e.st.ListDecisions(e.ctx, nil, 500)
+	for _, d := range decs {
+		if d.RequestKind == store.RequestShareScope {
+			t.Fatalf("被拒的申请不应生成决策：%+v", d)
+		}
+	}
+	// 本项目的照常申请；批准时审批卡上换成别的项目的内容 → 拒绝，分享不变、决策仍待处理
+	var out struct {
+		Decision string `json:"decision"`
+	}
+	e.mustJSON(e.a("POST", "/api/agent/discussions/"+e.code+"/scope", map[string]any{"session_key": e.devKey, "add": []string{e.reqOut}, "reason": "想给访客看"}), 200, &out)
+	var v ScopeRequestView
+	e.mustJSON(e.w("GET", "/api/scope-requests/"+out.Decision, nil), 200, &v)
+	sh0, _ := e.st.GetShare(e.ctx, v.ShareID)
+	e.mustJSON(e.w("POST", "/api/scope-requests/"+out.Decision+"/approve", map[string]any{"items": []map[string]any{{"kind": "req", "ref": e.reqOut}, {"kind": "req", "ref": other.Code}}}), 400, &bad)
+	if !strings.Contains(bad.Detail, other.Code) || !strings.Contains(bad.Detail, "不能批准") {
+		t.Fatalf("批准时混进别的项目的内容应拒绝：%+v", bad)
+	}
+	sh1, _ := e.st.GetShare(e.ctx, v.ShareID)
+	if len(sh1.Items) != len(sh0.Items) {
+		t.Fatalf("拒绝后分享不应改：%+v", sh1.Items)
+	}
+	if d, _ := e.st.GetDecision(e.ctx, out.Decision); d.Status != store.DecPending {
+		t.Fatalf("决策应仍待处理：%s", d.Status)
+	}
+	e.mustJSON(e.w("POST", "/api/scope-requests/"+out.Decision+"/approve", map[string]any{"items": []map[string]any{{"kind": "req", "ref": e.reqOut}}}), 200, &v)
+}
+
+// 审批卡上单独取消（excluded）的条目只从这次新加的上级里排除，不能借此取消原来就能看到的内容；全是取消的不能批准。
+func TestScopeApproveExcluded(t *testing.T) {
+	e := newRefsEnv(t)
+	var out struct {
+		Decision string `json:"decision"`
+	}
+	e.mustJSON(e.a("POST", "/api/agent/discussions/"+e.code+"/scope", map[string]any{"session_key": e.devKey, "add": []string{"batch:L1"}, "reason": "整批给访客看"}), 200, &out)
+	batch := e.projID + "/L1"
+	// 只有取消的条目 → 不能批准
+	e.mustJSON(e.w("POST", "/api/scope-requests/"+out.Decision+"/approve", map[string]any{"items": []map[string]any{{"kind": "asset", "ref": e.imgOut, "excluded": true}}}), 400, nil)
+	// 加批次、取消其中的图；文档原来就在分享里，取消它不生效
+	e.mustJSON(e.w("POST", "/api/scope-requests/"+out.Decision+"/approve", map[string]any{"items": []map[string]any{
+		{"kind": "asset_batch", "ref": batch, "auto": true},
+		{"kind": "asset", "ref": e.imgOut, "excluded": true},
+		{"kind": "asset", "ref": e.docIn, "excluded": true},
+	}}), 200, nil)
+	if code := e.guestGet("/assets/"+e.imgOut, nil); code != 404 {
+		t.Fatalf("审批卡上取消的素材访客不应看到：%d", code)
+	}
+	if code := e.guestGet("/assets/"+e.docIn, nil); code != 200 {
+		t.Fatalf("原来就在分享里的素材不能被取消：%d", code)
+	}
+	var v ScopeRequestView
+	e.mustJSON(e.w("GET", "/api/scope-requests/"+out.Decision, nil), 200, &v)
+	if len(v.Items) != 1 || v.Items[0].Kind != store.ShareKindAssetBatch {
+		t.Fatalf("记下的「加进分享的」只应有批次：%+v", v.Items)
+	}
+}
+
+// 通用作答接口批准时分享已失效 / 讨论已结束：如实告诉会话没生效，审批卡标出；同一会话重复提同样的申请被拦下。
+func TestScopeApproveFailedAndDuplicate(t *testing.T) {
+	e := newRefsEnv(t)
+	var out struct {
+		Decision string `json:"decision"`
+	}
+	body := map[string]any{"session_key": e.devKey, "add": []string{e.reqOut}, "reason": "给访客看"}
+	e.mustJSON(e.a("POST", "/api/agent/discussions/"+e.code+"/scope", body), 200, &out)
+	var dup struct{ Detail string }
+	e.mustJSON(e.a("POST", "/api/agent/discussions/"+e.code+"/scope", body), 409, &dup)
+	if !strings.Contains(dup.Detail, out.Decision) {
+		t.Fatalf("重复申请应指出已有的申请：%+v", dup)
+	}
+	e.mustJSON(e.w("POST", "/api/discussions/"+e.code+"/end", nil), 200, nil)
+	e.mustJSON(e.w("POST", "/api/decisions/answers", map[string]any{"answers": []map[string]any{{"ref": out.Decision, "answer": "批准", "verdict": "approved"}}}), 200, nil)
+	d, _ := e.st.GetDecision(e.ctx, out.Decision)
+	if text := approvalText(d); !strings.Contains(text, "没有生效") || strings.Contains(text, "已把") {
+		t.Fatalf("没生效时答复要如实写：%s", text)
+	}
+	var v ScopeRequestView
+	e.mustJSON(e.w("GET", "/api/scope-requests/"+out.Decision, nil), 200, &v)
+	if v.Failed == "" {
+		t.Fatalf("审批卡应标出没生效：%+v", v)
+	}
+	if code := e.guestGet("/requirements/"+e.reqOut, nil); code == 200 {
+		t.Fatal("没生效时范围不应改")
+	}
+}
