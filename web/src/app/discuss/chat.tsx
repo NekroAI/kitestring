@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AtSign, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, X } from 'lucide-react'
+import { ArrowDown, AtSign, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
 import type { Member, Msg } from '../../api/discuss'
@@ -250,13 +250,40 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
     p.first = first
     p.height = el.scrollHeight
     p.last = last?.seq ?? 0
+    // 回到最新按钮（R-619）：在底部附近就把已到的消息记为看过；第一次画完已有的消息不算新消息
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    near.current = gap < 80
+    setNearUI(near.current)
+    if (!seenInit.current) {
+      seenInit.current = true
+      setSeen(p.last)
+    } else if (near.current) setSeen(p.last)
+    setAway(gap > el.clientHeight)
   }, [ready, first, last, me, unreadFrom])
+  const [seen, setSeen] = useState(0) // 看过的最后一条消息序号：新消息数从它之后算
+  const [away, setAway] = useState(false) // 离开底部超过一屏
+  const [nearUI, setNearUI] = useState(true)
+  const seenInit = useRef(false)
+  const latest = useRef(0)
+  latest.current = last?.seq ?? 0
+  const fresh = useMemo(() => msgs.filter((m) => m.seq > seen && m.kind === 'text' && m.member_id !== me), [msgs, seen, me])
+  const atMe = fresh.some((m) => m.mentions.includes(me))
+  const toLatest = () => {
+    const el = ref.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    setSeen(latest.current)
+  }
   const onScroll = () => {
     const el = ref.current
     if (!el) return
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    const bottom = gap < 80
     if (bottom !== near.current) onBottom?.(bottom)
     near.current = bottom
+    setNearUI(bottom)
+    setAway(gap > el.clientHeight)
+    if (bottom) setSeen(latest.current)
     if (el.scrollTop < 60 && hasMore) void onOlder()
   }
   useEffect(() => onBottom?.(true), []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -297,7 +324,9 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
       )
   }
   flush()
+  const showJump = ready && !nearUI && (away || fresh.length > 0)
   return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
     <div ref={ref} onScroll={onScroll} data-stream="" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain py-3">
       {hasMore && (
         <div className="flex justify-center py-1">
@@ -319,6 +348,43 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
       )}
       <div className="flex flex-col gap-3">{out}</div>
     </div>
+      {showJump && <JumpLatest n={fresh.length} atMe={atMe} live={live} onClick={toLatest} />}
+    </div>
+  )
+}
+
+// 回到最新（R-619）：浮在消息区右下角，不占行；有新消息显示条数，有人 @ 你用朱砂底；AI 正在回复时带小动效头像
+function JumpLatest({ n, atMe, live, onClick }: { n: number; atMe: boolean; live?: LiveAI; onClick: () => void }) {
+  const label = atMe ? D.jumpMention : n > 0 ? D.jumpNew(n) : D.jumpLatest
+  return (
+    <button
+      type="button"
+      data-jump-latest={atMe ? 'mention' : n > 0 ? 'new' : 'idle'}
+      aria-label={label}
+      onClick={onClick}
+      className={cx(
+        'absolute right-3 bottom-3 z-10 flex max-w-[calc(100%-24px)] items-center gap-1.5 rounded-full border py-1.5 pr-3 pl-2.5 text-xs font-medium shadow-pop transition-colors',
+        atMe ? 'border-seal bg-seal text-seal-fg' : 'border-line bg-surface text-fg hover:bg-surface-2',
+      )}
+    >
+      <ArrowDown className="size-3.5 shrink-0" />
+      {live && (
+        <span aria-hidden className="flex shrink-0 items-center gap-1">
+          <span className="flex -space-x-1.5">
+            {live.ais.slice(0, 2).map((m) => (
+              <Avatar key={m.id} p={m} size={16} className="ring-1 ring-surface" />
+            ))}
+          </span>
+          <span className="flex items-center gap-[2px]">
+            {[0, 1, 2].map((i) => (
+              <i key={i} data-live-dot={live.state} style={{ animationDelay: `${i * 0.18}s` }} className={cx('ks-live-dot block size-[3px] rounded-full', aiDotClass(live.state).replace('animate-pulse', ''), live.state === 'processing' && 'ks-live-slow')} />
+            ))}
+          </span>
+        </span>
+      )}
+      <span className="min-w-0 truncate">{label}</span>
+      {atMe && n > 0 && <span className="tabular shrink-0 rounded-full bg-seal-fg/20 px-1.5">{n}</span>}
+    </button>
   )
 }
 
