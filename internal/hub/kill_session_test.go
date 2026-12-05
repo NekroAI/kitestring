@@ -68,7 +68,7 @@ func TestFillSessionKillInfoAndBgCount(t *testing.T) {
 		t.Fatalf("旧版 daemon 无 CapKillSession 时应不可结束：%+v", win)
 	}
 	fillSessionKillInfo(&win, connOK, map[string]int{"d2|500@t": 2}, nil)
-	if win.RemoteKill || win.RemoteKillReason != "该会话不支持远程结束" {
+	if win.RemoteKill || win.RemoteKillReason != sharedProcessKillReason {
 		t.Fatalf("共享进程实例应拒绝远程结束：%+v", win)
 	}
 }

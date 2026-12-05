@@ -142,6 +142,9 @@ func countSessionBgTasks(x store.Session, devOrphans []protocol.OrphanProc) int 
 	return count
 }
 
+// sharedProcessKillReason 所在进程还运行着别的会话时不能远程结束的原因（R-597），与 daemon 侧兜底拒绝同一说法。
+const sharedProcessKillReason = "所在进程里还有其他会话，无法远程结束"
+
 func fillSessionKillInfo(x *store.Session, c *deviceConn, shared map[string]int, devOrphans []protocol.OrphanProc) {
 	targets := sessionKillTargets(*x)
 	x.TerminalCount = len(targets)
@@ -159,8 +162,9 @@ func fillSessionKillInfo(x *store.Session, c *deviceConn, shared map[string]int,
 		return
 	}
 	if x.Instance != "" && shared[x.DeviceID+"|"+x.Instance] > 1 {
+		// 和「工具不支持」区分开：会话本身支持，但所在进程里还有别的会话，结束进程会连带结束它们（R-597）
 		x.RemoteKill = false
-		x.RemoteKillReason = "该会话不支持远程结束"
+		x.RemoteKillReason = sharedProcessKillReason
 		return
 	}
 	if x.State == store.StateLost || c == nil {

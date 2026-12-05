@@ -722,7 +722,11 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 	if ev.TurnID == "" {
 		ev.TurnID = str(p, "prompt_id")
 	}
-	ev.Instance = d.agentInstance(req.PPID)
+	if req.Tool == protocol.ToolAgy {
+		ev.Instance = d.agyInstance(req.PPID)
+	} else {
+		ev.Instance = d.agentInstance(req.PPID)
+	}
 	// DSH 插件直接走 HTTP，没有 hook 子进程；它自己报 Host 的 "进程号@启动时间"，
 	// 进程消失时 watchInstances 会像 Claude / Codex 一样补发 SessionEnd。
 	if req.Tool == protocol.ToolDSH {
@@ -1129,6 +1133,40 @@ func (d *Daemon) agentInstance(ppid int) string {
 		pid = parent
 	}
 	return ""
+}
+
+// agyInstance 是 agy 会话的进程实例：沿父进程找到的最近一个 Agent 进程必须是 agy 本体（R-597）。
+// agy 不在这几层父进程里、最近的是 Claude Code / Codex（例如在它们的终端里跑 hook）时返回空串，
+// 不把别的工具的进程当成 agy 会话所在进程——否则同一进程换会话的判定会误收，远程结束也会结束错进程。
+func (d *Daemon) agyInstance(ppid int) string {
+	pid := ppid
+	for i := 0; i < 5 && pid > 1; i++ {
+		parent, start, cmd, ok := procQuery(pid)
+		if !ok {
+			return ""
+		}
+		if args := strings.Fields(cmd); isAgentCommand(args) {
+			if !isAgyCommand(args) {
+				return ""
+			}
+			return strconv.Itoa(pid) + "@" + start
+		}
+		pid = parent
+	}
+	return ""
+}
+
+// isAgyCommand 判断命令行是否是 Antigravity（agy）本体。
+func isAgyCommand(args []string) bool {
+	for i, a := range args {
+		if i > 1 {
+			break
+		}
+		if progName(a) == "agy" || strings.Contains(a, "antigravity") {
+			return true
+		}
+	}
+	return false
 }
 
 // isAgentCommand 判断命令行是否是 Claude Code / Codex / Antigravity 本体（原生二进制或 node 启动的脚本）。
