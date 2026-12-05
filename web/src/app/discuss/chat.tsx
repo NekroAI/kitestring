@@ -150,7 +150,7 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
   return (
     <div data-msg-group={p.kind} className={cx('flex gap-2.5', mine && 'flex-row-reverse', compact ? 'px-3' : 'px-5')}>
       {!mine && <Avatar p={p} size={compact ? 30 : 34} className="mt-0.5" />}
-      <div className={cx('flex min-w-0 flex-col gap-1', mine ? 'items-end' : 'items-start', compact ? 'max-w-[84%]' : 'max-w-[min(640px,78%)]')}>
+      <div className={cx('flex min-w-0 flex-col gap-1', mine ? 'items-end' : 'items-start', compact ? 'max-w-[78%]' : 'max-w-[min(640px,78%)]')}>
         {!mine && (
           <div className="flex items-baseline gap-1.5 px-1 text-[12.5px]">
             <span className="font-semibold" style={{ color: c.fg }}>
@@ -351,15 +351,15 @@ function liveAI(members: Member[]): LiveAI | undefined {
 // 放在气泡外侧：别人的消息在右侧，自己的在左侧；绝对定位，不影响消息高度
 function LiveMark({ live, mine, compact }: { live: LiveAI; mine: boolean; compact: boolean }) {
   return (
-    <span data-ai-live={live.state} className={cx('absolute bottom-0.5 flex items-center', mine ? (compact ? 'right-full -mr-2' : 'right-full mr-1') : compact ? 'left-full -ml-2' : 'left-full ml-1')}>
+    <span data-ai-live={live.state} className={cx('absolute bottom-0.5 flex items-center', mine ? (compact ? 'right-full mr-0.5' : 'right-full mr-1') : compact ? 'left-full ml-0.5' : 'left-full ml-1')}>
       <Tip content={live.text}>
-        <span role="status" aria-label={live.text} className={cx('flex items-center rounded-full bg-surface/90 py-0.5', compact ? 'gap-0.5 pr-0.5 pl-px' : 'gap-1 pr-1 pl-0.5')}>
-          <span aria-hidden className={cx('flex', compact ? '-space-x-2' : '-space-x-1.5')}>
+        <span role="status" aria-label={live.text} className={cx('flex items-center rounded-full bg-surface/90 py-0.5', compact ? 'gap-0.5 px-px' : 'gap-1 pr-1 pl-0.5')}>
+          <span aria-hidden className={cx('flex', compact ? '-space-x-2.5' : '-space-x-1.5')}>
             {live.ais.slice(0, 3).map((m) => (
               <Avatar key={m.id} p={m} size={compact ? 14 : 16} className="ring-1 ring-surface" />
             ))}
           </span>
-          <span aria-hidden className="flex items-center gap-[2px]">
+          <span aria-hidden className={cx('flex items-center', compact ? 'gap-px' : 'gap-[2px]')}>
             {[0, 1, 2].map((i) => (
               <i key={i} data-live-dot={live.state} style={{ animationDelay: `${i * 0.18}s` }} className={cx('ks-live-dot block size-[3px] rounded-full', aiDotClass(live.state).replace('animate-pulse', ''), live.state === 'processing' && 'ks-live-slow')} />
             ))}
