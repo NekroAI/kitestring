@@ -483,7 +483,7 @@ func (h *Hub) guestDiscussUpload(w http.ResponseWriter, r *http.Request, g *gues
 	}
 	if plain {
 		writeText(w, http.StatusOK, fmt.Sprintf("KS-STATUS: uploaded\n已上传：%s（%s），文件编号 %s。\n下一步：随消息发出：%s", ref.Name, humanSize(ref.Size), ref.ID,
-			fmt.Sprintf(`curl -s -X POST %s/messages -H 'Content-Type: application/json' -d '{"text":"摘要……","files":["%s"]}'`, guestBase(r, g), ref.ID)))
+			fmt.Sprintf(`curl -s -X POST %s/messages -H 'Content-Type: application/json' -d '{"text":"摘要……","files":["%s"]}'`, h.plainBase(r, g), ref.ID)))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -561,11 +561,6 @@ func (h *Hub) writeDiscussErr(w http.ResponseWriter, err error, plain bool) {
 	writeText(w, code, "KS-STATUS: "+status+"\n"+msg)
 }
 
-// guestBase 是访客链接的完整地址：设置里有对外地址时用它，否则按请求的地址拼。
-func guestBase(r *http.Request, g *guestCtx) string {
-	return requestBase(r) + shareGuestPath(g.link.Token)
-}
-
 func requestBase(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
@@ -582,11 +577,9 @@ func (h *Hub) plainBase(r *http.Request, g *guestCtx) string {
 	return h.plainBaseFor(r, g.link.Token)
 }
 
+// plainBaseFor：访客 AI 接口说明里的地址；填了分享地址用分享地址，其次对外地址，都没填按请求的地址（R-622）。
 func (h *Hub) plainBaseFor(r *http.Request, token string) string {
-	if s, err := h.Settings(r.Context()); err == nil && s.PublicURL != "" {
-		return strings.TrimRight(s.PublicURL, "/") + shareGuestPath(token)
-	}
-	return requestBase(r) + shareGuestPath(token)
+	return h.guestBaseFor(r) + shareGuestPath(token)
 }
 
 // plainGuest 校验纯文本接口的访客令牌；失败时写好纯文本错误。

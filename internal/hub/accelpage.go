@@ -77,7 +77,8 @@ fetch(A.base+"/api/accel/ping",{mode:"cors",credentials:"omit",cache:"no-store"}
 // accelPage 包住网页处理器，设了加速地址时改写 index.html。
 func (h *Hub) accelPage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasPrefix(r.URL.Path, "/assets/") {
+		// 分享地址上（R-622）不改写：访客页不探测、不使用加速地址，页面里也不出现加速地址
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasPrefix(r.URL.Path, "/assets/") || h.onShareHost(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -759,6 +759,11 @@ export const zh = {
     enter: '进入',
     deniedTitle: '无法查看',
     deniedHint: '如需继续查看，向分享者索取新的链接。',
+    // 从分享地址打开根路径或所有者页面（R-622）：不显示登录页和所有者界面，只说链接不能用
+    shareHostTitle: '链接无效或已过期',
+    shareHostHint: '向分享者索取新的链接。',
+    // 分享地址经 Cloudflare 时单个文件的上限（R-622）
+    tooBigShareHost: (mb: number) => `单个文件不能超过 ${mb} MB`,
     // 概览
     reqTotal: (n: number) => `需求 ${n} 条`,
     sessions: '会话',
@@ -1287,6 +1292,12 @@ export const zh = {
     rejected: '拒收',
     rejectedNone: '今日无拒收',
     addr: '地址',
+    // 接收地址用哪个地址（R-622）：默认分享地址，可逐个改用对外地址、加速地址；三个地址都能收
+    addrVia: '使用',
+    addrViaTip: '外部服务按哪个地址发事件。三个地址都能收，改了以后原来的地址照常可用，凭据里存的地址跟着换。信任度高或传大文件多的服务可改用加速地址。',
+    addrOpt: { share: '分享地址', public: '对外地址', accel: '加速地址' } as Record<'share' | 'public' | 'accel', string>,
+    addrFallback: (want: string, used: string) => `未填写${want}，暂用${used}`,
+    addrSaved: (name: string) => `已改用${name}`,
     secret: '密钥',
     waiting: '等待的会话',
     secretNote: (when: string) => `${when} 生成`,
@@ -1407,6 +1418,7 @@ export const zh = {
       revoke: (name: string) => `撤销「${name}」`,
       rules: '保存规则',
       status: (code: string) => `修改 ${code} 的状态`,
+      addr: (name: string) => `修改「${name}」使用的地址`,
     },
     empty: {
       title: '暂无接收地址',
@@ -3951,7 +3963,14 @@ export const zh = {
         unavailableHint: '上传会被拒绝，已有附件暂时无法打开。目录恢复后刷新即可，无需重启 Hub。',
       },
       publicUrl: '对外地址',
-      publicUrlTip: '通知里的链接和分享的访客链接都用这个地址。没填时访客链接用浏览器当前地址。',
+      publicUrlTip: '通知里的链接用这个地址；没填分享地址时，访客链接、讨论邀请和接收地址也用这个地址。都没填时访客链接用浏览器当前地址。',
+      // 分享地址（R-622）：给外人用的单独入口，和自己平时访问的地址隔离
+      share: {
+        label: '分享地址',
+        tip: '给外人用的单独入口，例如挂在 Cloudflare 上的域名。填了以后，新生成的访客链接、讨论邀请、访客 AI 的接口说明和接收地址都用这个地址，给你的通知仍用对外地址；已发出的链接照常可用。从这个地址打开只显示访客页，不显示登录页，访客页也不走加速线路。留空则用对外地址。',
+        saved: '已保存。新生成的链接用分享地址。',
+        note: '分享地址上单个文件不超过 100 MB（Cloudflare 免费版的上限），访客上传时按此提示。',
+      },
       // 实时推送的连接诊断（R-556）：事件流被反向代理缓冲时网页自动改用长轮询
       live: {
         label: '实时推送',

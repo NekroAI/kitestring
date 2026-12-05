@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Reorder, useDragControls } from 'motion/react'
 import { AlertTriangle, Archive, ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp, BellRing, ChevronDown, ChevronRight, Copy, GripVertical, Inbox, KeyRound, Pencil, Plus, Radio, Search, ShieldAlert, Trash2, Unplug } from 'lucide-react'
 import { api, errMsg, unwrap } from '../api/client'
-import { refreshTopics, useHookEvent, useHookEvents, useHooks, type HookEvent, type HookEventType, type HookRule, type HookView } from '../api/queries'
+import { refreshTopics, useHookEvent, useHookEvents, useHooks, useSettings, type HookEvent, type HookEventType, type HookRule, type HookView } from '../api/queries'
 import { t } from '../i18n'
 import { absTime, copyText, cx, duration, formatAbs, formatAbsDate, relTime, useNow, usePref } from '../lib/util'
 import { fmtSize } from '../lib/files'
@@ -116,6 +116,11 @@ function useHookApi() {
     rotate: (h: HookView) => call(() => unwrap(api.POST('/api/hooks/{id}/rotate-secret', { params: { path: { id: h.id } } })), L.fail.rotate(h.name)),
     revoke: (h: HookView) => call(() => unwrap(api.POST('/api/hooks/{id}/revoke', { params: { path: { id: h.id } } })), L.fail.revoke(h.name)),
     setRules: (h: HookView, rules: RuleIn[]) => call(() => unwrap(api.PUT('/api/hooks/{id}/rules', { params: { path: { id: h.id } }, body: { rules } })), L.fail.rules),
+    // 改用哪个地址接收（R-622）
+    setAddr: async (h: HookView, addr: HookAddr) => {
+      const r = await call(() => unwrap(api.PATCH('/api/hooks/{id}', { params: { path: { id: h.id } }, body: { addr } })), L.fail.addr(h.name))
+      if (r) toast.success(L.addrSaved(L.addrOpt[addr]))
+    },
     setStatus: (ev: HookEvent, status: EventStatus) => call(() => unwrap(api.PATCH('/api/hooks/events/{ref}', { params: { path: { ref: ev.code } }, body: { status } })), L.fail.status(ev.code)),
   }
 }
@@ -732,6 +737,33 @@ function TypesView({ h }: { h: HookView }) {
 
 // ---------- 接收地址详情 ----------
 
+type HookAddr = 'share' | 'public' | 'accel'
+
+// AddrVia：这个来源用哪个地址接收（R-622）。默认分享地址，可改用对外地址、加速地址；只列设置里填了的，
+// 选的地址没填（例如后来清空了）时写明暂用的是哪个。三个地址都能收，改了不影响原来的地址。
+function AddrVia({ h }: { h: HookView }) {
+  const api = useHookApi()
+  const s = useSettings().data
+  const cur = (h.addr || 'share') as HookAddr
+  const opts: HookAddr[] = ['share', ...(s?.public_url ? (['public'] as const) : []), ...(s?.accel_url ? (['accel'] as const) : [])]
+  if (!opts.includes(cur)) opts.push(cur)
+  const used = h.addr_used as HookAddr | undefined
+  if (opts.length < 2 && (!used || used === cur)) return null
+  return (
+    <>
+      <span className="self-center text-fg-3">
+        <Tip content={L.addrViaTip}>
+          <span className="cursor-help underline decoration-dotted underline-offset-2">{L.addrVia}</span>
+        </Tip>
+      </span>
+      <span className="flex min-w-0 flex-wrap items-center gap-2" data-hook-addr={cur}>
+        <Segmented<HookAddr> size="sm" value={cur} onChange={(v) => v !== cur && void api.setAddr(h, v)} options={opts.map((v) => ({ value: v, label: L.addrOpt[v] }))} />
+        {used && used !== cur && <span className="text-[12.5px] text-fg-3">{L.addrFallback(L.addrOpt[cur], L.addrOpt[used])}</span>}
+      </span>
+    </>
+  )
+}
+
 function AddrHead({ h, compact, multi }: { h: HookView; compact?: boolean; multi: boolean }) {
   const now = useNow()
   const api = useHookApi()
@@ -803,6 +835,7 @@ function AddrHead({ h, compact, multi }: { h: HookView; compact?: boolean; multi
               </span>
             </>
           )}
+          {h.state !== 'revoked' && <AddrVia h={h} />}
           <span className="text-fg-3">{L.secret}</span>
           <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-fg-2">
             {h.secret_code && <RefChip code={h.secret_code} />}

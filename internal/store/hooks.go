@@ -164,6 +164,26 @@ type Hook struct {
 	RevokedAt          *time.Time           `json:"revoked_at,omitempty"`
 	CreatedAt          time.Time            `json:"created_at"`
 	UpdatedAt          time.Time            `json:"updated_at"`
+	Addr               string               `json:"addr" enum:"share,public,accel" doc:"用哪个地址接收（R-622）：share 分享地址（默认；没填分享地址时同对外地址）/ public 对外地址 / accel 加速地址"`
+}
+
+// 外部事件来源用哪个地址接收（R-622）。
+const (
+	HookAddrShare  = "share"
+	HookAddrPublic = "public"
+	HookAddrAccel  = "accel"
+)
+
+// SetHookAddr 改外部事件来源用哪个地址接收（R-622）。
+func (s *Store) SetHookAddr(ctx context.Context, id, addr string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE hooks SET addr = ?, updated_at = ? WHERE id = ?`, addr, now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // FindType 按类型名查找事件类型声明。
@@ -298,7 +318,7 @@ SELECT h.id, h.project_id, COALESCE(p.name, ''), h.slug, h.name, h.description, 
 	h.rate_limit_per_min, h.body_max_bytes,
 	h.request_decision_id, COALESCE(CASE WHEN d.seq > 0 THEN 'D-' || d.seq ELSE '' END, ''),
 	h.requested_by, h.requested_by_role, h.requested_by_title,
-	h.approved_at, h.revoked_at, h.created_at, h.updated_at
+	h.approved_at, h.revoked_at, h.created_at, h.updated_at, h.addr
 FROM hooks h
 LEFT JOIN projects p ON p.id = h.project_id
 LEFT JOIN secrets s ON s.id = h.secret_id
@@ -316,10 +336,13 @@ func scanHook(sc interface{ Scan(...any) error }) (Hook, error) {
 		&x.RateLimitPerMin, &x.BodyMaxBytes,
 		&x.RequestDecisionID, &x.RequestDecisionCode,
 		&x.RequestedBy, &x.RequestedByRole, &x.RequestedByTitle,
-		&approvedAt, &revokedAt, &createdAt, &updatedAt,
+		&approvedAt, &revokedAt, &createdAt, &updatedAt, &x.Addr,
 	)
 	if err != nil {
 		return x, err
+	}
+	if x.Addr == "" {
+		x.Addr = HookAddrShare
 	}
 	x.Types = []HookEventType{}
 	_ = json.Unmarshal([]byte(typesJSON), &x.Types)

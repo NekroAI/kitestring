@@ -503,8 +503,8 @@ func (h *Hub) shareResp(ctx context.Context, id string, changed ...bool) (*share
 
 func (h *Hub) linkView(ctx context.Context, l store.ShareLink) ShareLinkView {
 	v := ShareLinkView{ShareLink: l, Path: shareGuestPath(l.Token)}
-	if s, err := h.Settings(ctx); err == nil && s.PublicURL != "" {
-		v.URL = s.PublicURL + v.Path
+	if s, err := h.Settings(ctx); err == nil && s.guestBase() != "" {
+		v.URL = s.guestBase() + v.Path // 填了分享地址用分享地址（R-622）
 	}
 	return v
 }

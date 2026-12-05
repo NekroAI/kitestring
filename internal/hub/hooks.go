@@ -64,6 +64,7 @@ type HookView struct {
 	URL               string                 `json:"url,omitempty" doc:"事件接收地址（批准后生成；已配对外访问地址时为完整地址，未配时为相对路径 /in/<token>）"`
 	URLComplete       bool                   `json:"url_complete" doc:"url 是否含对外访问地址前缀；为 false 且 url 非空时表示尚未在设置中配置对外地址，仅返回相对路径"`
 	URLHint           string                 `json:"url_hint,omitempty" doc:"未填写对外地址且 url 为相对路径时的提示说明（R-561）"`
+	AddrUsed          string                 `json:"addr_used,omitempty" enum:"share,public,accel" doc:"接收地址实际用的是哪个地址（R-622）：选的地址没填时退到分享地址、对外地址；都没填时为空"`
 	Rules             []store.HookRule       `json:"rules" doc:"有序规则（按匹配顺序排列；末行默认其余事件只存档）"`
 	TodayReceived     int                    `json:"today_received" doc:"今日收到的事件数"`
 	TodayRejected     int                    `json:"today_rejected" doc:"今日拒收请求总数"`
@@ -148,10 +149,40 @@ func hookURLWithBase(base, token string) (string, bool) {
 	return "/in/" + token, false
 }
 
-func (h *Hub) hookURL(ctx context.Context, token string) string {
+// hookBase 是外部事件来源接收地址的前缀（R-622）：按来源选的地址取；选的地址没填时依次退到分享地址、对外地址。
+func hookBase(s Settings, addr string) string {
+	switch addr {
+	case store.HookAddrPublic:
+		if s.PublicURL != "" {
+			return s.PublicURL
+		}
+	case store.HookAddrAccel:
+		if s.AccelURL != "" {
+			return s.AccelURL
+		}
+	}
+	return s.guestBase()
+}
+
+// hookAddrUsed 是 hookBase 实际取到的是哪个地址（R-622）。
+func hookAddrUsed(s Settings, addr string) string {
+	switch {
+	case addr == store.HookAddrPublic && s.PublicURL != "":
+		return store.HookAddrPublic
+	case addr == store.HookAddrAccel && s.AccelURL != "":
+		return store.HookAddrAccel
+	case s.ShareURL != "":
+		return store.HookAddrShare
+	case s.PublicURL != "":
+		return store.HookAddrPublic
+	}
+	return ""
+}
+
+func (h *Hub) hookURL(ctx context.Context, token, addr string) string {
 	base := ""
 	if s, err := h.Settings(ctx); err == nil {
-		base = s.PublicURL
+		base = hookBase(s, addr)
 	}
 	u, _ := hookURLWithBase(base, token)
 	return u
@@ -208,10 +239,7 @@ func (h *Hub) buildHookViews(ctx context.Context, hooks []store.Hook) ([]HookVie
 		return p
 	}
 
-	publicBase := ""
-	if s, err := h.Settings(ctx); err == nil {
-		publicBase = s.PublicURL
-	}
+	set, _ := h.Settings(ctx)
 
 	out := make([]HookView, 0, len(hooks))
 	totalRecv, totalRej := 0, 0
@@ -271,7 +299,7 @@ func (h *Hub) buildHookViews(ctx context.Context, hooks []store.Hook) ([]HookVie
 				}
 			}
 		}
-		urlStr, urlComplete := hookURLWithBase(publicBase, hk.Token)
+		urlStr, urlComplete := hookURLWithBase(hookBase(set, hk.Addr), hk.Token)
 		urlHint := ""
 		if urlStr != "" && !urlComplete && hk.State != store.HookStateRevoked {
 			urlHint = protocol.PublicURLHookHint
@@ -281,6 +309,7 @@ func (h *Hub) buildHookViews(ctx context.Context, hooks []store.Hook) ([]HookVie
 			URL:               urlStr,
 			URLComplete:       urlComplete,
 			URLHint:           urlHint,
+			AddrUsed:          hookAddrUsed(set, hk.Addr),
 			Rules:             rules,
 			TodayReceived:     recv,
 			TodayRejected:     rejSum,
@@ -304,12 +333,13 @@ func (h *Hub) buildHookView(ctx context.Context, hk store.Hook) (HookView, error
 }
 
 func (h *Hub) fillHooksListMeta(ctx context.Context, out *hooksListOut) {
-	pub := ""
+	pub, base := "", ""
 	if s, err := h.Settings(ctx); err == nil {
 		pub = strings.TrimSuffix(strings.TrimSpace(s.PublicURL), "/")
+		base = s.guestBase() // 填了分享地址时接收地址默认用它（R-622），不再提示
 	}
 	out.Body.PublicURL = pub
-	if pub == "" {
+	if base == "" {
 		hasIncomplete := false
 		for _, hk := range out.Body.Hooks {
 			if hk.URL != "" && !hk.URLComplete && hk.State != store.HookStateRevoked {
@@ -563,7 +593,7 @@ func (h *Hub) rotateHookSecret(ctx context.Context, hk store.Hook) (store.Hook, 
 				vals[k] = v
 			}
 			vals[envBase+"_SECRET"] = newSecret
-			vals[envBase+"_URL"] = h.hookURL(ctx, hk.Token)
+			vals[envBase+"_URL"] = h.hookURL(ctx, hk.Token, hk.Addr)
 			_, _ = h.retireValues(&sec, sec.Fields, oldVals, vals)
 			if cipherText, err := h.sealSecret(sec.ID, vals); err == nil {
 				sec.Cipher = cipherText
@@ -590,6 +620,35 @@ func (h *Hub) rotateHookSecret(ctx context.Context, hk store.Hook) (store.Hook, 
 	}
 	h.broker.publish("hooks")
 	return saved, nil
+}
+
+// setHookAddr 改外部事件来源用哪个地址接收（R-622），凭据里存的接收地址一并换成新地址；三个地址都能收，换了不影响旧地址接收。
+func (h *Hub) setHookAddr(ctx context.Context, hk store.Hook, addr string) (store.Hook, error) {
+	if addr != store.HookAddrShare && addr != store.HookAddrPublic && addr != store.HookAddrAccel {
+		return hk, huma.Error400BadRequest("接收地址只能选分享地址、对外地址或加速地址")
+	}
+	if err := h.store.SetHookAddr(ctx, hk.ID, addr); err != nil {
+		return hk, apiErr(err)
+	}
+	hk.Addr = addr
+	if hk.SecretID != "" && hk.Token != "" {
+		if sec, err := h.store.GetSecret(ctx, hk.SecretID); err == nil {
+			key := hookSecretEnvBase(hk.Slug) + "_URL"
+			if vals, err := h.secretValues(sec); err == nil {
+				if u := h.hookURL(ctx, hk.Token, addr); vals[key] != u {
+					vals[key] = u
+					if cipherText, err := h.sealSecret(sec.ID, vals); err == nil {
+						sec.Cipher = cipherText
+						if _, err := h.store.SaveSecret(ctx, sec); err == nil {
+							h.secretsChanged(ctx)
+						}
+					}
+				}
+			}
+		}
+	}
+	h.broker.publish("hooks")
+	return h.store.GetHook(ctx, hk.ID)
 }
 
 // revokeHook 永久撤销接收地址，同时撤销关联凭据。
@@ -642,7 +701,7 @@ func (h *Hub) applyHookCreate(ctx context.Context, d store.Decision) {
 	now := time.Now().UTC()
 	token := hk.Slug + "-" + randHex(4)
 	rawSecret := "ksh_" + randHex(24)
-	urlStr := h.hookURL(ctx, token)
+	urlStr := h.hookURL(ctx, token, hk.Addr)
 	sec, err := h.createHookVaultSecret(ctx, hk, urlStr, rawSecret)
 	if err != nil {
 		h.log.Warn("批准开通接收地址时写入凭据失败", "hook", hk.Slug, "err", err)
@@ -1050,6 +1109,7 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 			EventRetentionDays int    `json:"event_retention_days,omitempty"`
 			FileRetentionDays  int    `json:"file_retention_days,omitempty"`
 			RateLimitPerMin    int    `json:"rate_limit_per_min,omitempty"`
+			Addr               string `json:"addr,omitempty" enum:"share,public,accel" doc:"改用哪个地址接收（R-622）：share 分享地址 / public 对外地址 / accel 加速地址；不传表示不修改"`
 		}
 	}) (*hookOut, error) {
 		hk, err := h.store.GetHook(ctx, in.ID)
@@ -1059,6 +1119,11 @@ func (h *Hub) registerHooksWeb(api huma.API) {
 		saved, err := h.applyHookPatch(ctx, hk, in.Body.Enabled, in.Body.Name, in.Body.EventRetentionDays, in.Body.FileRetentionDays, in.Body.RateLimitPerMin)
 		if err != nil {
 			return nil, err
+		}
+		if a := in.Body.Addr; a != "" && a != saved.Addr {
+			if saved, err = h.setHookAddr(ctx, saved, a); err != nil {
+				return nil, err
+			}
 		}
 		v, err := h.buildHookView(ctx, saved)
 		if err != nil {

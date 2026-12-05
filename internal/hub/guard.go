@@ -18,8 +18,11 @@ const (
 )
 
 type clientInfo struct {
-	IP     string
-	Device string // 网页请求来自哪类设备（iPhone、iPad、Mac…），离开期间记「你在哪台设备上处理」用（R-210）
+	IP string
+	// LimitKey 是所有者登录错误计数用的键：一般就是 IP；采信了 CF-Connecting-IP 的请求（经分享地址，R-622）共用一个键，
+	// 伪造这个头也绕不过登录限流
+	LimitKey string
+	Device   string // 网页请求来自哪类设备（iPhone、iPad、Mac…），离开期间记「你在哪台设备上处理」用（R-210）
 }
 
 const clientKey ctxKey = 2
@@ -29,19 +32,39 @@ func clientFrom(ctx context.Context) clientInfo {
 	return c
 }
 
+// loginKey 是所有者登录错误计数用的键（R-622）：经分享地址采信了 CF-Connecting-IP 的请求共用一个键，其余按 IP。
+func loginKey(ctx context.Context) string {
+	c := clientFrom(ctx)
+	if c.LimitKey != "" {
+		return c.LimitKey
+	}
+	return c.IP
+}
+
 // withClient 记录请求的真实来源。只有直连地址是本机或内网（即自己的反向代理）时，
 // 才采信 X-Real-IP / X-Forwarded-For；否则直接用 TCP 对端地址，防止公网客户端伪造。
-func withClient(next http.Handler) http.Handler {
+// 请求来自分享地址（R-622，按 Host 判断）且直连地址是自己的代理（如本机的 cloudflared）时，优先采信 CF-Connecting-IP。
+func (h *Hub) withClient(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientKey, resolveClient(r))))
+		c := resolveClientVia(r, h.onShareHost(r))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientKey, c)))
 	})
 }
 
-func resolveClient(r *http.Request) clientInfo {
+func resolveClient(r *http.Request) clientInfo { return resolveClientVia(r, false) }
+
+// resolveClientVia 解析真实客户端；viaShare 为真（请求来自分享地址）时才看 CF-Connecting-IP。
+func resolveClientVia(r *http.Request, viaShare bool) clientInfo {
 	ip := remoteIP(r.RemoteAddr)
-	c := clientInfo{IP: ip, Device: deviceLabel(r)}
+	c := clientInfo{IP: ip, LimitKey: ip, Device: deviceLabel(r)}
 	if !trustedProxy(ip) {
 		return c
+	}
+	if viaShare {
+		if v := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); net.ParseIP(v) != nil {
+			c.IP, c.LimitKey = v, shareLoginBucket
+			return c
+		}
 	}
 	if v := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(v) != nil {
 		c.IP = v
@@ -52,6 +75,7 @@ func resolveClient(r *http.Request) clientInfo {
 			c.IP = v
 		}
 	}
+	c.LimitKey = c.IP
 	return c
 }
 

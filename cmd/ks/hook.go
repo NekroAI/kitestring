@@ -292,6 +292,7 @@ func formatHookListText(out map[string]any) string {
 		URL                 string `json:"url"`
 		URLComplete         bool   `json:"url_complete"`
 		URLHint             string `json:"url_hint"`
+		AddrUsed            string `json:"addr_used"`
 		SecretCode          string `json:"secret_code"`
 		RequestDecisionCode string `json:"request_decision_code"`
 		TodayReceived       int    `json:"today_received"`
@@ -311,6 +312,9 @@ func formatHookListText(out map[string]any) string {
 		extra := ""
 		if h.URL != "" {
 			extra += "  " + h.URL
+			if l := hookAddrLabel[h.AddrUsed]; l != "" && h.URLComplete {
+				extra += "（" + l + "）"
+			}
 			if !h.URLComplete && h.State != "revoked" {
 				hasIncomplete = true
 				if h.URLHint != "" {
@@ -334,6 +338,9 @@ func formatHookListText(out map[string]any) string {
 	}
 	return b.String()
 }
+
+// hookAddrLabel：接收地址用的是哪个地址（R-622），和设置页的叫法一致。
+var hookAddrLabel = map[string]string{"share": "分享地址", "public": "对外地址", "accel": "加速地址"}
 
 func ensureHookURLHint(out map[string]any) {
 	if out == nil {

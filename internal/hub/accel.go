@@ -160,7 +160,18 @@ func (h *Hub) handleGuestAccelKey(w http.ResponseWriter, r *http.Request) {
 	if g == nil {
 		return
 	}
+	if h.onShareHost(r) { // 分享地址上不给加速地址（R-622）
+		writeNoAccel(w)
+		return
+	}
 	h.writeAccelKey(w, r, accelSharePre+g.link.ID, g.share.PasswordHash)
+}
+
+// writeNoAccel 回一份不带加速地址的空凭据：网页照旧只走当前地址（R-622）。
+func writeNoAccel(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(`{"base":""}` + "\n"))
 }
 
 func accelCORS(w http.ResponseWriter) {

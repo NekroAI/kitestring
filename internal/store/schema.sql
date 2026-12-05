@@ -1016,7 +1016,8 @@ CREATE TABLE IF NOT EXISTS hooks (
 	approved_at            TEXT NOT NULL DEFAULT '',
 	revoked_at             TEXT NOT NULL DEFAULT '',
 	created_at             TEXT NOT NULL,
-	updated_at             TEXT NOT NULL
+	updated_at             TEXT NOT NULL,
+	addr                   TEXT NOT NULL DEFAULT '' -- R-622：用哪个地址接收：'' / share 分享地址、public 对外地址、accel 加速地址
 );
 CREATE INDEX IF NOT EXISTS hooks_project ON hooks(project_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS hooks_project_slug_live ON hooks(project_id, slug) WHERE state != 'revoked';

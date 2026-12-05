@@ -88,6 +88,7 @@ function useSaveSettings() {
           body: {
             public_url: patch.public_url ?? s.public_url,
             accel_url: patch.accel_url,
+            share_url: patch.share_url,
             accel_use: patch.accel_use,
             ai: patch.ai ?? s.ai,
             summary_base_url: patch.summary_base_url ?? s.summary_base_url,
@@ -1269,6 +1270,30 @@ function CompactLimit() {
   )
 }
 
+// 分享地址（R-622）：给外人用的单独入口，新生成的访客链接、讨论邀请、访客 AI 接口说明和接收地址用它
+function ShareUrl() {
+  const q = useSettings()
+  const save = useSaveSettings()
+  const [url, setUrl] = useState('')
+  const [busy, wrap] = useBusy()
+  const saved = q.data?.share_url ?? ''
+  useEffect(() => {
+    if (q.data) setUrl(q.data.share_url ?? '')
+  }, [q.data])
+  const T = t.settings.account.share
+  return (
+    <Field className="mt-4" label={<Label hint={T.tip}>{T.label}</Label>}>
+      <div className="flex gap-2" data-share-url="">
+        <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://share.example.com" className="font-mono" />
+        <Button loading={busy} disabled={url.trim().replace(/\/+$/, '') === saved} onClick={() => wrap(() => save({ share_url: url.trim() }, T.saved))}>
+          {t.common.save}
+        </Button>
+      </div>
+      {saved && <p className="mt-2 text-xs text-fg-3">{T.note}</p>}
+    </Field>
+  )
+}
+
 // 加速地址（R-369）：同一个 Hub 的另一条入口，可用时大文件经它传输；下面是使用范围（R-554）
 function AccelUrl() {
   const q = useSettings()
@@ -1380,7 +1405,7 @@ function AccelScope() {
   )
 }
 
-// 访问地址（R-544 / D-8710，原在「账户」）：对外地址与加速地址
+// 访问地址（R-544 / D-8710，原在「账户」）：对外地址、分享地址（R-622）与加速地址
 function Access() {
   const q = useSettings()
   const save = useSaveSettings()
@@ -1400,6 +1425,7 @@ function Access() {
             </Button>
           </div>
         </Field>
+        <ShareUrl />
         <AccelUrl />
         <LiveStatus />
       </Card>

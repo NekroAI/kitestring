@@ -79,10 +79,10 @@ func (h *Hub) shareMeta(web http.Handler) http.Handler {
 	})
 }
 
-// baseURL 是 og:image 等绝对地址的前缀：优先用设置里的对外地址，没填时按请求推算。
+// baseURL 是分享页 og:image 等绝对地址的前缀：优先用分享地址（R-622），其次对外地址，都没填时按请求推算。
 func (h *Hub) baseURL(r *http.Request) string {
-	if s, err := h.Settings(r.Context()); err == nil && s.PublicURL != "" {
-		return s.PublicURL
+	if s, err := h.Settings(r.Context()); err == nil && s.guestBase() != "" {
+		return s.guestBase()
 	}
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {

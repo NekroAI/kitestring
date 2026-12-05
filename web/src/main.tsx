@@ -14,6 +14,7 @@ import { initTheme } from './lib/theme'
 import { installKeyboardFlag } from './lib/keyboard'
 import { registerSW } from './lib/push'
 import { accelReady, installAccel } from './lib/accel'
+import { onShareHost } from './lib/sharehost'
 import { ConfirmProvider } from './ui/overlay'
 import { TipProvider } from './ui/base'
 import { installGestureLog, installWheelGuard } from './ui/gesture'
@@ -23,7 +24,9 @@ import './index.css'
 initTheme()
 // 屏幕键盘弹起时标 data-keyboard，弹层按键盘上方的可见区重排；页面本身和底部导航不改排版（R-510，R-531，R-543）
 installKeyboardFlag()
-registerSW()
+// 分享地址上（R-622）只有访客页：不注册 Service Worker（不缓存、不订阅推送）
+const shareHost = onShareHost()
+if (!shareHost) registerSW()
 // 加速地址（R-369）：加载失败逐个回主地址
 installAccel()
 // 妙控板双指横滑归纸鸢，不触发浏览器前进 / 后退（R-73）
@@ -55,7 +58,19 @@ document.addEventListener(
 
 // 访客页（R-281）：/s/<token> 走单独的根，不挂所有者的登录、导航、草稿和撤销条，也不调所有者的接口。
 const GuestApp = lazy(() => import('./guest/GuestApp'))
+const ShareHostDenied = lazy(() => import('./guest/ShareHostDenied'))
 const guestMode = window.location.pathname.startsWith('/s/')
+
+// 分享地址上打开根路径或所有者页面（R-622）：不显示登录页和所有者界面，只显示一句「链接无效或已过期」，也不调任何接口
+function renderShareHostDenied() {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Suspense fallback={null}>
+        <ShareHostDenied />
+      </Suspense>
+    </StrictMode>,
+  )
+}
 
 function renderGuest() {
   const qc: QueryClient = new QueryClient({
@@ -127,4 +142,4 @@ function renderOwner() {
 }
 
 // 经加速地址加载时先等签名密钥（最多 2 秒），首屏的图直接从加速地址取
-void accelReady().then(() => (guestMode ? renderGuest() : renderOwner()))
+void accelReady().then(() => (guestMode ? renderGuest() : shareHost ? renderShareHostDenied() : renderOwner()))

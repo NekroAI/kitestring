@@ -851,9 +851,7 @@ func (h *Hub) serveGuestStream(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(guestCookie); err == nil {
 		cookie = c.Value
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
+	sseHeaders(w) // 不缓存、不改写、不缓冲（R-622：经 Cloudflare 的分享地址也能实时推送）
 	sub := &guestSub{shareID: g.share.ID, linkID: g.link.ID, ch: make(chan struct{}, 1), gone: make(chan struct{})}
 	h.broker.addGuest(sub)
 	defer h.broker.removeGuest(sub)

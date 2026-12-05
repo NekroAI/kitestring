@@ -42,6 +42,8 @@ type Settings struct {
 	PublicURL string `json:"public_url"`
 	// AccelURL：加速地址（R-369），同一个 Hub 的另一条入口；空表示不用
 	AccelURL      string             `json:"accel_url,omitempty"`
+	// ShareURL：分享地址（R-622），给外人用的单独入口（分享链接、讨论邀请、访客 AI 接口、外部事件接收的默认地址）；空表示用对外地址
+	ShareURL string `json:"share_url,omitempty"`
 	// AccelOff：加速地址各链路的关闭开关（R-554）；零值表示全开
 	AccelOff      AccelOff           `json:"accel_off,omitempty"`
 	SummaryMode   string             `json:"summary_mode,omitempty"` // 旧版字段，仅用于迁移
@@ -260,6 +262,7 @@ type Hub struct {
 	logins      *loginLimiter
 	guests      *loginLimiter // 分享访问密码的错误次数（R-281），和网页登录分开计
 	hookLimiter *hookRateLimiter // 外部事件接收地址频率限制（R-507）
+	shareHostCache atomic.Pointer[string] // 分享地址的主机（R-622），读一次缓存，保存设置时刷新
 	ai       aiGuard
 	filesDir string
 	files    filesState // 附件目录可用状态（R-353）
@@ -417,6 +420,7 @@ func (h *Hub) saveSettings(ctx context.Context, s Settings, preserveRaw string) 
 	if err := h.store.SetSetting(ctx, settingsKey, string(b)); err != nil {
 		return err
 	}
+	h.setShareHost(s.ShareURL)
 	h.refreshRedactor(ctx)
 	devs, _ := h.store.ListDevices(ctx)
 	byID := make(map[string]store.Device, len(devs))

@@ -214,7 +214,7 @@ func (h *Hub) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if d := h.logins.locked(clientFrom(r.Context()).IP); d > 0 {
+	if d := h.logins.locked(loginKey(r.Context())); d > 0 {
 		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("登录失败次数过多，请 %d 分钟后再试", int(d.Minutes())+1))
 		return
 	}
@@ -238,7 +238,7 @@ func (h *Hub) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 
 // handlePasskeyLoginFinish：校验签名，成功则发登录 cookie；失败计入限流。
 func (h *Hub) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
-	ip := clientFrom(r.Context()).IP
+	ip := loginKey(r.Context())
 	if d := h.logins.attempt(ip); d > 0 {
 		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("登录失败次数过多，请 %d 分钟后再试", int(d.Minutes())+1))
 		return

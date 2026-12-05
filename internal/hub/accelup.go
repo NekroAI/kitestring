@@ -193,6 +193,10 @@ func (h *Hub) handleGuestAccelUp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, shareUploadNoPerm)
 		return
 	}
+	if h.onShareHost(r) { // 分享地址上不给加速地址（R-622）
+		writeNoAccel(w)
+		return
+	}
 	h.writeAccelUp(w, r, accelSharePre+g.link.ID, g.share.PasswordHash)
 }
 

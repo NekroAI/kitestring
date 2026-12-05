@@ -168,9 +168,9 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("POST /in/{token}", http.HandlerFunc(h.handleHookIngest))
 	root.Handle("/api/", h.requireWeb(webMux))
 	if web != nil {
-		root.Handle("/", h.accelPage(h.shareMeta(web)))
+		root.Handle("/", h.shareHostPage(h.accelPage(h.shareMeta(web))))
 	}
-	return withGzip(withClient(withToldHandler(h.withRedact(root)))) // 已知凭据值在 /api/ 响应出口统一隐去（R-295）
+	return withGzip(h.withClient(withNoStore(withToldHandler(h.withRedact(root))))) // 已知凭据值在 /api/ 响应出口统一隐去（R-295）
 }
 
 func apiConfig() huma.Config {
@@ -600,6 +600,7 @@ func (h *Hub) toReq(ctx context.Context, f ReqFields) (store.Requirement, error)
 type SettingsView struct {
 	PublicURL     string             `json:"public_url"`
 	AccelURL      string             `json:"accel_url" doc:"加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用"`
+	ShareURL      string             `json:"share_url" doc:"分享地址（R-622）：分享链接、讨论邀请、访客 AI 接口、外部事件接收默认用它；空表示用对外地址"`
 	AccelUse      AccelUse           `json:"accel_use" doc:"加速地址的使用范围（R-554）：三条链路各一个开关，默认全开"`
 	AI            AIFeatures         `json:"ai"`
 	SummaryBase   string             `json:"summary_base_url"`
@@ -624,6 +625,7 @@ type settingsIn struct {
 	Body struct {
 		PublicURL     string             `json:"public_url"`
 		AccelURL      *string            `json:"accel_url,omitempty" doc:"加速地址（R-369），空字符串表示不用；不传表示不修改"`
+		ShareURL      *string            `json:"share_url,omitempty" doc:"分享地址（R-622），空字符串表示不用；不传表示不修改"`
 		AccelUse      *AccelUse          `json:"accel_use,omitempty" doc:"加速地址的使用范围（R-554），不传表示不修改"`
 		AI            AIFeatures         `json:"ai"`
 		SummaryBase   string             `json:"summary_base_url"`
@@ -655,7 +657,7 @@ func (h *Hub) settingsView(ctx context.Context) (*settingsOut, error) {
 	}
 	img, vid, file := s.Upload.bytes()
 	return &settingsOut{Body: SettingsView{
-		PublicURL: s.PublicURL, AccelURL: s.AccelURL, AccelUse: s.AccelOff.use(), AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
+		PublicURL: s.PublicURL, AccelURL: s.AccelURL, ShareURL: s.ShareURL, AccelUse: s.AccelOff.use(), AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
 		SummaryKeySet: s.Summary.APIKey != "", NotifyDefault: s.NotifyDefault, NotifyEvents: notify.AllEvents,
 		ImageMB: int(img >> 20), VideoMB: int(vid >> 20), FileMB: int(file >> 20), PrototypeMB: int(s.Upload.protoBytes() >> 20), GLBMB: int(s.Upload.glbBytes() >> 20), DevRequestMin: h.devRequestMinutes(ctx, 0), CompactTokens: s.compactTokens(),
 		WaitMaxByTool: s.waitMaxByTool(), IdleOfflineByTool: s.idleOfflineByTool(), ContextRelayByTool: s.contextRelayByTool(), TellCoalesceSeconds: s.tellCoalesceSeconds(),
@@ -1567,6 +1569,13 @@ func (h *Hub) registerWeb(api huma.API) {
 					return nil, huma.Error422UnprocessableEntity(err.Error())
 				}
 				cur.AccelURL = a
+			}
+			if b.ShareURL != nil {
+				a, err := normalizeShareURL(*b.ShareURL)
+				if err != nil {
+					return nil, huma.Error422UnprocessableEntity(err.Error())
+				}
+				cur.ShareURL = a
 			}
 			if b.AccelUse != nil {
 				cur.AccelOff = b.AccelUse.off()

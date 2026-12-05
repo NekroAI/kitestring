@@ -361,6 +361,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "kill_after_stop", "INTEGER NOT NULL DEFAULT 0"},
 	{"sessions", "kill_close_terminal", "INTEGER NOT NULL DEFAULT 0"},
 	{"sessions", "kill_bg_tasks", "INTEGER NOT NULL DEFAULT 0"},
+	// R-622：外部事件来源用哪个地址接收（'' 或 share = 分享地址，public = 对外地址，accel = 加速地址）
+	{"hooks", "addr", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

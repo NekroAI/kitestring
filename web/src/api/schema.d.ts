@@ -8363,6 +8363,16 @@ export interface components {
             rules: components["schemas"]["HookRule"][] | null;
         };
         HookView: {
+            /**
+             * @description 用哪个地址接收（R-622）：share 分享地址（默认；没填分享地址时同对外地址）/ public 对外地址 / accel 加速地址
+             * @enum {string}
+             */
+            addr: "share" | "public" | "accel";
+            /**
+             * @description 接收地址实际用的是哪个地址（R-622）：选的地址没填时退到分享地址、对外地址；都没填时为空
+             * @enum {string}
+             */
+            addr_used?: "share" | "public" | "accel";
             /** Format: date-time */
             approved_at?: string;
             attachment_policy: components["schemas"]["HookAttachmentPolicy"];
@@ -10844,6 +10854,8 @@ export interface components {
             };
             notify_default: components["schemas"]["NotifyConfig"];
             public_url: string;
+            /** @description 分享地址（R-622），空字符串表示不用；不传表示不修改 */
+            share_url?: string;
             /** @description 留空表示不修改 */
             summary_api_key?: string;
             summary_base_url: string;
@@ -10910,6 +10922,8 @@ export interface components {
             notify_default: components["schemas"]["NotifyConfig"];
             notify_events: string[] | null;
             public_url: string;
+            /** @description 分享地址（R-622）：分享链接、讨论邀请、访客 AI 接口、外部事件接收默认用它；空表示用对外地址 */
+            share_url: string;
             summary_api_key_set: boolean;
             summary_base_url: string;
             summary_model: string;
@@ -11859,6 +11873,11 @@ export interface components {
             status?: "" | "new" | "viewed" | "ignored";
         };
         "Update-hookRequest": {
+            /**
+             * @description 改用哪个地址接收（R-622）：share 分享地址 / public 对外地址 / accel 加速地址；不传表示不修改
+             * @enum {string}
+             */
+            addr?: "share" | "public" | "accel";
             /** @description 开关：true 接收中 / false 暂停接收（拒收并计数，地址和密钥保留） */
             enabled?: boolean;
             /** Format: int64 */

@@ -168,9 +168,7 @@ func (b *broker) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "不支持流式响应", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
+	sseHeaders(w) // 不缓存、不改写、不缓冲（R-622：经 Cloudflare 的分享地址也能实时推送）
 	s := &sub{ch: make(chan string, 64)}
 	b.mu.Lock()
 	b.subs[s] = struct{}{}

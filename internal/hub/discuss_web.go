@@ -314,7 +314,7 @@ type discussSharedInviteOut struct{ Body DiscussSharedInvite }
 func (h *Hub) buildSharedInvite(ctx context.Context, c *discussCtx, x store.Share, sl store.ShareLink) DiscussSharedInvite {
 	base := ""
 	if s, err := h.Settings(ctx); err == nil {
-		base = s.PublicURL
+		base = s.guestBase() // 邀请链接用分享地址（R-622）
 	}
 	path := shareGuestPath(sl.Token)
 	v := DiscussSharedInvite{
@@ -882,7 +882,7 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			}
 			base := ""
 			if s, err := h.Settings(ctx); err == nil {
-				base = s.PublicURL
+				base = s.guestBase() // 邀请链接用分享地址（R-622）
 			}
 			for _, m := range c.members {
 				// 专属邀请列表只列专属邀请根成员（共用邀请加入者、专属邀请下的 AI 与派生身份不重复列）

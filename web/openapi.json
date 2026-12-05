@@ -11113,6 +11113,24 @@
       "HookView": {
         "additionalProperties": false,
         "properties": {
+          "addr": {
+            "description": "用哪个地址接收（R-622）：share 分享地址（默认；没填分享地址时同对外地址）/ public 对外地址 / accel 加速地址",
+            "enum": [
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
+          "addr_used": {
+            "description": "接收地址实际用的是哪个地址（R-622）：选的地址没填时退到分享地址、对外地址；都没填时为空",
+            "enum": [
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
           "approved_at": {
             "format": "date-time",
             "type": "string"
@@ -11305,7 +11323,8 @@
           "rate_limit_per_min",
           "body_max_bytes",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "addr"
         ],
         "type": "object"
       },
@@ -18371,6 +18390,10 @@
           "public_url": {
             "type": "string"
           },
+          "share_url": {
+            "description": "分享地址（R-622），空字符串表示不用；不传表示不修改",
+            "type": "string"
+          },
           "summary_api_key": {
             "description": "留空表示不修改",
             "type": "string"
@@ -18495,6 +18518,10 @@
           "public_url": {
             "type": "string"
           },
+          "share_url": {
+            "description": "分享地址（R-622）：分享链接、讨论邀请、访客 AI 接口、外部事件接收默认用它；空表示用对外地址",
+            "type": "string"
+          },
           "summary_api_key_set": {
             "type": "boolean"
           },
@@ -18546,6 +18573,7 @@
         "required": [
           "public_url",
           "accel_url",
+          "share_url",
           "accel_use",
           "ai",
           "summary_base_url",
@@ -21243,6 +21271,15 @@
       "Update-hookRequest": {
         "additionalProperties": false,
         "properties": {
+          "addr": {
+            "description": "改用哪个地址接收（R-622）：share 分享地址 / public 对外地址 / accel 加速地址；不传表示不修改",
+            "enum": [
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
           "enabled": {
             "description": "开关：true 接收中 / false 暂停接收（拒收并计数，地址和密钥保留）",
             "type": "boolean"

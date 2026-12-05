@@ -94,7 +94,7 @@ func (h *Hub) webAuthed(r *http.Request) bool {
 
 // verifyPassword 校验密码并按客户端 IP 限流（D18 公网加固）。
 func (h *Hub) verifyPassword(ctx context.Context, password string) error {
-	ip := clientFrom(ctx).IP
+	ip := loginKey(ctx)
 	if d := h.logins.attempt(ip); d > 0 {
 		return huma.Error429TooManyRequests(fmt.Sprintf("密码错误次数过多，请 %d 分钟后再试", int(d.Minutes())+1))
 	}

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, ApiError, unwrap, type Schemas } from './client'
 import { t } from '../i18n'
 import { mergeMessages } from '../lib/discuss'
+import { shareHostTooBig } from '../lib/sharehost'
 export { inviteText } from '../lib/discuss'
 
 // 访客讨论（R-556）：所有者网页的讨论接口。挂在 discussions 主题下（有人发言、参与者变化、暂停 / 恢复时 Hub 推送），决策变了（分享申请批准 / 拒绝）也刷新。
@@ -163,6 +164,8 @@ export const guestOps = {
   fileOpt: (token: string, id: string, o: { w?: number; download?: boolean } = {}) => `${gbase(token)}/files/${encodeURIComponent(id)}${o.download ? '?download=1' : o.w ? `?w=${o.w}` : ''}`,
   isolatedUrl: (token: string, id: string) => `${gbase(token)}/files/${encodeURIComponent(id)}/isolated`,
   upload: async (token: string, file: File) => {
+    const big = shareHostTooBig(file.size, t.guest.tooBigShareHost) // 分享地址经 Cloudflare 时先挡超过上限的文件（R-622）
+    if (big) throw new Error(big)
     const fd = new FormData()
     fd.append('file', file, file.name)
     return gcall<Schemas['FileRef']>(`${gbase(token)}/files`, { method: 'POST', body: fd })

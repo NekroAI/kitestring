@@ -4,6 +4,7 @@ import { ApiError, type Schemas } from '../api/client'
 import { normAssetDetail, normVersion } from '../api/queries'
 import { t } from '../i18n'
 import { accelPostForm } from '../lib/accel'
+import { shareHostTooBig } from '../lib/sharehost'
 import { LiveLink, LiveRefused, POLL_WAIT } from '../lib/live'
 
 // 访客页的数据（R-281 第 3 段）：只调 /api/share/<token>/…（免登录、只读），不用所有者的接口客户端，
@@ -201,6 +202,8 @@ export function guestAssetDetail(token: string) {
 
 // postUpload：访客上传一个文件给素材的某一版（可上传的链接），先进分享者的待收队列。
 export async function postUpload(token: string, asset: string, version: number, file: File, note: string) {
+  const big = shareHostTooBig(file.size, t.guest.tooBigShareHost) // 分享地址经 Cloudflare 时先挡超过上限的文件（R-622）
+  if (big) throw new Error(big)
   const fd = new FormData()
   fd.set('asset', asset)
   fd.set('version', String(version))
