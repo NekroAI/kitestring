@@ -1171,3 +1171,18 @@ nav.fixed {
 
 /* 密钥框（R-327）：用文字框加圆点遮盖，不是 type=password，浏览器不把它当登录密码、不弹已存密码建议 */
 .secret-mask { -webkit-text-security: disc; }
+
+/* 讨论页「正在回复 / 正在处理」小动效（R-618）：回复是三点依次跳动，处理是三点缓慢明暗；减少动态效果时静态 */
+@keyframes ks-live-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.55; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+@keyframes ks-live-fade {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+.ks-live-dot { animation: ks-live-bounce 1s ease-in-out infinite; }
+.ks-live-dot.ks-live-slow { animation: ks-live-fade 2.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .ks-live-dot, .ks-live-dot.ks-live-slow { animation: none; opacity: 0.8; }
+}

@@ -11,7 +11,7 @@ import { copyText, cx, useMedia } from '../lib/util'
 import { Button, Input, Tip } from '../ui/base'
 import { BottomSheet } from '../ui/overlay'
 import { Avatar } from '../app/discuss/avatar'
-import { AIActivityBar, Composer, Stream } from '../app/discuss/chat'
+import { Composer, Stream } from '../app/discuss/chat'
 import { PeoplePanel, shareUntil } from '../app/discuss/people'
 import { Failed, Loading } from './views'
 import type { FileSrc } from '../ui/attach'
@@ -240,10 +240,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
           />
         </div>
         {active && !removed && !named ? (
-          <>
-            <AIActivityBar members={gd.members} active={active} compact={narrow} className={cx('shrink-0 border-t border-line bg-surface pt-2', narrow ? 'px-4' : 'px-5')} />
-            <NameGate token={token} compact={narrow} />
-          </>
+          <NameGate token={token} compact={narrow} />
         ) : (
           <Composer
             draftKey={`guestd:${token}`}

@@ -138,10 +138,10 @@ function PauseLine({ text, viewer, live, onResume }: { text: string; viewer: Vie
   )
 }
 
-type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; members: Member[]; readBy: Map<number, Member[]>; compact: boolean; src: FileSrc; files: FileRef[] }
+type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; members: Member[]; readBy: Map<number, Member[]>; compact: boolean; src: FileSrc; files: FileRef[]; live?: LiveAI; liveSeq: number }
 
 // Group：同一个人连续发的几条，头像和名字只画一次；每条下方画已读到这里的 AI 头像（只显示 AI，R-588）
-function Group({ items, who, me, viewer, members, readBy, compact, src, files }: GroupProps) {
+function Group({ items, who, me, viewer, members, readBy, compact, src, files, live, liveSeq }: GroupProps) {
   const first = items[0]
   const p: Member = who ?? { id: first.member_id ?? '', kind: (first.from_kind || 'guest') as Member['kind'], is_ai: first.from_is_ai, name: first.from_name || D.removedMember, label: first.from_label ?? '', color: 0, online: false, state: 'removed' }
   const mine = p.id === me
@@ -176,6 +176,7 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files }:
                   <FileCard key={f.id} f={f} src={src} group={files} />
                 ))}
                 <span className="float-right mt-1.5 ml-3 translate-y-0.5 text-[11px] text-fg-3 tabular">{clock(m.created_at)}</span>
+                {live && m.seq === liveSeq && <LiveMark live={live} mine={mine} compact={compact} />}
               </div>
               {readers && readers.length > 0 && (
                 <div data-read-marks={m.seq} className={cx('flex items-center gap-1 px-1', mine ? 'justify-end' : 'justify-start')}>
@@ -223,6 +224,8 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
   const readBy = useMemo(() => aiReadMarks(msgs, members), [msgs, members])
   const lastPause = useMemo(() => [...msgs].reverse().find((m) => m.sys === 'pause')?.seq ?? 0, [msgs])
   const now = Date.now()
+  const live = useMemo(() => (active ? liveAI(members) : undefined), [active, members])
+  const liveSeq = useMemo(() => [...msgs].reverse().find((m) => m.kind === 'text')?.seq ?? 0, [msgs])
 
   // 滚动：第一次画完停在未读分隔线（没有就到底）；之后新消息到来时在底部附近就跟到底，自己发的总是到底；往上翻页时保持位置。
   const first = msgs[0]?.seq ?? 0
@@ -261,7 +264,7 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
   const out: ReactNode[] = []
   let run: Msg[] = []
   const flush = () => {
-    if (run.length) out.push(<Group key={run[0].seq} items={run} who={byId.get(run[0].member_id ?? '')} me={me} viewer={viewer} members={members} readBy={readBy} compact={!!compact} src={src} files={files} />)
+    if (run.length) out.push(<Group key={run[0].seq} items={run} who={byId.get(run[0].member_id ?? '')} me={me} viewer={viewer} members={members} readBy={readBy} compact={!!compact} src={src} files={files} live={live} liveSeq={liveSeq} />)
     run = []
   }
   let day = ''
@@ -295,7 +298,7 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
   }
   flush()
   return (
-    <div ref={ref} onScroll={onScroll} data-stream="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-3">
+    <div ref={ref} onScroll={onScroll} data-stream="" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain py-3">
       {hasMore && (
         <div className="flex justify-center py-1">
           <Button size="sm" variant="ghost" onClick={() => void onOlder()}>
@@ -334,26 +337,36 @@ export type ComposerProps = {
 
 const coarse = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
 
-export function AIActivityBar({ members, active = true, compact, className }: { members: Member[]; active?: boolean; compact?: boolean; className?: string }) {
-  const activity = useMemo(() => aiActivitySummary(members), [members])
-  if (!active) return null
-  const activeAIs = activity.replying.length ? activity.replying : activity.processing
-  const activeText = activity.replying.length
-    ? D.aiReplyingLine(activity.replying.map(nameOf).join('、'))
-    : activity.processing.length
-      ? D.aiProcessingLine(activity.processing.map(nameOf).join('、'))
-      : ''
-  if (!activeText) return null
+// 正在回复 / 正在处理的 AI（R-618）：挂在最后一条消息气泡旁，不占行、不改布局高度
+type LiveAI = { state: 'replying' | 'processing'; ais: Member[]; text: string }
+function liveAI(members: Member[]): LiveAI | undefined {
+  const a = aiActivitySummary(members)
+  const state = a.replying.length ? 'replying' : a.processing.length ? 'processing' : undefined
+  if (!state) return undefined
+  const ais = state === 'replying' ? a.replying : a.processing
+  const names = ais.map(nameOf).join('、')
+  return { state, ais, text: state === 'replying' ? D.aiReplyingLine(names) : D.aiProcessingLine(names) }
+}
+
+// 放在气泡外侧：别人的消息在右侧，自己的在左侧；绝对定位，不影响消息高度
+function LiveMark({ live, mine, compact }: { live: LiveAI; mine: boolean; compact: boolean }) {
   return (
-    <div data-ai-activity="" className={cx('flex items-center gap-2 text-[12px] text-fg-2', compact ? 'px-1' : 'px-1', className)}>
-      <span className="flex shrink-0 -space-x-1">
-        {activeAIs.slice(0, 3).map((m) => (
-          <Avatar key={m.id} p={m} size={16} className="ring-1 ring-surface" />
-        ))}
-      </span>
-      <span aria-hidden className={cx('size-1.5 shrink-0 rounded-full', aiDotClass(activity.replying.length ? 'replying' : 'processing'))} />
-      <span className="min-w-0 truncate">{activeText}</span>
-    </div>
+    <span data-ai-live={live.state} className={cx('absolute bottom-0.5 flex items-center', mine ? (compact ? 'right-full -mr-2' : 'right-full mr-1') : compact ? 'left-full -ml-2' : 'left-full ml-1')}>
+      <Tip content={live.text}>
+        <span role="status" aria-label={live.text} className={cx('flex items-center rounded-full bg-surface/90 py-0.5', compact ? 'gap-0.5 pr-0.5 pl-px' : 'gap-1 pr-1 pl-0.5')}>
+          <span aria-hidden className={cx('flex', compact ? '-space-x-2' : '-space-x-1.5')}>
+            {live.ais.slice(0, 3).map((m) => (
+              <Avatar key={m.id} p={m} size={compact ? 14 : 16} className="ring-1 ring-surface" />
+            ))}
+          </span>
+          <span aria-hidden className="flex items-center gap-[2px]">
+            {[0, 1, 2].map((i) => (
+              <i key={i} data-live-dot={live.state} style={{ animationDelay: `${i * 0.18}s` }} className={cx('ks-live-dot block size-[3px] rounded-full', aiDotClass(live.state).replace('animate-pulse', ''), live.state === 'processing' && 'ks-live-slow')} />
+            ))}
+          </span>
+        </span>
+      </Tip>
+    </span>
   )
 }
 
@@ -487,7 +500,6 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
 
   return (
     <div data-composer="" className={cx('relative shrink-0 border-t border-line bg-surface pt-2.5 pb-[max(0.75rem,var(--safe-b))]', compact ? 'px-3' : 'px-5')}>
-      <AIActivityBar members={members} active={!disabled} compact={compact} className="mb-1.5" />
       {showPop && (
         <div data-mention-pop="" className={cx('absolute bottom-[calc(100%-6px)] z-10 w-[300px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-line bg-surface shadow-pop', compact ? 'left-3' : 'left-5')}>
           <div className="max-h-[280px] overflow-y-auto py-1" role="listbox">
