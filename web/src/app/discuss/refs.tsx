@@ -48,7 +48,7 @@ export function AssetRefCards({ text }: { text: string }) {
     .filter((r): r is DiscussRef => !!r && r.kind === 'asset')
   if (!list.length) return null
   return (
-    <div className="mt-2 grid gap-1.5" data-asset-refs="">
+    <div className="mt-2 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5" data-asset-refs="">
       {list.map((r) => (
         <AssetRefCard key={r.code} r={r} onOpen={() => ctx.open(r.code)} />
       ))}
@@ -66,7 +66,7 @@ function AssetRefCard({ r, onOpen }: { r: DiscussRef; onOpen: () => void }) {
       data-asset-ver={r.version ?? 0}
       onClick={onOpen}
       aria-label={D.refs.openAsset(r.code, r.title)}
-      className="flex w-full max-w-[360px] items-center gap-3 rounded-[10px] border border-line bg-surface p-2 text-left whitespace-normal transition hover:border-line-strong"
+      className="flex w-full max-w-[360px] min-w-0 items-center gap-3 rounded-[10px] border border-line bg-surface p-2 text-left whitespace-normal transition hover:border-line-strong"
     >
       <AssetCover a={{ code: r.code, kind }} v={(r.latest ?? null) as VersionLite | null} tag={false} className={cx('shrink-0 rounded-lg', doc ? 'h-14 w-11' : 'size-14')} />
       <span className="min-w-0 flex-1">

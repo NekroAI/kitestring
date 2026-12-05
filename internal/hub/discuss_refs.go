@@ -525,7 +525,7 @@ func shareScopeRequestText(d store.Decision) string {
 	default:
 		return d.Answer
 	}
-	t := fmt.Sprintf("批准（用户批准了%s）。纸鸢已把 %s 加进讨论 %s 的分享，访客现在能点开；在讨论里直接写编号引用。", what, strings.Join(r.Labels, "、"), r.Discussion)
+	t := fmt.Sprintf("批准（用户批准了%s）。纸鸢已把%s加进讨论 %s 的分享，访客现在能点开；在讨论里直接写编号引用。", what, strings.Join(r.Labels, "、"), r.Discussion)
 	var dropped []string
 	for _, a := range r.Asked {
 		if !slices.Contains(r.Labels, a) {

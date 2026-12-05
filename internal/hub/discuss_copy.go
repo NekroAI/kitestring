@@ -81,7 +81,7 @@ func scopeAllIn(codes string) string { return codes + " 已经在分享里，访
 
 // scopeRequested 是会话提申请修改分享范围后看到的回执。
 func scopeRequested(dec, discussion string, labels, have []string) string {
-	s := fmt.Sprintf("已申请（%s）：把 %s 加进讨论 %s 的分享，在用户的「待处理」里等批准。批准后纸鸢改分享范围并通知你，再在讨论里引用；拒绝也会通知你。", dec, strings.Join(labels, "、"), discussion)
+	s := fmt.Sprintf("已申请（%s）：把%s加进讨论 %s 的分享，在用户的「待处理」里等批准。批准后纸鸢改分享范围并通知你，再在讨论里引用；拒绝也会通知你。", dec, strings.Join(labels, "、"), discussion)
 	if len(have) > 0 {
 		s += strings.Join(have, "、") + " 已经在分享里，不用申请。"
 	}
