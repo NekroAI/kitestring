@@ -19,7 +19,9 @@ const D = t.discuss
 type RefsCtx = { refs: Map<string, DiscussRef>; open: (code: string) => void }
 const DiscussRefsContext = createContext<RefsCtx | null>(null)
 
-const toInfo = (r: DiscussRef): RefInfo => ({ kind: r.kind as RefInfo['kind'], code: r.code, title: r.title, status: r.status, turn: false, doc: r.asset_kind === 'doc' })
+// 素材没有中文名时标题是素材 id（core:concept.hats）：印记里去掉命名空间，不然短标题只剩「core」
+const chipTitle = (r: DiscussRef) => (r.kind === 'asset' ? r.title.replace(/^[a-z0-9_.-]+:/, '') : r.title)
+const toInfo = (r: DiscussRef): RefInfo => ({ kind: r.kind as RefInfo['kind'], code: r.code, title: chipTitle(r), status: r.status, turn: false, doc: r.asset_kind === 'doc' })
 
 // RefLayer：把引用信息并进印记的索引（外层已有的需求、计划照旧用外层的），点印记交给 open。
 export function RefLayer({ refs, open, children }: { refs: DiscussRef[]; open: (code: string) => void; children: ReactNode }) {
