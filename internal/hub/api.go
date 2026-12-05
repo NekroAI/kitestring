@@ -1309,6 +1309,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.applyHookCreate(ctx, d)                                // 批准开通外部事件接收地址 → 生成地址与凭据（R-507）
 				h.applyHookRule(ctx, d)                                  // 批准 / 拒绝外部事件唤醒规则（R-507）
 				h.applyDiscussRequest(ctx, d)                            // 批准分享申请（按申请原样）/ 拒绝（R-556）
+				h.applyShareScopeRequest(ctx, d)                         // 批准申请修改分享范围（按申请原样，R-621）
 				h.watchDecisionAnswered(ctx, d, "")                      // 关联决策被作答，告诉订阅了这条需求的会话（R-249 P4）
 				out.Body.Decisions = append(out.Body.Decisions, d)
 				if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {

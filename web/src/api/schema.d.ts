@@ -448,6 +448,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/discussions/{ref}/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 会话申请修改分享范围（R-621）：把需求、计划、素材加进讨论绑定的分享，用户在审批卡上可增减后批准；只能加内容，不改邀请、有效期等别的设置 */
+        post: operations["agent-discussion-scope"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/evidence/{id}/void": {
         parameters: {
             query?: never;
@@ -2242,6 +2259,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discussions/{ref}/refs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 讨论正文里引用的需求、计划、素材（R-621）：标题、状态、素材最新版本，以及在不在分享范围里 */
+        get: operations["discussion-refs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/discussions/{ref}/reject": {
         parameters: {
             query?: never;
@@ -3195,6 +3229,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/scope-requests/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 申请修改分享范围（R-621）：申请的讨论、理由、要加进分享的内容和分享现在的范围 */
+        get: operations["get-scope-request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scope-requests/{ref}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批准申请修改分享范围（可增减内容）：纸鸢只把这些内容加进讨论绑定的分享，结果送回申请的会话 */
+        post: operations["approve-scope-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scope-requests/{ref}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 拒绝申请修改分享范围（附言可选），分享范围不变，答复送回申请方 */
+        post: operations["reject-scope-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/scopes/pending": {
         parameters: {
             query?: never;
@@ -3787,6 +3872,23 @@ export interface paths {
         put?: never;
         /** 访客：发言（先起名；正文上限 2000 字，超出拒收：页面先问是否转成文件） */
         post: operations["guest-discussion-post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/share/{token}/discussion/refs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 访客：讨论正文里引用的需求、计划、素材（R-621），只返回分享范围里的；范围外的编号不返回（网页画成虚线、点不开） */
+        get: operations["guest-discussion-refs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4488,6 +4590,13 @@ export interface components {
             session_key: string;
             text: string;
         };
+        "Agent-discussion-scopeRequest": {
+            /** @description 要加进分享的内容：R-x、P-x、A-x（素材默认跟随新版本）、batch:批次名、cat:类别名 */
+            add?: string[] | null;
+            /** @description 一句理由（必填）：为什么要给访客看，用户在审批卡上看到 */
+            reason?: string;
+            session_key: string;
+        };
         "Agent-discussionsResponse": {
             discussions: components["schemas"]["AgentDiscussion"][] | null;
         };
@@ -4873,6 +4982,8 @@ export interface components {
              * @description 空闲时限（分钟），默认 30
              */
             idle_minutes?: number;
+            /** @description 分享内容的简写（R-621）：R-x、P-x、A-x（素材默认跟随新版本）、batch:批次名、cat:类别名；和 items 合在一起 */
+            item_refs?: string[] | null;
             /** @description 分享内容：需求 R-x、计划 P-x 等（访客能看、外部 AI 能读全文） */
             items?: components["schemas"]["ShareItemIn"][] | null;
             /**
@@ -4952,6 +5063,11 @@ export interface components {
             status?: "draft" | "ready" | "in_progress" | "blocked" | "review" | "done" | "shelved";
             title: string;
         };
+        AgentScopeOutBody: {
+            /** @description 申请的决策编号 D-x */
+            decision: string;
+            message: string;
+        };
         AgentSecret: {
             /** @description 允许的命令；空 = 不限命令 */
             allowed: string[] | null;
@@ -4975,6 +5091,12 @@ export interface components {
         };
         AnswersInBody: {
             answers: components["schemas"]["Item1"][] | null;
+        };
+        "Approve-scope-requestRequest": {
+            /** @description 实际加进分享的内容（审批卡上增减后） */
+            items: components["schemas"]["ShareItemIn"][] | null;
+            /** @description 附言，随结果送达申请方 */
+            note?: string;
         };
         ArrangeListOutBody: {
             arrangements: components["schemas"]["Arrangement"][] | null;
@@ -6679,7 +6801,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -6813,7 +6935,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -7058,7 +7180,7 @@ export interface components {
              * @description 纸鸢记录的类别
              * @enum {string}
              */
-            sys?: "" | "join" | "pause" | "resume" | "removed" | "restored" | "added" | "ended" | "reopened" | "edited";
+            sys?: "" | "join" | "pause" | "resume" | "removed" | "restored" | "added" | "ended" | "reopened" | "edited" | "scope";
             text: string;
             /** @description @ 了读的这一方 */
             to_me: boolean;
@@ -7097,6 +7219,35 @@ export interface components {
             /** @description 给发言方的提示：@ 的参与者不在线（对方下次读取时收到）、@ 唤醒已暂停等 */
             notes: string[] | null;
             paused: boolean;
+        };
+        DiscussRef: {
+            /**
+             * @description 素材的种类
+             * @enum {string}
+             */
+            asset_kind?: "" | "part" | "image" | "audio" | "font" | "doc";
+            code: string;
+            /** @description 在讨论绑定的分享里（访客能点开）；访客接口只返回范围里的 */
+            in_scope: boolean;
+            /** @description 素材：素材 id 或文件名 */
+            key?: string;
+            /** @enum {string} */
+            kind: "req" | "plan" | "asset";
+            /** @description 素材：最新版本（封面、文档开头一小段） */
+            latest?: components["schemas"]["AssetVersion"];
+            /** @description 需求 / 计划 / 素材的状态 */
+            status: string;
+            title: string;
+            /** @description 素材：具名变体的名字 */
+            variant?: string;
+            /**
+             * Format: int64
+             * @description 素材：最新版本号（访客看分享里的最新一版）
+             */
+            version?: number;
+        };
+        DiscussRefsOutBody: {
+            refs: components["schemas"]["DiscussRef"][] | null;
         };
         DiscussRequest: {
             /**
@@ -9374,6 +9525,9 @@ export interface components {
             /** @description 附言，可空（R-559：批准类决策拒绝也一键生效） */
             note?: string;
         };
+        "Reject-scope-requestRequest": {
+            note?: string;
+        };
         "Reject-secret-requestRequest": {
             /** @description 附言 */
             note?: string;
@@ -10196,6 +10350,31 @@ export interface components {
             space_id: string;
             /** Format: int64 */
             todo: number;
+        };
+        ScopeRequestView: {
+            /** @description 讨论进行中、分享生效中，能批准 */
+            active: boolean;
+            /** @description 批准后：申请时的内容说明（用户可能增减过） */
+            asked?: string[] | null;
+            decision: string;
+            /** @description 讨论编号 T-x */
+            discussion: string;
+            discussion_id: string;
+            /** @description 申请加进分享的内容（批准后是实际加进去的） */
+            items: components["schemas"]["ShareItem"][] | null;
+            /** @description 与 items 一一对应的说明 */
+            labels: string[] | null;
+            project_id?: string;
+            reason: string;
+            /** @description 分享现在的范围 */
+            scope: components["schemas"]["ShareScopeView"];
+            share_id?: string;
+            /** @description 决策状态 */
+            status: string;
+            /** @description 讨论标题 */
+            title: string;
+            /** @enum {string} */
+            verdict: "" | "approved" | "rejected";
         };
         ScopesPendingOutBody: {
             /**
@@ -13222,6 +13401,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiscussPostOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-discussion-scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-discussion-scopeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentScopeOutBody"];
                 };
             };
             /** @description Error */
@@ -17177,6 +17391,40 @@ export interface operations {
             };
         };
     };
+    "discussion-refs": {
+        parameters: {
+            query?: {
+                /** @description 编号，逗号分隔（R-x / P-x / A-x），最多 60 个 */
+                codes?: string;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussRefsOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "reject-discussion-request": {
         parameters: {
             query?: never;
@@ -19418,6 +19666,108 @@ export interface operations {
             };
         };
     };
+    "get-scope-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 决策编号 D-x */
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeRequestView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "approve-scope-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Approve-scope-requestRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScopeRequestView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reject-scope-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reject-scope-requestRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "scopes-pending": {
         parameters: {
             query?: never;
@@ -20715,6 +21065,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiscussPostOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "guest-discussion-refs": {
+        parameters: {
+            query?: {
+                /** @description 编号，逗号分隔（R-x / P-x / A-x），最多 60 个 */
+                codes?: string;
+            };
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: {
+                ks_share?: string;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscussRefsOutBody"];
                 };
             };
             /** @description Error */

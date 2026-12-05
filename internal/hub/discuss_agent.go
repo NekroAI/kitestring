@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ type agentDiscussRequestIn struct {
 	Quote       string        `json:"quote,omitempty" maxLength:"500" doc:"用户的原话（审批卡上原样显示）"`
 	Reason      string        `json:"reason,omitempty" maxLength:"300" doc:"申请说明"`
 	Items       []shareItemIn `json:"items,omitempty" doc:"分享内容：需求 R-x、计划 P-x 等（访客能看、外部 AI 能读全文）"`
+	ItemRefs    []string      `json:"item_refs,omitempty" doc:"分享内容的简写（R-621）：R-x、P-x、A-x（素材默认跟随新版本）、batch:批次名、cat:类别名；和 items 合在一起"`
 	Sessions     []string      `json:"sessions,omitempty" doc:"参与讨论的会话（会话键、会话名或身份）；不写只有申请的会话"`
 	Guests       []string      `json:"guests,omitempty" doc:"专属访客名单（可选），每位访客一条专属邀请；不写时只生成共用邀请"`
 	SharedInvite *bool         `json:"shared_invite,omitempty" doc:"是否默认生成一条共用邀请（省略为 true）"`
@@ -127,6 +129,7 @@ func (h *Hub) resolveSessionRef(ctx context.Context, projectID, ref string) (str
 
 func (h *Hub) registerDiscussAgent(api huma.API) {
 	tag := []string{"agent"}
+	h.registerDiscussRefsAgent(api) // 申请修改分享范围（R-621）
 	huma.Register(api, huma.Operation{OperationID: "agent-discuss-request", Method: http.MethodPost, Path: "/api/agent/discussions/request", Tags: tag,
 		Summary: "会话提分享申请（含讨论）：用户在审批卡上可改后批准，批准后纸鸢建分享、每位访客一条邀请（邀请只在网页上给用户复制）"},
 		func(ctx context.Context, in *struct{ Body agentDiscussRequestIn }) (*struct{ Body AgentDiscussion }, error) {
@@ -150,7 +153,11 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 				}
 				sessions = append(sessions, k)
 			}
-			ap := discussApproveIn{Title: title, Items: b.Items, Sessions: sessions, Guests: b.Guests, SharedInvite: b.SharedInvite, MaxGuests: b.MaxGuests, BgPublic: strings.TrimSpace(b.BgPublic), BgInternal: strings.TrimSpace(b.BgInternal), IdleMinutes: b.IdleMinutes}
+			refItems, err := parseItemRefs(me.ProjectID, b.ItemRefs)
+			if err != nil {
+				return nil, err
+			}
+			ap := discussApproveIn{Title: title, Items: append(slices.Clone(b.Items), refItems...), Sessions: sessions, Guests: b.Guests, SharedInvite: b.SharedInvite, MaxGuests: b.MaxGuests, BgPublic: strings.TrimSpace(b.BgPublic), BgInternal: strings.TrimSpace(b.BgInternal), IdleMinutes: b.IdleMinutes}
 			days := 7
 			if b.Days != nil {
 				days = *b.Days
@@ -279,6 +286,10 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 			}
 			if h.looksLikeSecret(in.Body.Text) {
 				return nil, huma.Error422UnprocessableEntity(discussSecretBlocked)
+			}
+			// 引用了分享范围外的内容：拒绝发送，提示怎样申请（R-621 / D-10604）
+			if bad := h.outOfScopeRefs(ctx, c, in.Body.Text); len(bad) > 0 {
+				return nil, huma.Error422UnprocessableEntity(discussOutOfScope(c.d.Code, bad))
 			}
 			files, err := h.store.ResolveFiles(ctx, in.Body.Files)
 			if err != nil {

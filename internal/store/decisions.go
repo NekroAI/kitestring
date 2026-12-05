@@ -110,7 +110,7 @@ type Decision struct {
 	// 批准前需求状态被改动过，申请自动作废：Voided 为真，答复送回申请方。
 	// working_style = 会话申请改「项目工作方式」（R-493）：RequestFrom 是申请时的全文，RequestTo 是申请改成的全文；
 	// 批准后纸鸢写入决策所属项目，批准前项目工作方式已被改动则作废。
-	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style,hook_create,hook_rule,discuss"`
+	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style,hook_create,hook_rule,discuss,share_scope"`
 	RequestCount int        `json:"request_count,omitempty"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	TimedOut     bool       `json:"timed_out,omitempty"`
@@ -174,6 +174,10 @@ const RequestHookRule = "hook_rule"
 
 // RequestDiscuss：会话提分享申请（含讨论，R-556）——用户在审批卡上可改后批准，批准后纸鸢建分享、访客邀请和讨论。
 const RequestDiscuss = "discuss"
+
+// RequestShareScope：讨论里的会话申请修改分享范围（R-621）——只把内容加进讨论绑定的分享；用户在审批卡上可增减后批准，
+// 批准后纸鸢改分享范围，结果送回申请的会话。RequestFrom 是讨论 ID，RequestTo 是申请内容（JSON，批准时换成实际加进去的）。
+const RequestShareScope = "share_scope"
 
 // VoidAnswer 是作废的改状态申请写进 answer 的文字；送给申请方的完整说明由 hub 拼。
 const VoidAnswer = "已作废"
@@ -552,6 +556,12 @@ func (s *Store) VoidStatusRequest(ctx context.Context, id string) (Decision, err
 // VoidWorkingStyleRequest 作废一条还在等的改项目工作方式申请（用户批准时发现项目工作方式已变，R-493）。
 func (s *Store) VoidWorkingStyleRequest(ctx context.Context, id string) (Decision, error) {
 	return s.voidRequest(ctx, id, RequestWorkingStyle)
+}
+
+// SetRequestTo 改一条请求的 request_to（R-621：申请修改分享范围批准时记下实际加进去的内容）。
+func (s *Store) SetRequestTo(ctx context.Context, id, to string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE decisions SET request_to = ? WHERE id = ?`, to, id)
+	return err
 }
 
 func (s *Store) voidRequest(ctx context.Context, id, kind string) (Decision, error) {

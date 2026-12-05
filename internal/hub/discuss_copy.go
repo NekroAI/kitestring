@@ -61,6 +61,48 @@ var discussStateZh = map[string]string{"invited": "未加入", "joined": "已加
 // discussStatusZh 是讨论状态（statusSets.discussion）。
 var discussStatusZh = map[string]string{store.DiscussPending: "待批准", store.DiscussActive: "进行中", store.DiscussEnded: "已结束"}
 
+// ---------- 讨论里引用分享内容、申请修改分享范围（R-621） ----------
+
+const (
+	scopeRequestNotFound = "不是申请修改分享范围的决策"
+	scopeNoShare         = "这个讨论没有绑定分享（只有内部会话），不用申请修改分享范围"
+	scopeInactive        = "讨论已结束或分享已失效，不能修改分享范围"
+	scopeRequestDone     = "这条申请已经处理过"
+	scopeItemsEmpty      = "至少留一项要加进分享的内容；都不加就拒绝"
+	scopeReasonEmpty     = "申请要写一句理由：reason（ks 用 --reason），说明为什么要给访客看，用户在审批卡上看到"
+	scopeAddEmpty        = "写上要加进分享的内容：--add R-x / P-x / A-x / batch:批次名 / cat:类别名（可重复）"
+)
+
+func discussItemUnknown(s string) string {
+	return "认不出分享内容「" + s + "」：写 R-x（需求）、P-x（计划）、A-x（素材）、batch:批次名或 cat:类别名"
+}
+
+func scopeAllIn(codes string) string { return codes + " 已经在分享里，访客能点开，直接在讨论里引用即可" }
+
+// scopeRequested 是会话提申请修改分享范围后看到的回执。
+func scopeRequested(dec, discussion string, labels, have []string) string {
+	s := fmt.Sprintf("已申请（%s）：把 %s 加进讨论 %s 的分享，在用户的「待处理」里等批准。批准后纸鸢改分享范围并通知你，再在讨论里引用；拒绝也会通知你。", dec, strings.Join(labels, "、"), discussion)
+	if len(have) > 0 {
+		s += strings.Join(have, "、") + " 已经在分享里，不用申请。"
+	}
+	return s
+}
+
+// discussSysScope 是批准申请修改分享范围后讨论里的纸鸢记录（访客也能看到）。
+func discussSysScope(codes []string) string {
+	return "分享者把 " + strings.Join(codes, "、") + " 加进了分享"
+}
+
+// discussOutOfScope 是会话发言引用了分享范围外的内容、拒绝发送时的提示（D-10604）。
+func discussOutOfScope(code string, bad []string) string {
+	var adds []string
+	for _, b := range bad {
+		adds = append(adds, "--add "+b)
+	}
+	return fmt.Sprintf("没有发送：%s 不在讨论 %s 的分享里，访客点不开。要引用就先申请加进分享：ks discuss scope %s %s --reason '为什么要给访客看'（MCP 用 discuss_scope），用户批准后纸鸢通知你，再发这条；不需要引用就改写正文，去掉这些编号。",
+		strings.Join(bad, "、"), code, code, strings.Join(adds, " "))
+}
+
 func discussTooLongAgent(n int) string {
 	return fmt.Sprintf("正文 %d 字，超过上限 %d 字，未发送：转成附件，正文只写摘要", n, store.DiscussMsgMax)
 }
@@ -211,6 +253,8 @@ func discussCopyTexts(out map[string]string) {
 		"discussInviteTextD":       discussInviteText("标题", discussOwnerDefault, &exp, "阿宁", "https://ks.example.com/s/kss_x"),
 		"discussSharedInviteText":  discussSharedInviteText("标题", "甲", &exp, 10, "https://ks.example.com/s/kss_x"),
 		"discussSharedInviteText0": discussSharedInviteText("标题", discussOwnerDefault, nil, 0, "https://ks.example.com/s/kss_x"),
+		"scopeRequestNotFound":     scopeRequestNotFound, "scopeNoShare": scopeNoShare, "scopeInactive": scopeInactive, "scopeRequestDone": scopeRequestDone,
+		"scopeItemsEmpty": scopeItemsEmpty, "discussSysScope": discussSysScope([]string{"R-12", "A-3"}),
 	} {
 		out[k] = v
 	}

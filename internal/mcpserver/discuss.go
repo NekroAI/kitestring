@@ -35,7 +35,7 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 		Title       string   `json:"title" jsonschema:"标题（分享名称也用它）"`
 		Quote       string   `json:"quote,omitempty" jsonschema:"用户的原话"`
 		Reason      string   `json:"reason,omitempty" jsonschema:"申请说明"`
-		Items       []string `json:"items,omitempty" jsonschema:"分享内容：需求 R-x、计划 P-x"`
+		Items       []string `json:"items,omitempty" jsonschema:"分享内容：需求 R-x、计划 P-x、资源库素材 A-x（默认跟随新版本）、batch:批次名、cat:类别名"`
 		Sessions     []string `json:"sessions,omitempty" jsonschema:"一起参与的会话：会话名、身份或会话键"`
 		Guests       []string `json:"guests,omitempty" jsonschema:"专属访客名字（可选），每位一条专属邀请；不写时只生成共用邀请"`
 		SharedInvite *bool    `json:"shared_invite,omitempty" jsonschema:"是否默认生成一条共用邀请（省略为 true）"`
@@ -47,22 +47,13 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "discuss_request",
-		Description: "提分享申请（含讨论）：请外部的人或 AI 一起讨论。用户在审批卡上可改后批准；批准后纸鸢建分享和访客邀请（邀请链接只在网页上给用户复制）。详见 ks help discuss。",
+		Description: "提分享申请（含讨论）：请外部的人或 AI 一起讨论。用户在审批卡上可改后批准；批准后纸鸢建分享和访客邀请（邀请链接只在网页上给用户复制）。items 挂要讨论的需求、计划、资源库素材（文档先 ks asset push 进资源库再挂，不当附件再传一份），讨论里直接写编号引用。详见 ks help discuss。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in requestIn) (*mcp.CallToolResult, any, error) {
 		key := t.sessionKey(ctx, req)
 		if key == "" {
 			return nil, nil, errors.New("认不出当前会话，无法提分享申请")
 		}
-		var items []map[string]string
-		for _, it := range in.Items {
-			ref := strings.ToUpper(strings.TrimSpace(it))
-			kind := "req"
-			if strings.HasPrefix(ref, "P-") {
-				kind = "plan"
-			}
-			items = append(items, map[string]string{"kind": kind, "ref": ref})
-		}
-		body := map[string]any{"session_key": key, "title": in.Title, "quote": in.Quote, "reason": in.Reason, "items": items, "sessions": in.Sessions,
+		body := map[string]any{"session_key": key, "title": in.Title, "quote": in.Quote, "reason": in.Reason, "item_refs": in.Items, "sessions": in.Sessions,
 			"guests": in.Guests, "days": in.Days, "bg_public": in.BgPublic, "bg_internal": in.BgInternal, "idle_minutes": in.IdleMinutes}
 		if in.SharedInvite != nil {
 			body["shared_invite"] = *in.SharedInvite
@@ -182,10 +173,10 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 
 	type sendIn struct {
 		Ref   string   `json:"ref" jsonschema:"讨论编号 T-x"`
-		Text  string   `json:"text" jsonschema:"正文，上限 2000 字，更长的转成附件；@名 通知对方；不贴密钥和内部地址"`
-		Files []string `json:"files,omitempty" jsonschema:"附件的本机路径，可多个；同一批附件放在同一条消息里发，别一个附件一条消息；图片的说明写进正文"`
+		Text  string   `json:"text" jsonschema:"正文，上限 2000 字，更长的转成附件；@名 通知对方；不贴密钥和内部地址。项目里已有的需求、计划、资源库素材直接写编号 R-x / P-x / A-x 引用，访客能点开看"`
+		Files []string `json:"files,omitempty" jsonschema:"附件的本机路径，只用于一次性的交付或传递（临时截图、导出的文件）；项目里已有的内容写编号引用，要长期保留、会更新的文档和图片先 ks asset push 进资源库再引用。同一批附件放在同一条消息里发；图片的说明写进正文"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "discuss_send", Description: "在讨论里发言（这里对外可见，只讨论不执行；疑似密钥的内容会被拦下）。files 可带多个附件，同一批放在同一条消息里发。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "discuss_send", Description: "在讨论里发言（这里对外可见，只讨论不执行；疑似密钥的内容会被拦下）。项目里已有的需求、计划、资源库素材直接写编号引用，不重复当附件上传；引用了分享范围外的编号会被拒绝发送，先用 discuss_scope 申请加进分享。files 只放一次性交付的文件，同一批放在同一条消息里发。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in sendIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			body := map[string]any{"session_key": key, "text": in.Text}
@@ -210,5 +201,25 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 				msg += "\n提示：" + n
 			}
 			return text(msg), nil, nil
+		})
+
+	type scopeIn struct {
+		Ref    string   `json:"ref" jsonschema:"讨论编号 T-x"`
+		Add    []string `json:"add" jsonschema:"要加进分享的内容：需求 R-x、计划 P-x、资源库素材 A-x（默认跟随新版本）、batch:批次名、cat:类别名"`
+		Reason string   `json:"reason" jsonschema:"一句理由（必填）：为什么要给访客看，用户在审批卡上看到"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "discuss_scope", Description: "申请修改分享范围：把需求、计划、资源库素材加进讨论绑定的分享，让访客能在讨论里点开看。用户在待处理的审批卡上可增减后批准或拒绝，结果送回本会话；只能加内容，不改邀请、有效期等别的设置。讨论发言引用了分享范围外的编号被拒时用它。"},
+		func(ctx context.Context, req *mcp.CallToolRequest, in scopeIn) (*mcp.CallToolResult, any, error) {
+			key := t.sessionKey(ctx, req)
+			if key == "" {
+				return nil, nil, errors.New("认不出当前会话，无法申请修改分享范围")
+			}
+			var out struct {
+				Message string `json:"message"`
+			}
+			if err := t.c.Do(ctx, "POST", "/agent/discussions/"+url.PathEscape(in.Ref)+"/scope", map[string]any{"session_key": key, "add": in.Add, "reason": in.Reason}, &out); err != nil {
+				return nil, nil, err
+			}
+			return text(out.Message), nil, nil
 		})
 }

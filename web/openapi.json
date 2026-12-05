@@ -682,6 +682,34 @@
         ],
         "type": "object"
       },
+      "Agent-discussion-scopeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "description": "要加进分享的内容：R-x、P-x、A-x（素材默认跟随新版本）、batch:批次名、cat:类别名",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "一句理由（必填）：为什么要给访客看，用户在审批卡上看到",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "session_key": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key"
+        ],
+        "type": "object"
+      },
       "Agent-discussionsResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1811,6 +1839,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "item_refs": {
+            "description": "分享内容的简写（R-621）：R-x、P-x、A-x（素材默认跟随新版本）、batch:批次名、cat:类别名；和 items 合在一起",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "items": {
             "description": "分享内容：需求 R-x、计划 P-x 等（访客能看、外部 AI 能读全文）",
             "items": {
@@ -2059,6 +2097,23 @@
         ],
         "type": "object"
       },
+      "AgentScopeOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "申请的决策编号 D-x",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "message"
+        ],
+        "type": "object"
+      },
       "AgentSecret": {
         "additionalProperties": false,
         "properties": {
@@ -2156,6 +2211,30 @@
         },
         "required": [
           "answers"
+        ],
+        "type": "object"
+      },
+      "Approve-scope-requestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "实际加进分享的内容（审批卡上增减后）",
+            "items": {
+              "$ref": "#/components/schemas/ShareItemIn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "附言，随结果送达申请方",
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -6634,7 +6713,8 @@
               "working_style",
               "hook_create",
               "hook_rule",
-              "discuss"
+              "discuss",
+              "share_scope"
             ],
             "type": "string"
           },
@@ -7130,7 +7210,8 @@
               "working_style",
               "hook_create",
               "hook_rule",
-              "discuss"
+              "discuss",
+              "share_scope"
             ],
             "type": "string"
           },
@@ -7818,7 +7899,8 @@
               "added",
               "ended",
               "reopened",
-              "edited"
+              "edited",
+              "scope"
             ],
             "type": "string"
           },
@@ -7947,6 +8029,88 @@
           "message",
           "notes",
           "paused"
+        ],
+        "type": "object"
+      },
+      "DiscussRef": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_kind": {
+            "description": "素材的种类",
+            "enum": [
+              "",
+              "part",
+              "image",
+              "audio",
+              "font",
+              "doc"
+            ],
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "in_scope": {
+            "description": "在讨论绑定的分享里（访客能点开）；访客接口只返回范围里的",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "素材：素材 id 或文件名",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "req",
+              "plan",
+              "asset"
+            ],
+            "type": "string"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/AssetVersion",
+            "description": "素材：最新版本（封面、文档开头一小段）"
+          },
+          "status": {
+            "description": "需求 / 计划 / 素材的状态",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "variant": {
+            "description": "素材：具名变体的名字",
+            "type": "string"
+          },
+          "version": {
+            "description": "素材：最新版本号（访客看分享里的最新一版）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "kind",
+          "title",
+          "status",
+          "in_scope"
+        ],
+        "type": "object"
+      },
+      "DiscussRefsOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "refs": {
+            "items": {
+              "$ref": "#/components/schemas/DiscussRef"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "refs"
         ],
         "type": "object"
       },
@@ -14369,6 +14533,16 @@
         },
         "type": "object"
       },
+      "Reject-scope-requestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Reject-secret-requestRequest": {
         "additionalProperties": false,
         "properties": {
@@ -16678,6 +16852,98 @@
           "todo",
           "comms_stuck",
           "assets_pending"
+        ],
+        "type": "object"
+      },
+      "ScopeRequestView": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "讨论进行中、分享生效中，能批准",
+            "type": "boolean"
+          },
+          "asked": {
+            "description": "批准后：申请时的内容说明（用户可能增减过）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "decision": {
+            "type": "string"
+          },
+          "discussion": {
+            "description": "讨论编号 T-x",
+            "type": "string"
+          },
+          "discussion_id": {
+            "type": "string"
+          },
+          "items": {
+            "description": "申请加进分享的内容（批准后是实际加进去的）",
+            "items": {
+              "$ref": "#/components/schemas/ShareItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "labels": {
+            "description": "与 items 一一对应的说明",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ShareScopeView",
+            "description": "分享现在的范围"
+          },
+          "share_id": {
+            "type": "string"
+          },
+          "status": {
+            "description": "决策状态",
+            "type": "string"
+          },
+          "title": {
+            "description": "讨论标题",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "",
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "status",
+          "verdict",
+          "discussion",
+          "discussion_id",
+          "title",
+          "reason",
+          "items",
+          "labels",
+          "scope",
+          "active"
         ],
         "type": "object"
       },
@@ -24389,6 +24655,57 @@
         ]
       }
     },
+    "/api/agent/discussions/{ref}/scope": {
+      "post": {
+        "operationId": "agent-discussion-scope",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-discussion-scopeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentScopeOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "会话申请修改分享范围（R-621）：把需求、计划、素材加进讨论绑定的分享，用户在审批卡上可增减后批准；只能加内容，不改邀请、有效期等别的设置",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/api/agent/evidence/{id}/void": {
       "post": {
         "operationId": "agent-void-evidence",
@@ -30185,6 +30502,57 @@
         ]
       }
     },
+    "/api/discussions/{ref}/refs": {
+      "get": {
+        "operationId": "discussion-refs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "编号，逗号分隔（R-x / P-x / A-x），最多 60 个",
+            "explode": false,
+            "in": "query",
+            "name": "codes",
+            "schema": {
+              "description": "编号，逗号分隔（R-x / P-x / A-x），最多 60 个",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussRefsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "讨论正文里引用的需求、计划、素材（R-621）：标题、状态、素材最新版本，以及在不在分享范围里",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
     "/api/discussions/{ref}/reject": {
       "post": {
         "operationId": "reject-discussion-request",
@@ -33469,6 +33837,151 @@
         ]
       }
     },
+    "/api/scope-requests/{ref}": {
+      "get": {
+        "operationId": "get-scope-request",
+        "parameters": [
+          {
+            "description": "决策编号 D-x",
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "description": "决策编号 D-x",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeRequestView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "申请修改分享范围（R-621）：申请的讨论、理由、要加进分享的内容和分享现在的范围",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/scope-requests/{ref}/approve": {
+      "post": {
+        "operationId": "approve-scope-request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approve-scope-requestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeRequestView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "批准申请修改分享范围（可增减内容）：纸鸢只把这些内容加进讨论绑定的分享，结果送回申请的会话",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/scope-requests/{ref}/reject": {
+      "post": {
+        "operationId": "reject-scope-request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reject-scope-requestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "拒绝申请修改分享范围（附言可选），分享范围不变，答复送回申请方",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
     "/api/scopes/pending": {
       "get": {
         "operationId": "scopes-pending",
@@ -35380,6 +35893,64 @@
           }
         },
         "summary": "访客：发言（先起名；正文上限 2000 字，超出拒收：页面先问是否转成文件）",
+        "tags": [
+          "share-guest"
+        ]
+      }
+    },
+    "/api/share/{token}/discussion/refs": {
+      "get": {
+        "operationId": "guest-discussion-refs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "ks_share",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "编号，逗号分隔（R-x / P-x / A-x），最多 60 个",
+            "explode": false,
+            "in": "query",
+            "name": "codes",
+            "schema": {
+              "description": "编号，逗号分隔（R-x / P-x / A-x），最多 60 个",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscussRefsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "访客：讨论正文里引用的需求、计划、素材（R-621），只返回分享范围里的；范围外的编号不返回（网页画成虚线、点不开）",
         "tags": [
           "share-guest"
         ]

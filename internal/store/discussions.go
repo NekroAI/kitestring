@@ -56,6 +56,7 @@ const (
 	SysEnded    = "ended"    // 讨论结束
 	SysReopened = "reopened" // 讨论恢复（分享重新启用、接续新分享）
 	SysEdited   = "edited"   // 讨论背景改了
+	SysScope    = "scope"    // 分享范围改了（R-621：批准了会话的申请修改分享范围）
 )
 
 // DiscussIdleDefault 是空闲时限的默认分钟数（第八节）。
@@ -156,7 +157,7 @@ type DiscussMessage struct {
 	Seq          int       `json:"seq"`
 	MemberID     string    `json:"member_id,omitempty" doc:"发言的参与者；纸鸢记录为空"`
 	Kind         string    `json:"kind" enum:"text,system"`
-	Sys          string    `json:"sys,omitempty" enum:",join,pause,resume,removed,restored,added,ended,reopened,edited" doc:"纸鸢记录的类别"`
+	Sys          string    `json:"sys,omitempty" enum:",join,pause,resume,removed,restored,added,ended,reopened,edited,scope" doc:"纸鸢记录的类别"`
 	Text         string    `json:"text"`
 	Files        []FileRef `json:"files"`
 	Mentions     []string  `json:"mentions" doc:"被 @ 的参与者 ID"`

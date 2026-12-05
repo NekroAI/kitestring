@@ -97,6 +97,9 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestDiscuss {
 		return "分享申请"
 	}
+	if d.RequestKind == store.RequestShareScope {
+		return "修改分享范围的申请"
+	}
 	return "这个请求"
 }
 
@@ -130,6 +133,9 @@ func requestText(d store.Decision) string {
 	}
 	if d.RequestKind == store.RequestHookRule {
 		return hookRuleRequestText(d)
+	}
+	if d.RequestKind == store.RequestShareScope {
+		return shareScopeRequestText(d)
 	}
 	what := requestWhat(d)
 	devs := d.RequestKind == store.RequestDevs

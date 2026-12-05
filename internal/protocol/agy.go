@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// KitestringMCPTools 列出 ks mcp 注册的全部 45 个工具名（按字典序）。
+// KitestringMCPTools 列出 ks mcp 注册的全部 56 个工具名（按字典序）。
 var KitestringMCPTools = []string{
 	"arrange_add",
 	"arrange_list",
@@ -28,6 +28,7 @@ var KitestringMCPTools = []string{
 	"discuss_list",
 	"discuss_read",
 	"discuss_request",
+	"discuss_scope",
 	"discuss_send",
 	"evidence_attach",
 	"evidence_void",
