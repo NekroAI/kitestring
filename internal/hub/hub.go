@@ -528,6 +528,12 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	} else if len(keys) > 0 {
 		h.log.Info("已清理历史泄露子任务空壳", "count", len(keys))
 	}
+	// agy 命令行同进程里被换掉、一直没结束的旧会话（R-597）：每次启动按同一规则收掉，重复跑结果不变
+	if keys, err := h.store.EndStaleAgyCLISessions(ctx); err != nil {
+		h.log.Warn("收掉同进程旧的 agy 命令行会话失败", "err", err)
+	} else if len(keys) > 0 {
+		h.log.Info("已收掉同进程旧的 agy 命令行会话", "count", len(keys))
+	}
 	h.migrateSummaryKey(ctx) // R-439：旧版明文摘要模型 API Key 迁移为 secret.key 密文
 	// 启动时所有设备视为离线，但给与运行中断线相同的宽限期：daemon 很快重连时会话状态保持不变。
 	devs, err := h.store.ListDevices(ctx)
@@ -626,6 +632,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		}
 	}
 	next := applyEvent(prev, dev.ID, projectID, ev)
+	h.keepAgyCLISuperseded(ctx, prev, &next, dev.ID, ev) // 已被同进程新会话换掉的 agy 命令行会话不被迟到事件拉回（R-597）
 	// ks wait --on 改订阅（R-164）；default 恢复按身份默认。先于“挂起”存下，看到待命时订阅已生效
 	setWaitOn := func() error {
 		if ev.Name != protocol.EventWait || ev.WaitOn == "" {
@@ -652,6 +659,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	}
 	h.ensureName(ctx, next)              // 会话第一次归到项目时定下默认名（R-416），之后不再变
 	defer h.sessionChanged(key)          // 存完工具版本、上下文占用等再推
+	h.endSupersededAgyCLI(ctx, dev.ID, next, ev) // agy 命令行同进程换了会话：收掉旧的（R-597）
 	if ev.Name == "SubagentStart" && ev.AgentID != "" && ev.AgentID != "*" {
 		if reclaimed, err := h.store.ReclaimLeakedSubagentSession(ctx, key, ev.Tool, ev.AgentID); err != nil {
 			h.log.Warn("回收泄露子任务空壳失败", "parent", key, "agent_id", ev.AgentID, "err", err)

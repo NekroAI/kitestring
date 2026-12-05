@@ -67,7 +67,7 @@ type termClosePlan struct {
 	detail    string
 }
 
-// isUnsafeMultiSessionCmd 识别一个进程承载多个对话的桌面 / IDE / 服务端宿主，daemon 侧二次兜底拒绝远程结束（R-592）。
+// isUnsafeMultiSessionCmd 识别一个进程承载多个会话的桌面 / IDE / 服务端宿主，daemon 侧二次兜底拒绝远程结束（R-592）。
 func isUnsafeMultiSessionCmd(cmd string) bool {
 	low := strings.ToLower(cmd)
 	for _, kw := range []string{
@@ -451,7 +451,7 @@ func (d *Daemon) killSession(req protocol.KillSession) protocol.KillResult {
 			continue
 		}
 		if isUnsafeMultiSessionCmd(p.cmd) {
-			tr.Result, tr.Detail = protocol.StopRefused, "该进程承载多个对话，不支持远程结束"
+			tr.Result, tr.Detail = protocol.StopRefused, "所在进程里还有其他会话，无法远程结束"
 			refusedCount++
 			results[i] = tr
 			continue
