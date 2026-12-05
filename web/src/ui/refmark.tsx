@@ -126,6 +126,27 @@ export function SecretGlyph({ status, className }: { status?: string; className?
   )
 }
 
+// AssetGlyph：资源库素材 A-x（R-621）：一张小画框，文档素材画成书页。状态色同素材状态：通过石绿、返工朱砂、待审藤黄。
+const assetTone: Record<string, string> = { wip: 'text-fg-2', pending: 'text-wait', approved: 'text-run', rework: 'text-reply' }
+export function AssetGlyph({ status, doc, className }: { status?: string; doc?: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={cx('size-3.5 shrink-0', assetTone[status ?? ''] ?? 'text-fg-2', className)}>
+      {doc ? (
+        <>
+          <path d="M3.5 1.8h9v12.4h-9z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M5.8 5.2h4.4M5.8 8h4.4M5.8 10.8h2.8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <rect x="1.8" y="2.5" width="12.4" height="11" rx="1.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <circle cx="5.6" cy="6.2" r="1.3" fill="currentColor" />
+          <path d="M2.6 12.4l3.6-3.6 2.4 2.2 2-1.8 2.8 3.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+        </>
+      )}
+    </svg>
+  )
+}
+
 // ProjGlyph：页签。项目只做分组，不抢眼。
 export function ProjGlyph({ className }: { className?: string }) {
   return (
@@ -148,7 +169,7 @@ export function ReqStatus({ status, className }: { status: string; className?: s
 // ---------- 编号 → 对象 ----------
 
 export type RefInfo = {
-  kind: 'req' | 'plan' | 'dec' | 'secret'
+  kind: 'req' | 'plan' | 'dec' | 'secret' | 'asset'
   id?: string // 凭据的内部 ID（凭据页按它打开详情）
   code: string
   title: string
@@ -158,6 +179,7 @@ export type RefInfo = {
   planCode?: string
   stage?: number
   project?: string
+  doc?: boolean // 素材是文档（R-621，印记画成书页）
 }
 
 export const RefIndexContext = createContext<Map<string, RefInfo> | null>(null)
@@ -212,7 +234,7 @@ export function useRefInfo(code: string): RefInfo | undefined {
 }
 
 export const refKind = (code: string): RefInfo['kind'] | null =>
-  code.startsWith('R-') ? 'req' : code.startsWith('P-') ? 'plan' : code.startsWith('D-') ? 'dec' : code.startsWith('S-') ? 'secret' : null
+  code.startsWith('R-') ? 'req' : code.startsWith('P-') ? 'plan' : code.startsWith('D-') ? 'dec' : code.startsWith('S-') ? 'secret' : code.startsWith('A-') ? 'asset' : null
 
 // ---------- 悬停联动 ----------
 
@@ -258,6 +280,7 @@ export function useGoRef() {
     if (kind === 'req') return openReq(code, back)
     if (kind === 'plan') return openPlan(code, back)
     if (kind === 'secret') return nav(`/secrets?k=${index?.get(code)?.id ?? code}`)
+    if (kind === 'asset') return nav(`/assets?asset=${code}`) // 素材（R-621）：讨论页里另有查看器，别处落到资源库
     const d = index?.get(code)
     // 还在等你答的决策点开审批抽屉（R-177）；挂在待验收需求上的，落到那件验收
     if (d?.status === 'pending') return openAsk(d.reqCode && index?.get(d.reqCode)?.status === 'review' ? `r:${d.reqCode}` : `d:${code}`, back)
@@ -275,6 +298,7 @@ export function RefGlyph({ code, status, className }: { code: string; status?: s
   if (kind === 'plan') return <PlanGlyph status={st} className={className} />
   if (kind === 'secret') return <SecretGlyph status={st} className={className} />
   if (kind === 'dec') return <DecGlyph open={st === 'pending'} className={className} />
+  if (kind === 'asset') return <AssetGlyph status={st} doc={info?.doc} className={className} />
   return <ReqGlyph status={st} className={className} />
 }
 
@@ -401,6 +425,8 @@ export function RefChip({ code, size = 'inline', status, title, suffix, hint, tu
 
 // 编号前后不能紧挨字母、数字或连字符（“R-95-D”这类子编号不识别）。
 export const refPattern = /(?<![A-Za-z0-9_-])([RPDS]-\d+)(?![A-Za-z0-9_-])/g
+// 讨论正文（R-621）只认需求、计划、素材：和纸鸢拒绝范围外引用时认的一致（后端 refCodes）
+export const discussRefPattern = /(?<![A-Za-z0-9_-])([RPA]-\d+)(?![A-Za-z0-9_-])/g
 
 // RefText：文本里认出的一个编号。索引里有这个对象（或超出最近 500 条决策窗口的早期 D-x，R-432）画成印记，否则原样输出（不误伤）。
 // 文本里的编号都是在引用别的对象，默认显示短标题（R-151）。
@@ -421,9 +447,9 @@ export function DeadRef({ code }: { code: string }) {
 
 // Linkify：把一段纯文本里的 R-/P-/D- 编号换成印记。
 // flow：印记随句子一起折行（窄栏里多行截断的句子用，R-225）。
-export function Linkify({ text, label, flow }: { text: string; label?: 'code' | 'title'; flow?: boolean }) {
+export function Linkify({ text, label, flow, pattern = refPattern }: { text: string; label?: 'code' | 'title'; flow?: boolean; pattern?: RegExp }) {
   if (!text) return null
-  const parts = text.split(refPattern)
+  const parts = text.split(pattern)
   if (parts.length === 1) return <>{text}</>
   return <>{parts.map((p, i) => (i % 2 ? <RefText key={i} code={p} label={label} flow={flow} /> : p))}</>
 }

@@ -1609,6 +1609,36 @@ export const zh = {
       done: '这条分享申请已处理',
       titleEmpty: '标题不能为空',
     },
+    // 讨论里引用分享内容（R-621）：正文里的编号画成印记，点开在讨论页里看；素材在消息下方另有卡片
+    refs: {
+      openAsset: (code: string, title: string) => `打开素材 ${code}「${title}」`,
+      kind: { part: '零件', image: '独立的图', audio: '音效', font: '字体', doc: '文档' } as Record<string, string>,
+    },
+    // 申请修改分享范围（R-621）：会话请你把内容加进讨论绑定的分享，审批卡上可增减后批准
+    scope: {
+      kind: '申请修改分享范围',
+      discussion: '讨论',
+      reason: '申请理由',
+      add: '要加给访客看的内容',
+      addHint: '批准后访客能在讨论里点开这些内容。只改分享范围，不改邀请、有效期等别的设置。',
+      addContent: '添加内容',
+      doneContent: '完成',
+      removeItem: '移除',
+      none: '没有要加的内容。都不加就拒绝。',
+      notePh: '附言（可选），随结果送达申请方',
+      foot: '批准后纸鸢把这些内容加进分享，结果送回申请的会话。',
+      inactive: '讨论已结束或分享已失效，不能批准。',
+      reject: '拒绝',
+      approve: '批准',
+      approved: '已批准，分享范围已更新',
+      rejected: '已拒绝修改分享范围',
+      approvedHead: '已批准',
+      rejectedHead: '已拒绝',
+      added: '已加进分享',
+      dropped: '没有加',
+      openDiscuss: '打开讨论',
+      manageShare: '管理分享',
+    },
     // 访客讨论页
     guestPage: {
       nav: '讨论',
@@ -1652,6 +1682,8 @@ export const zh = {
       ownerName: '保存称呼',
       load: '读取讨论',
       shared: '修改共用邀请',
+      scopeApprove: '批准修改分享范围',
+      scopeReject: '拒绝修改分享范围',
     },
   },
   // 缓存提示（R-207）：只在临近过期和已冷却时出现，短标签 + 悬停详情

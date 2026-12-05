@@ -3,6 +3,8 @@
   "addressTlds": ["com","net","org","io","cn","dev","app","ai","me","co","xyz","top","cc","tv","site","cloud","run","info","biz","tech","online","link","pro","club","fun","vip","wang","shop","store","page","sh"],
   "forbidden": [
     { "word": "访客评论", "use": "访客留言" },
+    { "word": "扩权申请", "use": "申请修改分享范围" },
+    { "word": "加白", "use": "加进分享" },
     { "word": "待审核", "use": "待收" },
     { "word": "在跑", "use": "运行中" },
     { "word": "干活", "use": "处理" },
@@ -135,7 +137,7 @@
     "usage.pricingBtn", "usage.resetFilters", "usage.dim.showMore", "usage.pricing.syncNow", "usage.pricing.edit", "usage.pricing.fill", "usage.pricing.restore", "usage.pricing.addModel",
     "comms.detail.copyBody", "comms.detail.rawShow", "comms.detail.rawHide", "comms.relay.copyResume",
     "discuss.resume", "discuss.send", "discuss.longKeep", "discuss.longSend", "discuss.loadOlder", "discuss.copyInvite", "discuss.revoke", "discuss.remove", "discuss.restore", "discuss.addMember", "discuss.addGuest", "discuss.addExclusive", "discuss.sharedRevoke", "discuss.sharedRegen", "discuss.sharedCreate", "discuss.manageShare", "discuss.end", "discuss.endOk", "discuss.reopen", "discuss.relink",
-    "discuss.card.open", "discuss.ask.addContent", "discuss.ask.doneContent", "discuss.ask.addGuest", "discuss.ask.addExclusive", "discuss.ask.openDiscuss", "discuss.ask.reject", "discuss.ask.approve", "discuss.guestPage.join", "discuss.guestPage.copyForAi",
+    "discuss.card.open", "discuss.ask.addContent", "discuss.ask.doneContent", "discuss.ask.addGuest", "discuss.ask.addExclusive", "discuss.ask.openDiscuss", "discuss.ask.reject", "discuss.ask.approve", "discuss.scope.addContent", "discuss.scope.doneContent", "discuss.scope.reject", "discuss.scope.approve", "discuss.scope.openDiscuss", "discuss.scope.manageShare", "discuss.guestPage.join", "discuss.guestPage.copyForAi",
     "link.clear", "link.ev.ignore", "link.ev.markViewed", "link.ev.unignore", "link.more", "link.revoke", "link.rotate", "link.rules.add", "link.rules.edit", "link.rules.save", "link.viewDecision", "link.rotateOk", "link.revokeOk",
     "settings.devices.route.toggle"
   ],

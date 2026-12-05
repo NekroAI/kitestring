@@ -14,6 +14,8 @@ import { useDraft } from '../draft'
 import { defaultSrc, FileSrcContext, Lightbox, ThumbImg, type FileSrc } from '../../ui/attach'
 import { Avatar, aiDotClass, colorOf } from './avatar'
 import { ChatImages } from './images'
+import { AssetRefCards } from './refs'
+import { discussRefPattern, Linkify } from '../../ui/refmark'
 
 // 讨论界面（R-556 / R-588）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」。
 // 形式参照聊天软件：别人的消息在左（头像、名字、身份），自己的在右；同一个人 5 分钟内连发的并成一组；消息下方显示已读到这里的 AI 头像。
@@ -32,7 +34,7 @@ export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name' | 'is_a
   return r === m.name ? '' : r
 }
 
-// Body：正文里的 @ 画成带颜色的标记；@ 的是正在看的人时用朱砂底。
+// Body：正文里的 @ 画成带颜色的标记；@ 的是正在看的人时用朱砂底。引用的 R-x / P-x / A-x 画成印记（R-621），点开在讨论页里看。
 function Body({ text, members, me }: { text: string; members: Member[]; me: string }) {
   const named = useMemo(() => members.map((m) => ({ id: m.id, name: m.name })), [members])
   const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
@@ -40,7 +42,12 @@ function Body({ text, members, me }: { text: string; members: Member[]; me: stri
     <>
       {segments(text, named).map((s, i) => {
         const p = s.id ? byId.get(s.id) : undefined
-        if (!p) return <Fragment key={i}>{s.text}</Fragment>
+        if (!p)
+          return (
+            <Fragment key={i}>
+              <Linkify text={s.text} pattern={discussRefPattern} flow />
+            </Fragment>
+          )
         if (p.id === me)
           return (
             <span key={i} data-mention-me="" className="rounded-[5px] bg-seal px-1 py-px font-medium text-seal-fg">
@@ -173,6 +180,7 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
                 )}
               >
                 {m.text && <Body text={m.text} members={members} me={me} />}
+                {m.text && <AssetRefCards text={m.text} />}
                 {m.files.some((f) => isImage(f.mime)) && (
                   <div className={m.text ? 'mt-1.5' : undefined}>
                     <ChatImages images={m.files.filter((f) => isImage(f.mime))} group={files.filter((f) => isImage(f.mime))} src={src} compact={compact} />

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { OwnerRefs } from '../app/discuss/refs'
 import { Link, useParams } from 'react-router'
 import { ChevronLeft, MessagesSquare, MoreHorizontal, Share2, Users } from 'lucide-react'
 import { toast } from 'sonner'
@@ -205,6 +206,7 @@ export default function DiscussPage() {
     return r.notes
   }
   const stream = d && (
+    <OwnerRefs id={d.id} msgs={feed.msgs}>
     <Stream
       msgs={feed.msgs}
       members={d.members}
@@ -221,6 +223,7 @@ export default function DiscussPage() {
       ready={feed.ready}
       onBottom={setAtBottom}
     />
+    </OwnerRefs>
   )
   const composer = d && (active ? <Composer draftKey={`discuss:${d.id}`} members={d.members} me={me} viewer="owner" disabled={disabled} compact={!pc} upload={uploadFile} src={defaultSrc} send={send} /> : <EndedBar d={d} compact={!pc} />)
   const more = d && (

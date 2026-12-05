@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiActivitySummary, aiReadMarks, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
+import { aiActivitySummary, aiReadMarks, assetCodesOf, msgRefCodes, refCodesOf, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
 
 const people = [
   { id: 'me', name: 'Miose' },
@@ -260,4 +260,16 @@ test('会话选择器：申请预选的会话即使已结束 / 已换班也保�
   assert.deepEqual(list.map((s) => s.key), ['ended', 'dev', 'pm'])
   // 已勾上的（keep）也留下，取消勾选后不在 keep 里就不再列出
   assert.deepEqual(discussPickable(ss, 'p1', ['retired']).map((s) => s.key), ['pm', 'retired', 'dev'])
+})
+
+test('R-621：正文里引用的需求、计划、素材编号', () => {
+  assert.deepEqual(refCodesOf('看 R-12 和 A-3，P-7。不算：R-95-D、xR-1、D-4、AR-2；重复 R-12'), ['R-12', 'A-3', 'P-7'])
+  assert.deepEqual(assetCodesOf('设定见 A-3，配图 A-10，需求 R-1'), ['A-3', 'A-10'])
+  const msgs = [
+    { kind: 'text', text: 'A-10 和 R-2' },
+    { kind: 'system', text: '分享者把 R-9 加进了分享' },
+    { kind: 'text', text: 'R-2、A-3' },
+  ]
+  assert.deepEqual(msgRefCodes(msgs), ['A-3', 'A-10', 'R-2'])
+  assert.deepEqual(msgRefCodes(msgs, 2), ['A-3', 'R-2']) // 超过上限时留最近的
 })

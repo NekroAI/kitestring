@@ -14,6 +14,7 @@ import { Avatar } from '../app/discuss/avatar'
 import { Composer, Stream } from '../app/discuss/chat'
 import { PeoplePanel, shareUntil } from '../app/discuss/people'
 import { Failed, Loading } from './views'
+import { GuestRefs } from './discussRefs'
 import type { FileSrc } from '../ui/attach'
 
 // 访客讨论页（R-556）：/s/<token>/d。对方不装纸鸢，浏览器打开邀请里的链接即可。
@@ -223,6 +224,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
           </div>
         )}
         <div className="flex min-h-0 flex-1 flex-col bg-bg/50">
+          <GuestRefs token={token} msgs={feed.msgs}>
           <Stream
             msgs={feed.msgs}
             members={gd.me.id && !gd.members.some((m) => m.id === gd.me.id) ? gd.members.concat([gd.me]) : gd.members}
@@ -238,6 +240,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
             ready={feed.ready}
             onBottom={setAtBottom}
           />
+          </GuestRefs>
         </div>
         {active && !removed && !named ? (
           <NameGate token={token} compact={narrow} />

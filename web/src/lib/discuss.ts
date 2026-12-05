@@ -302,3 +302,27 @@ export function discussPickable<T extends PickSession>(sessions: T[], projectId:
 export function askedFirst<T extends { key: string }>(list: T[], asked: readonly string[]): T[] {
   return [...list].sort((a, b) => Number(asked.includes(b.key)) - Number(asked.includes(a.key)))
 }
+
+// ---------- 引用分享内容（R-621） ----------
+
+const refRe = /(?<![A-Za-z0-9_-])([RPA]-\d+)(?![A-Za-z0-9_-])/g
+
+// refCodesOf：正文里引用的需求、计划、素材编号（R-x / P-x / A-x），按出现顺序去重；和纸鸢拒绝范围外引用时认的一致。
+export function refCodesOf(text: string): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(refRe)) if (!out.includes(m[1])) out.push(m[1])
+  return out
+}
+
+// msgRefCodes：一组消息里引用到的全部编号，排好序（当查询键用，消息多了少了不乱序）；最多 60 个，取最近的。
+export function msgRefCodes(msgs: { kind: string; text: string }[], max = 60): string[] {
+  const seen = new Set<string>()
+  for (let i = msgs.length - 1; i >= 0 && seen.size < max; i--) {
+    if (msgs[i].kind !== 'text') continue
+    for (const c of refCodesOf(msgs[i].text)) if (seen.size < max) seen.add(c)
+  }
+  return [...seen].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+}
+
+// assetCodesOf：正文里引用的素材编号（消息下方画素材卡片）。
+export const assetCodesOf = (text: string) => refCodesOf(text).filter((c) => c.startsWith('A-'))

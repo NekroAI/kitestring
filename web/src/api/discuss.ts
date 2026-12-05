@@ -17,6 +17,8 @@ export type DiscussInvites = { shared?: SharedInvite; invites: Invite[] }
 export type BgWarning = Schemas['BgWarning']
 export type ApproveIn = Schemas['DiscussApproveIn']
 export type GuestDiscussion = Omit<Schemas['GuestDiscussion'], 'members' | 'rules'> & { members: Member[]; rules: string[] }
+export type DiscussRef = Schemas['DiscussRef']
+export type ScopeRequest = Omit<Schemas['ScopeRequestView'], 'items' | 'labels'> & { items: Schemas['ShareItem'][]; labels: string[] }
 
 export const normDiscussion = (d: Schemas['DiscussionView']): Discussion => ({ ...d, members: d.members ?? [] })
 export const normMsg = (m: Schemas['DiscussMessageView']): Msg => ({ ...m, files: m.files ?? [], mentions: m.mentions ?? [] })
@@ -61,6 +63,32 @@ export function useOwnerName() {
   })
 }
 
+// useDiscussRefs（R-621）：讨论正文里引用的需求、计划、素材。挂在 assets 主题下：素材推了新版本时卡片跟着刷新。
+export function useDiscussRefs(ref: string | undefined, codes: string[]) {
+  const key = codes.join(',')
+  return useQuery({
+    queryKey: ['assets', 'discuss-refs', ref ?? '', key],
+    queryFn: () => unwrap(api.GET('/api/discussions/{ref}/refs', { params: { path: { ref: ref! }, query: { codes: key } } })),
+    select: (d) => d.refs ?? [],
+    enabled: !!ref && codes.length > 0,
+    placeholderData: (prev) => prev,
+  })
+}
+
+// useScopeRequest（R-621）：申请修改分享范围的审批卡内容。决策变了（批准 / 拒绝）随 decisions 主题刷新。
+export function useScopeRequest(code: string | undefined) {
+  return useQuery({
+    queryKey: ['decisions', 'scope-request', code ?? ''],
+    queryFn: () => unwrap(api.GET('/api/scope-requests/{ref}', { params: { path: { ref: code! } } })),
+    select: (d): ScopeRequest => ({ ...d, items: d.items ?? [], labels: d.labels ?? [] }),
+    enabled: !!code,
+  })
+}
+
+export const scopeOps = {
+  approve: (code: string, items: Schemas['ShareItemIn'][], note: string) => unwrap(api.POST('/api/scope-requests/{ref}/approve', { params: { path: { ref: code } }, body: { items, note: note || undefined } })),
+  reject: (code: string, note: string) => unwrap(api.POST('/api/scope-requests/{ref}/reject', { params: { path: { ref: code } }, body: { note: note || undefined } })),
+}
 
 // ---------- 所有者的写操作 ----------
 
@@ -111,6 +139,17 @@ export function useGuestDiscussion(token: string) {
     queryFn: () => gcall<Schemas['GuestDiscussion']>(gbase(token)),
     select: (d): GuestDiscussion => ({ ...d, members: d.members ?? [], rules: d.rules ?? [] }),
     retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2,
+  })
+}
+
+// useGuestDiscussRefs（R-621）：访客看到的引用，只有分享范围里的；实时通道按 ['guest', token] 前缀重取（素材更新后卡片跟着变）。
+export function useGuestDiscussRefs(token: string, codes: string[]) {
+  const key = codes.join(',')
+  return useQuery({
+    queryKey: ['guest', token, 'discuss-refs', key],
+    queryFn: () => gcall<{ refs?: DiscussRef[] | null }>(`${gbase(token)}/refs?codes=${encodeURIComponent(key)}`).then((d) => d.refs ?? []),
+    enabled: !!token && codes.length > 0,
+    placeholderData: (prev) => prev,
   })
 }
 

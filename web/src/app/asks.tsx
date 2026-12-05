@@ -14,6 +14,7 @@ import { isStatusReq, StatusReqLines } from './statusReq'
 import { isWorkingStyleReq, WorkingStyleReqLine } from './workingStyleReq'
 import { isSecretReq } from '../lib/secrets'
 import { isDiscussReq } from './discuss/ask'
+import { isScopeReq, scopeReqTitle } from './discuss/scopeAsk'
 import { SecretReqLine } from './secrets'
 import { DraftMark, dropDraft } from './draft'
 import { Check, CirclePause, Flag, Hourglass, Inbox, KeyRound, Map as MapIcon, MessageCircleQuestionMark, MessageSquareText, OctagonAlert, Shuffle, Snowflake, Stamp, Timer, Undo2, UserCheck, UserX } from 'lucide-react'
@@ -208,6 +209,7 @@ export function decisionKind(d: Decision): AskKind {
 export function askKindLabel(a: Ask) {
   if (a.kind === 'request' && isSecretReq(a.d)) return t.secret.kind // 凭据申请（R-295）
   if (a.kind === 'request' && isDiscussReq(a.d)) return t.discuss.ask.kind // 分享申请（R-556）
+  if (a.kind === 'request' && isScopeReq(a.d)) return t.discuss.scope.kind // 申请修改分享范围（R-621）
   if (a.kind === 'request' && a.d?.request_kind === 'relay_confirm') return t.ask.relay.confirmKind
   if (a.kind === 'request' && a.d?.request_kind === 'relay_timeout') return t.ask.relay.timeoutKind
   if (a.kind === 'request' && a.d?.request_kind === 'relay_undeliverable') return t.ask.relay.undeliverableKind
@@ -220,6 +222,7 @@ export function askTitle(d: Decision) {
   if (isStatusReq(d)) return d.requirement_title || d.question
   if (isSecretReq(d)) return d.question // 凭据名：要的值（R-295）
   if (isDiscussReq(d)) return d.question.replace(/^分享申请：「(.*)」$/s, '$1') // 类型词已写「分享申请」，标题只写讨论标题（R-556）
+  if (isScopeReq(d)) return scopeReqTitle(d) // 类型词已写「申请修改分享范围」（R-621）
   return titleOf(d)
 }
 
@@ -327,7 +330,7 @@ function statusLine(a: Ask, now: number): React.ReactNode {
       if (isStatusReq(d)) return d?.context ?? ''
       if (d && isSecretReq(d)) return <SecretReqLine d={d} />
       if (d && isWorkingStyleReq(d)) return <WorkingStyleReqLine d={d} />
-      if (d?.request_kind === 'relay_confirm' || d?.request_kind === 'relay_timeout' || d?.request_kind === 'relay_undeliverable' || d?.request_kind === 'hook_create' || d?.request_kind === 'hook_rule' || d?.request_kind === 'discuss') return firstLine(d.context) || t.desk.approval
+      if (d?.request_kind === 'relay_confirm' || d?.request_kind === 'relay_timeout' || d?.request_kind === 'relay_undeliverable' || d?.request_kind === 'hook_create' || d?.request_kind === 'hook_rule' || d?.request_kind === 'discuss' || d?.request_kind === 'share_scope') return firstLine(d.context) || t.desk.approval
       return d ? [t.ask.request.what(d.request_count ?? 1), requestLeft(d, now)].filter(Boolean).join(t.common.sep) : t.desk.approval
     case 'plan': {
       const n = a.plan!.stages.reduce((k, st) => k + st.requirements.length, 0)
