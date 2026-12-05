@@ -204,7 +204,7 @@ func (h *Hub) discussBrief(c *discussCtx, me store.DiscussMember) string {
 	if len(ps) > 0 {
 		b.WriteString("参与者：" + strings.Join(ps, "、") + "\n")
 	}
-	fmt.Fprintf(&b, "用法：ks discuss read %s [--after N] 读消息；ks discuss send %s '…' [--file 路径] 发言；@ 了你的消息会唤醒你，其余随下次唤醒送达。", c.d.Code, c.d.Code)
+	fmt.Fprintf(&b, "用法：ks discuss read %s [--after N] 读消息；ks discuss send %s '…' [--file 路径 ...] 发言（--file 可重复，同一批附件放在同一条消息里发；图片的说明写进正文）；@ 了你的消息会唤醒你，其余随下次唤醒送达。", c.d.Code, c.d.Code)
 	return b.String()
 }
 

@@ -4483,7 +4483,7 @@ export interface components {
             title: string;
         };
         "Agent-discussion-postRequest": {
-            /** @description 附件 ID（先用 ks discuss send --file 或上传接口上传） */
+            /** @description 附件 ID，可多个，同一批附件放在同一条消息里（先用 ks discuss send --file 或上传接口上传） */
             files?: string[] | null;
             session_key: string;
             text: string;
@@ -5468,6 +5468,11 @@ export interface components {
         AssetPreview: {
             /** @description 改动框：按图片原始尺寸的比例坐标（0～1） */
             boxes?: components["schemas"]["Box"][] | null;
+            /**
+             * Format: int64
+             * @description 图片高（像素）；未知时缺省
+             */
+            h?: number;
             id: string;
             mime: string;
             name: string;
@@ -5477,6 +5482,11 @@ export interface components {
             title?: string;
             /** @description 机位 */
             view?: string;
+            /**
+             * Format: int64
+             * @description 图片宽（像素）；未知时缺省
+             */
+            w?: number;
         };
         AssetPush: {
             /** @description R-393：申请标为已在用（游戏里已经在用的历史素材）：推送后先挂在一条申请上，同时提一条批准类决策给用户，批准后整批记为通过，拒绝则是普通待审 */
@@ -7466,6 +7476,11 @@ export interface components {
         File: {
             /** @description 改动框：按图片原始尺寸的比例坐标（0～1） */
             boxes?: components["schemas"]["Box"][] | null;
+            /**
+             * Format: int64
+             * @description 图片高（像素）；未知时缺省
+             */
+            h?: number;
             id: string;
             mime: string;
             name: string;
@@ -7473,10 +7488,20 @@ export interface components {
             size: number;
             /** @description 一句话标题 */
             title?: string;
+            /**
+             * Format: int64
+             * @description 图片宽（像素）；未知时缺省
+             */
+            w?: number;
         };
         FileRef: {
             /** @description 改动框：按图片原始尺寸的比例坐标（0～1） */
             boxes?: components["schemas"]["Box"][] | null;
+            /**
+             * Format: int64
+             * @description 图片高（像素）；未知时缺省
+             */
+            h?: number;
             id: string;
             mime: string;
             name: string;
@@ -7484,6 +7509,11 @@ export interface components {
             size: number;
             /** @description 截图的一句话标题 */
             title?: string;
+            /**
+             * Format: int64
+             * @description 图片宽（像素）；未知时缺省
+             */
+            w?: number;
         };
         "Get-pushResponse": {
             public_key: string;

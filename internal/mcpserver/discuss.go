@@ -183,9 +183,9 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 	type sendIn struct {
 		Ref   string   `json:"ref" jsonschema:"讨论编号 T-x"`
 		Text  string   `json:"text" jsonschema:"正文，上限 2000 字，更长的转成附件；@名 通知对方；不贴密钥和内部地址"`
-		Files []string `json:"files,omitempty" jsonschema:"附件的本机路径"`
+		Files []string `json:"files,omitempty" jsonschema:"附件的本机路径，可多个；同一批附件放在同一条消息里发，别一个附件一条消息；图片的说明写进正文"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "discuss_send", Description: "在讨论里发言（这里对外可见，只讨论不执行；疑似密钥的内容会被拦下）。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "discuss_send", Description: "在讨论里发言（这里对外可见，只讨论不执行；疑似密钥的内容会被拦下）。files 可带多个附件，同一批放在同一条消息里发。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in sendIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			body := map[string]any{"session_key": key, "text": in.Text}

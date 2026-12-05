@@ -69,6 +69,8 @@ type File struct {
 	Name string `json:"name"`
 	Mime string `json:"mime"`
 	Size int64  `json:"size"`
+	W    int    `json:"w,omitempty" doc:"图片宽（像素）；未知时缺省"`
+	H    int    `json:"h,omitempty" doc:"图片高（像素）；未知时缺省"`
 	// Title / Boxes：截图的一句话标题与改动框（R-183），旧数据没有
 	Title string `json:"title,omitempty" doc:"一句话标题"`
 	Boxes []Box  `json:"boxes,omitempty" doc:"改动框：按图片原始尺寸的比例坐标（0～1）"`

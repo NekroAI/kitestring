@@ -1446,6 +1446,7 @@ export const zh = {
     jumpLatest: '回到最新',
     jumpNew: (n: number) => `${n} 条新消息`,
     jumpMention: '有人 @ 你',
+    imagesMore: (n: number) => `+${n}`,
     you: '你',
     owner: '分享者',
     guest: '访客',

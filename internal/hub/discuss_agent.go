@@ -270,7 +270,7 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 			Body struct {
 				SessionKey string   `json:"session_key" minLength:"1"`
 				Text       string   `json:"text"`
-				Files      []string `json:"files,omitempty" doc:"附件 ID（先用 ks discuss send --file 或上传接口上传）"`
+				Files      []string `json:"files,omitempty" doc:"附件 ID，可多个，同一批附件放在同一条消息里（先用 ks discuss send --file 或上传接口上传）"`
 			}
 		}) (*discussPostOut, error) {
 			c, m, err := h.agentDiscuss(ctx, in.Body.SessionKey, in.Ref, true)

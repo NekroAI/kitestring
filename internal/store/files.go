@@ -18,6 +18,9 @@ type FileRef struct {
 	Name string `json:"name"`
 	Mime string `json:"mime"`
 	Size int64  `json:"size"`
+	// W / H：图片原始宽高（像素），讨论里发图时记下，界面据此在图片加载前预留位置（R-617）；旧数据与非图片没有
+	W int `json:"w,omitempty" doc:"图片宽（像素）；未知时缺省"`
+	H int `json:"h,omitempty" doc:"图片高（像素）；未知时缺省"`
 	// Title / Boxes：证据截图的一句话标题与改动框（R-183），只在证据的附图里有；旧数据没有
 	Title string       `json:"title,omitempty" doc:"截图的一句话标题"`
 	Boxes []blocks.Box `json:"boxes,omitempty" doc:"改动框：按图片原始尺寸的比例坐标（0～1）"`

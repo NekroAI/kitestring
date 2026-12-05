@@ -659,7 +659,7 @@
         "additionalProperties": false,
         "properties": {
           "files": {
-            "description": "附件 ID（先用 ks discuss send --file 或上传接口上传）",
+            "description": "附件 ID，可多个，同一批附件放在同一条消息里（先用 ks discuss send --file 或上传接口上传）",
             "items": {
               "type": "string"
             },
@@ -3458,6 +3458,11 @@
               "null"
             ]
           },
+          "h": {
+            "description": "图片高（像素）；未知时缺省",
+            "format": "int64",
+            "type": "integer"
+          },
           "id": {
             "type": "string"
           },
@@ -3478,6 +3483,11 @@
           "view": {
             "description": "机位",
             "type": "string"
+          },
+          "w": {
+            "description": "图片宽（像素）；未知时缺省",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
@@ -8907,6 +8917,11 @@
               "null"
             ]
           },
+          "h": {
+            "description": "图片高（像素）；未知时缺省",
+            "format": "int64",
+            "type": "integer"
+          },
           "id": {
             "type": "string"
           },
@@ -8923,6 +8938,11 @@
           "title": {
             "description": "一句话标题",
             "type": "string"
+          },
+          "w": {
+            "description": "图片宽（像素）；未知时缺省",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
@@ -8946,6 +8966,11 @@
               "null"
             ]
           },
+          "h": {
+            "description": "图片高（像素）；未知时缺省",
+            "format": "int64",
+            "type": "integer"
+          },
           "id": {
             "type": "string"
           },
@@ -8962,6 +8987,11 @@
           "title": {
             "description": "截图的一句话标题",
             "type": "string"
+          },
+          "w": {
+            "description": "图片宽（像素）；未知时缺省",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [

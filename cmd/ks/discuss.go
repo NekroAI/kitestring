@@ -336,7 +336,7 @@ func cliDiscussLine(ref string, m cliDiscussMsg) string {
 func discussSend(args []string) error {
 	fs := flag.NewFlagSet("discuss send", flag.ContinueOnError)
 	var files multiFlag
-	fs.Var(&files, "file", "附件路径（可重复）")
+	fs.Var(&files, "file", "附件路径（可重复；同一批附件放在同一条消息里）")
 	session := fs.String("session", "", "会话键")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err

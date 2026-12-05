@@ -222,7 +222,7 @@ export default function DiscussPage() {
       onBottom={setAtBottom}
     />
   )
-  const composer = d && (active ? <Composer draftKey={`discuss:${d.id}`} members={d.members} me={me} viewer="owner" disabled={disabled} compact={!pc} upload={uploadFile} send={send} /> : <EndedBar d={d} compact={!pc} />)
+  const composer = d && (active ? <Composer draftKey={`discuss:${d.id}`} members={d.members} me={me} viewer="owner" disabled={disabled} compact={!pc} upload={uploadFile} src={defaultSrc} send={send} /> : <EndedBar d={d} compact={!pc} />)
   const more = d && (
     <Menu
       trigger={

@@ -11,14 +11,15 @@ import { Button, Kbd, Tip } from '../../ui/base'
 import { Modal } from '../../ui/overlay'
 import { roleName } from '../../i18n/roles'
 import { useDraft } from '../draft'
-import { FileSrcContext, Lightbox, ThumbImg, type FileSrc } from '../../ui/attach'
+import { defaultSrc, FileSrcContext, Lightbox, ThumbImg, type FileSrc } from '../../ui/attach'
 import { Avatar, aiDotClass, colorOf } from './avatar'
+import { ChatImages } from './images'
 
 // 讨论界面（R-556 / R-588）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」。
 // 形式参照聊天软件：别人的消息在左（头像、名字、身份），自己的在右；同一个人 5 分钟内连发的并成一组；消息下方显示已读到这里的 AI 头像。
 
 const D = t.discuss
-export type FileRef = { id: string; name: string; mime: string; size: number }
+export type FileRef = { id: string; name: string; mime: string; size: number; w?: number; h?: number }
 export type Viewer = 'owner' | 'guest'
 
 export const nameOf = (m: Member) => m.name || m.invite_name || ''
@@ -172,9 +173,16 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
                 )}
               >
                 {m.text && <Body text={m.text} members={members} me={me} />}
-                {m.files.map((f) => (
-                  <FileCard key={f.id} f={f} src={src} group={files} />
-                ))}
+                {m.files.some((f) => isImage(f.mime)) && (
+                  <div className={m.text ? 'mt-1.5' : undefined}>
+                    <ChatImages images={m.files.filter((f) => isImage(f.mime))} group={files.filter((f) => isImage(f.mime))} src={src} compact={compact} />
+                  </div>
+                )}
+                {m.files
+                  .filter((f) => !isImage(f.mime))
+                  .map((f) => (
+                    <FileCard key={f.id} f={f} src={src} group={files} />
+                  ))}
                 <span className="float-right mt-1.5 ml-3 translate-y-0.5 text-[11px] text-fg-3 tabular">{clock(m.created_at)}</span>
                 {live && m.seq === liveSeq && <LiveMark live={live} mine={mine} compact={compact} />}
               </div>
@@ -398,6 +406,7 @@ export type ComposerProps = {
   disabled?: string // 不能发言时的占位文字
   compact?: boolean
   upload: (f: File) => Promise<FileRef>
+  src?: FileSrc // 待发送图片的缩略图地址；不给就用默认的附件地址
   send: (text: string, files: string[]) => Promise<string[] | null | undefined> // 返回给发言方的提示
 }
 
@@ -436,7 +445,7 @@ function LiveMark({ live, mine, compact }: { live: LiveAI; mine: boolean; compac
   )
 }
 
-export function Composer({ draftKey, members, me, viewer, disabled, compact, upload, send }: ComposerProps) {
+export function Composer({ draftKey, members, me, viewer, disabled, compact, upload, src, send }: ComposerProps) {
   const draft = useDraft<{ text: string; files: FileRef[] }>(draftKey, { text: '', files: [] })
   const text = draft.value.text
   const files = draft.value.files
@@ -603,7 +612,17 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
       )}
       {(files.length > 0 || uploading > 0) && (
         <div className="mb-2 flex flex-wrap gap-1.5">
-          {files.map((f) => (
+          {files.filter((f) => isImage(f.mime)).map((f) => (
+            <span key={f.id} data-pending-image="" className="relative block size-14 shrink-0 overflow-hidden rounded-lg bg-surface-2">
+              <FileSrcContext.Provider value={src ?? defaultSrc}>
+                <ThumbImg id={f.id} alt="" className="size-full object-cover" draggable={false} />
+              </FileSrcContext.Provider>
+              <button type="button" aria-label={t.common.delete} onClick={() => draft.set({ files: files.filter((x) => x.id !== f.id) })} className="absolute top-0.5 right-0.5 flex size-5 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/75">
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+          {files.filter((f) => !isImage(f.mime)).map((f) => (
             <span key={f.id} className="flex max-w-[240px] items-center gap-1.5 rounded-lg border border-line bg-surface-2 py-1 pr-1 pl-2 text-xs text-fg-2">
               <FileText className="size-3.5 shrink-0 text-fg-3" />
               <span className="truncate">{f.name}</span>

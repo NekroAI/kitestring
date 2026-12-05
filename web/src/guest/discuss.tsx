@@ -250,6 +250,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
             compact={narrow}
             disabled={!active ? G.ended : removed ? G.removed : undefined}
             upload={(f) => guestOps.upload(token, f)}
+            src={src}
             send={send}
           />
         )}
