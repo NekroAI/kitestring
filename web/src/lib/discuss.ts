@@ -178,6 +178,14 @@ export function offlineMentions<T extends Named & { online: boolean; kind: strin
 
 // ---------- AI 实时状态与已读位置（R-588） ----------
 
+// dropLiveReaders：这条消息正显示某些 AI 的处理中标记时，已读头像里去掉它们，免得同一个 AI 画两遍（R-632）；
+// 标记不在这条消息上（liveAis 为空）时原样返回，别的 AI 不受影响。
+export function dropLiveReaders<M extends { id: string }>(readers: M[] | undefined, liveAis: { id: string }[] | undefined): M[] | undefined {
+  if (!readers || !liveAis?.length) return readers
+  const ids = new Set(liveAis.map((m) => m.id))
+  return readers.filter((r) => !ids.has(r.id))
+}
+
 export type AIState = 'waiting' | 'replying' | 'processing' | 'stopped' | 'offline'
 
 export const isAIMember = (m: { kind: string; is_ai?: boolean | null }) => m.kind === 'session' || !!m.is_ai

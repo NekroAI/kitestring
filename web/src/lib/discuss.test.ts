@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiActivitySummary, aiReadMarks, assetCodesOf, scopeApproval, msgRefCodes, refCodesOf, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
+import { aiActivitySummary, aiReadMarks, dropLiveReaders, assetCodesOf, scopeApproval, msgRefCodes, refCodesOf, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
 
 const people = [
   { id: 'me', name: 'Miose' },
@@ -287,4 +287,17 @@ test('R-621：审批卡取消勾选的条目不当成加入，提交时带上 ex
   assert.deepEqual(adding.map((x) => x.ref), ['p1/S1', 'r1'])
   assert.deepEqual(body[1], { kind: 'asset', ref: 'a2', auto: false, excluded: true })
   assert.equal('excluded' in body[0], false)
+})
+
+test('处理中标记和已读头像不重复画同一个 AI（R-632）', () => {
+  const a = { id: 'a' }
+  const b = { id: 'b' }
+  assert.deepEqual(dropLiveReaders([a, b], [a]), [b])
+  assert.deepEqual(dropLiveReaders([a], [a]), [])
+  // 标记消失后恢复按已读显示；没有已读时保持 undefined
+  assert.deepEqual(dropLiveReaders([a, b], undefined), [a, b])
+  assert.deepEqual(dropLiveReaders([a, b], []), [a, b])
+  assert.equal(dropLiveReaders(undefined, [a]), undefined)
+  // 别的 AI 不受影响
+  assert.deepEqual(dropLiveReaders([b], [a]), [b])
 })

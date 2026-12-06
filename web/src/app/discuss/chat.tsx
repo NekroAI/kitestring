@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
 import type { Member, Msg } from '../../api/discuss'
 import { t } from '../../i18n'
-import { aiActivitySummary, aiReadMarks, applyMention, charCount, clock, dayKey, dayLabel, filterMentions, longSummary, MSG_MAX, mentionQuery, offlineMentions, overLimit, sameRun, segments, unreadAfter } from '../../lib/discuss'
+import { aiActivitySummary, aiReadMarks, applyMention, charCount, clock, dayKey, dayLabel, dropLiveReaders, filterMentions, longSummary, MSG_MAX, mentionQuery, offlineMentions, overLimit, sameRun, segments, unreadAfter } from '../../lib/discuss'
 import { fmtSize, isImage } from '../../lib/files'
 import { modelShort } from '../../lib/model'
 import { cx } from '../../lib/util'
@@ -176,7 +176,8 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
           </div>
         )}
         {items.map((m) => {
-          const readers = readBy.get(m.seq)
+          const liveHere = !!live && m.seq === liveSeq
+          const readers = dropLiveReaders(readBy.get(m.seq), liveHere ? live.ais.slice(0, 3) : undefined) // LiveMark 只画前 3 个 AI（R-632）
           return (
             <Fragment key={m.seq}>
               <div
@@ -200,7 +201,7 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
                     <FileCard key={f.id} f={f} src={src} group={files} />
                   ))}
                 <span className="float-right mt-1.5 ml-3 translate-y-0.5 text-[11px] text-fg-3 tabular">{clock(m.created_at)}</span>
-                {live && m.seq === liveSeq && <LiveMark live={live} mine={mine} compact={compact} />}
+                {liveHere && live && <LiveMark live={live} mine={mine} compact={compact} />}
               </div>
               {readers && readers.length > 0 && (
                 <div data-read-marks={m.seq} className={cx('flex items-center gap-1 px-1', mine ? 'justify-end' : 'justify-start')}>
