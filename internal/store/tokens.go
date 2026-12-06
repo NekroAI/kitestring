@@ -144,6 +144,29 @@ func (s *Store) ApplyUsageForDevice(ctx context.Context, deviceID string, us []p
 	return mins, colds, err
 }
 
+// ApplyAgentMeta 存下 daemon 读出的子任务派发信息（R-649），同一子任务覆盖；会话键或子任务编号为空的跳过。
+func (s *Store) ApplyAgentMeta(ctx context.Context, ams []protocol.AgentMeta, now time.Time) error {
+	if len(ams) == 0 {
+		return nil
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, a := range ams {
+			if a.Key == "" || a.Agent == "" {
+				continue
+			}
+			pick := a.Pick
+			if pick != protocol.AgentPickSet && pick != protocol.AgentPickInherit {
+				pick = ""
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO lane_agent_meta(session_key, agent_id, label, agent_type, pick, model, tier, reason, updated_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				a.Key, a.Agent, a.Label, a.Type, pick, a.Model, a.Tier, a.Reason, now.UnixMilli()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // laneTokens 读 [from, to) 内的用量（hourly 读小时级）与冷启动。
 func (s *Store) laneTokens(ctx context.Context, from, to int64, hourly bool) ([]LaneTok, []LaneCold, error) {
 	table := "lane_tokens"

@@ -616,6 +616,9 @@ func (s *Store) CompactLanes(ctx context.Context, now time.Time) (int, error) {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM lane_spans WHERE start_ms < ? AND (end_ms < ? OR (end_ms IS NULL AND COALESCE(until_ms, 0) < ?))`, c, c, c); err != nil {
 		return int(n), err
 	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM lane_agent_meta WHERE updated_ms < ?`, c); err != nil {
+		return int(n), err
+	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM lane_agents WHERE started_ms < ? AND (ended_ms IS NULL OR ended_ms < ?)`, c, c)
 	return int(n), err
 }

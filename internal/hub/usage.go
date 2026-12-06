@@ -258,6 +258,7 @@ type usageOut struct {
 		Trend               UsageTrend      `json:"trend"`
 		Dimensions          UsageDimensions `json:"dimensions"`
 		Waste               UsageWaste      `json:"waste"`
+		Subagents           UsageSubagents  `json:"subagents"`
 	}
 }
 
@@ -289,6 +290,7 @@ type UsageSessionRow struct {
 	ReqCode            string   `json:"req_code,omitempty"`
 	Model              string   `json:"model,omitempty"`
 	Models             []string `json:"models"`
+	MainModels         []string `json:"main_models" doc:"主会话（不含子任务）用的模型，按用量从多到少（R-649）"`
 	FreshTokens        int64    `json:"fresh_tokens"`
 	TotalTokens        int64    `json:"total_tokens"`
 	InputTokens        int64    `json:"input_tokens"`
@@ -838,6 +840,7 @@ type usageSessAcc struct {
 	colds     int
 	coldTok   int64
 	modelTok  map[string]int64
+	mainTok   map[string]int64
 	lastAt    time.Time
 }
 
@@ -850,7 +853,7 @@ func addUsageSessRow(sessMap map[string]*usageSessAcc, snap *store.UsageSnapshot
 		if s, ok := snap.Sessions[r.SessionKey]; ok {
 			lastAt = s.LastActiveAt
 		}
-		sa = &usageSessAcc{meta: meta, subAgents: map[string]bool{}, modelTok: map[string]int64{}, lastAt: lastAt}
+		sa = &usageSessAcc{meta: meta, subAgents: map[string]bool{}, modelTok: map[string]int64{}, mainTok: map[string]int64{}, lastAt: lastAt}
 		sessMap[r.SessionKey] = sa
 	}
 	sa.fresh += fresh
@@ -862,6 +865,7 @@ func addUsageSessRow(sessMap map[string]*usageSessAcc, snap *store.UsageSnapshot
 	sa.cr += r.CR
 	if r.AgentID == "" {
 		sa.mainFresh += fresh
+		sa.mainTok[modelKey] += total
 	} else {
 		sa.subFresh += fresh
 		sa.subAgents[r.AgentID] = true
@@ -893,6 +897,16 @@ func buildUsageSessionRows(sessMap map[string]*usageSessAcc, snap *store.UsageSn
 		if len(ms) > 0 {
 			primaryModel = ms[0]
 		}
+		mainMs := make([]string, 0, len(sa.mainTok))
+		for m := range sa.mainTok {
+			mainMs = append(mainMs, m)
+		}
+		sort.Slice(mainMs, func(i, j int) bool {
+			if sa.mainTok[mainMs[i]] != sa.mainTok[mainMs[j]] {
+				return sa.mainTok[mainMs[i]] > sa.mainTok[mainMs[j]]
+			}
+			return mainMs[i] < mainMs[j]
+		})
 		roleRaw := zeroNone(sa.meta.roleKey)
 		roleLabel := ""
 		if roleRaw != "" {
@@ -913,6 +927,7 @@ func buildUsageSessionRows(sessMap map[string]*usageSessAcc, snap *store.UsageSn
 			ReqCode:            latestReqCode(snap.ReqLinks[sa.meta.sessionKey]),
 			Model:              primaryModel,
 			Models:             ms,
+			MainModels:         mainMs,
 			FreshTokens:        sa.fresh,
 			TotalTokens:        sa.total,
 			InputTokens:        sa.in,
@@ -1079,6 +1094,7 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 	dimReq := map[string]*dimAcc{}
 	dimRole := map[string]*dimAcc{}
 	sessMap := map[string]*usageSessAcc{}
+	subStats := newSubagentStats()
 
 	getAcc := func(m map[string]*dimAcc, key string, init func() UsageDimRow) *dimAcc {
 		if a, ok := m[key]; ok {
@@ -1265,6 +1281,7 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 		}).add(r, priced, cost)
 
 		addUsageSessRow(sessMap, snap, meta, r, modelKey, priced, cost)
+		subStats.add(meta, r, modelKey, priced, cost)
 
 		// 趋势图分桶
 		bi := win.bucketIndex(atMs)
@@ -1725,6 +1742,7 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 		ColdSessions: coldSessions,
 		FatSessions:  fatSessions,
 	}
+	out.Body.Subagents = subStats.build(snap)
 	return out, nil
 }
 

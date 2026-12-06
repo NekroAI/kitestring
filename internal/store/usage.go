@@ -72,6 +72,26 @@ type UsageProjectInfo struct {
 	Name string
 }
 
+// UsageAgentInfo 是子任务统计所需的子任务元数据（R-649）：名单里的名字与起止时间，加上 daemon 读出的派发信息。
+// 名单里没有的（超过保留期、或别的设备还没升级）HasLane 为假；没读到派发信息的 HasMeta 为假，相应字段为空。
+type UsageAgentInfo struct {
+	SessionKey string
+	AgentID    string
+	HasLane    bool
+	Label      string
+	Type       string
+	StartedMs  int64
+	EndedMs    *int64
+	HasMeta    bool
+	Pick       string // set / inherit / 空（看不到）
+	PickModel  string
+	Tier       string
+	Reason     string
+}
+
+// UsageAgentKey 是 UsageSnapshot.Agents 的键。
+func UsageAgentKey(sessionKey, agentID string) string { return sessionKey + "\x00" + agentID }
+
 // UsageSnapshot 是一次用量统计查询所需的原始明细与关联元数据。
 type UsageSnapshot struct {
 	Hours    []UsageHourRow
@@ -80,6 +100,7 @@ type UsageSnapshot struct {
 	ReqLinks map[string][]UsageReqLink // session_key -> 按 linked_at 升序排列
 	Devices  map[string]UsageDeviceInfo
 	Projects map[string]UsageProjectInfo
+	Agents   map[string]UsageAgentInfo // UsageAgentKey(会话键, 子任务编号) -> 子任务元数据（R-649）
 }
 
 // UsageData 读取 [fromMin, toMin) 时间窗口内的小时级用量、冷启动记录以及关联的会话 / 设备 / 项目 / 需求元数据。
@@ -89,6 +110,7 @@ func (s *Store) UsageData(ctx context.Context, fromMin, toMin int64) (*UsageSnap
 		ReqLinks: map[string][]UsageReqLink{},
 		Devices:  map[string]UsageDeviceInfo{},
 		Projects: map[string]UsageProjectInfo{},
+		Agents:   map[string]UsageAgentInfo{},
 	}
 
 	// lane_token_hours 按整点存储；fromHour 向下对齐到整点，确保跨半小时时区也能覆盖边界。
@@ -243,5 +265,77 @@ func (s *Store) UsageData(ctx context.Context, fromMin, toMin int64) (*UsageSnap
 		snap.ReqLinks[l.SessionKey] = append(snap.ReqLinks[l.SessionKey], l)
 	}
 	rrows.Close()
-	return snap, rrows.Err()
+	if err := rrows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.usageAgents(ctx, snap); err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+// usageAgents 读时间窗内有用量的子任务的名单信息与派发信息（R-649）。
+func (s *Store) usageAgents(ctx context.Context, snap *UsageSnapshot) error {
+	want := map[string]bool{}
+	for _, r := range snap.Hours {
+		if r.AgentID != "" {
+			want[UsageAgentKey(r.SessionKey, r.AgentID)] = true
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	arows, err := s.db.QueryContext(ctx, `SELECT session_key, agent_id, label, agent_type, started_ms, ended_ms FROM lane_agents`)
+	if err != nil {
+		return err
+	}
+	for arows.Next() {
+		var a UsageAgentInfo
+		var end sql.NullInt64
+		if err := arows.Scan(&a.SessionKey, &a.AgentID, &a.Label, &a.Type, &a.StartedMs, &end); err != nil {
+			arows.Close()
+			return err
+		}
+		k := UsageAgentKey(a.SessionKey, a.AgentID)
+		if !want[k] {
+			continue
+		}
+		a.HasLane = true
+		if end.Valid {
+			v := end.Int64
+			a.EndedMs = &v
+		}
+		snap.Agents[k] = a
+	}
+	arows.Close()
+	if err := arows.Err(); err != nil {
+		return err
+	}
+	mrows, err := s.db.QueryContext(ctx, `SELECT session_key, agent_id, label, agent_type, pick, model, tier, reason FROM lane_agent_meta`)
+	if err != nil {
+		return err
+	}
+	defer mrows.Close()
+	for mrows.Next() {
+		var key, agent, label, typ, pick, model, tier, reason string
+		if err := mrows.Scan(&key, &agent, &label, &typ, &pick, &model, &tier, &reason); err != nil {
+			return err
+		}
+		k := UsageAgentKey(key, agent)
+		if !want[k] {
+			continue
+		}
+		a := snap.Agents[k]
+		a.SessionKey, a.AgentID = key, agent
+		a.HasMeta = true
+		a.Pick, a.PickModel, a.Tier, a.Reason = pick, model, tier, reason
+		if a.Label == "" {
+			a.Label = label
+		}
+		if a.Type == "" {
+			a.Type = typ
+		}
+		snap.Agents[k] = a
+	}
+	return mrows.Err()
 }

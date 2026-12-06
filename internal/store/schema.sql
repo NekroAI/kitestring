@@ -403,6 +403,22 @@ CREATE TABLE IF NOT EXISTS lane_agents (
 	PRIMARY KEY (session_key, agent_id)
 );
 
+-- 子任务派发信息（R-649）：daemon 从 Claude Code 子任务的 meta.json 与任务说明第一行读出。
+-- pick：set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 看不到；model 是指定的模型；tier / reason 是「模型：档位 — 理由」。
+-- 读不到的字段留空，用量页显示「看不到」。updated_ms 用于和用量一起按保留期清理。
+CREATE TABLE IF NOT EXISTS lane_agent_meta (
+	session_key TEXT NOT NULL,
+	agent_id    TEXT NOT NULL,
+	label       TEXT NOT NULL DEFAULT '',
+	agent_type  TEXT NOT NULL DEFAULT '',
+	pick        TEXT NOT NULL DEFAULT '',
+	model       TEXT NOT NULL DEFAULT '',
+	tier        TEXT NOT NULL DEFAULT '',
+	reason      TEXT NOT NULL DEFAULT '',
+	updated_ms  INTEGER NOT NULL,
+	PRIMARY KEY (session_key, agent_id)
+) WITHOUT ROWID;
+
 -- token 用量（R-206）：各设备 daemon 从对话记录读出、按分钟汇总上传的数字（不含对话内容），每个会话 / 子任务、每个模型、每分钟一行。
 -- inp 没命中缓存的输入，cw 写缓存（cw1h 是其中 1 小时档的，其余 5 分钟档），cr 读缓存，out 输出，n 回复次数。新算 = inp + cw + out；命中率 = cr / (cr + inp + cw)。
 -- daemon 发的是累计值（绝对值），这里直接覆盖，重发不重复计；lane_token_hours 由同一小时的分钟重新求和。保留与压缩和 lane_minutes 一样。

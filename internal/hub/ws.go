@@ -292,6 +292,12 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		if len(e.Usage) > 0 || len(e.Colds) > 0 {
 			usageOK = h.laneUsage(ctx, c.dev.ID, e.Usage, e.Colds)
 		}
+		if len(e.Agents) > 0 {
+			if err := h.store.ApplyAgentMeta(ctx, e.Agents, time.Now()); err != nil {
+				h.log.Warn("记录子任务派发信息失败", "err", err)
+				usageOK = false
+			}
+		}
 		if e.Batch != "" && ctxOK && usageOK {
 			c.send(protocol.Envelope{Type: protocol.MsgUsageAck, Ack: []string{e.Batch}})
 		}
