@@ -12,6 +12,7 @@ import { Badge, Button, ErrorState, Input, Skeleton, Tip } from '../ui/base'
 import { AgyGlyph, ClaudeGlyph, CodexGlyph, DshGlyph } from '../ui/brand'
 import { Panel } from '../ui/overlay'
 import { useOpenSession } from './nav'
+import { noAutofill } from '../lib/autofill'
 
 export function ToolMark({ tool, className }: { tool?: string; className?: string }) {
   const icon =
@@ -607,7 +608,7 @@ export function ModelPricingDrawer({ open, onClose }: { open: boolean; onClose: 
                             </td>
                             {(['in', 'out', 'cw', 'cr'] as const).map((field) => (
                               <td key={field} className="px-1 text-right">
-                                <input
+                                <input {...noAutofill}
                                   type="number"
                                   inputMode="decimal"
                                   step="any"

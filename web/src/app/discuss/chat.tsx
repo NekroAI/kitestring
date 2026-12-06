@@ -17,6 +17,7 @@ import { Avatar, aiDotClass, colorOf } from './avatar'
 import { ChatImages } from './images'
 import { AssetRefCards } from './refs'
 import { discussRefPattern, Linkify } from '../../ui/refmark'
+import { noAutofill } from '../../lib/autofill'
 
 // 讨论界面（R-556 / R-588）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」。
 // 形式参照聊天软件：别人的消息在左（头像、名字、身份），自己的在右；同一个人 5 分钟内连发的并成一组；消息下方显示已读到这里的 AI 头像。
@@ -687,7 +688,7 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
             void addFiles(list)
           }}
         />
-        <textarea
+        <textarea {...noAutofill}
           ref={box}
           rows={1}
           value={disabled ? '' : text}

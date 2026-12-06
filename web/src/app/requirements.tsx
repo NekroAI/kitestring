@@ -20,6 +20,7 @@ import { useOpenReq } from './nav'
 import { ProjGlyph, ReqGlyph, statusCls } from '../ui/refmark'
 import { DraftField, DraftHint, dropDraft, useDraft } from './draft'
 import { hasContent, slotPad } from '../lib/drafts'
+import { noAutofill } from '../lib/autofill'
 
 export const boardStatuses = ['draft', 'ready', 'in_progress', 'blocked', 'review'] as const
 export const closedStatuses = ['done', 'shelved'] as const
@@ -208,7 +209,7 @@ export function EditableText({ value, onSave, placeholder, multiline, wrap, clas
     ) : multiline ? (
       <Textarea value={v} minRows={2} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={commit} unstyled className={cx(cls, 'resize-none py-2 leading-relaxed', pad)} />
     ) : (
-      <input value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} className={cx(cls, 'h-9', pad)} />
+      <input {...noAutofill} value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} className={cx(cls, 'h-9', pad)} />
     )
   if (!draftKey) return field(cx(boxClassName))
   return (
@@ -394,7 +395,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
   const titleInput = (
     <DraftField h={dr} single>
       {(pad) => (
-        <input
+        <input {...noAutofill}
           autoFocus
           value={f.title}
           placeholder={t.reqs.titlePlaceholder}

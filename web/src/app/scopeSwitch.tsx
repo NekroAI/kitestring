@@ -15,6 +15,7 @@ import { cx, useDesktop } from '../lib/util'
 import { Tip } from '../ui/base'
 import { Logo } from './Shell'
 import { useScope } from './scope'
+import { noAutofill } from '../lib/autofill'
 
 // 空间切换（R-520，方向 C「题签」）：
 // 项目条目右键（手机长按）可改项目印的颜色（R-535）。
@@ -296,7 +297,7 @@ function SearchBox({ q, setQ, placeholder, big }: { q: string; setQ: (v: string)
   return (
     <label className={cx('mb-1 flex shrink-0 items-center gap-2.5 rounded-[10px] bg-wash px-3 text-fg-3 focus-within:ring-2 focus-within:ring-(--ring)', big ? 'h-[42px]' : 'h-9')}>
       <Search className="size-4 shrink-0" />
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} aria-label={placeholder} className={cx('min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-fg-3', big ? 'text-[16px]' : 'text-[13.5px]')} />
+      <input {...noAutofill} value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} aria-label={placeholder} className={cx('min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-fg-3', big ? 'text-[16px]' : 'text-[13.5px]')} />
     </label>
   )
 }

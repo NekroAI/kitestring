@@ -25,6 +25,7 @@ import { done, PendingBar, schedule, Seal, usePending, Verdict } from './verdict
 import { DraftField, DraftHint, useDraft } from './draft'
 import { rememberProject, useScopedTo, useWriteTarget } from './scope'
 import { ProjectMark } from './scopeJump'
+import { noAutofill } from '../lib/autofill'
 
 // 计划（R-43）：需求之上的一层，按顺序分阶段推进、逐阶段验收。
 // 阶段状态与推进规则在后端；这里负责展示进度、阶段闸门（批准 / 退回）和编辑。
@@ -671,7 +672,7 @@ function StageEditor({
     <div className="rounded-2xl border border-line bg-surface-2/60 p-3">
       <div className="flex items-center gap-2">
         <span className="flex size-6 shrink-0 items-center justify-center rounded-full border-2 border-line-strong bg-surface text-xs font-semibold text-fg-3">{fixed ? <Check className="size-3.5 text-run" /> : i + 1}</span>
-        <input
+        <input {...noAutofill}
           value={st.title}
           placeholder={t.plan.stagePlaceholder}
           onChange={(e) => onChange({ ...st, title: e.target.value })}
@@ -715,7 +716,7 @@ function StageEditor({
           </div>
         ))}
         <div className="flex items-center gap-2">
-          <input
+          <input {...noAutofill}
             value={title}
             placeholder={t.plan.newReqPlaceholder}
             onChange={(e) => setTitle(e.target.value)}
@@ -834,7 +835,7 @@ export function PlanEditor({ open, onClose, plan, defaultProject, onCreated }: {
           <PanelX onClose={onClose} />
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 pt-2 pb-5">
-          <input autoFocus={!plan} value={title} placeholder={t.plan.titlePlaceholder} onChange={(e) => setTitle(e.target.value)} className="w-full bg-transparent font-display text-[22px] text-fg outline-none placeholder:text-fg-3" />
+          <input {...noAutofill} autoFocus={!plan} value={title} placeholder={t.plan.titlePlaceholder} onChange={(e) => setTitle(e.target.value)} className="w-full bg-transparent font-display text-[22px] text-fg outline-none placeholder:text-fg-3" />
           {/* 编辑已有计划时「清空」没有意义，只给「恢复原文」 */}
           <DraftField h={dr} revert={!!plan} noClear={!!plan}>
             {(pad) => <Textarea minRows={2} value={goal} placeholder={t.plan.goalPlaceholder} onChange={(e) => setGoal(e.target.value)} className={pad} />}

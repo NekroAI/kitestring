@@ -5,6 +5,7 @@ import { ArrowUpRight, Check, PenLine, PenTool, Redo2, Square, Type, Undo2, X } 
 import { t } from '../i18n'
 import { cx, usePref } from '../lib/util'
 import { Button, Tip } from './base'
+import { noAutofill } from '../lib/autofill'
 
 // 圈画标注：在截图 / 效果图上画笔、框、箭头、写字，导出为一张新图片附在意见里（D-21 ②）。
 // 手写笔：按压力度决定笔画粗细；一旦用过笔，手指触摸不再落笔（防手掌误触）。鼠标、触控板、手指同样可用。
@@ -405,7 +406,7 @@ function Editor({ src, name, onClose, onDone }: { src: string; name: string; onC
               className={cx('absolute inset-0 size-full touch-none', tool === 'text' ? 'cursor-text' : 'cursor-crosshair')}
             />
             {typing && (
-              <textarea
+              <textarea {...noAutofill}
                 autoFocus={!typing.pen}
                 value={typing.text}
                 placeholder={typing.pen ? t.annotate.textTapToType : t.annotate.textPlaceholder}

@@ -25,6 +25,7 @@ import { useScope } from './scope'
 import { openAllProjects } from './scopeSwitch'
 import { useStopProjects } from './team'
 import { scopedPath } from '../lib/scope'
+import { noAutofill } from '../lib/autofill'
 
 // 命令面板与全局快捷键（R-127）。⌘K / Ctrl+K 打开面板：搜需求、决策、计划、会话、项目，也能执行常用操作；
 // ? 打开快捷键表。单键只在焦点不在输入框、菜单里且没有对话框开着时生效（判定见 lib/keys.ts）。
@@ -456,7 +457,7 @@ function Palette({ open, onClose, onAction, cur }: { open: boolean; onClose: () 
         header={
           <>
             <Search className="ml-1 size-[18px] shrink-0 text-fg-3" />
-            <input
+            <input {...noAutofill}
               autoFocus
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -536,7 +537,7 @@ function PaletteBody({ q, setQ, onClose, onAction, cur, desktop }: { q: string; 
       {desktop && (
         <div className="flex shrink-0 items-center gap-3 border-b border-line px-4">
           <Search className="size-[18px] shrink-0 text-fg-3" />
-          <input
+          <input {...noAutofill}
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}

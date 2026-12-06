@@ -5,6 +5,7 @@ import { accelFetch } from '../lib/accel'
 import { FONT_SIZES, type FileLite } from '../lib/assets'
 import { cx } from '../lib/util'
 import { fileUrl } from '../ui/attach'
+import { noAutofill } from '../lib/autofill'
 
 // 字体素材（R-387）：图片墙封面和详情的字形预览都用这个字体本身来写字。
 // 字体文件按 ID 取一次（fetch 拿到内容再交给 FontFace，不经 CSS 引用），注册成页面里唯一的字体名，卡片和详情共用；
@@ -97,7 +98,7 @@ export function FontStage({ file }: { file: FileLite }) {
         <label className="shrink-0 text-[12px] text-fg-3" htmlFor={`font-sample-${file.id}`}>
           {t.asset.font.sample}
         </label>
-        <input
+        <input {...noAutofill}
           id={`font-sample-${file.id}`}
           value={text}
           onChange={(e) => setText(e.target.value)}

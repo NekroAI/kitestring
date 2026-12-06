@@ -5,6 +5,7 @@ import { cx } from '../lib/util'
 import { classify, reasonOf } from '../lib/fail'
 import { t } from '../i18n'
 import { G } from './gesture'
+import { noAutofill } from '../lib/autofill'
 
 // ---------- Button ----------
 
@@ -181,7 +182,7 @@ const inputCls =
   'block w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-[15px] text-fg shadow-xs transition-[border,box-shadow] placeholder:text-fg-3 hover:border-line-strong focus:border-accent focus:ring-3 focus:ring-[var(--ring)] focus:outline-none disabled:opacity-60 sm:text-sm'
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...rest }, ref) {
-  return <input ref={ref} className={cx(inputCls, 'h-10 sm:h-9', className)} {...rest} />
+  return <input ref={ref} className={cx(inputCls, 'h-10 sm:h-9', className)} {...noAutofill} {...rest} />
 })
 
 // Textarea 随内容自动增高。
@@ -207,6 +208,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
       rows={minRows}
       value={value}
       className={unstyled ? className : cx(inputCls, 'resize-none py-2 leading-relaxed', className)}
+      {...noAutofill}
       {...rest}
     />
   )
