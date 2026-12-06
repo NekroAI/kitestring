@@ -39,7 +39,29 @@ func openQueue(path string) (*queue, error) {
 			PRIMARY KEY (pid, start));
 		-- 资源库待补传的推送（R-351）：payload 是 AssetPush（文件写 sha256，内容在 asset-spool/<sha256>）；
 		-- state：queued 等待补传 / failed 被 Hub 拒收（error 是原因，7 天后清掉）
-		CREATE TABLE IF NOT EXISTS asset_jobs (id TEXT PRIMARY KEY, payload TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', tries INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);`)
+		CREATE TABLE IF NOT EXISTS asset_jobs (id TEXT PRIMARY KEY, payload TEXT NOT NULL, state TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', tries INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+		-- 纸鸢开启的托管会话持久化表（R-639 / D-11072 #6）：daemon 重启后按此接回 agy acp 会话与续读 Codex NDJSON 输出。
+		CREATE TABLE IF NOT EXISTS managed_sessions (
+			session_key TEXT PRIMARY KEY,
+			tool TEXT NOT NULL,
+			conv_id TEXT NOT NULL,
+			pid INTEGER NOT NULL DEFAULT 0,
+			proc_start TEXT NOT NULL DEFAULT '',
+			cwd TEXT NOT NULL DEFAULT '',
+			worktree_path TEXT NOT NULL DEFAULT '',
+			role TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '',
+			mode TEXT NOT NULL DEFAULT '',
+			read_only INTEGER NOT NULL DEFAULT 0,
+			log_path TEXT NOT NULL DEFAULT '',
+			log_offset INTEGER NOT NULL DEFAULT 0,
+			state TEXT NOT NULL DEFAULT 'idle',
+			init_prompt TEXT NOT NULL DEFAULT '',
+			init_done INTEGER NOT NULL DEFAULT 0,
+			restart_count INTEGER NOT NULL DEFAULT 0,
+			last_restart_at TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL
+		);`)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -239,4 +261,156 @@ func (q *queue) procsEnded(now time.Time, ids []procRec) {
 // procStopped 把一次停止的信号与结果写进记录。
 func (q *queue) procStopped(now time.Time, pid int, start, signal, result string) {
 	_, _ = q.db.Exec(`UPDATE bg_procs SET stop_at = ?, stop_signal = ?, stop_result = ? WHERE pid = ? AND start = ?`, now.UTC().Format(time.RFC3339), signal, result, pid, start)
+}
+
+// managedSessionRec 是 daemon.db 里持久化的纸鸢开启会话记录（R-639）。
+type managedSessionRec struct {
+	SessionKey    string
+	Tool          string
+	ConvID        string
+	PID           int
+	ProcStart     string
+	Cwd           string
+	WorktreePath  string
+	Role          string
+	Model         string
+	Mode          string
+	ReadOnly      bool
+	LogPath       string
+	LogOffset     int64
+	State         string // starting | running | parked | idle | interrupted_by_restart | ended
+	InitPrompt    string
+	InitDone      bool
+	RestartCount  int
+	LastRestartAt time.Time
+	UpdatedAt     time.Time
+}
+
+func (q *queue) managedUpsert(r managedSessionRec) error {
+	ro := 0
+	if r.ReadOnly {
+		ro = 1
+	}
+	id := 0
+	if r.InitDone {
+		id = 1
+	}
+	lastRestart := ""
+	if !r.LastRestartAt.IsZero() {
+		lastRestart = r.LastRestartAt.UTC().Format(time.RFC3339Nano)
+	}
+	upd := r.UpdatedAt
+	if upd.IsZero() {
+		upd = time.Now()
+	}
+	_, err := q.db.Exec(`
+		INSERT INTO managed_sessions(
+			session_key, tool, conv_id, pid, proc_start, cwd, worktree_path, role, model, mode, read_only,
+			log_path, log_offset, state, init_prompt, init_done, restart_count, last_restart_at, updated_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(session_key) DO UPDATE SET
+			tool = excluded.tool,
+			conv_id = excluded.conv_id,
+			pid = excluded.pid,
+			proc_start = excluded.proc_start,
+			cwd = excluded.cwd,
+			worktree_path = excluded.worktree_path,
+			role = excluded.role,
+			model = excluded.model,
+			mode = excluded.mode,
+			read_only = excluded.read_only,
+			log_path = excluded.log_path,
+			log_offset = excluded.log_offset,
+			state = excluded.state,
+			init_prompt = excluded.init_prompt,
+			init_done = excluded.init_done,
+			restart_count = excluded.restart_count,
+			last_restart_at = excluded.last_restart_at,
+			updated_at = excluded.updated_at`,
+		r.SessionKey, r.Tool, r.ConvID, r.PID, r.ProcStart, r.Cwd, r.WorktreePath, r.Role, r.Model, r.Mode, ro,
+		r.LogPath, r.LogOffset, r.State, r.InitPrompt, id, r.RestartCount, lastRestart, upd.UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (q *queue) managedUpdateState(sessionKey, state string, initDone bool, resetRestarts bool) {
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	if resetRestarts {
+		_, _ = q.db.Exec(`UPDATE managed_sessions SET state = ?, init_done = CASE WHEN ? THEN 1 ELSE init_done END, restart_count = 0, updated_at = ? WHERE session_key = ?`,
+			state, initDone, nowStr, sessionKey)
+		return
+	}
+	_, _ = q.db.Exec(`UPDATE managed_sessions SET state = ?, init_done = CASE WHEN ? THEN 1 ELSE init_done END, updated_at = ? WHERE session_key = ?`,
+		state, initDone, nowStr, sessionKey)
+}
+
+func (q *queue) managedRecordRestart(sessionKey string, count int, at time.Time, state string) {
+	_, _ = q.db.Exec(`UPDATE managed_sessions SET restart_count = ?, last_restart_at = ?, state = ?, updated_at = ? WHERE session_key = ?`,
+		count, at.UTC().Format(time.RFC3339Nano), state, time.Now().UTC().Format(time.RFC3339Nano), sessionKey)
+}
+
+func (q *queue) managedUpdateCodexOffset(sessionKey string, offset int64, state string) {
+	_, _ = q.db.Exec(`UPDATE managed_sessions SET log_offset = ?, state = ?, updated_at = ? WHERE session_key = ?`,
+		offset, state, time.Now().UTC().Format(time.RFC3339Nano), sessionKey)
+}
+
+func (q *queue) managedMarkEnded(sessionKey string) {
+	_, _ = q.db.Exec(`UPDATE managed_sessions SET state = 'ended', updated_at = ? WHERE session_key = ?`,
+		time.Now().UTC().Format(time.RFC3339Nano), sessionKey)
+}
+
+func (q *queue) managedListActive() []managedSessionRec {
+	rows, err := q.db.Query(`
+		SELECT session_key, tool, conv_id, pid, proc_start, cwd, worktree_path, role, model, mode, read_only,
+		       log_path, log_offset, state, init_prompt, init_done, restart_count, last_restart_at, updated_at
+		FROM managed_sessions
+		WHERE state <> 'ended'
+		ORDER BY updated_at`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []managedSessionRec
+	for rows.Next() {
+		var r managedSessionRec
+		var ro, id int
+		var lr, upd string
+		if rows.Scan(&r.SessionKey, &r.Tool, &r.ConvID, &r.PID, &r.ProcStart, &r.Cwd, &r.WorktreePath, &r.Role, &r.Model, &r.Mode, &ro,
+			&r.LogPath, &r.LogOffset, &r.State, &r.InitPrompt, &id, &r.RestartCount, &lr, &upd) == nil {
+			r.ReadOnly = ro != 0
+			r.InitDone = id != 0
+			if lr != "" {
+				r.LastRestartAt, _ = time.Parse(time.RFC3339Nano, lr)
+			}
+			if upd != "" {
+				r.UpdatedAt, _ = time.Parse(time.RFC3339Nano, upd)
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (q *queue) managedGet(sessionKey string) (managedSessionRec, bool) {
+	var r managedSessionRec
+	var ro, id int
+	var lr, upd string
+	err := q.db.QueryRow(`
+		SELECT session_key, tool, conv_id, pid, proc_start, cwd, worktree_path, role, model, mode, read_only,
+		       log_path, log_offset, state, init_prompt, init_done, restart_count, last_restart_at, updated_at
+		FROM managed_sessions
+		WHERE session_key = ?`, sessionKey).Scan(
+		&r.SessionKey, &r.Tool, &r.ConvID, &r.PID, &r.ProcStart, &r.Cwd, &r.WorktreePath, &r.Role, &r.Model, &r.Mode, &ro,
+		&r.LogPath, &r.LogOffset, &r.State, &r.InitPrompt, &id, &r.RestartCount, &lr, &upd)
+	if err != nil {
+		return r, false
+	}
+	r.ReadOnly = ro != 0
+	r.InitDone = id != 0
+	if lr != "" {
+		r.LastRestartAt, _ = time.Parse(time.RFC3339Nano, lr)
+	}
+	if upd != "" {
+		r.UpdatedAt, _ = time.Parse(time.RFC3339Nano, upd)
+	}
+	return r, true
 }

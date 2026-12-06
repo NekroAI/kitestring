@@ -173,6 +173,9 @@ func (h *Hub) expireRequest(ctx context.Context, id string) {
 	if err != nil || !ok {
 		return
 	}
+	if d.RequestKind == store.RequestToolPermission {
+		h.applyToolPermRequest(ctx, d, "")
+	}
 	h.decisionsChanged(ctx, d)
 }
 

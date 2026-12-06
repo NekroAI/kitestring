@@ -33,6 +33,8 @@ func proxyHard(d store.Decision, adv string) string {
 		owner = d.SessionKey
 	}
 	switch {
+	case d.RequestKind == store.RequestToolPermission:
+		return "越界操作授权请求仅限用户本人批准，主助理不可代批"
 	case d.Kind != store.KindDecision:
 		return "这不是决策，不能代答"
 	case d.Status == store.DecClosed:

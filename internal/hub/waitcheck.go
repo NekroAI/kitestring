@@ -248,6 +248,7 @@ func (h *Hub) registerSessionReply(api huma.API) {
 				return nil, err
 			}
 			h.decisionsChanged(ctx, d)
+			h.forwardPromptToManagedSession(x, d, comment, files)
 			h.sessionChanged(x.Key)
 			out := &replyOut{}
 			out.Body.ID, out.Body.Code, out.Body.Delivery = d.ID, d.Code, *dl

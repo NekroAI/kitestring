@@ -107,6 +107,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerDiscussAgent(agentAPI)
 	h.registerDiscussGuest(guestAPI)
 	h.registerAutoSessionWeb(webAPI)     // 设备工具配置、目录映射与跨设备开新会话（R-627，绝不挂 guestAPI）
+	h.registerManagedSessionWeb(webAPI)  // 纸鸢开启会话停止本轮控制（R-639，仅所有者可调）
 	h.registerAutoSessionAgent(agentAPI) // CLI / 主调度 / 主助理开新会话（R-627）
 
 	root := http.NewServeMux()
@@ -206,6 +207,7 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerPlans(api)
 	h.registerNeedWeb(api)
 	h.registerAutoSessionWeb(api)
+	h.registerManagedSessionWeb(api)
 	h.registerAutoSessionAgent(api)
 	h.registerRolePromptsWeb(api)
 	h.registerAgent(api)
@@ -529,6 +531,7 @@ type answersIn struct {
 			Verdict     string `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：用户点的是批准还是拒绝（R-239），存成字段，放行检查和界面只读它"`
 			StartDevice string `json:"start_device,omitempty" doc:"推荐开会话或超限审批批准时，可选覆盖的目标设备 ID 或名称（R-627）"`
 			StartTool   string `json:"start_tool,omitempty" doc:"推荐开会话或超限审批批准时，可选覆盖的工具（agy / codex / claude，R-627）"`
+			PermOption  string `json:"perm_option,omitempty" doc:"越界操作授权请求审批时选中的 ACP 选项 ID（如 allow / allow_always / deny，R-639）"`
 		} `json:"answers" minItems:"1"`
 	}
 }
@@ -1354,6 +1357,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.applyHookRule(ctx, d)                                  // 批准 / 拒绝外部事件唤醒规则（R-507）
 				h.applyDiscussRequest(ctx, d)                            // 批准分享申请（按申请原样）/ 拒绝（R-556）
 				h.applyShareScopeRequest(ctx, d)                         // 批准申请修改分享范围（按申请原样，R-621）
+				h.applyToolPermRequest(ctx, d, a.PermOption)             // 越界操作授权请求批准/拒绝回传给 agy acp（R-639）
 				h.watchDecisionAnswered(ctx, d, "")                      // 关联决策被作答，告诉订阅了这条需求的会话（R-249 P4）
 				out.Body.Decisions = append(out.Body.Decisions, d)
 				if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {

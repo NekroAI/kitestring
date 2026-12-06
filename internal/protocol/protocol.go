@@ -233,6 +233,10 @@ const (
 	MsgStartResult     = "start_result"      // daemon → hub：开启新会话结果（R-627）
 	MsgProbeDirs       = "probe_dirs"        // hub → daemon：只读检查/按 git remote 扫描项目目录（R-627）
 	MsgProbeDirsResult = "probe_dirs_result" // daemon → hub：项目目录探测结果（R-627）
+	MsgPermRequest     = "perm_request"      // daemon → hub：纸鸢开启的 agy 会话越界/高风险操作授权请求（R-639）
+	MsgPermReply       = "perm_reply"        // hub → daemon：用户批准/拒绝或超时/取消授权请求（R-639）
+	MsgPromptSession   = "prompt_session"    // hub → daemon：向纸鸢开启的会话发送后续消息/引导（R-639）
+	MsgCancelTurn      = "cancel_turn"       // hub → daemon：干净中止纸鸢开启会话的当前轮次（R-639）
 )
 
 // 单设备加速地址配置模式（R-554）。
@@ -318,6 +322,10 @@ type Envelope struct {
 	StartResult     *StartSessionResult `json:"start_result,omitempty"`      // 跨设备后台开启新会话结果（R-627）
 	ProbeDirs       *ProbeDirsReq       `json:"probe_dirs,omitempty"`        // 跨设备只读扫描项目目录（R-627）
 	ProbeDirsResult *ProbeDirsResult    `json:"probe_dirs_result,omitempty"` // 跨设备项目目录扫描结果（R-627）
+	PermRequest     *PermRequest        `json:"perm_request,omitempty"`      // 越界操作授权请求（R-639）
+	PermReply       *PermReply          `json:"perm_reply,omitempty"`        // 授权请求答复（R-639）
+	PromptSession   *PromptSessionReq   `json:"prompt_session,omitempty"`    // 后续消息/引导（R-639）
+	CancelTurn      *CancelTurnReq      `json:"cancel_turn,omitempty"`       // 停止本轮（R-639）
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`

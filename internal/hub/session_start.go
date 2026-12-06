@@ -436,6 +436,10 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		h.broker.publish("devices")
 	}()
 
+	mode := strings.TrimSpace(in.Mode)
+	if tool == protocol.ToolAgy {
+		mode = protocol.NormalizeAgyACPMode(mode, readOnly)
+	}
 	prompt := buildAutoStartPrompt(role, proj.Name, in.HandoffCode, in.Task, readOnly)
 	c.send(protocol.Envelope{
 		Type: protocol.MsgStartSession,
@@ -448,7 +452,7 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 			Cwd:         cwd,
 			Worktree:    useWorktree,
 			Model:       strings.TrimSpace(in.Model),
-			Mode:        strings.TrimSpace(in.Mode),
+			Mode:        mode,
 			Prompt:      prompt,
 			HandoffCode: strings.TrimSpace(in.HandoffCode),
 			Task:        strings.TrimSpace(in.Task),

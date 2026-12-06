@@ -1,0 +1,989 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/relay"
+)
+
+const (
+	// RestartResumePrompt 是部署/后台服务重启后对原本正在运行的 agy 会话自动发送的续接提示（D-11072 #6 / R-639）。
+	RestartResumePrompt = "后台服务刚刚重启，请检查当前现场（git status / 未完成步骤）后继续刚才的任务。"
+
+	defaultManagedShutdownGrace = 15 * time.Second
+	defaultManagedCancelFlush   = 2 * time.Second
+	restartLoopWindow           = 3 * time.Minute
+	restartLoopMax              = 2
+)
+
+type managedProc struct {
+	mu          sync.Mutex
+	sessionKey  string
+	tool        string
+	convID      string
+	cwd         string
+	worktree    string
+	role        string
+	model       string
+	mode        string
+	readOnly    bool
+	acp         *relay.ACPClient
+	inTurn      bool
+	turnDone    chan struct{}
+	wasParked   bool
+	tailCancel  context.CancelFunc
+	codexPID    int
+	codexStart  string
+	codexLog    string
+	codexOffset int64
+}
+
+type pendingPerm struct {
+	permID      string
+	sessionKey  string
+	rpcID       json.RawMessage
+	mp          *managedProc
+	req         protocol.PermRequest
+	options     []protocol.PermOption
+	requestedAt time.Time
+}
+
+// SetACPStarter 供测试注入自定义的 agy acp 启动器（例如进程内模拟 ACP 协议服务端）。
+func (d *Daemon) SetACPStarter(fn func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error)) {
+	d.mu.Lock()
+	d.acpStarter = fn
+	d.mu.Unlock()
+}
+
+// SetManagedShutdownGrace 供测试缩短关闭宽限期与取消刷盘等待（默认 15s / 2s）。
+func (d *Daemon) SetManagedShutdownGrace(grace, cancelFlush time.Duration) {
+	d.mu.Lock()
+	d.shutdownGrace = grace
+	d.cancelFlush = cancelFlush
+	d.mu.Unlock()
+}
+
+// SetProcAliveCheck 供测试覆写进程存活检查（用于 Codex 重启续读单测）。
+func (d *Daemon) SetProcAliveCheck(fn func(pid int, procStart string) bool) {
+	d.mu.Lock()
+	d.procAliveFn = fn
+	d.mu.Unlock()
+}
+
+func (d *Daemon) managedShutdownDurations() (grace, cancelFlush time.Duration) {
+	d.mu.Lock()
+	grace = d.shutdownGrace
+	cancelFlush = d.cancelFlush
+	d.mu.Unlock()
+	if grace <= 0 {
+		grace = defaultManagedShutdownGrace
+	}
+	if cancelFlush <= 0 {
+		cancelFlush = defaultManagedCancelFlush
+	}
+	return grace, cancelFlush
+}
+
+func (d *Daemon) startACPClient(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+	d.mu.Lock()
+	fn := d.acpStarter
+	d.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, opts)
+	}
+	return relay.StartACP(ctx, opts)
+}
+
+func (d *Daemon) canUseAgyACP(ctx context.Context) bool {
+	d.mu.Lock()
+	hasCustom := d.acpStarter != nil
+	d.mu.Unlock()
+	if hasCustom {
+		return true
+	}
+	return relay.SupportsAgyACP(ctx)
+}
+
+// startManagedAgyACP 通过 agy acp --stdio 启动纸鸢托管会话，接入权限审批与重启接回（R-639）。
+func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSessionReq, actualCwd, wtPath string) (relay.StartSessionOut, error) {
+	mode := protocol.NormalizeAgyACPMode(q.Mode, q.ReadOnly)
+	var mp *managedProc
+	mp = &managedProc{
+		tool:     protocol.ToolAgy,
+		cwd:      actualCwd,
+		worktree: wtPath,
+		role:     q.Role,
+		model:    q.Model,
+		mode:     mode,
+		readOnly: q.ReadOnly,
+	}
+
+	acp, err := d.startACPClient(ctx, relay.StartACPOpts{
+		Cwd:         actualCwd,
+		Model:       q.Model,
+		Mode:        mode,
+		ReadOnly:    q.ReadOnly,
+		InitTimeout: startSessionInitWait,
+		Logf: func(format string, args ...any) {
+			d.log.Info(fmt.Sprintf(format, args...), "tool", protocol.ToolAgy, "req_id", q.ReqID)
+		},
+		OnPermission: func(ev relay.ACPPermEvent) {
+			d.onACPPermission(mp, ev)
+		},
+		OnUpdate: func(ev relay.ACPUpdateEvent) {
+			d.onACPUpdate(mp, ev)
+		},
+		OnExit: func(err error) {
+			d.onACPExit(mp, err)
+		},
+	})
+	if err != nil {
+		return relay.StartSessionOut{}, err
+	}
+
+	sid := acp.SessionID()
+	key := protocol.SessionKey(protocol.ToolAgy, sid)
+	mp.mu.Lock()
+	mp.sessionKey = key
+	mp.convID = sid
+	mp.acp = acp
+	mp.mu.Unlock()
+
+	d.mu.Lock()
+	if d.managed == nil {
+		d.managed = map[string]*managedProc{}
+	}
+	d.managed[key] = mp
+	d.mu.Unlock()
+
+	pid := acp.PID()
+	_, pstart, _, _ := procQuery(pid)
+	_ = d.q.managedUpsert(managedSessionRec{
+		SessionKey:   key,
+		Tool:         protocol.ToolAgy,
+		ConvID:       sid,
+		PID:          pid,
+		ProcStart:    pstart,
+		Cwd:          actualCwd,
+		WorktreePath: wtPath,
+		Role:         q.Role,
+		Model:        q.Model,
+		Mode:         mode,
+		ReadOnly:     q.ReadOnly,
+		State:        "starting",
+		InitPrompt:   q.Prompt,
+		InitDone:     false,
+		UpdatedAt:    time.Now(),
+	})
+
+	// 上报 SessionStart 事件，让 Hub 立即知晓会话目录与执行模式
+	d.enqueueManagedEvent(protocol.Event{
+		ID:        eventID(),
+		Time:      time.Now(),
+		Tool:      protocol.ToolAgy,
+		Name:      "SessionStart",
+		SessionID: sid,
+		Cwd:       actualCwd,
+		Model:     q.Model,
+		PermMode:  mode,
+		Source:    "managed_acp",
+		Git:       d.git.get(actualCwd),
+	})
+
+	// 首轮提示异步执行，避免阻塞 StartSession RPC 返回
+	go d.runManagedAgyTurn(mp, q.Prompt, nil, true)
+
+	return relay.StartSessionOut{
+		Tool:           protocol.ToolAgy,
+		ConversationID: sid,
+		SessionKey:     key,
+		PID:            pid,
+	}, nil
+}
+
+func (d *Daemon) enqueueManagedEvent(ev protocol.Event) {
+	if err := d.q.pushEvent(ev); err != nil {
+		d.log.Warn("托管会话事件入队失败", "event", ev.Name, "err", err)
+		return
+	}
+	select {
+	case d.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (d *Daemon) isSessionParked(key string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.waiting[key] > 0 || d.parkedWait[key] > 0
+}
+
+func (d *Daemon) isShuttingDown() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.shuttingDown
+}
+
+// runManagedAgyTurn 在一个托管 agy acp 会话上执行一轮 session/prompt，并维护持久化状态。
+func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []relay.ACPImage, isInit bool) {
+	if d.isShuttingDown() {
+		return
+	}
+	mp.mu.Lock()
+	acp := mp.acp
+	key := mp.sessionKey
+	convID := mp.convID
+	cwd := mp.cwd
+	mode := mp.mode
+	if acp == nil || !acp.Alive() {
+		mp.mu.Unlock()
+		return
+	}
+	done := make(chan struct{})
+	mp.inTurn = true
+	mp.turnDone = done
+	mp.mu.Unlock()
+
+	d.q.managedUpdateState(key, "running", false, false)
+
+	res, err := acp.Prompt(context.Background(), prompt, images)
+
+	mp.mu.Lock()
+	mp.inTurn = false
+	if mp.turnDone == done {
+		close(done)
+		mp.turnDone = nil
+	}
+	mp.mu.Unlock()
+
+	if d.isShuttingDown() {
+		// 正在优雅重启：由 shutdownManagedSessions 负责落盘 interrupted_by_restart 或 parked
+		return
+	}
+
+	if err != nil {
+		d.log.Warn("托管 agy 会话本轮执行结束并报错", "session", key, "err", err)
+		if !acp.Alive() {
+			return
+		}
+		d.q.managedUpdateState(key, "idle", isInit, false)
+		return
+	}
+
+	nextState := "idle"
+	if d.isSessionParked(key) {
+		nextState = "parked"
+	}
+	d.q.managedUpdateState(key, nextState, true, true)
+	if res.StopReason == "cancelled" {
+		d.enqueueManagedEvent(protocol.Event{
+			ID:        eventID(),
+			Time:      time.Now(),
+			Tool:      protocol.ToolAgy,
+			Name:      "Stop",
+			SessionID: convID,
+			Cwd:       cwd,
+			PermMode:  mode,
+			Reply:     res.ReplyText,
+			LastReply: res.ReplyText,
+		})
+	}
+}
+
+func isMutatingTool(toolName, toolKind string) bool {
+	kind := strings.ToLower(strings.TrimSpace(toolKind))
+	name := strings.ToLower(strings.TrimSpace(toolName))
+	if kind == "edit" || kind == "execute" || kind == "delete" {
+		return true
+	}
+	switch name {
+	case "write_file", "edit_file", "delete_file", "run_command", "bash", "apply_patch":
+		return true
+	}
+	return false
+}
+
+// onACPPermission 处理 agy acp 服务端发来的 session/request_permission（R-639 / D-11072 #5）。
+func (d *Daemon) onACPPermission(mp *managedProc, ev relay.ACPPermEvent) {
+	mp.mu.Lock()
+	key := mp.sessionKey
+	readOnly := mp.readOnly
+	acp := mp.acp
+	mode := mp.mode
+	mp.mu.Unlock()
+
+	if acp == nil {
+		return
+	}
+
+	// 只读会话（评审 / 顾问）硬兜底：即使 plan 模式外泄了写/执行请求，daemon 也直接拒绝，绝不放行。
+	if readOnly && isMutatingTool(ev.ToolName, ev.ToolKind) {
+		d.log.Info("只读会话拦截写/执行工具请求并自动拒绝", "session", key, "tool", ev.ToolName, "kind", ev.ToolKind)
+		denyID := pickPermOption(ev.Options, false)
+		_ = acp.ReplyPermission(ev.RPCID, denyID, false)
+		return
+	}
+
+	permID := protocol.NewID()
+	req := protocol.PermRequest{
+		PermID:      permID,
+		SessionKey:  key,
+		ToolCallID:  ev.ToolCallID,
+		ToolName:    ev.ToolName,
+		ToolKind:    ev.ToolKind,
+		Title:       ev.Title,
+		Summary:     ev.Summary,
+		RawInput:    ev.RawInput,
+		Reason:      ev.Reason,
+		Mode:        ev.Mode,
+		Options:     ev.Options,
+		RequestedAt: time.Now(),
+	}
+	if req.Mode == "" {
+		req.Mode = mode
+	}
+
+	d.mu.Lock()
+	if d.pendingPerms == nil {
+		d.pendingPerms = map[string]*pendingPerm{}
+	}
+	d.pendingPerms[permID] = &pendingPerm{
+		permID:      permID,
+		sessionKey:  key,
+		rpcID:       ev.RPCID,
+		mp:          mp,
+		req:         req,
+		options:     ev.Options,
+		requestedAt: req.RequestedAt,
+	}
+	d.mu.Unlock()
+
+	d.sendDirect(protocol.Envelope{
+		Type:        protocol.MsgPermRequest,
+		PermRequest: &req,
+	})
+}
+
+func pickPermOption(options []protocol.PermOption, approved bool) string {
+	for _, o := range options {
+		if approved && (o.Kind == "allow_once" || strings.HasPrefix(o.Kind, "allow") || o.OptionID == "allow") {
+			return o.OptionID
+		}
+		if !approved && (o.Kind == "reject_once" || strings.HasPrefix(o.Kind, "reject") || o.OptionID == "deny") {
+			return o.OptionID
+		}
+	}
+	if approved {
+		return "allow"
+	}
+	return "deny"
+}
+
+// resendPendingPerms 在 WS 重连后补发尚未答复的授权请求（Hub 按 PermID 幂等去重）。
+func (d *Daemon) resendPendingPerms() {
+	d.mu.Lock()
+	list := make([]protocol.PermRequest, 0, len(d.pendingPerms))
+	for _, pp := range d.pendingPerms {
+		list = append(list, pp.req)
+	}
+	d.mu.Unlock()
+	for i := range list {
+		req := list[i]
+		d.sendDirect(protocol.Envelope{
+			Type:        protocol.MsgPermRequest,
+			PermRequest: &req,
+		})
+	}
+}
+
+// handlePermReply 将 Hub 下发的用户授权决定回传给等待中的 agy acp 进程（R-639）。
+func (d *Daemon) handlePermReply(reply protocol.PermReply) {
+	d.mu.Lock()
+	pp := d.pendingPerms[reply.PermID]
+	delete(d.pendingPerms, reply.PermID)
+	d.mu.Unlock()
+	if pp == nil || pp.mp == nil {
+		return
+	}
+	pp.mp.mu.Lock()
+	acp := pp.mp.acp
+	pp.mp.mu.Unlock()
+	if acp == nil || !acp.Alive() {
+		return
+	}
+	if reply.Reason == "cancelled" {
+		_ = acp.ReplyPermission(pp.rpcID, "", true)
+		return
+	}
+	optID := strings.TrimSpace(reply.OptionID)
+	if optID == "" {
+		optID = pickPermOption(pp.options, reply.Approved)
+	}
+	if err := acp.ReplyPermission(pp.rpcID, optID, false); err != nil {
+		d.log.Warn("回传 agy acp 授权决定失败", "session", reply.SessionKey, "perm_id", reply.PermID, "err", err)
+	}
+}
+
+func (d *Daemon) onACPUpdate(mp *managedProc, ev relay.ACPUpdateEvent) {
+	mp.mu.Lock()
+	key := mp.sessionKey
+	mode := mp.mode
+	mp.mu.Unlock()
+	if ev.Kind == "usage_update" && ev.ContextUsed > 0 && key != "" {
+		d.noteContext(protocol.SessionContext{
+			Key:   key,
+			Used:  ev.ContextUsed,
+			Max:   ev.ContextMax,
+			Model: mp.model,
+		})
+	}
+	if ev.Kind == "current_mode_update" && ev.ModeID != "" && ev.ModeID != mode {
+		mp.mu.Lock()
+		mp.mode = ev.ModeID
+		mp.mu.Unlock()
+	}
+}
+
+func (d *Daemon) onACPExit(mp *managedProc, err error) {
+	mp.mu.Lock()
+	key := mp.sessionKey
+	mp.mu.Unlock()
+	if key == "" {
+		return
+	}
+	// 清理该会话未完成的授权请求
+	d.mu.Lock()
+	for id, pp := range d.pendingPerms {
+		if pp.sessionKey == key {
+			delete(d.pendingPerms, id)
+		}
+	}
+	d.mu.Unlock()
+	if d.isShuttingDown() {
+		return
+	}
+	d.log.Info("托管 agy acp 进程已退出", "session", key, "err", err)
+}
+
+// handlePromptSession 收到网页发给纸鸢开启会话的后续消息/引导时，驱动 agy acp 下一轮或追加引导（R-639）。
+func (d *Daemon) handlePromptSession(req protocol.PromptSessionReq) {
+	d.mu.Lock()
+	mp := d.managed[req.SessionKey]
+	parked := d.waiting[req.SessionKey] > 0 || d.parkedWait[req.SessionKey] > 0
+	d.mu.Unlock()
+	if mp == nil {
+		return
+	}
+	// 若会话当前正挂在 ks wait 上，由 MsgDecisions 唤醒 ks wait 投递，避免重复送达
+	if parked {
+		return
+	}
+	mp.mu.Lock()
+	acp := mp.acp
+	tool := mp.tool
+	mp.mu.Unlock()
+	if tool != protocol.ToolAgy || acp == nil || !acp.Alive() {
+		return
+	}
+
+	var imgs []relay.ACPImage
+	for _, f := range req.Files {
+		d.fetchAttachment(f)
+		localPath := AttachmentPath(f)
+		if _, err := os.Stat(localPath); err != nil {
+			continue
+		}
+		if protocol.IsImage(f.Mime) {
+			if data, err := os.ReadFile(localPath); err == nil {
+				imgs = append(imgs, relay.ACPImage{Data: data, MimeType: f.Mime, Path: localPath})
+				continue
+			}
+		}
+		imgs = append(imgs, relay.ACPImage{Path: localPath})
+	}
+
+	if req.DecisionID != "" {
+		_ = d.q.pushDelivery(protocol.Delivery{
+			DecisionID: req.DecisionID,
+			SessionKey: req.SessionKey,
+			TurnID:     "acp-prompt",
+			Time:       time.Now(),
+		})
+		select {
+		case d.kick <- struct{}{}:
+		default:
+		}
+	}
+	go d.runManagedAgyTurn(mp, req.Text, imgs, false)
+}
+
+// handleCancelTurn 干净中止纸鸢开启会话的当前轮次并保留会话本身（R-639）。
+func (d *Daemon) handleCancelTurn(req protocol.CancelTurnReq) {
+	d.mu.Lock()
+	mp := d.managed[req.SessionKey]
+	var toCancel []*pendingPerm
+	for id, pp := range d.pendingPerms {
+		if pp.sessionKey == req.SessionKey {
+			toCancel = append(toCancel, pp)
+			delete(d.pendingPerms, id)
+		}
+	}
+	d.mu.Unlock()
+	if mp == nil {
+		return
+	}
+	mp.mu.Lock()
+	acp := mp.acp
+	tool := mp.tool
+	codexPID := mp.codexPID
+	mp.mu.Unlock()
+
+	for _, pp := range toCancel {
+		if acp != nil && acp.Alive() {
+			_ = acp.ReplyPermission(pp.rpcID, "", true)
+		}
+	}
+	if tool == protocol.ToolAgy && acp != nil && acp.Alive() {
+		_ = acp.Cancel()
+	} else if tool == protocol.ToolCodex && codexPID > 0 {
+		_ = killProc(codexPID, false)
+	}
+}
+
+// closeManagedSession 在用户明确结束会话（kill / SessionEnd）时关闭 ACP 进程并标记 ended，避免重启误接回。
+func (d *Daemon) closeManagedSession(sessionKey string) {
+	d.mu.Lock()
+	mp := d.managed[sessionKey]
+	delete(d.managed, sessionKey)
+	for id, pp := range d.pendingPerms {
+		if pp.sessionKey == sessionKey {
+			delete(d.pendingPerms, id)
+		}
+	}
+	d.mu.Unlock()
+	d.q.managedMarkEnded(sessionKey)
+	if mp == nil {
+		return
+	}
+	mp.mu.Lock()
+	acp := mp.acp
+	cancel := mp.tailCancel
+	mp.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if acp != nil {
+		_ = acp.Close()
+	}
+}
+
+// shutdownManagedSessions 在 daemon 收到 SIGTERM 优雅退出时执行（D-11072 #6 / R-639）：
+// 1. 给正在运行的 agy acp 短回合最多 15 秒自然收尾；
+// 2. 仍未结束的发 session/cancel（最多等 2 秒刷盘），落盘 state = interrupted_by_restart；
+// 3. 待命 / 空闲的 agy 会话落盘 parked / idle 后关闭子进程；
+// 4. Codex 独立进程组不杀进程，只停尾读协程并保存最新字节偏移，重启后零中断续读。
+func (d *Daemon) shutdownManagedSessions() {
+	d.mu.Lock()
+	d.shuttingDown = true
+	list := make([]*managedProc, 0, len(d.managed))
+	for _, mp := range d.managed {
+		list = append(list, mp)
+	}
+	d.mu.Unlock()
+	if len(list) == 0 {
+		return
+	}
+
+	grace, cancelFlush := d.managedShutdownDurations()
+
+	var agyProcs []*managedProc
+	var runningTurns []chan struct{}
+	for _, mp := range list {
+		mp.mu.Lock()
+		if mp.tool == protocol.ToolCodex {
+			if mp.tailCancel != nil {
+				mp.tailCancel()
+			}
+			// Codex 子进程在独立进程组里继续运行，不杀进程！
+			d.q.managedUpdateCodexOffset(mp.sessionKey, mp.codexOffset, "running")
+			mp.mu.Unlock()
+			continue
+		}
+		if mp.tool == protocol.ToolAgy {
+			agyProcs = append(agyProcs, mp)
+			if mp.inTurn && mp.turnDone != nil {
+				runningTurns = append(runningTurns, mp.turnDone)
+			}
+		}
+		mp.mu.Unlock()
+	}
+
+	// 1. 若有正在干活的 agy 回合，最多等 15 秒自然收尾
+	if len(runningTurns) > 0 && grace > 0 {
+		allDone := make(chan struct{})
+		go func() {
+			for _, ch := range runningTurns {
+				<-ch
+			}
+			close(allDone)
+		}()
+		select {
+		case <-allDone:
+		case <-time.After(grace):
+		}
+	}
+
+	// 2. 对超时仍在运行的回合发 session/cancel 并等最多 2 秒刷盘，标为 interrupted_by_restart
+	for _, mp := range agyProcs {
+		mp.mu.Lock()
+		stillRunning := mp.inTurn
+		turnDone := mp.turnDone
+		acp := mp.acp
+		key := mp.sessionKey
+		mp.mu.Unlock()
+
+		if stillRunning {
+			if acp != nil && acp.Alive() {
+				_ = acp.Cancel()
+			}
+			if turnDone != nil && cancelFlush > 0 {
+				select {
+				case <-turnDone:
+				case <-time.After(cancelFlush):
+				}
+			}
+			d.q.managedUpdateState(key, "interrupted_by_restart", false, false)
+		} else {
+			st := "idle"
+			if d.isSessionParked(key) {
+				st = "parked"
+			}
+			d.q.managedUpdateState(key, st, false, false)
+		}
+		if acp != nil {
+			_ = acp.Close()
+		}
+	}
+}
+
+// recoverManagedSessions 在 daemon 启动时扫描未结束的 managed_sessions 并自动接回（D-11072 #6 / R-639）：
+// - agy acp：重拉进程 + session/resume（退回 session/load）+ 必须重发 session/set_mode 恢复原模式；
+//   - 重启前正在干活（interrupted_by_restart / running）：记录时间线并自动发送「请检查现场继续」（带 3 分钟防循环保护）；
+//   - 重启前待命 / 空闲（parked / idle）：静默接回，不发任何提示词；
+// - Codex：核对 pid + proc_start，从上次 log_offset 续读 NDJSON 输出直至结束。
+func (d *Daemon) recoverManagedSessions(ctx context.Context) {
+	recs := d.q.managedListActive()
+	if len(recs) == 0 {
+		return
+	}
+	for _, rec := range recs {
+		if ctx.Err() != nil {
+			return
+		}
+		switch rec.Tool {
+		case protocol.ToolAgy:
+			d.recoverAgySession(ctx, rec)
+		case protocol.ToolCodex:
+			d.startCodexTailer(ctx, rec)
+		}
+	}
+}
+
+func (d *Daemon) recoverAgySession(ctx context.Context, rec managedSessionRec) {
+	mode := protocol.NormalizeAgyACPMode(rec.Mode, rec.ReadOnly)
+	mp := &managedProc{
+		sessionKey: rec.SessionKey,
+		tool:       protocol.ToolAgy,
+		convID:     rec.ConvID,
+		cwd:        rec.Cwd,
+		worktree:   rec.WorktreePath,
+		role:       rec.Role,
+		model:      rec.Model,
+		mode:       mode,
+		readOnly:   rec.ReadOnly,
+		wasParked:  rec.State == "parked",
+	}
+
+	acp, err := d.startACPClient(ctx, relay.StartACPOpts{
+		Cwd:             rec.Cwd,
+		Model:           rec.Model,
+		Mode:            mode,
+		ReadOnly:        rec.ReadOnly,
+		ResumeSessionID: rec.ConvID,
+		InitTimeout:     startSessionInitWait,
+		Logf: func(format string, args ...any) {
+			d.log.Info(fmt.Sprintf(format, args...), "session", rec.SessionKey, "recover", true)
+		},
+		OnPermission: func(ev relay.ACPPermEvent) {
+			d.onACPPermission(mp, ev)
+		},
+		OnUpdate: func(ev relay.ACPUpdateEvent) {
+			d.onACPUpdate(mp, ev)
+		},
+		OnExit: func(err error) {
+			d.onACPExit(mp, err)
+		},
+	})
+	if err != nil {
+		d.log.Warn("重启后接回 agy acp 会话失败", "session", rec.SessionKey, "err", err)
+		return
+	}
+
+	mp.mu.Lock()
+	mp.acp = acp
+	mp.mu.Unlock()
+
+	d.mu.Lock()
+	if d.managed == nil {
+		d.managed = map[string]*managedProc{}
+	}
+	d.managed[rec.SessionKey] = mp
+	d.mu.Unlock()
+
+	d.log.Info("重启后已接回 agy acp 会话", "session", rec.SessionKey, "prev_state", rec.State, "mode", mode)
+
+	switch rec.State {
+	case "interrupted_by_restart", "running":
+		// 单次重启防循环保护：3 分钟内已连续重启续发 >= 2 次则停止自动重发
+		if rec.RestartCount >= restartLoopMax && !rec.LastRestartAt.IsZero() && time.Since(rec.LastRestartAt) < restartLoopWindow {
+			d.log.Warn("3 分钟内连续重启中断次数过多，暂停自动续发提示", "session", rec.SessionKey, "count", rec.RestartCount)
+			d.q.managedUpdateState(rec.SessionKey, "idle", false, false)
+			return
+		}
+		d.q.managedRecordRestart(rec.SessionKey, rec.RestartCount+1, time.Now(), "running")
+		d.enqueueManagedEvent(protocol.Event{
+			ID:        eventID(),
+			Time:      time.Now(),
+			Tool:      protocol.ToolAgy,
+			Name:      "UserPromptSubmit",
+			SessionID: rec.ConvID,
+			Cwd:       rec.Cwd,
+			Model:     rec.Model,
+			PermMode:  mode,
+			Source:    protocol.SourceAuto,
+			Wake:      protocol.WakeAgent,
+			WakeNote:  "后台服务重启，已自动续接",
+			Prompt:    RestartResumePrompt,
+			Git:       d.git.get(rec.Cwd),
+		})
+		go d.runManagedAgyTurn(mp, RestartResumePrompt, nil, false)
+	case "starting":
+		if !rec.InitDone && strings.TrimSpace(rec.InitPrompt) != "" {
+			go d.runManagedAgyTurn(mp, rec.InitPrompt, nil, true)
+		} else {
+			d.q.managedUpdateState(rec.SessionKey, "idle", true, false)
+		}
+	default:
+		// parked / idle：静默接回，保持原状态，不发送提示词
+		d.q.managedUpdateState(rec.SessionKey, rec.State, false, false)
+	}
+}
+
+// registerCodexManaged 在拉起 codex exec 后持久化记录并启动 NDJSON 尾读协程（R-639）。
+func (d *Daemon) registerCodexManaged(ctx context.Context, out relay.StartSessionOut, q protocol.StartSessionReq, actualCwd, wtPath string) {
+	if out.SessionKey == "" || out.LogPath == "" {
+		return
+	}
+	_, pstart, _, _ := procQuery(out.PID)
+	rec := managedSessionRec{
+		SessionKey:   out.SessionKey,
+		Tool:         protocol.ToolCodex,
+		ConvID:       out.ConversationID,
+		PID:          out.PID,
+		ProcStart:    pstart,
+		Cwd:          actualCwd,
+		WorktreePath: wtPath,
+		Role:         q.Role,
+		Model:        q.Model,
+		Mode:         q.Mode,
+		ReadOnly:     q.ReadOnly,
+		LogPath:      out.LogPath,
+		LogOffset:    0,
+		State:        "running",
+		InitPrompt:   q.Prompt,
+		InitDone:     true,
+		UpdatedAt:    time.Now(),
+	}
+	_ = d.q.managedUpsert(rec)
+	d.startCodexTailer(ctx, rec)
+}
+
+func (d *Daemon) isCodexAlive(pid int, procStart string) bool {
+	if pid <= 0 {
+		return false
+	}
+	d.mu.Lock()
+	fn := d.procAliveFn
+	d.mu.Unlock()
+	if fn != nil {
+		return fn(pid, procStart)
+	}
+	_, start, _, ok := procQuery(pid)
+	if !ok {
+		return false
+	}
+	if procStart != "" && start != "" && start != procStart {
+		return false
+	}
+	return true
+}
+
+// startCodexTailer 启动（或重启后续接）对 Codex NDJSON 日志文件的尾读协程（D-11072 #6 / R-639）。
+func (d *Daemon) startCodexTailer(ctx context.Context, rec managedSessionRec) {
+	if rec.LogPath == "" {
+		return
+	}
+	tctx, cancel := context.WithCancel(ctx)
+	mp := &managedProc{
+		sessionKey:  rec.SessionKey,
+		tool:        protocol.ToolCodex,
+		convID:      rec.ConvID,
+		cwd:         rec.Cwd,
+		worktree:    rec.WorktreePath,
+		role:        rec.Role,
+		model:       rec.Model,
+		mode:        rec.Mode,
+		readOnly:    rec.ReadOnly,
+		tailCancel:  cancel,
+		codexPID:    rec.PID,
+		codexStart:  rec.ProcStart,
+		codexLog:    rec.LogPath,
+		codexOffset: rec.LogOffset,
+	}
+
+	d.mu.Lock()
+	if d.managed == nil {
+		d.managed = map[string]*managedProc{}
+	}
+	if old := d.managed[rec.SessionKey]; old != nil && old.tailCancel != nil {
+		old.tailCancel()
+	}
+	d.managed[rec.SessionKey] = mp
+	d.mu.Unlock()
+
+	go d.tailCodexLoop(tctx, mp)
+}
+
+func (d *Daemon) tailCodexLoop(ctx context.Context, mp *managedProc) {
+	offset := mp.codexOffset
+	var lastAgentText string
+	turnEnded := false
+
+	consume := func() {
+		evs, nextOff, err := relay.ReadCodexLogFrom(mp.codexLog, offset)
+		if err != nil {
+			return
+		}
+		if nextOff == offset && len(evs) == 0 {
+			return
+		}
+		offset = nextOff
+		mp.mu.Lock()
+		mp.codexOffset = offset
+		mp.mu.Unlock()
+
+		for _, ev := range evs {
+			switch ev.Type {
+			case "item.started":
+				if ev.ItemType == "command_execution" && ev.Command != "" {
+					d.enqueueManagedEvent(protocol.Event{
+						ID:        eventID(),
+						Time:      time.Now(),
+						Tool:      protocol.ToolCodex,
+						Name:      "PreToolUse",
+						SessionID: mp.convID,
+						Cwd:       mp.cwd,
+						ToolName:  "shell",
+						ToolUseID: ev.ItemID,
+						ToolBrief: ev.Command,
+					})
+				}
+			case "item.completed":
+				if ev.ItemType == "command_execution" {
+					d.enqueueManagedEvent(protocol.Event{
+						ID:        eventID(),
+						Time:      time.Now(),
+						Tool:      protocol.ToolCodex,
+						Name:      "PostToolUse",
+						SessionID: mp.convID,
+						Cwd:       mp.cwd,
+						ToolName:  "shell",
+						ToolUseID: ev.ItemID,
+						ToolBrief: ev.Command,
+					})
+				} else if ev.ItemType == "agent_message" && ev.Text != "" {
+					lastAgentText = ev.Text
+				}
+			case "turn.completed":
+				turnEnded = true
+				d.enqueueManagedEvent(protocol.Event{
+					ID:        eventID(),
+					Time:      time.Now(),
+					Tool:      protocol.ToolCodex,
+					Name:      "Stop",
+					SessionID: mp.convID,
+					Cwd:       mp.cwd,
+					Reply:     lastAgentText,
+					LastReply: lastAgentText,
+				})
+			case "turn.failed", "error":
+				turnEnded = true
+				reply := ev.ErrorMsg
+				if reply == "" {
+					reply = lastAgentText
+				}
+				d.enqueueManagedEvent(protocol.Event{
+					ID:        eventID(),
+					Time:      time.Now(),
+					Tool:      protocol.ToolCodex,
+					Name:      "Stop",
+					SessionID: mp.convID,
+					Cwd:       mp.cwd,
+					Reply:     reply,
+					LastReply: reply,
+				})
+			}
+		}
+		st := "running"
+		if turnEnded {
+			st = "idle"
+		}
+		d.q.managedUpdateCodexOffset(mp.sessionKey, offset, st)
+	}
+
+	// 启动后立即消费一次（补读重启间隙写出的内容）
+	consume()
+	if turnEnded {
+		return
+	}
+
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			consume()
+			return
+		case <-tick.C:
+			consume()
+			if turnEnded {
+				return
+			}
+			if !d.isCodexAlive(mp.codexPID, mp.codexStart) {
+				// 进程已退出，再补读一次尾部确保不漏最后一行
+				consume()
+				if !turnEnded {
+					d.q.managedUpdateCodexOffset(mp.sessionKey, offset, "idle")
+				}
+				return
+			}
+		}
+	}
+}

@@ -1,0 +1,394 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/relay"
+)
+
+// TestHelperDaemonACP 是供 daemon 托管会话重启接回单测使用的模拟 agy acp 子进程。
+func TestHelperDaemonACP(t *testing.T) {
+	if os.Getenv("KS_TEST_DAEMON_ACP") != "1" {
+		return
+	}
+	sid := os.Getenv("KS_TEST_DAEMON_ACP_SID")
+	if sid == "" {
+		sid = "conv-restart-1"
+	}
+	logFile := os.Getenv("KS_TEST_DAEMON_ACP_LOG")
+	blockFirst := os.Getenv("KS_TEST_DAEMON_ACP_BLOCK") == "1"
+	askEdit := os.Getenv("KS_TEST_DAEMON_ACP_ASK_EDIT") == "1"
+
+	appendLog := func(s string) {
+		if logFile == "" {
+			return
+		}
+		f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintln(f, s)
+			_ = f.Close()
+		}
+	}
+
+	var wmu sync.Mutex
+	send := func(v any) {
+		b, _ := json.Marshal(v)
+		wmu.Lock()
+		_, _ = os.Stdout.Write(append(b, '\n'))
+		wmu.Unlock()
+	}
+
+	cancelCh := make(chan struct{}, 4)
+	permReplyCh := make(chan string, 4)
+
+	br := bufio.NewReaderSize(os.Stdin, 64*1024)
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			var msg struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
+				Result json.RawMessage `json:"result"`
+			}
+			if json.Unmarshal(line, &msg) == nil {
+				if msg.Method == "" && len(msg.ID) > 0 {
+					var r struct {
+						Outcome struct {
+							Outcome  string `json:"outcome"`
+							OptionID string `json:"optionId"`
+						} `json:"outcome"`
+					}
+					_ = json.Unmarshal(msg.Result, &r)
+					val := r.Outcome.Outcome + ":" + r.Outcome.OptionID
+					appendLog("perm_reply=" + val)
+					permReplyCh <- val
+					continue
+				}
+				switch msg.Method {
+				case "initialize":
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      msg.ID,
+						"result": map[string]any{
+							"protocolVersion": 1,
+							"agentCapabilities": map[string]any{
+								"loadSession":         true,
+								"sessionCapabilities": map[string]any{"resume": map[string]any{}},
+							},
+						},
+					})
+				case "session/new":
+					appendLog("new:" + sid)
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"sessionId": sid}})
+				case "session/resume":
+					appendLog("resume:" + sid)
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"sessionId": sid}})
+				case "session/set_mode":
+					var p struct {
+						ModeID string `json:"modeId"`
+					}
+					_ = json.Unmarshal(msg.Params, &p)
+					appendLog("mode:" + p.ModeID)
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+				case "session/cancel":
+					appendLog("cancel")
+					select {
+					case cancelCh <- struct{}{}:
+					default:
+					}
+				case "session/prompt":
+					var p struct {
+						Prompt []struct {
+							Type string `json:"type"`
+							Text string `json:"text"`
+						} `json:"prompt"`
+					}
+					_ = json.Unmarshal(msg.Params, &p)
+					txt := ""
+					for _, b := range p.Prompt {
+						if b.Type == "text" {
+							txt += b.Text
+						}
+					}
+					appendLog("prompt:" + strings.ReplaceAll(txt, "\n", " "))
+					go func(reqID json.RawMessage) {
+						if askEdit {
+							send(map[string]any{
+								"jsonrpc": "2.0",
+								"id":      7,
+								"method":  "session/request_permission",
+								"params": map[string]any{
+									"sessionId": sid,
+									"toolCall": map[string]any{
+										"toolCallId": "c-ro",
+										"name":       "write_file",
+										"kind":       "edit",
+										"args":       map[string]any{"Path": "/tmp/hack.txt"},
+									},
+									"options": []map[string]any{
+										{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+										{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+									},
+								},
+							})
+							<-permReplyCh
+							send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
+							return
+						}
+						if blockFirst {
+							select {
+							case <-cancelCh:
+								send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "cancelled"}})
+							case <-time.After(15 * time.Second):
+								send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
+							}
+							return
+						}
+						send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
+					}(append(json.RawMessage(nil), msg.ID...))
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	os.Exit(0)
+}
+
+func makeTestDaemon(t *testing.T, home string) *Daemon {
+	t.Helper()
+	t.Setenv("KITESTRING_HOME", home)
+	d, err := New(Config{HubURL: "http://127.0.0.1:19999", Token: "kst_test"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetManagedShutdownGrace(80*time.Millisecond, 200*time.Millisecond)
+	return d
+}
+
+func testDaemonACPStarter(t *testing.T, extraEnv ...string) func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+	t.Helper()
+	return func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+		opts.CmdFactory = func(c context.Context, cwd string) (*exec.Cmd, error) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestHelperDaemonACP$")
+			cmd.Dir = cwd
+			cmd.Env = append(os.Environ(), append([]string{"KS_TEST_DAEMON_ACP=1"}, extraEnv...)...)
+			return cmd, nil
+		}
+		return relay.StartACP(ctx, opts)
+	}
+}
+
+func TestManagedAgy_RestartRecovery_RunningTwiceAndParkedSilent(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	logRun := filepath.Join(ws, "run.log")
+	logPark := filepath.Join(ws, "park.log")
+
+	// === 启动 1：起一个正在干活（阻塞回合）的开发会话 + 一个已待命的会话 ===
+	d1 := makeTestDaemon(t, home)
+	d1.SetACPStarter(func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+		if opts.ResumeSessionID == "" && opts.Mode == "auto" {
+			return testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-working", "KS_TEST_DAEMON_ACP_BLOCK=1", "KS_TEST_DAEMON_ACP_LOG="+logRun)(ctx, opts)
+		}
+		return testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-parked", "KS_TEST_DAEMON_ACP_LOG="+logPark)(ctx, opts)
+	})
+
+	resRun := d1.handleStartSession(protocol.StartSessionReq{
+		ReqID: "r1", Tool: protocol.ToolAgy, Role: "dev", Cwd: ws, Mode: "auto", Prompt: "build feature X",
+	})
+	if !resRun.OK || resRun.SessionKey != "agy:conv-working" {
+		t.Fatalf("start working failed: %+v", resRun)
+	}
+	resPark := d1.handleStartSession(protocol.StartSessionReq{
+		ReqID: "r2", Tool: protocol.ToolAgy, Role: "reviewer", Cwd: ws, Mode: "plan", ReadOnly: true, Prompt: "standby review",
+	})
+	if !resPark.OK || resPark.SessionKey != "agy:conv-parked" {
+		t.Fatalf("start parked failed: %+v", resPark)
+	}
+
+	// 等 parked 会话的首轮结束，working 会话仍在跑
+	time.Sleep(350 * time.Millisecond)
+	d1.q.managedUpdateState("agy:conv-parked", "parked", true, true)
+
+	// 优雅重启 #1
+	d1.shutdownManagedSessions()
+	_ = d1.q.close()
+
+	// === 重启 #1 后新 daemon 启动 ===
+	d2 := makeTestDaemon(t, home)
+	d2.SetACPStarter(func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+		if opts.ResumeSessionID == "conv-working" {
+			return testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-working", "KS_TEST_DAEMON_ACP_BLOCK=1", "KS_TEST_DAEMON_ACP_LOG="+logRun)(ctx, opts)
+		}
+		return testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-parked", "KS_TEST_DAEMON_ACP_LOG="+logPark)(ctx, opts)
+	})
+	d2.recoverManagedSessions(context.Background())
+	time.Sleep(350 * time.Millisecond)
+
+	// 验证重启 #1：
+	// 1) working 会话被 resume + set_mode(auto) 并收到 RestartResumePrompt
+	bRun, _ := os.ReadFile(logRun)
+	if !strings.Contains(string(bRun), "resume:conv-working") || !strings.Contains(string(bRun), "prompt:"+RestartResumePrompt) {
+		t.Fatalf("restart #1 working session should resume and get resume prompt, log:\n%s", string(bRun))
+	}
+	// 2) parked 会话被静默 resume + set_mode(plan)，没有收到新的 prompt
+	bPark, _ := os.ReadFile(logPark)
+	if !strings.Contains(string(bPark), "resume:conv-parked") || !strings.Contains(string(bPark), "mode:plan") {
+		t.Fatalf("restart #1 parked session should silently resume in plan mode, log:\n%s", string(bPark))
+	}
+	if strings.Count(string(bPark), "prompt:") != 1 {
+		t.Fatalf("parked session must NOT receive extra prompt on restart, log:\n%s", string(bPark))
+	}
+
+	// === 优雅重启 #2（验证连续第 2 次重启同样接回并提示继续） ===
+	d2.shutdownManagedSessions()
+	_ = d2.q.close()
+
+	d3 := makeTestDaemon(t, home)
+	d3.SetACPStarter(func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+		if opts.ResumeSessionID == "conv-working" {
+			return testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-working", "KS_TEST_DAEMON_ACP_LOG="+logRun)(ctx, opts)
+		}
+		return testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-parked", "KS_TEST_DAEMON_ACP_LOG="+logPark)(ctx, opts)
+	})
+	d3.recoverManagedSessions(context.Background())
+	time.Sleep(350 * time.Millisecond)
+	defer func() {
+		d3.shutdownManagedSessions()
+		_ = d3.q.close()
+	}()
+
+	bRun2, _ := os.ReadFile(logRun)
+	if got := strings.Count(string(bRun2), "prompt:"+RestartResumePrompt); got != 2 {
+		t.Fatalf("expected 2 restart resume prompts across 2 restarts, got %d, log:\n%s", got, string(bRun2))
+	}
+	bPark2, _ := os.ReadFile(logPark)
+	if got := strings.Count(string(bPark2), "resume:conv-parked"); got != 2 {
+		t.Fatalf("expected 2 silent resumes for parked session, got %d, log:\n%s", got, string(bPark2))
+	}
+	if strings.Count(string(bPark2), "prompt:") != 1 {
+		t.Fatalf("parked session must remain silent across 2 restarts, log:\n%s", string(bPark2))
+	}
+}
+
+func TestManagedAgy_ReadOnlyAutoDeniesMutatingTool(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	logRO := filepath.Join(ws, "ro.log")
+
+	d := makeTestDaemon(t, home)
+	defer func() {
+		d.shutdownManagedSessions()
+		_ = d.q.close()
+	}()
+	d.SetACPStarter(testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-ro", "KS_TEST_DAEMON_ACP_ASK_EDIT=1", "KS_TEST_DAEMON_ACP_LOG="+logRO))
+
+	res := d.handleStartSession(protocol.StartSessionReq{
+		ReqID: "ro1", Tool: protocol.ToolAgy, Role: "reviewer", Cwd: ws, Mode: "plan", ReadOnly: true, Prompt: "review code",
+	})
+	if !res.OK {
+		t.Fatalf("start readonly failed: %+v", res)
+	}
+	time.Sleep(400 * time.Millisecond)
+
+	raw, _ := os.ReadFile(logRO)
+	if !strings.Contains(string(raw), "perm_reply=selected:deny") {
+		t.Fatalf("readonly session must auto-deny mutating write_file, log:\n%s", string(raw))
+	}
+	d.mu.Lock()
+	nPending := len(d.pendingPerms)
+	d.mu.Unlock()
+	if nPending != 0 {
+		t.Fatalf("readonly auto-denied tool must not stay in pendingPerms, got %d", nPending)
+	}
+}
+
+func TestManagedCodex_RestartContinuesReadingOutput(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	codexLog := filepath.Join(ws, "codex-1.jsonl")
+	if err := os.WriteFile(codexLog, []byte("{\"type\":\"thread.started\",\"thread_id\":\"th-99\"}\n{\"type\":\"item.started\",\"item\":{\"id\":\"cmd1\",\"type\":\"command_execution\",\"command\":\"go test ./...\"}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	alive := true
+	var amu sync.Mutex
+	isAlive := func(int, string) bool {
+		amu.Lock()
+		defer amu.Unlock()
+		return alive
+	}
+
+	// Daemon 1 启动尾读并读完第一批，然后重启（不杀 Codex 进程）
+	d1 := makeTestDaemon(t, home)
+	d1.SetProcAliveCheck(isAlive)
+	d1.registerCodexManaged(context.Background(), relay.StartSessionOut{
+		Tool:           protocol.ToolCodex,
+		ConversationID: "th-99",
+		SessionKey:     "codex:th-99",
+		LogPath:        codexLog,
+		PID:            424242,
+	}, protocol.StartSessionReq{Role: "dev", Cwd: ws}, ws, "")
+	time.Sleep(200 * time.Millisecond)
+	d1.shutdownManagedSessions()
+	_ = d1.q.close()
+
+	// 模拟重启间隙 Codex 进程继续输出并完成本轮
+	f, err := os.OpenFile(codexLog, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("{\"type\":\"item.completed\",\"item\":{\"id\":\"cmd1\",\"type\":\"command_execution\",\"command\":\"go test ./...\"}}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"m1\",\"type\":\"agent_message\",\"text\":\"codex finished cleanly\"}}\n{\"type\":\"turn.completed\"}\n")
+	_ = f.Close()
+	amu.Lock()
+	alive = false
+	amu.Unlock()
+
+	// Daemon 2 启动接回，从上次字节偏移续读剩余输出
+	d2 := makeTestDaemon(t, home)
+	d2.SetProcAliveCheck(isAlive)
+	d2.recoverManagedSessions(context.Background())
+	time.Sleep(350 * time.Millisecond)
+
+	evs, _, err := d2.q.pending(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = d2.q.close()
+
+	var preCount, postCount, stopCount int
+	var stopReply string
+	for _, ev := range evs {
+		if ev.SessionID != "th-99" {
+			continue
+		}
+		switch ev.Name {
+		case "PreToolUse":
+			preCount++
+		case "PostToolUse":
+			postCount++
+		case "Stop":
+			stopCount++
+			stopReply = ev.Reply
+		}
+	}
+	if preCount != 1 || postCount != 1 || stopCount != 1 || stopReply != "codex finished cleanly" {
+		t.Fatalf("expected 1 PreToolUse, 1 PostToolUse, 1 Stop('codex finished cleanly'), got pre=%d post=%d stop=%d reply=%q", preCount, postCount, stopCount, stopReply)
+	}
+}

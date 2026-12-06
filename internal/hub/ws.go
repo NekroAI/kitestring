@@ -246,6 +246,10 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		if e.ProbeDirsResult != nil {
 			h.dirProbeDone(*e.ProbeDirsResult)
 		}
+	case protocol.MsgPermRequest:
+		if e.PermRequest != nil {
+			h.handlePermRequest(ctx, c.dev, *e.PermRequest)
+		}
 	case protocol.MsgRoute:
 		if e.Route != nil {
 			if err := h.store.SetDeviceRouteStatus(ctx, c.dev.ID, e.Route); err != nil {
@@ -370,6 +374,7 @@ func (h *Hub) scheduleLostLocked(dev store.Device) {
 		if err != nil {
 			h.log.Warn("标记失联失败", "err", err)
 		}
+		h.closePendingToolPermsForDevice(ctx, dev.ID)
 		h.broker.publish("devices", "sessions")
 		if len(keys) > 0 {
 			h.sendNotify("", notify.Message{Event: notify.EventDeviceLost, Title: pushDeviceLostTitle(dev.Name), Body: pushDeviceLostBody, Group: "kitestring"}, projPath("", ""))

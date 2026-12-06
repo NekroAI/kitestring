@@ -36,6 +36,7 @@ type StartSessionOut struct {
 	ConversationID string
 	SessionKey     string
 	LogPath        string
+	PID            int
 }
 
 // StartManagedSession 在本机脱离终端窗口以后台进程启动 agy 或 codex 新会话（R-627）。
@@ -167,8 +168,12 @@ func startCodexSession(ctx context.Context, opts StartSessionOpts, prompt string
 	_ = f.Close()
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+	}
 	if opts.Logf != nil {
-		opts.Logf("codex 新会话进程已启动 pid=%d 记录=%s", cmd.Process.Pid, logPath)
+		opts.Logf("codex 新会话进程已启动 pid=%d 记录=%s", pid, logPath)
 	}
 
 	wait := opts.InitWait
@@ -188,6 +193,7 @@ func startCodexSession(ctx context.Context, opts StartSessionOpts, prompt string
 				ConversationID: tid,
 				SessionKey:     protocol.SessionKey(protocol.ToolCodex, tid),
 				LogPath:        logPath,
+				PID:            pid,
 			}, nil
 		}
 		select {
@@ -199,6 +205,7 @@ func startCodexSession(ctx context.Context, opts StartSessionOpts, prompt string
 					ConversationID: tid,
 					SessionKey:     protocol.SessionKey(protocol.ToolCodex, tid),
 					LogPath:        logPath,
+					PID:            pid,
 				}, nil
 			}
 			if errMsg == "" {

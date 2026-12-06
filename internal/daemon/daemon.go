@@ -25,6 +25,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/relay"
 	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/summary"
 	"github.com/NekroAI/kitestring/internal/version"
@@ -113,6 +114,13 @@ type Daemon struct {
 	lastToolsProbe time.Time                                                             // 最近一次工具探测时间（10s 节流，R-627）
 	lastToolsSnap  []protocol.DeviceToolInfo                                             // 最近一次工具探测结果缓存（R-627）
 	writeDirs      map[string]string                                                     // 规范化写代码目录 → 占用的会话键（R-627）
+	managed        map[string]*managedProc                                               // 本机纸鸢托管会话进程表（agy acp / codex tailer，R-639）
+	pendingPerms   map[string]*pendingPerm                                               // 待用户审批的 agy acp 授权请求（R-639）
+	shuttingDown   bool                                                                  // daemon 正在优雅重启/退出（R-639）
+	acpStarter     func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) // 测试注入：ACP 启动器（R-639）
+	shutdownGrace  time.Duration                                                         // 测试注入：关闭等待宽限期（默认 15s，R-639）
+	cancelFlush    time.Duration                                                         // 测试注入：取消刷盘等待（默认 2s，R-639）
+	procAliveFn    func(pid int, procStart string) bool                                  // 测试注入：进程存活检查（R-639）
 }
 
 type toolUse struct {
@@ -147,7 +155,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}}
+	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}, managed: map[string]*managedProc{}, pendingPerms: map[string]*pendingPerm{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	d.accel = newAccelState()
 	d.accel.onDown = func(base, reason string) {
@@ -230,6 +238,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.watchTasks(ctx)
 	go d.watchUsage(ctx)
 	go d.watchAssets(ctx)
+	go d.recoverManagedSessions(ctx)
 
 	backoff := time.Second
 	for ctx.Err() == nil {
@@ -253,6 +262,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 		backoff = min(backoff*2, 30*time.Second)
 	}
+	d.shutdownManagedSessions()
 	return nil
 }
 
@@ -286,7 +296,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}
@@ -294,6 +304,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	d.setConnected(true)
 	d.log.Info("已连接 Hub", "hub", hubBase)
 	d.resendOrphans()
+	d.resendPendingPerms()
 	d.kickAssets()
 	d.usage.reset()
 	d.shells.reset()
@@ -431,6 +442,18 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 				res := d.handleProbeDirs(q)
 				d.sendDirect(protocol.Envelope{Type: protocol.MsgProbeDirsResult, ProbeDirsResult: &res})
 			}(*e.ProbeDirs)
+		}
+	case protocol.MsgPermReply:
+		if e.PermReply != nil {
+			go d.handlePermReply(*e.PermReply)
+		}
+	case protocol.MsgPromptSession:
+		if e.PromptSession != nil {
+			go d.handlePromptSession(*e.PromptSession)
+		}
+	case protocol.MsgCancelTurn:
+		if e.CancelTurn != nil {
+			go d.handleCancelTurn(*e.CancelTurn)
 		}
 	case protocol.MsgRoles:
 		d.mu.Lock()
@@ -842,6 +865,9 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 			d.noteDSHInstanceLocked(ev.Instance, key, name == "SessionEnd")
 		}
 		d.mu.Unlock()
+	}
+	if name == "SessionEnd" {
+		d.closeManagedSession(key)
 	}
 	if name == "UserPromptSubmit" {
 		raw := str(p, "prompt")

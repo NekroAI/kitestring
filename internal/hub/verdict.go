@@ -103,6 +103,9 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestSessionStart {
 		return "超出设备上限的开会话申请"
 	}
+	if d.RequestKind == store.RequestToolPermission {
+		return "越界操作授权请求"
+	}
 	return "这个请求"
 }
 

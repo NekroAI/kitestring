@@ -1383,6 +1383,26 @@ func (s *Store) CountDeviceAutoSessions(ctx context.Context, deviceID string) (i
 	return n, err
 }
 
+// SetSessionWaitApproval 将会话状态切换为「等待授权」（R-639）。
+func (s *Store) SetSessionWaitApproval(ctx context.Context, key, detail string) error {
+	n := now()
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE sessions SET state = ?, state_detail = ?, wait_kind = ?, state_since = ?, last_active_at = ?
+		WHERE key = ? AND state <> ?`,
+		StateWaitApproval, detail, WaitApproval, n, n, key, StateEnded)
+	return err
+}
+
+// ClearSessionWaitApproval 在授权请求获批 / 拒绝 / 超时后，将会话从「等待授权」恢复为运行中（R-639）。
+func (s *Store) ClearSessionWaitApproval(ctx context.Context, key string) error {
+	n := now()
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE sessions SET state = ?, state_detail = '', wait_kind = '', state_since = ?, last_active_at = ?
+		WHERE key = ? AND state = ?`,
+		StateRunning, n, n, key, StateWaitApproval)
+	return err
+}
+
 // DeviceActiveAutoCounts 返回每台设备当前未结束的由纸鸢自动开启的会话数（R-627）。
 func (s *Store) DeviceActiveAutoCounts(ctx context.Context) (map[string]int, error) {
 	rows, err := s.db.QueryContext(ctx, `

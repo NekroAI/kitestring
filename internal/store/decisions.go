@@ -110,9 +110,10 @@ type Decision struct {
 	// 批准前需求状态被改动过，申请自动作废：Voided 为真，答复送回申请方。
 	// working_style = 会话申请改「项目工作方式」（R-493）：RequestFrom 是申请时的全文，RequestTo 是申请改成的全文；
 	// 批准后纸鸢写入决策所属项目，批准前项目工作方式已被改动则作废。
-	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style,hook_create,hook_rule,discuss,share_scope,session_start"`
-	RequestCount int        `json:"request_count,omitempty"`
+	RequestKind  string            `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style,hook_create,hook_rule,discuss,share_scope,session_start,tool_permission"`
+	RequestCount int               `json:"request_count,omitempty"`
 	StartMeta    *StartSessionMeta `json:"start_meta,omitempty" doc:"推荐开会话或超限并发审批的结构化启动参数（R-627）"`
+	PermMeta     *ToolPermMeta     `json:"perm_meta,omitempty" doc:"纸鸢开启的 agy 会话越界操作授权请求元数据（R-639）"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	TimedOut     bool       `json:"timed_out,omitempty"`
 	RequestFrom  string     `json:"request_from,omitempty" doc:"改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文"`
@@ -183,6 +184,27 @@ const RequestShareScope = "share_scope"
 // RequestSessionStart：目标设备同时运行的自动开启会话已达上限时，转入网页「待处理」的限时审批请求（R-627 / D-11072 #8，30 分钟未批视为拒绝）。
 const RequestSessionStart = "session_start"
 
+// RequestToolPermission：纸鸢开启的 agy 会话触发越界或高风险操作时的授权请求（R-639 / D-11072 #5）。
+// 仅限用户本人批准或拒绝，访客、分享、讨论与主助理均不可代批；超时自动按拒绝处理。
+const RequestToolPermission = "tool_permission"
+
+// ToolPermMeta 保存纸鸢开启会话的越界操作授权请求结构化元数据（R-639）。
+type ToolPermMeta struct {
+	PermID     string                `json:"perm_id"`
+	DeviceID   string                `json:"device_id,omitempty"`
+	SessionKey string                `json:"session_key,omitempty"`
+	ToolCallID string                `json:"tool_call_id,omitempty"`
+	ToolName   string                `json:"tool_name,omitempty"`
+	ToolKind   string                `json:"tool_kind,omitempty"`
+	Title      string                `json:"title,omitempty"`
+	Summary    string                `json:"summary,omitempty"`
+	RawInput   string                `json:"raw_input,omitempty"`
+	Reason     string                `json:"reason,omitempty"`
+	Mode       string                `json:"mode,omitempty"`
+	Options    []protocol.PermOption `json:"options,omitempty"`
+	ChosenID   string                `json:"chosen_id,omitempty"`
+}
+
 // StartSessionMeta 保存推荐开会话（devs）或超限审批（session_start）的结构化启动参数（R-627），
 // 遵守原则第 11 条：不靠解析正文文本，审批时允许用户覆盖目标设备与工具。
 type StartSessionMeta struct {
@@ -250,7 +272,11 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 		&d.Risk, &d.ProxyBy, &d.ProxyReason, &d.ProxyRisk, &d.ProxyAnswer, &proxyAt, &overAt, &d.FromDecision, &d.Overturns, &d.AnswerReason,
 		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole, &pointNotes, &reqMeta)
 	if reqMeta != "" {
-		d.StartMeta = blocks.Decode[StartSessionMeta](reqMeta)
+		if d.RequestKind == RequestToolPermission {
+			d.PermMeta = blocks.Decode[ToolPermMeta](reqMeta)
+		} else {
+			d.StartMeta = blocks.Decode[StartSessionMeta](reqMeta)
+		}
 	}
 	d.Prototypes = parseProtos(protos)
 	if x := blocks.Decode[[][]Prototype](optProtos); x != nil {
@@ -343,8 +369,12 @@ func (s *Store) CreateDecision(ctx context.Context, d Decision) (Decision, error
 		if d.Approval {
 			rec = -1
 		}
+		metaJSON := blocks.Encode(d.StartMeta)
+		if d.RequestKind == RequestToolPermission {
+			metaJSON = blocks.Encode(d.PermMeta)
+		}
 		_, err := t.ExecContext(ctx, `INSERT INTO decisions(id, seq, session_key, origin_session, project_id, requirement_id, question, context, blocks, points, summary, options, option_files, approval, context_files, recommendation, status, created_at, risk, from_decision, overturns, request_kind, request_count, expires_at, request_from, request_to, rec_option, hard, from_role, prototypes, option_prototypes, request_meta) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, seq, nullStr(d.SessionKey), nullStr(d.SessionKey), nullStr(d.ProjectID), nullStr(d.RequirementID), d.Question, d.Context, blocks.Encode(d.Blocks), blocks.Encode(d.Points), blocks.Encode(d.Summary), string(opts), string(of), d.Approval, filesJSON(d.ContextFiles), d.Recommendation, DecPending, n, d.Risk, d.FromDecision, d.FromDecision != "" && d.Overturns, d.RequestKind, d.RequestCount, expires, d.RequestFrom, d.RequestTo, rec, d.Hard, d.FromRole, protosJSON(d.Prototypes), blocks.Encode(d.OptionPrototypes), blocks.Encode(d.StartMeta))
+			id, seq, nullStr(d.SessionKey), nullStr(d.SessionKey), nullStr(d.ProjectID), nullStr(d.RequirementID), d.Question, d.Context, blocks.Encode(d.Blocks), blocks.Encode(d.Points), blocks.Encode(d.Summary), string(opts), string(of), d.Approval, filesJSON(d.ContextFiles), d.Recommendation, DecPending, n, d.Risk, d.FromDecision, d.FromDecision != "" && d.Overturns, d.RequestKind, d.RequestCount, expires, d.RequestFrom, d.RequestTo, rec, d.Hard, d.FromRole, protosJSON(d.Prototypes), blocks.Encode(d.OptionPrototypes), metaJSON)
 		if err != nil {
 			return err
 		}
@@ -807,9 +837,40 @@ func (s *Store) WithdrawDecision(ctx context.Context, ref, sessionKey, reason, r
 // DecisionsForDevice 返回目标会话位于该设备的待注入决策：“已决策待接收”的全部，
 // 以及 since 之后已接收的（供会话恢复 / 压缩时补注入，D15）。
 // 不排除已结束的会话：同一会话被恢复（resume，session_id 不变）时仍应收到答复。
+// 排除 tool_permission（R-639）：授权请求通过 MsgPermReply 直接回传 ACP，不走文本注入通道。
 func (s *Store) DecisionsForDevice(ctx context.Context, deviceID string, since time.Time) ([]Decision, error) {
-	return s.queryDecs(ctx, decSelect+` WHERE s.device_id = ? AND (x.status = ? OR (x.status = ? AND x.delivered_at >= ?)) ORDER BY x.seq`,
-		deviceID, DecAnswered, DecDelivered, ts(since))
+	return s.queryDecs(ctx, decSelect+` WHERE s.device_id = ? AND x.request_kind <> ? AND (x.status = ? OR (x.status = ? AND x.delivered_at >= ?)) ORDER BY x.seq`,
+		deviceID, RequestToolPermission, DecAnswered, DecDelivered, ts(since))
+}
+
+// UpdateDecisionPermMeta 更新授权请求（tool_permission）的结构化元数据（R-639）。
+func (s *Store) UpdateDecisionPermMeta(ctx context.Context, id string, meta *ToolPermMeta) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE decisions SET request_meta = ? WHERE id = ?`, blocks.Encode(meta), id)
+	return err
+}
+
+// PendingToolPerms 返回当前待批的授权请求（可按 sessionKey 过滤，R-639）。
+func (s *Store) PendingToolPerms(ctx context.Context, sessionKey string) ([]Decision, error) {
+	if sessionKey != "" {
+		return s.queryDecs(ctx, decSelect+` WHERE x.request_kind = ? AND x.status = ? AND x.session_key = ? ORDER BY x.seq`,
+			RequestToolPermission, DecPending, sessionKey)
+	}
+	return s.queryDecs(ctx, decSelect+` WHERE x.request_kind = ? AND x.status = ? ORDER BY x.seq`,
+		RequestToolPermission, DecPending)
+}
+
+// FindPendingToolPermByPermID 按 perm_id 查找尚未关闭的授权请求，防止 WS 重连重复建卡（R-639）。
+func (s *Store) FindPendingToolPermByPermID(ctx context.Context, permID string) (Decision, bool) {
+	list, err := s.PendingToolPerms(ctx, "")
+	if err != nil {
+		return Decision{}, false
+	}
+	for _, d := range list {
+		if d.PermMeta != nil && d.PermMeta.PermID == permID {
+			return d, true
+		}
+	}
+	return Decision{}, false
 }
 
 // SentTells 列出会话 key 发出的团队消息（R-249，ks team sent）：最近的在前，最多 limit 行（一次广播的每个收件人各一行）。

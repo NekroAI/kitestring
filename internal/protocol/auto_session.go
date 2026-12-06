@@ -1,11 +1,16 @@
 package protocol
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // 自动开会话与设备工具探测相关常量（R-627）。
 const (
 	// CapAutoSession 表示 daemon 支持设备工具检测、目录扫描与跨设备自动开新会话（R-627）。
 	CapAutoSession = "auto_session"
+	// CapManagedACP 表示 daemon 支持 agy ACP 授权审批回传、多轮引导、停止本轮与重启接回（R-639）。
+	CapManagedACP = "managed_acp"
 
 	// 工具登录状态取值。
 	AuthLoggedIn  = "logged_in"
@@ -168,4 +173,74 @@ type ProbeDirsResult struct {
 	ExistingPaths []string            `json:"existing_paths,omitempty"`
 	Candidates    []ProbeDirCandidate `json:"candidates,omitempty"`
 	Error         string              `json:"error,omitempty"`
+}
+
+// NormalizeAgyACPMode 把会话执行模式规整为 agy acp 接受的 modeId（R-639 / D-11072 #5）：
+// - 只读角色（评审 / 顾问）或 plan 强制为 "plan"；
+// - accept_edits / accept-edits 规整为 "accept-edits"；
+// - default 保持 "default"；
+// - 默认（开发等）为 "auto"（自动处理，越界时确认）。
+func NormalizeAgyACPMode(mode string, readOnly bool) string {
+	if readOnly {
+		return "plan"
+	}
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "plan":
+		return "plan"
+	case "accept_edits", "accept-edits":
+		return "accept-edits"
+	case "default":
+		return "default"
+	default:
+		return "auto"
+	}
+}
+
+// PermOption 是 agy acp session/request_permission 提供的单个授权选项（R-639）。
+type PermOption struct {
+	OptionID string `json:"option_id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // allow_once | allow_always | reject_once | reject_always
+}
+
+// PermRequest 是 daemon 上报给 Hub 的越界操作授权请求（R-639 / D-11072 #5）。
+type PermRequest struct {
+	PermID      string       `json:"perm_id"`
+	SessionKey  string       `json:"session_key"`
+	ToolCallID  string       `json:"tool_call_id,omitempty"`
+	ToolName    string       `json:"tool_name"`
+	ToolKind    string       `json:"tool_kind,omitempty"`
+	Title       string       `json:"title,omitempty"`
+	Summary     string       `json:"summary"`
+	RawInput    string       `json:"raw_input,omitempty"`
+	Reason      string       `json:"reason,omitempty"`
+	Mode        string       `json:"mode,omitempty"`
+	Options     []PermOption `json:"options"`
+	RequestedAt time.Time    `json:"requested_at"`
+}
+
+// PermReply 是 Hub 回传给 daemon 的授权决定（R-639）。
+// Reason 取值：user（用户本人操作）| timeout（超时自动拒绝）| cancelled（会话停止/取消）| disconnected（设备断开）。
+type PermReply struct {
+	PermID     string `json:"perm_id"`
+	SessionKey string `json:"session_key"`
+	Approved   bool   `json:"approved"`
+	OptionID   string `json:"option_id,omitempty"`
+	Note       string `json:"note,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// PromptSessionReq 是 Hub 向本机纸鸢开启的会话发送后续消息 / 引导的指令（R-639）。
+type PromptSessionReq struct {
+	ReqID      string `json:"req_id"`
+	SessionKey string `json:"session_key"`
+	DecisionID string `json:"decision_id,omitempty"`
+	Text       string `json:"text"`
+	Files      []File `json:"files,omitempty"`
+}
+
+// CancelTurnReq 是 Hub 请求中止本机纸鸢开启会话当前轮次的指令（R-639）。
+type CancelTurnReq struct {
+	ReqID      string `json:"req_id"`
+	SessionKey string `json:"session_key"`
 }

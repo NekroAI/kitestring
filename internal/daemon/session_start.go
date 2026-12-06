@@ -68,12 +68,13 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 
 	actualCwd := devicePath(cwd)
 	wtCreated := false
+	wtPath := ""
 	// 同一目录同时只允许一个写代码的会话（D-11072 #8 / R-627 验收标准 6）：
 	// 若显式要求 worktree，或当前目录已被本机另一个活跃写会话占用，则自动建独立 worktree。
 	if !q.ReadOnly {
 		needWT := q.Worktree || d.isWriteDirOccupied(actualCwd)
 		if needWT {
-			wtPath, err := relay.CreateIsolatedWorktree(ctx, actualCwd, q.ProjectName, "")
+			createdWT, err := relay.CreateIsolatedWorktree(ctx, actualCwd, q.ProjectName, "")
 			if err != nil {
 				return protocol.StartSessionResult{
 					ReqID: q.ReqID,
@@ -82,26 +83,36 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 					Error: err.Error(),
 				}
 			}
-			actualCwd = devicePath(wtPath)
+			wtPath = devicePath(createdWT)
+			actualCwd = wtPath
 			wtCreated = true
 		}
 	}
 
-	logDir := Home()
-	out, err := relay.StartManagedSession(ctx, relay.StartSessionOpts{
-		Tool:     tool,
-		Cwd:      actualCwd,
-		Model:    q.Model,
-		Mode:     q.Mode,
-		Prompt:   q.Prompt,
-		Tag:      q.ReqID,
-		ReadOnly: q.ReadOnly,
-		LogDir:   logDir,
-		InitWait: startSessionInitWait,
-		Logf: func(format string, args ...any) {
-			d.log.Info(fmt.Sprintf(format, args...), "req_id", q.ReqID, "tool", tool)
-		},
-	})
+	var out relay.StartSessionOut
+	var err error
+	if tool == protocol.ToolAgy && d.canUseAgyACP(ctx) {
+		out, err = d.startManagedAgyACP(ctx, q, actualCwd, wtPath)
+	} else {
+		logDir := Home()
+		out, err = relay.StartManagedSession(ctx, relay.StartSessionOpts{
+			Tool:     tool,
+			Cwd:      actualCwd,
+			Model:    q.Model,
+			Mode:     q.Mode,
+			Prompt:   q.Prompt,
+			Tag:      q.ReqID,
+			ReadOnly: q.ReadOnly,
+			LogDir:   logDir,
+			InitWait: startSessionInitWait,
+			Logf: func(format string, args ...any) {
+				d.log.Info(fmt.Sprintf(format, args...), "req_id", q.ReqID, "tool", tool)
+			},
+		})
+		if err == nil && tool == protocol.ToolCodex {
+			d.registerCodexManaged(context.Background(), out, q, actualCwd, wtPath)
+		}
+	}
 	if err != nil {
 		return protocol.StartSessionResult{
 			ReqID:           q.ReqID,

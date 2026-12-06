@@ -795,6 +795,9 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	case ev.Name == "Stop" && ev.LastReply != "":
 		go h.aiOnStop(key, next.LastPrompt, ev.LastReply)
 	}
+	if next.State == store.StateEnded {
+		h.closePendingToolPermsForSession(ctx, key, "会话已结束")
+	}
 	if next.Role == roles.Dev {
 		online, wasOnline := next.Presence() != "offline", prev != nil && prev.Presence() != "offline"
 		switch {

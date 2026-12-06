@@ -703,7 +703,7 @@ func (h *Hub) registerShareGuest(api huma.API) {
 				return nil, err
 			}
 			d, err := h.store.GetDecision(ctx, in.Ref)
-			if err != nil || !g.scope.Reqs[d.RequirementID] || !slices.Contains(store.GuestDecisionKinds, d.Kind) {
+			if err != nil || d.RequestKind == store.RequestToolPermission || !g.scope.Reqs[d.RequirementID] || !slices.Contains(store.GuestDecisionKinds, d.Kind) {
 				return nil, notIncluded()
 			}
 			return &guestDecOut{Body: g.decision(d)}, nil

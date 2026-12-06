@@ -40,6 +40,9 @@ type killSessionHooks struct {
 const shellCloseGrace = time.Second
 
 func (d *Daemon) handleKillSession(req protocol.KillSession) {
+	if req.SessionKey != "" {
+		d.closeManagedSession(req.SessionKey)
+	}
 	res := d.killSession(req)
 	res.ReqID = req.ReqID
 	d.log.Info("远程结束会话进程", "session", req.SessionKey, "targets", len(req.Targets), "force", req.Force, "close_terminal", req.CloseTerminal, "kill_bg_tasks", req.KillBgTasks, "result", res.Result, "terminal", res.Terminal, "bg_total", res.BgTotal, "bg_killed", res.BgKilled, "detail", res.Detail)
