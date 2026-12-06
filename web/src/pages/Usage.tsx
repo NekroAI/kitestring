@@ -1119,9 +1119,6 @@ export default function UsagePage() {
         </div>
       </header>
 
-      {/* R-626：各 Harness 实时上报的剩余额度，不受下方筛选影响；没有上报时不显示 */}
-      <UsageQuotaSection />
-
       {/* 全局筛选栏 */}
       <div className="flex flex-wrap items-center gap-2">
         <Segmented<UsageRange>
@@ -1330,6 +1327,9 @@ export default function UsagePage() {
           />
         </>
       )}
+
+      {/* R-626：订阅额度排在主要用量统计之后，实时数据，不受筛选影响；没有数据时不显示 */}
+      <UsageQuotaSection />
 
       {/* 右侧抽屉 1：归因明细抽屉 */}
       <UsageDetailDrawer
