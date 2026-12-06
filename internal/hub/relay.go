@@ -113,7 +113,7 @@ type CommsRelay struct {
 	TimeoutOutcome  string     `json:"timeout_outcome,omitempty" doc:"超时未执行后的兜底落点：pm_notified 已回报主调度 / user_inbox 已转入用户待处理"`
 	ConfirmCode     string     `json:"confirm_code,omitempty" doc:"关联的网页待处理决策编号（D-x：防打断确认或超时兜底）"`
 	RejectReason    string     `json:"reject_reason,omitempty" doc:"防打断确认被拒绝时的附言"`
-	SpawnMode       string     `json:"spawn_mode,omitempty" doc:"拉起方式：auto 自动拉起 / manual 手动接力"`
+	SpawnMode       string     `json:"spawn_mode,omitempty" doc:"拉起方式：auto 自动拉起 / headless 自动拉起且在后台进程运行（R-626）/ manual 手动接力"`
 	From            CommsPeer  `json:"from" doc:"原会话（交出方 / 指令目标会话）"`
 	To              *CommsPeer `json:"to,omitempty" doc:"新会话（接班方）"`
 	ToConvID        string     `json:"to_conv_id,omitempty" doc:"接班新会话的完整对话 ID"`
@@ -230,7 +230,8 @@ func (b *commsBuilder) buildRelay(ctx context.Context, r store.RelayHandoff) Com
 		toTool = knownToolKey(r.FromTool, r.FromSession)
 	}
 	resumeCmd, resumeFullCmd, keepWindow := "", "", false
-	if toTool == protocol.ToolAgy && convID != "" {
+	// R-626：headless 拉起的新会话在独立后台进程里，原窗口 /resume 会和它互相覆盖记录，不给切换指引（网页另写接手说明）。
+	if toTool == protocol.ToolAgy && convID != "" && r.SpawnMode != store.RelaySpawnHeadless {
 		resumeCmd = "/resume " + shortID
 		resumeFullCmd = "agy -r " + convID
 		keepWindow = knownToolKey(r.FromTool, r.FromSession) == protocol.ToolAgy
@@ -464,7 +465,7 @@ type relayCreateOut struct {
 type relaySpawnedIn struct {
 	Code string `path:"code"`
 	Body struct {
-		SpawnMode string `json:"spawn_mode,omitempty" doc:"auto | manual"`
+		SpawnMode string `json:"spawn_mode,omitempty" doc:"auto | headless | manual"`
 		ToConvID  string `json:"to_conv_id,omitempty"`
 		ToTitle   string `json:"to_title,omitempty"`
 		ToTool    string `json:"to_tool,omitempty"`
@@ -1185,7 +1186,13 @@ func relayOldSessionExitNote(hd store.RelayHandoff, newSess store.Session, convI
 	fmt.Fprintf(&b, "交接单 %s 已由新会话「%s」（%s）成功接班。你的身份与锁定在线均已过户并解除，之后不要再挂 ks wait，纸鸢也不会再拦你结束本轮。\n",
 		hd.Code, newTitle, newSess.Key)
 	isAgy := knownToolKey(hd.FromTool, hd.FromSession) == protocol.ToolAgy || knownToolKey(hd.ToTool, newSess.Key) == protocol.ToolAgy
-	if isAgy && convID != "" {
+	if isAgy && convID != "" && hd.SpawnMode == store.RelaySpawnHeadless {
+		// R-626：新会话在独立的 agy -p 后台进程里运行，关掉本窗口不影响它；运行期间在终端打开会互相覆盖记录。
+		b.WriteString("请在你的退场回复中醒目告知用户以下 3 点：\n")
+		fmt.Fprintf(&b, "1. 已交班给新会话「%s」（短 ID：%s，完整 ID：%s）；\n", newTitle, shortID, convID)
+		b.WriteString("2. 新会话在后台运行，不依赖本终端窗口，关闭本窗口不影响它；\n")
+		fmt.Fprintf(&b, "3. 要在终端里接手新会话，先在工作台结束会话，再用 `agy -r %s` 打开；运行期间直接打开，两边的记录会互相覆盖。\n", convID)
+	} else if isAgy && convID != "" {
 		b.WriteString("请在你的退场回复中醒目告知用户以下 3 点，防止误关终端窗口：\n")
 		fmt.Fprintf(&b, "1. 已交班给新会话「%s」（短 ID：%s，完整 ID：%s）；\n", newTitle, shortID, convID)
 		b.WriteString("2. 新会话正在当前 agy 进程后台接力运行，请勿关闭本终端窗口；\n")

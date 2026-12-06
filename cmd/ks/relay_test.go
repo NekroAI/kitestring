@@ -92,6 +92,7 @@ func TestRunRelayAutoSpawnAndTakeover(t *testing.T) {
 	handoffPath := filepath.Join(t.TempDir(), "relay.md")
 	_ = os.WriteFile(handoffPath, []byte("## 做到一半的事\n完成 R-426 CLI\n## 注意事项\n别停 5199\n"), 0o600)
 
+	t.Setenv(relay.AgyLSSpawnEnv, "1") // 这里测 LS 兜底路径（R-626）
 	origFactory := relayDriverFactory
 	relayDriverFactory = relay.ForTool
 	defer func() { relayDriverFactory = origFactory }()
@@ -314,6 +315,7 @@ func TestRunRelayDoingPropagationAndTakeoverOutput(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "csrf-r469")
 	t.Setenv("ANTIGRAVITY_PROJECT_ID", "proj-r469")
 
+	t.Setenv(relay.AgyLSSpawnEnv, "1") // 这里测 LS 兜底路径（R-626）
 	origFactory := relayDriverFactory
 	relayDriverFactory = relay.ForTool
 	defer func() { relayDriverFactory = origFactory }()

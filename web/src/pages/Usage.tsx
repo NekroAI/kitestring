@@ -33,6 +33,7 @@ import { cx } from '../lib/util'
 import { Badge, Button, Card, Empty, ErrorState, Segmented, Skeleton, Tip } from '../ui/base'
 import { ModelPricingDrawer, TokenMixStrip, ToolMark, UsageDetailDrawer, displayUsageRole } from '../app/UsageDrawers'
 import { useOpenSession, useParamPage } from '../app/nav'
+import { UsageQuotaSection } from '../app/UsageQuota'
 
 type ChartMetric = 'cost' | 'total' | 'fresh' | 'reqs'
 type WasteMode = 'cold' | 'fat'
@@ -1117,6 +1118,9 @@ export default function UsagePage() {
           </Button>
         </div>
       </header>
+
+      {/* R-626：各 Harness 实时上报的剩余额度，不受下方筛选影响；没有上报时不显示 */}
+      <UsageQuotaSection />
 
       {/* 全局筛选栏 */}
       <div className="flex flex-wrap items-center gap-2">

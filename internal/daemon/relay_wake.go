@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -168,6 +169,11 @@ func (d *Daemon) handleWakeSession(q protocol.WakeSession) protocol.WakeResult {
 	}
 
 	drv := relay.ForTool(tool)
+	if ad, ok := drv.(*relay.AgyDriver); ok {
+		ad.Logf = func(format string, args ...any) {
+			d.log.Info(fmt.Sprintf(format, args...), "session", key, "auth", q.AuthCode)
+		}
+	}
 	if !drv.SupportsWakeIdle() {
 		return finish(false, "对方空闲未挂 ks wait，送不到", nil)
 	}

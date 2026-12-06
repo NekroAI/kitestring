@@ -104,6 +104,7 @@ type Daemon struct {
 	agyDeferred    map[string]*agyDeferredSession
 	agyMCP         map[string][]*agyPendingMCP
 	wakeSession    func(ctx context.Context, q protocol.WakeSession) protocol.WakeResult // 测试注入：覆盖空闲会话唤醒执行（R-470）
+	fetchAgyQuota  func(ctx context.Context) (*protocol.AgyQuota, error)                // 测试注入：读取 Antigravity 额度（R-626）
 	wakeFlights    map[string]*wakeFlight                                                // 会话键 → 进行中/运行中的唤醒并发去重（R-470）
 	wakeWaiters    map[string][]chan struct{}                                            // 会话键 → 等待真实新轮次 hook 信号的通道（R-470）
 }
@@ -291,6 +292,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	d.usage.reset()
 	d.shells.reset()
 	go d.watchAccel(cctx)
+	go d.watchAgyQuota(cctx)
 
 	readErr := make(chan error, 1)
 	acked := make(chan struct{}, 1)

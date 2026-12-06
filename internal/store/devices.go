@@ -26,6 +26,7 @@ type Device struct {
 	RouteConfig   *protocol.DeviceRouteConfig `json:"route_config,omitempty" doc:"单设备线路设置（R-554）：自定义主地址与加速地址覆盖"`
 	RouteStatus   *protocol.DeviceRouteStatus `json:"route_status,omitempty" doc:"设备上报的主地址当前值与未切换原因（R-554）"`
 	SupportsRoute bool                        `json:"supports_route" doc:"设备版本是否支持单设备线路设置（R-554）"`
+	AgyQuota      *protocol.AgyQuota          `json:"agy_quota,omitempty" doc:"设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略"`
 	CreatedAt     time.Time                   `json:"created_at"`
 }
 

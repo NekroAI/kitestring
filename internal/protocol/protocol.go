@@ -226,6 +226,7 @@ const (
 	MsgWakeResult  = "wake_result"  // daemon → hub：唤醒空闲会话结果（R-470）
 	MsgAccel       = "accel"        // daemon → hub：设备加速地址链路状态变化（R-554）
 	MsgRoute       = "route"        // daemon → hub：设备主地址与切换状态变化（R-554）
+	MsgAgyQuota    = "agy_quota"    // daemon → hub：本机 agy usage --json 读到的 Antigravity 剩余额度（R-626，覆盖式）
 )
 
 // 单设备加速地址配置模式（R-554）。
@@ -304,6 +305,7 @@ type Envelope struct {
 	WakeResult  *WakeResult       `json:"wake_result,omitempty"`
 	Accel       *DeviceAccel       `json:"accel,omitempty"` // 设备加速地址链路状态（R-554）
 	Route       *DeviceRouteStatus `json:"route,omitempty"` // 设备主地址当前值与未切换原因（R-554）
+	AgyQuota    *AgyQuota          `json:"agy_quota,omitempty"` // 本机 Antigravity 剩余额度（R-626）
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`
@@ -514,6 +516,26 @@ type DeviceAccel struct {
 	State     string     `json:"state" enum:"on,down,off,unknown"`
 	RetryAt   *time.Time `json:"retry_at,omitempty"`
 	LastError string     `json:"last_error,omitempty"`
+}
+
+// AgyQuota 是设备上 agy usage --json 读到的 Antigravity 账号剩余额度（R-626）。
+// 只存比例与重置时间，不存账号信息。
+type AgyQuota struct {
+	Groups    []AgyQuotaGroup `json:"groups"`
+	CheckedAt time.Time       `json:"checked_at" doc:"设备读取额度的时间"`
+}
+
+// AgyQuotaGroup 是一组共享额度的模型（如 Gemini Models、Claude and GPT models）。
+type AgyQuotaGroup struct {
+	Name    string           `json:"name"`
+	Buckets []AgyQuotaBucket `json:"buckets"`
+}
+
+// AgyQuotaBucket 是一个额度窗口：window 为 5h 或 weekly，remaining 为 0~1 的剩余比例。
+type AgyQuotaBucket struct {
+	Window    string     `json:"window" doc:"额度窗口：5h / weekly"`
+	Remaining float64    `json:"remaining" doc:"剩余比例 0~1"`
+	ResetAt   *time.Time `json:"reset_at,omitempty" doc:"额度完全恢复的时间；未开始计时（未使用过）时省略"`
 }
 
 // Hello 是 daemon 连接后上报的设备信息。

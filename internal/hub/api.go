@@ -722,6 +722,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				out.Body.Sessions = list
 			}
 			out.Body.Devices, err = h.store.ListDevices(ctx)
+			h.fillAgyQuota(out.Body.Devices)
 			return out, err
 		})
 	huma.Register(api, huma.Operation{OperationID: "get-session", Method: http.MethodGet, Path: "/api/sessions/{key}", Tags: tag("sessions")},
@@ -772,6 +773,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			out := &devicesOut{}
 			var err error
 			out.Body.Devices, err = h.store.ListDevices(ctx)
+			h.fillAgyQuota(out.Body.Devices)
 			return out, err
 		})
 	huma.Register(api, huma.Operation{OperationID: "create-device", Method: http.MethodPost, Path: "/api/devices", Tags: tag("devices"), Summary: "新增设备并返回一次性显示的 token"},

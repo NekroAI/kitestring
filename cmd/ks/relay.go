@@ -9,10 +9,12 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/client"
+	"github.com/NekroAI/kitestring/internal/daemon"
 	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/relay"
 )
@@ -51,6 +53,24 @@ type relayContextSyncResp struct {
 	Used  int    `json:"used"`
 	Max   int    `json:"max"`
 	Model string `json:"model"`
+}
+
+// relayLogf 把换班驱动的降级与检查记录追加到 <KS_HOME>/logs/relay.log（R-626），同时打印到标准错误。
+func relayLogf(dir string) func(string, ...any) {
+	return func(format string, args ...any) {
+		line := fmt.Sprintf(format, args...)
+		fmt.Fprintf(os.Stderr, "[Kitestring] %s\n", line)
+		if dir == "" {
+			return
+		}
+		_ = os.MkdirAll(dir, 0o700)
+		f, err := os.OpenFile(filepath.Join(dir, "relay.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		fmt.Fprintf(f, "%s %s\n", time.Now().Format(time.RFC3339), line)
+	}
 }
 
 // relayDriverFactory 可在单测中替换为 mock 驱动。
@@ -278,6 +298,10 @@ func runRelay(args []string) error {
 	}
 
 	drv := relayDriverFactory(tool)
+	if ad, ok := drv.(*relay.AgyDriver); ok {
+		ad.LogDir = filepath.Join(daemon.Home(), "logs")
+		ad.Logf = relayLogf(ad.LogDir)
+	}
 	spawnCtx, spawnCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer spawnCancel()
 	cwd := strings.TrimSpace(created.Handoff.Cwd)
@@ -299,13 +323,19 @@ func runRelay(args []string) error {
 		RelaySeq:    created.Handoff.RelaySeq,
 	})
 	if spawnErr == nil && res.Supported && res.ConversationID != "" {
-		reportRelaySpawn(code, "auto", res.ConversationID, res.Title, res.Tool)
+		mode := "auto"
+		if res.Headless {
+			mode = "headless"
+		}
+		reportRelaySpawn(code, mode, res.ConversationID, res.Title, res.Tool)
 		shortID := res.ConversationID
 		if len(shortID) > 8 {
 			shortID = shortID[:8]
 		}
 		fmt.Printf("[Kitestring] 已创建定向交接单 %s 并自动拉起接班新会话「%s」（ID: %s，短 ID: %s）。\n", code, res.Title, res.ConversationID, shortID)
-		if res.Tool == protocol.ToolAgy {
+		if res.Tool == protocol.ToolAgy && res.Headless {
+			fmt.Printf("新会话在后台运行，正在执行 %s；请保持当前会话在线挂起 ks wait，收到接棒退场通知后再结束本轮。\n要在终端里接手新会话，先在工作台结束会话，再用 agy -r %s 打开（运行期间直接打开会和后台进程互相覆盖记录）。\n", created.TakeoverCmd, res.ConversationID)
+		} else if res.Tool == protocol.ToolAgy {
 			fmt.Printf("新会话正在当前 agy 进程后台执行 %s；请保持当前会话在线挂起 ks wait，收到接棒退场通知后再结束本轮（切勿关闭终端窗口，用户后续可用 /resume %s 切换查看）。\n", created.TakeoverCmd, shortID)
 		} else {
 			fmt.Printf("请保持当前会话在线挂起 ks wait，收到接棒退场通知后再结束本轮。\n")

@@ -958,6 +958,21 @@ export const zh = {
   },
   // 用量统计页（R-422、R-423）：多设备与各 Harness 的 Token 消耗、自动同步价格折算、8 维归因与缓存未命中诊断
   usage: {
+    // R-626：用量页顶部「订阅额度」，各工具上报的剩余额度（实时，不受下方筛选影响）
+    quota: {
+      title: '订阅额度',
+      sub: '各工具上报的剩余额度，不受下方筛选影响',
+      harness: { agy: 'Antigravity' } as Record<string, string>,
+      window: { '5h': '5 小时额度', weekly: '每周额度' } as Record<string, string>,
+      remaining: '剩余',
+      resetAt: (when: string) => `${when} 恢复`,
+      notStarted: '未开始计时',
+      warn5h: '5 小时额度即将用完',
+      checked: (when: string) => `更新于 ${when}`,
+      tightestGroup: (name: string) => `最紧：${name}`,
+      showGroups: (n: number) => `模型组 ${n}`,
+      hideGroups: '收起模型组',
+    },
     title: '用量',
     scope: '统计范围：已接入纸鸢的会话与子任务',
     pricingBtn: '模型定价',
@@ -1213,8 +1228,11 @@ export const zh = {
       } as Record<string, string>,
       mode: {
         auto: '自动拉起',
+        headless: '自动拉起',
         manual: '手动接力',
       } as Record<string, string>,
+      // R-626：Antigravity 新会话在独立后台进程里运行
+      headlessHint: (id: string) => `新会话在后台运行。要在终端里接手，先在工作台结束会话，再用 agy -r ${id} 打开。运行期间直接打开，两边的记录会互相覆盖。`,
       reason: {
         context_warn: '达到预警线',
         context_advise: '达到建议线',
@@ -2027,6 +2045,7 @@ export const zh = {
       shownOf: (shown: number, total: number) => `仅显示最近 ${shown} 条（共 ${total} 条）`,
       allReqs: '需求页',
     },
+    // R-626：工作台顶栏的 Antigravity 剩余额度（数据来自设备上的 agy usage）
     noRun: '暂无运行中的会话',
     noRunSub: (when: string) => (when ? `最近活动 ${when}` : '指派需求后，会话会显示在这里'),
     noRunHint: '指派需求后，会话会显示在这里。待命的会话收到需求后自动开始处理。',

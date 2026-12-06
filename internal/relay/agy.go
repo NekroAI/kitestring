@@ -38,6 +38,15 @@ type AgyDriver struct {
 	AgyBin          string
 	WakeConfirmWait time.Duration
 	StartWake       func(ctx context.Context, bin string, args []string, cwd string) error
+
+	// R-626 headless 换班与唤醒前检查（测试可替换）。
+	// Logf 记录降级与检查结果；LogDir 为换班新会话输出记录的目录（默认系统临时目录）。
+	Logf          func(format string, args ...any)
+	LogDir        string
+	SpawnInitWait time.Duration
+	RunAgy        func(ctx context.Context, bin string, args ...string) ([]byte, error)
+	StartHeadless func(ctx context.Context, bin string, args []string, cwd, handoff string) (string, error)
+	BusyCheck     func(ctx context.Context, bin, cid string) (bool, error)
 }
 
 type agyConversation struct {
@@ -243,8 +252,39 @@ func promptCoversDoing(prompt, doingBrief string, reqs []string) bool {
 	return true
 }
 
-// Spawn 调用 Antigravity ConversationService/CreateConversation 自动拉起接班新会话。
+// Spawn 自动拉起接班新会话（R-626）：默认用官方 headless（agy -p）新建会话；
+// 兜底开关 KS_AGY_LS_SPAWN=1、agy 版本过低或 headless 启动失败时退回原路径（LS 内部接口 CreateConversation）并记日志。
 func (d *AgyDriver) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
+	if lsSpawnForced(d.env(AgyLSSpawnEnv)) {
+		d.logf("换班：%s 已开启，走 LS 内部接口（兜底路径）", AgyLSSpawnEnv)
+		return d.spawnViaLS(ctx, req)
+	}
+	bin, err := d.resolveAgyBin()
+	if err != nil {
+		d.logf("换班：%v，退回 LS 内部接口", err)
+		return d.spawnViaLS(ctx, req)
+	}
+	ver, verr := d.AgyVersion(ctx, bin)
+	if verr != nil {
+		d.logf("换班：读取 agy 版本失败（%v），退回 LS 内部接口", verr)
+		return d.spawnViaLS(ctx, req)
+	}
+	if !AgyVersionAtLeast(ver, agyHeadlessMinVersion) {
+		d.logf("换班：agy %s 低于 headless 换班所需的 %s，退回 LS 内部接口", ver, agyHeadlessMinVersion)
+		return d.spawnViaLS(ctx, req)
+	}
+	res, herr := d.spawnHeadless(ctx, bin, req)
+	if herr == nil {
+		d.logf("换班：agy %s headless 新建会话 %s", ver, res.ConversationID)
+		return res, nil
+	}
+	d.logf("换班：agy headless 新建会话失败（%v），退回 LS 内部接口", herr)
+	return d.spawnViaLS(ctx, req)
+}
+
+// spawnViaLS 调用 Antigravity ConversationService/CreateConversation 自动拉起接班新会话。
+// R-626 起只作兜底：KS_AGY_LS_SPAWN=1、agy 版本过低或 headless 失败时才走。TODO(R-626)：验证一个版本后删除。
+func (d *AgyDriver) spawnViaLS(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
 	addr, csrf, projectID, envID := d.resolveConfig()
 	if addr == "" || csrf == "" {
 		return SpawnResult{
@@ -513,6 +553,19 @@ func (d *AgyDriver) Wake(ctx context.Context, req WakeRequest) (WakeResult, erro
 	bin, err := d.resolveAgyBin()
 	if err != nil {
 		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: err.Error()}, err
+	}
+	// R-626：目标会话若正被别的 agy 进程（终端 agy -r 或 headless）打开，两边各写各的、后写覆盖，会静默丢轮次。
+	// 唤醒前先查；被占用或查不到都不唤醒，并记日志。
+	if busy, berr := d.conversationBusy(ctx, bin, cid); berr != nil || busy {
+		var detail string
+		if berr != nil {
+			detail = "查不到对方会话是否已在终端打开，为避免记录互相覆盖，未自动唤醒"
+			d.logf("唤醒：%s 未唤醒，%v", cid, berr)
+		} else {
+			detail = "对方会话已在终端打开，为避免记录互相覆盖，未自动唤醒"
+			d.logf("唤醒：%s 正被 agy 进程占用，未唤醒", cid)
+		}
+		return WakeResult{Supported: true, Started: false, Tool: protocol.ToolAgy, Detail: detail}, fmt.Errorf("%s", detail)
 	}
 	args := []string{
 		"--conversation=" + cid,

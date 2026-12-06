@@ -213,6 +213,13 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 			}
 			h.broker.publish("devices")
 		}
+	case protocol.MsgAgyQuota:
+		if e.AgyQuota != nil {
+			h.mu.Lock()
+			h.agyQuota[c.dev.ID] = e.AgyQuota
+			h.mu.Unlock()
+			h.broker.publish("devices")
+		}
 	case protocol.MsgRoute:
 		if e.Route != nil {
 			if err := h.store.SetDeviceRouteStatus(ctx, c.dev.ID, e.Route); err != nil {
@@ -342,4 +349,15 @@ func (h *Hub) scheduleLostLocked(dev store.Device) {
 			h.sendNotify("", notify.Message{Event: notify.EventDeviceLost, Title: pushDeviceLostTitle(dev.Name), Body: pushDeviceLostBody, Group: "kitestring"}, projPath("", ""))
 		}
 	})
+}
+
+// fillAgyQuota 把各设备最近上报的 Antigravity 剩余额度填进设备列表（R-626）。
+func (h *Hub) fillAgyQuota(devs []store.Device) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range devs {
+		if q := h.agyQuota[devs[i].ID]; q != nil {
+			devs[i].AgyQuota = q
+		}
+	}
 }

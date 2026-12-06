@@ -2195,6 +2195,76 @@
         ],
         "type": "object"
       },
+      "AgyQuota": {
+        "additionalProperties": false,
+        "properties": {
+          "checked_at": {
+            "description": "设备读取额度的时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AgyQuotaGroup"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "groups",
+          "checked_at"
+        ],
+        "type": "object"
+      },
+      "AgyQuotaBucket": {
+        "additionalProperties": false,
+        "properties": {
+          "remaining": {
+            "description": "剩余比例 0~1",
+            "format": "double",
+            "type": "number"
+          },
+          "reset_at": {
+            "description": "额度完全恢复的时间；未开始计时（未使用过）时省略",
+            "format": "date-time",
+            "type": "string"
+          },
+          "window": {
+            "description": "额度窗口：5h / weekly",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "remaining"
+        ],
+        "type": "object"
+      },
+      "AgyQuotaGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/AgyQuotaBucket"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "buckets"
+        ],
+        "type": "object"
+      },
       "AnswersInBody": {
         "additionalProperties": false,
         "properties": {
@@ -6011,7 +6081,7 @@
             "type": "string"
           },
           "spawn_mode": {
-            "description": "拉起方式：auto 自动拉起 / manual 手动接力",
+            "description": "拉起方式：auto 自动拉起 / headless 自动拉起且在后台进程运行（R-626）/ manual 手动接力",
             "type": "string"
           },
           "status": {
@@ -7403,6 +7473,10 @@
           "accel": {
             "$ref": "#/components/schemas/DeviceAccel",
             "description": "设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略"
+          },
+          "agy_quota": {
+            "$ref": "#/components/schemas/AgyQuota",
+            "description": "设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略"
           },
           "created_at": {
             "format": "date-time",
@@ -15086,7 +15160,7 @@
         "additionalProperties": false,
         "properties": {
           "spawn_mode": {
-            "description": "auto | manual",
+            "description": "auto | headless | manual",
             "type": "string"
           },
           "to_conv_id": {

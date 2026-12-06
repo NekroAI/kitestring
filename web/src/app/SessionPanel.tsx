@@ -408,6 +408,9 @@ function SessionRelayBanner({ s, relays }: { s: Session; relays: CommsRelay[] })
           )}
         </div>
       )}
+      {isOut && !isDirective && active.spawn_mode === 'headless' && active.to_conv_id && (
+        <p className="text-[12px] leading-5 text-fg-2">{t.comms.relay.headlessHint(active.to_conv_id)}</p>
+      )}
       {isOut && !isDirective && (active.resume_cmd || active.resume_full_cmd) && (
         <RelayResumeGuide resumeCmd={active.resume_cmd} resumeFullCmd={active.resume_full_cmd} keepWindowTip={active.keep_window_tip} compact />
       )}
@@ -504,6 +507,9 @@ function SessionInfo({ s, hs, relays, open, onClose, now }: { s: Session; hs: Ha
                     {r.auth_reason && <span>{R.reasonPrefix(r.auth_reason)}</span>}
                     {r.defer_reason && <span className="text-wait">{`${R.deferReason}：${r.defer_reason}`}</span>}
                   </div>
+                )}
+                {isOut && !isDirective && r.spawn_mode === 'headless' && r.to_conv_id && (
+                  <p className="text-[12px] leading-5 text-fg-2">{t.comms.relay.headlessHint(r.to_conv_id)}</p>
                 )}
                 {isOut && !isDirective && (r.resume_cmd || r.resume_full_cmd) && (
                   <RelayResumeGuide resumeCmd={r.resume_cmd} resumeFullCmd={r.resume_full_cmd} keepWindowTip={r.keep_window_tip} />

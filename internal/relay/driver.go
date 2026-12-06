@@ -28,6 +28,8 @@ type SpawnResult struct {
 	Title          string
 	Tool           string
 	DegradedReason string
+	// Headless 为 true 表示新会话在独立的 agy -p 后台进程里运行（R-626），不在发起会话的 agy 进程里。
+	Headless bool
 }
 
 // WakeRequest 描述向空闲会话投递唤醒提示词所需的参数（R-470）。

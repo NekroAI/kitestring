@@ -1,0 +1,75 @@
+package hub
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/store"
+)
+
+// R-626：设备上报 Antigravity 剩余额度，Hub 只存内存，设备列表与会话列表都带上；没上报的设备省略。
+func TestDeviceAgyQuotaReport(t *testing.T) {
+	e := newShareEnv(t)
+	withQ, err := e.h.store.CreateDevice(e.ctx, "mac-agy", HashToken("tok-agy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.h.store.CreateDevice(e.ctx, "mac-plain", HashToken("tok-plain")); err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Date(2026, 12, 6, 9, 4, 29, 0, time.UTC)
+	c := &deviceConn{dev: withQ, out: make(chan protocol.Envelope, 8)}
+	e.h.handleDeviceMsg(e.ctx, c, protocol.Envelope{Type: protocol.MsgAgyQuota, AgyQuota: &protocol.AgyQuota{
+		CheckedAt: time.Now().UTC(),
+		Groups: []protocol.AgyQuotaGroup{{Name: "Gemini Models", Buckets: []protocol.AgyQuotaBucket{
+			{Window: "5h", Remaining: 0.12, ResetAt: &reset},
+			{Window: "weekly", Remaining: 0.99},
+		}}},
+	}})
+
+	var out struct {
+		Devices []store.Device `json:"devices"`
+	}
+	e.do(e.owner, "GET", "/api/devices", nil, &out, 200)
+	got := map[string]store.Device{}
+	for _, d := range out.Devices {
+		got[d.Name] = d
+	}
+	q := got["mac-agy"].AgyQuota
+	if q == nil || len(q.Groups) != 1 || q.Groups[0].Buckets[0].Remaining != 0.12 || q.Groups[0].Buckets[0].ResetAt == nil {
+		t.Fatalf("mac-agy 应带额度：%+v", q)
+	}
+	if got["mac-plain"].AgyQuota != nil {
+		t.Fatalf("未上报的设备应省略额度：%+v", got["mac-plain"].AgyQuota)
+	}
+
+	var sess struct {
+		Devices []store.Device `json:"devices"`
+	}
+	e.do(e.owner, "GET", "/api/sessions", nil, &sess, 200)
+	found := false
+	for _, d := range sess.Devices {
+		if d.Name == "mac-agy" && d.AgyQuota != nil {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("会话列表里的设备也应带额度")
+	}
+}
+
+// R-626：headless 拉起时，旧会话的退场通知不再让用户「勿关窗口 / 本窗口 /resume」，改写接手办法。
+func TestRelayExitNoteHeadless(t *testing.T) {
+	hd := store.RelayHandoff{Code: "H-9", FromTool: "agy", FromSession: "agy:old", ToTitle: "开发 · 接班 #1", SpawnMode: store.RelaySpawnHeadless}
+	sess := store.Session{Key: "agy:abcdef12-0000"}
+	note := relayOldSessionExitNote(hd, sess, "abcdef12-0000", "abcdef12")
+	if strings.Contains(note, "/resume") || strings.Contains(note, "请勿关闭") || !strings.Contains(note, "先在工作台结束会话") || !strings.Contains(note, "agy -r abcdef12-0000") {
+		t.Fatalf("unexpected headless exit note:\n%s", note)
+	}
+	hd.SpawnMode = store.RelaySpawnAuto
+	if note := relayOldSessionExitNote(hd, sess, "abcdef12-0000", "abcdef12"); !strings.Contains(note, "/resume abcdef12") {
+		t.Fatalf("LS 路径仍应给 /resume 指引：\n%s", note)
+	}
+}

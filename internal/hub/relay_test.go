@@ -326,6 +326,16 @@ func TestRelayEndToEndHubFlow(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(string(body), "/resume e5f6a7b8") {
 		t.Fatalf("expected 200 old session detail with relay & /resume cmd, got %d: %s", code, body)
 	}
+
+	// 8. R-626：headless 拉起的新会话在独立后台进程里，不给 /resume 切换指引
+	code, body = callAgent(http.MethodPost, "/api/agent/relay/H-1/spawned", map[string]any{"spawn_mode": "headless"})
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 spawned headless, got %d: %s", code, body)
+	}
+	code, body = callWeb(http.MethodGet, "/api/comms/relays/H-1", nil)
+	if code != http.StatusOK || strings.Contains(string(body), "/resume") || !strings.Contains(string(body), `"spawn_mode":"headless"`) {
+		t.Fatalf("headless relay must not carry /resume guide, got %d: %s", code, body)
+	}
 }
 
 func TestRelayExpiryAndCircuitBreaker(t *testing.T) {

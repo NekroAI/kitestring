@@ -23,6 +23,8 @@ const (
 
 	RelaySpawnAuto   = "auto"
 	RelaySpawnManual = "manual"
+	// RelaySpawnHeadless：agy 新会话在独立的 agy -p 后台进程里运行（R-626）。
+	RelaySpawnHeadless = "headless"
 
 	RelayAuthConfirmPending = "confirm_pending"
 	RelayAuthActive         = "active"

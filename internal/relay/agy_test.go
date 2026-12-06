@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,6 +35,8 @@ func TestAgyDriverSpawnSuccess(t *testing.T) {
 	drv := &AgyDriver{
 		Getenv: func(k string) string {
 			switch k {
+			case AgyLSSpawnEnv:
+				return "1"
 			case "ANTIGRAVITY_LS_ADDRESS":
 				return addr
 			case "ANTIGRAVITY_CSRF_TOKEN":
@@ -100,6 +103,8 @@ func TestAgyDriverSpawnFallbackProjectFromGetConversationAndRenameTitle(t *testi
 	drv := &AgyDriver{
 		Getenv: func(k string) string {
 			switch k {
+			case AgyLSSpawnEnv:
+				return "1"
 			case "ANTIGRAVITY_LS_ADDRESS":
 				return addr
 			case "ANTIGRAVITY_CSRF_TOKEN":
@@ -163,6 +168,7 @@ func TestAgyDriverSpawnRenameFailureDegradesGracefully(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	t.Setenv(AgyLSSpawnEnv, "1")
 	drv := &AgyDriver{
 		LSAddress: strings.TrimPrefix(srv.URL, "http://"),
 		CSRFToken: "csrf-ok",
@@ -185,8 +191,17 @@ func TestAgyDriverSpawnRenameFailureDegradesGracefully(t *testing.T) {
 }
 
 func TestAgyDriverGracefulDegradationWithoutLS(t *testing.T) {
-	drv := &AgyDriver{Getenv: func(string) string { return "" }}
+	// agy 不可用（版本读不到）时退回原路径；原路径也没有 LS 环境时降级为手动接力。
+	var logs []string
+	drv := &AgyDriver{
+		Getenv: func(string) string { return "" },
+		AgyBin: filepath.Join(t.TempDir(), "no-such-agy"),
+		Logf:   func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) },
+	}
 	res, err := drv.Spawn(context.Background(), SpawnRequest{HandoffCode: "H-2"})
+	if len(logs) == 0 || !strings.Contains(logs[0], "退回 LS 内部接口") {
+		t.Fatalf("expected fallback log, got %v", logs)
+	}
 	if err != nil {
 		t.Fatalf("missing LS env should degrade gracefully without error, got: %v", err)
 	}
@@ -225,6 +240,7 @@ func TestAgyDriverSpawnPromptDoingBranches(t *testing.T) {
 		}))
 		defer srv.Close()
 
+		t.Setenv(AgyLSSpawnEnv, "1")
 		drv := &AgyDriver{
 			LSAddress: strings.TrimPrefix(srv.URL, "http://"),
 			CSRFToken: "csrf-r469",
@@ -339,7 +355,8 @@ func TestAgyDriverWakeAndFallback(t *testing.T) {
 	var gotBin, gotCwd string
 	var gotArgs []string
 	drv := &AgyDriver{
-		AgyBin: "/fake/bin/agy",
+		AgyBin:    "/fake/bin/agy",
+		BusyCheck: idleBusyCheck,
 		StartWake: func(_ context.Context, bin string, args []string, cwd string) error {
 			gotBin, gotArgs, gotCwd = bin, append([]string(nil), args...), cwd
 			return nil
@@ -374,7 +391,8 @@ func TestAgyDriverWakeAndFallback(t *testing.T) {
 
 	// 回调报错时透传失败
 	failDrv := &AgyDriver{
-		AgyBin: "/fake/bin/agy",
+		AgyBin:    "/fake/bin/agy",
+		BusyCheck: idleBusyCheck,
 		StartWake: func(_ context.Context, _ string, _ []string, _ string) error {
 			return errors.New("boom")
 		},
@@ -393,7 +411,7 @@ func TestAgyDriverWakeAndFallback(t *testing.T) {
 	if err := os.WriteFile(streamOKScript, []byte("#!/bin/sh\necho '{\"event\":\"turn_start\",\"conversation_id\":\"cid-stream\"}'\nsleep 0.4\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	realStreamOK := &AgyDriver{AgyBin: streamOKScript, WakeConfirmWait: 2 * time.Second}
+	realStreamOK := &AgyDriver{AgyBin: streamOKScript, BusyCheck: idleBusyCheck, WakeConfirmWait: 2 * time.Second}
 	start := time.Now()
 	rOK, err := realStreamOK.Wake(context.Background(), WakeRequest{ConversationID: "cid-stream", Cwd: dir, Prompt: "wake ok"})
 	if err != nil || !rOK.Started || rOK.Done == nil {
@@ -414,7 +432,7 @@ func TestAgyDriverWakeAndFallback(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 		confirmed <- struct{}{}
 	}()
-	realHook := &AgyDriver{AgyBin: hookScript, WakeConfirmWait: 2 * time.Second}
+	realHook := &AgyDriver{AgyBin: hookScript, BusyCheck: idleBusyCheck, WakeConfirmWait: 2 * time.Second}
 	rHook, err := realHook.Wake(context.Background(), WakeRequest{ConversationID: "cid-hook", Cwd: dir, Prompt: "wake hook", Confirmed: confirmed})
 	if err != nil || !rHook.Started || rHook.Done == nil {
 		t.Fatalf("expected hook-confirmed wake ok, got res=%+v err=%v", rHook, err)
@@ -426,7 +444,7 @@ func TestAgyDriverWakeAndFallback(t *testing.T) {
 	if err := os.WriteFile(slowBadScript, []byte("#!/bin/sh\nsleep 0.45\necho 'error: conversation \"cid-bad\" not found' >&2\necho '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"conversation not found\"}}'\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	realBad := &AgyDriver{AgyBin: slowBadScript, WakeConfirmWait: 2 * time.Second}
+	realBad := &AgyDriver{AgyBin: slowBadScript, BusyCheck: idleBusyCheck, WakeConfirmWait: 2 * time.Second}
 	rBad, err := realBad.Wake(context.Background(), WakeRequest{ConversationID: "cid-bad", Cwd: dir, Prompt: "wake bad"})
 	if err == nil || rBad.Started || !strings.Contains(rBad.Detail, "conversation not found") {
 		t.Fatalf("expected slow-exit failure with error detail, got res=%+v err=%v", rBad, err)
@@ -437,9 +455,11 @@ func TestAgyDriverWakeAndFallback(t *testing.T) {
 	if err := os.WriteFile(hungScript, []byte("#!/bin/sh\nsleep 10\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	realHung := &AgyDriver{AgyBin: hungScript, WakeConfirmWait: 200 * time.Millisecond}
+	realHung := &AgyDriver{AgyBin: hungScript, BusyCheck: idleBusyCheck, WakeConfirmWait: 200 * time.Millisecond}
 	rHung, err := realHung.Wake(context.Background(), WakeRequest{ConversationID: "cid-hung", Cwd: dir, Prompt: "wake hung"})
 	if err == nil || rHung.Started || !strings.Contains(rHung.Detail, "超时") {
 		t.Fatalf("expected hung wake without real signal to fail on timeout, got res=%+v err=%v", rHung, err)
 	}
 }
+
+func idleBusyCheck(context.Context, string, string) (bool, error) { return false, nil }

@@ -663,6 +663,11 @@ export function CommsRelayDrawer({
                   )}
                 </div>
               </div>
+              {r.spawn_mode === 'headless' && r.to_conv_id && (
+                <p className="text-[12px] leading-5 text-fg-2" data-relay-headless-hint>
+                  {R.headlessHint(r.to_conv_id)}
+                </p>
+              )}
 
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line/70 pt-3 text-[12.5px]">
                 {r.context_tokens > 0 && (

@@ -5089,6 +5089,32 @@ export interface components {
             /** @enum {string} */
             status: "active" | "pending" | "expired" | "revoked";
         };
+        AgyQuota: {
+            /**
+             * Format: date-time
+             * @description 设备读取额度的时间
+             */
+            checked_at: string;
+            groups: components["schemas"]["AgyQuotaGroup"][] | null;
+        };
+        AgyQuotaBucket: {
+            /**
+             * Format: double
+             * @description 剩余比例 0~1
+             */
+            remaining: number;
+            /**
+             * Format: date-time
+             * @description 额度完全恢复的时间；未开始计时（未使用过）时省略
+             */
+            reset_at?: string;
+            /** @description 额度窗口：5h / weekly */
+            window: string;
+        };
+        AgyQuotaGroup: {
+            buckets: components["schemas"]["AgyQuotaBucket"][] | null;
+            name: string;
+        };
         AnswersInBody: {
             answers: components["schemas"]["Item1"][] | null;
         };
@@ -6536,7 +6562,7 @@ export interface components {
             resume_cmd?: string;
             /** @description Antigravity 另开窗口恢复命令：agy -r <完整ID> */
             resume_full_cmd?: string;
-            /** @description 拉起方式：auto 自动拉起 / manual 手动接力 */
+            /** @description 拉起方式：auto 自动拉起 / headless 自动拉起且在后台进程运行（R-626）/ manual 手动接力 */
             spawn_mode?: string;
             /**
              * @description 交班或指令状态
@@ -6999,6 +7025,8 @@ export interface components {
         Device: {
             /** @description 设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略 */
             accel?: components["schemas"]["DeviceAccel"];
+            /** @description 设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略 */
+            agy_quota?: components["schemas"]["AgyQuota"];
             /** Format: date-time */
             created_at: string;
             hostname: string;
@@ -9721,7 +9749,7 @@ export interface components {
             to_tool?: string;
         };
         RelaySpawnedInBody: {
-            /** @description auto | manual */
+            /** @description auto | headless | manual */
             spawn_mode?: string;
             to_conv_id?: string;
             to_title?: string;
