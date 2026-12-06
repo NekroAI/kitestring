@@ -34,7 +34,7 @@ func (r *ToolProbeRunner) run(ctx context.Context, bin string, args ...string) (
 	if r != nil && r.Run != nil {
 		return r.Run(ctx, bin, args...)
 	}
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, args...)
 	cmd.Env = agyChildEnv(os.Environ())

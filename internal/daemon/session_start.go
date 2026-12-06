@@ -12,7 +12,10 @@ import (
 	"github.com/NekroAI/kitestring/internal/relay"
 )
 
-const startSessionTimeout = 40 * time.Second
+const (
+	startSessionTimeout  = 60 * time.Second
+	startSessionInitWait = 35 * time.Second
+)
 
 // SetStartSessionHandler 供测试覆盖本机开启新会话执行逻辑（R-627）。
 func (d *Daemon) SetStartSessionHandler(fn func(ctx context.Context, q protocol.StartSessionReq) protocol.StartSessionResult) {
@@ -94,6 +97,7 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 		Tag:      q.ReqID,
 		ReadOnly: q.ReadOnly,
 		LogDir:   logDir,
+		InitWait: startSessionInitWait,
 		Logf: func(format string, args ...any) {
 			d.log.Info(fmt.Sprintf(format, args...), "req_id", q.ReqID, "tool", tool)
 		},

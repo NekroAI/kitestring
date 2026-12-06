@@ -18,8 +18,8 @@ import (
 const (
 	defaultStartOnlineWait = 60 * time.Second
 	maxStartOnlineWait     = 180 * time.Second
-	startRPCWait           = 45 * time.Second
-	probeRPCWait           = 15 * time.Second
+	startRPCWait           = 65 * time.Second
+	probeRPCWait           = 35 * time.Second
 	concurrencyApproveMins = 30
 	agyQuotaMinFraction    = 0.10
 )
