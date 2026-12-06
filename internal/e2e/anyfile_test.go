@@ -109,6 +109,8 @@ func TestFileUploadLimit(t *testing.T) {
 	}
 	delete(cur, "notify_events")
 	delete(cur, "summary_api_key_set")
+	delete(cur, "hub_listen_addr") // 只读（R-635）
+	delete(cur, "hub_platform")
 	cur["upload_file_mb"] = 1
 	e.call("PUT", "/api/settings", cur, &cur)
 	if cur["upload_file_mb"] != float64(1) {
@@ -126,6 +128,8 @@ func TestFileUploadLimit(t *testing.T) {
 	cur["upload_image_mb"], cur["upload_video_mb"] = 1, 1
 	delete(cur, "notify_events")
 	delete(cur, "summary_api_key_set")
+	delete(cur, "hub_listen_addr") // 只读（R-635）
+	delete(cur, "hub_platform")
 	e.call("PUT", "/api/settings", cur, &cur)
 	if code, body := e.post(t, "huge.zip", append(big, make([]byte, 2<<20)...)); code != http.StatusRequestEntityTooLarge || !strings.Contains(body, "文件太大") {
 		t.Fatalf("超大请求应被拒绝并给中文提示：%d %s", code, body)

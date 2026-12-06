@@ -267,6 +267,8 @@ func TestAssetPush(t *testing.T) {
 	cur["upload_glb_mb"] = 1
 	delete(cur, "notify_events")
 	delete(cur, "summary_api_key_set")
+	delete(cur, "hub_listen_addr") // 只读（R-635）
+	delete(cur, "hub_platform")
 	e.call("PUT", "/api/settings", cur, &cur)
 	os.WriteFile(glb, append([]byte("glTF"), make([]byte, 2<<20)...), 0o600)
 	if _, err := pushAssets(t, dir, key, "S1"); err == nil || !strings.Contains(err.Error(), "GLB 模型不能超过 1 MB") {

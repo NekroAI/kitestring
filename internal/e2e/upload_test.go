@@ -44,6 +44,8 @@ func TestUploadLimits(t *testing.T) {
 	cur["upload_video_mb"] = 1
 	delete(cur, "notify_events")
 	delete(cur, "summary_api_key_set")
+	delete(cur, "hub_listen_addr") // 只读（R-635）
+	delete(cur, "hub_platform")
 	e.call("PUT", "/api/settings", cur, &cur)
 	if cur["upload_video_mb"] != float64(1) {
 		t.Fatalf("录屏上限没保存：%v", cur["upload_video_mb"])
