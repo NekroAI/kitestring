@@ -1740,8 +1740,12 @@ func (h *Hub) registerAgent(api huma.API) {
 		func(ctx context.Context, in *struct {
 			SessionKey string   `query:"session_key"`
 			All        bool     `query:"all" doc:"为真时列出所有项目，否则只列会话所在项目"`
-			Status     []string `query:"status"`
+			Status     []string `query:"status" doc:"按状态过滤：draft / ready / in_progress / blocked / review / done / shelved（可重复或逗号分隔）"`
 		}) (*reqsOut, error) {
+			statuses, err := parseReqStatuses(in.Status)
+			if err != nil {
+				return nil, huma.Error400BadRequest(err.Error())
+			}
 			project := ""
 			if !in.All && in.SessionKey != "" {
 				if x, err := h.store.GetSession(ctx, in.SessionKey); err == nil {
@@ -1749,8 +1753,7 @@ func (h *Hub) registerAgent(api huma.API) {
 				}
 			}
 			out := &reqsOut{}
-			var err error
-			out.Body.Requirements, err = h.store.ListRequirements(ctx, project, in.Status)
+			out.Body.Requirements, err = h.store.ListRequirements(ctx, project, statuses)
 			out.Body.Statuses = store.ReqStatuses
 			return out, err
 		})
@@ -2337,6 +2340,30 @@ func (h *Hub) registerAgent(api huma.API) {
 			}
 			return out, apiErr(err)
 		})
+}
+
+func parseReqStatuses(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, item := range raw {
+		for _, part := range strings.Split(strings.ReplaceAll(item, "，", ","), ",") {
+			st := strings.TrimSpace(part)
+			if st == "" {
+				continue
+			}
+			if !store.ValidReqStatus(st) {
+				return nil, fmt.Errorf("不支持的需求状态 %q（可选：%s）", st, strings.Join(store.ReqStatuses, " / "))
+			}
+			if !seen[st] {
+				seen[st] = true
+				out = append(out, st)
+			}
+		}
+	}
+	return out, nil
 }
 
 func parseDecisionStatuses(raw []string) ([]string, error) {

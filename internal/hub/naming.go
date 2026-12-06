@@ -30,6 +30,36 @@ const (
 
 // cleanName 校验并整理自报的名字：去掉首尾空白，不换行、不含冒号（冒号是会话键的写法）、不和身份同名，20 字以内。
 func cleanName(name string) (string, error) {
+	return cleanNameWithSuggestion(name, "")
+}
+
+// suggestRoleConflictBase 为与身份重名的名字构造一个可用的建议名（R-637）：优先拼工具名（如 pm-claude），
+// 无工具名时拼序号（如 pm-1），并保证不超 NameMax 且不再命中身份别称。
+func suggestRoleConflictBase(name, tool string) string {
+	suffix := "-1"
+	if t := strings.TrimSpace(tool); t != "" && !strings.ContainsAny(t, ":：") {
+		suffix = "-" + t
+	}
+	makeCandidate := func(suf string) string {
+		sr := []rune(suf)
+		maxPrefix := NameMax - len(sr)
+		if maxPrefix < 1 {
+			return "session-1"
+		}
+		nr := []rune(name)
+		if len(nr) > maxPrefix {
+			nr = nr[:maxPrefix]
+		}
+		return string(nr) + suf
+	}
+	cand := makeCandidate(suffix)
+	if _, ok := roles.Resolve(cand); ok {
+		cand = makeCandidate("-1")
+	}
+	return cand
+}
+
+func cleanNameWithSuggestion(name, suggestion string) (string, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	switch {
 	case name == "":
@@ -40,9 +70,49 @@ func cleanName(name string) (string, error) {
 		return "", huma.Error400BadRequest("名字不能含冒号：冒号是会话键（tool:id）的写法")
 	}
 	if _, ok := roles.Resolve(name); ok {
-		return "", huma.Error400BadRequest("名字「" + name + "」和身份重名，--to 会按身份理解；换一个名字")
+		sug := strings.TrimSpace(suggestion)
+		if sug == "" {
+			sug = suggestRoleConflictBase(name, "")
+		}
+		return "", huma.Error400BadRequest("名字「" + name + "」和身份重名，--to 会按身份理解；可改用「" + sug + "」")
 	}
 	return name, nil
+}
+
+// cleanNameFor 按目标会话所在项目与工具校验名字；与身份重名时给出在当前项目下立即可用的建议名（R-637）。
+func (h *Hub) cleanNameFor(ctx context.Context, key, rawName string) (string, error) {
+	name := strings.Join(strings.Fields(rawName), " ")
+	if name == "" || utf8.RuneCountInString(name) > NameMax || strings.ContainsAny(name, ":：") {
+		return cleanName(name)
+	}
+	if _, ok := roles.Resolve(name); !ok {
+		return name, nil
+	}
+	tool, projectID := "", ""
+	if i := strings.IndexByte(key, ':'); i > 0 {
+		tool = key[:i]
+	}
+	if x, err := h.store.GetSession(ctx, key); err == nil {
+		if x.Tool != "" {
+			tool = x.Tool
+		}
+		projectID = x.ProjectID
+	}
+	base := suggestRoleConflictBase(name, tool)
+	sug := h.uniqueName(ctx, projectID, key, base)
+	if utf8.RuneCountInString(sug) > NameMax {
+		// 加 -2/-3 后若超出 NameMax，缩短前缀重新去重，确保建议名一定能直接通过校验。
+		extra := utf8.RuneCountInString(sug) - NameMax
+		nr := []rune(name)
+		if len(nr) > extra+1 {
+			base = suggestRoleConflictBase(string(nr[:len(nr)-extra]), tool)
+			sug = h.uniqueName(ctx, projectID, key, base)
+		}
+		if utf8.RuneCountInString(sug) > NameMax {
+			sug = h.uniqueName(ctx, projectID, key, suggestRoleConflictBase(name, ""))
+		}
+	}
+	return cleanNameWithSuggestion(name, sug)
 }
 
 // cleanNote 校验并整理说明：一行，40 字以内；可以为空（清除说明）。
@@ -132,7 +202,7 @@ func (h *Hub) setName(ctx context.Context, key string, name, note *string) (stri
 	}
 	suffixed := false
 	if name != nil {
-		n, err := cleanName(*name)
+		n, err := h.cleanNameFor(ctx, key, *name)
 		if err != nil {
 			return "", false, err
 		}

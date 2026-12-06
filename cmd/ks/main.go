@@ -47,7 +47,7 @@ const usage = `纸鸢 Kitestring —— 多设备、多 agent 的个人驾驶舱
 agent 调用：
   hook <claude|codex|agy> <event>   由 agent 的 hook 调用
   mcp                    stdio MCP server
-  req list|get|create|status|evidence ...   需求操作（与 MCP 同能力；evidence void <证据 id> --reason 作废交错的证据）
+  req list|get|create|status|evidence ...   需求操作（list 默认一行一条，支持 --status / --all / --json；evidence void <证据 id> --reason 作废交错的证据）
   proto check <目录|.html|.zip> [--entry 入口] [--max-mb 20]
                                  交可交互原型之前自检（R-197）：找入口、查大小和文件数、列出引用的外部地址；
                                  原型用 req evidence / decision raise 的 --prototype（决策选项用 --option-prototype）交
@@ -92,7 +92,7 @@ agent 调用：
   away status            用户是否暂时离开：离开多久、主助理处理几件、推送几条
   away report [A-x]      离开报告（默认最近一次）：代答了什么、放行、交付、等待用户处理的、用户在各设备上处理了什么
   away escalate <D-x> --reason 理由   Aide 把不确定、要用户尽快看的待答复决策推给用户
-  plan create|get|submit ...   计划：拆阶段（等用户批准）、查看进度、交阶段小结（只写跨需求的效果和遗留问题）
+  plan list|create|update|get|submit ...   计划：列表（--status / --all / --json）、拆阶段（等用户批准）、查看进度、交阶段小结（只写跨需求的效果和遗留问题）
   decision raise ...     提出决策（同话题多个待拍板事项优先用 --points 打包一次提出）
   decision get <D-x> [--json]   查看本项目单条决策详情与完整答复正文（R-431）
   decision list [--status ...] [--req R-x] [--limit 20] [--json]   列出本项目的决策（按编号倒序，R-431）

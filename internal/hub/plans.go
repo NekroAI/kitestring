@@ -661,8 +661,71 @@ func (h *Hub) registerPlans(api huma.API) {
 		})
 }
 
+func parsePlanStatuses(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, item := range raw {
+		for _, part := range strings.Split(strings.ReplaceAll(item, "，", ","), ",") {
+			st := strings.TrimSpace(part)
+			if st == "" {
+				continue
+			}
+			switch st {
+			case store.PlanDraft, store.PlanActive, store.PlanDone, store.PlanShelved:
+			default:
+				return nil, fmt.Errorf("不支持的计划状态 %q（可选：draft / active / done / shelved）", st)
+			}
+			if !seen[st] {
+				seen[st] = true
+				out = append(out, st)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (h *Hub) registerAgentPlans(api huma.API) {
 	tag := []string{"agent"}
+	huma.Register(api, huma.Operation{OperationID: "agent-list-plans", Method: http.MethodGet, Path: "/api/agent/plans", Tags: tag, Summary: "列出计划（默认当前会话所在项目，支持全部项目与按状态筛选，R-637）"},
+		func(ctx context.Context, in *struct {
+			SessionKey string   `query:"session_key"`
+			All        bool     `query:"all" doc:"为真时列出所有项目，否则只列会话所在项目"`
+			Status     []string `query:"status" doc:"按状态过滤：draft / active / done / shelved（可重复或逗号分隔）"`
+		}) (*plansOut, error) {
+			statuses, err := parsePlanStatuses(in.Status)
+			if err != nil {
+				return nil, huma.Error400BadRequest(err.Error())
+			}
+			project := ""
+			if !in.All && in.SessionKey != "" {
+				if x, err := h.store.GetSession(ctx, in.SessionKey); err == nil {
+					project = x.ProjectID
+				}
+			}
+			list, err := h.store.ListPlans(ctx, project)
+			if err != nil {
+				return nil, err
+			}
+			if len(statuses) > 0 {
+				allow := map[string]bool{}
+				for _, st := range statuses {
+					allow[st] = true
+				}
+				filtered := make([]store.Plan, 0, len(list))
+				for _, p := range list {
+					if allow[p.Status] {
+						filtered = append(filtered, p)
+					}
+				}
+				list = filtered
+			}
+			out := &plansOut{}
+			out.Body.Plans = list
+			return out, nil
+		})
 	huma.Register(api, huma.Operation{OperationID: "agent-create-plan", Method: http.MethodPost, Path: "/api/agent/plans", Tags: tag, Summary: "Agent 把大目标拆成计划，等用户批准后开始处理"},
 		func(ctx context.Context, in *struct {
 			Body struct {

@@ -59,8 +59,8 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
 		Name:    "req",
 		Aliases: []string{"需求", "requirement", "commit", "提交"},
 		Title:   "需求全生命周期、留言、订阅与提交关联",
-		Text: `需求操作（MCP：req_list/req_get/req_create/session_link_req/req_edit/req_update_status/req_request_status/req_comment/req_watch/req_watching/commit_link）：
-- 查与建：开始前 req_list 看已有需求；req_get 默认给要点与最新 3 条会话留言（完整 JSON 含全部留言与元数据传 full=true）；用户新需求/反馈用 req_create 记成 draft（标题不写 R-编号前缀；kind="design" 标设计类；由决策触发填 from_decision="D-x"；跨项目记需求填 project）。
+		Text: `需求操作（MCP：req_list/req_get/req_create/session_link_req/req_edit/req_update_status/req_request_status/req_comment/req_watch/req_watching/commit_link，CLI：ks req list|get|create|edit|status|request|evidence|comment|watch|assign|review）：
+- 查与建：开始前 req_list / ks req list 看已有需求（CLI 默认一行一条，支持 --status ready,in_progress 筛选、--all 查全部项目，需全量 JSON 加 --json）；req_get 默认给要点与最新 3 条会话留言（完整 JSON 含全部留言与元数据传 full=true）；用户新需求/反馈用 req_create 记成 draft（标题不写 R-编号前缀；kind="design" 标设计类；由决策触发填 from_decision="D-x"；跨项目记需求填 project）。
 - 关联与状态流转：
   · 动手前 session_link_req：ready 自动转 in_progress；draft 仅主调度/主助理在项目开放行时记放行并转 in_progress，否则仍是 draft；
   · req_update_status：可选 draft/ready/in_progress/blocked/review/shelved，done 仅用户验收可设；
@@ -116,10 +116,11 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
 		Name:    "plan",
 		Aliases: []string{"计划", "stage", "阶段"},
 		Title:   "多阶段计划创建、修订与阶段小结",
-		Text: `计划（MCP：plan_create/plan_update/plan_get/stage_submit，CLI：ks plan create|get|submit）：
+		Text: `计划（MCP：plan_create/plan_update/plan_get/stage_submit，CLI：ks plan list|create|update|get|submit）：
+- plan list（CLI：ks plan list [--status draft,active,done,shelved] [--all] [--json]）：按行查看当前项目的计划编号、状态、标题与当前阶段（加 --json 输出全量）。
 - plan_create：较大目标拆成有顺序的 stages（每阶段内需求可并行；已有需求填 ref，新需求填 title/detail/acceptance/priority/kind，与同项目未关闭需求同名时自动关联已有需求）；提交后进用户「待批准」，批准后解锁第 1 阶段并指派给你。
 - plan_update：计划被用户退回（附意见）时，在原计划 P-x 上修改并重交，不要另建新计划；stages 整体重排，未出现的需求移出计划。
-- plan_get：查看各阶段状态（locked/active/review/passed）、需求进度与阶段小结。
+- plan_get：查看单个计划的各阶段状态（locked/active/review/passed）、需求进度与阶段小结。
 - stage_submit：当前阶段需求全部待验收后提交阶段小结（summary + 可选 blocks 如 metrics/flow）；只写跨需求的整体效果、遗留问题和要用户做的事，不要重复各条需求的验收证据；通过后下一阶段自动解锁指派。`,
 	},
 	{

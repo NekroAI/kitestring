@@ -15,6 +15,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/blocks"
 	"github.com/NekroAI/kitestring/internal/client"
 	"github.com/NekroAI/kitestring/internal/daemon"
+	"github.com/NekroAI/kitestring/internal/mcpserver"
 	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/writing"
 )
@@ -111,7 +112,7 @@ func resolveBodyText(fs *flag.FlagSet, bodyFlag string, posArgs []string) (text 
 
 // reqFlags 是 ks req 各子命令认的选项（--session 除外）。
 var reqFlags = map[string][]string{
-	"list":     {"all"},
+	"list":     {"all", "status", "json"},
 	"get":      {},
 	"create":   {"title", "detail", "acceptance", "status", "from-decision", "priority", "image", "project"},
 	"edit":     {"title", "detail", "acceptance", "priority", "type", "approval", "user-said", "reason", "from-decision"},
@@ -128,7 +129,7 @@ var reqFlags = map[string][]string{
 }
 
 var reqUsage = map[string]string{
-	"list":     "ks req list [--all] [--session tool:id]",
+	"list":     "ks req list [--status draft,ready,in_progress,blocked,review,done,shelved] [--all] [--json] [--session tool:id]",
 	"get":      "ks req get <R-编号> [--session tool:id]",
 	"create":   "ks req create --title <标题> [--detail ...] [--acceptance ...] [--priority P0-P3] [--project <项目>] [--image <图>]",
 	"edit":     "ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason <理由>] [--user-said <用户原话> | --approval D-x]",
@@ -407,7 +408,8 @@ func runReq(args []string) error {
 	title := fs.String("title", "", "create / edit：标题")
 	detail := fs.String("detail", "", "create / edit：细节")
 	acceptance := fs.String("acceptance", "", "create / edit：验收标准")
-	status := fs.String("status", "", "create：初始状态")
+	var statuses stringList
+	fs.Var(&statuses, "status", "list：按状态筛选（draft/ready/in_progress/blocked/review/done/shelved，可逗号分隔或重复）；create：初始状态")
 	fromDec := fs.String("from-decision", "", "create：产生这条需求的决策编号（D-x）；edit：这次修改依据的决策（D-x），时间线上连在那条决策下面")
 	priority := fs.String("priority", "", "create / edit：优先级 P0-P3")
 	project := fs.String("project", "", "create：记进哪个项目（项目名、git remote 或项目 ID，R-358）；不写记进会话所在项目；找不到或有重名时报错并列出可选项目，不会记进当前项目")
@@ -436,7 +438,7 @@ func runReq(args []string) error {
 	var protos stringList
 	fs.Var(&protos, "prototype", protoFlagHelp)
 	actionOnly := fs.Bool("action-only", false, "watch：只收要动手的提醒（验收标准被改、评审不通过、关联决策被作答、被退回或受阻）")
-	watchJSON := fs.Bool("json", false, "watch / unwatch / watching：输出原始 JSON")
+	asJSON := fs.Bool("json", false, "list / watch / unwatch / watching：输出原始 JSON")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
@@ -453,6 +455,9 @@ func runReq(args []string) error {
 	}
 	switch sub {
 	case "list":
+		if fs.NArg() > 0 {
+			return fmt.Errorf("ks req list 不接受位置参数 %q（按状态筛选请用 --status，如 --status ready,in_progress）", strings.Join(fs.Args(), " "))
+		}
 		q := url.Values{}
 		if key != "" {
 			q.Set("session_key", key)
@@ -460,7 +465,28 @@ func runReq(args []string) error {
 		if *all {
 			q.Set("all", "true")
 		}
-		return agentCall("GET", "/agent/requirements?"+q.Encode(), nil)
+		for _, item := range statuses {
+			for _, part := range strings.Split(strings.ReplaceAll(item, "，", ","), ",") {
+				if st := strings.TrimSpace(part); st != "" {
+					q.Add("status", st)
+				}
+			}
+		}
+		if *asJSON {
+			return agentCall("GET", "/agent/requirements?"+q.Encode(), nil)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var raw any
+		if err := client.New(20*time.Second).Do(ctx, "GET", "/agent/requirements?"+q.Encode(), nil, &raw); err != nil {
+			return err
+		}
+		out, err := mcpserver.FormatReqList(raw, *all)
+		if err != nil {
+			return err
+		}
+		fmt.Println(out)
+		return nil
 	case "get":
 		if fs.NArg() < 1 {
 			return fmt.Errorf("用法：ks req get <R-编号>")
@@ -481,7 +507,11 @@ func runReq(args []string) error {
 		if *title == "" {
 			return fmt.Errorf("用法：ks req create --title <标题> [--detail ...] [--acceptance ...] [--project <项目名或 git remote>]")
 		}
-		body := map[string]any{"title": *title, "detail": *detail, "acceptance": *acceptance, "status": *status, "priority": *priority, "from_decision": *fromDec, "project": *project, "session_key": key}
+		statusVal := ""
+		if len(statuses) > 0 {
+			statusVal = statuses[len(statuses)-1]
+		}
+		body := map[string]any{"title": *title, "detail": *detail, "acceptance": *acceptance, "status": statusVal, "priority": *priority, "from_decision": *fromDec, "project": *project, "session_key": key}
 		if err := attachFiles(body, images); err != nil {
 			return err
 		}
@@ -654,10 +684,10 @@ func runReq(args []string) error {
 			return fmt.Errorf("认不出当前会话：请在 Claude Code / Codex 的对话里运行，或用 --session tool:id 指定")
 		}
 		if sub == "watching" {
-			return printText("/agent/watching?"+url.Values{"session_key": {sender}}.Encode(), *watchJSON)
+			return printText("/agent/watching?"+url.Values{"session_key": {sender}}.Encode(), *asJSON)
 		}
 		body := watchBody(sender, sub == "unwatch", *actionOnly, claimed)
-		return printMessage("POST", "/agent/requirements/"+url.PathEscape(fs.Arg(0))+"/watch", body, *watchJSON)
+		return printMessage("POST", "/agent/requirements/"+url.PathEscape(fs.Arg(0))+"/watch", body, *asJSON)
 	case "link":
 		if fs.NArg() < 1 || key == "" {
 			return fmt.Errorf("用法：ks req link <R-编号> [--session tool:id]")
@@ -1169,11 +1199,12 @@ func humanDuration(d time.Duration) string {
 // runPlan：计划操作。create 从 JSON 文件读计划结构（与 MCP plan_create 相同：title、goal、stages[{title, requirements[{ref | title, detail, acceptance, priority, kind}]}]）。
 func runPlan(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("用法：ks plan create --file plan.json | update <P-编号> --file plan.json | get <P-编号> | submit <P-编号> <阶段序号> <小结>")
+		return fmt.Errorf("用法：ks plan list [--status draft,active,done,shelved] [--all] [--json] | create --file plan.json | update <P-编号> --file plan.json | get <P-编号> | submit <P-编号> <阶段序号> <小结>")
 	}
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("plan "+sub, flag.ContinueOnError)
 	planUsage := map[string]string{
+		"list":   "ks plan list [--status draft,active,done,shelved] [--all] [--json] [--session tool:id]",
 		"create": "ks plan create --file <plan.json|-> [--session tool:id]",
 		"update": "ks plan update <P-编号> --file <plan.json|-> [--session tool:id]",
 		"get":    "ks plan get <P-编号> [--session tool:id]",
@@ -1182,16 +1213,20 @@ func runPlan(args []string) error {
 	if u, ok := planUsage[sub]; ok {
 		setFlagUsage(fs, u)
 	} else {
-		setFlagUsage(fs, "ks plan create|update|get|submit ...")
+		setFlagUsage(fs, "ks plan list|create|update|get|submit ...")
 	}
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
+	all := fs.Bool("all", false, "list：列出所有项目")
+	var statuses stringList
+	fs.Var(&statuses, "status", "list：按状态筛选（draft/active/done/shelved，可逗号分隔或重复）")
+	asJSON := fs.Bool("json", false, "list：输出原始 JSON")
 	file := fs.String("file", "", "create：计划结构 JSON 文件，- 表示从标准输入读")
 	blocksArg := fs.String("blocks", "", "submit：表达块，JSON 数组或 JSON 文件路径")
 	bodyFlag := fs.String("body", "", "submit：阶段小结正文，与位置参数等价（R-476）")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
-	planFlags := map[string][]string{"create": {"file"}, "update": {"file"}, "get": {}, "submit": {"blocks", "body"}}
+	planFlags := map[string][]string{"list": {"all", "status", "json"}, "create": {"file"}, "update": {"file"}, "get": {}, "submit": {"blocks", "body"}}
 	if allowed, known := planFlags[sub]; known {
 		if err := onlyFlags(fs, "ks plan "+sub, allowed...); err != nil {
 			return err
@@ -1199,6 +1234,39 @@ func runPlan(args []string) error {
 	}
 	key := cliSession(*session)
 	switch sub {
+	case "list":
+		if fs.NArg() > 0 {
+			return fmt.Errorf("ks plan list 不接受位置参数 %q（按状态筛选请用 --status，如 --status draft,active）", strings.Join(fs.Args(), " "))
+		}
+		q := url.Values{}
+		if key != "" {
+			q.Set("session_key", key)
+		}
+		if *all {
+			q.Set("all", "true")
+		}
+		for _, item := range statuses {
+			for _, part := range strings.Split(strings.ReplaceAll(item, "，", ","), ",") {
+				if st := strings.TrimSpace(part); st != "" {
+					q.Add("status", st)
+				}
+			}
+		}
+		if *asJSON {
+			return agentCall("GET", "/agent/plans?"+q.Encode(), nil)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var raw any
+		if err := client.New(20*time.Second).Do(ctx, "GET", "/agent/plans?"+q.Encode(), nil, &raw); err != nil {
+			return err
+		}
+		out, err := mcpserver.FormatPlanList(raw, *all)
+		if err != nil {
+			return err
+		}
+		fmt.Println(out)
+		return nil
 	case "create":
 		if *file == "" {
 			return fmt.Errorf(`用法：ks plan create --file plan.json（{"title":…,"goal":…,"stages":[{"title":…,"requirements":[{"ref":"R-12"},{"title":…}]}]}）`)

@@ -48,7 +48,7 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 			if in.Body.Name != nil || in.Body.Note != nil {
 				// 先校验名字和说明：写错了身份也不改，免得改了一半
 				if in.Body.Name != nil {
-					if _, err := cleanName(*in.Body.Name); err != nil {
+					if _, err := h.cleanNameFor(ctx, in.Body.SessionKey, *in.Body.Name); err != nil {
 						return nil, err
 					}
 				}

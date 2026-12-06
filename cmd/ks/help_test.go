@@ -29,11 +29,11 @@ func TestRunHelpTopicsAndSubpages(t *testing.T) {
 		{[]string{"evidence"}, "evidence_attach"},
 		{[]string{"证据"}, "review_submit"},
 		{[]string{"blocks"}, `"type":"checklist"`},
-		{[]string{"req"}, "req_request_status"},
+		{[]string{"req"}, "ks req list"},
 		{[]string{"relay"}, "ks relay --fresh"},
 		{[]string{"换班"}, "ks relay defer"},
 		{[]string{"team"}, "team_broadcast"},
-		{[]string{"plan"}, "stage_submit"},
+		{[]string{"plan"}, "ks plan list"},
 		{[]string{"away"}, "hard_check"},
 		// 二级子页
 		{[]string{"asset", "compose"}, "display.attach"},

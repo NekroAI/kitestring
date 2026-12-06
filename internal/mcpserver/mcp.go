@@ -910,13 +910,17 @@ func text(s string) *mcp.CallToolResult {
 
 // planView 是计划的精简视图：按行输出，省上下文。
 type planView struct {
-	Notices []string `json:"notices"`
-	Code    string   `json:"code"`
-	Title   string   `json:"title"`
-	Goal    string   `json:"goal"`
-	Status  string   `json:"status"`
-	Paused  bool     `json:"paused"`
-	Stages  []struct {
+	Notices     []string `json:"notices"`
+	Code        string   `json:"code"`
+	ProjectName string   `json:"project_name"`
+	Title       string   `json:"title"`
+	Goal        string   `json:"goal"`
+	Status      string   `json:"status"`
+	CreatedBy   string   `json:"created_by"`
+	Returned    bool     `json:"returned"`
+	Paused      bool     `json:"paused"`
+	Current     int      `json:"current"`
+	Stages      []struct {
 		Seq          int    `json:"seq"`
 		Title        string `json:"title"`
 		Status       string `json:"status"`
@@ -931,6 +935,83 @@ type planView struct {
 
 var planStatusZh = map[string]string{"draft": "待开始 / 待批准", "active": "进行中", "done": "已完成", "shelved": "已搁置"}
 var stageStatusZh = map[string]string{"locked": "未解锁", "active": "进行中", "review": "待阶段验收", "passed": "已通过"}
+
+func (p planView) listStatusLabel() string {
+	if p.Status == "draft" {
+		if p.Returned {
+			return "已退回"
+		}
+		if p.CreatedBy == "agent" {
+			return "待批准"
+		}
+		return "草稿"
+	}
+	if s := planStatusZh[p.Status]; s != "" {
+		return s
+	}
+	return p.Status
+}
+
+func (p planView) currentStageText() string {
+	total := len(p.Stages)
+	if total == 0 {
+		return "无阶段"
+	}
+	if p.Current > 0 {
+		for _, st := range p.Stages {
+			if st.Seq == p.Current {
+				s := fmt.Sprintf("阶段 %d/%d", st.Seq, total)
+				if t := strings.Join(strings.Fields(st.Title), " "); t != "" {
+					s += "「" + t + "」"
+				}
+				if lb := stageStatusZh[st.Status]; lb != "" {
+					s += "（" + lb + "）"
+				}
+				return s
+			}
+		}
+		return fmt.Sprintf("阶段 %d/%d", p.Current, total)
+	}
+	if p.Status == "done" {
+		return fmt.Sprintf("全部 %d 个阶段已通过", total)
+	}
+	return fmt.Sprintf("共 %d 个阶段", total)
+}
+
+func (p planView) listLine(showProject bool) string {
+	title := strings.Join(strings.Fields(p.Title), " ")
+	line := fmt.Sprintf("%s [%s] %s · %s", p.Code, p.listStatusLabel(), title, p.currentStageText())
+	if p.Paused {
+		line += " · 暂停"
+	}
+	if showProject && p.ProjectName != "" {
+		line += " · " + p.ProjectName
+	}
+	return line
+}
+
+// FormatPlanList 将 /agent/plans 的 JSON 响应格式化为 CLI 一行一条列表（R-637）。
+func FormatPlanList(raw any, showProject bool) (string, error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Plans []planView `json:"plans"`
+	}
+	if err := json.Unmarshal(b, &res); err != nil {
+		return "", err
+	}
+	if len(res.Plans) == 0 {
+		return "没有符合条件的计划。", nil
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "共 %d 条（详情用 ks plan get <编号>，完整 JSON 加 --json）：", len(res.Plans))
+	for _, p := range res.Plans {
+		out.WriteString("\n" + p.listLine(showProject))
+	}
+	return out.String(), nil
+}
 
 func (p planView) String() string {
 	var b strings.Builder

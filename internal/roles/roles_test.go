@@ -231,3 +231,33 @@ func TestPublicURLGuidanceR561(t *testing.T) {
 		t.Errorf("ks help hook 缺失 R-561 引导 %q", want)
 	}
 }
+
+// R-637：身份提示词与 ks help req / plan 更新了 ks req list（--status / --json）与 ks plan list 用法。
+func TestCLIUsageGuidanceR637(t *testing.T) {
+	for _, r := range All {
+		p := Prompt(r)
+		for _, want := range []string{"ks req list", "--status", "--json", "ks plan list"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s 提示词缺失 R-637 用法 %q", r, want)
+			}
+		}
+	}
+	gReq, ok := FindHelp("req")
+	if !ok {
+		t.Fatal("ks help req 应命中帮助手册")
+	}
+	for _, want := range []string{"ks req list", "--status", "--json"} {
+		if !strings.Contains(gReq.Text, want) {
+			t.Errorf("ks help req 缺失 %q", want)
+		}
+	}
+	gPlan, ok := FindHelp("plan")
+	if !ok {
+		t.Fatal("ks help plan 应命中帮助手册")
+	}
+	for _, want := range []string{"ks plan list", "--status", "--json"} {
+		if !strings.Contains(gPlan.Text, want) {
+			t.Errorf("ks help plan 缺失 %q", want)
+		}
+	}
+}

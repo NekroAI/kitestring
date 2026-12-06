@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -404,6 +405,60 @@ func (l reqListView) String() string {
 		b.WriteString(s + "\n")
 	}
 	return b.String()
+}
+
+// cliLine 是 ks req list 默认的一行摘要（R-637）：编号 [状态] 优先级 标题（可选附加信息）。
+func (r reqView) cliLine(showProject bool) string {
+	parts := []string{r.Code, "[" + zh(r.Status) + "]"}
+	if r.Priority != "" {
+		parts = append(parts, r.Priority)
+	}
+	title := strings.Join(strings.Fields(r.Title), " ")
+	if title != "" {
+		parts = append(parts, title)
+	}
+	var extra []string
+	if r.Kind == "design" {
+		extra = append(extra, "设计")
+	}
+	if r.PlanCode != "" {
+		extra = append(extra, fmt.Sprintf("%s 阶段 %d", r.PlanCode, r.StageSeq))
+	}
+	if r.PendingDecisions > 0 {
+		extra = append(extra, fmt.Sprintf("%d 个待决", r.PendingDecisions))
+	}
+	if r.Status == "blocked" && r.BlockedOn != "" {
+		extra = append(extra, "等待 "+r.BlockedOn)
+	}
+	if showProject && r.ProjectName != "" {
+		extra = append(extra, r.ProjectName)
+	}
+	line := strings.Join(parts, " ")
+	if len(extra) > 0 {
+		line += "（" + strings.Join(extra, " · ") + "）"
+	}
+	return line
+}
+
+// FormatReqList 将 /agent/requirements 的 JSON 响应格式化为 CLI 一行一条列表（R-637）。
+func FormatReqList(raw any, showProject bool) (string, error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return "", err
+	}
+	var l reqListView
+	if err := json.Unmarshal(b, &l); err != nil {
+		return "", err
+	}
+	if len(l.Requirements) == 0 {
+		return "没有符合条件的需求。", nil
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "共 %d 条（详情用 ks req get <编号>，完整 JSON 加 --json）：", len(l.Requirements))
+	for _, r := range l.Requirements {
+		out.WriteString("\n" + r.cliLine(showProject))
+	}
+	return out.String(), nil
 }
 
 func nonEmpty(xs []string) []string {
