@@ -275,9 +275,9 @@ export function dayLabel(iso: string, now = Date.now()): string {
   return d.getFullYear() === n.getFullYear() ? md : `${d.getFullYear()} 年 ${md}`
 }
 
-// sameRun：同一个人 5 分钟内连续发的文字消息并成一组，头像和名字只画一次。
-export function sameRun(a: { member_id?: string; kind: string; created_at: string }, b: { member_id?: string; kind: string; created_at: string }): boolean {
-  return a.kind === 'text' && b.kind === 'text' && !!a.member_id && a.member_id === b.member_id && dayKey(a.created_at) === dayKey(b.created_at) && new Date(b.created_at).getTime() - new Date(a.created_at).getTime() < 5 * 60_000
+// sameRun：同一个人 5 分钟内连续发的文字消息并成一组，头像和名字只画一次；中途换了模型（R-631）另起一组，好让模型标签跟着变。
+export function sameRun(a: { member_id?: string; kind: string; created_at: string; model?: string }, b: { member_id?: string; kind: string; created_at: string; model?: string }): boolean {
+  return (a.model ?? '') === (b.model ?? '') && a.kind === 'text' && b.kind === 'text' && !!a.member_id && a.member_id === b.member_id && dayKey(a.created_at) === dayKey(b.created_at) && new Date(b.created_at).getTime() - new Date(a.created_at).getTime() < 5 * 60_000
 }
 
 // inviteText：邀请文字里的访客链接。填了对外地址时接口直接给 url、text 已是完整文字；没填时 text 里是 {{BASE}}<path> 占位，

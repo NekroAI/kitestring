@@ -397,6 +397,18 @@ type discussPostResult struct {
 	notes []string
 }
 
+// speakModel 是参与者此刻发言所用的模型（R-631）：我方会话取会话当前的模型（中途换了会跟着变），报了模型的访客 AI 取它报的；
+// 人类参与者、分享者和没报模型的 AI 为空。
+func (c *discussCtx) speakModel(m store.DiscussMember) string {
+	if !isAIMember(m) {
+		return ""
+	}
+	if x, ok := c.sessions[m.SessionKey]; ok && x.Model != "" {
+		return x.Model
+	}
+	return m.Model
+}
+
 // postDiscuss 写入一条发言：查长度、找 @、算暂停，再广播送达。
 func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (discussPostResult, error) {
 	var res discussPostResult
@@ -418,7 +430,7 @@ func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (d
 	}
 	in.files = h.withImageDims(in.files)
 	ments := slices.DeleteFunc(c.mentions(text), func(id string) bool { return id == in.from.ID }) // 自己的消息里带自己的 @ 名不算 @ 自己（R-583）
-	msg, err := h.store.AddDiscussMessage(ctx, store.DiscussMessage{DiscussionID: c.d.ID, MemberID: in.from.ID, Kind: store.MsgText, Text: text, Files: in.files, Mentions: ments, Via: in.via})
+	msg, err := h.store.AddDiscussMessage(ctx, store.DiscussMessage{DiscussionID: c.d.ID, MemberID: in.from.ID, Kind: store.MsgText, Text: text, Files: in.files, Mentions: ments, Via: in.via, Model: c.speakModel(in.from)})
 	if err != nil {
 		return res, err
 	}

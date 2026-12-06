@@ -6,6 +6,7 @@ import type { Member, Msg } from '../../api/discuss'
 import { t } from '../../i18n'
 import { aiActivitySummary, aiReadMarks, applyMention, charCount, clock, dayKey, dayLabel, filterMentions, longSummary, MSG_MAX, mentionQuery, offlineMentions, overLimit, sameRun, segments, unreadAfter } from '../../lib/discuss'
 import { fmtSize, isImage } from '../../lib/files'
+import { modelShort } from '../../lib/model'
 import { cx } from '../../lib/util'
 import { Button, Kbd, Tip } from '../../ui/base'
 import { Modal } from '../../ui/overlay'
@@ -160,11 +161,18 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
       {!mine && <Avatar p={p} size={compact ? 30 : 34} className="mt-0.5" />}
       <div className={cx('flex min-w-0 flex-col gap-1', mine ? 'items-end' : 'items-start', compact ? 'max-w-[78%]' : 'max-w-[min(640px,78%)]')}>
         {!mine && (
-          <div className="flex items-baseline gap-1.5 px-1 text-[12.5px]">
-            <span className="font-semibold" style={{ color: c.fg }}>
+          <div className="flex max-w-full items-baseline gap-1.5 px-1 text-[12.5px]">
+            <span className="shrink-0 font-semibold" style={{ color: c.fg }}>
               {nameOf(p) || first.from_name}
             </span>
-            {tag && <span className="rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{tag}</span>}
+            {tag && <span className="shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{tag}</span>}
+            {first.model && (
+              <Tip content={first.model}>
+                <span data-msg-model className="min-w-0 truncate rounded-[4px] border border-line px-1 font-mono text-[11px] leading-[16px] whitespace-nowrap text-fg-3">
+                  {modelShort(first.model)}
+                </span>
+              </Tip>
+            )}
           </div>
         )}
         {items.map((m) => {

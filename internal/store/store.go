@@ -357,6 +357,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"discussion_members", "is_ai", "INTEGER NOT NULL DEFAULT 0"},
 	{"discussion_members", "tool", "TEXT NOT NULL DEFAULT ''"},
 	{"discussion_members", "owner_name", "TEXT NOT NULL DEFAULT ''"},
+	// R-631：讨论消息记下发消息当时所用的模型（会话中途换模型后，旧消息保持原样）
+	{"discussion_messages", "model", "TEXT NOT NULL DEFAULT ''"},
 	// R-592：远程结束会话进程——「收尾后结束」待执行标记、是否同时关闭终端与是否同时结束后台任务
 	{"sessions", "kill_after_stop", "INTEGER NOT NULL DEFAULT 0"},
 	{"sessions", "kill_close_terminal", "INTEGER NOT NULL DEFAULT 0"},

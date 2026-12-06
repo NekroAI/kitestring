@@ -7172,6 +7172,8 @@ export interface components {
             kind: "text" | "system";
             /** @description 发言的参与者；纸鸢记录为空 */
             member_id?: string;
+            /** @description 发言时所用的模型；只记我方会话和报了模型的访客 AI，其他为空 */
+            model?: string;
             /** @description 被 @ 的参与者 ID */
             mentions: string[] | null;
             /** Format: int64 */

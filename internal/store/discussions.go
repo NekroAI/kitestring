@@ -162,6 +162,7 @@ type DiscussMessage struct {
 	Files        []FileRef `json:"files"`
 	Mentions     []string  `json:"mentions" doc:"被 @ 的参与者 ID"`
 	Via          string    `json:"via,omitempty" enum:",web,agent" doc:"web 网页 / agent 接口（会话、外部 AI）"`
+	Model        string    `json:"model,omitempty" doc:"发言时所用的模型；只记我方会话和报了模型的访客 AI，其他为空"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -549,12 +550,12 @@ func (s *Store) UpdateDiscussMember(ctx context.Context, discussionID, id string
 
 // ---------- 消息 ----------
 
-const msgSelect = `SELECT discussion_id, seq, member_id, kind, sys, text, files_json, mentions_json, via, created_at FROM discussion_messages`
+const msgSelect = `SELECT discussion_id, seq, member_id, kind, sys, text, files_json, mentions_json, via, model, created_at FROM discussion_messages`
 
 func scanDiscussMsg(row interface{ Scan(...any) error }) (DiscussMessage, error) {
 	var m DiscussMessage
 	var files, mentions, created string
-	if err := row.Scan(&m.DiscussionID, &m.Seq, &m.MemberID, &m.Kind, &m.Sys, &m.Text, &files, &mentions, &m.Via, &created); err != nil {
+	if err := row.Scan(&m.DiscussionID, &m.Seq, &m.MemberID, &m.Kind, &m.Sys, &m.Text, &files, &mentions, &m.Via, &m.Model, &created); err != nil {
 		return m, err
 	}
 	m.Files = parseFiles(files)
@@ -584,8 +585,8 @@ func (s *Store) AddDiscussMessage(ctx context.Context, m DiscussMessage) (Discus
 			}
 			return err
 		}
-		if _, err := t.ExecContext(ctx, `INSERT INTO discussion_messages(discussion_id, seq, member_id, kind, sys, text, files_json, mentions_json, via, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			m.DiscussionID, m.Seq, m.MemberID, m.Kind, m.Sys, m.Text, filesJSON(m.Files), string(ments), m.Via, ts(n)); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO discussion_messages(discussion_id, seq, member_id, kind, sys, text, files_json, mentions_json, via, model, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			m.DiscussionID, m.Seq, m.MemberID, m.Kind, m.Sys, m.Text, filesJSON(m.Files), string(ments), m.Via, m.Model, ts(n)); err != nil {
 			return err
 		}
 		_, err := t.ExecContext(ctx, `UPDATE discussions SET last_seq = ?, last_message_at = ?, updated_at = ? WHERE id = ?`, m.Seq, ts(n), ts(n), m.DiscussionID)

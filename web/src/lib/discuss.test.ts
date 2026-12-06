@@ -163,6 +163,9 @@ test('日期分隔与连续发言分组', () => {
   assert.equal(sameRun(a, { ...a, created_at: new Date(2026, 11, 4, 9, 4).toISOString() }), true)
   assert.equal(sameRun(a, { ...a, created_at: new Date(2026, 11, 4, 9, 6).toISOString() }), false)
   assert.equal(sameRun(a, { ...a, member_id: 'g' }), false)
+  // 中途换了模型另起一组（R-631）
+  assert.equal(sameRun({ ...a, model: 'claude-opus-5-5' }, { ...a, model: 'claude-opus-5-5' }), true)
+  assert.equal(sameRun({ ...a, model: 'claude-opus-5-5' }, { ...a, model: 'claude-sonnet-5-5' }), false)
 })
 
 test('inviteText：有 url 时原样使用，没填对外地址时用当前地址 + path 替换占位', () => {

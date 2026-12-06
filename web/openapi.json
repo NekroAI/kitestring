@@ -7883,6 +7883,10 @@
               "null"
             ]
           },
+          "model": {
+            "description": "发言时所用的模型；只记我方会话和报了模型的访客 AI，其他为空",
+            "type": "string"
+          },
           "seq": {
             "format": "int64",
             "type": "integer"

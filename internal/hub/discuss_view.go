@@ -160,6 +160,9 @@ func (h *Hub) msgViews(c *discussCtx, msgs []store.DiscussMessage, me string) []
 		v := DiscussMessageView{DiscussMessage: m, External: c.external(m)}
 		if p, ok := c.member(m.MemberID); ok && m.Kind == store.MsgText {
 			v.FromName, v.FromKind, v.FromIsAI, v.FromLabel = c.name(p), p.Kind, p.IsAI, c.label(p)
+			if m.Model == "" {
+				v.Model = c.speakModel(p) // R-631 之前的老消息没记模型，按参与者现在的模型显示
+			}
 		}
 		if m.MemberID != me {
 			for _, id := range m.Mentions {
