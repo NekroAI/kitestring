@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/store"
@@ -119,28 +118,12 @@ func (h *Hub) memberView(c *discussCtx, m store.DiscussMember, owner bool) Discu
 	return v
 }
 
-// resolveMemberParent 决定访客 AI（或专属邀请派生身份）在参与者列表里挂在哪位本人下方（R-589）：
-//   - 专属邀请下加入的 AI（m.ParentID 非空）：直接挂在专属邀请本人下方（访客视图下仅当本人已加入时才返回）；
-//   - 共享链接下加入的 AI 声明了 owner_name：按同名（不区分大小写）挂到未移出的本人（访客或分享者）下方；匹配不到则留空（顶层显示并标「AI」）。
+// resolveMemberParent 决定访客 AI（或专属邀请派生身份）在参与者列表里挂在哪位本人下方（R-589 / R-633）：
+// 只有经本人专属 AI 链接或专属邀请确认归属的 AI（m.ParentID 非空）才挂在本人下方（访客视图下仅当本人已加入时才返回）；
+// 经共用链接加入的 AI 留在顶层标「AI」。
 func resolveMemberParent(c *discussCtx, m store.DiscussMember, owner bool) string {
 	if m.ParentID != "" {
 		if p, ok := c.member(m.ParentID); ok && (owner || (p.Active() && (p.Kind != store.MemberGuest || p.JoinedAt != nil))) {
-			return p.ID
-		}
-		return ""
-	}
-	if !m.IsAI || strings.TrimSpace(m.OwnerName) == "" {
-		return ""
-	}
-	want := strings.TrimSpace(m.OwnerName)
-	for _, p := range c.members {
-		if p.ID == m.ID || !p.Active() || p.IsAI || p.Kind == store.MemberSession {
-			continue
-		}
-		if p.Kind == store.MemberGuest && p.JoinedAt == nil {
-			continue
-		}
-		if strings.EqualFold(c.name(p), want) {
 			return p.ID
 		}
 	}

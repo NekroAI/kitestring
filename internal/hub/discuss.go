@@ -286,29 +286,17 @@ func (c *discussCtx) taken(except string) map[string]bool {
 	return t
 }
 
-// ownerForText 拼出「替某某」写法；英文 / 数字开头时中英文间留空格。
-func ownerForText(owner string) string {
+// ownerAILabel 拼出「某某的 AI」；英文 / 数字结尾时和「的」之间留一个半角空格（R-633）。
+func ownerAILabel(owner string) string {
 	owner = strings.TrimSpace(owner)
 	if owner == "" {
 		return ""
 	}
-	r, _ := utf8.DecodeRuneInString(owner)
-	if r < 0x80 {
-		return "替 " + owner
+	r, _ := utf8.DecodeLastRuneInString(owner)
+	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+		return owner + " 的 AI"
 	}
-	return "替" + owner
-}
-
-// ownerTags 返回访客 AI 归属与来源标签（R-633）：认证关系标「替某某，已认证」，自报标「替某某，自报」。
-func ownerTags(owner string, verified bool) []string {
-	label := ownerForText(owner)
-	if label == "" {
-		return nil
-	}
-	if verified {
-		return []string{label, "已认证"}
-	}
-	return []string{label, "自报"}
+	return owner + "的 AI"
 }
 
 // guestAIOwner 返回访客 AI 替谁工作以及这层关系是否经专属链接认证（R-633）：
@@ -359,15 +347,13 @@ func findAIInviteOwner(c *discussCtx, l store.ShareLink) (store.DiscussMember, b
 }
 
 // tagged 是纯文本里参与者的写法「名字（身份说明，附加信息）」；名字就是身份说明（主调度、没设称呼的分享者）时不重复写。
+// 已确认归属的访客 AI 把身份说明写为「某某的 AI」；未确认归属的保持「AI」（R-633）。
 func (c *discussCtx) tagged(m store.DiscussMember, prefix string, extra ...string) string {
-	owner, verified := c.guestAIOwner(m)
-	if tags := ownerTags(owner, verified); len(tags) > 0 {
-		all := make([]string, 0, len(tags)+len(extra))
-		all = append(all, tags...)
-		all = append(all, extra...)
-		return taggedName(prefix+c.name(m), c.name(m), c.label(m), all...)
+	label := c.label(m)
+	if owner, verified := c.guestAIOwner(m); verified && owner != "" {
+		label = ownerAILabel(owner)
 	}
-	return taggedName(prefix+c.name(m), c.name(m), c.label(m), extra...)
+	return taggedName(prefix+c.name(m), c.name(m), label, extra...)
 }
 
 func taggedName(shown, name, label string, extra ...string) string {

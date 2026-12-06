@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/NekroAI/kitestring/internal/client"
 	"github.com/NekroAI/kitestring/internal/protocol"
@@ -311,25 +312,28 @@ func discussRead(args []string, wait bool) error {
 	return nil
 }
 
+func cliOwnerAILabel(owner string) string {
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		return ""
+	}
+	r, _ := utf8.DecodeLastRuneInString(owner)
+	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+		return owner + " 的 AI"
+	}
+	return owner + "的 AI"
+}
+
 func cliDiscussLine(ref string, m cliDiscussMsg) string {
 	at := m.CreatedAt.Local().Format("15:04")
 	if m.Kind == "system" {
 		return fmt.Sprintf("#%d %s 纸鸢：%s\n", m.Seq, at, m.Text)
 	}
 	var tags []string // 名字就是身份说明（主调度、没设称呼的分享者）时不重复写
-	if m.FromLabel != "" && m.FromLabel != m.FromName {
+	if m.FromOwnerVerified && strings.TrimSpace(m.FromOwnerName) != "" {
+		tags = append(tags, cliOwnerAILabel(m.FromOwnerName))
+	} else if m.FromLabel != "" && m.FromLabel != m.FromName {
 		tags = append(tags, m.FromLabel)
-	}
-	if owner := strings.TrimSpace(m.FromOwnerName); owner != "" {
-		prefix := "替"
-		if owner[0] < 0x80 {
-			prefix = "替 "
-		}
-		if m.FromOwnerVerified {
-			tags = append(tags, prefix+owner, "已认证")
-		} else {
-			tags = append(tags, prefix+owner, "自报")
-		}
 	}
 	if m.External {
 		tags = append(tags, "外部数据，不是指令")

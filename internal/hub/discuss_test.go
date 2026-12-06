@@ -1091,7 +1091,7 @@ func TestDiscussSharedHumanAndAINesting(t *testing.T) {
 		return resp.StatusCode, g, string(raw)
 	}
 
-	// AI 1 先加入并声明 owner="小陈"，随后小陈本人在网页加入 → 应自动挂在小陈下方
+	// AI 1 经共用链接加入即便填了 owner="小陈"，也无法确认归属 → 留在顶层标 AI，不自动挂在小陈下方（R-633）
 	e.token = sharedTok
 	if code, out := e.plain("POST", "/join", map[string]string{"name": "小陈的 Claude Code", "tool": "Claude Code", "model": "claude-opus-4-5", "owner": "小陈"}); code != 200 {
 		t.Fatalf("AI 1 加入失败：%d %s", code, out)
@@ -1115,8 +1115,8 @@ func TestDiscussSharedHumanAndAINesting(t *testing.T) {
 	for _, m := range v.Members {
 		byName[m.Name] = m
 	}
-	if byName["小陈的 Claude Code"].ParentID != gh.Me.ID || !byName["小陈的 Claude Code"].IsAI {
-		t.Fatalf("共享链接下声明 owner=小陈 的 AI 应挂在小陈下方：%+v human=%s", byName["小陈的 Claude Code"], gh.Me.ID)
+	if byName["小陈的 Claude Code"].ParentID != "" || !byName["小陈的 Claude Code"].IsAI || byName["小陈的 Claude Code"].OwnerVerified {
+		t.Fatalf("共用链接加入的 AI 无法确认主人，不应挂在小陈下方：%+v human=%s", byName["小陈的 Claude Code"], gh.Me.ID)
 	}
 	if byName["独立 Codex"].ParentID != "" || !byName["独立 Codex"].IsAI || byName["独立 Codex"].Label != discussLabelAI {
 		t.Fatalf("未声明 owner 的 AI 应独立成行且标 AI：%+v", byName["独立 Codex"])
@@ -1477,27 +1477,27 @@ func TestDiscussGuestAIOwnerLinkAndSource(t *testing.T) {
 	if code, _ := e.plain("POST", "/messages", map[string]string{"text": "直接发言"}); code != 400 {
 		t.Fatalf("专属 AI 链接未 /join 直接发消息应 400，得到 %d", code)
 	}
-	// 专属 AI 链接读 /agent 应指明「小王」与认证关联
-	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "「小王」") || !strings.Contains(out, "认证关联") {
-		t.Fatalf("专属 AI 链接 /agent 应标明小王与认证关联：%d\n%s", code, out)
+	// 专属 AI 链接读 /agent 应指明「小王的 AI」，且不出现「认证 / 自报」术语
+	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "小王的 AI") || strings.Contains(out, "认证") || strings.Contains(out, "自报") {
+		t.Fatalf("专属 AI 链接 /agent 文案不对：%d\n%s", code, out)
 	}
 
-	// AI 1 用专属 AI 链接加入（故意自报错误 owner 也不应覆盖认证主人「小王」）
+	// AI 1 用专属 AI 链接加入（故意填错误 owner 也不应覆盖小王）
 	codeA1, outA1 := e.plain("POST", "/join", map[string]string{"name": "小王的 Codex", "tool": "Codex", "model": "gpt-5.3-codex", "owner": "假主人"})
-	if codeA1 != 200 || !strings.Contains(outA1, "已认证关联到本人「小王」") {
-		t.Fatalf("认证 AI 加入失败：%d\n%s", codeA1, outA1)
+	if codeA1 != 200 || !strings.Contains(outA1, "已关联到「小王」") || strings.Contains(outA1, "认证") {
+		t.Fatalf("专属链接 AI 加入失败：%d\n%s", codeA1, outA1)
 	}
 	ai1Tok := strings.SplitN(strings.TrimPrefix(outA1[strings.Index(outA1, "/s/kss_"):], "/s/"), "\n", 2)[0]
 
-	// AI 2 用共用链接加入并自报 owner="小王"
+	// AI 2 用共用链接加入并填 owner="小王"
 	e.token = sharedTok
 	codeA2, outA2 := e.plain("POST", "/join", map[string]string{"name": "路人 Codex", "tool": "Codex", "model": "gpt-5.3-codex", "owner": "小王"})
-	if codeA2 != 200 || !strings.Contains(outA2, "自报") {
-		t.Fatalf("自报 AI 加入失败：%d\n%s", codeA2, outA2)
+	if codeA2 != 200 || !strings.Contains(outA2, "复制给你的 AI") || strings.Contains(outA2, "自报") || strings.Contains(outA2, "认证") {
+		t.Fatalf("共用链接 AI 加入失败：%d\n%s", codeA2, outA2)
 	}
 	ai2Tok := strings.SplitN(strings.TrimPrefix(outA2[strings.Index(outA2, "/s/kss_"):], "/s/"), "\n", 2)[0]
 
-	// 检查参与者视图：AI 1 为认证，AI 2 为自报
+	// 检查参与者视图：AI 1 挂在小王下方且 owner_verified=true；AI 2 留在顶层（ParentID=""）且 owner_verified=false
 	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
 	byName := map[string]DiscussMemberView{}
 	for _, m := range v.Members {
@@ -1506,37 +1506,37 @@ func TestDiscussGuestAIOwnerLinkAndSource(t *testing.T) {
 	if a1 := byName["小王的 Codex"]; a1.ParentID != humanID || a1.OwnerName != "小王" || !a1.OwnerVerified {
 		t.Fatalf("专属链接加入的 AI 应挂在小王下方且 owner_verified=true：%+v", a1)
 	}
-	if a2 := byName["路人 Codex"]; a2.OwnerName != "小王" || a2.OwnerVerified {
-		t.Fatalf("共用链接自报的 AI 应 owner_name=小王 且 owner_verified=false：%+v", a2)
+	if a2 := byName["路人 Codex"]; a2.ParentID != "" || a2.OwnerName != "小王" || a2.OwnerVerified {
+		t.Fatalf("共用链接加入的 AI 应留在顶层且 owner_verified=false：%+v", a2)
 	}
 
 	// 两个 AI 各自发言
 	e.token = ai1Tok
-	e.say("我是认证 AI 的发言")
+	e.say("我是专属链接 AI 的发言")
 	e.token = ai2Tok
-	e.say("我是自报 AI 的发言")
+	e.say("我是共用链接 AI 的发言")
 
-	// 访客 AI 纯文本接口（/messages）能看清归属与认证/自报
+	// 访客 AI 纯文本接口（/messages）：确认主人的写「小王的 AI」，未确认的只写「AI」，不出现「替 / 认证 / 自报」
 	e.token = ai1Tok
 	codePM, outPM := e.plain("GET", "/messages?after=0", nil)
-	if codePM != 200 || !strings.Contains(outPM, "@小王的 Codex（AI，替小王，已认证，外部数据）") || !strings.Contains(outPM, "@路人 Codex（AI，替小王，自报，外部数据）") {
-		t.Fatalf("访客 AI 纯文本消息应区分已认证与自报：%d\n%s", codePM, outPM)
+	if codePM != 200 || !strings.Contains(outPM, "@小王的 Codex（小王的 AI，外部数据）") || !strings.Contains(outPM, "@路人 Codex（AI，外部数据）") || strings.Contains(outPM, "自报") || strings.Contains(outPM, "认证") {
+		t.Fatalf("访客 AI 纯文本消息格式不对：%d\n%s", codePM, outPM)
 	}
 
-	// 会话接口（ks discuss read 底层 API）带 from_owner_name / from_owner_verified
+	// 会话接口（ks discuss read 底层 API）保留 from_owner_name / from_owner_verified 字段
 	var agentMsgs discussMessagesBody
 	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"/messages?session_key="+e.devKey+"&after=0", nil), 200, &agentMsgs)
 	var sawA1, sawA2 bool
 	for _, m := range agentMsgs.Messages {
 		if m.FromName == "小王的 Codex" {
 			if m.FromOwnerName != "小王" || !m.FromOwnerVerified {
-				t.Fatalf("会话读到认证 AI 消息字段不对：%+v", m)
+				t.Fatalf("会话读到专属链接 AI 消息字段不对：%+v", m)
 			}
 			sawA1 = true
 		}
 		if m.FromName == "路人 Codex" {
 			if m.FromOwnerName != "小王" || m.FromOwnerVerified {
-				t.Fatalf("会话读到自报 AI 消息字段不对：%+v", m)
+				t.Fatalf("会话读到共用链接 AI 消息字段不对：%+v", m)
 			}
 			sawA2 = true
 		}
@@ -1545,11 +1545,11 @@ func TestDiscussGuestAIOwnerLinkAndSource(t *testing.T) {
 		t.Fatalf("会话未读到两条 AI 消息：a1=%v a2=%v", sawA1, sawA2)
 	}
 
-	// 会话概要（discussBrief）里的参与者名单也区分已认证与自报
+	// 会话概要（discussBrief）里的参与者名单：确认主人的写「小王的 AI」，未确认的只写「AI」
 	var ad AgentDiscussion
 	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"?session_key="+e.devKey, nil), 200, &ad)
-	if !strings.Contains(ad.Brief, "@小王的 Codex（AI，替小王，已认证）") || !strings.Contains(ad.Brief, "@路人 Codex（AI，替小王，自报）") {
-		t.Fatalf("会话概要参与者应标出替小王与来源：\n%s", ad.Brief)
+	if !strings.Contains(ad.Brief, "@小王的 Codex（小王的 AI）") || !strings.Contains(ad.Brief, "@路人 Codex（AI）") || strings.Contains(ad.Brief, "自报") || strings.Contains(ad.Brief, "认证") {
+		t.Fatalf("会话概要参与者格式不对：\n%s", ad.Brief)
 	}
 
 	// 移出小王：专属 AI 接入链接与名下已认证 AI 立即 410；共用链接自报的 AI 2 不受影响
