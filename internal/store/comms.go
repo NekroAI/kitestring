@@ -100,7 +100,7 @@ func (s *Store) WaitingTellCounts(ctx context.Context, keys []string) (map[strin
 	return out, err
 }
 
-// DecisionCodes 把决策 ID 换成编号（D-x），查不到的不出现在结果里。
+// DecisionCodes 把决策 / 团队消息 ID 换成编号（团队消息 M-x，其余 D-x），查不到的不出现在结果里。
 func (s *Store) DecisionCodes(ctx context.Context, ids []string) (map[string]string, error) {
 	out := map[string]string{}
 	seen := map[string]bool{}
@@ -113,18 +113,18 @@ func (s *Store) DecisionCodes(ctx context.Context, ids []string) (map[string]str
 	}
 	// 一次查回来，不逐个查（R-382）
 	err := eachChunk(want, func(ph string, args []any) error {
-		rows, err := s.db.QueryContext(ctx, `SELECT id, seq FROM decisions WHERE id IN (`+ph+`)`, args...)
+		rows, err := s.db.QueryContext(ctx, `SELECT id, seq, kind FROM decisions WHERE id IN (`+ph+`)`, args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id string
+			var id, kind string
 			var seq int
-			if err := rows.Scan(&id, &seq); err != nil {
+			if err := rows.Scan(&id, &seq, &kind); err != nil {
 				return err
 			}
-			out[id] = decCode(seq)
+			out[id] = decCodeFor(kind, seq)
 		}
 		return rows.Err()
 	})
@@ -159,8 +159,8 @@ func (s *Store) TellReplies(ctx context.Context, ids []string) ([]Decision, erro
 		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool {
-		si, _ := parseRef(out[i].Code, "D")
-		sj, _ := parseRef(out[j].Code, "D")
+		si, _ := parseDecRef(out[i].Code)
+		sj, _ := parseDecRef(out[j].Code)
 		if si != sj {
 			return si < sj
 		}

@@ -148,7 +148,7 @@ type tellIn struct {
 	Text        string `json:"text" jsonschema:"编号加一句话（≤120 字，先结论；细节先写进 req_comment）"`
 	To          string `json:"to,omitempty" jsonschema:"收件方：pm（默认）/ aide / reviewer / advisor / dev / 会话名 / 会话键（tool:id）；回复时不填"`
 	ToSession   string `json:"to_session,omitempty" jsonschema:"点名收件会话键（多实例时指定）"`
-	ReplyTo     string `json:"reply_to,omitempty" jsonschema:"回复收到的团队消息编号（D-x），自动送回提问方"`
+	ReplyTo     string `json:"reply_to,omitempty" jsonschema:"回复收到的团队消息编号（M-x，也认旧写法 D-x），自动送回提问方"`
 	Requirement string `json:"requirement,omitempty" jsonschema:"相关需求编号（R-x），可选"`
 	FYI         bool   `json:"fyi,omitempty" jsonschema:"true 只告知（不唤醒对方 ks wait）；进展通报、收到 / 开工、部署通知优先填 true"`
 	Project     string `json:"project,omitempty" jsonschema:"跨项目目标项目名或 ID（仅 PM / Aide 可用，to 可填对方身份 / lite / 会话键）；回复时不填"`
@@ -162,12 +162,12 @@ type broadcastIn struct {
 }
 
 type sentIn struct {
-	Ref   string `json:"ref,omitempty" jsonschema:"只看某条消息（D-x）；不填列最近 10 条"`
+	Ref   string `json:"ref,omitempty" jsonschema:"只看某条消息（M-x，也认旧写法 D-x）；不填列最近 10 条"`
 	Limit int    `json:"limit,omitempty" jsonschema:"最多列几条（一次广播算一条），默认 10"`
 }
 
 // tellDesc 是 team_tell（旧名 pm_notify）的说明。
-const tellDesc = "点对点给团队成员发消息（不进用户收件箱，要用户决策用 decision_raise）：to 支持身份（pm 默认 / aide / reviewer / advisor / dev）、会话名或会话键（多实例用 to_session），回复填 reply_to = D-x；无主助理时发给 aide 自动退回主调度。细节先写 req_comment，消息只放编号+一句话（≤120 字）。非紧急通报优先 fyi = true（不唤醒）；仅主调度 / 主助理可填 project 跨项目发。返回送达状态，后续用 team_sent 查。详见 ks help team。"
+const tellDesc = "点对点给团队成员发消息（不进用户收件箱，要用户决策用 decision_raise）：to 支持身份（pm 默认 / aide / reviewer / advisor / dev）、会话名或会话键（多实例用 to_session），回复填 reply_to = M-x；无主助理时发给 aide 自动退回主调度。细节先写 req_comment，消息只放编号+一句话（≤120 字）。非紧急通报优先 fyi = true（不唤醒）；仅主调度 / 主助理可填 project 跨项目发。返回送达状态，后续用 team_sent 查。详见 ks help team。"
 
 func (t *tools) registerTeam(s *mcp.Server) {
 	tell := func(ctx context.Context, req *mcp.CallToolRequest, in tellIn) (*mcp.CallToolResult, any, error) {
@@ -209,7 +209,7 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			}
 			return text(out.Message), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "team_sent", Description: "查你最近发出的团队消息送达状态（已送达 / 待送达及原因 / 无法送达）；ref 填 D-x 查单条。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "team_sent", Description: "查你最近发出的团队消息送达状态（已送达 / 待送达及原因 / 无法送达）；ref 填 M-x 查单条（也认旧写法 D-x）。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in sentIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			if key == "" {

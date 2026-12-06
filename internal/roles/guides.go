@@ -105,7 +105,7 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
 		Aliases: []string{"协作", "广播", "broadcast", "sessions"},
 		Title:   "团队消息、广播两档、唤醒降噪、跨项目与工人池",
 		Text: `团队协作（MCP：team_tell/pm_notify/team_broadcast/team_sent/team_sessions/team/dev_recommend/req_assign/brief_set）：
-- 点对点（team_tell / ks team tell）：to 可填身份（pm/aide/reviewer/advisor/dev）、会话名（team_sessions 里「」中名字）或会话键（tool:id），同身份多个实例用 to_session 点名；回复填 reply_to=D-x 自动回发消息方（子任务提问的回复回所属主调度并注明转给对应 agent_id）；无主助理时发给 aide 的消息退回主调度。
+- 点对点（team_tell / ks team tell）：to 可填身份（pm/aide/reviewer/advisor/dev）、会话名（team_sessions 里「」中名字）或会话键（tool:id），同身份多个实例用 to_session 点名；回复填 reply_to=M-x 自动回发消息方（也认旧写法 D-x；子任务提问的回复回所属主调度并注明转给对应 agent_id）；无主助理时发给 aide 的消息退回主调度。
 - 跨项目（--project / project，R-379）：仅主调度、主助理可填对方项目名/ID（to 支持对方身份、lite 或会话键），其余身份跨项目会被拒。
 - 项目内广播（team_broadcast / ks team broadcast）：roles 按身份逗号过滤（none 表示无身份）；fyi=true「只告知」任何会话可发、不唤醒；非 fyi「要动手」仅主调度、主助理可发。
 - 消息与送达：细节先写 req_comment，团队消息只放编号+一句话（≤120 字）；查在线会话与能否立即送达用 team_sessions，查已发消息送达状态用 team_sent（已送达 / 待送达及原因 / 无法送达）。

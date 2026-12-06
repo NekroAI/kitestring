@@ -28,7 +28,7 @@ const (
 
 // Delivery 是一条团队消息对一个收件人的送达状态。
 type Delivery struct {
-	Code        string     `json:"code,omitempty" doc:"这一行消息的编号（D-x）；广播跳过的离线会话没有"`
+	Code        string     `json:"code,omitempty" doc:"这一行消息的编号（M-x）；广播跳过的离线会话没有"`
 	To          string     `json:"to" doc:"收件会话键"`
 	Title       string     `json:"title,omitempty" doc:"收件会话标题"`
 	Role        string     `json:"role,omitempty" doc:"收件会话的身份；空为无身份"`
@@ -153,7 +153,7 @@ func (h *Hub) deliveries(ctx context.Context, list []store.Decision) []Delivery 
 	return out
 }
 
-// deliveryLine 是一个收件人的一行：「- D-12 → 顾问 claude:x（Claude Code）：待送达——正在跑，这一轮结束后收到」。
+// deliveryLine 是一个收件人的一行：「- M-12 → 顾问 claude:x（Claude Code）：待送达——正在跑，这一轮结束后收到」。
 func deliveryLine(e Delivery) string {
 	who := roles.Name(e.Role)
 	if who == "" {
@@ -190,7 +190,7 @@ func parseRoleFilter(s string) (map[string]bool, error) {
 type broadcastOut struct {
 	Body struct {
 		BroadcastID string     `json:"broadcast_id,omitempty" doc:"这次广播的 ID：拆给每个收件人的各行共用"`
-		Codes       []string   `json:"codes" doc:"拆出的各行消息编号（D-x）"`
+		Codes       []string   `json:"codes" doc:"拆出的各行消息编号（M-x）"`
 		Sent        int        `json:"sent" doc:"送出的收件人数"`
 		Skipped     int        `json:"skipped" doc:"跳过的离线会话数"`
 		Recipients  []Delivery `json:"recipients" doc:"逐个收件人的送达状态，含跳过的离线会话"`
@@ -223,7 +223,7 @@ const sentLimit = 10
 func (h *Hub) registerAgentBroadcast(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "agent-team-broadcast", Method: http.MethodPost, Path: "/api/agent/team/broadcast", Tags: []string{"agent"},
 		Summary:     "项目内广播（R-249）：发给本项目没结束的会话，可按身份过滤，逐个收件人返回送达状态",
-		Description: "范围：本项目没结束的会话（不含桌面应用的后台任务会话、不含你自己），roles 按身份过滤（逗号分隔，none 表示没身份的会话）。一次广播拆成每个收件人一条团队消息（D 号），共用 broadcast_id。fyi = true 是「只告知」，任何会话都能发；不填是「要动手」，只有主调度、主助理能发，别的身份发会被拒绝并提示改用 fyi。失联 / 已标完成的会话跳过，在 recipients 里标 offline。送达状态：delivered 已送达、pending_wake 待送达（写明原因）、offline 无法送达。消息只做通知，超过 120 字照常发送并提示压缩。"},
+		Description: "范围：本项目没结束的会话（不含桌面应用的后台任务会话、不含你自己），roles 按身份过滤（逗号分隔，none 表示没身份的会话）。一次广播拆成每个收件人一条团队消息（M 号），共用 broadcast_id。fyi = true 是「只告知」，任何会话都能发；不填是「要动手」，只有主调度、主助理能发，别的身份发会被拒绝并提示改用 fyi。失联 / 已标完成的会话跳过，在 recipients 里标 offline。送达状态：delivered 已送达、pending_wake 待送达（写明原因）、offline 无法送达。消息只做通知，超过 120 字照常发送并提示压缩。"},
 		func(ctx context.Context, in *struct {
 			Body struct {
 				SessionKey     string `json:"session_key" minLength:"1" doc:"调用者（发送方）"`
@@ -345,10 +345,10 @@ func (h *Hub) registerAgentBroadcast(api huma.API) {
 
 	huma.Register(api, huma.Operation{OperationID: "agent-team-sent", Method: http.MethodGet, Path: "/api/agent/team/sent", Tags: []string{"agent"},
 		Summary:     "查自己最近发的团队消息现在的送达状态（R-249，ks team sent / team_sent）",
-		Description: "默认列你最近发的 10 条（一次广播算一条，逐个收件人列状态）；ref 填 D-x 只看那一条（广播的任意一行都会带出整次广播）。只能查自己发的。送达状态只从记录推：delivered 已送达（带时间）、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达（对方已结束或失联）。"},
+		Description: "默认列你最近发的 10 条（一次广播算一条，逐个收件人列状态）；ref 填 M-x（也认旧写法 D-x）只看那一条（广播的任意一行都会带出整次广播）。只能查自己发的。送达状态只从记录推：delivered 已送达（带时间）、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达（对方已结束或失联）。"},
 		func(ctx context.Context, in *struct {
 			SessionKey string `query:"session_key" required:"true" doc:"调用者（发送方）"`
-			Ref        string `query:"ref" doc:"只看这一条（D-x）"`
+			Ref        string `query:"ref" doc:"只看这一条（M-x，也认旧写法 D-x）"`
 			Limit      int    `query:"limit" doc:"最多列几条（一次广播算一条），默认 10、最多 50"`
 		}) (*sentOut, error) {
 			me, err := h.store.GetSession(ctx, in.SessionKey)
@@ -416,7 +416,7 @@ func (h *Hub) registerAgentBroadcast(api huma.API) {
 		})
 }
 
-// sentText 取消息正文：去掉开头的「发送方（会话键） / 发送方会话键 @设备 (系统) 留言 / 广播 / 回复 D-x：」。会话键里没有全角字符，按它定位，标题里的冒号不影响。
+// sentText 取消息正文：去掉开头的「发送方（会话键） / 发送方会话键 @设备 (系统) 留言 / 广播 / 回复 M-x：」。会话键里没有全角字符，按它定位，标题里的冒号不影响。
 func sentText(answer, key string) string {
 	rest := answer
 	if i := strings.Index(answer, "（"+key+"）"); i >= 0 {

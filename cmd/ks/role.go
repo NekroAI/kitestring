@@ -322,7 +322,7 @@ func runMorning(args []string) error {
 // runTeam：ks team——列出本项目的 PM 与开发会话（R-86）。
 func runTeam(args []string) error {
 	fs := flag.NewFlagSet("team", flag.ContinueOnError)
-	setFlagUsage(fs, "ks team\n      ks team sessions [--role <身份|none>] [--all-projects] [--all] [--json]\n      ks team tell [--body <要说的话>] [<要说的话>] [--to <身份|会话名|会话键>] [--to-session tool:id] [--req R-x] [--reply D-x] [--project <项目>] [--fyi]\n      ks team broadcast [--body <要说的话>] [<要说的话>] [--role dev,reviewer] [--req R-x] [--fyi]\n      ks team sent [D-x] [--json]\n      ks team recommend <数量> --reason <理由> [--work ...] [--duration ...] [--minutes N]")
+	setFlagUsage(fs, "ks team\n      ks team sessions [--role <身份|none>] [--all-projects] [--all] [--json]\n      ks team tell [--body <要说的话>] [<要说的话>] [--to <身份|会话名|会话键>] [--to-session tool:id] [--req R-x] [--reply M-x] [--project <项目>] [--fyi]\n      ks team broadcast [--body <要说的话>] [<要说的话>] [--role dev,reviewer] [--req R-x] [--fyi]\n      ks team sent [M-x] [--json]\n      ks team recommend <数量> --reason <理由> [--work ...] [--duration ...] [--minutes N]")
 	session := fs.String("session", "", "会话键（tool:session_id）：仅 指定当前会话；tell 里只在自动识别不到时才接受，识别得到而与它不一致会被拒绝（防冒用，R-248），点名收件会话用 --to-session")
 	toSession := fs.String("to-session", "", "tell：点名收件会话键（tool:id），须是本项目没结束、有身份的会话；本项目有多个顾问 / 评审时用它指定，不填则发给最近活跃的那个")
 	reason := fs.String("reason", "", "recommend / need：为什么要开 Dev 会话（为什么要并行、为什么子任务不合适）")
@@ -331,7 +331,7 @@ func runTeam(args []string) error {
 	minutes := fs.Int("minutes", 0, "recommend：批准时限（分钟），默认用设置里的（30）")
 	req := fs.String("req", "", "tell：相关需求编号（如 R-12）")
 	to := fs.String("to", "", "tell：收件身份 aide（主助理）| pm（主调度，默认）| reviewer（评审）| advisor（顾问）| dev（开发）| lite（轻接入），也认中文名和别称；也可填会话名（ks team sessions 里「」中的名字，R-416）或会话键 tool:id（没有身份的会话也行）")
-	reply := fs.String("reply", "", "tell：回复收到的团队消息（填它的编号 D-x），回复会送回发消息的一方")
+	reply := fs.String("reply", "", "tell：回复收到的团队消息（填它的编号 M-x，也认旧写法 D-x），回复会送回发消息的一方")
 	role := fs.String("role", "", "sessions：只看某个身份（aide / advisor / reviewer / pm / dev，也认中文名和别称）；none 只看无身份的会话。broadcast：只发给这些身份，逗号分隔（如 dev,reviewer）")
 	allProjects := fs.Bool("all-projects", false, "sessions：列所有项目的会话（不只本项目）")
 	all := fs.Bool("all", false, "sessions：也列已结束的会话（最近活跃的 50 个）")
@@ -437,7 +437,7 @@ func runTeam(args []string) error {
 		return printMessage("POST", "/agent/team/broadcast", body, *asJSON)
 	}
 	if sent {
-		// ks team sent [D-x]：查自己最近发的团队消息现在的送达状态（R-249），与 MCP team_sent 同一段输出
+		// ks team sent [M-x]：查自己最近发的团队消息现在的送达状态（R-249），与 MCP team_sent 同一段输出
 		q := url.Values{"session_key": {key}}
 		if fs.NArg() > 1 {
 			q.Set("ref", fs.Arg(1))
@@ -445,14 +445,14 @@ func runTeam(args []string) error {
 		return printText("/agent/team/sent?"+q.Encode(), *asJSON)
 	}
 	if tell {
-		// ks team tell [--body <文字> | <文字>] [--to aide|pm|reviewer] [--reply D-x] [--req R-x] [--project 项目]：按身份给本项目的团队成员发消息，
+		// ks team tell [--body <文字> | <文字>] [--to aide|pm|reviewer] [--reply M-x] [--req R-x] [--project 项目]：按身份给本项目的团队成员发消息，
 		// 或回复收到的团队消息；主调度 / 主助理加 --project 发给其他项目的会话（R-379）；只送给 Agent、不进用户收件箱（R-135 / R-191）
 		text, _, err := resolveBodyText(fs, *bodyFlag, fs.Args()[1:])
 		if err != nil {
 			return err
 		}
 		if text == "" {
-			return fmt.Errorf("用法：ks team tell [--body <要说的话>] [<要说的话>] [--to aide|pm|reviewer|advisor|会话名|会话键] [--req R-x]\n      ks team tell --project <项目名> --to <身份或会话键> [--body <要说的话>] [<要说的话>]（只有主调度、主助理能跨项目发）\n      ks team tell --reply D-x [--body <回复>] [<回复>]\n消息只做通知：编号加一句话（%d 字以内），细节先写进 ks req comment", writing.MessageMax)
+			return fmt.Errorf("用法：ks team tell [--body <要说的话>] [<要说的话>] [--to aide|pm|reviewer|advisor|会话名|会话键] [--req R-x]\n      ks team tell --project <项目名> --to <身份或会话键> [--body <要说的话>] [<要说的话>]（只有主调度、主助理能跨项目发）\n      ks team tell --reply M-x [--body <回复>] [<回复>]\n消息只做通知：编号加一句话（%d 字以内），细节先写进 ks req comment", writing.MessageMax)
 		}
 		body := map[string]any{"session_key": key, "text": text}
 		for k, v := range map[string]string{"requirement": *req, "to": *to, "to_session": *toSession, "reply_to": *reply, "project": *project, "agent_id": agent} {

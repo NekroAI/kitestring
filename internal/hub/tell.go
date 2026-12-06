@@ -334,7 +334,7 @@ type tellOut struct {
 		Delivered bool   `json:"delivered"`
 		To        string `json:"to,omitempty" doc:"收到的会话键"`
 		Role      string `json:"role,omitempty" doc:"收到的会话的身份：pm / aide / reviewer；回复时是提问方的身份（可能为空）"`
-		Code      string `json:"code,omitempty" doc:"这条团队消息的编号（D-x）"`
+		Code      string `json:"code,omitempty" doc:"这条团队消息的编号（M-x）"`
 		Message   string `json:"message"`
 		// 送达状态（R-249）：逐个收件人列出，点对点只有一个
 		Recipients []Delivery `json:"recipients" doc:"逐个收件人的送达状态：delivered 已送达 / pending_wake 待送达（带原因）/ offline 无法送达"`
@@ -345,7 +345,7 @@ func (h *Hub) registerAgentTell(api huma.API) {
 	h.registerAgentBroadcast(api)
 	huma.Register(api, huma.Operation{OperationID: "agent-tell-pm", Method: http.MethodPost, Path: "/api/agent/team/tell", Tags: []string{"agent"},
 		Summary:     "给本项目按身份发团队消息，或回复收到的团队消息（只送给 Agent，不进用户收件箱，R-135 / R-191）",
-		Description: "to 选收件身份：pm（主调度，默认）、aide（主助理）、reviewer（评审）、advisor（顾问）、dev（开发）；也可填会话名（R-416，ks team sessions 里「」中的名字，同项目没结束的会话里不重名）或会话键（tool:id），点名本项目任何没结束的会话，没有身份的也行（R-249）；轻接入的会话也能发、能回复。按身份发给本项目现在没结束的那个会话；评审、顾问、开发有多个时发给最近活跃的那个（不含你自己），也可用 to_session 点名某个会话（R-248）；没有在线顾问时报错退回给你；点名的会话已结束或失联时报错退回。返回的 recipients 是送达状态：delivered 已送达、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达；之后用 /api/agent/team/sent 查。没有主助理时退回给主调度，并注明原本要发给主助理；没有在线评审时报错；没有主调度时不送出、不报错，返回「本项目当前没有主调度，消息未送达」（delivered = false）。fyi = true 时是「只告知」（R-227）：不唤醒对方挂着的 ks wait，下次它因别的事被唤醒或用户发消息时一并带上；默认要对方动手，立刻唤醒。reply_to 填收到的团队消息编号（D-x）时是回复：送回发那条消息的会话；那条是子任务发的，就送到它所属的会话，并注明转给哪个子任务。消息只做通知（R-249）：放编号加一句话，超过 120 字照常送出、message 里提示把细节写进需求留言（/api/agent/requirements/{ref}/comments）。跨项目（R-379）：主调度、主助理填 project（项目名或项目 ID）发给其他项目的会话，to / to_session 按对方项目的身份（也可填 lite 轻接入）或会话键寻址；对方没有该身份的在线会话时报错，并列出那个项目可送达的会话键；消息记在对方项目名下，正文开头写明来源项目和发送者；回复送回发送方所在项目；/api/agent/team/sent 照常查送达。其他身份填 project 会被拒绝（403）。"},
+		Description: "to 选收件身份：pm（主调度，默认）、aide（主助理）、reviewer（评审）、advisor（顾问）、dev（开发）；也可填会话名（R-416，ks team sessions 里「」中的名字，同项目没结束的会话里不重名）或会话键（tool:id），点名本项目任何没结束的会话，没有身份的也行（R-249）；轻接入的会话也能发、能回复。按身份发给本项目现在没结束的那个会话；评审、顾问、开发有多个时发给最近活跃的那个（不含你自己），也可用 to_session 点名某个会话（R-248）；没有在线顾问时报错退回给你；点名的会话已结束或失联时报错退回。返回的 recipients 是送达状态：delivered 已送达、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达；之后用 /api/agent/team/sent 查。没有主助理时退回给主调度，并注明原本要发给主助理；没有在线评审时报错；没有主调度时不送出、不报错，返回「本项目当前没有主调度，消息未送达」（delivered = false）。fyi = true 时是「只告知」（R-227）：不唤醒对方挂着的 ks wait，下次它因别的事被唤醒或用户发消息时一并带上；默认要对方动手，立刻唤醒。reply_to 填收到的团队消息编号（M-x，也认旧写法 D-x）时是回复：送回发那条消息的会话；那条是子任务发的，就送到它所属的会话，并注明转给哪个子任务。消息只做通知（R-249）：放编号加一句话，超过 120 字照常送出、message 里提示把细节写进需求留言（/api/agent/requirements/{ref}/comments）。跨项目（R-379）：主调度、主助理填 project（项目名或项目 ID）发给其他项目的会话，to / to_session 按对方项目的身份（也可填 lite 轻接入）或会话键寻址；对方没有该身份的在线会话时报错，并列出那个项目可送达的会话键；消息记在对方项目名下，正文开头写明来源项目和发送者；回复送回发送方所在项目；/api/agent/team/sent 照常查送达。其他身份填 project 会被拒绝（403）。"},
 		func(ctx context.Context, in *struct {
 			Body struct {
 				SessionKey     string `json:"session_key" minLength:"1" doc:"调用者"`
@@ -353,7 +353,7 @@ func (h *Hub) registerAgentTell(api huma.API) {
 				Requirement    string `json:"requirement,omitempty" doc:"相关需求编号（如 R-12），可省略"`
 				To             string `json:"to,omitempty" doc:"收件身份：pm（默认）、aide、reviewer、advisor、dev；也认中文名（主调度 / 主助理 / 评审 / 顾问 / 开发）；也可填会话名（R-416）或会话键（tool:id），等同 to_session。回复时不填"`
 				ToSession      string `json:"to_session,omitempty" doc:"指定收件会话键（tool:id）：本项目没结束的会话，没有身份的也行（R-249）；与 to（身份）同时填时身份要对得上。本项目有多个顾问 / 评审 / 开发时用它点名；不填则发给该身份最近活跃的一个（R-248）"`
-				ReplyTo        string `json:"reply_to,omitempty" doc:"回复收到的团队消息：填它的编号（D-x）"`
+				ReplyTo        string `json:"reply_to,omitempty" doc:"回复收到的团队消息：填它的编号（M-x，也认旧写法 D-x）"`
 				FYI            bool   `json:"fyi,omitempty" doc:"只告知（R-227）：对方不必动手，不唤醒挂着的 ks wait，等它下次因别的事被唤醒或用户发消息时一并带上；默认 false（要对方动手的话：提问、求裁定、指派、回复，立刻唤醒）。部署 / 重启、进展通报这类用 true"`
 				SessionClaimed bool   `json:"session_claimed,omitempty" doc:"session_key 是调用方用 --session 自报的（自动识别不到当前会话时，R-248）：hub 校验它是没结束、属于某个项目的会话，并在返回里注明按它认定发送方"`
 				AgentID        string `json:"agent_id,omitempty" doc:"发消息的子任务的 agent_id；会话主线程发时为空，ks 命令和 MCP 自动带上"`

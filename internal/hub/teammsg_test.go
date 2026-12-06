@@ -22,9 +22,9 @@ func TestDeliveryOf(t *testing.T) {
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	later := now.Add(20 * time.Minute)
 	got := now.Add(-time.Minute)
-	queued := store.Decision{Code: "D-1", SessionKey: "k", Status: store.DecAnswered}
-	fyi := store.Decision{Code: "D-2", SessionKey: "k", Status: store.DecAnswered, FYI: true}
-	done := store.Decision{Code: "D-3", SessionKey: "k", Status: store.DecDelivered, DeliveredAt: &got}
+	queued := store.Decision{Code: "M-1", SessionKey: "k", Status: store.DecAnswered}
+	fyi := store.Decision{Code: "M-2", SessionKey: "k", Status: store.DecAnswered, FYI: true}
+	done := store.Decision{Code: "M-3", SessionKey: "k", Status: store.DecDelivered, DeliveredAt: &got}
 	cases := []struct {
 		name   string
 		d      store.Decision
@@ -44,7 +44,7 @@ func TestDeliveryOf(t *testing.T) {
 		{"对方失联", queued, store.Session{Tool: "codex", State: store.StateLost}, true, OfflineSt, "失联"},
 		{"用户标完成", queued, store.Session{Tool: "claude", State: store.StateWaitReply, DoneAt: &got}, true, OfflineSt, "已归档"},
 		{"会话不存在", queued, store.Session{}, false, OfflineSt, "不存在"},
-		{"已关闭", store.Decision{Code: "D-4", SessionKey: "k", Status: store.DecClosed}, store.Session{Tool: "claude", State: store.StateParked, Parked: true}, true, OfflineSt, "已关闭"},
+		{"已关闭", store.Decision{Code: "M-4", SessionKey: "k", Status: store.DecClosed}, store.Session{Tool: "claude", State: store.StateParked, Parked: true}, true, OfflineSt, "已关闭"},
 	}
 	for _, c := range cases {
 		e := deliveryOf(c.d, c.x, c.ok, now)
@@ -60,7 +60,7 @@ func TestDeliveryOf(t *testing.T) {
 		t.Errorf("工具应写显示名：%+v", e)
 	}
 	line := deliveryLine(deliveryOf(queued, store.Session{Key: "k", Tool: "codex", Client: "app-server", Role: "advisor", State: store.StateWaitReply}, true, now))
-	if line != "- D-1 → 顾问 k（Codex App）：待送达——Codex 无法在后台接收，等用户下次发消息" {
+	if line != "- M-1 → 顾问 k（Codex App）：待送达——Codex 无法在后台接收，等用户下次发消息" {
 		t.Errorf("收件人一行：%s", line)
 	}
 }
@@ -89,6 +89,7 @@ func TestSentText(t *testing.T) {
 		"「开发辅助-2」（轻接入 · 负责：联调）claude:a @nexus-win (windows) 留言：R-430 已就绪": "R-430 已就绪",
 		"「纸鸢主调度」（主调度）claude:a @nexus-mini (darwin) 广播：今晚发版":              "今晚发版",
 		"「纸鸢主调度」（主调度）claude:a @nexus-mini (darwin) 回复 D-12：收到":           "收到",
+		"「纸鸢主调度」（主调度）claude:a @nexus-mini (darwin) 回复 M-12：收到":           "收到",
 	} {
 		if got := sentText(in, "claude:a"); got != want {
 			t.Errorf("%s → %q，应为 %q", in, got, want)

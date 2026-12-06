@@ -95,8 +95,8 @@ test('会话标签 Harness 图标解析：覆盖在线会话、tool_key、会话
   assert.equal(peerToolKey('unknown', '', '', ''), '')
 })
 
-test('按消息编号搜索命中（R-424）', () => {
-  assert.equal(matches(msg({ code: 'D-5024' }), f({ q: 'd-5024' })), true)
+test('按消息编号搜索命中（R-424 / R-638）', () => {
+  assert.equal(matches(msg({ code: 'M-5024' }), f({ q: 'm-5024' })), true)
 })
 
 test('通讯页交班记录筛选与时间线合并排序（R-426）', () => {
@@ -121,14 +121,14 @@ test('通讯页交班记录筛选与时间线合并排序（R-426）', () => {
 
   const timeline = mergeCommsTimeline(
     [
-      { code: 'D-1', created_at: '2026-12-01T12:00:00Z' },
-      { code: 'D-2', created_at: '2026-12-01T12:10:00Z' },
+      { code: 'M-1', created_at: '2026-12-01T12:00:00Z' },
+      { code: 'M-2', created_at: '2026-12-01T12:10:00Z' },
     ],
     [relay],
   )
   assert.deepEqual(
     timeline.map((x) => `${x.kind}:${x.kind === 'msg' ? x.msg.code : x.relay.code}`),
-    ['msg:D-2', 'relay:H-1', 'msg:D-1'],
+    ['msg:M-2', 'relay:H-1', 'msg:M-1'],
   )
 })
 

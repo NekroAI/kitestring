@@ -184,6 +184,22 @@ const VoidAnswer = "已作废"
 
 func decCode(seq int) string { return "D-" + strconv.Itoa(seq) }
 
+// decCodeFor 按记录类型生成编号：团队消息用 M-，决策、需求留言等仍用 D-（R-638）。
+func decCodeFor(kind string, seq int) string {
+	if kind == KindTell {
+		return "M-" + strconv.Itoa(seq)
+	}
+	return decCode(seq)
+}
+
+// parseDecRef 把 M-12 / D-12 / 12 解析为 decisions 表序号；M- 与旧的 D- 写法都认，指向同一条（R-638）。
+func parseDecRef(ref string) (int, bool) {
+	if seq, ok := parseRef(ref, "M"); ok {
+		return seq, true
+	}
+	return parseRef(ref, "D")
+}
+
 const decSelect = `SELECT x.id, x.seq, COALESCE(x.session_key, ''), COALESCE(x.origin_session, ''), COALESCE(s.state, ''), COALESCE(dv.name, ''),
 	COALESCE(x.project_id, ''), COALESCE(p.name, ''), COALESCE(x.requirement_id, ''), COALESCE(r.seq, 0), COALESCE(r.title, ''),
 	x.question, x.context, x.blocks, x.points, x.summary, x.choices, x.options, x.option_files, x.approval, x.context_files, x.recommendation, x.short_title, x.kind, x.answer_files, x.status, x.answer, x.created_at, x.answered_at, x.delivered_at, x.delivered_turn,
@@ -216,7 +232,7 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 		d.Guest = blocks.Decode[GuestOrigin](guest)
 	}
 	d.ExpiresAt = parseNullTS(sql.NullString{String: expires, Valid: expires != ""})
-	d.Code = decCode(seq)
+	d.Code = decCodeFor(d.Kind, seq)
 	d.ProxyAt = parseNullTS(sql.NullString{String: proxyAt, Valid: proxyAt != ""})
 	d.OverriddenAt = parseNullTS(sql.NullString{String: overAt, Valid: overAt != ""})
 	if pseq > 0 {
@@ -312,10 +328,10 @@ func (s *Store) CreateDecision(ctx context.Context, d Decision) (Decision, error
 	return s.GetDecision(ctx, id)
 }
 
-// GetDecision 按 ID 或 D-编号读取决策。
+// GetDecision 按 ID、D-编号或 M-编号读取决策 / 团队消息。
 func (s *Store) GetDecision(ctx context.Context, ref string) (Decision, error) {
 	var row *sql.Row
-	if seq, ok := parseRef(ref, "D"); ok {
+	if seq, ok := parseDecRef(ref); ok {
 		row = s.db.QueryRowContext(ctx, decSelect+` WHERE x.seq = ?`, seq)
 	} else {
 		row = s.db.QueryRowContext(ctx, decSelect+` WHERE x.id = ?`, ref)

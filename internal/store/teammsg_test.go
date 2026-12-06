@@ -88,3 +88,81 @@ func TestTellFYIAndBroadcast(t *testing.T) {
 		t.Fatalf("按标题回填：%v %v", q.FYI, l.FYI)
 	}
 }
+
+// R-638：团队消息（KindTell）用 M- 前缀、序号与 decisions 表一致；决策 / 需求留言仍用 D-；
+// GetDecision / DecisionCodes / TellReplies 对 M- 与旧写法 D- 兼容且按数字序号排序。
+func TestTellCodePrefixAndCompat(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	dec, err := st.CreateDecision(ctx, Decision{Kind: KindDecision, Question: "选哪套方案？"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Code != "D-1" {
+		t.Fatalf("决策编号应为 D-1，实际 %q", dec.Code)
+	}
+	tell, err := st.CreateDecision(ctx, Decision{Kind: KindTell, SessionKey: "claude:b", AssignedBy: "claude:a", Question: "团队消息", Answer: "看一眼"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tell.Code != "M-2" {
+		t.Fatalf("团队消息编号应为 M-2，实际 %q", tell.Code)
+	}
+	comment, err := st.CreateDecision(ctx, Decision{Kind: KindComment, AssignedBy: "claude:a", Question: "需求留言", Answer: "详细说明"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if comment.Code != "D-3" {
+		t.Fatalf("需求留言编号应仍为 D-3，实际 %q", comment.Code)
+	}
+	note, err := st.CreateDecision(ctx, Decision{Kind: KindNote, Question: "留言", Answer: "用户留言"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note.Code != "D-4" {
+		t.Fatalf("用户留言编号应仍为 D-4，实际 %q", note.Code)
+	}
+
+	// GetDecision 同时认 M-2 / m-2 / D-2 / d-2，指向同一条
+	for _, ref := range []string{"M-2", "m-2", "D-2", "d-2", "2", tell.ID} {
+		got, err := st.GetDecision(ctx, ref)
+		if err != nil || got.ID != tell.ID || got.Code != "M-2" {
+			t.Fatalf("GetDecision(%q) = (%+v, %v)，应指向 M-2 (%s)", ref, got, err, tell.ID)
+		}
+	}
+	// DecisionCodes 按 kind 返回 M- / D-
+	codes, err := st.DecisionCodes(ctx, []string{dec.ID, tell.ID, comment.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if codes[dec.ID] != "D-1" || codes[tell.ID] != "M-2" || codes[comment.ID] != "D-3" {
+		t.Fatalf("DecisionCodes = %+v", codes)
+	}
+
+	// TellReplies 按数字序号升序排列（确保 M-10 排在 M-9 之后而非字典序）
+	for i := 0; i < 4; i++ {
+		if _, err := st.CreateDecision(ctx, Decision{Kind: KindDecision, Question: "占位"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r9, err := st.CreateDecision(ctx, Decision{Kind: KindTell, SessionKey: "claude:a", AssignedBy: "claude:b", ReplyTo: tell.ID, Question: "团队消息", Answer: "回1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r10, err := st.CreateDecision(ctx, Decision{Kind: KindTell, SessionKey: "claude:a", AssignedBy: "claude:b", ReplyTo: tell.ID, Question: "团队消息", Answer: "回2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r9.Code != "M-9" || r10.Code != "M-10" {
+		t.Fatalf("预期 M-9 / M-10，实际 %s / %s", r9.Code, r10.Code)
+	}
+	replies, err := st.TellReplies(ctx, []string{tell.ID})
+	if err != nil || len(replies) != 2 || replies[0].Code != "M-9" || replies[1].Code != "M-10" {
+		t.Fatalf("TellReplies 排序不对：%+v %v", replies, err)
+	}
+}

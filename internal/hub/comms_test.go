@@ -135,7 +135,7 @@ func TestCommsPendingByProject(t *testing.T) {
 
 	// 「不用送了」：关闭这一行后不再算，已关闭的不能重复标
 	var code string
-	if err := e.st.DB().QueryRow(`SELECT 'D-' || seq FROM decisions WHERE session_key = 'claude:a1' AND kind = ? AND created_at < ?`, store.KindTell, time.Now().Add(-30*time.Minute).UTC().Format(time.RFC3339Nano)).Scan(&code); err != nil {
+	if err := e.st.DB().QueryRow(`SELECT 'M-' || seq FROM decisions WHERE session_key = 'claude:a1' AND kind = ? AND created_at < ?`, store.KindTell, time.Now().Add(-30*time.Minute).UTC().Format(time.RFC3339Nano)).Scan(&code); err != nil {
 		t.Fatal(err)
 	}
 	e.do(e.owner, "POST", "/api/comms/deliveries/"+code+"/dismiss", nil, nil, 200)
@@ -305,8 +305,16 @@ func TestCommsMessageDetailAndToolFallback(t *testing.T) {
 		Replies   []CommsMsg `json:"replies"`
 	}
 	e.do(e.owner, "GET", "/api/comms/messages/"+mid.Code, nil, &detail, 200)
-	if detail.Message.Code != mid.Code || detail.Message.ReplyTo != root.Code {
-		t.Fatalf("mid = %+v", detail.Message)
+	if !strings.HasPrefix(mid.Code, "M-") || !strings.HasPrefix(root.Code, "M-") || detail.Message.Code != mid.Code || detail.Message.ReplyTo != root.Code {
+		t.Fatalf("mid = %+v (root=%s)", detail.Message, root.Code)
+	}
+	// R-638：旧写法 D-x 查通讯消息详情也兼容，返回规范 M-x 编号
+	var legacyDetail struct {
+		Message CommsMsg `json:"message"`
+	}
+	e.do(e.owner, "GET", "/api/comms/messages/D-"+strings.TrimPrefix(mid.Code, "M-"), nil, &legacyDetail, 200)
+	if legacyDetail.Message.Code != mid.Code || legacyDetail.Message.ReplyTo != root.Code {
+		t.Fatalf("legacy D- lookup = %+v", legacyDetail.Message)
 	}
 	if detail.Message.From == nil || detail.Message.From.ToolKey != "agy" {
 		t.Fatalf("mid from tool_key = %+v", detail.Message.From)
@@ -343,6 +351,9 @@ func TestCommsMessageDetailAndToolFallback(t *testing.T) {
 	dec, err := e.st.CreateDecision(e.ctx, store.Decision{Kind: store.KindDecision, SessionKey: "claude:c1", ProjectID: pid, Question: "选哪个？"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.HasPrefix(dec.Code, "D-") {
+		t.Fatalf("普通决策编号应仍为 D-：%s", dec.Code)
 	}
 	e.do(e.owner, "GET", "/api/comms/messages/"+dec.Code, nil, nil, 404)
 }

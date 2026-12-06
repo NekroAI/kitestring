@@ -40,7 +40,7 @@ var Services = []Service{
 - 网页授权本会话后可 ks asset review 批量审（--dry-run 预检、--undo 撤销）。`},
 	{Name: "ask", Aliases: []string{"求助", "aide", "主助理", "team", "消息", "团队消息"}, Title: "设计取舍问主助理、给本项目的会话发消息", Text: `求助主助理：设计取舍、拿不准的判断，用 ks team tell --to aide <问题，写清选项和倾向>（MCP 工具 team_tell），问完不等，先做不受影响的部分；答复送回本会话，挂着 ks wait 时立刻唤醒。
 - 本项目没有主助理时退回给主调度；都没有时用 ks decision raise 问用户。
-- 给别的会话发消息：ks team sessions 看本项目在线的会话（「名字」（身份 · 说明）），ks team tell --to <名字|身份|会话键> <话>；收到的消息用 ks team tell --reply D-x <回复>。只发本项目；对方下一轮收到，不用一直挂 ks wait 等回复。
+- 给别的会话发消息：ks team sessions 看本项目在线的会话（「名字」（身份 · 说明）），ks team tell --to <名字|身份|会话键> <话>；收到的消息用 ks team tell --reply M-x <回复>。只发本项目；对方下一轮收到，不用一直挂 ks wait 等回复。
 - 消息只放一两句（120 字以内）；细节多时先写进需求留言（ks req comment R-x）。
 - 起名：ks role lite --name <名字> --note <一句说明>（名字 20 字内、说明 40 字内），之后 ks session name <名字> [--note] 改。`},
 	{Name: "wait", Aliases: []string{"等待", "ks wait"}, Title: "每轮结束挂一轮 ks wait", Text: `等待（轻接入）：每轮结束前挂一轮 ks wait，只被发给你的事唤醒：你提的决策被答复、发给你的团队消息、用户在工作台上直接发给你的话。

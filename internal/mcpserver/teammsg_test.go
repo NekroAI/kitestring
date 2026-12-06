@@ -48,7 +48,7 @@ func TestTeamMessagingTools(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasPrefix(r.URL.Path, "/agent/team/sent") {
-			_, _ = w.Write([]byte(`{"text":"D-9 点对点 · 要动手"}`))
+			_, _ = w.Write([]byte(`{"text":"M-9 点对点 · 要动手"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"message":"已送出"}`))
@@ -105,7 +105,7 @@ func TestTeamMessagingTools(t *testing.T) {
 	run("team_tell", tellArgs)
 	run("pm_notify", tellArgs)
 	run("team_broadcast", map[string]any{"text": "部署了", "roles": "dev,reviewer", "fyi": true})
-	if got := run("team_sent", map[string]any{"ref": "D-9"}); got != "D-9 点对点 · 要动手" {
+	if got := run("team_sent", map[string]any{"ref": "M-9"}); got != "M-9 点对点 · 要动手" {
 		t.Fatalf("team_sent 应原样给出 hub 写好的那段：%s", got)
 	}
 
@@ -121,7 +121,7 @@ func TestTeamMessagingTools(t *testing.T) {
 	if calls[2].Path != "/agent/team/broadcast" || !reflect.DeepEqual(calls[2].Body, map[string]any{"session_key": "dsh:me", "agent_id": "sub-1", "text": "部署了", "roles": "dev,reviewer", "fyi": true}) {
 		t.Fatalf("team_broadcast 请求：%+v", calls[2])
 	}
-	if calls[3].Method != "GET" || calls[3].Path != "/agent/team/sent?ref=D-9&session_key=dsh%3Ame" {
+	if calls[3].Method != "GET" || calls[3].Path != "/agent/team/sent?ref=M-9&session_key=dsh%3Ame" {
 		t.Fatalf("team_sent 请求：%+v", calls[3])
 	}
 }

@@ -116,10 +116,10 @@ func TestTeamP2PBroadcastDelivery(t *testing.T) {
 	hook(t, "claude", map[string]any{"session_id": "adv", "cwd": cwd, "hook_event_name": "Stop"})
 	e.waitFor("顾问待命", func() bool { return e.session("claude:adv").State == store.StateParked })
 	out, err := ks("pm", "team", "tell", "R-249 方案看一眼", "--to", "顾问")
-	if err != nil || !strings.Contains(out, "已送给顾问 claude:adv（Claude Code）") || !strings.Contains(out, "ks team sent D-") {
+	if err != nil || !strings.Contains(out, "已送给顾问 claude:adv（Claude Code）") || !strings.Contains(out, "ks team sent M-") {
 		t.Fatalf("发给顾问：%v\n%s", err, out)
 	}
-	woke(t, advWait, "R-249 方案看一眼", "）claude:pm @test-device ("+runtime.GOOS+") 留言")
+	woke(t, advWait, "R-249 方案看一眼", "）claude:pm @test-device ("+runtime.GOOS+") 留言", "ks team tell --reply M-")
 	var sent sentRes
 	e.waitFor("顾问已送达", func() bool {
 		sent = sentRes{}
@@ -146,9 +146,40 @@ func TestTeamP2PBroadcastDelivery(t *testing.T) {
 		t.Fatalf("返回文字：%s", tr.Message)
 	}
 	cxCode := tr.Code
+	if !strings.HasPrefix(cxCode, "M-") {
+		t.Fatalf("团队消息编号应为 M- 前缀，实际 %q", cxCode)
+	}
 	out, _ = ks("pm", "team", "sent", cxCode)
 	if !strings.Contains(out, cxCode+" 点对点 · 要动手") || !strings.Contains(out, "无身份会话 codex:cx") || !strings.Contains(out, "待送达——Codex 无法在后台接收") {
 		t.Fatalf("ks team sent 应显示待送达：\n%s", out)
+	}
+	// R-638：ks team sent 用旧的 D- 写法也能查到同一条，返回仍显示 M- 编号
+	legacyCxCode := "D-" + strings.TrimPrefix(cxCode, "M-")
+	if legacyOut, lerr := ks("pm", "team", "sent", legacyCxCode); lerr != nil || !strings.Contains(legacyOut, cxCode+" 点对点 · 要动手") {
+		t.Fatalf("ks team sent 旧写法 %s 应兼容：%v\n%s", legacyCxCode, lerr, legacyOut)
+	}
+	// R-638：--reply 用 M- 和旧写法 D- 都能回复；ks decision get 用 M- 和 D- 都能查到
+	advMsgCode := sent.Messages[0].Code
+	if !strings.HasPrefix(advMsgCode, "M-") {
+		t.Fatalf("sent 列表里消息编号应为 M-，实际 %q", advMsgCode)
+	}
+	legacyAdvCode := "D-" + strings.TrimPrefix(advMsgCode, "M-")
+	for _, ref := range []string{advMsgCode, legacyAdvCode} {
+		var rep struct {
+			Code string `json:"code"`
+		}
+		if err := c.Do(ctx, "POST", "/agent/team/tell", map[string]any{"session_key": "claude:adv", "reply_to": ref, "text": "已看 " + ref}, &rep); err != nil {
+			t.Fatalf("reply_to=%s 失败：%v", ref, err)
+		}
+		if !strings.HasPrefix(rep.Code, "M-") {
+			t.Fatalf("回复的编号应为 M-，实际 %q", rep.Code)
+		}
+		var gotDec struct {
+			Code string `json:"code"`
+		}
+		if err := c.Do(ctx, "GET", "/agent/decisions/"+ref+"?session_key=claude:pm", nil, &gotDec); err != nil || gotDec.Code != advMsgCode {
+			t.Fatalf("GET /agent/decisions/%s 应返回 %s：%v %+v", ref, advMsgCode, err, gotDec)
+		}
 	}
 	// Hub 建好消息后异步推给 daemon，用户这次发消息时 daemon 可能还没收到：重试到注入出现为止
 	turn := 0
