@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -36,6 +37,20 @@ const (
 	// recentWindow 是工作台展示的会话活跃时间窗。
 	recentWindow = 24 * time.Hour
 )
+
+// SetListenAddr 记录 Hub 实际监听的地址（R-635，供分享地址配置教程显示真实本机地址与端口）。
+func (h *Hub) SetListenAddr(addr string) {
+	addr = strings.TrimSpace(addr)
+	h.listenAddr.Store(&addr)
+}
+
+// ListenAddr 返回 Hub 实际监听的地址；未启动时为空。
+func (h *Hub) ListenAddr() string {
+	if p := h.listenAddr.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
 
 // Settings 是保存在数据库里的 Hub 运行配置。
 type Settings struct {
@@ -263,6 +278,7 @@ type Hub struct {
 	guests      *loginLimiter // 分享访问密码的错误次数（R-281），和网页登录分开计
 	hookLimiter *hookRateLimiter // 外部事件接收地址频率限制（R-507）
 	shareHostCache atomic.Pointer[string] // 分享地址的主机（R-622），读一次缓存，保存设置时刷新
+	listenAddr     atomic.Pointer[string] // Hub 实际监听的地址（R-635），Start 时写入，供分享地址配置教程显示真实本机地址与端口
 	ai       aiGuard
 	filesDir string
 	files    filesState // 附件目录可用状态（R-353）
@@ -569,10 +585,19 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.relayWatch(ctx)        // 定向交接单超时自动失效兜底（R-426）
 	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）
 	go h.discussEndLoop(ctx)    // 讨论绑定的分享到期、撤回后结束讨论并通知参与会话（R-556）
+	listenAddr := addr
+	if listenAddr == "" {
+		listenAddr = ":http"
+	}
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return err
+	}
+	h.SetListenAddr(ln.Addr().String())
 	srv := &http.Server{Addr: addr, Handler: h.slowRequests(h.Handler(web)), ReadHeaderTimeout: 10 * time.Second}
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
-	h.log.Info("Hub 已启动", "addr", addr)
+	go func() { errCh <- srv.Serve(ln) }()
+	h.log.Info("Hub 已启动", "addr", ln.Addr().String())
 	select {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

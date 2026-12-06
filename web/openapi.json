@@ -18593,6 +18593,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "hub_listen_addr": {
+            "description": "本机 Hub 实际监听的地址（R-635，如 0.0.0.0:7310），供分享地址配置教程显示真实本机地址与端口",
+            "type": "string"
+          },
           "idle_offline_by_tool": {
             "additionalProperties": {
               "format": "int64",

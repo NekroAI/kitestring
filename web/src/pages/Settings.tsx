@@ -20,6 +20,7 @@ import { Modal, useConfirm } from '../ui/overlay'
 import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { useActions, useBusy } from '../app/actions'
 import { DeviceGuide } from '../app/deviceGuide'
+import { ShareGuide } from '../app/shareGuide'
 import { discussOps, useOwnerName } from '../api/discuss'
 import { nameProblem } from '../lib/discuss'
 import { HarnessSettings } from '../app/HarnessSettings'
@@ -1271,10 +1272,12 @@ function CompactLimit() {
 }
 
 // 分享地址（R-622）：给外人用的单独入口，新生成的访客链接、讨论邀请、访客 AI 接口说明和接收地址用它
+// 下方附 Cloudflare 配置教程入口（R-635），默认收起，点开在抽屉里看
 function ShareUrl() {
   const q = useSettings()
   const save = useSaveSettings()
   const [url, setUrl] = useState('')
+  const [guideOpen, setGuideOpen] = useState(false)
   const [busy, wrap] = useBusy()
   const saved = q.data?.share_url ?? ''
   useEffect(() => {
@@ -1290,6 +1293,18 @@ function ShareUrl() {
         </Button>
       </div>
       {saved && <p className="mt-2 text-xs text-fg-3">{T.note}</p>}
+      <div className="mt-2">
+        <button
+          type="button"
+          data-share-guide-open=""
+          onClick={() => setGuideOpen(true)}
+          className="inline-flex items-center gap-0.5 text-xs text-fg-3 transition-colors hover:text-fg hover:underline"
+        >
+          <span>{T.guideEntry}</span>
+          <ChevronRight className="size-3.5 shrink-0 opacity-75" />
+        </button>
+      </div>
+      <ShareGuide open={guideOpen} listenAddr={q.data?.hub_listen_addr} shareUrl={url || saved} onClose={() => setGuideOpen(false)} />
     </Field>
   )
 }
