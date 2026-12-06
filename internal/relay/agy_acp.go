@@ -179,7 +179,7 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 		}
 		cmd = exec.Command(bin, "acp", "--stdio")
 		cmd.Dir = cwd
-		cmd.Env = agyChildEnv(os.Environ())
+		cmd.Env = withToolDirInPath(agyChildEnv(os.Environ()), bin)
 	}
 
 	stdin, err := cmd.StdinPipe()
