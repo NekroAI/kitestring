@@ -55,7 +55,21 @@ func TestUsageSubagentStats(t *testing.T) {
 	}
 	startMs := now.Add(-30 * time.Minute).UnixMilli()
 	db := st.DB()
-	if _, err := db.ExecContext(ctx, `UPDATE sessions SET role = CASE key WHEN 'claude:pm1' THEN 'pm' ELSE 'dev' END, name = CASE key WHEN 'claude:pm1' THEN '主调度' ELSE '开发一号' END`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE sessions SET role = CASE key WHEN 'claude:pm1' THEN 'pm' ELSE '' END, name = CASE key WHEN 'claude:pm1' THEN '主调度' ELSE '开发一号' END`); err != nil {
+		t.Fatal(err)
+	}
+	// 开发会话结束后身份已清掉：统计按记录里它最后一次带的身份（改需求状态时存的快照）
+	p1, err := st.ResolveProject(ctx, dev.ID, "/repo/ks", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := st.CreateRequirement(ctx, store.Requirement{ProjectID: p1, Title: "统计", Status: store.ReqInProgress, Priority: "P2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO status_changes(id, requirement_id, from_status, to_status, actor, session_key, role, at) VALUES
+		('sc1', ?, 'ready', 'in_progress', 'agent', 'agy:dev1', 'aide', ?), ('sc2', ?, 'in_progress', 'review', 'agent', 'agy:dev1', 'dev', ?)`,
+		req.ID, now.Add(-50*time.Minute).Format(time.RFC3339Nano), req.ID, now.Add(-10*time.Minute).Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO lane_agents(session_key, agent_id, label, agent_type, started_ms, ended_ms) VALUES
@@ -65,7 +79,7 @@ func TestUsageSubagentStats(t *testing.T) {
 	}
 	if err := st.ApplyAgentMeta(ctx, []protocol.AgentMeta{
 		{Key: "claude:pm1", Agent: "a1", Pick: protocol.AgentPickSet, Model: "sonnet", Tier: "sonnet（便宜档）", Reason: "只读搜索"},
-		{Key: "claude:pm1", Agent: "a2", Pick: protocol.AgentPickInherit, Label: "meta 里的名字不覆盖名单"},
+		{Key: "claude:pm1", Agent: "a2", Pick: protocol.AgentPickInherit, Label: "实现统计接口"},
 		{Key: "claude:pm1", Agent: "a3", Pick: "乱写", Label: "只在 meta 里有名字"},
 	}, now); err != nil {
 		t.Fatal(err)
@@ -91,7 +105,7 @@ func TestUsageSubagentStats(t *testing.T) {
 		a1.Tier != "sonnet（便宜档）" || a1.Reason != "只读搜索" || a1.DurationMs == nil || *a1.DurationMs != 120000 || a1.Running || a1.EstimatedCost == nil {
 		t.Fatalf("a1 = %+v", a1)
 	}
-	if a2 := items["a2"]; a2.Pick != "inherit" || a2.Label != "实现统计" || a2.DurationMs != nil || !a2.Running || a2.Tier != "" {
+	if a2 := items["a2"]; a2.Pick != "inherit" || a2.Label != "实现统计接口" || a2.DurationMs != nil || !a2.Running || a2.Tier != "" {
 		t.Fatalf("a2 = %+v", a2)
 	}
 	if a3 := items["a3"]; a3.Pick != "" || a3.Label != "只在 meta 里有名字" || a3.DurationMs != nil || a3.Running {
@@ -138,11 +152,11 @@ func TestUsageSubagentStats(t *testing.T) {
 	if len(out.Body.Subagents.Items) != 0 || len(out.Body.Subagents.Groups) != 0 || len(out.Body.Subagents.MainModels) != 2 {
 		t.Fatalf("只看主会话 = %+v", out.Body.Subagents)
 	}
-	out, err = h.getUsage(ctx, &usageIn{UsageFilterIn: UsageFilterIn{Range: "7d", Role: "dev"}})
+	out, err = h.getUsage(ctx, &usageIn{UsageFilterIn: UsageFilterIn{Range: "7d", Role: "pm"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Body.Subagents.Items) != 1 || out.Body.Subagents.Items[0].AgentID != "g1" {
+	if len(out.Body.Subagents.Items) != 3 || len(out.Body.Subagents.MainModels) != 1 {
 		t.Fatalf("按身份筛 = %+v", out.Body.Subagents.Items)
 	}
 }

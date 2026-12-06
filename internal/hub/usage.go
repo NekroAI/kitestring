@@ -1281,7 +1281,7 @@ func (h *Hub) getUsage(ctx context.Context, in *usageIn) (*usageOut, error) {
 		}).add(r, priced, cost)
 
 		addUsageSessRow(sessMap, snap, meta, r, modelKey, priced, cost)
-		subStats.add(meta, r, modelKey, priced, cost)
+		subStats.add(snap, meta, r, modelKey, priced, cost)
 
 		// 趋势图分桶
 		bi := win.bucketIndex(atMs)

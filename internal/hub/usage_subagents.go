@@ -9,6 +9,7 @@ import (
 // 子任务统计（R-649）：按派发会话的身份 × 实际模型汇总子任务，列出每个子任务是谁派的、用了什么模型、有没有选模型、
 // 任务说明第一行写的档位与理由、跑了多久、用了多少；另按身份 × 模型汇总主会话（含 agy 主线）。
 // 口径跟随用量页的全部筛选（时间、设备、工具、模型、身份、范围）；子任务的模型取它用量最多的那个。
+// 身份取派发会话现在的身份；会话结束或被接任后身份会清掉，这时用记录里它最后一次带的身份（见 store.usageLastRoles）。
 // 拿不到的（没有派发信息、名单里没有、还没结束）字段留空，页面显示「看不到」，不推测。
 
 const usageMaxSubagents = 500
@@ -132,8 +133,20 @@ func newSubagentStats() *subagentStats {
 	return &subagentStats{agents: map[string]*subAgentAcc{}, mains: map[string]*mainModelAcc{}}
 }
 
+// dispatchRole 是统计用的身份：会话现在的身份；现在没有（结束或被接任后会清掉）时用记录里最后一次带的身份。
+func dispatchRole(snap *store.UsageSnapshot, meta resolvedRowMeta) resolvedRowMeta {
+	if meta.roleKey != usageNoneKey {
+		return meta
+	}
+	if s, ok := snap.Sessions[meta.sessionKey]; ok && s.LastRole != "" {
+		meta.roleKey, meta.roleLabel = resolveRoleInfo(s.LastRole)
+	}
+	return meta
+}
+
 // add 记一行已通过筛选的小时用量。
-func (s *subagentStats) add(meta resolvedRowMeta, r store.UsageHourRow, modelKey string, priced bool, cost float64) {
+func (s *subagentStats) add(snap *store.UsageSnapshot, meta resolvedRowMeta, r store.UsageHourRow, modelKey string, priced bool, cost float64) {
+	meta = dispatchRole(snap, meta)
 	if r.AgentID == "" {
 		k := meta.roleKey + "|" + modelKey
 		m := s.mains[k]

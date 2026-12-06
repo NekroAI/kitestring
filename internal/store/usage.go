@@ -42,6 +42,7 @@ type UsageSessionInfo struct {
 	Tool         string
 	Profile      string
 	Role         string
+	LastRole     string // 现在没有身份时，记录里这个会话最后一次带的身份（R-649）：改需求状态、发消息 / 提决策、写交接、接任时存的快照
 	DeviceID     string
 	ProjectID    string
 	ProjectName  string
@@ -271,7 +272,54 @@ func (s *Store) UsageData(ctx context.Context, fromMin, toMin int64) (*UsageSnap
 	if err := s.usageAgents(ctx, snap); err != nil {
 		return nil, err
 	}
+	if err := s.usageLastRoles(ctx, snap); err != nil {
+		return nil, err
+	}
 	return snap, nil
+}
+
+// usageLastRoles 给现在没有身份的会话（结束或被接任后身份会清掉）补上记录里最后一次带的身份（R-649）。
+// 只读明确存下的身份快照：改需求状态、团队消息 / 决策的发出方身份、写交接、接任；都没有的留空。
+func (s *Store) usageLastRoles(ctx context.Context, snap *UsageSnapshot) error {
+	need := false
+	for _, x := range snap.Sessions {
+		if x.Role == "" {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT k, role, at FROM (
+		SELECT session_key AS k, role, at FROM status_changes WHERE role <> '' AND session_key <> ''
+		UNION ALL SELECT assigned_by, from_role, created_at FROM decisions WHERE from_role <> '' AND assigned_by <> ''
+		UNION ALL SELECT from_session, role, written_at FROM handoffs WHERE from_session <> '' AND role <> ''
+		UNION ALL SELECT taken_by, role, taken_at FROM handoffs WHERE taken_by <> '' AND taken_at IS NOT NULL AND role <> '')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	latest := map[string]time.Time{}
+	for rows.Next() {
+		var k, role string
+		var at sql.NullString
+		if err := rows.Scan(&k, &role, &at); err != nil {
+			return err
+		}
+		x, ok := snap.Sessions[k]
+		if !ok || x.Role != "" {
+			continue
+		}
+		t := parseTS(at.String)
+		if prev, seen := latest[k]; seen && !t.After(prev) {
+			continue
+		}
+		latest[k] = t
+		x.LastRole = role
+		snap.Sessions[k] = x
+	}
+	return rows.Err()
 }
 
 // usageAgents 读时间窗内有用量的子任务的名单信息与派发信息（R-649）。
@@ -329,8 +377,8 @@ func (s *Store) usageAgents(ctx context.Context, snap *UsageSnapshot) error {
 		a.SessionKey, a.AgentID = key, agent
 		a.HasMeta = true
 		a.Pick, a.PickModel, a.Tier, a.Reason = pick, model, tier, reason
-		if a.Label == "" {
-			a.Label = label
+		if label != "" {
+			a.Label = label // 派发时写的任务名比名单里从任务说明截的第一句准
 		}
 		if a.Type == "" {
 			a.Type = typ
