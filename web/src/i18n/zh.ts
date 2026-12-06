@@ -1751,6 +1751,7 @@ export const zh = {
     shortHours: (h: number) => `${h}h`,
     shortDays: (d: number) => `${d}d`,
   },
+  update: { ready: '有新版本', reload: '刷新' },
   conn: {
     offline: '连接已断开，正在重连',
     offlineShort: '已断开',

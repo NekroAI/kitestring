@@ -17,6 +17,7 @@ import { accelReady, installAccel } from './lib/accel'
 import { onShareHost } from './lib/sharehost'
 import { ConfirmProvider } from './ui/overlay'
 import { TipProvider } from './ui/base'
+import { UpdateBanner } from './ui/UpdateBanner'
 import { installGestureLog, installWheelGuard } from './ui/gesture'
 import App from './App'
 import './index.css'
@@ -90,6 +91,7 @@ function renderGuest() {
             <Suspense fallback={null}>
               <GuestApp />
             </Suspense>
+            <UpdateBanner />
           </TipProvider>
           <Toaster position="top-center" richColors closeButton toastOptions={{ className: 'font-sans' }} />
         </BrowserRouter>
@@ -131,6 +133,7 @@ function renderOwner() {
               {/* 撤销期的顶部浮动条：受影响的元素不在屏幕上时才出现（R-201） */}
               <UndoDock />
               <AssignPickerHost />
+              <UpdateBanner />
             </KillSessionProvider>
           </ConfirmProvider>
         </TipProvider>
