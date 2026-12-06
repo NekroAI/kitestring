@@ -595,7 +595,7 @@ func (h *Hub) deliverDiscuss(ctx context.Context, c *discussCtx, msg store.Discu
 				if body == "" && len(msg.Files) > 0 {
 					body = msg.Files[0].Name
 				}
-				h.sendNotify(c.d.ProjectID, notify.Message{Event: notify.EventDiscussMention, Title: pushDiscussTitle(c.d.Code), Body: pushDiscussBody(c.name(from), body), Group: "kitestring"},
+				h.sendNotify(c.d.ProjectID, notify.Message{Event: notify.EventDiscussMention, Tag: "discuss:" + c.d.Code, Title: pushDiscussTitle(c.d.Code), Body: pushDiscussBody(c.name(from), body), Group: "kitestring"},
 					projPath(c.d.ProjectID, "discuss/"+c.d.ID))
 			}
 		}

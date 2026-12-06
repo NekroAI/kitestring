@@ -24,6 +24,7 @@ import { ReqPanel } from './reqDrawer'
 import { SessionPanel } from './SessionPanel'
 import { useDraftSweep } from './draft'
 import { useCompactSync } from './assign'
+import { usePushNotificationSync } from '../lib/push'
 import { CommandProvider, modKey, useCommand, withKey } from './command'
 import { ScopeProvider, useScope } from './scope'
 import { MobileScopeTrigger, Num, openScopePanel, ScopePanel, ScopeTitle } from './scopeSwitch'
@@ -438,6 +439,7 @@ function ShellBody() {
   const version = useAuthStatus().data?.version ?? ''
   useDraftSweep() // 对象关闭后自动清掉它的输入草稿（R-202）
   useCompactSync() // 上下文圆环 / 建议压缩用设置里的阈值（R-224、R-225）
+  usePushNotificationSync(true) // 打开纸鸢或回到前台时清理已处理的系统推送通知（R-647）
   const wb = useWorkbench()
   const todoAll = useTodo(wb) // 与工作台「待处理」同一口径（全部项目）
   const byProject = useMemo(() => countByProject(todoAll), [todoAll])

@@ -213,6 +213,7 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		if err := h.store.SetDeviceOnline(ctx, c.dev.ID, true, e.Hello); err != nil {
 			h.log.Warn("更新设备信息失败", "err", err)
 		}
+		h.dismissPush("", notify.EventDeviceLost, pushTagDeviceLost(c.dev.ID))
 		h.broker.publish("devices", "sessions")
 	case protocol.MsgAccel:
 		if e.Accel != nil {
@@ -372,7 +373,7 @@ func (h *Hub) scheduleLostLocked(dev store.Device) {
 		h.closePendingToolPermsForDevice(ctx, dev.ID)
 		h.broker.publish("devices", "sessions")
 		if len(keys) > 0 {
-			h.sendNotify("", notify.Message{Event: notify.EventDeviceLost, Title: pushDeviceLostTitle(dev.Name), Body: pushDeviceLostBody, Group: "kitestring"}, projPath("", ""))
+			h.sendNotify("", notify.Message{Event: notify.EventDeviceLost, Tag: pushTagDeviceLost(dev.ID), Title: pushDeviceLostTitle(dev.Name), Body: pushDeviceLostBody, Group: "kitestring"}, projPath("", ""))
 		}
 	})
 }

@@ -2910,6 +2910,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/push/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前仍未处理的系统推送条目标签（供 PWA 打开时清理已处理通知，R-647） */
+        get: operations["active-push-tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/push/subscribe": {
         parameters: {
             query?: never;
@@ -4421,6 +4438,9 @@ export interface components {
             web_download: boolean;
             /** @description 网页上传与访客上传走加速地址 */
             web_upload: boolean;
+        };
+        "Active-push-tagsResponse": {
+            tags: string[] | null;
         };
         Activity: {
             /**
@@ -19141,6 +19161,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Get-pushResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "active-push-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Active-push-tagsResponse"];
                 };
             };
             /** @description Error */

@@ -23,8 +23,65 @@ self.addEventListener('activate', (e) =>
   ),
 )
 
+// 受管推送条目标签（R-647）：只对按条目追踪的通知做对账清理，避免误关测试推送或一次性提醒。
+function isManagedTag(tag) {
+  if (typeof tag !== 'string' || !tag) return false
+  return (
+    /^D-\d+$/.test(tag) ||
+    /^R-\d+$/.test(tag) ||
+    /^P-\d+(?::S\d+)?$/.test(tag) ||
+    tag.startsWith('alert:') ||
+    tag.startsWith('noowner:') ||
+    tag.startsWith('unstarted:') ||
+    tag.startsWith('session:') ||
+    tag.startsWith('need:') ||
+    tag.startsWith('device_lost:')
+  )
+}
+
+async function closeNotificationsByTags(tags, exclude) {
+  if (!Array.isArray(tags) || !tags.length) return
+  const drop = new Set(tags.filter((x) => typeof x === 'string' && x && x !== exclude))
+  if (!drop.size) return
+  try {
+    // 不传 filter 参数，避免部分 WebKit / iOS 版本对 getNotifications({ tag }) 过滤不稳
+    const list = await self.registration.getNotifications()
+    for (const n of list) {
+      if (n.tag && drop.has(n.tag)) n.close()
+    }
+  } catch {
+    // 忽略平台异常，不能影响后续 showNotification
+  }
+}
+
+async function syncActiveNotifications(active) {
+  if (!Array.isArray(active)) return
+  const keep = new Set(active.filter((x) => typeof x === 'string' && x))
+  try {
+    const list = await self.registration.getNotifications()
+    for (const n of list) {
+      if (n.tag && isManagedTag(n.tag) && !keep.has(n.tag)) n.close()
+    }
+  } catch {
+    // 忽略平台异常
+  }
+}
+
 self.addEventListener('message', (e) => {
-  if (e.data && e.data.type === 'accel-down') downUntil = Math.max(downUntil, Number(e.data.until) || 0)
+  const d = e.data
+  if (!d || typeof d !== 'object') return
+  if (d.type === 'accel-down') {
+    downUntil = Math.max(downUntil, Number(d.until) || 0)
+    return
+  }
+  const hold = (p) => (typeof e.waitUntil === 'function' ? e.waitUntil(p) : void p)
+  if (d.type === 'dismiss') {
+    hold(closeNotificationsByTags(d.tags))
+    return
+  }
+  if (d.type === 'sync-active') {
+    hold(syncActiveNotifications(d.active))
+  }
 })
 
 async function markDown() {
@@ -99,15 +156,25 @@ self.addEventListener('push', (e) => {
   } catch {
     d = { title: '纸鸢', body: e.data ? e.data.text() : '' }
   }
+  // 跨设备静默清除推送（仅 Hub 发给非 Apple 订阅，R-647）：关掉对应旧通知、不弹新通知
+  if (d && d.type === 'dismiss') {
+    e.waitUntil(closeNotificationsByTags(d.tags))
+    return
+  }
+  const tag = typeof d.tag === 'string' && d.tag ? d.tag : undefined
+  // 可见推送：一定调用 showNotification（满足 iOS 规则不掉订阅），同时顺手清掉 dismiss 里列出的已处理旧通知（D-11664）
   e.waitUntil(
-    self.registration.showNotification(d.title || '纸鸢', {
-      body: d.body || '',
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: d.tag || undefined,
-      renotify: !!d.tag,
-      data: { url: d.url || '/' },
-    }),
+    Promise.all([
+      closeNotificationsByTags(d.dismiss, tag),
+      self.registration.showNotification(d.title || '纸鸢', {
+        body: d.body || '',
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag,
+        renotify: !!tag,
+        data: { url: d.url || '/', tag: tag || '' },
+      }),
+    ]),
   )
 })
 

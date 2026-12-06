@@ -782,7 +782,7 @@ func (h *Hub) registerAgentAway(api huma.API) {
 			if reason == "" {
 				return nil, huma.Error400BadRequest("要写理由：reason（ks 用 --reason），一句话说明为什么要用户尽快看")
 			}
-			h.sendNotify(d.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushDecisionTitle(d.Code), Body: awayEscalatedBody(d.Question, reason), Group: "kitestring"}, decisionPath(d),
+			h.sendNotify(d.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Tag: pushTagDecision(d.Code), Title: pushDecisionTitle(d.Code), Body: awayEscalatedBody(d.Question, reason), Group: "kitestring"}, decisionPath(d),
 				pushMeta{Class: pushUnsure, Ref: d.Code, Reason: awayEscalatedReason(reason)})
 			out := &morningSetOut{}
 			out.Body.Message = "已推给用户：" + d.Code + "。"

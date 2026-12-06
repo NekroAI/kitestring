@@ -4,6 +4,7 @@ import type { CatNames } from '../lib/assets'
 import { applyListDelta, cmpDecision, cmpRequirement, createDeltaSync, type DeltaSyncController } from '../lib/deltaSync'
 import { LiveLink, LiveRefused, POLL_WAIT, type LiveEvent } from '../lib/live'
 import { flushDelay } from '../lib/liveGate'
+import { schedulePushSync } from '../lib/push'
 import { api, unwrap, type Plan, type Requirement, type Schemas, type Session } from './client'
 import type { paths } from './schema'
 
@@ -1020,7 +1021,11 @@ export function useLiveUpdates(enabled: boolean) {
         } catch {
           // 非 JSON 字符串时按原文处理
         }
-        queueTopics(qc, String(raw).split(',').map((s) => s.trim()).filter(Boolean))
+        const topics = String(raw).split(',').map((s) => s.trim()).filter(Boolean)
+        queueTopics(qc, topics)
+        if (topics.some((tp) => tp === 'decisions' || tp === 'requirements' || tp === 'plans' || tp === 'sessions' || tp === 'alerts' || tp === 'projects' || tp === 'devices')) {
+          schedulePushSync()
+        }
       },
     }
 
@@ -1052,6 +1057,7 @@ export function useLiveUpdates(enabled: boolean) {
           }
           void qc.invalidateQueries()
           laneSink.resync()
+          schedulePushSync(0)
         }
         everConnected = true
       },

@@ -299,11 +299,12 @@ type Hub struct {
 	filesDir string
 	files    filesState // 附件目录可用状态（R-353）
 
-	mu          sync.Mutex
-	conns       map[string]*deviceConn // deviceID → 连接
-	lostTmr     map[string]*time.Timer
-	notified          map[string]time.Time   // 通知去重键 → 上次发送时间
-	kicks             map[string]*time.Timer // 会话 → 待送达的整批需求（攒几秒再送，R-66）与延迟合并定时器
+	mu            sync.Mutex
+	conns         map[string]*deviceConn // deviceID → 连接
+	lostTmr       map[string]*time.Timer
+	notified      map[string]time.Time   // 通知去重键 → 上次发送时间
+	pushDismissed []dismissedPushTag     // 近期已处理的推送条目标签（供 iOS 等随新推送顺带清旧通知，R-647）
+	kicks         map[string]*time.Timer // 会话 → 待送达的整批需求（攒几秒再送，R-66）与延迟合并定时器
 	tellHold          map[string]time.Time   // 会话 → 正在攒批的非 fyi 团队消息首条入窗时间（R-435）
 	tellDelayOverride *time.Duration         // 测试可覆盖的非 fyi 团队消息合并窗口（R-435）
 	dirty             map[string]bool        // 待推送最新数据的会话（R-56，300ms 内合并）
@@ -772,15 +773,22 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	if prev != nil {
 		prevState = prev.State
 	}
-	if !next.Background && next.State != prevState && (next.State == store.StateWaitApproval || next.State == store.StateWaitReply) {
-		full, err := h.store.GetSession(ctx, key)
-		if err != nil {
-			return err
+	if !next.Background && next.State != prevState {
+		if prevState == store.StateWaitApproval {
+			h.dismissPush(next.ProjectID, notify.EventWaitingApproval, pushTagSession(key, notify.EventWaitingApproval))
+		} else if prevState == store.StateWaitReply {
+			h.dismissPush(next.ProjectID, notify.EventWaitingReply, pushTagSession(key, notify.EventWaitingReply))
 		}
-		if full.State == store.StateWaitApproval {
-			h.notifySession(full, notify.EventWaitingApproval, pushWaitApproval, full.StateDetail)
-		} else {
-			h.notifySession(full, notify.EventWaitingReply, pushWaitReply, full.Summary)
+		if next.State == store.StateWaitApproval || next.State == store.StateWaitReply {
+			full, err := h.store.GetSession(ctx, key)
+			if err != nil {
+				return err
+			}
+			if full.State == store.StateWaitApproval {
+				h.notifySession(full, notify.EventWaitingApproval, pushWaitApproval, full.StateDetail)
+			} else {
+				h.notifySession(full, notify.EventWaitingReply, pushWaitReply, full.Summary)
+			}
 		}
 	}
 	switch {
@@ -1077,6 +1085,15 @@ func (h *Hub) decisionsChangedNow(ctx context.Context, d store.Decision) {
 }
 
 func (h *Hub) notifyDecision(ctx context.Context, d store.Decision, now bool) {
+	if d.Kind == store.KindDecision && d.Status != store.DecPending && d.Code != "" {
+		tags := []string{pushTagDecision(d.Code)}
+		ev := notify.EventDecisionRaised
+		if d.RequestKind == store.RequestToolPermission && d.SessionKey != "" {
+			tags = append(tags, pushTagSession(d.SessionKey, notify.EventWaitingApproval))
+			ev = notify.EventWaitingApproval
+		}
+		h.dismissPush(d.ProjectID, ev, tags...)
+	}
 	h.broker.publish("decisions", "sessions", "requirements")
 	if d.SessionKey == "" {
 		return
@@ -1187,6 +1204,7 @@ func (h *Hub) notifySession(x store.Session, event, title, body string) {
 	}
 	h.sendNotify(x.ProjectID, notify.Message{
 		Event: event,
+		Tag:   pushTagSession(x.Key, event),
 		Title: pushSessionTitle(title, name),
 		Body:  pushSessionBody(x.Tool, x.DeviceName, body),
 		Group: "kitestring",

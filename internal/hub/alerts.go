@@ -96,10 +96,14 @@ func (h *Hub) syncStorageAlert(ok bool, reason, hint string, macAuth bool, waite
 	defer cancel()
 	now := time.Now()
 	if ok {
+		prevAlert, hasPrev := h.store.GetActiveAlertByKey(ctx, storageAlertKey)
 		resolved, err := h.store.ResolveAlertByKey(ctx, storageAlertKey, now)
 		if err != nil {
 			h.log.Warn("消除附件目录告警失败", "err", err)
 		} else if resolved {
+			if hasPrev == nil && prevAlert.NotifiedAt != nil {
+				h.dismissPush("", notify.EventProgressBlocked, pushTagAlert(prevAlert.ID))
+			}
 			h.broker.publish("alerts", "settings")
 		}
 		if len(waiters) > 0 {
@@ -151,6 +155,7 @@ func (h *Hub) syncStorageAlert(ok bool, reason, hint string, macAuth bool, waite
 		if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 			h.sendNotify("", notify.Message{
 				Event: notify.EventProgressBlocked,
+				Tag:   pushTagAlert(alert.ID),
 				Title: pushTitle,
 				Body:  pushBody,
 				Group: "kitestring",
@@ -303,8 +308,11 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 	changed := false
 	resolveKey := func(dedupKey string) {
 		h.clearStallSince(dedupKey)
-		if _, exists := activeByKey[dedupKey]; exists {
+		if prev, exists := activeByKey[dedupKey]; exists {
 			if ok, err := h.store.ResolveAlertByKey(ctx, dedupKey, now); err == nil && ok {
+				if prev.NotifiedAt != nil {
+					h.dismissPush(prev.ProjectID, notify.EventProgressBlocked, pushTagAlert(prev.ID))
+				}
 				changed = true
 			}
 		}
@@ -402,6 +410,7 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 								if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 									h.sendNotify(pid, notify.Message{
 										Event: notify.EventProgressBlocked,
+										Tag:   pushTagAlert(alert.ID),
 										Title: pushBlockedProjectTitle(pname),
 										Body:  pushBlockedNoAideBody,
 										Group: "kitestring",
@@ -469,6 +478,7 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 				if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 					h.sendNotify(pid, notify.Message{
 						Event: notify.EventProgressBlocked,
+						Tag:   pushTagAlert(alert.ID),
 						Title: pushBlockedProjectTitle(pname),
 						Body:  pushBlockedNoPMBody(codes),
 						Group: "kitestring",
@@ -528,6 +538,7 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 			if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 				h.sendNotify(pid, notify.Message{
 					Event: notify.EventProgressBlocked,
+					Tag:   pushTagAlert(alert.ID),
 					Title: pushBlockedProjectTitle(pname),
 					Body:  pushBlockedIdlePMBody(codes),
 					Group: "kitestring",

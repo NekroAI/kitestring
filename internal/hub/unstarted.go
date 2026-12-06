@@ -111,6 +111,7 @@ func (h *Hub) startSweep(ctx context.Context, now time.Time) {
 					if overdueOK, _ := h.store.SetOfferStage(ctx, r.ID, key, "offer_overdue_at", now); overdueOK {
 						h.sendNotify(r.ProjectID, notify.Message{
 							Event: notify.EventProgressBlocked,
+							Tag:   pushTagUnstarted(r.Code),
 							Title: pushBlockedReqTitle(r.Code),
 							Body:  pushUnstartedOverdueBody(r.Code, h.sessionName(ctx, key)),
 							Group: "kitestring",
@@ -132,6 +133,7 @@ func (h *Hub) startSweep(ctx context.Context, now time.Time) {
 			if ok, _ := h.store.SetOfferStage(ctx, r.ID, key, "offer_overdue_at", now); ok {
 				h.sendNotify(r.ProjectID, notify.Message{
 					Event: notify.EventProgressBlocked,
+					Tag:   pushTagUnstarted(r.Code),
 					Title: pushBlockedReqTitle(r.Code),
 					Body:  pushUnstartedOverdueBody(r.Code, h.sessionName(ctx, key)),
 					Group: "kitestring",

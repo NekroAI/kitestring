@@ -1194,6 +1194,24 @@ func (h *Hub) registerWeb(api huma.API) {
 			out.Body.Sent = n
 			return out, nil
 		})
+	huma.Register(api, huma.Operation{OperationID: "active-push-tags", Method: http.MethodGet, Path: "/api/push/active", Tags: tag("projects"), Summary: "当前仍未处理的系统推送条目标签（供 PWA 打开时清理已处理通知，R-647）"},
+		func(ctx context.Context, _ *struct{}) (*struct {
+			Body struct {
+				Tags []string `json:"tags"`
+			}
+		}, error) {
+			tags, err := h.activePushTags(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := &struct {
+				Body struct {
+					Tags []string `json:"tags"`
+				}
+			}{}
+			out.Body.Tags = tags
+			return out, nil
+		})
 	huma.Register(api, huma.Operation{OperationID: "test-notify", Method: http.MethodPost, Path: "/api/notify/test", Tags: tag("projects"), Summary: "向指定渠道配置发送测试通知"},
 		func(ctx context.Context, in *struct {
 			Body store.NotifyConfig
@@ -1368,6 +1386,24 @@ func (h *Hub) registerWeb(api huma.API) {
 			for id := range devices {
 				h.pushDecisions(ctx, id)
 			}
+			if len(out.Body.Decisions) > 0 {
+				byProj := map[string][]string{}
+				permByProj := map[string][]string{}
+				for _, d := range out.Body.Decisions {
+					if d.Kind == store.KindDecision && d.Code != "" {
+						byProj[d.ProjectID] = append(byProj[d.ProjectID], pushTagDecision(d.Code))
+						if d.RequestKind == store.RequestToolPermission && d.SessionKey != "" {
+							permByProj[d.ProjectID] = append(permByProj[d.ProjectID], pushTagSession(d.SessionKey, notify.EventWaitingApproval))
+						}
+					}
+				}
+				for pid, tags := range byProj {
+					h.dismissPush(pid, notify.EventDecisionRaised, tags...)
+				}
+				for pid, tags := range permByProj {
+					h.dismissPush(pid, notify.EventWaitingApproval, tags...)
+				}
+			}
 			h.broker.publish("decisions", "sessions", "requirements")
 			return out, nil
 		})
@@ -1521,6 +1557,15 @@ func (h *Hub) registerWeb(api huma.API) {
 			h.broker.publish("requirements", "sessions", "plans")
 			h.kick(ctx, r.ID)
 			if r.Status != cur.Status {
+				if cur.Status == store.ReqReview {
+					h.dismissPush(r.ProjectID, notify.EventRequirementReview, pushTagRequirement(r.Code))
+				}
+				if cur.NoOwnerOverdueAt != nil && r.Status != store.ReqInProgress {
+					h.dismissPush(r.ProjectID, notify.EventProgressBlocked, pushTagNoOwner(r.Code))
+				}
+				if cur.OfferOverdueAt != nil && r.Status != store.ReqReady {
+					h.dismissPush(r.ProjectID, notify.EventProgressBlocked, pushTagUnstarted(r.Code))
+				}
 				if cur.Status == store.ReqInProgress || r.Status == store.ReqInProgress {
 					h.syncPMIdleWait(ctx, r.ProjectID, time.Now())
 				}
@@ -1555,6 +1600,15 @@ func (h *Hub) registerWeb(api huma.API) {
 			}
 			if err := h.store.DeleteRequirement(ctx, cur.ID); err != nil {
 				return nil, apiErr(err)
+			}
+			if cur.Status == store.ReqReview {
+				h.dismissPush(cur.ProjectID, notify.EventRequirementReview, pushTagRequirement(cur.Code))
+			}
+			if cur.NoOwnerOverdueAt != nil {
+				h.dismissPush(cur.ProjectID, notify.EventProgressBlocked, pushTagNoOwner(cur.Code))
+			}
+			if cur.OfferOverdueAt != nil {
+				h.dismissPush(cur.ProjectID, notify.EventProgressBlocked, pushTagUnstarted(cur.Code))
 			}
 			if cur.Status == store.ReqInProgress {
 				h.syncPMIdleWait(ctx, cur.ProjectID, time.Now())
@@ -1970,13 +2024,22 @@ func (h *Hub) registerAgent(api huma.API) {
 			if full, err := h.store.GetRequirement(ctx, r.ID); err == nil {
 				h.reqStatusEvent(ctx, full, before.Status, in.Body.SessionKey) // 订阅了这条需求的会话（R-249 P4），上面通知过的不重复送
 			}
+			if before.Status == store.ReqReview && r.Status != store.ReqReview {
+				h.dismissPush(r.ProjectID, notify.EventRequirementReview, pushTagRequirement(r.Code))
+			}
+			if before.NoOwnerOverdueAt != nil && r.Status != store.ReqInProgress {
+				h.dismissPush(r.ProjectID, notify.EventProgressBlocked, pushTagNoOwner(r.Code))
+			}
+			if before.OfferOverdueAt != nil && r.Status != store.ReqReady {
+				h.dismissPush(r.ProjectID, notify.EventProgressBlocked, pushTagUnstarted(r.Code))
+			}
 			if r.Status == store.ReqReview {
 				if full, err := h.store.GetRequirement(ctx, r.ID); err == nil {
 					r = full
 				}
 				// 交给了评审的，等评审交意见（或 30 分钟到点）再推给用户（R-237）
 				if !r.Review.Holding() {
-					h.sendNotify(r.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushReviewTitle(r.Code), Body: r.Title, Group: "kitestring"}, projPath(r.ProjectID, "requirements?r="+r.Code))
+					h.sendNotify(r.ProjectID, notify.Message{Event: notify.EventRequirementReview, Tag: pushTagRequirement(r.Code), Title: pushReviewTitle(r.Code), Body: r.Title, Group: "kitestring"}, projPath(r.ProjectID, "requirements?r="+r.Code))
 				}
 			}
 			return &reqOut{Body: r}, nil
@@ -2228,7 +2291,7 @@ func (h *Hub) registerAgent(api huma.API) {
 			go h.aiOnDecision(d)
 			h.onDecisionRaised(ctx, d) // 订阅了 decision 的会话（R-164）
 			// 授权窗口开着、参谋可以代答的决策先不推送（不吵醒你，R-163）；仍留在收件箱里。离开期间按硬规则 / 拿不准分级（R-210）
-			h.sendNotify(d.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushDecisionTitle(d.Code), Body: d.Question, Group: "kitestring"}, decisionPath(d), h.decisionPush(ctx, d))
+			h.sendNotify(d.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Tag: pushTagDecision(d.Code), Title: pushDecisionTitle(d.Code), Body: d.Question, Group: "kitestring"}, decisionPath(d), h.decisionPush(ctx, d))
 			out := &decisionRaisedOut{}
 			out.Body.Decision = d
 			out.Body.BlockWarnings = warns

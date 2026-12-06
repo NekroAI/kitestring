@@ -352,6 +352,7 @@ func (h *Hub) requestDevs(ctx context.Context, projectID string, n int, reason s
 	h.mu.Unlock()
 	h.sendNotify(projectID, notify.Message{
 		Event: notify.EventNeedDevs,
+		Tag:   pushTagNeedDevs(projectID),
 		Title: pushNeedDevsTitle(n, p.Name),
 		Body:  pushNeedDevsBody(JoinPhrase(p.Name)),
 		Group: "kitestring",
@@ -380,6 +381,7 @@ func (h *Hub) checkNeed(ctx context.Context, projectID string) (need int, cleare
 	}
 	if online >= p.NeedDevs {
 		if err := h.store.SetNeedDevs(ctx, projectID, 0, ""); err == nil {
+			h.dismissPush(projectID, notify.EventNeedDevs, pushTagNeedDevs(projectID))
 			h.broker.publish("projects")
 			return p.NeedDevs, true
 		}
@@ -484,6 +486,7 @@ func (h *Hub) dismissNeed(ctx context.Context, projectID string) error {
 	if err := h.store.SetNeedDevs(ctx, projectID, 0, ""); err != nil {
 		return err
 	}
+	h.dismissPush(projectID, notify.EventNeedDevs, pushTagNeedDevs(projectID))
 	h.broker.publish("projects")
 	return nil
 }

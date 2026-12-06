@@ -241,6 +241,7 @@ func (h *Hub) noOwnerSweep(ctx context.Context, now time.Time) {
 				if !h.hasActiveNoPMAlert(ctx, r.ProjectID) {
 					h.sendNotify(r.ProjectID, notify.Message{
 						Event: notify.EventProgressBlocked,
+						Tag:   pushTagNoOwner(r.Code),
 						Title: pushBlockedReqTitle(r.Code),
 						Body:  pushNoOwnerOverdueBody(r.Code),
 						Group: "kitestring",
@@ -328,8 +329,12 @@ func (h *Hub) clearNoOwnerOnLink(ctx context.Context, reqID, sessionKey string) 
 	if err != nil || !isHandlingRole(x.Role) || !presenceOnline(x) {
 		return
 	}
+	prevReq, prevErr := h.store.GetRequirement(ctx, reqID)
 	cleared, _ := h.store.ClearNoOwner(ctx, reqID)
 	closed := h.closeStaleNoOwner(ctx, reqID)
+	if cleared && prevErr == nil && prevReq.NoOwnerOverdueAt != nil {
+		h.dismissPush(prevReq.ProjectID, notify.EventProgressBlocked, pushTagNoOwner(prevReq.Code))
+	}
 	if cleared || closed > 0 {
 		h.broker.publish("requirements", "decisions")
 	}

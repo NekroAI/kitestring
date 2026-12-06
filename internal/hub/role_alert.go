@@ -102,6 +102,7 @@ func (h *Hub) alertResidentRoleChanged(ctx context.Context, projectID, role, ses
 		if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 			h.sendNotify(projectID, notify.Message{
 				Event: notify.EventProgressBlocked,
+				Tag:   pushTagAlert(alert.ID),
 				Title: pushBlockedProjectTitle(projectName),
 				Body:  pushResidentRoleChangedBody(sessionTitle, roleName, newRoleName),
 				Group: "kitestring",
@@ -123,12 +124,16 @@ func (h *Hub) resolveResidentRoleAlert(ctx context.Context, projectID, role stri
 	if role == roles.Aide {
 		h.clearAideEnded(projectID)
 	}
+	prevAlert, prevErr := h.store.GetActiveAlertByKey(ctx, dedupKey)
 	resolved, err := h.store.ResolveAlertByKey(ctx, dedupKey, time.Now())
 	if err != nil {
 		h.log.Warn("消除常驻身份告警失败", "project", projectID, "role", role, "err", err)
 		return false
 	}
 	if resolved {
+		if prevErr == nil && prevAlert.NotifiedAt != nil {
+			h.dismissPush(projectID, notify.EventProgressBlocked, pushTagAlert(prevAlert.ID))
+		}
 		h.broker.publish("alerts")
 	}
 	return resolved

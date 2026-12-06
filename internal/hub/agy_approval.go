@@ -264,6 +264,7 @@ func (h *Hub) notifyInferredApproval(x store.Session) {
 	}
 	h.sendNotify(x.ProjectID, notify.Message{
 		Event: notify.EventWaitingApproval,
+		Tag:   pushTagSession(x.Key, notify.EventWaitingApproval),
 		Title: pushInferredApprovalTitle(x.DisplayName()),
 		Body:  pushInferredApprovalBody(since.Local().Format("15:04"), x.StateDetail, x.DeviceName, x.Terminal),
 		Group: "kitestring",

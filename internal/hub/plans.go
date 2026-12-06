@@ -275,6 +275,7 @@ func (h *Hub) startPlan(ctx context.Context, ref string, n note) (store.Plan, er
 		return x, err
 	}
 	h.onUserPlanEvent(ctx, x, fmt.Sprintf("用户批准了计划 %s「%s」，%s已解锁。", x.Code, brief(x.Title, 30), stageName(st)))
+	h.dismissPush(x.ProjectID, notify.EventDecisionRaised, pushTagPlan(x.Code))
 	return h.planChanged(ctx, x.ID)
 }
 
@@ -295,6 +296,7 @@ func (h *Hub) rejectPlan(ctx context.Context, ref string, n note) (store.Plan, e
 	}
 	h.planMsg(ctx, x, returnedText("这个计划", n.text)+"；改完后可重新提交\n用 plan_update（命令行 ks plan update "+x.Code+" --file plan.json）修改并重新提交这个计划，不要另建新计划。", n.files...)
 	h.onUserPlanEvent(ctx, x, fmt.Sprintf("用户退回了计划 %s「%s」（回到草稿，要求修改）。", x.Code, brief(x.Title, 30)))
+	h.dismissPush(x.ProjectID, notify.EventDecisionRaised, pushTagPlan(x.Code))
 	return h.planChanged(ctx, x.ID)
 }
 
@@ -335,7 +337,7 @@ func (h *Hub) submitStage(ctx context.Context, ref string, seq int, summary stri
 	if err := h.store.SetStageBlocks(ctx, st.ID, bs); err != nil {
 		return x, err
 	}
-	h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventRequirementReview, Title: pushStageTitle(x.Code, st.Seq), Body: pushStageBody(x.Title, st.Title), Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
+	h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventRequirementReview, Tag: pushTagStage(x.Code, st.Seq), Title: pushStageTitle(x.Code, st.Seq), Body: pushStageBody(x.Title, st.Title), Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
 	return h.planChanged(ctx, x.ID)
 }
 
@@ -355,12 +357,14 @@ func (h *Hub) passStage(ctx context.Context, ref string, seq int, n note) (store
 	if left := unfinished(st); len(left) > 0 {
 		return x, huma.Error400BadRequest("阶段里还有需求没做完：" + strings.Join(left, "、"))
 	}
+	dismissTags := []string{pushTagStage(x.Code, st.Seq)}
 	for _, r := range st.Requirements {
 		if r.Status == store.ReqReview {
 			done, err := h.store.SetRequirementStatus(store.WithActor(ctx, store.Actor{Via: "plan", Ref: x.Code}), r.ID, store.ReqDone)
 			if err != nil {
 				return x, err
 			}
+			dismissTags = append(dismissTags, pushTagRequirement(done.Code))
 			h.refreshDelivered(ctx, done)
 			h.commitHint(ctx, done, "") // 阶段验收把待验收的需求一并完成，同样提示主调度提交（R-192）
 		}
@@ -368,6 +372,7 @@ func (h *Hub) passStage(ctx context.Context, ref string, seq int, n note) (store
 	if err := h.store.SetStageStatus(ctx, st.ID, store.StagePassed, ""); err != nil {
 		return x, err
 	}
+	h.dismissPush(x.ProjectID, notify.EventRequirementReview, dismissTags...)
 	// 后面的阶段如果需求都已逐条验收完成（在阶段解锁前就单独验收了），一并自动通过，推进到第一个还有活的阶段（D-60）
 	msg := stageName(st) + "已验收通过。"
 	var auto []string
@@ -431,6 +436,7 @@ func (h *Hub) reviseStage(ctx context.Context, ref string, seq int, n note) (sto
 	}
 	h.planMsg(ctx, x, returnedText(stageName(st), n.text)+"\n按意见修改后，重新用 stage_submit 交阶段小结。", n.files...)
 	h.onUserPlanEvent(ctx, x, fmt.Sprintf("用户退回了计划 %s「%s」的%s（阶段回到进行中）。", x.Code, brief(x.Title, 30), stageName(st)))
+	h.dismissPush(x.ProjectID, notify.EventRequirementReview, pushTagStage(x.Code, st.Seq))
 	return h.planChanged(ctx, x.ID)
 }
 
@@ -593,6 +599,18 @@ func (h *Hub) registerPlans(api huma.API) {
 			}
 			if err := h.store.DeletePlan(ctx, x.ID); err != nil {
 				return nil, apiErr(err)
+			}
+			var dismissTags []string
+			if x.Status == store.PlanDraft && x.CreatedBy == "agent" && !x.Returned {
+				dismissTags = append(dismissTags, pushTagPlan(x.Code))
+			}
+			for _, st := range x.Stages {
+				if st.Status == store.StageReview {
+					dismissTags = append(dismissTags, pushTagStage(x.Code, st.Seq))
+				}
+			}
+			if len(dismissTags) > 0 {
+				h.dismissPush(x.ProjectID, notify.EventDecisionRaised, dismissTags...)
 			}
 			h.broker.publish("plans", "requirements")
 			return ok(), nil
@@ -764,7 +782,7 @@ func (h *Hub) registerAgentPlans(api huma.API) {
 			if err != nil {
 				return nil, apiErr(err)
 			}
-			h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushPlanTitle(x.Code, false), Body: x.Title, Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
+			h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Tag: pushTagPlan(x.Code), Title: pushPlanTitle(x.Code, false), Body: x.Title, Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
 			x, err = h.planChanged(ctx, x.ID)
 			out := &planCreatedOut{}
 			out.Body.Plan, out.Body.Notices = x, notices
@@ -809,7 +827,7 @@ func (h *Hub) registerAgentPlans(api huma.API) {
 			if err := h.store.SetPlanReturned(ctx, x.ID, false); err != nil {
 				return nil, err
 			}
-			h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushPlanTitle(x.Code, true), Body: x.Title, Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
+			h.sendNotify(x.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Tag: pushTagPlan(x.Code), Title: pushPlanTitle(x.Code, true), Body: x.Title, Group: "kitestring"}, projPath(x.ProjectID, "requirements?plan="+x.Code))
 			x, err = h.planChanged(ctx, x.ID)
 			out := &planCreatedOut{}
 			out.Body.Plan, out.Body.Notices = x, notices

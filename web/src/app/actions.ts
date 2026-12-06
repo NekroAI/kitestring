@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { api, errMsg, unwrap, type DeviceToolConfig, type NotifyConfig, type ReqFields } from '../api/client'
 import { qk, refreshTopics } from '../api/queries'
 import { t } from '../i18n'
+import { dismissNotifications, schedulePushSync } from '../lib/push'
 
 const fail = t.fail // 每个写操作的中文说法，失败提示用（R-236）
 import { uploadsBusy } from '../ui/attach'
@@ -47,7 +48,17 @@ export function useActions() {
 
   return {
     answer: (answers: { ref: string; answer: string; files?: string[]; choices?: number[]; point_notes?: string[]; reject?: boolean; reason?: string; verdict?: 'approved' | 'rejected'; start_device?: string; start_tool?: string; perm_option?: string }[]) =>
-      send(() => unwrap(api.POST('/api/decisions/answers', { body: { answers } })), ['decisions', 'sessions', 'requirements'], fail.answer(answers.map((a) => a.ref))),
+      send(
+        async () => {
+          const r = await unwrap(api.POST('/api/decisions/answers', { body: { answers } }))
+          const tags = [...answers.map((a) => a.ref), ...(r.decisions ?? []).map((d) => d.code)]
+          void dismissNotifications(tags)
+          schedulePushSync()
+          return r
+        },
+        ['decisions', 'sessions', 'requirements'],
+        fail.answer(answers.map((a) => a.ref)),
+      ),
     reassign: (ref: string, sessionKey: string) =>
       run(() => unwrap(api.POST('/api/decisions/{ref}/reassign', { params: { path: { ref } }, body: { session_key: sessionKey } })), ['decisions', 'sessions'], fail.reassign(ref)),
     openGrant: (body: { project_id: string; session_key: string; expires_at: string; max_risk: 'low' | 'medium' }) =>
@@ -60,15 +71,41 @@ export function useActions() {
     revokeArrangement: (code: string) => run(() => unwrap(api.POST('/api/arrangements/{code}/revoke', { params: { path: { code } } })), ['arrangements'], fail.revokeArrange(code)),
     revokeGrant: (ref: string) => run(() => unwrap(api.POST('/api/grants/{ref}/revoke', { params: { path: { ref } } })), ['grants', 'decisions', 'morning'], fail.revokeGrant(ref)),
     overrideDecision: (ref: string, answer: string) =>
-      send(() => unwrap(api.POST('/api/decisions/{ref}/override', { params: { path: { ref } }, body: { answer } })), ['grants', 'decisions', 'requirements', 'sessions', 'morning'], fail.override(ref)),
+      send(
+        async () => {
+          const r = await unwrap(api.POST('/api/decisions/{ref}/override', { params: { path: { ref } }, body: { answer } }))
+          void dismissNotifications([ref, r.code])
+          return r
+        },
+        ['grants', 'decisions', 'requirements', 'sessions', 'morning'],
+        fail.override(ref),
+      ),
     withdrawRelease: (ref: string, reason = '') =>
       run(() => unwrap(api.POST('/api/requirements/{ref}/release/withdraw', { params: { path: { ref } }, body: { reason } })), ['requirements', 'sessions', 'decisions', 'plans', 'morning'], fail.withdraw(ref)),
     // 撤回按依据改的修改（R-593）：恢复改前的内容，通知改的会话
     withdrawEdit: (ref: string, code: string) =>
       run(() => unwrap(api.POST('/api/requirements/{ref}/edits/{code}/withdraw', { params: { path: { ref, code } } })), ['requirements', 'sessions', 'decisions', 'plans'], fail.withdrawEdit(code)),
-    closeDecision: (ref: string, why: { reason?: string; replaced_by?: string } = {}) => run(() => unwrap(api.POST('/api/decisions/{ref}/close', { params: { path: { ref } }, body: why })), ['decisions', 'sessions', 'requirements'], fail.close(ref)),
+    closeDecision: (ref: string, why: { reason?: string; replaced_by?: string } = {}) =>
+      run(
+        async () => {
+          const r = await unwrap(api.POST('/api/decisions/{ref}/close', { params: { path: { ref } }, body: why }))
+          void dismissNotifications([ref, r.code])
+          return r
+        },
+        ['decisions', 'sessions', 'requirements'],
+        fail.close(ref),
+      ),
     review: (items: { ref: string; verdict: 'accept' | 'revise'; comment?: string; files?: string[] }[]) =>
-      send(() => unwrap(api.POST('/api/reviews', { body: { items } })), ['requirements', 'decisions', 'sessions', 'morning'], fail.review(items)),
+      send(
+        async () => {
+          const r = await unwrap(api.POST('/api/reviews', { body: { items } }))
+          const tags = [...items.map((i) => i.ref), ...(r.requirements ?? []).map((x) => x.code)]
+          void dismissNotifications(tags)
+          return r
+        },
+        ['requirements', 'decisions', 'sessions', 'morning'],
+        fail.review(items),
+      ),
     // 资源库的审核（R-351）：version / from 是审核时看到的最新版本和状态，变了 Hub 返回 409
     reviewAsset: (code: string, body: { verdict: 'approved' | 'rework'; comment?: string; files?: string[]; version?: number; from?: 'wip' | 'pending' | 'approved' | 'rework'; frame?: { anim: string; t: number; v: number } }) =>
       send(() => unwrap(api.POST('/api/assets/{ref}/review', { params: { path: { ref: code } }, body })), ['assets', 'decisions', 'sessions'], fail.reviewAsset(body.verdict === 'approved' ? t.verdict.pass('asset') : t.verdict.back('asset'), code)),
@@ -88,7 +125,15 @@ export function useActions() {
       run(() => unwrap(api.POST('/api/requirements/{ref}/reviewer', { params: { path: { ref } }, body: { session_key: sessionKey, comment } })), ['requirements', 'decisions'], fail.askReview(ref)),
     // 在会话面板上给会话发一句话（R-117、R-239）：送达方式同留言，挂着 ks wait 时立刻唤醒
     replySession: (key: string, comment: string, files: string[]) =>
-      send(() => unwrap(api.POST('/api/sessions/{key}/reply', { params: { path: { key } }, body: { comment, files } })), ['sessions', 'decisions', 'session-turns'], fail.reply),
+      send(
+        async () => {
+          const r = await unwrap(api.POST('/api/sessions/{key}/reply', { params: { path: { key } }, body: { comment, files } }))
+          void dismissNotifications([`session:${key}:waiting_approval`, `session:${key}:waiting_reply`])
+          return r
+        },
+        ['sessions', 'decisions', 'session-turns'],
+        fail.reply,
+      ),
     cancelSessionTurn: (key: string) =>
       run(() => unwrap(api.POST('/api/sessions/{key}/cancel', { params: { path: { key } } })), ['sessions', 'decisions', 'session-turns'], fail.cancelTurn),
     markDone: (key: string, done: boolean) => run(() => unwrap(api.POST('/api/sessions/{key}/done', { params: { path: { key } }, body: { done } })), ['sessions'], fail.markDone),
@@ -102,6 +147,7 @@ export function useActions() {
     deleteReq: (ref: string) =>
       run(async () => {
         const r = await unwrap(api.DELETE('/api/requirements/{ref}', { params: { path: { ref } } }))
+        void dismissNotifications([ref, `noowner:${ref}`, `unstarted:${ref}`])
         qc.setQueryData(qk.requirements, (d: { requirements?: { code: string }[] | null } | undefined) => d && { ...d, requirements: (d.requirements ?? []).filter((x) => x.code !== ref) })
         qc.removeQueries({ queryKey: qk.requirement(ref) })
         return r
@@ -111,13 +157,58 @@ export function useActions() {
 
     createPlan: (body: PlanBody & { start?: boolean }) => run(() => unwrap(api.POST('/api/plans', { body: { ...body, stages: body.stages ?? [] } })), planKeys, fail.createPlan),
     updatePlan: (ref: string, body: PlanBody) => run(() => unwrap(api.PUT('/api/plans/{ref}', { params: { path: { ref } }, body })), planKeys, fail.updatePlan(ref)),
-    deletePlan: (ref: string) => run(() => unwrap(api.DELETE('/api/plans/{ref}', { params: { path: { ref } } })), planKeys, fail.deletePlan(ref)),
-    startPlan: (ref: string, comment = '', files: string[] = []) => send(() => unwrap(api.POST('/api/plans/{ref}/start', { params: { path: { ref } }, body: { comment, files } })), planKeys, fail.startPlan(ref)),
-    rejectPlan: (ref: string, comment = '', files: string[] = []) => send(() => unwrap(api.POST('/api/plans/{ref}/reject', { params: { path: { ref } }, body: { comment, files } })), planKeys, fail.rejectPlan(ref)),
+    deletePlan: (ref: string) =>
+      run(
+        async () => {
+          const r = await unwrap(api.DELETE('/api/plans/{ref}', { params: { path: { ref } } }))
+          void dismissNotifications([ref])
+          schedulePushSync()
+          return r
+        },
+        planKeys,
+        fail.deletePlan(ref),
+      ),
+    startPlan: (ref: string, comment = '', files: string[] = []) =>
+      send(
+        async () => {
+          const r = await unwrap(api.POST('/api/plans/{ref}/start', { params: { path: { ref } }, body: { comment, files } }))
+          void dismissNotifications([ref])
+          return r
+        },
+        planKeys,
+        fail.startPlan(ref),
+      ),
+    rejectPlan: (ref: string, comment = '', files: string[] = []) =>
+      send(
+        async () => {
+          const r = await unwrap(api.POST('/api/plans/{ref}/reject', { params: { path: { ref } }, body: { comment, files } }))
+          void dismissNotifications([ref])
+          return r
+        },
+        planKeys,
+        fail.rejectPlan(ref),
+      ),
     passStage: (ref: string, seq: number, comment = '', files: string[] = []) =>
-      send(() => unwrap(api.POST('/api/plans/{ref}/stages/{seq}/pass', { params: { path: { ref, seq } }, body: { comment, files } })), planKeys, fail.passStage(ref, seq)),
+      send(
+        async () => {
+          const r = await unwrap(api.POST('/api/plans/{ref}/stages/{seq}/pass', { params: { path: { ref, seq } }, body: { comment, files } }))
+          void dismissNotifications([`${ref}:S${seq}`])
+          schedulePushSync()
+          return r
+        },
+        planKeys,
+        fail.passStage(ref, seq),
+      ),
     reviseStage: (ref: string, seq: number, comment: string, files: string[] = []) =>
-      send(() => unwrap(api.POST('/api/plans/{ref}/stages/{seq}/revise', { params: { path: { ref, seq } }, body: { comment, files } })), planKeys, fail.reviseStage(ref, seq)),
+      send(
+        async () => {
+          const r = await unwrap(api.POST('/api/plans/{ref}/stages/{seq}/revise', { params: { path: { ref, seq } }, body: { comment, files } }))
+          void dismissNotifications([`${ref}:S${seq}`])
+          return r
+        },
+        planKeys,
+        fail.reviseStage(ref, seq),
+      ),
 
     createDevice: (name: string) => run(() => unwrap(api.POST('/api/devices', { body: { name } })), ['devices', 'sessions'], fail.createDevice),
     revokeDevice: (id: string) => run(() => unwrap(api.POST('/api/devices/{id}/revoke', { params: { path: { id } } })), ['devices', 'sessions'], fail.revokeDevice),
@@ -144,7 +235,16 @@ export function useActions() {
     updateWorkspace: (id: string, name: string, notify: NotifyConfig) =>
       run(() => unwrap(api.PUT('/api/workspaces/{id}', { params: { path: { id } }, body: { name, notify } })), ['projects'], fail.saveWorkspace),
     deleteWorkspace: (id: string) => run(() => unwrap(api.DELETE('/api/workspaces/{id}', { params: { path: { id } } })), ['projects'], fail.deleteWorkspace),
-    dismissNeedDevs: (id: string) => run(() => unwrap(api.DELETE('/api/projects/{id}/need', { params: { path: { id } } })), ['projects'], fail.dismissNeed),
+    dismissNeedDevs: (id: string) =>
+      run(
+        async () => {
+          const r = await unwrap(api.DELETE('/api/projects/{id}/need', { params: { path: { id } } }))
+          void dismissNotifications([`need:${id}`])
+          return r
+        },
+        ['projects'],
+        fail.dismissNeed,
+      ),
 
     logout: async () => {
       await api.POST('/api/auth/logout')

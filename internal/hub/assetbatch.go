@@ -61,7 +61,7 @@ func (h *Hub) startAssetBaseline(ctx context.Context, p protocol.AssetPush, proj
 	h.broker.publish("decisions", "sessions", "requirements", "assets")
 	go h.aiOnDecision(d)
 	h.onDecisionRaised(ctx, d)
-	h.sendNotify(d.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Title: pushDecisionTitle(d.Code), Body: d.Question, Group: "kitestring"}, decisionPath(d), h.decisionPush(ctx, d))
+	h.sendNotify(d.ProjectID, notify.Message{Event: notify.EventDecisionRaised, Tag: pushTagDecision(d.Code), Title: pushDecisionTitle(d.Code), Body: d.Question, Group: "kitestring"}, decisionPath(d), h.decisionPush(ctx, d))
 	return &protocol.AssetBaselineInfo{Decision: d.Code, Count: len(items)}
 }
 

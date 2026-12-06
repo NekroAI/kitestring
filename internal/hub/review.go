@@ -9,6 +9,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/NekroAI/kitestring/internal/notify"
 	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 )
@@ -174,8 +175,15 @@ func (h *Hub) review(ctx context.Context, items []reviewItem) (*reviewOut, error
 	for id := range devices {
 		h.pushDecisions(ctx, id)
 	}
+	dismissByProj := map[string][]string{}
 	for _, c := range changes {
+		if c.before.Status == store.ReqReview && c.after.Status != store.ReqReview {
+			dismissByProj[c.after.ProjectID] = append(dismissByProj[c.after.ProjectID], pushTagRequirement(c.after.Code))
+		}
 		h.onUserStatusChanged(ctx, c.before, c.after, c.told...) // 验收通过 / 退回也是用户改状态；收到验收意见的会话不重复送（R-171）
+	}
+	for pid, tags := range dismissByProj {
+		h.dismissPush(pid, notify.EventRequirementReview, tags...)
 	}
 	h.broker.publish("requirements", "decisions", "sessions", "plans")
 	return out, nil

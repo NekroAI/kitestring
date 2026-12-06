@@ -42,6 +42,7 @@ var DefaultEvents = []string{EventDecisionRaised, EventWaitingApproval, EventReq
 // Message 是一条通知。
 type Message struct {
 	Event string
+	Tag   string // Web Push 条目标签（如 D-123 / R-647，留空时回退到 Event，R-647）
 	Title string
 	Body  string
 	URL   string // 点击跳转的 Web 地址，可为空

@@ -213,6 +213,7 @@ func (h *Hub) closePendingToolPermsForDevice(ctx context.Context, deviceID strin
 		if d.PermMeta != nil && d.PermMeta.DeviceID == deviceID {
 			if _, err := h.store.CloseDecision(ctx, d.ID, "设备已断开连接，授权请求已失效", ""); err == nil {
 				_ = h.store.ClearSessionWaitApproval(ctx, d.SessionKey)
+				h.dismissPush(d.ProjectID, notify.EventWaitingApproval, pushTagDecision(d.Code), pushTagSession(d.SessionKey, notify.EventWaitingApproval))
 				changed = true
 			}
 		}
@@ -239,6 +240,7 @@ func (h *Hub) closePendingToolPermsForSession(ctx context.Context, sessionKey, r
 					Reason:     "cancelled",
 				})
 			}
+			h.dismissPush(d.ProjectID, notify.EventWaitingApproval, pushTagDecision(d.Code), pushTagSession(sessionKey, notify.EventWaitingApproval))
 			changed = true
 		}
 	}

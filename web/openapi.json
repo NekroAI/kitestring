@@ -170,6 +170,24 @@
         ],
         "type": "object"
       },
+      "Active-push-tagsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tags"
+        ],
+        "type": "object"
+      },
       "Activity": {
         "additionalProperties": false,
         "properties": {
@@ -33388,6 +33406,37 @@
           }
         },
         "summary": "系统推送的公钥与已订阅的设备",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/push/active": {
+      "get": {
+        "operationId": "active-push-tags",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Active-push-tagsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "当前仍未处理的系统推送条目标签（供 PWA 打开时清理已处理通知，R-647）",
         "tags": [
           "projects"
         ]
