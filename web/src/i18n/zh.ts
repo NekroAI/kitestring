@@ -958,10 +958,9 @@ export const zh = {
   },
   // 用量统计页（R-422、R-423）：多设备与各 Harness 的 Token 消耗、自动同步价格折算、8 维归因与缓存未命中诊断
   usage: {
-    // R-626：用量页下方「订阅额度」，各工具的剩余额度（实时，不受筛选影响）
+    // R-626：用量页下方「订阅额度」，各工具的剩余额度
     quota: {
       title: '订阅额度',
-      sub: '不受上方筛选影响',
       harness: { agy: 'Antigravity' } as Record<string, string>,
       window: { '5h': '5 小时额度', weekly: '每周额度' } as Record<string, string>,
       remaining: '剩余',

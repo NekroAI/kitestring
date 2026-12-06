@@ -23,7 +23,6 @@ export function UsageQuotaSection() {
     <Card className="p-4" data-usage-quota="">
       <div className="mb-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
         <h2 className="font-display text-[15.5px] font-semibold text-fg">{Q.title}</h2>
-        <span className="text-[12px] text-fg-3">{Q.sub}</span>
       </div>
       <div className="divide-y divide-line">
         {list.map((h) => (
