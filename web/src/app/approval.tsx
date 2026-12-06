@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { bareQuestion, titleOf } from '../lib/waiting'
 import { useSearchParams } from 'react-router'
-import { CheckCheck, ChevronLeft, ChevronRight, CircleCheck, PanelRight, X } from 'lucide-react'
-import type { Decision, Session } from '../api/client'
-import { useAway, useDecisions, useMorning, usePlans, usePrefetchReqs, useSessions } from '../api/queries'
+import { CheckCheck, ChevronLeft, ChevronRight, CircleCheck, OctagonAlert, PanelRight, RefreshCw, UserPlus, X } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { api, unwrap, type Decision, type Session, type StallAlert } from '../api/client'
+import { useAlerts, useAway, useDecisions, useMorning, usePlans, usePrefetchReqs, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { cx } from '../lib/util'
 import { Button, Skeleton, Tip } from '../ui/base'
@@ -13,11 +15,11 @@ import { RoleBadge } from '../ui/marks'
 import { Md } from '../ui/markdown'
 import { RefChip } from '../ui/refmark'
 import { askKindLabel, askTitle, buildAsks, decisionKind, offeredName, pendingKeyOf, roughDuration, type Ask } from './asks'
-import { useKsEvent } from './command'
+import { useCommand, useKsEvent } from './command'
 import { DecisionComposer, OrphanCard } from './DecisionCard'
 import { ProxyNote, OverrideBox } from './grant'
 import { useWorkbench } from './inbox'
-import { useGoBack, useOpenSession } from './nav'
+import { useGoBack, useOpenReq, useOpenSession } from './nav'
 import { PeekScope, RefPeek, usePeek } from './peek'
 import { AdviceTop } from './morning'
 import { PlanBody } from './plans'
@@ -58,6 +60,7 @@ function useAskSource() {
   const decisions = useDecisions()
   const plans = usePlans()
   const sessions = useSessions()
+  const alerts = useAlerts()
   const asks = useMemo(() => buildAsks(wb), [wb])
   const seen = useRef(new Map<string, Ask>())
   for (const a of asks) seen.current.set(a.key, a)
@@ -82,6 +85,10 @@ function useAskSource() {
     const s = (sessions.data?.sessions ?? []).find((v) => v.key === id)
     if (p === 's' && s) return { key, kind: s.state === 'waiting_approval' ? 'permit' : 'question', title: sessionTitle(s), at: s.state_since, counted: true, s, projectId: s.project_id ?? '', projectName: s.project_name ?? '' }
     if (p === 'r') return { key, kind: 'review', title: id, at: '', counted: true, code: id, projectId: '', projectName: '' }
+    if (p === 'al') {
+      const al = (alerts.data ?? []).find((x) => x.id === id)
+      if (al) return { key, kind: 'alert', title: al.title, at: al.created_at, counted: true, alert: al, projectId: al.project_id || '', projectName: al.project_name || '' }
+    }
     // 等你的事（R-243）：已经不在队列里（刚处理完）时仍打开那条需求
     const reqKind = ({ b: 'blocked', w: 'waited', t: 'stalled', u: 'unstarted', n: 'unowned' } as const)[p as 'b' | 'w' | 't' | 'u' | 'n']
     if (reqKind) return { key, kind: reqKind, title: id, at: '', counted: true, code: id, projectId: '', projectName: '' }
@@ -96,7 +103,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
   const live = useMemo(() => new Set(asks.map((a) => a.key)), [asks])
   // 前后切换只在当前范围的「待处理」里走（R-510），和工作台左栏同一批；范围外的事项照样能打开，只是不排进队列
   const sc = useScope()
-  const queue = useMemo(() => asks.filter((a) => sc.inScope(a.projectId)), [asks, sc])
+  const queue = useMemo(() => asks.filter((a) => (a.kind === 'alert' && !a.projectId) || sc.inScope(a.projectId)), [asks, sc])
   const [order, setOrder] = useState<string[]>([])
   const [dir, setDir] = useState<Dir>('next')
   const [finished, setFinished] = useState(false)
@@ -331,6 +338,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
 // projectBit：审批抽屉顶栏标明所属项目（R-510）。打开需求的几类（待验收、受阻、挂了需求的决策等）在需求抽屉头部已写项目并带切换，
 // 决策来源行已写项目名的只给切换，其余写项目名 + 范围外时的「切到该项目」（设计原则第 5 条）。
 function projectBit(a: Ask) {
+  if (a.kind === 'alert' && !a.projectId) return null
   if (a.kind === 'review' || a.kind === 'blocked' || a.kind === 'waited' || a.kind === 'stalled' || a.kind === 'unstarted' || a.kind === 'unowned') return null
   const d = a.d
   if (d && (a.kind === 'decide' || a.kind === 'approve' || a.kind === 'request') && d.requirement_code && !isStatusReq(d) && !d.request_kind) return null
@@ -404,6 +412,7 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
   }
   if (a.kind === 'orphan' && d) return <OrphanBody d={d} top={top} />
   if (a.kind === 'guest' && a.gc) return <GuestNoteBody key={a.gc.id} c={a.gc} top={top} />
+  if (a.kind === 'alert' && a.alert) return <AlertBody key={a.alert.id} al={a.alert} top={top} />
   if (a.kind === 'proxy' && d) return <ProxyBody d={d} top={top} />
   if (a.kind === 'permit' && a.s) {
     const perm = findPendingToolPerm(decisions.data ?? [], a.s.key)
@@ -490,6 +499,96 @@ function ProxyBody({ d, top }: { d: Decision; top: ReactNode }) {
       {!over && d.status !== 'closed' && (
         <Foot>
           <OverrideBox d={d} startOpen />
+        </Foot>
+      )}
+    </div>
+  )
+}
+
+// AlertBody：推进受阻告警详情（R-642）：附件目录不可用、项目无在线主调度或待开始需求长时间未指派。
+function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
+  const qc = useQueryClient()
+  const reqs = useRequirements()
+  const openReq = useOpenReq()
+  const { openNewSession } = useCommand()
+  const [checking, setChecking] = useState(false)
+  const codes = al.req_codes ?? []
+  const reqMap = useMemo(() => new Map((reqs.data ?? []).map((r) => [r.code, r])), [reqs.data])
+
+  const recheckStorage = async () => {
+    setChecking(true)
+    try {
+      const v = await unwrap(api.GET('/api/storage'))
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['alerts'] }),
+        qc.invalidateQueries({ queryKey: ['settings', 'storage'] }),
+      ])
+      if (v.ok) toast.success(t.ask.alert.recovered)
+      else toast.info(t.ask.alert.stillUnavailable)
+    } catch {
+      toast.info(t.ask.alert.stillUnavailable)
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {top}
+      <Scroll>
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-danger-soft text-danger">
+            <OctagonAlert className="size-[18px]" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">{al.title}</h3>
+            <p className="mt-1 text-sm leading-relaxed text-fg-2">{al.detail || al.summary}</p>
+          </div>
+        </div>
+        {al.action_hint && (
+          <div className="rounded-xl border border-danger/25 bg-danger-soft/50 px-3.5 py-3 text-[13px] leading-relaxed text-fg">
+            <div className="mb-1 text-xs font-semibold text-danger">{t.ask.alert.howToFix}</div>
+            <p className="whitespace-pre-wrap">{al.action_hint}</p>
+          </div>
+        )}
+        {codes.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-fg-3">{t.ask.alert.waitingReqs}</div>
+            <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+              {codes.map((code) => {
+                const r = reqMap.get(code)
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => openReq(code)}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm transition hover:bg-hover"
+                  >
+                    <RefChip code={code} link={false} />
+                    <span className="min-w-0 flex-1 truncate text-fg">{r?.title || code}</span>
+                    {r && <span className="shrink-0 text-xs text-fg-3">{t.reqStatus[r.status] ?? r.status}</span>}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+        <p className="text-xs leading-relaxed text-fg-3">{t.ask.alert.autoResolve}</p>
+      </Scroll>
+      {(al.kind === 'storage' || (al.kind === 'no_pm' && al.project_id)) && (
+        <Foot>
+          <div className="flex flex-wrap items-center gap-2">
+            {al.kind === 'storage' && (
+              <Button variant="primary" disabled={checking} icon={<RefreshCw className={cx('size-3.5', checking && 'animate-spin')} />} onClick={() => void recheckStorage()}>
+                {checking ? t.ask.alert.rechecking : t.ask.alert.recheck}
+              </Button>
+            )}
+            {al.kind === 'no_pm' && al.project_id && (
+              <Button variant="primary" icon={<UserPlus className="size-3.5" />} onClick={() => openNewSession({ projectId: al.project_id, role: 'pm' })}>
+                {t.ask.alert.startPM}
+              </Button>
+            )}
+          </div>
         </Foot>
       )}
     </div>

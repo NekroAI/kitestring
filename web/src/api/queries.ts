@@ -31,6 +31,7 @@ export const qk = {
   cacheHolds: ['settings', 'cache-holds'] as const,
   rolePrompts: ['role-prompts'] as const,
   usage: ['usage'] as const,
+  alerts: ['alerts'] as const,
 }
 
 // 范围查询参数（R-510）：单个项目可直接传 ID；工作空间传 { space_id }；不传为全部项目
@@ -162,6 +163,17 @@ export function useDecision(ref: string | null) {
     initialDataUpdatedAt: () => qc.getQueryState(qk.decisions)?.dataUpdatedAt,
     enabled: !!ref,
     retry: false,
+  })
+}
+
+// 推进受阻告警（R-642）：附件目录不可用、项目无在线主调度等
+const fetchAlerts = () => unwrap(api.GET('/api/alerts'))
+const selAlerts = (d: Awaited<ReturnType<typeof fetchAlerts>>) => d.alerts ?? []
+export function useAlerts() {
+  return useQuery({
+    queryKey: qk.alerts,
+    queryFn: fetchAlerts,
+    select: selAlerts,
   })
 }
 
@@ -837,6 +849,7 @@ const topicKeys: Record<string, readonly (readonly string[])[]> = {
   orphans: [['orphans']],
   arrangements: [['arrangements']],
   assets: [['assets'], ['scopes']],
+  alerts: [['alerts']],
 }
 
 // laneSink：泳道时间线（R-205）的实时推送与断线后补拉，由 app/laneFeed 接上。

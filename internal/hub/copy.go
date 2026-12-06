@@ -122,6 +122,7 @@ var awayEventReason = map[string]string{
 	"approval": "等待授权",
 	"device":   "设备离线",
 	"guest":    "访客留言",
+	"blocked":  "推进受阻",
 }
 
 const (
@@ -364,7 +365,120 @@ func copyTexts() map[string]string {
 	}
 	hookCopyTexts(out)
 	discussCopyTexts(out)
+	stallCopyTexts(out)
 	return out
+}
+
+// ---------- 推进受阻告警与推送（R-642） ----------
+
+const (
+	alertStorageAuthTitle   = "附件目录无法读取"
+	alertStorageAuthSummary = "纸鸢无法读取附件目录，请在 Mac 上允许访问，恢复后自动消除。"
+	alertStorageAuthPush    = "纸鸢无法读取附件目录，请在 Mac 上允许访问。"
+	alertStorageDownTitle   = "附件目录不可用"
+	alertStorageDownSummary = "纸鸢无法访问附件目录，检查外置硬盘或目录权限后会自动恢复。"
+
+	alertNoPMSummary   = "项目无在线主调度，可开启主调度或手动指派。"
+	alertIdlePMSummary = "项目有在线主调度，但待开始需求超过 10 分钟未指派，可查看或手动指派。"
+)
+
+// joinCodesZh 按 docs/copywriting.md 3.10 拼需求编号列表：2 条以内全写，3 条及以上写「R-1 等 3 条」。
+func joinCodesZh(codes []string) string {
+	switch len(codes) {
+	case 0:
+		return ""
+	case 1:
+		return codes[0]
+	case 2:
+		return codes[0] + "、" + codes[1]
+	default:
+		return fmt.Sprintf("%s 等 %d 条", codes[0], len(codes))
+	}
+}
+
+func alertNoPMTitle(codes []string) string {
+	if len(codes) >= 3 {
+		return fmt.Sprintf("主调度不在线，%s需求无法推进", joinCodesZh(codes))
+	}
+	return fmt.Sprintf("主调度不在线，%s 无法推进", joinCodesZh(codes))
+}
+
+func alertNoPMDetail(project string, codes []string) string {
+	who := "当前项目"
+	if strings.TrimSpace(project) != "" {
+		who = "项目「" + project + "」"
+	}
+	return fmt.Sprintf("%s有 %d 条待开始或无会话处理的进行中需求，当前没有在线主调度。开启主调度后会继续推进，也可以直接打开下方需求指派给在线会话。", who, len(codes))
+}
+
+func alertIdlePMTitle(codes []string) string {
+	if len(codes) >= 3 {
+		return fmt.Sprintf("%s待开始需求长时间未指派", joinCodesZh(codes))
+	}
+	return fmt.Sprintf("%s 长时间未指派", joinCodesZh(codes))
+}
+
+func alertIdlePMDetail(project string, codes []string) string {
+	who := "当前项目"
+	if strings.TrimSpace(project) != "" {
+		who = "项目「" + project + "」"
+	}
+	return fmt.Sprintf("%s当前没有运行中的任务，上述 %d 条待开始需求已等待超过 10 分钟仍未指派。可以查看主调度状态，或直接打开下方需求手动指派。", who, len(codes))
+}
+
+func pushBlockedProjectTitle(project string) string {
+	if strings.TrimSpace(project) == "" {
+		return "推进受阻"
+	}
+	return "推进受阻「" + project + "」"
+}
+
+func pushBlockedReqTitle(code string) string { return "推进受阻 " + code }
+
+func pushBlockedNoPMBody(codes []string) string {
+	return alertNoPMTitle(codes) + "，可开启主调度或手动指派。"
+}
+
+func pushBlockedIdlePMBody(codes []string) string {
+	return alertIdlePMTitle(codes) + "，可查看主调度或手动指派。"
+}
+
+func pushUnstartedOverdueBody(code, sessionName string) string {
+	if strings.TrimSpace(sessionName) != "" {
+		return fmt.Sprintf("%s 已指派给%s，提醒后仍未开始处理。", code, sessionName)
+	}
+	return fmt.Sprintf("%s 已指派，提醒后仍未开始处理。", code)
+}
+
+func pushNoOwnerOverdueBody(code string) string {
+	return fmt.Sprintf("%s 处于进行中但已无会话处理，且项目暂无在线主调度。", code)
+}
+
+func stallCopyTexts(out map[string]string) {
+	for k, v := range map[string]string{
+		"alertStorageAuthTitle":   alertStorageAuthTitle,
+		"alertStorageAuthSummary": alertStorageAuthSummary,
+		"alertStorageAuthPush":    alertStorageAuthPush,
+		"alertStorageDownTitle":   alertStorageDownTitle,
+		"alertStorageDownSummary": alertStorageDownSummary,
+		"alertNoPMSummary":        alertNoPMSummary,
+		"alertIdlePMSummary":      alertIdlePMSummary,
+		"alertNoPMTitle1":         alertNoPMTitle([]string{"R-641"}),
+		"alertNoPMTitle2":         alertNoPMTitle([]string{"R-641", "R-642"}),
+		"alertNoPMTitle3":         alertNoPMTitle([]string{"R-641", "R-642", "R-643"}),
+		"alertNoPMDetail":         alertNoPMDetail("纸鸢", []string{"R-641", "R-642"}),
+		"alertIdlePMTitle1":       alertIdlePMTitle([]string{"R-641"}),
+		"alertIdlePMTitle3":       alertIdlePMTitle([]string{"R-641", "R-642", "R-643"}),
+		"alertIdlePMDetail":       alertIdlePMDetail("纸鸢", []string{"R-641", "R-642"}),
+		"pushBlockedProjectTitle": pushBlockedProjectTitle("纸鸢"),
+		"pushBlockedReqTitle":     pushBlockedReqTitle("R-641"),
+		"pushBlockedNoPMBody":     pushBlockedNoPMBody([]string{"R-641", "R-642"}),
+		"pushBlockedIdlePMBody":   pushBlockedIdlePMBody([]string{"R-641", "R-642"}),
+		"pushUnstartedOverdue":    pushUnstartedOverdueBody("R-641", "「甲」"),
+		"pushNoOwnerOverdue":      pushNoOwnerOverdueBody("R-641"),
+	} {
+		out[k] = v
+	}
 }
 
 // ---------- 连接（R-507）：事件状态、处理记录、唤醒摘要、申请决策卡、接收密钥凭据（术语见 copywriting.md 5.13） ----------

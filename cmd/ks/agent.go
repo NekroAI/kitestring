@@ -359,6 +359,9 @@ func attachFiles(body map[string]any, paths []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	if sk, _ := body["session_key"].(string); sk != "" {
+		ctx = client.WithSessionKey(ctx, sk)
+	}
 	c := client.New(3 * time.Minute)
 	var ids []string
 	for _, p := range paths {

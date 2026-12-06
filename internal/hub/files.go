@@ -86,6 +86,7 @@ func (h *Hub) saveUpload(w http.ResponseWriter, r *http.Request, who string) (st
 	{
 		// 先查目录再收文件（R-353）：外置硬盘没挂上时直接拒收，不往系统盘写
 		if err := h.checkFiles(); err != nil {
+			h.noteStorageWaiter(sessionKeyFromReq(r))
 			writeErr(w, http.StatusServiceUnavailable, "无法上传："+err.Error())
 			return store.FileRef{}, false
 		}

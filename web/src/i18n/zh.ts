@@ -2160,7 +2160,7 @@ export const zh = {
   },
   // 审批抽屉与「待处理」条目（R-177）
   ask: {
-    kind: { review: '验收', decide: '决策', approve: '批准', request: '请求', plan: '计划', stage: '阶段验收', orphan: '转交', permit: '授权', question: '提问', proxy: '代答', blocked: '受阻', waited: '待定稿', stalled: '停滞', unstarted: '未开始', unowned: '无会话处理', guest: '访客留言' } as Record<string, string>,
+    kind: { review: '验收', decide: '决策', approve: '批准', request: '请求', plan: '计划', stage: '阶段验收', orphan: '转交', permit: '授权', question: '提问', proxy: '代答', blocked: '受阻', waited: '待定稿', stalled: '停滞', unstarted: '未开始', unowned: '无会话处理', guest: '访客留言', alert: '推进受阻' } as Record<string, string>,
     // 待处理里的等待关系（R-243）：受阻指向、被等着定稿的草稿、停滞的进行中需求
     waitedBy: (by: string[]) => `${joinCodes(by)} 等待这条需求`,
     waitedDraft: (by: string[]) => `${joinCodes(by)} 等待这条草稿定稿`,
@@ -2194,6 +2194,19 @@ export const zh = {
     allDoneSub: '有新事项时会显示在工作台左栏。',
     gone: '这一项已处理',
     openSession: '打开会话',
+    alert: {
+      storageKind: '系统受阻',
+      workKind: '推进受阻',
+      systemWho: '纸鸢',
+      howToFix: '处理步骤',
+      waitingReqs: '等待推进的需求',
+      autoResolve: '问题恢复后，这条提示会自动消失。',
+      recheck: '重新检查',
+      rechecking: '检查中…',
+      stillUnavailable: '目录仍不可用，完成授权后会自动恢复。',
+      recovered: '已恢复可用。',
+      startPM: '开启主调度',
+    },
     terminal: '这一步需要在终端完成：到会话所在的终端窗口确认或回答。',
     open: '审批',
     get proxyTitle() {

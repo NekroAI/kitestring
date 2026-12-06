@@ -45,9 +45,11 @@ type filesState struct {
 	probeSeq       uint64        // 递增序号，区分已放弃重探的旧探测 goroutine（R-629）
 	probeStartedAt time.Time     // 当前探测发起时间
 	activeProbes   int           // 尚未返回的全部后台探测 goroutine 数（含已超时的），受 filesMaxStuck 限制（R-629）
-	stalled        bool          // 当前探测已超时无响应（多半在等系统授权或磁盘暂挂）
-	stalledSince   time.Time     // 连续无响应起点（首次超时探测发起时间，恢复后清零）
-	nextRetryAt    time.Time     // 允许下一次另起新探测的最早时间
+	stalled        bool                // 当前探测已超时无响应（多半在等系统授权或磁盘暂挂）
+	stalledSince   time.Time           // 连续无响应起点（首次超时探测发起时间，恢复后清零）
+	nextRetryAt    time.Time           // 允许下一次另起新探测的最早时间
+	authBlocked    bool                // macOS 授权拦截或超时无响应（R-642）
+	waiters        map[string]struct{} // 不可用期间上传受阻的会话键，恢复后通知重试（R-642）
 }
 
 // ConfigureFilesDir 指定附件目录（--files-dir / KS_FILES_DIR）：目录必须已存在，不自动创建。
@@ -65,7 +67,7 @@ func (h *Hub) ConfigureFilesDir(dir, fallback string) {
 // CheckFiles 检查附件目录（最多等 filesProbeTimeout），返回不可用的原因。
 func (h *Hub) CheckFiles() error { return h.checkFiles() }
 
-// filesWatch 在 Hub 启动后检查附件目录，不可用时定期重查，恢复后上传自动可用（R-367）。
+// filesWatch 在 Hub 启动后定期检查附件目录（正常与异常均按周期巡查），发现不可用 1 分钟内告警、恢复后自动可用（R-367、R-642）。
 func (h *Hub) filesWatch(ctx context.Context) {
 	if h.filesDir == "" {
 		return
@@ -78,12 +80,7 @@ func (h *Hub) filesWatch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			h.files.mu.Lock()
-			bad := h.files.reason != ""
-			h.files.mu.Unlock()
-			if bad {
-				_ = h.checkFiles()
-			}
+			_ = h.checkFiles()
 		}
 	}
 }
@@ -133,6 +130,10 @@ func (h *Hub) checkFiles() error {
 		dir, strict := h.filesDir, h.files.strict
 		go func() {
 			reason, hint, raw := probeFiles(dir, strict)
+			var notifySync bool
+			var syncOK, syncMacAuth bool
+			var syncReason, syncHint string
+			var syncWaiters []string
 			h.files.mu.Lock()
 			h.files.activeProbes--
 			switch {
@@ -146,7 +147,8 @@ func (h *Hub) checkFiles() error {
 				h.files.stalled = false
 				h.files.stalledSince = time.Time{}
 				h.files.nextRetryAt = time.Time{}
-				h.recordFilesLocked(reason, hint, raw, stalledFor)
+				macAuth := isMacStorageAuthErr(raw, false)
+				notifySync, syncOK, syncReason, syncHint, syncMacAuth, syncWaiters = h.recordFilesLocked(reason, hint, raw, stalledFor, macAuth)
 			case h.files.stalled && reason == "":
 				// 已被放弃重探的旧探测率先返回可用，直接恢复并使正在卡住的新探测结果失效
 				stalledFor := h.stalledForLocked(time.Now())
@@ -155,9 +157,12 @@ func (h *Hub) checkFiles() error {
 				h.files.stalled = false
 				h.files.stalledSince = time.Time{}
 				h.files.nextRetryAt = time.Time{}
-				h.recordFilesLocked("", "", nil, stalledFor)
+				notifySync, syncOK, syncReason, syncHint, syncMacAuth, syncWaiters = h.recordFilesLocked("", "", nil, stalledFor, false)
 			}
 			h.files.mu.Unlock()
+			if notifySync {
+				h.syncStorageAlert(syncOK, syncReason, syncHint, syncMacAuth, syncWaiters)
+			}
 			close(done)
 		}()
 	}
@@ -171,6 +176,10 @@ func (h *Hub) checkFiles() error {
 	select {
 	case <-done:
 	case <-timer.C:
+		var notifySync bool
+		var syncOK, syncMacAuth bool
+		var syncReason, syncHint string
+		var syncWaiters []string
 		h.files.mu.Lock()
 		if h.files.probing == done && h.files.probeSeq == seq && !h.files.stalled { // 还没返回
 			t := time.Now()
@@ -181,9 +190,13 @@ func (h *Hub) checkFiles() error {
 			h.files.nextRetryAt = t.Add(filesStallRetry)
 			stalledFor := h.stalledForLocked(t)
 			reason, hint := stalledReason(h.filesDir, stalledFor)
-			h.recordFilesLocked(reason, hint, fmt.Errorf("检查超过 %s 未返回", filesProbeTimeout), stalledFor)
+			macAuth := isMacStorageAuthErr(nil, true)
+			notifySync, syncOK, syncReason, syncHint, syncMacAuth, syncWaiters = h.recordFilesLocked(reason, hint, fmt.Errorf("检查超过 %s 未返回", filesProbeTimeout), stalledFor, macAuth)
 		}
 		h.files.mu.Unlock()
+		if notifySync {
+			h.syncStorageAlert(syncOK, syncReason, syncHint, syncMacAuth, syncWaiters)
+		}
 	}
 	h.files.mu.Lock()
 	defer h.files.mu.Unlock()
@@ -208,8 +221,20 @@ func (f *filesState) errLocked() error {
 	return nil
 }
 
-// recordFilesLocked 记下检查结果，状态变化时写日志。
-func (h *Hub) recordFilesLocked(reason, hint string, raw error, stalledFor time.Duration) {
+func isMacStorageAuthErr(raw error, stalled bool) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	if stalled {
+		return true
+	}
+	return errors.Is(raw, syscall.EPERM) || errors.Is(raw, fs.ErrPermission)
+}
+
+// recordFilesLocked 记下检查结果，状态变化时写日志，并返回是否需要在锁外同步告警与通知等待会话（R-642）。
+func (h *Hub) recordFilesLocked(reason, hint string, raw error, stalledFor time.Duration, macAuth bool) (needSync bool, ok bool, outReason, outHint string, outMacAuth bool, waiters []string) {
+	prevBad := h.files.reason != ""
+	prevReason := h.files.reason
 	if !h.files.checked || reason != h.files.reason || (reason != "" && stalledFor > 0) {
 		switch {
 		case reason != "" && stalledFor > 0:
@@ -226,7 +251,26 @@ func (h *Hub) recordFilesLocked(reason, hint string, raw error, stalledFor time.
 			h.log.Info("附件目录", "dir", h.filesDir)
 		}
 	}
-	h.files.checked, h.files.reason, h.files.hint = true, reason, hint
+	wasChecked := h.files.checked
+	h.files.checked, h.files.reason, h.files.hint, h.files.authBlocked = true, reason, hint, macAuth
+	if reason != "" {
+		if !wasChecked || reason != prevReason || !prevBad {
+			return true, false, reason, hint, macAuth, nil
+		}
+		return false, false, "", "", false, nil
+	}
+	// 恢复可用或启动首次检查即正常（消除上次运行遗留的 active 告警）
+	if prevBad || !wasChecked {
+		if len(h.files.waiters) > 0 {
+			waiters = make([]string, 0, len(h.files.waiters))
+			for k := range h.files.waiters {
+				waiters = append(waiters, k)
+			}
+			h.files.waiters = nil
+		}
+		return true, true, "", "", false, waiters
+	}
+	return false, true, "", "", false, nil
 }
 
 // probeFiles 返回显示给用户的原因、处理办法和系统原始错误（只写日志）；原因为空表示可用。

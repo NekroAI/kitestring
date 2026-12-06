@@ -123,6 +123,7 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 		return nil, "", 0, nil, err
 	}
 	h.notifySessionOnline(ctx, key)
+	h.triggerStallSweep()
 	if role != "" && x.RetiredAt != nil {
 		_ = h.store.SetRetired(ctx, key, false) // 交出身份的会话重新声明身份：回到正常
 	}

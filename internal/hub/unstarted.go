@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/notify"
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
@@ -105,9 +106,16 @@ func (h *Hub) startSweep(ctx context.Context, now time.Time) {
 		switch {
 		case r.OfferNudgedAt == nil && now.Sub(*delivered) >= limit:
 			if gone {
-				// 没法唤醒：不发提醒，直接进「待处理」
+				// 没法唤醒：不发提醒，直接进「待处理」并推送（R-278、R-642）
 				if ok, _ := h.store.SetOfferStage(ctx, r.ID, key, "offer_nudged_at", now); ok {
-					_, _ = h.store.SetOfferStage(ctx, r.ID, key, "offer_overdue_at", now)
+					if overdueOK, _ := h.store.SetOfferStage(ctx, r.ID, key, "offer_overdue_at", now); overdueOK {
+						h.sendNotify(r.ProjectID, notify.Message{
+							Event: notify.EventProgressBlocked,
+							Title: pushBlockedReqTitle(r.Code),
+							Body:  pushUnstartedOverdueBody(r.Code, h.sessionName(ctx, key)),
+							Group: "kitestring",
+						}, projPath(r.ProjectID, "?a=u:"+r.Code))
+					}
 					changed = true
 				}
 				continue
@@ -122,6 +130,12 @@ func (h *Hub) startSweep(ctx context.Context, now time.Time) {
 			}
 		case r.OfferNudgedAt != nil && now.Sub(*r.OfferNudgedAt) >= limit:
 			if ok, _ := h.store.SetOfferStage(ctx, r.ID, key, "offer_overdue_at", now); ok {
+				h.sendNotify(r.ProjectID, notify.Message{
+					Event: notify.EventProgressBlocked,
+					Title: pushBlockedReqTitle(r.Code),
+					Body:  pushUnstartedOverdueBody(r.Code, h.sessionName(ctx, key)),
+					Group: "kitestring",
+				}, projPath(r.ProjectID, "?a=u:"+r.Code))
 				changed = true
 			}
 		}

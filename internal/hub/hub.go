@@ -332,8 +332,9 @@ type Hub struct {
 	pricingURL    string       // 可在测试里覆盖的 models.dev 价格源地址
 	pricingClient *http.Client // 可在测试里覆盖的 HTTP 客户端
 	updateBase    string       // 检查更新的下载源（R-544；空 = $KS_UPDATE_BASE 或 GitHub，测试可改）
-	discuss       discussHub   // 访客讨论的等待通道（R-556）
-	sharedJoinMu  sync.Mutex   // 访客讨论共用邀请首次加入互斥，防止并发超人数上限（R-582）
+	discuss       discussHub           // 访客讨论的等待通道（R-556）
+	sharedJoinMu  sync.Mutex           // 访客讨论共用邀请首次加入互斥，防止并发超人数上限（R-582）
+	stallSince    map[string]time.Time // 推进受阻告警宽限起点：dedup_key -> 首次观测时间（R-642）
 }
 
 // New 创建 Hub。
@@ -367,6 +368,7 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		lanes:       newLaneState(),
 		watchMerges: map[string]*watchMerge{},
 		vault:       &vault{},
+		stallSince:  map[string]time.Time{},
 	}
 	if st != nil {
 		st.OnRequestVoided = h.onStatusRequestVoided // 改状态申请因状态被改动而作废，送回申请方（R-188）
@@ -606,7 +608,8 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.noOwnerWatch(ctx) // 进行中需求关联会话全部结束超过 30 分钟：提醒主调度 / 主助理，无主调度时进「待处理」（R-537）
 	go h.noticeWatch(ctx)  // 只告知的记录目标会话结束时直接关掉，不进待转交（R-265）
 	go h.awayLoop(ctx)     // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
-	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查（R-367）
+	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查并告警（R-367、R-642）
+	go h.stallWatch(ctx)   // 有待推进需求但无在线主调度 / 长时间未指派时告警并推送（R-642）
 	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
 	go h.relayWatch(ctx)        // 定向交接单超时自动失效兜底（R-426）
 	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）

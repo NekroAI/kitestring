@@ -2341,6 +2341,24 @@
         ],
         "type": "object"
       },
+      "AlertsListOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/StallAlert"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "alerts"
+        ],
+        "type": "object"
+      },
       "AnswersInBody": {
         "additionalProperties": false,
         "properties": {
@@ -20579,6 +20597,97 @@
         ],
         "type": "object"
       },
+      "StallAlert": {
+        "additionalProperties": false,
+        "properties": {
+          "action_hint": {
+            "description": "处理步骤说明",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dedup_key": {
+            "description": "同一次受阻的去重键",
+            "type": "string"
+          },
+          "detail": {
+            "description": "抽屉内详细说明",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派",
+            "enum": [
+              "storage",
+              "no_pm",
+              "idle_pm"
+            ],
+            "type": "string"
+          },
+          "notified_at": {
+            "description": "首次推送时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "project_id": {
+            "description": "所属项目 ID；系统级受阻为空",
+            "type": "string"
+          },
+          "project_name": {
+            "description": "所属项目名；系统级受阻为空",
+            "type": "string"
+          },
+          "req_codes": {
+            "description": "受阻等待推进的需求编号",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "resolved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "description": "告警状态",
+            "enum": [
+              "active",
+              "resolved"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "description": "卡片副行说明",
+            "type": "string"
+          },
+          "title": {
+            "description": "卡片与抽屉标题",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "dedup_key",
+          "title",
+          "summary",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "Start-awayRequest": {
         "additionalProperties": false,
         "properties": {
@@ -24583,6 +24692,17 @@
     "/api/agent/assets/have": {
       "post": {
         "operationId": "agent-asset-have",
+        "parameters": [
+          {
+            "description": "调用方会话键（可选，用于附件目录恢复后通知重试）",
+            "in": "header",
+            "name": "X-KS-Session",
+            "schema": {
+              "description": "调用方会话键（可选，用于附件目录恢复后通知重试）",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -28599,6 +28719,37 @@
         "summary": "Hub 自己的模型调用用量：按功能统计本日 / 本周的次数、失败与 token（R-120）",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/alerts": {
+      "get": {
+        "operationId": "list-alerts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertsListOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "当前生效中的推进受阻告警（附件目录不可用、无在线主调度等，R-642）",
+        "tags": [
+          "workbench"
         ]
       }
     },

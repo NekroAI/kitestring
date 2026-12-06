@@ -109,6 +109,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerAutoSessionWeb(webAPI)     // 设备工具配置、目录映射与跨设备开新会话（R-627，绝不挂 guestAPI）
 	h.registerManagedSessionWeb(webAPI)  // 纸鸢开启会话停止本轮控制（R-639，仅所有者可调）
 	h.registerAutoSessionAgent(agentAPI) // CLI / 主调度 / 主助理开新会话（R-627）
+	h.registerAlertsWeb(webAPI)          // 推进受阻告警（R-642）
 
 	root := http.NewServeMux()
 	root.Handle("/api/auth/", publicMux)
@@ -209,6 +210,7 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerAutoSessionWeb(api)
 	h.registerManagedSessionWeb(api)
 	h.registerAutoSessionAgent(api)
+	h.registerAlertsWeb(api)
 	h.registerRolePromptsWeb(api)
 	h.registerAgent(api)
 	h.registerAgentEdit(api)

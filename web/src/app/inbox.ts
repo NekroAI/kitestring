@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Decision, Requirement, Session } from '../api/client'
-import { useDecisions, usePlans, useProjects, useRequirements, useSessions, useShareComments } from '../api/queries'
+import { useAlerts, useDecisions, usePlans, useProjects, useRequirements, useSessions, useShareComments } from '../api/queries'
 import { attention, stallLimit } from '../lib/waiton'
 import { shouldSuppressSessionPermit } from '../lib/toolPerm'
 import { displayState, isSessionEnded } from '../ui/marks'
@@ -51,12 +51,15 @@ export function useWorkbench(keep?: (projectId: string | null | undefined) => bo
   const projectsQ = useProjects() // 停滞阈值按项目设置（R-243）
   const minute = useMinute() // 停滞按时间算：每分钟重算一次
   const guestQ = useShareComments() // 待收的访客留言（R-281）也进「待处理」
+  const alertsQ = useAlerts() // 推进受阻告警（R-642）：附件目录不可用、无在线主调度等
 
   return useMemo(() => {
     const ss = (sessions.data?.sessions ?? []).filter((x) => !keep || keep(x.project_id))
     const ds = (decisions.data ?? []).filter((x) => !keep || keep(x.project_id))
     const rs = (reqs.data ?? []).filter((x) => !keep || keep(x.project_id))
     const pl = keep ? plans.filter((x) => keep(x.project_id)) : plans
+    // 全局系统级受阻告警（project_id 为空，如附件目录不可用）在任何空间下都保留展示（R-642）
+    const als = (alertsQ.data ?? []).filter((x) => !x.project_id || !keep || keep(x.project_id))
     const byKey = new Map(ss.map((s) => [s.key, s]))
     const projectOf = (s?: Session) => (s ? s.project_id || `cwd:${s.cwd}` : '')
     const threads = new Map<string, Thread>()
@@ -169,9 +172,10 @@ export function useWorkbench(keep?: (projectId: string | null | undefined) => bo
       attention: att,
       reqs: rs,
       guests: guestQ.data ?? [],
-      todo: all.reduce((n, th) => n + th.items, 0) + pl.length + att.blocked.length + att.drafts.length + att.stalled.length + att.unstarted.length + att.unowned.length + (guestQ.data?.length ?? 0),
+      alerts: als,
+      todo: all.reduce((n, th) => n + th.items, 0) + pl.length + att.blocked.length + att.drafts.length + att.stalled.length + att.unstarted.length + att.unowned.length + (guestQ.data?.length ?? 0) + als.length,
     }
-  }, [sessions, decisions, reqs, plans, plansQ.isPending, projectsQ.data, minute, guestQ.data, keep])
+  }, [sessions, decisions, reqs, plans, plansQ.isPending, projectsQ.data, minute, guestQ.data, alertsQ.data, keep])
 }
 
 // useMinute：每分钟变一次的当前时间（停滞判断用，R-243）。

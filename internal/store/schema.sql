@@ -1164,3 +1164,23 @@ CREATE TABLE IF NOT EXISTS discussion_messages (
 	created_at       TEXT NOT NULL,
 	PRIMARY KEY (discussion_id, seq)
 );
+
+-- 推进受阻告警（R-642）：系统层面受阻（附件目录不可读等）或项目有待推进需求但无在线主调度 / 长时间未指派时记一行；
+-- 同一次受阻按 dedup_key 保持一条 active 记录，首次推送记下 notified_at（重启不重复推）；恢复后标为 resolved 自动从「待处理」消失。
+CREATE TABLE IF NOT EXISTS stall_alerts (
+	id            TEXT PRIMARY KEY,
+	kind          TEXT NOT NULL,              -- storage | no_pm | idle_pm
+	dedup_key     TEXT NOT NULL,              -- storage | no_pm:<project_id> | idle_pm:<project_id>
+	project_id    TEXT NOT NULL DEFAULT '',   -- 系统级为空；项目级填项目 ID
+	title         TEXT NOT NULL,
+	summary       TEXT NOT NULL DEFAULT '',
+	detail        TEXT NOT NULL DEFAULT '',
+	action_hint   TEXT NOT NULL DEFAULT '',
+	req_codes     TEXT NOT NULL DEFAULT '[]', -- JSON []string
+	status        TEXT NOT NULL DEFAULT 'active', -- active | resolved
+	notified_at   TEXT NOT NULL DEFAULT '',
+	created_at    TEXT NOT NULL,
+	updated_at    TEXT NOT NULL,
+	resolved_at   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS stall_alerts_status ON stall_alerts(status, dedup_key);

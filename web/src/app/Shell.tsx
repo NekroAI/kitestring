@@ -441,8 +441,12 @@ function ShellBody() {
   const wb = useWorkbench()
   const todoAll = useTodo(wb) // 与工作台「待处理」同一口径（全部项目）
   const byProject = useMemo(() => countByProject(todoAll), [todoAll])
-  const todo = todoAll.filter((a) => sc.inScope(a.projectId)).length
-  const outside = outsideCount(todoAll, sc.scope, sc.members)
+  const todo = todoAll.filter((a) => (a.kind === 'alert' && !a.projectId) || sc.inScope(a.projectId)).length
+  const outside = outsideCount(
+    todoAll.filter((a) => !(a.kind === 'alert' && !a.projectId)),
+    sc.scope,
+    sc.members,
+  )
   const pending = useCommsPending().data
   const pendIn = (pending?.projects ?? []).filter((p) => sc.inScope(p.project_id))
   const unsent = pendIn.reduce((n, p) => n + p.count, 0)

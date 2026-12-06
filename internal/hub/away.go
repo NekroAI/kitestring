@@ -70,6 +70,8 @@ func eventClass(event string) (pushClass, string) {
 		return pushUnsure, awayEventReason["device"]
 	case notify.EventShareGuest:
 		return pushMerge, awayEventReason["guest"]
+	case notify.EventProgressBlocked:
+		return pushUnsure, awayEventReason["blocked"]
 	}
 	return pushUnsure, ""
 }

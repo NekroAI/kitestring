@@ -379,7 +379,7 @@ func (d *Daemon) sendAssetJob(ctx context.Context, id string) (*protocol.AssetPu
 			ID string `json:"id"`
 		} `json:"files"`
 	}
-	if err := d.hubJSON(ctx, "/api/agent/assets/have", map[string]any{"sha256": shas}, &have); err != nil {
+	if err := d.hubJSONSession(ctx, "/api/agent/assets/have", p.SessionKey, map[string]any{"sha256": shas}, &have); err != nil {
 		return nil, err
 	}
 	reused, uploaded := 0, map[string]string{}
@@ -397,7 +397,7 @@ func (d *Daemon) sendAssetJob(ctx context.Context, id string) (*protocol.AssetPu
 			ID     string `json:"id"`
 			Reused bool   `json:"reused"`
 		}
-		if err := d.hubUpload(ctx, filepath.Join(spoolDir(), f.SHA256), f.Name, &ref); err != nil {
+		if err := d.hubUploadSession(ctx, filepath.Join(spoolDir(), f.SHA256), f.Name, p.SessionKey, &ref); err != nil {
 			return nil, err
 		}
 		if ref.Reused {
@@ -424,16 +424,27 @@ func (d *Daemon) assetDone(id string) {
 func (d *Daemon) hubURL(path string) string { return d.currentHubURL() + path }
 
 func (d *Daemon) hubJSON(ctx context.Context, path string, in, out any) error {
+	return d.hubJSONSession(ctx, path, "", in, out)
+}
+
+func (d *Daemon) hubJSONSession(ctx context.Context, path, sessionKey string, in, out any) error {
 	b, _ := json.Marshal(in)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.hubURL(path), strings.NewReader(string(b)))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if sk := strings.TrimSpace(sessionKey); sk != "" {
+		req.Header.Set("X-KS-Session", sk)
+	}
 	return d.hubDo(req, out)
 }
 
 func (d *Daemon) hubUpload(ctx context.Context, file, name string, out any) error {
+	return d.hubUploadSession(ctx, file, name, "", out)
+}
+
+func (d *Daemon) hubUploadSession(ctx context.Context, file, name, sessionKey string, out any) error {
 	if _, err := os.Stat(file); err != nil {
 		return fmt.Errorf("暂存的文件丢失：%s", name)
 	}
@@ -463,6 +474,9 @@ func (d *Daemon) hubUpload(ctx context.Context, file, name string, out any) erro
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	hdr := http.Header{}
+	if sk := strings.TrimSpace(sessionKey); sk != "" {
+		hdr.Set("X-KS-Session", sk)
+	}
 	resp, err := d.fileDo(ctx, http.MethodPost, "/api/agent/assets/files", hdr, -1, func() (io.ReadCloser, error) {
 		rd, err := body()
 		hdr.Set("Content-Type", ct)

@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { Decision, Plan, Requirement, Session } from '../api/client'
+import type { Decision, Plan, Requirement, Session, StallAlert } from '../api/client'
 import { useMorning, useRequirement } from '../api/queries'
 import { t } from '../i18n'
 import { cx, relTime } from '../lib/util'
@@ -37,7 +37,7 @@ import type { ShareComment } from '../api/queries'
 // v:留言 ID 待收的访客留言（R-281：放入需求或忽略）。
 // 只认明确记录（R-239）：会话只在对话里写了问句、没提决策的，不进这里。
 
-export type AskKind = 'review' | 'decide' | 'approve' | 'request' | 'plan' | 'stage' | 'orphan' | 'permit' | 'question' | 'proxy' | 'blocked' | 'waited' | 'stalled' | 'unstarted' | 'unowned' | 'guest'
+export type AskKind = 'review' | 'decide' | 'approve' | 'request' | 'plan' | 'stage' | 'orphan' | 'permit' | 'question' | 'proxy' | 'blocked' | 'waited' | 'stalled' | 'unstarted' | 'unowned' | 'guest' | 'alert'
 
 export type Ask = {
   key: string
@@ -56,6 +56,7 @@ export type Ask = {
   waitedBy?: string[] // 在等这一条的受阻需求（R-243）：「R-210 在等这条」
   blockedWhy?: BlockedWhy // 受阻需求本身进来的原因（R-243）
   gc?: ShareComment // 访客留言（R-281）
+  alert?: StallAlert // 推进受阻告警（R-642）
 }
 
 type WB = ReturnType<typeof useWorkbench>
@@ -63,7 +64,7 @@ type WB = ReturnType<typeof useWorkbench>
 // 越小越靠前：决策 / 批准 → 会话在等你 → 验收 → 计划 / 阶段 → 转交；同类里等得越久越靠前。
 // 受阻 / 被等着定稿的草稿和计划同档（解开它工作才能往下走）；停滞和转交同档。
 // 访客留言不挡任何进行中的工作，排在最后（R-281）。
-const rank: Record<AskKind, number> = { approve: 0, request: 0, decide: 0, permit: 1, question: 1, review: 2, stage: 3, plan: 3, waited: 3, blocked: 3, orphan: 4, stalled: 4, unstarted: 3, unowned: 3, guest: 5, proxy: 9 }
+const rank: Record<AskKind, number> = { alert: 0, approve: 0, request: 0, decide: 0, permit: 1, question: 1, review: 2, stage: 3, plan: 3, waited: 3, blocked: 3, orphan: 4, stalled: 4, unstarted: 3, unowned: 3, guest: 5, proxy: 9 }
 
 // buildAsks：从工作台数据算出全部条目（工作台、侧栏角标、抽屉队列同一口径）。
 export function buildAsks(wb: WB): Ask[] {
@@ -132,6 +133,18 @@ export function buildAsks(wb: WB): Ask[] {
     const st = gateStage(x)
     if (st) push({ key: `g:${x.code}`, kind: 'stage', title: x.title, at: x.updated_at, counted: true, code: x.code, plan: x, stage: st.seq, projectId: x.project_id || '', projectName: x.project_name || '' })
     else if (needsApproval(x)) push({ key: `p:${x.code}`, kind: 'plan', title: x.title, at: x.updated_at, counted: true, code: x.code, plan: x, projectId: x.project_id || '', projectName: x.project_name || '' })
+  }
+  for (const al of wb.alerts) {
+    push({
+      key: `al:${al.id}`,
+      kind: 'alert',
+      title: al.title,
+      at: al.created_at,
+      counted: true,
+      alert: al,
+      projectId: al.project_id || '',
+      projectName: al.project_name || '',
+    })
   }
   for (const c of wb.guests) push(guestAsk(c))
   for (const a of out) {
@@ -211,6 +224,7 @@ export function decisionKind(d: Decision): AskKind {
 
 // askKindLabel：条目的类型词；改状态申请（R-188）叫「申请」，防打断确认 / 超时兜底（R-438）叫「换班确认 / 换班超时」。
 export function askKindLabel(a: Ask) {
+  if (a.kind === 'alert') return a.alert?.kind === 'storage' ? t.ask.alert.storageKind : t.ask.alert.workKind
   if (a.kind === 'request' && isSecretReq(a.d)) return t.secret.kind // 凭据申请（R-295）
   if (a.kind === 'request' && isDiscussReq(a.d)) return t.discuss.ask.kind // 分享申请（R-556）
   if (a.kind === 'request' && isScopeReq(a.d)) return t.discuss.scope.kind // 申请修改分享范围（R-621）
@@ -275,6 +289,7 @@ const kindTone: Record<AskKind, string> = {
   permit: 'text-wait',
   question: 'text-reply',
   proxy: 'text-accent',
+  alert: 'text-danger',
 }
 
 // 手机分组卡里每行左侧的色块图标（R-510）：验收用朱砂印章，决策用靛蓝问号……与 kindTone 同一套颜色
@@ -295,6 +310,7 @@ const kindIcon: Record<AskKind, [typeof Stamp, string]> = {
   permit: [KeyRound, 'bg-wait-soft text-wait'],
   question: [MessageCircleQuestionMark, 'bg-reply-soft text-reply'],
   proxy: [UserCheck, 'bg-accent-soft text-accent'],
+  alert: [OctagonAlert, 'bg-danger-soft text-danger'],
 }
 
 const firstLine = (s?: string) => plainText(s ?? '').split('\n').map((x) => x.trim()).find(Boolean) ?? ''
@@ -373,6 +389,8 @@ function statusLine(a: Ask, now: number): React.ReactNode {
       return t.ask.unstartedLine(roughDuration(a.at, now))
     case 'unowned':
       return t.ask.unownedLine(roughDuration(a.at, now))
+    case 'alert':
+      return a.alert?.summary ?? ''
     case 'guest': {
       const on = a.gc && a.gc.target_kind !== 'stage' ? guestTarget(a.gc) : ''
       return (
@@ -546,8 +564,8 @@ function AskCard({
 }) {
   const s = a.s
   const g = a.gc
-  // 访客留言：访客名字，不在分享页里时再写经哪个分享
-  const who = g ? [g.guest_name, showShare ? t.share.inbox.via(g.share_name) : ''].filter(Boolean).join(t.common.sep) : s ? sessionTitle(s) : a.projectName || t.thread.noSession
+  // 访客留言：访客名字，不在分享页里时再写经哪个分享；系统级受阻告警写「纸鸢」
+  const who = g ? [g.guest_name, showShare ? t.share.inbox.via(g.share_name) : ''].filter(Boolean).join(t.common.sep) : a.kind === 'alert' && !a.projectName ? t.ask.alert.systemWho : s ? sessionTitle(s) : a.projectName || t.thread.noSession
   // 改状态申请（R-188）：多一行——需求编号 + 标题、一句话说明、当前 → 目标状态 + 理由；卡片上不作答，点开进抽屉
   const sr = a.kind === 'request' && isStatusReq(a.d) ? a.d : undefined
   return (

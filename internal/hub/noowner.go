@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/notify"
 	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 )
@@ -237,6 +238,14 @@ func (h *Hub) noOwnerSweep(ctx context.Context, now time.Time) {
 					continue
 				}
 				changed = true
+				if !h.hasActiveNoPMAlert(ctx, r.ProjectID) {
+					h.sendNotify(r.ProjectID, notify.Message{
+						Event: notify.EventProgressBlocked,
+						Title: pushBlockedReqTitle(r.Code),
+						Body:  pushNoOwnerOverdueBody(r.Code),
+						Group: "kitestring",
+					}, projPath(r.ProjectID, "?a=n:"+r.Code))
+				}
 				if aide != "" && r.NoOwnerNotifiedAt == nil {
 					if _, err := h.noOwnerTellAide(ctx, r, aide, waited, false); err != nil {
 						h.log.Warn("只告知主助理进行中需求进用户待处理失败", "err", err, "req", r.Code)

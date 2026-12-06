@@ -1135,6 +1135,11 @@ func protoNotes(notes []string) string {
 }
 
 func (t *tools) upload(ctx context.Context, paths []string) ([]string, error) {
+	if client.SessionKeyFromContext(ctx) == "" {
+		if sk := t.sessionKey(ctx, nil); sk != "" {
+			ctx = client.WithSessionKey(ctx, sk)
+		}
+	}
 	var ids []string
 	for _, p := range paths {
 		var ref struct {

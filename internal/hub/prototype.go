@@ -75,6 +75,7 @@ type protoUploadOut struct {
 // handleProtoUpload 接收原型包：multipart 字段 file（zip）、title、entry、cover（封面附件 ID）、requirement、version_of、session_key。
 func (h *Hub) handleProtoUpload(w http.ResponseWriter, r *http.Request) {
 	if err := h.checkFiles(); err != nil { // R-353：附件目录不可用时拒收
+		h.noteStorageWaiter(sessionKeyFromReq(r))
 		writeErr(w, http.StatusServiceUnavailable, "无法上传："+err.Error())
 		return
 	}

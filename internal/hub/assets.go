@@ -132,6 +132,7 @@ type assetFileOut struct {
 // handleAssetFile 接收资源库的一个文件（multipart 字段 file）。同样内容（sha256 与类型都相同）的已有附件直接返回，不另存。
 func (h *Hub) handleAssetFile(w http.ResponseWriter, r *http.Request) {
 	if err := h.checkFiles(); err != nil {
+		h.noteStorageWaiter(sessionKeyFromReq(r))
 		writeErr(w, http.StatusServiceUnavailable, "资源库暂不收素材："+err.Error())
 		return
 	}
@@ -230,7 +231,8 @@ func (h *Hub) handleAssetFile(w http.ResponseWriter, r *http.Request) {
 }
 
 type assetHaveIn struct {
-	Body struct {
+	SessionHeader string `header:"X-KS-Session" doc:"调用方会话键（可选，用于附件目录恢复后通知重试）"`
+	Body          struct {
 		SHA256 []string `json:"sha256" maxItems:"2000" doc:"要查的文件 sha256"`
 	}
 }
@@ -410,6 +412,7 @@ func (h *Hub) registerAssetsAgent(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "agent-asset-have", Method: http.MethodPost, Path: "/api/agent/assets/have", Tags: tag, Summary: "按 sha256 查 Hub 已有的文件（推送前去重）"},
 		func(ctx context.Context, in *assetHaveIn) (*assetHaveOut, error) {
 			if err := h.storageGate(); err != nil {
+				h.noteStorageWaiter(in.SessionHeader)
 				return nil, err
 			}
 			out := &assetHaveOut{}
@@ -424,6 +427,7 @@ func (h *Hub) registerAssetsAgent(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "agent-asset-push", Method: http.MethodPost, Path: "/api/agent/assets/push", Tags: tag, Summary: "提交一批素材（文件先传好）；同一 push_id 重复提交返回第一次的结果"},
 		func(ctx context.Context, in *assetPushIn) (*assetPushOut, error) {
 			if err := h.storageGate(); err != nil {
+				h.noteStorageWaiter(in.Body.SessionKey)
 				return nil, err
 			}
 			res, err := h.pushAssets(ctx, in.Body)

@@ -29,6 +29,8 @@ const (
 	EventShareGuest = "share_guest"
 	// EventDiscussMention：有人在讨论里 @ 你（R-556）。只推送、不进待处理；跟随「新决策」的订阅，不单独设开关。
 	EventDiscussMention = "discuss_mention"
+	// EventProgressBlocked：系统受阻（附件目录不可读等）或有活无人推进（无在线主调度等，R-642）。跟随「新决策」的订阅，不单独设开关。
+	EventProgressBlocked = "progress_blocked"
 )
 
 // AllEvents 是可配置的通知事件，用于设置页展示。
@@ -48,7 +50,7 @@ type Message struct {
 
 // Wants 判断配置是否订阅了该事件。
 func Wants(cfg store.NotifyConfig, event string) bool {
-	if event == EventNeedDevs || event == EventAwaySettled || event == EventShareGuest || event == EventDiscussMention {
+	if event == EventNeedDevs || event == EventAwaySettled || event == EventShareGuest || event == EventDiscussMention || event == EventProgressBlocked {
 		event = EventDecisionRaised
 	}
 	events := cfg.Events

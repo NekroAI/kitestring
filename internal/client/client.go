@@ -24,6 +24,28 @@ import (
 // VersionHeader 带上调用方（ks mcp / CLI）的版本，daemon 据此认出还在跑旧版 MCP 的会话（R-59）。
 const VersionHeader = "X-KS-Version"
 
+// SessionHeader 带上调用方会话键，附件目录受阻恢复后 Hub 据此通知等待上传的会话重试（R-642）。
+const SessionHeader = "X-KS-Session"
+
+type sessionCtxKey struct{}
+
+// WithSessionKey 把会话键放进 ctx，供 Upload / UploadFields 自动附在请求头上（R-642）。
+func WithSessionKey(ctx context.Context, key string) context.Context {
+	if k := strings.TrimSpace(key); k != "" {
+		return context.WithValue(ctx, sessionCtxKey{}, k)
+	}
+	return ctx
+}
+
+// SessionKeyFromContext 取出 ctx 中的会话键；未设置时返回空串。
+func SessionKeyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(sessionCtxKey{}).(string)
+	return v
+}
+
 // Client 访问本机 daemon。
 type Client struct {
 	http *http.Client
@@ -133,6 +155,9 @@ func (c *Client) UploadFields(ctx context.Context, path, file string, fields map
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set(VersionHeader, version.Version)
+	if sk := SessionKeyFromContext(ctx); sk != "" {
+		req.Header.Set(SessionHeader, sk)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("无法连接本机 Kitestring daemon：%w", err)

@@ -1436,6 +1436,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前生效中的推进受阻告警（附件目录不可用、无在线主调度等，R-642） */
+        get: operations["list-alerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/arrangements": {
         parameters: {
             query?: never;
@@ -5286,6 +5303,9 @@ export interface components {
         AgyQuotaGroup: {
             buckets: components["schemas"]["AgyQuotaBucket"][] | null;
             name: string;
+        };
+        AlertsListOutBody: {
+            alerts: components["schemas"]["StallAlert"][] | null;
         };
         AnswersInBody: {
             answers: components["schemas"]["Item1"][] | null;
@@ -11806,6 +11826,46 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        StallAlert: {
+            /** @description 处理步骤说明 */
+            action_hint?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description 同一次受阻的去重键 */
+            dedup_key: string;
+            /** @description 抽屉内详细说明 */
+            detail?: string;
+            id: string;
+            /**
+             * @description 受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派
+             * @enum {string}
+             */
+            kind: "storage" | "no_pm" | "idle_pm";
+            /**
+             * Format: date-time
+             * @description 首次推送时间
+             */
+            notified_at?: string;
+            /** @description 所属项目 ID；系统级受阻为空 */
+            project_id?: string;
+            /** @description 所属项目名；系统级受阻为空 */
+            project_name?: string;
+            /** @description 受阻等待推进的需求编号 */
+            req_codes?: string[] | null;
+            /** Format: date-time */
+            resolved_at?: string;
+            /**
+             * @description 告警状态
+             * @enum {string}
+             */
+            status: "active" | "resolved";
+            /** @description 卡片副行说明 */
+            summary: string;
+            /** @description 卡片与抽屉标题 */
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         "Start-awayRequest": {
             /**
              * Format: int64
@@ -13219,7 +13279,10 @@ export interface operations {
     "agent-asset-have": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description 调用方会话键（可选，用于附件目录恢复后通知重试） */
+                "X-KS-Session"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -15977,6 +16040,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIUsageReport"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertsListOutBody"];
                 };
             };
             /** @description Error */
