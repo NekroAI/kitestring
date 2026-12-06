@@ -374,6 +374,7 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
               ) : (
                 <Node icon={<KiteMark />} at={x.start}>
                   <span className="font-medium">{wk === 'kite' ? t.turns.woken : wk ? t.turns.wake[wk] + t.common.sep + t.turns.sentIn : t.turns.sentIn}</span>
+                  {x.wake_note && <span className="min-w-0 truncate text-fg-3">{x.wake_note}</span>}
                 </Node>
               )}
               {other.length > 0 && <div className="mb-1 ml-[26px] space-y-0.5">{other.map((o) => <InboxLine key={o.id} x={o} />)}</div>}

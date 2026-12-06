@@ -4,7 +4,6 @@ import type { Decision } from '../api/client'
 import { t } from '../i18n'
 import { allowOptionsOf, isToolPermReq, type PermOptionLike } from '../lib/toolPerm'
 import { cx } from '../lib/util'
-import { Badge } from '../ui/base'
 import { requestLeft } from './asks'
 
 // 越界操作授权请求（R-639 / D-11072 #5）：纸鸢开启的 agy 会话触发越界或高风险操作时进入「待处理」，
@@ -41,7 +40,6 @@ export function ToolPermReqNote({
   const summary = (meta?.summary || meta?.title || '').trim()
   const rawInput = (meta?.raw_input || '').trim()
   const hasExtraRaw = !!rawInput && rawInput !== summary
-  const modeLabel = meta?.mode ? (t.permMode[meta.mode] ?? meta.mode) : ''
 
   return (
     <div className="space-y-2.5" data-tool-perm-req={meta?.perm_id || d.code}>
@@ -49,7 +47,7 @@ export function ToolPermReqNote({
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-wait" />
         <div className="min-w-0 flex-1 space-y-2.5 leading-relaxed">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-medium text-fg">{P.heading}</span>
+            <span className="font-medium text-fg">{P.opLabel}</span>
             {left && (
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-wait tabular">
                 <Timer className="size-3.5" />
@@ -57,18 +55,10 @@ export function ToolPermReqNote({
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            {meta?.tool_name && <Badge tone="neutral">{`${P.toolLabel}：${meta.tool_name}`}</Badge>}
-            {modeLabel && <Badge tone="neutral">{`${P.modeLabel}：${modeLabel}`}</Badge>}
-            {meta?.reason && <Badge tone="wait">{`${P.reasonLabel}：${meta.reason}`}</Badge>}
-          </div>
           {summary && (
-            <div className="space-y-1">
-              <div className="text-xs font-medium text-fg-3">{P.opLabel}</div>
-              <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12px] leading-relaxed break-all whitespace-pre-wrap text-fg">
-                {summary}
-              </pre>
-            </div>
+            <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[12px] leading-relaxed break-all whitespace-pre-wrap text-fg">
+              {summary}
+            </pre>
           )}
           {hasExtraRaw && (
             <div>

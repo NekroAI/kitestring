@@ -68,6 +68,7 @@ const (
 	WakeBg     = "bg"
 	WakeAgent  = "agent"
 	WakeOutput = "output"
+	WakeKite   = "kite"
 )
 
 var (

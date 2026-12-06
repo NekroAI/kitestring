@@ -94,23 +94,15 @@ func (h *Hub) handlePermRequest(ctx context.Context, dev store.Device, req proto
 }
 
 func buildToolPermQuestion(toolName, toolKind, summary string) string {
-	s := oneLineBrief(summary, 90)
 	switch {
 	case toolKind == "edit" || toolName == "write_file" || toolName == "edit_file":
-		if s != "" {
-			return "越界文件写入：" + s
-		}
-		return "越界文件写入需要确认"
-	case toolKind == "execute" || toolName == "run_command":
-		if s != "" {
-			return "越界命令执行：" + s
-		}
-		return "越界命令执行需要确认"
+		return "要写入工作目录以外的文件"
+	case toolKind == "delete" || toolName == "delete_file":
+		return "要删除工作目录以外的文件"
+	case toolKind == "execute" || toolName == "run_command" || toolName == "bash":
+		return "要执行需确认的命令"
 	default:
-		if s != "" {
-			return "越界操作确认：" + s
-		}
-		return "越界操作需要确认"
+		return "要执行工作目录以外的操作"
 	}
 }
 
@@ -122,18 +114,9 @@ func oneLineBrief(s string, maxRunes int) string {
 func buildToolPermContext(req protocol.PermRequest, summary string) string {
 	var b strings.Builder
 	if summary != "" {
-		fmt.Fprintf(&b, "**操作内容**：\n```\n%s\n```", summary)
+		fmt.Fprintf(&b, "**操作内容**：\n```\n%s\n```\n\n", summary)
 	}
-	if req.ToolName != "" {
-		fmt.Fprintf(&b, "\n\n**工具**：`%s`", req.ToolName)
-	}
-	if req.Mode != "" {
-		fmt.Fprintf(&b, " · **模式**：`%s`", req.Mode)
-	}
-	if req.Reason != "" {
-		fmt.Fprintf(&b, "\n\n**触发规则**：`%s`", req.Reason)
-	}
-	fmt.Fprintf(&b, "\n\n仅你本人可批准或拒绝；%d 分钟内未处理将自动按拒绝处理。", toolPermApproveMins)
+	fmt.Fprintf(&b, "仅你本人可批准或拒绝；%d 分钟内未处理会自动拒绝。", toolPermApproveMins)
 	return b.String()
 }
 

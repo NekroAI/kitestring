@@ -2222,10 +2222,6 @@ export const zh = {
     // 越界操作授权请求（R-639）：纸鸢开启的 agy 会话越界确认进「待处理」，仅用户本人可批
     toolPerm: {
       kind: '授权请求',
-      heading: '越界操作需要确认',
-      toolLabel: '工具',
-      modeLabel: '模式',
-      reasonLabel: '触发原因',
       opLabel: '操作内容',
       showRaw: '展开原始参数',
       hideRaw: '收起原始参数',
