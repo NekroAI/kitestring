@@ -7,8 +7,8 @@ import { qk, useTokenPrices, useUsageDrilldown, type UsageDrilldownDim, type Usa
 import { t } from '../i18n'
 import { roleName } from '../i18n/roles'
 import { TOKEN_KIND_COLORS, fmtApproxMoney, fmtHitPct, fmtInt, fmtTokens, hitBadgeTone, splitPercents, tokenSharePct } from '../lib/usage'
-import { cx, relTime, useNow } from '../lib/util'
-import { Badge, Button, ErrorState, Input, Skeleton, Tip } from '../ui/base'
+import { BLANK, cx, relTime, useNow } from '../lib/util'
+import { Badge, Button, ErrorState, Input, OrBlank, Skeleton, Tip } from '../ui/base'
 import { AgyGlyph, ClaudeGlyph, CodexGlyph, DshGlyph } from '../ui/brand'
 import { Panel } from '../ui/overlay'
 import { useOpenSession } from './nav'
@@ -225,7 +225,7 @@ export function UsageDetailDrawer({
                   hitTone === 'run' ? 'text-run' : hitTone === 'wait' ? 'text-wait' : hitTone === 'reply' ? 'text-reply' : 'text-fg',
                 )}
               >
-                {fmtHitPct(d.summary.cache_hit_rate)}
+                <OrBlank v={fmtHitPct(d.summary.cache_hit_rate)} />
               </div>
               <div className="mt-0.5 truncate text-[11px] text-fg-3">{U.kpi.totalReqs(fmtInt(d.summary.requests))}</div>
             </div>
@@ -513,7 +513,7 @@ export function ModelPricingDrawer({ open, onClose }: { open: boolean; onClose: 
   }
 
   const syncTimeText = data?.sync?.synced_at ? P.syncedAt(relTime(data.sync.synced_at, now)) : P.neverSynced
-  const fmtPrice = (v?: number) => (v == null ? '—' : `${currency}${v >= 100 ? v.toFixed(0) : Number(v.toFixed(4))}`)
+  const fmtPrice = (v?: number) => (v == null ? BLANK : `${currency}${v >= 100 ? v.toFixed(0) : Number(v.toFixed(4))}`)
 
   return (
     <Panel open={open} onClose={onClose} wide title={P.title} subtitle={P.subtitle}>
@@ -648,10 +648,10 @@ export function ModelPricingDrawer({ open, onClose }: { open: boolean; onClose: 
                           <td className="px-2">
                             <Badge tone={srcTone}>{srcLabel}</Badge>
                           </td>
-                          <td className={cx('px-2 text-right font-mono tabular', r.in == null && 'text-fg-3')}>{fmtPrice(r.in)}</td>
-                          <td className={cx('px-2 text-right font-mono tabular', r.out == null && 'text-fg-3')}>{fmtPrice(r.out)}</td>
-                          <td className={cx('px-2 text-right font-mono tabular', r.cw == null && 'text-fg-3')}>{fmtPrice(r.cw)}</td>
-                          <td className={cx('px-2 text-right font-mono tabular', r.cr == null && 'text-fg-3')}>{fmtPrice(r.cr)}</td>
+                          <td className={cx('px-2 text-right font-mono tabular', r.in == null && 'text-fg-3')}><OrBlank v={fmtPrice(r.in)} /></td>
+                          <td className={cx('px-2 text-right font-mono tabular', r.out == null && 'text-fg-3')}><OrBlank v={fmtPrice(r.out)} /></td>
+                          <td className={cx('px-2 text-right font-mono tabular', r.cw == null && 'text-fg-3')}><OrBlank v={fmtPrice(r.cw)} /></td>
+                          <td className={cx('px-2 text-right font-mono tabular', r.cr == null && 'text-fg-3')}><OrBlank v={fmtPrice(r.cr)} /></td>
                           <td className="px-2.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             <div className="inline-flex items-center gap-1">
                               {r.source === 'manual' && r.sync_base && (

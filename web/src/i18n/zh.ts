@@ -1107,7 +1107,7 @@ export const zh = {
       coldInline: (n: number) => `冷启动 ${n} 次`,
       empty: '暂无会话明细',
     },
-    // R-649：子任务统计。没有记录的格子显示「—」，不推测
+    // R-649：子任务统计。没有记录的格子显示淡色「-」，不推测
     sub: {
       title: '子任务',
       groupsTitle: '身份 × 模型',
@@ -1128,7 +1128,6 @@ export const zh = {
       colReason: '理由',
       colDuration: '时长',
       inherit: '沿用主会话',
-      none: '—',
       running: '运行中',
       sourceLabel: '模型来源',
       source: { '': '模型来源：全部', set: '指定', inherit: '沿用主会话' } as Record<string, string>,

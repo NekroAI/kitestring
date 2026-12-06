@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { Switch as RSwitch, Tooltip } from 'radix-ui'
 import { AlertTriangle, Loader2 } from 'lucide-react'
-import { cx } from '../lib/util'
+import { BLANK, cx } from '../lib/util'
 import { classify, reasonOf } from '../lib/fail'
 import { t } from '../i18n'
 import { G } from './gesture'
@@ -113,6 +113,16 @@ export function Badge({ tone = 'neutral', className, children, icon, mono }: { t
       <span className="truncate">{children}</span>
     </span>
   )
+}
+
+// Blank：没有值 / 读不到时的占位「-」，统一淡色显示，各处复用，别手写。
+export function Blank({ className }: { className?: string }) {
+  return <span className={cx('text-fg-3 opacity-60', className)}>{BLANK}</span>
+}
+
+// OrBlank：v 为空或是占位符时显示 <Blank />，否则原样显示。
+export function OrBlank({ v, className }: { v?: ReactNode; className?: string }) {
+  return v == null || v === '' || v === BLANK ? <Blank className={className} /> : <>{v}</>
 }
 
 export function Kbd({ children }: { children: ReactNode }) {

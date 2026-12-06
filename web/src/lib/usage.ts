@@ -1,4 +1,5 @@
 // 用量统计页的纯计算与格式化工具（R-422、R-423），不依赖 React，方便单测。
+import { BLANK } from './blank.ts'
 
 export const USAGE_SERIES_COLORS = ['#2f5d8c', '#2f7a5b', '#b07b28', '#c25b43', '#6c568c', '#8b8170'] as const
 
@@ -43,7 +44,7 @@ export function fmtApproxMoney(v: number | null | undefined, currency = '$'): st
 }
 
 export function fmtHitPct(rate: number | null | undefined): string {
-  if (rate == null || !Number.isFinite(rate)) return '—'
+  if (rate == null || !Number.isFinite(rate)) return BLANK
   const v = rate * 100
   if (v >= 99 && v < 100) return `${v.toFixed(1)}%`
   return `${Math.round(v)}%`

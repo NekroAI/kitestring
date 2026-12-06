@@ -7,7 +7,7 @@ import { serverNow, useConnected } from '../api/queries'
 import { t } from '../i18n'
 import { addCell, agentEnd, axisX, barHeight, cellX, coarse, emptyCell, gridTicks, hitRate, hitTone, inWindow, LONG_TOOL, laneAxis, makeAxis, shellEnd, shellLive, spanEnd, zoomSpec, ZOOMS, type Agent, type Axis, type Cold, type SessionMeta, type Shell, type TokCell, type Zoom } from '../lib/lanedata'
 import { modelShort, type ModelUse } from '../lib/model'
-import { absTime, cx, duration, pathBase, shortClock, shortDuration, wan } from '../lib/util'
+import { absTime, BLANK, cx, duration, pathBase, shortClock, shortDuration, wan } from '../lib/util'
 import { Tip } from '../ui/base'
 import { spring } from '../ui/gesture'
 import { Ctx } from '../ui/contextMenu'
@@ -453,7 +453,7 @@ export { wan }
 
 // pct：命中率的写法（99% 以上留一位小数，免得都写成 100%）
 export function pct(h: number | null) {
-  if (h == null) return '—'
+  if (h == null) return BLANK
   const v = h * 100
   return v >= 99 && v < 100 ? `${(Math.floor(v * 10) / 10).toFixed(1)}%` : `${Math.round(v)}%`
 }

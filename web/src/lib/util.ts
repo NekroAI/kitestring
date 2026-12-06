@@ -187,3 +187,5 @@ export function wan(n: number) {
   const w = n / 1e4
   return `${w < 100 ? w.toFixed(1).replace(/\.0$/, '') : Math.round(w)} 万`
 }
+
+export { BLANK } from './blank'

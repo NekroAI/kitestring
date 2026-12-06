@@ -15,7 +15,7 @@ import { useTheme, type ThemePref } from '../lib/theme'
 import { usePenOnly } from '../ui/annotate'
 import { roleNameIn, useRoleLang, type RoleLang } from '../i18n/roles'
 import { RoleTag } from '../ui/marks'
-import { Badge, Button, Card, Empty, ErrorState, Field, Input, Segmented, Skeleton, Switch, Textarea, Tip } from '../ui/base'
+import { Badge, Blank, Button, Card, Empty, ErrorState, Field, Input, Segmented, Skeleton, Switch, Textarea, Tip } from '../ui/base'
 import { Modal, useConfirm } from '../ui/overlay'
 import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { useActions, useBusy } from '../app/actions'
@@ -945,7 +945,7 @@ type AIUsage = Schemas['AIUsage']
 
 function UsageCell({ u }: { u: AIUsage }) {
   const u2 = t.settings.ai.usage
-  if (!u.calls) return <div className="text-fg-3 tabular">—</div>
+  if (!u.calls) return <div className="tabular"><Blank /></div>
   const noTok = u.calls - u.failed === u.no_usage // 成功的调用都没返回 usage：token 没有数，不是 0
   return (
     <div className="space-y-0.5 text-xs text-fg-3 tabular">

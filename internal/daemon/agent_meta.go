@@ -14,7 +14,7 @@ import (
 // 子任务派发信息（R-649）：Claude Code 每个子任务记录 agent-<id>.jsonl 旁边有 agent-<id>.meta.json，
 // 记着派发时的 description、subagent_type 和指定的 model（没指定时没有这个键）；任务说明第一行按约定写「模型：档位 — 理由」。
 // usageScanner 读子任务用量时顺带读这两样，每个子任务只读一次、随用量批次发给 Hub；不带任务说明正文。
-// 读不到的（老版本没有 meta.json、agy / Codex 子任务）留空，页面显示「—」。
+// 读不到的（老版本没有 meta.json、agy / Codex 子任务）留空，页面显示淡色「-」。
 
 const (
 	agentTierMax   = 40

@@ -1,6 +1,6 @@
 // 用量页「子任务」区（R-649）：按派发身份 × 模型汇总子任务、子任务明细（任务、会话、模型及是否沿用主会话、理由、
 // 时长、用量、费用），以及主会话按身份 × 模型汇总（含 agy 主线）。数据来自 /api/usage 的 subagents，跟随页面筛选；
-// 没有记录的格子显示「—」，不推测。
+// 没有记录的格子显示淡色「-」，不推测。
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { type Schemas } from '../api/client'
@@ -17,7 +17,7 @@ import {
 } from '../lib/usage'
 import { cx, durationMs } from '../lib/util'
 import { toolLabel } from '../lib/autoSession'
-import { Badge, Button, Card, Tip } from '../ui/base'
+import { Badge, Blank, Button, Card, Tip } from '../ui/base'
 import { ToolMark, displayUsageRole } from './UsageDrawers'
 import { useOpenSession } from './nav'
 
@@ -45,10 +45,6 @@ function Select({ value, onChange, label, children }: { value: string; onChange:
   )
 }
 
-function None() {
-  return <span className="text-fg-3">{t.usage.sub.none}</span>
-}
-
 function Cost({ cost, priced, hasUnpriced, currency }: { cost?: number | null; priced: boolean; hasUnpriced: boolean; currency: string }) {
   const U = t.usage
   if (!priced || cost == null) return <Badge tone="wait">{U.unpriced}</Badge>
@@ -73,7 +69,7 @@ function ModelCell({ r }: { r: Row }) {
 }
 
 function Reason({ r }: { r: Row }) {
-  if (!r.reason) return <None />
+  if (!r.reason) return <Blank />
   return (
     <Tip truncated content={r.reason}>
       <span className="block truncate text-fg-2">{r.reason}</span>
@@ -84,7 +80,7 @@ function Reason({ r }: { r: Row }) {
 function Duration({ r }: { r: Row }) {
   if (r.duration_ms != null) return <span className="text-fg-2 tabular">{durationMs(r.duration_ms)}</span>
   if (r.running) return <Badge tone="run">{t.usage.sub.running}</Badge>
-  return <None />
+  return <Blank />
 }
 
 function TaskName({ r, onOpen }: { r: Row; onOpen: () => void }) {
@@ -95,7 +91,7 @@ function TaskName({ r, onOpen }: { r: Row; onOpen: () => void }) {
           <span className="block truncate font-medium text-fg">{r.label}</span>
         </Tip>
       ) : (
-        <None />
+        <Blank />
       )}
       <button type="button" onClick={onOpen} className="mt-0.5 flex max-w-full min-w-0 items-center gap-1.5 text-left text-[11px] text-fg-3 hover:text-fg">
         <ToolMark tool={r.tool} className="size-[16px]" />
@@ -108,10 +104,10 @@ function TaskName({ r, onOpen }: { r: Row; onOpen: () => void }) {
   )
 }
 
-// inheritText：沿用主会话模型的个数；0 留空，全都没有记录（agy）时显示「—」。
-function inheritText(g: Group): string {
-  if (g.pick_set + g.pick_inherit === 0) return t.usage.sub.none
-  return g.pick_inherit > 0 ? String(g.pick_inherit) : ''
+// InheritCount：沿用主会话模型的个数；0 留空，全都没有记录（agy）时显示占位。
+function InheritCount({ g }: { g: Group }) {
+  if (g.pick_set + g.pick_inherit === 0) return <Blank />
+  return <>{g.pick_inherit > 0 ? g.pick_inherit : ''}</>
 }
 
 function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }) {
@@ -143,7 +139,7 @@ function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }
               )}
               <span className="text-fg-3">{fmtTokens(g.total_tokens)}</span>
               <span className="text-fg-3">
-                {S.colAvgDur} {g.avg_duration_ms != null ? durationMs(g.avg_duration_ms) : S.none}
+                {S.colAvgDur} {g.avg_duration_ms != null ? durationMs(g.avg_duration_ms) : <Blank />}
               </span>
               <span className="font-medium text-fg">{fmtSharePct(share.pcts[i])}</span>
             </div>
@@ -179,14 +175,14 @@ function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }
                 </td>
                 <td className="h-[44px] px-2.5 text-right text-fg tabular">{g.count}</td>
                 <td className="h-[44px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">
-                  <span className={g.pick_set + g.pick_inherit === 0 ? 'text-fg-3' : undefined}>{inheritText(g)}</span>
+                  <InheritCount g={g} />
                 </td>
                 <td className="h-[44px] px-2.5 text-right font-semibold whitespace-nowrap text-fg tabular">{fmtTokens(g.total_tokens)}</td>
                 <td className="h-[44px] px-2.5 text-right whitespace-nowrap tabular">
                   <Cost cost={g.estimated_cost} priced={g.priced} hasUnpriced={g.has_unpriced} currency={currency} />
                 </td>
                 <td className="h-[44px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">
-                  {g.avg_duration_ms != null ? durationMs(g.avg_duration_ms) : <None />}
+                  {g.avg_duration_ms != null ? durationMs(g.avg_duration_ms) : <Blank />}
                 </td>
                 <td className="h-[44px] px-3.5">
                   <div className="flex items-center justify-end gap-2">

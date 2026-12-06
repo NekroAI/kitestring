@@ -7,7 +7,7 @@ import { useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { activeKillReqs, defaultKillMode, formatKillToast, killBgCount, killHarnessLabel, type KillMode } from '../lib/killSession'
 import { cx } from '../lib/util'
-import { Button } from '../ui/base'
+import { Blank, Button } from '../ui/base'
 import { displayState, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { Modal } from '../ui/overlay'
 import { sessionTitle } from './SessionCard'
@@ -150,7 +150,7 @@ export function KillSessionProvider({ children }: { children: ReactNode }) {
                 <dt className="text-fg-3">{t.kill.info.project}</dt>
                 <dd className="truncate text-fg">{live.project_name || t.kill.info.projectNone}</dd>
                 <dt className="text-fg-3">{t.kill.info.device}</dt>
-                <dd className="truncate text-fg">{live.device_name || '—'}</dd>
+                <dd className="truncate text-fg">{live.device_name || <Blank />}</dd>
                 <dt className="text-fg-3">{t.kill.info.harness}</dt>
                 <dd className="flex min-w-0 items-center gap-1.5 text-fg">
                   <ToolMark tool={live.tool} size="sm" />

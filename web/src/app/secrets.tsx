@@ -9,7 +9,7 @@ import { refreshTopics, useProjects, useSecret, useSecrets, useSessions, type Se
 import { t } from '../i18n'
 import { cx, relTime, useNow } from '../lib/util'
 import { addCommand, amendKind, canMaskText, secretInputProps, secretRun, authDiff, logNote, missingReplace, replaceFields, replaceLabels, changedPlain, diffEmpty, isAmend, isSecretReq, DEFAULT_TTL, KEEP_TTL, expiryOf, filledValues, filterSecrets, groupByDay, missingValues, envFromLabel, envOK, plainMap, shownValues, splitRedacted, statusCounts, timeLeft, TTL_DAYS, unionCommands, valueHint } from '../lib/secrets'
-import { Button, Card, Empty, Input, Segmented, Skeleton, Switch, Textarea, Tip } from '../ui/base'
+import { Blank, Button, Card, Empty, Input, Segmented, Skeleton, Switch, Textarea, Tip } from '../ui/base'
 import { Menu, Modal, NotInPage, Panel, PanelBack } from '../ui/overlay'
 import { Md } from '../ui/markdown'
 import { RefChip } from '../ui/refmark'
@@ -935,7 +935,7 @@ function Records({ logs, x, now }: { logs: SecretLog[]; x: SecretView; now: numb
                     <div key={l.id} data-secret-log={l.result} className={cx('grid items-center gap-x-3 border-t border-line px-2 py-2.5', recCols)}>
                       <span className="text-[13px] text-fg tabular">{hhmm(l.at)}</span>
                       <Who role={l.session_role} title={l.session_title} fallback={l.session_key} />
-                      <span>{l.requirement_code ? <RefChip code={l.requirement_code} /> : <span className="text-fg-3">—</span>}</span>
+                      <span>{l.requirement_code ? <RefChip code={l.requirement_code} /> : <Blank />}</span>
                       <Tip content={l.kind === 'write' ? t.secret.writeTo(l.path ?? '') : (l.command ?? '')} truncated>
                         <span className="flex min-w-0">{l.kind === 'write' ? <span className="truncate font-mono text-[12.5px] text-fg-2">{t.secret.writeTo(l.path ?? '')}</span> : <Cmd cmd={l.command ?? ''} />}</span>
                       </Tip>

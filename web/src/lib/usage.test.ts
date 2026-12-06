@@ -37,7 +37,7 @@ test('估算金额统一标「约」', () => {
 })
 
 test('缓存命中率与语义色', () => {
-  assert.equal(fmtHitPct(null), '—')
+  assert.equal(fmtHitPct(null), '-')
   assert.equal(fmtHitPct(0.952), '95%')
   assert.equal(fmtHitPct(0.994), '99.4%')
   assert.equal(hitBadgeTone(null), 'neutral')

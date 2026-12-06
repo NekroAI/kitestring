@@ -193,6 +193,11 @@ test('状态只取术语表里的词（不可豁免）', () => {
   assert.deepEqual(bad, [])
 })
 
+test('空值占位不写进文案：用 <Blank /> 或 BLANK（不可豁免）', () => {
+  const bad = [...texts].filter(([, s]) => ['—', '-', '–', '看不到'].includes(s.trim())).map(([p, s]) => `${p}：「${s}」`)
+  assert.deepEqual(bad, [], '空值占位用 ui/base 的 <Blank /> / <OrBlank />，句中用 lib/blank.ts 的 BLANK（copywriting.md 第 4 节）')
+})
+
 test('豁免都写了理由，且仍然有效', () => {
   const noReason = rules.allow.filter((a) => !a.reason?.trim()).map((a) => a.key)
   assert.deepEqual(noReason, [], '豁免必须写理由')

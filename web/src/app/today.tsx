@@ -5,7 +5,7 @@ import { useToday, useUsage, type TodayCommit } from '../api/queries'
 import { t } from '../i18n'
 import { fmtApproxMoney, fmtHitPct, fmtInt, fmtTokens, hitBadgeTone } from '../lib/usage'
 import { cx } from '../lib/util'
-import { Skeleton, Tip } from '../ui/base'
+import { OrBlank, Skeleton, Tip } from '../ui/base'
 import { RefChip } from '../ui/refmark'
 import { shortSha } from './commits'
 import { useOpenReq } from './nav'
@@ -182,10 +182,10 @@ export function TodaySummary({ phone }: { phone?: boolean }) {
   const comMore = commits.length - PREVIEW
 
   const costText = (() => {
-    if (!ov) return '—'
+    if (!ov) return null
     if (ov.estimated_cost != null) return fmtApproxMoney(ov.estimated_cost, currency)
     if (ov.has_unpriced) return t.usage.unpriced
-    return '—'
+    return null
   })()
 
   return (
@@ -337,13 +337,13 @@ export function TodaySummary({ phone }: { phone?: boolean }) {
                 <div className="min-w-0 px-1.5">
                   <div className="truncate text-[11px] text-fg-3">{T.cost}</div>
                   <div className="mt-0.5 truncate text-[14px] font-semibold text-fg tabular" title={ov.has_unpriced ? t.usage.hasUnpriced : undefined}>
-                    {costText}
+                    <OrBlank v={costText} />
                   </div>
                 </div>
                 <div className="min-w-0 px-1.5">
                   <div className="truncate text-[11px] text-fg-3">{T.hitRate}</div>
                   <div className={cx('mt-0.5 truncate text-[14px] font-semibold tabular', hitText[hitBadgeTone(ov.cache_hit_rate)])}>
-                    {fmtHitPct(ov.cache_hit_rate)}
+                    <OrBlank v={fmtHitPct(ov.cache_hit_rate)} />
                   </div>
                 </div>
               </div>

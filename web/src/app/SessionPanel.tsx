@@ -9,7 +9,7 @@ import { modelShort } from '../lib/model'
 import { canCancelSessionTurn, findPendingToolPerm } from '../lib/toolPerm'
 import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/turns'
 import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
-import { Badge, Button, ErrorState, Skeleton, Tip } from '../ui/base'
+import { Badge, Blank, Button, ErrorState, Skeleton, Tip } from '../ui/base'
 import { Menu, Modal, Panel, PanelBack, PanelX, type MenuItem } from '../ui/overlay'
 import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
@@ -387,7 +387,7 @@ function InfoRow({ label, children, mono }: { label: string; children: ReactNode
   return (
     <div className="min-w-0">
       <dt className="text-xs text-fg-3">{label}</dt>
-      <dd className={cx('mt-0.5 truncate text-sm text-fg', mono && 'font-mono text-[13px]')}>{children || '—'}</dd>
+      <dd className={cx('mt-0.5 truncate text-sm text-fg', mono && 'font-mono text-[13px]')}>{children || <Blank />}</dd>
     </div>
   )
 }

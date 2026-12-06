@@ -30,7 +30,7 @@ import {
   type UsageSortKey,
 } from '../lib/usage'
 import { cx } from '../lib/util'
-import { Badge, Button, Card, Empty, ErrorState, Segmented, Skeleton, Tip } from '../ui/base'
+import { Badge, Blank, Button, Card, Empty, ErrorState, OrBlank, Segmented, Skeleton, Tip } from '../ui/base'
 import { ModelPricingDrawer, TokenMixStrip, ToolMark, UsageDetailDrawer, displayUsageRole } from '../app/UsageDrawers'
 import { useOpenSession, useParamPage } from '../app/nav'
 import { UsageQuotaSection } from '../app/UsageQuota'
@@ -937,7 +937,7 @@ function DimensionTable({
                     </td>
                     <td className="h-[56px] px-2.5 text-right whitespace-nowrap">
                       <Badge tone={tone} className="tabular">
-                        {fmtHitPct(s.cache_hit_rate)}
+                        <OrBlank v={fmtHitPct(s.cache_hit_rate)} />
                       </Badge>
                     </td>
                     <td className="h-[56px] px-2.5 text-right whitespace-nowrap tabular">
@@ -976,7 +976,7 @@ function DimensionTable({
                     </td>
                     <td className="h-[52px] px-2.5 text-right whitespace-nowrap">
                       <Badge tone={tone} className="tabular">
-                        {fmtHitPct(r.cache_hit_rate)}
+                        <OrBlank v={fmtHitPct(r.cache_hit_rate)} />
                       </Badge>
                     </td>
                     <td className="h-[52px] px-2.5 text-right whitespace-nowrap tabular">
@@ -1237,7 +1237,7 @@ export default function UsagePage() {
                 </div>
                 <div className="truncate text-[22px] leading-tight font-semibold tracking-tight text-fg tabular">
                   {ov.total_tokens === 0
-                    ? '—'
+                    ? <Blank />
                     : ov.estimated_cost != null
                       ? fmtApproxMoney(ov.estimated_cost, cur)
                       : U.unpriced}
@@ -1260,7 +1260,7 @@ export default function UsagePage() {
                     hitTone === 'run' ? 'text-run' : hitTone === 'wait' ? 'text-wait' : hitTone === 'reply' ? 'text-reply' : 'text-fg',
                   )}
                 >
-                  {fmtHitPct(ov.cache_hit_rate)}
+                  <OrBlank v={fmtHitPct(ov.cache_hit_rate)} />
                 </div>
                 <div className="truncate text-[11.5px] text-fg-3 tabular">{U.kpi.totalReqs(fmtInt(ov.requests))}</div>
               </div>
