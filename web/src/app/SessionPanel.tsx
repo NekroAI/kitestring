@@ -40,6 +40,8 @@ const offlineHanded = (s: Session, hs: Handoff[]) => hs.some((h) => h.from_sessi
 // stateLine：头部那一行状态——「待命 · 在等纸鸢的消息，最多等到 17:26」。只认记录（状态、ks wait 截止、下线时间）。
 function stateLine(s: Session, hs: Handoff[], now: number): { dot: string; label: string; detail: string } {
   const off = offlineOf(s)
+  // 已下线后又被结束（R-656 等）：不再收消息，与底部「会话已结束」一致，不写「消息照常排队」
+  if (off && s.state === 'ended') return s.retired_at ? { dot: 'ended', label: t.turns.st.retired, detail: t.turns.retiredBy } : { dot: 'ended', label: t.turns.st.ended, detail: t.turns.endedAt(hm(off)) }
   if (off) return { dot: 'ended', label: t.turns.st.offline, detail: isMemberRole(s.role) && offlineHanded(s, hs) ? t.turns.offlineHanded(hm(off)) : t.turns.offlineBare(hm(off)) }
   if (stoppingOf(s)) return { dot: displayState(s), label: t.turns.st.stopping, detail: t.stop.stoppingDetail }
   if (s.retired_at && (s.state === 'ended' || isRetiredQuiet(s))) return { dot: 'ended', label: t.turns.st.retired, detail: t.turns.retiredBy }
@@ -416,7 +418,7 @@ function SessionRelayBanner({ s, relays }: { s: Session; relays: CommsRelay[] })
   const issuerLabel = active.auth_role === 'user' ? R.authByUser : active.authorized_by ? R.authByPM(active.authorized_by) : ''
   const kindLabel = active.directive_kind ? (R.directiveKind[active.directive_kind] ?? R.badge) : R.badge
   const heading = isDirective
-    ? R.directiveBanner(active.auth_role === 'user' ? '你' : active.authorized_by || '主调度', kindLabel)
+    ? active.directive_kind === 'end' ? R.endBanner(active.auth_role === 'user' ? '你' : active.authorized_by || '主调度') : R.directiveBanner(active.auth_role === 'user' ? '你' : active.authorized_by || '主调度', kindLabel)
     : isOut
       ? active.status === 'completed'
         ? R.handedTo(targetTitle)
@@ -509,7 +511,7 @@ function SessionInfo({ s, hs, relays, open, onClose, now }: { s: Session; hs: Ha
             const issuerLabel = r.auth_role === 'user' ? R.authByUser : r.authorized_by ? R.authByPM(r.authorized_by) : ''
             const kindLabel = r.directive_kind ? (R.directiveKind[r.directive_kind] ?? R.badge) : R.badge
             const label = isDirective
-              ? R.directiveBanner(r.auth_role === 'user' ? '你' : r.authorized_by || '主调度', kindLabel)
+              ? r.directive_kind === 'end' ? R.endBanner(r.auth_role === 'user' ? '你' : r.authorized_by || '主调度') : R.directiveBanner(r.auth_role === 'user' ? '你' : r.authorized_by || '主调度', kindLabel)
               : isOut
                 ? r.status === 'completed'
                   ? R.handedTo(r.to_title || r.to?.title || r.to_short_id || R.waitingTarget)

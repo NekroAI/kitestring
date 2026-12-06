@@ -1300,6 +1300,8 @@ export const zh = {
       confirmRef: '关联待处理',
       directiveTitle: (kind: string) => `${kind}`,
       directiveBanner: (who: string, kind: string) => `${who}发起了${kind}`,
+      // 结束会话是当场做完的动作（R-656）：写「结束了会话」，不写「发起了」
+      endBanner: (who: string) => `${who}结束了会话`,
       emptyFresh: '轻量交接，无文字总结',
       emptyDirective: '已发送指令，等待目标会话在稳妥点执行',
       title: '交接详情',
@@ -3610,6 +3612,7 @@ export const zh = {
     parkedPlain: '等待纸鸢的消息',
     offlineHanded: (at: string) => `${at} 已写交接，消息照常排队`,
     offlineBare: (at: string) => `${at} 下线，消息照常排队`,
+    endedAt: (at: string) => `${at} 结束`,
     retiredBy: '身份已由新会话接任',
     working: '处理中',
     age: (d: string) => `时长 ${d}`,
