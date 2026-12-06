@@ -22,8 +22,12 @@
 #   KS_HUB_PLIST      hub 服务的 plist，默认 ~/Library/LaunchAgents/$LAUNCHD_HUB.plist（用来提示是否已经经启动器运行；缺 ProcessType 时补上，见下面「Hub 的 ProcessType」）
 #   KS_DAEMON_PLIST   daemon 服务的 plist，默认 ~/Library/LaunchAgents/$LAUNCHD_DAEMON.plist（daemon 用它 bootout + bootstrap 重启，见下面「daemon 的重启」）
 #   KS_CODESIGN_IDENTITY 给 ks 签名用的证书名，默认 Kitestring Local Signing（见下面「签名」）
+#   KS_SIGNING_KEYCHAIN  纸鸢专用签名钥匙串，默认 ~/Library/Keychains/kitestring-signing.keychain-db（R-648）
+#   KS_LOGIN_KEYCHAIN    存放专用钥匙串密码的登录钥匙串，默认 ~/Library/Keychains/login.keychain-db（R-648）
+#   KS_KEYCHAIN_SERVICE  登录钥匙串里密码条目的 service，默认 ai.nekro.kitestring.codesign
+#   KS_KEYCHAIN_ACCOUNT  登录钥匙串里密码条目的 account，默认 kitestring-signing
 #   KS_CODESIGN       codesign 命令，默认 codesign（测试换成假脚本）
-#   KS_SECURITY       security 命令，默认 security（只用来查证书在不在；测试换成假脚本）
+#   KS_SECURITY       security 命令，默认 security（查证书、取密码、解锁/锁回专用钥匙串；测试换成假脚本）
 #
 # 备份范围：只备份程序（ks）、DSH 插件和数据库（hub.db），不备份附件。
 # 附件（附件、原型包、缩略图）默认在 $KS_HOME/files；Hub 服务用 --files-dir 或 KS_FILES_DIR
@@ -50,10 +54,12 @@
 # 不用 kickstart -k——launchd 按程序签名记的启动约束（LWCR）在换程序后可能要不回来，daemon 会一直 spawn failed（退出码 78），
 # 原因见 restart_daemon 的注释。没有 $KS_DAEMON_PLIST 时退回 kickstart -k。hub 经启动器运行、启动器不换，不受影响。
 #
-# 签名（R-641，macOS）：编译后、替换前用本机钥匙串里的固定证书给新构建的 ks 签名（--identifier ai.nekro.kitestring），
-# 再用 codesign --verify --strict 核对。这样 macOS 的隐私授权（外置硬盘的附件目录等）按「证书 + 标识」认 ks，
-# 每次部署重编也不失效。证书由 scripts/codesign-init.sh 一次性建好；部署在构建之前先查证书在不在（--dry-run 也查），
-# 不在或签名失败就非零退出、走回滚（这一步在替换之前，线上程序不动），绝不退回临时签名。试跑环境（KS_BIN 等）同样签名。
+# 签名（R-641 / R-648，macOS）：编译后、替换前用纸鸢专用签名钥匙串（默认 ~/Library/Keychains/kitestring-signing.keychain-db）
+# 里的固定证书给新构建的 ks 签名（--identifier ai.nekro.kitestring），签名前从登录钥匙串静默取出随机密码解锁、
+# 用 --keychain 指定专用钥匙串签名、签完立即锁回，再用 codesign --verify --strict 与 -dv 核对。
+# 这样既避免每次部署重编让隐私授权失效，也因私钥设好了分区列表而不再弹出钥匙串授权窗。
+# 专用钥匙串与证书由 scripts/codesign-init.sh 一次性建好；部署在构建之前先查专用钥匙串、证书和密码条目是否就绪（--dry-run 也查），
+# 缺失或签名失败就非零退出、走回滚（这一步在替换之前，线上程序不动），绝不退回临时签名。试跑环境（KS_BIN 等）同样签名。
 set -euo pipefail
 
 DRY=0
@@ -61,7 +67,7 @@ TARGET=""
 for a in "$@"; do
   case "$a" in
     --dry-run) DRY=1 ;;
-    -h | --help) sed -n '2,56p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,62p' "$0"; exit 0 ;;
     -*) echo "未知参数：$a" >&2; exit 2 ;;
     *) TARGET="$a" ;;
   esac
@@ -80,9 +86,14 @@ KS_HUB_PLIST="${KS_HUB_PLIST:-$HOME/Library/LaunchAgents/$LAUNCHD_HUB.plist}"
 KS_DAEMON_PLIST="${KS_DAEMON_PLIST:-$HOME/Library/LaunchAgents/$LAUNCHD_DAEMON.plist}"
 KS_KEEP_BACKUPS="${KS_KEEP_BACKUPS:-10}"
 KS_CODESIGN_IDENTITY="${KS_CODESIGN_IDENTITY:-Kitestring Local Signing}"
+KS_SIGNING_KEYCHAIN="${KS_SIGNING_KEYCHAIN:-$HOME/Library/Keychains/kitestring-signing.keychain-db}"
+KS_LOGIN_KEYCHAIN="${KS_LOGIN_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
+KS_KEYCHAIN_SERVICE="${KS_KEYCHAIN_SERVICE:-ai.nekro.kitestring.codesign}"
+KS_KEYCHAIN_ACCOUNT="${KS_KEYCHAIN_ACCOUNT:-kitestring-signing}"
 KS_CODESIGN="${KS_CODESIGN:-codesign}"
 KS_SECURITY="${KS_SECURITY:-security}"
 CODESIGN_ID="ai.nekro.kitestring"
+KEYCHAIN_UNLOCKED=0
 export KS_HOME
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -126,7 +137,15 @@ run() {
   fi
 }
 
+lock_signing_keychain() {
+  if [ "$KEYCHAIN_UNLOCKED" = 1 ]; then
+    "$KS_SECURITY" lock-keychain "$KS_SIGNING_KEYCHAIN" >/dev/null 2>&1 || true
+    KEYCHAIN_UNLOCKED=0
+  fi
+}
+
 cleanup() {
+  lock_signing_keychain
   if [ -n "$WT" ] && [ -d "$WT" ]; then
     git -C "$REPO" worktree remove --force "$WT" >/dev/null 2>&1 || true
   fi
@@ -321,19 +340,38 @@ else
   log "备份目录：${BACKUP_DIR}（默认）"
 fi
 
-# 0.5 签名证书（R-641，macOS）：构建之前先查，缺了就不白构建；--dry-run 也查（只读）
-STEP="检查签名证书「${KS_CODESIGN_IDENTITY}」"
+# 0.5 签名证书与纸鸢专用钥匙串（R-641 / R-648，macOS）：构建之前先查，缺了就不白构建；--dry-run 也查（只读）
+STEP="检查签名证书「${KS_CODESIGN_IDENTITY}」与专用钥匙串"
 codesign_hint() {
-  log "请先运行一次 scripts/codesign-init.sh 在登录钥匙串里建好签名证书（只需一次），再重新部署；部署不会退回临时签名"
+  log "请先运行一次 scripts/codesign-init.sh 初始化纸鸢专用签名钥匙串（${KS_SIGNING_KEYCHAIN}，只需一次），再重新部署；部署不会退回临时签名"
 }
 if [ "$(uname -s)" = Darwin ]; then
-  if "$KS_SECURITY" find-identity -p codesigning 2>/dev/null | grep -Fq "\"$KS_CODESIGN_IDENTITY\""; then
-    log "签名证书：${KS_CODESIGN_IDENTITY}"
-  else
-    log "钥匙串里没有签名证书「${KS_CODESIGN_IDENTITY}」（或没有它的私钥）"
+  if [ ! -f "$KS_SIGNING_KEYCHAIN" ]; then
+    log "缺少纸鸢专用签名钥匙串：${KS_SIGNING_KEYCHAIN}"
     codesign_hint
     false
   fi
+  if ! "$KS_SECURITY" find-identity -p codesigning "$KS_SIGNING_KEYCHAIN" 2>/dev/null | grep -Fq "\"$KS_CODESIGN_IDENTITY\""; then
+    log "专用签名钥匙串 ${KS_SIGNING_KEYCHAIN} 里没有签名证书「${KS_CODESIGN_IDENTITY}」（或没有它的私钥）"
+    codesign_hint
+    false
+  fi
+  if [ "$DRY" = 1 ]; then
+    if ! "$KS_SECURITY" find-generic-password -a "$KS_KEYCHAIN_ACCOUNT" -s "$KS_KEYCHAIN_SERVICE" "$KS_LOGIN_KEYCHAIN" >/dev/null 2>&1; then
+      log "登录钥匙串（${KS_LOGIN_KEYCHAIN}）里取不到专用签名钥匙串的密码条目（service=${KS_KEYCHAIN_SERVICE}）"
+      codesign_hint
+      false
+    fi
+  else
+    probe_pass="$("$KS_SECURITY" find-generic-password -a "$KS_KEYCHAIN_ACCOUNT" -s "$KS_KEYCHAIN_SERVICE" -w "$KS_LOGIN_KEYCHAIN" 2>/dev/null || true)"
+    if [ -z "$probe_pass" ]; then
+      log "登录钥匙串（${KS_LOGIN_KEYCHAIN}）里取不到专用签名钥匙串的密码（service=${KS_KEYCHAIN_SERVICE}）"
+      codesign_hint
+      false
+    fi
+    probe_pass=""
+  fi
+  log "签名证书：${KS_CODESIGN_IDENTITY}（专用钥匙串：${KS_SIGNING_KEYCHAIN}）"
 else
   log "不是 macOS，跳过签名"
 fi
@@ -385,13 +423,40 @@ else
   esac
 fi
 
-# 签名（R-641）：用固定证书给新构建的 ks 签名并核对；失败就停在替换之前，不退回临时签名
-STEP="给新构建的 ks 签名（${KS_CODESIGN_IDENTITY}，${CODESIGN_ID}）"
+# 签名（R-641 / R-648）：解锁纸鸢专用签名钥匙串 -> --keychain 签名 -> 立即锁回 -> 核对；失败停在替换之前，不退回临时签名
+STEP="给新构建的 ks 签名（${KS_CODESIGN_IDENTITY}，${CODESIGN_ID}，专用钥匙串：${KS_SIGNING_KEYCHAIN}）"
 if [ "$(uname -s)" = Darwin ]; then
-  run "$KS_CODESIGN" --force --timestamp=none -s "$KS_CODESIGN_IDENTITY" --identifier "$CODESIGN_ID" "$BUILD/bin/ks" || { codesign_hint; false; }
-  STEP="核对 ks 的签名"
-  run "$KS_CODESIGN" --verify --strict "$BUILD/bin/ks" || { codesign_hint; false; }
-  if [ "$DRY" != 1 ]; then
+  if [ "$DRY" = 1 ]; then
+    log "[dry-run] 从登录钥匙串（${KS_LOGIN_KEYCHAIN}）取出密码并解锁专用钥匙串 ${KS_SIGNING_KEYCHAIN}"
+    log "[dry-run] $KS_CODESIGN --force --timestamp=none --keychain $KS_SIGNING_KEYCHAIN -s $KS_CODESIGN_IDENTITY --identifier $CODESIGN_ID $BUILD/bin/ks"
+    log "[dry-run] $KS_SECURITY lock-keychain $KS_SIGNING_KEYCHAIN"
+    STEP="核对 ks 的签名"
+    log "[dry-run] $KS_CODESIGN --verify --strict $BUILD/bin/ks"
+  else
+    STEP="解锁纸鸢专用签名钥匙串（${KS_SIGNING_KEYCHAIN}）"
+    signing_pass="$("$KS_SECURITY" find-generic-password -a "$KS_KEYCHAIN_ACCOUNT" -s "$KS_KEYCHAIN_SERVICE" -w "$KS_LOGIN_KEYCHAIN" 2>/dev/null || true)"
+    if [ -z "$signing_pass" ]; then
+      log "从登录钥匙串取不到专用签名钥匙串的密码（service=${KS_KEYCHAIN_SERVICE}）"
+      codesign_hint
+      false
+    fi
+    if ! "$KS_SECURITY" unlock-keychain -p "$signing_pass" "$KS_SIGNING_KEYCHAIN" >/dev/null 2>&1; then
+      signing_pass=""
+      log "解锁专用签名钥匙串失败：${KS_SIGNING_KEYCHAIN}"
+      codesign_hint
+      false
+    fi
+    signing_pass=""
+    KEYCHAIN_UNLOCKED=1
+    STEP="给新构建的 ks 签名（${KS_CODESIGN_IDENTITY}，${CODESIGN_ID}，专用钥匙串：${KS_SIGNING_KEYCHAIN}）"
+    if ! "$KS_CODESIGN" --force --timestamp=none --keychain "$KS_SIGNING_KEYCHAIN" -s "$KS_CODESIGN_IDENTITY" --identifier "$CODESIGN_ID" "$BUILD/bin/ks"; then
+      lock_signing_keychain
+      codesign_hint
+      false
+    fi
+    lock_signing_keychain
+    STEP="核对 ks 的签名"
+    "$KS_CODESIGN" --verify --strict "$BUILD/bin/ks" || { codesign_hint; false; }
     sig="$("$KS_CODESIGN" -dv "$BUILD/bin/ks" 2>&1 || true)"
     case "$sig" in
       *"Identifier=$CODESIGN_ID"*) ;;
@@ -400,7 +465,7 @@ if [ "$(uname -s)" = Darwin ]; then
     case "$sig" in
       *"Signature=adhoc"*) log "签名后仍是临时签名（adhoc）"; codesign_hint; false ;;
     esac
-    log "已签名：${CODESIGN_ID}（${KS_CODESIGN_IDENTITY}）"
+    log "已签名：${CODESIGN_ID}（证书：${KS_CODESIGN_IDENTITY}；专用钥匙串：${KS_SIGNING_KEYCHAIN}）"
   fi
 fi
 

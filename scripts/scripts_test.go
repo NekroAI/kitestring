@@ -40,38 +40,68 @@ func runScript(t *testing.T, env []string, name string, args ...string) (string,
 
 // deployEnv 是演示环境：数据、安装路径都在临时目录，launchctl 换成 true；
 // daemon 的 plist 默认指向临时目录里不存在的文件（不碰本机 ~/Library/LaunchAgents）；
-// security / codesign 换成假脚本（R-641）：假 security 报告钥匙串里有默认证书，不读写真钥匙串
+// security / codesign 换成假脚本（R-641 / R-648）：假专用钥匙串文件与假登录钥匙串都在临时目录，不读写真钥匙串
 func deployEnv(t *testing.T, home string, extra ...string) []string {
 	bin := filepath.Join(home, "bin", "ks")
 	daemonPlist := filepath.Join(home, "ai.nekro.kitestring.daemon.plist")
-	security, codesign := fakeSigningTools(t, "Kitestring Local Signing")
-	return append([]string{"KS_HOME=" + home, "KS_BIN=" + bin, "KS_HUB_URL=http://127.0.0.1:1", "LAUNCHD_PREFIX=gui/0", "KS_LAUNCHCTL=true", "KS_BACKUP_DIR=", "KS_DAEMON_PLIST=" + daemonPlist,
-		"KS_SECURITY=" + security, "KS_CODESIGN=" + codesign, "KS_CODESIGN_IDENTITY="}, extra...)
+	security, codesign, signingKC, loginKC := fakeSigningTools(t, true, "Kitestring Local Signing")
+	return append([]string{
+		"KS_HOME=" + home,
+		"KS_BIN=" + bin,
+		"KS_HUB_URL=http://127.0.0.1:1",
+		"LAUNCHD_PREFIX=gui/0",
+		"KS_LAUNCHCTL=true",
+		"KS_BACKUP_DIR=",
+		"KS_DAEMON_PLIST=" + daemonPlist,
+		"KS_SECURITY=" + security,
+		"KS_CODESIGN=" + codesign,
+		"KS_CODESIGN_IDENTITY=",
+		"KS_SIGNING_KEYCHAIN=" + signingKC,
+		"KS_LOGIN_KEYCHAIN=" + loginKC,
+		"KS_KEYCHAIN_SERVICE=",
+		"KS_KEYCHAIN_ACCOUNT=",
+	}, extra...)
 }
 
-// fakeSigningTools 造假的 security（find-identity 列出 identities 里的证书名，find-certificate 一律找不到）
-// 和假的 codesign（什么都不做、成功退出），返回两者路径
-func fakeSigningTools(t *testing.T, identities ...string) (string, string) {
+// fakeSigningTools 造假的 security（支持 find-identity / find-generic-password / unlock-keychain / lock-keychain）、
+// 假的 codesign、假的专用签名钥匙串文件和假的登录钥匙串路径，全部在 t.TempDir() 内，绝不碰真钥匙串
+func fakeSigningTools(t *testing.T, withPassword bool, identities ...string) (security, codesign, signingKC, loginKC string) {
 	t.Helper()
 	dir := t.TempDir()
+	signingKC = filepath.Join(dir, "kitestring-signing.keychain-db")
+	loginKC = filepath.Join(dir, "login.keychain-db")
+	if err := os.WriteFile(signingKC, []byte("fake-keychain"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var list strings.Builder
 	for i, id := range identities {
 		fmt.Fprintf(&list, "echo '  %d) 0123456789ABCDEF \"%s\"'\n", i+1, id)
 	}
-	security := filepath.Join(dir, "security")
-	sec := "#!/bin/sh\ncase \"$1\" in\nfind-identity)\n" + list.String() + "echo '     " + fmt.Sprint(len(identities)) + " identities found'; exit 0 ;;\n*) exit 44 ;;\nesac\n"
+	pwBranch := "exit 44 ;;\n"
+	if withPassword {
+		pwBranch = "for a in \"$@\"; do [ \"$a\" = \"-w\" ] && echo 'mock-secret-pass-9999'; done; exit 0 ;;\n"
+	}
+	security = filepath.Join(dir, "security")
+	sec := "#!/bin/sh\n" +
+		"cmd=\"$1\"; shift\n" +
+		"case \"$cmd\" in\n" +
+		"find-identity)\n" + list.String() + "echo '     " + fmt.Sprint(len(identities)) + " identities found'; exit 0 ;;\n" +
+		"find-generic-password)\n" + pwBranch +
+		"unlock-keychain|lock-keychain) exit 0 ;;\n" +
+		"*) exit 44 ;;\n" +
+		"esac\n"
 	if err := os.WriteFile(security, []byte(sec), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	codesign := filepath.Join(dir, "codesign")
+	codesign = filepath.Join(dir, "codesign")
 	if err := os.WriteFile(codesign, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return security, codesign
+	return security, codesign, signingKC, loginKC
 }
 
-// R-641：macOS 上 dry-run 在构建之后、替换之前列出用固定证书签名和核对两步；
-// 证书不在钥匙串里时在构建之前非零退出、提示运行初始化脚本，不动程序
+// R-641 / R-648：macOS 上 dry-run 在构建之后、替换之前列出解锁专用钥匙串、用 --keychain 签名、锁回和核对步骤；
+// 专用钥匙串缺失、证书缺失或密码条目取不到时在构建之前非零退出、提示运行初始化脚本，不动程序
 func TestDeployCodesign(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("只在 macOS 上签名")
@@ -80,19 +110,24 @@ func TestDeployCodesign(t *testing.T) {
 	bin := filepath.Join(home, "bin", "ks")
 	out, code := runScript(t, deployEnv(t, home), "deploy.sh", "--dry-run")
 	build := strings.Index(out, "build\n")
-	sign := strings.Index(out, "/codesign --force --timestamp=none -s Kitestring Local Signing --identifier ai.nekro.kitestring ")
+	unlock := strings.Index(out, "取出密码并解锁专用钥匙串")
+	sign := strings.Index(out, "/codesign --force --timestamp=none --keychain ")
+	lock := strings.Index(out, " lock-keychain ")
 	verify := strings.Index(out, " --verify --strict ")
 	replace := strings.Index(out, "rm "+bin+" && cp")
-	if code != 0 || !strings.Contains(out, "签名证书：Kitestring Local Signing") {
-		t.Fatalf("证书在时 dry-run 应通过并说明用哪张证书（退出码 %d）：%s", code, out)
+	if code != 0 || !strings.Contains(out, "签名证书：Kitestring Local Signing（专用钥匙串：") {
+		t.Fatalf("证书与专用钥匙串就绪时 dry-run 应通过并写明专用钥匙串（退出码 %d）：%s", code, out)
 	}
-	if build < 0 || sign < build || verify < sign || replace < verify {
-		t.Fatalf("应在构建之后、替换之前签名并核对（构建 %d 签名 %d 核对 %d 替换 %d）：%s", build, sign, verify, replace, out)
+	if build < 0 || unlock < build || sign < unlock || lock < sign || verify < lock || replace < verify {
+		t.Fatalf("顺序应为 构建->解锁->签名->锁回->核对->替换（构建 %d 解锁 %d 签名 %d 锁回 %d 核对 %d 替换 %d）：%s", build, unlock, sign, lock, verify, replace, out)
+	}
+	if strings.Contains(out, "mock-secret-pass-9999") {
+		t.Fatalf("dry-run 输出绝不能打印密码：%s", out)
 	}
 
 	// KS_CODESIGN_IDENTITY 换个名字：用它查、用它签
 	out, code = runScript(t, deployEnv(t, home, "KS_CODESIGN_IDENTITY=Kitestring Local Signing"), "deploy.sh", "--dry-run")
-	if code != 0 || !strings.Contains(out, "-s Kitestring Local Signing --identifier") {
+	if code != 0 || !strings.Contains(out, "-s Kitestring Local Signing --identifier ai.nekro.kitestring") {
 		t.Fatalf("显式证书名（退出码 %d）：%s", code, out)
 	}
 
@@ -102,71 +137,434 @@ func TestDeployCodesign(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, env := range map[string][]string{
-		"证书名对不上": deployEnv(t, home, "KS_CODESIGN_IDENTITY=Kitestring Missing Cert"),
-		"钥匙串是空的": deployEnv(t, home, "KS_SECURITY="+func() string { s, _ := fakeSigningTools(t); return s }()),
+	emptySec, _, _, _ := fakeSigningTools(t, true)
+	noPassSec, _, _, _ := fakeSigningTools(t, false, "Kitestring Local Signing")
+	for name, tc := range map[string]struct {
+		env  []string
+		want string
+	}{
+		"专用钥匙串缺失": {
+			env:  deployEnv(t, home, "KS_SIGNING_KEYCHAIN="+filepath.Join(home, "missing.keychain-db")),
+			want: "缺少纸鸢专用签名钥匙串",
+		},
+		"证书名对不上": {
+			env:  deployEnv(t, home, "KS_CODESIGN_IDENTITY=Kitestring Missing Cert"),
+			want: "里没有签名证书",
+		},
+		"专用钥匙串是空的": {
+			env:  deployEnv(t, home, "KS_SECURITY="+emptySec),
+			want: "里没有签名证书",
+		},
+		"登录钥匙串取不到密码": {
+			env:  deployEnv(t, home, "KS_SECURITY="+noPassSec),
+			want: "取不到专用签名钥匙串的密码",
+		},
 	} {
-		out, code = runScript(t, env, "deploy.sh", "--dry-run")
-		if code == 0 || !strings.Contains(out, "钥匙串里没有签名证书") || !strings.Contains(out, "scripts/codesign-init.sh") || !strings.Contains(out, "不会退回临时签名") {
+		out, code = runScript(t, tc.env, "deploy.sh", "--dry-run")
+		if code == 0 || !strings.Contains(out, tc.want) || !strings.Contains(out, "scripts/codesign-init.sh") || !strings.Contains(out, "不会退回临时签名") {
 			t.Fatalf("%s：应非零退出并提示运行初始化脚本（退出码 %d）：%s", name, code, out)
 		}
 		if strings.Contains(out, "目标提交") || strings.Contains(out, "--identifier") {
-			t.Fatalf("%s：证书缺失应在构建之前停下：%s", name, out)
+			t.Fatalf("%s：签名条件不满足应在构建之前停下：%s", name, out)
 		}
 		if b, _ := os.ReadFile(bin); string(b) != "old" {
 			t.Fatalf("%s：程序被动了", name)
 		}
 	}
 
-	// 签名在替换之前：签名失败走 fail()，此时尚未替换线上程序；签名命令后接提示、不退回临时签名
+	// 静态核对：签名在替换之前、使用 --keychain、失败锁回且不打印任何密码变量
 	src, err := os.ReadFile("deploy.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(src)
-	if strings.Index(s, `--identifier "$CODESIGN_ID" "$BUILD/bin/ks" || { codesign_hint; false; }`) < 0 ||
-		strings.Index(s, `--identifier "$CODESIGN_ID"`) > strings.Index(s, `cp "$BUILD/bin/ks" "$KS_BIN"`) {
-		t.Fatal("签名失败应提示并失败退出，且签名在替换之前")
+	if strings.Index(s, `--keychain "$KS_SIGNING_KEYCHAIN" -s "$KS_CODESIGN_IDENTITY" --identifier "$CODESIGN_ID" "$BUILD/bin/ks"`) < 0 ||
+		strings.Index(s, `--keychain "$KS_SIGNING_KEYCHAIN"`) > strings.Index(s, `cp "$BUILD/bin/ks" "$KS_BIN"`) {
+		t.Fatal("签名应使用 --keychain 指定专用钥匙串，且位于替换之前")
+	}
+	for _, line := range strings.Split(s, "\n") {
+		if (strings.Contains(line, "echo") || strings.Contains(line, "printf") || strings.Contains(line, "log ") || strings.Contains(line, "run ")) &&
+			(strings.Contains(line, "signing_pass") || strings.Contains(line, "probe_pass")) {
+			t.Fatalf("deploy.sh 不该打印或经 run 输出密码变量：%s", line)
+		}
 	}
 }
 
-// R-641：初始化脚本已有证书时直接复用、退出 0；有证书没私钥时非零退出；没有时 dry-run 列出步骤、不写钥匙串
+// statefulMockSigningTools 造带状态目录的假 security 与假 codesign，完整模拟 R-648 初始化、迁移、复用、重置与失败清理，绝不写写真钥匙串
+func statefulMockSigningTools(t *testing.T) (stateDir, security, codesign, signingKC, loginKC string) {
+	t.Helper()
+	stateDir = t.TempDir()
+	signingKC = filepath.Join(stateDir, "kitestring-signing.keychain-db")
+	loginKC = filepath.Join(stateDir, "login.keychain-db")
+	if err := os.WriteFile(loginKC, []byte("mock-login"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "searchlist"), []byte("    \""+loginKC+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	security = filepath.Join(stateDir, "security")
+	secScript := fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+STATE=%q
+LOG="$STATE/calls.log"
+cmd="$1"; shift
+printf '%%s\n' "$cmd" >>"$LOG"
+
+case "$cmd" in
+  add-generic-password)
+    if [ -f "$STATE/fail_login_locked" ]; then
+      echo "security: SecKeychainItemCreateFromContent (<NULL>): User interaction is not allowed." >&2
+      exit 36
+    fi
+    pw=""
+    has_t=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -w) pw="$2"; shift 2 ;;
+        -T) [ "$2" = "/usr/bin/security" ] && has_t=1; shift 2 ;;
+        -a|-s|-l) shift 2 ;;
+        -U) shift ;;
+        *) shift ;;
+      esac
+    done
+    [ "$has_t" = 1 ] || { echo "missing -T /usr/bin/security" >&2; exit 2; }
+    printf '%%s' "$pw" >"$STATE/stored_pass"
+    ;;
+  delete-generic-password)
+    rm -f "$STATE/stored_pass"
+    ;;
+  find-generic-password)
+    [ -f "$STATE/stored_pass" ] || exit 44
+    want_w=0
+    for a in "$@"; do [ "$a" = "-w" ] && want_w=1; done
+    if [ "$want_w" = 1 ]; then
+      cat "$STATE/stored_pass"
+    fi
+    ;;
+  create-keychain)
+    pw=""
+    kc=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -p) pw="$2"; shift 2 ;;
+        *) kc="$1"; shift ;;
+      esac
+    done
+    printf '%%s' "$pw" >"$STATE/kc_pass"
+    printf 'created\n' >"$kc"
+    printf 'locked' >"$STATE/lock_state"
+    ;;
+  delete-keychain)
+    rm -f "$1" "$STATE/kc_pass" "$STATE/has_identity" "$STATE/partition_set" "$STATE/lock_state"
+    ;;
+  set-keychain-settings)
+    printf 'ok' >"$STATE/settings_set"
+    ;;
+  list-keychains)
+    is_set=0
+    args=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -d) shift 2 ;;
+        -s) is_set=1; shift ;;
+        *) args+=("$1"); shift ;;
+      esac
+    done
+    if [ "$is_set" = 1 ]; then
+      : >"$STATE/searchlist"
+      for p in "${args[@]}"; do
+        printf '    "%%s"\n' "$p" >>"$STATE/searchlist"
+      done
+    else
+      cat "$STATE/searchlist"
+    fi
+    ;;
+  unlock-keychain)
+    pw=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -p) pw="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    [ -f "$STATE/kc_pass" ] || exit 50
+    [ "$pw" = "$(cat "$STATE/kc_pass")" ] || exit 51
+    printf 'unlocked' >"$STATE/lock_state"
+    ;;
+  lock-keychain)
+    printf 'locked' >"$STATE/lock_state"
+    ;;
+  import)
+    p12_pass=""
+    has_codesign=0
+    has_security=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -P) p12_pass="$2"; shift 2 ;;
+        -T)
+          [ "$2" = "/usr/bin/codesign" ] && has_codesign=1
+          [ "$2" = "/usr/bin/security" ] && has_security=1
+          shift 2 ;;
+        -k|-f) shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    [ "$has_codesign" = 1 ] && [ "$has_security" = 1 ] || { echo "missing -T" >&2; exit 2; }
+    printf '%%s' "$p12_pass" >"$STATE/p12_pass"
+    printf 'Kitestring Local Signing' >"$STATE/has_identity"
+    ;;
+  set-key-partition-list)
+    if [ -f "$STATE/fail_partition" ]; then
+      echo "mock partition failure" >&2
+      exit 1
+    fi
+    part=""
+    pw=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -S) part="$2"; shift 2 ;;
+        -k) pw="$2"; shift 2 ;;
+        -s) shift ;;
+        *) shift ;;
+      esac
+    done
+    [ "$part" = "apple-tool:,apple:,codesign:" ] || { echo "bad partition: $part" >&2; exit 2; }
+    [ "$pw" = "$(cat "$STATE/kc_pass")" ] || { echo "bad partition password" >&2; exit 51; }
+    printf '%%s' "$part" >"$STATE/partition_set"
+    ;;
+  find-identity)
+    kc=""
+    for a in "$@"; do kc="$a"; done
+    if [ "$kc" = %q ]; then
+      if [ -f "$STATE/old_login_cert" ]; then
+        echo '  1) AAAA1111 "Kitestring Local Signing"'
+        echo '     1 valid identities found'
+      else
+        echo '     0 valid identities found'
+      fi
+    elif [ -f "$STATE/has_identity" ]; then
+      printf '  1) BBBB2222 "%%s"\n' "$(cat "$STATE/has_identity")"
+      echo '     1 valid identities found'
+    else
+      echo '     0 valid identities found'
+    fi
+    ;;
+  find-certificate)
+    kc=""
+    for a in "$@"; do kc="$a"; done
+    if [ "$kc" = %q ] && [ -f "$STATE/old_login_cert" ]; then
+      exit 0
+    fi
+    if [ "$kc" = %q ] && [ -f "$STATE/orphan_cert" ]; then
+      exit 0
+    fi
+    exit 44
+    ;;
+  *)
+    exit 44
+    ;;
+esac
+`, stateDir, loginKC, loginKC, signingKC)
+	if err := os.WriteFile(security, []byte(secScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	codesign = filepath.Join(stateDir, "codesign")
+	csScript := fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+STATE=%q
+if [ "${1:-}" = "--verify" ]; then
+  exit 0
+fi
+[ "$(cat "$STATE/lock_state" 2>/dev/null || true)" = "unlocked" ] || { echo "keychain locked" >&2; exit 1; }
+has_kc=0
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--keychain" ] && [ "$2" = %q ]; then
+    has_kc=1
+    shift 2
+    continue
+  fi
+  shift
+done
+[ "$has_kc" = 1 ] || { echo "missing --keychain" >&2; exit 2; }
+printf 'signed\n' >>"$STATE/codesign.log"
+`, stateDir, signingKC)
+	if err := os.WriteFile(codesign, []byte(csScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return stateDir, security, codesign, signingKC, loginKC
+}
+
+// R-641 / R-648：初始化专用签名钥匙串全流程（含随机密码存入登录钥匙串、分区列表、锁回、二次幂等复用、旧证书迁移、失败清理与密钥不泄漏）
 func TestCodesignInit(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("只用于 macOS")
 	}
-	has, codesign := fakeSigningTools(t, "Kitestring Local Signing")
-	empty, _ := fakeSigningTools(t)
-	env := func(security string, extra ...string) []string {
-		return append([]string{"KS_SECURITY=" + security, "KS_CODESIGN=" + codesign, "KS_CODESIGN_IDENTITY=", "KS_KEYCHAIN=/nonexistent/test.keychain-db"}, extra...)
-	}
-	out, code := runScript(t, env(has), "codesign-init.sh")
-	if code != 0 || !strings.Contains(out, "直接复用") {
-		t.Fatalf("已有证书应复用并退出 0（%d）：%s", code, out)
-	}
-	out, code = runScript(t, env(empty), "codesign-init.sh", "--dry-run")
-	if code != 0 || !strings.Contains(out, "[dry-run]") || !strings.Contains(out, "-T /usr/bin/codesign") || !strings.Contains(out, "CN=Kitestring Local Signing") {
-		t.Fatalf("没有证书时 dry-run 应列出步骤（%d）：%s", code, out)
-	}
-	// 有证书没私钥：find-certificate 找得到、find-identity 找不到
-	dir := t.TempDir()
-	orphan := filepath.Join(dir, "security")
-	if err := os.WriteFile(orphan, []byte("#!/bin/sh\ncase \"$1\" in\nfind-identity) echo '     0 identities found' ;;\nfind-certificate) exit 0 ;;\n*) exit 44 ;;\nesac\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	out, code = runScript(t, env(orphan), "codesign-init.sh")
-	if code == 0 || !strings.Contains(out, "没有对应的私钥") {
-		t.Fatalf("有证书没私钥应非零退出（%d）：%s", code, out)
-	}
-	// 私钥和密码不打印：脚本里不 echo / printf 这两个变量
+
+	t.Run("首次初始化全流程与幂等复用", func(t *testing.T) {
+		stateDir, security, codesign, signingKC, loginKC := statefulMockSigningTools(t)
+		env := []string{
+			"KS_SECURITY=" + security,
+			"KS_CODESIGN=" + codesign,
+			"KS_SIGNING_KEYCHAIN=" + signingKC,
+			"KS_LOGIN_KEYCHAIN=" + loginKC,
+			"KS_CODESIGN_IDENTITY=",
+		}
+
+		// dry-run 不建钥匙串、不写密码
+		out, code := runScript(t, env, "codesign-init.sh", "--dry-run")
+		if code != 0 || !strings.Contains(out, "[dry-run]") || !strings.Contains(out, "set-key-partition-list -S apple-tool:,apple:,codesign:") || !strings.Contains(out, "--keychain "+signingKC) {
+			t.Fatalf("dry-run 应列出专用钥匙串与分区列表步骤（%d）：%s", code, out)
+		}
+		if _, err := os.Stat(signingKC); err == nil {
+			t.Fatalf("dry-run 不该创建专用钥匙串：%s", signingKC)
+		}
+
+		// 真正跑一遍初始化（全部写入 mock stateDir，不碰真钥匙串）
+		out, code = runScript(t, env, "codesign-init.sh")
+		if code != 0 || !strings.Contains(out, "完成：纸鸢专用签名钥匙串") {
+			t.Fatalf("首次初始化应成功（%d）：%s", code, out)
+		}
+		if b, _ := os.ReadFile(filepath.Join(stateDir, "partition_set")); string(b) != "apple-tool:,apple:,codesign:" {
+			t.Fatalf("未设置私钥分区列表：%q", string(b))
+		}
+		if b, _ := os.ReadFile(filepath.Join(stateDir, "lock_state")); string(b) != "locked" {
+			t.Fatalf("初始化结束后专用钥匙串应锁回，当前：%q", string(b))
+		}
+		if sl, _ := os.ReadFile(filepath.Join(stateDir, "searchlist")); !strings.Contains(string(sl), loginKC) || !strings.Contains(string(sl), signingKC) {
+			t.Fatalf("搜索列表应同时保留登录钥匙串并加入专用钥匙串：%s", string(sl))
+		}
+		// 密码与 p12 密码绝不能出现在输出里
+		for _, secretFile := range []string{"kc_pass", "stored_pass", "p12_pass"} {
+			sec, err := os.ReadFile(filepath.Join(stateDir, secretFile))
+			if err != nil || len(sec) < 16 {
+				t.Fatalf("mock 应记录随机密码 %s：%v", secretFile, err)
+			}
+			if strings.Contains(out, string(sec)) {
+				t.Fatalf("初始化输出泄漏了 %s！", secretFile)
+			}
+		}
+
+		// 二次运行：幂等直接复用，不重建钥匙串，结束后仍锁回，且不打印密码
+		out2, code2 := runScript(t, env, "codesign-init.sh")
+		if code2 != 0 || !strings.Contains(out2, "直接复用") {
+			t.Fatalf("再次运行应直接复用并退出 0（%d）：%s", code2, out2)
+		}
+		if b, _ := os.ReadFile(filepath.Join(stateDir, "lock_state")); string(b) != "locked" {
+			t.Fatalf("复用验证后应锁回，当前：%q", string(b))
+		}
+		kcPass, _ := os.ReadFile(filepath.Join(stateDir, "kc_pass"))
+		if strings.Contains(out2, string(kcPass)) {
+			t.Fatal("复用输出泄漏了专用钥匙串密码")
+		}
+
+		// --reset 重建专用钥匙串：生成新密码、重新设分区列表、锁回且不泄漏新密码
+		out3, code3 := runScript(t, env, "codesign-init.sh", "--reset")
+		if code3 != 0 || !strings.Contains(out3, "删除旧的专用签名钥匙串") || !strings.Contains(out3, "完成：纸鸢专用签名钥匙串") {
+			t.Fatalf("--reset 应重建专用钥匙串（%d）：%s", code3, out3)
+		}
+		newPass, _ := os.ReadFile(filepath.Join(stateDir, "kc_pass"))
+		if len(newPass) < 16 || string(newPass) == string(kcPass) {
+			t.Fatalf("--reset 应生成新随机密码")
+		}
+		if strings.Contains(out3, string(newPass)) {
+			t.Fatal("--reset 输出泄漏了新密码")
+		}
+		if b, _ := os.ReadFile(filepath.Join(stateDir, "lock_state")); string(b) != "locked" {
+			t.Fatalf("--reset 后应锁回，当前：%q", string(b))
+		}
+	})
+
+	t.Run("从登录钥匙串旧证书迁移提示", func(t *testing.T) {
+		stateDir, security, codesign, signingKC, loginKC := statefulMockSigningTools(t)
+		if err := os.WriteFile(filepath.Join(stateDir, "old_login_cert"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{
+			"KS_SECURITY=" + security,
+			"KS_CODESIGN=" + codesign,
+			"KS_SIGNING_KEYCHAIN=" + signingKC,
+			"KS_LOGIN_KEYCHAIN=" + loginKC,
+		}
+		out, code := runScript(t, env, "codesign-init.sh")
+		if code != 0 || !strings.Contains(out, "检测到登录钥匙串") || !strings.Contains(out, "迁移提示") || !strings.Contains(out, "外接盘") {
+			t.Fatalf("迁移场景应完成初始化并提示外接盘重新授权（%d）：%s", code, out)
+		}
+	})
+
+	t.Run("登录钥匙串锁定与半途失败清理", func(t *testing.T) {
+		stateDir, security, codesign, signingKC, loginKC := statefulMockSigningTools(t)
+		if err := os.WriteFile(filepath.Join(stateDir, "fail_login_locked"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{
+			"KS_SECURITY=" + security,
+			"KS_CODESIGN=" + codesign,
+			"KS_SIGNING_KEYCHAIN=" + signingKC,
+			"KS_LOGIN_KEYCHAIN=" + loginKC,
+		}
+		out, code := runScript(t, env, "codesign-init.sh")
+		if code == 0 || !strings.Contains(out, "登录钥匙串锁着") {
+			t.Fatalf("登录钥匙串锁着应明确提示（%d）：%s", code, out)
+		}
+		if _, err := os.Stat(signingKC); err == nil {
+			t.Fatalf("登录钥匙串写入失败时不应残留专用钥匙串文件")
+		}
+
+		// 半途 set-key-partition-list 失败：应清理掉刚建的半成品专用钥匙串
+		_ = os.Remove(filepath.Join(stateDir, "fail_login_locked"))
+		if err := os.WriteFile(filepath.Join(stateDir, "fail_partition"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, code = runScript(t, env, "codesign-init.sh")
+		if code == 0 || !strings.Contains(out, "设置私钥分区列表失败") {
+			t.Fatalf("分区列表失败应非零退出（%d）：%s", code, out)
+		}
+		if _, err := os.Stat(signingKC); err == nil {
+			t.Fatalf("半途失败应清理刚建的专用钥匙串")
+		}
+	})
+
+	t.Run("有证书无私钥或缺少配套密码应报错提示reset", func(t *testing.T) {
+		stateDir, security, codesign, signingKC, loginKC := statefulMockSigningTools(t)
+		if err := os.WriteFile(signingKC, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stateDir, "orphan_cert"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{
+			"KS_SECURITY=" + security,
+			"KS_CODESIGN=" + codesign,
+			"KS_SIGNING_KEYCHAIN=" + signingKC,
+			"KS_LOGIN_KEYCHAIN=" + loginKC,
+		}
+		out, code := runScript(t, env, "codesign-init.sh")
+		if code == 0 || !strings.Contains(out, "没有对应的私钥") || !strings.Contains(out, "--reset") {
+			t.Fatalf("有证书没私钥应非零退出并提示 --reset（%d）：%s", code, out)
+		}
+		// 缺密码条目
+		_ = os.Remove(filepath.Join(stateDir, "orphan_cert"))
+		if err := os.WriteFile(filepath.Join(stateDir, "has_identity"), []byte("Kitestring Local Signing"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, code = runScript(t, env, "codesign-init.sh")
+		if code == 0 || !strings.Contains(out, "找不到配套密码") || !strings.Contains(out, "--reset") {
+			t.Fatalf("缺配套密码应非零退出并提示 --reset（%d）：%s", code, out)
+		}
+	})
+
+	// 静态检查：私钥和密码变量不打印
 	src, err := os.ReadFile("codesign-init.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(string(src), "\n") {
 		if (strings.Contains(line, "echo") || strings.Contains(line, "printf") || strings.Contains(line, "log ")) &&
-			(strings.Contains(line, "P12_PASS") || strings.Contains(line, "key.pem")) {
-			t.Fatalf("不该打印密码或私钥：%s", line)
+			(strings.Contains(line, "P12_PASS") || strings.Contains(line, "KC_PASS") || strings.Contains(line, "existing_pass") ||
+				strings.Contains(line, "verify_pass") || strings.Contains(line, "probe_pass") || strings.Contains(line, "key.pem")) {
+			t.Fatalf("codesign-init.sh 不该打印密码或私钥：%s", line)
 		}
 	}
 }
