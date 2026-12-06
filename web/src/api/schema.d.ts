@@ -12396,7 +12396,7 @@ export interface components {
             pick_set: number;
             /**
              * Format: int64
-             * @description 看不到有没有指定的个数
+             * @description 没有选型记录的个数
              */
             pick_unknown: number;
             priced: boolean;
@@ -12421,20 +12421,20 @@ export interface components {
             /** Format: int64 */
             fresh_tokens: number;
             has_unpriced: boolean;
-            /** @description 任务名；空表示看不到 */
+            /** @description 任务名；空表示没有记录 */
             label?: string;
             /** @description 实际用的模型（用量最多的） */
             model: string;
             models: string[] | null;
             /**
-             * @description set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 看不到
+             * @description set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 没有记录
              * @enum {string}
              */
             pick: "" | "set" | "inherit";
             /** @description 指定的模型 */
             pick_model?: string;
             priced: boolean;
-            /** @description 任务说明第一行写的理由；空表示看不到 */
+            /** @description 任务说明第一行写的理由；空表示没有记录 */
             reason?: string;
             /** Format: int64 */
             requests: number;
@@ -12446,7 +12446,7 @@ export interface components {
             session_title: string;
             /** Format: int64 */
             started_ms?: number;
-            /** @description 任务说明第一行写的档位；空表示看不到 */
+            /** @description 任务说明第一行写的档位；空表示没有记录 */
             tier?: string;
             tool: string;
             /** Format: int64 */

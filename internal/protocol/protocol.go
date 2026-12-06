@@ -360,7 +360,7 @@ const (
 )
 
 // AgentMeta 是本机从 Claude Code 子任务记录旁的 agent-<id>.meta.json 与任务说明第一行读出的派发信息（R-649）。
-// 只有任务名、类型、指定的模型和任务说明第一行「模型：档位 — 理由」，不带任务说明正文。读不到的字段留空，Hub 显示「看不到」。
+// 只有任务名、类型、指定的模型和任务说明第一行「模型：档位 — 理由」，不带任务说明正文。读不到的字段留空，页面显示「—」。
 type AgentMeta struct {
 	Key    string `json:"k"`
 	Agent  string `json:"a"`

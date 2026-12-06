@@ -10,7 +10,7 @@ import (
 // 任务说明第一行写的档位与理由、跑了多久、用了多少；另按身份 × 模型汇总主会话（含 agy 主线）。
 // 口径跟随用量页的全部筛选（时间、设备、工具、模型、身份、范围）；子任务的模型取它用量最多的那个。
 // 身份取派发会话现在的身份；会话结束或被接任后身份会清掉，这时用记录里它最后一次带的身份（见 store.usageLastRoles）。
-// 拿不到的（没有派发信息、名单里没有、还没结束）字段留空，页面显示「看不到」，不推测。
+// 拿不到的（没有派发信息、名单里没有、还没结束）字段留空，页面显示「—」，不推测。
 
 const usageMaxSubagents = 500
 
@@ -22,14 +22,14 @@ type UsageSubagentRow struct {
 	Role          string   `json:"role,omitempty"`
 	RoleLabel     string   `json:"role_label,omitempty"`
 	AgentID       string   `json:"agent_id"`
-	Label         string   `json:"label,omitempty" doc:"任务名；空表示看不到"`
+	Label         string   `json:"label,omitempty" doc:"任务名；空表示没有记录"`
 	AgentType     string   `json:"agent_type,omitempty"`
 	Model         string   `json:"model" doc:"实际用的模型（用量最多的）"`
 	Models        []string `json:"models"`
-	Pick          string   `json:"pick" enum:",set,inherit" doc:"set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 看不到"`
+	Pick          string   `json:"pick" enum:",set,inherit" doc:"set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 没有记录"`
 	PickModel     string   `json:"pick_model,omitempty" doc:"指定的模型"`
-	Tier          string   `json:"tier,omitempty" doc:"任务说明第一行写的档位；空表示看不到"`
-	Reason        string   `json:"reason,omitempty" doc:"任务说明第一行写的理由；空表示看不到"`
+	Tier          string   `json:"tier,omitempty" doc:"任务说明第一行写的档位；空表示没有记录"`
+	Reason        string   `json:"reason,omitempty" doc:"任务说明第一行写的理由；空表示没有记录"`
 	StartedMs     int64    `json:"started_ms,omitempty"`
 	DurationMs    *int64   `json:"duration_ms,omitempty" doc:"时长；没有起止记录时为空"`
 	Running       bool     `json:"running" doc:"名单里有开始、还没有结束记录"`
@@ -49,7 +49,7 @@ type UsageSubagentGroup struct {
 	Count         int      `json:"count"`
 	PickSet       int      `json:"pick_set" doc:"指定了模型的个数"`
 	PickInherit   int      `json:"pick_inherit" doc:"没指定模型的个数"`
-	PickUnknown   int      `json:"pick_unknown" doc:"看不到有没有指定的个数"`
+	PickUnknown   int      `json:"pick_unknown" doc:"没有选型记录的个数"`
 	AvgDurationMs *int64   `json:"avg_duration_ms,omitempty" doc:"有起止记录的子任务的平均时长"`
 	DurationCount int      `json:"duration_count"`
 	FreshTokens   int64    `json:"fresh_tokens"`

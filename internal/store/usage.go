@@ -84,7 +84,7 @@ type UsageAgentInfo struct {
 	StartedMs  int64
 	EndedMs    *int64
 	HasMeta    bool
-	Pick       string // set / inherit / 空（看不到）
+	Pick       string // set / inherit / 空（没有记录）
 	PickModel  string
 	Tier       string
 	Reason     string

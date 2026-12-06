@@ -1,6 +1,6 @@
-// 用量页「子任务」区（R-649）：按派发身份 × 模型汇总子任务、子任务明细（谁派的、用了什么模型、有没有选模型、档位和理由、
+// 用量页「子任务」区（R-649）：按派发身份 × 模型汇总子任务、子任务明细（任务、会话、模型及是否沿用主会话、理由、
 // 时长、用量、费用），以及主会话按身份 × 模型汇总（含 agy 主线）。数据来自 /api/usage 的 subagents，跟随页面筛选；
-// 拿不到的字段显示「看不到」，不推测。
+// 没有记录的格子显示「—」，不推测。
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { type Schemas } from '../api/client'
@@ -22,7 +22,7 @@ import { ToolMark, displayUsageRole } from './UsageDrawers'
 import { useOpenSession } from './nav'
 
 const PAGE = 30
-const PICKS: SubagentPickFilter[] = ['', 'set', 'inherit', 'unknown']
+const SOURCES: SubagentPickFilter[] = ['', 'set', 'inherit']
 const SORTS: SubagentSortKey[] = ['cost', 'total', 'duration']
 
 type Row = Schemas['UsageSubagentRow']
@@ -45,8 +45,8 @@ function Select({ value, onChange, label, children }: { value: string; onChange:
   )
 }
 
-function Unseen() {
-  return <span className="text-fg-3">{t.usage.sub.unseen}</span>
+function None() {
+  return <span className="text-fg-3">{t.usage.sub.none}</span>
 }
 
 function Cost({ cost, priced, hasUnpriced, currency }: { cost?: number | null; priced: boolean; hasUnpriced: boolean; currency: string }) {
@@ -60,22 +60,23 @@ function Cost({ cost, priced, hasUnpriced, currency }: { cost?: number | null; p
   )
 }
 
-function Pick({ r }: { r: Row }) {
-  const S = t.usage.sub
-  if (r.pick === 'set') return <Badge tone="accent">{S.pickSet(r.pick_model || r.model)}</Badge>
-  if (r.pick === 'inherit') return <Badge tone="wait">{S.pickInherit}</Badge>
-  return <Unseen />
+// ModelCell：实际模型；派发时没指定模型的，下面加一行灰色小字「沿用主会话」。
+function ModelCell({ r }: { r: Row }) {
+  return (
+    <div className="min-w-0">
+      <Tip truncated content={(r.models ?? []).join('、')}>
+        <span className="block truncate font-mono text-[12px] text-fg">{r.model}</span>
+      </Tip>
+      {r.pick === 'inherit' && <div className="mt-0.5 text-[11px] text-fg-3">{t.usage.sub.inherit}</div>}
+    </div>
+  )
 }
 
-function TierReason({ r }: { r: Row }) {
-  if (!r.tier && !r.reason) return <Unseen />
-  const full = [r.tier, r.reason].filter(Boolean).join(' — ')
+function Reason({ r }: { r: Row }) {
+  if (!r.reason) return <None />
   return (
-    <Tip truncated content={full}>
-      <span className="block truncate">
-        {r.tier && <span className="font-medium text-fg">{r.tier}</span>}
-        {r.reason && <span className="text-fg-3">{r.tier ? ' — ' : ''}{r.reason}</span>}
-      </span>
+    <Tip truncated content={r.reason}>
+      <span className="block truncate text-fg-2">{r.reason}</span>
     </Tip>
   )
 }
@@ -83,7 +84,7 @@ function TierReason({ r }: { r: Row }) {
 function Duration({ r }: { r: Row }) {
   if (r.duration_ms != null) return <span className="text-fg-2 tabular">{durationMs(r.duration_ms)}</span>
   if (r.running) return <Badge tone="run">{t.usage.sub.running}</Badge>
-  return <Unseen />
+  return <None />
 }
 
 function TaskName({ r, onOpen }: { r: Row; onOpen: () => void }) {
@@ -94,7 +95,7 @@ function TaskName({ r, onOpen }: { r: Row; onOpen: () => void }) {
           <span className="block truncate font-medium text-fg">{r.label}</span>
         </Tip>
       ) : (
-        <Unseen />
+        <None />
       )}
       <button type="button" onClick={onOpen} className="mt-0.5 flex max-w-full min-w-0 items-center gap-1.5 text-left text-[11px] text-fg-3 hover:text-fg">
         <ToolMark tool={r.tool} className="size-[16px]" />
@@ -107,10 +108,10 @@ function TaskName({ r, onOpen }: { r: Row; onOpen: () => void }) {
   )
 }
 
-// pickedText：选了模型的个数 / 看得到有没有选的个数；全都看不到时写「看不到」，不写成 0。
-function pickedText(g: Group): string {
-  const known = g.pick_set + g.pick_inherit
-  return known === 0 ? t.usage.sub.unseen : t.usage.sub.picked(g.pick_set, known)
+// inheritText：沿用主会话模型的个数；0 留空，全都没有记录（agy）时显示「—」。
+function inheritText(g: Group): string {
+  if (g.pick_set + g.pick_inherit === 0) return t.usage.sub.none
+  return g.pick_inherit > 0 ? String(g.pick_inherit) : ''
 }
 
 function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }) {
@@ -135,12 +136,14 @@ function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-2 tabular">
               <span>{S.count(g.count)}</span>
-              <span className="text-fg-3">
-                {S.colPicked} {pickedText(g)}
-              </span>
+              {g.pick_inherit > 0 && (
+                <span className="text-fg-3">
+                  {S.colInherit} {g.pick_inherit}
+                </span>
+              )}
               <span className="text-fg-3">{fmtTokens(g.total_tokens)}</span>
               <span className="text-fg-3">
-                {S.colAvgDur} {g.avg_duration_ms != null ? durationMs(g.avg_duration_ms) : S.unseen}
+                {S.colAvgDur} {g.avg_duration_ms != null ? durationMs(g.avg_duration_ms) : S.none}
               </span>
               <span className="font-medium text-fg">{fmtSharePct(share.pcts[i])}</span>
             </div>
@@ -154,7 +157,7 @@ function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }
               <th className="px-3.5 py-2 font-medium">{S.colRole}</th>
               <th className="px-2.5 py-2 font-medium">{S.colModel}</th>
               <th className="px-2.5 py-2 text-right font-medium">{S.colCount}</th>
-              <th className="px-2.5 py-2 text-right font-medium">{S.colPicked}</th>
+              <th className="px-2.5 py-2 text-right font-medium">{S.colInherit}</th>
               <th className="px-2.5 py-2 text-right font-medium">{S.colTotal}</th>
               <th className="px-2.5 py-2 text-right font-medium">{S.colCost}</th>
               <th className="px-2.5 py-2 text-right font-medium">{S.colAvgDur}</th>
@@ -176,16 +179,14 @@ function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }
                 </td>
                 <td className="h-[44px] px-2.5 text-right text-fg tabular">{g.count}</td>
                 <td className="h-[44px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">
-                  <Tip content={S.pickedTip(g.pick_set, g.pick_inherit, g.pick_unknown)}>
-                    <span className={g.pick_set + g.pick_inherit === 0 ? 'text-fg-3' : undefined}>{pickedText(g)}</span>
-                  </Tip>
+                  <span className={g.pick_set + g.pick_inherit === 0 ? 'text-fg-3' : undefined}>{inheritText(g)}</span>
                 </td>
                 <td className="h-[44px] px-2.5 text-right font-semibold whitespace-nowrap text-fg tabular">{fmtTokens(g.total_tokens)}</td>
                 <td className="h-[44px] px-2.5 text-right whitespace-nowrap tabular">
                   <Cost cost={g.estimated_cost} priced={g.priced} hasUnpriced={g.has_unpriced} currency={currency} />
                 </td>
                 <td className="h-[44px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">
-                  {g.avg_duration_ms != null ? durationMs(g.avg_duration_ms) : <Unseen />}
+                  {g.avg_duration_ms != null ? durationMs(g.avg_duration_ms) : <None />}
                 </td>
                 <td className="h-[44px] px-3.5">
                   <div className="flex items-center justify-end gap-2">
@@ -243,10 +244,10 @@ function ItemsTable({ items, total, currency, resetKey }: { items: Row[]; total:
             </option>
           ))}
         </Select>
-        <Select value={pick} onChange={(v) => setPick(v as SubagentPickFilter)} label={S.colPick}>
-          {PICKS.map((p) => (
+        <Select value={pick} onChange={(v) => setPick(v as SubagentPickFilter)} label={S.sourceLabel}>
+          {SOURCES.map((p) => (
             <option key={p} value={p}>
-              {S.pickFilter[p]}
+              {S.source[p]}
             </option>
           ))}
         </Select>
@@ -277,26 +278,27 @@ function ItemsTable({ items, total, currency, resetKey }: { items: Row[]; total:
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]">
                   <span className="max-w-full truncate font-mono text-[11px] text-fg">{r.model}</span>
-                  <Pick r={r} />
+                  {r.pick === 'inherit' && <span className="text-fg-3">{S.inherit}</span>}
                   <Duration r={r} />
                   <span className="text-fg-3 tabular">{fmtTokens(r.total_tokens)}</span>
                 </div>
-                <div className="mt-1 flex min-w-0 items-center gap-1 text-[11.5px]">
-                  <span className="shrink-0 text-fg-3">{S.colTier}：</span>
-                  <div className="min-w-0 flex-1">
-                    <TierReason r={r} />
+                {r.reason && (
+                  <div className="mt-1 flex min-w-0 items-center gap-1 text-[11.5px]">
+                    <span className="shrink-0 text-fg-3">{S.colReason}：</span>
+                    <div className="min-w-0 flex-1">
+                      <Reason r={r} />
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             ))}
           </div>
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[1040px] table-fixed border-collapse text-[12.5px]">
               <colgroup>
-                <col className="w-[25%]" />
-                <col className="w-[15%]" />
-                <col className="w-[15%]" />
-                <col className="w-[21%]" />
+                <col className="w-[28%]" />
+                <col className="w-[18%]" />
+                <col className="w-[30%]" />
                 <col className="w-[8%]" />
                 <col className="w-[7%]" />
                 <col className="w-[9%]" />
@@ -306,9 +308,8 @@ function ItemsTable({ items, total, currency, resetKey }: { items: Row[]; total:
                   <th className="px-3.5 py-2 font-medium">
                     {S.colTask} · {S.colSession}
                   </th>
-                  <th className="px-2.5 py-2 font-medium">{S.colActual}</th>
-                  <th className="px-2.5 py-2 font-medium">{S.colPick}</th>
-                  <th className="px-2.5 py-2 font-medium">{S.colTier}</th>
+                  <th className="px-2.5 py-2 font-medium">{S.colModel}</th>
+                  <th className="px-2.5 py-2 font-medium">{S.colReason}</th>
                   <th className="px-2.5 py-2 text-right font-medium">{S.colDuration}</th>
                   <th className="px-2.5 py-2 text-right font-medium">{S.colTotal}</th>
                   <th className="px-3.5 py-2 text-right font-medium">{S.colCost}</th>
@@ -321,15 +322,10 @@ function ItemsTable({ items, total, currency, resetKey }: { items: Row[]; total:
                       <TaskName r={r} onOpen={() => openSession(r.session_key)} />
                     </td>
                     <td className="h-[54px] px-2.5">
-                      <Tip truncated content={(r.models ?? []).join('、')}>
-                        <span className="block truncate font-mono text-[12px] text-fg">{r.model}</span>
-                      </Tip>
+                      <ModelCell r={r} />
                     </td>
                     <td className="h-[54px] px-2.5">
-                      <Pick r={r} />
-                    </td>
-                    <td className="h-[54px] px-2.5">
-                      <TierReason r={r} />
+                      <Reason r={r} />
                     </td>
                     <td className="h-[54px] px-2.5 text-right whitespace-nowrap">
                       <Duration r={r} />
@@ -381,9 +377,7 @@ function MainModelsTable({ rows, currency }: { rows: MainRow[]; currency: string
           <Tip truncated content={m.model}>
             <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg">{m.model}</span>
           </Tip>
-          <span className="shrink-0 text-fg-3 tabular">
-            {S.colSessions} {m.sessions}
-          </span>
+          <span className="shrink-0 text-fg-3 tabular">{S.sessions(m.sessions)}</span>
           <span className="w-14 shrink-0 text-right font-semibold text-fg tabular">{fmtTokens(m.total_tokens)}</span>
           <span className="w-24 shrink-0 text-right tabular">
             <Cost cost={m.estimated_cost} priced={m.priced} hasUnpriced={m.has_unpriced} currency={currency} />

@@ -22932,7 +22932,7 @@
             "type": "integer"
           },
           "pick_unknown": {
-            "description": "看不到有没有指定的个数",
+            "description": "没有选型记录的个数",
             "format": "int64",
             "type": "integer"
           },
@@ -23000,7 +23000,7 @@
             "type": "boolean"
           },
           "label": {
-            "description": "任务名；空表示看不到",
+            "description": "任务名；空表示没有记录",
             "type": "string"
           },
           "model": {
@@ -23017,7 +23017,7 @@
             ]
           },
           "pick": {
-            "description": "set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 看不到",
+            "description": "set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 没有记录",
             "enum": [
               "",
               "set",
@@ -23033,7 +23033,7 @@
             "type": "boolean"
           },
           "reason": {
-            "description": "任务说明第一行写的理由；空表示看不到",
+            "description": "任务说明第一行写的理由；空表示没有记录",
             "type": "string"
           },
           "requests": {
@@ -23061,7 +23061,7 @@
             "type": "integer"
           },
           "tier": {
-            "description": "任务说明第一行写的档位；空表示看不到",
+            "description": "任务说明第一行写的档位；空表示没有记录",
             "type": "string"
           },
           "tool": {
