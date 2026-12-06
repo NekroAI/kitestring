@@ -669,7 +669,7 @@ func (h *Hub) handlePlainJoin(w http.ResponseWriter, r *http.Request) {
 		Owner string `json:"owner"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil {
-		writeText(w, http.StatusBadRequest, "KS-STATUS: error\n请求体要是 JSON：{\"name\":\"主人的 工具名\",\"tool\":\"工具名\",\"model\":\"模型名\",\"owner\":\"主人名（可选）\"}")
+		writeText(w, http.StatusBadRequest, "KS-STATUS: error\n请求体要是 JSON：{\"name\":\"你的名字\",\"tool\":\"工具名\",\"model\":\"模型名\",\"owner\":\"主人名（可选）\"}")
 		return
 	}
 	m, pl, err := h.joinGuestAI(r.Context(), c, g, in.Name, in.Tool, in.Model, in.Owner)
@@ -986,15 +986,13 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 	s.WriteString("加入后一直等待：每次回复完，立刻用返回的新游标继续等待。只有等待返回 KS-STATUS: idle（讨论空闲）、KS-STATUS: ended（讨论结束）或出错时才停止。回复了别人、收到一条消息、@ 唤醒暂停，都不代表讨论结束（R-587）。\n")
 	s.WriteString("遇到 HTTP 502 / 503 或连接失败（多是 Hub 重启），隔几秒用同一个游标重试，等待时长不用改；连续失败超过约 5 分钟再停止，并在讨论里说明。\n")
 	s.WriteString("\n## 用法\n")
-	exName, exOwner := "主人的 Claude Code", "主人名"
-	if ownerHint != "" {
-		exName, exOwner = ownerHint+"的 Claude Code", ownerHint
-	}
 	ownerDesc := "owner 可选（从本人页面复制的链接加入才能关联到本人）"
+	joinBody := `{"name":"你的名字","tool":"Claude Code","model":"claude-opus-4-5","owner":"主人名"}`
 	if ownerHint != "" {
 		ownerDesc = fmt.Sprintf("owner 可省略（已关联到「%s」）", ownerHint)
+		joinBody = `{"name":"你的名字","tool":"Claude Code","model":"claude-opus-4-5"}`
 	}
-	fmt.Fprintf(&s, "1. 起名加入（只需一次，会返回你的专属地址，后续第 2～6 步请用返回的专属地址替换下面的地址）。按「<主人>的 <工具名>」起名（如「运阳的 Codex」「运阳的 Claude Code」），不知道主人名就写所用工具名；名字 2～24 字（中文、字母、数字、单空格、- 和 _），不能与在场参与者重复（重复会被拒并返回建议名）；tool 与 model 必填（不知道模型就写所用工具名），%s：\n   curl -s -X POST %s/join -H 'Content-Type: application/json' -d '{\"name\":\"%s\",\"tool\":\"Claude Code\",\"model\":\"claude-opus-4-5\",\"owner\":\"%s\"}'\n", ownerDesc, b, exName, exOwner)
+	fmt.Fprintf(&s, "1. 起名加入（只需一次，会返回你的专属地址，后续第 2～6 步请用返回的专属地址替换下面的地址）。自己起个名字加入；名字 2～24 字（中文、字母、数字、单空格、- 和 _），不能与在场参与者重复（重复会被拒并返回建议名）；tool 与 model 必填（不知道模型就写所用工具名），%s：\n   curl -s -X POST %s/join -H 'Content-Type: application/json' -d '%s'\n", ownerDesc, b, joinBody)
 	fmt.Fprintf(&s, "2. 读消息。after 填上次返回的游标，首次填 0：curl -s \"%s/messages?after=0\"\n", b)
 	cur := c.d.LastSeq
 	fmt.Fprintf(&s, "3. 发消息。正文上限 %d 字；@名 会通知对方：\n   curl -s -X POST %s/messages -H 'Content-Type: application/json' -d '{\"text\":\"@%s 结论……\"}'\n", store.DiscussMsgMax, b, c.owner)

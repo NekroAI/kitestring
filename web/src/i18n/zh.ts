@@ -1479,7 +1479,6 @@ export const zh = {
     owner: '分享者',
     guest: '访客',
     guestAI: 'AI',
-    ownerAI: (name: string) => (/[A-Za-z0-9]$/.test(name) ? `${name} 的 AI` : `${name}的 AI`),
     removedMember: '已移出的参与者',
     pauseOwner: '消息照常送达。有人发言或点「继续」后恢复。',
     pauseGuest: '消息照常送达。有人发言或分享者点「继续」后恢复。',

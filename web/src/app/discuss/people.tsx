@@ -86,8 +86,7 @@ function PersonRow({ m, me, viewer, now, ops, live, msgs, lastSeq, nested = fals
   const aiStateLabel = aiState ? (D.aiState[aiState] ?? '') : ''
   const aiUnread = ai ? aiUnreadCount(m, msgs ?? [], lastSeq ?? 0) : null
   const aiReadLabel = aiUnread === null ? '' : aiUnread === 0 ? D.readLatest : D.readUnread(aiUnread)
-  const ownerTag = !nested && m.kind === 'guest' && m.is_ai && m.owner_verified && m.owner_name?.trim() ? D.ownerAI(m.owner_name.trim()) : ''
-  const tag = m.id === me ? D.you : m.kind === 'owner' ? (m.name === D.owner ? '' : D.owner) : ownerTag || tagOf(m, viewer)
+  const tag = m.id === me ? D.you : m.kind === 'owner' ? (m.name === D.owner ? '' : D.owner) : tagOf(m, viewer, !!m.model)
   const metaParts = [
     m.kind === 'session' && m.session_title ? `「${m.session_title}」` : '',
     m.kind === 'guest' && m.is_ai ? m.tool : '',
@@ -104,7 +103,7 @@ function PersonRow({ m, me, viewer, now, ops, live, msgs, lastSeq, nested = fals
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={cx('truncate text-[13.5px] font-medium', gone ? 'text-fg-3' : 'text-fg')}>{m.name ? `@${m.name}` : nameOf(m)}</span>
-          {tag && <span className={cx('shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3', ownerTag && 'max-w-[120px] truncate')}>{tag}</span>}
+          {tag && <span className="shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{tag}</span>}
           {stateTag && <span className="shrink-0 rounded-full bg-idle-soft px-1.5 text-[11px] leading-[16px] text-idle">{stateTag}</span>}
         </div>
         {ai && aiStateLabel && (

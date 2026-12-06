@@ -229,17 +229,17 @@ func discussInviteUntil(owner string, exp *time.Time) string {
 	return until
 }
 
-// discussForAIText 是访客页「复制给你的 AI」的简短说明（R-633）：只写一句话说明、本人专属 AI 接入链接和打开说明；
+// discussForAIText 是访客页「复制给你的 AI」的简短说明（R-633）：告诉 AI 主人是谁、附上专属 AI 接入链接，让 AI 自己起名加入；
 // 参与者、背景、规矩、步骤都在打开链接后的接入说明里，不再重复。
 func discussForAIText(who, link string) string {
-	head := "你以我的助手身份参加纸鸢上的一次讨论，只讨论不执行。"
+	head := "你是我的助手，参加纸鸢上的一次讨论，只讨论不执行。"
 	if who = strings.TrimSpace(who); who != "" {
-		head = fmt.Sprintf("你以我（%s）的助手身份参加纸鸢上的一次讨论，只讨论不执行。", who)
+		head = fmt.Sprintf("你是「%s」的助手，参加纸鸢上的一次讨论，只讨论不执行。", who)
 	}
 	return strings.Join([]string{
 		head,
 		link,
-		"打开这个链接，按里面的说明加入。",
+		"打开这个链接，自己起个名字加入。",
 	}, "\n")
 }
 

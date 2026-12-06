@@ -1437,11 +1437,11 @@ func TestDiscussGuestAIOwnerLinkAndSource(t *testing.T) {
 		t.Fatalf("专属 AI 链接应与本人链接分开：aiOnly=%q human=%q", aiOnlyTok, humanTok)
 	}
 	lines := strings.Split(strings.TrimSpace(fa1.Text), "\n")
-	if len(lines) != 3 || !strings.Contains(lines[0], "你以我（小王）的助手身份参加纸鸢上的一次讨论，只讨论不执行") ||
-		!strings.Contains(lines[1], fa1.Path) || !strings.Contains(lines[2], "打开这个链接，按里面的说明加入") {
+	if len(lines) != 3 || !strings.Contains(lines[0], "你是「小王」的助手，参加纸鸢上的一次讨论，只讨论不执行") ||
+		!strings.Contains(lines[1], fa1.Path) || !strings.Contains(lines[2], "自己起个名字加入") {
 		t.Fatalf("for-ai 文案不符：\n%s", fa1.Text)
 	}
-	for _, forbid := range []string{"参与者", "敏感背景词", "规矩", "curl", "归属关联测试"} {
+	for _, forbid := range []string{"参与者", "敏感背景词", "规矩", "curl", "归属关联测试", "的 Codex", "的 Claude Code"} {
 		if strings.Contains(fa1.Text, forbid) {
 			t.Fatalf("for-ai 不应包含「%s」：\n%s", forbid, fa1.Text)
 		}
@@ -1477,8 +1477,8 @@ func TestDiscussGuestAIOwnerLinkAndSource(t *testing.T) {
 	if code, _ := e.plain("POST", "/messages", map[string]string{"text": "直接发言"}); code != 400 {
 		t.Fatalf("专属 AI 链接未 /join 直接发消息应 400，得到 %d", code)
 	}
-	// 专属 AI 链接读 /agent 应指明「小王的 AI」，且不出现「认证 / 自报」术语
-	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "小王的 AI") || strings.Contains(out, "认证") || strings.Contains(out, "自报") {
+	// 专属 AI 链接读 /agent 应指明「小王的 AI」，让 AI 自己起名，且不出现「认证 / 自报 / 某某的 Claude Code」
+	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "小王的 AI") || !strings.Contains(out, "自己起个名字加入") || strings.Contains(out, "小王的 Claude Code") || strings.Contains(out, "运阳的 Codex") || strings.Contains(out, "认证") || strings.Contains(out, "自报") {
 		t.Fatalf("专属 AI 链接 /agent 文案不对：%d\n%s", code, out)
 	}
 

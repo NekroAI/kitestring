@@ -26,11 +26,14 @@ export type FileRef = { id: string; name: string; mime: string; size: number; w?
 export type Viewer = 'owner' | 'guest'
 
 export const nameOf = (m: Member) => m.name || m.invite_name || ''
-// tagOf：名字旁的小标签。会话写身份，访客写「访客」，访客 AI 写「AI」；你本人在访客页写「分享者」（没设称呼、名字就是「分享者」时不重复），在自己的网页上不写。
-// 主调度、主助理的 @ 名就是身份名，不再重复写身份。
-export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name' | 'is_ai'>, viewer: Viewer): string {
+// tagOf：名字旁的小标签。会话写身份，访客写「访客」，带模型名的 AI 不再重复写「AI」，无模型名的访客 AI 保留「AI」（R-633）；
+// 你本人在访客页写「分享者」（没设称呼、名字就是「分享者」时不重复），在自己的网页上不写。主调度、主助理的 @ 名就是身份名，不再重复写身份。
+export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name' | 'is_ai' | 'model'>, viewer: Viewer, hasModel?: boolean): string {
   if (m.kind === 'owner') return viewer === 'guest' && m.name !== D.owner ? D.owner : ''
-  if (m.kind === 'guest') return m.is_ai ? D.guestAI : D.guest
+  if (m.kind === 'guest') {
+    if (m.is_ai) return (hasModel ?? !!m.model) ? '' : D.guestAI
+    return D.guest
+  }
   const r = (m.role && roleName(m.role)) || m.label
   return r === m.name ? '' : r
 }
@@ -166,11 +169,7 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
   }
   const mine = p.id === me
   const c = colorOf(p)
-  const ownerName = (p.owner_name || first.from_owner_name || '').trim()
-  const ownerVerified = p.owner_name ? !!p.owner_verified : !!first.from_owner_verified
-  const isGuestAI = p.kind === 'guest' && (!!p.is_ai || !!first.from_is_ai)
-  const hasOwnerTag = isGuestAI && ownerVerified && !!ownerName
-  const tag = hasOwnerTag ? D.ownerAI(ownerName) : tagOf(p, viewer)
+  const tag = tagOf(p, viewer, !!first.model)
   return (
     <div data-msg-group={p.kind} className={cx('flex gap-2.5', mine && 'flex-row-reverse', compact ? 'px-3' : 'px-5')}>
       {!mine && <Avatar p={p} size={compact ? 30 : 34} className="mt-0.5" />}
@@ -180,15 +179,7 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
             <span className="min-w-0 truncate font-semibold" style={{ color: c.fg }}>
               {nameOf(p) || first.from_name}
             </span>
-            {tag && (
-              <span
-                data-owner-tag={hasOwnerTag ? '' : undefined}
-                title={hasOwnerTag ? tag : undefined}
-                className={cx('shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3', hasOwnerTag && 'max-w-[120px] truncate')}
-              >
-                {tag}
-              </span>
-            )}
+            {tag && <span className="shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{tag}</span>}
             {first.model && (
               <Tip content={first.model}>
                 <span data-msg-model className="min-w-0 truncate rounded-[4px] border border-line px-1 font-mono text-[11px] leading-[16px] whitespace-nowrap text-fg-3">
