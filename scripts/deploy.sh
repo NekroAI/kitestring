@@ -21,6 +21,9 @@
 #   KS_LAUNCHER       Hub 的固定启动器，默认 $KS_HOME/bin/ks-launcher（只用于 macOS，见下面「启动器」）
 #   KS_HUB_PLIST      hub 服务的 plist，默认 ~/Library/LaunchAgents/$LAUNCHD_HUB.plist（用来提示是否已经经启动器运行；缺 ProcessType 时补上，见下面「Hub 的 ProcessType」）
 #   KS_DAEMON_PLIST   daemon 服务的 plist，默认 ~/Library/LaunchAgents/$LAUNCHD_DAEMON.plist（daemon 用它 bootout + bootstrap 重启，见下面「daemon 的重启」）
+#   KS_CODESIGN_IDENTITY 给 ks 签名用的证书名，默认 Kitestring Local Signing（见下面「签名」）
+#   KS_CODESIGN       codesign 命令，默认 codesign（测试换成假脚本）
+#   KS_SECURITY       security 命令，默认 security（只用来查证书在不在；测试换成假脚本）
 #
 # 备份范围：只备份程序（ks）、DSH 插件和数据库（hub.db），不备份附件。
 # 附件（附件、原型包、缩略图）默认在 $KS_HOME/files；Hub 服务用 --files-dir 或 KS_FILES_DIR
@@ -46,6 +49,11 @@
 # daemon 的重启（R-386，macOS）：daemon 直接运行 $KS_BIN，部署和回滚换了程序后都用 bootout + bootstrap 重启（报 5 / 37 时重试），
 # 不用 kickstart -k——launchd 按程序签名记的启动约束（LWCR）在换程序后可能要不回来，daemon 会一直 spawn failed（退出码 78），
 # 原因见 restart_daemon 的注释。没有 $KS_DAEMON_PLIST 时退回 kickstart -k。hub 经启动器运行、启动器不换，不受影响。
+#
+# 签名（R-641，macOS）：编译后、替换前用本机钥匙串里的固定证书给新构建的 ks 签名（--identifier ai.nekro.kitestring），
+# 再用 codesign --verify --strict 核对。这样 macOS 的隐私授权（外置硬盘的附件目录等）按「证书 + 标识」认 ks，
+# 每次部署重编也不失效。证书由 scripts/codesign-init.sh 一次性建好；部署在构建之前先查证书在不在（--dry-run 也查），
+# 不在或签名失败就非零退出、走回滚（这一步在替换之前，线上程序不动），绝不退回临时签名。试跑环境（KS_BIN 等）同样签名。
 set -euo pipefail
 
 DRY=0
@@ -53,7 +61,7 @@ TARGET=""
 for a in "$@"; do
   case "$a" in
     --dry-run) DRY=1 ;;
-    -h | --help) sed -n '2,48p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,56p' "$0"; exit 0 ;;
     -*) echo "未知参数：$a" >&2; exit 2 ;;
     *) TARGET="$a" ;;
   esac
@@ -71,6 +79,10 @@ KS_LAUNCHER="${KS_LAUNCHER:-$KS_HOME/bin/ks-launcher}"
 KS_HUB_PLIST="${KS_HUB_PLIST:-$HOME/Library/LaunchAgents/$LAUNCHD_HUB.plist}"
 KS_DAEMON_PLIST="${KS_DAEMON_PLIST:-$HOME/Library/LaunchAgents/$LAUNCHD_DAEMON.plist}"
 KS_KEEP_BACKUPS="${KS_KEEP_BACKUPS:-10}"
+KS_CODESIGN_IDENTITY="${KS_CODESIGN_IDENTITY:-Kitestring Local Signing}"
+KS_CODESIGN="${KS_CODESIGN:-codesign}"
+KS_SECURITY="${KS_SECURITY:-security}"
+CODESIGN_ID="ai.nekro.kitestring"
 export KS_HOME
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -309,6 +321,23 @@ else
   log "备份目录：${BACKUP_DIR}（默认）"
 fi
 
+# 0.5 签名证书（R-641，macOS）：构建之前先查，缺了就不白构建；--dry-run 也查（只读）
+STEP="检查签名证书「${KS_CODESIGN_IDENTITY}」"
+codesign_hint() {
+  log "请先运行一次 scripts/codesign-init.sh 在登录钥匙串里建好签名证书（只需一次），再重新部署；部署不会退回临时签名"
+}
+if [ "$(uname -s)" = Darwin ]; then
+  if "$KS_SECURITY" find-identity -p codesigning 2>/dev/null | grep -Fq "\"$KS_CODESIGN_IDENTITY\""; then
+    log "签名证书：${KS_CODESIGN_IDENTITY}"
+  else
+    log "钥匙串里没有签名证书「${KS_CODESIGN_IDENTITY}」（或没有它的私钥）"
+    codesign_hint
+    false
+  fi
+else
+  log "不是 macOS，跳过签名"
+fi
+
 # 1. 确定构建目录
 STEP="确定构建目录"
 BUILD="$REPO"
@@ -354,6 +383,25 @@ else
     *"$WANT"*) ;;
     *) log "新构建的提交号不是 $WANT"; false ;;
   esac
+fi
+
+# 签名（R-641）：用固定证书给新构建的 ks 签名并核对；失败就停在替换之前，不退回临时签名
+STEP="给新构建的 ks 签名（${KS_CODESIGN_IDENTITY}，${CODESIGN_ID}）"
+if [ "$(uname -s)" = Darwin ]; then
+  run "$KS_CODESIGN" --force --timestamp=none -s "$KS_CODESIGN_IDENTITY" --identifier "$CODESIGN_ID" "$BUILD/bin/ks" || { codesign_hint; false; }
+  STEP="核对 ks 的签名"
+  run "$KS_CODESIGN" --verify --strict "$BUILD/bin/ks" || { codesign_hint; false; }
+  if [ "$DRY" != 1 ]; then
+    sig="$("$KS_CODESIGN" -dv "$BUILD/bin/ks" 2>&1 || true)"
+    case "$sig" in
+      *"Identifier=$CODESIGN_ID"*) ;;
+      *) log "签名后的标识不是 ${CODESIGN_ID}：$(printf '%s' "$sig" | grep -E '^(Identifier|Signature|Authority)=' | tr '\n' ';')"; codesign_hint; false ;;
+    esac
+    case "$sig" in
+      *"Signature=adhoc"*) log "签名后仍是临时签名（adhoc）"; codesign_hint; false ;;
+    esac
+    log "已签名：${CODESIGN_ID}（${KS_CODESIGN_IDENTITY}）"
+  fi
 fi
 
 # 启动器（R-354）：没有就装，有就只核对、绝不替换；Hub 已经经它运行而它没了时在替换程序之前停下

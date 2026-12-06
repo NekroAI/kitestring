@@ -39,11 +39,136 @@ func runScript(t *testing.T, env []string, name string, args ...string) (string,
 }
 
 // deployEnv 是演示环境：数据、安装路径都在临时目录，launchctl 换成 true；
-// daemon 的 plist 默认指向临时目录里不存在的文件（不碰本机 ~/Library/LaunchAgents）
+// daemon 的 plist 默认指向临时目录里不存在的文件（不碰本机 ~/Library/LaunchAgents）；
+// security / codesign 换成假脚本（R-641）：假 security 报告钥匙串里有默认证书，不读写真钥匙串
 func deployEnv(t *testing.T, home string, extra ...string) []string {
 	bin := filepath.Join(home, "bin", "ks")
 	daemonPlist := filepath.Join(home, "ai.nekro.kitestring.daemon.plist")
-	return append([]string{"KS_HOME=" + home, "KS_BIN=" + bin, "KS_HUB_URL=http://127.0.0.1:1", "LAUNCHD_PREFIX=gui/0", "KS_LAUNCHCTL=true", "KS_BACKUP_DIR=", "KS_DAEMON_PLIST=" + daemonPlist}, extra...)
+	security, codesign := fakeSigningTools(t, "Kitestring Local Signing")
+	return append([]string{"KS_HOME=" + home, "KS_BIN=" + bin, "KS_HUB_URL=http://127.0.0.1:1", "LAUNCHD_PREFIX=gui/0", "KS_LAUNCHCTL=true", "KS_BACKUP_DIR=", "KS_DAEMON_PLIST=" + daemonPlist,
+		"KS_SECURITY=" + security, "KS_CODESIGN=" + codesign, "KS_CODESIGN_IDENTITY="}, extra...)
+}
+
+// fakeSigningTools 造假的 security（find-identity 列出 identities 里的证书名，find-certificate 一律找不到）
+// 和假的 codesign（什么都不做、成功退出），返回两者路径
+func fakeSigningTools(t *testing.T, identities ...string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	var list strings.Builder
+	for i, id := range identities {
+		fmt.Fprintf(&list, "echo '  %d) 0123456789ABCDEF \"%s\"'\n", i+1, id)
+	}
+	security := filepath.Join(dir, "security")
+	sec := "#!/bin/sh\ncase \"$1\" in\nfind-identity)\n" + list.String() + "echo '     " + fmt.Sprint(len(identities)) + " identities found'; exit 0 ;;\n*) exit 44 ;;\nesac\n"
+	if err := os.WriteFile(security, []byte(sec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codesign := filepath.Join(dir, "codesign")
+	if err := os.WriteFile(codesign, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return security, codesign
+}
+
+// R-641：macOS 上 dry-run 在构建之后、替换之前列出用固定证书签名和核对两步；
+// 证书不在钥匙串里时在构建之前非零退出、提示运行初始化脚本，不动程序
+func TestDeployCodesign(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("只在 macOS 上签名")
+	}
+	home := t.TempDir()
+	bin := filepath.Join(home, "bin", "ks")
+	out, code := runScript(t, deployEnv(t, home), "deploy.sh", "--dry-run")
+	build := strings.Index(out, "build\n")
+	sign := strings.Index(out, "/codesign --force --timestamp=none -s Kitestring Local Signing --identifier ai.nekro.kitestring ")
+	verify := strings.Index(out, " --verify --strict ")
+	replace := strings.Index(out, "rm "+bin+" && cp")
+	if code != 0 || !strings.Contains(out, "签名证书：Kitestring Local Signing") {
+		t.Fatalf("证书在时 dry-run 应通过并说明用哪张证书（退出码 %d）：%s", code, out)
+	}
+	if build < 0 || sign < build || verify < sign || replace < verify {
+		t.Fatalf("应在构建之后、替换之前签名并核对（构建 %d 签名 %d 核对 %d 替换 %d）：%s", build, sign, verify, replace, out)
+	}
+
+	// KS_CODESIGN_IDENTITY 换个名字：用它查、用它签
+	out, code = runScript(t, deployEnv(t, home, "KS_CODESIGN_IDENTITY=Kitestring Local Signing"), "deploy.sh", "--dry-run")
+	if code != 0 || !strings.Contains(out, "-s Kitestring Local Signing --identifier") {
+		t.Fatalf("显式证书名（退出码 %d）：%s", code, out)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, env := range map[string][]string{
+		"证书名对不上": deployEnv(t, home, "KS_CODESIGN_IDENTITY=Kitestring Missing Cert"),
+		"钥匙串是空的": deployEnv(t, home, "KS_SECURITY="+func() string { s, _ := fakeSigningTools(t); return s }()),
+	} {
+		out, code = runScript(t, env, "deploy.sh", "--dry-run")
+		if code == 0 || !strings.Contains(out, "钥匙串里没有签名证书") || !strings.Contains(out, "scripts/codesign-init.sh") || !strings.Contains(out, "不会退回临时签名") {
+			t.Fatalf("%s：应非零退出并提示运行初始化脚本（退出码 %d）：%s", name, code, out)
+		}
+		if strings.Contains(out, "目标提交") || strings.Contains(out, "--identifier") {
+			t.Fatalf("%s：证书缺失应在构建之前停下：%s", name, out)
+		}
+		if b, _ := os.ReadFile(bin); string(b) != "old" {
+			t.Fatalf("%s：程序被动了", name)
+		}
+	}
+
+	// 签名在替换之前：签名失败走 fail()，此时尚未替换线上程序；签名命令后接提示、不退回临时签名
+	src, err := os.ReadFile("deploy.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(src)
+	if strings.Index(s, `--identifier "$CODESIGN_ID" "$BUILD/bin/ks" || { codesign_hint; false; }`) < 0 ||
+		strings.Index(s, `--identifier "$CODESIGN_ID"`) > strings.Index(s, `cp "$BUILD/bin/ks" "$KS_BIN"`) {
+		t.Fatal("签名失败应提示并失败退出，且签名在替换之前")
+	}
+}
+
+// R-641：初始化脚本已有证书时直接复用、退出 0；有证书没私钥时非零退出；没有时 dry-run 列出步骤、不写钥匙串
+func TestCodesignInit(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("只用于 macOS")
+	}
+	has, codesign := fakeSigningTools(t, "Kitestring Local Signing")
+	empty, _ := fakeSigningTools(t)
+	env := func(security string, extra ...string) []string {
+		return append([]string{"KS_SECURITY=" + security, "KS_CODESIGN=" + codesign, "KS_CODESIGN_IDENTITY=", "KS_KEYCHAIN=/nonexistent/test.keychain-db"}, extra...)
+	}
+	out, code := runScript(t, env(has), "codesign-init.sh")
+	if code != 0 || !strings.Contains(out, "直接复用") {
+		t.Fatalf("已有证书应复用并退出 0（%d）：%s", code, out)
+	}
+	out, code = runScript(t, env(empty), "codesign-init.sh", "--dry-run")
+	if code != 0 || !strings.Contains(out, "[dry-run]") || !strings.Contains(out, "-T /usr/bin/codesign") || !strings.Contains(out, "CN=Kitestring Local Signing") {
+		t.Fatalf("没有证书时 dry-run 应列出步骤（%d）：%s", code, out)
+	}
+	// 有证书没私钥：find-certificate 找得到、find-identity 找不到
+	dir := t.TempDir()
+	orphan := filepath.Join(dir, "security")
+	if err := os.WriteFile(orphan, []byte("#!/bin/sh\ncase \"$1\" in\nfind-identity) echo '     0 identities found' ;;\nfind-certificate) exit 0 ;;\n*) exit 44 ;;\nesac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, code = runScript(t, env(orphan), "codesign-init.sh")
+	if code == 0 || !strings.Contains(out, "没有对应的私钥") {
+		t.Fatalf("有证书没私钥应非零退出（%d）：%s", code, out)
+	}
+	// 私钥和密码不打印：脚本里不 echo / printf 这两个变量
+	src, err := os.ReadFile("codesign-init.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(src), "\n") {
+		if (strings.Contains(line, "echo") || strings.Contains(line, "printf") || strings.Contains(line, "log ")) &&
+			(strings.Contains(line, "P12_PASS") || strings.Contains(line, "key.pem")) {
+			t.Fatalf("不该打印密码或私钥：%s", line)
+		}
+	}
 }
 
 // R-354：指定的备份目录不可用（外置硬盘没挂上）时，deploy.sh 在构建前失败退出，不建目录、不动程序
