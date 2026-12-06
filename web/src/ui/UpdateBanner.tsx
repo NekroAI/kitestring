@@ -15,9 +15,9 @@ export function UpdateBanner() {
         onClick={() => window.location.reload()}
         className="pointer-events-auto flex items-center gap-2 rounded-full border border-line-strong bg-surface px-4 py-2 text-sm font-medium text-fg shadow-lg"
       >
-        <RefreshCw className="size-4 text-accent" />
+        <RefreshCw className="size-4 text-seal" />
         <span>{t.update.ready}</span>
-        <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs text-white">{t.update.reload}</span>
+        <span className="rounded-full bg-seal px-2.5 py-0.5 text-xs text-seal-fg">{t.update.reload}</span>
       </button>
     </div>
   )
