@@ -881,6 +881,10 @@
             "minimum": 1,
             "type": "integer"
           },
+          "device": {
+            "description": "目标设备 ID 或名称；留空默认取主调度所在设备（R-627）",
+            "type": "string"
+          },
           "duration": {
             "description": "预计用多久，例如「两小时」",
             "type": "string"
@@ -892,13 +896,36 @@
             "minimum": 0,
             "type": "integer"
           },
+          "model": {
+            "description": "建议模型（R-627）",
+            "type": "string"
+          },
           "reason": {
             "description": "为什么要开：为什么要并行、为什么一次性子任务不合适",
+            "type": "string"
+          },
+          "role": {
+            "description": "身份：默认 dev，也支持 reviewer（R-627）",
+            "enum": [
+              "",
+              "dev",
+              "reviewer"
+            ],
             "type": "string"
           },
           "session_key": {
             "description": "调用者（必须是本项目的 PM）",
             "minLength": 1,
+            "type": "string"
+          },
+          "tool": {
+            "description": "工具：默认 agy（R-627）",
+            "enum": [
+              "",
+              "agy",
+              "codex",
+              "claude"
+            ],
             "type": "string"
           },
           "work": {
@@ -1338,6 +1365,55 @@
         ],
         "type": "object"
       },
+      "Agent-start-sessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "cwd": {
+            "type": "string"
+          },
+          "device": {
+            "description": "目标设备 ID 或名称；留空时只选本项目主调度所在设备",
+            "type": "string"
+          },
+          "handoff_code": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "project": {
+            "description": "项目 ID、名称或 git remote",
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "session_key": {
+            "description": "调用方会话键（AI 会话调用时必传，用于鉴权）",
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "timeout_sec": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "wait": {
+            "type": "boolean"
+          },
+          "worktree": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "Agent-submit-stageRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1417,7 +1493,7 @@
             "type": "string"
           },
           "reply_to": {
-            "description": "回复收到的团队消息：填它的编号（D-x）",
+            "description": "回复收到的团队消息：填它的编号（M-x，也认旧写法 D-x）",
             "type": "string"
           },
           "requirement": {
@@ -5121,7 +5197,7 @@
             "type": "string"
           },
           "codes": {
-            "description": "拆出的各行消息编号（D-x）",
+            "description": "拆出的各行消息编号（M-x）",
             "items": {
               "type": "string"
             },
@@ -5630,7 +5706,7 @@
             "type": "boolean"
           },
           "code": {
-            "description": "消息编号（D-x）；广播是第一行的编号",
+            "description": "消息编号（M-x）；广播是第一行的编号",
             "type": "string"
           },
           "codes": {
@@ -5676,7 +5752,7 @@
             ]
           },
           "reply_to": {
-            "description": "回复的是哪条（D-x）",
+            "description": "回复的是哪条（M-x）",
             "type": "string"
           },
           "requirement": {
@@ -6784,7 +6860,8 @@
               "hook_create",
               "hook_rule",
               "discuss",
-              "share_scope"
+              "share_scope",
+              "session_start"
             ],
             "type": "string"
           },
@@ -6817,6 +6894,10 @@
           },
           "short_title": {
             "type": "string"
+          },
+          "start_meta": {
+            "$ref": "#/components/schemas/StartSessionMeta",
+            "description": "推荐开会话或超限并发审批的结构化启动参数（R-627）"
           },
           "status": {
             "type": "string"
@@ -7281,7 +7362,8 @@
               "hook_create",
               "hook_rule",
               "discuss",
-              "share_scope"
+              "share_scope",
+              "session_start"
             ],
             "type": "string"
           },
@@ -7314,6 +7396,10 @@
           },
           "short_title": {
             "type": "string"
+          },
+          "start_meta": {
+            "$ref": "#/components/schemas/StartSessionMeta",
+            "description": "推荐开会话或超限并发审批的结构化启动参数（R-627）"
           },
           "status": {
             "type": "string"
@@ -7406,7 +7492,7 @@
         "additionalProperties": false,
         "properties": {
           "code": {
-            "description": "这一行消息的编号（D-x）；广播跳过的离线会话没有",
+            "description": "这一行消息的编号（M-x）；广播跳过的离线会话没有",
             "type": "string"
           },
           "delivered_at": {
@@ -7474,6 +7560,11 @@
             "$ref": "#/components/schemas/DeviceAccel",
             "description": "设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略"
           },
+          "active_auto_sessions": {
+            "description": "当前在该设备上由纸鸢开启且未结束的活跃会话数（R-627，Hub 动态填充）",
+            "format": "int64",
+            "type": "integer"
+          },
           "agy_quota": {
             "$ref": "#/components/schemas/AgyQuota",
             "description": "设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略"
@@ -7512,9 +7603,27 @@
             "$ref": "#/components/schemas/DeviceRouteStatus",
             "description": "设备上报的主地址当前值与未切换原因（R-554）"
           },
+          "supports_auto_session": {
+            "description": "设备版本是否支持工具检测与跨设备自动开会话（R-627）",
+            "type": "boolean"
+          },
           "supports_route": {
             "description": "设备版本是否支持单设备线路设置（R-554）",
             "type": "boolean"
+          },
+          "tool_config": {
+            "$ref": "#/components/schemas/DeviceToolConfig",
+            "description": "单设备的工具自动开启开关、手动登录标记与同时运行上限（R-627）"
+          },
+          "tools": {
+            "description": "设备最近一次上报的 CLI 工具安装与登录态快照（R-627）",
+            "items": {
+              "$ref": "#/components/schemas/DeviceToolInfo"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "version": {
             "type": "string"
@@ -7529,6 +7638,8 @@
           "revoked",
           "online",
           "supports_route",
+          "supports_auto_session",
+          "active_auto_sessions",
           "created_at"
         ],
         "type": "object"
@@ -7607,6 +7718,75 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "DeviceToolConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "max_concurrent": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tools": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ToolUserConfig"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "DeviceToolInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_note": {
+            "type": "string"
+          },
+          "auth_source": {
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "auth_state": {
+            "enum": [
+              "logged_in",
+              "logged_out",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "min_version_ok": {
+            "type": "boolean"
+          },
+          "tool": {
+            "enum": [
+              "agy",
+              "codex",
+              "claude"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "installed",
+          "min_version_ok",
+          "auth_state",
+          "auth_source",
+          "checked_at"
+        ],
         "type": "object"
       },
       "DevicesOutBody": {
@@ -11656,6 +11836,14 @@
             "description": "批准类的多点决策：拒绝（此时不要求逐点选择）",
             "type": "boolean"
           },
+          "start_device": {
+            "description": "推荐开会话或超限审批批准时，可选覆盖的目标设备 ID 或名称（R-627）",
+            "type": "string"
+          },
+          "start_tool": {
+            "description": "推荐开会话或超限审批批准时，可选覆盖的工具（agy / codex / claude，R-627）",
+            "type": "string"
+          },
           "verdict": {
             "description": "批准类决策：用户点的是批准还是拒绝（R-239），存成字段，放行检查和界面只读它",
             "enum": [
@@ -12618,6 +12806,24 @@
         },
         "required": [
           "passkeys"
+        ],
+        "type": "object"
+      },
+      "List-project-pathsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "paths": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectPath"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "paths"
         ],
         "type": "object"
       },
@@ -14003,6 +14209,87 @@
         ],
         "type": "object"
       },
+      "Probe-project-dirRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id"
+        ],
+        "type": "object"
+      },
+      "ProbeDirCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "remote": {
+            "type": "string"
+          },
+          "worktree": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "ProbeDirResp": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ProbeDirCandidate"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "clone_cmd": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "device_online": {
+            "type": "boolean"
+          },
+          "is_confirmed": {
+            "type": "boolean"
+          },
+          "known_paths": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectPath"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "matched_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "device_name",
+          "device_online",
+          "is_confirmed",
+          "known_paths",
+          "candidates"
+        ],
+        "type": "object"
+      },
       "ProcIgnore": {
         "additionalProperties": false,
         "properties": {
@@ -14151,6 +14438,9 @@
           "agent_release": {
             "type": "boolean"
           },
+          "allow_direct_start": {
+            "type": "boolean"
+          },
           "auto_dispatch": {
             "type": "boolean"
           },
@@ -14192,6 +14482,9 @@
           "dev_idle_minutes": {
             "format": "int64",
             "type": "integer"
+          },
+          "disable_auto_start": {
+            "type": "boolean"
           },
           "doc_root": {
             "type": "string"
@@ -14296,6 +14589,8 @@
           "idle_offline_enabled",
           "idle_offline_minutes",
           "wait_max_minutes",
+          "disable_auto_start",
+          "allow_direct_start",
           "created_at",
           "need_devs",
           "need_reason",
@@ -14308,6 +14603,10 @@
         "additionalProperties": false,
         "properties": {
           "agent_release": {
+            "type": "boolean"
+          },
+          "allow_direct_start": {
+            "description": "允许主调度与主助理直接开启会话（默认关，R-627）",
             "type": "boolean"
           },
           "auto_dispatch": {
@@ -14326,6 +14625,10 @@
             "maximum": 720,
             "minimum": 5,
             "type": "integer"
+          },
+          "disable_auto_start": {
+            "description": "在本项目禁止自动开启会话（单向收紧，R-627）",
+            "type": "boolean"
           },
           "doc_root": {
             "type": "string"
@@ -14390,6 +14693,42 @@
         "required": [
           "name",
           "doc_root"
+        ],
+        "type": "object"
+      },
+      "ProjectPath": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "is_worktree": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "device_name",
+          "path",
+          "project_id",
+          "is_default",
+          "confirmed",
+          "is_worktree"
         ],
         "type": "object"
       },
@@ -16856,6 +17195,31 @@
         ],
         "type": "object"
       },
+      "Save-project-pathRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "old_path": {
+            "description": "编辑已有路径时填原路径，保存成功后删除旧记录",
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "path"
+        ],
+        "type": "object"
+      },
       "ScopePendingProject": {
         "additionalProperties": false,
         "properties": {
@@ -17926,6 +18290,9 @@
               "array",
               "null"
             ]
+          },
+          "auto_started": {
+            "type": "boolean"
           },
           "background": {
             "type": "boolean"
@@ -20212,6 +20579,166 @@
         ],
         "type": "object"
       },
+      "Start-sessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "cwd": {
+            "type": "string"
+          },
+          "device": {
+            "description": "目标设备 ID 或名称；留空时只选本项目主调度所在设备",
+            "type": "string"
+          },
+          "handoff_code": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "",
+              "auto",
+              "accept_edits",
+              "plan",
+              "default"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "timeout_sec": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tool": {
+            "enum": [
+              "agy",
+              "codex",
+              "claude"
+            ],
+            "type": "string"
+          },
+          "wait": {
+            "type": "boolean"
+          },
+          "worktree": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "StartSessionMeta": {
+        "additionalProperties": false,
+        "properties": {
+          "active_now": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "string"
+          },
+          "handoff_code": {
+            "type": "string"
+          },
+          "max_limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "work": {
+            "type": "string"
+          },
+          "worktree": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "StartSessionResp": {
+        "additionalProperties": false,
+        "properties": {
+          "actual_cwd": {
+            "type": "string"
+          },
+          "decision_code": {
+            "description": "超出并发上限时生成的限时审批编号 D-x",
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "online": {
+            "description": "当 wait=true 且会话在超时前已上线时为 true",
+            "type": "boolean"
+          },
+          "session_key": {
+            "description": "新会话键（tool:session_id）",
+            "type": "string"
+          },
+          "status": {
+            "description": "started 已发起/已上线；pending_approval 超出设备并发上限已转限时审批",
+            "enum": [
+              "started",
+              "pending_approval"
+            ],
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "worktree_created": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "StatusChange": {
         "additionalProperties": false,
         "properties": {
@@ -20644,7 +21171,7 @@
         "additionalProperties": false,
         "properties": {
           "code": {
-            "description": "这条团队消息的编号（D-x）",
+            "description": "这条团队消息的编号（M-x）",
             "type": "string"
           },
           "delivered": {
@@ -21059,6 +21586,23 @@
           "names",
           "list"
         ],
+        "type": "object"
+      },
+      "ToolUserConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_enabled": {
+            "type": "boolean"
+          },
+          "manual_auth_state": {
+            "enum": [
+              "",
+              "logged_in",
+              "logged_out"
+            ],
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "Turn": {
@@ -25701,6 +26245,71 @@
       }
     },
     "/api/agent/plans": {
+      "get": {
+        "operationId": "agent-list-plans",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "session_key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "为真时列出所有项目，否则只列会话所在项目",
+            "explode": false,
+            "in": "query",
+            "name": "all",
+            "schema": {
+              "description": "为真时列出所有项目，否则只列会话所在项目",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "按状态过滤：draft / active / done / shelved（可重复或逗号分隔）",
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "description": "按状态过滤：draft / active / done / shelved（可重复或逗号分隔）",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlansOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "列出计划（默认当前会话所在项目，支持全部项目与按状态筛选，R-637）",
+        "tags": [
+          "agent"
+        ]
+      },
       "post": {
         "operationId": "agent-create-plan",
         "requestBody": {
@@ -26261,10 +26870,12 @@
             }
           },
           {
+            "description": "按状态过滤：draft / ready / in_progress / blocked / review / done / shelved（可重复或逗号分隔）",
             "explode": false,
             "in": "query",
             "name": "status",
             "schema": {
+              "description": "按状态过滤：draft / ready / in_progress / blocked / review / done / shelved（可重复或逗号分隔）",
               "items": {
                 "type": "string"
               },
@@ -27166,6 +27777,47 @@
         ]
       }
     },
+    "/api/agent/sessions/start": {
+      "post": {
+        "operationId": "agent-start-session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-start-sessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartSessionResp"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "跨设备后台开启新会话（CLI / 已授权项目的主调度与主助理，R-627）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/api/agent/sessions/{key}/link": {
       "post": {
         "operationId": "agent-link-session",
@@ -27444,7 +28096,7 @@
     },
     "/api/agent/team/broadcast": {
       "post": {
-        "description": "范围：本项目没结束的会话（不含桌面应用的后台任务会话、不含你自己），roles 按身份过滤（逗号分隔，none 表示没身份的会话）。一次广播拆成每个收件人一条团队消息（D 号），共用 broadcast_id。fyi = true 是「只告知」，任何会话都能发；不填是「要动手」，只有主调度、主助理能发，别的身份发会被拒绝并提示改用 fyi。失联 / 已标完成的会话跳过，在 recipients 里标 offline。送达状态：delivered 已送达、pending_wake 待送达（写明原因）、offline 无法送达。消息只做通知，超过 120 字照常发送并提示压缩。",
+        "description": "范围：本项目没结束的会话（不含桌面应用的后台任务会话、不含你自己），roles 按身份过滤（逗号分隔，none 表示没身份的会话）。一次广播拆成每个收件人一条团队消息（M 号），共用 broadcast_id。fyi = true 是「只告知」，任何会话都能发；不填是「要动手」，只有主调度、主助理能发，别的身份发会被拒绝并提示改用 fyi。失联 / 已标完成的会话跳过，在 recipients 里标 offline。送达状态：delivered 已送达、pending_wake 待送达（写明原因）、offline 无法送达。消息只做通知，超过 120 字照常发送并提示压缩。",
         "operationId": "agent-team-broadcast",
         "requestBody": {
           "content": {
@@ -27568,7 +28220,7 @@
     },
     "/api/agent/team/sent": {
       "get": {
-        "description": "默认列你最近发的 10 条（一次广播算一条，逐个收件人列状态）；ref 填 D-x 只看那一条（广播的任意一行都会带出整次广播）。只能查自己发的。送达状态只从记录推：delivered 已送达（带时间）、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达（对方已结束或失联）。",
+        "description": "默认列你最近发的 10 条（一次广播算一条，逐个收件人列状态）；ref 填 M-x（也认旧写法 D-x）只看那一条（广播的任意一行都会带出整次广播）。只能查自己发的。送达状态只从记录推：delivered 已送达（带时间）、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达（对方已结束或失联）。",
         "operationId": "agent-team-sent",
         "parameters": [
           {
@@ -27583,12 +28235,12 @@
             }
           },
           {
-            "description": "只看这一条（D-x）",
+            "description": "只看这一条（M-x，也认旧写法 D-x）",
             "explode": false,
             "in": "query",
             "name": "ref",
             "schema": {
-              "description": "只看这一条（D-x）",
+              "description": "只看这一条（M-x，也认旧写法 D-x）",
               "type": "string"
             }
           },
@@ -27708,7 +28360,7 @@
     },
     "/api/agent/team/tell": {
       "post": {
-        "description": "to 选收件身份：pm（主调度，默认）、aide（主助理）、reviewer（评审）、advisor（顾问）、dev（开发）；也可填会话名（R-416，ks team sessions 里「」中的名字，同项目没结束的会话里不重名）或会话键（tool:id），点名本项目任何没结束的会话，没有身份的也行（R-249）；轻接入的会话也能发、能回复。按身份发给本项目现在没结束的那个会话；评审、顾问、开发有多个时发给最近活跃的那个（不含你自己），也可用 to_session 点名某个会话（R-248）；没有在线顾问时报错退回给你；点名的会话已结束或失联时报错退回。返回的 recipients 是送达状态：delivered 已送达、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达；之后用 /api/agent/team/sent 查。没有主助理时退回给主调度，并注明原本要发给主助理；没有在线评审时报错；没有主调度时不送出、不报错，返回「本项目当前没有主调度，消息未送达」（delivered = false）。fyi = true 时是「只告知」（R-227）：不唤醒对方挂着的 ks wait，下次它因别的事被唤醒或用户发消息时一并带上；默认要对方动手，立刻唤醒。reply_to 填收到的团队消息编号（D-x）时是回复：送回发那条消息的会话；那条是子任务发的，就送到它所属的会话，并注明转给哪个子任务。消息只做通知（R-249）：放编号加一句话，超过 120 字照常送出、message 里提示把细节写进需求留言（/api/agent/requirements/{ref}/comments）。跨项目（R-379）：主调度、主助理填 project（项目名或项目 ID）发给其他项目的会话，to / to_session 按对方项目的身份（也可填 lite 轻接入）或会话键寻址；对方没有该身份的在线会话时报错，并列出那个项目可送达的会话键；消息记在对方项目名下，正文开头写明来源项目和发送者；回复送回发送方所在项目；/api/agent/team/sent 照常查送达。其他身份填 project 会被拒绝（403）。",
+        "description": "to 选收件身份：pm（主调度，默认）、aide（主助理）、reviewer（评审）、advisor（顾问）、dev（开发）；也可填会话名（R-416，ks team sessions 里「」中的名字，同项目没结束的会话里不重名）或会话键（tool:id），点名本项目任何没结束的会话，没有身份的也行（R-249）；轻接入的会话也能发、能回复。按身份发给本项目现在没结束的那个会话；评审、顾问、开发有多个时发给最近活跃的那个（不含你自己），也可用 to_session 点名某个会话（R-248）；没有在线顾问时报错退回给你；点名的会话已结束或失联时报错退回。返回的 recipients 是送达状态：delivered 已送达、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达；之后用 /api/agent/team/sent 查。没有主助理时退回给主调度，并注明原本要发给主助理；没有在线评审时报错；没有主调度时不送出、不报错，返回「本项目当前没有主调度，消息未送达」（delivered = false）。fyi = true 时是「只告知」（R-227）：不唤醒对方挂着的 ks wait，下次它因别的事被唤醒或用户发消息时一并带上；默认要对方动手，立刻唤醒。reply_to 填收到的团队消息编号（M-x，也认旧写法 D-x）时是回复：送回发那条消息的会话；那条是子任务发的，就送到它所属的会话，并注明转给哪个子任务。消息只做通知（R-249）：放编号加一句话，超过 120 字照常送出、message 里提示把细节写进需求留言（/api/agent/requirements/{ref}/comments）。跨项目（R-379）：主调度、主助理填 project（项目名或项目 ID）发给其他项目的会话，to / to_session 按对方项目的身份（也可填 lite 轻接入）或会话键寻址；对方没有该身份的在线会话时报错，并列出那个项目可送达的会话键；消息记在对方项目名下，正文开头写明来源项目和发送者；回复送回发送方所在项目；/api/agent/team/sent 照常查送达。其他身份填 project 会被拒绝（403）。",
         "operationId": "agent-tell-pm",
         "requestBody": {
           "content": {
@@ -29173,12 +29825,12 @@
         "operationId": "dismiss-comms-delivery",
         "parameters": [
           {
-            "description": "这一行消息的编号（D-x）",
+            "description": "这一行消息的编号（M-x，也认旧写法 D-x）",
             "in": "path",
             "name": "code",
             "required": true,
             "schema": {
-              "description": "这一行消息的编号（D-x）",
+              "description": "这一行消息的编号（M-x，也认旧写法 D-x）",
               "type": "string"
             }
           }
@@ -29217,12 +29869,12 @@
         "operationId": "get-comms-message",
         "parameters": [
           {
-            "description": "消息编号（如 D-12）或 ID",
+            "description": "消息编号（如 M-12，也认旧写法 D-12）或 ID",
             "in": "path",
             "name": "code",
             "required": true,
             "schema": {
-              "description": "消息编号（如 D-12）或 ID",
+              "description": "消息编号（如 M-12，也认旧写法 D-12）或 ID",
               "type": "string"
             }
           }
@@ -29962,6 +30614,47 @@
         ]
       }
     },
+    "/api/devices/{id}/probe-tools": {
+      "post": {
+        "operationId": "probe-device-tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Device"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "触发在线设备立即重新检测已装工具与登录状态（R-627）",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
     "/api/devices/{id}/revoke": {
       "post": {
         "operationId": "revoke-device",
@@ -30048,6 +30741,57 @@
           }
         },
         "summary": "配置单台设备的主地址与加速地址（R-554）",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/devices/{id}/tools": {
+      "put": {
+        "operationId": "update-device-tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceToolConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "配置单台设备的工具自动开启开关、手动登录标记与同时运行上限（R-627）",
         "tags": [
           "devices"
         ]
@@ -32871,6 +33615,153 @@
         ]
       }
     },
+    "/api/projects/{id}/paths": {
+      "delete": {
+        "operationId": "delete-project-path",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "device_id",
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "path",
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "删除项目在某设备上的本机目录映射（R-627）",
+        "tags": [
+          "projects"
+        ]
+      },
+      "get": {
+        "operationId": "list-project-paths",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List-project-pathsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "列出项目在各设备上的本机目录映射（R-627）",
+        "tags": [
+          "projects"
+        ]
+      },
+      "put": {
+        "operationId": "save-project-path",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Save-project-pathRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "新增、确认或设为默认的项目本机目录映射（R-627）",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/projects/{id}/pin": {
       "post": {
         "operationId": "pin-project",
@@ -32917,6 +33808,57 @@
           }
         },
         "summary": "置顶或取消置顶项目（R-510）",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{id}/probe-dir": {
+      "post": {
+        "operationId": "probe-project-dir",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Probe-project-dirRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProbeDirResp"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "在目标设备上只读检查项目目录并按 git 地址寻找候选目录（R-627）",
         "tags": [
           "projects"
         ]
@@ -34729,6 +35671,47 @@
             "description": "Error"
           }
         },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/start": {
+      "post": {
+        "operationId": "start-session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Start-sessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartSessionResp"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "网页新建并自动开启会话，支持指定设备、身份与初始任务（R-627）",
         "tags": [
           "sessions"
         ]

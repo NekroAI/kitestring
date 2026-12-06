@@ -61,6 +61,16 @@ func (c *deviceConn) supportsKillSession() bool {
 	return c.caps[protocol.CapKillSession]
 }
 
+// supportsAutoSession 判断该连接上的 daemon 是否支持工具检测、目录扫描与跨设备自动开新会话（R-627）。
+func (c *deviceConn) supportsAutoSession() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	if !c.helloSeen {
+		return false
+	}
+	return c.caps[protocol.CapAutoSession]
+}
+
 func (c *deviceConn) send(e protocol.Envelope) {
 	select {
 	case <-c.done:
@@ -219,6 +229,22 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 			h.agyQuota[c.dev.ID] = e.AgyQuota
 			h.mu.Unlock()
 			h.broker.publish("devices")
+		}
+	case protocol.MsgDeviceTools:
+		if len(e.DeviceTools) > 0 {
+			if err := h.store.SetDeviceToolsInfo(ctx, c.dev.ID, e.DeviceTools); err != nil {
+				h.log.Warn("更新设备工具快照失败", "device", c.dev.Name, "err", err)
+			}
+			h.notifyToolProbes(c.dev.ID, e.DeviceTools)
+			h.broker.publish("devices")
+		}
+	case protocol.MsgStartResult:
+		if e.StartResult != nil {
+			h.startDone(*e.StartResult)
+		}
+	case protocol.MsgProbeDirsResult:
+		if e.ProbeDirsResult != nil {
+			h.dirProbeDone(*e.ProbeDirsResult)
 		}
 	case protocol.MsgRoute:
 		if e.Route != nil {

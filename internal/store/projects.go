@@ -86,8 +86,12 @@ type Project struct {
 	// IdleOfflineMinutes：常驻会话（主调度 / 主助理 / 开发）连续空等累计超过多少分钟，就叫它写交接下线（R-272）；0 按默认 240 分钟
 	IdleOfflineMinutes int `json:"idle_offline_minutes"`
 	// WaitMaxMinutes：Claude Code 会话 ks wait 单次最长等多少分钟（R-272），不超过 55（Claude 的提示缓存 1 小时有效）；0 按默认 55
-	WaitMaxMinutes int       `json:"wait_max_minutes"`
-	CreatedAt      time.Time `json:"created_at"`
+	WaitMaxMinutes int `json:"wait_max_minutes"`
+	// DisableAutoStart：在本项目禁止自动开启会话（R-627 / D-11072 #3），只能单向收紧，默认关
+	DisableAutoStart bool `json:"disable_auto_start"`
+	// AllowDirectStart：允许本项目的主调度与主助理直接开启会话（R-627 / D-11072 #4），默认关
+	AllowDirectStart bool      `json:"allow_direct_start"`
+	CreatedAt        time.Time `json:"created_at"`
 	// NeedDevs / NeedReason / NeedAt：PM 请你开开发会话（R-87）；有足够开发上线后自动清除
 	NeedDevs   int        `json:"need_devs"`
 	NeedReason string     `json:"need_reason"`
@@ -218,6 +222,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 		       p.auto_dispatch, p.hidden, p.pinned, p.pinned_at, p.color, p.agent_release, p.commit_on_accept,
 		       p.model_policy, p.working_style, p.working_style_at, p.working_style_ref, p.dev_idle_enabled, p.dev_idle_minutes, p.stall_minutes,
 		       p.start_nudge_minutes, p.idle_offline_enabled, p.idle_offline_minutes, p.wait_max_minutes,
+		       p.disable_auto_start, p.allow_direct_start,
 		       p.created_at, p.need_devs, p.need_reason, p.need_at,
 		       p.brief, p.brief_by, p.brief_at, p.brief_headline, p.brief_look,
 		       COALESCE(m.last_msg, ''), COALESCE(s.last_sess, '')
@@ -243,7 +248,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var created, needAt, briefAt, briefLook, lastMsg, lastSess, wsAt, pinnedAt string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &p.DisableAutoStart, &p.AllowDirectStart, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = parseTS(created)
@@ -317,8 +322,8 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	var p Project
 	var created, needAt, briefAt, briefLook, wsAt, pinnedAt string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, pinned, pinned_at, color, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, pinned, pinned_at, color, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_minutes, stall_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, disable_auto_start, allow_direct_start, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &p.DisableAutoStart, &p.AllowDirectStart, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -394,7 +399,7 @@ func (s *Store) UpdateProject(ctx context.Context, p Project) error {
 	if p.Pinned {
 		pinnedAt = ts(time.Now())
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, pinned = ?, pinned_at = CASE WHEN ? = 1 AND pinned = 0 THEN ? WHEN ? = 0 THEN '' ELSE pinned_at END, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style_at = CASE WHEN working_style <> ? THEN ? ELSE working_style_at END, working_style_ref = CASE WHEN working_style <> ? THEN '' ELSE working_style_ref END, working_style = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.Pinned, p.Pinned, pinnedAt, p.Pinned, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, ts(time.Now()), p.WorkingStyle, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, pinned = ?, pinned_at = CASE WHEN ? = 1 AND pinned = 0 THEN ? WHEN ? = 0 THEN '' ELSE pinned_at END, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style_at = CASE WHEN working_style <> ? THEN ? ELSE working_style_at END, working_style_ref = CASE WHEN working_style <> ? THEN '' ELSE working_style_ref END, working_style = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ?, disable_auto_start = ?, allow_direct_start = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.Pinned, p.Pinned, pinnedAt, p.Pinned, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, ts(time.Now()), p.WorkingStyle, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.DisableAutoStart, p.AllowDirectStart, p.ID)
 	if err != nil {
 		return err
 	}
@@ -538,4 +543,135 @@ func optTS(v string) *time.Time {
 	}
 	t := parseTS(v)
 	return &t
+}
+
+// ProjectPath 描述项目在某台设备上的本地目录映射（R-627）。
+type ProjectPath struct {
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	Path       string `json:"path"`
+	ProjectID  string `json:"project_id"`
+	IsDefault  bool   `json:"is_default"`
+	Confirmed  bool   `json:"confirmed"`
+	IsWorktree bool   `json:"is_worktree"`
+}
+
+// ListProjectPaths 列出项目在各设备上的目录映射（过滤已删除设备，默认与已确认路径靠前，R-627）。
+func (s *Store) ListProjectPaths(ctx context.Context, projectID string) ([]ProjectPath, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT pp.device_id, d.name, pp.path, pp.project_id, pp.is_default, pp.confirmed
+		FROM project_paths pp
+		JOIN devices d ON d.id = pp.device_id
+		WHERE pp.project_id = ? AND d.deleted = 0
+		ORDER BY d.name, pp.is_default DESC, pp.confirmed DESC, pp.path`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ProjectPath{}
+	for rows.Next() {
+		var p ProjectPath
+		if err := rows.Scan(&p.DeviceID, &p.DeviceName, &p.Path, &p.ProjectID, &p.IsDefault, &p.Confirmed); err != nil {
+			return nil, err
+		}
+		p.IsWorktree = protocol.IsTempWorktreePath(p.Path)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SetProjectPath 新增或更新项目在指定设备上的本机目录映射（R-627）。
+// 当 isDefault 为真时，会取消该设备同项目其他路径的默认标记。
+func (s *Store) SetProjectPath(ctx context.Context, projectID, deviceID, dir string, isDefault, confirmed bool) error {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || !protocol.IsAbsPath(dir) {
+		return errors.New("请填写绝对路径")
+	}
+	return s.tx(ctx, func(t *sql.Tx) error {
+		if isDefault {
+			if _, err := t.ExecContext(ctx, `UPDATE project_paths SET is_default = 0 WHERE project_id = ? AND device_id = ?`, projectID, deviceID); err != nil {
+				return err
+			}
+		}
+		_, err := t.ExecContext(ctx, `
+			INSERT INTO project_paths(device_id, path, project_id, is_default, confirmed)
+			VALUES(?, ?, ?, ?, ?)
+			ON CONFLICT(device_id, path) DO UPDATE SET
+				project_id = excluded.project_id,
+				is_default = CASE WHEN excluded.is_default = 1 THEN 1 ELSE project_paths.is_default END,
+				confirmed = CASE WHEN excluded.confirmed = 1 THEN 1 ELSE project_paths.confirmed END`,
+			deviceID, dir, projectID, isDefault, confirmed)
+		return err
+	})
+}
+
+// DeleteProjectPath 删除项目在指定设备上的某条本机目录映射（R-627）。
+func (s *Store) DeleteProjectPath(ctx context.Context, projectID, deviceID, dir string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM project_paths WHERE project_id = ? AND device_id = ? AND path = ?`, projectID, deviceID, strings.TrimSpace(dir))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// BestProjectPath 返回项目在目标设备上的首选主目录（R-627）：
+// 优先 is_default > confirmed > 非临时 worktree 路径；返回路径列表（按优先级排序）供校验是否存在。
+func (s *Store) BestProjectPath(ctx context.Context, projectID, deviceID string) ([]ProjectPath, error) {
+	all, err := s.ListProjectPaths(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var devPaths []ProjectPath
+	for _, p := range all {
+		if p.DeviceID == deviceID {
+			devPaths = append(devPaths, p)
+		}
+	}
+	sort.SliceStable(devPaths, func(i, j int) bool {
+		a, b := devPaths[i], devPaths[j]
+		if a.IsDefault != b.IsDefault {
+			return a.IsDefault
+		}
+		if a.IsWorktree != b.IsWorktree {
+			return !a.IsWorktree
+		}
+		if a.Confirmed != b.Confirmed {
+			return a.Confirmed
+		}
+		return len(a.Path) < len(b.Path)
+	})
+	return devPaths, nil
+}
+
+// ListDeviceProjectRoots 返回该设备上所有已知项目的父目录列表（用于跨设备扫描新项目候选目录，R-627）。
+func (s *Store) ListDeviceProjectRoots(ctx context.Context, deviceID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT path FROM project_paths WHERE device_id = ?`, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	var roots []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		if protocol.IsTempWorktreePath(p) {
+			continue
+		}
+		parent := protocol.PathDir(p)
+		if parent == "" {
+			continue
+		}
+		key := strings.ToLower(parent)
+		if !seen[key] {
+			seen[key] = true
+			roots = append(roots, parent)
+		}
+	}
+	return roots, rows.Err()
 }

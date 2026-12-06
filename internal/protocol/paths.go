@@ -16,3 +16,34 @@ func PathBase(p string) string {
 	}
 	return p
 }
+
+// PathDir 取设备上一个路径的父目录，跨平台同时认 / 与 \。
+func PathDir(p string) string {
+	p = strings.TrimRight(p, `/\`)
+	if i := strings.LastIndexAny(p, `/\`); i > 0 {
+		return p[:i]
+	}
+	return ""
+}
+
+// IsTempWorktreePath 判断路径是否为工具或纸鸢自动建的临时工作目录（R-627），
+// 解析项目主目录时优先跳过这类临时目录。
+func IsTempWorktreePath(p string) bool {
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/"))
+	if norm == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"/.claude/worktrees/",
+		"/.codex/worktrees/",
+		"/.gemini/worktrees/",
+		"/.ks-worktrees/",
+		"/kitestring/worktrees/",
+		"/worktrees/",
+	} {
+		if strings.Contains(norm, marker) {
+			return true
+		}
+	}
+	return false
+}

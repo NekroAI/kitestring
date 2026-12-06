@@ -678,7 +678,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** 列出计划（默认当前会话所在项目，支持全部项目与按状态筛选，R-637） */
+        get: operations["agent-list-plans"];
         put?: never;
         /** Agent 把大目标拆成计划，等用户批准后开始处理 */
         post: operations["agent-create-plan"];
@@ -1169,6 +1170,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/sessions/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 跨设备后台开启新会话（CLI / 已授权项目的主调度与主助理，R-627） */
+        post: operations["agent-start-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/sessions/{key}/link": {
         parameters: {
             query?: never;
@@ -1264,7 +1282,7 @@ export interface paths {
         put?: never;
         /**
          * 项目内广播（R-249）：发给本项目没结束的会话，可按身份过滤，逐个收件人返回送达状态
-         * @description 范围：本项目没结束的会话（不含桌面应用的后台任务会话、不含你自己），roles 按身份过滤（逗号分隔，none 表示没身份的会话）。一次广播拆成每个收件人一条团队消息（D 号），共用 broadcast_id。fyi = true 是「只告知」，任何会话都能发；不填是「要动手」，只有主调度、主助理能发，别的身份发会被拒绝并提示改用 fyi。失联 / 已标完成的会话跳过，在 recipients 里标 offline。送达状态：delivered 已送达、pending_wake 待送达（写明原因）、offline 无法送达。消息只做通知，超过 120 字照常发送并提示压缩。
+         * @description 范围：本项目没结束的会话（不含桌面应用的后台任务会话、不含你自己），roles 按身份过滤（逗号分隔，none 表示没身份的会话）。一次广播拆成每个收件人一条团队消息（M 号），共用 broadcast_id。fyi = true 是「只告知」，任何会话都能发；不填是「要动手」，只有主调度、主助理能发，别的身份发会被拒绝并提示改用 fyi。失联 / 已标完成的会话跳过，在 recipients 里标 offline。送达状态：delivered 已送达、pending_wake 待送达（写明原因）、offline 无法送达。消息只做通知，超过 120 字照常发送并提示压缩。
          */
         post: operations["agent-team-broadcast"];
         delete?: never;
@@ -1316,7 +1334,7 @@ export interface paths {
         };
         /**
          * 查自己最近发的团队消息现在的送达状态（R-249，ks team sent / team_sent）
-         * @description 默认列你最近发的 10 条（一次广播算一条，逐个收件人列状态）；ref 填 D-x 只看那一条（广播的任意一行都会带出整次广播）。只能查自己发的。送达状态只从记录推：delivered 已送达（带时间）、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达（对方已结束或失联）。
+         * @description 默认列你最近发的 10 条（一次广播算一条，逐个收件人列状态）；ref 填 M-x（也认旧写法 D-x）只看那一条（广播的任意一行都会带出整次广播）。只能查自己发的。送达状态只从记录推：delivered 已送达（带时间）、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达（对方已结束或失联）。
          */
         get: operations["agent-team-sent"];
         put?: never;
@@ -1358,7 +1376,7 @@ export interface paths {
         put?: never;
         /**
          * 给本项目按身份发团队消息，或回复收到的团队消息（只送给 Agent，不进用户收件箱，R-135 / R-191）
-         * @description to 选收件身份：pm（主调度，默认）、aide（主助理）、reviewer（评审）、advisor（顾问）、dev（开发）；也可填会话名（R-416，ks team sessions 里「」中的名字，同项目没结束的会话里不重名）或会话键（tool:id），点名本项目任何没结束的会话，没有身份的也行（R-249）；轻接入的会话也能发、能回复。按身份发给本项目现在没结束的那个会话；评审、顾问、开发有多个时发给最近活跃的那个（不含你自己），也可用 to_session 点名某个会话（R-248）；没有在线顾问时报错退回给你；点名的会话已结束或失联时报错退回。返回的 recipients 是送达状态：delivered 已送达、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达；之后用 /api/agent/team/sent 查。没有主助理时退回给主调度，并注明原本要发给主助理；没有在线评审时报错；没有主调度时不送出、不报错，返回「本项目当前没有主调度，消息未送达」（delivered = false）。fyi = true 时是「只告知」（R-227）：不唤醒对方挂着的 ks wait，下次它因别的事被唤醒或用户发消息时一并带上；默认要对方动手，立刻唤醒。reply_to 填收到的团队消息编号（D-x）时是回复：送回发那条消息的会话；那条是子任务发的，就送到它所属的会话，并注明转给哪个子任务。消息只做通知（R-249）：放编号加一句话，超过 120 字照常送出、message 里提示把细节写进需求留言（/api/agent/requirements/{ref}/comments）。跨项目（R-379）：主调度、主助理填 project（项目名或项目 ID）发给其他项目的会话，to / to_session 按对方项目的身份（也可填 lite 轻接入）或会话键寻址；对方没有该身份的在线会话时报错，并列出那个项目可送达的会话键；消息记在对方项目名下，正文开头写明来源项目和发送者；回复送回发送方所在项目；/api/agent/team/sent 照常查送达。其他身份填 project 会被拒绝（403）。
+         * @description to 选收件身份：pm（主调度，默认）、aide（主助理）、reviewer（评审）、advisor（顾问）、dev（开发）；也可填会话名（R-416，ks team sessions 里「」中的名字，同项目没结束的会话里不重名）或会话键（tool:id），点名本项目任何没结束的会话，没有身份的也行（R-249）；轻接入的会话也能发、能回复。按身份发给本项目现在没结束的那个会话；评审、顾问、开发有多个时发给最近活跃的那个（不含你自己），也可用 to_session 点名某个会话（R-248）；没有在线顾问时报错退回给你；点名的会话已结束或失联时报错退回。返回的 recipients 是送达状态：delivered 已送达、pending_wake 待送达（写明原因，如 Codex 要等用户下次发消息）、offline 无法送达；之后用 /api/agent/team/sent 查。没有主助理时退回给主调度，并注明原本要发给主助理；没有在线评审时报错；没有主调度时不送出、不报错，返回「本项目当前没有主调度，消息未送达」（delivered = false）。fyi = true 时是「只告知」（R-227）：不唤醒对方挂着的 ks wait，下次它因别的事被唤醒或用户发消息时一并带上；默认要对方动手，立刻唤醒。reply_to 填收到的团队消息编号（M-x，也认旧写法 D-x）时是回复：送回发那条消息的会话；那条是子任务发的，就送到它所属的会话，并注明转给哪个子任务。消息只做通知（R-249）：放编号加一句话，超过 120 字照常送出、message 里提示把细节写进需求留言（/api/agent/requirements/{ref}/comments）。跨项目（R-379）：主调度、主助理填 project（项目名或项目 ID）发给其他项目的会话，to / to_session 按对方项目的身份（也可填 lite 轻接入）或会话键寻址；对方没有该身份的在线会话时报错，并列出那个项目可送达的会话键；消息记在对方项目名下，正文开头写明来源项目和发送者；回复送回发送方所在项目；/api/agent/team/sent 照常查送达。其他身份填 project 会被拒绝（403）。
          */
         post: operations["agent-tell-pm"];
         delete?: never;
@@ -2036,6 +2054,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/devices/{id}/probe-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 触发在线设备立即重新检测已装工具与登录状态（R-627） */
+        post: operations["probe-device-tools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/devices/{id}/revoke": {
         parameters: {
             query?: never;
@@ -2062,6 +2097,23 @@ export interface paths {
         get?: never;
         /** 配置单台设备的主地址与加速地址（R-554） */
         put: operations["update-device-route"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 配置单台设备的工具自动开启开关、手动登录标记与同时运行上限（R-627） */
+        put: operations["update-device-tools"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2873,6 +2925,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出项目在各设备上的本机目录映射（R-627） */
+        get: operations["list-project-paths"];
+        /** 新增、确认或设为默认的项目本机目录映射（R-627） */
+        put: operations["save-project-path"];
+        post?: never;
+        /** 删除项目在某设备上的本机目录映射（R-627） */
+        delete: operations["delete-project-path"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/pin": {
         parameters: {
             query?: never;
@@ -2884,6 +2955,23 @@ export interface paths {
         put?: never;
         /** 置顶或取消置顶项目（R-510） */
         post: operations["pin-project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/probe-dir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在目标设备上只读检查项目目录并按 git 地址寻找候选目录（R-627） */
+        post: operations["probe-project-dir"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3444,6 +3532,23 @@ export interface paths {
         get: operations["list-sessions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 网页新建并自动开启会话，支持指定设备、身份与初始任务（R-627） */
+        post: operations["start-session"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4665,6 +4770,8 @@ export interface components {
              * @description 推荐开几个 Dev 会话
              */
             count: number;
+            /** @description 目标设备 ID 或名称；留空默认取主调度所在设备（R-627） */
+            device?: string;
             /** @description 预计用多久，例如「两小时」 */
             duration?: string;
             /**
@@ -4672,10 +4779,22 @@ export interface components {
              * @description 批准时限（分钟）；不填用设置里的（默认 30）
              */
             minutes?: number;
+            /** @description 建议模型（R-627） */
+            model?: string;
             /** @description 为什么要开：为什么要并行、为什么一次性子任务不合适 */
             reason: string;
+            /**
+             * @description 身份：默认 dev，也支持 reviewer（R-627）
+             * @enum {string}
+             */
+            role?: "" | "dev" | "reviewer";
             /** @description 调用者（必须是本项目的 PM） */
             session_key: string;
+            /**
+             * @description 工具：默认 agy（R-627）
+             * @enum {string}
+             */
+            tool?: "" | "agy" | "codex" | "claude";
             /** @description 开了做什么：哪些需求（写编号） */
             work?: string;
         };
@@ -4822,6 +4941,25 @@ export interface components {
             role: string;
             session_key: string;
         };
+        "Agent-start-sessionRequest": {
+            cwd?: string;
+            /** @description 目标设备 ID 或名称；留空时只选本项目主调度所在设备 */
+            device?: string;
+            handoff_code?: string;
+            mode?: string;
+            model?: string;
+            /** @description 项目 ID、名称或 git remote */
+            project?: string;
+            role?: string;
+            /** @description 调用方会话键（AI 会话调用时必传，用于鉴权） */
+            session_key?: string;
+            task?: string;
+            /** Format: int64 */
+            timeout_sec?: number;
+            tool?: string;
+            wait?: boolean;
+            worktree?: boolean;
+        };
         "Agent-submit-stageRequest": {
             /** @description 表达块（R-97），同证据；不合法的块丢掉并在 block_warnings 里说明 */
             blocks?: unknown[] | null;
@@ -4851,7 +4989,7 @@ export interface components {
             fyi?: boolean;
             /** @description 发给其他项目的会话（R-379）：项目名或项目 ID；只有主调度、主助理能填，to / to_session 按对方项目的身份或会话键寻址。回复时不填 */
             project?: string;
-            /** @description 回复收到的团队消息：填它的编号（D-x） */
+            /** @description 回复收到的团队消息：填它的编号（M-x，也认旧写法 D-x） */
             reply_to?: string;
             /** @description 相关需求编号（如 R-12），可省略 */
             requirement?: string;
@@ -6236,7 +6374,7 @@ export interface components {
         BroadcastOutBody: {
             /** @description 这次广播的 ID：拆给每个收件人的各行共用 */
             broadcast_id?: string;
-            /** @description 拆出的各行消息编号（D-x） */
+            /** @description 拆出的各行消息编号（M-x） */
             codes: string[] | null;
             message: string;
             /** @description 逐个收件人的送达状态，含跳过的离线会话 */
@@ -6401,7 +6539,7 @@ export interface components {
         };
         CommsMsg: {
             broadcast: boolean;
-            /** @description 消息编号（D-x）；广播是第一行的编号 */
+            /** @description 消息编号（M-x）；广播是第一行的编号 */
             code: string;
             /** @description 广播拆出的各行编号 */
             codes: string[] | null;
@@ -6417,7 +6555,7 @@ export interface components {
             project_name?: string;
             /** @description 收件人与各自的送达状态 */
             recipients: components["schemas"]["Delivery"][] | null;
-            /** @description 回复的是哪条（D-x） */
+            /** @description 回复的是哪条（M-x） */
             reply_to?: string;
             requirement?: string;
             requirement_title?: string;
@@ -6844,7 +6982,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope" | "session_start";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -6855,6 +6993,8 @@ export interface components {
             session_key?: string;
             session_state?: string;
             short_title: string;
+            /** @description 推荐开会话或超限并发审批的结构化启动参数（R-627） */
+            start_meta?: components["schemas"]["StartSessionMeta"];
             status: string;
             summary?: string[] | null;
             timed_out?: boolean;
@@ -6978,7 +7118,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope" | "session_start";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -6989,6 +7129,8 @@ export interface components {
             session_key?: string;
             session_state?: string;
             short_title: string;
+            /** @description 推荐开会话或超限并发审批的结构化启动参数（R-627） */
+            start_meta?: components["schemas"]["StartSessionMeta"];
             status: string;
             summary?: string[] | null;
             timed_out?: boolean;
@@ -7012,7 +7154,7 @@ export interface components {
             ref: string;
         };
         Delivery: {
-            /** @description 这一行消息的编号（D-x）；广播跳过的离线会话没有 */
+            /** @description 这一行消息的编号（M-x）；广播跳过的离线会话没有 */
             code?: string;
             /** Format: date-time */
             delivered_at?: string;
@@ -7042,6 +7184,11 @@ export interface components {
         Device: {
             /** @description 设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略 */
             accel?: components["schemas"]["DeviceAccel"];
+            /**
+             * Format: int64
+             * @description 当前在该设备上由纸鸢开启且未结束的活跃会话数（R-627，Hub 动态填充）
+             */
+            active_auto_sessions: number;
             /** @description 设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略 */
             agy_quota?: components["schemas"]["AgyQuota"];
             /** Format: date-time */
@@ -7058,8 +7205,14 @@ export interface components {
             route_config?: components["schemas"]["DeviceRouteConfig"];
             /** @description 设备上报的主地址当前值与未切换原因（R-554） */
             route_status?: components["schemas"]["DeviceRouteStatus"];
+            /** @description 设备版本是否支持工具检测与跨设备自动开会话（R-627） */
+            supports_auto_session: boolean;
             /** @description 设备版本是否支持单设备线路设置（R-554） */
             supports_route: boolean;
+            /** @description 单设备的工具自动开启开关、手动登录标记与同时运行上限（R-627） */
+            tool_config?: components["schemas"]["DeviceToolConfig"];
+            /** @description 设备最近一次上报的 CLI 工具安装与登录态快照（R-627） */
+            tools?: components["schemas"]["DeviceToolInfo"][] | null;
             version: string;
         };
         DeviceAccel: {
@@ -7083,6 +7236,27 @@ export interface components {
             hub_url?: string;
             main_error?: string;
             target_main_url?: string;
+        };
+        DeviceToolConfig: {
+            /** Format: int64 */
+            max_concurrent?: number;
+            tools?: {
+                [key: string]: components["schemas"]["ToolUserConfig"];
+            };
+        };
+        DeviceToolInfo: {
+            auth_note?: string;
+            /** @enum {string} */
+            auth_source: "auto" | "manual";
+            /** @enum {string} */
+            auth_state: "logged_in" | "logged_out" | "unknown";
+            /** Format: date-time */
+            checked_at: string;
+            installed: boolean;
+            min_version_ok: boolean;
+            /** @enum {string} */
+            tool: "agy" | "codex" | "claude";
+            version?: string;
         };
         DevicesOutBody: {
             devices: components["schemas"]["Device"][] | null;
@@ -8616,6 +8790,10 @@ export interface components {
             ref: string;
             /** @description 批准类的多点决策：拒绝（此时不要求逐点选择） */
             reject?: boolean;
+            /** @description 推荐开会话或超限审批批准时，可选覆盖的目标设备 ID 或名称（R-627） */
+            start_device?: string;
+            /** @description 推荐开会话或超限审批批准时，可选覆盖的工具（agy / codex / claude，R-627） */
+            start_tool?: string;
             /**
              * @description 批准类决策：用户点的是批准还是拒绝（R-239），存成字段，放行检查和界面只读它
              * @enum {string}
@@ -8939,6 +9117,9 @@ export interface components {
         };
         "List-passkeysResponse": {
             passkeys: components["schemas"]["Passkey"][] | null;
+        };
+        "List-project-pathsResponse": {
+            paths: components["schemas"]["ProjectPath"][] | null;
         };
         LoginOutBody: {
             ok: boolean;
@@ -9357,6 +9538,24 @@ export interface components {
             source: string;
             synced_at?: string;
         };
+        "Probe-project-dirRequest": {
+            device_id: string;
+        };
+        ProbeDirCandidate: {
+            path: string;
+            remote?: string;
+            worktree?: boolean;
+        };
+        ProbeDirResp: {
+            candidates: components["schemas"]["ProbeDirCandidate"][] | null;
+            clone_cmd?: string;
+            device_id: string;
+            device_name: string;
+            device_online: boolean;
+            is_confirmed: boolean;
+            known_paths: components["schemas"]["ProjectPath"][] | null;
+            matched_path?: string;
+        };
         ProcIgnore: {
             /** Format: date-time */
             at: string;
@@ -9406,6 +9605,7 @@ export interface components {
         };
         Project: {
             agent_release: boolean;
+            allow_direct_start: boolean;
             auto_dispatch: boolean;
             brief: string;
             /** Format: date-time */
@@ -9420,6 +9620,7 @@ export interface components {
             dev_idle_enabled: boolean;
             /** Format: int64 */
             dev_idle_minutes: number;
+            disable_auto_start: boolean;
             doc_root: string;
             hidden: boolean;
             id: string;
@@ -9461,6 +9662,8 @@ export interface components {
         };
         ProjectInBody: {
             agent_release?: boolean;
+            /** @description 允许主调度与主助理直接开启会话（默认关，R-627） */
+            allow_direct_start?: boolean;
             auto_dispatch?: boolean;
             commit_on_accept?: boolean;
             /** @description 是否启用开发待命超时提醒（默认开启；关闭时不标待命超时也不发提醒，保留原自定义分钟数） */
@@ -9470,6 +9673,8 @@ export interface components {
              * @description 开发会话待命超时的分钟数（5～720，默认 30）
              */
             dev_idle_minutes?: number;
+            /** @description 在本项目禁止自动开启会话（单向收紧，R-627） */
+            disable_auto_start?: boolean;
             doc_root: string;
             hidden?: boolean;
             /** @description 是否启用空等下线（默认开启；关闭时不累计空等也不自动下线，保留原自定义分钟数） */
@@ -9504,6 +9709,15 @@ export interface components {
             /** @description 项目工作方式（仅用户可编辑，上限 1500 字）；不传表示不修改 */
             working_style?: string;
             workspace_id?: string;
+        };
+        ProjectPath: {
+            confirmed: boolean;
+            device_id: string;
+            device_name: string;
+            is_default: boolean;
+            is_worktree: boolean;
+            path: string;
+            project_id: string;
         };
         ProjectsOutBody: {
             projects: components["schemas"]["Project"][] | null;
@@ -10354,6 +10568,13 @@ export interface components {
             /** @description 子任务类型（Explore 等）或后台命令的类别（build / deploy / service / poll / other） */
             type?: string;
         };
+        "Save-project-pathRequest": {
+            device_id: string;
+            is_default?: boolean;
+            /** @description 编辑已有路径时填原路径，保存成功后删除旧记录 */
+            old_path?: string;
+            path: string;
+        };
         ScopePendingProject: {
             /**
              * Format: int64
@@ -10738,6 +10959,7 @@ export interface components {
         };
         Session: {
             activity: number[] | null;
+            auto_started?: boolean;
             background: boolean;
             branch: string;
             client: string;
@@ -11571,6 +11793,64 @@ export interface components {
              */
             scope: "none" | "low" | "medium";
         };
+        "Start-sessionRequest": {
+            cwd?: string;
+            /** @description 目标设备 ID 或名称；留空时只选本项目主调度所在设备 */
+            device?: string;
+            handoff_code?: string;
+            /** @enum {string} */
+            mode?: "" | "auto" | "accept_edits" | "plan" | "default";
+            model?: string;
+            project_id?: string;
+            role?: string;
+            task?: string;
+            /** Format: int64 */
+            timeout_sec?: number;
+            /** @enum {string} */
+            tool?: "agy" | "codex" | "claude";
+            wait?: boolean;
+            worktree?: boolean;
+        };
+        StartSessionMeta: {
+            /** Format: int64 */
+            active_now?: number;
+            /** Format: int64 */
+            count?: number;
+            cwd?: string;
+            device_id?: string;
+            device_name?: string;
+            duration?: string;
+            handoff_code?: string;
+            /** Format: int64 */
+            max_limit?: number;
+            mode?: string;
+            model?: string;
+            reason?: string;
+            role?: string;
+            task?: string;
+            tool?: string;
+            work?: string;
+            worktree?: boolean;
+        };
+        StartSessionResp: {
+            actual_cwd?: string;
+            /** @description 超出并发上限时生成的限时审批编号 D-x */
+            decision_code?: string;
+            device_id?: string;
+            device_name?: string;
+            message?: string;
+            /** @description 当 wait=true 且会话在超时前已上线时为 true */
+            online?: boolean;
+            /** @description 新会话键（tool:session_id） */
+            session_key?: string;
+            /**
+             * @description started 已发起/已上线；pending_approval 超出设备并发上限已转限时审批
+             * @enum {string}
+             */
+            status: "started" | "pending_approval";
+            tool?: string;
+            worktree_created?: boolean;
+        };
         StatusChange: {
             /**
              * @description 操作者：你 / Agent 会话 / 系统
@@ -11713,7 +11993,7 @@ export interface components {
             project_name: string;
         };
         TellOutBody: {
-            /** @description 这条团队消息的编号（D-x） */
+            /** @description 这条团队消息的编号（M-x） */
             code?: string;
             delivered: boolean;
             message: string;
@@ -11838,6 +12118,11 @@ export interface components {
              * @description 其中子任务调用的次数
              */
             sub: number;
+        };
+        ToolUserConfig: {
+            auto_enabled?: boolean;
+            /** @enum {string} */
+            manual_auth_state?: "" | "logged_in" | "logged_out";
         };
         Turn: {
             /** @description 这一轮结束后、下一轮开始前发生的动作（多半是子任务） */
@@ -14050,6 +14335,41 @@ export interface operations {
             };
         };
     };
+    "agent-list-plans": {
+        parameters: {
+            query?: {
+                session_key?: string;
+                /** @description 为真时列出所有项目，否则只列会话所在项目 */
+                all?: boolean;
+                /** @description 按状态过滤：draft / active / done / shelved（可重复或逗号分隔） */
+                status?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlansOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "agent-create-plan": {
         parameters: {
             query?: never;
@@ -14455,6 +14775,7 @@ export interface operations {
                 session_key?: string;
                 /** @description 为真时列出所有项目，否则只列会话所在项目 */
                 all?: boolean;
+                /** @description 按状态过滤：draft / ready / in_progress / blocked / review / done / shelved（可重复或逗号分隔） */
                 status?: string[] | null;
             };
             header?: never;
@@ -15120,6 +15441,39 @@ export interface operations {
             };
         };
     };
+    "agent-start-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-start-sessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartSessionResp"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "agent-link-session": {
         parameters: {
             query?: never;
@@ -15398,7 +15752,7 @@ export interface operations {
             query: {
                 /** @description 调用者（发送方） */
                 session_key: string;
-                /** @description 只看这一条（D-x） */
+                /** @description 只看这一条（M-x，也认旧写法 D-x） */
                 ref?: string;
                 /** @description 最多列几条（一次广播算一条），默认 10、最多 50 */
                 limit?: number;
@@ -16444,7 +16798,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 这一行消息的编号（D-x） */
+                /** @description 这一行消息的编号（M-x，也认旧写法 D-x） */
                 code: string;
             };
             cookie?: never;
@@ -16476,7 +16830,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description 消息编号（如 D-12）或 ID */
+                /** @description 消息编号（如 M-12，也认旧写法 D-12）或 ID */
                 code: string;
             };
             cookie?: never;
@@ -16972,6 +17326,37 @@ export interface operations {
             };
         };
     };
+    "probe-device-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "revoke-device": {
         parameters: {
             query?: never;
@@ -17015,6 +17400,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Update-device-routeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-device-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceToolConfig"];
             };
         };
         responses: {
@@ -18953,6 +19373,106 @@ export interface operations {
             };
         };
     };
+    "list-project-paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["List-project-pathsResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "save-project-path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Save-project-pathRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-project-path": {
+        parameters: {
+            query?: {
+                device_id?: string;
+                path?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "pin-project": {
         parameters: {
             query?: never;
@@ -18975,6 +19495,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "probe-project-dir": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Probe-project-dirRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeDirResp"];
                 };
             };
             /** @description Error */
@@ -20239,6 +20794,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionsOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "start-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Start-sessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartSessionResp"];
                 };
             };
             /** @description Error */

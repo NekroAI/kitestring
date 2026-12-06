@@ -313,8 +313,13 @@ type Hub struct {
 	kills       map[string]chan protocol.KillResult // 远程结束会话请求（R-592）→ 等 daemon 回结果
 	killTimers  map[string]*time.Timer              // 写完交接后等待本轮 Stop 的兜底结束定时器（R-592）
 	gits        map[string]chan protocol.GitResult  // 合入 / 部署查询（R-245）→ 等 daemon 回结果
-	wakes       map[string]chan protocol.WakeResult // 唤醒空闲会话请求（R-470）→ 等 daemon 回结果
-	agyQuota    map[string]*protocol.AgyQuota       // 设备 ID → 最近上报的 Antigravity 剩余额度（R-626，只在内存）
+	wakes          map[string]chan protocol.WakeResult         // 唤醒空闲会话请求（R-470）→ 等 daemon 回结果
+	starts         map[string]chan protocol.StartSessionResult // 跨设备开新会话请求（R-627）→ 等 daemon 回结果
+	dirProbes      map[string]chan protocol.ProbeDirsResult    // 跨设备目录扫描请求（R-627）→ 等 daemon 回结果
+	toolProbes     map[string][]chan []protocol.DeviceToolInfo // 触发工具重新探测的等待通道（R-627）
+	onlineWaiters  map[string][]chan store.Session             // 等待新会话上线的通道（R-627 --wait）
+	inflightStarts map[string]int                              // 每台设备正在下发中的开会话计数（R-627 并发防穿透）
+	agyQuota       map[string]*protocol.AgyQuota               // 设备 ID → 最近上报的 Antigravity 剩余额度（R-626，只在内存）
 	deploy      string                              // 正在运行的 ks 的构建提交（version.Commit；测试可改）
 	lanes       *laneState                          // 泳道时间线（R-205）
 	watchMerges map[string]*watchMerge              // 需求|会话 → 60 秒内可并入的只告知订阅提醒（R-249 P4，只在内存里）
@@ -351,8 +356,13 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		kills:       map[string]chan protocol.KillResult{},
 		killTimers:  map[string]*time.Timer{},
 		gits:        map[string]chan protocol.GitResult{},
-		wakes:       map[string]chan protocol.WakeResult{},
-		agyQuota:    map[string]*protocol.AgyQuota{},
+		wakes:          map[string]chan protocol.WakeResult{},
+		starts:         map[string]chan protocol.StartSessionResult{},
+		dirProbes:      map[string]chan protocol.ProbeDirsResult{},
+		toolProbes:     map[string][]chan []protocol.DeviceToolInfo{},
+		onlineWaiters:  map[string][]chan store.Session{},
+		inflightStarts: map[string]int{},
+		agyQuota:       map[string]*protocol.AgyQuota{},
 		deploy:      version.Commit,
 		lanes:       newLaneState(),
 		watchMerges: map[string]*watchMerge{},
@@ -750,6 +760,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 			return err
 		}
 	}
+	h.notifySessionOnline(ctx, key)
 	prevState := ""
 	if prev != nil {
 		prevState = prev.State

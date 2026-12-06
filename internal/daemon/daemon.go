@@ -107,6 +107,12 @@ type Daemon struct {
 	fetchAgyQuota  func(ctx context.Context) (*protocol.AgyQuota, error)                // 测试注入：读取 Antigravity 额度（R-626）
 	wakeFlights    map[string]*wakeFlight                                                // 会话键 → 进行中/运行中的唤醒并发去重（R-470）
 	wakeWaiters    map[string][]chan struct{}                                            // 会话键 → 等待真实新轮次 hook 信号的通道（R-470）
+	probeToolsFn   func(ctx context.Context) ([]protocol.DeviceToolInfo, *protocol.AgyQuota) // 测试注入：工具探测（R-627）
+	startSessionFn func(ctx context.Context, q protocol.StartSessionReq) protocol.StartSessionResult // 测试注入：跨设备开会话（R-627）
+	probeDirsFn    func(q protocol.ProbeDirsReq) protocol.ProbeDirsResult                // 测试注入：跨设备目录扫描（R-627）
+	lastToolsProbe time.Time                                                             // 最近一次工具探测时间（10s 节流，R-627）
+	lastToolsSnap  []protocol.DeviceToolInfo                                             // 最近一次工具探测结果缓存（R-627）
+	writeDirs      map[string]string                                                     // 规范化写代码目录 → 占用的会话键（R-627）
 }
 
 type toolUse struct {
@@ -280,7 +286,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}
@@ -293,6 +299,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	d.shells.reset()
 	go d.watchAccel(cctx)
 	go d.watchAgyQuota(cctx)
+	go d.watchDeviceTools(cctx)
 
 	readErr := make(chan error, 1)
 	acked := make(chan struct{}, 1)
@@ -406,6 +413,24 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 				res := d.handleWakeSession(q)
 				d.sendDirect(protocol.Envelope{Type: protocol.MsgWakeResult, WakeResult: &res})
 			}(*e.WakeSession)
+		}
+	case protocol.MsgProbeTools:
+		if e.ProbeTools != nil {
+			go d.handleProbeTools(*e.ProbeTools)
+		}
+	case protocol.MsgStartSession:
+		if e.StartSession != nil {
+			go func(q protocol.StartSessionReq) {
+				res := d.handleStartSession(q)
+				d.sendDirect(protocol.Envelope{Type: protocol.MsgStartResult, StartResult: &res})
+			}(*e.StartSession)
+		}
+	case protocol.MsgProbeDirs:
+		if e.ProbeDirs != nil {
+			go func(q protocol.ProbeDirsReq) {
+				res := d.handleProbeDirs(q)
+				d.sendDirect(protocol.Envelope{Type: protocol.MsgProbeDirsResult, ProbeDirsResult: &res})
+			}(*e.ProbeDirs)
 		}
 	case protocol.MsgRoles:
 		d.mu.Lock()

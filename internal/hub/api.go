@@ -106,6 +106,8 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerDiscussWeb(webAPI) // 访客讨论（R-556）
 	h.registerDiscussAgent(agentAPI)
 	h.registerDiscussGuest(guestAPI)
+	h.registerAutoSessionWeb(webAPI)     // 设备工具配置、目录映射与跨设备开新会话（R-627，绝不挂 guestAPI）
+	h.registerAutoSessionAgent(agentAPI) // CLI / 主调度 / 主助理开新会话（R-627）
 
 	root := http.NewServeMux()
 	root.Handle("/api/auth/", publicMux)
@@ -203,6 +205,8 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerReviewerWeb(api)
 	h.registerPlans(api)
 	h.registerNeedWeb(api)
+	h.registerAutoSessionWeb(api)
+	h.registerAutoSessionAgent(api)
 	h.registerRolePromptsWeb(api)
 	h.registerAgent(api)
 	h.registerAgentEdit(api)
@@ -490,6 +494,10 @@ type projectIn struct {
 		IdleOfflineMinutes *int `json:"idle_offline_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空等下线时长项目级覆盖（分钟，60～1440；0 表示清空覆盖并沿用全局按工具默认，默认 240）"`
 		// WaitMaxMinutes：已收口到全局设置 wait_max_by_tool（R-419），保留入参仅做向后兼容，不再生效
 		WaitMaxMinutes *int `json:"wait_max_minutes,omitempty" doc:"已废弃（R-419）：单次待命时长已收口到全局设置 wait_max_by_tool，保留字段仅做向后兼容"`
+		// DisableAutoStart：在本项目禁止自动开启会话（R-627 / D-11072 #3），只能单向收紧
+		DisableAutoStart *bool `json:"disable_auto_start,omitempty" doc:"在本项目禁止自动开启会话（单向收紧，R-627）"`
+		// AllowDirectStart：允许本项目的主调度与主助理直接开启会话（R-627 / D-11072 #4），默认关
+		AllowDirectStart *bool `json:"allow_direct_start,omitempty" doc:"允许主调度与主助理直接开启会话（默认关，R-627）"`
 	}
 }
 
@@ -518,7 +526,9 @@ type answersIn struct {
 			PointNotes []string `json:"point_notes,omitempty" doc:"逐点附言（R-433）：与决策的 points 一一对应，空串表示该点无附言"`
 			Reject     bool     `json:"reject,omitempty" doc:"批准类的多点决策：拒绝（此时不要求逐点选择）"`
 			Reason     string   `json:"reason,omitempty" doc:"可选的一句话理由（R-157）：没选推荐项时说为什么；会随答复送给提问的 Agent，并记在决策上"`
-			Verdict    string   `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：用户点的是批准还是拒绝（R-239），存成字段，放行检查和界面只读它"`
+			Verdict     string `json:"verdict,omitempty" enum:"approved,rejected" doc:"批准类决策：用户点的是批准还是拒绝（R-239），存成字段，放行检查和界面只读它"`
+			StartDevice string `json:"start_device,omitempty" doc:"推荐开会话或超限审批批准时，可选覆盖的目标设备 ID 或名称（R-627）"`
+			StartTool   string `json:"start_tool,omitempty" doc:"推荐开会话或超限审批批准时，可选覆盖的工具（agy / codex / claude，R-627）"`
 		} `json:"answers" minItems:"1"`
 	}
 }
@@ -725,6 +735,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			}
 			out.Body.Devices, err = h.store.ListDevices(ctx)
 			h.fillAgyQuota(out.Body.Devices)
+			h.fillDeviceAutoCounts(ctx, out.Body.Devices)
 			return out, err
 		})
 	huma.Register(api, huma.Operation{OperationID: "get-session", Method: http.MethodGet, Path: "/api/sessions/{key}", Tags: tag("sessions")},
@@ -776,6 +787,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			var err error
 			out.Body.Devices, err = h.store.ListDevices(ctx)
 			h.fillAgyQuota(out.Body.Devices)
+			h.fillDeviceAutoCounts(ctx, out.Body.Devices)
 			return out, err
 		})
 	huma.Register(api, huma.Operation{OperationID: "create-device", Method: http.MethodPost, Path: "/api/devices", Tags: tag("devices"), Summary: "新增设备并返回一次性显示的 token"},
@@ -952,7 +964,14 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.Pinned != nil {
 				pinned = *in.Body.Pinned
 			}
-			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, Pinned: pinned, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax})
+			disableAutoStart, allowDirectStart := cur.DisableAutoStart, cur.AllowDirectStart
+			if in.Body.DisableAutoStart != nil {
+				disableAutoStart = *in.Body.DisableAutoStart
+			}
+			if in.Body.AllowDirectStart != nil {
+				allowDirectStart = *in.Body.AllowDirectStart
+			}
+			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, Pinned: pinned, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax, DisableAutoStart: disableAutoStart, AllowDirectStart: allowDirectStart})
 			if err != nil {
 				return nil, apiErr(err)
 			}
@@ -1303,6 +1322,25 @@ func (h *Hub) registerWeb(api huma.API) {
 				d, err := h.store.AnswerDecisionPoints(ctx, a.Ref, answer, files, choices, pointNotes, a.Reason, answerVerdict(a.Verdict, a.Reject))
 				if err != nil {
 					return nil, apiErr(err)
+				}
+				if (d.RequestKind == store.RequestDevs || d.RequestKind == store.RequestSessionStart) && (strings.TrimSpace(a.StartDevice) != "" || strings.TrimSpace(a.StartTool) != "") {
+					meta := store.StartSessionMeta{}
+					if d.StartMeta != nil {
+						meta = *d.StartMeta
+					}
+					if devRef := strings.TrimSpace(a.StartDevice); devRef != "" {
+						if dev, derr := h.resolveTargetDevice(ctx, d.ProjectID, d.ProjectName, devRef); derr == nil {
+							meta.DeviceID = dev.ID
+							meta.DeviceName = dev.Name
+						} else {
+							meta.DeviceName = devRef
+						}
+					}
+					if tl := strings.ToLower(strings.TrimSpace(a.StartTool)); tl != "" {
+						meta.Tool = tl
+					}
+					d.StartMeta = &meta
+					_ = h.store.UpdateDecisionStartMeta(ctx, d.ID, &meta)
 				}
 				// 离开期间你在哪台设备上答的（R-210）
 				h.awayUser(ctx, "answer", d.ProjectID, d.Code, d.Question, brief(approvalText(d), 80))

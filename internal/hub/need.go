@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/NekroAI/kitestring/internal/notify"
+	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 )
@@ -56,9 +57,13 @@ type devRecommend struct {
 	Work     string // 开了做什么：哪些需求
 	Duration string // 预计用多久
 	Minutes  int    // 批准时限，0 = 用设置
+	Role     string // 身份：默认 dev，也支持 reviewer（R-627）
+	Tool     string // 工具：agy | codex | claude（R-627）
+	Model    string // 建议模型（R-627）
+	Device   string // 目标设备 ID 或名称；留空时按 D-11072 #2 默认取主调度所在设备（R-627）
 }
 
-// recommendDevs：PM 推荐开 Dev 会话，建一条限时请求。同项目已有在等你批准的推荐时不重复建，返回那一条（existing = true）。
+// recommendDevs：PM 推荐开 Dev / Reviewer 会话，建一条限时请求。同项目已有在等你批准的推荐时不重复建，返回那一条（existing = true）。
 func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecommend) (d store.Decision, existing bool, err error) {
 	if list, err := h.store.PendingRequests(ctx, me.ProjectID, store.RequestDevs); err == nil && len(list) > 0 {
 		return list[0], true, nil
@@ -67,6 +72,40 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 	if err != nil {
 		return d, false, err
 	}
+	role := roles.Dev
+	if r := strings.TrimSpace(in.Role); r != "" {
+		if resolved, ok := roles.Resolve(r); ok && (resolved == roles.Dev || resolved == roles.Reviewer) {
+			role = resolved
+		}
+	}
+	tool := strings.ToLower(strings.TrimSpace(in.Tool))
+	if tool == "" {
+		tool = protocol.ToolAgy
+	}
+	var targetDev store.Device
+	if dev, derr := h.resolveTargetDevice(ctx, p.ID, p.Name, in.Device); derr == nil {
+		targetDev = dev
+	}
+	canAuto := !p.DisableAutoStart && targetDev.ID != ""
+	if canAuto {
+		canAuto, _ = h.checkDeviceToolReady(targetDev, tool, false)
+	}
+	meta := &store.StartSessionMeta{
+		Role:       role,
+		Tool:       tool,
+		Model:      strings.TrimSpace(in.Model),
+		DeviceID:   targetDev.ID,
+		DeviceName: targetDev.Name,
+		Worktree:   role == roles.Dev,
+		Work:       strings.TrimSpace(in.Work),
+		Reason:     strings.TrimSpace(in.Reason),
+		Duration:   strings.TrimSpace(in.Duration),
+		Count:      max(in.Count, 1),
+	}
+	if meta.DeviceName == "" && strings.TrimSpace(in.Device) != "" {
+		meta.DeviceName = strings.TrimSpace(in.Device)
+	}
+
 	mins := h.devRequestMinutes(ctx, in.Minutes)
 	exp := time.Now().Add(time.Duration(mins) * requestUnit)
 	var b strings.Builder
@@ -77,12 +116,17 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 	if du := strings.TrimSpace(in.Duration); du != "" {
 		fmt.Fprintf(&b, "\n\n**预计用多久**：%s", du)
 	}
-	fmt.Fprintf(&b, "\n\n%d 分钟内未批准按规则视为不开，主调度继续用一次性子任务。批准后推送接入语：在项目目录打开 Claude Code，输入「%s」。", mins, JoinPhrase(p.Name))
+	roleName := roles.Name(role)
+	if canAuto {
+		fmt.Fprintf(&b, "\n\n%d 分钟内未批准按规则视为不开，主调度继续用一次性子任务。批准后由纸鸢自动在「%s」开启 %s 会话（%s）。", mins, targetDev.Name, roleName, toolDisplayName(tool))
+	} else {
+		fmt.Fprintf(&b, "\n\n%d 分钟内未批准按规则视为不开，主调度继续用一次性子任务。批准后显示 %s 手动开启步骤。", mins, toolDisplayName(tool))
+	}
 	d, err = h.store.CreateDecision(ctx, store.Decision{
 		SessionKey: me.Key, ProjectID: me.ProjectID, Kind: store.KindDecision,
-		Question: fmt.Sprintf("推荐开启 %d 个开发会话", in.Count), Context: b.String(),
+		Question: fmt.Sprintf("推荐开启 %d 个%s会话", max(in.Count, 1), roleName), Context: b.String(),
 		Approval: true, Options: []string{"批准", "拒绝"}, Risk: store.RiskHigh,
-		RequestKind: store.RequestDevs, RequestCount: in.Count, ExpiresAt: &exp,
+		RequestKind: store.RequestDevs, RequestCount: max(in.Count, 1), StartMeta: meta, ExpiresAt: &exp,
 	})
 	if err != nil {
 		return d, false, err
@@ -126,18 +170,142 @@ func (h *Hub) resumeRequestExpiry(ctx context.Context) {
 	}
 }
 
-// onRequestAnswered：你在网页上答了限时请求。批准开 Dev 会话 → 推送接入语、项目页出横幅；改答为拒绝 → 撤掉横幅。
+// onRequestAnswered：你在网页上答了限时请求（R-169 / R-627）。
+// - 批准推荐开会话：若目标工具与设备支持自动开启，直接由目标设备后台服务开启，不依赖终端窗口；否则回退到手动接入语横幅。
+// - 批准超限并发申请（RequestSessionStart）：放行突破本次上限立即开启。
 func (h *Hub) onRequestAnswered(ctx context.Context, d store.Decision) {
-	if d.RequestKind != store.RequestDevs || d.ProjectID == "" || d.TimedOut {
+	if d.TimedOut {
+		return
+	}
+	if d.RequestKind == store.RequestSessionStart {
+		if !requestApproved(d) || d.StartMeta == nil {
+			return
+		}
+		meta := *d.StartMeta
+		go h.launchApprovedSession(d, meta)
+		return
+	}
+	if d.RequestKind != store.RequestDevs || d.ProjectID == "" {
 		return
 	}
 	if requestApproved(d) {
+		if h.tryAutoStartRecommended(ctx, d) {
+			return
+		}
 		if err := h.requestDevs(ctx, d.ProjectID, max(d.RequestCount, 1), ""); err != nil {
 			h.log.Warn("推送接入语失败", "err", err)
 		}
 		return
 	}
 	_ = h.dismissNeed(ctx, d.ProjectID)
+}
+
+// tryAutoStartRecommended 尝试在推荐开会话获批后直接由目标设备后台服务开启（R-627）。
+// 若目标工具不支持自动开启（如 Claude Code）或项目/设备关闭自动开启，返回 false 由调用方回退手动接入语。
+func (h *Hub) tryAutoStartRecommended(ctx context.Context, d store.Decision) bool {
+	p, err := h.store.GetProject(ctx, d.ProjectID)
+	if err != nil || p.DisableAutoStart {
+		return false
+	}
+	meta := store.StartSessionMeta{Role: roles.Dev, Tool: protocol.ToolAgy, Count: max(d.RequestCount, 1), Worktree: true}
+	if d.StartMeta != nil {
+		meta = *d.StartMeta
+		if meta.Role == "" {
+			meta.Role = roles.Dev
+		}
+		if meta.Tool == "" {
+			meta.Tool = protocol.ToolAgy
+		}
+		if meta.Count <= 0 {
+			meta.Count = max(d.RequestCount, 1)
+		}
+	}
+	devRef := meta.DeviceID
+	if devRef == "" {
+		devRef = meta.DeviceName
+	}
+	dev, err := h.resolveTargetDevice(ctx, p.ID, p.Name, devRef)
+	if err != nil {
+		return false
+	}
+	if ok, _ := h.checkDeviceToolReady(dev, meta.Tool, false); !ok {
+		return false
+	}
+	// 确认目标设备已有目录映射，否则回退手动处理或明确提示
+	cwd := meta.Cwd
+	if cwd == "" {
+		if paths, perr := h.store.BestProjectPath(ctx, p.ID, dev.ID); perr == nil && len(paths) > 0 {
+			cwd = paths[0].Path
+		}
+	}
+	if cwd == "" {
+		return false
+	}
+	meta.DeviceID = dev.ID
+	meta.DeviceName = dev.Name
+	meta.Cwd = cwd
+	count := max(meta.Count, 1)
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		var started []string
+		var errs []string
+		for i := 0; i < count; i++ {
+			res, serr := h.startSession(bgCtx, startSessionIn{
+				ProjectID:         p.ID,
+				Role:              meta.Role,
+				Tool:              meta.Tool,
+				Device:            dev.ID,
+				Cwd:               cwd,
+				Worktree:          meta.Role == roles.Dev,
+				Model:             meta.Model,
+				Mode:              meta.Mode,
+				Task:              meta.Work,
+				ByUser:            true,
+				BypassConcurrency: true,
+			})
+			if serr != nil {
+				errs = append(errs, serr.Error())
+				h.log.Warn("推荐批准后自动开启会话失败", "decision", d.Code, "device", dev.Name, "err", serr)
+			} else if res.SessionKey != "" {
+				started = append(started, res.SessionKey)
+			}
+		}
+		if len(errs) > 0 && len(started) == 0 {
+			// 全部失败时回退显示接入语横幅，不让批准石沉大海
+			_ = h.requestDevs(bgCtx, p.ID, count, strings.Join(errs, "；"))
+		}
+	}()
+	return true
+}
+
+func (h *Hub) launchApprovedSession(d store.Decision, meta store.StartSessionMeta) {
+	bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	devRef := meta.DeviceID
+	if devRef == "" {
+		devRef = meta.DeviceName
+	}
+	res, err := h.startSession(bgCtx, startSessionIn{
+		ProjectID:         d.ProjectID,
+		Role:              meta.Role,
+		Tool:              meta.Tool,
+		Device:            devRef,
+		Cwd:               meta.Cwd,
+		Worktree:          meta.Worktree,
+		Model:             meta.Model,
+		Mode:              meta.Mode,
+		Task:              meta.Task,
+		HandoffCode:       meta.HandoffCode,
+		ByUser:            true,
+		CallerSessionKey:  d.SessionKey,
+		BypassConcurrency: true,
+	})
+	if err != nil {
+		h.log.Warn("超限审批通过后开启会话失败", "decision", d.Code, "err", err)
+		return
+	}
+	h.log.Info("超限审批通过，已自动开启会话", "decision", d.Code, "session", res.SessionKey, "device", res.DeviceName)
 }
 
 // requestDevs：你批准了开 n 个 Dev 会话——记在项目上（项目页横幅）并推送接入语。
@@ -246,6 +414,10 @@ func (h *Hub) registerAgentNeed(api huma.API) {
 				Work       string `json:"work,omitempty" doc:"开了做什么：哪些需求（写编号）"`
 				Duration   string `json:"duration,omitempty" doc:"预计用多久，例如「两小时」"`
 				Minutes    int    `json:"minutes,omitempty" minimum:"0" maximum:"1440" doc:"批准时限（分钟）；不填用设置里的（默认 30）"`
+				Role       string `json:"role,omitempty" enum:",dev,reviewer" doc:"身份：默认 dev，也支持 reviewer（R-627）"`
+				Tool       string `json:"tool,omitempty" enum:",agy,codex,claude" doc:"工具：默认 agy（R-627）"`
+				Model      string `json:"model,omitempty" doc:"建议模型（R-627）"`
+				Device     string `json:"device,omitempty" doc:"目标设备 ID 或名称；留空默认取主调度所在设备（R-627）"`
 			}
 		}) (*recommendOut, error) {
 			me, err := pmOnly(ctx, in.Body.SessionKey)
@@ -253,7 +425,7 @@ func (h *Hub) registerAgentNeed(api huma.API) {
 				return nil, err
 			}
 			b := in.Body
-			return recommend(ctx, me, devRecommend{Count: b.Count, Reason: b.Reason, Work: b.Work, Duration: b.Duration, Minutes: b.Minutes})
+			return recommend(ctx, me, devRecommend{Count: b.Count, Reason: b.Reason, Work: b.Work, Duration: b.Duration, Minutes: b.Minutes, Role: b.Role, Tool: b.Tool, Model: b.Model, Device: b.Device})
 		})
 	huma.Register(api, huma.Operation{OperationID: "agent-need-devs", Method: http.MethodPost, Path: "/api/agent/team/need", Tags: []string{"agent"},
 		Summary: "（兼容入口）PM 请用户开 Dev 会话：现在等同推荐开 Dev 会话，用户限时批准（R-87 → R-169）"},

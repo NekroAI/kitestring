@@ -226,7 +226,13 @@ const (
 	MsgWakeResult  = "wake_result"  // daemon → hub：唤醒空闲会话结果（R-470）
 	MsgAccel       = "accel"        // daemon → hub：设备加速地址链路状态变化（R-554）
 	MsgRoute       = "route"        // daemon → hub：设备主地址与切换状态变化（R-554）
-	MsgAgyQuota    = "agy_quota"    // daemon → hub：本机 agy usage --json 读到的 Antigravity 剩余额度（R-626，覆盖式）
+	MsgAgyQuota        = "agy_quota"         // daemon → hub：本机 agy usage --json 读到的 Antigravity 剩余额度（R-626，覆盖式）
+	MsgDeviceTools     = "device_tools"      // daemon → hub：本机已装工具与登录态快照（R-627，覆盖式）
+	MsgProbeTools      = "probe_tools"       // hub → daemon：立即重新探测本机工具（R-627）
+	MsgStartSession    = "start_session"     // hub → daemon：在本机后台直接开启新会话（R-627）
+	MsgStartResult     = "start_result"      // daemon → hub：开启新会话结果（R-627）
+	MsgProbeDirs       = "probe_dirs"        // hub → daemon：只读检查/按 git remote 扫描项目目录（R-627）
+	MsgProbeDirsResult = "probe_dirs_result" // daemon → hub：项目目录探测结果（R-627）
 )
 
 // 单设备加速地址配置模式（R-554）。
@@ -305,7 +311,13 @@ type Envelope struct {
 	WakeResult  *WakeResult       `json:"wake_result,omitempty"`
 	Accel       *DeviceAccel       `json:"accel,omitempty"` // 设备加速地址链路状态（R-554）
 	Route       *DeviceRouteStatus `json:"route,omitempty"` // 设备主地址当前值与未切换原因（R-554）
-	AgyQuota    *AgyQuota          `json:"agy_quota,omitempty"` // 本机 Antigravity 剩余额度（R-626）
+	AgyQuota        *AgyQuota           `json:"agy_quota,omitempty"`         // 本机 Antigravity 剩余额度（R-626）
+	DeviceTools     []DeviceToolInfo    `json:"device_tools,omitempty"`      // 本机已装工具与登录态快照（R-627）
+	ProbeTools      *ProbeToolsReq      `json:"probe_tools,omitempty"`       // 触发本机工具重新探测（R-627）
+	StartSession    *StartSessionReq    `json:"start_session,omitempty"`     // 跨设备后台开启新会话请求（R-627）
+	StartResult     *StartSessionResult `json:"start_result,omitempty"`      // 跨设备后台开启新会话结果（R-627）
+	ProbeDirs       *ProbeDirsReq       `json:"probe_dirs,omitempty"`        // 跨设备只读扫描项目目录（R-627）
+	ProbeDirsResult *ProbeDirsResult    `json:"probe_dirs_result,omitempty"` // 跨设备项目目录扫描结果（R-627）
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`

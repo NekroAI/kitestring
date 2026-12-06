@@ -92,15 +92,18 @@ func setFlags(fs *flag.FlagSet, flags map[string]*string) map[string]string {
 }
 
 // runSession：ks session name <名字> [--note 一句说明]——任务换了时改本会话的名字和说明（R-416）；
-// ks session 不带参数打印本会话现在的名字和说明。
+// ks session 不带参数打印本会话现在的名字和说明；ks session start 跨设备后台开启新会话（R-627）。
 func runSession(args []string) error {
+	if len(args) > 0 && args[0] == "start" {
+		return runSessionStart(args[1:])
+	}
 	fs := flag.NewFlagSet("session", flag.ContinueOnError)
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	note := fs.String("note", "", "一句说明（40 字以内）；写空字符串清除")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
-	usage := fmt.Errorf("用法：ks session name <名字> [--note 一句说明]（名字 20 字以内、不含冒号、不和身份同名；本项目已有同名的会话时自动加后缀 -2）\n      ks session name --note <一句说明>（只改说明）\n      ks session（看本会话现在的名字和说明）")
+	usage := fmt.Errorf("用法：ks session name <名字> [--note 一句说明]（名字 20 字以内、不含冒号、不和身份同名；本项目已有同名的会话时自动加后缀 -2）\n      ks session name --note <一句说明>（只改说明）\n      ks session start [--role 身份] [--tool agy|codex] [--device 设备] [--project 项目] [--cwd 目录] [--worktree] [--model 模型] [--mode 模式] [--task 任务说明] [--handoff H-x] [--wait] [--timeout 60] [--json]\n      ks session（看本会话现在的名字和说明）")
 	if fs.NArg() > 0 && fs.Arg(0) != "name" {
 		return usage
 	}
@@ -329,6 +332,9 @@ func runTeam(args []string) error {
 	work := fs.String("work", "", "recommend：开了做什么（需求编号）")
 	duration := fs.String("duration", "", "recommend：预计用多久")
 	minutes := fs.Int("minutes", 0, "recommend：批准时限（分钟），默认用设置里的（30）")
+	recTool := fs.String("tool", "", "recommend：工具（agy / codex / claude，默认 agy）")
+	recModel := fs.String("model", "", "recommend：建议模型")
+	recDevice := fs.String("device", "", "recommend：目标设备名称或 ID（不填默认主调度所在设备）")
 	req := fs.String("req", "", "tell：相关需求编号（如 R-12）")
 	to := fs.String("to", "", "tell：收件身份 aide（主助理）| pm（主调度，默认）| reviewer（评审）| advisor（顾问）| dev（开发）| lite（轻接入），也认中文名和别称；也可填会话名（ks team sessions 里「」中的名字，R-416）或会话键 tool:id（没有身份的会话也行）")
 	reply := fs.String("reply", "", "tell：回复收到的团队消息（填它的编号 M-x，也认旧写法 D-x），回复会送回发消息的一方")
@@ -347,7 +353,7 @@ func runTeam(args []string) error {
 		"broadcast": {"role", "req", "json", "fyi", "body"},
 		"sent":      {"json"},
 		"sessions":  {"role", "all-projects", "all", "json"},
-		"recommend": {"reason", "work", "duration", "minutes"},
+		"recommend": {"reason", "work", "duration", "minutes", "role", "tool", "model", "device"},
 		"need":      {"reason"},
 	}
 	teamSub := ""
@@ -402,6 +408,18 @@ func runTeam(args []string) error {
 		}
 		if *minutes > 0 {
 			body["minutes"] = *minutes
+		}
+		if *role != "" {
+			body["role"] = *role
+		}
+		if *recTool != "" {
+			body["tool"] = *recTool
+		}
+		if *recModel != "" {
+			body["model"] = *recModel
+		}
+		if *recDevice != "" {
+			body["device"] = *recDevice
 		}
 		return agentCall("POST", "/agent/team/recommend", body)
 	}

@@ -111,6 +111,8 @@ type Session struct {
 	KillAfterStop     bool `json:"kill_after_stop,omitempty"`
 	KillCloseTerminal bool `json:"kill_close_terminal,omitempty"`
 	KillBgTasks       bool `json:"kill_bg_tasks,omitempty"`
+	// AutoStarted：是否由纸鸢自动开启（R-627），用于统计单台设备同时开启的活跃会话数与界面轻标。
+	AutoStarted       bool `json:"auto_started,omitempty"`
 	// 以下由 Hub 在返回会话列表 / 详情时按设备连接与能力动态填充（不存库，R-592）。
 	RemoteKill        bool   `json:"remote_kill,omitempty"`          // 是否支持且此刻可执行远程结束
 	RemoteKillReason  string `json:"remote_kill_reason,omitempty"`   // 不可远程结束时的原因（如「设备离线」「该会话不支持远程结束」）
@@ -198,7 +200,7 @@ const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, 
 	s.client, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
-	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks
+	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
@@ -209,7 +211,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 		&x.Client, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
-		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks)
+		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
 		_ = json.Unmarshal([]byte(tasks), &x.Tasks)
@@ -1358,4 +1360,48 @@ func cleanPathForMatch(p string) string {
 	}
 	p = filepath.ToSlash(filepath.Clean(p))
 	return strings.TrimRight(p, "/")
+}
+
+// MarkSessionAutoStarted 标记会话为纸鸢自动开启（R-627）。若会话尚无记录则先写入初始占位行，确保并发计数立即可见。
+func (s *Store) MarkSessionAutoStarted(ctx context.Context, key, tool, sessionID, deviceID, projectID, cwd, role string) error {
+	n := now()
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO sessions(key, tool, session_id, device_id, project_id, cwd, state, state_since, role, auto_started, started_at, last_active_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET auto_started = 1`,
+		key, tool, sessionID, deviceID, nullStr(projectID), cwd, StateRunning, n, role, n, n)
+	return err
+}
+
+// CountDeviceAutoSessions 返回指定设备上当前未结束的由纸鸢自动开启的会话数（R-627）。
+func (s *Store) CountDeviceAutoSessions(ctx context.Context, deviceID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sessions
+		WHERE device_id = ? AND auto_started = 1 AND ended_at IS NULL AND state NOT IN (?, ?) AND offline_at = '' AND done_at = ''`,
+		deviceID, StateEnded, StateLost).Scan(&n)
+	return n, err
+}
+
+// DeviceActiveAutoCounts 返回每台设备当前未结束的由纸鸢自动开启的会话数（R-627）。
+func (s *Store) DeviceActiveAutoCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT device_id, COUNT(*) FROM sessions
+		WHERE auto_started = 1 AND ended_at IS NULL AND state NOT IN (?, ?) AND offline_at = '' AND done_at = ''
+		GROUP BY device_id`,
+		StateEnded, StateLost)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var devID string
+		var cnt int
+		if err := rows.Scan(&devID, &cnt); err != nil {
+			return nil, err
+		}
+		out[devID] = cnt
+	}
+	return out, rows.Err()
 }

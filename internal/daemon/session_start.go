@@ -1,0 +1,164 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/relay"
+)
+
+const startSessionTimeout = 40 * time.Second
+
+// SetStartSessionHandler 供测试覆盖本机开启新会话执行逻辑（R-627）。
+func (d *Daemon) SetStartSessionHandler(fn func(ctx context.Context, q protocol.StartSessionReq) protocol.StartSessionResult) {
+	d.mu.Lock()
+	d.startSessionFn = fn
+	d.mu.Unlock()
+}
+
+// handleStartSession 在本机后台拉起新会话（R-627）：不依赖终端窗口，写代码会话自动保证同一目录仅有一个写会话。
+func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSessionResult {
+	ctx, cancel := context.WithTimeout(context.Background(), startSessionTimeout)
+	defer cancel()
+
+	d.mu.Lock()
+	fn := d.startSessionFn
+	d.mu.Unlock()
+	if fn != nil {
+		res := fn(ctx, q)
+		res.ReqID = q.ReqID
+		return res
+	}
+
+	tool := strings.ToLower(strings.TrimSpace(q.Tool))
+	if tool == protocol.ToolClaude {
+		return protocol.StartSessionResult{
+			ReqID: q.ReqID,
+			OK:    false,
+			Tool:  tool,
+			Error: "Claude Code 仅支持观察与手动开启，不能自动开启会话",
+		}
+	}
+
+	cwd := strings.TrimSpace(q.Cwd)
+	if cwd == "" {
+		return protocol.StartSessionResult{
+			ReqID: q.ReqID,
+			OK:    false,
+			Tool:  tool,
+			Error: "缺少项目目录，无法开启会话",
+		}
+	}
+	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
+		return protocol.StartSessionResult{
+			ReqID: q.ReqID,
+			OK:    false,
+			Tool:  tool,
+			Error: fmt.Sprintf("目录不存在或不可访问：%s", cwd),
+		}
+	}
+
+	actualCwd := devicePath(cwd)
+	wtCreated := false
+	// 同一目录同时只允许一个写代码的会话（D-11072 #8 / R-627 验收标准 6）：
+	// 若显式要求 worktree，或当前目录已被本机另一个活跃写会话占用，则自动建独立 worktree。
+	if !q.ReadOnly {
+		needWT := q.Worktree || d.isWriteDirOccupied(actualCwd)
+		if needWT {
+			wtPath, err := relay.CreateIsolatedWorktree(ctx, actualCwd, q.ProjectName, "")
+			if err != nil {
+				return protocol.StartSessionResult{
+					ReqID: q.ReqID,
+					OK:    false,
+					Tool:  tool,
+					Error: err.Error(),
+				}
+			}
+			actualCwd = devicePath(wtPath)
+			wtCreated = true
+		}
+	}
+
+	logDir := Home()
+	out, err := relay.StartManagedSession(ctx, relay.StartSessionOpts{
+		Tool:     tool,
+		Cwd:      actualCwd,
+		Model:    q.Model,
+		Mode:     q.Mode,
+		Prompt:   q.Prompt,
+		Tag:      q.ReqID,
+		ReadOnly: q.ReadOnly,
+		LogDir:   logDir,
+		Logf: func(format string, args ...any) {
+			d.log.Info(fmt.Sprintf(format, args...), "req_id", q.ReqID, "tool", tool)
+		},
+	})
+	if err != nil {
+		return protocol.StartSessionResult{
+			ReqID:           q.ReqID,
+			OK:              false,
+			Tool:            tool,
+			ActualCwd:       actualCwd,
+			WorktreeCreated: wtCreated,
+			Error:           err.Error(),
+		}
+	}
+
+	if !q.ReadOnly && out.SessionKey != "" {
+		d.markWriteDirOccupied(actualCwd, out.SessionKey)
+	}
+
+	return protocol.StartSessionResult{
+		ReqID:           q.ReqID,
+		OK:              true,
+		Tool:            out.Tool,
+		SessionKey:      out.SessionKey,
+		ConversationID:  out.ConversationID,
+		ActualCwd:       actualCwd,
+		WorktreeCreated: wtCreated,
+	}
+}
+
+func (d *Daemon) isWriteDirOccupied(cwd string) bool {
+	norm := strings.ToLower(filepath.Clean(cwd))
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if key := d.writeDirs[norm]; key != "" {
+		// 若该会话在本机仍有活跃进程或挂起 wait，视为占用
+		if d.sessionAlreadyActiveLocked(key) || d.sessions[key] != nil {
+			return true
+		}
+	}
+	for key, si := range d.sessions {
+		if si == nil || si.cwd == "" {
+			continue
+		}
+		if strings.ToLower(filepath.Clean(si.cwd)) != norm {
+			continue
+		}
+		// 跳过只读身份（评审 / 顾问 / 主助理 / 主调度）
+		role := d.roles[key]
+		if role == "reviewer" || role == "advisor" || role == "aide" || role == "pm" {
+			continue
+		}
+		if d.sessionAlreadyActiveLocked(key) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Daemon) markWriteDirOccupied(cwd, sessionKey string) {
+	norm := strings.ToLower(filepath.Clean(cwd))
+	d.mu.Lock()
+	if d.writeDirs == nil {
+		d.writeDirs = map[string]string{}
+	}
+	d.writeDirs[norm] = sessionKey
+	d.mu.Unlock()
+}

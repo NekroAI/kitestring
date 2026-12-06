@@ -110,8 +110,9 @@ type Decision struct {
 	// 批准前需求状态被改动过，申请自动作废：Voided 为真，答复送回申请方。
 	// working_style = 会话申请改「项目工作方式」（R-493）：RequestFrom 是申请时的全文，RequestTo 是申请改成的全文；
 	// 批准后纸鸢写入决策所属项目，批准前项目工作方式已被改动则作废。
-	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style,hook_create,hook_rule,discuss,share_scope"`
+	RequestKind  string     `json:"request_kind,omitempty" enum:"devs,status,secret,relay_confirm,relay_timeout,relay_undeliverable,working_style,hook_create,hook_rule,discuss,share_scope,session_start"`
 	RequestCount int        `json:"request_count,omitempty"`
+	StartMeta    *StartSessionMeta `json:"start_meta,omitempty" doc:"推荐开会话或超限并发审批的结构化启动参数（R-627）"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	TimedOut     bool       `json:"timed_out,omitempty"`
 	RequestFrom  string     `json:"request_from,omitempty" doc:"改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文"`
@@ -179,6 +180,30 @@ const RequestDiscuss = "discuss"
 // 批准后纸鸢改分享范围，结果送回申请的会话。RequestFrom 是讨论 ID，RequestTo 是申请内容（JSON，批准时换成实际加进去的）。
 const RequestShareScope = "share_scope"
 
+// RequestSessionStart：目标设备同时运行的自动开启会话已达上限时，转入网页「待处理」的限时审批请求（R-627 / D-11072 #8，30 分钟未批视为拒绝）。
+const RequestSessionStart = "session_start"
+
+// StartSessionMeta 保存推荐开会话（devs）或超限审批（session_start）的结构化启动参数（R-627），
+// 遵守原则第 11 条：不靠解析正文文本，审批时允许用户覆盖目标设备与工具。
+type StartSessionMeta struct {
+	Role        string `json:"role,omitempty"`
+	Tool        string `json:"tool,omitempty"`
+	Model       string `json:"model,omitempty"`
+	DeviceID    string `json:"device_id,omitempty"`
+	DeviceName  string `json:"device_name,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
+	Worktree    bool   `json:"worktree,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Task        string `json:"task,omitempty"`
+	HandoffCode string `json:"handoff_code,omitempty"`
+	Work        string `json:"work,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Duration    string `json:"duration,omitempty"`
+	Count       int    `json:"count,omitempty"`
+	ActiveNow   int    `json:"active_now,omitempty"`
+	MaxLimit    int    `json:"max_limit,omitempty"`
+}
+
 // VoidAnswer 是作废的改状态申请写进 answer 的文字；送给申请方的完整说明由 hub 拼。
 const VoidAnswer = "已作废"
 
@@ -205,7 +230,7 @@ const decSelect = `SELECT x.id, x.seq, COALESCE(x.session_key, ''), COALESCE(x.o
 	x.question, x.context, x.blocks, x.points, x.summary, x.choices, x.options, x.option_files, x.approval, x.context_files, x.recommendation, x.short_title, x.kind, x.answer_files, x.status, x.answer, x.created_at, x.answered_at, x.delivered_at, x.delivered_turn,
 	COALESCE(x.plan_id, ''), COALESCE(pl.seq, 0), x.assigned_by, x.close_reason, x.replaced_by,
 	x.risk, x.proxy_by, x.proxy_reason, x.proxy_risk, x.proxy_answer, x.proxy_at, x.overridden_at, x.from_decision, x.overturns, x.answer_reason,
-	x.request_kind, x.request_count, x.expires_at, x.timed_out, x.request_from, x.request_to, x.request_voided, x.by_title, x.from_role, x.from_agent, x.reply_to, x.verdict, x.rec_option, x.hard, x.fyi, x.broadcast_id, x.guest, x.prototypes, x.option_prototypes, x.about_key, x.about_role, x.point_notes
+	x.request_kind, x.request_count, x.expires_at, x.timed_out, x.request_from, x.request_to, x.request_voided, x.by_title, x.from_role, x.from_agent, x.reply_to, x.verdict, x.rec_option, x.hard, x.fyi, x.broadcast_id, x.guest, x.prototypes, x.option_prototypes, x.about_key, x.about_role, x.point_notes, x.request_meta
 	FROM decisions x
 	LEFT JOIN sessions s ON s.key = x.session_key
 	LEFT JOIN devices dv ON dv.id = s.device_id
@@ -218,12 +243,15 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 	var seq, rseq, pseq int
 	var options, optFiles, ctxFiles, created, files, bs, points, summary, choices, pointNotes string
 	var answered, delivered sql.NullString
-	var proxyAt, overAt, expires, guest, protos, optProtos string
+	var proxyAt, overAt, expires, guest, protos, optProtos, reqMeta string
 	err := row.Scan(&d.ID, &seq, &d.SessionKey, &d.OriginSession, &d.SessionState, &d.DeviceName, &d.ProjectID, &d.ProjectName, &d.RequirementID, &rseq, &d.RequirementTitle,
 		&d.Question, &d.Context, &bs, &points, &summary, &choices, &options, &optFiles, &d.Approval, &ctxFiles, &d.Recommendation, &d.ShortTitle, &d.Kind, &files, &d.Status, &d.Answer, &created, &answered, &delivered, &d.DeliveredTurn,
 		&d.PlanID, &pseq, &d.AssignedBy, &d.CloseReason, &d.ReplacedBy,
 		&d.Risk, &d.ProxyBy, &d.ProxyReason, &d.ProxyRisk, &d.ProxyAnswer, &proxyAt, &overAt, &d.FromDecision, &d.Overturns, &d.AnswerReason,
-		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole, &pointNotes)
+		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole, &pointNotes, &reqMeta)
+	if reqMeta != "" {
+		d.StartMeta = blocks.Decode[StartSessionMeta](reqMeta)
+	}
 	d.Prototypes = parseProtos(protos)
 	if x := blocks.Decode[[][]Prototype](optProtos); x != nil {
 		d.OptionPrototypes = *x
@@ -315,8 +343,8 @@ func (s *Store) CreateDecision(ctx context.Context, d Decision) (Decision, error
 		if d.Approval {
 			rec = -1
 		}
-		_, err := t.ExecContext(ctx, `INSERT INTO decisions(id, seq, session_key, origin_session, project_id, requirement_id, question, context, blocks, points, summary, options, option_files, approval, context_files, recommendation, status, created_at, risk, from_decision, overturns, request_kind, request_count, expires_at, request_from, request_to, rec_option, hard, from_role, prototypes, option_prototypes) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, seq, nullStr(d.SessionKey), nullStr(d.SessionKey), nullStr(d.ProjectID), nullStr(d.RequirementID), d.Question, d.Context, blocks.Encode(d.Blocks), blocks.Encode(d.Points), blocks.Encode(d.Summary), string(opts), string(of), d.Approval, filesJSON(d.ContextFiles), d.Recommendation, DecPending, n, d.Risk, d.FromDecision, d.FromDecision != "" && d.Overturns, d.RequestKind, d.RequestCount, expires, d.RequestFrom, d.RequestTo, rec, d.Hard, d.FromRole, protosJSON(d.Prototypes), blocks.Encode(d.OptionPrototypes))
+		_, err := t.ExecContext(ctx, `INSERT INTO decisions(id, seq, session_key, origin_session, project_id, requirement_id, question, context, blocks, points, summary, options, option_files, approval, context_files, recommendation, status, created_at, risk, from_decision, overturns, request_kind, request_count, expires_at, request_from, request_to, rec_option, hard, from_role, prototypes, option_prototypes, request_meta) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, seq, nullStr(d.SessionKey), nullStr(d.SessionKey), nullStr(d.ProjectID), nullStr(d.RequirementID), d.Question, d.Context, blocks.Encode(d.Blocks), blocks.Encode(d.Points), blocks.Encode(d.Summary), string(opts), string(of), d.Approval, filesJSON(d.ContextFiles), d.Recommendation, DecPending, n, d.Risk, d.FromDecision, d.FromDecision != "" && d.Overturns, d.RequestKind, d.RequestCount, expires, d.RequestFrom, d.RequestTo, rec, d.Hard, d.FromRole, protosJSON(d.Prototypes), blocks.Encode(d.OptionPrototypes), blocks.Encode(d.StartMeta))
 		if err != nil {
 			return err
 		}
@@ -849,3 +877,9 @@ func (s *Store) ListProjectDecisions(ctx context.Context, f DecisionFilter) ([]D
 
 // ApprovalOptions 是批准类决策的固定选项。
 func ApprovalOptions() []string { return []string{"批准", "拒绝"} }
+
+// UpdateDecisionStartMeta 更新推荐开会话 / 超限审批的结构化元数据（如审批时用户改选了目标设备或工具，R-627）。
+func (s *Store) UpdateDecisionStartMeta(ctx context.Context, id string, meta *StartSessionMeta) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE decisions SET request_meta = ? WHERE id = ?`, blocks.Encode(meta), id)
+	return err
+}

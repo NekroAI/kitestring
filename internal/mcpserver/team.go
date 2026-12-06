@@ -65,11 +65,29 @@ type needIn struct {
 }
 
 type recommendIn struct {
-	Count    int    `json:"count" jsonschema:"推荐开几个 Dev 会话（1～5）"`
+	Count    int    `json:"count" jsonschema:"推荐开几个会话（1～5）"`
 	Reason   string `json:"reason" jsonschema:"为什么要开（为何需并行、为何子任务不合适）"`
 	Work     string `json:"work,omitempty" jsonschema:"拟指派的需求编号"`
 	Duration string `json:"duration,omitempty" jsonschema:"预计用多久，如「两小时」"`
 	Minutes  int    `json:"minutes,omitempty" jsonschema:"批准时限（分钟，默认 30，超时视为拒绝）"`
+	Role     string `json:"role,omitempty" jsonschema:"身份：默认 dev，也支持 reviewer"`
+	Tool     string `json:"tool,omitempty" jsonschema:"工具：agy（默认）/ codex / claude"`
+	Model    string `json:"model,omitempty" jsonschema:"建议模型"`
+	Device   string `json:"device,omitempty" jsonschema:"目标设备名称或 ID；不填默认取主调度所在设备"`
+}
+
+type sessionStartIn struct {
+	Role        string `json:"role,omitempty" jsonschema:"新会话身份（dev / reviewer / advisor / pm / aide / lite）"`
+	Tool        string `json:"tool,omitempty" jsonschema:"工具：agy（默认）或 codex；claude 仅观察不可自动开"`
+	Device      string `json:"device,omitempty" jsonschema:"目标设备名称或 ID；不填时只选主调度所在设备，不可用则报错"`
+	Cwd         string `json:"cwd,omitempty" jsonschema:"可选：指定绝对路径；不填按项目在目标设备的已确认目录自动匹配"`
+	Worktree    bool   `json:"worktree,omitempty" jsonschema:"为写代码会话创建独立 git worktree（开发默认建议开启）"`
+	Model       string `json:"model,omitempty" jsonschema:"可选：指定模型"`
+	Mode        string `json:"mode,omitempty" jsonschema:"可选：执行模式 auto / accept_edits / plan / default"`
+	Task        string `json:"task,omitempty" jsonschema:"首轮任务说明"`
+	HandoffCode string `json:"handoff_code,omitempty" jsonschema:"可选：附带交接单编号 H-x"`
+	Wait        bool   `json:"wait,omitempty" jsonschema:"是否等待新会话上线并返回会话键"`
+	TimeoutSec  int    `json:"timeout_sec,omitempty" jsonschema:"等待上线时的超时秒数（搭配 wait，默认 60，最大 180）"`
 }
 
 type briefIn struct {
@@ -484,9 +502,77 @@ func (t *tools) registerTeam(s *mcp.Server) {
 		}
 		return text(out.Message), nil, nil
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "dev_recommend", Description: "PM 推荐开独立 Dev 会话（默认用一次性后台子任务，仅需并行大活或多轮沟通时推荐；进用户限时审批，默认 30m 超时视为拒绝）。详见 ks help team。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "dev_recommend", Description: "PM 推荐开独立开发或评审会话（默认用一次性后台子任务，仅需并行大活或多轮沟通时推荐；进用户限时审批，默认 30m 超时视为拒绝，批准后支持自动开启的工具由目标设备后台直接拉起）。详见 ks help team。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in recommendIn) (*mcp.CallToolResult, any, error) {
-			return recommend(ctx, req, "/agent/team/recommend", map[string]any{"count": in.Count, "reason": in.Reason, "work": in.Work, "duration": in.Duration, "minutes": in.Minutes})
+			return recommend(ctx, req, "/agent/team/recommend", map[string]any{
+				"count": in.Count, "reason": in.Reason, "work": in.Work, "duration": in.Duration, "minutes": in.Minutes,
+				"role": in.Role, "tool": in.Tool, "model": in.Model, "device": in.Device,
+			})
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "session_start", Description: "主调度 / 主助理直接跨设备开启新会话（需项目开启「允许主调度与主助理直接开启会话」；不指定设备时只选主调度所在设备；超出单机并发上限自动转 30 分钟限时审批）。"},
+		func(ctx context.Context, req *mcp.CallToolRequest, in sessionStartIn) (*mcp.CallToolResult, any, error) {
+			key := t.sessionKey(ctx, req)
+			if key == "" {
+				return nil, nil, fmt.Errorf("无法识别当前会话")
+			}
+			body := map[string]any{
+				"session_key":  key,
+				"role":         in.Role,
+				"tool":         in.Tool,
+				"device":       in.Device,
+				"cwd":          in.Cwd,
+				"model":        in.Model,
+				"mode":         in.Mode,
+				"task":         in.Task,
+				"handoff_code": in.HandoffCode,
+			}
+			if in.Worktree {
+				body["worktree"] = true
+			}
+			if in.Wait {
+				body["wait"] = true
+			}
+			if in.TimeoutSec > 0 {
+				body["timeout_sec"] = in.TimeoutSec
+			}
+			dropEmpty(body)
+			var out struct {
+				Status       string `json:"status"`
+				SessionKey   string `json:"session_key"`
+				DeviceName   string `json:"device_name"`
+				ActualCwd    string `json:"actual_cwd"`
+				Online       bool   `json:"online"`
+				DecisionCode string `json:"decision_code"`
+				Message      string `json:"message"`
+			}
+			timeout := 70 * time.Second
+			if in.Wait && in.TimeoutSec > 0 {
+				timeout = time.Duration(in.TimeoutSec+20) * time.Second
+			}
+			cctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			if err := t.c.Do(cctx, "POST", "/agent/sessions/start", body, &out); err != nil {
+				return nil, nil, err
+			}
+			if out.Status == "pending_approval" {
+				return text(out.Message), nil, nil
+			}
+			var b strings.Builder
+			b.WriteString(out.Message)
+			if out.SessionKey != "" {
+				fmt.Fprintf(&b, "\nsession_key: %s", out.SessionKey)
+			}
+			if out.ActualCwd != "" {
+				fmt.Fprintf(&b, "\ncwd: %s", out.ActualCwd)
+			}
+			if in.Wait {
+				if out.Online {
+					b.WriteString("\nonline: true")
+				} else {
+					b.WriteString("\nonline: false（等待上线超时，会话可能仍在初始化）")
+				}
+			}
+			return text(b.String()), nil, nil
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "need_devs", Description: "（旧名，请改用 dev_recommend）PM 用：推荐用户开 Dev 会话，等同 dev_recommend：以限时请求出现在用户的审批里，批准后才推送接入语，超时视为拒绝。count = 0 撤回在等批准的推荐。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in needIn) (*mcp.CallToolResult, any, error) {

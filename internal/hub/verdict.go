@@ -100,6 +100,9 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestShareScope {
 		return "修改分享范围的申请"
 	}
+	if d.RequestKind == store.RequestSessionStart {
+		return "超出设备上限的开会话申请"
+	}
 	return "这个请求"
 }
 

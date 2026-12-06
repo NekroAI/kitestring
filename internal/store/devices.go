@@ -25,19 +25,23 @@ type Device struct {
 	Accel         *protocol.DeviceAccel       `json:"accel,omitempty" doc:"设备上报的加速地址链路状态（R-554）；老版本 ks 未上报时省略"`
 	RouteConfig   *protocol.DeviceRouteConfig `json:"route_config,omitempty" doc:"单设备线路设置（R-554）：自定义主地址与加速地址覆盖"`
 	RouteStatus   *protocol.DeviceRouteStatus `json:"route_status,omitempty" doc:"设备上报的主地址当前值与未切换原因（R-554）"`
-	SupportsRoute bool                        `json:"supports_route" doc:"设备版本是否支持单设备线路设置（R-554）"`
-	AgyQuota      *protocol.AgyQuota          `json:"agy_quota,omitempty" doc:"设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略"`
-	CreatedAt     time.Time                   `json:"created_at"`
+	SupportsRoute       bool                        `json:"supports_route" doc:"设备版本是否支持单设备线路设置（R-554）"`
+	SupportsAutoSession bool                        `json:"supports_auto_session" doc:"设备版本是否支持工具检测与跨设备自动开会话（R-627）"`
+	Tools               []protocol.DeviceToolInfo   `json:"tools,omitempty" doc:"设备最近一次上报的 CLI 工具安装与登录态快照（R-627）"`
+	ToolConfig          *protocol.DeviceToolConfig  `json:"tool_config,omitempty" doc:"单设备的工具自动开启开关、手动登录标记与同时运行上限（R-627）"`
+	ActiveAutoSessions  int                         `json:"active_auto_sessions" doc:"当前在该设备上由纸鸢开启且未结束的活跃会话数（R-627，Hub 动态填充）"`
+	AgyQuota            *protocol.AgyQuota          `json:"agy_quota,omitempty" doc:"设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略"`
+	CreatedAt           time.Time                   `json:"created_at"`
 }
 
-const deviceCols = `id, name, hostname, platform, version, revoked, online, last_seen, accel, route_config, route_status, capabilities, created_at`
+const deviceCols = `id, name, hostname, platform, version, revoked, online, last_seen, accel, route_config, route_status, capabilities, tools_info, tools_config, created_at`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var lastSeen sql.NullString
-	var accelRaw, routeCfgRaw, routeStRaw, capsRaw string
+	var accelRaw, routeCfgRaw, routeStRaw, capsRaw, toolsInfoRaw, toolsCfgRaw string
 	var created string
-	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.Platform, &d.Version, &d.Revoked, &d.Online, &lastSeen, &accelRaw, &routeCfgRaw, &routeStRaw, &capsRaw, &created)
+	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.Platform, &d.Version, &d.Revoked, &d.Online, &lastSeen, &accelRaw, &routeCfgRaw, &routeStRaw, &capsRaw, &toolsInfoRaw, &toolsCfgRaw, &created)
 	d.LastSeen = parseNullTS(lastSeen)
 	d.CreatedAt = parseTS(created)
 	if accelRaw != "" {
@@ -65,6 +69,19 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 		var caps []string
 		if json.Unmarshal([]byte(capsRaw), &caps) == nil {
 			d.SupportsRoute = slices.Contains(caps, protocol.CapDeviceRoute)
+			d.SupportsAutoSession = slices.Contains(caps, protocol.CapAutoSession)
+		}
+	}
+	if toolsInfoRaw != "" {
+		var ti []protocol.DeviceToolInfo
+		if json.Unmarshal([]byte(toolsInfoRaw), &ti) == nil && len(ti) > 0 {
+			d.Tools = ti
+		}
+	}
+	if toolsCfgRaw != "" {
+		var tc protocol.DeviceToolConfig
+		if json.Unmarshal([]byte(toolsCfgRaw), &tc) == nil {
+			d.ToolConfig = &tc
 		}
 	}
 	return d, err
@@ -287,5 +304,77 @@ func (s *Store) SetDeviceRouteStatus(ctx context.Context, id string, st *protoco
 // ResetOnline 在 Hub 启动时把所有设备置为离线。
 func (s *Store) ResetOnline(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE devices SET online = 0`)
+	return err
+}
+
+// GetDeviceByName 按设备名（不区分大小写）查找未删除设备（R-627）。
+func (s *Store) GetDeviceByName(ctx context.Context, name string) (Device, error) {
+	d, err := scanDevice(s.db.QueryRowContext(ctx, `SELECT `+deviceCols+` FROM devices WHERE deleted = 0 AND LOWER(name) = LOWER(?)`, strings.TrimSpace(name)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, ErrNotFound
+	}
+	return d, err
+}
+
+// SetDeviceToolsInfo 更新设备上报的 CLI 工具安装与登录态快照（R-627）。
+func (s *Store) SetDeviceToolsInfo(ctx context.Context, id string, tools []protocol.DeviceToolInfo) error {
+	clean := make([]protocol.DeviceToolInfo, 0, len(tools))
+	for _, t := range tools {
+		tool := strings.ToLower(strings.TrimSpace(t.Tool))
+		if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude {
+			continue
+		}
+		t.Tool = tool
+		t.Version = cleanDeviceMsg(t.Version)
+		t.AuthNote = cleanDeviceMsg(t.AuthNote)
+		if t.AuthState != protocol.AuthLoggedIn && t.AuthState != protocol.AuthLoggedOut {
+			t.AuthState = protocol.AuthUnknown
+		}
+		if t.AuthSource == "" {
+			t.AuthSource = protocol.AuthSourceAuto
+		}
+		clean = append(clean, t)
+	}
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE devices SET tools_info = ?, last_seen = ? WHERE id = ?`, string(b), now(), id)
+	return err
+}
+
+// SetDeviceToolConfig 保存单设备的工具开关、手动登录标记与同时运行上限（R-627）。
+func (s *Store) SetDeviceToolConfig(ctx context.Context, id string, cfg protocol.DeviceToolConfig) error {
+	if _, err := s.GetDevice(ctx, id); err != nil {
+		return err
+	}
+	clean := protocol.DeviceToolConfig{
+		MaxConcurrent: protocol.EffectiveMaxConcurrent(&cfg),
+		Tools:         map[string]protocol.ToolUserConfig{},
+	}
+	for k, tc := range cfg.Tools {
+		tool := strings.ToLower(strings.TrimSpace(k))
+		if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude {
+			continue
+		}
+		var u protocol.ToolUserConfig
+		if tool == protocol.ToolClaude {
+			f := false
+			u.AutoEnabled = &f
+		} else if tc.AutoEnabled != nil {
+			v := *tc.AutoEnabled
+			u.AutoEnabled = &v
+		}
+		switch strings.TrimSpace(tc.ManualAuthState) {
+		case protocol.AuthLoggedIn, protocol.AuthLoggedOut:
+			u.ManualAuthState = strings.TrimSpace(tc.ManualAuthState)
+		}
+		clean.Tools[tool] = u
+	}
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE devices SET tools_config = ? WHERE id = ?`, string(b), id)
 	return err
 }

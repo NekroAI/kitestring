@@ -369,6 +369,19 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"share_links", "ai_only", "INTEGER NOT NULL DEFAULT 0"},
 	// R-636：分享的链接用哪个地址发出（'' = 照旧，share 分享地址，public 对外地址，accel 加速地址）
 	{"shares", "addr", "TEXT NOT NULL DEFAULT ''"},
+	// R-627：设备工具快照、按设备×工具自动开启配置与并发上限
+	{"devices", "tools_info", "TEXT NOT NULL DEFAULT ''"},
+	{"devices", "tools_config", "TEXT NOT NULL DEFAULT ''"},
+	// R-627：项目级禁止自动开启（单向收紧）与允许主调度/主助理直接开启
+	{"projects", "disable_auto_start", "INTEGER NOT NULL DEFAULT 0"},
+	{"projects", "allow_direct_start", "INTEGER NOT NULL DEFAULT 0"},
+	// R-627：项目本机目录默认标记与用户确认标记
+	{"project_paths", "is_default", "INTEGER NOT NULL DEFAULT 0"},
+	{"project_paths", "confirmed", "INTEGER NOT NULL DEFAULT 0"},
+	// R-627：标记由纸鸢自动开启的会话（用于设备并发计数）
+	{"sessions", "auto_started", "INTEGER NOT NULL DEFAULT 0"},
+	// R-627：推荐开会话 / 超限并发审批的结构化元数据（JSON）
+	{"decisions", "request_meta", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。
