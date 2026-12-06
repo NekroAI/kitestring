@@ -97,13 +97,6 @@ func setup(t *testing.T) *env {
 			Error: "e2e 测试默认拦截真实自动开启会话",
 		}
 	})
-	d.SetWakeHandler(func(_ context.Context, q protocol.WakeSession) protocol.WakeResult {
-		return protocol.WakeResult{
-			ReqID:  q.ReqID,
-			OK:     false,
-			Detail: "e2e 测试默认拦截真实唤醒会话",
-		}
-	})
 	e.daemon = d
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel
