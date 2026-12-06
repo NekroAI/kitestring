@@ -80,7 +80,11 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 	}
 	tool := strings.ToLower(strings.TrimSpace(in.Tool))
 	if tool == "" {
-		tool = protocol.ToolAgy
+		if mt := strings.ToLower(strings.TrimSpace(me.Tool)); mt == protocol.ToolAgy || mt == protocol.ToolCodex || mt == protocol.ToolClaude {
+			tool = mt
+		} else {
+			tool = protocol.ToolAgy
+		}
 	}
 	var targetDev store.Device
 	if dev, derr := h.resolveTargetDevice(ctx, p.ID, p.Name, in.Device); derr == nil {
@@ -120,7 +124,11 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 	if canAuto {
 		fmt.Fprintf(&b, "\n\n%d 分钟内未批准按规则视为不开，主调度继续用一次性子任务。批准后由纸鸢自动在「%s」开启 %s 会话（%s）。", mins, targetDev.Name, roleName, toolDisplayName(tool))
 	} else {
-		fmt.Fprintf(&b, "\n\n%d 分钟内未批准按规则视为不开，主调度继续用一次性子任务。批准后显示 %s 手动开启步骤。", mins, toolDisplayName(tool))
+		joinHint := JoinPhrase(p.Name)
+		if role == roles.Reviewer {
+			joinHint = fmt.Sprintf("连接到纸鸢，做「%s」的评审（运行 ks role reviewer）", p.Name)
+		}
+		fmt.Fprintf(&b, "\n\n%d 分钟内未批准按规则视为不开，主调度继续用一次性子任务。批准后显示 %s 手动开启步骤（接入语：%s）。", mins, toolDisplayName(tool), joinHint)
 	}
 	d, err = h.store.CreateDecision(ctx, store.Decision{
 		SessionKey: me.Key, ProjectID: me.ProjectID, Kind: store.KindDecision,
