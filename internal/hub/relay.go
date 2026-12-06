@@ -477,7 +477,7 @@ func (h *Hub) takeoverRelay(ctx context.Context, in *relayTakeoverIn) (*relayTak
 	now := time.Now().UTC()
 	newKey := strings.TrimSpace(in.Body.SessionKey)
 	if caller := strings.TrimSpace(in.Body.CallerSession); caller != "" && caller != newKey {
-		h.log.Warn("拒绝跨会话认领换班交接单", "caller", caller, "target", newKey, "handoff", in.Code)
+		h.log.Warn("拒绝跨会话认领交接单", "caller", caller, "target", newKey, "handoff", in.Code)
 		return nil, huma.Error403Forbidden(fmt.Sprintf("会话 %s 不能替另一个会话 %s 认领交接单：ks takeover --handoff 只能由当前会话自己执行", caller, newKey))
 	}
 	newSessBefore, err := h.store.GetSession(ctx, newKey)
