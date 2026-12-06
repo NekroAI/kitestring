@@ -107,6 +107,12 @@ function TaskName({ r, onOpen }: { r: Row; onOpen: () => void }) {
   )
 }
 
+// pickedText：选了模型的个数 / 看得到有没有选的个数；全都看不到时写「看不到」，不写成 0。
+function pickedText(g: Group): string {
+  const known = g.pick_set + g.pick_inherit
+  return known === 0 ? t.usage.sub.unseen : t.usage.sub.picked(g.pick_set, known)
+}
+
 function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }) {
   const S = t.usage.sub
   const share = useMemo(() => subagentShares(groups), [groups])
@@ -130,7 +136,7 @@ function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-2 tabular">
               <span>{S.count(g.count)}</span>
               <span className="text-fg-3">
-                {S.colPicked} {S.picked(g.pick_set, g.count)}
+                {S.colPicked} {pickedText(g)}
               </span>
               <span className="text-fg-3">{fmtTokens(g.total_tokens)}</span>
               <span className="text-fg-3">
@@ -171,7 +177,7 @@ function GroupsTable({ groups, currency }: { groups: Group[]; currency: string }
                 <td className="h-[44px] px-2.5 text-right text-fg tabular">{g.count}</td>
                 <td className="h-[44px] px-2.5 text-right whitespace-nowrap text-fg-2 tabular">
                   <Tip content={S.pickedTip(g.pick_set, g.pick_inherit, g.pick_unknown)}>
-                    <span>{S.picked(g.pick_set, g.count)}</span>
+                    <span className={g.pick_set + g.pick_inherit === 0 ? 'text-fg-3' : undefined}>{pickedText(g)}</span>
                   </Tip>
                 </td>
                 <td className="h-[44px] px-2.5 text-right font-semibold whitespace-nowrap text-fg tabular">{fmtTokens(g.total_tokens)}</td>
