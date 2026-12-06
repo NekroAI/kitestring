@@ -32,13 +32,15 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 
 	d.mu.Lock()
 	fn := d.startSessionFn
+	fakeACP := d.acpStarter != nil
 	d.mu.Unlock()
 	if fn != nil {
 		res := fn(ctx, q)
 		res.ReqID = q.ReqID
 		return res
 	}
-	if testing.Testing() {
+	// 测试里禁止拉起真实会话（R-643）；注入了模拟 ACP 启动器的测试（R-639）走的是假进程，放行
+	if testing.Testing() && !fakeACP {
 		return protocol.StartSessionResult{
 			ReqID: q.ReqID,
 			OK:    false,
