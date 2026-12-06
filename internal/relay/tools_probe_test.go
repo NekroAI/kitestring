@@ -70,7 +70,7 @@ func TestProbeAllTools_AutoAndLoggedOutAndUnknown(t *testing.T) {
 			case strings.HasSuffix(bin, "/agy") && cmd == "--version":
 				return []byte("1.5.25"), "", nil
 			case strings.HasSuffix(bin, "/agy") && cmd == "usage --json":
-				return nil, "Error: not logged in, run `agy login`", errors.New("exit 1")
+				return nil, "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.", errors.New("exit 1")
 			case strings.HasSuffix(bin, "/claude") && cmd == "--version":
 				return []byte("2.1.326"), "", nil
 			case strings.HasSuffix(bin, "/claude") && cmd == "auth status --json":

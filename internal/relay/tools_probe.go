@@ -188,11 +188,14 @@ func probeClaude(ctx context.Context, r *ToolProbeRunner, now time.Time) protoco
 func looksLoggedOut(s string) bool {
 	for _, kw := range []string{
 		"not logged in",
+		"not signed in",
 		"not authenticated",
 		"unauthenticated",
 		"unauthorized",
 		"please log in",
 		"please login",
+		"please sign in",
+		"sign in required",
 		"run `agy login`",
 		"run `codex login`",
 		"login required",
