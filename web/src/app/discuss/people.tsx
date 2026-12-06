@@ -362,6 +362,11 @@ export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules
             </Button>
           </div>
         )}
+        {owner && live && d!.share_id && (
+          <p data-guest-wake="" className="mx-2 mb-2 text-[11.5px] leading-relaxed text-fg-3">
+            {D.guestWake}
+          </p>
+        )}
         {grouped.map(({ member: m, children }) => (
           <div key={m.id}>
             <PersonRow m={m} me={me} viewer={viewer} now={now} ops={ops} live={!!live} msgs={msgs} lastSeq={lastSeq ?? d?.last_seq} />

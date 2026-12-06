@@ -352,7 +352,19 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
         </Sec>
         <ExpiryPicker exp={f.exp} date={f.date} onChange={(exp, date) => set({ exp, date })} />
         <Group name={A.gDiscuss} hint={shared ? A.gDiscussHint : A.internalHint} />
-        <Sec title={A.sessions} hint={A.sessionsHint}>
+        <Sec
+          title={A.sessions}
+          hint={
+            f.sharedInvite || guests.length > 0 ? (
+              <>
+                {A.sessionsHint}
+                <span data-guest-wake="">{t.discuss.guestWake}</span>
+              </>
+            ) : (
+              A.sessionsHint
+            )
+          }
+        >
           {projectSessions.length ? (
             <ItemList multi items={sessionItems(projectSessions, x.project_id, toggle, { checked: (s) => f.sessions.includes(s.key), doing: true })} />
           ) : (

@@ -1570,6 +1570,7 @@ export const zh = {
     // 邀请
     invitesTitle: '复制邀请',
     invitesDesc: '共用邀请谁拿到都能加入；专属邀请只给对应访客使用。邀请只在这里复制，不经过会话。',
+    guestWake: '访客 @ 会立即唤醒你的会话，消耗你的订阅额度。只邀请信任的人。',
     noInvites: '暂无邀请',
     // 分享页上的讨论卡片
     card: {
