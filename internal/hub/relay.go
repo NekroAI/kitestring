@@ -475,10 +475,11 @@ type relaySpawnedIn struct {
 type relayTakeoverIn struct {
 	Code string `path:"code"`
 	Body struct {
-		SessionKey string `json:"session_key" minLength:"1"`
-		ConvID     string `json:"conv_id,omitempty"`
-		Title      string `json:"title,omitempty"`
-		Tool       string `json:"tool,omitempty"`
+		SessionKey    string `json:"session_key" minLength:"1"`
+		ConvID        string `json:"conv_id,omitempty"`
+		Title         string `json:"title,omitempty"`
+		Tool          string `json:"tool,omitempty"`
+		CallerSession string `json:"caller_session,omitempty"`
 	}
 }
 
@@ -1072,6 +1073,10 @@ func buildRelayTakeoverPrompt(hd store.RelayHandoff, nextTitle, cmd string) stri
 func (h *Hub) takeoverRelay(ctx context.Context, in *relayTakeoverIn) (*relayTakeoverOut, error) {
 	now := time.Now().UTC()
 	newKey := strings.TrimSpace(in.Body.SessionKey)
+	if caller := strings.TrimSpace(in.Body.CallerSession); caller != "" && caller != newKey {
+		h.log.Warn("拒绝跨会话认领换班交接单", "caller", caller, "target", newKey, "handoff", in.Code)
+		return nil, huma.Error403Forbidden(fmt.Sprintf("会话 %s 不能替另一个会话 %s 认领交接单：ks takeover --handoff 只能由当前会话自己执行", caller, newKey))
+	}
 	newSessBefore, err := h.store.GetSession(ctx, newKey)
 	if err != nil {
 		return nil, apiErr(err)
@@ -1101,6 +1106,16 @@ func (h *Hub) takeoverRelay(ctx context.Context, in *relayTakeoverIn) (*relayTak
 
 	notifiedPeers := 0
 	if !res.AlreadyTaken {
+		projLabel := h.projectLabel(ctx, hd.ProjectID, newSess.ProjectName)
+		if hd.FromRole != "" {
+			h.logRoleChange(hd.FromSession, projLabel, hd.FromRole, "", "relay_takeover", newSess.Key, "handoff", hd.Code)
+		}
+		if newSessBefore.Role != newSess.Role {
+			h.logRoleChange(newSess.Key, projLabel, newSessBefore.Role, newSess.Role, "relay_takeover", newSess.Key, "handoff", hd.Code)
+		}
+		if roles.Unique(newSess.Role) && newSess.ProjectID != "" {
+			h.closeResidentRoleAlerts(ctx, newSess.ProjectID, newSess.Role, residentRoleRecoveredReason(roles.Name(newSess.Role)))
+		}
 		// 主助理授权窗口随旧主助理卸下（与 setRole 一致）
 		if hd.FromRole == roles.Aide {
 			h.revokeGrantsOf(ctx, hd.FromSession, "原来的主助理已换班交接")

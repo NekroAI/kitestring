@@ -127,16 +127,46 @@ func (d *AgyDriver) AgyVersion(ctx context.Context, bin string) (string, error) 
 	return v, nil
 }
 
-// agyChildEnv 去掉发起会话注入的 ANTIGRAVITY_* 变量，避免新会话误继承旧会话的会话 ID、LS 地址与凭据。
-func agyChildEnv(env []string) []string {
+// SanitizeChildEnv 去掉发起会话注入的各工具会话环境变量，避免拉起的新会话（agy / codex / claude）
+// 继承外层宿主会话的 ID / PID / 凭据而认错会话（R-643）。配置目录变量（如 CLAUDE_CONFIG_DIR、CODEX_HOME、KS_HOME）保留。
+func SanitizeChildEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "ANTIGRAVITY_") {
+		if isAgentSessionEnv(kv) {
 			continue
 		}
 		out = append(out, kv)
 	}
 	return out
+}
+
+func isAgentSessionEnv(kv string) bool {
+	if strings.HasPrefix(kv, "ANTIGRAVITY_") {
+		return true
+	}
+	k, _, ok := strings.Cut(kv, "=")
+	if !ok {
+		return false
+	}
+	switch k {
+	case "CLAUDE_CODE_SESSION_ID",
+		"CLAUDE_PID",
+		"CLAUDECODE",
+		"CLAUDE_CODE_ENTRYPOINT",
+		"CLAUDE_CODE_SSE_PORT",
+		"CODEX_THREAD_ID",
+		"CODEX_SESSION_ID",
+		"DSH_KITESTRING_SESSION",
+		"DSH_KITESTRING_AGENT",
+		"DSH_SESSION_ID":
+		return true
+	}
+	return false
+}
+
+// agyChildEnv 去掉发起会话注入的各工具会话变量，避免新会话误继承旧会话或外层宿主的会话 ID、LS 地址与凭据。
+func agyChildEnv(env []string) []string {
+	return SanitizeChildEnv(env)
 }
 
 func lsSpawnForced(v string) bool {

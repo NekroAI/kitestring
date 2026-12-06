@@ -149,11 +149,32 @@ var reqUsage = map[string]string{
 // DSH 排在 Claude 前面：从 Claude Code 终端里启动的 DSH 会继承 CLAUDE_CODE_SESSION_ID，
 // 而 DSH 的 shell 每次调用都会重建 DSH_* 变量，能看到它就一定是在 DSH 里（R-251）。
 func cliSession(flagVal string) string {
+	return cliSessionForTool(flagVal, "")
+}
+
+// cliSessionForTool 按已知宿主工具隔离环境变量兜底（R-643）：
+// 当进程树已明确认出宿主工具（agy / claude / codex）时，绝不跨工具回退到外层继承来的环境变量；
+// hostTool 为空时保留原有顺序（DSH > Claude > Antigravity）。
+func cliSessionForTool(flagVal, hostTool string) string {
 	if flagVal != "" {
 		return flagVal
 	}
 	if key, _ := dshSession(); key != "" {
 		return key
+	}
+	switch hostTool {
+	case protocol.ToolAgy:
+		return agySession()
+	case protocol.ToolClaude:
+		if sid := os.Getenv("CLAUDE_CODE_SESSION_ID"); sid != "" {
+			return protocol.SessionKey(protocol.ToolClaude, sid)
+		}
+		return ""
+	case protocol.ToolCodex:
+		if tid := strings.TrimSpace(os.Getenv("CODEX_THREAD_ID")); tid != "" {
+			return protocol.SessionKey(protocol.ToolCodex, tid)
+		}
+		return ""
 	}
 	if sid := os.Getenv("CLAUDE_CODE_SESSION_ID"); sid != "" {
 		return protocol.SessionKey(protocol.ToolClaude, sid)

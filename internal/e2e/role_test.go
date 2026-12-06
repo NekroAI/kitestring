@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -99,9 +100,20 @@ func TestDevCheckinCLI(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/ks").CombinedOutput(); err != nil {
 		t.Fatalf("编译 ks 失败：%v\n%s", err, out)
 	}
+	wrap := filepath.Join(t.TempDir(), "wrap.sh")
+	if err := os.WriteFile(wrap, []byte("#!/bin/sh\n\"$@\"\nexit $?\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	runKS := func(args ...string) string {
 		t.Helper()
-		out, err := exec.Command(bin, args...).CombinedOutput()
+		var cmd *exec.Cmd
+		if runtime.GOOS == "windows" {
+			cmd = exec.Command(bin, args...)
+		} else {
+			// 隔开超过 5 层父进程，避免在 Claude / Antigravity 里跑测试时沿父进程树认到外层或最后一次 hook 的会话
+			cmd = exec.Command(wrap, append([]string{wrap, wrap, wrap, bin}, args...)...)
+		}
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("ks %v 失败：%v\n%s", args, err, out)
 		}

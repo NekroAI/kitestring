@@ -24,6 +24,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/daemon"
 	"github.com/NekroAI/kitestring/internal/hookcli"
 	"github.com/NekroAI/kitestring/internal/hub"
+	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
@@ -52,6 +53,15 @@ func setup(t *testing.T) *env {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	t.Setenv("KS_HOME", dir)
+	// R-643：隔离外层测试运行环境的跨工具会话环境变量，避免测试子进程误继承外层会话 ID。
+	for _, k := range []string{
+		"CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT",
+		"ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID", "ANTIGRAVITY_ENVIRONMENT_ID",
+		"CODEX_THREAD_ID", "CODEX_SESSION_ID",
+		"DSH_KITESTRING_SESSION", "DSH_KITESTRING_AGENT", "DSH_SESSION_ID",
+	} {
+		t.Setenv(k, "")
+	}
 
 	st, err := store.Open(dir + "/hub.db")
 	if err != nil {
@@ -78,6 +88,22 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// R-643：e2e 默认禁止拉起宿主机真实 agy / codex 进程，需要测自动开会话或唤醒的用例应显式覆盖 handler。
+	d.SetStartSessionHandler(func(_ context.Context, q protocol.StartSessionReq) protocol.StartSessionResult {
+		return protocol.StartSessionResult{
+			ReqID: q.ReqID,
+			OK:    false,
+			Tool:  q.Tool,
+			Error: "e2e 测试默认拦截真实自动开启会话",
+		}
+	})
+	d.SetWakeHandler(func(_ context.Context, q protocol.WakeSession) protocol.WakeResult {
+		return protocol.WakeResult{
+			ReqID:  q.ReqID,
+			OK:     false,
+			Detail: "e2e 测试默认拦截真实唤醒会话",
+		}
+	})
 	e.daemon = d
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancel = cancel

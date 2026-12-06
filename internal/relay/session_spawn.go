@@ -228,14 +228,7 @@ func startCodexSession(ctx context.Context, opts StartSessionOpts, prompt string
 }
 
 func codexChildEnv(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "CODEX_THREAD_ID=") || strings.HasPrefix(kv, "ANTIGRAVITY_") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
+	return SanitizeChildEnv(env)
 }
 
 func scanCodexThreadID(path string) (tid, errMsg string) {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
@@ -36,6 +37,14 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 		res := fn(ctx, q)
 		res.ReqID = q.ReqID
 		return res
+	}
+	if testing.Testing() {
+		return protocol.StartSessionResult{
+			ReqID: q.ReqID,
+			OK:    false,
+			Tool:  strings.ToLower(strings.TrimSpace(q.Tool)),
+			Error: "测试环境禁止自动开启真实会话，请通过 SetStartSessionHandler 注入模拟实现",
+		}
 	}
 
 	tool := strings.ToLower(strings.TrimSpace(q.Tool))

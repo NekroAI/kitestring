@@ -112,6 +112,47 @@ const (
 	notifyTestBody  = "收到这条消息，说明通知渠道配置正确。"
 )
 
+// ---------- 常驻身份变动告警（R-643）：主调度 / 主助理被更换、变更或会话结束时进待处理并推送 ----------
+
+const (
+	residentRoleAckOption      = "已知晓"
+	residentRoleAckCloseReason = "用户已确认"
+)
+
+func residentRoleChangedQuestion(roleName, newRoleName, project string) string {
+	if newRoleName != "" {
+		return fmt.Sprintf("项目「%s」的%s已变更为%s", project, roleName, newRoleName)
+	}
+	return fmt.Sprintf("项目「%s」的%s已清除身份", project, roleName)
+}
+
+func residentRoleChangedContext(sessionTitle, roleName, newRoleName, project string) string {
+	if newRoleName != "" {
+		return fmt.Sprintf("会话「%s」原为项目「%s」的%s，现已变更为%s。当前项目没有在线的%s，请确认是否符合预期，或在需要时开启新会话接任%s。", sessionTitle, project, roleName, newRoleName, roleName, roleName)
+	}
+	return fmt.Sprintf("会话「%s」原为项目「%s」的%s，现已清除身份。当前项目没有在线的%s，请确认是否符合预期，或在需要时开启新会话接任%s。", sessionTitle, project, roleName, roleName, roleName)
+}
+
+func residentRoleReplacedQuestion(roleName, project string) string {
+	return fmt.Sprintf("项目「%s」的%s已被更换", project, roleName)
+}
+
+func residentRoleReplacedContext(oldTitle, newTitle, roleName, project string) string {
+	return fmt.Sprintf("会话「%s」在仍在线时不再担任项目「%s」的%s，已由「%s」接任。如非预期，请核对两个会话的状态。", oldTitle, project, roleName, newTitle)
+}
+
+func residentRoleEndedQuestion(roleName, project string) string {
+	return fmt.Sprintf("项目「%s」的%s会话已结束", project, roleName)
+}
+
+func residentRoleEndedContext(sessionTitle, roleName, project string) string {
+	return fmt.Sprintf("项目「%s」的%s会话「%s」已结束，当前项目没有在线的%s。如需继续推进，请开启新会话接任%s。", project, roleName, sessionTitle, roleName, roleName)
+}
+
+func residentRoleRecoveredReason(roleName string) string {
+	return fmt.Sprintf("项目已有在线%s，提醒自动关闭", roleName)
+}
+
 // ---------- 离开报告（copywriting.md 5.8） ----------
 
 // 各事件在离开期间的默认推送原因（报告里显示）。
@@ -360,6 +401,16 @@ func copyTexts() map[string]string {
 		"secretDenyCommand": secretDenyCommand, "secretDenyDisk": secretDenyDisk, "secretDenyUnreadable": secretDenyUnreadable,
 		"shareCommentEmpty": shareCommentEmpty, "shareCommentTarget": shareCommentTarget, "shareCommentTooMany": shareCommentTooMany, "shareCommentPickReq": shareCommentPickReq, "shareCommentTooLong": shareCommentTooLong(2000),
 		"shareCommentShot": shareCommentShot,
+		"residentRoleAckOption": residentRoleAckOption, "residentRoleAckCloseReason": residentRoleAckCloseReason,
+		"residentRoleChangedQuestion": residentRoleChangedQuestion("主调度", "开发", "纸鸢"),
+		"residentRoleClearedQuestion": residentRoleChangedQuestion("主调度", "", "纸鸢"),
+		"residentRoleChangedContext":  residentRoleChangedContext("甲", "主调度", "开发", "纸鸢"),
+		"residentRoleClearedContext":  residentRoleChangedContext("甲", "主调度", "", "纸鸢"),
+		"residentRoleReplacedQuestion": residentRoleReplacedQuestion("主调度", "纸鸢"),
+		"residentRoleReplacedContext":  residentRoleReplacedContext("甲", "乙", "主调度", "纸鸢"),
+		"residentRoleEndedQuestion":    residentRoleEndedQuestion("主助理", "纸鸢"),
+		"residentRoleEndedContext":     residentRoleEndedContext("甲", "主助理", "纸鸢"),
+		"residentRoleRecoveredReason":  residentRoleRecoveredReason("主调度"),
 	} {
 		out[k] = v
 	}

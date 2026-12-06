@@ -176,6 +176,15 @@ func (h *Hub) onSessionEnded(ctx context.Context, prev *store.Session, next stor
 	body := fmt.Sprintf("%s%s 的会话已结束。", roles.Name(next.Role), sessionName(next))
 	if roles.Unique(next.Role) {
 		body += fmt.Sprintf("用户开新会话（%s）接任时会再通知。", takeoverCmd(next.Role))
+		projLabel := h.projectLabel(ctx, next.ProjectID, next.ProjectName)
+		h.logRoleChange(next.Key, projLabel, next.Role, "", "session_end", "")
+		if h.onlineRole(ctx, next.ProjectID, next.Role) == "" {
+			h.alertResidentRole(
+				ctx, next.ProjectID, next.Role, next.Key,
+				residentRoleEndedQuestion(roles.Name(next.Role), projLabel),
+				residentRoleEndedContext(shownTitle(next), roles.Name(next.Role), projLabel),
+			)
+		}
 	}
 	h.announcePresence(ctx, next, next.Role, presenceDown, body, nil, nil)
 }

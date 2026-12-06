@@ -24,6 +24,12 @@ func startRelayFakeDaemon(t *testing.T, handler http.Handler) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	t.Setenv("KS_HOME", dir)
+	for _, k := range []string{
+		"ANTIGRAVITY_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CLAUDECODE",
+		"CODEX_THREAD_ID", "CODEX_SESSION_ID", "DSH_KITESTRING_SESSION", "DSH_KITESTRING_AGENT", "DSH_SESSION_ID",
+	} {
+		t.Setenv(k, "")
+	}
 	ln, err := net.Listen("unix", daemon.SocketPath())
 	if err != nil {
 		t.Fatal(err)

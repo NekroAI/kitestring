@@ -239,7 +239,16 @@ func startSessionViaHub(p sessionStartParams) error {
 }
 
 func runRelayTakeover(code, sessionFlag string) error {
-	key := resolveRelaySession(sessionFlag)
+	detected, hostTool := detectSession()
+	key, caller, err := resolveRoleTarget(sessionFlag, detected, hostTool, "ks takeover --handoff")
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" && (hostTool == "" || hostTool == "agy") {
+			key = "agy:" + cid
+		}
+	}
 	if key == "" {
 		return fmt.Errorf("认不出当前会话：请在 Antigravity / Claude Code / Codex / DSH 对话里运行，或用 --session tool:id 指定")
 	}
@@ -249,7 +258,7 @@ func runRelayTakeover(code, sessionFlag string) error {
 		tool = key[:i]
 		convID = key[i+1:]
 	}
-	if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" && convID == "" {
+	if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" && convID == "" && tool == "agy" {
 		convID = cid
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -259,11 +268,15 @@ func runRelayTakeover(code, sessionFlag string) error {
 		Message     string `json:"message"`
 		StandbyHint bool   `json:"standby_hint"`
 	}
-	if err := client.New(20*time.Second).Do(ctx, "POST", "/agent/relay/"+url.PathEscape(code)+"/takeover", map[string]any{
+	body := map[string]any{
 		"session_key": key,
 		"conv_id":     convID,
 		"tool":        tool,
-	}, &out); err != nil {
+	}
+	if caller != "" {
+		body["caller_session"] = caller
+	}
+	if err := client.New(20*time.Second).Do(ctx, "POST", "/agent/relay/"+url.PathEscape(code)+"/takeover", body, &out); err != nil {
 		return err
 	}
 	if out.StandbyHint {

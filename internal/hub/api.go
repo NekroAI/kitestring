@@ -1361,6 +1361,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.applyShareScopeRequest(ctx, d)                         // 批准申请修改分享范围（按申请原样，R-621）
 				h.applyToolPermRequest(ctx, d, a.PermOption)             // 越界操作授权请求批准/拒绝回传给 agy acp（R-639）
 				h.watchDecisionAnswered(ctx, d, "")                      // 关联决策被作答，告诉订阅了这条需求的会话（R-249 P4）
+				d = h.applyResidentRoleAlert(ctx, d)                     // 用户确认常驻身份变动提醒后立即关闭，不留待转交孤儿（R-643）
 				out.Body.Decisions = append(out.Body.Decisions, d)
 				if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
 					devices[x.DeviceID] = true

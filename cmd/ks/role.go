@@ -40,9 +40,13 @@ func runRole(args []string) error {
 		b.WriteString("\n  ks role " + roles.Lite + "  " + roles.AliasLine(roles.Lite) + "（轻接入：不担任身份，只用服务）")
 		return fmt.Errorf("未知身份 %q，可选（后面是也认的叫法）：%s\n清除身份用 none", strings.Join(fs.Args(), " "), b.String())
 	}
-	key := currentSession(*session)
+	detected, hostTool := detectSession()
+	key, caller, err := resolveRoleTarget(*session, detected, hostTool, "ks role")
+	if err != nil {
+		return err
+	}
 	if key == "" {
-		return fmt.Errorf("认不出当前会话：请在 Claude Code / Codex 的对话里运行，或用 --session tool:id 指定")
+		return fmt.Errorf("认不出当前会话：请在 Claude Code / Codex / Antigravity 的对话里运行，或用 --session tool:id 指定")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -53,7 +57,10 @@ func runRole(args []string) error {
 		Demoted []string `json:"demoted"`
 		Handoff bool     `json:"handoff"`
 	}
-	body := map[string]any{"session_key": key, "role": role}
+	body := map[string]any{"session_key": key, "role": role, "source": "cli"}
+	if caller != "" {
+		body["caller_session"] = caller
+	}
 	for k, v := range setFlags(fs, map[string]*string{"name": name, "note": note}) {
 		body[k] = v
 	}
@@ -166,29 +173,63 @@ func agySession() string {
 	return protocol.SessionKey(protocol.ToolAgy, cid)
 }
 
+// detectSession 自动识别 ks 命令所在的对话与进程树宿主工具（R-643）：
+// 优先 DSH，再按 ppid（及 agy_cid）向 daemon 查询，最后在宿主工具隔离下用环境变量兜底。
+func detectSession() (key, hostTool string) {
+	// 在 DSH 的 shell 里：直接认 DSH 根会话。按父进程找会认到启动 DSH 的那个 Claude Code（R-251）。
+	if k, _ := dshSession(); k != "" {
+		return k, protocol.ToolDSH
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	q := url.Values{"ppid": {strconv.Itoa(os.Getppid())}}
+	if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" {
+		q.Set("agy_cid", cid)
+	}
+	var res struct {
+		SessionKey string `json:"session_key"`
+		HostTool   string `json:"host_tool"`
+	}
+	if err := client.New(5*time.Second).Do(ctx, "GET", "/session?"+q.Encode(), nil, &res); err == nil {
+		if res.SessionKey != "" {
+			return res.SessionKey, res.HostTool
+		}
+		return cliSessionForTool("", res.HostTool), res.HostTool
+	}
+	return cliSession(""), ""
+}
+
+// resolveRoleTarget 校验 ks role / ks takeover --handoff 的目标会话（R-643）：
+// 一个会话运行 ks role 只能改自己的身份，不能用 --session 冒用或修改别的会话。
+func resolveRoleTarget(flagVal, detected, hostTool, cmdName string) (key, caller string, err error) {
+	flagVal = strings.TrimSpace(flagVal)
+	detected = strings.TrimSpace(detected)
+	hostTool = strings.TrimSpace(hostTool)
+	if detected != "" && flagVal != "" && flagVal != detected {
+		return "", "", fmt.Errorf("--session %s 与自动识别的当前会话 %s 不一致：%s 只能修改当前会话自己的身份，不能冒用或修改别的会话", flagVal, detected, cmdName)
+	}
+	if detected == "" && flagVal != "" && hostTool != "" {
+		if flagTool, _, ok := strings.Cut(flagVal, ":"); ok && flagTool != "" && flagTool != hostTool {
+			return "", "", fmt.Errorf("--session %s 与当前所在工具（%s）不一致：%s 只能修改当前会话自己的身份，不能跨工具修改别的会话", flagVal, hostTool, cmdName)
+		}
+	}
+	if detected != "" {
+		return detected, detected, nil
+	}
+	if flagVal != "" {
+		return flagVal, "", nil
+	}
+	return "", "", nil
+}
+
 // currentSession 识别 ks 命令所在的对话：--session 优先；其次按 Antigravity 对话 ID 或父进程向 daemon 查询；
 // 最后用各自注入的环境变量兜底。
 func currentSession(flagVal string) string {
 	if flagVal != "" {
 		return flagVal
 	}
-	// 在 DSH 的 shell 里：直接认 DSH 根会话。按父进程找会认到启动 DSH 的那个 Claude Code（R-251）。
-	if key, _ := dshSession(); key != "" {
-		return key
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	q := url.Values{"ppid": {strconv.Itoa(os.Getppid())}}
-	if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" && os.Getenv("CLAUDE_CODE_SESSION_ID") == "" {
-		q.Set("agy_cid", cid)
-	}
-	var res struct {
-		SessionKey string `json:"session_key"`
-	}
-	if err := client.New(5*time.Second).Do(ctx, "GET", "/session?"+q.Encode(), nil, &res); err == nil && res.SessionKey != "" {
-		return res.SessionKey
-	}
-	return cliSession("")
+	key, _ := detectSession()
+	return key
 }
 
 // resolveTellSender 定 ks team tell 的发送方（R-248）：自动识别成功时以识别结果为准，--session 与它不一致就拒绝（防冒用）；
@@ -206,7 +247,7 @@ func resolveTellSender(flagVal, detected, agent string) (key, ag string, claimed
 }
 
 // currentTeller 识别 ks team tell 所在的对话和发消息的子任务（R-191）：按父进程找到会话，
-// 再取这个会话最近一条 ks team tell 命令是哪个子任务发的（主线程发的为空）。认不出时退回 currentSession。
+// 再取这个会话最近一条 ks team tell 命令是哪个子任务发的（主线程发的为空）。认不出时退回宿主工具隔离后的环境变量。
 func currentTeller() (key, agent string) {
 	if key, agent := dshSession(); key != "" {
 		return key, agent // DSH：子代理发的消息带子代理会话 ID（R-251）
@@ -214,15 +255,19 @@ func currentTeller() (key, agent string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	q := url.Values{"ppid": {strconv.Itoa(os.Getppid())}, "tell": {"1"}}
-	if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" && os.Getenv("CLAUDE_CODE_SESSION_ID") == "" {
+	if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" {
 		q.Set("agy_cid", cid)
 	}
 	var res struct {
 		SessionKey string `json:"session_key"`
 		AgentID    string `json:"agent_id"`
+		HostTool   string `json:"host_tool"`
 	}
-	if err := client.New(5*time.Second).Do(ctx, "GET", "/session?"+q.Encode(), nil, &res); err == nil && res.SessionKey != "" {
-		return res.SessionKey, res.AgentID
+	if err := client.New(5*time.Second).Do(ctx, "GET", "/session?"+q.Encode(), nil, &res); err == nil {
+		if res.SessionKey != "" {
+			return res.SessionKey, res.AgentID
+		}
+		return cliSessionForTool("", res.HostTool), ""
 	}
 	return cliSession(""), ""
 }

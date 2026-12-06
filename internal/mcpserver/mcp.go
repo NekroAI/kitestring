@@ -126,12 +126,9 @@ func (t *tools) resolveCaller(ctx context.Context, req *mcp.CallToolRequest) (ke
 			return out.SessionKey, out.AgentID
 		}
 	}
-	if t.client == protocol.ToolAgy {
+	if t.isAgyRequest(req) {
 		if cid := os.Getenv("ANTIGRAVITY_CONVERSATION_ID"); cid != "" {
 			return protocol.SessionKey(protocol.ToolAgy, cid), ""
-		}
-		if sid := os.Getenv("CLAUDE_CODE_SESSION_ID"); sid != "" {
-			return protocol.SessionKey(protocol.ToolClaude, sid), ""
 		}
 		return "", ""
 	}

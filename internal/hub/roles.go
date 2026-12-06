@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -32,16 +34,23 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "agent-set-role", Method: http.MethodPost, Path: "/api/agent/sessions/role", Tags: []string{"agent"}},
 		func(ctx context.Context, in *struct {
 			Body struct {
-				SessionKey string  `json:"session_key" minLength:"1"`
-				Role       string  `json:"role" doc:"aide / advisor / reviewer / pm / dev，也认中文名、英文简写和别称（如 主调度、参谋、Aide）；空为清除身份"`
-				Name       *string `json:"name,omitempty" doc:"顺带自报名字（R-416，20 字以内）：和模型生成的标题分开存；不填不改，没起过名时是默认名「目录名-工具」"`
-				Note       *string `json:"note,omitempty" doc:"顺带写一句说明（R-416，40 字以内）；不填不改"`
+				SessionKey    string  `json:"session_key" minLength:"1"`
+				Role          string  `json:"role" doc:"aide / advisor / reviewer / pm / dev，也认中文名、英文简写和别称（如 主调度、参谋、Aide）；空为清除身份"`
+				Name          *string `json:"name,omitempty" doc:"顺带自报名字（R-416，20 字以内）：和模型生成的标题分开存；不填不改，没起过名时是默认名「目录名-工具」"`
+				Note          *string `json:"note,omitempty" doc:"顺带写一句说明（R-416，40 字以内）；不填不改"`
+				CallerSession string  `json:"caller_session,omitempty" doc:"发起本次 ks role 调用的实际会话键（R-643 防冒用校验）"`
+				Source        string  `json:"source,omitempty" doc:"调用来源（cli / api 等，写入 hub 身份变动审计日志，R-643）"`
 			}
 		}) (*roleOut, error) {
 			out := &roleOut{}
 			role, ok := roles.Resolve(in.Body.Role)
 			if !ok {
 				return nil, huma.Error400BadRequest(roleUsage)
+			}
+			caller := strings.TrimSpace(in.Body.CallerSession)
+			if caller != "" && caller != in.Body.SessionKey {
+				h.log.Warn("拒绝跨会话修改身份", "caller", caller, "target", in.Body.SessionKey, "role", role)
+				return nil, huma.Error403Forbidden(fmt.Sprintf("会话 %s 不能修改另一个会话 %s 的身份：一个会话运行 ks role 只能改自己的身份", caller, in.Body.SessionKey))
 			}
 			out.Body.SessionKey, out.Body.Role = in.Body.SessionKey, role
 			suffixed := false
@@ -58,7 +67,11 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 					}
 				}
 			}
-			demoted, handoff, backlog, inherited, err := h.setRole(ctx, in.Body.SessionKey, role)
+			source := strings.TrimSpace(in.Body.Source)
+			if source == "" {
+				source = "api"
+			}
+			demoted, handoff, backlog, inherited, err := h.setRoleWithMeta(ctx, in.Body.SessionKey, role, source, caller)
 			if err != nil {
 				return nil, apiErr(err)
 			}
@@ -100,6 +113,10 @@ const roleUsage = "身份只能是 aide（主助理）、advisor（顾问）、r
 // 接任主调度时，上一任关联的进行中、受阻需求自动关联到本会话并返回，供接手概览单列（R-537）。
 // 开发等可多实例并存的身份上线只报到，不接任上一任交接或需求（R-624）。
 func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, int, []store.Requirement, error) {
+	return h.setRoleWithMeta(ctx, key, role, "api", "")
+}
+
+func (h *Hub) setRoleWithMeta(ctx context.Context, key, role, source, caller string) ([]string, string, int, []store.Requirement, error) {
 	if !roles.Valid(role) {
 		return nil, "", 0, nil, huma.Error400BadRequest(roleUsage)
 	}
@@ -107,13 +124,19 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 	if err != nil {
 		return nil, "", 0, nil, err
 	}
-	// 先记下接任前各个下线会话（SetRole 会清掉被接任者的身份）；仅唯一身份（主调度 / 主助理）存在接任
+	// 先记下接任前各个下线会话与在线常驻会话（SetRole 会清掉被接任者的身份）；仅唯一身份（主调度 / 主助理）存在接任
 	offline := map[string]store.Session{}
+	preOnline := map[string]store.Session{}
 	if roles.Unique(role) && x.ProjectID != "" {
 		if list, err := h.store.RoleSessions(ctx, x.ProjectID); err == nil {
 			for _, o := range list {
-				if o.Key != key && o.Role == role && (o.OfflineAt != nil || o.StoppedAt != nil) {
-					offline[o.Key] = o
+				if o.Key != key && o.Role == role {
+					if o.OfflineAt != nil || o.StoppedAt != nil {
+						offline[o.Key] = o
+					}
+					if presenceOnline(o) {
+						preOnline[o.Key] = o
+					}
 				}
 			}
 		}
@@ -122,6 +145,12 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 	if err != nil {
 		return nil, "", 0, nil, err
 	}
+	projLabel := h.projectLabel(ctx, x.ProjectID, x.ProjectName)
+	logCaller := caller
+	if logCaller == "" {
+		logCaller = key
+	}
+	h.logRoleChange(key, projLabel, x.Role, role, source, logCaller)
 	h.notifySessionOnline(ctx, key)
 	h.triggerStallSweep()
 	if role != "" && x.RetiredAt != nil {
@@ -175,6 +204,7 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 		if err != nil {
 			continue
 		}
+		h.logRoleChange(k, h.projectLabel(ctx, old.ProjectID, old.ProjectName), role, "", "demote", key)
 		olds = append(olds, old)
 		devices[old.DeviceID] = true
 		// 被接任一律交出身份（R-229）：有没有写交接都走 R-224 同一处标记——ks wait 直接返回、订阅事件不再送，重新 ks role 时恢复
@@ -209,6 +239,32 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 		h.devUp(ctx, key, x.Role != roles.Dev) // 新声明的开发报上线；够数时清除 need_devs 提醒并告诉 PM（R-116）
 	}
 	h.onRoleChange(ctx, x, role, olds) // 接任 / 不再担任身份：只告知本项目其他在线会话（R-319）
+	// R-643 验收标准 3：常驻身份（主调度 / 主助理）恢复、被在线更换或变更导致空缺时的待处理提醒与自动关闭。
+	if x.ProjectID != "" {
+		if roles.Unique(role) {
+			h.closeResidentRoleAlerts(ctx, x.ProjectID, role, residentRoleRecoveredReason(roles.Name(role)))
+			for _, k := range demoted {
+				if prevOld, ok := preOnline[k]; ok && k != handoffFrom {
+					h.alertResidentRole(
+						ctx, x.ProjectID, role, k,
+						residentRoleReplacedQuestion(roles.Name(role), projLabel),
+						residentRoleReplacedContext(shownTitle(prevOld), shownTitle(x), roles.Name(role), projLabel),
+					)
+				}
+			}
+		}
+		if roles.Unique(x.Role) && x.Role != role && presenceOnline(x) && h.onlineRole(ctx, x.ProjectID, x.Role) == "" {
+			newRoleName := ""
+			if role != "" {
+				newRoleName = roles.Name(role)
+			}
+			h.alertResidentRole(
+				ctx, x.ProjectID, x.Role, x.Key,
+				residentRoleChangedQuestion(roles.Name(x.Role), newRoleName, projLabel),
+				residentRoleChangedContext(shownTitle(x), roles.Name(x.Role), newRoleName, projLabel),
+			)
+		}
+	}
 	h.sessionChanged(key)
 	return demoted, handoff, backlog, inherited, nil
 }

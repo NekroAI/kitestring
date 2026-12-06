@@ -1176,72 +1176,75 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 	return ev, true
 }
 
-// agentInstance 沿父进程向上找到运行 hook 的 Claude Code / Codex 进程，返回“进程号@启动时间”，
+// agentInstance 沿父进程向上找到运行 hook 的 Claude Code / Codex / Antigravity 进程，返回“进程号@启动时间”，
 // 用来区分同一对话在多个终端打开（例如公司 SSH 里的旧进程与在家恢复的新进程）。找不到时返回空串。
 func (d *Daemon) agentInstance(ppid int) string {
+	inst, _ := d.agentHost(ppid)
+	return inst
+}
+
+// agentHost 沿父进程向上找到最近的 Agent 本体进程，返回实例标识和工具名（claude / codex / agy，R-643）。
+func (d *Daemon) agentHost(ppid int) (inst, tool string) {
 	pid := ppid
 	for i := 0; i < 5 && pid > 1; i++ {
 		parent, start, cmd, ok := procQuery(pid)
 		if !ok {
-			return ""
+			return "", ""
 		}
-		if isAgentCommand(strings.Fields(cmd)) {
-			return strconv.Itoa(pid) + "@" + start
+		if t := agentCommandTool(strings.Fields(cmd)); t != "" {
+			return strconv.Itoa(pid) + "@" + start, t
 		}
 		pid = parent
 	}
-	return ""
+	return "", ""
 }
 
 // agyInstance 是 agy 会话的进程实例：沿父进程找到的最近一个 Agent 进程必须是 agy 本体（R-597）。
 // agy 不在这几层父进程里、最近的是 Claude Code / Codex（例如在它们的终端里跑 hook）时返回空串，
 // 不把别的工具的进程当成 agy 会话所在进程——否则同一进程换会话的判定会误收，远程结束也会结束错进程。
 func (d *Daemon) agyInstance(ppid int) string {
-	pid := ppid
-	for i := 0; i < 5 && pid > 1; i++ {
-		parent, start, cmd, ok := procQuery(pid)
-		if !ok {
-			return ""
-		}
-		if args := strings.Fields(cmd); isAgentCommand(args) {
-			if !isAgyCommand(args) {
-				return ""
-			}
-			return strconv.Itoa(pid) + "@" + start
-		}
-		pid = parent
+	inst, tool := d.agentHost(ppid)
+	if tool != protocol.ToolAgy {
+		return ""
 	}
-	return ""
+	return inst
 }
 
 // isAgyCommand 判断命令行是否是 Antigravity（agy）本体。
 func isAgyCommand(args []string) bool {
-	for i, a := range args {
-		if i > 1 {
-			break
-		}
-		if progName(a) == "agy" || strings.Contains(a, "antigravity") {
-			return true
-		}
-	}
-	return false
+	return agentCommandTool(args) == protocol.ToolAgy
 }
 
-// isAgentCommand 判断命令行是否是 Claude Code / Codex / Antigravity 本体（原生二进制或 node 启动的脚本）。
-func isAgentCommand(args []string) bool {
+// agentCommandTool 判断命令行是否是 Claude Code / Codex / Antigravity 本体（原生二进制或 node 启动的脚本）。
+func agentCommandTool(args []string) string {
 	for i, a := range args {
 		if i > 1 {
 			break
 		}
 		switch progName(a) {
-		case "claude", "codex", "agy":
-			return true
+		case "claude":
+			return protocol.ToolClaude
+		case "codex":
+			return protocol.ToolCodex
+		case "agy":
+			return protocol.ToolAgy
 		}
-		if strings.Contains(a, "claude-code") || strings.Contains(a, "@openai/codex") || strings.Contains(a, "antigravity") {
-			return true
+		if strings.Contains(a, "claude-code") {
+			return protocol.ToolClaude
+		}
+		if strings.Contains(a, "@openai/codex") {
+			return protocol.ToolCodex
+		}
+		if strings.Contains(a, "antigravity") {
+			return protocol.ToolAgy
 		}
 	}
-	return false
+	return ""
+}
+
+// isAgentCommand 判断命令行是否是 Claude Code / Codex / Antigravity 本体（原生二进制或 node 启动的脚本）。
+func isAgentCommand(args []string) bool {
+	return agentCommandTool(args) != ""
 }
 
 // detectClient 推断客户端：Claude 看入口环境变量，Codex 看父进程是否为 app-server，Antigravity 区分 cli/ide/app。
@@ -1790,8 +1793,15 @@ func (d *Daemon) lookupToolUse(id string, wait time.Duration) toolUse {
 // 按 ppid 查时带 tell=1（ks team tell 用），取这个会话最近一条还没认领的 ks team tell 命令，认领后删掉。
 func (d *Daemon) handleSessionLookup(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	var key, agent string
-	if cid := q.Get("agy_cid"); cid != "" {
+	var key, agent, hostTool string
+	var inst string
+	ppid, _ := strconv.Atoi(q.Get("ppid"))
+	if ppid > 0 {
+		inst, hostTool = d.agentHost(ppid)
+	}
+	// 按父进程树宿主工具隔离：只有宿主是 agy（或未识别出宿主工具）时才认 agy_cid，
+	// 防止在 agy 终端里开的 claude / codex 误认到外层 agy，也防止 agy 里继承的 CLAUDE_CODE_SESSION_ID 屏蔽 agy_cid（R-643）。
+	if cid := q.Get("agy_cid"); cid != "" && (hostTool == "" || hostTool == protocol.ToolAgy) {
 		d.mu.Lock()
 		key = d.agySessionByCIDLocked(cid)
 		if q.Get("tell") != "" && key != "" {
@@ -1800,12 +1810,15 @@ func (d *Daemon) handleSessionLookup(w http.ResponseWriter, r *http.Request) {
 		d.mu.Unlock()
 	}
 	if key == "" {
-		if ppid, _ := strconv.Atoi(q.Get("ppid")); ppid > 0 {
-			if inst := d.agentInstance(ppid); inst != "" {
+		if ppid > 0 {
+			if inst != "" {
 				d.mu.Lock()
-				key = d.instances[inst]
-				if q.Get("tell") != "" && key != "" {
-					agent = d.claimTell(key)
+				cand := d.instances[inst]
+				if cand != "" && (hostTool == "" || strings.HasPrefix(cand, hostTool+":")) {
+					key = cand
+					if q.Get("tell") != "" {
+						agent = d.claimTell(key)
+					}
 				}
 				d.mu.Unlock()
 			}
@@ -1827,6 +1840,9 @@ func (d *Daemon) handleSessionLookup(w http.ResponseWriter, r *http.Request) {
 	out := map[string]string{"session_key": key}
 	if agent != "" {
 		out["agent_id"] = agent
+	}
+	if hostTool != "" {
+		out["host_tool"] = hostTool
 	}
 	_ = json.NewEncoder(w).Encode(out)
 }
