@@ -33,6 +33,7 @@ type discussApproveIn struct {
 	BgInternal   string        `json:"bg_internal" maxLength:"1500" doc:"讨论背景（内部）"`
 	IdleMinutes  int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
 	Note         string        `json:"note,omitempty" maxLength:"500" doc:"附言，随结果送达申请方"`
+	Addr         string        `json:"addr,omitempty" enum:",share,public,accel" doc:"用哪个地址发出（R-636，只在你批准时选，申请方不能选）；不传用默认值（填了分享地址用分享地址，否则对外地址）"`
 }
 
 func normGuests(in []string) ([]string, error) {
@@ -122,13 +123,18 @@ func (h *Hub) buildDiscussRequest(ctx context.Context, projectID string, in disc
 }
 
 // approveDiscuss 按（可能改过的）申请内容建分享、访客邀请和参与者，讨论转为进行中。
-func (h *Hub) approveDiscuss(ctx context.Context, d store.Discussion, r store.DiscussRequest, title, bgPub, bgInt string) (*discussCtx, error) {
+// addr 是你在批准卡片上选的地址（R-636），空用默认值。
+func (h *Hub) approveDiscuss(ctx context.Context, d store.Discussion, r store.DiscussRequest, title, bgPub, bgInt, addr string) (*discussCtx, error) {
 	if d.Status != store.DiscussPending {
 		return nil, huma.Error409Conflict(discussRequestDone)
 	}
 	shareID := ""
 	if r.UseSharedInvite() || len(r.Guests) > 0 || len(r.Items) > 0 {
-		x, err := h.store.CreateShare(ctx, store.Share{Name: title, ProjectID: d.ProjectID, ExpiresAt: r.ExpiresAt}, r.Items)
+		addr, err := h.pickShareAddr(ctx, addr)
+		if err != nil {
+			return nil, err
+		}
+		x, err := h.store.CreateShare(ctx, store.Share{Name: title, ProjectID: d.ProjectID, ExpiresAt: r.ExpiresAt, Addr: addr}, r.Items)
 		if err != nil {
 			return nil, apiErr(err)
 		}
@@ -226,7 +232,7 @@ func (h *Hub) applyDiscussRequest(ctx context.Context, d store.Decision) {
 	if x.Request != nil {
 		r = *x.Request
 	}
-	if _, err := h.approveDiscuss(ctx, x, r, x.Title, x.BgPublic, x.BgInternal); err != nil {
+	if _, err := h.approveDiscuss(ctx, x, r, x.Title, x.BgPublic, x.BgInternal, ""); err != nil {
 		h.log.Warn("按申请开始讨论失败", "discussion", x.Code, "err", err)
 	}
 }
@@ -312,10 +318,7 @@ type DiscussSharedInvite struct {
 type discussSharedInviteOut struct{ Body DiscussSharedInvite }
 
 func (h *Hub) buildSharedInvite(ctx context.Context, c *discussCtx, x store.Share, sl store.ShareLink) DiscussSharedInvite {
-	base := ""
-	if s, err := h.Settings(ctx); err == nil {
-		base = s.guestBase() // 邀请链接用分享地址（R-622）
-	}
+	base := h.shareSettingsBase(ctx, x.Addr) // 邀请链接用这个分享所选的地址（R-636）
 	path := shareGuestPath(sl.Token)
 	v := DiscussSharedInvite{
 		LinkID:    sl.ID,
@@ -463,7 +466,7 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			c, err = h.approveDiscuss(ctx, c.d, r, title, strings.TrimSpace(in.Body.BgPublic), strings.TrimSpace(in.Body.BgInternal))
+			c, err = h.approveDiscuss(ctx, c.d, r, title, strings.TrimSpace(in.Body.BgPublic), strings.TrimSpace(in.Body.BgInternal), in.Body.Addr)
 			if err != nil {
 				return nil, err
 			}
@@ -715,11 +718,12 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 				return nil, huma.Error400BadRequest(shareExpiryPast)
 			}
 			var items []store.ShareItem
+			var addr string // 重新生成时沿用原来选的地址（R-636）
 			var recreateShared bool
 			var sharedMax int
 			if c.d.ShareID != "" {
 				if old, err := h.store.GetShare(ctx, c.d.ShareID); err == nil {
-					items = old.Items
+					items, addr = old.Items, old.Addr
 					if sl, ok := sharedLinkOf(old.Links); ok && sl.RevokedAt == nil {
 						recreateShared, sharedMax = true, sl.MaxGuests
 					}
@@ -729,7 +733,7 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			if in.Body.Forever {
 				exp = nil
 			}
-			x, err := h.store.CreateShare(ctx, store.Share{Name: c.d.Title, ProjectID: c.d.ProjectID, ExpiresAt: exp}, items)
+			x, err := h.store.CreateShare(ctx, store.Share{Name: c.d.Title, ProjectID: c.d.ProjectID, ExpiresAt: exp, Addr: addr}, items)
 			if err != nil {
 				return nil, apiErr(err)
 			}
@@ -880,10 +884,7 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 				si := h.buildSharedInvite(ctx, c, x, sl)
 				out.Body.Shared = &si
 			}
-			base := ""
-			if s, err := h.Settings(ctx); err == nil {
-				base = s.guestBase() // 邀请链接用分享地址（R-622）
-			}
+			base := h.shareSettingsBase(ctx, x.Addr) // 邀请链接用这个分享所选的地址（R-636）
 			for _, m := range c.members {
 				// 专属邀请列表只列专属邀请根成员（共用邀请加入者、专属邀请下的 AI 与派生身份不重复列）
 				if m.Kind != store.MemberGuest || m.InviteLinkID != "" || m.IsAI || m.ParentID != "" {

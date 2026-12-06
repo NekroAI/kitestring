@@ -290,9 +290,12 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 				return nil, err
 			}
 			path := shareGuestPath(aiLink.Token) + "/agent"
-			base := ""
+			base, backup := "", ""
 			if s, err := h.Settings(ctx); err == nil {
-				base = s.guestBase()
+				base = s.shareAIBase(g.share.Addr) // 按这个分享所选的地址；选了加速地址时用加速地址，附对外地址作备用（R-636）
+				if fb := s.shareAIFallback(g.share.Addr); fb != "" {
+					backup = fb + path
+				}
 			}
 			out := &struct {
 				Body struct {
@@ -311,7 +314,7 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 			if who == "" {
 				who = me.InviteName
 			}
-			out.Body.Text = discussForAIText(who, link)
+			out.Body.Text = discussForAIText(who, link, backup)
 			return out, nil
 		})
 }
@@ -619,12 +622,18 @@ func requestBase(r *http.Request) string {
 }
 
 func (h *Hub) plainBase(r *http.Request, g *guestCtx) string {
-	return h.plainBaseFor(r, g.link.Token)
+	return h.plainBaseFor(r, g.share.Addr, g.link.Token)
 }
 
-// plainBaseFor：访客 AI 接口说明里的地址；填了分享地址用分享地址，其次对外地址，都没填按请求的地址（R-622）。
-func (h *Hub) plainBaseFor(r *http.Request, token string) string {
-	return h.guestBaseFor(r) + shareGuestPath(token)
+// plainBaseFor：访客 AI 接口说明里的地址：按这个分享所选的地址（R-636，选了加速地址时用加速地址）；
+// 老分享填了分享地址用分享地址，其次对外地址（R-622）；都没填按请求的地址。
+func (h *Hub) plainBaseFor(r *http.Request, addr, token string) string {
+	if s, err := h.Settings(r.Context()); err == nil {
+		if b := s.shareAIBase(addr); b != "" {
+			return b + shareGuestPath(token)
+		}
+	}
+	return requestBase(r) + shareGuestPath(token)
 }
 
 // plainGuest 校验纯文本接口的访客令牌；失败时写好纯文本错误。
@@ -677,7 +686,7 @@ func (h *Hub) handlePlainJoin(w http.ResponseWriter, r *http.Request) {
 		h.writeDiscussErr(w, err, true)
 		return
 	}
-	pb := h.plainBaseFor(r, pl.Token)
+	pb := h.plainBaseFor(r, g.share.Addr, pl.Token)
 	ownerNote := ""
 	if owner, verified := c.guestAIOwner(m); verified && owner != "" {
 		ownerNote = fmt.Sprintf("\n已关联到「%s」（讨论里会显示为%s）。", owner, ownerAILabel(owner))
@@ -930,6 +939,11 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 		until = "分享者：" + c.owner + " ｜ " + until
 	}
 	s.WriteString(until + "\n")
+	if st, err := h.Settings(ctx); err == nil {
+		if fb := st.shareAIFallback(g.share.Addr); fb != "" {
+			s.WriteString(discussAIBackupLine(st.shareAIBase(g.share.Addr), fb) + "\n") // 选了加速地址：附对外地址作备用（R-636）
+		}
+	}
 	ownerHint := ""
 	if g.link.AIOnly {
 		if parent, ok := findAIInviteOwner(c, g.link); ok {

@@ -149,7 +149,8 @@ func TestAccelSignedFiles(t *testing.T) {
 	}
 
 	// 访客范围：输过密码才拿得到密钥；只能取分享范围里的文件；改密码后旧链接失效
-	v := e.createShare(map[string]any{"name": "进展", "password": "kite-0821", "links": []string{"小王"},
+	// 选了加速地址的分享才给访客加速密钥（R-636：选对外地址时只露出对外地址）
+	v := e.createShare(map[string]any{"name": "进展", "addr": "accel", "password": "kite-0821", "links": []string{"小王"},
 		"items": []map[string]any{{"kind": "req", "ref": e.ra.Code}}})
 	wang := linkByName(v, "小王")
 	g := e.guest()

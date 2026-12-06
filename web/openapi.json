@@ -7630,6 +7630,16 @@
       "DiscussApproveIn": {
         "additionalProperties": false,
         "properties": {
+          "addr": {
+            "description": "用哪个地址发出（R-636，只在你批准时选，申请方不能选）；不传用默认值（填了分享地址用分享地址，否则对外地址）",
+            "enum": [
+              "",
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
           "bg_internal": {
             "description": "讨论背景（内部）",
             "maxLength": 1500,
@@ -18769,6 +18779,52 @@
         ],
         "type": "object"
       },
+      "ShareAddrChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "addr": {
+            "enum": [
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
+          "url": {
+            "description": "设置里填的地址",
+            "type": "string"
+          }
+        },
+        "required": [
+          "addr",
+          "url"
+        ],
+        "type": "object"
+      },
+      "ShareAddrsOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "description": "设置里填了的地址，按分享地址、对外地址、加速地址排；只有一个时网页不显示选择",
+            "items": {
+              "$ref": "#/components/schemas/ShareAddrChoice"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "default": {
+            "description": "默认值：填了分享地址用分享地址，没填用对外地址；每次重新算，不记上次的选择",
+            "type": "string"
+          }
+        },
+        "required": [
+          "choices",
+          "default"
+        ],
+        "type": "object"
+      },
       "ShareComment": {
         "additionalProperties": false,
         "properties": {
@@ -19117,6 +19173,16 @@
       "ShareCreateInBody": {
         "additionalProperties": false,
         "properties": {
+          "addr": {
+            "description": "链接用哪个地址发出（R-636）；不传用默认值（填了分享地址用分享地址，否则对外地址）",
+            "enum": [
+              "",
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
           "allow_download": {
             "type": "boolean"
           },
@@ -19378,7 +19444,7 @@
             "type": "integer"
           },
           "url": {
-            "description": "按设置里的对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼",
+            "description": "按这个分享所选地址拼好的完整链接（R-636）；设置里没填地址时为空，网页用当前地址拼",
             "type": "string"
           },
           "visits": {
@@ -19532,6 +19598,15 @@
       "ShareUpdateInBody": {
         "additionalProperties": false,
         "properties": {
+          "addr": {
+            "description": "改用哪个地址发出（R-636）；不传 = 不改；已发出的链接在原地址上照常能打开",
+            "enum": [
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
           "allow_download": {
             "description": "访客能否下载素材原文件（R-365）；不传 = 不改",
             "type": "boolean"
@@ -19570,6 +19645,26 @@
       "ShareView": {
         "additionalProperties": false,
         "properties": {
+          "addr": {
+            "description": "链接用哪个地址发出（R-636）：share 分享地址 / public 对外地址 / accel 加速地址（入口仍是对外地址，页面文件从加速地址加载）；空表示照旧",
+            "enum": [
+              "",
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
+          "addr_used": {
+            "description": "链接实际用的地址（R-636）：老分享或所选地址后来被清空时按默认取法算；设置里都没填时为空",
+            "enum": [
+              "",
+              "share",
+              "public",
+              "accel"
+            ],
+            "type": "string"
+          },
           "allow_download": {
             "type": "boolean"
           },
@@ -19660,11 +19755,13 @@
           "has_sessions",
           "visits",
           "pending",
+          "addr_used",
           "id",
           "name",
           "has_password",
           "status",
           "allow_download",
+          "addr",
           "items",
           "created_at",
           "updated_at"
@@ -36482,6 +36579,37 @@
           }
         },
         "summary": "新建分享",
+        "tags": [
+          "shares"
+        ]
+      }
+    },
+    "/api/shares/addrs": {
+      "get": {
+        "operationId": "share-addrs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareAddrsOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "可以选来发出分享的地址和默认值（R-636）",
         "tags": [
           "shares"
         ]

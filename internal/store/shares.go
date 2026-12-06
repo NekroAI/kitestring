@@ -76,11 +76,13 @@ type Share struct {
 	RevokedAt   *time.Time `json:"revoked_at,omitempty" doc:"撤回的时间；重新启用时清除"`
 	Status      string     `json:"status" enum:"active,expired,revoked" doc:"active 生效中 / expired 已失效（到期）/ revoked 已撤回"`
 	// AllowDownload：访客能下载素材原文件（R-365），默认关；关时访客页不显示下载按钮，带 download 的请求也拒绝
-	AllowDownload bool        `json:"allow_download"`
-	Items         []ShareItem `json:"items"`
-	Links         []ShareLink `json:"links"`
-	CreatedAt     time.Time   `json:"created_at"`
-	UpdatedAt     time.Time   `json:"updated_at"`
+	AllowDownload bool `json:"allow_download"`
+	// Addr：这个分享的链接用哪个地址发出（R-636）。空 = 老分享，照旧（填了分享地址用分享地址，否则对外地址）
+	Addr      string      `json:"addr" enum:",share,public,accel" doc:"链接用哪个地址发出（R-636）：share 分享地址 / public 对外地址 / accel 加速地址（入口仍是对外地址，页面文件从加速地址加载）；空表示照旧"`
+	Items     []ShareItem `json:"items"`
+	Links     []ShareLink `json:"links"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
 
 	PasswordHash string `json:"-"`
 }
@@ -130,12 +132,12 @@ func (x Share) StatusAt(t time.Time) string {
 	return ShareActive
 }
 
-const shareSelect = `SELECT id, name, COALESCE(project_id, ''), password_hash, expires_at, revoked_at, allow_download, created_at, updated_at FROM shares`
+const shareSelect = `SELECT id, name, COALESCE(project_id, ''), password_hash, expires_at, revoked_at, allow_download, created_at, updated_at, addr FROM shares`
 
 func scanShare(row interface{ Scan(...any) error }) (Share, error) {
 	var x Share
 	var exp, rev, created, updated string
-	if err := row.Scan(&x.ID, &x.Name, &x.ProjectID, &x.PasswordHash, &exp, &rev, &x.AllowDownload, &created, &updated); err != nil {
+	if err := row.Scan(&x.ID, &x.Name, &x.ProjectID, &x.PasswordHash, &exp, &rev, &x.AllowDownload, &created, &updated, &x.Addr); err != nil {
 		return x, err
 	}
 	x.HasPassword = x.PasswordHash != ""
@@ -227,8 +229,8 @@ func (s *Store) CreateShare(ctx context.Context, x Share, items []ShareItem) (Sh
 	x.ID = protocol.NewID()
 	n := now()
 	err := s.tx(ctx, func(t *sql.Tx) error {
-		if _, err := t.ExecContext(ctx, `INSERT INTO shares(id, name, project_id, password_hash, expires_at, allow_download, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-			x.ID, x.Name, nullStr(x.ProjectID), x.PasswordHash, tsOrEmpty(x.ExpiresAt), x.AllowDownload, n, n); err != nil {
+		if _, err := t.ExecContext(ctx, `INSERT INTO shares(id, name, project_id, password_hash, expires_at, allow_download, created_at, updated_at, addr) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			x.ID, x.Name, nullStr(x.ProjectID), x.PasswordHash, tsOrEmpty(x.ExpiresAt), x.AllowDownload, n, n, x.Addr); err != nil {
 			return err
 		}
 		return setShareItems(ctx, t, x.ID, items)
@@ -265,6 +267,7 @@ type ShareUpdate struct {
 	ExpiresAt     **time.Time
 	Items         []ShareItem // nil = 不改；空切片 = 清空
 	AllowDownload *bool
+	Addr          *string // 链接用哪个地址发出（R-636）
 }
 
 // UpdateShare 修改分享。
@@ -294,6 +297,11 @@ func (s *Store) UpdateShare(ctx context.Context, id string, u ShareUpdate) (Shar
 		}
 		if u.AllowDownload != nil {
 			if err := set("allow_download", *u.AllowDownload); err != nil {
+				return err
+			}
+		}
+		if u.Addr != nil {
+			if err := set("addr", *u.Addr); err != nil {
 				return err
 			}
 		}

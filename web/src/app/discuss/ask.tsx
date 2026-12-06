@@ -20,7 +20,7 @@ import { done, PendingCover, schedule, usePending } from '../verdict'
 import { useOpenSession } from '../nav'
 import { useScopedTo } from '../scope'
 import { sessionTitle } from '../SessionCard'
-import { ExpiryPicker, isoDay, TreePicker } from '../shares'
+import { AddrPicker, ExpiryPicker, isoDay, TreePicker } from '../shares'
 
 // 分享申请（R-556）：会话按你一句话拟好的「创建分享（含讨论）」，在审批抽屉里改后批准。
 // 版式沿用凭据申请：申请方 → 你的原话 → 分享（标题、内容、有效期）→ 讨论（会话、访客、讨论背景两栏、空闲时限）→ 底部附言与批准 / 拒绝。
@@ -101,6 +101,7 @@ type Form = {
   bgPublic: string
   bgInternal: string
   idle: number
+  addr: string // 发出地址（R-636）：空 = 默认值，每次打开重新算
 }
 
 function initForm(x: Discussion): Form {
@@ -120,6 +121,7 @@ function initForm(x: Discussion): Form {
     bgPublic: x.bg_public,
     bgInternal: x.bg_internal,
     idle: r?.idle_minutes || x.idle_minutes || 30,
+    addr: '',
   }
 }
 
@@ -257,6 +259,7 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
       bg_internal: f.bgInternal.trim(),
       idle_minutes: f.idle,
       note: note.trim() || undefined,
+      addr: (f.addr || undefined) as 'share' | 'public' | 'accel' | undefined,
     }
     schedule(key, {
       act: 'pass',
@@ -351,6 +354,7 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
           )}
         </Sec>
         <ExpiryPicker exp={f.exp} date={f.date} onChange={(exp, date) => set({ exp, date })} />
+        {shared && <AddrPicker value={f.addr} onChange={(addr) => set({ addr })} />}
         <Group name={A.gDiscuss} hint={shared ? A.gDiscussHint : A.internalHint} />
         <Sec
           title={A.sessions}

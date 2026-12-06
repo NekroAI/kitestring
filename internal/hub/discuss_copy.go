@@ -231,16 +231,22 @@ func discussInviteUntil(owner string, exp *time.Time) string {
 
 // discussForAIText 是访客页「复制给你的 AI」的简短说明（R-633）：告诉 AI 主人是谁、附上专属 AI 接入链接，让 AI 自己起名加入；
 // 参与者、背景、规矩、步骤都在打开链接后的接入说明里，不再重复。
-func discussForAIText(who, link string) string {
+// backup 非空时（分享选了加速地址，R-636）再附一条对外地址上的备用链接。
+func discussForAIText(who, link, backup string) string {
 	head := "你是我的助手，参加纸鸢上的一次讨论，只讨论不执行。"
 	if who = strings.TrimSpace(who); who != "" {
 		head = fmt.Sprintf("你是「%s」的助手，参加纸鸢上的一次讨论，只讨论不执行。", who)
 	}
-	return strings.Join([]string{
-		head,
-		link,
-		"打开这个链接，自己起个名字加入。",
-	}, "\n")
+	lines := []string{head, link, "打开这个链接，自己起个名字加入。"}
+	if backup != "" {
+		lines = append(lines, "打不开时改用：", backup)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// discussAIBackupLine 是访客 AI 接入说明里的备用地址（分享选了加速地址时，R-636）。
+func discussAIBackupLine(base, backup string) string {
+	return fmt.Sprintf("备用地址：%s 连不上时，把下面所有地址里的 %s 换成 %s 再试。", base, base, backup)
 }
 
 func discussCopyTexts(out map[string]string) {
@@ -278,8 +284,10 @@ func discussCopyTexts(out map[string]string) {
 		"discussInviteTextD":       discussInviteText("标题", discussOwnerDefault, &exp, "阿宁", "https://ks.example.com/s/kss_x"),
 		"discussSharedInviteText":  discussSharedInviteText("标题", "甲", &exp, 10, "https://ks.example.com/s/kss_x"),
 		"discussSharedInviteText0": discussSharedInviteText("标题", discussOwnerDefault, nil, 0, "https://ks.example.com/s/kss_x"),
-		"discussForAIText":         discussForAIText("阿宁", "https://ks.example.com/s/kss_x/agent"),
-		"discussForAIText0":        discussForAIText("", "https://ks.example.com/s/kss_x/agent"),
+		"discussForAIText":         discussForAIText("阿宁", "https://ks.example.com/s/kss_x/agent", ""),
+		"discussForAIText0":        discussForAIText("", "https://ks.example.com/s/kss_x/agent", ""),
+		"discussForAITextBackup":   discussForAIText("阿宁", "https://accel.example.com/s/kss_x/agent", "https://ks.example.com/s/kss_x/agent"),
+		"discussAIBackupLine":      discussAIBackupLine("https://accel.example.com", "https://ks.example.com"),
 		"scopeRequestNotFound":     scopeRequestNotFound, "scopeNoShare": scopeNoShare, "scopeInactive": scopeInactive, "scopeRequestDone": scopeRequestDone,
 		"scopeItemsEmpty": scopeItemsEmpty, "discussSysScope": discussSysScope([]string{"R-12", "A-3"}),
 	} {

@@ -3998,6 +3998,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/shares/addrs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 可以选来发出分享的地址和默认值（R-636） */
+        get: operations["share-addrs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shares/candidates": {
         parameters: {
             query?: never;
@@ -7071,6 +7088,11 @@ export interface components {
             devices: components["schemas"]["Device"][] | null;
         };
         DiscussApproveIn: {
+            /**
+             * @description 用哪个地址发出（R-636，只在你批准时选，申请方不能选）；不传用默认值（填了分享地址用分享地址，否则对外地址）
+             * @enum {string}
+             */
+            addr?: "" | "share" | "public" | "accel";
             /** @description 讨论背景（内部） */
             bg_internal: string;
             /** @description 讨论背景（对外） */
@@ -11032,6 +11054,18 @@ export interface components {
             /** @description 改状态：新状态 */
             to?: string;
         };
+        ShareAddrChoice: {
+            /** @enum {string} */
+            addr: "share" | "public" | "accel";
+            /** @description 设置里填的地址 */
+            url: string;
+        };
+        ShareAddrsOutBody: {
+            /** @description 设置里填了的地址，按分享地址、对外地址、加速地址排；只有一个时网页不显示选择 */
+            choices: components["schemas"]["ShareAddrChoice"][] | null;
+            /** @description 默认值：填了分享地址用分享地址，没填用对外地址；每次重新算，不记上次的选择 */
+            default: string;
+        };
         ShareComment: {
             asset_batch?: string;
             /** @description 素材的 key */
@@ -11179,6 +11213,11 @@ export interface components {
             comments: components["schemas"]["ShareCommentView"][] | null;
         };
         ShareCreateInBody: {
+            /**
+             * @description 链接用哪个地址发出（R-636）；不传用默认值（填了分享地址用分享地址，否则对外地址）
+             * @enum {string}
+             */
+            addr?: "" | "share" | "public" | "accel";
             allow_download?: boolean;
             /**
              * Format: date-time
@@ -11287,7 +11326,7 @@ export interface components {
              * @description 这条链接上传过的文件个数
              */
             uploads: number;
-            /** @description 按设置里的对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼 */
+            /** @description 按这个分享所选地址拼好的完整链接（R-636）；设置里没填地址时为空，网页用当前地址拼 */
             url?: string;
             /** Format: int64 */
             visits: number;
@@ -11338,6 +11377,11 @@ export interface components {
             stages: number;
         };
         ShareUpdateInBody: {
+            /**
+             * @description 改用哪个地址发出（R-636）；不传 = 不改；已发出的链接在原地址上照常能打开
+             * @enum {string}
+             */
+            addr?: "share" | "public" | "accel";
             /** @description 访客能否下载素材原文件（R-365）；不传 = 不改 */
             allow_download?: boolean;
             /** Format: date-time */
@@ -11351,6 +11395,16 @@ export interface components {
             password?: string;
         };
         ShareView: {
+            /**
+             * @description 链接用哪个地址发出（R-636）：share 分享地址 / public 对外地址 / accel 加速地址（入口仍是对外地址，页面文件从加速地址加载）；空表示照旧
+             * @enum {string}
+             */
+            addr: "" | "share" | "public" | "accel";
+            /**
+             * @description 链接实际用的地址（R-636）：老分享或所选地址后来被清空时按默认取法算；设置里都没填时为空
+             * @enum {string}
+             */
+            addr_used: "" | "share" | "public" | "accel";
             allow_download: boolean;
             /** Format: date-time */
             created_at: string;
@@ -21408,6 +21462,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShareView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "share-addrs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareAddrsOutBody"];
                 };
             };
             /** @description Error */

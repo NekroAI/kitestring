@@ -160,7 +160,7 @@ func (h *Hub) handleGuestAccelKey(w http.ResponseWriter, r *http.Request) {
 	if g == nil {
 		return
 	}
-	if h.onShareHost(r) { // 分享地址上不给加速地址（R-622）
+	if h.onShareHost(r) || !shareUsesAccel(g.share.Addr) { // 分享地址上不给加速地址（R-622）；分享没选加速地址时也不给（R-636）
 		writeNoAccel(w)
 		return
 	}

@@ -78,7 +78,8 @@ fetch(A.base+"/api/accel/ping",{mode:"cors",credentials:"omit",cache:"no-store"}
 func (h *Hub) accelPage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 分享地址上（R-622）不改写：访客页不探测、不使用加速地址，页面里也不出现加速地址
-		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasPrefix(r.URL.Path, "/assets/") || h.onShareHost(r) {
+		// 分享选了分享地址或对外地址时（R-636）也不改写：只露出所选的地址
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasPrefix(r.URL.Path, "/assets/") || h.onShareHost(r) || h.pathShareNoAccel(r.Context(), r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

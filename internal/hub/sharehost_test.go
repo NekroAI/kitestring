@@ -111,9 +111,14 @@ func TestShareHost(t *testing.T) {
 	if resp.StatusCode != 200 || strings.Contains(body, "accel.example.com") || strings.Contains(body, "ks.example.com") || !strings.Contains(body, `"base":""`) {
 		t.Fatalf("分享地址上不应给加速地址：%d %s", resp.StatusCode, body)
 	}
-	// 主地址上照旧给（行为不变）
-	if _, body := req("GET", "/api/share/"+li.Token+"/accel", ""); !strings.Contains(body, "accel.example.com") {
-		t.Fatalf("主地址上访客仍可用加速地址：%s", body)
+	// 主地址上：这个分享选的是分享地址（默认），也不给加速地址（R-636：只露出所选的地址）
+	if _, body := req("GET", "/api/share/"+li.Token+"/accel", ""); strings.Contains(body, "accel.example.com") {
+		t.Fatalf("选了分享地址的分享在主地址上也不应给加速地址：%s", body)
+	}
+	// 选了加速地址的分享：主地址上照旧给
+	va := e.createShare(map[string]any{"name": "进展三", "addr": "accel", "links": []string{"小赵"}, "items": []map[string]any{{"kind": "req", "ref": e.ra.Code}}})
+	if _, body := req("GET", "/api/share/"+linkByName(va, "小赵").Token+"/accel", ""); !strings.Contains(body, "accel.example.com") {
+		t.Fatalf("选了加速地址的分享在主地址上应可用加速地址：%s", body)
 	}
 	// 接口不缓存：Cache-Control 带 no-store
 	if resp, _ := req("GET", "/api/share/"+li.Token, shareHost); !strings.Contains(resp.Header.Get("Cache-Control"), "no-store") {

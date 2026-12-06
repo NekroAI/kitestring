@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Box as BoxIcon, ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, Images, Lock, Milestone, Plus, Share2, SquareTerminal, Tag, X } from 'lucide-react'
 import { api, errMsg, unwrap } from '../api/client'
-import { useProjects, useShareCandidates, type Share, type ShareLinkView } from '../api/queries'
+import { useProjects, useShareAddrs, useShareCandidates, type Share, type ShareLinkView } from '../api/queries'
 import { t } from '../i18n'
 import { copyText, cx, PC_MIN, relTime, useDesktop, useNow, usePref } from '../lib/util'
 import { buildTree, counts, expiryAt, graph, isAssetKind, keyOf, linkURL, missing, resolve, setAuto, tidy, toggle, type ExpiryChoice, type ShareItem, type ShareKind, type ShareNode, type ShareTree } from '../lib/share'
@@ -405,6 +405,34 @@ export function ExpiryPicker({ exp, date, onChange }: { exp: ExpiryChoice; date:
   )
 }
 
+// AddrPicker：发出地址（R-636）。只列设置里填了的地址，只有一个时不显示；value 为空表示用默认值（填了分享地址用分享地址，否则对外地址），
+// 默认值每次按设置重新算，不记上次的选择。选对外地址、加速地址时提示对方会看到这个地址。
+export function AddrPicker({ value, onChange, note }: { value: string; onChange: (addr: string) => void; note?: string }) {
+  const q = useShareAddrs()
+  const choices = q.data?.choices ?? []
+  if (choices.length < 2) return null
+  const cur = choices.some((c) => c.addr === value) ? value : (q.data?.default ?? choices[0].addr)
+  const url = choices.find((c) => c.addr === cur)?.url ?? ''
+  const warn = cur === 'accel' ? t.share.addrWarnAccel : cur === 'public' ? t.share.addrWarnPublic : ''
+  return (
+    <div data-share-addr={cur}>
+      <span className="mb-1.5 block text-[13px] font-medium text-fg-2">{t.share.addr}</span>
+      <Segmented size="sm" value={cur} onChange={onChange} options={choices.map((c) => ({ value: c.addr, label: t.share.addrName[c.addr] ?? c.addr }))} />
+      <span className="mt-1.5 block truncate font-mono text-xs text-fg-2" title={url}>
+        {url}
+      </span>
+      {warn ? (
+        <p data-addr-warn="" className="mt-1.5 rounded-lg bg-wait-soft px-2.5 py-1.5 text-xs leading-relaxed text-wait">
+          {warn}
+        </p>
+      ) : (
+        <span className="mt-1 block text-xs leading-relaxed text-fg-3">{t.share.addrHint}</span>
+      )}
+      {note && <span className="mt-1 block text-xs leading-relaxed text-fg-3">{note}</span>}
+    </div>
+  )
+}
+
 function EnableDialog({ x, onClose, onEnable }: { x: Share | null; onClose: () => void; onEnable: (b: { expires_at?: string; forever?: boolean }) => void }) {
   const [exp, setExp] = useState<ExpiryChoice>('30')
   const [date, setDate] = useState(() => isoDay(new Date(Date.now() + 30 * 86_400_000)))
@@ -619,6 +647,12 @@ export function ShareDetail({ x }: { x: Share }) {
                 <span>{x.allow_download ? t.share.download : t.share.downloadOff}</span>
               </>
             )}
+            {x.addr_used && (
+              <>
+                <span aria-hidden>·</span>
+                <span data-share-addr-used={x.addr_used}>{t.share.addrUsed(t.share.addrName[x.addr_used] ?? x.addr_used)}</span>
+              </>
+            )}
             <span aria-hidden>·</span>
             <span>{t.share.createdAt(dayText(x.created_at))}</span>
           </div>
@@ -683,6 +717,7 @@ export type ShareForm = {
   items: ShareItem[]
   links: string[]
   download: boolean // 允许下载素材原文件（R-365），默认关
+  addr: string // 发出地址（R-636）；空 = 默认值
 }
 
 // normRefs：预选时写的是编号（P-x / R-x），勾选列表到了以后换成 ID，和后端返回的挂载项一致。
@@ -855,7 +890,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
         if (!share) {
           const v = await unwrap(
             api.POST('/api/shares', {
-              body: { name: f.name.trim(), project_id: f.project || undefined, password: f.password || undefined, expires_at: at?.toISOString(), items: list, links: f.links, allow_download: f.download || undefined },
+              body: { name: f.name.trim(), project_id: f.project || undefined, password: f.password || undefined, expires_at: at?.toISOString(), items: list, links: f.links, allow_download: f.download || undefined, addr: (f.addr || undefined) as 'share' | 'public' | 'accel' | undefined },
             }),
           )
           rememberProject(f.project || undefined)
@@ -873,6 +908,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
                 ...(expChanged ? (at ? { expires_at: at.toISOString() } : { forever: true }) : {}),
                 items: list,
                 allow_download: f.download,
+                ...(f.addr && f.addr !== init.addr ? { addr: f.addr as 'share' | 'public' | 'accel' } : {}),
               },
             }),
           )
@@ -971,6 +1007,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
               </div>
             </div>
             <ExpiryPicker exp={f.exp} date={f.date} onChange={(exp, date) => h.set({ exp, date })} />
+            <AddrPicker value={f.addr} onChange={(addr) => h.set({ addr })} note={share ? t.share.addrChanged : undefined} />
             {c.assets > 0 && (
               <div data-share-download="">
                 <label className="flex items-center gap-3">
@@ -1040,7 +1077,7 @@ export function ShareEditor({ share, init, draftKey, preset }: { share?: Share; 
 
 // 新建时的初始值：有效期默认 30 天
 export function newForm(project: string, items: ShareItem[]): ShareForm {
-  return { project, name: '', password: '', clearPw: false, exp: '30', date: isoDay(new Date(Date.now() + 30 * 86_400_000)), items, links: [], download: false }
+  return { project, name: '', password: '', clearPw: false, exp: '30', date: isoDay(new Date(Date.now() + 30 * 86_400_000)), items, links: [], download: false, addr: '' }
 }
 
 export function editForm(x: Share): ShareForm {
@@ -1054,6 +1091,7 @@ export function editForm(x: Share): ShareForm {
     items: x.items.map((it) => ({ kind: it.kind, ref: it.ref, auto: it.auto, excluded: it.excluded, cap: it.cap })),
     links: [],
     download: x.allow_download,
+    addr: x.addr_used ?? '',
   }
 }
 

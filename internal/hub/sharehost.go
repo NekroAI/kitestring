@@ -7,7 +7,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/NekroAI/kitestring/internal/store"
 )
 
 // 分享地址（R-622）：给外人用的单独域名（如挂在 Cloudflare 上的域名），和自己平时访问的对外地址、加速地址隔离。
@@ -44,6 +50,119 @@ func (s Settings) guestBase() string {
 		return strings.TrimRight(s.ShareURL, "/")
 	}
 	return strings.TrimRight(s.PublicURL, "/")
+}
+
+// 分享的链接用哪个地址发出（R-636）：AI 提分享申请时不选，你在批准卡片或新建分享时选，事后可在管理分享里改。
+//   - share 分享地址；public 对外地址：只露出所选地址，访客页不探测、不出现加速地址；
+//   - accel 加速地址：入口链接仍是对外地址（加速线路断了也打得开），页面的脚本、样式、图片和文件从加速地址加载，
+//     断了退回对外地址（同 R-369）；访客 AI 的接入说明用加速地址，并附对外地址作备用。所以要对外地址、加速地址都填了才能选；
+//   - 空：老分享，照旧（填了分享地址用分享地址，否则对外地址；非分享地址上照旧探测加速地址）。
+//
+// 所选地址后来在设置里清空了时，退回 guestBase。
+const (
+	shareAddrShare  = store.HookAddrShare
+	shareAddrPublic = store.HookAddrPublic
+	shareAddrAccel  = store.HookAddrAccel
+)
+
+// shareAddrs 是设置里填了、可以选来发出分享的地址，按「分享地址、对外地址、加速地址」排。
+func (s Settings) shareAddrs() []string {
+	out := []string{}
+	if s.ShareURL != "" {
+		out = append(out, shareAddrShare)
+	}
+	if s.PublicURL != "" {
+		out = append(out, shareAddrPublic)
+		if s.AccelURL != "" {
+			out = append(out, shareAddrAccel)
+		}
+	}
+	return out
+}
+
+// defaultShareAddr 是每次新建 / 批准分享时的默认地址：填了分享地址用分享地址，没填用对外地址（不记上次的选择）。
+func (s Settings) defaultShareAddr() string {
+	switch {
+	case s.ShareURL != "":
+		return shareAddrShare
+	case s.PublicURL != "":
+		return shareAddrPublic
+	}
+	return ""
+}
+
+// pickShareAddr 校验新建 / 批准 / 修改时选的地址：不选用默认值；选了设置里没填的地址时报错。
+func (s Settings) pickShareAddr(addr string) (string, error) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return s.defaultShareAddr(), nil
+	}
+	if !slices.Contains(s.shareAddrs(), addr) {
+		return "", huma.Error400BadRequest(shareAddrUnset)
+	}
+	return addr, nil
+}
+
+// shareAddrUsed 是这个分享实际用的地址（老分享和所选地址被清空时按 guestBase 的取法算）。
+func (s Settings) shareAddrUsed(addr string) string {
+	if addr != "" && slices.Contains(s.shareAddrs(), addr) {
+		return addr
+	}
+	return s.defaultShareAddr()
+}
+
+// shareBase 是这个分享的访客链接、邀请、复制文字用的前缀；都没填时为空（调用方按请求地址拼）。
+func (s Settings) shareBase(addr string) string {
+	switch s.shareAddrUsed(addr) {
+	case shareAddrShare:
+		return strings.TrimRight(s.ShareURL, "/")
+	case shareAddrPublic, shareAddrAccel:
+		return strings.TrimRight(s.PublicURL, "/")
+	}
+	return s.guestBase()
+}
+
+// shareAIBase 是访客 AI 接入说明里的前缀：选了加速地址时用加速地址，其余同 shareBase。
+func (s Settings) shareAIBase(addr string) string {
+	if addr == shareAddrAccel && s.shareAddrUsed(addr) == shareAddrAccel {
+		return strings.TrimRight(s.AccelURL, "/")
+	}
+	return s.shareBase(addr)
+}
+
+// shareAIFallback 是选了加速地址时附在访客 AI 接入说明后的备用前缀（对外地址）；其余为空。
+func (s Settings) shareAIFallback(addr string) string {
+	if addr == shareAddrAccel && s.shareAddrUsed(addr) == shareAddrAccel {
+		return strings.TrimRight(s.PublicURL, "/")
+	}
+	return ""
+}
+
+// shareUsesAccel：这个分享的访客页能不能探测、使用加速地址——只有老分享和选了加速地址的分享可以。
+func shareUsesAccel(addr string) bool { return addr == "" || addr == shareAddrAccel }
+
+var reSharePath = regexp.MustCompile(`^/s/([^/]+)`)
+
+// pathShareNoAccel：请求的是某个分享的访客页，且这个分享不用加速地址（R-636）。
+func (h *Hub) pathShareNoAccel(ctx context.Context, path string) bool {
+	m := reSharePath.FindStringSubmatch(path)
+	if m == nil {
+		return false
+	}
+	l, err := h.store.ShareLinkByToken(ctx, m[1])
+	if err != nil {
+		return false
+	}
+	x, err := h.store.GetShare(ctx, l.ShareID)
+	return err == nil && !shareUsesAccel(x.Addr)
+}
+
+// shareSettingsBase 读设置后取这个分享的前缀。
+func (h *Hub) shareSettingsBase(ctx context.Context, addr string) string {
+	if s, err := h.Settings(ctx); err == nil {
+		return s.shareBase(addr)
+	}
+	return ""
 }
 
 // guestBaseFor 是按请求兜底的访客链接前缀：设置里没填时用请求的地址。

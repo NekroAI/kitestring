@@ -667,7 +667,8 @@ CREATE TABLE IF NOT EXISTS shares (
 	revoked_at    TEXT NOT NULL DEFAULT '',
 	allow_download INTEGER NOT NULL DEFAULT 0, -- 访客能下载素材原文件（R-365），默认关
 	created_at    TEXT NOT NULL,
-	updated_at    TEXT NOT NULL
+	updated_at    TEXT NOT NULL,
+	addr          TEXT NOT NULL DEFAULT '' -- R-636：链接用哪个地址发出：'' 照旧 / share 分享地址 / public 对外地址 / accel 加速地址
 );
 
 -- 分享的挂载项：kind = plan | stage | req | session，ref 是计划 / 阶段 / 需求的 ID 或会话键。

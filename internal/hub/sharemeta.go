@@ -52,7 +52,7 @@ func (h *Hub) shareMeta(web http.Handler) http.Handler {
 		}
 		title, desc := h.shareSummary(r.Context(), token)
 		title, desc = h.redactText(title, nil), h.redactText(desc, nil) // 已知凭据值隐去（R-295）
-		base := h.baseURL(r)
+		base := h.shareMetaBase(r, token)
 		page := string(body)
 		page = reTitle.ReplaceAllLiteralString(page, "<title>"+html.EscapeString(title)+"</title>")
 		page = reDesc.ReplaceAllLiteralString(page, `<meta name="description" content="`+html.EscapeString(desc)+`" />`)
@@ -77,6 +77,18 @@ func (h *Hub) shareMeta(web http.Handler) http.Handler {
 		}
 		_, _ = w.Write([]byte(page))
 	})
+}
+
+// shareMetaBase 是分享页元信息的前缀：按这个分享所选的地址（R-636），取不到时同 baseURL。
+func (h *Hub) shareMetaBase(r *http.Request, token string) string {
+	if l, err := h.store.ShareLinkByToken(r.Context(), token); err == nil {
+		if x, err := h.store.GetShare(r.Context(), l.ShareID); err == nil {
+			if b := h.shareSettingsBase(r.Context(), x.Addr); b != "" {
+				return b
+			}
+		}
+	}
+	return h.baseURL(r)
 }
 
 // baseURL 是分享页 og:image 等绝对地址的前缀：优先用分享地址（R-622），其次对外地址，都没填时按请求推算。

@@ -379,6 +379,16 @@ export function useShareCandidates(projectId: string | undefined, enabled = true
   })
 }
 
+// 发出地址（R-636）：设置里填了的地址和默认值；每次打开都重新取，默认值不记上次的选择。
+export type ShareAddrChoice = Schemas['ShareAddrChoice']
+export function useShareAddrs() {
+  return useQuery({
+    queryKey: ['shares', 'addrs'],
+    queryFn: () => unwrap(api.GET('/api/shares/addrs')),
+    staleTime: 0,
+  })
+}
+
 // 资源库（R-351）：一次取全部项目的素材（带最新版本），项目、批次、类别、状态在页面里筛（lib/assets）；
 // 素材详情带全部版本，抽屉里看大图、3D、版本对比用。推送后 Hub 发 assets 主题，两者都重新取。
 export type Asset = Schemas['Asset']

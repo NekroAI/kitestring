@@ -54,7 +54,7 @@ type ShareScopeView struct {
 type ShareLinkView struct {
 	store.ShareLink
 	Path string `json:"path" doc:"访客页路径 /s/<token>"`
-	URL  string `json:"url,omitempty" doc:"按设置里的对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼"`
+	URL  string `json:"url,omitempty" doc:"按这个分享所选地址拼好的完整链接（R-636）；设置里没填地址时为空，网页用当前地址拼"`
 }
 
 // ShareView 是所有者看到的分享。
@@ -66,6 +66,20 @@ type ShareView struct {
 	LastVisitAt *time.Time      `json:"last_visit_at,omitempty" doc:"所有链接里最近一次访问"`
 	Visits      int             `json:"visits" doc:"所有链接的访问次数合计"`
 	Pending     int             `json:"pending" doc:"待收的访客留言条数（R-281 第 4 段）"`
+	AddrUsed    string          `json:"addr_used" enum:",share,public,accel" doc:"链接实际用的地址（R-636）：老分享或所选地址后来被清空时按默认取法算；设置里都没填时为空"`
+}
+
+// ShareAddrChoice 是可以选来发出分享的一个地址（R-636）。
+type ShareAddrChoice struct {
+	Addr string `json:"addr" enum:"share,public,accel"`
+	URL  string `json:"url" doc:"设置里填的地址"`
+}
+
+type shareAddrsOut struct {
+	Body struct {
+		Choices []ShareAddrChoice `json:"choices" doc:"设置里填了的地址，按分享地址、对外地址、加速地址排；只有一个时网页不显示选择"`
+		Default string            `json:"default" doc:"默认值：填了分享地址用分享地址，没填用对外地址；每次重新算，不记上次的选择"`
+	}
 }
 
 type shareOut struct{ Body ShareView }
@@ -109,7 +123,8 @@ type shareCreateIn struct {
 		Items     []shareItemIn `json:"items"`
 		Links     []string      `json:"links,omitempty" doc:"同时建好的访客链接名字（每个访客一条，权限是可留言）"`
 		// AllowDownload：访客能下载素材原文件（R-365），默认关
-		AllowDownload bool `json:"allow_download,omitempty"`
+		AllowDownload bool   `json:"allow_download,omitempty"`
+		Addr          string `json:"addr,omitempty" enum:",share,public,accel" doc:"链接用哪个地址发出（R-636）；不传用默认值（填了分享地址用分享地址，否则对外地址）"`
 	}
 }
 
@@ -123,6 +138,7 @@ type shareUpdateIn struct {
 		Forever       bool          `json:"forever,omitempty" doc:"改成永久"`
 		Items         []shareItemIn `json:"items,omitempty" doc:"不传 = 不改；传了就整组替换"`
 		AllowDownload *bool         `json:"allow_download,omitempty" doc:"访客能否下载素材原文件（R-365）；不传 = 不改"`
+		Addr          *string       `json:"addr,omitempty" enum:"share,public,accel" doc:"改用哪个地址发出（R-636）；不传 = 不改；已发出的链接在原地址上照常能打开"`
 	}
 }
 
@@ -270,6 +286,21 @@ func (h *Hub) registerShareWeb(api huma.API) {
 			v, err := h.scopeView(ctx, sc)
 			return &sharePreviewOut{Body: v}, err
 		})
+	huma.Register(api, huma.Operation{OperationID: "share-addrs", Method: http.MethodGet, Path: "/api/shares/addrs", Tags: tag, Summary: "可以选来发出分享的地址和默认值（R-636）"},
+		func(ctx context.Context, _ *struct{}) (*shareAddrsOut, error) {
+			s, err := h.Settings(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := &shareAddrsOut{}
+			out.Body.Choices = []ShareAddrChoice{}
+			for _, a := range s.shareAddrs() {
+				u := map[string]string{shareAddrShare: s.ShareURL, shareAddrPublic: s.PublicURL, shareAddrAccel: s.AccelURL}[a]
+				out.Body.Choices = append(out.Body.Choices, ShareAddrChoice{Addr: a, URL: strings.TrimRight(u, "/")})
+			}
+			out.Body.Default = s.defaultShareAddr()
+			return out, nil
+		})
 	huma.Register(api, huma.Operation{OperationID: "create-share", Method: http.MethodPost, Path: "/api/shares", Tags: tag, Summary: "新建分享"},
 		func(ctx context.Context, in *shareCreateIn) (*shareOut, error) {
 			b := in.Body
@@ -285,6 +316,9 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				return nil, apiErr(err)
 			}
 			x := store.Share{Name: name, ProjectID: b.ProjectID, ExpiresAt: b.ExpiresAt, AllowDownload: b.AllowDownload}
+			if x.Addr, err = h.pickShareAddr(ctx, b.Addr); err != nil {
+				return nil, err
+			}
 			if x.PasswordHash, err = sharePasswordHash(b.Password); err != nil {
 				return nil, err
 			}
@@ -345,6 +379,13 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				u.Items = items
 			}
 			u.AllowDownload = b.AllowDownload
+			if b.Addr != nil {
+				a, err := h.pickShareAddr(ctx, *b.Addr)
+				if err != nil {
+					return nil, err
+				}
+				u.Addr = &a
+			}
 			if _, err := h.store.UpdateShare(ctx, in.ID, u); err != nil {
 				return nil, apiErr(err)
 			}
@@ -422,7 +463,7 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				return nil, apiErr(err)
 			}
 			h.broker.publish("shares")
-			return &shareLinkOut{Body: h.linkView(ctx, l)}, nil
+			return &shareLinkOut{Body: h.linkView(ctx, h.shareAddrOf(ctx, in.ID), l)}, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "update-share-link", Method: http.MethodPut, Path: "/api/shares/{id}/links/{link}", Tags: tag, Summary: "改访客名字，或撤回 / 恢复这条链接"},
 		func(ctx context.Context, in *shareLinkUpdateIn) (*shareLinkOut, error) {
@@ -460,7 +501,7 @@ func (h *Hub) registerShareWeb(api huma.API) {
 				}
 			}
 			h.broker.publish("shares")
-			return &shareLinkOut{Body: h.linkView(ctx, l)}, nil
+			return &shareLinkOut{Body: h.linkView(ctx, h.shareAddrOf(ctx, in.ID), l)}, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "delete-share-link", Method: http.MethodDelete, Path: "/api/shares/{id}/links/{link}", Tags: tag, Summary: "删除一条访客链接"},
 		func(ctx context.Context, in *shareLinkPath) (*okBody, error) {
@@ -501,21 +542,42 @@ func (h *Hub) shareResp(ctx context.Context, id string, changed ...bool) (*share
 	return &shareOut{Body: v}, nil
 }
 
-func (h *Hub) linkView(ctx context.Context, l store.ShareLink) ShareLinkView {
+// linkView 拼访客链接：按这个分享所选的地址（R-636），老分享填了分享地址用分享地址（R-622）。
+func (h *Hub) linkView(ctx context.Context, addr string, l store.ShareLink) ShareLinkView {
 	v := ShareLinkView{ShareLink: l, Path: shareGuestPath(l.Token)}
-	if s, err := h.Settings(ctx); err == nil && s.guestBase() != "" {
-		v.URL = s.guestBase() + v.Path // 填了分享地址用分享地址（R-622）
+	if b := h.shareSettingsBase(ctx, addr); b != "" {
+		v.URL = b + v.Path
 	}
 	return v
 }
 
+// shareAddrOf 取分享所选的地址；找不到分享时为空（照旧）。
+func (h *Hub) shareAddrOf(ctx context.Context, id string) string {
+	if x, err := h.store.GetShare(ctx, id); err == nil {
+		return x.Addr
+	}
+	return ""
+}
+
+// pickShareAddr 读设置后校验所选地址（不选用默认值）。
+func (h *Hub) pickShareAddr(ctx context.Context, addr string) (string, error) {
+	s, err := h.Settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	return s.pickShareAddr(addr)
+}
+
 func (h *Hub) shareView(ctx context.Context, x store.Share) (ShareView, error) {
 	v := ShareView{Share: x, Links: []ShareLinkView{}}
+	if s, err := h.Settings(ctx); err == nil {
+		v.AddrUsed = s.shareAddrUsed(x.Addr)
+	}
 	for _, l := range x.Links {
 		if l.AIOnly {
 			continue // 从本人链接派生的专属 AI 接入链接不在分享访客链接列表里单独列出（R-633）
 		}
-		v.Links = append(v.Links, h.linkView(ctx, l))
+		v.Links = append(v.Links, h.linkView(ctx, x.Addr, l))
 		v.Visits += l.Visits
 		if l.LastVisitAt != nil && (v.LastVisitAt == nil || l.LastVisitAt.After(*v.LastVisitAt)) {
 			v.LastVisitAt = l.LastVisitAt
