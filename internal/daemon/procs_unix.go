@@ -230,6 +230,20 @@ func tmuxPanePid(socket, pane string) (int, bool) {
 	return pid, true
 }
 
+// tmuxWindowName 查询指定 tmux socket 和 pane 所属的「会话名:窗口名」（R-644）。
+func tmuxWindowName(socket, pane string) string {
+	if socket == "" || !strings.HasPrefix(pane, "%") {
+		return ""
+	}
+	out, err := exec.Command("tmux", "-S", socket, "display-message", "-p", "-t", pane, "#{session_name}:#{window_name}").Output()
+	if err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(string(out))
+	name = strings.TrimSuffix(name, ":")
+	return name
+}
+
 // tmuxKillPane 只关闭指定的一格 tmux pane，同窗口其他格和其他窗口不受影响（R-592）。
 func tmuxKillPane(socket, pane string) error {
 	if socket == "" || !strings.HasPrefix(pane, "%") {

@@ -1952,6 +1952,8 @@ export const zh = {
       parked: (d: string) => `待命 ${d}`,
       quiet: (d: string) => `${d}无活动`,
       approve: (detail: string) => `等待授权：${detail}`,
+      inferredApproval: '可能需要你确认',
+      inferredApproveLine: (since: string, detail: string) => (detail ? `${since ? `${since} 起` : ''}「${detail}」没有结果` : `${since ? `${since} 起` : ''}操作没有结果`),
       more: (n: number) => `（还有 ${n} 项）`,
       lastAct: (tool: string) => `上次动作：${tool}`,
       noWords: '暂无回复',
@@ -2209,6 +2211,14 @@ export const zh = {
       startAide: '开启主助理',
     },
     terminal: '这一步需要在终端完成：到会话所在的终端窗口确认或回答。',
+    inferredKind: '可能需确认',
+    inferredTitle: (name: string) => `${name} 可能需要你在终端里确认`,
+    inferredLine: (since: string, detail: string, device: string, terminal: string) => {
+      const what = detail ? `${since ? `${since} 起` : ''}「${detail}」没有结果` : `${since ? `${since} 起` : ''}操作没有结果`
+      const where = device && terminal ? `到设备「${device}」的 ${terminal} 终端窗口查看` : device ? `到设备「${device}」的终端窗口查看` : terminal ? `到 ${terminal} 终端窗口查看` : '到会话所在的终端窗口查看'
+      return `${what}，${where}。`
+    },
+    inferredNote: '纸鸢收不到这类确认，根据很久没有结果推测。',
     open: '审批',
     get proxyTitle() {
       return rt`推翻${'aide'}的代答`
@@ -2358,6 +2368,7 @@ export const zh = {
     approval: '等待授权',
     approvalHint: '到会话所在的设备上确认',
     approvalWebHint: '可在网页批准或拒绝',
+    inferredApproval: '可能需要你确认',
     cancelTurn: '停止本轮',
     cancelTurnHint: '中止当前轮次并保留会话',
     turnCancelled: '已发送停止本轮指令，会话保留',

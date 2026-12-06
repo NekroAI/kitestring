@@ -353,3 +353,53 @@ func TestLaneWaitCodexVsClaude(t *testing.T) {
 		}
 	}
 }
+
+// R-644：agy 内置子任务多轮唤醒会复用同一个 agent_id 重复发 SubagentStart/SubagentStop；
+// 再次唤醒时 ApplyLane 必须清掉旧的 ended_ms，且 Lanes() 查询包含窗口内有调用的子任务。
+func TestLaneAgentRewakeClearsEndedMs(t *testing.T) {
+	ctx := context.Background()
+	st, _ := openTemp(t)
+	tr := NewLaneTracker()
+	key := "agy:conv-rewake"
+	t0 := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Minute)
+
+	apply := func(ev protocol.Event) LaneWrite {
+		t.Helper()
+		w, err := st.ApplyLane(ctx, tr.Apply(key, ev))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+
+	// 第 1 轮：2 小时前启动并结束
+	apply(protocol.Event{ID: "e1", Name: "SubagentStart", Time: t0, AgentID: "sub-self-1", AgentType: "self", ToolBrief: "子任务甲"})
+	apply(protocol.Event{ID: "e2", Name: "PreToolUse", Time: t0.Add(10 * time.Second), AgentID: "sub-self-1", AgentType: "self", ToolName: "run_command", ToolBrief: "git status"})
+	apply(protocol.Event{ID: "e3", Name: "SubagentStop", Time: t0.Add(time.Minute), AgentID: "sub-self-1", AgentType: "self"})
+
+	// 第 2 轮：5 分钟前同一 agent_id 再次唤醒并执行命令
+	t1 := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Minute)
+	w := apply(protocol.Event{ID: "e4", Name: "SubagentStart", Time: t1, AgentID: "sub-self-1", AgentType: "self", ToolBrief: "子任务甲"})
+	if len(w.Agents) != 1 || w.Agents[0].End != nil {
+		t.Fatalf("重唤醒后应推送且清除 End：%#v", w.Agents)
+	}
+	apply(protocol.Event{ID: "e5", Name: "PreToolUse", Time: t1.Add(5 * time.Second), AgentID: "sub-self-1", AgentType: "self", ToolName: "run_command", ToolBrief: "go test"})
+
+	data, err := st.Lanes(ctx, time.Now().UTC().Add(-time.Hour), time.Now().UTC().Add(time.Minute), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *LaneAgent
+	for i := range data.Agents {
+		if data.Agents[i].Key == key && data.Agents[i].Agent == "sub-self-1" {
+			found = &data.Agents[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("近 1 小时泳道应包含重唤醒的子任务，实际 Agents=%#v", data.Agents)
+	}
+	if found.End != nil {
+		t.Fatalf("重唤醒运行中的子任务 End 应为 nil，实际 %v", *found.End)
+	}
+}

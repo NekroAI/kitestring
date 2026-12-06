@@ -38,6 +38,7 @@ type Session struct {
 	ProjectID      string     `json:"project_id,omitempty"`
 	ProjectName string     `json:"project_name,omitempty"`
 	Client      string     `json:"client"`
+	Terminal    string     `json:"terminal,omitempty"` // 所属终端窗口名（tmux 会话:窗口名或终端应用名，R-644）
 	Profile     string     `json:"profile,omitempty"`     // Claude 配置显示名（R-240）；默认目录为空
 	ProfileDir  string     `json:"profile_dir,omitempty"` // CLAUDE_CONFIG_DIR 路径
 	Launcher    string     `json:"launcher,omitempty"`    // 用户配的启动命令，如 claude-x
@@ -45,9 +46,10 @@ type Session struct {
 	Cwd         string     `json:"cwd"`
 	Branch      string     `json:"branch"`
 	Dirty       int        `json:"dirty"`
-	State       string     `json:"state"`
-	StateDetail string     `json:"state_detail"`
-	WaitKind    string     `json:"wait_kind" enum:",approval,question"` // 在等你什么（R-239）：approval 等你授权，question 用提问工具在问你；由 hook 事件定，不看文字
+	State            string `json:"state"`
+	StateDetail      string `json:"state_detail"`
+	WaitKind         string `json:"wait_kind" enum:",approval,question"` // 在等你什么（R-239）：approval 等你授权，question 用提问工具在问你；由 hook 事件定，不看文字
+	ApprovalInferred bool   `json:"approval_inferred,omitempty"`         // 是否为根据主线程长时间无结果推测的等待确认（R-644）
 	LastPrompt  string     `json:"last_prompt"`
 	Summary     string     `json:"summary"`
 	StateSince  time.Time  `json:"state_since"` // 当前状态开始的时间
@@ -197,7 +199,7 @@ type RequirementRef struct {
 }
 
 const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, d.hostname, d.platform, d.version, d.online, COALESCE(s.project_id, ''), COALESCE(p.name, ''),
-	s.client, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.last_prompt, s.summary,
+	s.client, s.terminal, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.approval_inferred, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
 	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started
@@ -208,7 +210,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var started, active, since, toolAt, doneAt, parkedUntil, tasks, retired, idle, idleWait, offline, stopped string
 	var ended, keepOnlineUntil, relayExemptUntil, lastUserInputAt sql.NullString
 	err := row.Scan(&x.Key, &x.Tool, &x.SessionID, &x.DeviceID, &x.DeviceName, &x.DeviceHostname, &x.DevicePlatform, &x.DeviceVersion, &x.DeviceOnline, &x.ProjectID, &x.ProjectName,
-		&x.Client, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.LastPrompt, &x.Summary,
+		&x.Client, &x.Terminal, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.ApprovalInferred, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
 		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted)
@@ -551,18 +553,18 @@ func (s *Store) SaveSession(ctx context.Context, x Session) error {
 	if x.LastUserInputAt != nil && !x.LastUserInputAt.IsZero() {
 		lastUserInput = ts(*x.LastUserInputAt)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(key, tool, session_id, device_id, project_id, client, profile, profile_dir, launcher, model, cwd, branch, dirty, state, state_detail, wait_kind, last_prompt, summary,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(key, tool, session_id, device_id, project_id, client, terminal, profile, profile_dir, launcher, model, cwd, branch, dirty, state, state_detail, wait_kind, approval_inferred, last_prompt, summary,
 			state_since, turns, turn_tools, last_tool, last_tool_at, subagents, perm_mode, compactions, worktree, instance, prev_instance, done_at, parked, parked_until, tasks, background, started_at, last_active_at, ended_at, last_user_input_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET device_id = excluded.device_id, project_id = excluded.project_id, client = excluded.client, profile = excluded.profile, profile_dir = excluded.profile_dir, launcher = excluded.launcher, model = excluded.model,
-			cwd = excluded.cwd, branch = excluded.branch, dirty = excluded.dirty, state = excluded.state, state_detail = excluded.state_detail, wait_kind = excluded.wait_kind,
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET device_id = excluded.device_id, project_id = excluded.project_id, client = excluded.client, terminal = excluded.terminal, profile = excluded.profile, profile_dir = excluded.profile_dir, launcher = excluded.launcher, model = excluded.model,
+			cwd = excluded.cwd, branch = excluded.branch, dirty = excluded.dirty, state = excluded.state, state_detail = excluded.state_detail, wait_kind = excluded.wait_kind, approval_inferred = excluded.approval_inferred,
 			last_prompt = excluded.last_prompt, summary = excluded.summary, state_since = excluded.state_since, turns = excluded.turns,
 			turn_tools = excluded.turn_tools, last_tool = excluded.last_tool, last_tool_at = excluded.last_tool_at, subagents = excluded.subagents,
 			perm_mode = excluded.perm_mode, compactions = excluded.compactions, worktree = excluded.worktree,
 			instance = excluded.instance, prev_instance = excluded.prev_instance, done_at = excluded.done_at, parked = excluded.parked, parked_until = excluded.parked_until, tasks = excluded.tasks, background = excluded.background,
 			last_active_at = excluded.last_active_at, ended_at = excluded.ended_at,
 			last_user_input_at = COALESCE(excluded.last_user_input_at, sessions.last_user_input_at)`,
-		x.Key, x.Tool, x.SessionID, x.DeviceID, nullStr(x.ProjectID), x.Client, x.Profile, x.ProfileDir, x.Launcher, x.Model, x.Cwd, x.Branch, x.Dirty, x.State, x.StateDetail, x.WaitKind,
+		x.Key, x.Tool, x.SessionID, x.DeviceID, nullStr(x.ProjectID), x.Client, x.Terminal, x.Profile, x.ProfileDir, x.Launcher, x.Model, x.Cwd, x.Branch, x.Dirty, x.State, x.StateDetail, x.WaitKind, x.ApprovalInferred,
 		x.LastPrompt, x.Summary, since, x.Turns, x.TurnTools, x.LastTool, toolAt, x.Subagents, x.PermMode, x.Compactions, x.Worktree,
 		x.Instance, x.PrevInstance, doneAt, x.Parked, parkedUntil, tasks, x.Background, ts(x.StartedAt), ts(x.LastActiveAt), ended, lastUserInput)
 	return err
@@ -1387,17 +1389,34 @@ func (s *Store) CountDeviceAutoSessions(ctx context.Context, deviceID string) (i
 func (s *Store) SetSessionWaitApproval(ctx context.Context, key, detail string) error {
 	n := now()
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE sessions SET state = ?, state_detail = ?, wait_kind = ?, state_since = ?, last_active_at = ?
+		UPDATE sessions SET state = ?, state_detail = ?, wait_kind = ?, approval_inferred = 0, state_since = ?, last_active_at = ?
 		WHERE key = ? AND state <> ?`,
 		StateWaitApproval, detail, WaitApproval, n, n, key, StateEnded)
 	return err
+}
+
+// SetSessionInferredApproval 将终端 agy 会话切换为推测等待授权（R-644）。
+// 仅在会话仍处于运行中、非纸鸢自动开启且未结束时生效，避免覆盖已恢复或已结束的状态。
+func (s *Store) SetSessionInferredApproval(ctx context.Context, key, detail string, since time.Time) (bool, error) {
+	if since.IsZero() {
+		since = time.Now().UTC()
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE sessions SET state = ?, state_detail = ?, wait_kind = ?, approval_inferred = 1, state_since = ?
+		WHERE key = ? AND state = ? AND auto_started = 0 AND ended_at IS NULL`,
+		StateWaitApproval, detail, WaitApproval, ts(since.UTC()), key, StateRunning)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // ClearSessionWaitApproval 在授权请求获批 / 拒绝 / 超时后，将会话从「等待授权」恢复为运行中（R-639）。
 func (s *Store) ClearSessionWaitApproval(ctx context.Context, key string) error {
 	n := now()
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE sessions SET state = ?, state_detail = '', wait_kind = '', state_since = ?, last_active_at = ?
+		UPDATE sessions SET state = ?, state_detail = '', wait_kind = '', approval_inferred = 0, state_since = ?, last_active_at = ?
 		WHERE key = ? AND state = ?`,
 		StateRunning, n, n, key, StateWaitApproval)
 	return err

@@ -7785,6 +7785,7 @@ export interface components {
             session_id: string;
             source?: string;
             tasks?: components["schemas"]["Task"][] | null;
+            terminal?: string;
             /** Format: date-time */
             time: string;
             tool: string;
@@ -11012,6 +11013,7 @@ export interface components {
         };
         Session: {
             activity: number[] | null;
+            approval_inferred?: boolean;
             auto_started?: boolean;
             background: boolean;
             branch: string;
@@ -11095,6 +11097,7 @@ export interface components {
             subagents: number;
             summary: string;
             tasks: components["schemas"]["BgTask"][] | null;
+            terminal?: string;
             /** Format: int64 */
             terminal_count?: number;
             ticks: string[] | null;

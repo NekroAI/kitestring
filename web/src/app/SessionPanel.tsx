@@ -44,7 +44,7 @@ function stateLine(s: Session, hs: Handoff[], now: number): { dot: string; label
   if (stoppingOf(s)) return { dot: displayState(s), label: t.turns.st.stopping, detail: t.stop.stoppingDetail }
   if (s.retired_at && (s.state === 'ended' || isRetiredQuiet(s))) return { dot: 'ended', label: t.turns.st.retired, detail: t.turns.retiredBy }
   const ds = displayState(s)
-  const label = t.turns.st[ds] ?? t.state[ds] ?? ds
+  const label = ds === 'waiting_approval' && s.approval_inferred ? t.session.inferredApproval : (t.turns.st[ds] ?? t.state[ds] ?? ds)
   if (ds === 'parked') return { dot: ds, label, detail: s.parked_until ? t.turns.parkedUntil(hm(s.parked_until)) : t.turns.parkedPlain }
   if (ds === 'ended' || ds === 'done') return { dot: ds, label, detail: '' }
   return { dot: ds, label, detail: s.state_since ? duration(s.state_since, now) : '' }
@@ -70,7 +70,14 @@ function Notices({ s }: { s: Session }) {
   const permDec = ds === 'waiting_approval' ? findPendingToolPerm(decisions.data ?? [], s.key) : undefined
   const rows: ReactNode[] = []
   if (s.state === 'ended') return null
-  if (ds === 'waiting_approval')
+  if (ds === 'waiting_approval' && s.approval_inferred)
+    rows.push(
+      <Notice key="appr" tone="wait" icon={<ShieldAlert className="size-3.5" />}>
+        <div className="break-words text-fg">{t.ask.inferredLine(hm(s.state_since), s.state_detail, s.device_name, s.terminal ?? '')}</div>
+        <div className="mt-0.5 text-[11.5px] text-fg-3">{t.ask.inferredNote}</div>
+      </Notice>,
+    )
+  else if (ds === 'waiting_approval')
     rows.push(
       <Notice
         key="appr"

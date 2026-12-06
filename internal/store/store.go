@@ -382,6 +382,9 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "auto_started", "INTEGER NOT NULL DEFAULT 0"},
 	// R-627：推荐开会话 / 超限并发审批的结构化元数据（JSON）
 	{"decisions", "request_meta", "TEXT NOT NULL DEFAULT ''"},
+	// R-644：终端窗口名与推测等待授权标记
+	{"sessions", "terminal", "TEXT NOT NULL DEFAULT ''"},
+	{"sessions", "approval_inferred", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

@@ -382,16 +382,22 @@ func (s *Store) ApplyLane(ctx context.Context, e LaneEffect) (LaneWrite, error) 
 		}
 		var touched []string
 		if e.AgentSeen && e.Agent != "" {
-			// 新建的、名字 / 类型变了的才推；同一子任务后续的调用不重复推
+			// 新建的、名字 / 类型变了的、或已结束后再次被唤醒（agy 内置子任务多轮复用同一 agent_id，R-644）才推；
+			// 同一子任务运行中后续的普通调用不重复推。
+			atMs := ms(e.At)
 			var a string
 			err := tx.QueryRowContext(ctx, `INSERT INTO lane_agents(session_key, agent_id, label, agent_type, started_ms) VALUES(?, ?, ?, ?, ?)
 				ON CONFLICT(session_key, agent_id) DO UPDATE SET
 					label = CASE WHEN excluded.label <> '' THEN excluded.label ELSE label END,
 					agent_type = CASE WHEN excluded.agent_type <> '' THEN excluded.agent_type ELSE agent_type END,
-					started_ms = MIN(started_ms, excluded.started_ms)
-				WHERE (excluded.label <> '' AND excluded.label <> label) OR (excluded.agent_type <> '' AND excluded.agent_type <> agent_type) OR excluded.started_ms < started_ms
+					started_ms = MIN(started_ms, excluded.started_ms),
+					ended_ms = CASE WHEN ended_ms IS NOT NULL AND ? >= ended_ms THEN NULL ELSE ended_ms END
+				WHERE (excluded.label <> '' AND excluded.label <> label)
+				   OR (excluded.agent_type <> '' AND excluded.agent_type <> agent_type)
+				   OR excluded.started_ms < started_ms
+				   OR (ended_ms IS NOT NULL AND ? >= ended_ms)
 				RETURNING agent_id`,
-				e.Key, e.Agent, e.AgentLabel, e.AgentType, ms(e.At)).Scan(&a)
+				e.Key, e.Agent, e.AgentLabel, e.AgentType, atMs, atMs, atMs).Scan(&a)
 			switch {
 			case err == nil:
 				touched = append(touched, a)
@@ -540,11 +546,11 @@ func (s *Store) Lanes(ctx context.Context, from, to time.Time, hourly bool) (Lan
 	if err := srows.Err(); err != nil {
 		return out, err
 	}
-	// 子任务：在范围内结束的、开始的，或没结束但范围内有调用的（没结束又早没动作的不要）
+	// 子任务：在范围内结束的、开始的，或范围内有调用的（含历史旧库中 ended_ms 停在首次 Stop 但后续仍有调用的 agy 子任务，R-644）
 	arows, err := s.db.QueryContext(ctx, `SELECT a.session_key, a.agent_id, a.label, a.agent_type, a.started_ms, a.ended_ms FROM lane_agents a
-		WHERE a.started_ms < ? AND (a.ended_ms >= ? OR (a.ended_ms IS NULL AND (a.started_ms >= ? OR EXISTS (
-			SELECT 1 FROM lane_minutes m WHERE m.session_key = a.session_key AND m.agent_id = a.agent_id AND m.minute >= ?))))
-		ORDER BY a.started_ms`, toMs, fromMs, fromMs, out.From)
+		WHERE a.started_ms < ? AND (a.ended_ms >= ? OR (a.ended_ms IS NULL AND a.started_ms >= ?) OR EXISTS (
+			SELECT 1 FROM lane_minutes m WHERE m.session_key = a.session_key AND m.agent_id = a.agent_id AND m.minute >= ? AND m.minute < ?))
+		ORDER BY a.started_ms`, toMs, fromMs, fromMs, out.From, out.To)
 	if err != nil {
 		return out, err
 	}
@@ -703,6 +709,9 @@ func backfillLanesTx(ctx context.Context, tx *sql.Tx) error {
 				g.typ = e.AgentType
 			}
 			g.start = min(g.start, at)
+			if e.AgentSeen && g.end != nil && at >= *g.end {
+				g.end = nil
+			}
 			if e.AgentEnd && g.end == nil {
 				g.end = &at
 			}

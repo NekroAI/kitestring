@@ -9028,6 +9028,9 @@
               "null"
             ]
           },
+          "terminal": {
+            "type": "string"
+          },
           "time": {
             "format": "date-time",
             "type": "string"
@@ -18354,6 +18357,9 @@
               "null"
             ]
           },
+          "approval_inferred": {
+            "type": "boolean"
+          },
           "auto_started": {
             "type": "boolean"
           },
@@ -18581,6 +18587,9 @@
               "array",
               "null"
             ]
+          },
+          "terminal": {
+            "type": "string"
           },
           "terminal_count": {
             "format": "int64",

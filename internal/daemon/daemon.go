@@ -133,6 +133,7 @@ type toolUse struct {
 // sessionInfo 缓存每个会话不常变化的信息。
 type sessionInfo struct {
 	client     string
+	terminal   string // 所属终端窗口名（tmux 会话:窗口名或终端应用名，R-644）
 	model      string
 	transcript string // 对话记录文件；ks wait 开始时从这里读最新一段回复（R-117）
 	cwd        string // 最近一次事件的工作目录（记后台进程属于哪个项目，R-209）
@@ -1022,6 +1023,7 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 	}
 	cfg := d.devCfg
 	needClient := info.client == ""
+	needTerminal := ev.AgentID == "" && (info.terminal == "" || name == "SessionStart")
 	needModel := ev.Model == "" && (req.Tool == protocol.ToolClaude || req.Tool == protocol.ToolAgy) && ((ev.AgentID == "" && (info.model == "" || name == "Stop" || name == "PreInvocation")) || info.model == "")
 	tpHint := str(p, "transcript_path")
 	if tpHint == "" || ev.AgentID != "" {
@@ -1031,10 +1033,13 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 	}
 	d.mu.Unlock()
 
-	// 以下两项需要读进程或文件，放在锁外。
-	client, model := "", ""
+	// 以下几项需要读进程或文件，放在锁外。
+	client, terminal, model := "", "", ""
 	if needClient {
 		client = detectClient(req)
+	}
+	if needTerminal {
+		terminal = detectTerminal(req, ev.Instance)
 	}
 	// DSH 插件直接走 HTTP，没有 hook 子进程可供推断；客户端形态由插件自己给（web / desktop）。
 	if req.Tool == protocol.ToolDSH {
@@ -1052,6 +1057,9 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 	if client != "" {
 		info.client = client
 	}
+	if terminal != "" && ev.AgentID == "" {
+		info.terminal = terminal
+	}
 	if model != "" && (ev.AgentID == "" || info.model == "") {
 		info.model = model
 	}
@@ -1063,6 +1071,7 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 		info.cwd = ev.Cwd
 	}
 	ev.Client = info.client
+	ev.Terminal = info.terminal
 	if req.Tool == protocol.ToolClaude {
 		if !info.profileSet {
 			home, _ := os.UserHomeDir()
@@ -1282,6 +1291,68 @@ func detectClient(req protocol.HookRequest) string {
 		}
 	}
 	return "cli"
+}
+
+// 供测试替换的终端探测钩子（R-644）。
+var (
+	tmuxWindowFn = tmuxWindowName
+	termEnvFn    = readProcEnvVars
+)
+
+// detectTerminal 提取会话所在的终端窗口名（R-644）：优先取 tmux 会话:窗口名，其次取 TERM_PROGRAM 友好名称。
+func detectTerminal(req protocol.HookRequest, instance string) string {
+	tmuxEnv := strings.TrimSpace(req.Env["TMUX"])
+	tmuxPane := strings.TrimSpace(req.Env["TMUX_PANE"])
+	termProg := strings.TrimSpace(req.Env["TERM_PROGRAM"])
+	if (tmuxEnv == "" || tmuxPane == "") && instance != "" {
+		if pidStr, _, ok := strings.Cut(instance, "@"); ok {
+			if pid, err := strconv.Atoi(pidStr); err == nil && pid > 1 {
+				env := termEnvFn(pid, "TMUX", "TMUX_PANE", "TERM_PROGRAM")
+				if tmuxEnv == "" {
+					tmuxEnv = strings.TrimSpace(env["TMUX"])
+				}
+				if tmuxPane == "" {
+					tmuxPane = strings.TrimSpace(env["TMUX_PANE"])
+				}
+				if termProg == "" {
+					termProg = strings.TrimSpace(env["TERM_PROGRAM"])
+				}
+			}
+		}
+	}
+	if tmuxEnv != "" && tmuxPane != "" {
+		socket, _, _ := strings.Cut(tmuxEnv, ",")
+		if win := strings.TrimSpace(tmuxWindowFn(socket, tmuxPane)); win != "" {
+			return "tmux " + win
+		}
+		return "tmux"
+	}
+	return friendlyTermProgram(termProg)
+}
+
+func friendlyTermProgram(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	switch strings.ToLower(raw) {
+	case "apple_terminal":
+		return "Terminal"
+	case "iterm.app":
+		return "iTerm2"
+	case "ghostty":
+		return "Ghostty"
+	case "wezterm":
+		return "WezTerm"
+	case "warpterminal":
+		return "Warp"
+	case "vscode":
+		return "VS Code"
+	case "tmux":
+		return "tmux"
+	default:
+		return raw
+	}
 }
 
 var modelRe = regexp.MustCompile(`"model"\s*:\s*"([^"]+)"`)

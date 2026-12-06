@@ -39,6 +39,9 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 	if ev.Client != "" {
 		x.Client = ev.Client
 	}
+	if ev.Terminal != "" && (ev.AgentID == "" || x.Terminal == "") {
+		x.Terminal = ev.Terminal
+	}
 	if ev.Profile != "" {
 		x.Profile, x.ProfileDir, x.Launcher = ev.Profile, ev.ProfileDir, ev.Launcher
 	}
@@ -104,8 +107,8 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 		if ev.Prompt != "" {
 			x.LastPrompt = ev.Prompt
 		}
-	case "PreToolUse", "PostToolUse", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact":
-		if x.Tool == protocol.ToolDSH && ev.AgentID == "" && (ev.Name == "PreToolUse" || ev.Name == "PostToolUse") {
+	case "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact":
+		if x.Tool == protocol.ToolDSH && ev.AgentID == "" && (ev.Name == "PreToolUse" || ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure") {
 			// DSH 的等待跨回合常驻：插件在轮末挂上后不会因为下一轮开始就撤掉。
 			// 主线程有工具在跑就说明它在干活，先把“待命”标记收起来；轮末的 Stop 会再记成待命。
 			// 子代理的工具事件、压缩不算（子代理在后台跑，压缩可能发生在两轮之间）（R-251）。
@@ -115,11 +118,12 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 		if ev.AgentID != "" && ev.Name == "PreToolUse" {
 			x.Tasks = agentAction(x.Tasks, ev) // 子代理的工具调用记在它自己名下（R-162）
 		}
-		if ev.AgentID != "" && (ev.Name == "PreToolUse" || ev.Name == "PostToolUse") {
+		if ev.AgentID != "" && (ev.Name == "PreToolUse" || ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure") {
 			// 子 Agent 的工具调用：hook 带的是主会话的 session_id，但干活的是后台任务（计入 Subagents），
 			// 主会话可能早已结束这一轮、挂着 ks wait 待命，不能被改回运行中（R-115）。
-			// 只有子 Agent 请求的授权被你处理后（同一工具的 PostToolUse）才解除“等你授权”。
-			if ev.Name == "PostToolUse" && x.State == store.StateWaitApproval {
+			// 只有子 Agent 请求的授权被你处理后（同一工具的 PostToolUse）才解除“等你授权”；
+			// 推测等待授权只看主线程（R-644 / D-11334），子代理的 PostToolUse 不得清除 approval_inferred。
+			if (ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure") && x.State == store.StateWaitApproval && !x.ApprovalInferred {
 				if x.Parked {
 					x.State, x.StateDetail = store.StateParked, ""
 				} else {
@@ -155,11 +159,11 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 		}
 		// 只有工具调用才说明 agent 在干活。子 Agent 启停、上下文压缩可能发生在回合结束之后
 		// （例如 Claude Code 结束后生成回顾摘要），只更新计数，不改状态。
-		if ev.Name != "PreToolUse" && ev.Name != "PostToolUse" {
+		if ev.Name != "PreToolUse" && ev.Name != "PostToolUse" && ev.Name != "PostToolUseFailure" {
 			break
 		}
-		// 等待授权时，只有同一回合继续推进的 PostToolUse 才解除。
-		if x.State == store.StateWaitApproval && ev.Name != "PostToolUse" {
+		// 等待授权时，只有同一回合继续推进的 PostToolUse 才解除；推测等待确认时（R-644），主线程任何新工具事件均说明已恢复。
+		if x.State == store.StateWaitApproval && ev.Name != "PostToolUse" && ev.Name != "PostToolUseFailure" && !x.ApprovalInferred {
 			break
 		}
 		if x.State != store.StateEnded {
@@ -173,10 +177,12 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 		}
 		x.State = store.StateWaitApproval
 		x.StateDetail = strings.TrimSpace(ev.ToolName + " " + ev.ToolBrief)
+		x.ApprovalInferred = false
 	case "Notification":
 		switch ev.NotifType {
 		case "permission_prompt":
 			x.State = store.StateWaitApproval
+			x.ApprovalInferred = false
 		case "idle_prompt":
 			if x.Parked {
 				break // 待命时 Claude Code 照常发“空闲”提醒，不算等你回复
@@ -258,8 +264,10 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 	case store.StateWaitApproval:
 		x.WaitKind = store.WaitApproval
 	case store.StateWaitReply:
+		x.ApprovalInferred = false
 	default:
 		x.WaitKind = ""
+		x.ApprovalInferred = false
 	}
 	if x.State != prevState || x.StateSince.IsZero() {
 		x.StateSince = ev.Time
@@ -357,8 +365,14 @@ func agentStart(cur []store.BgTask, ev protocol.Event) []store.BgTask {
 	if id == "" {
 		id = ev.ID
 	}
-	for _, t := range cur {
-		if t.Kind == "agent" && t.ID == id {
+	for i := range cur {
+		if cur[i].Kind == "agent" && cur[i].ID == id {
+			if cur[i].Label == "" && ev.ToolBrief != "" {
+				cur[i].Label = ev.ToolBrief
+			}
+			if cur[i].AgentType == "" && ev.AgentType != "" {
+				cur[i].AgentType = ev.AgentType
+			}
 			return cur
 		}
 	}
@@ -407,7 +421,7 @@ func agentAction(cur []store.BgTask, ev protocol.Event) []store.BgTask {
 	}
 	if i < 0 {
 		// 没收到 SubagentStart（例如 Hub 升级前就开始的子代理）：从第一次动作算起
-		cur = append(cur, store.BgTask{ID: ev.AgentID, Kind: "agent", StartedAt: ev.Time, Ticks: []time.Time{}})
+		cur = append(cur, store.BgTask{ID: ev.AgentID, Kind: "agent", AgentType: ev.AgentType, StartedAt: ev.Time, Ticks: []time.Time{}})
 		i = len(cur) - 1
 	}
 	t := &cur[i]

@@ -83,7 +83,11 @@ function useAskSource() {
     const x = (plans.data ?? []).find((v) => v.code === id)
     if ((p === 'p' || p === 'g') && x) return { key, kind: p === 'g' ? 'stage' : 'plan', title: x.title, at: x.updated_at, counted: true, code: x.code, plan: x, stage: x.current, projectId: x.project_id ?? '', projectName: x.project_name ?? '' }
     const s = (sessions.data?.sessions ?? []).find((v) => v.key === id)
-    if (p === 's' && s) return { key, kind: s.state === 'waiting_approval' ? 'permit' : 'question', title: sessionTitle(s), at: s.state_since, counted: true, s, projectId: s.project_id ?? '', projectName: s.project_name ?? '' }
+    if (p === 's' && s) {
+      const kind = s.state === 'waiting_approval' ? 'permit' : 'question'
+      const title = kind === 'permit' && s.approval_inferred ? t.ask.inferredTitle(sessionTitle(s)) : sessionTitle(s)
+      return { key, kind, title, at: s.state_since, counted: true, s, projectId: s.project_id ?? '', projectName: s.project_name ?? '' }
+    }
     if (p === 'r') return { key, kind: 'review', title: id, at: '', counted: true, code: id, projectId: '', projectName: '' }
     if (p === 'al') {
       const al = (alerts.data ?? []).find((x) => x.id === id)
@@ -603,19 +607,20 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
 // SessionBody：会话在等你——等授权 / 用提问工具在问你，要回终端处理。
 function SessionBody({ s, top }: { s: Session; top: ReactNode }) {
   const open = useOpenSession()
+  const inferred = s.state === 'waiting_approval' && !!s.approval_inferred
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {top}
       <Scroll>
         <div className="flex min-w-0 items-center gap-2">
-          <h3 className="min-w-0 truncate font-display text-[17px] font-semibold text-fg">{sessionTitle(s)}</h3>
+          <h3 className="min-w-0 truncate font-display text-[17px] font-semibold text-fg">{inferred ? t.ask.inferredTitle(sessionTitle(s)) : sessionTitle(s)}</h3>
           <RoleBadge s={s} />
           <Button size="sm" variant="ghost" icon={<PanelRight className="size-3.5" />} onClick={() => open(s.key)} className="ml-auto shrink-0">
             {t.ask.openSession}
           </Button>
         </div>
         <Callout s={s} />
-        <p className="text-[13px] leading-relaxed text-fg-3">{t.ask.terminal}</p>
+        <p className="text-[13px] leading-relaxed text-fg-3">{inferred ? t.ask.inferredNote : t.ask.terminal}</p>
       </Scroll>
     </div>
   )

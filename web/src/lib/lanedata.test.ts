@@ -272,3 +272,19 @@ test('子任务用过的模型：按用量排序，没用量为空，主会话�
   assert.deepEqual(s.modelsOf('claude:x', 'g3'), [])
   assert.equal(s.modelsOf('claude:x', 'g1')[0].tokens, 500)
 })
+
+test('agy 子任务多轮复用同一 agent_id（R-644）：实时推送清旧 end，旧库陈旧 end 不遮挡后续活跃', () => {
+  const k = 'agy:s1'
+  const st = new LaneStore()
+  const oldStart = NOW - 90 * 60_000
+  const oldEnd = NOW - 85 * 60_000
+  // 第 1 轮已结束
+  st.push({ m: [], s: [], g: [{ k, a: 'sub1', label: '核对测试', type: 'self', start: oldStart, end: oldEnd }] })
+  assert.equal(st.agentsOf(k)[0].end, oldEnd)
+  // 第 2 轮实时推送 SubagentStart（end 为空），应清掉旧 end
+  st.push({ m: [{ k, a: 'sub1', m: nowMin, c: 2, hc: 2 }], s: [], g: [{ k, a: 'sub1', label: '核对测试', type: 'self', start: oldStart }] })
+  assert.equal(st.agentsOf(k)[0].end, undefined)
+  assert.equal(agentEnd(st.agentsOf(k)[0], NOW - 10_000, NOW), 0)
+  // 旧库若仍残留早先 end，但最近一次调用晚于 oldEnd + 1m，agentEnd 仍判为运行中（0）
+  assert.equal(agentEnd({ k, a: 'sub1', label: '核对测试', type: 'self', start: oldStart, end: oldEnd }, NOW - 30_000, NOW), 0)
+})

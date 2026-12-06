@@ -292,10 +292,22 @@ export class LaneStore {
     this.spans.set(key, s)
   }
 
-  private putAgent(g: Agent) {
+  private putAgent(g: Agent, fromPush = false) {
     const key = rowKey(g.k, g.a)
     const cur = this.agents.get(key)
-    this.agents.set(key, cur ? { ...cur, ...g, label: g.label || cur.label, type: g.type || cur.type, end: g.end ?? cur.end, start: Math.min(cur.start, g.start) } : g)
+    let end = g.end
+    if (cur) {
+      if (fromPush) {
+        // 实时推送以服务端最新状态为准：再次 SubagentStart 时 g.end 为空，要清掉旧的结束时刻（R-644）
+        end = g.end
+      } else if (g.end != null && cur.end != null) {
+        end = Math.max(cur.end, g.end)
+      } else if (g.end == null && cur.end != null) {
+        // 拉取返回未结束时，若最近一次调用已经晚于旧结束时刻，说明已重新激活；否则保留已收到的结束时刻防旧请求覆盖
+        end = this.lastActive(g.k, g.a) > cur.end ? undefined : cur.end
+      }
+    }
+    this.agents.set(key, cur ? { ...cur, ...g, label: g.label || cur.label, type: g.type || cur.type, end, start: Math.min(cur.start, g.start) } : g)
     let s = this.rowsOf.get(g.k)
     if (!s) this.rowsOf.set(g.k, (s = new Set()))
     s.add(g.a)
@@ -331,7 +343,7 @@ export class LaneStore {
       this.put(this.hour, x.k, x.a, Math.floor(x.m / 60) * 60, x.hc)
     }
     for (const s of p.s ?? []) this.putSpan(s)
-    for (const g of p.g ?? []) this.putAgent(g)
+    for (const g of p.g ?? []) this.putAgent(g, true)
     for (const x of p.t ?? []) {
       this.putTok(this.tokMin, x.k, x.a, x.model, x.m, x.t)
       this.putTok(this.tokHour, x.k, x.a, x.model, Math.floor(x.m / 60) * 60, x.h)
@@ -482,9 +494,10 @@ export function spanEnd(s: Span, nowMs: number) {
   return s.until != null ? Math.min(nowMs, s.until) : nowMs
 }
 
-// agentEnd：子任务结束的时刻；还在跑为 0。没收到结束、30 分钟没动作的算在最后一次动作时结束
+// agentEnd：子任务结束的时刻；还在跑为 0。没收到结束、30 分钟没动作的算在最后一次动作时结束。
+// 若库里留有早先一轮的结束时刻但之后仍有新调用（如 agy 子任务多轮唤醒，R-644），以后续活动为准。
 export function agentEnd(g: Agent, last: number, nowMs: number) {
-  if (g.end != null) return g.end
+  if (g.end != null && !(last > g.end + 60_000)) return g.end
   const l = Math.max(g.start, last)
   return nowMs - l > AGENT_IDLE ? l : 0
 }

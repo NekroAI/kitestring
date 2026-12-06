@@ -76,9 +76,38 @@ func pushPlanTitle(code string, revised bool) string {
 func pushSessionTitle(event, project string) string { return event + "「" + project + "」" }
 
 const (
-	pushWaitApproval = "等待授权"
-	pushWaitReply    = "待回复"
+	pushWaitApproval     = "等待授权"
+	pushWaitReply        = "待回复"
+	inferredApprovalNote = "纸鸢收不到这类确认，根据很久没有结果推测。"
 )
+
+// pushInferredApprovalTitle 是终端 agy 推测等待确认的推送标题（R-644 / D-11334）。
+func pushInferredApprovalTitle(session string) string {
+	return session + " 可能需要你在终端里确认"
+}
+
+// pushInferredApprovalBody 是终端 agy 推测等待确认的推送正文（R-644 / D-11334）：
+// 几点起哪条命令没有结果、去哪台设备的哪个终端窗口查看，附推测说明。
+func pushInferredApprovalBody(sinceHHMM, detail, device, terminal string) string {
+	var what string
+	if detail = strings.TrimSpace(detail); detail != "" {
+		what = sinceHHMM + " 起「" + detail + "」没有结果"
+	} else {
+		what = sinceHHMM + " 起操作没有结果"
+	}
+	var where string
+	switch {
+	case device != "" && terminal != "":
+		where = "到设备「" + device + "」的 " + terminal + " 终端窗口查看"
+	case device != "":
+		where = "到设备「" + device + "」的终端窗口查看"
+	case terminal != "":
+		where = "到 " + terminal + " 终端窗口查看"
+	default:
+		where = "到会话所在的终端窗口查看"
+	}
+	return what + "，" + where + "。" + inferredApprovalNote
+}
 
 // pushSessionBody：「设备」上的工具，加会话给的一句说明。
 func pushSessionBody(tool, device, detail string) string {
@@ -334,8 +363,11 @@ func copyTexts() map[string]string {
 		"pushReviewUnfinishedBody": pushReviewUnfinishedBody("标题"),
 		"pushStageTitle":           pushStageTitle("P-3", 2), "pushStageBody": pushStageBody("计划", "阶段"),
 		"pushPlanTitle": pushPlanTitle("P-3", false), "pushPlanTitleRevised": pushPlanTitle("P-3", true),
-		"pushSessionTitle": pushSessionTitle(pushWaitApproval, "甲") + pushSessionTitle(pushWaitReply, "甲"),
-		"pushSessionBody":  pushSessionBody("Claude Code", "甲", "摘要。"), "pushSessionBody0": pushSessionBody("Codex", "", ""),
+		"pushSessionTitle":          pushSessionTitle(pushWaitApproval, "甲") + pushSessionTitle(pushWaitReply, "甲"),
+		"pushSessionBody":           pushSessionBody("Claude Code", "甲", "摘要。"), "pushSessionBody0": pushSessionBody("Codex", "", ""),
+		"pushInferredApprovalTitle": pushInferredApprovalTitle("agy-pm"),
+		"pushInferredApprovalBody":  pushInferredApprovalBody("17:00", "make test", "甲", "Ghostty"),
+		"pushInferredApprovalBody0": pushInferredApprovalBody("17:00", "", "", ""),
 		"pushDeviceLostTitle": pushDeviceLostTitle("甲"), "pushDeviceLostBody": pushDeviceLostBody,
 		"pushNeedDevsTitle": pushNeedDevsTitle(2, "甲"), "pushNeedDevsBody": pushNeedDevsBody("甲"),
 		"pushGuestCommentTitle": pushGuestCommentTitle("小王"), "pushGuestUploadTitle": pushGuestUploadTitle("小王"), "pushGuestBody": pushGuestBody("A-3「wheel」v2", "颜色再亮一点"),

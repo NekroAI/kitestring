@@ -330,4 +330,6 @@ func readProcEnvVars(pid int, keys ...string) map[string]string { return nil }
 
 func tmuxPanePid(socket, pane string) (int, bool) { return 0, false }
 
+func tmuxWindowName(socket, pane string) string { return "" }
+
 func tmuxKillPane(socket, pane string) error { return errors.New("Windows 不支持 tmux") }

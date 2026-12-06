@@ -18,9 +18,7 @@ import {
 } from 'lucide-react'
 import type { Session } from '../api/client'
 import { t } from '../i18n'
-import { duration, shortPath, useNow } from '../lib/util'
-
-const shortClock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+import { duration, shortClock, shortPath, useNow } from '../lib/util'
 import { Tip } from '../ui/base'
 import { Menu } from '../ui/overlay'
 import { displayState } from '../ui/marks'
@@ -79,6 +77,19 @@ export function sessionNow(s: Session): string {
 export function Callout({ s }: { s: Session }) {
   const ds = displayState(s)
   const now = useNow()
+  if (ds === 'waiting_approval' && s.approval_inferred) {
+    return (
+      <div className="flex items-start gap-2.5 rounded-xl bg-wait-soft px-3 py-2.5">
+        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-wait" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="text-xs font-medium text-wait">{t.session.inferredApproval}</div>
+          <div className="text-[13px] leading-relaxed break-words text-fg">
+            {t.ask.inferredLine(shortClock(s.state_since), s.state_detail, s.device_name, s.terminal ?? '')}
+          </div>
+        </div>
+      </div>
+    )
+  }
   if (ds === 'waiting_approval') {
     return (
       <div className="flex items-start gap-2.5 rounded-xl bg-wait-soft px-3 py-2.5">

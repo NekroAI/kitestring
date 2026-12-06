@@ -177,7 +177,7 @@ func (s *Store) MarkSessionEnded(ctx context.Context, key string, at time.Time, 
 	nowStr := ts(at.UTC())
 	if markOffline {
 		_, err := s.db.ExecContext(ctx, `UPDATE sessions SET
-			state = ?, state_detail = '', wait_kind = '', state_since = ?,
+			state = ?, state_detail = '', wait_kind = '', approval_inferred = 0, state_since = ?,
 			ended_at = CASE WHEN ended_at IS NULL OR ended_at = '' THEN ? ELSE ended_at END,
 			offline_at = CASE WHEN offline_at IS NULL OR offline_at = '' THEN ? ELSE offline_at END,
 			parked = 0, parked_until = '', prev_instance = '', subagents = 0, tasks = '[]',
@@ -187,7 +187,7 @@ func (s *Store) MarkSessionEnded(ctx context.Context, key string, at time.Time, 
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET
-		state = ?, state_detail = '', wait_kind = '', state_since = ?,
+		state = ?, state_detail = '', wait_kind = '', approval_inferred = 0, state_since = ?,
 		ended_at = CASE WHEN ended_at IS NULL OR ended_at = '' THEN ? ELSE ended_at END,
 		parked = 0, parked_until = '', prev_instance = '', subagents = 0, tasks = '[]',
 		keep_online_until = NULL, relay_exempt_until = NULL, relay_exempt_reason = '', relay_exempt_by = '',

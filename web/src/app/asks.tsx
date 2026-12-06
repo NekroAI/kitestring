@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { Decision, Plan, Requirement, Session, StallAlert } from '../api/client'
 import { useMorning, useRequirement } from '../api/queries'
 import { t } from '../i18n'
-import { cx, relTime } from '../lib/util'
+import { cx, relTime, shortClock } from '../lib/util'
 import { sessionAsk, titleOf } from '../lib/waiting'
 import { displayState, RoleBadge, RoleTag } from '../ui/marks'
 import { Tip } from '../ui/base'
@@ -93,7 +93,8 @@ export function buildAsks(wb: WB): Ask[] {
       const k = ds === 'done' ? '' : sessionAsk(s) // 等授权、提问工具在问才算（R-239）
       // 纸鸢开启的 agy 会话越界授权已生成 tool_permission 决策卡，不在待处理里重复列「去终端确认」（R-639）
       if (k && !(k === 'permit' && shouldSuppressSessionPermit(ds, th.decisions))) {
-        push({ key: `s:${s.key}`, kind: k, title: sessionTitle(s), at: s.state_since || s.last_active_at, counted: true, s, projectId: s.project_id || '', projectName: s.project_name || '' })
+        const title = k === 'permit' && s.approval_inferred ? t.ask.inferredTitle(sessionTitle(s)) : sessionTitle(s)
+        push({ key: `s:${s.key}`, kind: k, title, at: s.state_since || s.last_active_at, counted: true, s, projectId: s.project_id || '', projectName: s.project_name || '' })
       }
     }
   }
@@ -234,6 +235,7 @@ export function askKindLabel(a: Ask) {
   if (a.kind === 'request' && a.d?.request_kind === 'session_start') return t.ask.request.sessionStartKind
   if (a.kind === 'request' && isToolPermReq(a.d)) return t.ask.toolPerm.kind
   if (a.kind === 'request' && isWorkingStyleReq(a.d)) return t.ask.workingStyle.kind // 改项目工作方式申请（R-493）
+  if (a.kind === 'permit' && a.s?.approval_inferred) return t.ask.inferredKind // 终端 agy 推测等待确认（R-644）
   return a.kind === 'request' && isStatusReq(a.d) ? t.ask.status.kind : t.ask.kind[a.kind]
 }
 
@@ -370,6 +372,7 @@ function statusLine(a: Ask, now: number): React.ReactNode {
     case 'orphan':
       return t.desk.orphanSub
     case 'permit':
+      if (a.s?.approval_inferred) return t.ask.inferredLine(shortClock(a.s.state_since), a.s.state_detail, a.s.device_name, a.s.terminal ?? '')
       return t.desk.lane.approve(a.s?.state_detail ?? '')
     case 'question':
       return splitTool(a.s?.state_detail ?? '')[1] || t.session.asking
@@ -407,6 +410,7 @@ function statusLine(a: Ask, now: number): React.ReactNode {
 export function askLine(a: Ask): string {
   switch (a.kind) {
     case 'permit':
+      if (a.s?.approval_inferred) return t.desk.lane.inferredApproveLine(shortClock(a.s.state_since), a.s.state_detail)
       return t.desk.lane.approve(a.s?.state_detail ?? '')
     case 'question':
       return splitTool(a.s?.state_detail ?? '')[1] || t.session.asking

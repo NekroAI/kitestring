@@ -47,6 +47,8 @@ type Event struct {
 	SessionID string    `json:"session_id"`
 	Cwd       string    `json:"cwd,omitempty"`
 	Client    string    `json:"client,omitempty"`
+	// Terminal 是会话所在终端窗口标识（tmux 会话:窗口名或 TERM_PROGRAM，R-644），供终端确认提示写清去哪个窗口看。
+	Terminal  string    `json:"terminal,omitempty"`
 	// Claude 配置来源（R-240）：非默认 CLAUDE_CONFIG_DIR 才有。Profile 是显示名，ProfileDir 是目录路径，
 	// Launcher 是用户配的启动命令。只含目录与命令名，不含任何凭证或网关地址（D13）
 	Profile    string `json:"profile,omitempty"`

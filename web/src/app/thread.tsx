@@ -62,7 +62,7 @@ export function SessionRow({ s, now, showProject }: { s: Session; now: number; s
         <Monitor className="size-3.5" />
         {s.device_name}
       </span>
-      <span className={cx('shrink-0', fade)}>{ended ? <span className="text-xs text-fg-3">{relTime(s.last_active_at, now)}</span> : <StatusPill state={ds} since={s.state_since} now={now} bg={bgCount(s)} />}</span>
+      <span className={cx('shrink-0', fade)}>{ended ? <span className="text-xs text-fg-3">{relTime(s.last_active_at, now)}</span> : <StatusPill state={ds} since={s.state_since} now={now} bg={bgCount(s)} inferred={s.approval_inferred} />}</span>
     </button>
     </Ctx>
   )

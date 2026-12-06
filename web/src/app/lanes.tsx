@@ -7,7 +7,7 @@ import { serverNow, useConnected } from '../api/queries'
 import { t } from '../i18n'
 import { addCell, agentEnd, axisX, barHeight, cellX, coarse, emptyCell, gridTicks, hitRate, hitTone, inWindow, LONG_TOOL, laneAxis, makeAxis, shellEnd, shellLive, spanEnd, zoomSpec, ZOOMS, type Agent, type Axis, type Cold, type SessionMeta, type Shell, type TokCell, type Zoom } from '../lib/lanedata'
 import { modelShort, type ModelUse } from '../lib/model'
-import { absTime, cx, duration, pathBase, shortDuration, wan } from '../lib/util'
+import { absTime, cx, duration, pathBase, shortClock, shortDuration, wan } from '../lib/util'
 import { Tip } from '../ui/base'
 import { spring } from '../ui/gesture'
 import { Ctx } from '../ui/contextMenu'
@@ -697,7 +697,10 @@ function Lamp({ tone, k }: { tone: Tone; k: string }) {
 function stateLabel(s: Session, tone: Tone, now: number) {
   const ds = displayState(s)
   if (tone === 'run' || tone === 'bg') return { word: tone === 'run' ? t.state.running : t.desk.lane.bg, el: shortDuration(s.state_since, now) }
-  if (tone === 'you') return { word: ds === 'waiting_approval' ? t.state.waiting_approval : t.state.waiting_answer, el: '' }
+  if (tone === 'you') {
+    if (ds === 'waiting_approval' && s.approval_inferred) return { word: t.desk.lane.inferredApproval, el: '' }
+    return { word: ds === 'waiting_approval' ? t.state.waiting_approval : t.state.waiting_answer, el: '' }
+  }
   // 待命且子任务在跑：写「待命 · 后台 N 个任务」，和会话卡的状态胶囊一致（R-479）
   if (tone === 'park') return { word: bgCount(s) ? `${t.state.parked}${t.common.sep}${t.session.bgTasks(bgCount(s))}` : t.desk.lane.parked(duration(s.state_since, now)), el: '' }
   if (ds === 'lost') return { word: t.state.lost, el: '' }
@@ -706,8 +709,9 @@ function stateLabel(s: Session, tone: Tone, now: number) {
 
 export function StateTag({ s, tone, now }: { s: Session; tone: Tone; now: number }) {
   const { word, el } = stateLabel(s, tone, now)
+  const tipLabel = displayState(s) === 'waiting_approval' && s.approval_inferred ? word : (t.state[displayState(s)] ?? word)
   return (
-    <Tip content={t.stateSince(t.state[displayState(s)] ?? word, duration(s.state_since, now), absTime(s.state_since))}>
+    <Tip content={t.stateSince(tipLabel, duration(s.state_since, now), absTime(s.state_since))}>
       <span className={cx('inline-flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-1.5 text-[11.5px] leading-4 whitespace-nowrap tabular', pill[tone])}>
         <Lamp tone={tone} k={s.key} />
         {word}
@@ -732,7 +736,10 @@ export function lastWords(s: Session) {
 export function youLine(s: Session, you?: string) {
   if (you) return you
   const ds = displayState(s)
-  if (ds === 'waiting_approval') return t.desk.lane.approve(s.state_detail)
+  if (ds === 'waiting_approval') {
+    if (s.approval_inferred) return t.desk.lane.inferredApproveLine(shortClock(s.state_since), s.state_detail)
+    return t.desk.lane.approve(s.state_detail)
+  }
   return splitTool(s.state_detail)[1] || t.session.asking
 }
 
@@ -861,7 +868,7 @@ function subRows(s: Session, zoom: Zoom, now: number): SubRow[] {
     if (!seen.has(x.id)) list.push({ g: { k: s.key, a: x.id, label: x.label, type: x.agent_type ?? '', start: Date.parse(x.started_at) }, last: x.last_action_at ? Date.parse(x.last_action_at) : 0, task: x })
   const vis = list
     .filter((x) => inWindow(x.g, x.last, ax, now))
-    .map((x) => ({ ...x, end: x.task && x.g.end == null ? 0 : agentEnd(x.g, x.last, now) }))
+    .map((x) => ({ ...x, end: x.task ? 0 : agentEnd(x.g, x.last, now) }))
   const rows: SubRow[] = []
   if (coarse(zoom)) {
     if (vis.length)

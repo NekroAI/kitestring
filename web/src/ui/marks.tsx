@@ -32,10 +32,10 @@ export function StatusDot({ state, className }: { state: string; className?: str
 }
 
 // StatusPill：“运行中 12 分钟”。待命时还有子 Agent 在后台跑，写成“待命 · 后台 1 个任务”（R-115）。
-export function StatusPill({ state, since, now, compact, bg }: { state: string; since?: string; now: number; compact?: boolean; bg?: number }) {
+export function StatusPill({ state, since, now, compact, bg, inferred }: { state: string; since?: string; now: number; compact?: boolean; bg?: number; inferred?: boolean }) {
   const s = stateStyle[state] ?? stateStyle.idle
   const show = !compact && !!since && state !== 'ended'
-  const label = state === 'parked' && bg ? `${t.state[state]}${t.common.sep}${t.session.bgTasks(bg)}` : (t.state[state] ?? state)
+  const label = state === 'waiting_approval' && inferred ? t.session.inferredApproval : state === 'parked' && bg ? `${t.state[state]}${t.common.sep}${t.session.bgTasks(bg)}` : (t.state[state] ?? state)
   const pill = (
     <span className={cx('inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors duration-500', s.pill)}>
       <StatusDot state={state} />

@@ -320,6 +320,8 @@ type Hub struct {
 	onlineWaiters  map[string][]chan store.Session             // 等待新会话上线的通道（R-627 --wait）
 	inflightStarts map[string]int                              // 每台设备正在下发中的开会话计数（R-627 并发防穿透）
 	agyQuota       map[string]*protocol.AgyQuota               // 设备 ID → 最近上报的 Antigravity 剩余额度（R-626，只在内存）
+	agyApproval      map[string]*agyApprovalEntry // 会话键 → 终端 agy 主线程未结调用追踪（R-644）
+	agyApprovalAfter time.Duration                // 测试可覆盖的推测等待确认阈值（R-644）
 	deploy      string                              // 正在运行的 ks 的构建提交（version.Commit；测试可改）
 	lanes       *laneState                          // 泳道时间线（R-205）
 	watchMerges map[string]*watchMerge              // 需求|会话 → 60 秒内可并入的只告知订阅提醒（R-249 P4，只在内存里）
@@ -365,6 +367,7 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		onlineWaiters:  map[string][]chan store.Session{},
 		inflightStarts: map[string]int{},
 		agyQuota:       map[string]*protocol.AgyQuota{},
+		agyApproval:    map[string]*agyApprovalEntry{},
 		deploy:      version.Commit,
 		lanes:       newLaneState(),
 		watchMerges: map[string]*watchMerge{},
@@ -616,6 +619,7 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.relayWatch(ctx)        // 定向交接单超时自动失效兜底（R-426）
 	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）
 	go h.discussEndLoop(ctx)    // 讨论绑定的分享到期、撤回后结束讨论并通知参与会话（R-556）
+	go h.agyApprovalWatch(ctx)  // 终端 agy 主线程长时无结果推测等待确认（R-644）
 	listenAddr := addr
 	if listenAddr == "" {
 		listenAddr = ":http"
@@ -714,6 +718,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	if err := h.store.SaveSession(ctx, next); err != nil {
 		return err
 	}
+	h.noteAgyApprovalEvent(next, ev) // 追踪终端 agy 主线程未结工具调用（R-644）
 	if prev == nil {
 		if err := setWaitOn(); err != nil {
 			return err

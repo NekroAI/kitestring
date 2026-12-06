@@ -14,7 +14,7 @@ const agyCLILiveWhere = `tool = 'agy' AND LOWER(TRIM(client)) = 'cli' AND backgr
 // endSessionAt 把会话标为已结束，清待命 / 多终端 / 保活 / 待结束标记，口径与 MarkSessionEnded 一致，结束时间用 endedAt。
 func (s *Store) endSessionAt(ctx context.Context, key string, endedAt, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET
-		state = ?, state_detail = '', wait_kind = '', state_since = ?,
+		state = ?, state_detail = '', wait_kind = '', approval_inferred = 0, state_since = ?,
 		ended_at = CASE WHEN ended_at IS NULL OR ended_at = '' THEN ? ELSE ended_at END,
 		parked = 0, parked_until = '', prev_instance = '', subagents = 0, tasks = '[]',
 		keep_online_until = NULL, relay_exempt_until = NULL, relay_exempt_reason = '', relay_exempt_by = '',
