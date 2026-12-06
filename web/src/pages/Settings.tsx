@@ -465,7 +465,7 @@ function DeviceConfigPanel({ d, globalAccelUrl, globalDeviceOn }: { d: Device; g
                             {auth.source === 'manual' ? ` · ${T.authManual}` : ''}
                           </Badge>
                         )}
-                        {info?.auth_note && auth.source === 'auto' && <span className="text-xs text-fg-3">{info.auth_note}</span>}
+                        {info?.auth_note && info.auth_note !== authText && auth.source === 'auto' && <span className="text-xs text-fg-3">{info.auth_note}</span>}
                       </div>
                       {tool === 'codex' && <div className="mt-1 text-xs leading-relaxed text-fg-3">{T.codexNote}</div>}
                       {isClaude && <div className="mt-1 text-xs leading-relaxed text-fg-3">{T.claudeNote}</div>}

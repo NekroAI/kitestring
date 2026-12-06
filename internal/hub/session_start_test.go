@@ -429,7 +429,7 @@ func TestR627_RecommendApprovalAutoStartsAndGuestBlocked(t *testing.T) {
 	pmKey := protocol.SessionKey(protocol.ToolClaude, "pm-rec")
 	_, _ = e.h.store.SetRole(e.ctx, pmKey, roles.PM)
 
-	// 1. 推荐开启 1 个 agy 开发会话
+	// 1. Claude Code 主调度未显式传 tool 时，默认自动选目标设备上可自动开启的工具（agy）（D-11183）
 	var recOut struct {
 		Decision *store.Decision `json:"decision"`
 	}
@@ -438,11 +438,10 @@ func TestR627_RecommendApprovalAutoStartsAndGuestBlocked(t *testing.T) {
 		"count":       1,
 		"reason":      "并行大活需要独立开发会话",
 		"work":        "R-627",
-		"tool":        "agy",
 		"device":      e.dev.Name,
 	}, &recOut, http.StatusOK)
 	if recOut.Decision == nil || recOut.Decision.StartMeta == nil || recOut.Decision.StartMeta.Tool != "agy" {
-		t.Fatalf("expected structured StartMeta on recommend decision: %+v", recOut.Decision)
+		t.Fatalf("expected structured StartMeta defaulting to auto-startable agy on recommend decision: %+v", recOut.Decision)
 	}
 
 	// 2. 批准推荐后由目标设备 daemon 直接拉起，不再走手动接入语

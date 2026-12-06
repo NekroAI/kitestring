@@ -78,17 +78,29 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 			role = resolved
 		}
 	}
-	tool := strings.ToLower(strings.TrimSpace(in.Tool))
-	if tool == "" {
-		if mt := strings.ToLower(strings.TrimSpace(me.Tool)); mt == protocol.ToolAgy || mt == protocol.ToolCodex || mt == protocol.ToolClaude {
-			tool = mt
-		} else {
-			tool = protocol.ToolAgy
-		}
-	}
 	var targetDev store.Device
 	if dev, derr := h.resolveTargetDevice(ctx, p.ID, p.Name, in.Device); derr == nil {
 		targetDev = dev
+	}
+	tool := strings.ToLower(strings.TrimSpace(in.Tool))
+	if tool == "" {
+		// 未指定工具时，优先选目标设备上支持且就绪的自动开启工具（agy → codex），
+		// 避免 Claude Code 主调度推荐时误默认到「仅观察」工具；若目标设备无可用自动工具再回退调用方工具（D-11183）。
+		if !p.DisableAutoStart && targetDev.ID != "" {
+			for _, cand := range []string{protocol.ToolAgy, protocol.ToolCodex} {
+				if ok, _ := h.checkDeviceToolReady(targetDev, cand, false); ok {
+					tool = cand
+					break
+				}
+			}
+		}
+		if tool == "" {
+			if mt := strings.ToLower(strings.TrimSpace(me.Tool)); mt == protocol.ToolAgy || mt == protocol.ToolCodex || mt == protocol.ToolClaude {
+				tool = mt
+			} else {
+				tool = protocol.ToolAgy
+			}
+		}
 	}
 	canAuto := !p.DisableAutoStart && targetDev.ID != ""
 	if canAuto {

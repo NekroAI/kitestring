@@ -325,14 +325,14 @@ func runMorning(args []string) error {
 // runTeam：ks team——列出本项目的 PM 与开发会话（R-86）。
 func runTeam(args []string) error {
 	fs := flag.NewFlagSet("team", flag.ContinueOnError)
-	setFlagUsage(fs, "ks team\n      ks team sessions [--role <身份|none>] [--all-projects] [--all] [--json]\n      ks team tell [--body <要说的话>] [<要说的话>] [--to <身份|会话名|会话键>] [--to-session tool:id] [--req R-x] [--reply M-x] [--project <项目>] [--fyi]\n      ks team broadcast [--body <要说的话>] [<要说的话>] [--role dev,reviewer] [--req R-x] [--fyi]\n      ks team sent [M-x] [--json]\n      ks team recommend <数量> --reason <理由> [--work ...] [--duration ...] [--minutes N]")
+	setFlagUsage(fs, "ks team\n      ks team sessions [--role <身份|none>] [--all-projects] [--all] [--json]\n      ks team tell [--body <要说的话>] [<要说的话>] [--to <身份|会话名|会话键>] [--to-session tool:id] [--req R-x] [--reply M-x] [--project <项目>] [--fyi]\n      ks team broadcast [--body <要说的话>] [<要说的话>] [--role dev,reviewer] [--req R-x] [--fyi]\n      ks team sent [M-x] [--json]\n      ks team recommend <数量> --reason <理由> [--tool agy|codex|claude] [--device <设备>] [--work ...] [--duration ...] [--minutes N]")
 	session := fs.String("session", "", "会话键（tool:session_id）：仅 指定当前会话；tell 里只在自动识别不到时才接受，识别得到而与它不一致会被拒绝（防冒用，R-248），点名收件会话用 --to-session")
 	toSession := fs.String("to-session", "", "tell：点名收件会话键（tool:id），须是本项目没结束、有身份的会话；本项目有多个顾问 / 评审时用它指定，不填则发给最近活跃的那个")
 	reason := fs.String("reason", "", "recommend / need：为什么要开 Dev 会话（为什么要并行、为什么子任务不合适）")
 	work := fs.String("work", "", "recommend：开了做什么（需求编号）")
 	duration := fs.String("duration", "", "recommend：预计用多久")
 	minutes := fs.Int("minutes", 0, "recommend：批准时限（分钟），默认用设置里的（30）")
-	recTool := fs.String("tool", "", "recommend：工具（agy / codex / claude，默认 agy）")
+	recTool := fs.String("tool", "", "recommend：推荐工具（建议显式写明 agy / codex / claude；不填时优先选目标设备可自动开启的工具）")
 	recModel := fs.String("model", "", "recommend：建议模型")
 	recDevice := fs.String("device", "", "recommend：目标设备名称或 ID（不填默认主调度所在设备）")
 	req := fs.String("req", "", "tell：相关需求编号（如 R-12）")

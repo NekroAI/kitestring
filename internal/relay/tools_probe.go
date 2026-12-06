@@ -85,7 +85,6 @@ func probeAgy(ctx context.Context, r *ToolProbeRunner, now time.Time) (protocol.
 	if uerr == nil {
 		if q, perr := ParseAgyUsageJSON(out, now); perr == nil && q != nil {
 			info.AuthState = protocol.AuthLoggedIn
-			info.AuthNote = "已登录"
 			return info, q
 		}
 	}
@@ -127,8 +126,6 @@ func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol
 			info.AuthNote = "ChatGPT 账号"
 		case strings.Contains(low, "api key"):
 			info.AuthNote = "API 密钥"
-		default:
-			info.AuthNote = "已登录"
 		}
 		return info
 	}
@@ -167,8 +164,6 @@ func probeClaude(ctx context.Context, r *ToolProbeRunner, now time.Time) protoco
 				info.AuthState = protocol.AuthLoggedIn
 				if m := strings.TrimSpace(raw.AuthMethod); m != "" && !strings.Contains(m, "@") && len(m) <= 32 {
 					info.AuthNote = m
-				} else {
-					info.AuthNote = "已登录"
 				}
 			} else {
 				info.AuthState = protocol.AuthLoggedOut

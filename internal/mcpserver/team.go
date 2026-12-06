@@ -71,7 +71,7 @@ type recommendIn struct {
 	Duration string `json:"duration,omitempty" jsonschema:"预计用多久，如「两小时」"`
 	Minutes  int    `json:"minutes,omitempty" jsonschema:"批准时限（分钟，默认 30，超时视为拒绝）"`
 	Role     string `json:"role,omitempty" jsonschema:"身份：默认 dev，也支持 reviewer"`
-	Tool     string `json:"tool,omitempty" jsonschema:"工具：agy（默认）/ codex / claude"`
+	Tool     string `json:"tool,omitempty" jsonschema:"推荐工具（请明确写明：agy / codex / claude）；不填时优先选目标设备上支持自动开启的工具（如 agy）"`
 	Model    string `json:"model,omitempty" jsonschema:"建议模型"`
 	Device   string `json:"device,omitempty" jsonschema:"目标设备名称或 ID；不填默认取主调度所在设备"`
 }

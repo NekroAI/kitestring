@@ -3829,7 +3829,7 @@ export const zh = {
         authAutoOpt: '自动检测',
         authLoggedInOpt: '标为已登录',
         authLoggedOutOpt: '标为未登录',
-        codexNote: '官方文档支持非交互运行，服务条款未作明文许可，默认关闭。',
+        codexNote: '默认关闭，需要你手动开启后纸鸢才会自动开启会话。',
         claudeNote: '仅支持观察与手动开启，不支持自动开启会话。',
         oldUnsupported: '设备版本较旧，更新后可自动检测工具并开启会话。',
         saved: '已保存设备配置',
