@@ -20,7 +20,7 @@ import { Modal, useConfirm } from '../ui/overlay'
 import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { useActions, useBusy } from '../app/actions'
 import { DeviceGuide } from '../app/deviceGuide'
-import { ShareGuide } from '../app/shareGuide'
+import { PublicGuide, ShareGuide } from '../app/shareGuide'
 import { discussOps, useOwnerName } from '../api/discuss'
 import { nameProblem } from '../lib/discuss'
 import { HarnessSettings } from '../app/HarnessSettings'
@@ -1304,7 +1304,13 @@ function ShareUrl() {
           <ChevronRight className="size-3.5 shrink-0 opacity-75" />
         </button>
       </div>
-      <ShareGuide open={guideOpen} listenAddr={q.data?.hub_listen_addr} shareUrl={url || saved} onClose={() => setGuideOpen(false)} />
+      <ShareGuide
+        open={guideOpen}
+        listenAddr={q.data?.hub_listen_addr}
+        hubPlatform={q.data?.hub_platform}
+        shareUrl={url || saved}
+        onClose={() => setGuideOpen(false)}
+      />
     </Field>
   )
 }
@@ -1420,11 +1426,12 @@ function AccelScope() {
   )
 }
 
-// 访问地址（R-544 / D-8710，原在「账户」）：对外地址、分享地址（R-622）与加速地址
+// 访问地址（R-544 / D-8710，原在「账户」）：对外地址、分享地址（R-622）与加速地址；对外地址与分享地址旁各附默认收起的配置教程抽屉（R-635）
 function Access() {
   const q = useSettings()
   const save = useSaveSettings()
   const [url, setUrl] = useState('')
+  const [publicGuideOpen, setPublicGuideOpen] = useState(false)
   const [busy, wrap] = useBusy()
   useEffect(() => {
     if (q.data) setUrl(q.data.public_url)
@@ -1433,12 +1440,30 @@ function Access() {
     <div className="max-w-xl space-y-6">
       <Card className="p-4 sm:p-5">
         <Field label={<Label hint={t.settings.account.publicUrlTip}>{t.settings.account.publicUrl}</Label>}>
-          <div className="flex gap-2">
+          <div className="flex gap-2" data-public-url="">
             <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://ks.example.com" className="font-mono" />
             <Button loading={busy} disabled={url === q.data?.public_url} onClick={() => wrap(() => save({ public_url: url.trim() }))}>
               {t.common.save}
             </Button>
           </div>
+          <div className="mt-2">
+            <button
+              type="button"
+              data-public-guide-open=""
+              onClick={() => setPublicGuideOpen(true)}
+              className="inline-flex items-center gap-0.5 text-xs text-fg-3 transition-colors hover:text-fg hover:underline"
+            >
+              <span>{t.settings.account.publicGuideEntry}</span>
+              <ChevronRight className="size-3.5 shrink-0 opacity-75" />
+            </button>
+          </div>
+          <PublicGuide
+            open={publicGuideOpen}
+            listenAddr={q.data?.hub_listen_addr}
+            hubPlatform={q.data?.hub_platform}
+            publicUrl={url || q.data?.public_url}
+            onClose={() => setPublicGuideOpen(false)}
+          />
         </Field>
         <ShareUrl />
         <AccelUrl />

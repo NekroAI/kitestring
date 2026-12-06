@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -233,7 +234,7 @@ func TestShareHostClientIP(t *testing.T) {
 	}
 }
 
-// R-635：settings 接口返回本机 Hub 实际监听的地址，供分享地址配置教程显示真实本机地址与端口。
+// R-635：settings 接口返回本机 Hub 实际监听的地址与设备系统，供配置教程显示真实地址并自动识别运行 Hub 的设备。
 func TestSettingsViewHubListenAddr(t *testing.T) {
 	e := newShareEnv(t)
 	out, err := e.h.settingsView(e.ctx)
@@ -243,12 +244,16 @@ func TestSettingsViewHubListenAddr(t *testing.T) {
 	if out.Body.HubListenAddr != "" {
 		t.Fatalf("未设置监听地址前应为空：%q", out.Body.HubListenAddr)
 	}
+	if out.Body.HubPlatform != runtime.GOOS {
+		t.Fatalf("期望返回本机系统 %q，实际 %q", runtime.GOOS, out.Body.HubPlatform)
+	}
 	e.h.SetListenAddr("0.0.0.0:7310")
+	e.h.SetHubPlatform("linux")
 	out, err = e.h.settingsView(e.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Body.HubListenAddr != "0.0.0.0:7310" {
-		t.Fatalf("期望返回 0.0.0.0:7310，实际 %q", out.Body.HubListenAddr)
+	if out.Body.HubListenAddr != "0.0.0.0:7310" || out.Body.HubPlatform != "linux" {
+		t.Fatalf("期望返回 0.0.0.0:7310 / linux，实际 %q / %q", out.Body.HubListenAddr, out.Body.HubPlatform)
 	}
 }

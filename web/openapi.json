@@ -18594,7 +18594,11 @@
             "type": "integer"
           },
           "hub_listen_addr": {
-            "description": "本机 Hub 实际监听的地址（R-635，如 0.0.0.0:7310），供分享地址配置教程显示真实本机地址与端口",
+            "description": "本机 Hub 实际监听的地址（R-635，如 0.0.0.0:7310），供配置教程显示真实本机地址与端口",
+            "type": "string"
+          },
+          "hub_platform": {
+            "description": "运行 Hub 的设备系统（R-635，如 darwin / linux / windows），供配置教程自动识别并默认选中运行 Hub 的设备",
             "type": "string"
           },
           "idle_offline_by_tool": {

@@ -601,7 +601,8 @@ type SettingsView struct {
 	PublicURL     string             `json:"public_url"`
 	AccelURL      string             `json:"accel_url" doc:"加速地址（R-369）：同一个 Hub 的另一条入口，空表示不用"`
 	ShareURL      string             `json:"share_url" doc:"分享地址（R-622）：分享链接、讨论邀请、访客 AI 接口、外部事件接收默认用它；空表示用对外地址"`
-	HubListenAddr string             `json:"hub_listen_addr,omitempty" doc:"本机 Hub 实际监听的地址（R-635，如 0.0.0.0:7310），供分享地址配置教程显示真实本机地址与端口"`
+	HubListenAddr string             `json:"hub_listen_addr,omitempty" doc:"本机 Hub 实际监听的地址（R-635，如 0.0.0.0:7310），供配置教程显示真实本机地址与端口"`
+	HubPlatform   string             `json:"hub_platform,omitempty" doc:"运行 Hub 的设备系统（R-635，如 darwin / linux / windows），供配置教程自动识别并默认选中运行 Hub 的设备"`
 	AccelUse      AccelUse           `json:"accel_use" doc:"加速地址的使用范围（R-554）：三条链路各一个开关，默认全开"`
 	AI            AIFeatures         `json:"ai"`
 	SummaryBase   string             `json:"summary_base_url"`
@@ -658,7 +659,7 @@ func (h *Hub) settingsView(ctx context.Context) (*settingsOut, error) {
 	}
 	img, vid, file := s.Upload.bytes()
 	return &settingsOut{Body: SettingsView{
-		PublicURL: s.PublicURL, AccelURL: s.AccelURL, ShareURL: s.ShareURL, HubListenAddr: h.ListenAddr(), AccelUse: s.AccelOff.use(), AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
+		PublicURL: s.PublicURL, AccelURL: s.AccelURL, ShareURL: s.ShareURL, HubListenAddr: h.ListenAddr(), HubPlatform: h.HubPlatform(), AccelUse: s.AccelOff.use(), AI: s.AI, SummaryBase: s.Summary.BaseURL, SummaryModel: s.Summary.Model,
 		SummaryKeySet: s.Summary.APIKey != "", NotifyDefault: s.NotifyDefault, NotifyEvents: notify.AllEvents,
 		ImageMB: int(img >> 20), VideoMB: int(vid >> 20), FileMB: int(file >> 20), PrototypeMB: int(s.Upload.protoBytes() >> 20), GLBMB: int(s.Upload.glbBytes() >> 20), DevRequestMin: h.devRequestMinutes(ctx, 0), CompactTokens: s.compactTokens(),
 		WaitMaxByTool: s.waitMaxByTool(), IdleOfflineByTool: s.idleOfflineByTool(), ContextRelayByTool: s.contextRelayByTool(), TellCoalesceSeconds: s.tellCoalesceSeconds(),

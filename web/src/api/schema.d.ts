@@ -10955,8 +10955,10 @@ export interface components {
              * @description PM 推荐开 Dev 会话的批准时限（分钟），到点没批视为拒绝
              */
             dev_request_minutes: number;
-            /** @description 本机 Hub 实际监听的地址（R-635，如 0.0.0.0:7310），供分享地址配置教程显示真实本机地址与端口 */
+            /** @description 本机 Hub 实际监听的地址（R-635，如 0.0.0.0:7310），供配置教程显示真实本机地址与端口 */
             hub_listen_addr?: string;
+            /** @description 运行 Hub 的设备系统（R-635，如 darwin / linux / windows），供配置教程自动识别并默认选中运行 Hub 的设备 */
+            hub_platform?: string;
             /** @description 按工具设置的全局默认空等下线时长（分钟，R-436）：claude / codex / agy 均支持 60～1440，默认 240；项目可单独覆盖 */
             idle_offline_by_tool: {
                 [key: string]: number;

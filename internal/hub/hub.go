@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,6 +51,20 @@ func (h *Hub) ListenAddr() string {
 		return *p
 	}
 	return ""
+}
+
+// HubPlatform 返回运行 Hub 的设备系统（darwin / linux / windows，R-635）。
+func (h *Hub) HubPlatform() string {
+	if p := h.hubPlatform.Load(); p != nil && *p != "" {
+		return *p
+	}
+	return runtime.GOOS
+}
+
+// SetHubPlatform 仅供测试覆盖运行 Hub 的设备系统（R-635）。
+func (h *Hub) SetHubPlatform(p string) {
+	p = strings.TrimSpace(p)
+	h.hubPlatform.Store(&p)
 }
 
 // Settings 是保存在数据库里的 Hub 运行配置。
@@ -278,7 +293,8 @@ type Hub struct {
 	guests      *loginLimiter // 分享访问密码的错误次数（R-281），和网页登录分开计
 	hookLimiter *hookRateLimiter // 外部事件接收地址频率限制（R-507）
 	shareHostCache atomic.Pointer[string] // 分享地址的主机（R-622），读一次缓存，保存设置时刷新
-	listenAddr     atomic.Pointer[string] // Hub 实际监听的地址（R-635），Start 时写入，供分享地址配置教程显示真实本机地址与端口
+	listenAddr     atomic.Pointer[string] // Hub 实际监听的地址（R-635），Start 时写入，供配置教程显示真实本机地址与端口
+	hubPlatform    atomic.Pointer[string] // 运行 Hub 的设备系统覆盖值（R-635，默认取 runtime.GOOS）
 	ai       aiGuard
 	filesDir string
 	files    filesState // 附件目录可用状态（R-353）
