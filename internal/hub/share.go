@@ -512,6 +512,9 @@ func (h *Hub) linkView(ctx context.Context, l store.ShareLink) ShareLinkView {
 func (h *Hub) shareView(ctx context.Context, x store.Share) (ShareView, error) {
 	v := ShareView{Share: x, Links: []ShareLinkView{}}
 	for _, l := range x.Links {
+		if l.AIOnly {
+			continue // 从本人链接派生的专属 AI 接入链接不在分享访客链接列表里单独列出（R-633）
+		}
 		v.Links = append(v.Links, h.linkView(ctx, l))
 		v.Visits += l.Visits
 		if l.LastVisitAt != nil && (v.LastVisitAt == nil || l.LastVisitAt.After(*v.LastVisitAt)) {

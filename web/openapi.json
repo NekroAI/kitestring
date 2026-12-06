@@ -7830,8 +7830,12 @@
             "type": "boolean"
           },
           "owner_name": {
-            "description": "访客 AI 声明替谁工作",
+            "description": "访客 AI 替谁工作",
             "type": "string"
+          },
+          "owner_verified": {
+            "description": "访客 AI 的归属关系是否经专属链接认证（false 且 owner_name 非空时为自报）",
+            "type": "boolean"
           },
           "parent_id": {
             "description": "访客 AI 归属的本人参与者 ID（列表里挂在本人下方）",
@@ -7935,6 +7939,14 @@
           "from_name": {
             "description": "发言者的 @ 名；纸鸢记录为空",
             "type": "string"
+          },
+          "from_owner_name": {
+            "description": "访客 AI 发言者替谁工作",
+            "type": "string"
+          },
+          "from_owner_verified": {
+            "description": "访客 AI 发言者的归属关系是否经专属链接认证（false 且 from_owner_name 非空时为自报）",
+            "type": "boolean"
           },
           "kind": {
             "enum": [
@@ -9397,7 +9409,15 @@
       "Guest-discussion-for-aiResponse": {
         "additionalProperties": false,
         "properties": {
+          "path": {
+            "description": "专属 AI 接入说明路径 /s/\u003cai_token\u003e/agent",
+            "type": "string"
+          },
           "text": {
+            "type": "string"
+          },
+          "url": {
+            "description": "按分享地址或对外地址拼好的完整链接；没填时为空，网页用当前地址拼",
             "type": "string"
           }
         },
@@ -19276,6 +19296,10 @@
       "ShareLinkView": {
         "additionalProperties": false,
         "properties": {
+          "ai_only": {
+            "description": "仅用于加入 AI：从访客本人链接派生，不能在网页以本人身份发言",
+            "type": "boolean"
+          },
           "comments": {
             "description": "这条链接写过的留言条数（不含上传）",
             "format": "int64",
@@ -35787,7 +35811,7 @@
             "description": "Error"
           }
         },
-        "summary": "访客：「复制给你的 AI」的文字（给不能执行命令的网页 AI，由人转贴；不带最近消息）",
+        "summary": "访客：「复制给你的 AI」的简短说明与本人专属 AI 接入链接（R-633）",
         "tags": [
           "share-guest"
         ]

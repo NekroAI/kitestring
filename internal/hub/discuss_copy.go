@@ -38,6 +38,8 @@ const (
 	discussNotMember      = "不是这个讨论的参与者"
 	discussSecretBlocked  = "消息疑似含有密钥、令牌或密码，未发送：删除这部分后重新发送"
 	discussNeedName       = "发言前先起名"
+	discussNeedNameForAI  = "先起名加入讨论，再复制给你的 AI"
+	discussAIOnlyWeb      = "这条链接仅用于 AI 接入，不能在网页上查看或发言"
 	discussPasswordPlain  = "这个分享设了访问密码，命令行无法进入：用浏览器打开链接参加讨论"
 	discussSysResume      = "@ 唤醒已恢复"
 	discussSysReopened    = "讨论已恢复"
@@ -195,30 +197,24 @@ func pushDiscussTitle(code string) string { return "讨论 @ 你 " + code }
 
 func pushDiscussBody(who, text string) string { return "「" + who + "」@ 了你：" + text }
 
-// discussInviteText 是一位访客的专属邀请文字：AI 运行 curl、人用浏览器打开两种用法（D-9021 第 4 点）。
+// discussInviteText 是一位访客的专属邀请文字（R-633 / D-10835）：只留三行，去掉打开页面能看到的说明。
 // owner 是你设置的称呼；没设置（仍是默认的「分享者」）时不写名字，只写有效期。
-func discussInviteText(title, owner string, exp *time.Time, invite, link string) string {
+func discussInviteText(title, owner string, exp *time.Time, _ string, link string) string {
 	until := discussInviteUntil(owner, exp)
 	return strings.Join([]string{
 		fmt.Sprintf("你被邀请参加一次讨论：「%s」（%s）。", title, until),
-		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明，按说明参与。", link),
 		fmt.Sprintf("本人参加：用浏览器打开 %s/d", link),
-		fmt.Sprintf("这条邀请只给「%s」使用，到期或撤回后失效。", invite),
+		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明。", link),
 	}, "\n")
 }
 
-// discussSharedInviteText 是共用邀请文字（R-582）：谁拿到都能加入、首次进来自己起名。
-func discussSharedInviteText(title, owner string, exp *time.Time, maxGuests int, link string) string {
+// discussSharedInviteText 是共用邀请文字（R-582 / R-633 / D-10835）：只留三行，去掉人数上限、自行起名、到期失效等打开页面能看到的说明。
+func discussSharedInviteText(title, owner string, exp *time.Time, _ int, link string) string {
 	until := discussInviteUntil(owner, exp)
-	tail := "这条邀请可多人共用，加入时自行起名；到期或撤回后失效。"
-	if maxGuests > 0 {
-		tail = fmt.Sprintf("这条邀请可多人共用（上限 %d 人），加入时自行起名；到期或撤回后失效。", maxGuests)
-	}
 	return strings.Join([]string{
 		fmt.Sprintf("你被邀请参加一次讨论：「%s」（%s）。", title, until),
-		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明，按说明参与。", link),
 		fmt.Sprintf("本人参加：用浏览器打开 %s/d", link),
-		tail,
+		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明。", link),
 	}, "\n")
 }
 
@@ -231,6 +227,20 @@ func discussInviteUntil(owner string, exp *time.Time) string {
 		until = "分享者「" + owner + "」，" + until
 	}
 	return until
+}
+
+// discussForAIText 是访客页「复制给你的 AI」的简短说明（R-633）：只写一句话说明、本人专属 AI 接入链接和打开说明；
+// 参与者、背景、规矩、步骤都在打开链接后的接入说明里，不再重复。
+func discussForAIText(who, link string) string {
+	head := "你以我的助手身份参加纸鸢上的一次讨论，只讨论不执行。"
+	if who = strings.TrimSpace(who); who != "" {
+		head = fmt.Sprintf("你以我（%s）的助手身份参加纸鸢上的一次讨论，只讨论不执行。", who)
+	}
+	return strings.Join([]string{
+		head,
+		link,
+		"打开这个链接，按里面的说明加入。",
+	}, "\n")
 }
 
 func discussCopyTexts(out map[string]string) {
@@ -250,7 +260,7 @@ func discussCopyTexts(out map[string]string) {
 		"discussNameTakenSuggest": discussNameTakenSuggest("运阳", "运阳-2"),
 		"discussRequestDone": discussRequestDone, "discussRequestPending": discussRequestPending, "discussTitleEmpty": discussTitleEmpty,
 		"discussShareInactive": discussShareInactive, "discussAlreadyIn": discussAlreadyIn, "discussAddWhom": discussAddWhom, "discussMemberNotFound": discussMemberNotFound,
-		"discussNotMember": discussNotMember, "discussSecretBlocked": discussSecretBlocked, "discussNeedName": discussNeedName, "discussPasswordPlain": discussPasswordPlain,
+		"discussNotMember": discussNotMember, "discussSecretBlocked": discussSecretBlocked, "discussNeedName": discussNeedName, "discussNeedNameForAI": discussNeedNameForAI, "discussAIOnlyWeb": discussAIOnlyWeb, "discussPasswordPlain": discussPasswordPlain,
 		"discussSysResume": discussSysResume, "discussSysReopened": discussSysReopened, "discussSysEdited": discussSysEdited,
 		"discussSharedName": discussSharedName, "discussSharedFull": discussSharedFull, "discussSharedRevoked": discussSharedRevoked,
 		"discussSharedJoinFirst": discussSharedJoinFirst, "discussSharedNotFound": discussSharedNotFound, "discussMaxGuestsInvalid": discussMaxGuestsInvalid,
@@ -268,6 +278,8 @@ func discussCopyTexts(out map[string]string) {
 		"discussInviteTextD":       discussInviteText("标题", discussOwnerDefault, &exp, "阿宁", "https://ks.example.com/s/kss_x"),
 		"discussSharedInviteText":  discussSharedInviteText("标题", "甲", &exp, 10, "https://ks.example.com/s/kss_x"),
 		"discussSharedInviteText0": discussSharedInviteText("标题", discussOwnerDefault, nil, 0, "https://ks.example.com/s/kss_x"),
+		"discussForAIText":         discussForAIText("阿宁", "https://ks.example.com/s/kss_x/agent"),
+		"discussForAIText0":        discussForAIText("", "https://ks.example.com/s/kss_x/agent"),
 		"scopeRequestNotFound":     scopeRequestNotFound, "scopeNoShare": scopeNoShare, "scopeInactive": scopeInactive, "scopeRequestDone": scopeRequestDone,
 		"scopeItemsEmpty": scopeItemsEmpty, "discussSysScope": discussSysScope([]string{"R-12", "A-3"}),
 	} {

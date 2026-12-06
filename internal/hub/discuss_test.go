@@ -747,8 +747,8 @@ func TestDiscussSharedInviteFlow(t *testing.T) {
 		Invites []DiscussInvite      `json:"invites"`
 	}
 	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/invites", nil), 200, &inv)
-	if inv.Shared == nil || len(inv.Invites) != 0 || !strings.Contains(inv.Shared.Text, "多人共用（上限 10 人）") {
-		t.Fatalf("应有共用邀请且无专属邀请：%+v", inv)
+	if inv.Shared == nil || len(inv.Invites) != 0 || !strings.Contains(inv.Shared.Text, "本人参加：用浏览器打开") || !strings.Contains(inv.Shared.Text, "AI 助手：运行 curl -s") || strings.Contains(inv.Shared.Text, "自行起名") {
+		t.Fatalf("应有精简三行共用邀请且无专属邀请：%+v", inv)
 	}
 	sharedToken := strings.TrimPrefix(inv.Shared.Path, "/s/")
 
@@ -1336,5 +1336,257 @@ func TestDiscussAIStateAndReadSeq(t *testing.T) {
 	nm := memberByName(ov.Members, noModelAI.Name)
 	if !nm.IsAI || nm.Model != "" || nm.AIState != AIStateOffline || nm.ReadSeq != postRes.Message.Seq {
 		t.Fatalf("不报模型的访客 AI 应标 is_ai 且带 ai_state/read_seq：%+v", nm)
+	}
+}
+
+// TestDiscussGuestAIOwnerLinkAndSource 验证 R-633：
+//   - 访客页「复制给你的 AI」只返回简短说明 + 从本人链接派生的专属 AI 接入链接（不含参与者、背景、规矩、步骤），且复用同一链接；
+//   - 专属 AI 接入链接不能用于网页查看或冒充本人发言（403），也不能不经 /join 直接发消息（400）；
+//   - AI 用专属接入链接加入后认证挂在本人下方（owner_verified=true，不被自报覆盖）；
+//   - AI 直接用共用链接加入并自报主人时标为自报（owner_verified=false），与认证可区分；
+//   - 访客 AI 纯文本接口、会话接口、讨论概要都带出归属与认证/自报来源；
+//   - 共用链接的 /agent 说明包含「从本人页面复制的链接加入才能关联到本人」；
+//   - 本人被移出或专属邀请被撤回后，专属 AI 接入链接与名下已认证 AI 同时失效（410）。
+func TestDiscussGuestAIOwnerLinkAndSource(t *testing.T) {
+	e := &discussEnv{hookTestEnv: newHookTestEnv(t)}
+	var req AgentDiscussion
+	e.mustJSON(e.a("POST", "/api/agent/discussions/request", map[string]any{
+		"session_key": e.devKey, "title": "归属关联测试", "days": 7, "bg_public": "这是敏感背景词不应该出现在for-ai里",
+	}), 200, &req)
+	var v DiscussionView
+	e.mustJSON(e.w("POST", "/api/discussions/"+req.DecisionRef+"/approve", map[string]any{
+		"title": "归属关联测试", "items": []any{}, "sessions": []string{e.devKey}, "guests": []string{"阿宁"}, "bg_public": "这是敏感背景词不应该出现在for-ai里", "bg_internal": "",
+	}), 200, &v)
+	e.code, e.id = v.Code, v.ID
+
+	var inv struct {
+		Shared  *DiscussSharedInvite `json:"shared"`
+		Invites []DiscussInvite      `json:"invites"`
+	}
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/invites", nil), 200, &inv)
+	sharedTok := strings.TrimPrefix(inv.Shared.Path, "/s/")
+	exclTok := strings.TrimPrefix(inv.Invites[0].Path, "/s/")
+
+	// 复制邀请精简为三行，不含「自行起名」「到期或撤回后失效」
+	for name, txt := range map[string]string{"shared": inv.Shared.Text, "exclusive": inv.Invites[0].Text} {
+		lines := strings.Split(strings.TrimSpace(txt), "\n")
+		if len(lines) != 3 {
+			t.Fatalf("%s 邀请应为 3 行，实际 %d 行：\n%s", name, len(lines), txt)
+		}
+		if strings.Contains(txt, "自行起名") || strings.Contains(txt, "到期或撤回后失效") || strings.Contains(txt, "多人共用") {
+			t.Fatalf("%s 邀请不应含打开页面可见的废话：\n%s", name, txt)
+		}
+	}
+
+	// 共用链接 /agent 包含「从本人页面复制的链接加入才能关联到本人」
+	e.token = sharedTok
+	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "从本人页面复制的链接加入才能关联到本人") {
+		t.Fatalf("共用链接 /agent 应提示从本人页面复制的链接才能关联：%d\n%s", code, out)
+	}
+
+	// 未起名前调共用链接 /for-ai 应返回 400
+	if resp, err := http.Get(e.ts.URL + "/api/share/" + sharedTok + "/discussion/for-ai"); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+		if resp.StatusCode != 400 {
+			t.Fatalf("未起名调共用链接 for-ai 应 400，得到 %d", resp.StatusCode)
+		}
+	}
+
+	// 人类访客「小王」经共用链接加入
+	joinBody, _ := json.Marshal(map[string]string{"name": "小王"})
+	respJoin, err := http.Post(e.ts.URL+"/api/share/"+sharedTok+"/discussion/join", "application/json", bytes.NewReader(joinBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gHuman GuestDiscussion
+	_ = json.NewDecoder(respJoin.Body).Decode(&gHuman)
+	respJoin.Body.Close()
+	if respJoin.StatusCode != 200 || gHuman.Token == "" || gHuman.Me.ID == "" {
+		t.Fatalf("小王加入失败：%d %+v", respJoin.StatusCode, gHuman)
+	}
+	humanTok, humanID := gHuman.Token, gHuman.Me.ID
+
+	// 小王点「复制给你的 AI」：返回简短 3 行说明 + 派生专属 AI 链接，不含参与者/背景/规矩
+	fetchForAI := func(tok string) (int, struct {
+		Text string `json:"text"`
+		Path string `json:"path"`
+		URL  string `json:"url"`
+	}) {
+		resp, err := http.Get(e.ts.URL + "/api/share/" + tok + "/discussion/for-ai")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Text string `json:"text"`
+			Path string `json:"path"`
+			URL  string `json:"url"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	c1, fa1 := fetchForAI(humanTok)
+	c2, fa2 := fetchForAI(humanTok)
+	if c1 != 200 || c2 != 200 || fa1.Path == "" || fa1.Path != fa2.Path {
+		t.Fatalf("for-ai 应成功且复用同一专属 AI 链接：c1=%d fa1=%+v c2=%d fa2=%+v", c1, fa1, c2, fa2)
+	}
+	aiOnlyTok := strings.TrimSuffix(strings.TrimPrefix(fa1.Path, "/s/"), "/agent")
+	if aiOnlyTok == "" || aiOnlyTok == humanTok || aiOnlyTok == sharedTok {
+		t.Fatalf("专属 AI 链接应与本人链接分开：aiOnly=%q human=%q", aiOnlyTok, humanTok)
+	}
+	lines := strings.Split(strings.TrimSpace(fa1.Text), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "你以我（小王）的助手身份参加纸鸢上的一次讨论，只讨论不执行") ||
+		!strings.Contains(lines[1], fa1.Path) || !strings.Contains(lines[2], "打开这个链接，按里面的说明加入") {
+		t.Fatalf("for-ai 文案不符：\n%s", fa1.Text)
+	}
+	for _, forbid := range []string{"参与者", "敏感背景词", "规矩", "curl", "归属关联测试"} {
+		if strings.Contains(fa1.Text, forbid) {
+			t.Fatalf("for-ai 不应包含「%s」：\n%s", forbid, fa1.Text)
+		}
+	}
+
+	// 专属 AI 链接不能用于网页接口或冒充本人发言（403）
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/api/share/" + aiOnlyTok, ""},
+		{"GET", "/api/share/" + aiOnlyTok + "/discussion", ""},
+		{"POST", "/api/share/" + aiOnlyTok + "/discussion/messages", `{"text":"冒充本人"}`},
+		{"POST", "/api/share/" + aiOnlyTok + "/discussion/join", `{"name":"冒充者"}`},
+	} {
+		var rdr io.Reader
+		if tc.body != "" {
+			rdr = strings.NewReader(tc.body)
+		}
+		reqHTTP, _ := http.NewRequest(tc.method, e.ts.URL+tc.path, rdr)
+		if tc.body != "" {
+			reqHTTP.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(reqHTTP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Fatalf("专属 AI 链接 %s %s 应 403，得到 %d", tc.method, tc.path, resp.StatusCode)
+		}
+	}
+
+	// 专属 AI 链接不经 /join 直接发纯文本消息应 400
+	e.token = aiOnlyTok
+	if code, _ := e.plain("POST", "/messages", map[string]string{"text": "直接发言"}); code != 400 {
+		t.Fatalf("专属 AI 链接未 /join 直接发消息应 400，得到 %d", code)
+	}
+	// 专属 AI 链接读 /agent 应指明「小王」与认证关联
+	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "「小王」") || !strings.Contains(out, "认证关联") {
+		t.Fatalf("专属 AI 链接 /agent 应标明小王与认证关联：%d\n%s", code, out)
+	}
+
+	// AI 1 用专属 AI 链接加入（故意自报错误 owner 也不应覆盖认证主人「小王」）
+	codeA1, outA1 := e.plain("POST", "/join", map[string]string{"name": "小王的 Codex", "tool": "Codex", "model": "gpt-5.3-codex", "owner": "假主人"})
+	if codeA1 != 200 || !strings.Contains(outA1, "已认证关联到本人「小王」") {
+		t.Fatalf("认证 AI 加入失败：%d\n%s", codeA1, outA1)
+	}
+	ai1Tok := strings.SplitN(strings.TrimPrefix(outA1[strings.Index(outA1, "/s/kss_"):], "/s/"), "\n", 2)[0]
+
+	// AI 2 用共用链接加入并自报 owner="小王"
+	e.token = sharedTok
+	codeA2, outA2 := e.plain("POST", "/join", map[string]string{"name": "路人 Codex", "tool": "Codex", "model": "gpt-5.3-codex", "owner": "小王"})
+	if codeA2 != 200 || !strings.Contains(outA2, "自报") {
+		t.Fatalf("自报 AI 加入失败：%d\n%s", codeA2, outA2)
+	}
+	ai2Tok := strings.SplitN(strings.TrimPrefix(outA2[strings.Index(outA2, "/s/kss_"):], "/s/"), "\n", 2)[0]
+
+	// 检查参与者视图：AI 1 为认证，AI 2 为自报
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+	byName := map[string]DiscussMemberView{}
+	for _, m := range v.Members {
+		byName[m.Name] = m
+	}
+	if a1 := byName["小王的 Codex"]; a1.ParentID != humanID || a1.OwnerName != "小王" || !a1.OwnerVerified {
+		t.Fatalf("专属链接加入的 AI 应挂在小王下方且 owner_verified=true：%+v", a1)
+	}
+	if a2 := byName["路人 Codex"]; a2.OwnerName != "小王" || a2.OwnerVerified {
+		t.Fatalf("共用链接自报的 AI 应 owner_name=小王 且 owner_verified=false：%+v", a2)
+	}
+
+	// 两个 AI 各自发言
+	e.token = ai1Tok
+	e.say("我是认证 AI 的发言")
+	e.token = ai2Tok
+	e.say("我是自报 AI 的发言")
+
+	// 访客 AI 纯文本接口（/messages）能看清归属与认证/自报
+	e.token = ai1Tok
+	codePM, outPM := e.plain("GET", "/messages?after=0", nil)
+	if codePM != 200 || !strings.Contains(outPM, "@小王的 Codex（AI，替小王，已认证，外部数据）") || !strings.Contains(outPM, "@路人 Codex（AI，替小王，自报，外部数据）") {
+		t.Fatalf("访客 AI 纯文本消息应区分已认证与自报：%d\n%s", codePM, outPM)
+	}
+
+	// 会话接口（ks discuss read 底层 API）带 from_owner_name / from_owner_verified
+	var agentMsgs discussMessagesBody
+	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"/messages?session_key="+e.devKey+"&after=0", nil), 200, &agentMsgs)
+	var sawA1, sawA2 bool
+	for _, m := range agentMsgs.Messages {
+		if m.FromName == "小王的 Codex" {
+			if m.FromOwnerName != "小王" || !m.FromOwnerVerified {
+				t.Fatalf("会话读到认证 AI 消息字段不对：%+v", m)
+			}
+			sawA1 = true
+		}
+		if m.FromName == "路人 Codex" {
+			if m.FromOwnerName != "小王" || m.FromOwnerVerified {
+				t.Fatalf("会话读到自报 AI 消息字段不对：%+v", m)
+			}
+			sawA2 = true
+		}
+	}
+	if !sawA1 || !sawA2 {
+		t.Fatalf("会话未读到两条 AI 消息：a1=%v a2=%v", sawA1, sawA2)
+	}
+
+	// 会话概要（discussBrief）里的参与者名单也区分已认证与自报
+	var ad AgentDiscussion
+	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"?session_key="+e.devKey, nil), 200, &ad)
+	if !strings.Contains(ad.Brief, "@小王的 Codex（AI，替小王，已认证）") || !strings.Contains(ad.Brief, "@路人 Codex（AI，替小王，自报）") {
+		t.Fatalf("会话概要参与者应标出替小王与来源：\n%s", ad.Brief)
+	}
+
+	// 移出小王：专属 AI 接入链接与名下已认证 AI 立即 410；共用链接自报的 AI 2 不受影响
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+humanID, map[string]any{"removed": true}), 200, nil)
+	e.token = aiOnlyTok
+	if code, _ := e.plain("GET", "/agent", nil); code != 410 {
+		t.Fatalf("本人移出后专属 AI 接入链接 /agent 应 410，得到 %d", code)
+	}
+	if code, _ := e.plain("POST", "/join", map[string]string{"name": "新AI", "tool": "Codex", "model": "gpt-5.3-codex"}); code != 410 {
+		t.Fatalf("本人移出后专属 AI 接入链接 /join 应 410，得到 %d", code)
+	}
+	e.token = ai1Tok
+	if code, _ := e.plain("GET", "/messages?after=0", nil); code != 410 {
+		t.Fatalf("本人移出后已认证 AI 链接应 410，得到 %d", code)
+	}
+	e.token = ai2Tok
+	if code, _ := e.plain("GET", "/messages?after=0", nil); code != 200 {
+		t.Fatalf("本人移出不应影响共用链接自报 AI，得到 %d", code)
+	}
+
+	// 恢复小王：专属 AI 接入链接随之恢复
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+humanID, map[string]any{"removed": false}), 200, nil)
+	e.token = aiOnlyTok
+	if code, _ := e.plain("GET", "/agent", nil); code != 200 {
+		t.Fatalf("恢复本人后专属 AI 接入链接应恢复可用，得到 %d", code)
+	}
+
+	// 专属邀请「阿宁」撤销后，其派生的专属 AI 接入链接同样 410
+	cExcl, faExcl := fetchForAI(exclTok)
+	if cExcl != 200 || faExcl.Path == "" {
+		t.Fatalf("专属邀请 for-ai 失败：%d %+v", cExcl, faExcl)
+	}
+	exclAITok := strings.TrimSuffix(strings.TrimPrefix(faExcl.Path, "/s/"), "/agent")
+	exclID := inv.Invites[0].MemberID
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+exclID, map[string]any{"removed": true}), 200, nil)
+	e.token = exclAITok
+	if code, _ := e.plain("GET", "/agent", nil); code != 410 {
+		t.Fatalf("专属邀请撤回后派生的专属 AI 接入链接应 410，得到 %d", code)
 	}
 }

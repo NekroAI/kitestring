@@ -179,6 +179,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
   const active = gd.status === 'active'
   const removed = gd.me.state === 'removed'
   const named = !!gd.me.name
+  const canForAI = active && !removed && (!gd.shared || named)
   const forAI = async () => {
     try {
       const text = await guestOps.forAI(token)
@@ -204,9 +205,24 @@ export default function GuestDiscuss({ token }: { token: string }) {
           <div className="min-w-0 flex-1">
             <HeadMeta g={gd} />
           </div>
-          <Button size="sm" variant="secondary" icon={<Bot className="size-4" />} aria-label={G.copyForAi} onClick={() => void forAI()}>
-            {narrow ? undefined : G.copyForAi}
-          </Button>
+          {canForAI ? (
+            <Tip content={G.copyForAiTip}>
+              <Button size="sm" variant="secondary" icon={<Bot className="size-4" />} aria-label={G.copyForAi} onClick={() => void forAI()}>
+                {narrow ? undefined : G.copyForAi}
+              </Button>
+            </Tip>
+          ) : (
+            active &&
+            !removed && (
+              <Tip content={G.copyForAiNeedJoin}>
+                <span>
+                  <Button size="sm" variant="secondary" icon={<Bot className="size-4" />} aria-label={G.copyForAi} disabled>
+                    {narrow ? undefined : G.copyForAi}
+                  </Button>
+                </span>
+              </Tip>
+            )
+          )}
           <Tip content={D.peopleHead}>
             <Button size="icon-sm" variant="ghost" aria-label={D.peopleHead} aria-pressed={people} onClick={() => setPeople(!people)} className={cx(people && 'bg-wash-2 text-fg')}>
               <Users className="size-4" />

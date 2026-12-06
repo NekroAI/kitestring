@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, ApiError, unwrap, type Schemas } from './client'
 import { t } from '../i18n'
-import { mergeMessages } from '../lib/discuss'
+import { mergeMessages, inviteText } from '../lib/discuss'
 import { shareHostTooBig } from '../lib/sharehost'
 export { inviteText } from '../lib/discuss'
 
@@ -157,7 +157,8 @@ export function useGuestDiscussRefs(token: string, codes: string[]) {
 export const guestOps = {
   join: (token: string, name: string) => gcall<Schemas['GuestDiscussion']>(`${gbase(token)}/join`, json({ name })),
   post: (token: string, text: string, files: string[]) => gcall<Schemas['DiscussPostOutBody']>(`${gbase(token)}/messages`, json({ text, files })),
-  forAI: (token: string) => gcall<{ text: string }>(`${gbase(token)}/for-ai`).then((d) => d.text),
+  forAI: (token: string) =>
+    gcall<{ text: string; path?: string; url?: string }>(`${gbase(token)}/for-ai`).then((d) => (d.path ? inviteText({ text: d.text, path: d.path, url: d.url }) : d.text)),
   page: (token: string, q: PageQuery) => gcall<Schemas['DiscussMessagesBody']>(`${gbase(token)}/messages?${pageQS(q)}`).then(normPage),
   fileUrl: (token: string, id: string, download = false) => `${gbase(token)}/files/${encodeURIComponent(id)}${download ? '?download=1' : ''}`,
   // 访客页查看器取讨论附件（R-585）：缩略图档位、下载、隔离打开都在讨论附件地址下，不碰 /api/files

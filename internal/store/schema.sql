@@ -700,7 +700,8 @@ CREATE TABLE IF NOT EXISTS share_links (
 	last_download_at TEXT NOT NULL DEFAULT '',
 	shared        INTEGER NOT NULL DEFAULT 0, -- R-582：1 = 访客讨论的共用邀请链接
 	max_guests    INTEGER NOT NULL DEFAULT 0, -- R-582：共用邀请人数上限（0 = 不限）
-	from_link_id  TEXT NOT NULL DEFAULT ''    -- R-582：由哪条共用邀请加入生成的个人链接
+	from_link_id  TEXT NOT NULL DEFAULT '',   -- R-582：由哪条共用邀请加入生成的个人链接
+	ai_only       INTEGER NOT NULL DEFAULT 0  -- R-633：1 = 从本人链接派生的专属 AI 接入链接（仅用于 AI 加入，不能在网页以本人身份发言）
 );
 CREATE INDEX IF NOT EXISTS share_links_share ON share_links(share_id);
 

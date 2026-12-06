@@ -84,6 +84,7 @@ function Guest() {
 
 // Denied：链接无效、撤回、分享撤回、到期或共用邀请满员。说明句来自纸鸢（「这条链接已撤回」「分享已到期」「共用邀请已满员…」）。
 function Denied({ error }: { error: unknown }) {
+  const forbidden = error instanceof ApiError && error.status === 403
   const gone = error instanceof ApiError && (error.status === 404 || error.status === 410)
   const full = error instanceof ApiError && error.status === 409
   return (
@@ -92,8 +93,8 @@ function Denied({ error }: { error: unknown }) {
       <div className="grid flex-1 place-items-center px-4 py-10">
         <div className="grid w-full max-w-[360px] justify-items-center gap-3 rounded-[14px] border border-line bg-surface px-6 py-8 text-center shadow-[0_1px_2px_rgb(70_50_18/0.05)]">
           <Ban className="size-8 text-fg-3" aria-hidden />
-          <h1 className="font-display text-[20px] text-fg">{gone || full ? error.message : t.guest.deniedTitle}</h1>
-          <p className="text-[13px] text-fg-3">{full ? t.discuss.guestPage.fullHint : gone ? t.guest.deniedHint : reasonOf(classify(error))}</p>
+          <h1 className="font-display text-[20px] text-fg">{forbidden || gone || full ? error.message : t.guest.deniedTitle}</h1>
+          <p className="text-[13px] text-fg-3">{forbidden ? t.discuss.guestPage.aiOnlyHint : full ? t.discuss.guestPage.fullHint : gone ? t.guest.deniedHint : reasonOf(classify(error))}</p>
         </div>
       </div>
     </div>

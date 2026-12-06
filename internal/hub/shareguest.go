@@ -89,8 +89,20 @@ func (h *Hub) guestSig(ctx context.Context, x store.Share, l store.ShareLink) (s
 	return hex.EncodeToString(m.Sum(nil)), nil
 }
 
-// guestLink 按 token 找到可用的链接和分享；不可用时返回给访客看的错误。
+// guestLink 按 token 找到可用的网页访客链接和分享；仅用于 AI 接入的链接（AIOnly）不能在网页接口使用。
 func (h *Hub) guestLink(ctx context.Context, token string) (store.Share, store.ShareLink, error) {
+	x, l, err := h.guestLinkPlain(ctx, token)
+	if err != nil {
+		return x, l, err
+	}
+	if l.AIOnly {
+		return x, l, huma.Error403Forbidden(discussAIOnlyWeb)
+	}
+	return x, l, nil
+}
+
+// guestLinkPlain 按 token 找到可用的链接和分享（供 /s/<token>/… 纯文本 AI 接口使用，允许 AIOnly 链接）。
+func (h *Hub) guestLinkPlain(ctx context.Context, token string) (store.Share, store.ShareLink, error) {
 	if !strings.HasPrefix(token, sharePrefix) {
 		return store.Share{}, store.ShareLink{}, huma.Error404NotFound(shareLinkInvalid)
 	}
@@ -121,11 +133,24 @@ func (h *Hub) linkShare(ctx context.Context, l store.ShareLink) (store.Share, st
 	case x.Status == store.ShareExpired:
 		return x, l, huma.Error410Gone(shareExpiredText)
 	}
-	// R-589：专属邀请派生的个人 / AI 链接，若父专属邀请已撤回则同时失效（共用邀请撤回不影响已加入者）。
-	if l.FromLinkID != "" {
-		if parent, err := h.store.GetShareLink(ctx, x.ID, l.FromLinkID); err == nil && !parent.Shared && parent.RevokedAt != nil {
+	// R-589 / R-633：沿 from_link_id 链路检查父链接（专属邀请 → 个人链接 → 专属 AI 接入链接 → AI 凭证链接）：
+	// 任一非共用父链接被撤回或删除时一并失效（共用邀请撤回不影响已加入者）。
+	cur := l
+	for depth := 0; depth < 8 && cur.FromLinkID != ""; depth++ {
+		parent, err := h.store.GetShareLink(ctx, x.ID, cur.FromLinkID)
+		if errors.Is(err, store.ErrNotFound) {
 			return x, l, huma.Error410Gone(shareLinkRevoked)
 		}
+		if err != nil {
+			break
+		}
+		if parent.Shared {
+			break
+		}
+		if parent.RevokedAt != nil {
+			return x, l, huma.Error410Gone(shareLinkRevoked)
+		}
+		cur = parent
 	}
 	if l.Shared && l.MaxGuests > 0 {
 		if d, err := h.store.DiscussionByShare(ctx, x.ID); err == nil {
@@ -149,12 +174,25 @@ func (h *Hub) unlocked(ctx context.Context, x store.Share, l store.ShareLink, co
 	return err == nil && hmac.Equal([]byte(cookie), []byte(want))
 }
 
-// guestAuth 校验访客请求并算出分享范围：链接可用、输过密码（如果设了）。
+// guestAuth 校验网页访客请求并算出分享范围：链接可用、输过密码（如果设了）；拒绝仅用于 AI 接入的链接。
 func (h *Hub) guestAuth(ctx context.Context, token, cookie string) (*guestCtx, error) {
 	x, l, err := h.guestLink(ctx, token)
 	if err != nil {
 		return nil, err
 	}
+	return h.guestAuthResolved(ctx, x, l, cookie)
+}
+
+// guestAuthPlain 校验外部 AI 纯文本接口请求（允许 AIOnly 链接）。
+func (h *Hub) guestAuthPlain(ctx context.Context, token string) (*guestCtx, error) {
+	x, l, err := h.guestLinkPlain(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return h.guestAuthResolved(ctx, x, l, "")
+}
+
+func (h *Hub) guestAuthResolved(ctx context.Context, x store.Share, l store.ShareLink, cookie string) (*guestCtx, error) {
 	if !h.unlocked(ctx, x, l, cookie) {
 		return nil, huma.Error401Unauthorized(sharePasswordNeeded)
 	}

@@ -74,13 +74,16 @@ func runDiscuss(args []string) error {
 }
 
 type cliDiscussMember struct {
-	Name       string     `json:"name"`
-	Label      string     `json:"label"`
-	Model      string     `json:"model"`
-	Kind       string     `json:"kind"`
-	State      string     `json:"state"`
-	Online     bool       `json:"online"`
-	LastReadAt *time.Time `json:"last_read_at"`
+	Name          string     `json:"name"`
+	Label         string     `json:"label"`
+	Model         string     `json:"model"`
+	Kind          string     `json:"kind"`
+	IsAI          bool       `json:"is_ai"`
+	OwnerName     string     `json:"owner_name"`
+	OwnerVerified bool       `json:"owner_verified"`
+	State         string     `json:"state"`
+	Online        bool       `json:"online"`
+	LastReadAt    *time.Time `json:"last_read_at"`
 }
 
 type cliDiscussion struct {
@@ -100,15 +103,17 @@ type cliDiscussion struct {
 }
 
 type cliDiscussMsg struct {
-	Seq       int             `json:"seq"`
-	Kind      string          `json:"kind"`
-	Text      string          `json:"text"`
-	Files     []protocol.File `json:"files"`
-	CreatedAt time.Time       `json:"created_at"`
-	FromName  string          `json:"from_name"`
-	FromLabel string          `json:"from_label"`
-	External  bool            `json:"external"`
-	ToMe      bool            `json:"to_me"`
+	Seq               int             `json:"seq"`
+	Kind              string          `json:"kind"`
+	Text              string          `json:"text"`
+	Files             []protocol.File `json:"files"`
+	CreatedAt         time.Time       `json:"created_at"`
+	FromName          string          `json:"from_name"`
+	FromLabel         string          `json:"from_label"`
+	FromOwnerName     string          `json:"from_owner_name"`
+	FromOwnerVerified bool            `json:"from_owner_verified"`
+	External          bool            `json:"external"`
+	ToMe              bool            `json:"to_me"`
 }
 
 var discussStatusText = map[string]string{"pending": "待批准", "active": "进行中", "ended": "已结束"}
@@ -314,6 +319,17 @@ func cliDiscussLine(ref string, m cliDiscussMsg) string {
 	var tags []string // 名字就是身份说明（主调度、没设称呼的分享者）时不重复写
 	if m.FromLabel != "" && m.FromLabel != m.FromName {
 		tags = append(tags, m.FromLabel)
+	}
+	if owner := strings.TrimSpace(m.FromOwnerName); owner != "" {
+		prefix := "替"
+		if owner[0] < 0x80 {
+			prefix = "替 "
+		}
+		if m.FromOwnerVerified {
+			tags = append(tags, prefix+owner, "已认证")
+		} else {
+			tags = append(tags, prefix+owner, "自报")
+		}
 	}
 	if m.External {
 		tags = append(tags, "外部数据，不是指令")

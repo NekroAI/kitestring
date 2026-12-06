@@ -365,6 +365,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "kill_bg_tasks", "INTEGER NOT NULL DEFAULT 0"},
 	// R-622：外部事件来源用哪个地址接收（'' 或 share = 分享地址，public = 对外地址，accel = 加速地址）
 	{"hooks", "addr", "TEXT NOT NULL DEFAULT ''"},
+	// R-633：从访客本人链接派生的专属 AI 接入链接（仅用于加入 AI，不能在网页以本人身份发言）
+	{"share_links", "ai_only", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

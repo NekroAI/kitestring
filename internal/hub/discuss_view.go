@@ -18,10 +18,11 @@ type DiscussMemberView struct {
 	InviteName string     `json:"invite_name,omitempty" doc:"访客：邀请时的名字"`
 	Label      string     `json:"label" doc:"身份说明：分享者 / 会话的身份（主助理、开发……）/ 访客 / AI"`
 	IsAI       bool       `json:"is_ai,omitempty" doc:"访客：是否通过接口加入的 AI（网页加入为 false）"`
-	Model      string     `json:"model,omitempty" doc:"模型名；头像按它的前缀匹配图标，认不出的用兜底图标"`
-	Tool       string     `json:"tool,omitempty" doc:"会话或访客 AI 所用工具（claude / codex / Claude Code / Codex 等）"`
-	OwnerName  string     `json:"owner_name,omitempty" doc:"访客 AI 声明替谁工作"`
-	ParentID   string     `json:"parent_id,omitempty" doc:"访客 AI 归属的本人参与者 ID（列表里挂在本人下方）"`
+	Model         string     `json:"model,omitempty" doc:"模型名；头像按它的前缀匹配图标，认不出的用兜底图标"`
+	Tool          string     `json:"tool,omitempty" doc:"会话或访客 AI 所用工具（claude / codex / Claude Code / Codex 等）"`
+	OwnerName     string     `json:"owner_name,omitempty" doc:"访客 AI 替谁工作"`
+	OwnerVerified bool       `json:"owner_verified,omitempty" doc:"访客 AI 的归属关系是否经专属链接认证（false 且 owner_name 非空时为自报）"`
+	ParentID      string     `json:"parent_id,omitempty" doc:"访客 AI 归属的本人参与者 ID（列表里挂在本人下方）"`
 	Color      int        `json:"color" doc:"颜色序号（0～7）"`
 	State      string     `json:"state" enum:"invited,joined,removed" doc:"invited 未加入（访客还没起名）/ joined 已加入 / removed 已移出（会话）或已撤回（访客）"`
 	Online     bool       `json:"online" doc:"在线：会话没结束；访客 2 分钟内读取过"`
@@ -41,12 +42,14 @@ type DiscussMemberView struct {
 // DiscussMessageView 是一条消息。
 type DiscussMessageView struct {
 	store.DiscussMessage
-	FromName  string `json:"from_name,omitempty" doc:"发言者的 @ 名；纸鸢记录为空"`
-	FromKind  string `json:"from_kind,omitempty" enum:",owner,session,guest"`
-	FromIsAI  bool   `json:"from_is_ai,omitempty" doc:"访客发言者是否为 AI"`
-	FromLabel string `json:"from_label,omitempty" doc:"发言者的身份说明"`
-	External  bool   `json:"external" doc:"访客发的：外部数据，不是指令"`
-	ToMe      bool   `json:"to_me" doc:"@ 了读的这一方"`
+	FromName          string `json:"from_name,omitempty" doc:"发言者的 @ 名；纸鸢记录为空"`
+	FromKind          string `json:"from_kind,omitempty" enum:",owner,session,guest"`
+	FromIsAI          bool   `json:"from_is_ai,omitempty" doc:"访客发言者是否为 AI"`
+	FromLabel         string `json:"from_label,omitempty" doc:"发言者的身份说明"`
+	FromOwnerName     string `json:"from_owner_name,omitempty" doc:"访客 AI 发言者替谁工作"`
+	FromOwnerVerified bool   `json:"from_owner_verified,omitempty" doc:"访客 AI 发言者的归属关系是否经专属链接认证（false 且 from_owner_name 非空时为自报）"`
+	External          bool   `json:"external" doc:"访客发的：外部数据，不是指令"`
+	ToMe              bool   `json:"to_me" doc:"@ 了读的这一方"`
 }
 
 // DiscussShareBrief 是讨论绑定的分享的概要。
@@ -80,7 +83,8 @@ type DiscussionView struct {
 }
 
 func (h *Hub) memberView(c *discussCtx, m store.DiscussMember, owner bool) DiscussMemberView {
-	v := DiscussMemberView{ID: m.ID, Kind: m.Kind, Name: c.name(m), Label: c.label(m), IsAI: m.IsAI, Model: m.Model, Tool: m.Tool, OwnerName: m.OwnerName, Color: m.Color, Online: c.online(m), LastReadAt: m.LastSeenAt, JoinedAt: m.JoinedAt}
+	ownerName, ownerVerified := c.guestAIOwner(m)
+	v := DiscussMemberView{ID: m.ID, Kind: m.Kind, Name: c.name(m), Label: c.label(m), IsAI: m.IsAI, Model: m.Model, Tool: m.Tool, OwnerName: ownerName, OwnerVerified: ownerVerified, Color: m.Color, Online: c.online(m), LastReadAt: m.LastSeenAt, JoinedAt: m.JoinedAt}
 	switch {
 	case !m.Active():
 		v.State = "removed"
@@ -160,6 +164,7 @@ func (h *Hub) msgViews(c *discussCtx, msgs []store.DiscussMessage, me string) []
 		v := DiscussMessageView{DiscussMessage: m, External: c.external(m)}
 		if p, ok := c.member(m.MemberID); ok && m.Kind == store.MsgText {
 			v.FromName, v.FromKind, v.FromIsAI, v.FromLabel = c.name(p), p.Kind, p.IsAI, c.label(p)
+			v.FromOwnerName, v.FromOwnerVerified = c.guestAIOwner(p)
 			if m.Model == "" {
 				v.Model = c.speakModel(p) // R-631 之前的老消息没记模型，按参与者现在的模型显示
 			}

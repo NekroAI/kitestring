@@ -13,7 +13,7 @@ import { assignSort, sessionItems } from '../assign'
 import { sessionTitle } from '../SessionCard'
 import { RefChip } from '../../ui/refmark'
 import { Avatar, aiDotClass } from './avatar'
-import { nameOf, tagOf, type Viewer } from './chat'
+import { OwnerBadge, nameOf, tagOf, type Viewer } from './chat'
 
 // 参与者面板（R-556）：参与者（最近读取时间、复制邀请、撤回 / 移出 / 恢复）、分享内容、讨论背景（对外 / 内部两栏，可编辑）、空闲时限。
 // 访客页只显示已加入的参与者和对外背景。
@@ -103,6 +103,7 @@ function PersonRow({ m, me, viewer, now, ops, live, msgs, lastSeq, nested = fals
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className={cx('truncate text-[13.5px] font-medium', gone ? 'text-fg-3' : 'text-fg')}>{m.name ? `@${m.name}` : nameOf(m)}</span>
+          {m.kind === 'guest' && m.is_ai && m.owner_name && <OwnerBadge ownerName={m.owner_name} verified={m.owner_verified} />}
           {tag && <span className="shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{tag}</span>}
           {stateTag && <span className="shrink-0 rounded-full bg-idle-soft px-1.5 text-[11px] leading-[16px] text-idle">{stateTag}</span>}
         </div>

@@ -286,8 +286,87 @@ func (c *discussCtx) taken(except string) map[string]bool {
 	return t
 }
 
+// ownerForText 拼出「替某某」写法；英文 / 数字开头时中英文间留空格。
+func ownerForText(owner string) string {
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		return ""
+	}
+	r, _ := utf8.DecodeRuneInString(owner)
+	if r < 0x80 {
+		return "替 " + owner
+	}
+	return "替" + owner
+}
+
+// ownerTags 返回访客 AI 归属与来源标签（R-633）：认证关系标「替某某，已认证」，自报标「替某某，自报」。
+func ownerTags(owner string, verified bool) []string {
+	label := ownerForText(owner)
+	if label == "" {
+		return nil
+	}
+	if verified {
+		return []string{label, "已认证"}
+	}
+	return []string{label, "自报"}
+}
+
+// guestAIOwner 返回访客 AI 替谁工作以及这层关系是否经专属链接认证（R-633）：
+//   - m.ParentID 非空：经专属邀请或本人专属 AI 接入链接加入（verified = true），主人名取所挂本人的当前名字；
+//   - 否则若 m.OwnerName 非空：经共用邀请自报（verified = false）。
+func (c *discussCtx) guestAIOwner(m store.DiscussMember) (ownerName string, verified bool) {
+	if m.Kind != store.MemberGuest || !m.IsAI {
+		return "", false
+	}
+	if m.ParentID != "" {
+		if p, ok := c.member(m.ParentID); ok {
+			name := c.name(p)
+			if name == "" {
+				name = p.InviteName
+			}
+			if name != "" {
+				return name, true
+			}
+		}
+		if name := strings.TrimSpace(m.OwnerName); name != "" {
+			return name, true
+		}
+		return "", false
+	}
+	if name := strings.TrimSpace(m.OwnerName); name != "" {
+		return name, false
+	}
+	return "", false
+}
+
+// findAIInviteOwner 找专属 AI 接入链接（l.AIOnly）所归属的本人参与者（R-633）。
+func findAIInviteOwner(c *discussCtx, l store.ShareLink) (store.DiscussMember, bool) {
+	if !l.AIOnly || l.FromLinkID == "" {
+		return store.DiscussMember{}, false
+	}
+	for _, m := range c.members {
+		if m.Kind == store.MemberGuest && !m.IsAI && m.LinkID == l.FromLinkID {
+			return m, true
+		}
+	}
+	// 兼容未起名前从专属邀请根链接派生、之后本人起名换发个人链接的情况
+	for _, m := range c.members {
+		if m.Kind == store.MemberGuest && !m.IsAI && m.ParentID == "" && m.OriginLinkID == l.FromLinkID {
+			return m, true
+		}
+	}
+	return store.DiscussMember{}, false
+}
+
 // tagged 是纯文本里参与者的写法「名字（身份说明，附加信息）」；名字就是身份说明（主调度、没设称呼的分享者）时不重复写。
 func (c *discussCtx) tagged(m store.DiscussMember, prefix string, extra ...string) string {
+	owner, verified := c.guestAIOwner(m)
+	if tags := ownerTags(owner, verified); len(tags) > 0 {
+		all := make([]string, 0, len(tags)+len(extra))
+		all = append(all, tags...)
+		all = append(all, extra...)
+		return taggedName(prefix+c.name(m), c.name(m), c.label(m), all...)
+	}
 	return taggedName(prefix+c.name(m), c.name(m), c.label(m), extra...)
 }
 
@@ -851,13 +930,16 @@ func (h *Hub) setMemberRemoved(ctx context.Context, c *discussCtx, m store.Discu
 				h.broker.dropGuests(c.d.ShareID, m.LinkID)
 			}
 		}
-		// R-589：撤回专属邀请时，连同这条专属邀请下的人与 AI 一起失效。
-		if exclusiveRoot && removed {
+		// R-589 / R-633：撤回专属邀请或移出本人时，连同名下已认证的 AI 参与者与派生的专属 AI 接入链接一并失效。
+		if !m.IsAI && removed {
+			if aiInv, err := h.store.FindAIOnlyShareLink(ctx, c.d.ShareID, m.LinkID); err == nil {
+				h.broker.dropGuests(c.d.ShareID, aiInv.ID)
+			}
 			for _, child := range c.members {
 				if child.ID == m.ID || child.Kind != store.MemberGuest || !child.Active() {
 					continue
 				}
-				if child.ParentID != m.ID && (rootLink == "" || child.OriginLinkID != rootLink) {
+				if child.ParentID != m.ID && (!exclusiveRoot || rootLink == "" || child.OriginLinkID != rootLink) {
 					continue
 				}
 				if child.LinkID != "" {
@@ -1203,8 +1285,8 @@ func (h *Hub) joinGuestAI(ctx context.Context, c *discussCtx, g *guestCtx, name,
 	if err != nil {
 		return store.DiscussMember{}, store.ShareLink{}, err
 	}
-	// 已拿到专属地址的 AI 再次 /join：更新自己的名字 / 工具 / 模型 / 主人
-	if !sl.Shared && sl.FromLinkID != "" {
+	// 已拿到专属地址的 AI 再次 /join：更新自己的名字 / 工具 / 模型（认证归属的 AI 不允许自报覆盖主人名）
+	if !sl.Shared && !sl.AIOnly && sl.FromLinkID != "" {
 		for _, m := range c2.members {
 			if m.Kind == store.MemberGuest && m.IsAI && m.LinkID == sl.ID {
 				if !m.Active() {
@@ -1214,7 +1296,11 @@ func (h *Hub) joinGuestAI(ctx context.Context, c *discussCtx, g *guestCtx, name,
 				if taken[strings.ToLower(name)] {
 					return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussNameTakenSuggest(name, uniqueName(name, taken)))
 				}
-				m, err := h.store.UpdateDiscussMember(ctx, c2.d.ID, m.ID, store.MemberUpdate{Name: &name, Tool: &tool, Model: &model, OwnerName: &ownerName, Seen: true})
+				upd := store.MemberUpdate{Name: &name, Tool: &tool, Model: &model, Seen: true}
+				if m.ParentID == "" {
+					upd.OwnerName = &ownerName
+				}
+				m, err := h.store.UpdateDiscussMember(ctx, c2.d.ID, m.ID, upd)
 				if err != nil {
 					return store.DiscussMember{}, store.ShareLink{}, err
 				}
@@ -1232,6 +1318,38 @@ func (h *Hub) joinGuestAI(ctx context.Context, c *discussCtx, g *guestCtx, name,
 	if sl.Shared && sl.MaxGuests > 0 && countSharedJoined(c2.members, sl.ID) >= sl.MaxGuests {
 		return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussSharedFull)
 	}
+	var inviteLinkID, originLinkID, parentID string
+	if sl.AIOnly {
+		// R-633：经访客本人派生的专属 AI 接入链接加入：校验本人仍在场，认证挂在本人下方。
+		parent, ok := findAIInviteOwner(c2, sl)
+		if !ok || !parent.Active() {
+			return store.DiscussMember{}, store.ShareLink{}, huma.Error410Gone(shareLinkRevoked)
+		}
+		parentID = parent.ID
+		originLinkID = parent.OriginLinkID
+		ownerName = c2.name(parent)
+		if ownerName == "" {
+			ownerName = parent.InviteName
+		}
+	} else if sl.Shared {
+		inviteLinkID = sl.ID
+	} else {
+		originLinkID = sl.ID
+		// 找到这条专属邀请对应的本人参与者，把 AI 认证挂在其下方
+		for _, x := range c2.members {
+			if x.Kind == store.MemberGuest && !x.IsAI && x.ParentID == "" && (x.OriginLinkID == sl.ID || x.LinkID == sl.ID) {
+				if !x.Active() {
+					return store.DiscussMember{}, store.ShareLink{}, huma.Error410Gone(shareLinkRevoked)
+				}
+				parentID = x.ID
+				ownerName = c2.name(x)
+				if ownerName == "" {
+					ownerName = x.InviteName
+				}
+				break
+			}
+		}
+	}
 	taken := c2.taken("")
 	if taken[strings.ToLower(name)] {
 		return store.DiscussMember{}, store.ShareLink{}, huma.Error409Conflict(discussNameTakenSuggest(name, uniqueName(name, taken)))
@@ -1239,26 +1357,6 @@ func (h *Hub) joinGuestAI(ctx context.Context, c *discussCtx, g *guestCtx, name,
 	aiLink, err := h.store.CreateShareLinkFrom(ctx, g.share.ID, name, randomToken(sharePrefix), sl.Perm, sl.ID)
 	if err != nil {
 		return store.DiscussMember{}, store.ShareLink{}, err
-	}
-	var inviteLinkID, originLinkID, parentID string
-	if sl.Shared {
-		inviteLinkID = sl.ID
-	} else {
-		originLinkID = sl.ID
-		// 找到这条专属邀请对应的本人参与者，把 AI 挂在其下方
-		for _, x := range c2.members {
-			if x.Kind == store.MemberGuest && !x.IsAI && x.ParentID == "" && (x.OriginLinkID == sl.ID || x.LinkID == sl.ID) {
-				parentID = x.ID
-				if ownerName == "" {
-					if x.Name != "" {
-						ownerName = x.Name
-					} else {
-						ownerName = x.InviteName
-					}
-				}
-				break
-			}
-		}
 	}
 	now := time.Now().UTC()
 	m, err := h.store.AddDiscussMember(ctx, store.DiscussMember{

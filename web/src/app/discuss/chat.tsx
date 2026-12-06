@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, AtSign, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, X } from 'lucide-react'
+import { ArrowDown, AtSign, Check, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
 import type { Member, Msg } from '../../api/discuss'
@@ -27,12 +27,46 @@ export type Viewer = 'owner' | 'guest'
 
 export const nameOf = (m: Member) => m.name || m.invite_name || ''
 // tagOf：名字旁的小标签。会话写身份，访客写「访客」；你本人在访客页写「分享者」（没设称呼、名字就是「分享者」时不重复），在自己的网页上不写。
-// 主调度、主助理的 @ 名就是身份名，不再重复写身份。
-export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name' | 'is_ai'>, viewer: Viewer): string {
+// 主调度、主助理的 @ 名就是身份名，不再重复写身份。已有「替某某」归属标签的访客 AI 不再重复堆「AI」标签（R-633）。
+export function tagOf(m: Pick<Member, 'kind' | 'role' | 'label' | 'name' | 'is_ai' | 'owner_name'>, viewer: Viewer): string {
   if (m.kind === 'owner') return viewer === 'guest' && m.name !== D.owner ? D.owner : ''
-  if (m.kind === 'guest') return m.is_ai ? D.guestAI : D.guest
+  if (m.kind === 'guest') {
+    if (m.is_ai && m.owner_name) return ''
+    return m.is_ai ? D.guestAI : D.guest
+  }
   const r = (m.role && roleName(m.role)) || m.label
   return r === m.name ? '' : r
+}
+
+// OwnerBadge：访客 AI 的「替某某」标签（R-633），区分链接认证（实框淡绿 + 对勾）与共用链接自报（虚框淡灰 +「自报」）。
+export function OwnerBadge({ ownerName, verified }: { ownerName?: string; verified?: boolean }) {
+  const name = ownerName?.trim()
+  if (!name) return null
+  if (verified) {
+    return (
+      <Tip content={D.ownerVerifiedTip(name)}>
+        <span
+          data-owner-source="verified"
+          className="inline-flex max-w-[120px] shrink-0 items-center gap-0.5 rounded-[4px] border border-run/30 bg-run-soft/70 px-1 text-[11px] leading-[16px] whitespace-nowrap text-run"
+        >
+          <Check className="size-2.5 shrink-0 stroke-[2.5]" aria-hidden />
+          <span className="truncate">{D.ownerFor(name)}</span>
+        </span>
+      </Tip>
+    )
+  }
+  return (
+    <Tip content={D.ownerClaimedTip(name)}>
+      <span
+        data-owner-source="claimed"
+        className="inline-flex max-w-[140px] shrink-0 items-center gap-0.5 rounded-[4px] border border-dashed border-line-strong px-1 text-[11px] leading-[16px] whitespace-nowrap text-fg-3"
+      >
+        <span className="truncate">{D.ownerFor(name)}</span>
+        <span aria-hidden>{t.common.sep}</span>
+        <span className="shrink-0">{D.ownerClaimed}</span>
+      </span>
+    </Tip>
+  )
 }
 
 // Body：正文里的 @ 画成带颜色的标记；@ 的是正在看的人时用朱砂底。引用的 R-x / P-x / A-x 画成印记（R-621），点开在讨论页里看。
@@ -152,19 +186,34 @@ type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; memb
 // Group：同一个人连续发的几条，头像和名字只画一次；每条下方画已读到这里的 AI 头像（只显示 AI，R-588）
 function Group({ items, who, me, viewer, members, readBy, compact, src, files, live, liveSeq }: GroupProps) {
   const first = items[0]
-  const p: Member = who ?? { id: first.member_id ?? '', kind: (first.from_kind || 'guest') as Member['kind'], is_ai: first.from_is_ai, name: first.from_name || D.removedMember, label: first.from_label ?? '', color: 0, online: false, state: 'removed' }
+  const p: Member = who ?? {
+    id: first.member_id ?? '',
+    kind: (first.from_kind || 'guest') as Member['kind'],
+    is_ai: first.from_is_ai,
+    name: first.from_name || D.removedMember,
+    label: first.from_label ?? '',
+    owner_name: first.from_owner_name,
+    owner_verified: first.from_owner_verified,
+    color: 0,
+    online: false,
+    state: 'removed',
+  }
   const mine = p.id === me
   const c = colorOf(p)
-  const tag = tagOf(p, viewer)
+  const ownerName = p.owner_name || first.from_owner_name || ''
+  const ownerVerified = p.owner_name ? !!p.owner_verified : !!first.from_owner_verified
+  const isGuestAI = p.kind === 'guest' && (!!p.is_ai || !!first.from_is_ai)
+  const tag = isGuestAI && ownerName ? '' : tagOf(p, viewer)
   return (
     <div data-msg-group={p.kind} className={cx('flex gap-2.5', mine && 'flex-row-reverse', compact ? 'px-3' : 'px-5')}>
       {!mine && <Avatar p={p} size={compact ? 30 : 34} className="mt-0.5" />}
       <div className={cx('flex min-w-0 flex-col gap-1', mine ? 'items-end' : 'items-start', compact ? 'max-w-[78%]' : 'max-w-[min(640px,78%)]')}>
         {!mine && (
-          <div className="flex max-w-full items-baseline gap-1.5 px-1 text-[12.5px]">
-            <span className="shrink-0 font-semibold" style={{ color: c.fg }}>
+          <div className="flex max-w-full items-center gap-1.5 px-1 text-[12.5px] whitespace-nowrap">
+            <span className="min-w-0 truncate font-semibold" style={{ color: c.fg }}>
               {nameOf(p) || first.from_name}
             </span>
+            {isGuestAI && ownerName && <OwnerBadge ownerName={ownerName} verified={ownerVerified} />}
             {tag && <span className="shrink-0 rounded-[4px] border border-line px-1 text-[11px] leading-[16px] text-fg-3">{tag}</span>}
             {first.model && (
               <Tip content={first.model}>

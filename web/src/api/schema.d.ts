@@ -3833,7 +3833,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 访客：「复制给你的 AI」的文字（给不能执行命令的网页 AI，由人转贴；不带最近消息） */
+        /** 访客：「复制给你的 AI」的简短说明与本人专属 AI 接入链接（R-633） */
         get: operations["guest-discussion-for-ai"];
         put?: never;
         post?: never;
@@ -7153,8 +7153,10 @@ export interface components {
             name: string;
             /** @description 在线：会话没结束；访客 2 分钟内读取过 */
             online: boolean;
-            /** @description 访客 AI 声明替谁工作 */
+            /** @description 访客 AI 替谁工作 */
             owner_name?: string;
+            /** @description 访客 AI 的归属关系是否经专属链接认证（false 且 owner_name 非空时为自报） */
+            owner_verified?: boolean;
             /** @description 访客 AI 归属的本人参与者 ID（列表里挂在本人下方） */
             parent_id?: string;
             /**
@@ -7196,14 +7198,18 @@ export interface components {
             from_label?: string;
             /** @description 发言者的 @ 名；纸鸢记录为空 */
             from_name?: string;
+            /** @description 访客 AI 发言者替谁工作 */
+            from_owner_name?: string;
+            /** @description 访客 AI 发言者的归属关系是否经专属链接认证（false 且 from_owner_name 非空时为自报） */
+            from_owner_verified?: boolean;
             /** @enum {string} */
             kind: "text" | "system";
             /** @description 发言的参与者；纸鸢记录为空 */
             member_id?: string;
-            /** @description 发言时所用的模型；只记我方会话和报了模型的访客 AI，其他为空 */
-            model?: string;
             /** @description 被 @ 的参与者 ID */
             mentions: string[] | null;
+            /** @description 发言时所用的模型；只记我方会话和报了模型的访客 AI，其他为空 */
+            model?: string;
             /** Format: int64 */
             seq: number;
             /**
@@ -7746,7 +7752,11 @@ export interface components {
             proxied: components["schemas"]["Decision"][] | null;
         };
         "Guest-discussion-for-aiResponse": {
+            /** @description 专属 AI 接入说明路径 /s/<ai_token>/agent */
+            path?: string;
             text: string;
+            /** @description 按分享地址或对外地址拼好的完整链接；没填时为空，网页用当前地址拼 */
+            url?: string;
         };
         "Guest-discussion-joinRequest": {
             model?: string;
@@ -11228,6 +11238,8 @@ export interface components {
             revoked?: boolean;
         };
         ShareLinkView: {
+            /** @description 仅用于加入 AI：从访客本人链接派生，不能在网页以本人身份发言 */
+            ai_only?: boolean;
             /**
              * Format: int64
              * @description 这条链接写过的留言条数（不含上传）
