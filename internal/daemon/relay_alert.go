@@ -66,13 +66,7 @@ func (d *Daemon) noteContext(sc protocol.SessionContext) {
 	}
 }
 
-func (d *Daemon) relayExemptActiveLocked(key string, now time.Time) bool {
-	until, ok := d.relayExempt[key]
-	return ok && until.After(now)
-}
-
-// contextRelayReminder 计算本次 hook 是否需要附带上下文分级提醒（按级去重，永不强杀任务）。
-// 长任务豁免期间（R-437 / D-5932）不发任何换班催促，仅保留工具自身自动压缩。
+// contextRelayReminder 计算本次 hook 是否需要附带上下文分级提醒（按级去重，永不强杀任务，R-426 / R-640）。
 func (d *Daemon) contextRelayReminder(key, tool string) string {
 	if key == "" {
 		return ""
@@ -82,9 +76,6 @@ func (d *Daemon) contextRelayReminder(key, tool string) string {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.relayExemptActiveLocked(key, time.Now()) {
-		return ""
-	}
 	sc, ok := d.liveCtx[key]
 	if !ok || sc.Used <= 0 {
 		return ""
@@ -119,20 +110,17 @@ func formatTokenCompact(n int) string {
 }
 
 func formatContextRelayReminder(tool string, tier, used int, p protocol.ContextRelayPolicy) string {
-	how := "调用 ks relay --doing \"…\" --agreements \"…\" --caveats \"…\" 生成定向交接单（H-x）"
-	if protocol.ContextRelayAutoSpawn(tool) {
-		how = "调用 ks relay --doing \"…\" --agreements \"…\" --caveats \"…\" 自动拉起新会话接力（旧会话保持在线待接棒确认后安全退场）"
-	}
+	actions := "压缩上下文（如 /compact），或写好交接（handoff_write）结束本轮并开新会话"
 	switch tier {
 	case 1:
-		return fmt.Sprintf("[Kitestring] 上下文预警（当前实测约 %s token，已达预警线 %s；建议线 %s / 上限线 %s）：不必打断当前任务，但在完成本段自然里程碑后即可准备换班，避免此时新开大型多步任务。需要换班时%s。\n",
-			formatTokenCompact(used), formatTokenCompact(p.Warn), formatTokenCompact(p.Advise), formatTokenCompact(p.Limit), how)
+		return fmt.Sprintf("[Kitestring] 上下文提醒（当前实测约 %s token，已达预警线 %s；建议线 %s / 上限线 %s）：不必打断当前任务，但在完成本段自然里程碑后建议%s，避免此时新开大型多步任务。\n",
+			formatTokenCompact(used), formatTokenCompact(p.Warn), formatTokenCompact(p.Advise), formatTokenCompact(p.Limit), actions)
 	case 2:
-		return fmt.Sprintf("[Kitestring] 上下文换班建议（当前实测约 %s token，已达建议线 %s；上限线 %s）：请把手头这一小步做稳结束，不再承接新任务，尽快%s。切勿强行中断正在执行的测试或构建，等当前步骤稳妥后再交班。\n",
-			formatTokenCompact(used), formatTokenCompact(p.Advise), formatTokenCompact(p.Limit), how)
+		return fmt.Sprintf("[Kitestring] 上下文偏满（当前实测约 %s token，已达建议线 %s；上限线 %s）：请把手头这一小步做稳结束，不再承接新任务；完成后可%s。切勿强行中断正在执行的测试或构建。\n",
+			formatTokenCompact(used), formatTokenCompact(p.Advise), formatTokenCompact(p.Limit), actions)
 	case 3:
-		return fmt.Sprintf("[Kitestring] 上下文达上限强提示（当前实测约 %s token，已达上限线 %s）：请立即停止开启新动作，在当前稳妥检查点马上%s（不会强杀正在运行的工具或测试，请等当前命令结束后立刻交班）。\n",
-			formatTokenCompact(used), formatTokenCompact(p.Limit), how)
+		return fmt.Sprintf("[Kitestring] 上下文快满（当前实测约 %s token，已达上限线 %s）：请立即停止开启新动作，在当前稳妥检查点%s（不会强杀正在运行的工具或测试，等当前命令结束后处理）。\n",
+			formatTokenCompact(used), formatTokenCompact(p.Limit), actions)
 	default:
 		return ""
 	}
@@ -244,18 +232,4 @@ func (d *Daemon) handleContextSync(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
-}
-
-// handleRelayStandby 记录无身份会话刚完成无新任务的 --fresh 接棒，首轮结束未挂 ks wait 时给一次轻量提示（R-437）。
-func (d *Daemon) handleRelayStandby(w http.ResponseWriter, r *http.Request) {
-	key := strings.TrimSpace(r.URL.Query().Get("session"))
-	if key != "" {
-		d.mu.Lock()
-		if d.freshStandby == nil {
-			d.freshStandby = map[string]bool{}
-		}
-		d.freshStandby[key] = true
-		d.mu.Unlock()
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

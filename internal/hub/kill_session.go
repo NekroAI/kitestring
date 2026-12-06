@@ -367,7 +367,6 @@ func (h *Hub) finalizeKilledSession(ctx context.Context, prev store.Session) {
 	h.discuss.clearSessionKey(prev.Key)
 	h.pushRoles(ctx, prev.DeviceID)
 	h.pushKeepOnline(ctx, prev.DeviceID)
-	h.pushRelayExempt(ctx, prev.DeviceID)
 	h.pushDecisions(ctx, prev.DeviceID)
 	if next, err := h.store.GetSession(ctx, prev.Key); err == nil {
 		if markOffline && prev.OfflineAt == nil && prev.StoppedAt == nil && prev.ProjectID != "" {

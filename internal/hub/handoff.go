@@ -10,7 +10,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 	"github.com/NekroAI/kitestring/internal/writing"
@@ -229,14 +228,8 @@ func (h *Hub) writeHandoff(ctx context.Context, in *handoffWriteIn) (string, err
 	if err != nil {
 		return "", err
 	}
-	// Claude / Codex 收到换班指令后只写交接不自动开新会话（R-438）；此处同时将挂起的交接/换班指令标为已完成并回报主调度。
-	includeRelay := x.Tool == protocol.ToolClaude || x.Tool == protocol.ToolCodex
-	if fulfilled, ferr := h.store.MarkRelayAuthFulfilledByHandoff(ctx, x.Key, "handoff:"+hd.ID, includeRelay, time.Now().UTC()); ferr == nil && len(fulfilled) > 0 {
-		h.notifyHandoffOnlyRelayDone(ctx, x, fulfilled)
-	}
-	if includeRelay {
-		h.closePendingRelayInboxForSession(ctx, x.Key, "handoff:"+hd.ID, "目标会话已完成交接")
-	}
+	// 写完交接后将挂起的交接指令标为已完成。
+	_, _ = h.store.MarkRelayAuthFulfilledByHandoff(ctx, x.Key, "handoff:"+hd.ID, false, time.Now().UTC())
 	h.stoppedOffline(ctx, x) // 停下中的会话写完交接：记为已下线（R-291）
 	h.scheduleKillAfterHandoff(x) // 预约「收尾后结束」的会话写完交接后启动兜底结束（R-592）
 	h.sessionChanged(x.Key)
@@ -248,7 +241,7 @@ func (h *Hub) writeHandoff(ctx context.Context, in *handoffWriteIn) (string, err
 			msg = fmt.Sprintf("交接已存，已记为下线。用一两句话说明已停下，然后结束本轮，不要再运行 ks wait。用户回来后会在项目目录运行 %s 开新会话接任。", takeoverCmd(x.Role))
 		}
 	} else {
-		msg = fmt.Sprintf("交接已存，用户在你的会话时间线上能看到。%s上线不再按上一任自动接任；名下若有未完成的需求，由主调度核对并重新指派，或用 ks relay 指定新会话接班。", roles.Name(x.Role))
+		msg = fmt.Sprintf("交接已存，用户在你的会话时间线上能看到。%s上线不再按上一任自动接任；名下若有未完成的需求，由主调度核对并重新指派，或开启新会话继续。", roles.Name(x.Role))
 		if x.StoppedAt != nil {
 			msg = "交接已存，已记为下线。用一两句话说明已停下，然后结束本轮，不要再运行 ks wait。名下若有未完成的需求，由主调度核对并重新指派。"
 		}

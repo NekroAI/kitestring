@@ -155,7 +155,7 @@ test('isHarnessCardDirty 准确检测改动与非法输入', () => {
   assert.equal(isHarnessCardDirty(dsh, { waitMax: '', cacheHold: '' }, { waitMax: undefined, cacheHold: 45 }), true)
 })
 
-test('上下文分级换班阈值：默认值、严格递增校验、合并与脏检测（R-426）', () => {
+test('上下文快满提醒阈值：默认值、严格递增校验、合并与脏检测（R-426 / R-640）', () => {
   const agy = harnessSpecOf('agy')!
   const claude = harnessSpecOf('claude')!
   assert.equal(agy.capabilities.contextRelay.autoSpawn, true)

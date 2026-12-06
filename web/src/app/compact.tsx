@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
-import { ArrowRightLeft, Copy, Hand, Lock, PowerOff, ShieldCheck, TimerOff } from 'lucide-react'
+import { ArrowRightLeft, Copy, Hand, Lock, Plus, PowerOff, TimerOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Session } from '../api/client'
 import { t } from '../i18n'
 import { copyText, cx, deadlineTime, relTime, wan } from '../lib/util'
-import { Button, Input, Segmented, Textarea, Tip } from '../ui/base'
-import { Modal } from '../ui/overlay'
+import { Button, Tip } from '../ui/base'
 import { ctxColor, ctxLoad, ctxTip, CtxRing } from './assign'
+import { useCommand } from './command'
+import { sessionTitle } from './SessionCard'
 import { useQueryClient } from '@tanstack/react-query'
 import { schedule } from './verdict'
 
@@ -66,13 +66,30 @@ export function CtxBadge({ s }: { s: Session }) {
   )
 }
 
-// CompactRow：会话面板顶部的一行「上下文 48 万 · 建议压缩」+ 复制命令（只在超过阈值时出现）。
+// useEndAndNewSession：上下文快满时的「结束并开新会话」动作（R-640）：
+// 若当前会话可停下则发出停下提醒（写交接并下线），同时打开「新建会话」抽屉并预填项目、身份、工具与设备。
+export function useEndAndNewSession() {
+  const stop = useStopSession()
+  const { openNewSession } = useCommand()
+  return (s: Session) => {
+    if (canStop(s)) stop(s, sessionTitle(s))
+    openNewSession({
+      projectId: s.project_id || undefined,
+      role: s.role || 'dev',
+      tool: s.tool === 'agy' || s.tool === 'codex' || s.tool === 'claude' ? s.tool : 'agy',
+      device: s.device_id || undefined,
+    })
+  }
+}
+
+// CompactRow：会话面板顶部的一行上下文快满提醒，给出「复制压缩命令」与「结束并开新会话」两个动作（R-224 / R-640）。
 export function CompactRow({ s }: { s: Session }) {
+  const endAndNew = useEndAndNewSession()
   const c = s.state !== 'ended' ? ctxLoad(s) : null
   if (!c || c.level !== 'high') return null
   const cmd = compactCommand(s)
   return (
-    <div className="flex items-center gap-2.5 rounded-xl bg-danger-soft px-3 py-2">
+    <div className="flex flex-wrap items-center gap-2.5 rounded-xl bg-danger-soft px-3 py-2">
       <CtxRing c={c} className="text-danger" />
       <div className="min-w-0 flex-1">
         <div className="text-[13px] font-medium text-danger">{t.session.compactLine(wan(c.used))}</div>
@@ -80,10 +97,16 @@ export function CompactRow({ s }: { s: Session }) {
           <code className="block truncate font-mono text-[11.5px] text-fg-2">{cmd}</code>
         </Tip>
       </div>
-      <Button size="sm" variant="ghost" onClick={() => void copyCompact(s)}>
-        <Copy className="size-3.5" />
-        {t.session.compactCopy}
-      </Button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button size="sm" variant="ghost" onClick={() => void copyCompact(s)}>
+          <Copy className="size-3.5" />
+          {t.session.compactCopy}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => endAndNew(s)}>
+          <Plus className="size-3.5" />
+          {t.session.endAndNew}
+        </Button>
+      </div>
     </div>
   )
 }
@@ -251,30 +274,6 @@ export function KeepOnlineTag({ s, now }: { s: Session; now: number }) {
   )
 }
 
-// ---------- 长任务换班豁免（R-437 / D-5932） ----------
-
-export { canRelayExempt, canWebFreshRelay, RELAY_EXEMPT_PRESETS, relayExemptActive } from '../lib/relayExempt'
-import { relayExemptActive } from '../lib/relayExempt'
-
-// RelayExemptTag：工作台泳道与会话列表上的长任务豁免标记（单行不增高，窄处渐进折叠，悬停看完整截止时间与理由）。
-export function RelayExemptTag({ s, now }: { s: Session; now: number }) {
-  if (!relayExemptActive(s, now)) return null
-  const until = deadlineTime(s.relay_exempt_until, now)
-  return (
-    <Tip content={t.relayExempt.tip(until, s.relay_exempt_reason)}>
-      <span
-        data-relay-exempt
-        className="inline-flex max-w-[12.5rem] shrink-0 items-center gap-1 rounded-full bg-run-soft px-1.5 py-px text-[11.5px] leading-4 font-medium whitespace-nowrap text-run tabular"
-        aria-label={t.relayExempt.tagUntil(until)}
-      >
-        <ShieldCheck className="size-3 shrink-0" />
-        <span className="shrink-0 @max-[10rem]:hidden">{t.relayExempt.mark}</span>
-        <span className="truncate opacity-85 @max-[13rem]:hidden">{t.relayExempt.until(until)}</span>
-      </span>
-    </Tip>
-  )
-}
-
 export const StopIcon = Hand
 
 // useStopSession：让会话停下。走全站撤销期（3 秒，D-1381），撤销期内不发提醒；到点后纸鸢送停下提醒。
@@ -354,81 +353,5 @@ export function HandoffCard({ h, me }: { h: Handoff; me: string }) {
         </dl>
       )}
     </div>
-  )
-}
-
-// RelayDirectiveModal：无主调度项目由用户在网页发起带授权换班指令的弹窗（R-437 / R-438，与 R-244 统一模型）。
-export function RelayDirectiveModal({
-  open,
-  onClose,
-  onSubmit,
-}: {
-  open: boolean
-  onClose: () => void
-  onSubmit: (body: { fresh: boolean; reason?: string; task?: string }) => Promise<boolean>
-}) {
-  const [mode, setMode] = useState<'fresh' | 'normal'>('fresh')
-  const [reason, setReason] = useState('')
-  const [task, setTask] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-    setMode('fresh')
-    setReason('')
-    setTask('')
-    setBusy(false)
-  }, [open])
-
-  const submit = async () => {
-    if (busy) return
-    setBusy(true)
-    try {
-      const ok = await onSubmit({
-        fresh: mode === 'fresh',
-        reason: reason.trim() || undefined,
-        task: task.trim() || undefined,
-      })
-      if (ok) onClose()
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Modal open={open} onClose={onClose} title={t.freshRelay.title}>
-      <div className="space-y-4">
-        <p className="text-[13px] leading-relaxed text-fg-2">{t.freshRelay.intro}</p>
-        <div className="space-y-1.5">
-          <div className="text-xs font-medium text-fg-2">{t.freshRelay.mode}</div>
-          <Segmented
-            size="sm"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: 'fresh', label: t.freshRelay.modeFresh },
-              { value: 'normal', label: t.freshRelay.modeNormal },
-            ]}
-          />
-          <p className="text-xs text-fg-3">{mode === 'fresh' ? t.freshRelay.modeFreshHint : t.freshRelay.modeNormalHint}</p>
-        </div>
-        <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-fg-2">{t.freshRelay.reason}</label>
-          <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t.freshRelay.reasonPlaceholder} />
-        </div>
-        <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-fg-2">{t.freshRelay.task}</label>
-          <Textarea rows={3} value={task} onChange={(e) => setTask(e.target.value)} placeholder={t.freshRelay.taskPlaceholder} />
-        </div>
-        <div className="flex justify-end gap-2 pt-1">
-          <Button variant="ghost" onClick={onClose} disabled={busy}>
-            {t.common.cancel}
-          </Button>
-          <Button onClick={() => void submit()} disabled={busy}>
-            {t.freshRelay.submit}
-          </Button>
-        </div>
-      </div>
-    </Modal>
   )
 }

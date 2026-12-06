@@ -228,7 +228,7 @@ test('AI 已读标记、未读计数与实时活动摘要（R-588）', () => {
 })
 
 // R-578：参与讨论的会话只列在线的，申请预选的不论状态都留下
-test('会话选择器：已结束、已换班、已归档、失联、已下线、停下中的不列；别的项目不列；已在讨论里的不列', () => {
+test('会话选择器：已结束、已交接、已归档、失联、已下线、停下中的不列；别的项目不列；已在讨论里的不列', () => {
   const T = '2026-12-04T09:00:00Z'
   const ss = [
     { key: 'pm', project_id: 'p1', state: 'parked' },
@@ -246,12 +246,12 @@ test('会话选择器：已结束、已换班、已归档、失联、已下线�
   assert.deepEqual(discussPickable(ss, 'p1', [], ['dev']).map((s) => s.key), ['pm', 'idle'])
 })
 
-test('会话选择器：换班后用户又亲手说话的会话照实际状态算在线', () => {
+test('会话选择器：交接后用户又亲手说话的会话照实际状态算在线', () => {
   const s = { key: 'back', project_id: 'p1', state: 'running', retired_at: '2026-12-04T09:00:00Z', last_user_input_at: '2026-12-04T09:10:00Z' }
   assert.deepEqual(discussPickable([s], 'p1').map((x) => x.key), ['back'])
 })
 
-test('会话选择器：申请预选的会话即使已结束 / 已换班也保留可见，并排在最前', () => {
+test('会话选择器：申请预选的会话即使已结束 / 已交接也保留可见，并排在最前', () => {
   const ss = [
     { key: 'pm', project_id: 'p1', state: 'parked' },
     { key: 'retired', project_id: 'p1', state: 'waiting_reply', retired_at: '2026-12-04T09:00:00Z' },

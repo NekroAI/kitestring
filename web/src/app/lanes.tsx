@@ -19,7 +19,7 @@ import { useSessionMenu } from './menus'
 import { useOpenAsk, useOpenSession } from './nav'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
 import { bgCount, liveTasks, taskName, type BgTask } from './tasks'
-import { CtxBadge, IdleTag, KeepOnlineTag, OfflineTag, RelayExemptTag } from './compact'
+import { CtxBadge, IdleTag, KeepOnlineTag, OfflineTag } from './compact'
 import { reducedMotion } from './verdict'
 import type { Ask } from './asks'
 import { pendSummary } from '../lib/pendbar'
@@ -1091,7 +1091,6 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, p
       <div className="flex min-w-0 items-center gap-2">
         <StateTag s={s} tone={tone} now={now} />
         <KeepOnlineTag s={s} now={now} />
-        <RelayExemptTag s={s} now={now} />
         <IdleTag s={s} />
         <OfflineTag s={s} />
         {!live && <WarmChip k={s.key} now={now} />}

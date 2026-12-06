@@ -105,7 +105,7 @@ func TestPromptHardGatesRetained(t *testing.T) {
 		"req_request_status", "req_edit", "approval = D-x",
 		"nice -n 10", "-p 4",
 		"--fyi", "不累计空等", "R-447", "handoff_write", "ks arrange add",
-		"ks relay --fresh", "ks relay exempt", "ks relay defer", "仅写交接不自动开新会话",
+		"ks session start", "ks help handoff",
 		"secret_request", "ks secret run", "严禁打印",
 		"docs/copywriting.md", "真实数据", "ks help",
 	}
@@ -118,8 +118,8 @@ func TestPromptHardGatesRetained(t *testing.T) {
 		}
 	}
 	roleMust := map[string][]string{
-		PM:       {"cherry-pick -x", "绝不擅自 push", "ks relay auth", "dev_recommend", "brief_set", "stage_submit", "evidence_void"},
-		Dev:      {"Dev 不能放行草稿", "commit_link", "copy.test.ts", "ks relay defer"},
+		PM:       {"cherry-pick -x", "绝不擅自 push", "ks session start", "dev_recommend", "brief_set", "stage_submit", "evidence_void"},
+		Dev:      {"Dev 不能放行草稿", "commit_link", "copy.test.ts", "ks help handoff"},
 		Aide:     {"decision_answer", "hard_check", "away_escalate", "away_set", "evidence_void"},
 		Advisor:  {"默认不常驻", "不用常驻", "option_images"},
 		Reviewer: {"review_submit", "ks req review", "只读代码未实测写 ask", "不改代码"},
@@ -136,7 +136,7 @@ func TestPromptHardGatesRetained(t *testing.T) {
 
 // R-440：下沉到 ks help <主题> 的完整身份手册齐全、可按名称与别称查找且控制字数。
 func TestGuidesAndHelpIndex(t *testing.T) {
-	wantGuides := []string{"evidence", "blocks", "req", "relay", "team", "plan", "away"}
+	wantGuides := []string{"evidence", "blocks", "req", "handoff", "team", "plan", "away"}
 	idx := GuideIndex()
 	for _, name := range wantGuides {
 		g, ok := FindGuide(name)
@@ -258,6 +258,49 @@ func TestCLIUsageGuidanceR637(t *testing.T) {
 	for _, want := range []string{"ks plan list", "--status", "--json"} {
 		if !strings.Contains(gPlan.Text, want) {
 			t.Errorf("ks help plan 缺失 %q", want)
+		}
+	}
+}
+
+// R-640：身份提示词与 ks help 不再出现「换班」与「ks relay」。
+func TestNoRelayWordingR640(t *testing.T) {
+	for _, r := range append([]string{Lite}, All...) {
+		p := Compose(r, "")
+		for _, banned := range []string{"换班", "ks relay"} {
+			if strings.Contains(p, banned) {
+				t.Errorf("%s 提示词不应包含 %q", r, banned)
+			}
+		}
+	}
+	for _, g := range Guides {
+		for _, banned := range []string{"换班", "ks relay"} {
+			if strings.Contains(g.Title, banned) || strings.Contains(g.Text, banned) {
+				t.Errorf("ks help %s 不应包含 %q", g.Name, banned)
+			}
+		}
+		for _, a := range g.Aliases {
+			if a == "换班" || a == "relay" {
+				t.Errorf("ks help %s 不应保留已删别称 %q", g.Name, a)
+			}
+		}
+	}
+	for _, s := range Services {
+		for _, banned := range []string{"换班", "ks relay"} {
+			if strings.Contains(s.Title, banned) || strings.Contains(s.Text, banned) {
+				t.Errorf("ks help %s 服务说明不应包含 %q", s.Name, banned)
+			}
+		}
+	}
+	for label, text := range map[string]string{
+		"GuideIndex":         GuideIndex(),
+		"DecisionDetailHelp": DecisionDetailHelp,
+		"SecretDetailHelp":   SecretDetailHelp,
+		"WaitDetailHelp":     WaitDetailHelp,
+	} {
+		for _, banned := range []string{"换班", "ks relay"} {
+			if strings.Contains(text, banned) {
+				t.Errorf("%s 不应包含 %q", label, banned)
+			}
 		}
 	}
 }

@@ -136,9 +136,6 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		delete(d.stopBlocks, key)
 		delete(d.parkedWait, key)
 		delete(d.pendingWaitDelivery, key)
-		if ev.Name == "SessionEnd" || (ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto && ev.Source != protocol.SourceRelay) {
-			delete(d.freshStandby, key)
-		}
 		if ev.Name == "SessionEnd" && d.waiting[key] != 0 {
 			delete(d.waiting, key)
 			delete(d.waitCtx, key)
@@ -147,7 +144,7 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 			}
 		}
 		if ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto && ev.Source != protocol.SourceRelay {
-			delete(d.liteRound, key) // 你发了新消息：新的一轮，结束时再挂一轮 ks wait（R-359）；ks wait 结束带来的自动消息与换班自动拉起首轮不算
+			delete(d.liteRound, key) // 你发了新消息：新的一轮，结束时再挂一轮 ks wait（R-359）；ks wait 结束带来的自动消息与自动开启首轮不算
 		}
 		d.mu.Unlock()
 		return ""
@@ -173,7 +170,6 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	if seq, parked := d.activeWaitLocked(key); parked {
 		d.markWaitParkedLocked(key, seq)
 		delete(d.pendingWaitDelivery, key)
-		delete(d.freshStandby, key)
 		d.mu.Unlock()
 		return ""
 	}
@@ -191,17 +187,11 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	}
 	d.mu.Lock()
 	role := d.roles[key]
-	freshStandby := d.freshStandby[key]
 	if role != roles.Lite && !roles.Resident(role) {
 		if seq, parked := d.activeWaitLocked(key); parked {
 			d.markWaitParkedLocked(key, seq)
-			delete(d.freshStandby, key)
 			d.mu.Unlock()
 			return ""
-		}
-		if freshStandby {
-			d.mu.Unlock()
-			return d.freshStandbyGuard(ev, key)
 		}
 		d.mu.Unlock()
 		return ""
@@ -403,40 +393,6 @@ func liteReason(tool string) string {
 	return "[Kitestring] 轻接入：结束本轮前" + how + "，挂一轮等发给你的答复和消息（你提的决策被答复、发给你的团队消息），然后结束本轮。到了会唤醒你继续；超时就结束本轮，不再续挂。"
 }
 
-// freshStandbyGuard：无身份会话刚完成无新任务的 --fresh 接棒，首轮结束未挂 ks wait 时轻量提醒一次后即放行（R-437）。
-func (d *Daemon) freshStandbyGuard(ev protocol.Event, key string) string {
-	deadline := time.Now().Add(waitGrace)
-	for {
-		now := time.Now()
-		d.mu.Lock()
-		seq, parked := d.activeWaitLocked(key)
-		if parked {
-			d.markWaitParkedLocked(key, seq)
-			delete(d.freshStandby, key)
-			d.mu.Unlock()
-			return ""
-		}
-		if !d.freshStandby[key] {
-			d.mu.Unlock()
-			return ""
-		}
-		if now.After(deadline) {
-			delete(d.freshStandby, key)
-			d.mu.Unlock()
-			how := "在后台运行 ks wait"
-			switch ev.Tool {
-			case protocol.ToolCodex:
-				how = "在前台运行 ks wait"
-			case protocol.ToolAgy:
-				how = "在后台运行 ks wait（run_command 设 WaitMsBeforeAsync=500 且 BypassSandbox=true）"
-			}
-			return "[Kitestring] 本次为无新任务的干净换班（--fresh），请先" + how + "挂起待命再结束本轮等待调度（仅首轮提醒一次）。"
-		}
-		d.mu.Unlock()
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 // holdReply 留下被拦下的那次结束时的回复（R-109）。
 func (d *Daemon) holdReply(ev protocol.Event) {
 	if ev.Reply == "" {
@@ -525,7 +481,7 @@ func (d *Daemon) staleNote(inst string) string {
 	return staleText + "\n"
 }
 
-// stopNotice：会话这一轮结束（Stop）时，如果有还没送达的停下提醒（R-291）或换班指令（R-438），
+// stopNotice：会话这一轮结束（Stop）时，如果有还没送达的停下提醒（R-291），
 // 拦下结束并把提醒作为理由送达，返回提醒文字；没有时返回空串。运行中的会话就这样在本轮结束时收到，不论身份；DSH 由插件待命接住，不在这里拦。
 func (d *Daemon) stopNotice(ev protocol.Event) string {
 	if ev.Name != "Stop" || ev.Tool == protocol.ToolDSH || ev.AgentID != "" {
@@ -535,7 +491,7 @@ func (d *Daemon) stopNotice(ev protocol.Event) string {
 	d.mu.Lock()
 	var hit []protocol.Decision
 	for _, dec := range d.decisions {
-		if dec.SessionKey == key && dec.Kind == "role" && (dec.Question == protocol.StopQuestion || protocol.IsRelayDirectiveQuestion(dec.Question)) && !dec.Delivered && !d.q.wasDelivered(dec.ID, key) {
+		if dec.SessionKey == key && dec.Kind == "role" && dec.Question == protocol.StopQuestion && !dec.Delivered && !d.q.wasDelivered(dec.ID, key) {
 			hit = append(hit, dec)
 		}
 	}
@@ -549,7 +505,7 @@ func (d *Daemon) stopNotice(ev protocol.Event) string {
 		ds = append(ds, protocol.Delivery{DecisionID: dec.ID, SessionKey: key, TurnID: "stop-hook", Time: now})
 	}
 	if err := d.q.pushDeliveries(ds); err != nil {
-		d.log.Warn("记录停下或换班提醒送达失败", "err", err)
+		d.log.Warn("记录停下提醒送达失败", "err", err)
 	}
 	d.wake()
 	return "[Kitestring] " + hit[len(hit)-1].Answer

@@ -61,12 +61,15 @@ func TestUsageScannerRealtimeContextAndTieredReminder(t *testing.T) {
 		t.Fatalf("below warn must not remind, got %q", rem)
 	}
 
-	// 2. 跨入预警线（160k >= 150k）：发第 1 级温和提醒，且同级去重
+	// 2. 跨入预警线（160k >= 150k）：发第 1 级温和提醒（给出压缩 / 结束并开新会话两个动作，不含「换班」与「ks relay」），且同级去重
 	writeStep(2, 50_000, 100_000, 10_000)
 	d.usage.scan()
 	rem1 := d.contextRelayReminder(key, protocol.ToolAgy)
-	if !strings.Contains(rem1, "上下文预警") || !strings.Contains(rem1, "ks relay") {
-		t.Fatalf("expected tier 1 warn reminder, got %q", rem1)
+	if !strings.Contains(rem1, "上下文提醒") || !strings.Contains(rem1, "压缩上下文") || !strings.Contains(rem1, "结束本轮并开新会话") {
+		t.Fatalf("expected tier 1 warn reminder with compress & new-session actions, got %q", rem1)
+	}
+	if strings.Contains(rem1, "换班") || strings.Contains(rem1, "ks relay") {
+		t.Fatalf("tier 1 reminder must not mention 换班 or ks relay, got %q", rem1)
 	}
 	if dup := d.contextRelayReminder(key, protocol.ToolAgy); dup != "" {
 		t.Fatalf("expected tier 1 dedup, got %q", dup)
@@ -76,8 +79,8 @@ func TestUsageScannerRealtimeContextAndTieredReminder(t *testing.T) {
 	writeStep(3, 10_000, 290_000, 10_000)
 	d.usage.scan()
 	rem2 := d.contextRelayReminder(key, protocol.ToolAgy)
-	if !strings.Contains(rem2, "上下文换班建议") {
-		t.Fatalf("expected tier 2 advise reminder, got %q", rem2)
+	if !strings.Contains(rem2, "上下文偏满") || !strings.Contains(rem2, "压缩上下文") || strings.Contains(rem2, "换班") {
+		t.Fatalf("expected tier 2 advise reminder without 换班, got %q", rem2)
 	}
 	if dup := d.contextRelayReminder(key, protocol.ToolAgy); dup != "" {
 		t.Fatalf("expected tier 2 dedup, got %q", dup)
@@ -106,8 +109,8 @@ func TestUsageScannerRealtimeContextAndTieredReminder(t *testing.T) {
 	if hr.Block != "" {
 		t.Fatalf("context relay reminder must never block/kill, got block=%q", hr.Block)
 	}
-	if !strings.Contains(hr.Context, "上下文达上限强提示") {
-		t.Fatalf("expected tier 3 limit reminder in hook context, got %q", hr.Context)
+	if !strings.Contains(hr.Context, "上下文快满") || !strings.Contains(hr.Context, "压缩上下文") || strings.Contains(hr.Context, "换班") {
+		t.Fatalf("expected tier 3 limit reminder in hook context without 换班, got %q", hr.Context)
 	}
 
 	// 5. 压缩后上下文回落到预警线以下（100k）：档位重置，后续再次跨过预警线可重新提醒
@@ -118,51 +121,8 @@ func TestUsageScannerRealtimeContextAndTieredReminder(t *testing.T) {
 	}
 	writeStep(6, 50_000, 110_000, 10_000)
 	d.usage.scan()
-	if rem := d.contextRelayReminder(key, protocol.ToolAgy); !strings.Contains(rem, "上下文预警") {
+	if rem := d.contextRelayReminder(key, protocol.ToolAgy); !strings.Contains(rem, "上下文提醒") {
 		t.Fatalf("expected tier 1 reminder again after reset, got %q", rem)
-	}
-
-	// 6. 长任务豁免期间不发任何换班催促（含上限线 450k），解除或过期后恢复提醒（R-437 / D-5932）
-	d.handleHubMsg(protocol.Envelope{
-		Type:        protocol.MsgRelayExempt,
-		RelayExempt: map[string]time.Time{key: time.Now().Add(2 * time.Hour)},
-	})
-	writeStep(7, 30_000, 410_000, 10_000)
-	d.usage.scan()
-	if rem := d.contextRelayReminder(key, protocol.ToolAgy); rem != "" {
-		t.Fatalf("relay exempt session must not receive tier reminders, got %q", rem)
-	}
-	// 取消豁免后立刻恢复上限线提醒
-	d.handleHubMsg(protocol.Envelope{
-		Type:        protocol.MsgRelayExempt,
-		RelayExempt: map[string]time.Time{},
-	})
-	if rem := d.contextRelayReminder(key, protocol.ToolAgy); !strings.Contains(rem, "上下文达上限强提示") {
-		t.Fatalf("expected tier 3 reminder after exempt cleared, got %q", rem)
-	}
-}
-
-func TestFreshStandbyLightweightStopGuard(t *testing.T) {
-	t.Setenv("KS_HOME", t.TempDir())
-	d, err := New(Config{HubURL: "http://127.0.0.1:19999", Token: "tok"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.q.close()
-
-	key := "agy:fresh-plain-001"
-	rec := httptest.NewRecorder()
-	d.handleRelayStandby(rec, httptest.NewRequest(http.MethodPost, "/relay/standby?session="+key, nil))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("expected 204, got %d", rec.Code)
-	}
-	ev := protocol.Event{Tool: protocol.ToolAgy, SessionID: "fresh-plain-001", Name: "Stop"}
-	if block := d.stopGuard(ev); !strings.Contains(block, "--fresh") || !strings.Contains(block, "ks wait") {
-		t.Fatalf("expected lightweight first-turn stop hint for fresh plain session, got %q", block)
-	}
-	// 仅首轮提醒一次，第二次 Stop 必须放行
-	if block := d.stopGuard(ev); block != "" {
-		t.Fatalf("expected second stop allowed after one-shot hint, got %q", block)
 	}
 }
 

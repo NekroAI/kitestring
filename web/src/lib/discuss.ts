@@ -297,7 +297,7 @@ export const inviteText = (x: { text: string; path: string; url?: string }, orig
 
 export type PickSession = SessionStateInput & { key: string; project_id?: string | null; ended_at?: string | null; offline_at?: string | null; stopped_at?: string | null }
 
-// discussLive：能拉进讨论的会话——没结束、没换班、没归档、没失联、没下线、没在停下。
+// discussLive：能拉进讨论的会话——没结束、没交接、没归档、没失联、没下线、没在停下。
 export const discussLive = (s: PickSession) => !s.ended_at && !isSessionEnded(s) && s.state !== 'lost' && !s.offline_at && !s.stopped_at
 
 // discussPickable：会话选择器里列出的会话。只列本项目在线的；keep 里的（申请里预选的、已经勾上的）不论状态都留下，

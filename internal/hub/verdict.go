@@ -79,15 +79,6 @@ func requestWhat(d store.Decision) string {
 	if d.RequestKind == store.RequestWorkingStyle {
 		return "修改项目工作方式的申请"
 	}
-	if d.RequestKind == store.RequestRelayConfirm {
-		return "这条换班指令"
-	}
-	if d.RequestKind == store.RequestRelayTimeout {
-		return "重新下发换班指令"
-	}
-	if d.RequestKind == store.RequestRelayUndeliverable {
-		return "这条换班指令"
-	}
 	if d.RequestKind == store.RequestHookCreate {
 		return "开通外部事件接收地址的申请"
 	}
@@ -124,15 +115,6 @@ func requestText(d store.Decision) string {
 	}
 	if d.RequestKind == store.RequestSecret {
 		return secretRequestText(d)
-	}
-	if d.RequestKind == store.RequestRelayConfirm {
-		return relayConfirmRequestText(d)
-	}
-	if d.RequestKind == store.RequestRelayTimeout {
-		return relayTimeoutRequestText(d)
-	}
-	if d.RequestKind == store.RequestRelayUndeliverable {
-		return relayUndeliverableRequestText(d)
 	}
 	if d.RequestKind == store.RequestHookCreate {
 		return hookCreateRequestText(d)

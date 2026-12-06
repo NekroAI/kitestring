@@ -940,106 +940,6 @@
         ],
         "type": "object"
       },
-      "Agent-relay-authRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "fresh": {
-            "description": "是否授权 --fresh 干净换班（默认 true）；false 表示普通换班",
-            "type": "boolean"
-          },
-          "reason": {
-            "description": "换班指令理由（如 R-437 验收通过）",
-            "type": "string"
-          },
-          "session_key": {
-            "description": "发起授权的主调度会话键",
-            "minLength": 1,
-            "type": "string"
-          },
-          "target_session": {
-            "description": "被授权换班的目标会话键或会话名",
-            "minLength": 1,
-            "type": "string"
-          },
-          "task": {
-            "description": "可选附带给新会话的新任务",
-            "type": "string"
-          },
-          "ttl_minutes": {
-            "description": "指令/授权有效分钟数，默认 30 分钟；超时未执行将回报主调度或进待处理",
-            "format": "int64",
-            "maximum": 240,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "session_key",
-          "target_session"
-        ],
-        "type": "object"
-      },
-      "Agent-relay-deferRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "auth": {
-            "description": "换班指令编号（RA-x）；留空时自动匹配本会话最新一条待执行换班指令",
-            "type": "string"
-          },
-          "reason": {
-            "description": "延后执行的理由（如正在执行长任务构建/迁移）",
-            "minLength": 1,
-            "type": "string"
-          },
-          "session_key": {
-            "description": "目标会话键",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "session_key",
-          "reason"
-        ],
-        "type": "object"
-      },
-      "Agent-relay-exemptRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "clear": {
-            "description": "为真时取消长任务豁免",
-            "type": "boolean"
-          },
-          "extend": {
-            "description": "为真且未过期时顺延",
-            "type": "boolean"
-          },
-          "minutes": {
-            "description": "豁免或顺延的时长（分钟），默认 240（4 小时）",
-            "format": "int64",
-            "type": "integer"
-          },
-          "reason": {
-            "description": "长任务豁免理由",
-            "type": "string"
-          },
-          "session_key": {
-            "description": "批准人（主调度）会话键",
-            "minLength": 1,
-            "type": "string"
-          },
-          "target_session": {
-            "description": "目标会话键或会话名",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "session_key",
-          "target_session"
-        ],
-        "type": "object"
-      },
       "Agent-request-statusRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5887,7 +5787,7 @@
             "type": "string"
           },
           "relays": {
-            "description": "时间范围内的自主换班交接记录（H-x），新的在前（R-426）",
+            "description": "时间范围内的交接与停下指令记录，新的在前",
             "items": {
               "$ref": "#/components/schemas/CommsRelay"
             },
@@ -6052,19 +5952,19 @@
             "type": "string"
           },
           "auth_code": {
-            "description": "换班指令 / 授权单号（RA-x）",
+            "description": "指令编号（RA-x）",
             "type": "string"
           },
           "auth_reason": {
-            "description": "换班指令理由",
+            "description": "指令理由",
             "type": "string"
           },
           "auth_role": {
-            "description": "换班指令发起人身份（pm / user）",
+            "description": "指令发起人身份（pm / user）",
             "type": "string"
           },
           "authorized_by": {
-            "description": "换班指令发起人（会话名或「你」）",
+            "description": "指令发起人（会话名或「你」）",
             "type": "string"
           },
           "caveats": {
@@ -6072,7 +5972,7 @@
             "type": "string"
           },
           "code": {
-            "description": "定向交接单编号（H-x）或统一指令编号（RA-x）",
+            "description": "交接单编号（H-x）或指令编号（RA-x）",
             "type": "string"
           },
           "completed_at": {
@@ -6080,7 +5980,7 @@
             "type": "string"
           },
           "confirm_code": {
-            "description": "关联的网页待处理决策编号（D-x：防打断确认或超时兜底）",
+            "description": "关联的网页待处理决策编号（D-x）",
             "type": "string"
           },
           "context_max": {
@@ -6089,7 +5989,7 @@
             "type": "integer"
           },
           "context_tokens": {
-            "description": "发起交班时的实测上下文 token 数",
+            "description": "发起时的实测上下文 token 数",
             "format": "int64",
             "type": "integer"
           },
@@ -6098,16 +5998,16 @@
             "type": "string"
           },
           "defer_reason": {
-            "description": "目标会话延后执行换班指令的理由（R-438）",
+            "description": "历史延后理由",
             "type": "string"
           },
           "deferred_at": {
-            "description": "目标会话延后执行的时间",
+            "description": "历史延后时间",
             "format": "date-time",
             "type": "string"
           },
           "directive_kind": {
-            "description": "记录类别：handoff 定向交接单 / relay 换班指令 / role_handoff 交接指令 / stop 停下指令",
+            "description": "记录类别：handoff 交接单 / relay 历史指令 / role_handoff 交接指令 / stop 停下指令",
             "enum": [
               "handoff",
               "relay",
@@ -6125,7 +6025,7 @@
             "type": "string"
           },
           "fresh": {
-            "description": "是否为 --fresh 干净换班（无文字总结，仅带身份、结构化状态与新任务）",
+            "description": "历史干净交接标记",
             "type": "boolean"
           },
           "from": {
@@ -6133,16 +6033,16 @@
             "description": "原会话（交出方 / 指令目标会话）"
           },
           "issuer_key": {
-            "description": "指令发起会话键（主调度发起时填写）",
+            "description": "指令发起会话键",
             "type": "string"
           },
           "keep_online_until": {
-            "description": "随交接单过户的锁定在线截止时间",
+            "description": "锁定在线截止时间",
             "format": "date-time",
             "type": "string"
           },
           "keep_window_tip": {
-            "description": "是否需要提示「请勿关闭原终端窗口」（Antigravity 后台接力）",
+            "description": "是否需要提示保留原终端窗口",
             "type": "boolean"
           },
           "project_id": {
@@ -6152,20 +6052,20 @@
             "type": "string"
           },
           "reason": {
-            "description": "交班原因（如 context_warn / context_advise / context_limit / card_boundary / authorized / manual）",
+            "description": "触发原因（如 context_warn / context_advise / context_limit / manual）",
             "type": "string"
           },
           "reject_reason": {
-            "description": "防打断确认被拒绝时的附言",
+            "description": "历史拒绝附言",
             "type": "string"
           },
           "relay_seq": {
-            "description": "同一协作链的交班序号（#1 / #2 …）；指令未生成交接单时为 0",
+            "description": "同一协作链的接任序号（#1 / #2 …）；指令未生成交接单时为 0",
             "format": "int64",
             "type": "integer"
           },
           "requirements": {
-            "description": "随交接单过户的关联需求编号",
+            "description": "关联需求编号",
             "items": {
               "type": "string"
             },
@@ -6183,11 +6083,11 @@
             "type": "string"
           },
           "spawn_mode": {
-            "description": "拉起方式：auto 自动拉起 / headless 自动拉起且在后台进程运行（R-626）/ manual 手动接力",
+            "description": "开启方式：auto / headless / manual",
             "type": "string"
           },
           "status": {
-            "description": "交班或指令状态",
+            "description": "交接或指令状态",
             "enum": [
               "pending",
               "completed",
@@ -6202,27 +6102,27 @@
             "type": "string"
           },
           "task": {
-            "description": "干净换班附带的新任务",
+            "description": "附带新任务",
             "type": "string"
           },
           "timeout_outcome": {
-            "description": "超时未执行后的兜底落点：pm_notified 已回报主调度 / user_inbox 已转入用户待处理",
+            "description": "历史超时兜底落点",
             "type": "string"
           },
           "to": {
             "$ref": "#/components/schemas/CommsPeer",
-            "description": "新会话（接班方）"
+            "description": "新会话（接任方）"
           },
           "to_conv_id": {
-            "description": "接班新会话的完整对话 ID",
+            "description": "新会话的完整对话 ID",
             "type": "string"
           },
           "to_short_id": {
-            "description": "接班新会话的前 8 位短 ID（供 /resume 使用）",
+            "description": "新会话的前 8 位短 ID（供 /resume 使用）",
             "type": "string"
           },
           "to_title": {
-            "description": "接班新会话标题（如「会话名 · 接班 #1」）",
+            "description": "新会话标题",
             "type": "string"
           }
         },
@@ -6356,15 +6256,6 @@
           "project_name": {
             "type": "string"
           },
-          "relay_exempt_reason": {
-            "description": "长任务换班豁免理由（R-437）",
-            "type": "string"
-          },
-          "relay_exempt_until": {
-            "description": "长任务换班豁免截止时间（未到期时非空，R-437）",
-            "format": "date-time",
-            "type": "string"
-          },
           "role": {
             "description": "身份；空为无身份",
             "type": "string"
@@ -6458,21 +6349,21 @@
         "additionalProperties": false,
         "properties": {
           "advise": {
-            "description": "建议线（token）：建议结束当前小步后尽快换班",
+            "description": "建议线（token）：建议完成当前小步后压缩上下文或开新会话",
             "format": "int64",
             "type": "integer"
           },
           "enabled": {
-            "description": "是否开启上下文分级提醒与自主换班",
+            "description": "是否开启上下文快满提醒",
             "type": "boolean"
           },
           "limit": {
-            "description": "上限线（token）：强提示在稳妥点立即交班，仍不强杀正在执行的任务",
+            "description": "上限线（token）：强提示在稳妥点压缩上下文或结束并开新会话，不强杀任务",
             "format": "int64",
             "type": "integer"
           },
           "warn": {
-            "description": "预警线（token）：低于此值不提醒，且服务端硬拒绝自主换班",
+            "description": "预警线（token）：低于此值不提醒",
             "format": "int64",
             "type": "integer"
           }
@@ -15082,337 +14973,6 @@
         },
         "type": "object"
       },
-      "Relay-exempt-sessionRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "clear": {
-            "description": "为真时取消长任务豁免",
-            "type": "boolean"
-          },
-          "extend": {
-            "description": "为真且当前未过期时，在当前截止时间基础上顺延",
-            "type": "boolean"
-          },
-          "minutes": {
-            "description": "豁免或顺延的时长（分钟），默认 240（4 小时），上限 7 天",
-            "format": "int64",
-            "type": "integer"
-          },
-          "reason": {
-            "description": "长任务豁免理由（可选）",
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "RelayAuth": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "confirm_decision_id": {
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "decision_id": {
-            "type": "string"
-          },
-          "defer_reason": {
-            "type": "string"
-          },
-          "deferred_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "expires_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "fresh": {
-            "type": "boolean"
-          },
-          "handoff_code": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "issuer_kind": {
-            "enum": [
-              "pm",
-              "user"
-            ],
-            "type": "string"
-          },
-          "issuer_role": {
-            "type": "string"
-          },
-          "issuer_session": {
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "relay",
-              "handoff",
-              "stop"
-            ],
-            "type": "string"
-          },
-          "project_id": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "reject_reason": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "confirm_pending",
-              "active",
-              "deferred",
-              "used",
-              "expired",
-              "rejected",
-              "revoked"
-            ],
-            "type": "string"
-          },
-          "target_session": {
-            "type": "string"
-          },
-          "task": {
-            "type": "string"
-          },
-          "timeout_decision_id": {
-            "type": "string"
-          },
-          "timeout_notified_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "timeout_outcome": {
-            "type": "string"
-          },
-          "used_at": {
-            "format": "date-time",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "code",
-          "project_id",
-          "target_session",
-          "issuer_kind",
-          "fresh",
-          "status",
-          "created_at",
-          "expires_at"
-        ],
-        "type": "object"
-      },
-      "RelayAuthOutBody": {
-        "additionalProperties": false,
-        "properties": {
-          "auth": {
-            "$ref": "#/components/schemas/RelayAuth"
-          },
-          "command": {
-            "description": "供目标会话执行的换班命令",
-            "type": "string"
-          },
-          "confirm_code": {
-            "description": "防打断保护生成的待确认决策编号（D-x）",
-            "type": "string"
-          },
-          "delivered": {
-            "description": "是否已通过下行通道立即下发或已唤醒目标会话",
-            "type": "boolean"
-          },
-          "inbox_code": {
-            "description": "无法送达时转入网页「待处理」的决策编号（D-x，R-470）",
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "needs_confirm": {
-            "description": "目标会话近 10 分钟内有用户亲手输入，已转入网页「待处理」待确认",
-            "type": "boolean"
-          },
-          "undeliverable": {
-            "description": "目标会话空闲未挂 ks wait 且无法唤醒，已转入用户待处理（R-470）",
-            "type": "boolean"
-          },
-          "woken": {
-            "description": "目标空闲会话是否已通过唤醒机制拉起执行（R-470）",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "auth",
-          "command",
-          "message"
-        ],
-        "type": "object"
-      },
-      "RelayCreateInBody": {
-        "additionalProperties": false,
-        "properties": {
-          "agreements": {
-            "description": "口头约定：对话里交代、尚未落成记录的约定",
-            "type": "string"
-          },
-          "auth": {
-            "description": "主调度或网页签发的换班授权单号（RA-x）；带有效授权且满足卡边界条件时免过防早换班预警线门禁",
-            "type": "string"
-          },
-          "caveats": {
-            "description": "注意事项：坑、运行中的进程、别碰的东西",
-            "type": "string"
-          },
-          "doing": {
-            "description": "做到一半的事：需求编号、做到哪、分支 / worktree",
-            "type": "string"
-          },
-          "force": {
-            "description": "人工显式强制换班：跳过低于预警线的硬门禁、未提交改动与残留活跃子任务检查",
-            "type": "boolean"
-          },
-          "fresh": {
-            "description": "无总结干净换班（R-437）：跳过三栏总结与近期同伴消息，要求 doing 为空且工作区干净",
-            "type": "boolean"
-          },
-          "git_clean": {
-            "description": "本地实时 git status --porcelain 检测结果（true=干净或非 git 目录，false=有未提交改动）",
-            "type": "boolean"
-          },
-          "git_dirty_summary": {
-            "description": "存在未提交改动时的摘要说明",
-            "type": "string"
-          },
-          "reason": {
-            "description": "换班原因说明（可省略，默认按卡边界或实测上下文档位自动填写）",
-            "type": "string"
-          },
-          "session_key": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "task": {
-            "description": "干净换班附带的新任务（可选）",
-            "type": "string"
-          },
-          "ttl_seconds": {
-            "description": "未接棒超时秒数，默认 180 秒（3 分钟）",
-            "format": "int64",
-            "maximum": 3600,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "session_key"
-        ],
-        "type": "object"
-      },
-      "RelayCreateOutBody": {
-        "additionalProperties": false,
-        "properties": {
-          "handoff": {
-            "$ref": "#/components/schemas/RelayHandoff"
-          },
-          "message": {
-            "type": "string"
-          },
-          "model": {
-            "description": "原会话精确模型 ID（用于新会话继承）",
-            "type": "string"
-          },
-          "next_title": {
-            "description": "推荐给接班新会话设置的规范标题，如「会话名 · 接班 #1」",
-            "type": "string"
-          },
-          "reused": {
-            "description": "同会话已有未过期的 pending 交接单，已幂等复用，不重复拉起新会话",
-            "type": "boolean"
-          },
-          "skipped_agents": {
-            "description": "使用 --force 强制跳过的残留/活跃子任务名",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "takeover_cmd": {
-            "description": "新会话接班命令：ks takeover --handoff H-x",
-            "type": "string"
-          },
-          "takeover_prompt": {
-            "description": "供 RelayDriver 投递给新会话的接班首条 prompt",
-            "type": "string"
-          }
-        },
-        "required": [
-          "handoff",
-          "reused",
-          "next_title",
-          "takeover_cmd",
-          "takeover_prompt",
-          "message"
-        ],
-        "type": "object"
-      },
-      "RelayDeferOutBody": {
-        "additionalProperties": false,
-        "properties": {
-          "auth": {
-            "$ref": "#/components/schemas/RelayAuth"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "auth",
-          "message"
-        ],
-        "type": "object"
-      },
-      "RelayExemptOutBody": {
-        "additionalProperties": false,
-        "properties": {
-          "relay_exempt_by": {
-            "description": "长任务豁免批准人",
-            "type": "string"
-          },
-          "relay_exempt_reason": {
-            "description": "长任务豁免理由",
-            "type": "string"
-          },
-          "relay_exempt_until": {
-            "description": "长任务豁免截止时间；取消豁免后为空",
-            "format": "date-time",
-            "type": "string"
-          },
-          "session": {
-            "$ref": "#/components/schemas/Session"
-          }
-        },
-        "required": [
-          "session"
-        ],
-        "type": "object"
-      },
       "RelayGetOutBody": {
         "additionalProperties": false,
         "properties": {
@@ -15588,25 +15148,6 @@
         ],
         "type": "object"
       },
-      "RelaySpawnedInBody": {
-        "additionalProperties": false,
-        "properties": {
-          "spawn_mode": {
-            "description": "auto | headless | manual",
-            "type": "string"
-          },
-          "to_conv_id": {
-            "type": "string"
-          },
-          "to_title": {
-            "type": "string"
-          },
-          "to_tool": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
       "RelayTakeoverInBody": {
         "additionalProperties": false,
         "properties": {
@@ -15663,15 +15204,11 @@
             "type": "integer"
           },
           "prompt": {
-            "description": "完整接班指引（普通换班含三栏与同伴摘要；--fresh 仅含身份提示词、纸鸢结构化状态与附带新任务）",
+            "description": "完整接任指引",
             "type": "string"
           },
           "role": {
             "type": "string"
-          },
-          "standby_hint": {
-            "description": "无身份会话在无新任务的 --fresh 接棒后，提示本机 daemon 首轮轻量提醒挂起 ks wait",
-            "type": "boolean"
           }
         },
         "required": [
@@ -17098,15 +16635,6 @@
             "type": "string"
           },
           "project": {
-            "type": "string"
-          },
-          "relay_exempt_reason": {
-            "description": "长任务换班豁免理由（R-437）",
-            "type": "string"
-          },
-          "relay_exempt_until": {
-            "description": "长任务换班豁免截止时间（未到期时非空，R-437）",
-            "format": "date-time",
             "type": "string"
           },
           "role": {
@@ -18681,31 +18209,6 @@
         ],
         "type": "object"
       },
-      "Session-relay-authRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "fresh": {
-            "description": "是否授权干净换班（默认 true）",
-            "type": "boolean"
-          },
-          "reason": {
-            "description": "换班理由（可选）",
-            "type": "string"
-          },
-          "task": {
-            "description": "可选附带给新会话的新任务",
-            "type": "string"
-          },
-          "ttl_minutes": {
-            "description": "授权有效分钟数，默认 30 分钟",
-            "format": "int64",
-            "maximum": 240,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
       "SessionDetailOutBody": {
         "additionalProperties": false,
         "properties": {
@@ -18913,7 +18416,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/ContextRelayPolicy"
             },
-            "description": "按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 \u003c warn \u003c advise \u003c limit",
+            "description": "按 Harness 配置的 3 档上下文快满提醒阈值：不传保持当前，传值须满足 0 \u003c warn \u003c advise \u003c limit",
             "type": "object"
           },
           "dev_request_minutes": {
@@ -19034,7 +18537,7 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/ContextRelayPolicy"
             },
-            "description": "按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 \u003c warn \u003c advise \u003c limit",
+            "description": "按 Harness 配置的 3 档上下文快满提醒阈值：键为 claude / codex / agy / dsh，满足 0 \u003c warn \u003c advise \u003c limit",
             "type": "object"
           },
           "dev_request_minutes": {
@@ -23820,15 +23323,6 @@
             ],
             "type": "string"
           },
-          "relay_exempt_reason": {
-            "description": "长任务换班豁免理由（R-437）",
-            "type": "string"
-          },
-          "relay_exempt_until": {
-            "description": "长任务换班豁免截止时间（未到期时非空，R-437）",
-            "format": "date-time",
-            "type": "string"
-          },
           "role": {
             "type": "string"
           },
@@ -26728,303 +26222,6 @@
         ]
       }
     },
-    "/api/agent/relay": {
-      "post": {
-        "operationId": "agent-relay-create",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RelayCreateInBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayCreateOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "发起自主换班定向交接单（H-x，R-426 / R-437）：支持 --fresh 干净换班、卡边界授权门禁、活跃子任务、同会话幂等与短时熔断",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/relay/auth": {
-      "post": {
-        "operationId": "agent-relay-auth",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Agent-relay-authRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayAuthOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "由主调度向同项目在线会话（含轻接入与无身份）下发带授权的换班指令（RA-x，R-437 / R-438 共用）",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/relay/defer": {
-      "post": {
-        "operationId": "agent-relay-defer",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Agent-relay-deferRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayDeferOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "目标会话正在执行长任务时延后换班指令并立即告知发起方（R-438）",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/relay/exempt": {
-      "post": {
-        "operationId": "agent-relay-exempt",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Agent-relay-exemptRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayExemptOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "由主调度批准或取消同项目会话的长任务换班豁免（R-437 / D-5932）",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/relay/{code}": {
-      "get": {
-        "operationId": "agent-relay-get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "code",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayGetOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "查询定向交接单（H-x）当前状态（R-426）",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/relay/{code}/cancel": {
-      "post": {
-        "operationId": "agent-relay-cancel",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "code",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayGetOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "取消尚未被接班的定向交接单（H-x，R-426）",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/agent/relay/{code}/spawned": {
-      "post": {
-        "operationId": "agent-relay-spawned",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "code",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RelaySpawnedInBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayGetOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "回填 RelayDriver 自动拉起的新会话信息或 manual 降级标记（R-426）",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
     "/api/agent/relay/{code}/takeover": {
       "post": {
         "operationId": "agent-relay-takeover",
@@ -27070,7 +26267,7 @@
             "description": "Error"
           }
         },
-        "summary": "认领定向交接单（H-x）并完成事务原子过户、旧会话退场通知与同伴 fyi 通告（R-426）",
+        "summary": "认领定向交接单（H-x）并完成事务过户、旧会话退场通知与同伴只告知通告",
         "tags": [
           "agent"
         ]
@@ -30261,7 +29458,7 @@
             "description": "Error"
           }
         },
-        "summary": "按编号（H-x 或 RA-x）读取定向换班交接单或统一换班/交接/停下指令详情（R-426 / R-438）",
+        "summary": "按编号（H-x 或 RA-x）读取交接单或交接/停下指令详情",
         "tags": [
           "comms"
         ]
@@ -36247,108 +35444,6 @@
           }
         },
         "summary": "远程结束会话进程（R-592）：支持收尾后结束或立即结束，并可选同时关闭终端与后台任务",
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
-    "/api/sessions/{key}/relay-auth": {
-      "post": {
-        "operationId": "session-relay-auth",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Session-relay-authRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayAuthOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "在无主调度项目由用户在网页发起卡边界干净换班授权（R-437，与 R-244 共用下行通道）",
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
-    "/api/sessions/{key}/relay-exempt": {
-      "post": {
-        "operationId": "relay-exempt-session",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Relay-exempt-sessionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RelayExemptOutBody"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorModel"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "summary": "设置、续期或取消会话的长任务换班豁免（R-437 / D-5932）",
         "tags": [
           "sessions"
         ]

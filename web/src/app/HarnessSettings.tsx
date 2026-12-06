@@ -36,7 +36,7 @@ import { useBusy } from './actions'
 
 export type SaveSettingsFn = (patch: Partial<SettingsView> & { summary_api_key?: string }, okMsg?: string | false) => Promise<boolean>
 
-// 扩展位上下文：供后续按 Harness 挂载独立配置区块（例如 R-426 上下文分级换班阈值）直接落入对应卡片。
+// 扩展位上下文：供后续按 Harness 挂载独立配置区块（例如上下文快满提醒阈值）直接落入对应卡片。
 export type HarnessSectionContext = {
   spec: HarnessSpec
   settings: SettingsView
@@ -414,11 +414,8 @@ function ContextRelaySection({ spec, settings, saveSettings }: HarnessSectionCon
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="text-[13.5px] font-semibold text-fg">{C.title}</h4>
-            <Badge tone={spec.capabilities.contextRelay.autoSpawn ? 'accent' : 'neutral'}>
-              {spec.capabilities.contextRelay.autoSpawn ? C.autoSpawn : C.manualOnly}
-            </Badge>
           </div>
-          <p className="mt-1 text-xs leading-relaxed text-fg-3">{spec.capabilities.contextRelay.autoSpawn ? C.introAuto : C.introManual}</p>
+          <p className="mt-1 text-xs leading-relaxed text-fg-3">{C.intro}</p>
         </div>
         <div className="shrink-0 pt-0.5">
           <Switch checked={enabled} onChange={setEnabled} />

@@ -89,7 +89,7 @@ type Settings struct {
 	WaitMaxByTool map[string]int `json:"wait_max_by_tool,omitempty"`
 	// IdleOfflineByTool：按 Harness 全局配置的空等下线默认时长（分钟，R-436）；键为 claude / codex / agy，0 或未设用各工具默认值（240 分钟）
 	IdleOfflineByTool map[string]int `json:"idle_offline_by_tool,omitempty"`
-	// ContextRelayByTool：按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）；键为 claude / codex / agy / dsh
+	// ContextRelayByTool：按 Harness 配置的 3 档上下文快满提醒阈值；键为 claude / codex / agy / dsh
 	ContextRelayByTool map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty"`
 	// TellCoalesceSeconds：普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）；nil = 默认 20 秒，0 = 立即唤醒不合并，范围 0～120
 	TellCoalesceSeconds *int `json:"tell_coalesce_seconds,omitempty"`
@@ -313,7 +313,6 @@ type Hub struct {
 	kills       map[string]chan protocol.KillResult // 远程结束会话请求（R-592）→ 等 daemon 回结果
 	killTimers  map[string]*time.Timer              // 写完交接后等待本轮 Stop 的兜底结束定时器（R-592）
 	gits        map[string]chan protocol.GitResult  // 合入 / 部署查询（R-245）→ 等 daemon 回结果
-	wakes          map[string]chan protocol.WakeResult         // 唤醒空闲会话请求（R-470）→ 等 daemon 回结果
 	starts         map[string]chan protocol.StartSessionResult // 跨设备开新会话请求（R-627）→ 等 daemon 回结果
 	dirProbes      map[string]chan protocol.ProbeDirsResult    // 跨设备目录扫描请求（R-627）→ 等 daemon 回结果
 	toolProbes     map[string][]chan []protocol.DeviceToolInfo // 触发工具重新探测的等待通道（R-627）
@@ -360,7 +359,6 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		kills:       map[string]chan protocol.KillResult{},
 		killTimers:  map[string]*time.Timer{},
 		gits:        map[string]chan protocol.GitResult{},
-		wakes:          map[string]chan protocol.WakeResult{},
 		starts:         map[string]chan protocol.StartSessionResult{},
 		dirProbes:      map[string]chan protocol.ProbeDirsResult{},
 		toolProbes:     map[string][]chan []protocol.DeviceToolInfo{},
@@ -616,7 +614,6 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查并告警（R-367、R-642）
 	go h.stallWatch(ctx)   // 有待推进需求但无在线主调度 / 长时间未指派时告警并推送（R-642）
 	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
-	go h.relayWatch(ctx)        // 定向交接单超时自动失效兜底（R-426）
 	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）
 	go h.discussEndLoop(ctx)    // 讨论绑定的分享到期、撤回后结束讨论并通知参与会话（R-556）
 	go h.agyApprovalWatch(ctx)  // 终端 agy 主线程长时无结果推测等待确认（R-644）

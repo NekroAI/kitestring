@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Square, TimerOff, Unlink } from 'lucide-react'
+import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, Square, TimerOff, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { Schemas, Session } from '../api/client'
-import { useDecisions, useSessionDetail, useSessions, useSessionTurns } from '../api/queries'
+import { useDecisions, useSessionDetail, useSessionTurns } from '../api/queries'
 import { t } from '../i18n'
 import { modelShort } from '../lib/model'
 import { canCancelSessionTurn, findPendingToolPerm } from '../lib/toolPerm'
@@ -15,7 +15,7 @@ import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '..
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions, useBusy } from './actions'
 import { CtxRing, ctxLoad } from './assign'
-import { canHandoff, canRelayExempt, canStop, canWebFreshRelay, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, RelayDirectiveModal, relayExemptActive, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, StopIcon, stoppingOf, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
 import { KillIcon, useKillSession } from './killSession'
 import { canShowKill, killDisabledReason } from '../lib/killSession'
 import { RelayResumeGuide, relayStatusLabel, relayStatusTone, type CommsRelay } from './CommsDrawer'
@@ -116,6 +116,7 @@ function Notices({ s }: { s: Session }) {
         {t.session.otherTerminalShort}
       </Notice>,
     )
+  const endAndNew = useEndAndNewSession()
   if (c?.level === 'high') {
     const cmd = compactCommand(s)
     rows.push(
@@ -124,9 +125,14 @@ function Notices({ s }: { s: Session }) {
         tone="danger"
         icon={<CtxRing c={c} />}
         action={
-          <button onClick={async () => (await copyText(cmd)) && toast.success(t.session.compactCopied)} className="shrink-0 font-medium text-danger hover:underline">
-            {t.session.compactCopy}
-          </button>
+          <div className="flex shrink-0 items-center gap-3">
+            <button onClick={async () => (await copyText(cmd)) && toast.success(t.session.compactCopied)} className="shrink-0 font-medium text-danger hover:underline">
+              {t.session.compactCopy}
+            </button>
+            <button onClick={() => endAndNew(s)} className="shrink-0 font-medium text-danger hover:underline">
+              {t.session.endAndNew}
+            </button>
+          </div>
         }
       >
         {t.session.compactLine(wan(c.used))}
@@ -249,16 +255,6 @@ function Head({
                 <span data-keep-online className="inline-flex items-center gap-1 font-medium text-accent tabular">
                   <Lock className="size-3.5 shrink-0" />
                   {t.keepOnline.tagUntil(deadlineTime(s.keep_online_until, now))}
-                </span>
-              </Tip>,
-            )}
-          {relayExemptActive(s, now) &&
-            seg(
-              'relay-exempt',
-              <Tip content={t.relayExempt.tip(deadlineTime(s.relay_exempt_until, now), s.relay_exempt_reason)}>
-                <span data-relay-exempt className="inline-flex items-center gap-1 font-medium text-run tabular">
-                  <ShieldCheck className="size-3.5 shrink-0" />
-                  {t.relayExempt.tagUntil(deadlineTime(s.relay_exempt_until, now))}
                 </span>
               </Tip>,
             )}
@@ -396,8 +392,8 @@ function InfoRow({ label, children, mono }: { label: string; children: ReactNode
   )
 }
 
-// SessionRelayBanner：会话面板顶部的换班接力与指令关系条（R-426 / R-438 / D-5068），
-// 展示定向交班或换班/交接/停下指令的发起人、理由、延后/超时状态、防误关提示与一键复制 /resume 命令。
+// SessionRelayBanner：会话面板顶部的交接与停下指令关系条，
+// 展示交接单或交接/停下指令的发起人、理由与切换指引。
 function SessionRelayBanner({ s, relays }: { s: Session; relays: CommsRelay[] }) {
   const R = t.comms.relay
   const outRelay = relays.find((r) => r.from.key === s.key && (r.status === 'completed' || r.status === 'pending'))
@@ -489,20 +485,6 @@ function SessionInfo({ s, hs, relays, open, onClose, now }: { s: Session; hs: Ha
           {s.branch && `${s.branch}${s.dirty ? ` ±${s.dirty}` : ''}`}
         </InfoRow>
         <InfoRow label={t.session.startedAt}>{`${absTime(s.started_at)}（${duration(s.started_at, now)}）`}</InfoRow>
-        {relayExemptActive(s, now) && (
-          <div className="col-span-2">
-            <InfoRow label={t.relayExempt.infoLabel}>
-              <span className="inline-flex flex-wrap items-center gap-1.5 text-run">
-                <ShieldCheck className="size-3.5 shrink-0" />
-                <span className="tabular">{t.relayExempt.untilLabel(deadlineTime(s.relay_exempt_until, now))}</span>
-                {s.relay_exempt_by && (
-                  <span className="text-fg-3">· {s.relay_exempt_by === 'user' ? t.relayExempt.byUser : t.relayExempt.byPM}</span>
-                )}
-                {s.relay_exempt_reason && <span className="text-fg-2">· {s.relay_exempt_reason}</span>}
-              </span>
-            </InfoRow>
-          </div>
-        )}
         <div className="col-span-2">
           <InfoRow label={t.session.cwd} mono>
             <span title={s.cwd}>{shortPath(s.cwd, 64)}</span>
@@ -678,12 +660,10 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const now = useNow()
   const q = useSessionDetail(sessionKey)
   const tq = useSessionTurns(sessionKey)
-  const allSessions = useSessions().data?.sessions ?? []
-  const { linkReq, keepOnline, relayExempt, freshRelayAuth, cancelSessionTurn } = useActions()
+  const { linkReq, keepOnline, cancelSessionTurn } = useActions()
   const [cancellingTurn, wrapCancel] = useBusy()
   // 新建需求挂在全站一份（app/command.tsx，?new=s:会话键，R-510）
   const openNewReq = useParamPage('new')[1]
-  const [relayModal, setRelayModal] = useState(false)
   const [info, setInfo] = useState(false)
   const [kindSel, setKindSel] = useState<string | null>(null)
   // 点需求 / 决策在会话抽屉左边再展开一张纸（R-196）
@@ -721,7 +701,6 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   }
   const loadOlder = useCallback(() => void tq.fetchNextPage(), [tq])
 
-  const hasLivePM = !!s?.project_id && allSessions.some((x) => x.project_id === s.project_id && x.role === 'pm' && x.state !== 'ended' && x.state !== 'lost' && !x.done_at && !x.retired_at)
   const canCancelTurn = canCancelSessionTurn(s)
   const doCancelTurn = s
     ? () =>
@@ -746,37 +725,6 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
                 onSelect: async () => {
                   if (await keepOnline(s.key, { clear: true })) toast.success(t.keepOnline.cleared)
                 },
-              },
-            ]
-          : []),
-        ...(canRelayExempt(s)
-          ? [
-              relayExemptActive(s, now)
-                ? {
-                    label: t.relayExempt.clear,
-                    icon: <ShieldOff className="size-3.5" />,
-                    danger: true,
-                    onSelect: async () => {
-                      if (await relayExempt(s.key, { clear: true })) toast.success(t.relayExempt.cleared)
-                    },
-                  }
-                : {
-                    label: t.relayExempt.action,
-                    icon: <ShieldCheck className="size-3.5" />,
-                    onSelect: async () => {
-                      const res = await relayExempt(s.key, { minutes: 240 })
-                      if (res?.relay_exempt_until) toast.success(t.relayExempt.set(deadlineTime(res.relay_exempt_until, Date.now())))
-                    },
-                  },
-            ]
-          : []),
-        ...(canWebFreshRelay(s, hasLivePM)
-          ? [
-              {
-                label: t.freshRelay.action,
-                hint: t.freshRelay.hint,
-                icon: <HandoffIcon className="size-3.5" />,
-                onSelect: () => setRelayModal(true),
               },
             ]
           : []),
@@ -874,18 +822,6 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
               <div className="shrink-0 border-t border-line px-5 py-3 text-center text-[12.5px] text-fg-3">{t.turns.phEnded}</div>
             )}
             <SessionInfo s={s} hs={handoffs} relays={relays} open={info} onClose={() => setInfo(false)} now={now} />
-            <RelayDirectiveModal
-              open={relayModal}
-              onClose={() => setRelayModal(false)}
-              onSubmit={async (body) => {
-                const res = await freshRelayAuth(s.key, body)
-                if (res?.auth?.code) {
-                  toast.success(t.freshRelay.sent(res.auth.code))
-                  return true
-                }
-                return false
-              }}
-            />
           </div>
         )}
       </Panel>

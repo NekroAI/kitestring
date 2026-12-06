@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-// 上下文分级提醒与自主换班策略（R-426）。
+// 上下文分级提醒策略（R-426 / R-640）。
 // 按 Harness（claude / codex / agy / dsh）独立开关与配置 3 档 token 阈值：
 // 预警线（warn）< 建议线（advise）< 上限线（limit）。
-// 低于预警线不提醒，且 Hub 服务端硬门禁拒绝自主换班（仅 --force 例外）。
+// 低于预警线不提醒；达到阈值时提醒压缩上下文或结束并开新会话。
 
 const (
 	ContextRelayWarnDefault    = 240_000
@@ -21,12 +21,12 @@ const (
 // ContextRelayTools 是支持配置上下文分级换班阈值的 Harness 列表（按展示顺序）。
 var ContextRelayTools = []string{ToolClaude, ToolCodex, ToolAgy, ToolDSH}
 
-// ContextRelayPolicy 描述单个 Harness 的上下文分级阈值配置。
+// ContextRelayPolicy 描述单个 Harness 的上下文分级提醒阈值配置。
 type ContextRelayPolicy struct {
-	Enabled bool `json:"enabled" doc:"是否开启上下文分级提醒与自主换班"`
-	Warn    int  `json:"warn" doc:"预警线（token）：低于此值不提醒，且服务端硬拒绝自主换班"`
-	Advise  int  `json:"advise" doc:"建议线（token）：建议结束当前小步后尽快换班"`
-	Limit   int  `json:"limit" doc:"上限线（token）：强提示在稳妥点立即交班，仍不强杀正在执行的任务"`
+	Enabled bool `json:"enabled" doc:"是否开启上下文快满提醒"`
+	Warn    int  `json:"warn" doc:"预警线（token）：低于此值不提醒"`
+	Advise  int  `json:"advise" doc:"建议线（token）：建议完成当前小步后压缩上下文或开新会话"`
+	Limit   int  `json:"limit" doc:"上限线（token）：强提示在稳妥点压缩上下文或结束并开新会话，不强杀任务"`
 }
 
 // ContextRelayAutoSpawn 返回该 Harness 是否已支持自动拉起接班新会话。

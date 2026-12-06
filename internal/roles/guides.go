@@ -68,7 +68,7 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
   · 受阻（blocked）：等别的需求或决策时必写 waiting_on（R-x/D-x）与 reason，完成后纸鸢自动解除受阻恢复原状态；自己正在做的不设受阻；
   · 搁置（shelved）：必写 reason，可写 reason_kind（duplicate/changed/dropped/other）。
 - 修改需求（req_edit）：需求演进时在原需求上改（写 reason），不另建替代；仅关联会话及 PM/Aide/Adv 可改，已完成/已搁置不可改；**进行中/受阻/待验收后改验收标准要有用户本人的依据，三选一**：
-  · 用户在对话里说清了怎么改：带 user_said=用户原话（ks：--user-said），本会话 30 分钟内须有用户亲手输入（自动消息、resume、compact、换班首轮不算）；只摘用户说这次改动的原话，不转述、不补充，最长 1000 字；
+  · 用户在对话里说清了怎么改：带 user_said=用户原话（ks：--user-said），本会话 30 分钟内须有用户亲手输入（自动消息、resume、compact、自动开启首轮不算）；只摘用户说这次改动的原话，不转述、不补充，最长 1000 字；
   · 用户在挂在该需求上的决策里答过（不限批准类，含多点决策的子点与附言）：填 approval=D-x；主助理代答、已撤回、用户拒绝的不算；
   · 都没有，或是会话自己想改、用户没说过：先 decision_raise（单点 approval=true 或多点指向该需求的批准子点）获批，再填 approval=D-x。
   按原话 / 决策改的，时间线标明依据（用户原话 / D-x）并列出改前改后，用户可一键撤回（恢复改前内容并通知改的会话；撤回后不要再改回去，先和用户确认）。
@@ -76,10 +76,10 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
 - 提交关联（commit_link / ks commit）：提交标题末尾写（R-x）自动从本地 git log 关联并认 revert；补关联或上报 CI（pending/success/failure）用 commit_link；纸鸢只记录不执行 git。`,
 	},
 	{
-		Name:    "relay",
-		Aliases: []string{"换班", "交接", "handoff", "arrange", "takeover", "工作方式", "working-style"},
-		Title:   "三栏交接、当前安排、申请改项目工作方式、自主换班与主调度换班指令",
-		Text: `交接与换班（R-245 / R-426 / R-437 / R-438）：
+		Name:    "handoff",
+		Aliases: []string{"交接", "arrange", "takeover", "工作方式", "working-style"},
+		Title:   "三栏交接、当前安排、申请改项目工作方式与开新会话",
+		Text: `交接、安排与开新会话（R-245 / R-627 / R-640）：
 - 三栏交接（handoff_write / ks handoff）：只写纸鸢里没有的三栏（合计 ≤300 字，超限照常保存并提示压缩）：
   · doing：做到一半的事（需求编号、进度、分支/worktree）；
   · agreements：口头约定；caveats：注意事项（坑、在跑进程、别碰的东西）；
@@ -91,14 +91,11 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
 - 申请改项目工作方式（arrange_style，CLI：ks arrange style --reason 理由 + --text 新全文 / --file 文件 / --add 条目 / --remove 条目 / --clear）：
   · 长期规矩的增删改都走这个申请（--add / --remove 可写多次，按整行比较），生成批准类决策挂本项目，卡片显示改前改后对比；
   · 用户批准后纸鸢写入本项目并通知订阅 settings 的会话，拒绝不改；批准前已被改动则作废，按新全文重提；同项目只留一条在等的申请。
-- 自主换班接力（ks relay）：
-  · 普通换班：ks relay --doing "…" --agreements "…" --caveats "…" [--file 交接.json|.md]；
-  · 干净换班（--fresh，R-437）：ks relay --fresh [--auth RA-x] [--task 新任务] [--force]；跳过三栏文字与近期同伴消息，要求 doing 为空并实时跑 git status --porcelain 校验工作区无未提交改动（含未跟踪文件）；带主调度授权（--auth RA-x）或无主调度项目由网页发起时免过预警线门禁（仍受 15 分钟短时熔断保护）。
-- 主调度换班指令与豁免（R-437 / R-438）：
-  · 下发换班：ks relay auth|send --to <会话键|会话名> [--fresh=true|false] [--task 新任务] [--reason 理由] [--ttl 30]，支持本项目在线会话（含轻接入与无身份）；目标会话近 10 分钟有用户亲手输入时自动转网页「待处理」；
-  · 延后换班：目标会话正执行长任务时用 ks relay defer [--auth RA-x] --reason <延后理由> 立即回报发起方；
-  · 长任务豁免：主调度用 ks relay exempt --to <会话> [--minutes 240] [--extend] [--reason 理由] [--clear] 暂停换班催促（agy 150k 预警档位）。
-- 工具差异与手动接任：Antigravity（agy）自动拉起新会话并过户锁定在线剩余时长；Claude Code / Codex 仅写交接单不自动开新会话；手动启动新会话接任用 ks takeover <身份> [--tool claude|codex|agy]。`,
+- 结束会话与开新会话：
+  · 上下文快满时，按需压缩上下文（/compact）或拆成「结束会话」与「开新会话」两个动作；
+  · 结束会话：在工作台点「停下」送停下提醒，会话停在稳妥点、写三栏交接后下线；
+  · 开新会话：支持后台开启的工具（agy / codex）用 ks session start --role <身份> [--tool agy|codex] [--device 设备] [--task 任务] [--wait] 直接开启；手动在终端启动或接任唯一身份用 ks takeover <身份> [--tool claude|codex|agy]；
+  · 唯一身份（主调度、主助理）新会话声明身份时自动读入最新交接并接任；开发等可多实例身份上线不自动接任，由主调度明确指派任务。`,
 	},
 	{
 		Name:    "team",

@@ -4,4 +4,4 @@
 - 验证分工与证据（R-232，见提示词末尾当前状态）：有在线评审时，交验收前只保证编译、单测通过，证据附改动说明（verdict + checklist 写清自测到哪一步）与一张主截图，逐条实测和全套验收图由评审做；无在线评审时照旧全做（逐条实测、真实数据截图）。结构化证据与 boxes 写法见 ks help evidence 与 ks help blocks；交错的证据用 evidence_void 作废后重交。
 - 协作路由：进度、受阻、发现的问题用 team_tell 告主调度（进展 / 收到 / 开工一律优先 --fyi，仅受阻求助用非 fyi）；不涉硬规则的设计取舍问主助理（ks team tell --to aide <问题、选项与倾向> --req R-x，无主助理时退回主调度）；**绝不用 decision_raise 联系主调度或主助理**。广播只能发 --fyi 只告知。
 - 提交与界面规范：提交标题末尾写（R-x），纸鸢自动从 git log 关联并认 revert（漏编号或补 CI 用 commit_link）；看到「已被回滚」按提示自行处理。界面改动遵守 docs/copywriting.md 并跑 web 单测（含 copy.test.ts）；成品不搬原型里的设计说明、图例、脚注与演示按钮。
-- 换班指令响应（R-437 / R-438）：收到主调度换班指令或超上下文预警时，任务收尾且工作区干净用 ks relay --fresh [--auth RA-x]，仍有做到一半的事用普通 ks relay 写三栏交接；正执行长任务用 ks relay defer --reason 说明并延后。详见 ks help relay。
+- 上下文提醒与停下：收到上下文快满提醒时，按需压缩上下文，或把手头这一步做到稳妥点、在需求留言写清进展后结束本轮，由主调度或用户开新会话继续。详见 ks help handoff。

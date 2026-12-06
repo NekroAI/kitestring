@@ -150,6 +150,21 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 	}
 }
 
+func (d *Daemon) sessionAlreadyActiveLocked(sessionKey string) bool {
+	if sessionKey == "" {
+		return false
+	}
+	if d.waiting != nil && d.waiting[sessionKey] != 0 {
+		if wctx := d.waitCtx[sessionKey]; wctx == nil || wctx.Err() == nil {
+			return true
+		}
+	}
+	if st := d.agyTurns[sessionKey]; st != nil && st.inTurn {
+		return true
+	}
+	return false
+}
+
 func (d *Daemon) isWriteDirOccupied(cwd string) bool {
 	norm := strings.ToLower(filepath.Clean(cwd))
 	d.mu.Lock()

@@ -40,8 +40,6 @@ type Worker struct {
 	ActiveSubagents int                    `json:"active_subagents" doc:"运行中的子任务数"`
 	WaitingMessages int                    `json:"waiting_messages" doc:"待送达的团队消息数（不含只告知）"`
 	KeepOnlineUntil   *time.Time             `json:"keep_online_until,omitempty" doc:"锁定在线截止时间（未到期时非空，R-421）"`
-	RelayExemptUntil  *time.Time             `json:"relay_exempt_until,omitempty" doc:"长任务换班豁免截止时间（未到期时非空，R-437）"`
-	RelayExemptReason string                 `json:"relay_exempt_reason,omitempty" doc:"长任务换班豁免理由（R-437）"`
 	Open            []store.RequirementRef `json:"open" doc:"手上的需求：待开始、进行中、受阻"`
 	LastActiveAt    string                 `json:"last_active_at"`
 }
@@ -60,13 +58,6 @@ func (h *Hub) toWorker(x store.Session, at time.Time, waiting int) Worker {
 	if x.KeepOnlineActive(at) {
 		t := x.KeepOnlineUntil.UTC()
 		keepUntil = &t
-	}
-	var exemptUntil *time.Time
-	var exemptReason string
-	if x.RelayExemptActive(at) {
-		t := x.RelayExemptUntil.UTC()
-		exemptUntil = &t
-		exemptReason = x.RelayExemptReason
 	}
 	if sessionOffline(x) {
 		waiting = 0
@@ -94,8 +85,6 @@ func (h *Hub) toWorker(x store.Session, at time.Time, waiting int) Worker {
 		ActiveSubagents: activeSubagentCount(x, at),
 		WaitingMessages:   waiting,
 		KeepOnlineUntil:   keepUntil,
-		RelayExemptUntil:  exemptUntil,
-		RelayExemptReason: exemptReason,
 		Open:            []store.RequirementRef{},
 		LastActiveAt:    x.LastActiveAt.UTC().Format("2006-01-02T15:04:05Z"),
 	}

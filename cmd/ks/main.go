@@ -104,13 +104,11 @@ agent 调用：
                          lite 是轻接入（R-359）：不担任身份，只用决策、凭据等服务，打印几行短说明
                          --name / --note 顺带自报名字（20 字内）和说明（40 字内，R-416），和模型标题分开存；不写用默认名「目录名-工具」
   session name <名字> [--note 一句说明]   任务换了时改本会话的名字和说明（R-416；重名自动加 -2）；ks session 查看现在的名字
-  help [服务|主题]       不带参数打印本帮助与主题清单；带服务/主题名（decision / secret / asset / ask / wait / role / evidence / blocks / req / relay / team / plan / away）打印对应按需手册
+  help [服务|主题]       不带参数打印本帮助与主题清单；带服务/主题名（decision / secret / asset / ask / wait / role / evidence / blocks / req / handoff / team / plan / away）打印对应按需手册
   takeover <身份> [--tool claude|codex|agy] [--print]
                          交接（R-224）：在项目目录启动新会话并带接任提示，新会话声明身份时自动读到上一任的交接
   handoff [--doing 做到一半的事] [--agreements 口头约定] [--caveats 注意事项] | --file 交接.json|.md
                          交接（R-224、R-245）：没有 handoff_write 工具（MCP 是旧版）时用它写交接，只写纸鸢里没有的三栏；接任时纸鸢自动列出要接手的事
-  relay [--fresh [--auth RA-x] [--task 新任务]] [--doing …] [--agreements …] [--caveats …] [--force]
-                         自主换班接力（R-426、R-437）：支持 --fresh 干净换班并校验未提交改动；主调度可用 ks relay auth / exempt 签发卡边界授权或长任务豁免
   arrange add <安排> [--until 2h|日期] | list [--all] | revoke N-x
                          当前安排（R-245）：用户口头交代的临时安排（如「额度紧，做完这几条就停」「这次可以 push」）记在项目上，接任的会话自动读到
   wait [--timeout 1h] [--on decision,review,blocked,stage,settings,status]
@@ -172,8 +170,6 @@ func main() {
 		err = runRole(args)
 	case "handoff":
 		err = runHandoff(args)
-	case "relay":
-		err = runRelay(args)
 	case "arrange":
 		err = runArrange(args)
 	case "takeover":

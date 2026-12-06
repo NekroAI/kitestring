@@ -106,7 +106,7 @@ test('通讯页交班记录筛选与时间线合并排序（R-426）', () => {
     from: { key: 'agy:old-1', role: 'lite', title: '开发轻接入' },
     to: { key: 'agy:new-1', role: 'lite', title: '开发轻接入 · 接班 #1' },
     to_short_id: 'e5f6a7b8',
-    doing: '推进 R-426 上下文换班',
+    doing: '推进 R-426 上下文提醒',
     requirements: ['R-426'],
     created_at: '2026-12-01T12:05:00Z',
   }
@@ -162,7 +162,7 @@ test('通讯页按无身份筛选不误命中 pending 交班单（R-427）', () 
   assert.equal(matchesRelay(completedToNoRole, { ...baseFilter, role: 'none' }), true)
 })
 
-test('通讯页统一换班/停下指令筛选与搜索命中发起人、理由、延后理由与确认单（R-438）', () => {
+test('通讯页统一交接/停下指令筛选与搜索命中发起人、理由、延后理由与确认单（R-438）', () => {
   const baseFilter: CommsFilter = { kind: 'all', unsent: false, q: '' }
   const directive: CommsRelayLike = {
     code: 'RA-8',

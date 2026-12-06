@@ -318,7 +318,7 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			}
 			return text(out.Text), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "handoff_write", Description: "写换班交接（只写纸鸢里没有的三栏：doing / agreements / caveats，合计 ≤300 字；临时安排先用 arrange_add）。新会话接任后你自动交出身份，不再挂 ks wait；主调度有在跑子任务时会被拒。详见 ks help relay。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "handoff_write", Description: "写交接（只写纸鸢里没有的三栏：doing / agreements / caveats，合计 ≤300 字；临时安排先用 arrange_add）。唯一身份新会话接任后你自动交出身份，不再挂 ks wait；主调度有在跑子任务时会被拒。详见 ks help handoff。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in handoffIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			if key == "" {

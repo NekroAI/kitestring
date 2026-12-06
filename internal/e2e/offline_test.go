@@ -442,8 +442,8 @@ func TestIdleOfflineLiteAndKeepOnline(t *testing.T) {
 	if strings.Contains(out.Hint, "handoff_write") || strings.Contains(out.Hint, "ks takeover") {
 		t.Fatalf("轻接入下线提示不应要求 handoff_write 或 ks takeover：%s", out.Hint)
 	}
-	if !strings.Contains(out.Hint, "ks wait") || !strings.Contains(out.Hint, "ks relay") {
-		t.Fatalf("轻接入下线提示应指导停止 ks wait 并提及 ks relay：%s", out.Hint)
+	if !strings.Contains(out.Hint, "ks wait") || strings.Contains(out.Hint, "ks relay") {
+		t.Fatalf("轻接入下线提示应指导停止 ks wait 且不再提及 ks relay：%s", out.Hint)
 	}
 	if e.session("agy:io-agy-lite").OfflineAt == nil {
 		t.Fatal("agy 轻接入应记下 OfflineAt")

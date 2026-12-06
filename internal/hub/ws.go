@@ -200,7 +200,6 @@ func (h *Hub) deviceHello(ctx context.Context, c *deviceConn) {
 	h.pushDecisions(ctx, c.dev.ID)
 	h.pushRoles(ctx, c.dev.ID)
 	h.pushKeepOnline(ctx, c.dev.ID)
-	h.pushRelayExempt(ctx, c.dev.ID)
 	h.pushInstances(ctx, c.dev.ID)
 	h.pushRolePrompts(ctx, c)
 }
@@ -310,10 +309,6 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 	case protocol.MsgGitResult:
 		if e.GitResult != nil {
 			h.gitDone(*e.GitResult)
-		}
-	case protocol.MsgWakeResult:
-		if e.WakeResult != nil {
-			h.wakeDone(*e.WakeResult)
 		}
 	case protocol.MsgDelivered:
 		changed := false

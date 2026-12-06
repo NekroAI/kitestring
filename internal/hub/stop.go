@@ -143,7 +143,6 @@ func (h *Hub) stopSession(ctx context.Context, x store.Session, tellTeam bool) e
 	}
 	h.pushRoles(ctx, x.DeviceID)
 	h.pushKeepOnline(ctx, x.DeviceID)
-	h.pushRelayExempt(ctx, x.DeviceID)
 	h.decisionsChanged(ctx, d)
 	h.sessionChanged(x.Key)
 	h.broker.publish("comms")

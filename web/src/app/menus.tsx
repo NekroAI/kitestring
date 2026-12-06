@@ -1,4 +1,4 @@
-import { Lock, LockOpen, Palette, Send, Share2, ShieldCheck, ShieldOff, Archive, ArchiveRestore, Check, CircleDot, ClipboardCopy, ExternalLink, Flag, ListTodo, PanelRight, Terminal, Trash2 } from 'lucide-react'
+import { Lock, LockOpen, Palette, Send, Share2, Archive, ArchiveRestore, Check, CircleDot, ClipboardCopy, ExternalLink, Flag, ListTodo, PanelRight, Terminal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { ReqFields, Requirement, Session } from '../api/client'
@@ -16,7 +16,7 @@ import { useOpenReq, useOpenSession } from './nav'
 import { allStatuses, priorities, toFields, useSetStatus } from './requirements'
 import { ReqGlyph } from '../ui/refmark'
 import { sessionTitle } from './SessionCard'
-import { canHandoff, canKeepOnline, canRelayExempt, canStop, canWebFreshRelay, HandoffIcon, KEEP_ONLINE_PRESETS, keepOnlineActive, RELAY_EXEMPT_PRESETS, relayExemptActive, StopIcon, useRequestHandoff, useStopSession } from './compact'
+import { canHandoff, canKeepOnline, canStop, HandoffIcon, KEEP_ONLINE_PRESETS, keepOnlineActive, StopIcon, useRequestHandoff, useStopSession } from './compact'
 import { KillIcon, useKillSession } from './killSession'
 import { canShowKill, killDisabledReason } from '../lib/killSession'
 import { useScopedTo } from './scope'
@@ -30,8 +30,7 @@ export function useSessionMenu() {
   const open = useOpenSession()
   const openReq = useOpenReq()
   const now = useNow()
-  const allSessions = useSessions().data?.sessions ?? []
-  const { markDone, keepOnline, relayExempt, freshRelayAuth } = useActions()
+  const { markDone, keepOnline } = useActions()
   const handoff = useRequestHandoff()
   const stop = useStopSession()
   const kill = useKillSession()
@@ -40,8 +39,6 @@ export function useSessionMenu() {
     const canDone = s.state !== 'ended'
     const busy = s.state === 'running' || s.state === 'background'
     const locked = keepOnlineActive(s, now)
-    const exempted = relayExemptActive(s, now)
-    const hasLivePM = !!s.project_id && allSessions.some((x) => x.project_id === s.project_id && x.role === 'pm' && x.state !== 'ended' && x.state !== 'lost' && !x.done_at && !x.retired_at)
     const keepOnlineItems = (): CtxItem[] => {
       if (!locked) {
         return KEEP_ONLINE_PRESETS.map((h) => ({
@@ -81,75 +78,10 @@ export function useSessionMenu() {
         },
       ]
     }
-    const relayExemptItems = (): CtxItem[] => {
-      if (!exempted) {
-        return RELAY_EXEMPT_PRESETS.map((h) => ({
-          label: t.relayExempt.hours(h),
-          trailing: <span className="text-xs text-fg-3 tabular">{t.relayExempt.until(deadlineTime(new Date(now + h * 3600_000).toISOString(), now))}</span>,
-          onSelect: async () => {
-            const res = await relayExempt(s.key, { minutes: h * 60 })
-            if (res?.relay_exempt_until) {
-              toast.success(t.relayExempt.set(deadlineTime(res.relay_exempt_until, Date.now())))
-            }
-          },
-        }))
-      }
-      const curMs = Math.max(now, Date.parse(s.relay_exempt_until!))
-      return [
-        { type: 'label', label: t.relayExempt.untilLabel(deadlineTime(s.relay_exempt_until, now)) },
-        ...RELAY_EXEMPT_PRESETS.map((h) => ({
-          label: t.relayExempt.extendHours(h),
-          trailing: <span className="text-xs text-fg-3 tabular">{t.relayExempt.until(deadlineTime(new Date(curMs + h * 3600_000).toISOString(), now))}</span>,
-          onSelect: async () => {
-            const res = await relayExempt(s.key, { minutes: h * 60, extend: true })
-            if (res?.relay_exempt_until) {
-              toast.success(t.relayExempt.extended(deadlineTime(res.relay_exempt_until, Date.now())))
-            }
-          },
-        })),
-        { type: 'separator' },
-        {
-          label: t.relayExempt.clear,
-          icon: <ShieldOff />,
-          danger: true,
-          onSelect: async () => {
-            if (await relayExempt(s.key, { clear: true })) toast.success(t.relayExempt.cleared)
-          },
-        },
-      ]
-    }
     return [
       { type: 'label', label: sessionTitle(s) },
       { label: t.menu.openSession, icon: <PanelRight />, onSelect: () => open(s.key) },
       ...(canKeepOnline(s) ? [{ type: 'sub' as const, label: t.keepOnline.action, icon: <Lock />, items: keepOnlineItems() }] : []),
-      ...(canRelayExempt(s) ? [{ type: 'sub' as const, label: t.relayExempt.action, icon: <ShieldCheck />, items: relayExemptItems() }] : []),
-      ...(canWebFreshRelay(s, hasLivePM)
-        ? [
-            {
-              type: 'sub' as const,
-              label: t.freshRelay.action,
-              icon: <HandoffIcon />,
-              items: [
-                {
-                  label: t.freshRelay.modeFresh,
-                  hint: t.freshRelay.modeFreshHint,
-                  onSelect: async () => {
-                    const res = await freshRelayAuth(s.key, { fresh: true })
-                    if (res?.auth?.code) toast.success(t.freshRelay.sent(res.auth.code))
-                  },
-                },
-                {
-                  label: t.freshRelay.modeNormal,
-                  hint: t.freshRelay.modeNormalHint,
-                  onSelect: async () => {
-                    const res = await freshRelayAuth(s.key, { fresh: false })
-                    if (res?.auth?.code) toast.success(t.freshRelay.sent(res.auth.code))
-                  },
-                },
-              ],
-            },
-          ]
-        : []),
       ...(canDone
         ? [
             s.done_at

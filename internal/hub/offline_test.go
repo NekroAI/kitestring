@@ -155,8 +155,8 @@ func TestIdleOfflineLiteAndPlainSemantics(t *testing.T) {
 		if strings.Contains(wc.Hint, "handoff_write") || strings.Contains(wc.Hint, "ks takeover") {
 			t.Fatalf("%s 下线提示不应要求 handoff_write 或 ks takeover：%s", key, wc.Hint)
 		}
-		if !strings.Contains(wc.Hint, "ks wait") || !strings.Contains(wc.Hint, "ks relay") {
-			t.Fatalf("%s 下线提示应指导停挂 ks wait 并提及按需 ks relay：%s", key, wc.Hint)
+		if !strings.Contains(wc.Hint, "ks wait") || strings.Contains(wc.Hint, "ks relay") {
+			t.Fatalf("%s 下线提示应指导停挂 ks wait 且不再提及 ks relay：%s", key, wc.Hint)
 		}
 		// 下线后再调 checkWait(false) 同样返回 Retired+Offline 且不要求 handoff_write / ks takeover
 		wc2, err := e.h.checkWait(ctx, key, "", false)

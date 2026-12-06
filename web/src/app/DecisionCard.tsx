@@ -143,7 +143,7 @@ function Context({ text, expanded }: { text: string; expanded?: boolean }) {
 
 // DecisionComposer：待决策，像回复消息一样作答。
 // drawer：在审批抽屉里（R-177）——正文在抽屉中部滚动，附言与判断按钮固定在抽屉底部；打开时焦点放进来，⌘↵ / 数字键直接可用。
-// RequestNote：Agent 的限时请求（R-169 / R-627，推荐开会话或超限审批）或换班防打断确认 / 超时兜底（R-438 / D-5932）。
+// RequestNote：Agent 的限时请求（R-169 / R-627，推荐开会话或超限审批）。
 function RequestNote({
   d,
   now,
@@ -164,32 +164,6 @@ function RequestNote({
   const sessionsQ = useSessions()
   // 接收地址的开通申请、唤醒规则（R-507）不限时，批准后的效果写在正文里，不套开发会话的限时说明
   if (d.request_kind === 'hook_create' || d.request_kind === 'hook_rule' || d.request_kind === 'discuss' || d.request_kind === 'share_scope') return null
-  if (d.request_kind === 'relay_confirm' || d.request_kind === 'relay_timeout' || d.request_kind === 'relay_undeliverable') {
-    const title =
-      d.request_kind === 'relay_confirm'
-        ? t.ask.relay.confirmTitle
-        : d.request_kind === 'relay_timeout'
-          ? t.ask.relay.timeoutTitle
-          : t.ask.relay.undeliverableTitle
-    const rule =
-      d.request_kind === 'relay_confirm'
-        ? t.ask.relay.confirmRule
-        : d.request_kind === 'relay_timeout'
-          ? t.ask.relay.timeoutRule
-          : t.ask.relay.undeliverableRule
-    return (
-      <div
-        data-relay-request-note={d.request_kind}
-        className="flex items-start gap-2.5 rounded-xl border border-wait/30 bg-wait-soft/70 px-3 py-2.5 text-sm"
-      >
-        <Timer className="mt-0.5 size-4 shrink-0 text-wait" />
-        <div className="min-w-0 flex-1 leading-relaxed">
-          <div className="font-medium text-fg">{title}</div>
-          <div className="text-[13px] text-fg-2">{rule}</div>
-        </div>
-      </div>
-    )
-  }
   const R = t.ask.request
   const left = requestLeft(d, now)
   const meta = d.start_meta

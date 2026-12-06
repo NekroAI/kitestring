@@ -223,15 +223,12 @@ export function decisionKind(d: Decision): AskKind {
   return d.approval ? 'approve' : 'decide'
 }
 
-// askKindLabel：条目的类型词；改状态申请（R-188）叫「申请」，防打断确认 / 超时兜底（R-438）叫「换班确认 / 换班超时」。
+// askKindLabel：条目的类型词；改状态申请（R-188）叫「申请」。
 export function askKindLabel(a: Ask) {
   if (a.kind === 'alert') return a.alert?.kind === 'storage' ? t.ask.alert.storageKind : t.ask.alert.workKind
   if (a.kind === 'request' && isSecretReq(a.d)) return t.secret.kind // 凭据申请（R-295）
   if (a.kind === 'request' && isDiscussReq(a.d)) return t.discuss.ask.kind // 分享申请（R-556）
   if (a.kind === 'request' && isScopeReq(a.d)) return t.discuss.scope.kind // 申请修改分享范围（R-621）
-  if (a.kind === 'request' && a.d?.request_kind === 'relay_confirm') return t.ask.relay.confirmKind
-  if (a.kind === 'request' && a.d?.request_kind === 'relay_timeout') return t.ask.relay.timeoutKind
-  if (a.kind === 'request' && a.d?.request_kind === 'relay_undeliverable') return t.ask.relay.undeliverableKind
   if (a.kind === 'request' && a.d?.request_kind === 'session_start') return t.ask.request.sessionStartKind
   if (a.kind === 'request' && isToolPermReq(a.d)) return t.ask.toolPerm.kind
   if (a.kind === 'request' && isWorkingStyleReq(a.d)) return t.ask.workingStyle.kind // 改项目工作方式申请（R-493）

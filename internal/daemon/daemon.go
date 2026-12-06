@@ -80,8 +80,6 @@ type Daemon struct {
 	pendingWaitDelivery map[string]string    // 会话键 → 本轮内 ks wait 刚送达但尚未被后续新轮次或 Stop 消费的正文（R-431）
 	roles               map[string]string    // 会话键 → 身份（Hub 下发，R-82）
 	keepOnline    map[string]time.Time // 会话键 → 锁定在线截止时间（Hub 下发，R-421）
-	relayExempt   map[string]time.Time // 会话键 → 长任务换班豁免截止时间（Hub 下发，R-437）
-	freshStandby  map[string]bool      // 无身份会话刚完成无新任务 --fresh 接棒的首轮轻量待命提示（R-437）
 	customPrompts map[string]string    // 身份 → 用户改写后的提示词正文（Hub 下发，R-98）
 	stopBlocks    map[string]int    // 会话键 → 连续拦下结束的次数（R-83）；挂上 ks wait 或你发新消息时清零
 	liteRound     map[string]string // 轻接入会话这一轮的等待（R-359）：reminded 已提醒挂一轮 ks wait，timeout 这一轮已等到超时；你发新消息、等到答复时清除
@@ -104,10 +102,7 @@ type Daemon struct {
 	agyPendingSubs map[string][]*agySubInfo
 	agyDeferred    map[string]*agyDeferredSession
 	agyMCP         map[string][]*agyPendingMCP
-	wakeSession    func(ctx context.Context, q protocol.WakeSession) protocol.WakeResult // 测试注入：覆盖空闲会话唤醒执行（R-470）
 	fetchAgyQuota  func(ctx context.Context) (*protocol.AgyQuota, error)                // 测试注入：读取 Antigravity 额度（R-626）
-	wakeFlights    map[string]*wakeFlight                                                // 会话键 → 进行中/运行中的唤醒并发去重（R-470）
-	wakeWaiters    map[string][]chan struct{}                                            // 会话键 → 等待真实新轮次 hook 信号的通道（R-470）
 	probeToolsFn   func(ctx context.Context) ([]protocol.DeviceToolInfo, *protocol.AgyQuota) // 测试注入：工具探测（R-627）
 	startSessionFn func(ctx context.Context, q protocol.StartSessionReq) protocol.StartSessionResult // 测试注入：跨设备开会话（R-627）
 	probeDirsFn    func(q protocol.ProbeDirsReq) protocol.ProbeDirsResult                // 测试注入：跨设备目录扫描（R-627）
@@ -156,7 +151,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, relayExempt: map[string]time.Time{}, freshStandby: map[string]bool{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}, managed: map[string]*managedProc{}, pendingPerms: map[string]*pendingPerm{}}
+	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}, managed: map[string]*managedProc{}, pendingPerms: map[string]*pendingPerm{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	d.accel = newAccelState()
 	d.accel.onDown = func(base, reason string) {
@@ -218,7 +213,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	mux.HandleFunc("GET /wait", d.handleWait)
 	mux.HandleFunc("GET /wait/check", d.handleWaitCheck)
 	mux.HandleFunc("POST /context/sync", d.handleContextSync)
-	mux.HandleFunc("POST /relay/standby", d.handleRelayStandby)
 	// 插件直接上报的 token 用量（目前是 DSH）：写进同一个 usage_minutes 表，随原有批次发给 Hub。
 	mux.HandleFunc("POST /usage", d.handleUsage)
 	mux.Handle("/agent/", d.watchTools(d.proxy))
@@ -419,13 +413,6 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 				d.sendDirect(protocol.Envelope{Type: protocol.MsgGitResult, GitResult: &res})
 			}(*e.GitCheck)
 		}
-	case protocol.MsgWakeSession:
-		if e.WakeSession != nil {
-			go func(q protocol.WakeSession) {
-				res := d.handleWakeSession(q)
-				d.sendDirect(protocol.Envelope{Type: protocol.MsgWakeResult, WakeResult: &res})
-			}(*e.WakeSession)
-		}
 	case protocol.MsgProbeTools:
 		if e.ProbeTools != nil {
 			go d.handleProbeTools(*e.ProbeTools)
@@ -463,10 +450,6 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 	case protocol.MsgKeepOnline:
 		d.mu.Lock()
 		d.keepOnline = e.KeepOnline
-		d.mu.Unlock()
-	case protocol.MsgRelayExempt:
-		d.mu.Lock()
-		d.relayExempt = e.RelayExempt
 		d.mu.Unlock()
 	case protocol.MsgRolePrompts:
 		d.mu.Lock()
@@ -606,7 +589,6 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 				d.mu.Unlock()
 				rootCID := extractAgyRootConversationID(req.Payload, req.Env)
 				if !isSub && !isDeferred && (rootCID == "" || rootCID == cid) {
-					d.notifyWakeConfirmed(protocol.SessionKey(protocol.ToolAgy, cid))
 					if rem := d.contextRelayReminder(protocol.SessionKey(protocol.ToolAgy, cid), protocol.ToolAgy); rem != "" {
 						w.Header().Set("Content-Type", "application/json")
 						_ = json.NewEncoder(w).Encode(protocol.HookResponse{Context: rem})
@@ -617,12 +599,6 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
-	}
-	if ev.AgentID == "" {
-		switch ev.Name {
-		case "UserPromptSubmit", "SessionStart", "PreToolUse", "PostToolUse":
-			d.notifyWakeConfirmed(protocol.SessionKey(ev.Tool, ev.SessionID))
-		}
 	}
 	if d.noteInstance(protocol.SessionKey(ev.Tool, ev.SessionID), ev) {
 		// 较早的终端（R-70）：事件照常上报（Hub 不据此改状态），但不领活、不拦结束，只提醒一次

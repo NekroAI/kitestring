@@ -596,7 +596,7 @@ func (h *Hub) registerAgentTell(api huma.API) {
 				out.Body.Message = fmt.Sprintf("本项目现在没有主助理，%s 已退回给主调度 %s，并注明原本要发给主助理；用户不会收到。", d.Code, d.SessionKey)
 			}
 			if redirectFrom != "" {
-				out.Body.Message += fmt.Sprintf("（原会话 %s 已交班，已自动重定向至新会话 %s，后续请改发给新会话键）", redirectFrom, d.SessionKey)
+				out.Body.Message += fmt.Sprintf("（原会话 %s 已交接，已自动重定向至新会话 %s，后续请改发给新会话键）", redirectFrom, d.SessionKey)
 			}
 			if agent != "" {
 				out.Body.Message += "对方的回复会送到你所属的会话（" + me.Key + "），由它转给你；不用 ks wait 等。"
@@ -612,4 +612,44 @@ func (h *Hub) registerAgentTell(api huma.API) {
 			}
 			return out, nil
 		})
+}
+
+func formatCandidateSessions(list []store.Session) string {
+	var parts []string
+	for _, x := range list {
+		if len(parts) == 8 {
+			parts = append(parts, "……")
+			break
+		}
+		role := roleOrNone(x.Role)
+		if t := shownTitle(x); t != "" {
+			parts = append(parts, fmt.Sprintf("「%s」（%s · %s）", brief(t, 20), x.Key, role))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s（%s）", x.Key, role))
+		}
+	}
+	return strings.Join(parts, "、")
+}
+
+// projectCandidateSessions 列出属于当前项目的活跃可选会话（含 cwd 匹配本项目的无身份会话）。
+func (h *Hub) projectCandidateSessions(ctx context.Context, projectID string) []store.Session {
+	if projectID == "" {
+		return nil
+	}
+	list, err := h.store.AllLiveSessions(ctx)
+	if err != nil {
+		return nil
+	}
+	var cands []store.Session
+	for _, x := range list {
+		if x.StoppedAt != nil || x.OfflineAt != nil {
+			continue
+		}
+		ok, berr := h.store.SessionBelongsToProject(ctx, x, projectID)
+		if berr != nil || !ok {
+			continue
+		}
+		cands = append(cands, x)
+	}
+	return cands
 }

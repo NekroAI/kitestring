@@ -45,7 +45,7 @@ type editIn struct {
 // editApprovalHint 是进行中之后改验收标准被拒时给的下一步：三种依据的用法（R-593，D-9957）。
 func editApprovalHint(r store.Requirement) string {
 	return fmt.Sprintf(`改验收标准要有用户本人的依据，三选一：
-① 用户在对话里说清了怎么改：带上用户原话改，req_edit {"ref": "%s", "acceptance": "……", "user_said": "用户原话"}（ks：ks req edit %s --acceptance ... --user-said "用户原话"）；要求本会话 %d 分钟内有用户亲手输入（自动消息、resume、compact、换班首轮不算），只摘用户说这次改动的原话，不要转述或补充；
+① 用户在对话里说清了怎么改：带上用户原话改，req_edit {"ref": "%s", "acceptance": "……", "user_said": "用户原话"}（ks：ks req edit %s --acceptance ... --user-said "用户原话"）；要求本会话 %d 分钟内有用户亲手输入（自动消息、resume、compact、自动开启首轮不算），只摘用户说这次改动的原话，不要转述或补充；
 ② 用户在挂在 %s 上的决策里答过（不限批准类，含多点决策和附言；主助理代答、已撤回、用户拒绝的不算）：approval 填该决策编号，req_edit {"ref": "%s", "acceptance": "……", "approval": "D-x"}（ks：--approval D-x）；
 ③ 都没有（包括会话自己想改、用户没说过的）：先请用户批准，decision_raise {"requirement": "%s", "approval": true, "question": "%s 的验收标准要改成下面这样，批准吗？", "context": "原验收标准：……\n新验收标准：……\n为什么改：……"}（多点决策可用批准子点，跨需求时子点写 "requirement": "%s"），用户批准后按 ② 带 approval 再改。
 按 ①② 改的会在时间线上标明依据，用户可以一键撤回。`,
@@ -53,7 +53,7 @@ func editApprovalHint(r store.Requirement) string {
 }
 
 // 按用户原话改（R-593，D-9957）：会话带上用户原话，Hub 只认本会话 editSaidWindow 内有用户亲手输入
-// （sessions.last_user_input_at，R-438：已排除自动消息、resume、compact、换班首轮）；原话最长 editSaidMax 字，超了整条拒收（原则 13）。
+// （sessions.last_user_input_at：已排除自动消息、resume、compact、自动开启首轮）；原话最长 editSaidMax 字，超了整条拒收（原则 13）。
 const (
 	editSaidWindow = 30 * time.Minute
 	editSaidMax    = 1000
@@ -67,7 +67,7 @@ func editUserSaid(r store.Requirement, x store.Session, said string, now time.Ti
 	at := x.LastUserInputAt
 	switch {
 	case at == nil || at.IsZero():
-		return huma.Error403Forbidden(fmt.Sprintf("本会话没有用户亲手输入的记录（自动消息、resume、compact、换班首轮不算），不能按用户原话改 %s 的验收标准。\n%s", r.Code, editApprovalHint(r)))
+		return huma.Error403Forbidden(fmt.Sprintf("本会话没有用户亲手输入的记录（自动消息、resume、compact、自动开启首轮不算），不能按用户原话改 %s 的验收标准。\n%s", r.Code, editApprovalHint(r)))
 	case at.After(now.Add(time.Minute)):
 		return huma.Error403Forbidden(fmt.Sprintf("本会话最近一次用户输入的时间晚于现在，无法核实，不能按用户原话改 %s 的验收标准。\n%s", r.Code, editApprovalHint(r)))
 	case now.Sub(*at) > editSaidWindow:

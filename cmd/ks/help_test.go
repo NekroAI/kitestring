@@ -15,9 +15,14 @@ func TestRunHelpTopicsAndSubpages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runHelp(nil) error: %v", err)
 	}
-	for _, want := range []string{"ks help decision", "ks help evidence", "ks help blocks", "ks help req", "ks help relay", "ks help team", "ks help plan", "ks help away"} {
+	for _, want := range []string{"ks help decision", "ks help evidence", "ks help blocks", "ks help req", "ks help handoff", "ks help team", "ks help plan", "ks help away"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ks help 首页缺少 %q", want)
+		}
+	}
+	for _, banned := range []string{"换班", "ks relay"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("ks help 首页不应包含 %q", banned)
 		}
 	}
 
@@ -30,8 +35,8 @@ func TestRunHelpTopicsAndSubpages(t *testing.T) {
 		{[]string{"证据"}, "review_submit"},
 		{[]string{"blocks"}, `"type":"checklist"`},
 		{[]string{"req"}, "ks req list"},
-		{[]string{"relay"}, "ks relay --fresh"},
-		{[]string{"换班"}, "ks relay defer"},
+		{[]string{"handoff"}, "handoff_write"},
+		{[]string{"交接"}, "ks session start"},
 		{[]string{"team"}, "team_broadcast"},
 		{[]string{"plan"}, "ks plan list"},
 		{[]string{"away"}, "hard_check"},
@@ -50,6 +55,17 @@ func TestRunHelpTopicsAndSubpages(t *testing.T) {
 		}
 		if !strings.Contains(got, tc.want) {
 			t.Errorf("runHelp(%v) 缺少 %q：\n%s", tc.args, tc.want, got)
+		}
+		for _, banned := range []string{"换班", "ks relay"} {
+			if strings.Contains(got, banned) {
+				t.Errorf("runHelp(%v) 不应包含 %q：\n%s", tc.args, banned, got)
+			}
+		}
+	}
+
+	for _, removed := range []string{"relay", "换班"} {
+		if _, err := captureStdout(t, func() error { return runHelp([]string{removed}) }); err == nil {
+			t.Errorf("已删除主题 %q 应返回错误", removed)
 		}
 	}
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/client"
+	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/roles"
 )
 
@@ -329,4 +330,14 @@ func shellJoin(argv []string) string {
 		out[i] = a
 	}
 	return strings.Join(out, " ")
+}
+
+func resolveRelaySession(flagVal string) string {
+	if key := currentSession(flagVal); key != "" {
+		return key
+	}
+	if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" {
+		return protocol.SessionKey(protocol.ToolAgy, cid)
+	}
+	return ""
 }

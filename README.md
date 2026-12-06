@@ -134,8 +134,9 @@ When `ks status` shows `"connected": true`, open Claude Code, Codex or Antigravi
 
 The boundary follows each provider's own policy. For all three, Kitestring never touches your login credentials and never proxies model traffic.
 
-- **Claude Code and Codex**: only officially documented extension points; nothing consumes your subscription, and Kitestring never drives these agents on its own.
-- **Antigravity**: integrated only in ways section 6 of Google's terms permits (hooks, MCP, plugins and the headless CLI; ACP, also permitted, isn't used yet). Relay sessions and wake-ups run under your own subscription and use your quota. Wake-ups skip permission prompts, so dangerous operations are held back by rules written into the agent's instructions.
+- **Claude Code**: only officially documented extension points; read-only observation, nothing consumes your subscription, and Kitestring never drives Claude Code on its own.
+- **Antigravity**: integrated only in ways section 6 of Google's terms permits (hooks, MCP, plugins, ACP, and headless CLI). Auto-starting sessions is enabled by default per device (configurable in **Settings → Devices**); out-of-scope operations go to your **Inbox** for your approval, and sessions run under your own subscription.
+- **Codex**: documented automation interfaces (`codex exec`), though not explicitly stated in provider terms; auto-starting sessions is **off by default** per device (observe-only until you enable it). Guests, shares, and discussions can never trigger session creation.
 
 [Read more](docs/how-it-works.md#account-safety).
 

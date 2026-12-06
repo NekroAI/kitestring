@@ -416,7 +416,7 @@ type sessionDetailOut struct {
 		LastReply *store.LastReply `json:"last_reply,omitempty"`
 		// Handoffs：这个会话交出去的和接手的交接（R-224），新的在前
 		Handoffs []store.Handoff `json:"handoffs,omitempty"`
-		// Relays：这个会话的定向换班交接记录（R-426），新的在前（含接班关系与 /resume 指引）
+		// Relays：这个会话的交接与停下记录，新的在前
 		Relays []CommsRelay `json:"relays,omitempty"`
 	}
 }
@@ -634,7 +634,7 @@ type SettingsView struct {
 	CompactTokens      int                                    `json:"compact_tokens" doc:"建议压缩阈值（token）：会话上下文超过它时标「建议压缩」、圆环变红，到一半变黄（R-224、R-225）"`
 	WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool" doc:"按工具单独设置的单次待命时长（分钟，R-419）：claude（5～720，默认 55）、codex（5～1440，默认 480）、agy（5～1440，默认 480）"`
 	IdleOfflineByTool   map[string]int                         `json:"idle_offline_by_tool" doc:"按工具设置的全局默认空等下线时长（分钟，R-436）：claude / codex / agy 均支持 60～1440，默认 240；项目可单独覆盖"`
-	ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：键为 claude / codex / agy / dsh，满足 0 < warn < advise < limit"`
+	ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool" doc:"按 Harness 配置的 3 档上下文快满提醒阈值：键为 claude / codex / agy / dsh，满足 0 < warn < advise < limit"`
 	TellCoalesceSeconds int                                    `json:"tell_coalesce_seconds" doc:"普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：0 表示立即唤醒不合并，默认 20，范围 0～120"`
 }
 
@@ -658,7 +658,7 @@ type settingsIn struct {
 		CompactTokens      int                                    `json:"compact_tokens,omitempty" minimum:"0" maximum:"2000000" doc:"建议压缩阈值（token），0 或留空用默认 30 万；最低 5 万"`
 		WaitMaxByTool      map[string]int                         `json:"wait_max_by_tool,omitempty" doc:"按工具单独设置的单次待命时长（分钟，R-419）：0 或未填保持当前/默认；范围 claude 5～720、codex 5～1440、agy 5～1440"`
 		IdleOfflineByTool   map[string]int                         `json:"idle_offline_by_tool,omitempty" doc:"按工具设置的全局默认空等下线时长（分钟，R-436）：0 或未填保持当前/默认；范围 claude / codex / agy 均为 60～1440"`
-		ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty" doc:"按 Harness 配置的 3 档上下文预警与自主换班阈值（R-426）：不传保持当前，传值须满足 0 < warn < advise < limit"`
+		ContextRelayByTool  map[string]protocol.ContextRelayPolicy `json:"context_relay_by_tool,omitempty" doc:"按 Harness 配置的 3 档上下文快满提醒阈值：不传保持当前，传值须满足 0 < warn < advise < limit"`
 		TellCoalesceSeconds *int                                   `json:"tell_coalesce_seconds,omitempty" minimum:"0" maximum:"120" doc:"普通非 fyi 团队消息与系统自动通知的短窗口合并时长（秒，R-435）：不传保持当前，0 表示立即唤醒不合并，默认 20，范围 0～120"`
 	}
 }
@@ -1354,7 +1354,6 @@ func (h *Hub) registerWeb(api huma.API) {
 				h.applyWorkingStyleRequest(ctx, d)                       // 批准改项目工作方式申请 → 纸鸢写入决策所属项目（R-493）
 				h.applyAssetBaseline(ctx, d)                             // 申请标为已在用：批准 → 整批通过，拒绝 → 普通待审（R-393）
 				h.afterSecretRequest(ctx, d, answerNote(d.Answer, "拒绝")) // 拒绝凭据申请 → 没填过值的凭据删除（R-295）
-				h.applyRelayConfirm(ctx, d)                              // 防打断换班确认 / 超时兜底确认（R-438 / D-5932）
 				h.applyHookCreate(ctx, d)                                // 批准开通外部事件接收地址 → 生成地址与凭据（R-507）
 				h.applyHookRule(ctx, d)                                  // 批准 / 拒绝外部事件唤醒规则（R-507）
 				h.applyDiscussRequest(ctx, d)                            // 批准分享申请（按申请原样）/ 拒绝（R-556）
@@ -1409,7 +1408,6 @@ func (h *Hub) registerWeb(api huma.API) {
 		d, err := h.store.CloseDecision(ctx, ref, b["reason"], b["replaced_by"])
 		if err == nil {
 			h.afterSecretRequest(ctx, d, "")              // 关闭凭据申请：没填过值的凭据随之删除（R-295）
-			h.afterRelayConfirmClose(ctx, d, b["reason"]) // 关闭防打断换班确认 → 同步取消待确认换班指令（R-438）
 			h.afterHookCreateClose(ctx, d)                // 关闭接收地址开通申请 → 删除未批准记录（R-507）
 			h.afterHookRuleClose(ctx, d)                  // 关闭唤醒规则审批 → 标为已拒绝（R-507）
 			h.afterDiscussRequestClose(ctx, d)            // 关闭分享申请 → 删除待批准的讨论（R-556）

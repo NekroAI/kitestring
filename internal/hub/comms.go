@@ -73,7 +73,7 @@ type commsOut struct {
 		ProjectName string         `json:"project_name"`
 		Sessions    []CommsSession `json:"sessions" doc:"待命 → 运行中 → 空闲 → 已结束"`
 		Messages    []CommsMsg     `json:"messages" doc:"时间范围内的消息，新的在前（含纸鸢提醒）"`
-		Relays      []CommsRelay   `json:"relays" doc:"时间范围内的自主换班交接记录（H-x），新的在前（R-426）"`
+		Relays      []CommsRelay   `json:"relays" doc:"时间范围内的交接与停下指令记录，新的在前"`
 		Waiting     []CommsMsg     `json:"waiting" doc:"待送达的消息（不论等了多久），新的在前；不含攒着的只告知"`
 		Held        []CommsMsg     `json:"held" doc:"只告知、按设计攒着、等对方下次被唤醒时一并送达的消息，新的在前（R-294）"`
 		Offline     []CommsMsg     `json:"offline" doc:"无法送达（对方已结束或失联）的消息，新的在前"`

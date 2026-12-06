@@ -78,21 +78,26 @@ The same operations are available on the command line (`ks req`, `ks plan`, `ks 
 
 The boundary follows each provider's own policy. What holds for all of them: Kitestring never modifies agent binaries, never reads, stores or forwards login credentials (`~/.claude`, `~/.codex`, `~/.gemini` or the keychain) and never proxies model traffic. AI summaries are optional and call only an OpenAI-compatible endpoint you configure separately, never a subscription.
 
-### Claude Code and Codex
+### Claude Code
 
 - Only officially documented extension points: hooks, `additionalContext`, MCP and read-only access to local session files.
-- Nothing Kitestring does consumes your Claude or ChatGPT subscription.
-- It doesn't drive these agents remotely: no sending prompts from the web, no `--resume` automation, no tmux keystrokes and no scheduled or chained runs. A relay only writes a handoff; it never opens a new session.
+- Nothing Kitestring does consumes your Claude subscription.
+- Observe-only: Kitestring never starts sessions, sends prompts from the web, or automates `--resume` / tmux keystrokes. To switch to a fresh session, stop the old session (writing a handoff) and start a new one manually (`ks takeover <role>`).
+
+### Codex
+
+- Uses officially documented CLI automation (`codex exec`; documented support, not explicitly stated in provider terms).
+- **Off by default** per device in **Settings → Devices**. While off, Kitestring only observes local session files and hooks without consuming quota.
+- When you enable it on a device, Kitestring can start new sessions on that device under your own subscription. Guests, shares, and discussions can never trigger session creation.
 
 ### Antigravity
 
 Integrated only in ways section 6 of Google's Antigravity terms permits: its credentials are never used outside the official runtime, the harness is never turned into a raw model proxy, and a subscription is never shared between people.
 
-- **Interfaces**: the plugin (`hooks.json`, `mcp_config.json`, `rules/AGENTS.md`), MCP and the headless CLI (`agy --print`). ACP, which the terms also permit, isn't used yet.
-- **Relay to a new session**: when the context is nearly full, or the PM or you start a relay, `ks relay` running inside the agy session asks the local Antigravity service to create a new conversation that takes over (using that agy process's own environment; Kitestring doesn't store its token). This interface isn't one the terms list, and is planned to move to ACP or headless.
-- **Waking an idle session**: when a relay instruction reaches an idle agy session that isn't on standby, the local daemon runs `agy --conversation=<session> --print=<instruction> --dangerously-skip-permissions` (at most 10 minutes per run).
-- **Quota**: new relay sessions and wake-up turns run under your own subscription and use your quota.
-- **Permissions**: wake-ups skip permission prompts so long-running work doesn't stall on approvals. Dangerous operations are held back by instructions instead: the plugin's `rules/AGENTS.md` and every agy session that takes a role get a list (delete files one at a time, no `rm -rf` or wildcard deletes, no force pushes, hard resets or branch deletion, no changes outside the workspace, and so on). After upgrading Kitestring, re-run `ks install --agy` to refresh the plugin's copy; `ks status` tells you when it's needed.
+- **Interfaces**: the plugin (`hooks.json`, `mcp_config.json`, `rules/AGENTS.md`), MCP, ACP (`agy acp`), and the headless CLI.
+- **Starting new sessions**: Kitestring separates session replacement into two explicit actions — stop the old session (writing a handoff) and start a new session (`ks session start` or the web UI, enabled by default per device and configurable in **Settings → Devices**). Guests, shares, and discussions can never trigger session creation.
+- **Quota**: Kitestring-started sessions run under your own subscription and use your quota.
+- **Permissions**: Dev sessions run in accept-edits / workspace mode so out-of-scope or high-risk operations go to your **Inbox** for your approval (never approved by guests or proxy); reviewer and advisor sessions run read-only. Dangerous operations are additionally constrained by instructions in `rules/AGENTS.md`. After upgrading Kitestring, re-run `ks install --agy` to refresh the plugin's copy; `ks status` tells you when it's needed.
 
 The reasoning is recorded in D13 and D14 of [decisions.md](decisions.md).
 

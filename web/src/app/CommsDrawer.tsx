@@ -742,7 +742,7 @@ export function CommsRelayDrawer({
             {/* D-5068 旧窗口防误关提示与一键复制 /resume 命令 */}
             <RelayResumeGuide resumeCmd={r.resume_cmd} resumeFullCmd={r.resume_full_cmd} keepWindowTip={r.keep_window_tip} />
 
-            {/* 干净换班附带新任务 */}
+            {/* 附带新任务 */}
             {r.task && (
               <section className="space-y-2">
                 <h3 className="text-[12.5px] font-semibold text-fg-2">{R.task}</h3>
