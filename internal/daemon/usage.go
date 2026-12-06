@@ -86,6 +86,7 @@ type usageScanner struct {
 	mains      map[string]time.Time      // Claude 主会话记录 → 最近一次看到它变化（据此决定还列不列子任务目录）
 	codexMains map[string]time.Time      // Codex 主会话记录 → 最近一次看到它变化（据此发现同会话派生的子任务 rollout）
 	codexMeta  map[string]codexMetaProbe // 已探测过的 Codex rollout 首行缓存（避免反复读无关文件）
+	agentMeta  map[string]bool           // 已读过派发信息的 Claude 子任务记录（R-649）
 	batches     map[string][]usageSent
 	pendingCtx  map[string]ctxPending   // 待发送的实时上下文估算值（与 u.batches 解耦，R-427）
 	ctxBatches  map[string][]ctxPending // 已发出、等待 Hub MsgUsageAck 的上下文批次
@@ -111,6 +112,7 @@ type usageSent struct {
 	ver               int64
 	cold              bool
 	at                int64
+	metaPath          string // 子任务派发信息（R-649）
 }
 
 func openUsage(db *sql.DB) (*usageScanner, error) {
@@ -123,7 +125,9 @@ func openUsage(db *sql.DB) (*usageScanner, error) {
 			PRIMARY KEY (session_key, agent_id, model, minute));
 		CREATE TABLE IF NOT EXISTS usage_colds (session_key TEXT NOT NULL, agent_id TEXT NOT NULL, at_ms INTEGER NOT NULL, model TEXT NOT NULL DEFAULT '',
 			tokens INTEGER NOT NULL, cause TEXT NOT NULL, idle_min INTEGER NOT NULL DEFAULT 0, prev_model TEXT NOT NULL DEFAULT '', sent INTEGER NOT NULL DEFAULT 0,
-			PRIMARY KEY (session_key, agent_id, at_ms));`)
+			PRIMARY KEY (session_key, agent_id, at_ms));
+		-- 子任务派发信息（R-649）：每个 Claude 子任务记录读一次，sent 是 Hub 回执过
+		CREATE TABLE IF NOT EXISTS usage_agent_meta (path TEXT PRIMARY KEY, session_key TEXT NOT NULL, agent_id TEXT NOT NULL, payload TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0);`)
 	if err != nil {
 		return nil, err
 	}
@@ -134,12 +138,24 @@ func openUsage(db *sql.DB) (*usageScanner, error) {
 		mains:       map[string]time.Time{},
 		codexMains:  map[string]time.Time{},
 		codexMeta:   map[string]codexMetaProbe{},
+		agentMeta:   map[string]bool{},
 		batches:     map[string][]usageSent{},
 		pendingCtx:  map[string]ctxPending{},
 		ctxBatches:  map[string][]ctxPending{},
 		ctxVer:      map[string]int64{},
 		ctxAckedVer: map[string]int64{},
 	}
+	mrows, err := db.Query(`SELECT path FROM usage_agent_meta`)
+	if err != nil {
+		return nil, err
+	}
+	for mrows.Next() {
+		var p string
+		if mrows.Scan(&p) == nil {
+			u.agentMeta[p] = true
+		}
+	}
+	mrows.Close()
 	rows, err := db.Query(`SELECT path, session_key, agent_id, kind, offset, state FROM usage_files`)
 	if err != nil {
 		return nil, err
@@ -454,6 +470,7 @@ func (u *usageScanner) codexSubagents() {
 // scan 读一轮：所有文件的新增部分（每个最多 usageChunk）。返回这一轮写进汇总的回复数。
 func (u *usageScanner) scan() int {
 	u.subagents()
+	u.collectAgentMeta()
 	u.mu.Lock()
 	files := make([]*usageFile, 0, len(u.files))
 	for _, f := range u.files {
@@ -471,6 +488,31 @@ func (u *usageScanner) scan() int {
 	}
 	u.prune()
 	return total
+}
+
+// collectAgentMeta 给还没读过派发信息的 Claude 子任务记录读一次（R-649），存进 usage_agent_meta 等下一批发出。
+func (u *usageScanner) collectAgentMeta() {
+	u.mu.Lock()
+	var todo []*usageFile
+	for p, f := range u.files {
+		if f.kind == usageClaude && f.agent != "" && !u.agentMeta[p] {
+			todo = append(todo, f)
+		}
+	}
+	u.mu.Unlock()
+	for _, f := range todo {
+		am, ok := readClaudeAgentMeta(f.path, f.key, f.agent)
+		if !ok {
+			continue
+		}
+		b, _ := json.Marshal(am)
+		if _, err := u.db.Exec(`INSERT OR REPLACE INTO usage_agent_meta(path, session_key, agent_id, payload, sent) VALUES(?, ?, ?, ?, 0)`, f.path, f.key, f.agent, string(b)); err != nil {
+			continue
+		}
+		u.mu.Lock()
+		u.agentMeta[f.path] = true
+		u.mu.Unlock()
+	}
 }
 
 type usageAgg struct {
@@ -867,6 +909,8 @@ func (u *usageScanner) prune() {
 			continue
 		}
 		_, _ = u.db.Exec(`DELETE FROM usage_files WHERE path = ?`, p)
+		_, _ = u.db.Exec(`DELETE FROM usage_agent_meta WHERE path = ?`, p)
+		delete(u.agentMeta, p)
 		delete(u.files, p)
 		delete(u.mains, p)
 		delete(u.codexMains, p)
@@ -926,6 +970,18 @@ func (u *usageScanner) pending() (protocol.Envelope, bool) {
 				}
 			}
 			crows.Close()
+		}
+		mrows, err := u.db.Query(`SELECT path, payload FROM usage_agent_meta WHERE sent = 0 LIMIT ?`, usageBatch)
+		if err == nil {
+			for mrows.Next() {
+				var path, payload string
+				var am protocol.AgentMeta
+				if mrows.Scan(&path, &payload) == nil && json.Unmarshal([]byte(payload), &am) == nil {
+					env.Agents = append(env.Agents, am)
+					sent = append(sent, usageSent{metaPath: path})
+				}
+			}
+			mrows.Close()
 		}
 	}
 
@@ -1069,7 +1125,9 @@ func (u *usageScanner) acked(ids []string) {
 	}
 	defer tx.Rollback() //nolint:errcheck
 	for _, s := range all {
-		if s.cold {
+		if s.metaPath != "" {
+			_, _ = tx.Exec(`UPDATE usage_agent_meta SET sent = 1 WHERE path = ?`, s.metaPath)
+		} else if s.cold {
 			_, _ = tx.Exec(`UPDATE usage_colds SET sent = 1 WHERE session_key = ? AND agent_id = ? AND at_ms = ?`, s.key, s.agent, s.at)
 		} else {
 			_, _ = tx.Exec(`UPDATE usage_minutes SET sent = ? WHERE session_key = ? AND agent_id = ? AND model = ? AND minute = ? AND sent < ?`, s.ver, s.key, s.agent, s.model, s.minute, s.ver)

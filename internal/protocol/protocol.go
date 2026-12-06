@@ -333,6 +333,7 @@ type Envelope struct {
 	Usage    []UsageMinute    `json:"usage,omitempty"`
 	Colds    []ColdStart      `json:"colds,omitempty"`
 	Contexts []SessionContext `json:"contexts,omitempty"` // 实时上下文估算值（R-426）
+	Agents   []AgentMeta      `json:"agents,omitempty"`   // 子任务派发信息（R-649）
 	// 后台命令（R-208）：Batch 同上，Hub 存好后用 MsgShellsAck 回批次号
 	Shells []ShellCmd `json:"shells,omitempty"`
 }
@@ -350,6 +351,25 @@ type UsageMinute struct {
 	CacheR   int64  `json:"cr"`   // 读缓存（只算命中率）
 	Output   int64  `json:"out"`  // 输出
 	Requests int    `json:"n"`    // 回复次数（去重后）
+}
+
+// 子任务派发时有没有选模型（R-649）。
+const (
+	AgentPickSet     = "set"     // 派子任务时指定了模型
+	AgentPickInherit = "inherit" // 没指定，跟主会话同一模型
+)
+
+// AgentMeta 是本机从 Claude Code 子任务记录旁的 agent-<id>.meta.json 与任务说明第一行读出的派发信息（R-649）。
+// 只有任务名、类型、指定的模型和任务说明第一行「模型：档位 — 理由」，不带任务说明正文。读不到的字段留空，Hub 显示「看不到」。
+type AgentMeta struct {
+	Key    string `json:"k"`
+	Agent  string `json:"a"`
+	Label  string `json:"label,omitempty"`  // 任务名（派发时的 description）
+	Type   string `json:"type,omitempty"`   // 子任务类型（subagent_type）
+	Pick   string `json:"pick,omitempty"`   // set / inherit；空表示读不到
+	Model  string `json:"model,omitempty"`  // 指定的模型（Pick 为 set 时）
+	Tier   string `json:"tier,omitempty"`   // 任务说明第一行「模型：」后的档位
+	Reason string `json:"reason,omitempty"` // 同一行破折号后的理由
 }
 
 // 冷启动起因（R-206）。
