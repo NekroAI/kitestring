@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowRightLeft, Check, ChevronRight, Keyboard, PenLine, RotateCcw, Sparkles, Timer } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Decision, Requirement, Session } from '../api/client'
-import { useRequirements, useSessions } from '../api/queries'
+import { useDevices, useProjects, useRequirements, useSessions } from '../api/queries'
+import { AUTO_TOOLS, checkDeviceToolReady, resolvePmDevice, toolLabel } from '../lib/autoSession'
 import { t } from '../i18n'
 import { absTime, cx, relTime, useNow } from '../lib/util'
 import { Badge, Button, Card, Input, Tip } from '../ui/base'
@@ -140,8 +141,25 @@ function Context({ text, expanded }: { text: string; expanded?: boolean }) {
 
 // DecisionComposer：待决策，像回复消息一样作答。
 // drawer：在审批抽屉里（R-177）——正文在抽屉中部滚动，附言与判断按钮固定在抽屉底部；打开时焦点放进来，⌘↵ / 数字键直接可用。
-// RequestNote：Agent 的限时请求（R-169，PM 推荐开 Dev 会话）或换班防打断确认 / 超时兜底（R-438 / D-5932）。
-function RequestNote({ d, now }: { d: Decision; now: number }) {
+// RequestNote：Agent 的限时请求（R-169 / R-627，推荐开会话或超限审批）或换班防打断确认 / 超时兜底（R-438 / D-5932）。
+function RequestNote({
+  d,
+  now,
+  startDevice,
+  startTool,
+  onStartDevice,
+  onStartTool,
+}: {
+  d: Decision
+  now: number
+  startDevice?: string
+  startTool?: string
+  onStartDevice?: (v: string) => void
+  onStartTool?: (v: string) => void
+}) {
+  const devicesQ = useDevices()
+  const projectsQ = useProjects()
+  const sessionsQ = useSessions()
   // 接收地址的开通申请、唤醒规则（R-507）不限时，批准后的效果写在正文里，不套开发会话的限时说明
   if (d.request_kind === 'hook_create' || d.request_kind === 'hook_rule' || d.request_kind === 'discuss' || d.request_kind === 'share_scope') return null
   if (d.request_kind === 'relay_confirm' || d.request_kind === 'relay_timeout' || d.request_kind === 'relay_undeliverable') {
@@ -170,17 +188,93 @@ function RequestNote({ d, now }: { d: Decision; now: number }) {
       </div>
     )
   }
+  const R = t.ask.request
   const left = requestLeft(d, now)
+  const meta = d.start_meta
+  const devices = (devicesQ.data ?? []).filter((x) => !x.revoked)
+  const sessions = sessionsQ.data?.sessions ?? []
+  const project = (projectsQ.data?.projects ?? []).find((p) => p.id === d.project_id)
+  const curTool = (startTool || meta?.tool || 'agy').toLowerCase()
+  const curDevRef = startDevice ?? meta?.device_id ?? ''
+  const pmResolved = resolvePmDevice(d.project_id || undefined, sessions, devices)
+  const chosenDevice = curDevRef ? devices.find((x) => x.id === curDevRef || x.name === curDevRef) : pmResolved.device
+  const readiness = chosenDevice ? checkDeviceToolReady(chosenDevice, curTool) : null
+  const willAuto = !project?.disable_auto_start && !!chosenDevice && !!readiness?.ready
+  const isOverflow = d.request_kind === 'session_start'
+  const editable = !!onStartDevice && !!onStartTool && (d.request_kind === 'devs' || isOverflow) && d.status === 'pending'
+
   return (
-    <div className="flex items-start gap-2.5 rounded-xl border border-wait/25 bg-wait-soft/60 px-3 py-2.5 text-sm">
+    <div className="flex items-start gap-2.5 rounded-xl border border-wait/25 bg-wait-soft/60 px-3 py-2.5 text-sm" data-start-request-note={d.request_kind}>
       <Timer className="mt-0.5 size-4 shrink-0 text-wait" />
-      <div className="min-w-0 flex-1 leading-relaxed">
+      <div className="min-w-0 flex-1 space-y-2 leading-relaxed">
         <div className="font-medium text-fg">
-          {t.ask.request.what(d.request_count ?? 1)}
+          {isOverflow ? R.sessionStartWhat(chosenDevice?.name || meta?.device_name || '') : R.what(d.request_count ?? meta?.count ?? 1, meta?.role)}
           {left && <span className="ml-2 font-semibold text-wait tabular">{left}</span>}
         </div>
+        {(meta || editable) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {editable ? (
+              <>
+                <label className="flex items-center gap-1.5 text-fg-2">
+                  <span>{R.toolLabel}</span>
+                  <select
+                    aria-label={R.toolLabel}
+                    value={curTool}
+                    onChange={(e) => onStartTool(e.target.value)}
+                    className="h-7 rounded-md border border-line bg-surface px-2 text-xs text-fg outline-none focus:border-accent"
+                    data-request-tool-select=""
+                  >
+                    {AUTO_TOOLS.map((k) => (
+                      <option key={k} value={k}>
+                        {toolLabel(k)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5 text-fg-2">
+                  <span>{R.deviceLabel}</span>
+                  <select
+                    aria-label={R.deviceLabel}
+                    value={curDevRef}
+                    onChange={(e) => onStartDevice(e.target.value)}
+                    className="h-7 max-w-[14rem] rounded-md border border-line bg-surface px-2 text-xs text-fg outline-none focus:border-accent"
+                    data-request-device-select=""
+                  >
+                    <option value="">
+                      {pmResolved.device ? `${R.followPm}（${pmResolved.device.name}）` : R.followPm}
+                    </option>
+                    {devices.map((dev) => {
+                      const st = checkDeviceToolReady(dev, curTool)
+                      return (
+                        <option key={dev.id} value={dev.id}>
+                          {dev.name}
+                          {st.ready ? '' : `（${st.reason}）`}
+                        </option>
+                      )
+                    })}
+                  </select>
+                </label>
+              </>
+            ) : (
+              <>
+                {meta?.tool && <Badge tone="neutral">{`${R.toolLabel}：${toolLabel(meta.tool)}`}</Badge>}
+                {(meta?.device_name || chosenDevice?.name) && (
+                  <Badge tone="neutral">{`${R.deviceLabel}：${meta?.device_name || chosenDevice?.name}`}</Badge>
+                )}
+              </>
+            )}
+            {meta?.model && <Badge tone="neutral">{`${R.modelLabel}：${meta.model}`}</Badge>}
+            {meta?.cwd && (
+              <span className="truncate font-mono text-[11px] text-fg-3" title={meta.cwd}>
+                {`${R.cwdLabel}：${meta.cwd}`}
+              </span>
+            )}
+          </div>
+        )}
         <div className="text-[13px] text-fg-2">
-          {t.ask.request.rule}；{t.ask.request.joinAfter}
+          {isOverflow
+            ? R.sessionStartRule
+            : `${R.rule}；${willAuto && chosenDevice ? R.autoAfter(chosenDevice.name, toolLabel(curTool)) : R.manualAfter(toolLabel(curTool))}`}
         </div>
       </div>
     </div>
@@ -232,6 +326,14 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
   const visual = (d.option_files ?? []).some((f) => f?.length) || (d.option_prototypes ?? []).some((p) => p?.length)
   // 在选项效果图上“标注并附上”：把标注图附进答复（附言框常驻，R-161）
   const [incoming, setIncoming] = useState<File[]>([])
+  // 推荐开会话或超限审批时，允许在批准前改选设备与工具（R-627）
+  const isStartRequest = d.request_kind === 'devs' || d.request_kind === 'session_start'
+  const [startDevice, setStartDevice] = useState(d.start_meta?.device_id || '')
+  const [startTool, setStartTool] = useState(d.start_meta?.tool || 'agy')
+  useEffect(() => {
+    setStartDevice(d.start_meta?.device_id || '')
+    setStartTool(d.start_meta?.tool || 'agy')
+  }, [d.code, d.start_meta?.device_id, d.start_meta?.tool])
 
   useEffect(() => {
     if (draft.choice === 'other' || draft.noteOpen) noteRef.current?.focus()
@@ -248,7 +350,18 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
   const busyUpload = () => (uploadsBusy() ? (toast(t.attach.wait), true) : false) // 附件没传完先不发
   const submit = () => {
     if (busyUpload()) return
-    if (approval && !multi) return send([{ code: d.code, answer: composeAnswer({ ...draft, choice: 0 }, verdictOpts), files, act: 'pass', scene }])
+    if (approval && !multi)
+      return send([
+        {
+          code: d.code,
+          answer: composeAnswer({ ...draft, choice: 0 }, verdictOpts),
+          files,
+          startDevice: isStartRequest ? startDevice || undefined : undefined,
+          startTool: isStartRequest ? startTool || undefined : undefined,
+          act: 'pass',
+          scene,
+        },
+      ])
     if (!answer) return
     const act = approval ? 'pass' : 'answer'
     if (multi) {
@@ -279,7 +392,22 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
           <h3 className="font-display text-base leading-snug font-semibold text-fg sm:text-[17px]">{title}</h3>
           {titleOf(d) !== bareQuestion(d) && <p className="mt-1 text-sm leading-relaxed text-fg-2">{d.question}</p>}
         </div>
-        {isStatusReq(d) ? <StatusReqNote d={d} /> : isWorkingStyleReq(d) ? <WorkingStyleReqNote d={d} /> : d.request_kind && <RequestNote d={d} now={now} />}
+        {isStatusReq(d) ? (
+          <StatusReqNote d={d} />
+        ) : isWorkingStyleReq(d) ? (
+          <WorkingStyleReqNote d={d} />
+        ) : (
+          d.request_kind && (
+            <RequestNote
+              d={d}
+              now={now}
+              startDevice={isStartRequest ? startDevice : undefined}
+              startTool={isStartRequest ? startTool : undefined}
+              onStartDevice={isStartRequest ? setStartDevice : undefined}
+              onStartTool={isStartRequest ? setStartTool : undefined}
+            />
+          )
+        )}
         {isStatusReq(d) || isWorkingStyleReq(d) ? null : d.summary?.length ? (
           <PlanSummary lines={d.summary} full={d.context ? <Context text={d.context} expanded /> : undefined} />
         ) : (

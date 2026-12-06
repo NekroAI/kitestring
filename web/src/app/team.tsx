@@ -11,6 +11,7 @@ import { useConfirm } from '../ui/overlay'
 import { presence, presenceDot } from '../ui/marks'
 import { ProjGlyph } from '../ui/refmark'
 import { useActions } from './actions'
+import { useCommand } from './command'
 import { StopIcon } from './compact'
 
 // 原项目页（/projects）上「这个项目的人手」相关的部件，R-510 去掉项目页后搬到工作台：
@@ -20,6 +21,7 @@ import { StopIcon } from './compact'
 
 // Team：这个项目有没有主调度、几个开发在线（R-84）。没有任何身份会话时不显示；开发离线不当异常（R-169）。
 export function Team({ sessions }: { sessions: Session[] }) {
+  const { openNewSession } = useCommand()
   const pm = sessions.filter((s) => s.role === 'pm').sort((a, b) => b.last_active_at.localeCompare(a.last_active_at))[0]
   const aide = sessions.filter((s) => s.role === 'aide' && (s.state !== 'ended' || !!s.offline_at)).sort((a, b) => b.last_active_at.localeCompare(a.last_active_at))[0]
   const devs = sessions.filter((s) => s.role === 'dev' && s.state !== 'ended')
@@ -27,19 +29,35 @@ export function Team({ sessions }: { sessions: Session[] }) {
   if (!pm && !devs.length && !aide) return null
   const pp = pm ? presence(pm) : 'ended'
   const ap = aide ? presence(aide) || 'ended' : 'ended'
-  // 空等下线（R-272）：身份还在、等新会话接任，写「已下线」而不是在线状态
+  // 空等下线（R-272 / R-627）：身份还在、等新会话接任，写「已下线」，点击可快速打开新建会话抽屉接任
   const label = (role: 'pm' | 'aide', x: Session | undefined, st: string) => (x?.offline_at ? t.projects.offlineSeat(role) : role === 'pm' ? t.projects.pm(t.presence[st]) : t.projects.aide(t.presence[st]))
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-3">
       {aide && (
         <span className="flex items-center gap-1.5">
           <span className={cx('size-1.5 rounded-full', presenceDot[ap])} />
-          {label('aide', aide, ap)}
+          {aide.offline_at ? (
+            <button type="button" onClick={() => openNewSession({ projectId: aide.project_id, role: 'aide' })} className="hover:text-accent hover:underline" title={t.settings.newSession.button}>
+              {label('aide', aide, ap)}
+            </button>
+          ) : (
+            label('aide', aide, ap)
+          )}
         </span>
       )}
       <span className="flex items-center gap-1.5">
         <span className={cx('size-1.5 rounded-full', presenceDot[pp])} />
-        {pm ? label('pm', pm, pp) : t.projects.noPm}
+        {pm ? (
+          pm.offline_at ? (
+            <button type="button" onClick={() => openNewSession({ projectId: pm.project_id, role: 'pm' })} className="hover:text-accent hover:underline" title={t.settings.newSession.button}>
+              {label('pm', pm, pp)}
+            </button>
+          ) : (
+            label('pm', pm, pp)
+          )
+        ) : (
+          t.projects.noPm
+        )}
       </span>
       {online > 0 && (
         <span className="flex items-center gap-1.5">

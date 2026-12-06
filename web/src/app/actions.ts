@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { api, errMsg, unwrap, type NotifyConfig, type ReqFields } from '../api/client'
+import { api, errMsg, unwrap, type DeviceToolConfig, type NotifyConfig, type ReqFields } from '../api/client'
 import { qk, refreshTopics } from '../api/queries'
 import { t } from '../i18n'
 
@@ -46,7 +46,7 @@ export function useActions() {
   }, [run])
 
   return {
-    answer: (answers: { ref: string; answer: string; files?: string[]; choices?: number[]; point_notes?: string[]; reject?: boolean; reason?: string; verdict?: 'approved' | 'rejected' }[]) =>
+    answer: (answers: { ref: string; answer: string; files?: string[]; choices?: number[]; point_notes?: string[]; reject?: boolean; reason?: string; verdict?: 'approved' | 'rejected'; start_device?: string; start_tool?: string }[]) =>
       send(() => unwrap(api.POST('/api/decisions/answers', { body: { answers } })), ['decisions', 'sessions', 'requirements'], fail.answer(answers.map((a) => a.ref))),
     reassign: (ref: string, sessionKey: string) =>
       run(() => unwrap(api.POST('/api/decisions/{ref}/reassign', { params: { path: { ref } }, body: { session_key: sessionKey } })), ['decisions', 'sessions'], fail.reassign(ref)),
@@ -125,9 +125,21 @@ export function useActions() {
     revokeDevice: (id: string) => run(() => unwrap(api.POST('/api/devices/{id}/revoke', { params: { path: { id } } })), ['devices', 'sessions'], fail.revokeDevice),
 
     deleteDevice: (id: string) => run(() => unwrap(api.DELETE('/api/devices/{id}', { params: { path: { id } } })), ['devices', 'sessions'], fail.deleteDevice),
+    updateDeviceTools: (id: string, body: DeviceToolConfig) =>
+      run(() => unwrap(api.PUT('/api/devices/{id}/tools', { params: { path: { id } }, body })), ['devices'], fail.updateDeviceTools),
+    probeDeviceTools: (id: string) =>
+      run(() => unwrap(api.POST('/api/devices/{id}/probe-tools', { params: { path: { id } } })), ['devices'], fail.probeDeviceTools),
 
-    updateProject: (id: string, body: { name: string; workspace_id?: string; doc_root: string; auto_dispatch?: boolean; hidden?: boolean; agent_release?: boolean; commit_on_accept?: boolean; model_policy?: 'economy' | 'balanced' | 'quality'; working_style?: string; dev_idle_enabled?: boolean; dev_idle_minutes?: number; stall_minutes?: number; start_nudge_minutes?: number; idle_offline_enabled?: boolean; idle_offline_minutes?: number }) =>
+    updateProject: (id: string, body: { name: string; workspace_id?: string; doc_root: string; auto_dispatch?: boolean; hidden?: boolean; agent_release?: boolean; commit_on_accept?: boolean; model_policy?: 'economy' | 'balanced' | 'quality'; working_style?: string; dev_idle_enabled?: boolean; dev_idle_minutes?: number; stall_minutes?: number; start_nudge_minutes?: number; idle_offline_enabled?: boolean; idle_offline_minutes?: number; disable_auto_start?: boolean; allow_direct_start?: boolean }) =>
       run(() => unwrap(api.PUT('/api/projects/{id}', { params: { path: { id } }, body })), ['projects', 'sessions', 'requirements'], fail.updateProject),
+    saveProjectPath: (id: string, body: { device_id: string; path: string; old_path?: string; is_default?: boolean }) =>
+      run(() => unwrap(api.PUT('/api/projects/{id}/paths', { params: { path: { id } }, body })), ['projects'], fail.saveProjectPath),
+    deleteProjectPath: (id: string, device_id: string, path: string) =>
+      run(() => unwrap(api.DELETE('/api/projects/{id}/paths', { params: { path: { id }, query: { device_id, path } } })), ['projects'], fail.deleteProjectPath),
+    probeProjectDir: (id: string, device_id: string) =>
+      run(() => unwrap(api.POST('/api/projects/{id}/probe-dir', { params: { path: { id } }, body: { device_id } })), [], fail.probeProjectDir),
+    startSession: (body: { project_id?: string; role?: string; tool?: 'agy' | 'codex' | 'claude'; device?: string; cwd?: string; worktree?: boolean; model?: string; mode?: '' | 'auto' | 'accept_edits' | 'plan' | 'default'; task?: string; handoff_code?: string; wait?: boolean; timeout_sec?: number }) =>
+      run(() => unwrap(api.POST('/api/sessions/start', { body })), ['sessions', 'devices', 'decisions'], fail.startSession),
     mergeProject: (id: string, into: string) =>
       run(() => unwrap(api.POST('/api/projects/{id}/merge', { params: { path: { id } }, body: { into } })), ['projects', 'sessions', 'requirements', 'decisions', 'plans'], fail.mergeProject),
     createWorkspace: (name: string, notify: NotifyConfig) => run(() => unwrap(api.POST('/api/workspaces', { body: { name, notify } })), ['projects'], fail.saveWorkspace),

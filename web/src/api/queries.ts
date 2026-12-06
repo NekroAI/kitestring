@@ -25,6 +25,7 @@ export const qk = {
   plans: ['plans'] as const,
   devices: ['devices'] as const,
   projects: ['projects'] as const,
+  projectPaths: (id: string) => ['projects', 'paths', id] as const,
   settings: ['settings'] as const,
   tokenPrices: ['settings', 'token-prices'] as const,
   cacheHolds: ['settings', 'cache-holds'] as const,
@@ -465,6 +466,18 @@ export function useProjects() {
     queryKey: qk.projects,
     queryFn: fetchProjects,
     select: selProjects,
+  })
+}
+
+// 项目在各设备上的本机路径映射（R-627），挂在 projects 主题下随项目更新刷新。
+const fetchProjectPaths = (id: string) => unwrap(api.GET('/api/projects/{id}/paths', { params: { path: { id } } }))
+const selProjectPaths = (d: Awaited<ReturnType<typeof fetchProjectPaths>>) => d.paths ?? []
+export function useProjectPaths(id: string | undefined) {
+  return useQuery({
+    queryKey: qk.projectPaths(id ?? ''),
+    queryFn: () => fetchProjectPaths(id!),
+    select: selProjectPaths,
+    enabled: !!id,
   })
 }
 

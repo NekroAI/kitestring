@@ -8,6 +8,13 @@ type NN<T, K extends keyof T> = Omit<T, K> & { [P in K]-?: NonNullable<T[P]> }
 // 后端总是返回数组，这里去掉 OpenAPI 生成的 null 可能，并在 queries 中做归一化兜底。
 export type Session = NN<Schemas['Session'], 'requirements' | 'activity'>
 export type Device = Schemas['Device']
+export type DeviceToolConfig = Schemas['DeviceToolConfig']
+export type DeviceToolInfo = Schemas['DeviceToolInfo']
+export type ToolUserConfig = Schemas['ToolUserConfig']
+export type ProjectPath = Schemas['ProjectPath']
+export type ProbeDirCandidate = Schemas['ProbeDirCandidate']
+export type StartSessionMeta = Schemas['StartSessionMeta']
+export type StartSessionResp = Schemas['StartSessionResp']
 export type Decision = Schemas['Decision']
 export type Grant = Schemas['Grant']
 export type Arrangement = Schemas['Arrangement']

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { titleOf } from '../lib/waiting'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Dialog as RDialog } from 'radix-ui'
-import { ArrowLeftRight, ArrowRight, BarChart3, Check, Cpu, FilePlus2, FolderKanban, Keyboard, LayoutDashboard, LayoutGrid, List, ListTodo, Monitor, Moon, Search, Settings2, Sun, Undo2, Webhook, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BarChart3, Check, Cpu, FilePlus2, FolderKanban, Keyboard, LayoutDashboard, LayoutGrid, List, ListTodo, Monitor, Moon, Plus, Search, Settings2, Sun, Undo2, Webhook, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useDecisions, usePlans, useBackgroundSessions, useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
@@ -20,6 +20,7 @@ import { useOpenAsk } from './asks'
 import { StopIcon } from './compact'
 import { NewReqModal } from './requirements'
 import { PlanEditor } from './plans'
+import { NewSessionDrawer, type NewSessionPreset } from './NewSessionDrawer'
 import { sessionTitle } from './SessionCard'
 import { useScope } from './scope'
 import { openAllProjects } from './scopeSwitch'
@@ -53,8 +54,8 @@ export function useKsEvent(name: string, fn: (detail: unknown) => void, enabled 
   }, [name, enabled])
 }
 
-type Ctx = { openPalette: () => void; openHelp: () => void }
-const CommandCtx = createContext<Ctx>({ openPalette: () => {}, openHelp: () => {} })
+type Ctx = { openPalette: () => void; openHelp: () => void; openNewSession: (preset?: NewSessionPreset) => void }
+const CommandCtx = createContext<Ctx>({ openPalette: () => {}, openHelp: () => {}, openNewSession: () => {} })
 export const useCommand = () => useContext(CommandCtx)
 
 // J / K 在页面上的可选项之间移动焦点（会话卡、需求块、列表行、计划卡都带 data-nav-item），Enter 由它们自己处理。
@@ -73,6 +74,12 @@ const viewOrder = ['pool', 'list', 'plans'] as const
 export function CommandProvider({ children }: { children: ReactNode }) {
   const [palette, setPalette] = useState(false)
   const [help, setHelp] = useState(false)
+  const [newSessionOpen, setNewSessionOpen] = useState(false)
+  const [newSessionPreset, setNewSessionPreset] = useState<NewSessionPreset | null>(null)
+  const openNewSession = useCallback((preset?: NewSessionPreset) => {
+    setNewSessionPreset(preset ?? null)
+    setNewSessionOpen(true)
+  }, [])
   // 新建需求 / 新建计划接进网址（?new=、?newplan=，R-510）：手机上是全屏页，浏览器返回键能关；全站只在这里挂一份，
   // 需求页、会话详情的「新建」都打开这里。?new=s:会话键 表示从会话详情新建（交给该会话、建完留在会话详情）
   const [newParam, openNewReq, closeNewReq, swapNewReq] = useParamPage('new')
@@ -141,7 +148,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
       if (e.defaultPrevented) return
       const res = resolveKey(e, {
         typing: isTyping(e.target as Element) || isTyping(document.activeElement),
-        blocked: palette || help || newReq || newPlan || !!document.querySelector('[data-ks-modal]'),
+        blocked: palette || help || newReq || newPlan || newSessionOpen || !!document.querySelector('[data-ks-modal]'),
         drawer,
         reviewing: cur?.status === 'review',
         reqPage: sc.section === 'requirements',
@@ -156,9 +163,9 @@ export function CommandProvider({ children }: { children: ReactNode }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [palette, help, newReq, newPlan, drawer, cur?.status, pathname, run, desktop])
+  }, [palette, help, newReq, newPlan, newSessionOpen, drawer, cur?.status, pathname, run, desktop])
 
-  const ctx = useMemo(() => ({ openPalette: () => setPalette(true), openHelp: () => setHelp(true) }), [])
+  const ctx = useMemo(() => ({ openPalette: () => setPalette(true), openHelp: () => setHelp(true), openNewSession }), [openNewSession])
   return (
     <CommandCtx.Provider value={ctx}>
       {children}
@@ -168,13 +175,14 @@ export function CommandProvider({ children }: { children: ReactNode }) {
         onAction={(a) => {
           setPalette(false)
           // 等面板关掉、焦点回到页面后再执行，抽屉里的输入框才能拿到焦点
-          window.setTimeout(() => (a === 'new-plan' ? openNewPlan() : run(a)), 60)
+          window.setTimeout(() => (a === 'new-plan' ? openNewPlan() : a === 'new-session' ? openNewSession() : run(a)), 60)
         }}
         cur={cur ? { code: cur.code, status: cur.status } : undefined}
       />
       <HelpSheet open={help} onClose={() => setHelp(false)} />
       <NewReqModal open={newReq} onClose={closeNewReq} defaultProject={defaultProject} defaultSession={newFor} onCreated={(code) => swapNewReq({ r: code })} />
       <PlanEditor open={newPlan} onClose={closeNewPlan} defaultProject={defaultProject} onCreated={(code) => swapNewPlan({ plan: code })} />
+      <NewSessionDrawer open={newSessionOpen} onClose={() => setNewSessionOpen(false)} preset={newSessionPreset} />
     </CommandCtx.Provider>
   )
 }
@@ -183,7 +191,7 @@ export function CommandProvider({ children }: { children: ReactNode }) {
 
 type Item = SearchDoc & { icon: ReactNode; meta?: ReactNode; keys?: string; run: () => void }
 
-function useItems(cur: { code: string; status: string } | undefined, onAction: (a: KeyAction | 'new-plan') => void, close: () => void, open: boolean) {
+function useItems(cur: { code: string; status: string } | undefined, onAction: (a: KeyAction | 'new-plan' | 'new-session') => void, close: () => void, open: boolean) {
   const reqs = useRequirements().data
   const decs = useDecisions().data
   const plans = usePlans().data
@@ -213,6 +221,7 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
     }
     cmds.push({ id: 'c:new-req', kind: 'cmd', title: t.cmd.newReq, keywords: ['new', 'create', '添加'], icon: <FilePlus2 />, keys: 'N', run: () => onAction('new-req') })
     cmds.push({ id: 'c:new-plan', kind: 'cmd', title: t.cmd.newPlan, keywords: ['new', 'plan', '添加'], icon: <PlanGlyph className="text-current" />, run: () => onAction('new-plan') })
+    cmds.push({ id: 'c:new-session', kind: 'cmd', title: t.settings.newSession.commandTitle, keywords: ['new', 'session', 'start', 'agy', 'codex', 'claude', '新建会话', '开会话', '跨设备'], icon: <Plus />, run: () => onAction('new-session') })
     const pages: [string, string, KeyAction, ReactNode, string][] = [
       ['', t.nav.home, 'go-home', <LayoutDashboard />, 'G H'],
       ['projects', t.nav.allProjects, 'go-projects', <FolderKanban />, 'G P'],
@@ -441,7 +450,7 @@ function useItems(cur: { code: string; status: string } | undefined, onAction: (
 
 type Section = { key: string; label: string; items: Item[] }
 
-function Palette({ open, onClose, onAction, cur }: { open: boolean; onClose: () => void; onAction: (a: KeyAction | 'new-plan') => void; cur?: { code: string; status: string } }) {
+function Palette({ open, onClose, onAction, cur }: { open: boolean; onClose: () => void; onAction: (a: KeyAction | 'new-plan' | 'new-session') => void; cur?: { code: string; status: string } }) {
   const desktop = useDesktop()
   const [q, setQ] = useState('')
   useEffect(() => {
@@ -492,7 +501,7 @@ function Palette({ open, onClose, onAction, cur }: { open: boolean; onClose: () 
   )
 }
 
-function PaletteBody({ q, setQ, onClose, onAction, cur, desktop }: { q: string; setQ: (v: string) => void; onClose: () => void; onAction: (a: KeyAction | 'new-plan') => void; cur?: { code: string; status: string }; desktop: boolean }) {
+function PaletteBody({ q, setQ, onClose, onAction, cur, desktop }: { q: string; setQ: (v: string) => void; onClose: () => void; onAction: (a: KeyAction | 'new-plan' | 'new-session') => void; cur?: { code: string; status: string }; desktop: boolean }) {
   const items = useItems(cur, onAction, onClose, true) // 面板内容只在打开时挂载
   const [active, setActive] = useState(0)
   const list = useRef<HTMLDivElement>(null)

@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { FolderGit2, HardDrive, Merge, ScrollText, Settings2, Timer, Users } from 'lucide-react'
+import { Check, Copy, FolderGit2, HardDrive, Merge, Pencil, Plus, RefreshCw, ScrollText, Settings2, Star, Timer, Trash2, Users, X } from 'lucide-react'
 import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { toast } from 'sonner'
-import { useProjects, useSessions } from '../api/queries'
+import type { ProbeDirCandidate } from '../api/client'
+import { useDevices, useProjectPaths, useProjects } from '../api/queries'
 import { t } from '../i18n'
-import { cx, relTime, shortPath, useNow } from '../lib/util'
+import { copyText, cx, relTime, useNow } from '../lib/util'
 import { scopedPath } from '../lib/scope'
 import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, Segmented, Switch, Textarea } from '../ui/base'
 import { buildIdleTogglePatch } from '../lib/projectSettings'
 import { Menu, useConfirm } from '../ui/overlay'
-import { useActions } from '../app/actions'
+import { useActions, useBusy } from '../app/actions'
 import { useScope } from '../app/scope'
 
 // 项目设置（R-510）：原项目页（/projects）的设置弹窗、本机路径、隐藏、合并项目搬到单项目范围的「项目设置」页。
@@ -33,7 +34,6 @@ export default function ProjectSettingsPage() {
 
 function ProjectSettingsForm({ id }: { id: string }) {
   const projects = useProjects()
-  const sessions = useSessions()
   const { updateProject, mergeProject } = useActions()
   const proj = projects.data?.projects.find((x) => x.id === id)
   const p = { id, name: proj?.name ?? '', docRoot: proj?.doc_root ?? '', workspaceId: proj?.workspace_id, hidden: proj?.hidden }
@@ -45,6 +45,8 @@ function ProjectSettingsForm({ id }: { id: string }) {
   const [hidden, setHidden] = useState(!!p.hidden)
   const [release, setRelease] = useState(!!proj?.agent_release)
   const [commitOnAccept, setCommitOnAccept] = useState(!!proj?.commit_on_accept)
+  const [disableAutoStart, setDisableAutoStart] = useState(!!proj?.disable_auto_start)
+  const [allowDirectStart, setAllowDirectStart] = useState(!!proj?.allow_direct_start)
   const [policy, setPolicy] = useState(proj?.model_policy || 'balanced')
   const [workingStyle, setWorkingStyle] = useState(proj?.working_style ?? '')
   const wsMax = 1500
@@ -73,6 +75,8 @@ function ProjectSettingsForm({ id }: { id: string }) {
     setHidden(!!proj.hidden)
     setRelease(!!proj.agent_release)
     setCommitOnAccept(!!proj.commit_on_accept)
+    setDisableAutoStart(!!proj.disable_auto_start)
+    setAllowDirectStart(!!proj.allow_direct_start)
     setPolicy(proj.model_policy || 'balanced')
     setWorkingStyle(proj.working_style ?? '')
     setDevIdleEnabled(proj.dev_idle_enabled ?? true)
@@ -113,7 +117,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
       doc_root: g ? doc : (proj?.doc_root ?? p.docRoot),
       workspace_id: (g ? ws : (proj?.workspace_id ?? '')) || undefined,
       ...(g && { hidden }),
-      ...(card === 'collab' && { auto_dispatch: auto, agent_release: release, commit_on_accept: commitOnAccept, model_policy: policy as 'economy' | 'balanced' | 'quality' }),
+      ...(card === 'collab' && { auto_dispatch: auto, agent_release: release, commit_on_accept: commitOnAccept, disable_auto_start: disableAutoStart, allow_direct_start: disableAutoStart ? false : allowDirectStart, model_policy: policy as 'economy' | 'balanced' | 'quality' }),
       ...(card === 'style' && { working_style: workingStyle.trim() }),
       ...(card === 'timers' && idleToggleRes.ok && { stall_minutes: stallMin, start_nudge_minutes: nudgeMin, ...idleToggleRes.patch }),
     })
@@ -127,18 +131,6 @@ function ProjectSettingsForm({ id }: { id: string }) {
       toast.success(t.common.saved)
     }
   }
-
-  // 本机路径：按设备汇总会话所在目录（原项目页「本机路径」）
-  const paths = useMemo(() => {
-    const m = new Map<string, Set<string>>()
-    for (const s of sessions.data?.sessions ?? []) {
-      if (s.project_id !== id || !s.cwd) continue
-      const set = m.get(s.device_name) ?? new Set()
-      set.add(s.cwd)
-      m.set(s.device_name, set)
-    }
-    return [...m.entries()]
-  }, [sessions.data, id])
 
   const blocked: Record<CardId, boolean> = { general: !name.trim(), collab: false, style: wsBad, timers: !idleToggleRes.ok }
   const touch = (card: CardId) => setDirty((d) => (d.has(card) ? d : new Set(d).add(card)))
@@ -184,6 +176,23 @@ function ProjectSettingsForm({ id }: { id: string }) {
         <Checkbox checked={commitOnAccept} onChange={setCommitOnAccept} hint={t.projects.commitOnAcceptHint}>
           {t.projects.commitOnAccept}
         </Checkbox>
+        <div className="space-y-3 border-t border-line pt-4" data-project-auto-start="">
+          <Checkbox
+            checked={disableAutoStart}
+            onChange={(v) => {
+              setDisableAutoStart(v)
+              if (v) setAllowDirectStart(false)
+            }}
+            hint={t.projects.disableAutoStartHint}
+          >
+            {t.projects.disableAutoStart}
+          </Checkbox>
+          <div className={cx(disableAutoStart && 'pointer-events-none opacity-55')} aria-disabled={disableAutoStart || undefined}>
+            <Checkbox checked={!disableAutoStart && allowDirectStart} onChange={setAllowDirectStart} hint={t.projects.allowDirectStartHint}>
+              {t.projects.allowDirectStart}
+            </Checkbox>
+          </div>
+        </div>
         <div>
           <span className="mb-1.5 block text-[13px] font-medium text-fg-2">{t.projects.modelPolicy}</span>
           <Segmented value={policy} onChange={setPolicy} options={Object.entries(t.projects.modelPolicyOptions).map(([value, label]) => ({ value, label }))} />
@@ -290,23 +299,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
           </p>
         </div>
     </>) },
-    ...(paths.length ? [{ id: 'paths', label: C.paths, icon: HardDrive, body: (
-            <Card className="divide-y divide-line">
-              {paths.map(([dev, set]) => (
-                <div key={dev} className="flex items-start gap-3 px-4 py-2.5">
-                  <HardDrive className="mt-0.5 size-4 shrink-0 text-fg-3" />
-                  <span className="w-28 shrink-0 truncate text-sm text-fg-2">{dev}</span>
-                  <span className="min-w-0 flex-1 space-y-0.5 font-mono text-xs text-fg-3">
-                    {[...set].map((c) => (
-                      <span key={c} className="block truncate" title={c}>
-                        {shortPath(c, 72)}
-                      </span>
-                    ))}
-                  </span>
-                </div>
-              ))}
-            </Card>
-    ) }] : []),
+    { id: 'paths', label: C.paths, icon: HardDrive, body: <ProjectPathsCard projectId={id} /> },
     ...(others.length ? [{ id: 'merge', label: C.merge, icon: Merge, tone: 'danger' as const, foot: true, body: (
       <div className="max-w-xl space-y-3">
         <p className="text-sm leading-relaxed text-fg-2">{t.projects.mergeHint}</p>
@@ -324,4 +317,265 @@ function ProjectSettingsForm({ id }: { id: string }) {
     ) }] : []),
   ]
   return <SettingsFrame title={t.nav.projectSettings} subtitle={<span className="font-mono text-xs" title={proj?.remote || undefined}>{proj?.remote || t.settings.projects.local}</span>} cats={cats} />
+}
+
+// 项目在各设备上的本机路径映射（R-627）：可新增、编辑、设为默认、删除，也可只读探测目标设备候选目录或复制克隆命令。
+function ProjectPathsCard({ projectId }: { projectId: string }) {
+  const P = t.projects.pathManage
+  const pathsQ = useProjectPaths(projectId)
+  const devicesQ = useDevices()
+  const { saveProjectPath, deleteProjectPath, probeProjectDir } = useActions()
+  const confirm = useConfirm()
+  const [busy, wrap] = useBusy()
+  const [probing, wrapProbe] = useBusy()
+
+  const activeDevices = (devicesQ.data ?? []).filter((d) => !d.revoked)
+  const list = pathsQ.data ?? []
+
+  const [editing, setEditing] = useState<{ deviceId: string; oldPath: string; value: string; isDefault: boolean } | null>(null)
+  const [newDev, setNewDev] = useState('')
+  const [newPath, setNewPath] = useState('')
+  const [probeRes, setProbeRes] = useState<{
+    deviceId: string
+    matched?: string
+    candidates: ProbeDirCandidate[]
+    cloneCmd?: string
+  } | null>(null)
+
+  const selectedDevId = newDev || activeDevices[0]?.id || ''
+  const selectedDev = activeDevices.find((d) => d.id === selectedDevId)
+
+  const saveNew = () =>
+    wrap(async () => {
+      const p = newPath.trim()
+      if (!selectedDevId || !p) return
+      const ok = await saveProjectPath(projectId, { device_id: selectedDevId, path: p, is_default: true })
+      if (ok) {
+        setNewPath('')
+        setProbeRes(null)
+        toast.success(P.saved)
+      }
+    })
+
+  const saveEdit = () =>
+    wrap(async () => {
+      if (!editing) return
+      const p = editing.value.trim()
+      if (!p) return
+      const ok = await saveProjectPath(projectId, {
+        device_id: editing.deviceId,
+        path: p,
+        old_path: editing.oldPath,
+        is_default: editing.isDefault,
+      })
+      if (ok) {
+        setEditing(null)
+        toast.success(P.saved)
+      }
+    })
+
+  const makeDefault = (deviceId: string, path: string) =>
+    wrap(async () => {
+      const ok = await saveProjectPath(projectId, { device_id: deviceId, path, is_default: true })
+      if (ok) toast.success(P.saved)
+    })
+
+  const remove = async (deviceId: string, path: string) => {
+    if (!(await confirm({ title: P.deleteConfirm(path), description: P.deleteBody, confirmText: t.common.delete, danger: true }))) return
+    await wrap(async () => {
+      const ok = await deleteProjectPath(projectId, deviceId, path)
+      if (ok) toast.success(P.deleted)
+    })
+  }
+
+  const probe = () =>
+    wrapProbe(async () => {
+      if (!selectedDevId) return
+      const res = await probeProjectDir(projectId, selectedDevId)
+      if (!res) return
+      setProbeRes({
+        deviceId: selectedDevId,
+        matched: res.matched_path || undefined,
+        candidates: res.candidates ?? [],
+        cloneCmd: res.clone_cmd || undefined,
+      })
+      if (res.matched_path && !newPath.trim()) {
+        setNewPath(res.matched_path)
+      }
+    })
+
+  const confirmCandidate = (deviceId: string, path: string) =>
+    wrap(async () => {
+      const ok = await saveProjectPath(projectId, { device_id: deviceId, path, is_default: true })
+      if (ok) {
+        setProbeRes(null)
+        setNewPath('')
+        toast.success(P.saved)
+      }
+    })
+
+  return (
+    <div className="space-y-4" data-project-paths-card={projectId}>
+      <Card className="divide-y divide-line overflow-hidden">
+        {pathsQ.isPending ? (
+          <div className="p-4">
+            <CardSkeleton rows={2} />
+          </div>
+        ) : !list.length ? (
+          <Empty icon={<HardDrive />} title={P.empty}>
+            {P.emptySub}
+          </Empty>
+        ) : (
+          list.map((item) => {
+            const isEd = editing && editing.deviceId === item.device_id && editing.oldPath === item.path
+            return (
+              <div key={`${item.device_id}:${item.path}`} className="flex flex-wrap items-start gap-2.5 px-4 py-3" data-project-path-row="">
+                <HardDrive className="mt-0.5 size-4 shrink-0 text-fg-3" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-medium text-fg">{item.device_name}</span>
+                    {item.is_default && <Badge tone="accent">{P.defaultTag}</Badge>}
+                    {item.confirmed && !item.is_default && <Badge tone="run">{P.confirmedTag}</Badge>}
+                    {item.is_worktree && <Badge tone="neutral">{P.worktreeTag}</Badge>}
+                  </div>
+                  {isEd ? (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Input
+                        autoFocus
+                        value={editing.value}
+                        onChange={(e) => setEditing({ ...editing, value: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void saveEdit()
+                          if (e.key === 'Escape') setEditing(null)
+                        }}
+                        className="min-w-[220px] flex-1 font-mono text-xs"
+                        data-project-path-edit-input=""
+                      />
+                      <Button size="sm" variant="primary" icon={<Check className="size-3.5" />} loading={busy} disabled={!editing.value.trim()} onClick={saveEdit}>
+                        {t.common.save}
+                      </Button>
+                      <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={() => setEditing(null)}>
+                        {t.common.cancel}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="font-mono text-xs break-all text-fg-2">{item.path}</div>
+                  )}
+                </div>
+                {!isEd && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    {!item.is_default && !item.is_worktree && (
+                      <Button size="sm" variant="ghost" icon={<Star className="size-3.5" />} disabled={busy} onClick={() => makeDefault(item.device_id, item.path)}>
+                        {P.setDefault}
+                      </Button>
+                    )}
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={t.common.edit}
+                      disabled={busy}
+                      onClick={() => setEditing({ deviceId: item.device_id, oldPath: item.path, value: item.path, isDefault: item.is_default })}
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      className="text-fg-3 hover:text-danger"
+                      aria-label={t.common.delete}
+                      disabled={busy}
+                      onClick={() => void remove(item.device_id, item.path)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )
+          })
+        )}
+      </Card>
+
+      {!!activeDevices.length && (
+        <Card className="space-y-3 p-4" data-project-path-add="">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[13px] font-semibold text-fg-2">{P.addTitle}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<RefreshCw className={cx('size-3.5', probing && 'animate-spin')} />}
+              loading={probing}
+              disabled={!selectedDev?.online || !selectedDev?.supports_auto_session}
+              onClick={probe}
+              data-project-path-probe=""
+            >
+              {probing ? P.probing : P.probe}
+            </Button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]">
+            <select
+              aria-label={P.device}
+              value={selectedDevId}
+              onChange={(e) => {
+                setNewDev(e.target.value)
+                setProbeRes(null)
+              }}
+              className="h-9 rounded-lg border border-line bg-surface px-2.5 text-sm text-fg outline-none focus:border-accent"
+              data-project-path-device=""
+            >
+              {activeDevices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                  {d.online ? '' : `（${t.device.offline}）`}
+                </option>
+              ))}
+            </select>
+            <Input
+              value={newPath}
+              onChange={(e) => setNewPath(e.target.value)}
+              placeholder={P.pathPlaceholder}
+              className="font-mono text-xs"
+              onKeyDown={(e) => e.key === 'Enter' && newPath.trim() && void saveNew()}
+              data-project-path-input=""
+            />
+            <Button variant="primary" icon={<Plus className="size-4" />} loading={busy} disabled={!selectedDevId || !newPath.trim()} onClick={saveNew} data-project-path-save="">
+              {t.common.save}
+            </Button>
+          </div>
+
+          {probeRes && probeRes.deviceId === selectedDevId && (
+            <div className="space-y-2 rounded-xl border border-line bg-sunken/45 p-3 text-xs" data-project-path-probe-res="">
+              {probeRes.candidates.length > 0 ? (
+                <>
+                  <div className="font-medium text-fg-2">{P.foundCandidates}</div>
+                  <div className="space-y-1.5">
+                    {probeRes.candidates.map((c) => (
+                      <div key={c.path} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5">
+                        <span className="min-w-0 flex-1 font-mono break-all text-fg">{c.path}</span>
+                        <Button size="sm" variant="primary" loading={busy} onClick={() => confirmCandidate(selectedDevId, c.path)}>
+                          {P.confirmUse}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : !probeRes.matched ? (
+                <div className="space-y-2">
+                  <div className="text-fg-2">{P.notFound}</div>
+                  {probeRes.cloneCmd && (
+                    <div className="flex items-center gap-2">
+                      <code className="min-w-0 flex-1 rounded-md bg-surface px-2.5 py-1.5 font-mono text-[12px] break-all text-fg">{probeRes.cloneCmd}</code>
+                      <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={async () => void ((await copyText(probeRes.cloneCmd!)) && toast.success(t.common.copied))}>
+                        {t.common.copy}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )}
+        </Card>
+      )}
+    </div>
+  )
 }

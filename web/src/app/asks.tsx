@@ -213,6 +213,7 @@ export function askKindLabel(a: Ask) {
   if (a.kind === 'request' && a.d?.request_kind === 'relay_confirm') return t.ask.relay.confirmKind
   if (a.kind === 'request' && a.d?.request_kind === 'relay_timeout') return t.ask.relay.timeoutKind
   if (a.kind === 'request' && a.d?.request_kind === 'relay_undeliverable') return t.ask.relay.undeliverableKind
+  if (a.kind === 'request' && a.d?.request_kind === 'session_start') return t.ask.request.sessionStartKind
   if (a.kind === 'request' && isWorkingStyleReq(a.d)) return t.ask.workingStyle.kind // 改项目工作方式申请（R-493）
   return a.kind === 'request' && isStatusReq(a.d) ? t.ask.status.kind : t.ask.kind[a.kind]
 }
@@ -331,7 +332,8 @@ function statusLine(a: Ask, now: number): React.ReactNode {
       if (d && isSecretReq(d)) return <SecretReqLine d={d} />
       if (d && isWorkingStyleReq(d)) return <WorkingStyleReqLine d={d} />
       if (d?.request_kind === 'relay_confirm' || d?.request_kind === 'relay_timeout' || d?.request_kind === 'relay_undeliverable' || d?.request_kind === 'hook_create' || d?.request_kind === 'hook_rule' || d?.request_kind === 'discuss' || d?.request_kind === 'share_scope') return firstLine(d.context) || t.desk.approval
-      return d ? [t.ask.request.what(d.request_count ?? 1), requestLeft(d, now)].filter(Boolean).join(t.common.sep) : t.desk.approval
+      if (d?.request_kind === 'session_start') return [t.ask.request.sessionStartWhat(d.start_meta?.device_name || ''), requestLeft(d, now)].filter(Boolean).join(t.common.sep)
+      return d ? [t.ask.request.what(d.request_count ?? 1, d.start_meta?.role), requestLeft(d, now)].filter(Boolean).join(t.common.sep) : t.desk.approval
     case 'plan': {
       const n = a.plan!.stages.reduce((k, st) => k + st.requirements.length, 0)
       return t.ask.plan(a.plan!.stages.length, n)

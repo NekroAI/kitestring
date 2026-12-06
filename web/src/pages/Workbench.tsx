@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { motion } from 'motion/react'
-import { ChevronRight, History, MonitorSmartphone, Moon, Search } from 'lucide-react'
+import { ChevronRight, History, MonitorSmartphone, Moon, Plus, Search } from 'lucide-react'
 import type { Session } from '../api/client'
 import { useConnected, useProjects, useSettings } from '../api/queries'
 import { t } from '../i18n'
@@ -29,6 +29,7 @@ import { OrphanProcs } from '../app/orphans'
 import { Collapse, Item, List, useSettled } from '../ui/motion'
 import { SpotLinks, useSpotlight, type SpotTarget } from '../app/spotlight'
 import { useScope } from '../app/scope'
+import { useCommand } from '../app/command'
 import { useOpenSession, useParamPage } from '../app/nav'
 import { RoleBadge } from '../ui/marks'
 import { GroupCard, GroupHead, groupDivide, SegTabs } from '../ui/group'
@@ -258,6 +259,7 @@ type Tab = 'ask' | 'run' | 'side'
 export default function WorkbenchPage() {
   const now = useNow()
   const sc = useScope()
+  const { openNewSession } = useCommand()
   const wb = useWorkbench(sc.scope.kind === 'all' ? undefined : sc.inScope) // 按范围过滤（R-510）
   const settings = useSettings()
   const connected = useConnected()
@@ -521,6 +523,16 @@ export default function WorkbenchPage() {
             <Kbd>/</Kbd>
           </span>
         </div>
+        <Button
+          size="sm"
+          variant="primary"
+          icon={<Plus className="size-3.5" />}
+          onClick={() => openNewSession(sc.projectId ? { projectId: sc.projectId } : undefined)}
+          className="shrink-0"
+          data-new-session-trigger=""
+        >
+          <span className={cx(phone && 'sr-only')}>{t.settings.newSession.button}</span>
+        </Button>
       </PaneHead>
       <motion.div layoutScroll ref={setLaneBox} className={cx('desk-scroll flex min-h-0 flex-col gap-2', !phone && 'flex-1 overflow-y-auto overscroll-contain p-0.5 pr-1.5')}>
         {laneLoading ? (
