@@ -502,6 +502,8 @@ type KillSession struct {
 	Force         bool                `json:"force,omitempty"`
 	CloseTerminal bool                `json:"close_terminal,omitempty"`
 	KillBgTasks   bool                `json:"kill_bg_tasks,omitempty"`
+	// Managed：纸鸢开的托管会话（agy acp / codex exec，R-656）：后台服务直接关掉托管进程并记为已结束，不核对终端实例、不叫醒会话。
+	Managed bool `json:"managed,omitempty"`
 }
 
 // 终端关闭结果（R-592）。
@@ -550,6 +552,8 @@ const (
 	CapWakeSession = "wake_session"
 	CapDeviceRoute = "device_route"
 	CapKillSession = "kill_session"
+	// CapManagedEnd：后台服务支持直接结束纸鸢开的托管会话（KillSession.Managed，R-656）。
+	CapManagedEnd = "managed_end"
 )
 
 // DeviceAccel 是设备向 Hub 上报的加速地址链路状态（R-554）。

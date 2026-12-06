@@ -291,7 +291,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}

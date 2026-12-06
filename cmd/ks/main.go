@@ -104,6 +104,9 @@ agent 调用：
                          lite 是轻接入（R-359）：不担任身份，只用决策、凭据等服务，打印几行短说明
                          --name / --note 顺带自报名字（20 字内）和说明（40 字内，R-416），和模型标题分开存；不写用默认名「目录名-工具」
   session name <名字> [--note 一句说明]   任务换了时改本会话的名字和说明（R-416；重名自动加 -2）；ks session 查看现在的名字
+  session stop <会话名或会话键> [--reason 理由] [--force] [--confirm]
+                         主调度、主助理结束本项目的会话（R-656）：纸鸢开的会话待命或空闲时直接结束，运行中默认先送停下提醒，--force 立即中止；
+                         终端里开的会话只送停下提醒（同工作台「停下」）；结束后纸鸢无法重新开启的会话（如 Claude Code）要加 --confirm
   help [服务|主题]       不带参数打印本帮助与主题清单；带服务/主题名（decision / secret / asset / ask / wait / role / evidence / blocks / req / handoff / team / plan / away）打印对应按需手册
   takeover <身份> [--tool claude|codex|agy] [--print]
                          交接（R-224）：在项目目录启动新会话并带接任提示，新会话声明身份时自动读到上一任的交接

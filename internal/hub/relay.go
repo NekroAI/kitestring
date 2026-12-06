@@ -70,7 +70,7 @@ func mergeContextRelayByTool(cur, patch map[string]protocol.ContextRelayPolicy) 
 // CommsRelay 是通讯页时间线、右侧详情抽屉与会话详情共用的交接与停下指令记录视图。
 type CommsRelay struct {
 	Code            string     `json:"code" doc:"交接单编号（H-x）或指令编号（RA-x）"`
-	DirectiveKind   string     `json:"directive_kind,omitempty" enum:"handoff,relay,role_handoff,stop" doc:"记录类别：handoff 交接单 / relay 历史指令 / role_handoff 交接指令 / stop 停下指令"`
+	DirectiveKind   string     `json:"directive_kind,omitempty" enum:"handoff,relay,role_handoff,stop,end" doc:"记录类别：handoff 交接单 / relay 历史指令 / role_handoff 交接指令 / stop 停下指令 / end 主调度或主助理直接结束会话（R-656）"`
 	ProjectID       string     `json:"project_id"`
 	ProjectName     string     `json:"project_name,omitempty"`
 	Status          string     `json:"status" enum:"pending,completed,expired,canceled,confirm_pending,active,deferred,rejected,revoked" doc:"交接或指令状态"`
@@ -310,6 +310,8 @@ func (b *commsBuilder) buildRelayAuth(ctx context.Context, a store.RelayAuth) Co
 		dirKind = "role_handoff"
 	case store.RelayDirectiveStop:
 		dirKind = "stop"
+	case store.RelayDirectiveEnd:
+		dirKind = "end"
 	}
 	status := a.Status
 	if status == store.RelayAuthUsed {

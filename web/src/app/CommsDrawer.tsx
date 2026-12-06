@@ -32,7 +32,7 @@ export const relayStatusTone: Record<string, 'run' | 'wait' | 'neutral' | 'dange
 
 export function relayStatusLabel(r: Pick<CommsRelay, 'status' | 'directive_kind'>): string {
   const S = t.comms.relay.status
-  if (r.status === 'completed' && (r.directive_kind === 'stop' || r.directive_kind === 'role_handoff')) {
+  if (r.status === 'completed' && (r.directive_kind === 'stop' || r.directive_kind === 'end' || r.directive_kind === 'role_handoff')) {
     return S.done ?? S.completed
   }
   return S[r.status] ?? r.status

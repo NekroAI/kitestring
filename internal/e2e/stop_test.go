@@ -118,7 +118,7 @@ func TestStopSession(t *testing.T) {
 	if x := e.session("claude:st-pm"); x.OfflineAt == nil {
 		t.Fatal("写完交接应记为已下线")
 	}
-	if out := check("claude:st-pm"); !out.Retired || !strings.Contains(out.Hint, "用户已让你停下") {
+	if out := check("claude:st-pm"); !out.Retired || !strings.Contains(out.Hint, "你已被要求停下") {
 		t.Fatalf("下线后 ks wait 应直接返回：%+v", out)
 	}
 	if strings.Contains(ev("st-pm", "Stop", nil), "block") {

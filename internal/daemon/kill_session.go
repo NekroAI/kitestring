@@ -40,6 +40,15 @@ type killSessionHooks struct {
 const shellCloseGrace = time.Second
 
 func (d *Daemon) handleKillSession(req protocol.KillSession) {
+	if req.Managed {
+		// 纸鸢开的托管会话（R-656）：直接关掉托管进程，不核对终端实例、不叫醒会话
+		res := d.endManagedSession(req.SessionKey)
+		res.ReqID = req.ReqID
+		d.log.Info("结束托管会话", "session", req.SessionKey, "result", res.Result, "detail", res.Detail)
+		d.sendDirect(protocol.Envelope{Type: protocol.MsgKillResult, KillResult: &res})
+		d.resendOrphans()
+		return
+	}
 	if req.SessionKey != "" {
 		d.closeManagedSession(req.SessionKey)
 	}

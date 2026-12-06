@@ -61,6 +61,13 @@ func (c *deviceConn) supportsKillSession() bool {
 	return c.caps[protocol.CapKillSession]
 }
 
+// supportsManagedEnd 判断该连接上的 daemon 是否支持直接结束纸鸢开的托管会话（R-656）。
+func (c *deviceConn) supportsManagedEnd() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	return c.helloSeen && c.caps[protocol.CapManagedEnd]
+}
+
 // supportsAutoSession 判断该连接上的 daemon 是否支持工具检测、目录扫描与跨设备自动开新会话（R-627）。
 func (c *deviceConn) supportsAutoSession() bool {
 	c.helloMu.Lock()

@@ -102,20 +102,64 @@ func stopToast(x store.Session) string {
 	return "已记为下线，停下提醒在下次发消息时送达。"
 }
 
+// stopIssuer 是谁让会话停下（R-656）：零值为用户在工作台上点「停下」；主调度 / 主助理用 ks session stop 时记发起会话、身份和理由。
+type stopIssuer struct {
+	Session store.Session // 发起会话；Key 为空表示用户
+	Reason  string
+	// Inline：停下提醒随命令回执当场给出（会话结束自己时），记为已送达，本轮结束时不再拦下多跑一轮
+	Inline bool
+}
+
+func (is stopIssuer) byUser() bool { return is.Session.Key == "" }
+
+// who：提醒和团队消息里称呼发起人。
+func (is stopIssuer) who() string {
+	if is.byUser() {
+		return "用户"
+	}
+	return roles.Name(is.Session.Role) + "「" + brief(is.Session.DisplayName(), 30) + "」"
+}
+
 // stopSession 让会话停下：记下停下中、送停下提醒、身份不再下发给 daemon。tellTeam 为真时（单个停下）只告知另一位常驻成员一声。
 func (h *Hub) stopSession(ctx context.Context, x store.Session, tellTeam bool) error {
+	_, err := h.stopSessionBy(ctx, x, tellTeam, stopIssuer{})
+	return err
+}
+
+// stopSessionBy 同 stopSession，记下发起人（R-656）；返回送给会话的停下提醒正文（没有变化时为空）。
+func (h *Hub) stopSessionBy(ctx context.Context, x store.Session, tellTeam bool, is stopIssuer) (string, error) {
 	now := time.Now()
 	changed, err := h.store.SetStopped(ctx, x.Key, now)
 	if err != nil || !changed {
-		return err
+		return "", err
 	}
-	h.log.Info("用户让会话停下", "session", x.Key)
-	d, err := h.store.CreateDecision(ctx, store.Decision{
+	h.log.Info("会话被要求停下", "session", x.Key, "by", is.Session.Key, "reason", is.Reason)
+	ask := stopAsk(x.Role, x.ProjectName, len(liveAgents(x)))
+	if !is.byUser() {
+		ask = strings.Replace(ask, fmt.Sprintf("：暂时不再推进项目「%s」（可能是额度将尽或暂缓这个项目），", x.ProjectName), "，", 1)
+		lead := is.who() + "让你停下"
+		if is.Session.Key == x.Key {
+			lead = "你决定停下" // 结束自己
+		}
+		if is.Reason != "" {
+			lead += "（理由：" + is.Reason + "）"
+		}
+		ask = strings.Replace(ask, "用户让你停下", lead, 1)
+	}
+	dec := store.Decision{
 		Kind: store.KindRole, SessionKey: x.Key, ProjectID: x.ProjectID, Question: store.StopQuestion,
-		Answer: stopAsk(x.Role, x.ProjectName, len(liveAgents(x))),
-	})
+		Answer: ask,
+	}
+	if !is.byUser() {
+		// 主调度 / 主助理发出的停下提醒（R-656）：记下发起会话和身份，通讯页与会话时间线据此写来源
+		dec.AssignedBy, dec.FromRole = is.Session.Key, is.Session.Role
+	}
+	d, err := h.store.CreateDecision(ctx, dec)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if is.Inline {
+		_, _ = h.store.MarkDelivered(ctx, d.ID, x.Key, "inline", now)
 	}
 	// 既没在运行也没待命（本轮已结束、没挂 ks wait）：没有要停在稳妥点的这一轮，直接记为已下线；提醒在用户下次发消息时送达
 	offlineNow := false
@@ -127,14 +171,19 @@ func (h *Hub) stopSession(ctx context.Context, x store.Session, tellTeam bool) e
 	if offlineNow {
 		dirStatus = store.RelayAuthUsed
 	}
+	issuerKind, issuerRole, reason := "user", "user", "让会话停下"
+	if !is.byUser() {
+		issuerKind, issuerRole, reason = "pm", is.Session.Role, is.Reason
+	}
 	if _, aerr := h.store.CreateRelayAuth(ctx, store.RelayAuth{
 		Kind:          store.RelayDirectiveStop,
 		ProjectID:     x.ProjectID,
 		TargetSession: x.Key,
-		IssuerKind:    "user",
-		IssuerRole:    "user",
+		IssuerKind:    issuerKind,
+		IssuerSession: is.Session.Key,
+		IssuerRole:    issuerRole,
 		Fresh:         false,
-		Reason:        "让会话停下",
+		Reason:        reason,
 		DecisionID:    d.ID,
 		Status:        dirStatus,
 		ExpiresAt:     now.UTC().Add(24 * time.Hour),
@@ -151,8 +200,15 @@ func (h *Hub) stopSession(ctx context.Context, x store.Session, tellTeam bool) e
 		if x.Role == roles.PM {
 			to = h.liveRoleExcept(ctx, x.ProjectID, roles.Aide, x.Key)
 		}
+		if to != "" && to == is.Session.Key {
+			to = "" // 发起人自己，不用再告知
+		}
 		if to != "" {
-			text := fmt.Sprintf("用户让%s %s 停下，写完交接后下线。点名给这个会话的消息先排队，用户开新会话（%s）接任时转过去；这期间不要再向这个会话指派需求。", roles.Display(x.Role), sessionName(x), takeoverCmd(x.Role))
+			by := is.who() + "让"
+			if is.Session.Key == x.Key {
+				by = "" // 结束自己：「主调度 X 停下，……」
+			}
+			text := fmt.Sprintf(by+"%s %s 停下，写完交接后下线。点名给这个会话的消息先排队，用户开新会话（%s）接任时转过去；这期间不要再向这个会话指派需求。", roles.Display(x.Role), sessionName(x), takeoverCmd(x.Role))
 			// 记下说的是哪个会话、哪个身份：送达时身份已由别的会话接任的，注明「已由 X 接任」（R-319）
 			d, err := h.store.CreateDecision(ctx, store.Decision{Kind: store.KindTell, SessionKey: to, ProjectID: x.ProjectID, Question: quietTellQ, Answer: text, FYI: true,
 				AboutKey: x.Key, AboutRole: x.Role})
@@ -166,7 +222,7 @@ func (h *Hub) stopSession(ctx context.Context, x store.Session, tellTeam bool) e
 	if offlineNow {
 		h.announceStopped(ctx, x)
 	}
-	return nil
+	return ask, nil
 }
 
 // stopAsk：送给会话的停下提醒（第一句是不含工具名的事实，1.3 节）。
@@ -213,15 +269,15 @@ func stopDoneHint(role string, handed bool) string {
 		role = ""
 	}
 	if role == "" {
-		return "[Kitestring] 用户已让你停下，不要再挂 ks wait：用一两句话说明做到哪，然后结束本轮。\n"
+		return "[Kitestring] 你已被要求停下，不要再挂 ks wait：用一两句话说明做到哪，然后结束本轮。\n"
 	}
 	if !roles.Unique(role) {
-		return "[Kitestring] 用户已让你停下，不要再挂 ks wait：把手上进行中的需求在留言写清进展并改为受阻（原因写「会话已停下，等待主调度重新指派」），再用一两句话说明后结束本轮；名下未完成的需求由主调度重新指派。\n"
+		return "[Kitestring] 你已被要求停下，不要再挂 ks wait：把手上进行中的需求在留言写清进展并改为受阻（原因写「会话已停下，等待主调度重新指派」），再用一两句话说明后结束本轮；名下未完成的需求由主调度重新指派。\n"
 	}
 	if handed {
-		return "[Kitestring] 用户已让你停下，交接已写好，不要再挂 ks wait：用一两句话说明后结束本轮。用户回来后会运行 " + takeoverCmd(role) + " 开新会话接任。\n"
+		return "[Kitestring] 你已被要求停下，交接已写好，不要再挂 ks wait：用一两句话说明后结束本轮。用户回来后会运行 " + takeoverCmd(role) + " 开新会话接任。\n"
 	}
-	return "[Kitestring] 用户已让你停下，还没写交接：先把进行中的需求改为受阻（原因写「会话已停下，等新会话接着做」），用 handoff_write 写交接，再用一两句话说明后结束本轮；不要再挂 ks wait。用户回来后会运行 " + takeoverCmd(role) + " 开新会话接任。\n"
+	return "[Kitestring] 你已被要求停下，还没写交接：先把进行中的需求改为受阻（原因写「会话已停下，等新会话接着做」），用 handoff_write 写交接，再用一两句话说明后结束本轮；不要再挂 ks wait。用户回来后会运行 " + takeoverCmd(role) + " 开新会话接任。\n"
 }
 
 // stoppedPasses：停下中的会话，点名给它的哪些消息照常下发（D-1381）：停下提醒、它自己提的决策的答复、用户直接发给它的话。

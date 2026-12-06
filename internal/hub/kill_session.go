@@ -302,17 +302,22 @@ func (h *Hub) startGracefulKill(ctx context.Context, x store.Session, closeTermi
 // 进程已退出时立即把会话标为已结束（常驻身份同时记为已下线）。
 func (h *Hub) executeKillSession(ctx context.Context, x store.Session, force, closeTerminal, killBgTasks bool) (protocol.KillResult, error) {
 	targets := sessionKillTargets(x)
-	if len(targets) == 0 {
-		return protocol.KillResult{}, huma.Error409Conflict("该会话不支持远程结束")
-	}
 	h.mu.Lock()
 	c := h.conns[x.DeviceID]
 	h.mu.Unlock()
+	// 纸鸢开的托管会话（R-656）：后台服务支持时直接关托管进程，不核对终端实例
+	managed := isManagedSession(x) && c != nil && c.supportsManagedEnd()
+	if len(targets) == 0 && !managed {
+		return protocol.KillResult{}, huma.Error409Conflict("该会话不支持远程结束")
+	}
 	if c == nil {
 		return protocol.KillResult{}, huma.Error409Conflict("设备离线，无法远程结束")
 	}
 	if !c.supportsKillSession() {
 		return protocol.KillResult{}, huma.Error409Conflict("后台服务版本过旧，更新后可使用")
+	}
+	if managed {
+		targets = nil
 	}
 	reqID := protocol.NewID()
 	ch := make(chan protocol.KillResult, 1)
@@ -329,6 +334,7 @@ func (h *Hub) executeKillSession(ctx context.Context, x store.Session, force, cl
 			Force:         force,
 			CloseTerminal: closeTerminal,
 			KillBgTasks:   killBgTasks,
+			Managed:       managed,
 		},
 	})
 	var res protocol.KillResult

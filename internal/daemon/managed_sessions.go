@@ -625,6 +625,51 @@ func (d *Daemon) closeManagedSession(sessionKey string) {
 	}
 }
 
+// endManagedSession 直接结束纸鸢开的托管会话（R-656，主调度 / 主助理 ks session stop 或收尾后自动结束）：
+//  1. 先关掉托管进程（agy acp 进程 / codex exec 进程），这样会话不会再开始新的一轮、不再调用模型；
+//  2. 再放开这个会话挂着的 ks wait（返回 replaced），残留的 ks wait 进程随之退出；
+//  3. 记为 ended，后台服务重启后不再接回。
+//
+// 本机没有这个托管会话（已退出 / 已被关掉）时返回 gone，Hub 照常记为已结束。
+func (d *Daemon) endManagedSession(key string) protocol.KillResult {
+	if key == "" {
+		return protocol.KillResult{Result: protocol.StopRefused, Detail: "缺少会话"}
+	}
+	d.mu.Lock()
+	mp := d.managed[key]
+	d.mu.Unlock()
+	res := protocol.KillResult{Result: protocol.StopGone, Detail: "托管进程已不在"}
+	if mp != nil {
+		mp.mu.Lock()
+		tool, acp, pid, start := mp.tool, mp.acp, mp.codexPID, mp.codexStart
+		mp.mu.Unlock()
+		switch {
+		case tool == protocol.ToolAgy && acp != nil && acp.Alive():
+			res = protocol.KillResult{Result: protocol.StopExited}
+		case tool == protocol.ToolCodex && d.isCodexAlive(pid, start):
+			_ = killProc(pid, false)
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) && d.isCodexAlive(pid, start) {
+				time.Sleep(100 * time.Millisecond)
+			}
+			res = protocol.KillResult{Result: protocol.StopExited}
+			if d.isCodexAlive(pid, start) {
+				_ = killProc(pid, true)
+				res = protocol.KillResult{Result: protocol.StopKilled}
+			}
+		}
+	}
+	// closeManagedSession 关 agy acp（先正常停止，2 秒后强制），停 Codex 尾读，落盘 ended
+	d.closeManagedSession(key)
+	d.mu.Lock()
+	delete(d.waiting, key)
+	delete(d.waitCtx, key)
+	delete(d.parkedWait, key)
+	d.toolCond.Broadcast()
+	d.mu.Unlock()
+	return res
+}
+
 // shutdownManagedSessions 在 daemon 收到 SIGTERM 优雅退出时执行（D-11072 #6 / R-639）：
 // 1. 给正在运行的 agy acp 短回合最多 15 秒自然收尾；
 // 2. 仍未结束的发 session/cancel（最多等 2 秒刷盘），落盘 state = interrupted_by_restart；

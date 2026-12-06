@@ -1251,6 +1251,7 @@ export const zh = {
         relay: '历史交接',
         role_handoff: '交接指令',
         stop: '停下指令',
+        end: '结束会话',
       } as Record<string, string>,
       seq: (n: number) => `交接 #${n}`,
       status: {
@@ -3670,6 +3671,9 @@ export const zh = {
     handoff: '写了交接',
     takeover: (from: string) => (from ? `接任了「${from}」` : '接任了上一个会话'),
     compact: '压缩了上下文',
+    // 会话时间线：谁让会话停下 / 结束了会话（R-656）
+    stopBy: (who: string, via: string) => (via === 'end' ? `${who}结束了会话` : `${who}发出了停下提醒`),
+    stopReason: (r: string) => `理由：${r}`,
     ask: '提问',
     plan: '等待确认计划',
     // 收到的消息

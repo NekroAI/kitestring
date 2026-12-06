@@ -37,6 +37,8 @@ const (
 	RelayDirectiveRelay   = "relay"
 	RelayDirectiveHandoff = "handoff"
 	RelayDirectiveStop    = "stop"
+	// RelayDirectiveEnd：主调度 / 主助理直接结束了纸鸢开的托管会话（R-656），记下就是已完成。
+	RelayDirectiveEnd = "end"
 
 	RelayTimeoutPMNotified = "pm_notified"
 	RelayTimeoutUserInbox  = "user_inbox"
@@ -92,7 +94,7 @@ type RelayHandoff struct {
 type RelayAuth struct {
 	ID                string     `json:"id"`
 	Code              string     `json:"code"`
-	Kind              string     `json:"kind,omitempty" enum:"relay,handoff,stop"`
+	Kind              string     `json:"kind,omitempty" enum:"relay,handoff,stop,end"`
 	ProjectID         string     `json:"project_id"`
 	TargetSession     string     `json:"target_session"`
 	IssuerKind        string     `json:"issuer_kind" enum:"pm,user"`

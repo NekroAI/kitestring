@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowRightLeft, BellRing, ChevronRight, Copy, FileText, Globe, GitBranch, HelpCircle, Hourglass, Layers, ListChecks, MessageSquare, SquareTerminal } from 'lucide-react'
+import { ArrowRightLeft, BellRing, ChevronRight, Copy, FileText, Globe, GitBranch, HelpCircle, Hourglass, Layers, ListChecks, MessageSquare, Power, SquareTerminal } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Schemas } from '../api/client'
 import { t } from '../i18n'
@@ -179,6 +179,14 @@ export function ItemNode({ x, models, now }: { x: TurnItem; models?: Record<stri
           <Muted>{t.turns.compact}</Muted>
         </Node>
       )
+    case 'stop_by': {
+      const by = x.peer_role === 'user' ? t.turns.user : `${t.role[x.peer_role ?? ''] ?? ''}${x.peer ? `「${x.peer}」` : ''}` || t.turns.kite
+      return (
+        <Node icon={<Power className="size-3.5 text-wait" />} at={x.at} sub={x.text ? t.turns.stopReason(x.text) : undefined}>
+          <span>{t.turns.stopBy(by, x.via ?? '')}</span>
+        </Node>
+      )
+    }
     case 'ask':
       return (
         <Node icon={<HelpCircle className="size-3.5 text-reply" />} at={x.at} quote={q}>
@@ -341,6 +349,8 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
   const other = inbox.filter((i) => !i.web)
   const items = x.items ?? []
   const after = x.after ?? []
+  // 「子任务」只在有子任务活动时写；被让停下 / 被结束的记录（R-656）不是子任务做的
+  const afterSub = x.after_tools.n > 0 || after.some((it) => it.kind !== 'stop_by')
   const running = last && !x.end && busy
   const empty = !x.source && !inbox.length && !items.length && !after.length && !x.tools.n && !x.after_tools.n && !x.reply
   // 自动唤醒（R-287）：只有待命期间纸鸢送达的写「纸鸢送达」；后台任务通知、子任务回报等显示得轻
@@ -417,8 +427,7 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
         <div className="mt-2.5 rounded-xl bg-sunken/50 px-3 py-1.5">
           <div className="text-[11.5px] text-fg-3">
             {t.turns.between}
-            {t.common.sep}
-            {t.turns.betweenSub}
+            {afterSub && t.common.sep + t.turns.betweenSub}
           </div>
           <Rail>
             {after.map((it) => (

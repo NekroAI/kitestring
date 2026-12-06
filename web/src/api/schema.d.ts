@@ -1068,6 +1068,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/sessions/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 主调度 / 主助理结束本项目的会话（R-656）：托管会话待命或空闲时直接结束，运行中默认先送停下提醒；终端会话送停下提醒 */
+        post: operations["agent-stop-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/sessions/{key}/link": {
         parameters: {
             query?: never;
@@ -5107,6 +5124,31 @@ export interface components {
             /** @enum {string} */
             status: "active" | "pending" | "expired" | "revoked";
         };
+        AgentStopInBody: {
+            /** @description 确认结束纸鸢无法重新开启的会话（如 Claude Code 会话） */
+            confirm?: boolean;
+            /** @description 托管会话正在运行时立即中止（默认先送停下提醒，停在稳妥的点后结束）；对终端会话不起作用 */
+            force?: boolean;
+            /** @description 理由（200 字以内），记进会话时间线和指令记录 */
+            reason?: string;
+            /** @description 调用方会话键（必须是本项目的主调度或主助理） */
+            session_key: string;
+            /** @description 要结束的会话：会话名或会话键（tool:id） */
+            target: string;
+        };
+        AgentStopOutBody: {
+            /** @description 指令记录编号（RA-x） */
+            code?: string;
+            message: string;
+            /** @description 结束自己时当场给出的停下提醒正文 */
+            notice?: string;
+            /**
+             * @description ended 已结束；stopping 已发出停下提醒，停在稳妥的点后下线或结束；offline 已记为下线
+             * @enum {string}
+             */
+            result: "ended" | "stopping" | "offline";
+            session_key: string;
+        };
         AgyQuota: {
             /**
              * Format: date-time
@@ -6545,10 +6587,10 @@ export interface components {
              */
             deferred_at?: string;
             /**
-             * @description 记录类别：handoff 交接单 / relay 历史指令 / role_handoff 交接指令 / stop 停下指令
+             * @description 记录类别：handoff 交接单 / relay 历史指令 / role_handoff 交接指令 / stop 停下指令 / end 主调度或主助理直接结束会话（R-656）
              * @enum {string}
              */
-            directive_kind?: "handoff" | "relay" | "role_handoff" | "stop";
+            directive_kind?: "handoff" | "relay" | "role_handoff" | "stop" | "end";
             /** @description 做到一半的事 */
             doing?: string;
             /** Format: date-time */
@@ -15117,6 +15159,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StartSessionResp"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-stop-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentStopInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentStopOutBody"];
                 };
             };
             /** @description Error */

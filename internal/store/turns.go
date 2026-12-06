@@ -182,6 +182,7 @@ const (
 	ActBrief    = "brief"    // 更新简报
 	ActHandoff  = "handoff"  // 写交接
 	ActTakeover = "takeover" // 接任
+	ActStopBy   = "stop_by"  // 被让停下或被结束（R-656）：via = stop 发出停下提醒 / end 直接结束；peer 为发起会话（你发起时 peer_role = user），text 为理由
 	ActInbox    = "inbox"    // 收到的消息（团队消息、你的答复、留言、交给它的需求……）
 )
 
@@ -308,8 +309,11 @@ func (s *Store) SessionActs(ctx context.Context, key string) ([]Act, error) {
 			if a.Text == "" {
 				a.Text = d.Question
 			}
-			if d.Kind == KindTell {
+			if d.Kind == KindTell || d.Kind == KindRole && d.AssignedBy != "" { // 主调度 / 主助理发出的停下提醒（R-656）也写来源
 				a.Peer, a.PeerRole = peer(d.AssignedBy)
+				if d.FromRole != "" && d.Kind == KindRole {
+					a.PeerRole = d.FromRole
+				}
 				if a.PeerRole == "" {
 					a.PeerRole = d.FromRole
 				}
@@ -359,6 +363,42 @@ func (s *Store) SessionActs(ctx context.Context, key string) ([]Act, error) {
 		out = append(out, Act{ID: "brief:" + id, Kind: ActBrief, At: parseTS(at), Text: head})
 	}
 	rows.Close()
+	// 停下提醒与直接结束（R-291 / R-656）：谁、何时、理由
+	rows, err = s.db.QueryContext(ctx, `SELECT id, kind, issuer_kind, COALESCE(issuer_session, ''), COALESCE(issuer_role, ''), COALESCE(reason, ''), created_at
+		FROM relay_auths WHERE target_session = ? AND kind IN (?, ?)`, key, RelayDirectiveStop, RelayDirectiveEnd)
+	if err != nil {
+		return nil, err
+	}
+	type dirRow struct{ id, kind, issuerKind, issuer, role, reason, at string }
+	var dirs []dirRow
+	for rows.Next() {
+		var r dirRow
+		if err := rows.Scan(&r.id, &r.kind, &r.issuerKind, &r.issuer, &r.role, &r.reason, &r.at); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		dirs = append(dirs, r)
+	}
+	rows.Close()
+	for _, r := range dirs {
+		a := Act{ID: "directive:" + r.id, Kind: ActStopBy, At: parseTS(r.at), Via: r.kind, PeerRole: "user"}
+		if r.issuerKind != "user" && r.issuer != "" {
+			// 发起会话：名字优先（和会话卡一致），没有名字再用标题 / 最近一条消息
+			var name string
+			_ = s.db.QueryRowContext(ctx, `SELECT name FROM sessions WHERE key = ?`, r.issuer).Scan(&name)
+			a.Peer, a.PeerRole = peer(r.issuer)
+			if name != "" {
+				a.Peer = name
+			}
+			if r.role != "" {
+				a.PeerRole = r.role
+			}
+		}
+		if r.reason != "让会话停下" { // 工作台「停下」按钮的固定说明，不是理由
+			a.Text = r.reason
+		}
+		out = append(out, a)
+	}
 	// 交接
 	hs, err := s.HandoffsOf(ctx, key)
 	if err != nil {

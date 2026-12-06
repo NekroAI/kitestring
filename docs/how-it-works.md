@@ -88,7 +88,7 @@ The boundary follows each provider's own policy. What holds for all of them: Kit
 
 - Uses officially documented CLI automation (`codex exec`; documented support, not explicitly stated in provider terms).
 - **Off by default** per device in **Settings → Devices**. While off, Kitestring only observes local session files and hooks without consuming quota.
-- When you enable it on a device, Kitestring can start new sessions on that device under your own subscription. Guests, shares, and discussions can never trigger session creation.
+- When you enable it on a device, Kitestring can start new sessions on that device under your own subscription. Guests, shares, and discussions can never trigger session creation. The project PM and aide can end sessions in their own project with `ks session stop` (MCP `session_stop`): sessions Kitestring started are ended directly by the daemon when idle or on standby, without waking them; running ones get a stop notice first, or are aborted immediately with `--force`; terminal sessions only get the stop notice, same as **Stop** on the dashboard; sessions Kitestring cannot start again (such as Claude Code) require `--confirm`. Who ended which session, when, and why is recorded on the session timeline and in the directive records on the Comms page.
 
 ### Antigravity
 

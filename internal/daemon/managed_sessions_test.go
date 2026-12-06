@@ -534,3 +534,62 @@ func TestPickAutoAllowOption(t *testing.T) {
 		t.Fatalf("want fallback allow, got %q", got)
 	}
 }
+
+// R-656：直接结束托管会话——待命的会话不再收到任何 prompt，运行中的立即中止；记为 ended，重启后不接回。
+func TestManagedAgy_EndSessionNoNewTurn(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	logIdle := filepath.Join(ws, "idle.log")
+	logBusy := filepath.Join(ws, "busy.log")
+	d := makeTestDaemon(t, home)
+	d.SetACPStarter(func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+		if opts.Mode == "auto" {
+			return testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-busy", "KS_TEST_DAEMON_ACP_BLOCK=1", "KS_TEST_DAEMON_ACP_LOG="+logBusy)(ctx, opts)
+		}
+		return testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-idle", "KS_TEST_DAEMON_ACP_LOG="+logIdle)(ctx, opts)
+	})
+	if r := d.handleStartSession(protocol.StartSessionReq{ReqID: "r1", Tool: protocol.ToolAgy, Role: "dev", Cwd: ws, Mode: "plan", Prompt: "done"}); !r.OK {
+		t.Fatalf("start idle: %+v", r)
+	}
+	if r := d.handleStartSession(protocol.StartSessionReq{ReqID: "r2", Tool: protocol.ToolAgy, Role: "dev", Cwd: ws, Mode: "auto", Prompt: "work"}); !r.OK {
+		t.Fatalf("start busy: %+v", r)
+	}
+	time.Sleep(350 * time.Millisecond)
+	// 待命：模拟挂着 ks wait
+	d.mu.Lock()
+	if d.waiting == nil {
+		d.waiting = map[string]int64{}
+	}
+	d.waiting["agy:conv-idle"] = 99
+	idle := d.managed["agy:conv-idle"]
+	d.mu.Unlock()
+	if res := d.endManagedSession("agy:conv-idle"); res.Result != protocol.StopExited {
+		t.Fatalf("待命的托管会话应结束：%+v", res)
+	}
+	if idle.acp.Alive() || d.hasActiveManaged("agy:conv-idle") || d.isSessionParked("agy:conv-idle") {
+		t.Fatal("结束后托管进程应已关闭、待命已放开")
+	}
+	if res := d.endManagedSession("agy:conv-busy"); res.Result != protocol.StopExited {
+		t.Fatalf("运行中的托管会话应立即中止：%+v", res)
+	}
+	if res := d.endManagedSession("agy:conv-busy"); res.Result != protocol.StopGone {
+		t.Fatalf("再结束一次应返回已不在：%+v", res)
+	}
+	time.Sleep(200 * time.Millisecond)
+	for _, f := range []string{logIdle, logBusy} {
+		b, _ := os.ReadFile(f)
+		if n := strings.Count(string(b), "prompt:"); n != 1 {
+			t.Fatalf("结束后不应再有新的一轮（%s）：\n%s", f, b)
+		}
+	}
+	d.shutdownManagedSessions()
+	_ = d.q.close()
+	// 重启后不接回
+	d2 := makeTestDaemon(t, home)
+	d2.SetACPStarter(func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+		t.Errorf("已结束的托管会话不应被接回：%+v", opts.ResumeSessionID)
+		return nil, context.Canceled
+	})
+	d2.recoverManagedSessions(context.Background())
+	_ = d2.q.close()
+}

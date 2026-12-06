@@ -61,6 +61,7 @@ var KitestringMCPTools = []string{
 	"secret_request",
 	"session_link_req",
 	"session_start",
+	"session_stop",
 	"stage_submit",
 	"team",
 	"team_broadcast",

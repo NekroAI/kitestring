@@ -90,6 +90,13 @@ type sessionStartIn struct {
 	TimeoutSec  int    `json:"timeout_sec,omitempty" jsonschema:"等待上线时的超时秒数（搭配 wait，默认 60，最大 180）"`
 }
 
+type sessionStopIn struct {
+	Target  string `json:"target" jsonschema:"要结束的会话：会话名或会话键（tool:id），team_sessions 里看"`
+	Reason  string `json:"reason,omitempty" jsonschema:"理由（200 字以内），记进会话时间线和指令记录"`
+	Force   bool   `json:"force,omitempty" jsonschema:"纸鸢开的会话正在运行时立即中止（默认先送停下提醒，停在稳妥的点后结束）；对终端会话不起作用"`
+	Confirm bool   `json:"confirm,omitempty" jsonschema:"确认结束纸鸢无法重新开启的会话（如 Claude Code 会话，或该设备没开这种工具的自动开会话）"`
+}
+
 type briefIn struct {
 	Headline string   `json:"headline,omitempty" jsonschema:"一句话结论（≤40 字，工作台常驻条独显）"`
 	Look     []string `json:"look,omitempty" jsonschema:"要用户先看的条目（≤3 条，带编号）"`
@@ -573,6 +580,35 @@ func (t *tools) registerTeam(s *mcp.Server) {
 				}
 			}
 			return text(b.String()), nil, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "session_stop", Description: "主调度 / 主助理结束本项目的会话（R-656，命令行 ks session stop）：纸鸢开的会话待命或空闲时直接结束，不唤醒、不花额度；运行中默认先送停下提醒，停在稳妥的点后结束，force = true 立即中止；终端里开的会话只送停下提醒（同工作台「停下」）。结束后纸鸢无法重新开启的会话（如 Claude Code）要 confirm = true。能结束自己，之后结束本轮时不再要求挂 ks wait。做完活在待命的会话用它结束，不要发消息唤醒它让它自己结束。"},
+		func(ctx context.Context, req *mcp.CallToolRequest, in sessionStopIn) (*mcp.CallToolResult, any, error) {
+			key := t.sessionKey(ctx, req)
+			if key == "" {
+				return nil, nil, fmt.Errorf("无法识别当前会话")
+			}
+			body := map[string]any{"session_key": key, "target": in.Target, "reason": in.Reason}
+			if in.Force {
+				body["force"] = true
+			}
+			if in.Confirm {
+				body["confirm"] = true
+			}
+			dropEmpty(body)
+			var out struct {
+				Message string `json:"message"`
+				Notice  string `json:"notice"`
+			}
+			cctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+			defer cancel()
+			if err := t.c.Do(cctx, "POST", "/agent/sessions/stop", body, &out); err != nil {
+				return nil, nil, err
+			}
+			msg := out.Message
+			if out.Notice != "" {
+				msg += "\n\n" + out.Notice
+			}
+			return text(msg), nil, nil
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "need_devs", Description: "（旧名，请改用 dev_recommend）PM 用：推荐用户开 Dev 会话，等同 dev_recommend：以限时请求出现在用户的审批里，批准后才推送接入语，超时视为拒绝。count = 0 撤回在等批准的推荐。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in needIn) (*mcp.CallToolResult, any, error) {
