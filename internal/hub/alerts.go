@@ -119,6 +119,10 @@ func (h *Hub) syncStorageAlert(ok bool, reason, hint string, macAuth bool, waite
 		summary = alertStorageAuthSummary
 		pushTitle = alertStorageAuthTitle
 		pushBody = alertStorageAuthPush
+		detail = strings.NewReplacer(
+			"无法读取附件目录 ", "无法访问附件目录 ",
+			" 无法写入", " 无法访问",
+		).Replace(detail)
 		if detail == "" {
 			detail = alertStorageAuthPush
 		}
@@ -376,14 +380,13 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 				continue
 			}
 			alert, _, upChanged, err := h.store.UpsertActiveAlert(ctx, store.StallAlert{
-				Kind:       store.AlertNoPM,
-				DedupKey:   noPMKey,
-				ProjectID:  pid,
-				Title:      alertNoPMTitle(codes),
-				Summary:    alertNoPMSummary,
-				Detail:     alertNoPMDetail(pname, codes),
-				ActionHint: alertNoPMSummary,
-				ReqCodes:   codes,
+				Kind:      store.AlertNoPM,
+				DedupKey:  noPMKey,
+				ProjectID: pid,
+				Title:     alertNoPMTitle(codes),
+				Summary:   alertNoPMSummary,
+				Detail:    alertNoPMDetail(pname, codes),
+				ReqCodes:  codes,
 			}, now)
 			if err != nil {
 				h.log.Warn("写入无主调度告警失败", "err", err, "project", pid)
@@ -436,14 +439,13 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 			continue
 		}
 		alert, _, upChanged, err := h.store.UpsertActiveAlert(ctx, store.StallAlert{
-			Kind:       store.AlertIdlePM,
-			DedupKey:   idlePMKey,
-			ProjectID:  pid,
-			Title:      alertIdlePMTitle(codes),
-			Summary:    alertIdlePMSummary,
-			Detail:     alertIdlePMDetail(pname, codes),
-			ActionHint: alertIdlePMSummary,
-			ReqCodes:   codes,
+			Kind:      store.AlertIdlePM,
+			DedupKey:  idlePMKey,
+			ProjectID: pid,
+			Title:     alertIdlePMTitle(codes),
+			Summary:   alertIdlePMSummary,
+			Detail:    alertIdlePMDetail(pname, codes),
+			ReqCodes:  codes,
 		}, now)
 		if err != nil {
 			h.log.Warn("写入主调度闲置未指派告警失败", "err", err, "project", pid)

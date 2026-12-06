@@ -372,9 +372,9 @@ func copyTexts() map[string]string {
 // ---------- 推进受阻告警与推送（R-642） ----------
 
 const (
-	alertStorageAuthTitle   = "附件目录无法读取"
-	alertStorageAuthSummary = "纸鸢无法读取附件目录，请在 Mac 上允许访问，恢复后自动消除。"
-	alertStorageAuthPush    = "纸鸢无法读取附件目录，请在 Mac 上允许访问。"
+	alertStorageAuthTitle   = "无法访问附件目录"
+	alertStorageAuthSummary = "纸鸢无法访问附件目录，请在 Mac 上允许访问，恢复后自动消除。"
+	alertStorageAuthPush    = "纸鸢无法访问附件目录，请在 Mac 上允许访问。"
 	alertStorageDownTitle   = "附件目录不可用"
 	alertStorageDownSummary = "纸鸢无法访问附件目录，检查外置硬盘或目录权限后会自动恢复。"
 
@@ -404,11 +404,7 @@ func alertNoPMTitle(codes []string) string {
 }
 
 func alertNoPMDetail(project string, codes []string) string {
-	who := "当前项目"
-	if strings.TrimSpace(project) != "" {
-		who = "项目「" + project + "」"
-	}
-	return fmt.Sprintf("%s有 %d 条待开始或无会话处理的进行中需求，当前没有在线主调度。开启主调度后会继续推进，也可以直接打开下方需求指派给在线会话。", who, len(codes))
+	return "开启主调度后会继续推进，也可以把下面的需求直接指派给在线会话。"
 }
 
 func alertIdlePMTitle(codes []string) string {

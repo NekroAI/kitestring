@@ -162,8 +162,13 @@ func TestStorageAlertNotifyRecoverAndWakeWaiters(t *testing.T) {
 	if alerts[0].Kind != store.AlertStorage {
 		t.Fatalf("告警类型应为 storage，得到 %q", alerts[0].Kind)
 	}
-	if runtime.GOOS == "darwin" && !strings.Contains(alerts[0].Summary, "Mac") {
-		t.Fatalf("macOS 文案应写明去 Mac 上允许访问：%q", alerts[0].Summary)
+	if runtime.GOOS == "darwin" {
+		if !strings.Contains(alerts[0].Title, "无法访问") || strings.Contains(alerts[0].Detail, "无法写入") || strings.Contains(alerts[0].Detail, "无法读取") {
+			t.Fatalf("附件目录标题与详情应统一为无法访问：title=%q detail=%q", alerts[0].Title, alerts[0].Detail)
+		}
+		if !strings.Contains(alerts[0].Summary, "Mac") {
+			t.Fatalf("macOS 文案应写明去 Mac 上允许访问：%q", alerts[0].Summary)
+		}
 	}
 	waitPushCount(t, pushes, 1)
 
@@ -287,6 +292,12 @@ func TestNoPMAlertDraftIgnoredRoleSwitchAndRecovery(t *testing.T) {
 	}
 	if !strings.Contains(alerts[0].Title, "主调度不在线") || !strings.Contains(alerts[0].Title, r1.Code) || !strings.Contains(alerts[0].Title, r2.Code) {
 		t.Fatalf("标题应写清主调度不在线及等待需求：%q", alerts[0].Title)
+	}
+	if alerts[0].ActionHint != "" {
+		t.Fatalf("无主调度告警不应再输出重复的处理步骤框：%q", alerts[0].ActionHint)
+	}
+	if alerts[0].Detail != "开启主调度后会继续推进，也可以把下面的需求直接指派给在线会话。" {
+		t.Fatalf("无主调度告警正文不符：%q", alerts[0].Detail)
 	}
 	waitPushCount(t, pushes, 1)
 
