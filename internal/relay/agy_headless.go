@@ -101,7 +101,7 @@ func RunAgyCommand(ctx context.Context, bin string, args ...string) ([]byte, err
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, args...)
-	cmd.Env = agyChildEnv(os.Environ())
+	cmd.Env = withToolDirInPath(agyChildEnv(os.Environ()), bin)
 	stderr := &limitedBuffer{max: 2048}
 	cmd.Stderr = stderr
 	out, err := cmd.Output()
@@ -251,7 +251,7 @@ func (d *AgyDriver) startDetachedAgy(ctx context.Context, bin string, args []str
 			cmd.Dir = cwd
 		}
 	}
-	cmd.Env = agyChildEnv(os.Environ())
+	cmd.Env = withToolDirInPath(agyChildEnv(os.Environ()), bin)
 	cmd.Stdin = nil
 	cmd.Stdout = f
 	cmd.Stderr = f

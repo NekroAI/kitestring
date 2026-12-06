@@ -27,7 +27,7 @@ func (r *ToolProbeRunner) lookPath(file string) (string, error) {
 	if r != nil && r.LookPath != nil {
 		return r.LookPath(file)
 	}
-	return exec.LookPath(file)
+	return FindTool(file)
 }
 
 func (r *ToolProbeRunner) run(ctx context.Context, bin string, args ...string) ([]byte, string, error) {
@@ -37,7 +37,7 @@ func (r *ToolProbeRunner) run(ctx context.Context, bin string, args ...string) (
 	cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, bin, args...)
-	cmd.Env = agyChildEnv(os.Environ())
+	cmd.Env = withToolDirInPath(agyChildEnv(os.Environ()), bin)
 	stderr := &limitedBuffer{max: 2048}
 	cmd.Stderr = stderr
 	out, err := cmd.Output()

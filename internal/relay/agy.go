@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -416,28 +414,8 @@ func (d *AgyDriver) resolveAgyBin() (string, error) {
 	if custom := strings.TrimSpace(d.AgyBin); custom != "" {
 		return custom, nil
 	}
-	if p, err := exec.LookPath("agy"); err == nil && p != "" {
+	if p, err := FindTool("agy"); err == nil && p != "" {
 		return p, nil
-	}
-	home, _ := os.UserHomeDir()
-	var cands []string
-	if runtime.GOOS == "windows" {
-		if home != "" {
-			cands = append(cands,
-				filepath.Join(home, ".local", "bin", "agy.exe"),
-				filepath.Join(home, "AppData", "Local", "Programs", "agy", "agy.exe"),
-			)
-		}
-	} else {
-		if home != "" {
-			cands = append(cands, filepath.Join(home, ".local", "bin", "agy"))
-		}
-		cands = append(cands, "/opt/homebrew/bin/agy", "/usr/local/bin/agy")
-	}
-	for _, c := range cands {
-		if st, err := os.Stat(c); err == nil && !st.IsDir() {
-			return c, nil
-		}
 	}
 	return "", fmt.Errorf("未找到 agy 命令（已检查 PATH 与常见安装目录）")
 }
@@ -584,6 +562,7 @@ func (d *AgyDriver) Wake(ctx context.Context, req WakeRequest) (WakeResult, erro
 
 	runCtx, cancel := context.WithTimeout(context.Background(), defaultAgyWakeMaxRun)
 	cmd := exec.CommandContext(runCtx, bin, args...)
+	cmd.Env = withToolDirInPath(os.Environ(), bin)
 	if cwd != "" {
 		if st, serr := os.Stat(cwd); serr == nil && st.IsDir() {
 			cmd.Dir = cwd

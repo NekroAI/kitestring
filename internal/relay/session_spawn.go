@@ -123,7 +123,7 @@ func buildCodexExecArgs(prompt, cwd, model string, readOnly bool) []string {
 }
 
 func startCodexSession(ctx context.Context, opts StartSessionOpts, prompt string) (StartSessionOut, error) {
-	bin, err := exec.LookPath("codex")
+	bin, err := FindTool("codex")
 	if err != nil {
 		return StartSessionOut{}, fmt.Errorf("未找到 codex 命令：%w", err)
 	}
@@ -156,7 +156,7 @@ func startCodexSession(ctx context.Context, opts StartSessionOpts, prompt string
 			cmd.Dir = cwd
 		}
 	}
-	cmd.Env = codexChildEnv(os.Environ())
+	cmd.Env = withToolDirInPath(codexChildEnv(os.Environ()), bin)
 	cmd.Stdin = nil
 	cmd.Stdout = f
 	cmd.Stderr = f
