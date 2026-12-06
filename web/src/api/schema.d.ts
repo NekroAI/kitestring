@@ -3571,6 +3571,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{key}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 干净中止纸鸢开启会话的当前轮次并保留会话本身（R-639） */
+        post: operations["cancel-session-turn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{key}/done": {
         parameters: {
             query?: never;
@@ -6953,6 +6970,8 @@ export interface components {
             /** Format: date-time */
             overridden_at?: string;
             overturns?: boolean;
+            /** @description 纸鸢开启的 agy 会话越界操作授权请求元数据（R-639） */
+            perm_meta?: components["schemas"]["ToolPermMeta"];
             plan_code?: string;
             plan_id?: string;
             /** @description 多点决策的逐点附言（R-433）：与 points 索引对应，空串表示该点无附言 */
@@ -6982,7 +7001,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope" | "session_start";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope" | "session_start" | "tool_permission";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -7089,6 +7108,8 @@ export interface components {
             /** Format: date-time */
             overridden_at?: string;
             overturns?: boolean;
+            /** @description 纸鸢开启的 agy 会话越界操作授权请求元数据（R-639） */
+            perm_meta?: components["schemas"]["ToolPermMeta"];
             plan_code?: string;
             plan_id?: string;
             /** @description 多点决策的逐点附言（R-433）：与 points 索引对应，空串表示该点无附言 */
@@ -7118,7 +7139,7 @@ export interface components {
             /** @description 改状态申请（R-188）：申请时需求的状态；改项目工作方式申请（R-493）：申请时的全文 */
             request_from?: string;
             /** @enum {string} */
-            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope" | "session_start";
+            request_kind?: "devs" | "status" | "secret" | "relay_confirm" | "relay_timeout" | "relay_undeliverable" | "working_style" | "hook_create" | "hook_rule" | "discuss" | "share_scope" | "session_start" | "tool_permission";
             /** @description 改状态申请（R-188）：申请改成的状态；改项目工作方式申请（R-493）：申请改成的全文 */
             request_to?: string;
             requirement_code?: string;
@@ -8783,6 +8804,8 @@ export interface components {
             choices?: number[] | null;
             /** @description 附件 ID（图片、录屏或任意文件） */
             files?: string[] | null;
+            /** @description 越界操作授权请求审批时选中的 ACP 选项 ID（如 allow / allow_always / deny，R-639） */
+            perm_option?: string;
             /** @description 逐点附言（R-433）：与决策的 points 一一对应，空串表示该点无附言 */
             point_notes?: string[] | null;
             /** @description 可选的一句话理由（R-157）：没选推荐项时说为什么；会随答复送给提问的 Agent，并记在决策上 */
@@ -9351,6 +9374,11 @@ export interface components {
             todo?: string[] | null;
             /** @description 一句结论（40 字以内） */
             verdict?: string;
+        };
+        PermOption: {
+            kind: string;
+            name: string;
+            option_id: string;
         };
         "Pin-projectRequest": {
             pinned: boolean;
@@ -12107,6 +12135,21 @@ export interface components {
             /** Format: int64 */
             n: number;
             name: string;
+        };
+        ToolPermMeta: {
+            chosen_id?: string;
+            device_id?: string;
+            mode?: string;
+            options?: components["schemas"]["PermOption"][] | null;
+            perm_id: string;
+            raw_input?: string;
+            reason?: string;
+            session_key?: string;
+            summary?: string;
+            title?: string;
+            tool_call_id?: string;
+            tool_kind?: string;
+            tool_name?: string;
         };
         ToolSum: {
             list: components["schemas"]["ToolCall"][] | null;
@@ -20858,6 +20901,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionDetailOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "cancel-session-turn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
                 };
             };
             /** @description Error */

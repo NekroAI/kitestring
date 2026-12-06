@@ -392,3 +392,34 @@ func TestManagedCodex_RestartContinuesReadingOutput(t *testing.T) {
 		t.Fatalf("expected 1 PreToolUse, 1 PostToolUse, 1 Stop('codex finished cleanly'), got pre=%d post=%d stop=%d reply=%q", preCount, postCount, stopCount, stopReply)
 	}
 }
+
+func TestCheckInstances_SkipsActiveManagedSession(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	d := makeTestDaemon(t, home)
+	defer func() {
+		d.shutdownManagedSessions()
+		_ = d.q.close()
+	}()
+	d.SetACPStarter(testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-alive"))
+
+	res := d.handleStartSession(protocol.StartSessionReq{
+		ReqID: "r-alive", Tool: protocol.ToolAgy, Role: "dev", Cwd: ws, Mode: "auto", Prompt: "stay alive",
+	})
+	if !res.OK {
+		t.Fatalf("start failed: %+v", res)
+	}
+	// 模拟 Hub 下发了重启前旧进程的过期 instance
+	d.seedInstances([]protocol.SessionInstance{{Key: res.SessionKey, Instance: "999999@old-start"}})
+	d.checkInstances(func(string) bool { return false })
+
+	evs, _, err := d.q.pending(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range evs {
+		if ev.Name == "SessionEnd" && ev.Reason == "process_gone" {
+			t.Fatalf("checkInstances must not emit SessionEnd for active managed session: %+v", ev)
+		}
+	}
+}

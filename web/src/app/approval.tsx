@@ -28,6 +28,7 @@ import { isWorkingStyleReq, WorkingStyleReqNote } from './workingStyleReq'
 import { isSecretReq, SecretRequestBody } from './secrets'
 import { DiscussRequestBody, isDiscussReq } from './discuss/ask'
 import { isScopeReq, ScopeRequestBody } from './discuss/scopeAsk'
+import { findPendingToolPerm } from '../lib/toolPerm'
 import { useAdvance, usePendingMap } from './verdict'
 import { GuestNoteBody } from './guestNote'
 import { useScope } from './scope'
@@ -404,6 +405,16 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
   if (a.kind === 'orphan' && d) return <OrphanBody d={d} top={top} />
   if (a.kind === 'guest' && a.gc) return <GuestNoteBody key={a.gc.id} c={a.gc} top={top} />
   if (a.kind === 'proxy' && d) return <ProxyBody d={d} top={top} />
+  if (a.kind === 'permit' && a.s) {
+    const perm = findPendingToolPerm(decisions.data ?? [], a.s.key)
+    if (perm)
+      return (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {top}
+          <DecisionComposer key={perm.code} d={perm} drawer />
+        </div>
+      )
+  }
   if (a.s) return <SessionBody s={a.s} top={top} />
   return <Gone top={top} />
 }

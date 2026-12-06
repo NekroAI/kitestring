@@ -46,7 +46,7 @@ export function useActions() {
   }, [run])
 
   return {
-    answer: (answers: { ref: string; answer: string; files?: string[]; choices?: number[]; point_notes?: string[]; reject?: boolean; reason?: string; verdict?: 'approved' | 'rejected'; start_device?: string; start_tool?: string }[]) =>
+    answer: (answers: { ref: string; answer: string; files?: string[]; choices?: number[]; point_notes?: string[]; reject?: boolean; reason?: string; verdict?: 'approved' | 'rejected'; start_device?: string; start_tool?: string; perm_option?: string }[]) =>
       send(() => unwrap(api.POST('/api/decisions/answers', { body: { answers } })), ['decisions', 'sessions', 'requirements'], fail.answer(answers.map((a) => a.ref))),
     reassign: (ref: string, sessionKey: string) =>
       run(() => unwrap(api.POST('/api/decisions/{ref}/reassign', { params: { path: { ref } }, body: { session_key: sessionKey } })), ['decisions', 'sessions'], fail.reassign(ref)),
@@ -89,6 +89,8 @@ export function useActions() {
     // 在会话面板上给会话发一句话（R-117、R-239）：送达方式同留言，挂着 ks wait 时立刻唤醒
     replySession: (key: string, comment: string, files: string[]) =>
       send(() => unwrap(api.POST('/api/sessions/{key}/reply', { params: { path: { key } }, body: { comment, files } })), ['sessions', 'decisions', 'session-turns'], fail.reply),
+    cancelSessionTurn: (key: string) =>
+      run(() => unwrap(api.POST('/api/sessions/{key}/cancel', { params: { path: { key } } })), ['sessions', 'decisions', 'session-turns'], fail.cancelTurn),
     markDone: (key: string, done: boolean) => run(() => unwrap(api.POST('/api/sessions/{key}/done', { params: { path: { key } }, body: { done } })), ['sessions'], fail.markDone),
     keepOnline: (key: string, body: { minutes?: number; extend?: boolean; clear?: boolean }) =>
       run(() => unwrap(api.POST('/api/sessions/{key}/keep-online', { params: { path: { key } }, body })), ['sessions'], body.clear ? fail.clearKeepOnline : fail.keepOnline),

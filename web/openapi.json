@@ -6766,6 +6766,10 @@
           "overturns": {
             "type": "boolean"
           },
+          "perm_meta": {
+            "$ref": "#/components/schemas/ToolPermMeta",
+            "description": "纸鸢开启的 agy 会话越界操作授权请求元数据（R-639）"
+          },
           "plan_code": {
             "type": "string"
           },
@@ -6861,7 +6865,8 @@
               "hook_rule",
               "discuss",
               "share_scope",
-              "session_start"
+              "session_start",
+              "tool_permission"
             ],
             "type": "string"
           },
@@ -7268,6 +7273,10 @@
           "overturns": {
             "type": "boolean"
           },
+          "perm_meta": {
+            "$ref": "#/components/schemas/ToolPermMeta",
+            "description": "纸鸢开启的 agy 会话越界操作授权请求元数据（R-639）"
+          },
           "plan_code": {
             "type": "string"
           },
@@ -7363,7 +7372,8 @@
               "hook_rule",
               "discuss",
               "share_scope",
-              "session_start"
+              "session_start",
+              "tool_permission"
             ],
             "type": "string"
           },
@@ -11815,6 +11825,10 @@
               "null"
             ]
           },
+          "perm_option": {
+            "description": "越界操作授权请求审批时选中的 ACP 选项 ID（如 allow / allow_always / deny，R-639）",
+            "type": "string"
+          },
           "point_notes": {
             "description": "逐点附言（R-433）：与决策的 points 一一对应，空串表示该点无附言",
             "items": {
@@ -13626,6 +13640,26 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "PermOption": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "option_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "option_id",
+          "name",
+          "kind"
+        ],
         "type": "object"
       },
       "Pin-projectRequest": {
@@ -21546,6 +21580,60 @@
         "required": [
           "name",
           "n"
+        ],
+        "type": "object"
+      },
+      "ToolPermMeta": {
+        "additionalProperties": false,
+        "properties": {
+          "chosen_id": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/PermOption"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "perm_id": {
+            "type": "string"
+          },
+          "raw_input": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tool_call_id": {
+            "type": "string"
+          },
+          "tool_kind": {
+            "type": "string"
+          },
+          "tool_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "perm_id"
         ],
         "type": "object"
       },
@@ -35752,6 +35840,47 @@
             "description": "Error"
           }
         },
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/cancel": {
+      "post": {
+        "operationId": "cancel-session-turn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "干净中止纸鸢开启会话的当前轮次并保留会话本身（R-639）",
         "tags": [
           "sessions"
         ]

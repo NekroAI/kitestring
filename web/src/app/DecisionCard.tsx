@@ -33,6 +33,8 @@ import { PendingBar, Seal, usePending, Verdict, verdictKey } from './verdict'
 import { requestLeft } from './asks'
 import { isStatusReq, StatusReqNote, VoidedNote } from './statusReq'
 import { isWorkingStyleReq, WorkingStyleReqNote } from './workingStyleReq'
+import { isToolPermReq, ToolPermReqNote } from './toolPermReq'
+import { defaultAllowOptionId, defaultRejectOptionId } from '../lib/toolPerm'
 import { Who } from './who'
 import { approvedOf, bareQuestion, recOf, titleOf } from '../lib/waiting'
 
@@ -328,12 +330,17 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
   const [incoming, setIncoming] = useState<File[]>([])
   // 推荐开会话或超限审批时，允许在批准前改选设备与工具（R-627）
   const isStartRequest = d.request_kind === 'devs' || d.request_kind === 'session_start'
+  const isToolPerm = isToolPermReq(d)
   const [startDevice, setStartDevice] = useState(d.start_meta?.device_id || '')
   const [startTool, setStartTool] = useState(d.start_meta?.tool || 'agy')
+  const [permOption, setPermOption] = useState(() => defaultAllowOptionId(d.perm_meta?.options))
   useEffect(() => {
     setStartDevice(d.start_meta?.device_id || '')
     setStartTool(d.start_meta?.tool || 'agy')
   }, [d.code, d.start_meta?.device_id, d.start_meta?.tool])
+  useEffect(() => {
+    setPermOption(defaultAllowOptionId(d.perm_meta?.options))
+  }, [d.code, d.perm_meta?.perm_id])
 
   useEffect(() => {
     if (draft.choice === 'other' || draft.noteOpen) noteRef.current?.focus()
@@ -358,6 +365,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
           files,
           startDevice: isStartRequest ? startDevice || undefined : undefined,
           startTool: isStartRequest ? startTool || undefined : undefined,
+          permOption: isToolPerm ? permOption || undefined : undefined,
           act: 'pass',
           scene,
         },
@@ -372,7 +380,17 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
   const back = () => {
     if (busyUpload()) return
     if (multi) send([{ code: d.code, answer: draft.note.trim(), files, reject: true, act: 'back', scene }])
-    else send([{ code: d.code, answer: composeAnswer({ ...draft, choice: 1 }, verdictOpts), files, act: 'back', scene }])
+    else
+      send([
+        {
+          code: d.code,
+          answer: composeAnswer({ ...draft, choice: 1 }, verdictOpts),
+          files,
+          permOption: isToolPerm ? defaultRejectOptionId(d.perm_meta?.options) || undefined : undefined,
+          act: 'back',
+          scene,
+        },
+      ])
   }
   const onKey = (e: KeyboardEvent) => {
     if (sendingAt) return
@@ -396,6 +414,8 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
           <StatusReqNote d={d} />
         ) : isWorkingStyleReq(d) ? (
           <WorkingStyleReqNote d={d} />
+        ) : isToolPerm ? (
+          <ToolPermReqNote d={d} now={now} permOption={permOption} onPermOption={setPermOption} />
         ) : (
           d.request_kind && (
             <RequestNote
@@ -408,7 +428,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
             />
           )
         )}
-        {isStatusReq(d) || isWorkingStyleReq(d) ? null : d.summary?.length ? (
+        {isStatusReq(d) || isWorkingStyleReq(d) || isToolPerm ? null : d.summary?.length ? (
           <PlanSummary lines={d.summary} full={d.context ? <Context text={d.context} expanded /> : undefined} />
         ) : (
           d.context && <Context text={d.context} />
@@ -862,6 +882,16 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
         <StatusReqNote d={d} />
       ) : isWorkingStyleReq(d) ? (
         <WorkingStyleReqNote d={d} />
+      ) : isToolPermReq(d) ? (
+        <>
+          {d.timed_out && (
+            <div className="flex items-start gap-2 rounded-xl border border-line bg-sunken/70 px-3 py-2.5 text-[13px] text-fg-2">
+              <Timer className="mt-0.5 size-4 shrink-0 text-fg-3" />
+              <span>{t.projects.evTimeout(d.code)}</span>
+            </div>
+          )}
+          <ToolPermReqNote d={d} now={now} />
+        </>
       ) : (
         <>
           {d.voided && <VoidedNote d={d} />}

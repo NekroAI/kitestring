@@ -37,7 +37,7 @@ export const decKey = (code: string) => `dec:${code}`
 
 // SendItem：一条答复。多点决策时 answer 是附言，choices 是逐点的选择，pointNotes 是逐点附言，reject 表示整体拒绝；act / scene 决定撤销条和印章的用词。
 // after：提交成功后再做（例如清掉列表左滑拒绝时写的理由草稿）
-type SendItem = { code: string; answer: string; files?: string[]; choices?: number[]; pointNotes?: string[]; reject?: boolean; reason?: string; startDevice?: string; startTool?: string; act: Act; scene: Scene; after?: () => void }
+type SendItem = { code: string; answer: string; files?: string[]; choices?: number[]; pointNotes?: string[]; reject?: boolean; reason?: string; startDevice?: string; startTool?: string; permOption?: string; act: Act; scene: Scene; after?: () => void }
 
 // 批准类决策随答复带上结论 verdict（按用户点的按钮，R-239），Hub 存成字段，放行检查和界面只读它
 const toBody = (it: SendItem) => ({
@@ -51,6 +51,7 @@ const toBody = (it: SendItem) => ({
   verdict: verdictOf(it.scene, it.act),
   start_device: it.startDevice || undefined,
   start_tool: it.startTool || undefined,
+  perm_option: it.permOption || undefined,
 })
 
 type Ctx = {

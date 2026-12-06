@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, TimerOff, Unlink } from 'lucide-react'
+import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff, Square, TimerOff, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { Schemas, Session } from '../api/client'
-import { useSessionDetail, useSessions, useSessionTurns } from '../api/queries'
+import { useDecisions, useSessionDetail, useSessions, useSessionTurns } from '../api/queries'
 import { t } from '../i18n'
 import { modelShort } from '../lib/model'
+import { canCancelSessionTurn, findPendingToolPerm } from '../lib/toolPerm'
 import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/turns'
 import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
 import { Badge, Button, ErrorState, Skeleton, Tip } from '../ui/base'
 import { Menu, Modal, Panel, PanelBack, PanelX, type MenuItem } from '../ui/overlay'
 import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
-import { useActions } from './actions'
+import { useActions, useBusy } from './actions'
 import { CtxRing, ctxLoad } from './assign'
 import { canHandoff, canRelayExempt, canStop, canWebFreshRelay, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, RelayDirectiveModal, relayExemptActive, StopIcon, stoppingOf, useRequestHandoff, useStopSession, type Handoff } from './compact'
 import { KillIcon, useKillSession } from './killSession'
@@ -24,7 +25,7 @@ import { sessionNow, sessionTitle, splitTool } from './SessionCard'
 import { hm, PendingWeb, TurnList, type Hit } from './sessionTurns'
 import { scopedPath } from '../lib/scope'
 import { ProjectMark } from './scopeJump'
-import { useParamPage } from './nav'
+import { useOpenAsk, useParamPage } from './nav'
 
 // 会话详情页（R-273，D-1145 选 B）：顶部一处状态 + 对象索引 + 按轮的对话时间线 + 底部输入框。
 // 状态只在头部出现一次（设计原则第 5 条）；模型概括标明是概括（第 11 条）；健康提醒是细条，没有时不占位。
@@ -64,13 +65,27 @@ function Notice({ icon, tone, children, action }: { icon: ReactNode; tone: 'wait
 function Notices({ s }: { s: Session }) {
   const ds = displayState(s)
   const c = s.state !== 'ended' ? ctxLoad(s) : null
+  const decisions = useDecisions()
+  const openAsk = useOpenAsk()
+  const permDec = ds === 'waiting_approval' ? findPendingToolPerm(decisions.data ?? [], s.key) : undefined
   const rows: ReactNode[] = []
   if (s.state === 'ended') return null
   if (ds === 'waiting_approval')
     rows.push(
-      <Notice key="appr" tone="wait" icon={<ShieldAlert className="size-3.5" />}>
+      <Notice
+        key="appr"
+        tone="wait"
+        icon={<ShieldAlert className="size-3.5" />}
+        action={
+          permDec && (
+            <button type="button" onClick={() => openAsk(`d:${permDec.code}`)} className="shrink-0 font-medium text-wait hover:underline">
+              {t.ask.open}
+            </button>
+          )
+        }
+      >
         <span className="font-mono text-[12px] break-all text-fg">{s.state_detail}</span>
-        <span className="ml-1.5 text-fg-3">{t.session.approvalHint}</span>
+        <span className="ml-1.5 text-fg-3">{permDec ? t.session.approvalWebHint : t.session.approvalHint}</span>
       </Notice>,
     )
   if (ds === 'waiting_answer') {
@@ -152,7 +167,25 @@ function Tasks({ list, now }: { list: Run[]; now: number }) {
 }
 
 // Head：头部——身份、名字、一行状态、工具 / 模型 / 设备、模型概括、细提醒、在跑的任务。
-function Head({ s, hs, running, now, menu, onClose }: { s: Session; hs: Handoff[]; running: Run[]; now: number; menu: MenuItem[]; onClose: () => void }) {
+function Head({
+  s,
+  hs,
+  running,
+  now,
+  menu,
+  onClose,
+  onCancelTurn,
+  cancellingTurn,
+}: {
+  s: Session
+  hs: Handoff[]
+  running: Run[]
+  now: number
+  menu: MenuItem[]
+  onClose: () => void
+  onCancelTurn?: () => void
+  cancellingTurn?: boolean
+}) {
   const st = stateLine(s, hs, now)
   const working = (s.requirements ?? []).filter((r) => r.status === 'in_progress' || r.status === 'review' || r.status === 'blocked')
   const meta = [t.tool[s.tool] ?? s.tool, s.model && modelShort(s.model), s.device_name].filter(Boolean).join(t.common.sep)
@@ -172,6 +205,13 @@ function Head({ s, hs, running, now, menu, onClose }: { s: Session; hs: Handoff[
         <PanelBack onClose={onClose} />
         <RoleBadge s={s} />
         <h2 className="min-w-0 flex-1 truncate font-display text-[17px] font-semibold text-fg">{sessionTitle(s)}</h2>
+        {onCancelTurn && (
+          <Tip content={t.session.cancelTurnHint}>
+            <Button size="sm" variant="soft" loading={cancellingTurn} icon={<Square className="size-3 fill-current" />} onClick={onCancelTurn} data-cancel-turn="">
+              {t.session.cancelTurn}
+            </Button>
+          </Tip>
+        )}
         <Menu
           width="min-w-[220px]"
           trigger={
@@ -632,7 +672,8 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const q = useSessionDetail(sessionKey)
   const tq = useSessionTurns(sessionKey)
   const allSessions = useSessions().data?.sessions ?? []
-  const { linkReq, keepOnline, relayExempt, freshRelayAuth } = useActions()
+  const { linkReq, keepOnline, relayExempt, freshRelayAuth, cancelSessionTurn } = useActions()
+  const [cancellingTurn, wrapCancel] = useBusy()
   // 新建需求挂在全站一份（app/command.tsx，?new=s:会话键，R-510）
   const openNewReq = useParamPage('new')[1]
   const [relayModal, setRelayModal] = useState(false)
@@ -674,10 +715,20 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const loadOlder = useCallback(() => void tq.fetchNextPage(), [tq])
 
   const hasLivePM = !!s?.project_id && allSessions.some((x) => x.project_id === s.project_id && x.role === 'pm' && x.state !== 'ended' && x.state !== 'lost' && !x.done_at && !x.retired_at)
+  const canCancelTurn = canCancelSessionTurn(s)
+  const doCancelTurn = s
+    ? () =>
+        void wrapCancel(async () => {
+          if (await cancelSessionTurn(s.key)) toast.success(t.session.turnCancelled)
+        })
+    : undefined
 
   const menu: MenuItem[] = s
     ? [
         { label: t.turns.info, icon: <Info className="size-3.5" />, onSelect: () => setInfo(true) },
+        ...(canCancelTurn && doCancelTurn
+          ? [{ label: t.session.cancelTurn, hint: t.session.cancelTurnHint, icon: <Square className="size-3 fill-current" />, onSelect: doCancelTurn }]
+          : []),
         ...(s.project_id ? [{ label: t.comms.open, icon: <ArrowLeftRight className="size-3.5" />, onSelect: () => navigate(scopedPath({ kind: 'project', id: s.project_id ?? '' }, 'comms', `session=${encodeURIComponent(s.key)}`)) }] : []),
         ...(keepOnlineActive(s, now)
           ? [
@@ -772,7 +823,16 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col" data-session-panel>
-            <Head s={s} hs={handoffs} running={displayState(s) === 'done' ? [] : (pages[0]?.running ?? [])} now={now} menu={menu} onClose={onClose} />
+            <Head
+              s={s}
+              hs={handoffs}
+              running={displayState(s) === 'done' ? [] : (pages[0]?.running ?? [])}
+              now={now}
+              menu={menu}
+              onClose={onClose}
+              onCancelTurn={canCancelTurn ? doCancelTurn : undefined}
+              cancellingTurn={cancellingTurn}
+            />
             <SessionRelayBanner s={s} relays={relays} />
             <Index objs={objs} sel={sel} onPick={pick} />
             {sel && (

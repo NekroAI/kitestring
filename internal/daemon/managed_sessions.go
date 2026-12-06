@@ -557,6 +557,25 @@ func (d *Daemon) handleCancelTurn(req protocol.CancelTurnReq) {
 	}
 }
 
+// hasActiveManaged 判断会话当前是否由本 daemon 活跃托管中（用于防止重启接回后 checkInstances 误按旧 PID 补发 SessionEnd，R-639）。
+func (d *Daemon) hasActiveManaged(sessionKey string) bool {
+	d.mu.Lock()
+	mp := d.managed[sessionKey]
+	d.mu.Unlock()
+	if mp == nil {
+		return false
+	}
+	mp.mu.Lock()
+	defer mp.mu.Unlock()
+	if mp.tool == protocol.ToolAgy {
+		return mp.acp != nil && mp.acp.Alive()
+	}
+	if mp.tool == protocol.ToolCodex {
+		return d.isCodexAlive(mp.codexPID, mp.codexStart)
+	}
+	return false
+}
+
 // closeManagedSession 在用户明确结束会话（kill / SessionEnd）时关闭 ACP 进程并标记 ended，避免重启误接回。
 func (d *Daemon) closeManagedSession(sessionKey string) {
 	d.mu.Lock()
@@ -758,21 +777,6 @@ func (d *Daemon) recoverAgySession(ctx context.Context, rec managedSessionRec) {
 			return
 		}
 		d.q.managedRecordRestart(rec.SessionKey, rec.RestartCount+1, time.Now(), "running")
-		d.enqueueManagedEvent(protocol.Event{
-			ID:        eventID(),
-			Time:      time.Now(),
-			Tool:      protocol.ToolAgy,
-			Name:      "UserPromptSubmit",
-			SessionID: rec.ConvID,
-			Cwd:       rec.Cwd,
-			Model:     rec.Model,
-			PermMode:  mode,
-			Source:    protocol.SourceAuto,
-			Wake:      protocol.WakeAgent,
-			WakeNote:  "后台服务重启，已自动续接",
-			Prompt:    RestartResumePrompt,
-			Git:       d.git.get(rec.Cwd),
-		})
 		go d.runManagedAgyTurn(mp, RestartResumePrompt, nil, false)
 	case "starting":
 		if !rec.InitDone && strings.TrimSpace(rec.InitPrompt) != "" {

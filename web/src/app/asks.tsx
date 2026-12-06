@@ -12,6 +12,7 @@ import { gateStage, needsApproval } from './plans'
 import { sessionTitle, splitTool } from './SessionCard'
 import { isStatusReq, StatusReqLines } from './statusReq'
 import { isWorkingStyleReq, WorkingStyleReqLine } from './workingStyleReq'
+import { isToolPermReq, shouldSuppressSessionPermit } from '../lib/toolPerm'
 import { isSecretReq } from '../lib/secrets'
 import { isDiscussReq } from './discuss/ask'
 import { isScopeReq, scopeReqTitle } from './discuss/scopeAsk'
@@ -89,7 +90,10 @@ export function buildAsks(wb: WB): Ask[] {
     if (s && s.state !== 'ended') {
       const ds = displayState(s)
       const k = ds === 'done' ? '' : sessionAsk(s) // 等授权、提问工具在问才算（R-239）
-      if (k) push({ key: `s:${s.key}`, kind: k, title: sessionTitle(s), at: s.state_since || s.last_active_at, counted: true, s, projectId: s.project_id || '', projectName: s.project_name || '' })
+      // 纸鸢开启的 agy 会话越界授权已生成 tool_permission 决策卡，不在待处理里重复列「去终端确认」（R-639）
+      if (k && !(k === 'permit' && shouldSuppressSessionPermit(ds, th.decisions))) {
+        push({ key: `s:${s.key}`, kind: k, title: sessionTitle(s), at: s.state_since || s.last_active_at, counted: true, s, projectId: s.project_id || '', projectName: s.project_name || '' })
+      }
     }
   }
   // 等你的事（R-243，lib/waiton.ts）：归到最近活跃的关联会话，没有就归项目
@@ -214,6 +218,7 @@ export function askKindLabel(a: Ask) {
   if (a.kind === 'request' && a.d?.request_kind === 'relay_timeout') return t.ask.relay.timeoutKind
   if (a.kind === 'request' && a.d?.request_kind === 'relay_undeliverable') return t.ask.relay.undeliverableKind
   if (a.kind === 'request' && a.d?.request_kind === 'session_start') return t.ask.request.sessionStartKind
+  if (a.kind === 'request' && isToolPermReq(a.d)) return t.ask.toolPerm.kind
   if (a.kind === 'request' && isWorkingStyleReq(a.d)) return t.ask.workingStyle.kind // 改项目工作方式申请（R-493）
   return a.kind === 'request' && isStatusReq(a.d) ? t.ask.status.kind : t.ask.kind[a.kind]
 }
@@ -333,6 +338,7 @@ function statusLine(a: Ask, now: number): React.ReactNode {
       if (d && isWorkingStyleReq(d)) return <WorkingStyleReqLine d={d} />
       if (d?.request_kind === 'relay_confirm' || d?.request_kind === 'relay_timeout' || d?.request_kind === 'relay_undeliverable' || d?.request_kind === 'hook_create' || d?.request_kind === 'hook_rule' || d?.request_kind === 'discuss' || d?.request_kind === 'share_scope') return firstLine(d.context) || t.desk.approval
       if (d?.request_kind === 'session_start') return [t.ask.request.sessionStartWhat(d.start_meta?.device_name || ''), requestLeft(d, now)].filter(Boolean).join(t.common.sep)
+      if (d && isToolPermReq(d)) return [d.perm_meta?.summary || d.perm_meta?.tool_name || firstLine(d.context), requestLeft(d, now)].filter(Boolean).join(t.common.sep)
       return d ? [t.ask.request.what(d.request_count ?? 1, d.start_meta?.role), requestLeft(d, now)].filter(Boolean).join(t.common.sep) : t.desk.approval
     case 'plan': {
       const n = a.plan!.stages.reduce((k, st) => k + st.requirements.length, 0)
@@ -388,7 +394,7 @@ export function askLine(a: Ask): string {
       return splitTool(a.s?.state_detail ?? '')[1] || t.session.asking
     default:
       // 带编号的写「类型 + 编号」，编号在泳道上画成带标题的印记，不再重复标题
-      return [t.ask.kind[a.kind], a.code || a.title].filter(Boolean).join(' ')
+      return [isToolPermReq(a.d) ? t.ask.toolPerm.kind : t.ask.kind[a.kind], a.code || a.title].filter(Boolean).join(' ')
   }
 }
 
@@ -435,8 +441,8 @@ function swipeKey(a: Ask) {
   if (a.kind === 'review' && a.code) return a.code
   const d = a.d
   // 只给批准类单点决策（批准 / 拒绝）；选项类要先选、多点决策要逐点选，进抽屉做
-  // 凭据申请（R-295）要先填值，不给左滑批准
-  if ((a.kind === 'approve' || a.kind === 'request') && d && d.approval && !d.points?.length && d.status === 'pending' && !d.voided && !isSecretReq(d) && !isDiscussReq(d)) return decKey(d.code)
+  // 凭据申请（R-295）要先填值、越界操作授权（R-639）高风险需在抽屉核对内容，不给左滑批准
+  if ((a.kind === 'approve' || a.kind === 'request') && d && d.approval && !d.points?.length && d.status === 'pending' && !d.voided && !isSecretReq(d) && !isDiscussReq(d) && !isToolPermReq(d)) return decKey(d.code)
   return undefined
 }
 
@@ -490,8 +496,8 @@ export function AskItem(props: Parameters<typeof AskCard>[0] & { swipe?: boolean
   const actions = useAskActions(props.a)
   const key = swipeKey(props.a)
   const pend = usePending(key)
-  // 访客留言（R-281）、凭据申请（R-295）不能左滑，但撤销期里条目上同样盖遮罩
-  const gk = props.a.kind === 'guest' || isSecretReq(props.a.d) ? pendingKeyOf(props.a) : undefined
+  // 访客留言（R-281）、凭据申请（R-295）、越界操作授权（R-639）不能左滑，但撤销期里条目上同样盖遮罩
+  const gk = props.a.kind === 'guest' || isSecretReq(props.a.d) || isToolPermReq(props.a.d) ? pendingKeyOf(props.a) : undefined
   if (gk)
     return (
       <div className={cx('relative shrink-0', !flat && 'rounded-[14px]')}>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Decision, Requirement, Session } from '../api/client'
 import { useDecisions, usePlans, useProjects, useRequirements, useSessions, useShareComments } from '../api/queries'
 import { attention, stallLimit } from '../lib/waiton'
+import { shouldSuppressSessionPermit } from '../lib/toolPerm'
 import { displayState, isSessionEnded } from '../ui/marks'
 import { usePlanTodo } from './plans'
 import { reviewHeld } from './verify'
@@ -95,7 +96,7 @@ export function useWorkbench(keep?: (projectId: string | null | undefined) => bo
     }
     // 待转交：已答复但目标会话已结束（改状态申请 R-188、改项目工作方式申请 R-493 不算：批准时纸鸢已经改好，结果只是告诉申请方）
     // 资源库里「通过」的审核意见只告知（R-351）：提交的会话结束了也不用转交
-    for (const d of ds.filter((x) => x.status === 'answered' && x.kind !== 'role' && x.kind !== 'tell' && x.request_kind !== 'status' && x.request_kind !== 'working_style' && x.request_kind !== 'relay_timeout' && x.request_kind !== 'relay_undeliverable' && !(x.kind === 'asset_review' && x.fyi))) {
+    for (const d of ds.filter((x) => x.status === 'answered' && x.kind !== 'role' && x.kind !== 'tell' && x.request_kind !== 'status' && x.request_kind !== 'working_style' && x.request_kind !== 'relay_timeout' && x.request_kind !== 'relay_undeliverable' && x.request_kind !== 'tool_permission' && !(x.kind === 'asset_review' && x.fyi))) {
       const s = d.session_key ? byKey.get(d.session_key) : undefined
       if (s && s.state !== 'ended' && s.state !== 'lost') continue
       const th = s ? thread(s.key, projectOf(s), s) : projectThread(d.project_id ?? '', d.project_name ?? '')
@@ -107,7 +108,9 @@ export function useWorkbench(keep?: (projectId: string | null | undefined) => bo
       if (!isSessionEnded(s) && sessionUrgency(s) < 9) thread(s.key, projectOf(s), s)
     }
     for (const th of threads.values()) {
-      th.items = th.decisions.length + th.reviews.length + th.orphans.length + (th.s && !isSessionEnded(th.s) && sessionUrgency(th.s) < 9 ? 1 : 0)
+      const s = th.s
+      const sessionAskCount = s && !isSessionEnded(s) && sessionUrgency(s) < 9 && !shouldSuppressSessionPermit(displayState(s), th.decisions) ? 1 : 0
+      th.items = th.decisions.length + th.reviews.length + th.orphans.length + sessionAskCount
     }
 
     // 组装项目

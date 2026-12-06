@@ -873,6 +873,11 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 		raw := str(p, "prompt")
 		text, auto := protocol.CleanPrompt(raw)
 		ev.Prompt = summary.Truncate(text, 200)
+		if strings.TrimSpace(text) == RestartResumePrompt {
+			ev.Source = protocol.SourceAuto
+			ev.Wake = protocol.WakeAgent
+			ev.WakeNote = "后台服务重启，已自动续接"
+		}
 		if !auto && ev.Source == "" && (protocol.IsRelaySpawnPrompt(text) || protocol.IsRelaySpawnPrompt(raw) || protocol.IsRelayWakePrompt(text) || protocol.IsRelayWakePrompt(raw)) {
 			ev.Source = protocol.SourceRelay
 		}

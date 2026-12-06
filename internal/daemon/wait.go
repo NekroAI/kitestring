@@ -326,6 +326,9 @@ func (d *Daemon) checkInstances(alive func(string) bool) {
 		delete(d.staleWarn, inst)
 		d.mu.Unlock()
 		for key := range set {
+			if d.hasActiveManaged(key) {
+				continue
+			}
 			tool, sid, ok := strings.Cut(key, ":")
 			if !ok {
 				continue
