@@ -34,6 +34,7 @@ import { Badge, Button, Card, Empty, ErrorState, Segmented, Skeleton, Tip } from
 import { ModelPricingDrawer, TokenMixStrip, ToolMark, UsageDetailDrawer, displayUsageRole } from '../app/UsageDrawers'
 import { useOpenSession, useParamPage } from '../app/nav'
 import { UsageQuotaSection } from '../app/UsageQuota'
+import { UsageSubagentsSection } from '../app/UsageSubagents'
 
 type ChartMetric = 'cost' | 'total' | 'fresh' | 'reqs'
 type WasteMode = 'cold' | 'fat'
@@ -707,7 +708,12 @@ function DimensionTable({
       </div>
       <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden text-[11px] text-fg-3">
         {s.device_name && <span className="max-w-[96px] shrink-0 truncate font-mono">{s.device_name}</span>}
-        <span className="max-w-[100px] truncate">{s.harness}</span>
+        <span className="max-w-[100px] min-w-0 truncate">{s.harness}</span>
+        {(s.main_models?.length ?? 0) > 0 && (
+          <Tip content={U.sub.mainModelsTip((s.main_models ?? []).join('、'))}>
+            <span className="max-w-[170px] shrink-0 truncate font-mono text-[10.5px] text-fg-2">{s.main_models?.[0]}</span>
+          </Tip>
+        )}
         {s.role && (
           <Badge tone="outline" className="shrink-0 text-[10.5px]">
             {displayUsageRole(s.role, s.role_label)}
@@ -1325,6 +1331,9 @@ export default function UsagePage() {
             sessionVisible={sessionVisible}
             onShowMoreSessions={() => setSessionVisible((prev) => prev + SESSION_PAGE_SIZE)}
           />
+
+          {/* R-649：子任务统计（身份 × 模型、明细）与主会话模型 */}
+          {d.subagents && <UsageSubagentsSection data={d.subagents} currency={cur} resetKey={filterParams} />}
         </>
       )}
 

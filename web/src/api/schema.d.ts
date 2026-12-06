@@ -12220,6 +12220,25 @@ export interface components {
             title: string;
             tool: string;
         };
+        UsageMainModelRow: {
+            /** Format: double */
+            estimated_cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            has_unpriced: boolean;
+            key: string;
+            model: string;
+            priced: boolean;
+            /** Format: int64 */
+            requests: number;
+            role?: string;
+            role_label: string;
+            /** Format: int64 */
+            sessions: number;
+            tools: string[] | null;
+            /** Format: int64 */
+            total_tokens: number;
+        };
         UsageModelBreakdown: {
             /** Format: int64 */
             cache_read_tokens: number;
@@ -12248,6 +12267,7 @@ export interface components {
             from_ms: number;
             overview: components["schemas"]["UsageOverview"];
             range: string;
+            subagents: components["schemas"]["UsageSubagents"];
             /** Format: int64 */
             to_ms: number;
             trend: components["schemas"]["UsageTrend"];
@@ -12322,6 +12342,8 @@ export interface components {
             last_active_at?: string;
             /** Format: int64 */
             main_fresh_tokens: number;
+            /** @description 主会话（不含子任务）用的模型，按用量从多到少（R-649） */
+            main_models: string[] | null;
             model?: string;
             models: string[] | null;
             /** Format: int64 */
@@ -12344,6 +12366,98 @@ export interface components {
             tool: string;
             /** Format: int64 */
             total_tokens: number;
+        };
+        UsageSubagentGroup: {
+            /**
+             * Format: int64
+             * @description 有起止记录的子任务的平均时长
+             */
+            avg_duration_ms?: number;
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            duration_count: number;
+            /** Format: double */
+            estimated_cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            has_unpriced: boolean;
+            key: string;
+            model: string;
+            /**
+             * Format: int64
+             * @description 没指定模型的个数
+             */
+            pick_inherit: number;
+            /**
+             * Format: int64
+             * @description 指定了模型的个数
+             */
+            pick_set: number;
+            /**
+             * Format: int64
+             * @description 看不到有没有指定的个数
+             */
+            pick_unknown: number;
+            priced: boolean;
+            /** Format: int64 */
+            requests: number;
+            role?: string;
+            role_label: string;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageSubagentRow: {
+            agent_id: string;
+            agent_type?: string;
+            device_name?: string;
+            /**
+             * Format: int64
+             * @description 时长；没有起止记录时为空
+             */
+            duration_ms?: number;
+            /** Format: double */
+            estimated_cost?: number;
+            /** Format: int64 */
+            fresh_tokens: number;
+            has_unpriced: boolean;
+            /** @description 任务名；空表示看不到 */
+            label?: string;
+            /** @description 实际用的模型（用量最多的） */
+            model: string;
+            models: string[] | null;
+            /**
+             * @description set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 看不到
+             * @enum {string}
+             */
+            pick: "" | "set" | "inherit";
+            /** @description 指定的模型 */
+            pick_model?: string;
+            priced: boolean;
+            /** @description 任务说明第一行写的理由；空表示看不到 */
+            reason?: string;
+            /** Format: int64 */
+            requests: number;
+            role?: string;
+            role_label?: string;
+            /** @description 名单里有开始、还没有结束记录 */
+            running: boolean;
+            session_key: string;
+            session_title: string;
+            /** Format: int64 */
+            started_ms?: number;
+            /** @description 任务说明第一行写的档位；空表示看不到 */
+            tier?: string;
+            tool: string;
+            /** Format: int64 */
+            total_tokens: number;
+        };
+        UsageSubagents: {
+            groups: components["schemas"]["UsageSubagentGroup"][] | null;
+            items: components["schemas"]["UsageSubagentRow"][] | null;
+            /** Format: int64 */
+            items_total: number;
+            main_models: components["schemas"]["UsageMainModelRow"][] | null;
         };
         UsageTrend: {
             buckets: components["schemas"]["UsageTrendBucket"][] | null;

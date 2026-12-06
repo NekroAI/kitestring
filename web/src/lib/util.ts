@@ -40,6 +40,17 @@ export function duration(iso?: string | null, now = Date.now()): string {
   return t.time.durDays(Math.floor(h / 24), h % 24)
 }
 
+// durationMs：一段毫秒数的时长，写法同 duration（R-649 子任务时长）。
+export function durationMs(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return t.time.durSeconds(s)
+  const m = Math.floor(s / 60)
+  if (m < 60) return t.time.durMinutes(m)
+  const h = Math.floor(m / 60)
+  if (h < 24) return t.time.durHours(h, m % 60)
+  return t.time.durDays(Math.floor(h / 24), h % 24)
+}
+
 // shortDuration：只保留最大单位、用 d h m s 缩写，只用在状态胶囊等放不下汉字单位的位置（完整时长放在悬停提示里，D-1162）。
 export function shortDuration(iso?: string | null, now = Date.now()): string {
   const v = ts(iso)

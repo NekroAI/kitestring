@@ -4,7 +4,12 @@ import {
   fmtApproxMoney,
   fmtHitPct,
   fmtMoneyValue,
+  fmtSharePct,
   fmtTokens,
+  filterSubagents,
+  sortSubagents,
+  subagentPickKey,
+  subagentShares,
   fmtTrendBucketRange,
   hitBadgeTone,
   sortUsageRows,
@@ -88,4 +93,34 @@ test('长跨度趋势分桶起止格式化', () => {
   const monthStart = new Date(2026, 9, 1, 0, 0, 0).getTime()
   const monthEnd = new Date(2026, 10, 1, 0, 0, 0).getTime()
   assert.equal(fmtTrendBucketRange(monthStart, monthEnd, 'month', '2026/10'), '2026 年 10 月（10/01 – 10/31）')
+})
+
+test('子任务明细筛选、排序与占比（R-649）', () => {
+  const rows = [
+    { id: 'a', role: 'pm', model: 'claude-opus-5-5', pick: 'set', estimated_cost: 3, total_tokens: 100, duration_ms: 60_000 },
+    { id: 'b', role: 'pm', model: 'claude-sonnet-5-5', pick: 'inherit', estimated_cost: 9, total_tokens: 50, duration_ms: null },
+    { id: 'c', role: '', model: 'gemini-4-hydrogen-tiered-high', pick: '', estimated_cost: null, total_tokens: 900, duration_ms: 120_000 },
+  ]
+  assert.equal(subagentPickKey(''), 'unknown')
+  assert.deepEqual(filterSubagents(rows, { role: 'pm', model: '', pick: '' }).map((r) => r.id), ['a', 'b'])
+  assert.deepEqual(filterSubagents(rows, { role: '__none__', model: '', pick: '' }).map((r) => r.id), ['c'])
+  assert.deepEqual(filterSubagents(rows, { role: '', model: '', pick: 'unknown' }).map((r) => r.id), ['c'])
+  assert.deepEqual(filterSubagents(rows, { role: '', model: 'claude-opus-5-5', pick: 'set' }).map((r) => r.id), ['a'])
+  assert.deepEqual(sortSubagents(rows, 'cost').map((r) => r.id), ['b', 'a', 'c'])
+  assert.deepEqual(sortSubagents(rows, 'duration').map((r) => r.id), ['c', 'a', 'b'])
+  assert.deepEqual(sortSubagents(rows, 'total').map((r) => r.id), ['c', 'a', 'b'])
+  const priced = subagentShares([
+    { estimated_cost: 3, priced: true, has_unpriced: false, total_tokens: 1 },
+    { estimated_cost: 1, priced: true, has_unpriced: false, total_tokens: 99 },
+  ])
+  assert.equal(priced.basis, 'cost')
+  assert.deepEqual(priced.pcts, [75, 25])
+  const mixed = subagentShares([
+    { estimated_cost: 3, priced: true, has_unpriced: false, total_tokens: 1 },
+    { estimated_cost: null, priced: false, has_unpriced: true, total_tokens: 3 },
+  ])
+  assert.equal(mixed.basis, 'total')
+  assert.deepEqual(mixed.pcts, [25, 75])
+  assert.equal(fmtSharePct(0.4), '<1%')
+  assert.equal(fmtSharePct(33.4), '33%')
 })

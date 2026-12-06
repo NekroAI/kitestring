@@ -22445,6 +22445,71 @@
         ],
         "type": "object"
       },
+      "UsageMainModelRow": {
+        "additionalProperties": false,
+        "properties": {
+          "estimated_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_unpriced": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "priced": {
+            "type": "boolean"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_label": {
+            "type": "string"
+          },
+          "sessions": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "role_label",
+          "model",
+          "tools",
+          "sessions",
+          "fresh_tokens",
+          "total_tokens",
+          "requests",
+          "priced",
+          "has_unpriced"
+        ],
+        "type": "object"
+      },
       "UsageModelBreakdown": {
         "additionalProperties": false,
         "properties": {
@@ -22522,6 +22587,9 @@
           "range": {
             "type": "string"
           },
+          "subagents": {
+            "$ref": "#/components/schemas/UsageSubagents"
+          },
           "to_ms": {
             "format": "int64",
             "type": "integer"
@@ -22547,7 +22615,8 @@
           "overview",
           "trend",
           "dimensions",
-          "waste"
+          "waste",
+          "subagents"
         ],
         "type": "object"
       },
@@ -22721,6 +22790,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "main_models": {
+            "description": "主会话（不含子任务）用的模型，按用量从多到少（R-649）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "model": {
             "type": "string"
           },
@@ -22790,6 +22869,7 @@
           "harness",
           "tool",
           "models",
+          "main_models",
           "fresh_tokens",
           "total_tokens",
           "input_tokens",
@@ -22805,6 +22885,250 @@
           "has_unpriced",
           "cold_starts",
           "cold_tokens"
+        ],
+        "type": "object"
+      },
+      "UsageSubagentGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_duration_ms": {
+            "description": "有起止记录的子任务的平均时长",
+            "format": "int64",
+            "type": "integer"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "estimated_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_unpriced": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "pick_inherit": {
+            "description": "没指定模型的个数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pick_set": {
+            "description": "指定了模型的个数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pick_unknown": {
+            "description": "看不到有没有指定的个数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "priced": {
+            "type": "boolean"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_label": {
+            "type": "string"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "role_label",
+          "model",
+          "count",
+          "pick_set",
+          "pick_inherit",
+          "pick_unknown",
+          "duration_count",
+          "fresh_tokens",
+          "total_tokens",
+          "requests",
+          "priced",
+          "has_unpriced"
+        ],
+        "type": "object"
+      },
+      "UsageSubagentRow": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "agent_type": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "description": "时长；没有起止记录时为空",
+            "format": "int64",
+            "type": "integer"
+          },
+          "estimated_cost": {
+            "format": "double",
+            "type": "number"
+          },
+          "fresh_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_unpriced": {
+            "type": "boolean"
+          },
+          "label": {
+            "description": "任务名；空表示看不到",
+            "type": "string"
+          },
+          "model": {
+            "description": "实际用的模型（用量最多的）",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "pick": {
+            "description": "set 指定了模型 / inherit 没指定（跟主会话同一模型）/ 空 看不到",
+            "enum": [
+              "",
+              "set",
+              "inherit"
+            ],
+            "type": "string"
+          },
+          "pick_model": {
+            "description": "指定的模型",
+            "type": "string"
+          },
+          "priced": {
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "任务说明第一行写的理由；空表示看不到",
+            "type": "string"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_label": {
+            "type": "string"
+          },
+          "running": {
+            "description": "名单里有开始、还没有结束记录",
+            "type": "boolean"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "session_title": {
+            "type": "string"
+          },
+          "started_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tier": {
+            "description": "任务说明第一行写的档位；空表示看不到",
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "total_tokens": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_key",
+          "session_title",
+          "tool",
+          "agent_id",
+          "model",
+          "models",
+          "pick",
+          "running",
+          "fresh_tokens",
+          "total_tokens",
+          "requests",
+          "priced",
+          "has_unpriced"
+        ],
+        "type": "object"
+      },
+      "UsageSubagents": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/UsageSubagentGroup"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UsageSubagentRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "main_models": {
+            "items": {
+              "$ref": "#/components/schemas/UsageMainModelRow"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "groups",
+          "items",
+          "items_total",
+          "main_models"
         ],
         "type": "object"
       },

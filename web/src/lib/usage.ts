@@ -169,3 +169,68 @@ export function fmtTrendBucketRange(startMs: number, endMs: number, granularity:
   }
   return fallbackLabel
 }
+
+// ---------- 子任务统计（R-649） ----------
+
+export type SubagentPickFilter = '' | 'set' | 'inherit' | 'unknown'
+export type SubagentSortKey = 'cost' | 'total' | 'duration'
+
+export type SubagentRowLike = {
+  role?: string
+  model: string
+  pick: string
+  estimated_cost?: number | null
+  total_tokens: number
+  duration_ms?: number | null
+}
+
+// subagentPickKey 把有没有选模型归成三类：set 选了 / inherit 没选（跟主会话同一模型）/ unknown 看不到。
+export function subagentPickKey(pick: string): 'set' | 'inherit' | 'unknown' {
+  return pick === 'set' || pick === 'inherit' ? pick : 'unknown'
+}
+
+// filterSubagents 按身份（'__none__' 表示无身份）、模型、有没有选模型筛子任务明细；空值表示不筛。
+export function filterSubagents<T extends SubagentRowLike>(rows: readonly T[], f: { role: string; model: string; pick: SubagentPickFilter }): T[] {
+  return rows.filter(
+    (r) =>
+      (!f.role || (r.role || '__none__') === f.role) &&
+      (!f.model || r.model === f.model) &&
+      (!f.pick || subagentPickKey(r.pick) === f.pick),
+  )
+}
+
+// sortSubagents 按费用 / 总 Token / 时长从高到低排；没有值的（未定价、看不到时长）排在最后。
+export function sortSubagents<T extends SubagentRowLike>(rows: readonly T[], key: SubagentSortKey): T[] {
+  const val = (r: T): number | null => {
+    if (key === 'cost') return r.estimated_cost != null && Number.isFinite(r.estimated_cost) ? r.estimated_cost : null
+    if (key === 'duration') return r.duration_ms != null && Number.isFinite(r.duration_ms) ? r.duration_ms : null
+    return r.total_tokens
+  }
+  return [...rows].sort((a, b) => {
+    const va = val(a)
+    const vb = val(b)
+    if (va == null && vb == null) return b.total_tokens - a.total_tokens
+    if (va == null) return 1
+    if (vb == null) return -1
+    if (va !== vb) return vb - va
+    return b.total_tokens - a.total_tokens
+  })
+}
+
+// subagentShares 计算各汇总行的占比：全部已定价时按折算费用，否则按总 Token；返回依据与每行百分比（0–100）。
+export function subagentShares(rows: readonly { estimated_cost?: number | null; priced: boolean; has_unpriced: boolean; total_tokens: number }[]): {
+  basis: 'cost' | 'total'
+  pcts: number[]
+} {
+  const byCost = rows.length > 0 && rows.every((r) => r.priced && !r.has_unpriced && r.estimated_cost != null)
+  const vals = rows.map((r) => (byCost ? (r.estimated_cost ?? 0) : r.total_tokens))
+  const sum = vals.reduce((a, b) => a + b, 0)
+  return { basis: byCost ? 'cost' : 'total', pcts: vals.map((v) => (sum > 0 ? (v / sum) * 100 : 0)) }
+}
+
+// fmtSharePct 占比文案：不到 1% 写「<1%」。
+export function fmtSharePct(pct: number): string {
+  if (!Number.isFinite(pct) || pct <= 0) return '0%'
+  if (pct < 1) return '<1%'
+  return `${Math.round(pct)}%`
+}
