@@ -283,7 +283,7 @@ func TestDevOnlineTellsPM(t *testing.T) {
 	var rec struct {
 		Decision store.Decision `json:"decision"`
 	}
-	if err := c.Do(ctx, "POST", "/agent/team/recommend", map[string]any{"session_key": "claude:pm", "count": 1, "reason": "R-1 要和用户多轮看效果"}, &rec); err != nil {
+	if err := c.Do(ctx, "POST", "/agent/team/recommend", map[string]any{"session_key": "claude:pm", "count": 1, "reason": "R-1 要和用户多轮看效果", "tool": "claude"}, &rec); err != nil {
 		t.Fatal(err)
 	}
 	e.call("POST", "/api/decisions/answers", map[string]any{"answers": []map[string]any{{"ref": rec.Decision.Code, "answer": "批准"}}}, nil)

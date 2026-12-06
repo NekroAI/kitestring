@@ -86,6 +86,9 @@ func TestRecommendDevs(t *testing.T) {
 	recommend := func(body map[string]any) recommendRes {
 		t.Helper()
 		body["session_key"] = "claude:pm"
+		if _, ok := body["tool"]; !ok {
+			body["tool"] = "claude" // 走手动开启那条路，不受本机是否装了 agy 影响（R-627 起未指定工具会优先选能自动开的）
+		}
 		var out recommendRes
 		if err := c.Do(ctx, "POST", "/agent/team/recommend", body, &out); err != nil {
 			t.Fatal(err)
