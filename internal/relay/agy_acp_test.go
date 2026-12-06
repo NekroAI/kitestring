@@ -327,6 +327,16 @@ func TestACPClient_CancelTurn(t *testing.T) {
 	}
 }
 
+// R-652：可写托管会话带 --dangerously-skip-permissions 启动 agy acp，只读会话不带。
+func TestAgyACPArgs(t *testing.T) {
+	if got := strings.Join(agyACPArgs(true), " "); got != "acp --stdio --dangerously-skip-permissions" {
+		t.Fatalf("skip perms args = %q", got)
+	}
+	if got := strings.Join(agyACPArgs(false), " "); got != "acp --stdio" {
+		t.Fatalf("default args = %q", got)
+	}
+}
+
 func TestReadCodexLogFrom_OffsetResume(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "codex.jsonl")

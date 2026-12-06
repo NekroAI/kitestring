@@ -126,11 +126,12 @@ func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSession
 	}
 
 	acp, err := d.startACPClient(ctx, relay.StartACPOpts{
-		Cwd:         actualCwd,
-		Model:       q.Model,
-		Mode:        mode,
-		ReadOnly:    q.ReadOnly,
-		InitTimeout: startSessionInitWait,
+		Cwd:             actualCwd,
+		Model:           q.Model,
+		Mode:            mode,
+		ReadOnly:        q.ReadOnly,
+		SkipPermissions: !q.ReadOnly,
+		InitTimeout:     startSessionInitWait,
 		Logf: func(format string, args ...any) {
 			d.log.Info(fmt.Sprintf(format, args...), "tool", protocol.ToolAgy, "req_id", q.ReqID)
 		},
@@ -331,6 +332,17 @@ func (d *Daemon) onACPPermission(mp *managedProc, ev relay.ACPPermEvent) {
 		return
 	}
 
+	// 可写会话（开发等）与终端 agy 一致，不卡在审批（R-652 / D-10683）：启动时已带 --dangerously-skip-permissions，
+	// agy 仍发来的授权请求（如旧版本或接回的老进程）由 daemon 直接批准，不推授权卡；危险操作靠提示词里的危险操作约束守住。
+	if !readOnly {
+		allowID := pickAutoAllowOption(ev.Options)
+		d.log.Info("可写托管会话的授权请求自动批准", "session", key, "tool", ev.ToolName, "kind", ev.ToolKind, "option", allowID)
+		if err := acp.ReplyPermission(ev.RPCID, allowID, false); err != nil {
+			d.log.Warn("自动批准 agy acp 授权请求失败", "session", key, "tool", ev.ToolName, "err", err)
+		}
+		return
+	}
+
 	permID := protocol.NewID()
 	req := protocol.PermRequest{
 		PermID:      permID,
@@ -369,6 +381,16 @@ func (d *Daemon) onACPPermission(mp *managedProc, ev relay.ACPPermEvent) {
 		Type:        protocol.MsgPermRequest,
 		PermRequest: &req,
 	})
+}
+
+// pickAutoAllowOption 为自动批准挑选项：优先 allow_always（本会话同类操作不再问），其次 allow_once 等其它 allow 类（R-652）。
+func pickAutoAllowOption(options []protocol.PermOption) string {
+	for _, o := range options {
+		if o.Kind == "allow_always" {
+			return o.OptionID
+		}
+	}
+	return pickPermOption(options, true)
 }
 
 func pickPermOption(options []protocol.PermOption, approved bool) string {
@@ -735,6 +757,7 @@ func (d *Daemon) recoverAgySession(ctx context.Context, rec managedSessionRec) {
 		Model:           rec.Model,
 		Mode:            mode,
 		ReadOnly:        rec.ReadOnly,
+		SkipPermissions: !rec.ReadOnly,
 		ResumeSessionID: rec.ConvID,
 		InitTimeout:     startSessionInitWait,
 		Logf: func(format string, args ...any) {

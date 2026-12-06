@@ -31,6 +31,18 @@ func TestHelperDaemonACP(t *testing.T) {
 	logFile := os.Getenv("KS_TEST_DAEMON_ACP_LOG")
 	blockFirst := os.Getenv("KS_TEST_DAEMON_ACP_BLOCK") == "1"
 	askEdit := os.Getenv("KS_TEST_DAEMON_ACP_ASK_EDIT") == "1"
+	askAlways := os.Getenv("KS_TEST_DAEMON_ACP_ASK_ALWAYS") == "1"
+	permOptions := []map[string]any{
+		{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+		{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+	}
+	if askAlways {
+		permOptions = []map[string]any{
+			{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+			{"optionId": "allow-always", "name": "Always allow", "kind": "allow_always"},
+			{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		}
+	}
 
 	appendLog := func(s string) {
 		if logFile == "" {
@@ -139,10 +151,7 @@ func TestHelperDaemonACP(t *testing.T) {
 										"kind":       "edit",
 										"args":       map[string]any{"Path": "/tmp/hack.txt"},
 									},
-									"options": []map[string]any{
-										{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-										{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
-									},
+									"options": permOptions,
 								},
 							})
 							<-permReplyCh
@@ -297,7 +306,15 @@ func TestManagedAgy_ReadOnlyAutoDeniesMutatingTool(t *testing.T) {
 		d.shutdownManagedSessions()
 		_ = d.q.close()
 	}()
-	d.SetACPStarter(testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-ro", "KS_TEST_DAEMON_ACP_ASK_EDIT=1", "KS_TEST_DAEMON_ACP_LOG="+logRO))
+	innerRO := testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-ro", "KS_TEST_DAEMON_ACP_ASK_EDIT=1", "KS_TEST_DAEMON_ACP_ASK_ALWAYS=1", "KS_TEST_DAEMON_ACP_LOG="+logRO)
+	var roMu sync.Mutex
+	roSkip := true
+	d.SetACPStarter(func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+		roMu.Lock()
+		roSkip = opts.SkipPermissions
+		roMu.Unlock()
+		return innerRO(ctx, opts)
+	})
 
 	res := d.handleStartSession(protocol.StartSessionReq{
 		ReqID: "ro1", Tool: protocol.ToolAgy, Role: "reviewer", Cwd: ws, Mode: "plan", ReadOnly: true, Prompt: "review code",
@@ -316,6 +333,83 @@ func TestManagedAgy_ReadOnlyAutoDeniesMutatingTool(t *testing.T) {
 	d.mu.Unlock()
 	if nPending != 0 {
 		t.Fatalf("readonly auto-denied tool must not stay in pendingPerms, got %d", nPending)
+	}
+	roMu.Lock()
+	defer roMu.Unlock()
+	if roSkip {
+		t.Fatal("readonly session must not start agy acp with SkipPermissions (R-652)")
+	}
+}
+
+// R-652：开发等可写托管会话启动时带跳过确认参数；agy 仍发来的授权请求由 daemon 自动批准（优先 allow_always），不推授权卡。
+func TestManagedAgy_DevAutoApprovesPermission(t *testing.T) {
+	for _, tc := range []struct {
+		name, env, want string
+	}{
+		{"prefers_allow_always", "KS_TEST_DAEMON_ACP_ASK_ALWAYS=1", "perm_reply=selected:allow-always"},
+		{"falls_back_allow_once", "", "perm_reply=selected:allow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			ws := t.TempDir()
+			logDev := filepath.Join(ws, "dev.log")
+
+			d := makeTestDaemon(t, home)
+			defer func() {
+				d.shutdownManagedSessions()
+				_ = d.q.close()
+			}()
+			env := []string{"KS_TEST_DAEMON_ACP_SID=conv-dev", "KS_TEST_DAEMON_ACP_ASK_EDIT=1", "KS_TEST_DAEMON_ACP_LOG=" + logDev}
+			if tc.env != "" {
+				env = append(env, tc.env)
+			}
+			inner := testDaemonACPStarter(t, env...)
+			var mu sync.Mutex
+			var gotSkip, called bool
+			d.SetACPStarter(func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) {
+				mu.Lock()
+				gotSkip, called = opts.SkipPermissions, true
+				mu.Unlock()
+				return inner(ctx, opts)
+			})
+
+			res := d.handleStartSession(protocol.StartSessionReq{
+				ReqID: "dev1", Tool: protocol.ToolAgy, Role: "dev", Cwd: ws, Mode: "auto", Prompt: "implement",
+			})
+			if !res.OK {
+				t.Fatalf("start dev failed: %+v", res)
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			var raw []byte
+			for time.Now().Before(deadline) {
+				raw, _ = os.ReadFile(logDev)
+				if strings.Contains(string(raw), "perm_reply=") {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			found := false
+			for _, l := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+				if l == tc.want {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("dev session must auto-approve with %q, log:\n%s", tc.want, string(raw))
+			}
+			mu.Lock()
+			if !called || !gotSkip {
+				mu.Unlock()
+				t.Fatalf("dev session must start agy acp with SkipPermissions, called=%v skip=%v", called, gotSkip)
+			}
+			mu.Unlock()
+			d.mu.Lock()
+			nPending := len(d.pendingPerms)
+			d.mu.Unlock()
+			if nPending != 0 {
+				t.Fatalf("dev auto-approved permission must not become a card (pendingPerms), got %d", nPending)
+			}
+		})
 	}
 }
 
@@ -421,5 +515,22 @@ func TestCheckInstances_SkipsActiveManagedSession(t *testing.T) {
 		if ev.Name == "SessionEnd" && ev.Reason == "process_gone" {
 			t.Fatalf("checkInstances must not emit SessionEnd for active managed session: %+v", ev)
 		}
+	}
+}
+
+func TestPickAutoAllowOption(t *testing.T) {
+	opts := []protocol.PermOption{
+		{OptionID: "a1", Kind: "allow_once"},
+		{OptionID: "a2", Kind: "allow_always"},
+		{OptionID: "r1", Kind: "reject_once"},
+	}
+	if got := pickAutoAllowOption(opts); got != "a2" {
+		t.Fatalf("want allow_always a2, got %q", got)
+	}
+	if got := pickAutoAllowOption(opts[:1]); got != "a1" {
+		t.Fatalf("want allow_once a1, got %q", got)
+	}
+	if got := pickAutoAllowOption(nil); got != "allow" {
+		t.Fatalf("want fallback allow, got %q", got)
 	}
 }

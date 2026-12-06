@@ -84,11 +84,14 @@ type ACPPromptResult struct {
 
 // StartACPOpts 是启动或接回一个 agy acp --stdio 会话的参数。
 type StartACPOpts struct {
-	Bin             string
-	Cwd             string
-	Model           string
-	Mode            string
-	ReadOnly        bool
+	Bin      string
+	Cwd      string
+	Model    string
+	Mode     string
+	ReadOnly bool
+	// SkipPermissions 为 true 时带 --dangerously-skip-permissions 启动，agy 不再发 session/request_permission（R-652）。
+	// 只给开发等可写会话用；只读会话（评审 / 顾问）不带，靠 plan 模式和 daemon 兜底拒绝写 / 执行。
+	SkipPermissions bool
 	ResumeSessionID string // 非空时通过 session/resume（退回 session/load）接回原会话
 	InitTimeout     time.Duration
 	Logf            func(format string, args ...any)
@@ -148,6 +151,15 @@ func (e *rpcError) Error() string {
 	return fmt.Sprintf("ACP RPC error %d: %s", e.Code, e.Message)
 }
 
+// agyACPArgs 返回启动 agy acp 的参数；skipPerms 为 true 时跳过权限确认（R-652，与终端 agy 一致）。
+func agyACPArgs(skipPerms bool) []string {
+	args := []string{"acp", "--stdio"}
+	if skipPerms {
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	return args
+}
+
 // StartACP 启动 agy acp --stdio，完成 initialize + session/new（或 session/resume）+ session/set_mode。
 func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 	cwd := strings.TrimSpace(opts.Cwd)
@@ -177,7 +189,7 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 				return nil, fmt.Errorf("未找到 agy 命令：%w", err)
 			}
 		}
-		cmd = exec.Command(bin, "acp", "--stdio")
+		cmd = exec.Command(bin, agyACPArgs(opts.SkipPermissions && !opts.ReadOnly)...)
 		cmd.Dir = cwd
 		cmd.Env = withToolDirInPath(agyChildEnv(os.Environ()), bin)
 	}
