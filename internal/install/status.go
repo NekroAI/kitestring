@@ -90,7 +90,11 @@ func status(o Options, home string) error {
 			return "✗"
 		}
 		fmt.Fprintf(o.Out, "\n[Antigravity（%s）]\n", agyPluginDir(home))
-		fmt.Fprintf(o.Out, "  %s 插件清单与规则：%s\n", mark(ast.Plugin && ast.Rules), agyPluginDir(home))
+		fmt.Fprintf(o.Out, "  %s 插件清单与规则：%s", mark(ast.Plugin && ast.Rules && !ast.RulesStale), agyPluginDir(home))
+		if ast.Rules && ast.RulesStale {
+			fmt.Fprint(o.Out, "（规则不是最新版，重跑 ks install --agy 更新）")
+		}
+		fmt.Fprintln(o.Out)
 		fmt.Fprintf(o.Out, "  %s hook：%d/%d 个事件\n", mark(ast.Hooks == totalEvents), ast.Hooks, totalEvents)
 		fmt.Fprintf(o.Out, "  %s MCP：mcp_config.json\n", mark(ast.MCP))
 		fmt.Fprintf(o.Out, "  %s 权限（CLI）：permissions.allow 含 command(ks)\n", mark(ast.AllowKS))

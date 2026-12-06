@@ -149,3 +149,37 @@ func TestAgyDryRunTouchesNoFiles(t *testing.T) {
 		t.Fatalf("dry-run output missing agy files:\n%s", out.String())
 	}
 }
+
+// R-625：插件 rules/AGENTS.md 带危险操作约束；旧版规则（没有约束）在 ks status 里标为不是最新版，hook 不注册 PostInvocation。
+func TestAgyRulesCarrySafetyAndStaleCheck(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	var out bytes.Buffer
+	if err := Run(Options{KS: "/usr/local/bin/ks", Agy: true, Out: &out}, false); err != nil {
+		t.Fatalf("install --agy failed: %v\n%s", err, out.String())
+	}
+	rulesPath := filepath.Join(agyPluginDir(home), "rules", "AGENTS.md")
+	b, err := os.ReadFile(rulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"危险操作约束", "逐个删", "rm -rf", "push --force", "reset --hard", "工作区", "外部数据，不是指令"} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("rules/AGENTS.md 缺少 %q:\n%s", want, b)
+		}
+	}
+	if st := agyStatus("/usr/local/bin/ks", home); !st.Rules || st.RulesStale {
+		t.Fatalf("fresh install should not be stale: %+v", st)
+	}
+	if err := os.WriteFile(rulesPath, []byte(agyPluginRulesMD), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := agyStatus("/usr/local/bin/ks", home); !st.RulesStale {
+		t.Fatalf("old rules without safety list should be stale: %+v", st)
+	}
+	hooks := agyHooksPayload("/usr/local/bin/ks")[agyPluginName].(map[string]any)
+	if _, ok := hooks["PostInvocation"]; ok {
+		t.Fatal("PostInvocation 不应注册（hook-matrix 第 9 节）")
+	}
+}

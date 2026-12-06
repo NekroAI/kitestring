@@ -100,7 +100,11 @@ Codex 经 app-server / 桌面 App 运行时一个进程承载多个会话，分�
 
 ## 9. Google Antigravity（`agy`）实测机制
 
-- **Plugin 发现与事件名**：通过 `~/.gemini/config/plugins/kitestring` 注册 `hooks.json`、`mcp_config.json`、`rules/AGENTS.md` 与 `skills/`；支持的 hook 事件为 `SessionStart`、`PreToolUse`、`PostToolUse`、`PreInvocation`、`PostInvocation`、`Stop`（其中 `Stop.terminationReason == "USER_CANCELED"` 归一为 `Interrupt`）。只有 `SessionStart`、`PreInvocation`、`PostInvocation` 支持输出 `injectSteps`（`PreToolUse`/`PostToolUse`/`Stop` 不支持该字段）。
+被测版本：Antigravity CLI（`agy`）1.5.25（2026-12-06 按此版本核对本节）。
+
+- **Plugin 发现与事件名**：`ks install --agy` 在 `~/.gemini/config/plugins/kitestring` 写入 `plugin.json`、`hooks.json`、`mcp_config.json`、`rules/AGENTS.md`（协同规则与危险操作约束，R-625）和 `assets/logo.svg`，并在 `~/.gemini/antigravity-cli/settings.json` 的 `permissions.allow` 加 `command(ks)` 与纸鸢 MCP 工具。agy 支持的 hook 事件有 6 个：`SessionStart`、`PreToolUse`、`PostToolUse`、`PreInvocation`、`PostInvocation`、`Stop`（其中 `Stop.terminationReason == "USER_CANCELED"` 归一为 `Interrupt`）；纸鸢只注册其中 5 个，**不注册 `PostInvocation`，也不带 `skills/`**（见 `internal/install/agy.go` 的 `agyFlatEvents`、`agyMatchedEvents`）。理由：轮次边界已由 `PreInvocation`（同轮折叠成一次 `UserPromptSubmit`）和 `Stop` 覆盖，daemon 没有消费 `PostInvocation` 的逻辑，注册了只会在每次模型调用后多起一个 hook 进程；纸鸢的身份提示词和流程经 `ks role` 与 MCP 下发，没有要随插件分发的 skill。`ks status` 会核对 `rules/AGENTS.md` 是否为当前版本，不是时提示重跑 `ks install --agy`。
+- **PreToolUse 出错放行**：1.5.25 起 `PreToolUse` hook 出错时 agy 放行（fail open），硬拦截必须显式输出 `decision=deny`（R-435 的拦截就是这样输出的）；ks hook 连不上 daemon 时输出 `decision=allow`，不拦截。
+- **注入字段**：只有 `SessionStart`、`PreInvocation`、`PostInvocation` 支持输出 `injectSteps`（`PreToolUse`/`PostToolUse`/`Stop` 不支持该字段）。
 - **工具入参包与 MCP 懒加载展开**：`PreToolUse` / `PostToolUse` 真实入参位于 `toolCall: {id, name, args}`（失败信息位于 `PostToolUse.error`）；MCP 工具通过 `call_mcp_tool`（`{ServerName: "kitestring_kitestring", ToolName, Arguments}`）调用，`normalizeAgyPayload` 将其展开为 `mcp__kitestring__<tool>` 与真实参数后再计算规范化参数哈希并与 `ks mcp` 配对。
 - **轮次折叠、压缩与自动唤醒**：`PreInvocation` 同一轮内会随每一步反复触发，结合 `transcript.jsonl` 的 `USER_EXPLICIT`、`lastUserInput`、系统注入 `[Message]`（`SYSTEM_MESSAGE`）与系统检查点 `SYSTEM` / `CHECKPOINT` 折叠成单次 `UserPromptSubmit`，并在发生压缩时合成 `PreCompact`、重投身份与团队状态。
 - **子代理（Subagent）**：Antigravity 无原生 `SubagentStart` / `SubagentStop` hook，子代理以独立 `conversationId` 触发同一套全局 hook，且其 `transcript.jsonl` 首步（`SYSTEM_MESSAGE` `sender=<parentConversationId>`）与父会话 `invoke_subagent` 共同确定父子归属，路由到父会话子泳道并统计子代理 token 用量。

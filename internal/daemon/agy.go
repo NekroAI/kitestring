@@ -27,7 +27,8 @@ func agyHookAcceptsContext(event string) bool {
 
 const agyRoleNote = `【Antigravity（agy）环境提示】
 - 你正在 Google Antigravity 环境中运行；如终端开启了沙箱导致 ks CLI 报错 operation not permitted，请带 BypassSandbox=true 执行 ks role / ks wait / ks secret run 等 CLI 命令。
-- MCP 工具（mcp__kitestring__*）运行在宿主机，可直接调用；结束前按要求用 ks wait 待命，待命期间会通过唤醒机制收到新消息。`
+- MCP 工具（mcp__kitestring__*）运行在宿主机，可直接调用；结束前按要求用 ks wait 待命，待命期间会通过唤醒机制收到新消息。
+` + protocol.AgySafetyRules
 
 type agyTurnState struct {
 	lastUserStep       int

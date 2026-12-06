@@ -130,9 +130,14 @@ ks login --hub http://<hub>:7310 --token kst_xxx && ks install
 
 **升级**：在每台机器上运行 `ks update`：下载最新发布版、用 `SHA256SUMS.txt` 校验、替换 `ks`，再重启用这个 `ks` 的 Hub 和后台服务（`ks update --check` 只查不换）。0.2.0 及更早的版本还没有这个命令，重跑一次安装脚本即可，见[升级](docs/install.zh-CN.md#升级)。
 
-## 不碰你的订阅
+## 订阅与账号安全
 
-Kitestring 只使用 Claude Code / Codex / Antigravity 官方文档化的扩展点：不碰登录凭证、不代理模型流量、不消耗订阅额度，也不会自己驱动 agent。[详细说明](docs/how-it-works.zh-CN.md#账号安全边界)。
+边界按各服务商的政策分别定，三家都不碰登录凭证、不代理模型流量。
+
+- **Claude Code、Codex**：只使用官方文档化的扩展点，不消耗订阅额度，也不会自己驱动 agent。
+- **Antigravity**：按 Google 条款第 6 条允许的方式接入（hooks、MCP、插件、headless CLI；条款同样允许的 ACP 暂未使用）。换班新建会话和唤醒空闲会话在你自己的订阅下运行，消耗你的额度；唤醒时跳过权限确认，危险操作由写进提示词的约束把关。
+
+[详细说明](docs/how-it-works.zh-CN.md#账号安全边界)。
 
 ## 参与贡献
 

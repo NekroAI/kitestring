@@ -122,7 +122,13 @@ const agyPluginRulesMD = `# Kitestring（纸鸢）Antigravity 协同规则
 - 通过 Kitestring MCP 工具（kitestring/*）与本机团队协作；MCP 工具运行在宿主机，可直接调用。
 - 在终端运行 ks role / ks wait / ks secret run / ks team 等需要连接本机 daemon 的 CLI 命令时，若启用了终端沙箱，请附带 BypassSandbox=true。
 - 担任角色后结束本轮前若需要挂起待命，请使用 run_command（WaitMsBeforeAsync=500, BypassSandbox=true）在后台运行 ks wait，然后结束本轮；唤醒时系统会自动继续。
+
 `
+
+// agyPluginRules 是插件 rules/AGENTS.md 的全文：协同规则加危险操作约束（R-625）。
+func agyPluginRules() string {
+	return agyPluginRulesMD + protocol.AgySafetyRules
+}
 
 const agyMCPServerID = agyPluginName + "_" + agyPluginName
 
@@ -165,7 +171,7 @@ func agyInstall(o Options, home string, remove bool) error {
 		{"plugin.json", marshal(agyPluginManifest()), 0o644},
 		{"hooks.json", marshal(agyHooksPayload(o.KS)), 0o644},
 		{"mcp_config.json", marshal(agyMCPConfig(o.KS)), 0o644},
-		{filepath.Join("rules", "AGENTS.md"), []byte(agyPluginRulesMD), 0o644},
+		{filepath.Join("rules", "AGENTS.md"), []byte(agyPluginRules()), 0o644},
 		{filepath.Join("assets", "logo.svg"), []byte(agyPluginLogoSVG), 0o644},
 	}
 	for _, f := range files {
@@ -257,13 +263,15 @@ func agyUpdateSettings(o Options, settingsPath string, remove bool) (int, error)
 }
 
 type agyDirStatus struct {
-	Plugin  bool
-	Hooks   int
-	MCP     bool
-	Rules   bool
-	Allow   int
-	AllowKS bool
-	Stale   bool
+	Plugin bool
+	Hooks  int
+	MCP    bool
+	Rules  bool
+	// RulesStale：rules/AGENTS.md 与当前 ks 生成的不一致（例如还没有危险操作约束），重跑 ks install --agy 更新。
+	RulesStale bool
+	Allow      int
+	AllowKS    bool
+	Stale      bool
 }
 
 func agyStatus(ks, home string) agyDirStatus {
@@ -272,8 +280,9 @@ func agyStatus(ks, home string) agyDirStatus {
 	if _, err := os.Stat(filepath.Join(pDir, "plugin.json")); err == nil {
 		st.Plugin = true
 	}
-	if _, err := os.Stat(filepath.Join(pDir, "rules", "AGENTS.md")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(pDir, "rules", "AGENTS.md")); err == nil {
 		st.Rules = true
+		st.RulesStale = string(b) != agyPluginRules()
 	}
 	if hooksRoot, err := readJSON(filepath.Join(pDir, "hooks.json")); err == nil {
 		if ksHooks, ok := hooksRoot[agyPluginName].(map[string]any); ok {

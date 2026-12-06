@@ -76,11 +76,23 @@ Agent 做完一段、需要你验收或答复才能继续时，可以运行 `ks 
 
 ## 账号安全边界
 
-Kitestring 只使用 Claude Code / Codex 官方文档化的扩展点——hooks、`additionalContext`、MCP、只读的本地会话文件——不修改 agent 二进制。
+边界按各服务商的政策分别定。三家共同的底线：不修改 agent 二进制，永不读取、存储或转发登录凭证（`~/.claude`、`~/.codex`、`~/.gemini` 与 keychain），不代理模型流量。AI 摘要是可选的，只调用你单独配置的 OpenAI 兼容接口，不用任何订阅额度。
 
-- 永不读取、存储或转发 `~/.claude`、`~/.codex` 与 keychain 中的凭证。
-- 不代理模型流量，自身任何功能都不消耗 Claude / ChatGPT 订阅额度。AI 摘要是可选的，只调用你单独配置的 OpenAI 兼容接口。
-- 不远程驱动 agent：不从网页向实例发 prompt，不做 `--resume` 自动化、tmux 送键，不做定时或链式触发。agent 只在你发起的回合里行动。
+### Claude Code、Codex
+
+- 只使用官方文档化的扩展点：hooks、`additionalContext`、MCP、只读的本地会话文件。
+- 自身任何功能都不消耗 Claude / ChatGPT 订阅额度。
+- 不远程驱动 agent：不从网页向实例发 prompt，不做 `--resume` 自动化、tmux 送键，不做定时或链式触发；换班时只写交接，不自动开新会话。
+
+### Antigravity
+
+按 Google Antigravity 条款第 6 条允许的方式接入：在官方运行时之外不使用它的凭证，不把它改成裸模型代理，不在多人之间共享订阅。
+
+- **接入方式**：插件（`hooks.json`、`mcp_config.json`、`rules/AGENTS.md`）、MCP 和 headless CLI（`agy --print`）。条款同样允许的 ACP 暂未使用。
+- **换班新建会话**：上下文快满、主调度发了换班指令或你在网页上发起换班时，agy 会话里运行的 `ks relay` 通过本机 Antigravity 服务新建一个对话接班（用的是这个 agy 进程自己的环境，纸鸢不保存它的令牌）。这个接口不在条款列举的扩展点里，计划改走 ACP 或 headless。
+- **唤醒空闲会话**：换班指令送到一个空闲、没在待命的 agy 会话时，本机 daemon 运行 `agy --conversation=<会话> --print=<指令> --dangerously-skip-permissions`（一次最长 10 分钟）。
+- **额度**：新建的会话和被唤醒的一轮都在你自己的订阅下运行，消耗你的额度。
+- **权限**：唤醒时跳过权限确认，避免长时间推进时卡在审批上。危险操作改由提示词约束：插件的 `rules/AGENTS.md` 和 agy 会话担任身份时都会收到一份清单（删文件只能逐个删，不用 `rm -rf` 和通配批量删，不强推、不硬重置、不删分支，不改工作区外的文件等）。升级纸鸢后重跑 `ks install --agy` 更新插件里的清单，`ks status` 会提示是否需要。
 
 依据见 [decisions.md](decisions.md) D13、D14。
 
@@ -96,6 +108,6 @@ Kitestring 只使用 Claude Code / Codex 官方文档化的扩展点——hooks�
 |---|---|
 | [requirements.md](requirements.md) | MVP 需求草案：定位、架构、视图、数据模型、hook 可行性 |
 | [decisions.md](decisions.md) | 已确认决策台账与待决问题 |
-| [hook-matrix.md](hook-matrix.md) | Claude Code / Codex hook 能力实测矩阵与状态推导规则 |
+| [hook-matrix.md](hook-matrix.md) | Claude Code / Codex / Antigravity hook 能力实测矩阵与状态推导规则 |
 | [landscape.md](landscape.md) | 同类开源项目调研与差异化 |
 | [naming.md](naming.md) | 命名过程、淘汰候选与原因 |

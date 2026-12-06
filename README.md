@@ -130,9 +130,14 @@ When `ks status` shows `"connected": true`, open Claude Code, Codex or Antigravi
 
 **Updating.** Run `ks update` on each machine: it downloads the latest release, verifies it against `SHA256SUMS.txt`, replaces `ks` and restarts the Hub and daemon services that run it (`ks update --check` only looks). Versions 0.2.0 and earlier don't have it yet — re-run the install script once; see [Updating](docs/install.md#updating).
 
-## Safe for your subscription
+## Subscription and account safety
 
-Kitestring only uses the extension points Claude Code, Codex and Antigravity document officially. It never touches your login credentials, never proxies model traffic, never consumes your subscription and never drives agents on its own. [Read more](docs/how-it-works.md#account-safety).
+The boundary follows each provider's own policy. For all three, Kitestring never touches your login credentials and never proxies model traffic.
+
+- **Claude Code and Codex**: only officially documented extension points; nothing consumes your subscription, and Kitestring never drives these agents on its own.
+- **Antigravity**: integrated only in ways section 6 of Google's terms permits (hooks, MCP, plugins and the headless CLI; ACP, also permitted, isn't used yet). Relay sessions and wake-ups run under your own subscription and use your quota. Wake-ups skip permission prompts, so dangerous operations are held back by rules written into the agent's instructions.
+
+[Read more](docs/how-it-works.md#account-safety).
 
 ## Contributing
 

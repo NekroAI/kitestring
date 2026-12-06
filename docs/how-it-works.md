@@ -76,11 +76,23 @@ The same operations are available on the command line (`ks req`, `ks plan`, `ks 
 
 ## Account safety
 
-Kitestring only uses extension points that Claude Code and Codex document officially — hooks, `additionalContext`, MCP and read-only access to local session files — and never modifies agent binaries.
+The boundary follows each provider's own policy. What holds for all of them: Kitestring never modifies agent binaries, never reads, stores or forwards login credentials (`~/.claude`, `~/.codex`, `~/.gemini` or the keychain) and never proxies model traffic. AI summaries are optional and call only an OpenAI-compatible endpoint you configure separately, never a subscription.
 
-- It never reads, stores or forwards credentials from `~/.claude`, `~/.codex` or the keychain.
-- It doesn't proxy model traffic, and nothing it does consumes your Claude or ChatGPT subscription. AI summaries are optional and call only an OpenAI-compatible endpoint you configure separately.
-- It doesn't drive agents remotely: there is no sending prompts from the web, no `--resume` automation, no tmux keystrokes and no scheduled or chained runs. Agents act only in turns you started.
+### Claude Code and Codex
+
+- Only officially documented extension points: hooks, `additionalContext`, MCP and read-only access to local session files.
+- Nothing Kitestring does consumes your Claude or ChatGPT subscription.
+- It doesn't drive these agents remotely: no sending prompts from the web, no `--resume` automation, no tmux keystrokes and no scheduled or chained runs. A relay only writes a handoff; it never opens a new session.
+
+### Antigravity
+
+Integrated only in ways section 6 of Google's Antigravity terms permits: its credentials are never used outside the official runtime, the harness is never turned into a raw model proxy, and a subscription is never shared between people.
+
+- **Interfaces**: the plugin (`hooks.json`, `mcp_config.json`, `rules/AGENTS.md`), MCP and the headless CLI (`agy --print`). ACP, which the terms also permit, isn't used yet.
+- **Relay to a new session**: when the context is nearly full, or the PM or you start a relay, `ks relay` running inside the agy session asks the local Antigravity service to create a new conversation that takes over (using that agy process's own environment; Kitestring doesn't store its token). This interface isn't one the terms list, and is planned to move to ACP or headless.
+- **Waking an idle session**: when a relay instruction reaches an idle agy session that isn't on standby, the local daemon runs `agy --conversation=<session> --print=<instruction> --dangerously-skip-permissions` (at most 10 minutes per run).
+- **Quota**: new relay sessions and wake-up turns run under your own subscription and use your quota.
+- **Permissions**: wake-ups skip permission prompts so long-running work doesn't stall on approvals. Dangerous operations are held back by instructions instead: the plugin's `rules/AGENTS.md` and every agy session that takes a role get a list (delete files one at a time, no `rm -rf` or wildcard deletes, no force pushes, hard resets or branch deletion, no changes outside the workspace, and so on). After upgrading Kitestring, re-run `ks install --agy` to refresh the plugin's copy; `ks status` tells you when it's needed.
 
 The reasoning is recorded in D13 and D14 of [decisions.md](decisions.md).
 
@@ -98,6 +110,6 @@ Design documents are written in Chinese.
 |---|---|
 | [requirements.md](requirements.md) | MVP requirements: positioning, architecture, views, data model, hook feasibility |
 | [decisions.md](decisions.md) | Decision log and open questions |
-| [hook-matrix.md](hook-matrix.md) | Tested Claude Code / Codex hook capabilities and state derivation rules |
+| [hook-matrix.md](hook-matrix.md) | Tested Claude Code, Codex and Antigravity hook capabilities and state derivation rules |
 | [landscape.md](landscape.md) | Survey of similar open-source projects |
 | [naming.md](naming.md) | How the name was chosen |

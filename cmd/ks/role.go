@@ -75,6 +75,7 @@ func runRole(args []string) error {
 		fmt.Print("\n[Kitestring] 你在 DeepSeek Harness（DSH）中：这一轮结束后纸鸢插件会自动保持待命，并在用户答复、验收或派工时于同一会话唤醒你。不要运行 ks wait，也不要为了等用户而让回合不结束；上面关于 ks wait 的说明按这条执行。\n")
 	} else if strings.HasPrefix(key, "agy:") {
 		fmt.Print("\n[Kitestring] 你在 Google Antigravity（agy）中：如终端开启沙箱，运行 ks role / ks wait / ks secret run / ks team 等需连本机 daemon 的 CLI 命令请带 BypassSandbox=true；挂起待命请用 run_command（WaitMsBeforeAsync=500, BypassSandbox=true）运行 ks wait，然后结束本轮。\n")
+		fmt.Print("\n" + protocol.AgySafetyRules)
 	}
 	return nil
 }
