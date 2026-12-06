@@ -241,9 +241,17 @@ func (h *Hub) writeHandoff(ctx context.Context, in *handoffWriteIn) (string, err
 	h.scheduleKillAfterHandoff(x) // 预约「收尾后结束」的会话写完交接后启动兜底结束（R-592）
 	h.sessionChanged(x.Key)
 	h.broker.publish("sessions", "comms")
-	msg := fmt.Sprintf("交接已存，用户在你的会话时间线上能看到。用户会在项目目录运行 %s 开新会话；新会话声明%s时自动读到这份交接和纸鸢生成的接手概览，你随即交出身份。在那之前照常待命；要补充就再调一次 handoff_write（覆盖这一份）。", takeoverCmd(x.Role), roles.Display(x.Role))
-	if x.StoppedAt != nil { // 用户让它停下（R-291）：写完交接就结束本轮，不再待命
-		msg = fmt.Sprintf("交接已存，已记为下线。用一两句话说明已停下，然后结束本轮，不要再运行 ks wait。用户回来后会在项目目录运行 %s 开新会话接任。", takeoverCmd(x.Role))
+	var msg string
+	if roles.Unique(x.Role) {
+		msg = fmt.Sprintf("交接已存，用户在你的会话时间线上能看到。用户会在项目目录运行 %s 开新会话；新会话声明%s时自动读到这份交接和纸鸢生成的接手概览，你随即交出身份。在那之前照常待命；要补充就再调一次 handoff_write（覆盖这一份）。", takeoverCmd(x.Role), roles.Display(x.Role))
+		if x.StoppedAt != nil { // 用户让它停下（R-291）：写完交接就结束本轮，不再待命
+			msg = fmt.Sprintf("交接已存，已记为下线。用一两句话说明已停下，然后结束本轮，不要再运行 ks wait。用户回来后会在项目目录运行 %s 开新会话接任。", takeoverCmd(x.Role))
+		}
+	} else {
+		msg = fmt.Sprintf("交接已存，用户在你的会话时间线上能看到。%s上线不再按上一任自动接任；名下若有未完成的需求，由主调度核对并重新指派，或用 ks relay 指定新会话接班。", roles.Name(x.Role))
+		if x.StoppedAt != nil {
+			msg = "交接已存，已记为下线。用一两句话说明已停下，然后结束本轮，不要再运行 ks wait。名下若有未完成的需求，由主调度核对并重新指派。"
+		}
 	}
 	var old []string
 	for _, f := range []struct{ k, v string }{{"waiting（等用户的）", b.Waiting}, {"rules（约定和规矩）", b.Rules}, {"next（下一步）", b.Next}} {
@@ -281,9 +289,10 @@ func handoffText(hd store.Handoff, role string) string {
 	return b.String()
 }
 
-// takeOver：会话声明身份后接任同项目同身份的最新交接；旧会话交出身份（身份清除、标记交出身份）并收到通知。返回要注入的交接内容、更新后的被降级列表与交接来源会话键。
+// takeOver：会话声明每项目唯一身份（主调度 / 主助理）后接任同项目同身份的最新交接；旧会话交出身份（身份清除、标记交出身份）并收到通知。
+// 开发等可多实例并存的身份上线只报到，不接任「上一任」交接（R-624）。返回要注入的交接内容、更新后的被降级列表与交接来源会话键。
 func (h *Hub) takeOver(ctx context.Context, x store.Session, role string, demoted []string) (string, []string, string) {
-	if !roles.Member(role) || x.ProjectID == "" {
+	if !roles.Unique(role) || x.ProjectID == "" {
 		return "", demoted, ""
 	}
 	hd, err := h.store.TakeHandoff(ctx, x.ProjectID, role, x.Key)

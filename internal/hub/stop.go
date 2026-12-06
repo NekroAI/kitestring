@@ -195,6 +195,12 @@ func stopAsk(role, project string, agents int) string {
 		}
 	}
 	step("把手上这一步做到能停的地方：该提交的提交、该保存进度的保存，在需求留言（req_comment）写清做到哪；")
+	if !roles.Unique(role) {
+		step("你手上进行中的需求改为受阻（req_update_status blocked），原因写「会话已停下，等待主调度重新指派」；")
+		step("用一两句话说明已停下，然后结束本轮。不要再运行 ks wait 待命；结束时纸鸢不会拦你。")
+		b.WriteString("停下过程中需要用户定的事照常用 decision_raise 提出，可以为等答复挂 ks wait，答复照常送达；结束本轮后记为已下线，名下未完成的需求由主调度重新指派。")
+		return b.String()
+	}
 	step("你手上进行中的需求改为受阻（req_update_status blocked），原因写「会话已停下，等新会话接着做」；")
 	step("用 handoff_write 写交接（doing 做到一半的事、agreements 口头约定、caveats 注意事项，几行即可）；没有 handoff_write 工具时用命令 ks handoff --doing … --caveats …；")
 	step("用一两句话说明已停下，然后结束本轮。不要再运行 ks wait 待命；结束时纸鸢不会拦你。")
@@ -209,6 +215,9 @@ func stopDoneHint(role string, handed bool) string {
 	}
 	if role == "" {
 		return "[Kitestring] 用户已让你停下，不要再挂 ks wait：用一两句话说明做到哪，然后结束本轮。\n"
+	}
+	if !roles.Unique(role) {
+		return "[Kitestring] 用户已让你停下，不要再挂 ks wait：把手上进行中的需求在留言写清进展并改为受阻（原因写「会话已停下，等待主调度重新指派」），再用一两句话说明后结束本轮；名下未完成的需求由主调度重新指派。\n"
 	}
 	if handed {
 		return "[Kitestring] 用户已让你停下，交接已写好，不要再挂 ks wait：用一两句话说明后结束本轮。用户回来后会运行 " + takeoverCmd(role) + " 开新会话接任。\n"
@@ -275,5 +284,11 @@ func (h *Hub) announceStopped(ctx context.Context, x store.Session) {
 	if !roles.Member(x.Role) {
 		return
 	}
-	h.announcePresence(ctx, x, x.Role, presenceDown, fmt.Sprintf("%s%s 已停下并下线。点名给这个会话的消息照常排队，用户开新会话（%s）接任时转过去。", roles.Name(x.Role), sessionName(x), takeoverCmd(x.Role)), nil, nil)
+	var body string
+	if roles.Unique(x.Role) {
+		body = fmt.Sprintf("%s%s 已停下并下线。点名给这个会话的消息照常排队，用户开新会话（%s）接任时转过去。", roles.Name(x.Role), sessionName(x), takeoverCmd(x.Role))
+	} else {
+		body = fmt.Sprintf("%s%s 已停下并下线。名下若有进行中需求，由主调度核对并重新指派。", roles.Name(x.Role), sessionName(x))
+	}
+	h.announcePresence(ctx, x, x.Role, presenceDown, body, nil, nil)
 }

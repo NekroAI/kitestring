@@ -16,8 +16,9 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
-// R-537：主调度 / 开发接任（ks role pm/dev 含 handoff_write 与 ks relay）时，上一任名下进行中 / 受阻需求自动关联到接任会话，
-// 接手概览单列「上一任手上的需求」，并清除无会话处理标记；开发无交接直接 ks role dev 不接手别人名下需求。
+// R-537 / R-624：主调度接任（ks role pm）及 ks relay 定向接棒时，上一任名下进行中 / 受阻需求自动关联到接任会话，
+// 接手概览单列「上一任手上的需求」，并清除无会话处理标记；
+// 开发上线（ks role dev）无论旧开发是否写过交接，都不接任上一个开发、不接手别人名下需求（R-624）。
 func TestRoleTakeoverTransfersActiveReqs(t *testing.T) {
 	e := newShareEnv(t)
 	ctx := context.Background()
@@ -128,25 +129,41 @@ func TestRoleTakeoverTransfersActiveReqs(t *testing.T) {
 		t.Fatalf("无交接新开开发不应自动关联旧开发需求：%+v", gotDev.Sessions)
 	}
 
-	// 3. 开发通过 handoff_write 写交接后，新开发 ks role dev 接任：自动转交并在接手概览单列
+	// 3. 开发通过 handoff_write 写交接后，新开发 ks role dev 上线（R-624）：
+	//    不再接任上一任开发，不显示交接、不降级旧开发、不自动转交旧开发名下需求，只报到并列出当前在线情况
 	save(store.Session{Key: "claude:hand-dev", Name: "交接开发", State: store.StateParked}, roles.Dev)
-	save(store.Session{Key: "claude:take-dev", Name: "接任开发", State: store.StateRunning}, "")
+	save(store.Session{Key: "claude:take-dev", Name: "新上线开发", State: store.StateRunning}, "")
 	rHandProg := newReq("交接中的开发卡", store.ReqInProgress, "claude:hand-dev")
 	rHandBlk := newReq("交接中的受阻卡", store.ReqBlocked, "claude:hand-dev")
-	if _, err := e.st.WriteHandoff(ctx, pid, roles.Dev, "claude:hand-dev", store.Handoff{Doing: "写到一半"}); err != nil {
+	hdDev, err := e.st.WriteHandoff(ctx, pid, roles.Dev, "claude:hand-dev", store.Handoff{Doing: "写到一半", Caveats: "别碰旧分支"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	outTakeDev := callRole("claude:take-dev", roles.Dev)
-	if !strings.Contains(outTakeDev.Body.Prompt, "### 上一任手上的需求（已自动关联给你）") ||
-		!strings.Contains(outTakeDev.Body.Prompt, rHandProg.Code) ||
-		!strings.Contains(outTakeDev.Body.Prompt, rHandBlk.Code) {
-		t.Fatalf("开发接任交接后概览应单列上一任手上的需求：\n%s", outTakeDev.Body.Prompt)
+	if outTakeDev.Body.Handoff || len(outTakeDev.Body.Demoted) != 0 {
+		t.Fatalf("新开发上线不应接任交接或降级其他开发：handoff=%v demoted=%v", outTakeDev.Body.Handoff, outTakeDev.Body.Demoted)
 	}
-	if g, _ := e.st.GetRequirement(ctx, rHandProg.ID); !slices.Contains(g.Sessions, "claude:take-dev") {
-		t.Fatalf("开发接任后进行中需求应自动关联：%+v", g.Sessions)
+	for _, forbidden := range []string{"## 交接", "上一任开发", "写到一半", "别碰旧分支", "上一任手上的需求", "## 接手概览"} {
+		if strings.Contains(outTakeDev.Body.Prompt, forbidden) {
+			t.Fatalf("新开发上线输出不应包含 %q：\n%s", forbidden, outTakeDev.Body.Prompt)
+		}
 	}
-	if g, _ := e.st.GetRequirement(ctx, rHandBlk.ID); !slices.Contains(g.Sessions, "claude:take-dev") {
-		t.Fatalf("开发接任后受阻需求应自动关联：%+v", g.Sessions)
+	for _, want := range []string{"## 上线概览", "### 当前在线", "开发 claude:hand-dev", "开发 claude:take-dev（你）"} {
+		if !strings.Contains(outTakeDev.Body.Prompt, want) {
+			t.Fatalf("新开发上线输出应包含 %q：\n%s", want, outTakeDev.Body.Prompt)
+		}
+	}
+	if oldDev, _ := e.st.GetSession(ctx, "claude:hand-dev"); oldDev.Role != roles.Dev || oldDev.RetiredAt != nil {
+		t.Fatalf("新开发上线不应卸下或退场原有开发：role=%q retired=%v", oldDev.Role, oldDev.RetiredAt)
+	}
+	if gotHD, _ := e.st.GetHandoff(ctx, hdDev.ID); gotHD.Status != store.HandoffWritten || gotHD.TakenBy != "" {
+		t.Fatalf("旧开发的交接不应被新开发自动认领：status=%q takenBy=%q", gotHD.Status, gotHD.TakenBy)
+	}
+	if g, _ := e.st.GetRequirement(ctx, rHandProg.ID); slices.Contains(g.Sessions, "claude:take-dev") || !slices.Contains(g.Sessions, "claude:hand-dev") {
+		t.Fatalf("新开发上线不应自动关联旧开发进行中需求：%+v", g.Sessions)
+	}
+	if g, _ := e.st.GetRequirement(ctx, rHandBlk.ID); slices.Contains(g.Sessions, "claude:take-dev") || !slices.Contains(g.Sessions, "claude:hand-dev") {
+		t.Fatalf("新开发上线不应自动关联旧开发受阻需求：%+v", g.Sessions)
 	}
 
 	// 4. ks relay 定向交接接棒（开发）：接棒后清除无会话处理标记，接手概览单列上一任手上的需求

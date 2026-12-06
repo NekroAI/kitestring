@@ -214,6 +214,13 @@ func (h *Hub) devUp(ctx context.Context, key string, announce bool) {
 	if cleared {
 		text += fmt.Sprintf("在线开发会话已达到用户批准的 %d 个，接入语横幅已撤下。", need)
 	}
+	if unowned := h.unownedInProgress(ctx, x.ProjectID); len(unowned) > 0 {
+		parts := make([]string, 0, len(unowned))
+		for _, r := range unowned {
+			parts = append(parts, fmt.Sprintf("%s「%s」", r.Code, brief(r.Title, 30)))
+		}
+		text += fmt.Sprintf("当前有 %d 条进行中需求无会话处理：%s，请核对并用 req_assign 重新指派或更新状态。", len(unowned), strings.Join(parts, "、"))
+	}
 	if _, err := h.tell(ctx, pm, x.ProjectID, "", text); err != nil {
 		h.log.Warn("通知 PM 开发上线失败", "err", err)
 	}

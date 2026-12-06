@@ -74,7 +74,11 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 			ov, notes := "", ""
 			if roles.Member(role) {
 				if x, err := h.store.GetSession(ctx, in.Body.SessionKey); err == nil {
-					ov = h.overviewWithInherited(ctx, x, role, overviewHead, gitWait, inherited) // 接手概览（R-245、R-537）：按身份从记录生成，含上一任手上的需求
+					head := overviewHead
+					if !roles.Unique(role) {
+						head = checkinOverviewHead
+					}
+					ov = h.overviewWithInherited(ctx, x, role, head, gitWait, inherited) // 接手 / 上线概览（R-245、R-537、R-624）：按身份从记录生成
 				}
 				notes = h.roleNotes(ctx, in.Body.SessionKey)
 			}
@@ -91,9 +95,10 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 const roleUsage = "身份只能是 aide（主助理）、advisor（顾问）、reviewer（评审）、pm（主调度）、dev（开发）之一，也认中文名和别称；轻接入用 lite，清除身份用 none"
 
 // setRole 设置会话身份；接任主调度 / 主助理时通知被降级的旧会话，并把身份下发给相关设备。
-// 同项目同身份有上一任写好的交接时一并接任（R-224）：返回要注入的交接内容，上一任交出身份。
+// 同项目唯一身份（主调度 / 主助理）有上一任写好的交接时一并接任（R-224）：返回要注入的交接内容，上一任交出身份。
 // 上一任是空等下线的（R-272）：它积压的点名消息和未答决策转给本会话，返回转了几条。
-// 接任主调度 / 开发时，上一任关联的进行中、受阻需求自动关联到本会话并返回，供接手概览单列（R-537）。
+// 接任主调度时，上一任关联的进行中、受阻需求自动关联到本会话并返回，供接手概览单列（R-537）。
+// 开发等可多实例并存的身份上线只报到，不接任上一任交接或需求（R-624）。
 func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, int, []store.Requirement, error) {
 	if !roles.Valid(role) {
 		return nil, "", 0, nil, huma.Error400BadRequest(roleUsage)
@@ -102,9 +107,9 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 	if err != nil {
 		return nil, "", 0, nil, err
 	}
-	// 先记下接任前各个下线会话（SetRole 会清掉被接任者的身份）
+	// 先记下接任前各个下线会话（SetRole 会清掉被接任者的身份）；仅唯一身份（主调度 / 主助理）存在接任
 	offline := map[string]store.Session{}
-	if roles.Member(role) && x.ProjectID != "" {
+	if roles.Unique(role) && x.ProjectID != "" {
 		if list, err := h.store.RoleSessions(ctx, x.ProjectID); err == nil {
 			for _, o := range list {
 				if o.Key != key && o.Role == role && (o.OfflineAt != nil || o.StoppedAt != nil) {
@@ -132,9 +137,10 @@ func (h *Hub) setRole(ctx context.Context, key, role string) ([]string, string, 
 			backlog += h.takeOverOffline(ctx, o, x)
 		}
 	}
-	// 主调度 / 开发接任：自动把上一任名下进行中、受阻需求关联到接任会话（R-537）
+	// 主调度接任：自动把上一任名下进行中、受阻需求关联到接任会话（R-537）；
+	// 开发上线不再按「上一任」自动接手别人的需求（R-624），无人处理的进行中需求由主调度收到提醒并重新派。
 	var inherited []store.Requirement
-	if (role == roles.PM || role == roles.Dev) && x.ProjectID != "" {
+	if role == roles.PM && x.ProjectID != "" {
 		preds := make([]string, 0, len(demoted)+1)
 		seenPred := map[string]bool{key: true}
 		for _, k := range demoted {

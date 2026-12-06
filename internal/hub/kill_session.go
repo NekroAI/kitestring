@@ -371,7 +371,12 @@ func (h *Hub) finalizeKilledSession(ctx context.Context, prev store.Session) {
 	h.pushDecisions(ctx, prev.DeviceID)
 	if next, err := h.store.GetSession(ctx, prev.Key); err == nil {
 		if markOffline && prev.OfflineAt == nil && prev.StoppedAt == nil && prev.ProjectID != "" {
-			body := fmt.Sprintf("%s%s 已被远程结束并下线。点名给这个会话的消息照常排队，用户开新会话（%s）接任时转过去。", roles.Name(next.Role), sessionName(next), takeoverCmd(next.Role))
+			var body string
+			if roles.Unique(next.Role) {
+				body = fmt.Sprintf("%s%s 已被远程结束并下线。点名给这个会话的消息照常排队，用户开新会话（%s）接任时转过去。", roles.Name(next.Role), sessionName(next), takeoverCmd(next.Role))
+			} else {
+				body = fmt.Sprintf("%s%s 已被远程结束并下线。名下若有进行中需求，由主调度核对并重新指派。", roles.Name(next.Role), sessionName(next))
+			}
 			h.announcePresence(ctx, next, next.Role, presenceDown, body, nil, nil)
 		} else {
 			h.onSessionEnded(ctx, &prev, next)

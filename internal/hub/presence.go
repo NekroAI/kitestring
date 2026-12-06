@@ -137,7 +137,11 @@ func (h *Hub) onRoleChange(ctx context.Context, prev store.Session, role string,
 	switch {
 	case role != "" && (prev.Role != role || !active):
 		var b strings.Builder
-		fmt.Fprintf(&b, "%s 接任%s", sessionName(prev), roles.Name(role))
+		if roles.Unique(role) {
+			fmt.Fprintf(&b, "%s 接任%s", sessionName(prev), roles.Name(role))
+		} else {
+			fmt.Fprintf(&b, "%s 担任%s", sessionName(prev), roles.Name(role))
+		}
 		if prev.Role != "" && prev.Role != role {
 			fmt.Fprintf(&b, "（不再担任%s）", roles.Name(prev.Role))
 		}

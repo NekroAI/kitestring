@@ -40,13 +40,13 @@ func wakeAbility(x store.Session) (now bool, why string) { return wakeAbilityAt(
 // wakeAbilityAt 同 wakeAbility，时间由调用方给。
 func wakeAbilityAt(x store.Session, at time.Time) (now bool, why string) {
 	if x.StoppedAt != nil && x.OfflineAt == nil {
-		if roles.Member(x.Role) {
+		if roles.Unique(x.Role) {
 			return false, "正在停下，消息先排队，接任的新会话会收到"
 		}
 		return false, "正在停下，消息先排队，待下次激活或接班时送达"
 	}
 	if x.OfflineAt != nil {
-		if roles.Member(x.Role) {
+		if roles.Unique(x.Role) {
 			return false, "已下线，消息照常排队，接任的新会话会收到"
 		}
 		return false, "已下线，消息照常排队，待下次激活或接班时送达"

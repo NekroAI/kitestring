@@ -117,6 +117,45 @@ func (h *Hub) onlineRole(ctx context.Context, projectID, role string) string {
 	return ""
 }
 
+// unownedInProgress 返回项目内当前无在线处理会话的进行中需求（按优先级、编号排序，R-624）。
+// 用于新开发上线报到（devUp）时顺带提醒主调度核对并重新指派，不修改无会话处理计时或标记。
+func (h *Hub) unownedInProgress(ctx context.Context, projectID string) []store.Requirement {
+	if projectID == "" {
+		return nil
+	}
+	reqs, err := h.store.ListRequirements(ctx, projectID, []string{store.ReqInProgress})
+	if err != nil || len(reqs) == 0 {
+		return nil
+	}
+	keySet := map[string]bool{}
+	var keys []string
+	for _, r := range reqs {
+		for _, k := range r.Sessions {
+			if k != "" && !keySet[k] {
+				keySet[k] = true
+				keys = append(keys, k)
+			}
+		}
+	}
+	var sessMap map[string]*store.Session
+	if len(keys) > 0 {
+		sessMap, err = h.store.GetSessions(ctx, keys)
+		if err != nil {
+			h.log.Warn("批量查需求关联会话失败", "err", err)
+			return nil
+		}
+	}
+	var out []store.Requirement
+	for _, r := range reqs {
+		hasLive, allEnded, _ := noOwnerState(r, sessMap)
+		if !hasLive && (allEnded || len(r.Sessions) == 0) {
+			out = append(out, r)
+		}
+	}
+	sortQueue(out)
+	return out
+}
+
 // noOwnerWatch 每分钟查一次进行中但关联会话全部结束的需求。
 func (h *Hub) noOwnerWatch(ctx context.Context) {
 	t := time.NewTicker(time.Minute)

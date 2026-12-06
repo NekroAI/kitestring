@@ -20,10 +20,11 @@ import (
 // 合入 / 部署只认明确记录的提交（原则第 11 条）：取需求最近一轮关联的提交，由会话所在设备的 daemon 在本机仓库查。
 
 const (
-	overviewHead  = "接手概览"
-	gitWait       = 6 * time.Second    // 接任时等 daemon 查仓库的时限
-	gitWaitQuick  = 2 * time.Second    // 压缩后补注入时等的时限（hook 不能久等）
-	shippedWindow = 7 * 24 * time.Hour // 「已验收但没合入 / 没部署」只看这么久以内验收的
+	overviewHead        = "接手概览"
+	checkinOverviewHead = "上线概览"
+	gitWait             = 6 * time.Second    // 接任时等 daemon 查仓库的时限
+	gitWaitQuick        = 2 * time.Second    // 压缩后补注入时等的时限（hook 不能久等）
+	shippedWindow       = 7 * 24 * time.Hour // 「已验收但没合入 / 没部署」只看这么久以内验收的
 )
 
 // SetDeployCommit 改「正在运行的 ks」的构建提交（测试用；默认是 version.Commit）。
@@ -116,7 +117,7 @@ func (h *Hub) overviewWithInherited(ctx context.Context, x store.Session, role, 
 	if a := h.arrangeNote(ctx, x.ProjectID); len(a) > 0 || role == roles.PM || role == roles.Aide {
 		secs = append(secs, ovSection{title: "当前安排（临时安排，照办；不再适用时 ks arrange revoke N-x）", lines: a})
 	}
-	if head == overviewHead { // 接任时：本项目当前在线的会话和身份（R-319）
+	if head == overviewHead || head == checkinOverviewHead { // 上线 / 接任时：本项目当前在线的会话和身份（R-319、R-624）
 		secs = append(secs, h.onlineSection(ctx, x.ProjectID, x.Key))
 		if (role == roles.PM || role == roles.Dev) && len(inherited) > 0 {
 			secs = append(secs, ovSection{title: "上一任手上的需求（已自动关联给你）", lines: formatActiveReqLines(inherited)})

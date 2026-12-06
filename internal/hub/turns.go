@@ -154,9 +154,9 @@ func webDelivery(a store.Act, x store.Session, turnOpen bool) *WebDelivery {
 		return &WebDelivery{Status: "woke", Reason: "已送达，处理中"}
 	case a.Status == store.DecDelivered:
 		return &WebDelivery{Status: "delivered", Reason: "已送达"}
-	case x.OfflineAt != nil && x.StoppedAt != nil && !roles.Member(x.Role):
+	case x.OfflineAt != nil && x.StoppedAt != nil && !roles.Unique(x.Role):
 		return &WebDelivery{Status: "offline", Reason: "会话已停下，消息已排队，待下次激活或接班时送达"}
-	case x.OfflineAt != nil && roles.Member(x.Role):
+	case x.OfflineAt != nil && roles.Unique(x.Role):
 		return &WebDelivery{Status: "offline", Reason: "会话已下线，消息已排队，新会话接任时转交", Command: takeoverCmd(x.Role)}
 	case x.OfflineAt != nil:
 		return &WebDelivery{Status: "offline", Reason: "会话已下线，消息已排队，待下次激活或接班时送达"}

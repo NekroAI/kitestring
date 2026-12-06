@@ -237,17 +237,27 @@ func (h *Hub) goOffline(ctx context.Context, x store.Session, idle time.Duration
 		if x.Role == roles.PM {
 			to = h.liveRoleExcept(ctx, x.ProjectID, roles.Aide, x.Key)
 		}
-		text := fmt.Sprintf("%s%s 已连续待命 %s，按项目设置写交接后下线。点名给这个会话的消息照常排队，用户开新会话（%s）接任时转给新会话。", roles.Name(x.Role), sessionName(x), humanMinutes(idle), takeoverCmd(x.Role))
+		var text string
+		if roles.Unique(x.Role) {
+			text = fmt.Sprintf("%s%s 已连续待命 %s，按项目设置写交接后下线。点名给这个会话的消息照常排队，用户开新会话（%s）接任时转给新会话。", roles.Name(x.Role), sessionName(x), humanMinutes(idle), takeoverCmd(x.Role))
+		} else {
+			text = fmt.Sprintf("%s%s 已连续待命 %s，按项目设置自动下线。名下若有进行中需求，由主调度核对并重新指派。", roles.Name(x.Role), sessionName(x), humanMinutes(idle))
+		}
 		h.announcePresence(ctx, x, x.Role, presenceDown, text, []string{to}, nil)
 	}
 }
 
 // offlineHint：叫会话下线的指示（ks wait 超时醒来时输出）。
-// 有身份会话要求先 handoff_write 写交接再下线；轻接入 / 无身份会话禁止调用 handoff_write，直接提示停挂 ks wait 结束本轮（R-436）。
+// 唯一身份（主调度 / 主助理）要求先 handoff_write 写交接再下线；开发等非唯一身份下线不再等新会话按身份接任，由主调度重新指派（R-624）；
+// 轻接入 / 无身份会话禁止调用 handoff_write，直接提示停挂 ks wait 结束本轮（R-436）。
 func offlineHint(role string, idle time.Duration) string {
 	if !roles.Member(role) {
 		return fmt.Sprintf("[Kitestring] 你已连续空等 %s（期间没有要动手的事，用户也没发消息），已达到空等下线时长。请停止挂 ks wait，用一两句话收尾后直接结束本轮下线；结束时纸鸢不会再拦你。\n"+
 			"下线期间发给你的消息会照常入队保留，待下次激活或接班时送达；如有未完工作需要交班继续，可按需运行 ks relay。\n", humanMinutes(idle))
+	}
+	if !roles.Unique(role) {
+		return fmt.Sprintf("[Kitestring] 你已连续空等 %s（期间没有要动手的事，用户也没发消息），按设置自动下线。请停止挂 ks wait，用一两句话说明已下线后直接结束本轮；结束时纸鸢不会再拦你。\n"+
+			"名下若有未完成的进行中需求，请在需求留言写清进展，由主调度核对并重新指派（如需指定新会话接班，可运行 ks relay）。\n", humanMinutes(idle))
 	}
 	pm := ""
 	if role == roles.PM {
@@ -263,6 +273,9 @@ func offlineHint(role string, idle time.Duration) string {
 func offlineDoneHint(role string, handed bool) string {
 	if !roles.Member(role) {
 		return "[Kitestring] 你已空等下线，不要再挂 ks wait：用一两句话收尾后直接结束本轮（如有未完工作需要交班，可按需运行 ks relay）。下线期间的消息会入队保留，待下次激活或接班时送达。\n"
+	}
+	if !roles.Unique(role) {
+		return "[Kitestring] 你已空等下线，不要再挂 ks wait：用一两句话说明后直接结束本轮。名下若有未完成的进行中需求，由主调度核对并重新指派（如需指定新会话接班，可运行 ks relay）。\n"
 	}
 	if handed {
 		return "[Kitestring] 你已交接下线，不要再挂 ks wait：用一两句话收尾后结束本轮。用户回来后会运行 " + takeoverCmd(role) + " 开新会话接任。\n"
