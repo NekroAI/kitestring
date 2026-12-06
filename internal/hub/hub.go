@@ -303,6 +303,7 @@ type Hub struct {
 	conns         map[string]*deviceConn // deviceID → 连接
 	lostTmr       map[string]*time.Timer
 	notified      map[string]time.Time   // 通知去重键 → 上次发送时间
+	pushSent      map[string]time.Time   // 实际发过可见 Web Push 的条目标签 → 最近发送时间（R-647，避免给未推送过的条目发静默清除推）
 	pushDismissed []dismissedPushTag     // 近期已处理的推送条目标签（供 iOS 等随新推送顺带清旧通知，R-647）
 	kicks         map[string]*time.Timer // 会话 → 待送达的整批需求（攒几秒再送，R-66）与延迟合并定时器
 	tellHold          map[string]time.Time   // 会话 → 正在攒批的非 fyi 团队消息首条入窗时间（R-435）

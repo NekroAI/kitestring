@@ -31,6 +31,8 @@ const (
 
 	pushDismissMaxTags = 64
 	pushDismissTTL     = 24 * time.Hour
+	pushSentMaxTags    = 512
+	pushSentTTL        = 7 * 24 * time.Hour
 )
 
 type dismissedPushTag struct {
@@ -257,6 +259,48 @@ func (h *Hub) sendPushPayload(ctx context.Context, body []byte, subs []store.Pus
 	return sent, firstErr
 }
 
+func (h *Hub) markPushSent(tag string) {
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		return
+	}
+	now := time.Now()
+	cutoff := now.Add(-pushSentTTL)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pushSent == nil {
+		h.pushSent = map[string]time.Time{}
+	}
+	h.pushSent[tag] = now
+	if len(h.pushSent) > pushSentMaxTags {
+		for k, t := range h.pushSent {
+			if t.Before(cutoff) {
+				delete(h.pushSent, k)
+			}
+		}
+	}
+}
+
+// takePushSent 筛出并消费其中确实向 Web Push 发过可见通知的标签，避免给未推送过的条目（如离开期间被压住或代答窗口内的决策）发静默清除推。
+func (h *Hub) takePushSent(tags []string) []string {
+	cutoff := time.Now().Add(-pushSentTTL)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.pushSent) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		if at, ok := h.pushSent[t]; ok {
+			delete(h.pushSent, t)
+			if !at.Before(cutoff) {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
 // sendPush 把通知推给所有订阅了的浏览器；推送服务说订阅已失效（404 / 410）时删掉它。
 func (h *Hub) sendPush(ctx context.Context, m notify.Message, path string, only string) (sent int, firstErr error) {
 	subs, err := h.store.ListPushSubs(ctx)
@@ -270,10 +314,15 @@ func (h *Hub) sendPush(ctx context.Context, m notify.Message, path string, only 
 		dismiss = h.recentPushDismissed(tag)
 	}
 	body := h.pushBodyWithDismiss(m, path, dismiss)
-	return h.sendPushPayload(ctx, body, subs, only, webpush.UrgencyHigh)
+	sent, firstErr = h.sendPushPayload(ctx, body, subs, only, webpush.UrgencyHigh)
+	if sent > 0 && m.Event != "test" {
+		h.markPushSent(tag)
+	}
+	return sent, firstErr
 }
 
 // dismissPush 在条目已处理后记录清除标签，并向非 Apple 推送订阅发送静默清除推送（R-647）。
+// 仅对确实发过可见 Web Push 的条目发静默清除推，避免在勿扰/离开或未推送场景下发出多余推送；
 // Apple 订阅（iOS / Safari）跳过静默推送，等下次打开纸鸢或下条新推送到达时顺带清除。
 func (h *Hub) dismissPush(projectID, event string, tags ...string) {
 	seen := make(map[string]bool, len(tags))
@@ -291,6 +340,10 @@ func (h *Hub) dismissPush(projectID, event string, tags ...string) {
 	}
 	fresh := h.recordPushDismissed(clean)
 	if len(fresh) == 0 {
+		return
+	}
+	toSend := h.takePushSent(fresh)
+	if len(toSend) == 0 {
 		return
 	}
 	go func() {
@@ -324,8 +377,8 @@ func (h *Hub) dismissPush(projectID, event string, tags ...string) {
 				return
 			}
 		}
-		if _, err := h.sendPushPayload(ctx, pushDismissBody(fresh), targets, "", webpush.UrgencyNormal); err != nil {
-			h.log.Warn("推送通知清除失败", "tags", fresh, "err", err)
+		if _, err := h.sendPushPayload(ctx, pushDismissBody(toSend), targets, "", webpush.UrgencyNormal); err != nil {
+			h.log.Warn("推送通知清除失败", "tags", toSend, "err", err)
 		}
 	}()
 }

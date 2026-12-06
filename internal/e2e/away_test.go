@@ -22,20 +22,26 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
-// pushSink 订阅一个本地推送服务，数真正发出去的系统推送（R-49 的推送通道）。
+// pushSink 订阅一个本地推送服务，数真正发出去的可见系统推送（R-49；R-647 的静默清除推送单独记在 dismissed，不计入打扰次数）。
 type pushSink struct {
-	mu  sync.Mutex
-	got int
+	mu        sync.Mutex
+	got       int
+	dismissed int
 }
 
-func (p *pushSink) count() int { p.mu.Lock(); defer p.mu.Unlock(); return p.got }
+func (p *pushSink) count() int        { p.mu.Lock(); defer p.mu.Unlock(); return p.got }
+func (p *pushSink) dismissCount() int { p.mu.Lock(); defer p.mu.Unlock(); return p.dismissed }
 
 func (e *env) pushSink(t *testing.T) *pushSink {
 	t.Helper()
 	sink := &pushSink{}
 	svc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sink.mu.Lock()
-		sink.got++
+		if strings.EqualFold(r.Header.Get("Urgency"), "high") {
+			sink.got++
+		} else {
+			sink.dismissed++
+		}
 		sink.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
 	}))

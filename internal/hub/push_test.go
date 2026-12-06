@@ -169,7 +169,7 @@ func TestPushActiveTagsAndCrossDeviceDismissR647(t *testing.T) {
 	mkSub("/chrome", "Mac · Chrome")
 	mkSub("/iphone", "iPhone · 主屏 App")
 
-	// 1. 提出 2 条决策（D-1、D-2）+ 1 条待验收需求（R-1）
+	// 1. 提出 3 条决策（D-1 已推送、D-2 已推送、D-unpushed 未推送如离开期间压住）+ 1 条待验收需求（R-1 已推送）
 	d1, err := e.st.CreateDecision(ctx, store.Decision{Kind: store.KindDecision, ProjectID: pid, Question: "方案一？", Options: []string{"A", "B"}})
 	if err != nil {
 		t.Fatal(err)
@@ -178,10 +178,26 @@ func TestPushActiveTagsAndCrossDeviceDismissR647(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dUnpushed, err := e.st.CreateDecision(ctx, store.Decision{Kind: store.KindDecision, ProjectID: pid, Question: "被压住未推的决策？", Options: []string{"E", "F"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r1, err := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: pid, Title: "推送清理", Status: store.ReqReview})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 模拟 D-1、D-2、R-1 实际发出可见推送（双方各收 3 条），dUnpushed 未发出推送
+	for _, msg := range []notify.Message{
+		{Event: notify.EventDecisionRaised, Tag: pushTagDecision(d1.Code), Title: "新决策 " + d1.Code, Body: d1.Question},
+		{Event: notify.EventDecisionRaised, Tag: pushTagDecision(d2.Code), Title: "新决策 " + d2.Code, Body: d2.Question},
+		{Event: notify.EventRequirementReview, Tag: pushTagRequirement(r1.Code), Title: "待验收 " + r1.Code, Body: r1.Title},
+	} {
+		if sent, err := e.h.sendPush(ctx, msg, "/", ""); err != nil || sent != 2 {
+			t.Fatalf("sendPush %s failed: sent=%d err=%v", msg.Tag, sent, err)
+		}
+	}
+	waitHit("/chrome", 3)
+	waitHit("/iphone", 3)
 
 	getActive := func() []string {
 		t.Helper()
@@ -199,22 +215,37 @@ func TestPushActiveTagsAndCrossDeviceDismissR647(t *testing.T) {
 	}
 
 	got := getActive()
-	for _, want := range []string{d1.Code, d2.Code, r1.Code} {
+	for _, want := range []string{d1.Code, d2.Code, dUnpushed.Code, r1.Code} {
 		if !slices.Contains(got, want) {
 			t.Fatalf("active tags should contain %s, got %v", want, got)
 		}
 	}
 
-	// 2. 在工作台答复 D-1：Chrome 应收到 1 条静默清除推送，iPhone 绝不收到静默推送（防掉订阅）
+	// 2. 答复从未推送过的 dUnpushed：不应给 Chrome 或 iPhone 发静默清除推（勿扰/代答不误推）
 	code, raw := doWeb("POST", "/api/decisions/answers", map[string]any{
+		"answers": []map[string]any{{"ref": dUnpushed.Code, "answer": "E"}},
+	})
+	if code != 200 {
+		t.Fatalf("answer dUnpushed failed: %d %s", code, raw)
+	}
+	time.Sleep(120 * time.Millisecond)
+	if n := hitCount("/chrome"); n != 3 {
+		t.Fatalf("unpushed decision must NOT trigger silent dismiss push, chrome hits=%d", n)
+	}
+	if n := hitCount("/iphone"); n != 3 {
+		t.Fatalf("iPhone must NOT receive silent dismiss push, iphone hits=%d", n)
+	}
+
+	// 3. 在工作台答复已推送的 D-1：Chrome 应收到 1 条静默清除推送，iPhone 绝不收到静默推送（防掉订阅）
+	code, raw = doWeb("POST", "/api/decisions/answers", map[string]any{
 		"answers": []map[string]any{{"ref": d1.Code, "answer": "A"}},
 	})
 	if code != 200 {
 		t.Fatalf("answer D-1 failed: %d %s", code, raw)
 	}
-	waitHit("/chrome", 1)
+	waitHit("/chrome", 4)
 	time.Sleep(120 * time.Millisecond)
-	if n := hitCount("/iphone"); n != 0 {
+	if n := hitCount("/iphone"); n != 3 {
 		t.Fatalf("iPhone must NOT receive silent dismiss push, got %d", n)
 	}
 	got = getActive()
@@ -222,16 +253,16 @@ func TestPushActiveTagsAndCrossDeviceDismissR647(t *testing.T) {
 		t.Fatalf("after answering D-1, active tags should drop D-1 and keep D-2/R-1, got %v", got)
 	}
 
-	// 3. 在工作台验收通过 R-1：Chrome 再收 1 条清除推送，iPhone 仍为 0，未处理的 D-2 保留
+	// 4. 在工作台验收通过已推送的 R-1：Chrome 再收 1 条清除推送，iPhone 仍为 3，未处理的 D-2 保留
 	code, raw = doWeb("POST", "/api/reviews", map[string]any{
 		"items": []map[string]any{{"ref": r1.Code, "verdict": "accept"}},
 	})
 	if code != 200 {
 		t.Fatalf("accept R-1 failed: %d %s", code, raw)
 	}
-	waitHit("/chrome", 2)
+	waitHit("/chrome", 5)
 	time.Sleep(120 * time.Millisecond)
-	if n := hitCount("/iphone"); n != 0 {
+	if n := hitCount("/iphone"); n != 3 {
 		t.Fatalf("iPhone must NOT receive silent dismiss push on review accept, got %d", n)
 	}
 	got = getActive()
@@ -239,16 +270,16 @@ func TestPushActiveTagsAndCrossDeviceDismissR647(t *testing.T) {
 		t.Fatalf("after accepting R-1, active tags should drop R-1 and keep D-2, got %v", got)
 	}
 
-	// 4. iOS 顺带清理列表包含已处理的 D-1 与 R-1，不含未处理的 D-2
+	// 5. iOS 顺带清理列表包含已处理的 D-1 与 R-1，不含未处理的 D-2
 	recent := e.h.recentPushDismissed("D-999")
 	if !slices.Contains(recent, d1.Code) || !slices.Contains(recent, r1.Code) || slices.Contains(recent, d2.Code) {
 		t.Fatalf("expected recent dismissed to include %s & %s (not %s), got %v", d1.Code, r1.Code, d2.Code, recent)
 	}
 
-	// 5. 下一条可见推送（如新决策 D-999）仍同时发给 Chrome 与 iPhone（携带 dismiss 顺带清理）
+	// 6. 下一条可见推送（如新决策 D-999）仍同时发给 Chrome 与 iPhone（携带 dismiss 顺带清理）
 	if sent, err := e.h.sendPush(ctx, notify.Message{Event: notify.EventDecisionRaised, Tag: "D-999", Title: "新决策", Body: "确认"}, "/", ""); err != nil || sent != 2 {
 		t.Fatalf("visible push should reach both Chrome and iPhone, sent=%d err=%v", sent, err)
 	}
-	waitHit("/chrome", 3)
-	waitHit("/iphone", 1)
+	waitHit("/chrome", 6)
+	waitHit("/iphone", 4)
 }
