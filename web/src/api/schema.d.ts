@@ -4967,6 +4967,8 @@ export interface components {
             session_key: string;
         };
         "Agent-set-roleRequest": {
+            /** @description 发起本次 ks role 调用的实际会话键（R-643 防冒用校验） */
+            caller_session?: string;
             /** @description 顺带自报名字（R-416，20 字以内）：和模型生成的标题分开存；不填不改，没起过名时是默认名「目录名-工具」 */
             name?: string;
             /** @description 顺带写一句说明（R-416，40 字以内）；不填不改 */
@@ -4974,6 +4976,8 @@ export interface components {
             /** @description aide / advisor / reviewer / pm / dev，也认中文名、英文简写和别称（如 主调度、参谋、Aide）；空为清除身份 */
             role: string;
             session_key: string;
+            /** @description 调用来源（cli / api 等，写入 hub 身份变动审计日志，R-643） */
+            source?: string;
         };
         "Agent-start-sessionRequest": {
             cwd?: string;
@@ -10050,6 +10054,7 @@ export interface components {
             to_tool?: string;
         };
         RelayTakeoverInBody: {
+            caller_session?: string;
             conv_id?: string;
             session_key: string;
             title?: string;
@@ -11837,10 +11842,10 @@ export interface components {
             detail?: string;
             id: string;
             /**
-             * @description 受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派
+             * @description 受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理
              * @enum {string}
              */
-            kind: "storage" | "no_pm" | "idle_pm";
+            kind: "storage" | "no_pm" | "idle_pm" | "no_aide";
             /**
              * Format: date-time
              * @description 首次推送时间

@@ -1114,7 +1114,7 @@ func (h *Hub) takeoverRelay(ctx context.Context, in *relayTakeoverIn) (*relayTak
 			h.logRoleChange(newSess.Key, projLabel, newSessBefore.Role, newSess.Role, "relay_takeover", newSess.Key, "handoff", hd.Code)
 		}
 		if roles.Unique(newSess.Role) && newSess.ProjectID != "" {
-			h.closeResidentRoleAlerts(ctx, newSess.ProjectID, newSess.Role, residentRoleRecoveredReason(roles.Name(newSess.Role)))
+			h.resolveResidentRoleAlert(ctx, newSess.ProjectID, newSess.Role)
 		}
 		// 主助理授权窗口随旧主助理卸下（与 setRole 一致）
 		if hd.FromRole == roles.Aide {

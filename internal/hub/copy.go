@@ -112,47 +112,6 @@ const (
 	notifyTestBody  = "收到这条消息，说明通知渠道配置正确。"
 )
 
-// ---------- 常驻身份变动告警（R-643）：主调度 / 主助理被更换、变更或会话结束时进待处理并推送 ----------
-
-const (
-	residentRoleAckOption      = "已知晓"
-	residentRoleAckCloseReason = "用户已确认"
-)
-
-func residentRoleChangedQuestion(roleName, newRoleName, project string) string {
-	if newRoleName != "" {
-		return fmt.Sprintf("项目「%s」的%s已变更为%s", project, roleName, newRoleName)
-	}
-	return fmt.Sprintf("项目「%s」的%s已清除身份", project, roleName)
-}
-
-func residentRoleChangedContext(sessionTitle, roleName, newRoleName, project string) string {
-	if newRoleName != "" {
-		return fmt.Sprintf("会话「%s」原为项目「%s」的%s，现已变更为%s。当前项目没有在线的%s，请确认是否符合预期，或在需要时开启新会话接任%s。", sessionTitle, project, roleName, newRoleName, roleName, roleName)
-	}
-	return fmt.Sprintf("会话「%s」原为项目「%s」的%s，现已清除身份。当前项目没有在线的%s，请确认是否符合预期，或在需要时开启新会话接任%s。", sessionTitle, project, roleName, roleName, roleName)
-}
-
-func residentRoleReplacedQuestion(roleName, project string) string {
-	return fmt.Sprintf("项目「%s」的%s已被更换", project, roleName)
-}
-
-func residentRoleReplacedContext(oldTitle, newTitle, roleName, project string) string {
-	return fmt.Sprintf("会话「%s」在仍在线时不再担任项目「%s」的%s，已由「%s」接任。如非预期，请核对两个会话的状态。", oldTitle, project, roleName, newTitle)
-}
-
-func residentRoleEndedQuestion(roleName, project string) string {
-	return fmt.Sprintf("项目「%s」的%s会话已结束", project, roleName)
-}
-
-func residentRoleEndedContext(sessionTitle, roleName, project string) string {
-	return fmt.Sprintf("项目「%s」的%s会话「%s」已结束，当前项目没有在线的%s。如需继续推进，请开启新会话接任%s。", project, roleName, sessionTitle, roleName, roleName)
-}
-
-func residentRoleRecoveredReason(roleName string) string {
-	return fmt.Sprintf("项目已有在线%s，提醒自动关闭", roleName)
-}
-
 // ---------- 离开报告（copywriting.md 5.8） ----------
 
 // 各事件在离开期间的默认推送原因（报告里显示）。
@@ -401,23 +360,85 @@ func copyTexts() map[string]string {
 		"secretDenyCommand": secretDenyCommand, "secretDenyDisk": secretDenyDisk, "secretDenyUnreadable": secretDenyUnreadable,
 		"shareCommentEmpty": shareCommentEmpty, "shareCommentTarget": shareCommentTarget, "shareCommentTooMany": shareCommentTooMany, "shareCommentPickReq": shareCommentPickReq, "shareCommentTooLong": shareCommentTooLong(2000),
 		"shareCommentShot": shareCommentShot,
-		"residentRoleAckOption": residentRoleAckOption, "residentRoleAckCloseReason": residentRoleAckCloseReason,
-		"residentRoleChangedQuestion": residentRoleChangedQuestion("主调度", "开发", "纸鸢"),
-		"residentRoleClearedQuestion": residentRoleChangedQuestion("主调度", "", "纸鸢"),
-		"residentRoleChangedContext":  residentRoleChangedContext("甲", "主调度", "开发", "纸鸢"),
-		"residentRoleClearedContext":  residentRoleChangedContext("甲", "主调度", "", "纸鸢"),
-		"residentRoleReplacedQuestion": residentRoleReplacedQuestion("主调度", "纸鸢"),
-		"residentRoleReplacedContext":  residentRoleReplacedContext("甲", "乙", "主调度", "纸鸢"),
-		"residentRoleEndedQuestion":    residentRoleEndedQuestion("主助理", "纸鸢"),
-		"residentRoleEndedContext":     residentRoleEndedContext("甲", "主助理", "纸鸢"),
-		"residentRoleRecoveredReason":  residentRoleRecoveredReason("主调度"),
 	} {
 		out[k] = v
 	}
 	hookCopyTexts(out)
 	discussCopyTexts(out)
 	stallCopyTexts(out)
+	residentRoleCopyTexts(out)
 	return out
+}
+
+// ---------- 常驻身份异常变动与主助理不在线提醒（R-643，复用 R-642 推进受阻告警机制） ----------
+
+const (
+	alertNoAideTitle      = "主助理不在线"
+	alertNoAideSummary    = "项目当前没有在线主助理，可开启主助理接任。"
+	alertNoAideDetail     = "开启主助理后会继续协助整理需求与验收。"
+	pushBlockedNoAideBody = "主助理不在线，可开启主助理接任。"
+)
+
+func alertResidentRoleChangedTitle(roleName, newRoleName string) string {
+	if newRoleName != "" {
+		return fmt.Sprintf("%s已变更为%s", roleName, newRoleName)
+	}
+	return fmt.Sprintf("%s身份已清除", roleName)
+}
+
+func alertResidentRoleChangedSummary(roleName string, waitingCodes []string) string {
+	if len(waitingCodes) >= 3 {
+		return fmt.Sprintf("当前没有在线%s，%s需求无法推进。", roleName, joinCodesZh(waitingCodes))
+	}
+	if len(waitingCodes) > 0 {
+		return fmt.Sprintf("当前没有在线%s，%s 无法推进。", roleName, joinCodesZh(waitingCodes))
+	}
+	return fmt.Sprintf("当前没有在线%s，可开启%s接任。", roleName, roleName)
+}
+
+func alertResidentRoleChangedDetail(sessionTitle, roleName, newRoleName string, isPM, hasWaiting bool) string {
+	var what string
+	if newRoleName != "" {
+		what = fmt.Sprintf("会话「%s」原为%s，现已变更为%s。", sessionTitle, roleName, newRoleName)
+	} else {
+		what = fmt.Sprintf("会话「%s」原为%s，现已清除身份。", sessionTitle, roleName)
+	}
+	if isPM {
+		if hasWaiting {
+			return what + "开启主调度后会继续推进，也可以把下面的需求直接指派给在线会话。"
+		}
+		return what + "开启主调度后会继续推进。"
+	}
+	return what + "开启主助理后会继续协助整理需求与验收。"
+}
+
+func pushResidentRoleChangedBody(sessionTitle, roleName, newRoleName string) string {
+	if newRoleName != "" {
+		return fmt.Sprintf("会话「%s」原为%s，现已变更为%s，当前没有在线%s。", sessionTitle, roleName, newRoleName, roleName)
+	}
+	return fmt.Sprintf("会话「%s」原为%s，现已清除身份，当前没有在线%s。", sessionTitle, roleName, roleName)
+}
+
+func residentRoleCopyTexts(out map[string]string) {
+	for k, v := range map[string]string{
+		"alertNoAideTitle":                 alertNoAideTitle,
+		"alertNoAideSummary":               alertNoAideSummary,
+		"alertNoAideDetail":                alertNoAideDetail,
+		"pushBlockedNoAideBody":            pushBlockedNoAideBody,
+		"alertResidentRoleChangedTitlePM":  alertResidentRoleChangedTitle("主调度", "开发"),
+		"alertResidentRoleClearedTitlePM":  alertResidentRoleChangedTitle("主调度", ""),
+		"alertResidentRoleChangedTitleAid": alertResidentRoleChangedTitle("主助理", "开发"),
+		"alertResidentRoleSummary0":        alertResidentRoleChangedSummary("主调度", nil),
+		"alertResidentRoleSummary1":        alertResidentRoleChangedSummary("主调度", []string{"R-641"}),
+		"alertResidentRoleSummary3":        alertResidentRoleChangedSummary("主调度", []string{"R-641", "R-642", "R-643"}),
+		"alertResidentRoleDetailPMWait":    alertResidentRoleChangedDetail("甲", "主调度", "开发", true, true),
+		"alertResidentRoleDetailPMIdle":    alertResidentRoleChangedDetail("甲", "主调度", "", true, false),
+		"alertResidentRoleDetailAide":      alertResidentRoleChangedDetail("甲", "主助理", "开发", false, false),
+		"pushResidentRoleChangedBody":      pushResidentRoleChangedBody("甲", "主调度", "开发"),
+		"pushResidentRoleClearedBody":      pushResidentRoleChangedBody("甲", "主助理", ""),
+	} {
+		out[k] = v
+	}
 }
 
 // ---------- 推进受阻告警与推送（R-642） ----------

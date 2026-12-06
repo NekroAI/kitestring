@@ -11,11 +11,12 @@ import (
 	"github.com/NekroAI/kitestring/internal/protocol"
 )
 
-// 推进受阻告警类型与状态（R-642）。
+// 推进受阻告警类型与状态（R-642 / R-643）。
 const (
 	AlertStorage = "storage" // 附件目录不可读 / 不可用等系统级受阻
-	AlertNoPM    = "no_pm"   // 项目有待推进需求，但无在线主调度
+	AlertNoPM    = "no_pm"   // 项目无在线主调度（有待推进需求，或主调度身份被异常变更/清除）
 	AlertIdlePM  = "idle_pm" // 项目有在线主调度，但待开始需求长时间未指派
+	AlertNoAide  = "no_aide" // 项目无在线主助理（主助理身份被异常变更/清除，或会话结束超宽限且有需求）
 
 	AlertActive   = "active"
 	AlertResolved = "resolved"
@@ -24,7 +25,7 @@ const (
 // StallAlert 是一条推进受阻告警（进工作台「待处理」并首次推送；恢复后标为 resolved 自动消失）。
 type StallAlert struct {
 	ID          string     `json:"id"`
-	Kind        string     `json:"kind" enum:"storage,no_pm,idle_pm" doc:"受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派"`
+	Kind        string     `json:"kind" enum:"storage,no_pm,idle_pm,no_aide" doc:"受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理"`
 	DedupKey    string     `json:"dedup_key" doc:"同一次受阻的去重键"`
 	ProjectID   string     `json:"project_id,omitempty" doc:"所属项目 ID；系统级受阻为空"`
 	ProjectName string     `json:"project_name,omitempty" doc:"所属项目名；系统级受阻为空"`

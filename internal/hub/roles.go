@@ -124,19 +124,13 @@ func (h *Hub) setRoleWithMeta(ctx context.Context, key, role, source, caller str
 	if err != nil {
 		return nil, "", 0, nil, err
 	}
-	// 先记下接任前各个下线会话与在线常驻会话（SetRole 会清掉被接任者的身份）；仅唯一身份（主调度 / 主助理）存在接任
+	// 先记下接任前各个下线会话（SetRole 会清掉被接任者的身份）；仅唯一身份（主调度 / 主助理）存在接任
 	offline := map[string]store.Session{}
-	preOnline := map[string]store.Session{}
 	if roles.Unique(role) && x.ProjectID != "" {
 		if list, err := h.store.RoleSessions(ctx, x.ProjectID); err == nil {
 			for _, o := range list {
-				if o.Key != key && o.Role == role {
-					if o.OfflineAt != nil || o.StoppedAt != nil {
-						offline[o.Key] = o
-					}
-					if presenceOnline(o) {
-						preOnline[o.Key] = o
-					}
+				if o.Key != key && o.Role == role && (o.OfflineAt != nil || o.StoppedAt != nil) {
+					offline[o.Key] = o
 				}
 			}
 		}
@@ -152,7 +146,6 @@ func (h *Hub) setRoleWithMeta(ctx context.Context, key, role, source, caller str
 	}
 	h.logRoleChange(key, projLabel, x.Role, role, source, logCaller)
 	h.notifySessionOnline(ctx, key)
-	h.triggerStallSweep()
 	if role != "" && x.RetiredAt != nil {
 		_ = h.store.SetRetired(ctx, key, false) // 交出身份的会话重新声明身份：回到正常
 	}
@@ -239,32 +232,23 @@ func (h *Hub) setRoleWithMeta(ctx context.Context, key, role, source, caller str
 		h.devUp(ctx, key, x.Role != roles.Dev) // 新声明的开发报上线；够数时清除 need_devs 提醒并告诉 PM（R-116）
 	}
 	h.onRoleChange(ctx, x, role, olds) // 接任 / 不再担任身份：只告知本项目其他在线会话（R-319）
-	// R-643 验收标准 3：常驻身份（主调度 / 主助理）恢复、被在线更换或变更导致空缺时的待处理提醒与自动关闭。
+	// R-643 验收标准 3（D-11441 / D-11462）：复用 R-642 的 stall_alerts 机制：
+	// - 常驻身份（主调度 / 主助理）上线时自动消除对应告警；
+	// - 被新会话顶替且常驻身份仍在线时不出待处理卡（仅日志 + 团队通知）；
+	// - 原在线常驻身份被改为其他身份或清除导致项目失去该身份时，立即进「待处理」并推送，恢复在线后自动消失。
 	if x.ProjectID != "" {
 		if roles.Unique(role) {
-			h.closeResidentRoleAlerts(ctx, x.ProjectID, role, residentRoleRecoveredReason(roles.Name(role)))
-			for _, k := range demoted {
-				if prevOld, ok := preOnline[k]; ok && k != handoffFrom {
-					h.alertResidentRole(
-						ctx, x.ProjectID, role, k,
-						residentRoleReplacedQuestion(roles.Name(role), projLabel),
-						residentRoleReplacedContext(shownTitle(prevOld), shownTitle(x), roles.Name(role), projLabel),
-					)
-				}
-			}
+			h.resolveResidentRoleAlert(ctx, x.ProjectID, role)
 		}
 		if roles.Unique(x.Role) && x.Role != role && presenceOnline(x) && h.onlineRole(ctx, x.ProjectID, x.Role) == "" {
 			newRoleName := ""
 			if role != "" {
 				newRoleName = roles.Name(role)
 			}
-			h.alertResidentRole(
-				ctx, x.ProjectID, x.Role, x.Key,
-				residentRoleChangedQuestion(roles.Name(x.Role), newRoleName, projLabel),
-				residentRoleChangedContext(shownTitle(x), roles.Name(x.Role), newRoleName, projLabel),
-			)
+			h.alertResidentRoleChanged(ctx, x.ProjectID, x.Role, shownTitle(x), newRoleName, projLabel)
 		}
 	}
+	h.triggerStallSweep()
 	h.sessionChanged(key)
 	return demoted, handoff, backlog, inherited, nil
 }

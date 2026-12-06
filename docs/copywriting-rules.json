@@ -140,7 +140,7 @@
     "discuss.card.open", "discuss.ask.addContent", "discuss.ask.doneContent", "discuss.ask.addGuest", "discuss.ask.addExclusive", "discuss.ask.openDiscuss", "discuss.ask.reject", "discuss.ask.approve", "discuss.scope.addContent", "discuss.scope.doneContent", "discuss.scope.reject", "discuss.scope.approve", "discuss.scope.openDiscuss", "discuss.scope.manageShare", "discuss.guestPage.join", "discuss.guestPage.copyForAi",
     "link.clear", "link.ev.ignore", "link.ev.markViewed", "link.ev.unignore", "link.more", "link.revoke", "link.rotate", "link.rules.add", "link.rules.edit", "link.rules.save", "link.viewDecision", "link.rotateOk", "link.revokeOk",
     "settings.devices.route.toggle",
-    "ask.alert.recheck", "ask.alert.startPM"
+    "ask.alert.recheck", "ask.alert.startPM", "ask.alert.startAide"
   ],
   "buttonMax": 6,
   "allow": [

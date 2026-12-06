@@ -575,7 +575,7 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
         )}
         <p className="text-xs leading-relaxed text-fg-3">{t.ask.alert.autoResolve}</p>
       </Scroll>
-      {(al.kind === 'storage' || (al.kind === 'no_pm' && al.project_id)) && (
+      {(al.kind === 'storage' || ((al.kind === 'no_pm' || al.kind === 'no_aide') && al.project_id)) && (
         <Foot>
           <div className="flex flex-wrap items-center gap-2">
             {al.kind === 'storage' && (
@@ -586,6 +586,11 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
             {al.kind === 'no_pm' && al.project_id && (
               <Button variant="primary" icon={<UserPlus className="size-3.5" />} onClick={() => openNewSession({ projectId: al.project_id, role: 'pm' })}>
                 {t.ask.alert.startPM}
+              </Button>
+            )}
+            {al.kind === 'no_aide' && al.project_id && (
+              <Button variant="primary" icon={<UserPlus className="size-3.5" />} onClick={() => openNewSession({ projectId: al.project_id, role: 'aide' })}>
+                {t.ask.alert.startAide}
               </Button>
             )}
           </div>

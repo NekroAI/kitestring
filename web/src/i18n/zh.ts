@@ -2206,6 +2206,7 @@ export const zh = {
       stillUnavailable: '目录仍不可用，完成授权后会自动恢复。',
       recovered: '已恢复可用。',
       startPM: '开启主调度',
+      startAide: '开启主助理',
     },
     terminal: '这一步需要在终端完成：到会话所在的终端窗口确认或回答。',
     open: '审批',

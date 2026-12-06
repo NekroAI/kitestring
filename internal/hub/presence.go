@@ -178,13 +178,11 @@ func (h *Hub) onSessionEnded(ctx context.Context, prev *store.Session, next stor
 		body += fmt.Sprintf("用户开新会话（%s）接任时会再通知。", takeoverCmd(next.Role))
 		projLabel := h.projectLabel(ctx, next.ProjectID, next.ProjectName)
 		h.logRoleChange(next.Key, projLabel, next.Role, "", "session_end", "")
-		if h.onlineRole(ctx, next.ProjectID, next.Role) == "" {
-			h.alertResidentRole(
-				ctx, next.ProjectID, next.Role, next.Key,
-				residentRoleEndedQuestion(roles.Name(next.Role), projLabel),
-				residentRoleEndedContext(shownTitle(next), roles.Name(next.Role), projLabel),
-			)
+		// 会话正常结束/换班/重启按 R-642 规则宽限 3 分钟、有待推进需求才出提醒，不立即误报（R-643 / D-11462）
+		if next.Role == roles.Aide && next.ProjectID != "" && h.onlineRole(ctx, next.ProjectID, roles.Aide) == "" {
+			h.noteAideEnded(next.ProjectID, time.Now())
 		}
+		h.triggerStallSweep()
 	}
 	h.announcePresence(ctx, next, next.Role, presenceDown, body, nil, nil)
 }

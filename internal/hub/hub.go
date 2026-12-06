@@ -335,6 +335,7 @@ type Hub struct {
 	discuss       discussHub           // 访客讨论的等待通道（R-556）
 	sharedJoinMu  sync.Mutex           // 访客讨论共用邀请首次加入互斥，防止并发超人数上限（R-582）
 	stallSince    map[string]time.Time // 推进受阻告警宽限起点：dedup_key -> 首次观测时间（R-642）
+	aideEnded     map[string]time.Time // 主助理会话正常结束记录：project_id -> 结束时间，供 3 分钟宽限巡查（R-643）
 }
 
 // New 创建 Hub。
@@ -369,6 +370,7 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		watchMerges: map[string]*watchMerge{},
 		vault:       &vault{},
 		stallSince:  map[string]time.Time{},
+		aideEnded:   map[string]time.Time{},
 	}
 	if st != nil {
 		st.OnRequestVoided = h.onStatusRequestVoided // 改状态申请因状态被改动而作废，送回申请方（R-188）

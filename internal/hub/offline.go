@@ -40,7 +40,7 @@ func (h *Hub) trackIdleWait(ctx context.Context, prev *store.Session, next store
 			h.log.Warn("清除会话空等下线状态失败", "err", err, "session", next.Key)
 		} else if changed {
 			if roles.Unique(next.Role) && next.ProjectID != "" {
-				h.closeResidentRoleAlerts(ctx, next.ProjectID, next.Role, residentRoleRecoveredReason(roles.Name(next.Role)))
+				h.resolveResidentRoleAlert(ctx, next.ProjectID, next.Role)
 			}
 			h.pushRoles(ctx, next.DeviceID)
 			h.sessionChanged(next.Key)

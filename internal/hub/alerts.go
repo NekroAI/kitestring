@@ -33,6 +33,7 @@ const (
 
 func noPMAlertKey(projectID string) string   { return "no_pm:" + projectID }
 func idlePMAlertKey(projectID string) string { return "idle_pm:" + projectID }
+func noAideAlertKey(projectID string) string { return "no_aide:" + projectID }
 
 type alertsListOut struct {
 	Body struct {
@@ -254,9 +255,12 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 	projSet := map[string]bool{}
 	for _, a := range activeAlerts {
 		activeByKey[a.DedupKey] = a
-		if (a.Kind == store.AlertNoPM || a.Kind == store.AlertIdlePM) && a.ProjectID != "" {
+		if (a.Kind == store.AlertNoPM || a.Kind == store.AlertIdlePM || a.Kind == store.AlertNoAide) && a.ProjectID != "" {
 			projSet[a.ProjectID] = true
 		}
+	}
+	for _, pid := range h.aideEndedProjects() {
+		projSet[pid] = true
 	}
 
 	// 批量查需求关联会话与指派接收会话，避免 N+1。
@@ -360,21 +364,87 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 			}
 		}
 
+		// 巡查主助理（R-643 / D-11462）：
+		// - 异常变更/清除身份已立即建告警，此处保持生效直到主助理重新上线；
+		// - 会话正常结束/换班/重启按 R-642 规则宽限 3 分钟，有待推进需求时才出提醒并推送。
+		aideKey := h.onlineRole(ctx, pid, roles.Aide)
+		noAideKey := noAideAlertKey(pid)
+		if aideKey != "" {
+			h.clearAideEnded(pid)
+			resolveKey(noAideKey)
+		} else {
+			curAide, aideActive := activeByKey[noAideKey]
+			if aideActive && isRoleChangeAlert(curAide) {
+				// 异常变更/清除主助理身份产生的提醒持续保留，直到主助理重新上线
+			} else if h.hasAideEnded(pid) || aideActive {
+				hasWork := len(waitingReady) > 0 || len(inProgAll) > 0
+				if !hasWork {
+					h.clearAideEnded(pid)
+					resolveKey(noAideKey)
+				} else {
+					since := h.stallSinceOrSet(noAideKey, now)
+					if aideActive || now.Sub(since) >= noPMGrace {
+						alert, _, upChanged, err := h.store.UpsertActiveAlert(ctx, store.StallAlert{
+							Kind:      store.AlertNoAide,
+							DedupKey:  noAideKey,
+							ProjectID: pid,
+							Title:     alertNoAideTitle,
+							Summary:   alertNoAideSummary,
+							Detail:    alertNoAideDetail,
+						}, now)
+						if err != nil {
+							h.log.Warn("写入无主助理告警失败", "err", err, "project", pid)
+						} else {
+							if upChanged {
+								changed = true
+							}
+							if alert.NotifiedAt == nil {
+								if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
+									h.sendNotify(pid, notify.Message{
+										Event: notify.EventProgressBlocked,
+										Title: pushBlockedProjectTitle(pname),
+										Body:  pushBlockedNoAideBody,
+										Group: "kitestring",
+									}, projPath(pid, "?a=al:"+alert.ID))
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
 		if pmKey == "" {
 			// 无在线主调度：清掉 idle_pm，检查是否有等待推进的需求
 			resolveKey(idlePMKey)
 			waiting := append([]store.Requirement(nil), waitingReady...)
 			waiting = append(waiting, unownedInProg...)
-			if len(waiting) == 0 {
-				resolveKey(noPMKey)
-				continue
-			}
 			sortQueue(waiting)
 			codes := make([]string, 0, len(waiting))
 			for _, r := range waiting {
 				codes = append(codes, r.Code)
 			}
-			_, alreadyActive := activeByKey[noPMKey]
+			curNoPM, alreadyActive := activeByKey[noPMKey]
+			if alreadyActive && isRoleChangeAlert(curNoPM) {
+				// 异常变更/清除主调度身份产生的提醒：即使当前无等待需求也不自动消掉，直到主调度重新上线（R-643 / D-11462）；
+				// 若出现等待推进的需求，顺带同步到同一条告警的 req_codes，不另起第二条。
+				if _, _, upChanged, err := h.store.UpsertActiveAlert(ctx, store.StallAlert{
+					Kind:      store.AlertNoPM,
+					DedupKey:  noPMKey,
+					ProjectID: pid,
+					Title:     curNoPM.Title,
+					Summary:   alertResidentRoleChangedSummary(roles.Name(roles.PM), codes),
+					Detail:    curNoPM.Detail,
+					ReqCodes:  codes,
+				}, now); err == nil && upChanged {
+					changed = true
+				}
+				continue
+			}
+			if len(waiting) == 0 {
+				resolveKey(noPMKey)
+				continue
+			}
 			since := h.stallSinceOrSet(noPMKey, now)
 			if !alreadyActive && now.Sub(since) < noPMGrace {
 				continue
