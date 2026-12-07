@@ -7,6 +7,7 @@ import { useDecisions, useSessionDetail, useSessionTurns } from '../api/queries'
 import { t } from '../i18n'
 import { modelShort } from '../lib/model'
 import { canCancelSessionTurn, findPendingToolPerm } from '../lib/toolPerm'
+import { stuckIdleLine } from '../lib/stuck'
 import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/turns'
 import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
 import { Badge, Blank, Button, ErrorState, Skeleton, Tip } from '../ui/base'
@@ -139,7 +140,7 @@ function Notices({ s, now }: { s: Session; now: number }) {
   else if (stuck === 'idle')
     rows.push(
       <Notice key="stuck" tone="wait" icon={<Hourglass className="size-3.5" />}>
-        {t.session.stuck.idleLine(duration(s.state_since, now), absTime(s.stuck_at, now))}
+        {stuckIdleLine(s, duration(s.state_since, now), absTime(s.stuck_at, now))}
       </Notice>,
     )
   if (c?.level === 'high' && stuck !== 'context') {

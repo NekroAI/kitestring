@@ -2487,6 +2487,8 @@ export const zh = {
       idleTip: (dur: string, at: string) => `空闲 ${dur}，未待命。纸鸢已于 ${at} 发出提醒，会话继续后标记消失`,
       contextTip: (used: string, max: string, at: string) => `上下文 ${used} / ${max}，已超过模型上限。纸鸢已于 ${at} 发出提醒`,
       idleLine: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可回到终端让会话继续，或把需求改为指派给其他会话`,
+      // 纸鸢托管的会话（纸鸢开的 agy / Codex）没有终端可回：写纸鸢上能做的
+      idleLineManaged: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可在下方发消息让会话继续，或把需求改为指派给其他会话`,
       contextLine: (used: string, max: string, at: string) => `上下文超限：${used} / ${max}，已超过模型上限，会话通常无法继续。纸鸢已于 ${at} 发出提醒`,
     },
     toolsStaleTip: (v: string) => `会话的纸鸢工具是旧版本（${v}），无法使用新功能。重启会话，或在终端输入 /mcp 重新连接 kitestring 后生效。`,

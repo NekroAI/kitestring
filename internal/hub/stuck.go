@@ -288,7 +288,7 @@ func (h *Hub) stuckNotify(ctx context.Context, x store.Session, kind string, wai
 		SessionKey: x.Key,
 		Title:      alertStuckTitle(x.DisplayName(), kind),
 		Summary:    alertStuckSummary(kind, limit, x.ContextTokens, x.ContextMax, codes),
-		Detail:     alertStuckDetail(kind, why),
+		Detail:     alertStuckDetail(kind, why, isManagedSession(x)),
 		ReqCodes:   codes,
 	}, now)
 	if err != nil {
@@ -351,9 +351,15 @@ func stuckLabel(kind string) string {
 
 // stuckTellPM 是给主调度的「要动手」提醒。
 func stuckTellPM(x store.Session, kind string, waited time.Duration, rs []store.Requirement) string {
+	managed := isManagedSession(x)
 	act := "请核对会话状态：能继续的让会话继续（发团队消息，或请用户回终端），已停住的改派需求（req_assign）或更新需求状态。"
-	if kind == store.StuckContext {
+	switch {
+	case kind == store.StuckContext && managed:
+		act = "上下文超过上限后会话通常无法继续：这是纸鸢托管的会话，没有终端，可结束会话（session_stop）后开新会话接续，或把需求改派给其他会话（req_assign）。"
+	case kind == store.StuckContext:
 		act = "上下文超过上限后会话通常无法继续：可让会话写交接后结束（session_stop）并开新会话接续，或把需求改派给其他会话（req_assign）。"
+	case managed:
+		act = "请核对会话状态：这是纸鸢托管的会话，没有终端，能继续的发团队消息让会话继续，已停住的改派需求（req_assign）或更新需求状态。"
 	}
 	return "纸鸢提醒（" + stuckLabel(kind) + "）：" + stuckFact(x, kind, waited, rs) + act + "会话恢复后本提醒失效，同一次只提醒一次。"
 }

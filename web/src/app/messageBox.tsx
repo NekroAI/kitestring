@@ -12,6 +12,7 @@ import { ReqGlyph } from '../ui/refmark'
 import { useActions, useBusy } from './actions'
 import { useAssign } from './assign'
 import { isMemberRole, offlineOf } from './compact'
+import { isManagedSession } from '../lib/stuck'
 import { DraftField, DraftHint, useDraft } from './draft'
 
 // canMessage：会话面板上能不能直接给它发一句话——没结束、没被接任卸任的会话都能发；
@@ -25,6 +26,8 @@ export function sendHint(s: Session): string {
   const ds = displayState(s)
   if (ds === 'parked') return t.turns.phParked
   if (ds === 'running' || ds === 'background' || ds === 'waiting_approval' || ds === 'waiting_answer') return t.turns.phBusy
+  // 纸鸢托管的会话（纸鸢开的 agy / Codex）没有终端：网页上发的消息直接转给会话继续（R-665）
+  if (isManagedSession(s)) return t.turns.phParked
   return t.turns.phIdle
 }
 

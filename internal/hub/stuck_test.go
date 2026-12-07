@@ -277,3 +277,59 @@ func TestWanZh(t *testing.T) {
 		}
 	}
 }
+
+// R-665 退回意见：纸鸢托管的会话（纸鸢开的 agy / Codex）没有终端可回，待处理说明和主调度提醒写纸鸢上能做的；
+// 终端里的会话才写回到终端。
+func TestStuckCopyByManagedOrTerminal(t *testing.T) {
+	s := newStuckEnv(t)
+	s.save(store.Session{Key: "agy:managed", Name: "托管开发", State: store.StateWaitReply, StateSince: s.now.Add(-20 * time.Minute)}, roles.Dev)
+	if err := s.e.st.MarkSessionAutoStarted(s.ctx, "agy:managed", protocol.ToolAgy, "managed", s.dev, s.pid, "/tmp/demo-r665", roles.Dev); err != nil {
+		t.Fatal(err)
+	}
+	s.save(store.Session{Key: "agy:term", Name: "终端开发", State: store.StateWaitReply, StateSince: s.now.Add(-20 * time.Minute)}, roles.Dev)
+	s.req("托管", "agy:managed")
+	s.req("终端", "agy:term")
+	if !isManagedSession(s.sess("agy:managed")) || isManagedSession(s.sess("agy:term")) {
+		t.Fatal("托管 / 终端会话判断不对")
+	}
+
+	// 无主调度：进「待处理」
+	s.e.h.StuckSweep(s.ctx, s.now)
+	ma, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:managed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(ma.Detail, "终端") || !strings.Contains(ma.Detail, "打开会话发消息") {
+		t.Fatalf("托管会话的说明不应写回到终端：%q", ma.Detail)
+	}
+	ta, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:term"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ta.Detail, "回到终端") {
+		t.Fatalf("终端会话的说明应写回到终端：%q", ta.Detail)
+	}
+	// 上下文超限两种写法
+	for _, c := range []struct {
+		managed bool
+		want    string
+	}{{true, "打开会话结束并开新会话"}, {false, "回到终端结束会话"}} {
+		d := alertStuckDetail(store.StuckContext, stuckWhyNoPM, c.managed)
+		if !strings.Contains(d, c.want) || (c.managed && strings.Contains(d, "终端")) {
+			t.Fatalf("上下文超限说明不对（托管=%v）：%q", c.managed, d)
+		}
+	}
+	// 给主调度的提醒
+	for _, c := range []struct {
+		key, kind string
+		managed   bool
+	}{{"agy:managed", store.StuckIdle, true}, {"agy:managed", store.StuckContext, true}, {"agy:term", store.StuckIdle, false}} {
+		text := stuckTellPM(s.sess(c.key), c.kind, 20*time.Minute, nil)
+		if c.managed && (strings.Contains(text, "回终端") || !strings.Contains(text, "没有终端")) {
+			t.Fatalf("托管会话的主调度提醒不应叫用户回终端：%q", text)
+		}
+		if !c.managed && !strings.Contains(text, "回终端") {
+			t.Fatalf("终端会话的主调度提醒应写回终端：%q", text)
+		}
+	}
+}
