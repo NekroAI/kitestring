@@ -55,3 +55,53 @@ func TestTargetProject(t *testing.T) {
 		t.Errorf("找不到应列出未隐藏的项目：%v", err)
 	}
 }
+
+// R-685：合并项目后，findProject / targetProject 与 resolveProjectRef 按源项目 git remote 查询能命中目标项目。
+func TestFindProjectByMergedRemoteAlias(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+	if _, err := st.DB().Exec(`INSERT INTO projects(id, name, remote, hidden, created_at) VALUES
+		('pa', 'rollcall-assets', 'github.com/kromiose/rollcall-assets', 0, ''),
+		('pb', 'rollcall-squad',  'github.com/kromiose/rollcall-squad',  0, ''),
+		('pc', 'rollcall-all',    'github.com/kromiose/rollcall-all',    0, '')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MergeProject(ctx, "pa", "pb"); err != nil {
+		t.Fatalf("merge pa->pb: %v", err)
+	}
+	for _, q := range []string{
+		"https://github.com/kromiose/rollcall-assets.git",
+		"git@github.com:kromiose/rollcall-assets.git",
+		"kromiose/rollcall-assets",
+		"rollcall-assets",
+		"github.com/kromiose/rollcall-squad",
+	} {
+		p, err := h.targetProject(ctx, q)
+		if err != nil || p.ID != "pb" {
+			t.Errorf("targetProject(%q) = (%+v, %v), want pb", q, p, err)
+		}
+	}
+	if p, err := h.resolveProjectRef(ctx, "https://github.com/kromiose/rollcall-assets.git"); err != nil || p.ID != "pb" {
+		t.Errorf("resolveProjectRef(src remote) = (%+v, %v), want pb", p, err)
+	}
+	// 链式合并 pb -> pc 后，原 pa 与 pb 的 remote 均命中 pc
+	if err := st.MergeProject(ctx, "pb", "pc"); err != nil {
+		t.Fatalf("merge pb->pc: %v", err)
+	}
+	for _, q := range []string{
+		"https://github.com/kromiose/rollcall-assets.git",
+		"git@github.com:kromiose/rollcall-squad.git",
+	} {
+		if p, err := h.targetProject(ctx, q); err != nil || p.ID != "pc" {
+			t.Errorf("chained targetProject(%q) = (%+v, %v), want pc", q, p, err)
+		}
+		if p, err := h.resolveProjectRef(ctx, q); err != nil || p.ID != "pc" {
+			t.Errorf("chained resolveProjectRef(%q) = (%+v, %v), want pc", q, p, err)
+		}
+	}
+}

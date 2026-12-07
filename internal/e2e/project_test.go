@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"os/exec"
 	"testing"
 
 	"github.com/NekroAI/kitestring/internal/store"
@@ -64,4 +65,75 @@ func TestProjectHideAndMerge(t *testing.T) {
 	// 之后该目录的新会话也归到 b
 	hook(t, "claude", map[string]any{"session_id": "pm-a2", "cwd": a, "hook_event_name": "UserPromptSubmit", "prompt": "x", "prompt_id": "p"})
 	e.waitFor("新会话归到合并后的项目", func() bool { return e.session("claude:pm-a2").ProjectID == pb })
+}
+
+func initGitRepoWithRemote(t *testing.T, remote string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init"},
+		{"remote", "add", "origin", remote},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return dir
+}
+
+// R-685：合并两个带不同 git remote 的项目后，旧目录活跃会话继续上报与新目录使用原 remote 上报均归入目标项目，不再重建被合并项目。
+func TestProjectMergeWithGitRemotes(t *testing.T) {
+	e := setup(t)
+	repoA := initGitRepoWithRemote(t, "https://github.com/acme/rollcall-assets.git")
+	repoB := initGitRepoWithRemote(t, "https://github.com/acme/rollcall-squad.git")
+
+	hook(t, "claude", map[string]any{"session_id": "gm-a", "cwd": repoA, "hook_event_name": "UserPromptSubmit", "prompt": "hi", "prompt_id": "p1"})
+	hook(t, "claude", map[string]any{"session_id": "gm-b", "cwd": repoB, "hook_event_name": "UserPromptSubmit", "prompt": "hi", "prompt_id": "p1"})
+	e.waitFor("两个带 git remote 的会话都归了各自项目", func() bool {
+		return e.session("claude:gm-a").ProjectID != "" && e.session("claude:gm-b").ProjectID != ""
+	})
+	pa, pb := e.session("claude:gm-a").ProjectID, e.session("claude:gm-b").ProjectID
+	if pa == pb {
+		t.Fatal("不同 git remote 的目录应是两个项目")
+	}
+
+	listProjects := func() []store.Project {
+		var out struct {
+			Projects []store.Project `json:"projects"`
+		}
+		e.call("GET", "/api/projects", nil, &out)
+		return out.Projects
+	}
+
+	// 将 A 并入 B
+	e.call("POST", "/api/projects/"+pa+"/merge", map[string]any{"into": pb}, nil)
+	if ps := listProjects(); len(ps) != 1 || ps[0].ID != pb {
+		t.Fatalf("合并后应只剩目标项目 B，实际：%+v", ps)
+	}
+	if got := e.session("claude:gm-a").ProjectID; got != pb {
+		t.Fatalf("合并后旧会话应归到 B：%s", got)
+	}
+
+	// 场景 1：原 A 目录的活跃会话立刻继续上报事件，不应重建 A，也不应把会话拆回
+	hook(t, "claude", map[string]any{"session_id": "gm-a", "cwd": repoA, "hook_event_name": "PreToolUse", "tool_name": "Read", "tool_use_id": "tu-1"})
+	hook(t, "claude", map[string]any{"session_id": "gm-a", "cwd": repoA, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "prompt_id": "p2"})
+	e.waitFor("旧目录活跃会话继续上报后仍归属目标项目 B", func() bool {
+		s := e.session("claude:gm-a")
+		return s.ProjectID == pb && s.LastPrompt == "continue"
+	})
+	if ps := listProjects(); len(ps) != 1 || ps[0].ID != pb {
+		t.Fatalf("旧目录继续上报后不应重建源项目，实际：%+v", ps)
+	}
+
+	// 场景 2：新建目录（模拟新 worktree / 另一台设备）使用原 A 的 git remote（不同 URL 写法）上报，应自动归入 B
+	repoANew := initGitRepoWithRemote(t, "git@github.com:acme/rollcall-assets.git")
+	hook(t, "claude", map[string]any{"session_id": "gm-a-new", "cwd": repoANew, "hook_event_name": "UserPromptSubmit", "prompt": "new wt", "prompt_id": "p3"})
+	e.waitFor("新目录使用原 A remote 上报自动归入 B", func() bool {
+		return e.session("claude:gm-a-new").ProjectID == pb
+	})
+	if ps := listProjects(); len(ps) != 1 || ps[0].ID != pb {
+		t.Fatalf("新目录使用原 remote 上报后仍应只有目标项目 B，实际：%+v", ps)
+	}
 }

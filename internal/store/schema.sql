@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS projects_remote ON projects(remote) WHERE remote <> '';
 
+-- 合并项目后保留的源项目 git remote 别名（R-685）：旧目录上报或新目录 / 新 worktree 使用旧 remote 时直接解析到目标项目。
+CREATE TABLE IF NOT EXISTS project_remotes (
+	remote     TEXT PRIMARY KEY,
+	project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_remotes_project ON project_remotes(project_id);
+
 -- 工作空间（R-510）：用于组合多个需要协同开发的项目，与旧的 workspaces（通知分组）无关；一个项目可属于多个工作空间。
 CREATE TABLE IF NOT EXISTS spaces (
 	id          TEXT PRIMARY KEY,

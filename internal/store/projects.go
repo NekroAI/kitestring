@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/NekroAI/kitestring/internal/blocks"
 	"github.com/NekroAI/kitestring/internal/protocol"
@@ -147,6 +148,72 @@ func isDigits(s string) bool {
 	return s != ""
 }
 
+// findProjectByRemoteTx 先按主 remote 查项目，未命中再查 project_remotes 合并别名表（R-685）。
+func findProjectByRemoteTx(ctx context.Context, t *sql.Tx, remote string) (string, error) {
+	var pid string
+	err := t.QueryRowContext(ctx, `SELECT id FROM projects WHERE remote = ?`, remote).Scan(&pid)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = t.QueryRowContext(ctx, `SELECT project_id FROM project_remotes WHERE remote = ?`, remote).Scan(&pid)
+	}
+	return pid, err
+}
+
+// ProjectRemotes 返回项目名下保存的合并 git remote 别名列表（不含主 remote，R-685）。
+func (s *Store) ProjectRemotes(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT remote FROM project_remotes WHERE project_id = ? ORDER BY remote`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var r string
+		if err := rows.Scan(&r); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListProjectRemotes 返回全部项目的合并 git remote 别名映射（project_id → 别名列表，R-685）。
+func (s *Store) ListProjectRemotes(ctx context.Context) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, remote FROM project_remotes ORDER BY project_id, remote`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var pid, r string
+		if err := rows.Scan(&pid, &r); err != nil {
+			return nil, err
+		}
+		out[pid] = append(out[pid], r)
+	}
+	return out, rows.Err()
+}
+
+// FindProjectByRemote 按归一化后的 git remote（兼容主 remote 与合并别名）查找项目（R-685）。
+func (s *Store) FindProjectByRemote(ctx context.Context, remote string) (Project, error) {
+	norm := NormalizeRemote(remote)
+	if norm == "" {
+		return Project{}, ErrNotFound
+	}
+	var pid string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM projects WHERE remote = ?`, norm).Scan(&pid)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = s.db.QueryRowContext(ctx, `SELECT project_id FROM project_remotes WHERE remote = ?`, norm).Scan(&pid)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	if err != nil {
+		return Project{}, err
+	}
+	return s.GetProject(ctx, pid)
+}
+
 // ResolveProject 根据设备、目录与 git 信息找到或创建项目，返回项目 ID。
 func (s *Store) ResolveProject(ctx context.Context, deviceID, cwd string, git *protocol.Git) (string, error) {
 	key := cwd
@@ -166,10 +233,16 @@ func (s *Store) ResolveProject(ctx context.Context, deviceID, cwd string, git *p
 		if remote == "" || pidRemote == remote {
 			return pid, nil
 		}
+		// 若 remote 已登记为当前项目的合并别名，直接归属当前项目，不再误拆回或重建源项目（R-685）。
+		var aliasPID string
+		if err := s.db.QueryRowContext(ctx, `SELECT project_id FROM project_remotes WHERE remote = ?`, remote).Scan(&aliasPID); err == nil && aliasPID == pid {
+			return pid, nil
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
 		// 该路径首次建档时还没有 remote（或 remote 变了），按 D16 重新归并。
-		return pid, s.tx(ctx, func(t *sql.Tx) error {
-			var other string
-			err := t.QueryRowContext(ctx, `SELECT id FROM projects WHERE remote = ?`, remote).Scan(&other)
+		err = s.tx(ctx, func(t *sql.Tx) error {
+			other, err := findProjectByRemoteTx(ctx, t, remote)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				if pidRemote == "" {
@@ -182,24 +255,32 @@ func (s *Store) ResolveProject(ctx context.Context, deviceID, cwd string, git *p
 				}
 			case err != nil:
 				return err
+			case other == pid:
+				return nil
 			}
-			if _, err := t.ExecContext(ctx, `UPDATE project_paths SET project_id = ? WHERE device_id = ? AND path = ?`, other, deviceID, key); err != nil {
+			if _, err := t.ExecContext(ctx, `
+				UPDATE project_paths
+				SET project_id = ?,
+				    is_default = CASE WHEN EXISTS(SELECT 1 FROM project_paths WHERE project_id = ? AND device_id = ? AND is_default = 1) THEN 0 ELSE is_default END
+				WHERE device_id = ? AND path = ?`, other, other, deviceID, deviceID, key); err != nil {
 				return err
 			}
 			_, err = t.ExecContext(ctx, `UPDATE sessions SET project_id = ? WHERE project_id = ? AND device_id = ? AND cwd LIKE ?`, other, pid, deviceID, key+"%")
 			pid = other
 			return err
 		})
+		return pid, err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
 	err = s.tx(ctx, func(t *sql.Tx) error {
 		if remote != "" {
-			err := t.QueryRowContext(ctx, `SELECT id FROM projects WHERE remote = ?`, remote).Scan(&pid)
+			found, err := findProjectByRemoteTx(ctx, t, remote)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
+			pid = found
 		}
 		if pid == "" {
 			pid = protocol.NewID()
@@ -411,8 +492,9 @@ func (s *Store) UpdateProject(ctx context.Context, p Project) error {
 	return nil
 }
 
-// MergeProject 把项目 src 并入 dst（R-51）：目录映射、会话、需求、决策、计划都改归 dst，然后删除 src。
-// dst 没有 remote 而 src 有时，接过 src 的 remote，之后同一仓库的新目录也归到 dst。
+// MergeProject 把项目 src 并入 dst（R-51 / R-685）：目录映射、远端别名、会话、需求、决策、计划及全部关联表都改归 dst，然后删除 src。
+// dst 没有 remote 而 src 有时，接过 src 的 remote；两者都有不同 remote 时，把 src 的 remote 登记为 dst 的合并别名，
+// 避免旧目录活跃会话继续上报或新目录 / 新 worktree 使用旧 remote 时重建源项目。
 func (s *Store) MergeProject(ctx context.Context, src, dst string) error {
 	if src == dst {
 		return errors.New("不能合并到自己")
@@ -431,6 +513,17 @@ func (s *Store) MergeProject(ctx context.Context, src, dst string) error {
 			}
 			return err
 		}
+		// 迁移已有 remote 别名（支持链式合并 A→B→C）。
+		if _, err := t.ExecContext(ctx, `UPDATE project_remotes SET project_id = ? WHERE project_id = ?`, dst, src); err != nil {
+			return err
+		}
+		// 若 dst 在某台设备上已有默认路径，迁入 src 在该设备上的路径前先清掉 is_default，避免同项目同设备出现多个默认路径。
+		if _, err := t.ExecContext(ctx, `
+			UPDATE project_paths SET is_default = 0
+			WHERE project_id = ? AND is_default = 1
+			  AND device_id IN (SELECT device_id FROM project_paths WHERE project_id = ? AND is_default = 1)`, src, dst); err != nil {
+			return err
+		}
 		for _, q := range []string{
 			`UPDATE OR IGNORE project_paths SET project_id = ? WHERE project_id = ?`,
 			`UPDATE OR IGNORE space_projects SET project_id = ? WHERE project_id = ?`,
@@ -438,21 +531,203 @@ func (s *Store) MergeProject(ctx context.Context, src, dst string) error {
 			`UPDATE requirements SET project_id = ? WHERE project_id = ?`,
 			`UPDATE decisions SET project_id = ? WHERE project_id = ?`,
 			`UPDATE plans SET project_id = ? WHERE project_id = ?`,
+			`UPDATE grants SET project_id = ? WHERE project_id = ?`,
+			`UPDATE arrangements SET project_id = ? WHERE project_id = ?`,
+			`UPDATE shares SET project_id = ? WHERE project_id = ?`,
+			`UPDATE handoffs SET project_id = ? WHERE project_id = ?`,
+			`UPDATE relay_handoffs SET project_id = ? WHERE project_id = ?`,
+			`UPDATE relay_auths SET project_id = ? WHERE project_id = ?`,
+			`UPDATE away_events SET project_id = ? WHERE project_id = ?`,
+			`UPDATE asset_baselines SET project_id = ? WHERE project_id = ?`,
+			`UPDATE hook_events SET project_id = ? WHERE project_id = ?`,
+			`UPDATE discussions SET project_id = ? WHERE project_id = ?`,
+			`UPDATE OR IGNORE commits SET project_id = ? WHERE project_id = ?`,
+			`UPDATE OR IGNORE asset_configs SET project_id = ? WHERE project_id = ?`,
+			`UPDATE OR IGNORE morning_notes SET project_id = ? WHERE project_id = ?`,
 		} {
 			if _, err := t.ExecContext(ctx, q, dst, src); err != nil {
 				return err
 			}
 		}
+		for _, q := range []string{
+			`DELETE FROM commits WHERE project_id = ?`,
+			`DELETE FROM asset_configs WHERE project_id = ?`,
+			`DELETE FROM stall_alerts WHERE project_id = ?`,
+		} {
+			if _, err := t.ExecContext(ctx, q, src); err != nil {
+				return err
+			}
+		}
+		// 同步分享里按「项目 ID/批次或类别」引用的资源库范围。
+		srcPrefix := src + "/"
+		dstPrefix := dst + "/"
+		prefixRunes := utf8.RuneCountInString(srcPrefix)
+		if _, err := t.ExecContext(ctx, `
+			UPDATE OR IGNORE share_items
+			SET ref = ? || substr(ref, ?)
+			WHERE kind IN (?, ?) AND substr(ref, 1, ?) = ?`,
+			dstPrefix, prefixRunes+1, ShareKindAssetBatch, ShareKindAssetCat, prefixRunes, srcPrefix); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `
+			DELETE FROM share_items
+			WHERE kind IN (?, ?) AND substr(ref, 1, ?) = ?`,
+			ShareKindAssetBatch, ShareKindAssetCat, prefixRunes, srcPrefix); err != nil {
+			return err
+		}
+		if err := mergeProjectAssetsTx(ctx, t, src, dst); err != nil {
+			return err
+		}
+		if err := mergeProjectHooksTx(ctx, t, src, dst); err != nil {
+			return err
+		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, src); err != nil {
 			return err
 		}
-		if dstRemote == "" && srcRemote != "" {
-			if _, err := t.ExecContext(ctx, `UPDATE projects SET remote = ? WHERE id = ?`, srcRemote, dst); err != nil {
+		if srcRemote != "" {
+			if dstRemote == "" {
+				if _, err := t.ExecContext(ctx, `DELETE FROM project_remotes WHERE remote = ?`, srcRemote); err != nil {
+					return err
+				}
+				if _, err := t.ExecContext(ctx, `UPDATE projects SET remote = ? WHERE id = ?`, srcRemote, dst); err != nil {
+					return err
+				}
+			} else if srcRemote != dstRemote {
+				if _, err := t.ExecContext(ctx, `INSERT OR REPLACE INTO project_remotes(remote, project_id, created_at) VALUES(?, ?, ?)`, srcRemote, dst, now()); err != nil {
+					return err
+				}
+			}
+		}
+		if dstRemote != "" {
+			if _, err := t.ExecContext(ctx, `DELETE FROM project_remotes WHERE remote = ?`, dstRemote); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// mergeProjectAssetsTx 迁移 assets：非冲突行直接改归 dst，与 dst 已有 (batch, key) 冲突的行重命名 key（及 uid）后迁入，保留全部版本与审核且不留孤儿。
+func mergeProjectAssetsTx(ctx context.Context, t *sql.Tx, src, dst string) error {
+	if _, err := t.ExecContext(ctx, `UPDATE OR IGNORE assets SET project_id = ? WHERE project_id = ?`, dst, src); err != nil {
+		return err
+	}
+	type conflict struct {
+		id, batch, key, uid string
+	}
+	rows, err := t.QueryContext(ctx, `SELECT id, batch, key, uid FROM assets WHERE project_id = ? ORDER BY seq`, src)
+	if err != nil {
+		return err
+	}
+	var conflicts []conflict
+	for rows.Next() {
+		var c conflict
+		if err := rows.Scan(&c.id, &c.batch, &c.key, &c.uid); err != nil {
+			rows.Close()
+			return err
+		}
+		conflicts = append(conflicts, c)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range conflicts {
+		newKey, err := nextMergedAssetKeyTx(ctx, t, dst, c.batch, c.key)
+		if err != nil {
+			return err
+		}
+		newUID := c.uid
+		if newUID != "" {
+			newUID = newKey
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE assets SET project_id = ?, key = ?, uid = ? WHERE id = ?`, dst, newKey, newUID, c.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nextMergedAssetKeyTx(ctx context.Context, t *sql.Tx, dst, batch, key string) (string, error) {
+	for i := 1; ; i++ {
+		cand := key + "-merged"
+		if i > 1 {
+			cand = fmt.Sprintf("%s-merged-%d", key, i)
+		}
+		var n int
+		if err := t.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets WHERE project_id = ? AND batch = ? AND key = ?`, dst, batch, cand).Scan(&n); err != nil {
+			return "", err
+		}
+		if n == 0 {
+			return cand, nil
+		}
+	}
+}
+
+// mergeProjectHooksTx 迁移 hooks：已撤销与不冲突的活跃 hook 直接改归 dst；与 dst 活跃 hook 同 slug 的生成不冲突的合法 slug 后迁入，保留 token、规则与事件。
+func mergeProjectHooksTx(ctx context.Context, t *sql.Tx, src, dst string) error {
+	if _, err := t.ExecContext(ctx, `UPDATE hooks SET project_id = ? WHERE project_id = ? AND state = ?`, dst, src, HookStateRevoked); err != nil {
+		return err
+	}
+	if _, err := t.ExecContext(ctx, `UPDATE OR IGNORE hooks SET project_id = ? WHERE project_id = ? AND state != ?`, dst, src, HookStateRevoked); err != nil {
+		return err
+	}
+	type conflict struct {
+		id, slug string
+	}
+	rows, err := t.QueryContext(ctx, `SELECT id, slug FROM hooks WHERE project_id = ? ORDER BY created_at`, src)
+	if err != nil {
+		return err
+	}
+	var conflicts []conflict
+	for rows.Next() {
+		var c conflict
+		if err := rows.Scan(&c.id, &c.slug); err != nil {
+			rows.Close()
+			return err
+		}
+		conflicts = append(conflicts, c)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range conflicts {
+		newSlug, err := nextMergedHookSlugTx(ctx, t, dst, c.slug)
+		if err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE hooks SET project_id = ?, slug = ? WHERE id = ?`, dst, newSlug, c.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nextMergedHookSlugTx(ctx context.Context, t *sql.Tx, dst, slug string) (string, error) {
+	const maxLen = 48
+	for i := 2; ; i++ {
+		suffix := fmt.Sprintf("-%d", i)
+		base := slug
+		if len(base)+len(suffix) > maxLen {
+			base = strings.TrimRight(base[:maxLen-len(suffix)], "-_")
+			if base == "" {
+				base = "hook"
+			}
+		}
+		cand := base + suffix
+		var n int
+		if err := t.QueryRowContext(ctx, `SELECT COUNT(*) FROM hooks WHERE project_id = ? AND slug = ? AND state != ?`, dst, cand, HookStateRevoked).Scan(&n); err != nil {
+			return "", err
+		}
+		if n == 0 {
+			return cand, nil
+		}
+	}
 }
 
 // ListWorkspaces 列出全部工作空间。

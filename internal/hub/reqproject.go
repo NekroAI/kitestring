@@ -29,9 +29,28 @@ func (h *Hub) findProject(ctx context.Context, q, tail string) (store.Project, e
 		}
 	}
 	remote := store.NormalizeRemote(q)
+	var remotesByProj map[string][]string
+	if remote != "" {
+		remotesByProj, err = h.store.ListProjectRemotes(ctx)
+		if err != nil {
+			return store.Project{}, err
+		}
+	}
+	matchRemote := func(r string) bool {
+		return r != "" && remote != "" && (r == remote || strings.HasSuffix(r, "/"+remote))
+	}
 	var hits []store.Project
 	for _, p := range all {
-		if strings.EqualFold(p.Name, q) || (p.Remote != "" && remote != "" && (p.Remote == remote || strings.HasSuffix(p.Remote, "/"+remote))) {
+		matched := strings.EqualFold(p.Name, q) || matchRemote(p.Remote)
+		if !matched {
+			for _, alias := range remotesByProj[p.ID] {
+				if matchRemote(alias) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
 			hits = append(hits, p)
 		}
 	}

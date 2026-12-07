@@ -1103,5 +1103,10 @@ func (h *Hub) resolveProjectRef(ctx context.Context, ref string) (store.Project,
 			return p, nil
 		}
 	}
+	if norm != "" {
+		if p, err := h.store.FindProjectByRemote(ctx, norm); err == nil {
+			return p, nil
+		}
+	}
 	return store.Project{}, fmt.Errorf("找不到项目「%s」", ref)
 }
