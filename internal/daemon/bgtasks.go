@@ -255,8 +255,9 @@ func parseEtime(s string) time.Duration {
 }
 
 var (
-	// 常驻或已知的子进程不算后台任务：ks hook / ks wait（待命）/ ks mcp 与其他 MCP 服务
-	ignoreProcRe = regexp.MustCompile(`(^|[\s/'"])ks\s+(hook|wait|mcp)\b|mcp[-_ ]?server|server[-_]mcp|\bmcp\b`)
+	// 常驻或已知的子进程不算后台任务：ks hook / ks wait（待命）/ ks mcp 与其他 MCP 服务；
+	// 以及 zsh 提示符（powerlevel10k）的 git 状态后台进程 gitstatusd（含 -darwin-arm64 等平台后缀，只按命令本身精确匹配）
+	ignoreProcRe = regexp.MustCompile(`(^|[\s/'"])ks\s+(hook|wait|mcp)\b|mcp[-_ ]?server|server[-_]mcp|\bmcp\b|^(\S*/)?gitstatusd(-\S+)?(\s|$)`)
 	claudeEvalRe = regexp.MustCompile(`eval '((?:[^']|'\\'')*)'`)
 )
 
