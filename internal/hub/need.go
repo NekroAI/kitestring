@@ -88,7 +88,7 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 		// 避免 Claude Code 主调度推荐时误默认到「仅观察」工具；若目标设备无可用自动工具再回退调用方工具（D-11183）。
 		if !p.DisableAutoStart && targetDev.ID != "" {
 			for _, cand := range []string{protocol.ToolAgy, protocol.ToolCodex} {
-				if ok, _ := h.checkDeviceToolReady(targetDev, cand, false); ok {
+				if ok, _ := h.checkDeviceToolReady(targetDev, cand, false, ""); ok {
 					tool = cand
 					break
 				}
@@ -104,7 +104,7 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 	}
 	canAuto := !p.DisableAutoStart && targetDev.ID != ""
 	if canAuto {
-		canAuto, _ = h.checkDeviceToolReady(targetDev, tool, false)
+		canAuto, _ = h.checkDeviceToolReady(targetDev, tool, false, "")
 	}
 	meta := &store.StartSessionMeta{
 		Role:       role,
@@ -251,7 +251,7 @@ func (h *Hub) tryAutoStartRecommended(ctx context.Context, d store.Decision) boo
 	if err != nil {
 		return false
 	}
-	if ok, _ := h.checkDeviceToolReady(dev, meta.Tool, false); !ok {
+	if ok, _ := h.checkDeviceToolReady(dev, meta.Tool, false, ""); !ok {
 		return false
 	}
 	// 确认目标设备已有目录映射，否则回退手动处理或明确提示

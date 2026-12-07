@@ -161,7 +161,7 @@ func (h *Hub) fillDeviceAutoCounts(ctx context.Context, devs []store.Device) {
 }
 
 // checkDeviceToolReady 检查指定设备对指定工具是否可自动开启，不可用时返回面向用户与代理的清晰原因。
-func (h *Hub) checkDeviceToolReady(dev store.Device, tool string, requireQuota bool) (bool, string) {
+func (h *Hub) checkDeviceToolReady(dev store.Device, tool string, requireQuota bool, model string) (bool, string) {
 	tool = strings.ToLower(strings.TrimSpace(tool))
 	if tool == protocol.ToolClaude {
 		return false, "Claude Code 仅支持观察与手动开启，不支持自动开启会话"
@@ -214,25 +214,69 @@ func (h *Hub) checkDeviceToolReady(dev store.Device, tool string, requireQuota b
 		}
 	}
 	if requireQuota && tool == protocol.ToolAgy && quota != nil {
-		if agy5hLow(quota) {
+		if low, group := agy5hLow(quota, model); low {
+			if group != "" {
+				return false, fmt.Sprintf("设备「%s」的 Antigravity「%s」5 小时剩余额度不足 10%%，已暂停自动开启", dev.Name, group)
+			}
 			return false, fmt.Sprintf("设备「%s」的 Antigravity 5 小时剩余额度不足 10%%，已暂停自动开启", dev.Name)
 		}
 	}
 	return true, ""
 }
 
-func agy5hLow(q *protocol.AgyQuota) bool {
-	if q == nil {
-		return false
+// agyModelFamilies 是模型名里的系列关键字；额度组名里含同一关键字即视为该模型所在的组
+// （上报的额度数据只有组名，如「Gemini Models」「Claude and GPT models」，没有模型列表）。
+var agyModelFamilies = []string{"gemini", "claude", "gpt"}
+
+// agyDefaultModel 是没指定模型时 agy 使用的默认模型系列（R-667）。
+const agyDefaultModel = "gemini"
+
+// agyGroupForModel 返回模型所在的额度组下标；对不上组返回 -1。
+func agyGroupForModel(q *protocol.AgyQuota, model string) int {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		m = agyDefaultModel
 	}
-	for _, g := range q.Groups {
-		for _, b := range g.Buckets {
-			if b.Window == "5h" && b.Remaining < agyQuotaMinFraction {
-				return true
+	for _, fam := range agyModelFamilies {
+		if !strings.Contains(m, fam) {
+			continue
+		}
+		for i, g := range q.Groups {
+			if strings.Contains(strings.ToLower(g.Name), fam) {
+				return i
 			}
 		}
 	}
+	return -1
+}
+
+func agyGroup5hLow(g protocol.AgyQuotaGroup) bool {
+	for _, b := range g.Buckets {
+		if b.Window == "5h" && b.Remaining < agyQuotaMinFraction {
+			return true
+		}
+	}
 	return false
+}
+
+// agy5hLow 判断所选模型所在额度组的 5 小时剩余是否不足；对不上组时保守地任一组不足就算不足。
+// 返回不足的组名。
+func agy5hLow(q *protocol.AgyQuota, model string) (bool, string) {
+	if q == nil {
+		return false, ""
+	}
+	if i := agyGroupForModel(q, model); i >= 0 {
+		if agyGroup5hLow(q.Groups[i]) {
+			return true, q.Groups[i].Name
+		}
+		return false, ""
+	}
+	for _, g := range q.Groups {
+		if agyGroup5hLow(g) {
+			return true, g.Name
+		}
+	}
+	return false, ""
 }
 
 func toolDisplayName(tool string) string {
@@ -367,7 +411,7 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		return StartSessionResp{}, huma.Error400BadRequest(err.Error())
 	}
 
-	if ok, reason := h.checkDeviceToolReady(dev, tool, !in.ByUser); !ok {
+	if ok, reason := h.checkDeviceToolReady(dev, tool, !in.ByUser, in.Model); !ok {
 		return StartSessionResp{}, huma.Error400BadRequest(reason)
 	}
 

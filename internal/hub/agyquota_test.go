@@ -9,6 +9,29 @@ import (
 	"github.com/NekroAI/kitestring/internal/store"
 )
 
+// R-667：开 agy 会话的额度检查只看所选模型所在的组。
+func TestAgy5hLowByModel(t *testing.T) {
+	q := &protocol.AgyQuota{Groups: []protocol.AgyQuotaGroup{
+		{Name: "Claude and GPT models", Buckets: []protocol.AgyQuotaBucket{{Window: "5h", Remaining: 0.05}, {Window: "weekly", Remaining: 0.9}}},
+		{Name: "Gemini Models", Buckets: []protocol.AgyQuotaBucket{{Window: "5h", Remaining: 0.8}}},
+	}}
+	if low, _ := agy5hLow(q, "gemini-4-neon-high"); low {
+		t.Fatal("Gemini 组充足，开 Gemini 应放行")
+	}
+	if low, g := agy5hLow(q, "claude-opus-5-5"); !low || g != "Claude and GPT models" {
+		t.Fatalf("开 Claude 应被拦并写明组：%v %q", low, g)
+	}
+	if low, _ := agy5hLow(q, ""); low {
+		t.Fatal("没指定模型按默认（Gemini）组判断，应放行")
+	}
+	if low, g := agy5hLow(q, "unknown-model"); !low || g != "Claude and GPT models" {
+		t.Fatalf("对不上组按任一组不足拦：%v %q", low, g)
+	}
+	if low, _ := agy5hLow(nil, "x"); low {
+		t.Fatal("无额度数据不拦")
+	}
+}
+
 // R-626：设备上报 Antigravity 剩余额度，Hub 只存内存，设备列表与会话列表都带上；没上报的设备省略。
 func TestDeviceAgyQuotaReport(t *testing.T) {
 	e := newShareEnv(t)
