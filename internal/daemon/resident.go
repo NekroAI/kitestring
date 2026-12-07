@@ -136,6 +136,7 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		delete(d.stopBlocks, key)
 		delete(d.parkedWait, key)
 		delete(d.pendingWaitDelivery, key)
+		delete(d.discardedWait, key)
 		if ev.Name == "SessionEnd" && d.waiting[key] != 0 {
 			delete(d.waiting, key)
 			delete(d.waitCtx, key)
@@ -170,8 +171,15 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	if seq, parked := d.activeWaitLocked(key); parked {
 		d.markWaitParkedLocked(key, seq)
 		delete(d.pendingWaitDelivery, key)
+		delete(d.discardedWait, key)
 		d.mu.Unlock()
 		return ""
+	}
+	// 刚有一次输出被丢弃的 ks wait（R-666）：它没有挂上，拦下一次并给出所用工具的正确挂法；未取走的消息留给下一次 ks wait 送达。
+	if d.discardedWait[key] {
+		delete(d.discardedWait, key)
+		d.mu.Unlock()
+		return waitDiscardedText(ev.Tool)
 	}
 	d.mu.Unlock()
 	// 本轮内后台 ks wait 刚收到答复/消息并秒退（当前已无运行中的 ks wait）：直接把正文内联带出，

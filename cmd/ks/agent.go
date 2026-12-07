@@ -990,6 +990,19 @@ func runWait(args []string) error {
 	if key != "" {
 		q.Set("session_key", key)
 	}
+	// 输出被丢弃（stdout 指向 /dev/null 等，R-666）：agent 看不到等待期间送来的消息，不算挂上；交给 daemon 记下并说明正确挂法。
+	if stdoutDiscarded(os.Stdout) {
+		q.Set("discarded", "1")
+		var r daemon.WaitResult
+		if err := client.New(8*time.Second).Do(context.Background(), "GET", "/wait?"+q.Encode(), nil, &r); err != nil {
+			return err
+		}
+		if r.Error != "" {
+			return fmt.Errorf("%s", r.Error)
+		}
+		fmt.Fprintln(os.Stderr, r.Text)
+		return nil
+	}
 	// DSH 的待命由 Host 插件负责：这里只是被模型误调时的兜底，不欢迎语、不挂起，直接拿 daemon 的说明。
 	dsh := strings.HasPrefix(key, protocol.ToolDSH+":")
 	// 先自查（R-117）：名下没有用户能在面板上推进的事且最后回复像在问用户时给出防漏告警；
@@ -1418,4 +1431,18 @@ func watchBody(sender string, off, actionOnly, claimed bool) map[string]any {
 		body["session_claimed"] = true
 	}
 	return body
+}
+
+// stdoutDiscarded 判断 f 是否指向空设备（/dev/null、Windows 的 NUL），即写进去的内容会被丢弃（R-666）。
+// 终端、管道和普通文件（含 Claude Code 后台运行写入的输出文件）都不算。
+func stdoutDiscarded(f *os.File) bool {
+	st, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(st, null)
 }

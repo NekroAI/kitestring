@@ -75,6 +75,7 @@ type Daemon struct {
 	staleWarn     map[string]bool   // 较早终端 → 是否已提醒过
 	waiting             map[string]int64           // 会话键 → 当前挂起等待的序号（同一会话只保留最新一个）
 	waitCtx             map[string]context.Context // 会话键 → 当前挂起等待长连接的请求上下文（用于判活，R-435）
+	discardedWait       map[string]bool            // 会话键 → 刚有一次输出被丢弃的 ks wait（R-666）：Stop 时提醒一次正确挂法
 	parkedWait          map[string]int64           // 会话键 → 已被 Stop 放行进入待命的等待序号（区分“已待命唤醒新轮”与“本轮内秒退”，R-431）
 	waitDelivering      map[string]int       // 会话键 → 正在执行未待命 ks wait 投递的并发计数（防止 Stop 在 delete(waiting) 与写入 pendingWaitDelivery 间误判，R-431）
 	pendingWaitDelivery map[string]string    // 会话键 → 本轮内 ks wait 刚送达但尚未被后续新轮次或 Stop 消费的正文（R-431）
@@ -621,6 +622,12 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(protocol.HookResponse{Context: ctxNote})
+		return
+	}
+	if deny := d.discardedWaitDeny(ev, req.Payload); deny != "" {
+		// ks wait 的输出被丢弃（重定向到 /dev/null 或 & 脱离）：直接拦下并说明正确挂法（R-666）。
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(protocol.HookResponse{Deny: deny})
 		return
 	}
 	if deny := d.duplicateWaitDeny(ev, req.Payload); deny != "" {

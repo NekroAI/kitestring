@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,59 @@ const duplicateWaitDenyReason = "[Kitestring] 本会话已有运行中的 ks wai
 
 // activeWaitHint：同会话挂着活跃的后台 ks wait 时，用户发话（UserPromptSubmit）预先告知会话不用重复再挂（R-488）。
 const activeWaitHint = "[Kitestring] ks wait 仍在后台运行，本轮结束前不用再挂；只有收到 ks wait 结束的通知后才重新挂。\n"
+
+// waitDiscardedHow 按会话所用工具给出 ks wait 的正确挂法（R-666），与身份提示词里的写法一致。
+func waitDiscardedHow(tool string) string {
+	switch tool {
+	case protocol.ToolCodex:
+		return "在前台运行 ks wait，不加重定向和 &，运行期间一直等它结束"
+	case protocol.ToolAgy:
+		return "用 run_command 后台运行 ks wait（WaitMsBeforeAsync=500 且 BypassSandbox=true），不加重定向和 &"
+	}
+	return "用 Bash 工具的 run_in_background 运行 ks wait（工具超时设得比单次待命时长长），不加重定向和 &"
+}
+
+// waitDiscardedText：ks wait 的输出被丢弃时给 agent 看的说明（R-666）。
+func waitDiscardedText(tool string) string {
+	return "[Kitestring] 这次 ks wait 的输出被丢弃了（重定向到 /dev/null 或用 & 脱离了工具的后台运行），等待期间收到的消息你看不到，所以没有挂上，消息也没有标为已送达。请改为" + waitDiscardedHow(tool) + "。"
+}
+
+var (
+	waitStdoutDiscardRe = regexp.MustCompile(`(?i)(?:^|\s)(?:1|&)?>>?\s*(?:/dev/null|nul)(?:\s|$)|>&\s*(?:/dev/null|nul)(?:\s|$)`)
+)
+
+// waitCommandDiscardsOutput 判断一条直接运行 ks wait 的 shell 命令是否丢弃了它的输出：
+// stdout 重定向到 /dev/null（NUL），或用单个 & 脱离工具的后台运行（R-666）。
+func waitCommandDiscardsOutput(cmd string) bool {
+	for _, stmt := range splitShellStatements(cmd) {
+		if tokens, _ := splitShellTokens(stmt); len(tokens) < 2 {
+			continue
+		}
+		if !strings.Contains(stmt, "wait") {
+			continue
+		}
+		if _, ok := parseDirectWaitCommand(stmt); !ok {
+			continue
+		}
+		t := strings.TrimSpace(stmt)
+		if waitStdoutDiscardRe.MatchString(t) || (strings.HasSuffix(t, "&") && !strings.HasSuffix(t, ">&")) {
+			return true
+		}
+	}
+	return false
+}
+
+// discardedWaitDeny 在 PreToolUse 拦下输出被丢弃的 ks wait（R-666），并记下，会话这一轮结束时 Stop 再提醒一次。
+func (d *Daemon) discardedWaitDeny(ev protocol.Event, payload map[string]any) string {
+	if ev.Name != "PreToolUse" || ev.AgentID != "" || !isShellTool(ev.ToolName) {
+		return ""
+	}
+	in, ok := payload["tool_input"].(map[string]any)
+	if !ok || !waitCommandDiscardsOutput(shellCommand(in)) {
+		return ""
+	}
+	return waitDiscardedText(ev.Tool)
+}
 
 // WaitResult 是 /wait 的返回：reason 为 delivered、timeout、replaced、canceled、already_waiting。
 type WaitResult struct {
@@ -81,6 +135,17 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 	// 避免插件已经待命的情况下再多挂一层前台等待（那种等待会占着回合不放）。
 	if tool == protocol.ToolDSH && q.Get("via") != "plugin" {
 		_ = json.NewEncoder(w).Encode(WaitResult{Reason: "disabled", Session: key, Text: dshWaitText})
+		return
+	}
+	// 输出被丢弃（R-666）：这次等待不算挂上，也不取走消息，留给下次 ks wait 或 Stop hook 补送。
+	if q.Get("discarded") == "1" {
+		d.mu.Lock()
+		if d.discardedWait == nil {
+			d.discardedWait = map[string]bool{}
+		}
+		d.discardedWait[key] = true
+		d.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(WaitResult{Reason: "discarded", Session: key, Text: waitDiscardedText(tool)})
 		return
 	}
 	timeout, limit := protocol.WaitBounds(tool)
