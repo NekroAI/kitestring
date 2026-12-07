@@ -48,7 +48,7 @@ type Event struct {
 	Cwd       string    `json:"cwd,omitempty"`
 	Client    string    `json:"client,omitempty"`
 	// Terminal 是会话所在终端窗口标识（tmux 会话:窗口名或 TERM_PROGRAM，R-644），供终端确认提示写清去哪个窗口看。
-	Terminal  string    `json:"terminal,omitempty"`
+	Terminal string `json:"terminal,omitempty"`
 	// Claude 配置来源（R-240）：非默认 CLAUDE_CONFIG_DIR 才有。Profile 是显示名，ProfileDir 是目录路径，
 	// Launcher 是用户配的启动命令。只含目录与命令名，不含任何凭证或网关地址（D13）
 	Profile    string `json:"profile,omitempty"`
@@ -202,32 +202,32 @@ type File struct {
 
 // WS 消息类型。
 const (
-	MsgHello       = "hello"        // daemon → hub：设备信息
-	MsgEvents      = "events"       // daemon → hub：批量事件
-	MsgAck         = "ack"          // hub → daemon：已持久化的事件 ID
-	MsgDecisions   = "decisions"    // hub → daemon：待注入决策全集（覆盖式）
-	MsgDelivered   = "delivered"    // daemon → hub：决策已注入
-	MsgConfig      = "config"       // hub → daemon：下发给设备的运行配置
-	MsgSessions    = "sessions"     // hub → daemon：本设备上未结束会话的终端实例（daemon 重启后据此继续盯进程，R-204）
-	MsgRoles       = "roles"        // hub → daemon：本设备上有身份的会话全集（覆盖式，R-82）
-	MsgKeepOnline  = "keep_online"  // hub → daemon：本设备上未过期锁定在线的会话全集（覆盖式，R-421）
-	MsgRelayExempt = "relay_exempt" // hub → daemon：本设备上未过期长任务豁免换班催促的会话全集（覆盖式，R-437）
-	MsgRolePrompts = "role_prompts" // hub → daemon：用户改写过的身份提示词全集（覆盖式，R-98）
-	MsgOrphans     = "orphans"      // daemon → hub：本机会话结束后还在跑（或已脱离 Agent）的后台进程全集（覆盖式，R-209）
-	MsgStopProc    = "stop_proc"    // hub → daemon：停止其中一个（daemon 核对 pid + 启动时间后才发信号）
-	MsgStopResult  = "stop_result"  // daemon → hub：停止结果
-	MsgKillSession = "kill_session" // hub → daemon：核对 pid + 启动时间后结束会话的 Agent 进程，可选关闭所属终端（R-592）
-	MsgKillResult  = "kill_result"  // daemon → hub：结束会话进程结果（R-592）
-	MsgUsage       = "usage"        // daemon → hub：按分钟汇总的 token 用量与冷启动（只有数字，R-206）
-	MsgUsageAck    = "usage_ack"    // hub → daemon：已存下的用量批次（Ack 里是批次号）
-	MsgShells      = "shells"       // daemon → hub：后台命令的起止、结果与最后一行输出摘要（R-208，有变化的才发）
-	MsgShellsAck   = "shells_ack"   // hub → daemon：已存下的后台命令批次（Ack 里是批次号）
-	MsgGitCheck    = "git_check"    // hub → daemon：在本机仓库查提交是否已合入 main / 已部署，以及 main 有几个没推送的提交（R-245）
-	MsgGitResult   = "git_result"   // daemon → hub：查询结果
-	MsgWakeSession = "wake_session" // hub → daemon：唤醒空闲会话执行换班指令（R-470，仅支持的 Harness 如 agy）
-	MsgWakeResult  = "wake_result"  // daemon → hub：唤醒空闲会话结果（R-470）
-	MsgAccel       = "accel"        // daemon → hub：设备加速地址链路状态变化（R-554）
-	MsgRoute       = "route"        // daemon → hub：设备主地址与切换状态变化（R-554）
+	MsgHello           = "hello"             // daemon → hub：设备信息
+	MsgEvents          = "events"            // daemon → hub：批量事件
+	MsgAck             = "ack"               // hub → daemon：已持久化的事件 ID
+	MsgDecisions       = "decisions"         // hub → daemon：待注入决策全集（覆盖式）
+	MsgDelivered       = "delivered"         // daemon → hub：决策已注入
+	MsgConfig          = "config"            // hub → daemon：下发给设备的运行配置
+	MsgSessions        = "sessions"          // hub → daemon：本设备上未结束会话的终端实例（daemon 重启后据此继续盯进程，R-204）
+	MsgRoles           = "roles"             // hub → daemon：本设备上有身份的会话全集（覆盖式，R-82）
+	MsgKeepOnline      = "keep_online"       // hub → daemon：本设备上未过期锁定在线的会话全集（覆盖式，R-421）
+	MsgRelayExempt     = "relay_exempt"      // hub → daemon：本设备上未过期长任务豁免换班催促的会话全集（覆盖式，R-437）
+	MsgRolePrompts     = "role_prompts"      // hub → daemon：用户改写过的身份提示词全集（覆盖式，R-98）
+	MsgOrphans         = "orphans"           // daemon → hub：本机会话结束后还在跑（或已脱离 Agent）的后台进程全集（覆盖式，R-209）
+	MsgStopProc        = "stop_proc"         // hub → daemon：停止其中一个（daemon 核对 pid + 启动时间后才发信号）
+	MsgStopResult      = "stop_result"       // daemon → hub：停止结果
+	MsgKillSession     = "kill_session"      // hub → daemon：核对 pid + 启动时间后结束会话的 Agent 进程，可选关闭所属终端（R-592）
+	MsgKillResult      = "kill_result"       // daemon → hub：结束会话进程结果（R-592）
+	MsgUsage           = "usage"             // daemon → hub：按分钟汇总的 token 用量与冷启动（只有数字，R-206）
+	MsgUsageAck        = "usage_ack"         // hub → daemon：已存下的用量批次（Ack 里是批次号）
+	MsgShells          = "shells"            // daemon → hub：后台命令的起止、结果与最后一行输出摘要（R-208，有变化的才发）
+	MsgShellsAck       = "shells_ack"        // hub → daemon：已存下的后台命令批次（Ack 里是批次号）
+	MsgGitCheck        = "git_check"         // hub → daemon：在本机仓库查提交是否已合入 main / 已部署，以及 main 有几个没推送的提交（R-245）
+	MsgGitResult       = "git_result"        // daemon → hub：查询结果
+	MsgWakeSession     = "wake_session"      // hub → daemon：唤醒空闲会话执行换班指令（R-470，仅支持的 Harness 如 agy）
+	MsgWakeResult      = "wake_result"       // daemon → hub：唤醒空闲会话结果（R-470）
+	MsgAccel           = "accel"             // daemon → hub：设备加速地址链路状态变化（R-554）
+	MsgRoute           = "route"             // daemon → hub：设备主地址与切换状态变化（R-554）
 	MsgAgyQuota        = "agy_quota"         // daemon → hub：本机 agy usage --json 读到的 Antigravity 剩余额度（R-626，覆盖式）
 	MsgDeviceTools     = "device_tools"      // daemon → hub：本机已装工具与登录态快照（R-627，覆盖式）
 	MsgProbeTools      = "probe_tools"       // hub → daemon：立即重新探测本机工具（R-627）
@@ -293,30 +293,30 @@ type DeviceConfig struct {
 
 // Envelope 是 WebSocket 上的统一消息外壳。
 type Envelope struct {
-	Type      string            `json:"type"`
-	Hello     *Hello            `json:"hello,omitempty"`
-	Events    []Event           `json:"events,omitempty"`
-	Ack       []string          `json:"ack,omitempty"`
-	Decisions []Decision        `json:"decisions,omitempty"`
-	Delivered []Delivery        `json:"delivered,omitempty"`
-	Config     *DeviceConfig        `json:"config,omitempty"`
-	Roles      map[string]string    `json:"roles,omitempty"`       // 会话键 → 身份
+	Type        string               `json:"type"`
+	Hello       *Hello               `json:"hello,omitempty"`
+	Events      []Event              `json:"events,omitempty"`
+	Ack         []string             `json:"ack,omitempty"`
+	Decisions   []Decision           `json:"decisions,omitempty"`
+	Delivered   []Delivery           `json:"delivered,omitempty"`
+	Config      *DeviceConfig        `json:"config,omitempty"`
+	Roles       map[string]string    `json:"roles,omitempty"`        // 会话键 → 身份
 	KeepOnline  map[string]time.Time `json:"keep_online,omitempty"`  // 会话键 → 锁定在线截止时间（R-421）
 	RelayExempt map[string]time.Time `json:"relay_exempt,omitempty"` // 会话键 → 长任务豁免截止时间（R-437）
-	Sessions   []SessionInstance    `json:"sessions,omitempty"`
+	Sessions    []SessionInstance    `json:"sessions,omitempty"`
 	// RolePrompts：身份 → 用户改写后的提示词正文（只含改写过的；没有的身份用内置默认模板，R-98）。
-	RolePrompts map[string]string `json:"role_prompts,omitempty"`
-	Orphans     []OrphanProc      `json:"orphans,omitempty"`
-	StopProc    *StopProc         `json:"stop_proc,omitempty"`
-	StopResult  *StopResult       `json:"stop_result,omitempty"`
-	KillSession *KillSession      `json:"kill_session,omitempty"`
-	KillResult  *KillResult       `json:"kill_result,omitempty"`
-	GitCheck    *GitCheck         `json:"git_check,omitempty"`
-	GitResult   *GitResult        `json:"git_result,omitempty"`
-	WakeSession *WakeSession      `json:"wake_session,omitempty"`
-	WakeResult  *WakeResult       `json:"wake_result,omitempty"`
-	Accel       *DeviceAccel       `json:"accel,omitempty"` // 设备加速地址链路状态（R-554）
-	Route       *DeviceRouteStatus `json:"route,omitempty"` // 设备主地址当前值与未切换原因（R-554）
+	RolePrompts     map[string]string   `json:"role_prompts,omitempty"`
+	Orphans         []OrphanProc        `json:"orphans,omitempty"`
+	StopProc        *StopProc           `json:"stop_proc,omitempty"`
+	StopResult      *StopResult         `json:"stop_result,omitempty"`
+	KillSession     *KillSession        `json:"kill_session,omitempty"`
+	KillResult      *KillResult         `json:"kill_result,omitempty"`
+	GitCheck        *GitCheck           `json:"git_check,omitempty"`
+	GitResult       *GitResult          `json:"git_result,omitempty"`
+	WakeSession     *WakeSession        `json:"wake_session,omitempty"`
+	WakeResult      *WakeResult         `json:"wake_result,omitempty"`
+	Accel           *DeviceAccel        `json:"accel,omitempty"`             // 设备加速地址链路状态（R-554）
+	Route           *DeviceRouteStatus  `json:"route,omitempty"`             // 设备主地址当前值与未切换原因（R-554）
 	AgyQuota        *AgyQuota           `json:"agy_quota,omitempty"`         // 本机 Antigravity 剩余额度（R-626）
 	DeviceTools     []DeviceToolInfo    `json:"device_tools,omitempty"`      // 本机已装工具与登录态快照（R-627）
 	ProbeTools      *ProbeToolsReq      `json:"probe_tools,omitempty"`       // 触发本机工具重新探测（R-627）
@@ -569,11 +569,14 @@ type DeviceAccel struct {
 type AgyQuota struct {
 	Groups    []AgyQuotaGroup `json:"groups"`
 	CheckedAt time.Time       `json:"checked_at" doc:"设备读取额度的时间"`
+	// DefaultModel 是设备上 agy 设置里的默认模型显示名（如 Gemini 4 Neon (High)）；读不到为空。
+	DefaultModel string `json:"default_model,omitempty" doc:"agy 默认模型显示名"`
 }
 
 // AgyQuotaGroup 是一组共享额度的模型（如 Gemini Models、Claude and GPT models）。
 type AgyQuotaGroup struct {
 	Name    string           `json:"name"`
+	Models  []string         `json:"models,omitempty" doc:"本组包含的模型显示名（取自 agy usage 的组说明）"`
 	Buckets []AgyQuotaBucket `json:"buckets"`
 }
 

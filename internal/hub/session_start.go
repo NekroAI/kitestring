@@ -224,25 +224,41 @@ func (h *Hub) checkDeviceToolReady(dev store.Device, tool string, requireQuota b
 	return true, ""
 }
 
-// agyModelFamilies 是模型名里的系列关键字；额度组名里含同一关键字即视为该模型所在的组
-// （上报的额度数据只有组名，如「Gemini Models」「Claude and GPT models」，没有模型列表）。
-var agyModelFamilies = []string{"gemini", "claude", "gpt"}
-
-// agyDefaultModel 是没指定模型时 agy 使用的默认模型系列（R-667）。
-const agyDefaultModel = "gemini"
+// agyModelKey 把模型 ID 或显示名归一成只含小写字母数字的串，
+// 使 gemini-4-neon-high 与 Gemini 4 Neon (High) 可比。
+func agyModelKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
 
 // agyGroupForModel 返回模型所在的额度组下标；对不上组返回 -1。
+// 组的模型列表来自 agy usage 的组说明（显示名，如「Gemini 4 Neon」，不带档位），
+// 模型 ID 或显示名归一后以它开头即视为属于该组。组里没有模型列表（旧版后台服务上报）时
+// 退回按系列关键字（gemini / claude / gpt）匹配组名。
 func agyGroupForModel(q *protocol.AgyQuota, model string) int {
-	m := strings.ToLower(strings.TrimSpace(model))
-	if m == "" {
-		m = agyDefaultModel
+	k := agyModelKey(model)
+	if k == "" {
+		return -1
 	}
-	for _, fam := range agyModelFamilies {
-		if !strings.Contains(m, fam) {
+	for i, g := range q.Groups {
+		for _, m := range g.Models {
+			if mk := agyModelKey(m); mk != "" && strings.HasPrefix(k, mk) {
+				return i
+			}
+		}
+	}
+	for i, g := range q.Groups {
+		if len(g.Models) > 0 {
 			continue
 		}
-		for i, g := range q.Groups {
-			if strings.Contains(strings.ToLower(g.Name), fam) {
+		name := strings.ToLower(g.Name)
+		for _, fam := range []string{"gemini", "claude", "gpt"} {
+			if strings.Contains(k, fam) && strings.Contains(name, fam) {
 				return i
 			}
 		}
@@ -259,11 +275,15 @@ func agyGroup5hLow(g protocol.AgyQuotaGroup) bool {
 	return false
 }
 
-// agy5hLow 判断所选模型所在额度组的 5 小时剩余是否不足；对不上组时保守地任一组不足就算不足。
+// agy5hLow 判断所选模型（没指定则默认模型）所在额度组的 5 小时剩余是否不足；对不上组时保守地任一组不足就算不足。
 // 返回不足的组名。
 func agy5hLow(q *protocol.AgyQuota, model string) (bool, string) {
 	if q == nil {
 		return false, ""
+	}
+	if strings.TrimSpace(model) == "" {
+		// 没指定模型：按设备上 agy 设置的默认模型判断；读不到默认模型就从严。
+		model = q.DefaultModel
 	}
 	if i := agyGroupForModel(q, model); i >= 0 {
 		if agyGroup5hLow(q.Groups[i]) {

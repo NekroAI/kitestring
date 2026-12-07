@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,7 +33,45 @@ func (d *AgyDriver) FetchAgyQuota(ctx context.Context) (*protocol.AgyQuota, erro
 	if err != nil {
 		return nil, fmt.Errorf("agy usage 失败：%v", err)
 	}
-	return ParseAgyUsageJSON(out, time.Now().UTC())
+	q, err := ParseAgyUsageJSON(out, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	if home, herr := os.UserHomeDir(); herr == nil {
+		q.DefaultModel = readAgyDefaultModel(home)
+	}
+	return q, nil
+}
+
+// readAgyDefaultModel 读 agy 设置（~/.gemini/antigravity-cli/settings.json）里的默认模型显示名；读不到返回空。
+func readAgyDefaultModel(home string) string {
+	b, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(b, &st) != nil {
+		return ""
+	}
+	return strings.TrimSpace(st.Model)
+}
+
+// parseAgyGroupModels 从组说明「Models within this group: A, B, C」取模型显示名。
+func parseAgyGroupModels(desc string) []string {
+	const marker = "Models within this group:"
+	i := strings.Index(desc, marker)
+	if i < 0 {
+		return nil
+	}
+	var out []string
+	for _, m := range strings.Split(desc[i+len(marker):], ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // ParseAgyUsageJSON 解析 agy usage --json：额度在 command.data.groups[].buckets[]，
@@ -43,8 +83,9 @@ func ParseAgyUsageJSON(b []byte, now time.Time) (*protocol.AgyQuota, error) {
 		Command struct {
 			Data struct {
 				Groups []struct {
-					Name    string `json:"name"`
-					Buckets []struct {
+					Name        string `json:"name"`
+					Description string `json:"description"`
+					Buckets     []struct {
 						ID        string   `json:"id"`
 						Window    string   `json:"window"`
 						Remaining *float64 `json:"remaining_fraction"`
@@ -62,7 +103,7 @@ func ParseAgyUsageJSON(b []byte, now time.Time) (*protocol.AgyQuota, error) {
 	}
 	q := &protocol.AgyQuota{CheckedAt: now}
 	for _, g := range raw.Command.Data.Groups {
-		grp := protocol.AgyQuotaGroup{Name: strings.TrimSpace(g.Name)}
+		grp := protocol.AgyQuotaGroup{Name: strings.TrimSpace(g.Name), Models: parseAgyGroupModels(g.Description)}
 		for _, bk := range g.Buckets {
 			win := strings.TrimSpace(bk.Window)
 			if win == "" || bk.Remaining == nil {

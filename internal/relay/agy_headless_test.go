@@ -313,6 +313,31 @@ func TestParseAgyUsageJSON(t *testing.T) {
 	}
 }
 
+// R-667：组说明里的模型列表与 agy 设置里的默认模型。
+func TestAgyGroupModelsAndDefault(t *testing.T) {
+	got := parseAgyGroupModels("Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon)")
+	if len(got) != 3 || got[0] != "Gemini 4 Neon" || got[2] != "Orchestrator (Neon)" {
+		t.Fatalf("unexpected models: %v", got)
+	}
+	if parseAgyGroupModels("m") != nil {
+		t.Fatal("no marker should yield nil")
+	}
+	home := t.TempDir()
+	if readAgyDefaultModel(home) != "" {
+		t.Fatal("missing settings should yield empty")
+	}
+	dir := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"model":" Gemini 4 Neon (High) "}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if m := readAgyDefaultModel(home); m != "Gemini 4 Neon (High)" {
+		t.Fatalf("unexpected default model %q", m)
+	}
+}
+
 func TestFetchAgyQuotaVersionGate(t *testing.T) {
 	d := &AgyDriver{AgyBin: "/fake/agy", RunAgy: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		if args[0] == "--version" {

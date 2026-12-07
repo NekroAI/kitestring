@@ -11,21 +11,39 @@ import (
 
 // R-667：开 agy 会话的额度检查只看所选模型所在的组。
 func TestAgy5hLowByModel(t *testing.T) {
-	q := &protocol.AgyQuota{Groups: []protocol.AgyQuotaGroup{
-		{Name: "Claude and GPT models", Buckets: []protocol.AgyQuotaBucket{{Window: "5h", Remaining: 0.05}, {Window: "weekly", Remaining: 0.9}}},
-		{Name: "Gemini Models", Buckets: []protocol.AgyQuotaBucket{{Window: "5h", Remaining: 0.8}}},
-	}}
-	if low, _ := agy5hLow(q, "gemini-4-neon-high"); low {
-		t.Fatal("Gemini 组充足，开 Gemini 应放行")
+	mk := func(withModels bool, def string) *protocol.AgyQuota {
+		q := &protocol.AgyQuota{DefaultModel: def, Groups: []protocol.AgyQuotaGroup{
+			{Name: "Claude and GPT models", Buckets: []protocol.AgyQuotaBucket{{Window: "5h", Remaining: 0.05}, {Window: "weekly", Remaining: 0.9}}},
+			{Name: "Gemini Models", Buckets: []protocol.AgyQuotaBucket{{Window: "5h", Remaining: 0.8}}},
+		}}
+		if withModels {
+			q.Groups[0].Models = []string{"Claude Opus 5.5", "Claude Sonnet 5.5"}
+			q.Groups[1].Models = []string{"Gemini 4 Neon", "Gemini 4 Carbon"}
+		}
+		return q
 	}
-	if low, g := agy5hLow(q, "claude-opus-5-5"); !low || g != "Claude and GPT models" {
-		t.Fatalf("开 Claude 应被拦并写明组：%v %q", low, g)
+	for _, withModels := range []bool{true, false} {
+		q := mk(withModels, "")
+		if low, _ := agy5hLow(q, "gemini-4-neon-high"); low {
+			t.Fatalf("Gemini 组充足，开 Gemini 应放行（models=%v）", withModels)
+		}
+		if low, g := agy5hLow(q, "claude-opus-5-5"); !low || g != "Claude and GPT models" {
+			t.Fatalf("开 Claude 应被拦并写明组：%v %q", low, g)
+		}
+		if low, g := agy5hLow(q, "unknown-model"); !low || g != "Claude and GPT models" {
+			t.Fatalf("对不上组按任一组不足拦：%v %q", low, g)
+		}
 	}
-	if low, _ := agy5hLow(q, ""); low {
-		t.Fatal("没指定模型按默认（Gemini）组判断，应放行")
+	// 没指定模型且读不到默认模型：从严，任一组不足就拦
+	if low, g := agy5hLow(mk(true, ""), ""); !low || g != "Claude and GPT models" {
+		t.Fatalf("读不到默认模型应从严拦下：%v %q", low, g)
 	}
-	if low, g := agy5hLow(q, "unknown-model"); !low || g != "Claude and GPT models" {
-		t.Fatalf("对不上组按任一组不足拦：%v %q", low, g)
+	// 读得到默认模型：按它所在组判断
+	if low, _ := agy5hLow(mk(true, "Gemini 4 Neon (High)"), ""); low {
+		t.Fatal("默认模型在 Gemini 组，应放行")
+	}
+	if low, g := agy5hLow(mk(true, "Claude Opus 5.5"), ""); !low || g != "Claude and GPT models" {
+		t.Fatalf("默认模型在 Claude 组应被拦：%v %q", low, g)
 	}
 	if low, _ := agy5hLow(nil, "x"); low {
 		t.Fatal("无额度数据不拦")
