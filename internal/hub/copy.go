@@ -152,6 +152,7 @@ var awayEventReason = map[string]string{
 	"device":   "设备离线",
 	"guest":    "访客留言",
 	"blocked":  "推进受阻",
+	"draft":    "新草稿",
 }
 
 const (
@@ -370,6 +371,8 @@ func copyTexts() map[string]string {
 		"pushInferredApprovalBody0": pushInferredApprovalBody("17:00", "", "", ""),
 		"pushDeviceLostTitle": pushDeviceLostTitle("甲"), "pushDeviceLostBody": pushDeviceLostBody,
 		"pushNeedDevsTitle": pushNeedDevsTitle(2, "甲"), "pushNeedDevsBody": pushNeedDevsBody("甲"),
+		"pushDraftTitle": pushDraftTitle([]string{"R-1", "R-2", "R-3"}), "pushDraftBody": pushDraftBody("主助理「甲」", []string{"标题"}, 0), "pushDraftBodyReleased": pushDraftBody("主助理「甲」", []string{"标题"}, 1),
+		"pushDraftBodyMulti": pushDraftBody("主助理「甲」", []string{"标题一", "标题二"}, 1),
 		"pushGuestCommentTitle": pushGuestCommentTitle("小王"), "pushGuestUploadTitle": pushGuestUploadTitle("小王"), "pushGuestBody": pushGuestBody("A-3「wheel」v2", "颜色再亮一点"),
 		"shareUploadTooBig": shareUploadTooBig(50, 10, 50), "shareUploadKindMismatch": shareUploadKindMismatch(protocol.AssetPart), "shareUploadKindMismatch2": shareUploadKindMismatch(protocol.AssetImage), "shareUploadKindMismatch3": shareUploadKindMismatch(protocol.AssetAudio), "shareUploadKindMismatch4": shareUploadKindMismatch(protocol.AssetFont), "shareUploadKindMismatch5": shareUploadKindMismatch(protocol.AssetDoc),
 		"pushTestTitle": pushTestTitle, "pushTestBody": pushTestBody, "notifyTestTitle": notifyTestTitle, "notifyTestBody": notifyTestBody,
@@ -485,6 +488,24 @@ const (
 	alertNoPMSummary   = "项目无在线主调度，可开启主调度或手动指派。"
 	alertIdlePMSummary = "项目有在线主调度，但待开始需求超过 10 分钟未指派，可查看或手动指派。"
 )
+
+// pushDraftTitle 是会话记下草稿的推送标题（R-668）：「新草稿 R-12」，合并的几条按 3.10 写「R-1、R-2」「R-1 等 3 条」。
+func pushDraftTitle(codes []string) string { return "新草稿 " + joinCodesZh(codes) }
+
+// pushDraftBody 是会话记下草稿的推送正文（R-668）：who 记下了几条、各是什么；released 条已被主调度 / 主助理放行。
+func pushDraftBody(who string, titles []string, released int) string {
+	if len(titles) == 1 {
+		if released > 0 {
+			return who + "记下并放行了：" + titles[0]
+		}
+		return who + "记下了草稿：" + titles[0]
+	}
+	s := fmt.Sprintf("%s记下了 %d 条草稿：%s", who, len(titles), strings.Join(titles, "；"))
+	if released > 0 {
+		s += fmt.Sprintf("。其中 %d 条已放行", released)
+	}
+	return s
+}
 
 // joinCodesZh 按 docs/copywriting.md 3.10 拼需求编号列表：2 条以内全写，3 条及以上写「R-1 等 3 条」。
 func joinCodesZh(codes []string) string {

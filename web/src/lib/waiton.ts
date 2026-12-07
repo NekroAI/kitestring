@@ -133,3 +133,17 @@ function byCode(a: string, b: string) {
 export function stallLimit(minutes: number | undefined) {
   return minutes && minutes > 0 ? minutes * 60_000 : STALL_DEFAULT_MS
 }
+
+// 会话记下的草稿进「待处理」（R-668，与 internal/store/draftnotice.go 的 DraftNoticeKind 同口径）：
+// noted 仍是草稿，要你放行、改了再放行或搁置；released 已被主调度 / 主助理放行，只告知、不计件数，可撤回放行或「知道了」。
+// 用户在网页新建的、上线前的老草稿没有 draft_notice，不进来。
+export type NoteKind = 'noted' | 'released'
+export type NReq = { status: string; draft_notice?: { cleared_at?: string } | null; release?: unknown }
+
+export function draftNoticeKind(r: NReq): NoteKind | undefined {
+  const n = r.draft_notice
+  if (!n || n.cleared_at) return undefined
+  if (r.status === 'draft') return 'noted'
+  if (r.release && (r.status === 'ready' || r.status === 'in_progress' || r.status === 'blocked')) return 'released'
+  return undefined
+}

@@ -61,7 +61,7 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
 		Aliases: []string{"需求", "requirement", "commit", "提交"},
 		Title:   "需求全生命周期、留言、订阅与提交关联",
 		Text: `需求操作（MCP：req_list/req_get/req_create/session_link_req/req_edit/req_update_status/req_request_status/req_comment/req_watch/req_watching/commit_link，CLI：ks req list|get|create|edit|status|request|evidence|comment|watch|assign|review）：
-- 查与建：开始前 req_list / ks req list 看已有需求（CLI 默认一行一条，支持 --status ready,in_progress 筛选、--all 查全部项目，需全量 JSON 加 --json）；req_get 默认给要点与最新 3 条会话留言（完整 JSON 含全部留言与元数据传 full=true）；用户新需求/反馈用 req_create 记成 draft（标题不写 R-编号前缀；kind="design" 标设计类；由决策触发填 from_decision="D-x"；跨项目记需求填 project）。
+- 查与建：开始前 req_list / ks req list 看已有需求（CLI 默认一行一条，支持 --status ready,in_progress 筛选、--all 查全部项目，需全量 JSON 加 --json）；req_get 默认给要点与最新 3 条会话留言（完整 JSON 含全部留言与元数据传 full=true）；用户新需求/反馈用 req_create 记成 draft（进用户的待处理并推送，同一会话 60 秒内连记的合并成一条；why 写一句为什么记；标题不写 R-编号前缀；kind="design" 标设计类；由决策触发填 from_decision="D-x"；跨项目记需求填 project）。
 - 关联与状态流转：
   · 动手前 session_link_req：ready 自动转 in_progress；draft 仅主调度/主助理在项目开放行时记放行并转 in_progress，否则仍是 draft；
   · req_update_status：可选 draft/ready/in_progress/blocked/review/shelved，done 仅用户验收可设；

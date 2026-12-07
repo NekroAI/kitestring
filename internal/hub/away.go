@@ -72,6 +72,8 @@ func eventClass(event string) (pushClass, string) {
 		return pushMerge, awayEventReason["guest"]
 	case notify.EventProgressBlocked:
 		return pushUnsure, awayEventReason["blocked"]
+	case notify.EventDraftNoted:
+		return pushMerge, awayEventReason["draft"]
 	}
 	return pushUnsure, ""
 }

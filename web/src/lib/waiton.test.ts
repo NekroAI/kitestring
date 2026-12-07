@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { attention, stallLimit, type WDec, type WReq, type WSes } from './waiton.ts'
+import { attention, draftNoticeKind, stallLimit, type WDec, type WReq, type WSes } from './waiton.ts'
 
 const now = Date.parse('2026-10-29T08:00:00Z')
 const ago = (min: number) => new Date(now - min * 60_000).toISOString()
@@ -115,4 +115,17 @@ test('进行中无会话处理（R-537）：只认 Hub 记下的 no_owner_overdu
   assert.deepEqual(a.unowned.map((x) => x.r.code), ['R-1'])
   assert.equal(a.unowned[0].since, ago(45))
   assert.deepEqual(a.stalled.map((x) => x.r.code), ['R-2'])
+})
+
+test('会话记下的草稿进待处理：草稿要处理，已放行只告知，处理过或网页新建的不进（R-668）', () => {
+  const n = { at: ago(1), session: 'claude:aide' }
+  assert.equal(draftNoticeKind({ status: 'draft', draft_notice: n }), 'noted')
+  assert.equal(draftNoticeKind({ status: 'draft' }), undefined) // 网页新建 / 老草稿
+  assert.equal(draftNoticeKind({ status: 'draft', draft_notice: { ...n, cleared_at: ago(0) } }), undefined)
+  const rel = { code: 'D-1', by: 'claude:pm', role: 'pm', reason: '明确', at: ago(0) }
+  assert.equal(draftNoticeKind({ status: 'ready', draft_notice: n, release: rel }), 'released')
+  assert.equal(draftNoticeKind({ status: 'in_progress', draft_notice: n, release: rel }), 'released')
+  assert.equal(draftNoticeKind({ status: 'ready', draft_notice: n }), undefined) // 你自己放行的已处理
+  assert.equal(draftNoticeKind({ status: 'shelved', draft_notice: n }), undefined)
+  assert.equal(draftNoticeKind({ status: 'review', draft_notice: n, release: rel }), undefined)
 })

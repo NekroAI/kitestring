@@ -2139,6 +2139,7 @@ export const zh = {
     startAway: '设为暂时离开',
     endAway: '结束暂时离开',
     withdraw: (ref: string) => `撤回 ${ref} 的放行`,
+    ackNote: (ref: string) => `把 ${ref} 移出待处理`,
     withdrawEdit: (ref: string) => `撤回修改 ${ref}`,
     review: (items: { ref: string; verdict: string }[]) =>
       items.length === 1 ? `${items[0].verdict === 'accept' ? '通过' : '退回'} ${items[0].ref}` : `验收 ${items.length} 条需求`,
@@ -2195,7 +2196,20 @@ export const zh = {
   },
   // 审批抽屉与「待处理」条目（R-177）
   ask: {
-    kind: { review: '验收', decide: '决策', approve: '批准', request: '请求', plan: '计划', stage: '阶段验收', orphan: '转交', permit: '授权', question: '提问', proxy: '代答', blocked: '受阻', waited: '待定稿', stalled: '停滞', unstarted: '未开始', unowned: '无会话处理', guest: '访客留言', alert: '推进受阻' } as Record<string, string>,
+    kind: { review: '验收', decide: '决策', approve: '批准', request: '请求', plan: '计划', stage: '阶段验收', orphan: '转交', permit: '授权', question: '提问', proxy: '代答', blocked: '受阻', waited: '待定稿', stalled: '停滞', unstarted: '未开始', unowned: '无会话处理', guest: '访客留言', alert: '推进受阻', noted: '草稿', released: '已放行' } as Record<string, string>,
+    // 会话记下的草稿（R-668）：谁记的写在条目头上，第三行写记下的原因；已放行的只告知，可撤回放行
+    noted: {
+      someone: '会话',
+      releasedLine: (who: string, reason: string) => `${who} 放行为待开始${reason ? `：${reason}` : ''}`,
+      by: (who: string) => `${who} 记下了这条草稿`,
+      why: '原因',
+      hint: '放行后改为待开始。需要修改时，在下方直接修改后再放行。',
+      releasedHint: '已放行的草稿只告知，不需要处理。不同意时可以撤回放行，改回草稿。',
+      release: '放行',
+      shelve: '搁置',
+      withdraw: '撤回放行',
+      ack: '移出待处理',
+    },
     // 待处理里的等待关系（R-243）：受阻指向、被等着定稿的草稿、停滞的进行中需求
     waitedBy: (by: string[]) => `${joinCodes(by)} 等待这条需求`,
     waitedDraft: (by: string[]) => `${joinCodes(by)} 等待这条草稿定稿`,

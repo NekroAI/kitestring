@@ -2092,6 +2092,10 @@
           "title": {
             "minLength": 1,
             "type": "string"
+          },
+          "why": {
+            "description": "为什么记这条（一句话，R-668）：记成草稿时和标题一起显示在用户的「待处理」里，用户据此决定放行还是搁置",
+            "type": "string"
           }
         },
         "required": [
@@ -8775,6 +8779,46 @@
         "additionalProperties": false,
         "type": "object"
       },
+      "DraftNotice": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "会话记下这条草稿的时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "cleared_at": {
+            "description": "用户处理过（改了状态或点了知道了）的时间；为空表示仍在待处理",
+            "format": "date-time",
+            "type": "string"
+          },
+          "push_tag": {
+            "description": "合并推送的标签：同一会话短时间连记的几条共用一条推送",
+            "type": "string"
+          },
+          "role": {
+            "description": "记下时会话的身份快照（pm / aide / dev …，空 = 未担任身份）",
+            "type": "string"
+          },
+          "session": {
+            "description": "记下草稿的会话键",
+            "type": "string"
+          },
+          "session_title": {
+            "description": "记下时会话名的快照",
+            "type": "string"
+          },
+          "why": {
+            "description": "会话写的为什么记（一句话）；没写时为空",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "session"
+        ],
+        "type": "object"
+      },
       "EditInBody": {
         "additionalProperties": false,
         "properties": {
@@ -9178,6 +9222,9 @@
           },
           "doc_link": {
             "type": "string"
+          },
+          "draft_notice": {
+            "$ref": "#/components/schemas/DraftNotice"
           },
           "evidence": {
             "items": {
@@ -12585,6 +12632,9 @@
           "doc_link": {
             "type": "string"
           },
+          "draft_notice": {
+            "$ref": "#/components/schemas/DraftNotice"
+          },
           "evidence": {
             "items": {
               "$ref": "#/components/schemas/Evidence"
@@ -15514,6 +15564,9 @@
           "doc_link": {
             "type": "string"
           },
+          "draft_notice": {
+            "$ref": "#/components/schemas/DraftNotice"
+          },
           "evidence": {
             "items": {
               "$ref": "#/components/schemas/Evidence"
@@ -15834,6 +15887,9 @@
           },
           "doc_link": {
             "type": "string"
+          },
+          "draft_notice": {
+            "$ref": "#/components/schemas/DraftNotice"
           },
           "evidence": {
             "items": {
@@ -16356,6 +16412,9 @@
           },
           "doc_link": {
             "type": "string"
+          },
+          "draft_notice": {
+            "$ref": "#/components/schemas/DraftNotice"
           },
           "evidence": {
             "items": {
@@ -16931,6 +16990,11 @@
           "name": {
             "type": "string"
           },
+          "noted": {
+            "description": "会话记下、等用户放行或搁置的草稿（R-668）；已被主调度 / 主助理放行的只告知，不计",
+            "format": "int64",
+            "type": "integer"
+          },
           "orphans": {
             "description": "已答复但目标会话已结束/失联的待转交决策",
             "format": "int64",
@@ -16953,7 +17017,7 @@
             "type": "integer"
           },
           "todo": {
-            "description": "需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 停滞 + 指派未开始 + 无会话处理）",
+            "description": "需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 会话记下的草稿 + 停滞 + 指派未开始 + 无会话处理）",
             "format": "int64",
             "type": "integer"
           },
@@ -16984,6 +17048,7 @@
           "guests",
           "blocked",
           "drafts",
+          "noted",
           "stalled",
           "unstarted",
           "unowned",
@@ -34674,6 +34739,47 @@
           }
         },
         "summary": "给需求留言（只送达，不改状态）",
+        "tags": [
+          "requirements"
+        ]
+      }
+    },
+    "/api/requirements/{ref}/notice/ack": {
+      "post": {
+        "operationId": "ack-draft-notice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Requirement"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "知道了：已被主调度 / 主助理放行的草稿离开「待处理」（R-668）",
         "tags": [
           "requirements"
         ]

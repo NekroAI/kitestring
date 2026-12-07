@@ -236,6 +236,7 @@ type reqCreateIn struct {
 	FromDecision string   `json:"from_decision,omitempty" jsonschema:"触发此需求的决策编号（D-x）"`
 	Images       []string `json:"images,omitempty" jsonschema:"本机图片路径（PNG/JPEG/GIF/WebP）"`
 	Project      string   `json:"project,omitempty" jsonschema:"目标项目名、git remote 或项目 ID；不填记进当前项目（跨项目不关联当前会话）"`
+	Why          string   `json:"why,omitempty" jsonschema:"为什么记这条，一句话（记成草稿时和标题一起进用户的待处理，用户据此放行或搁置）"`
 }
 
 type reqStatusIn struct {
@@ -463,7 +464,7 @@ func (t *tools) register(s *mcp.Server) {
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "req_create", Description: "新建需求并自动关联当前会话。用户提出的新需求、你发现必须做的事都应记录，避免遗漏。同项目已有同名未关闭需求时照常新建，但返回里会提示，重复的请搁置。默认记进当前会话所在的项目；要给别的项目记需求时填 project（项目名或 git remote）。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqCreateIn) (*mcp.CallToolResult, any, error) {
-			body := map[string]any{"title": in.Title, "detail": in.Detail, "acceptance": in.Acceptance, "status": in.Status, "priority": in.Priority, "source": in.Source, "doc_link": in.DocLink, "kind": in.Kind, "from_decision": in.FromDecision, "project": in.Project, "session_key": t.sessionKey(ctx, req)}
+			body := map[string]any{"title": in.Title, "detail": in.Detail, "acceptance": in.Acceptance, "status": in.Status, "priority": in.Priority, "source": in.Source, "doc_link": in.DocLink, "kind": in.Kind, "from_decision": in.FromDecision, "project": in.Project, "why": in.Why, "session_key": t.sessionKey(ctx, req)}
 			dropEmpty(body)
 			ids, err := t.upload(ctx, in.Images)
 			if err != nil {
@@ -478,7 +479,7 @@ func (t *tools) register(s *mcp.Server) {
 			}
 			msg := "已记下 " + out.line()
 			if out.Status == "draft" {
-				msg += "（用户确认后才排进待办）"
+				msg += "（已进用户的待处理，用户放行后才排进待办）"
 			}
 			for _, n := range out.Notices {
 				msg += "\n注意：" + n

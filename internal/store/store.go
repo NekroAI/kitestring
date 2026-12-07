@@ -338,6 +338,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// R-537：进行中需求关联会话全部结束超过设定时长（30 分钟）的提醒与兜底进待处理时间；有人接任或离开进行中即清空
 	{"requirements", "no_owner_notified_at", "TEXT NOT NULL DEFAULT ''"},
 	{"requirements", "no_owner_overdue_at", "TEXT NOT NULL DEFAULT ''"},
+	// R-668：会话记下的草稿进「待处理」的记录（JSON，store.DraftNotice）；用户新建的和老草稿为空
+	{"requirements", "draft_notice", "TEXT NOT NULL DEFAULT ''"},
 	// R-535：项目印的颜色（色名，空 = 自动）
 	{"projects", "color", "TEXT NOT NULL DEFAULT ''"},
 	// R-554：设备上报的加速地址链路状态 JSON（protocol.DeviceAccel）；老版本 ks 不上报时为空

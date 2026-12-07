@@ -298,6 +298,7 @@ type Hub struct {
 	ai       aiGuard
 	filesDir string
 	files    filesState // 附件目录可用状态（R-353）
+	draftQ   draftPushQueue // 会话连记草稿的合并推送（R-668）
 
 	mu            sync.Mutex
 	conns         map[string]*deviceConn // deviceID → 连接

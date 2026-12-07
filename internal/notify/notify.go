@@ -31,6 +31,8 @@ const (
 	EventDiscussMention = "discuss_mention"
 	// EventProgressBlocked：系统受阻（附件目录不可读等）或有活无人推进（无在线主调度等，R-642）。跟随「新决策」的订阅，不单独设开关。
 	EventProgressBlocked = "progress_blocked"
+	// EventDraftNoted：会话记下了新草稿（R-668），同一会话 60 秒内连记的合并成一条。跟随「新决策」的订阅，不单独设开关。
+	EventDraftNoted = "draft_noted"
 )
 
 // AllEvents 是可配置的通知事件，用于设置页展示。
@@ -51,7 +53,7 @@ type Message struct {
 
 // Wants 判断配置是否订阅了该事件。
 func Wants(cfg store.NotifyConfig, event string) bool {
-	if event == EventNeedDevs || event == EventAwaySettled || event == EventShareGuest || event == EventDiscussMention || event == EventProgressBlocked {
+	if event == EventNeedDevs || event == EventAwaySettled || event == EventShareGuest || event == EventDiscussMention || event == EventProgressBlocked || event == EventDraftNoted {
 		event = EventDecisionRaised
 	}
 	events := cfg.Events

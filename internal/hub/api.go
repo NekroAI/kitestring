@@ -42,6 +42,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerSpacesWeb(webAPI)
 	h.registerReview(webAPI)
 	h.registerRelease(webAPI)
+	h.registerDraftNotice(webAPI) // 会话记的草稿进待处理（R-668）
 	h.registerEditWithdraw(webAPI)
 	h.registerGrantWeb(webAPI)
 	h.registerMorningWeb(webAPI)
@@ -201,6 +202,7 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerSpacesWeb(api)
 	h.registerReview(api)
 	h.registerRelease(api)
+	h.registerDraftNotice(api)
 	h.registerEditWithdraw(api)
 	h.registerGrantWeb(api)
 	h.registerMorningWeb(api)
@@ -1555,6 +1557,12 @@ func (h *Hub) registerWeb(api huma.API) {
 			h.reopenStage(ctx, cur, r.Status)
 			if r.Status == store.ReqDraft && cur.Status != store.ReqDraft {
 				h.withdrawRelease(ctx, cur, "", "") // 你把放行过的需求改回草稿 = 撤回放行（R-166）
+				if cur.Release != nil {
+					_, _ = h.store.ReopenDraftNotice(ctx, cur.ID) // 会话记的草稿回到「待处理」（R-668）
+				}
+			}
+			if cur.Status == store.ReqDraft && r.Status != store.ReqDraft {
+				h.clearDraftNotice(ctx, cur) // 你放行或搁置了会话记的草稿（R-668）；只改内容不算
 			}
 			h.broker.publish("requirements", "sessions", "plans")
 			h.kick(ctx, r.ID)
@@ -1828,6 +1836,7 @@ type agentReqIn struct {
 		ReqFields
 		SessionKey   string `json:"session_key,omitempty"`
 		FromDecision string `json:"from_decision,omitempty" doc:"产生这条需求的决策（R-154），如 D-142；用户在某条决策里作答后由此新建的需求要填"`
+		Why          string `json:"why,omitempty" doc:"为什么记这条（一句话，R-668）：记成草稿时和标题一起显示在用户的「待处理」里，用户据此决定放行还是搁置"`
 		Project      string `json:"project,omitempty" doc:"记进哪个项目（R-358）：项目名、git remote 或项目 ID；不填记进会话所在项目。找不到或对应多个项目时报错并列出可选项目。记进别的项目时不关联当前会话，时间线写明由哪个会话、从哪个项目记的"`
 	}
 }
@@ -1867,6 +1876,12 @@ func (h *Hub) registerAgent(api huma.API) {
 				return nil, err
 			}
 			r.CreatedBy = "agent"
+			if err := checkFieldLimits("新建需求", fieldLimit{
+				name: "为什么记（why）", val: in.Body.Why, max: store.ReasonMax,
+				how: fmt.Sprintf("请精简到 %d 字以内，细节写进 detail", store.ReasonMax),
+			}); err != nil {
+				return nil, err
+			}
 			if r.FromDecision, err = h.fromDecision(ctx, in.Body.FromDecision); err != nil {
 				return nil, err
 			}
@@ -1909,6 +1924,7 @@ func (h *Hub) registerAgent(api huma.API) {
 			if in.Body.SessionKey != "" && !cross {
 				_ = h.store.LinkSession(ctx, r.ID, in.Body.SessionKey)
 			}
+			h.noteDraft(ctx, r, in.Body.SessionKey, in.Body.Why) // 会话记的草稿进用户的「待处理」（R-668）
 			if cross {
 				notices = append(notices, fmt.Sprintf("%s 记进了项目「%s」，没有关联当前会话；要跟进它的变动用 req_watch（ks req watch %s）订阅", r.Code, r.ProjectName, r.Code))
 			}

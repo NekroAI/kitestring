@@ -33,6 +33,7 @@ import { isScopeReq, ScopeRequestBody } from './discuss/scopeAsk'
 import { findPendingToolPerm } from '../lib/toolPerm'
 import { useAdvance, usePendingMap } from './verdict'
 import { GuestNoteBody } from './guestNote'
+import { NoteBar } from './draftNote'
 import { useScope } from './scope'
 import { ProjectMark, ScopeJump } from './scopeJump'
 
@@ -96,6 +97,8 @@ function useAskSource() {
     // 等你的事（R-243）：已经不在队列里（刚处理完）时仍打开那条需求
     const reqKind = ({ b: 'blocked', w: 'waited', t: 'stalled', u: 'unstarted', n: 'unowned' } as const)[p as 'b' | 'w' | 't' | 'u' | 'n']
     if (reqKind) return { key, kind: reqKind, title: id, at: '', counted: true, code: id, projectId: '', projectName: '' }
+    // 会话记下的草稿（R-668）：已经处理过（不在队列里）时仍打开那条需求
+    if (p === 'f') return { key, kind: 'noted', title: id, at: '', counted: true, code: id, projectId: '', projectName: '' }
     return undefined
   }
   return { asks, find, loading: wb.loading }
@@ -146,7 +149,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
   // 再往外一件的需求详情先取好（邻件本身已画在带子上）
   const reviewCode = (k?: string) => {
     const a = k ? find(k) : undefined
-    return a?.kind === 'review' || a?.kind === 'blocked' || a?.kind === 'waited' || a?.kind === 'stalled' || a?.kind === 'unstarted' || a?.kind === 'unowned' ? a.code : a?.d?.requirement_code || undefined // 挂了需求的决策也打开需求（R-241）
+    return a?.kind === 'review' || a?.kind === 'blocked' || a?.kind === 'waited' || a?.kind === 'stalled' || a?.kind === 'unstarted' || a?.kind === 'unowned' || a?.kind === 'noted' || a?.kind === 'released' ? a.code : a?.d?.requirement_code || undefined // 挂了需求的决策也打开需求（R-241）
   }
   const liveBefore = (k: string) => order.slice(0, order.indexOf(k)).reverse().find((x) => live.has(x))
   const liveAfter = (k: string) => order.slice(order.indexOf(k) + 1).find((x) => live.has(x))
@@ -343,7 +346,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
 // 决策来源行已写项目名的只给切换，其余写项目名 + 范围外时的「切到该项目」（设计原则第 5 条）。
 function projectBit(a: Ask) {
   if (a.kind === 'alert' && !a.projectId) return null
-  if (a.kind === 'review' || a.kind === 'blocked' || a.kind === 'waited' || a.kind === 'stalled' || a.kind === 'unstarted' || a.kind === 'unowned') return null
+  if (a.kind === 'review' || a.kind === 'blocked' || a.kind === 'waited' || a.kind === 'stalled' || a.kind === 'unstarted' || a.kind === 'unowned' || a.kind === 'noted' || a.kind === 'released') return null
   const d = a.d
   if (d && (a.kind === 'decide' || a.kind === 'approve' || a.kind === 'request') && d.requirement_code && !isStatusReq(d) && !d.request_kind) return null
   if (d?.session_key) return <ScopeJump projectId={a.projectId} />
@@ -385,6 +388,19 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
           <>
             {top}
             <WhyHere a={a} />
+          </>
+        }
+      />
+    )
+  // 会话记下的草稿（R-668）：打开这条需求，顶上写谁记的、为什么记，放行 / 搁置（已放行的：撤回放行 / 移出待处理）
+  if (a.kind === 'noted' || a.kind === 'released')
+    return (
+      <ReqView
+        refId={a.code!}
+        top={
+          <>
+            {top}
+            <NoteBar code={a.code!} />
           </>
         }
       />

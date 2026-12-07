@@ -3163,6 +3163,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/requirements/{ref}/notice/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 知道了：已被主调度 / 主助理放行的草稿离开「待处理」（R-668） */
+        post: operations["ack-draft-notice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/requirements/{ref}/release/withdraw": {
         parameters: {
             query?: never;
@@ -5097,6 +5114,8 @@ export interface components {
             /** @enum {string} */
             status?: "draft" | "ready" | "in_progress" | "blocked" | "review" | "done" | "shelved";
             title: string;
+            /** @description 为什么记这条（一句话，R-668）：记成草稿时和标题一起显示在用户的「待处理」里，用户据此决定放行还是搁置 */
+            why?: string;
         };
         AgentScopeOutBody: {
             /** @description 申请的决策编号 D-x */
@@ -7546,6 +7565,28 @@ export interface components {
             discussions: components["schemas"]["DiscussionView"][] | null;
         };
         "Dismiss-comms-deliveryResponse": Record<string, never>;
+        DraftNotice: {
+            /**
+             * Format: date-time
+             * @description 会话记下这条草稿的时间
+             */
+            at: string;
+            /**
+             * Format: date-time
+             * @description 用户处理过（改了状态或点了知道了）的时间；为空表示仍在待处理
+             */
+            cleared_at?: string;
+            /** @description 合并推送的标签：同一会话短时间连记的几条共用一条推送 */
+            push_tag?: string;
+            /** @description 记下时会话的身份快照（pm / aide / dev …，空 = 未担任身份） */
+            role?: string;
+            /** @description 记下草稿的会话键 */
+            session: string;
+            /** @description 记下时会话名的快照 */
+            session_title?: string;
+            /** @description 会话写的为什么记（一句话）；没写时为空 */
+            why?: string;
+        };
         EditInBody: {
             /** @description 新验收标准；进行中之后改要带 approval；不传表示不改 */
             acceptance?: string;
@@ -7701,6 +7742,7 @@ export interface components {
             created_by: string;
             detail: string;
             doc_link: string;
+            draft_notice?: components["schemas"]["DraftNotice"];
             evidence?: components["schemas"]["Evidence"][] | null;
             /** @description 这次交的证据编号（R-189），要作废它时用（evidence_void / ks req evidence void） */
             evidence_id?: string;
@@ -8955,6 +8997,7 @@ export interface components {
             created_by: string;
             detail: string;
             doc_link: string;
+            draft_notice?: components["schemas"]["DraftNotice"];
             evidence?: components["schemas"]["Evidence"][] | null;
             feedback?: components["schemas"]["Decision"][] | null;
             files: components["schemas"]["FileRef"][] | null;
@@ -9869,6 +9912,7 @@ export interface components {
             created_by: string;
             detail: string;
             doc_link: string;
+            draft_notice?: components["schemas"]["DraftNotice"];
             evidence?: components["schemas"]["Evidence"][] | null;
             feedback?: components["schemas"]["Decision"][] | null;
             files: components["schemas"]["FileRef"][] | null;
@@ -9972,6 +10016,7 @@ export interface components {
             created_by: string;
             detail: string;
             doc_link: string;
+            draft_notice?: components["schemas"]["DraftNotice"];
             evidence?: components["schemas"]["Evidence"][] | null;
             feedback?: components["schemas"]["Decision"][] | null;
             files: components["schemas"]["FileRef"][] | null;
@@ -10152,6 +10197,7 @@ export interface components {
             created_by: string;
             detail: string;
             doc_link: string;
+            draft_notice?: components["schemas"]["DraftNotice"];
             evidence?: components["schemas"]["Evidence"][] | null;
             feedback?: components["schemas"]["Decision"][] | null;
             files: components["schemas"]["FileRef"][] | null;
@@ -10376,6 +10422,11 @@ export interface components {
             name: string;
             /**
              * Format: int64
+             * @description 会话记下、等用户放行或搁置的草稿（R-668）；已被主调度 / 主助理放行的只告知，不计
+             */
+            noted: number;
+            /**
+             * Format: int64
              * @description 已答复但目标会话已结束/失联的待转交决策
              */
             orphans: number;
@@ -10391,7 +10442,7 @@ export interface components {
             stalled: number;
             /**
              * Format: int64
-             * @description 需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 停滞 + 指派未开始 + 无会话处理）
+             * @description 需要用户处理的事项总数（与工作台「待处理」同口径：决策 + 待验收 + 待转交 + 等待授权/回答会话 + 待审批计划/阶段 + 访客留言 + 受阻 + 被等着定稿的草稿 + 会话记下的草稿 + 停滞 + 指派未开始 + 无会话处理）
              */
             todo: number;
             /**
@@ -19920,6 +19971,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Decision"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "ack-draft-notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Requirement"];
                 };
             };
             /** @description Error */

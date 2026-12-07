@@ -78,7 +78,7 @@ function useDesk(wb: ReturnType<typeof useWorkbench>, asks: Ask[], k: string, no
     const ended: Session[] = []
     // 每个会话在「要你处理」里的条目（已按先后排好）：泳道「等你」那一行写第一条明确记录本身（R-239）
     const mine = new Map<string, Ask[]>()
-    for (const a of asks) if (a.s) mine.set(a.s.key, [...(mine.get(a.s.key) ?? []), a])
+    for (const a of asks) if (a.s && a.counted) mine.set(a.s.key, [...(mine.get(a.s.key) ?? []), a])
     const youOf = (k: string) => {
       const list = mine.get(k)
       return list?.length ? askLine(list[0]) + (list.length > 1 ? t.desk.lane.more(list.length - 1) : '') : undefined

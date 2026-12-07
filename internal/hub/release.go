@@ -162,6 +162,7 @@ func (h *Hub) registerRelease(api huma.API) {
 				return nil, apiErr(err)
 			}
 			h.withdrawRelease(ctx, before, "", in.Body.Reason)
+			_, _ = h.store.ReopenDraftNotice(ctx, before.ID) // 撤回后回到普通草稿条目，仍在「待处理」（R-668，M-12900）
 			r, err := h.store.GetRequirement(ctx, before.ID)
 			if err != nil {
 				return nil, apiErr(err)

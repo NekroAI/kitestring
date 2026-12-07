@@ -430,6 +430,14 @@ func (h *Hub) activePushTags(ctx context.Context) ([]string, error) {
 		}
 	}
 
+	drafts, err := h.draftPushTags(ctx) // 会话记的草稿（R-668）
+	if err != nil {
+		return nil, err
+	}
+	for t := range drafts {
+		add(t)
+	}
+
 	plans, err := h.store.ListPlans(ctx, "")
 	if err != nil {
 		return nil, err

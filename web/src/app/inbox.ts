@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Decision, Requirement, Session } from '../api/client'
 import { useAlerts, useDecisions, usePlans, useProjects, useRequirements, useSessions, useShareComments } from '../api/queries'
-import { attention, stallLimit } from '../lib/waiton'
+import { attention, draftNoticeKind, stallLimit } from '../lib/waiton'
 import { shouldSuppressSessionPermit } from '../lib/toolPerm'
 import { displayState, isSessionEnded } from '../ui/marks'
 import { usePlanTodo } from './plans'
@@ -149,7 +149,11 @@ export function useWorkbench(keep?: (projectId: string | null | undefined) => bo
     const all = [...threads.values()]
     // 等你的事（R-243）：受阻指向落到你身上的、没写等什么的受阻、被等着定稿的草稿、停滞的进行中需求
     const stall = new Map((projectsQ.data?.projects ?? []).map((p) => [p.id, stallLimit(p.stall_minutes)]))
-    const att = attention(rs, ds, ss, minute, (pid) => stall.get(pid) ?? stallLimit(0))
+    const raw = attention(rs, ds, ss, minute, (pid) => stall.get(pid) ?? stallLimit(0))
+    // 会话记下的草稿（R-668）：要你处理的（noted）计件，已放行只告知的（released）不计；同一条被受阻需求等着时只算草稿条目
+    const notes = rs.filter((r) => !!draftNoticeKind(r))
+    const noted = new Set(notes.filter((r) => draftNoticeKind(r) === 'noted').map((r) => r.code))
+    const att = noted.size ? { ...raw, drafts: raw.drafts.filter((r) => !noted.has(r.code)) } : raw
 
     return {
       loading: sessions.isPending || decisions.isPending || reqs.isPending || plansQ.isPending,
@@ -170,10 +174,11 @@ export function useWorkbench(keep?: (projectId: string | null | undefined) => bo
       }),
       plans: pl, // 在等你的计划：待批准、待阶段验收
       attention: att,
+      notes, // 会话记下的草稿（R-668）
       reqs: rs,
       guests: guestQ.data ?? [],
       alerts: als,
-      todo: all.reduce((n, th) => n + th.items, 0) + pl.length + att.blocked.length + att.drafts.length + att.stalled.length + att.unstarted.length + att.unowned.length + (guestQ.data?.length ?? 0) + als.length,
+      todo: all.reduce((n, th) => n + th.items, 0) + pl.length + att.blocked.length + att.drafts.length + noted.size + att.stalled.length + att.unstarted.length + att.unowned.length + (guestQ.data?.length ?? 0) + als.length,
     }
   }, [sessions, decisions, reqs, plans, plansQ.isPending, projectsQ.data, minute, guestQ.data, alertsQ.data, keep])
 }

@@ -114,7 +114,7 @@ func resolveBodyText(fs *flag.FlagSet, bodyFlag string, posArgs []string) (text 
 var reqFlags = map[string][]string{
 	"list":     {"all", "status", "json"},
 	"get":      {},
-	"create":   {"title", "detail", "acceptance", "status", "from-decision", "priority", "image", "project"},
+	"create":   {"title", "detail", "acceptance", "status", "from-decision", "priority", "image", "project", "why"},
 	"edit":     {"title", "detail", "acceptance", "priority", "type", "approval", "user-said", "reason", "from-decision"},
 	"status":   {"reason", "reason-kind", "on", "waiting-on"},
 	"request":  {"reason"},
@@ -131,7 +131,7 @@ var reqFlags = map[string][]string{
 var reqUsage = map[string]string{
 	"list":     "ks req list [--status draft,ready,in_progress,blocked,review,done,shelved] [--all] [--json] [--session tool:id]",
 	"get":      "ks req get <R-编号> [--session tool:id]",
-	"create":   "ks req create --title <标题> [--detail ...] [--acceptance ...] [--priority P0-P3] [--project <项目>] [--image <图>]",
+	"create":   "ks req create --title <标题> [--why 为什么记] [--detail ...] [--acceptance ...] [--priority P0-P3] [--project <项目>] [--image <图>]",
 	"edit":     "ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason <理由>] [--user-said <用户原话> | --approval D-x]",
 	"status":   "ks req status <R-编号> <状态> [--on|--waiting-on R-x|D-x] [--reason <理由>] [--reason-kind duplicate|changed|dropped|other]",
 	"request":  "ks req request <R-编号> <ready|draft> --reason <一句理由>",
@@ -436,6 +436,7 @@ func runReq(args []string) error {
 	fs.Var(&statuses, "status", "list：按状态筛选（draft/ready/in_progress/blocked/review/done/shelved，可逗号分隔或重复）；create：初始状态")
 	fromDec := fs.String("from-decision", "", "create：产生这条需求的决策编号（D-x）；edit：这次修改依据的决策（D-x），时间线上连在那条决策下面")
 	priority := fs.String("priority", "", "create / edit：优先级 P0-P3")
+	why := fs.String("why", "", "create：为什么记这条（一句话，R-668）；记成草稿时和标题一起显示在用户的待处理里")
 	project := fs.String("project", "", "create：记进哪个项目（项目名、git remote 或项目 ID，R-358）；不写记进会话所在项目；找不到或有重名时报错并列出可选项目，不会记进当前项目")
 	fs.String("type", "", "edit：需求类型 design（设计类）/ feature（普通）")
 	approval := fs.String("approval", "", "edit：进行中 / 受阻 / 待验收时改验收标准的依据之一：用户本人答过、挂在这条需求上的决策编号（D-x，不限批准类，含多点决策与附言；主助理代答、已撤回、用户拒绝的不算）")
@@ -535,7 +536,7 @@ func runReq(args []string) error {
 		if len(statuses) > 0 {
 			statusVal = statuses[len(statuses)-1]
 		}
-		body := map[string]any{"title": *title, "detail": *detail, "acceptance": *acceptance, "status": statusVal, "priority": *priority, "from_decision": *fromDec, "project": *project, "session_key": key}
+		body := map[string]any{"title": *title, "detail": *detail, "acceptance": *acceptance, "status": statusVal, "priority": *priority, "from_decision": *fromDec, "project": *project, "why": *why, "session_key": key}
 		if err := attachFiles(body, images); err != nil {
 			return err
 		}

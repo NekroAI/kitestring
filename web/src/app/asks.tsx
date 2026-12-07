@@ -18,14 +18,14 @@ import { isDiscussReq } from './discuss/ask'
 import { isScopeReq, scopeReqTitle } from './discuss/scopeAsk'
 import { SecretReqLine } from './secrets'
 import { DraftMark, dropDraft } from './draft'
-import { Check, CirclePause, Flag, Hourglass, Inbox, KeyRound, Map as MapIcon, MessageCircleQuestionMark, MessageSquareText, OctagonAlert, Shuffle, Snowflake, Stamp, Timer, Undo2, UserCheck, UserX } from 'lucide-react'
+import { Check, CirclePause, FilePen, Flag, Hourglass, Inbox, KeyRound, LockOpen, Map as MapIcon, MessageCircleQuestionMark, MessageSquareText, OctagonAlert, Shuffle, Snowflake, Stamp, Timer, Undo2, UserCheck, UserX } from 'lucide-react'
 import { SwipeRow, type RowAction } from '../ui/gesture'
 import { useAskReason } from '../ui/overlay'
 import { composeAnswer, decKey, useOutbox } from './outbox'
 import { useWarmFlag } from './laneFeed'
 import { PendingCover, usePending, usePendingMap, useReqVerdict } from './verdict'
 import { ReviewMark } from './verify'
-import type { BlockedWhy } from '../lib/waiton'
+import { draftNoticeKind, type BlockedWhy } from '../lib/waiton'
 import type { ShareComment } from '../api/queries'
 
 // 「要你处理」的条目（R-177）：所有要你下判断的事只有一个界面——右侧的审批抽屉（app/approval.tsx）。
@@ -34,10 +34,10 @@ import type { ShareComment } from '../api/queries'
 // 唯一的例外（D-491，R-73）：触屏上验收、批准类决策可以左滑露出「通过 / 退回」（useAskActions）。
 // 条目的键也是抽屉的地址（?a=键）：r:R-1 需求验收、d:D-2 决策、p:P-3 计划批准、g:P-3 阶段验收、o:D-4 转交、
 // s:会话键 会话在等授权 / 用提问工具在问你、x:D-5 推翻参谋的代答（只从离开期间小结打开，不在队列里）、
-// v:留言 ID 待收的访客留言（R-281：放入需求或忽略）。
+// v:留言 ID 待收的访客留言（R-281：放入需求或忽略）、f:R-6 会话记下的草稿（R-668：放行、改了再放行、搁置；已放行的只告知）。
 // 只认明确记录（R-239）：会话只在对话里写了问句、没提决策的，不进这里。
 
-export type AskKind = 'review' | 'decide' | 'approve' | 'request' | 'plan' | 'stage' | 'orphan' | 'permit' | 'question' | 'proxy' | 'blocked' | 'waited' | 'stalled' | 'unstarted' | 'unowned' | 'guest' | 'alert'
+export type AskKind = 'review' | 'decide' | 'approve' | 'request' | 'plan' | 'stage' | 'orphan' | 'permit' | 'question' | 'proxy' | 'blocked' | 'waited' | 'stalled' | 'unstarted' | 'unowned' | 'guest' | 'alert' | 'noted' | 'released'
 
 export type Ask = {
   key: string
@@ -57,14 +57,15 @@ export type Ask = {
   blockedWhy?: BlockedWhy // 受阻需求本身进来的原因（R-243）
   gc?: ShareComment // 访客留言（R-281）
   alert?: StallAlert // 推进受阻告警（R-642）
+  whoText?: string // 条目头上写谁（没有会话对象时用）：会话记下草稿时的身份和会话名快照（R-668）
 }
 
 type WB = ReturnType<typeof useWorkbench>
 
 // 越小越靠前：决策 / 批准 → 会话在等你 → 验收 → 计划 / 阶段 → 转交；同类里等得越久越靠前。
 // 受阻 / 被等着定稿的草稿和计划同档（解开它工作才能往下走）；停滞和转交同档。
-// 访客留言不挡任何进行中的工作，排在最后（R-281）。
-const rank: Record<AskKind, number> = { alert: 0, approve: 0, request: 0, decide: 0, permit: 1, question: 1, review: 2, stage: 3, plan: 3, waited: 3, blocked: 3, orphan: 4, stalled: 4, unstarted: 3, unowned: 3, guest: 5, proxy: 9 }
+// 访客留言不挡任何进行中的工作，排在最后（R-281）。会话记下的草稿和被等着定稿的草稿同档；已放行、只告知的排在最后（R-668）。
+const rank: Record<AskKind, number> = { alert: 0, approve: 0, request: 0, decide: 0, permit: 1, question: 1, review: 2, stage: 3, plan: 3, waited: 3, blocked: 3, orphan: 4, stalled: 4, unstarted: 3, unowned: 3, guest: 5, noted: 3, released: 6, proxy: 9 }
 
 // buildAsks：从工作台数据算出全部条目（工作台、侧栏角标、抽屉队列同一口径）。
 export function buildAsks(wb: WB): Ask[] {
@@ -111,6 +112,21 @@ export function buildAsks(wb: WB): Ask[] {
     const r = full(x.code)
     if (r) push({ ...reqAsk(r, 'waited', r.updated_at), key: `w:${r.code}`, s: undefined })
   }
+  // 会话记下的草稿（R-668）：条目头上写记下它的会话；会话已不在列表里、或已不再担任记下时的身份时，写快照里的身份和会话名。
+  // 已放行、只告知的放到最后再加：同一条需求已经因为别的事在待处理里时不再重复列（原则第 5 条）
+  const released: Ask[] = []
+  for (const r of wb.notes) {
+    const kind = draftNoticeKind(r)
+    const n = r.draft_notice
+    if (!kind || !n) continue
+    const live = byKey.get(n.session)
+    const s = live && (live.role || '') === (n.role || '') ? live : undefined
+    if (kind === 'released') {
+      released.push({ key: `f:${r.code}`, kind, title: r.title, at: r.release?.at || n.at, counted: false, code: r.code, s, req: r, projectId: r.project_id || live?.project_id || '', projectName: r.project_name || live?.project_name || '', whoText: noteWho(n.role, n.session_title) })
+      continue
+    }
+    push({ key: `f:${r.code}`, kind, title: r.title, at: n.at, counted: true, code: r.code, s, req: r, projectId: r.project_id || live?.project_id || '', projectName: r.project_name || live?.project_name || '', whoText: noteWho(n.role, n.session_title) })
+  }
   for (const x of att.blocked) {
     const r = full(x.r.code)
     if (r) push(reqAsk(r, 'blocked', r.updated_at, { blockedWhy: x.why }))
@@ -148,11 +164,30 @@ export function buildAsks(wb: WB): Ask[] {
     })
   }
   for (const c of wb.guests) push(guestAsk(c))
+  const listed = new Set(out.map((a) => a.code).filter(Boolean))
+  for (const a of released) if (!listed.has(a.code)) push(a)
   for (const a of out) {
     const by = a.code ? att.waitedBy.get(a.code) : undefined
     if (by?.length) a.waitedBy = by
   }
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.at.localeCompare(b.at))
+}
+
+// noteWho：会话记下草稿时的身份和会话名快照，如「主助理 kitestring-claude」（R-668）。
+export function noteWho(role?: string, title?: string) {
+  return [role ? t.role[role] || role : '', title || ''].filter(Boolean).join(' ') || t.ask.noted.someone
+}
+
+// noteWhy：为什么记——会话写的 why，没写时取描述第一行（R-668）。
+export function noteWhy(r?: Requirement) {
+  return r?.draft_notice?.why?.trim() || firstLine(r?.detail)
+}
+
+// releasedLine：已放行条目的一行：谁放行的、理由（R-668）。
+export function releasedLine(r?: Requirement) {
+  const rel = r?.release
+  if (!rel) return ''
+  return t.ask.noted.releasedLine(t.role[rel.role] || rel.role || 'Agent', rel.reason)
 }
 
 // guestAsk：一条待收的访客留言（R-281）。标题是所属需求（挂在阶段上的写计划和阶段）。
@@ -289,6 +324,8 @@ const kindTone: Record<AskKind, string> = {
   question: 'text-reply',
   proxy: 'text-accent',
   alert: 'text-danger',
+  noted: 'text-wait',
+  released: 'text-fg-3',
 }
 
 // 手机分组卡里每行左侧的色块图标（R-510）：验收用朱砂印章，决策用靛蓝问号……与 kindTone 同一套颜色
@@ -310,6 +347,8 @@ const kindIcon: Record<AskKind, [typeof Stamp, string]> = {
   question: [MessageCircleQuestionMark, 'bg-reply-soft text-reply'],
   proxy: [UserCheck, 'bg-accent-soft text-accent'],
   alert: [OctagonAlert, 'bg-danger-soft text-danger'],
+  noted: [FilePen, 'bg-wait-soft text-wait'],
+  released: [LockOpen, 'bg-sunken text-fg-2'],
 }
 
 const firstLine = (s?: string) => plainText(s ?? '').split('\n').map((x) => x.trim()).find(Boolean) ?? ''
@@ -391,6 +430,10 @@ function statusLine(a: Ask, now: number): React.ReactNode {
       return t.ask.unownedLine(roughDuration(a.at, now))
     case 'alert':
       return a.alert?.summary ?? ''
+    case 'noted':
+      return noteWhy(a.req)
+    case 'released':
+      return releasedLine(a.req)
     case 'guest': {
       const on = a.gc && a.gc.target_kind !== 'stage' ? guestTarget(a.gc) : ''
       return (
@@ -566,7 +609,7 @@ function AskCard({
   const s = a.s
   const g = a.gc
   // 访客留言：访客名字，不在分享页里时再写经哪个分享；系统级受阻告警写「纸鸢」
-  const who = g ? [g.guest_name, showShare ? t.share.inbox.via(g.share_name) : ''].filter(Boolean).join(t.common.sep) : a.kind === 'alert' && !a.projectName ? t.ask.alert.systemWho : s ? sessionTitle(s) : a.projectName || t.thread.noSession
+  const who = g ? [g.guest_name, showShare ? t.share.inbox.via(g.share_name) : ''].filter(Boolean).join(t.common.sep) : a.kind === 'alert' && !a.projectName ? t.ask.alert.systemWho : s ? sessionTitle(s) : a.whoText || a.projectName || t.thread.noSession
   // 改状态申请（R-188）：多一行——需求编号 + 标题、一句话说明、当前 → 目标状态 + 理由；卡片上不作答，点开进抽屉
   const sr = a.kind === 'request' && isStatusReq(a.d) ? a.d : undefined
   return (
