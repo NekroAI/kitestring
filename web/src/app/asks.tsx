@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { Decision, Plan, Requirement, Session, StallAlert } from '../api/client'
 import { useMorning, useRequirement } from '../api/queries'
 import { t } from '../i18n'
@@ -27,6 +27,7 @@ import { PendingCover, usePending, usePendingMap, useReqVerdict } from './verdic
 import { ReviewMark } from './verify'
 import { draftNoticeKind, type BlockedWhy } from '../lib/waiton'
 import type { ShareComment } from '../api/queries'
+import { useActions } from './actions'
 
 // 「要你处理」的条目（R-177）：所有要你下判断的事只有一个界面——右侧的审批抽屉（app/approval.tsx）。
 // 工作台左栏、会话面板、项目页、⌘K 只放固定大小的条目（类型 + 标题 + 一行状态 + 参谋建议 + 等待时长），
@@ -614,7 +615,11 @@ function AskCard({
   const who = g ? [g.guest_name, showShare ? t.share.inbox.via(g.share_name) : ''].filter(Boolean).join(t.common.sep) : a.kind === 'alert' && !a.projectName ? t.ask.alert.systemWho : s ? sessionTitle(s) : a.whoText || a.projectName || t.thread.noSession
   // 改状态申请（R-188）：多一行——需求编号 + 标题、一句话说明、当前 → 目标状态 + 理由；卡片上不作答，点开进抽屉
   const sr = a.kind === 'request' && isStatusReq(a.d) ? a.d : undefined
-  return (
+  // 只告知的条目（已放行的草稿，R-673）：通知卡，虚线描边、底色压低，卡上直接标为已读；点卡本身仍展开详情
+  const notice = a.kind === 'released'
+  const { ackDraftNotice } = useActions()
+  const [acking, setAcking] = useState(false)
+  const card = (
     <button
       type="button"
       data-nav-item=""
@@ -622,13 +627,14 @@ function AskCard({
       onClick={() => onOpen(a.key)}
       data-spot-key={spotKey}
       className={cx(
-        'group grid w-full shrink-0 content-center gap-y-0.5 overflow-hidden bg-surface px-3.5 text-left',
+        'group grid w-full shrink-0 content-center gap-y-0.5 overflow-hidden px-3.5 text-left',
+        notice ? 'bg-sunken/60 pr-[92px]' : 'bg-surface',
         flat
           ? cx('press grid-cols-[36px_minmax(0,1fr)] gap-x-3 active:scale-100', sr ? 'h-[106px] grid-rows-4' : 'h-[80px] grid-rows-3', active && 'bg-accent-soft/60')
           : cx(
               'rounded-[14px] border shadow-card transition-[border,box-shadow,background] duration-200 hover:border-line-strong hover:shadow-pop',
               sr ? 'h-[106px] grid-rows-4' : 'h-[86px] grid-rows-3',
-              a.counted ? 'border-reply/25' : 'border-line',
+              notice ? 'border-dashed border-line' : a.counted ? 'border-reply/25' : 'border-line',
               active && 'border-accent/60 ring-2 ring-accent/25',
             ),
         className,
@@ -670,5 +676,23 @@ function AskCard({
         </span>
       )}
     </button>
+  )
+  if (!notice) return card
+  return (
+    <div className={cx('relative shrink-0', !flat && 'rounded-[14px]')}>
+      {card}
+      <button
+        type="button"
+        data-ack-notice={a.code}
+        disabled={acking}
+        onClick={() => {
+          setAcking(true)
+          void ackDraftNotice(a.code!).finally(() => setAcking(false))
+        }}
+        className={cx('press absolute right-3 inline-flex h-6 items-center rounded-md border border-line bg-surface px-2 text-xs text-fg-2 hover:border-line-strong hover:text-fg disabled:opacity-60', flat ? 'bottom-[8px]' : 'bottom-[11px]')}
+      >
+        {t.ask.noted.ack}
+      </button>
+    </div>
   )
 }
