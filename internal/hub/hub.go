@@ -339,6 +339,7 @@ type Hub struct {
 	discuss       discussHub           // 访客讨论的等待通道（R-556）
 	sharedJoinMu  sync.Mutex           // 访客讨论共用邀请首次加入互斥，防止并发超人数上限（R-582）
 	stallSince    map[string]time.Time // 推进受阻告警宽限起点：dedup_key -> 首次观测时间（R-642）
+	stuckMu       sync.Mutex           // 会话卡住巡查（R-665）：定时巡查与上报上下文超限时的即时巡查不并发，免得重复提醒
 	aideEnded     map[string]time.Time // 主助理会话正常结束记录：project_id -> 结束时间，供 3 分钟宽限巡查（R-643）
 }
 
@@ -616,6 +617,7 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	go h.awayLoop(ctx)     // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
 	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查并告警（R-367、R-642）
 	go h.stallWatch(ctx)   // 有待推进需求但无在线主调度 / 长时间未指派时告警并推送（R-642）
+	go h.stuckWatch(ctx)   // 会话长时间空闲 / 上下文超限：提醒主调度，主调度不在或叫不醒时进「待处理」并推送（R-665）
 	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
 	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）
 	go h.discussEndLoop(ctx)    // 讨论绑定的分享到期、撤回后结束讨论并通知参与会话（R-556）
@@ -759,6 +761,9 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	if ev.Context > 0 { // 上下文占用（R-60）
 		if err := h.store.SetContext(ctx, key, ev.Context, ev.ContextMax); err != nil {
 			return err
+		}
+		if ev.ContextMax > 0 && ev.Context > ev.ContextMax {
+			h.triggerStuckSweep() // 上下文超过模型上限：立即巡查提醒，不等下一轮（R-665）
 		}
 	}
 	if ev.Tools != "" { // 工具版本有变化（R-59）

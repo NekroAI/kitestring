@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Copy, HelpCircle, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, Square, TimerOff, Unlink } from 'lucide-react'
+import { ArrowLeftRight, Copy, HelpCircle, Hourglass, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, Square, TimerOff, TriangleAlert, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { Schemas, Session } from '../api/client'
@@ -15,7 +15,7 @@ import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '..
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions, useBusy } from './actions'
 import { CtxRing, ctxLoad } from './assign'
-import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, StopIcon, stoppingOf, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, StopIcon, stoppingOf, stuckOf, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
 import { KillIcon, useKillSession } from './killSession'
 import { canShowKill, killDisabledReason } from '../lib/killSession'
 import { RelayResumeGuide, relayStatusLabel, relayStatusTone, type CommsRelay } from './CommsDrawer'
@@ -64,8 +64,9 @@ function Notice({ icon, tone, children, action }: { icon: ReactNode; tone: 'wait
   )
 }
 
-function Notices({ s }: { s: Session }) {
+function Notices({ s, now }: { s: Session; now: number }) {
   const ds = displayState(s)
+  const stuck = stuckOf(s)
   const c = s.state !== 'ended' ? ctxLoad(s) : null
   const decisions = useDecisions()
   const openAsk = useOpenAsk()
@@ -119,7 +120,29 @@ function Notices({ s }: { s: Session }) {
       </Notice>,
     )
   const endAndNew = useEndAndNewSession()
-  if (c?.level === 'high') {
+  // 长时间空闲 / 上下文超限（R-665）：纸鸢已提醒；上下文超限时代替下面的「建议压缩」细条，只说一遍
+  if (stuck === 'context')
+    rows.push(
+      <Notice
+        key="stuck"
+        tone="danger"
+        icon={<TriangleAlert className="size-3.5" />}
+        action={
+          <button onClick={() => endAndNew(s)} className="shrink-0 font-medium text-danger hover:underline">
+            {t.session.endAndNew}
+          </button>
+        }
+      >
+        {t.session.stuck.contextLine(wan(s.context_tokens), wan(s.context_max), absTime(s.stuck_at, now))}
+      </Notice>,
+    )
+  else if (stuck === 'idle')
+    rows.push(
+      <Notice key="stuck" tone="wait" icon={<Hourglass className="size-3.5" />}>
+        {t.session.stuck.idleLine(duration(s.state_since, now), absTime(s.stuck_at, now))}
+      </Notice>,
+    )
+  if (c?.level === 'high' && stuck !== 'context') {
     const cmd = compactCommand(s)
     rows.push(
       <Notice
@@ -300,7 +323,7 @@ function Head({
           </span>
         </div>
       )}
-      <Notices s={s} />
+      <Notices s={s} now={now} />
       <Tasks list={running} now={now} />
     </div>
   )

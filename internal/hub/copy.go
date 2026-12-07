@@ -402,6 +402,7 @@ func copyTexts() map[string]string {
 	discussCopyTexts(out)
 	stallCopyTexts(out)
 	residentRoleCopyTexts(out)
+	stuckCopyTexts(out)
 	return out
 }
 

@@ -2256,6 +2256,7 @@ export const zh = {
       recovered: '已恢复可用。',
       startPM: '开启主调度',
       startAide: '开启主助理',
+      activeReqs: '进行中的需求',
     },
     terminal: '这一步需要在终端完成：到会话所在的终端窗口确认或回答。',
     inferredKind: '可能需确认',
@@ -2479,6 +2480,15 @@ export const zh = {
     offlineTip: '待命累计超过「空等下线时长」，已写交接并下线。定向消息照常排队；回来后在项目目录运行下方命令开启新会话接任，交接、接任概览和排队的消息会一并交给新会话',
     offlineTipPlain: '待命累计超过「空等下线时长」，已停止待命并下线。定向消息照常排队，待下次激活时送达',
     offlineNoHandoff: '尚未写交接：新会话接任时仍会收到接任概览和排队的消息',
+    // 长时间空闲 / 上下文超限（R-665）：纸鸢已发出提醒，会话恢复后标记消失
+    stuck: {
+      idle: '长时间空闲',
+      context: '上下文超限',
+      idleTip: (dur: string, at: string) => `空闲 ${dur}，未待命。纸鸢已于 ${at} 发出提醒，会话继续后标记消失`,
+      contextTip: (used: string, max: string, at: string) => `上下文 ${used} / ${max}，已超过模型上限。纸鸢已于 ${at} 发出提醒`,
+      idleLine: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可回到终端让会话继续，或把需求改为指派给其他会话`,
+      contextLine: (used: string, max: string, at: string) => `上下文超限：${used} / ${max}，已超过模型上限，会话通常无法继续。纸鸢已于 ${at} 发出提醒`,
+    },
     toolsStaleTip: (v: string) => `会话的纸鸢工具是旧版本（${v}），无法使用新功能。重启会话，或在终端输入 /mcp 重新连接 kitestring 后生效。`,
     sessionId: '会话 ID',
     startedAt: '开始',
@@ -3026,6 +3036,8 @@ export const zh = {
     stallHint: '进行中的需求超过这个时长无进展、且无会话运行时，列入「待处理」。只按记录计算，不唤醒会话。默认 120 分钟。',
     startNudge: '指派后未开始处理',
     startNudgeHint: '指派的需求送达后超过这个时长仍未开始处理，纸鸢再提醒接收方一次；再过同样时长仍未开始，列入「待处理」。默认 10 分钟。',
+    stuckIdle: '长时间空闲提醒',
+    stuckIdleHint: '有进行中需求的会话，以及在线的主调度、主助理，空闲且未待命超过这个时长时，标「长时间空闲」并提醒主调度；主调度不在或无法接收时列入「待处理」并推送。上下文超过模型上限时立即提醒，不等这个时长。同一次只提醒一次。默认 15 分钟。',
     minutes: '分钟',
     modelPolicyOptions: { economy: '经济', balanced: '均衡', quality: '质量优先' } as Record<string, string>,
     modelPolicyHints: {

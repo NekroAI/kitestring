@@ -497,6 +497,8 @@ type projectIn struct {
 		StallMinutes *int `json:"stall_minutes,omitempty" minimum:"30" maximum:"2880" doc:"进行中需求停滞的分钟数（30～2880，默认 120）"`
 		// StartNudgeMinutes：指派后未开始处理（R-278）：送达后这么久没开始处理就再提醒接收方一次，再过同样时长进「待处理」；不传表示不修改
 		StartNudgeMinutes *int `json:"start_nudge_minutes,omitempty" minimum:"2" maximum:"240" doc:"指派送达后未开始处理的提醒分钟数（2～240，默认 10）"`
+		// StuckIdleMinutes：长时间空闲提醒（R-665）：会话空闲且未待命这么久就提醒主调度（主调度不在时提醒你）；不传表示不修改
+		StuckIdleMinutes *int `json:"stuck_idle_minutes,omitempty" minimum:"5" maximum:"240" doc:"长时间空闲提醒的分钟数（5～240，默认 15）"`
 		// IdleOfflineEnabled：是否启用空等下线（R-475 / D-6559）；不传表示不修改，默认开启
 		IdleOfflineEnabled *bool `json:"idle_offline_enabled,omitempty" doc:"是否启用空等下线（默认开启；关闭时不累计空等也不自动下线，保留原自定义分钟数）"`
 		// IdleOfflineMinutes：空等下线项目级覆盖（R-272、R-436）：不传表示不修改，0 表示清空覆盖、沿用全局按工具默认
@@ -947,6 +949,10 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.StartNudgeMinutes != nil {
 				nudge = *in.Body.StartNudgeMinutes
 			}
+			stuckIdle := cur.StuckIdleMinutes
+			if in.Body.StuckIdleMinutes != nil {
+				stuckIdle = *in.Body.StuckIdleMinutes
+			}
 			idleOfflineEnabled := cur.IdleOfflineEnabled
 			if in.Body.IdleOfflineEnabled != nil {
 				idleOfflineEnabled = *in.Body.IdleOfflineEnabled
@@ -981,7 +987,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.AllowDirectStart != nil {
 				allowDirectStart = *in.Body.AllowDirectStart
 			}
-			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, Pinned: pinned, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax, DisableAutoStart: disableAutoStart, AllowDirectStart: allowDirectStart})
+			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, Pinned: pinned, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleMinutes: idle, StallMinutes: stall, StuckIdleMinutes: stuckIdle, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax, DisableAutoStart: disableAutoStart, AllowDirectStart: allowDirectStart})
 			if err != nil {
 				return nil, apiErr(err)
 			}

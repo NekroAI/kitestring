@@ -388,6 +388,11 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// R-644：终端窗口名与推测等待授权标记
 	{"sessions", "terminal", "TEXT NOT NULL DEFAULT ''"},
 	{"sessions", "approval_inferred", "INTEGER NOT NULL DEFAULT 0"},
+	// R-665：会话长时间空闲 / 上下文超限的提醒记录（同一次只提醒一次，恢复后清空），项目可调的长时间空闲分钟数，告警关联的会话
+	{"sessions", "stuck_kind", "TEXT NOT NULL DEFAULT ''"},
+	{"sessions", "stuck_at", "TEXT NOT NULL DEFAULT ''"},
+	{"projects", "stuck_idle_minutes", "INTEGER NOT NULL DEFAULT 0"},
+	{"stall_alerts", "session_key", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

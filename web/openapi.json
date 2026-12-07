@@ -14658,6 +14658,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "stuck_idle_minutes": {
+            "format": "int64",
+            "type": "integer"
+          },
           "wait_max_minutes": {
             "format": "int64",
             "type": "integer"
@@ -14695,6 +14699,7 @@
           "dev_idle_minutes",
           "stall_minutes",
           "start_nudge_minutes",
+          "stuck_idle_minutes",
           "idle_offline_enabled",
           "idle_offline_minutes",
           "wait_max_minutes",
@@ -14784,6 +14789,13 @@
             "format": "int64",
             "maximum": 240,
             "minimum": 2,
+            "type": "integer"
+          },
+          "stuck_idle_minutes": {
+            "description": "长时间空闲提醒的分钟数（5～240，默认 15）",
+            "format": "int64",
+            "maximum": 240,
+            "minimum": 5,
             "type": "integer"
           },
           "wait_max_minutes": {
@@ -18270,6 +18282,20 @@
             "format": "date-time",
             "type": "string"
           },
+          "stuck_at": {
+            "description": "纸鸢发出卡住提醒的时间（R-665）",
+            "format": "date-time",
+            "type": "string"
+          },
+          "stuck_kind": {
+            "description": "会话卡住的类型（R-665）：idle 长时间空闲，context 上下文超限；未卡住为空",
+            "enum": [
+              "",
+              "idle",
+              "context"
+            ],
+            "type": "string"
+          },
           "subagents": {
             "format": "int64",
             "type": "integer"
@@ -20313,12 +20339,13 @@
             "type": "string"
           },
           "kind": {
-            "description": "受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理",
+            "description": "受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话长时间空闲或上下文超限（R-665）",
             "enum": [
               "storage",
               "no_pm",
               "idle_pm",
-              "no_aide"
+              "no_aide",
+              "stuck"
             ],
             "type": "string"
           },
@@ -20347,6 +20374,10 @@
           },
           "resolved_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "session_key": {
+            "description": "卡住的会话（stuck，R-665）",
             "type": "string"
           },
           "status": {

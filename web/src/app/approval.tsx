@@ -532,8 +532,11 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
   const reqs = useRequirements()
   const openReq = useOpenReq()
   const { openNewSession } = useCommand()
+  const openSession = useOpenSession()
   const [checking, setChecking] = useState(false)
   const codes = al.req_codes ?? []
+  // 会话长时间空闲 / 上下文超限（R-665）：副行写卡住的情况，详情写为什么转给你和能做什么，两句都显示
+  const stuck = al.kind === 'stuck'
   const reqMap = useMemo(() => new Map((reqs.data ?? []).map((r) => [r.code, r])), [reqs.data])
 
   const recheckStorage = async () => {
@@ -563,6 +566,7 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
           </span>
           <div className="min-w-0 flex-1">
             <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">{al.title}</h3>
+            {stuck && al.detail && al.summary && <p className="mt-1 text-sm leading-relaxed text-fg">{al.summary}</p>}
             <p className="mt-1 text-sm leading-relaxed text-fg-2">{al.detail || al.summary}</p>
           </div>
         </div>
@@ -574,7 +578,7 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
         )}
         {codes.length > 0 && (
           <div className="space-y-2">
-            <div className="text-xs font-medium text-fg-3">{t.ask.alert.waitingReqs}</div>
+            <div className="text-xs font-medium text-fg-3">{stuck ? t.ask.alert.activeReqs : t.ask.alert.waitingReqs}</div>
             <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
               {codes.map((code) => {
                 const r = reqMap.get(code)
@@ -596,7 +600,7 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
         )}
         <p className="text-xs leading-relaxed text-fg-3">{t.ask.alert.autoResolve}</p>
       </Scroll>
-      {(al.kind === 'storage' || ((al.kind === 'no_pm' || al.kind === 'no_aide') && al.project_id)) && (
+      {(al.kind === 'storage' || ((al.kind === 'no_pm' || al.kind === 'no_aide') && al.project_id) || (stuck && al.session_key)) && (
         <Foot>
           <div className="flex flex-wrap items-center gap-2">
             {al.kind === 'storage' && (
@@ -607,6 +611,11 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
             {al.kind === 'no_pm' && al.project_id && (
               <Button variant="primary" icon={<UserPlus className="size-3.5" />} onClick={() => openNewSession({ projectId: al.project_id, role: 'pm' })}>
                 {t.ask.alert.startPM}
+              </Button>
+            )}
+            {stuck && al.session_key && (
+              <Button variant="primary" icon={<PanelRight className="size-3.5" />} onClick={() => openSession(al.session_key!)}>
+                {t.ask.openSession}
               </Button>
             )}
             {al.kind === 'no_aide' && al.project_id && (

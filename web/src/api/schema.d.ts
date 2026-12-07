@@ -9613,6 +9613,8 @@ export interface components {
             /** Format: int64 */
             start_nudge_minutes: number;
             /** Format: int64 */
+            stuck_idle_minutes: number;
+            /** Format: int64 */
             wait_max_minutes: number;
             working_style: string;
             /**
@@ -9665,6 +9667,11 @@ export interface components {
              * @description 指派送达后未开始处理的提醒分钟数（2～240，默认 10）
              */
             start_nudge_minutes?: number;
+            /**
+             * Format: int64
+             * @description 长时间空闲提醒的分钟数（5～240，默认 15）
+             */
+            stuck_idle_minutes?: number;
             /**
              * Format: int64
              * @description 已废弃（R-419）：单次待命时长已收口到全局设置 wait_max_by_tool，保留字段仅做向后兼容
@@ -10871,6 +10878,16 @@ export interface components {
             state_since: string;
             /** Format: date-time */
             stopped_at?: string;
+            /**
+             * Format: date-time
+             * @description 纸鸢发出卡住提醒的时间（R-665）
+             */
+            stuck_at?: string;
+            /**
+             * @description 会话卡住的类型（R-665）：idle 长时间空闲，context 上下文超限；未卡住为空
+             * @enum {string}
+             */
+            stuck_kind?: "" | "idle" | "context";
             /** Format: int64 */
             subagents: number;
             summary: string;
@@ -11610,10 +11627,10 @@ export interface components {
             detail?: string;
             id: string;
             /**
-             * @description 受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理
+             * @description 受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话长时间空闲或上下文超限（R-665）
              * @enum {string}
              */
-            kind: "storage" | "no_pm" | "idle_pm" | "no_aide";
+            kind: "storage" | "no_pm" | "idle_pm" | "no_aide" | "stuck";
             /**
              * Format: date-time
              * @description 首次推送时间
@@ -11627,6 +11644,8 @@ export interface components {
             req_codes?: string[] | null;
             /** Format: date-time */
             resolved_at?: string;
+            /** @description 卡住的会话（stuck，R-665） */
+            session_key?: string;
             /**
              * @description 告警状态
              * @enum {string}

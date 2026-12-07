@@ -1,8 +1,8 @@
-import { ArrowRightLeft, Copy, Hand, Lock, Plus, PowerOff, TimerOff } from 'lucide-react'
+import { ArrowRightLeft, Copy, Hand, Hourglass, Lock, Plus, PowerOff, TimerOff, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Session } from '../api/client'
 import { t } from '../i18n'
-import { copyText, cx, deadlineTime, relTime, wan } from '../lib/util'
+import { absTime, copyText, cx, deadlineTime, duration, relTime, wan } from '../lib/util'
 import { Button, Tip } from '../ui/base'
 import { ctxColor, ctxLoad, ctxTip, CtxRing } from './assign'
 import { useCommand } from './command'
@@ -38,7 +38,8 @@ function CompactTip({ s }: { s: Session }) {
 export function CtxBadge({ s }: { s: Session }) {
   const c = s.state !== 'ended' ? ctxLoad(s) : null
   if (!c) return null
-  if (c.level !== 'high') {
+  // 上下文超限（R-665）已由 StuckTag 标出，这里只留圆环，不再重复「建议压缩」
+  if (c.level !== 'high' || stuckOf(s) === 'context') {
     return (
       <Tip content={<CompactTip s={s} />}>
         <span className={cx('inline-flex shrink-0', ctxColor(c))} aria-label={ctxTip(c)}>
@@ -143,6 +144,42 @@ export function IdleRow({ s, now }: { s: Session; now: number }) {
         <div className="text-[12px] leading-relaxed text-fg-2">{t.session.idleTip}</div>
       </div>
     </div>
+  )
+}
+
+// ---------- 长时间空闲 / 上下文超限（R-665） ----------
+
+// 纸鸢巡查时记下 stuck_kind / stuck_at（明确记录，不在网页上猜）；会话恢复后后端清空，标记随之消失。
+export const stuckOf = (s: Session): '' | 'idle' | 'context' => (s.state !== 'ended' && (s.stuck_kind === 'idle' || s.stuck_kind === 'context') ? s.stuck_kind : '')
+
+// stuckTip：悬停与会话面板共用的一句事实。
+export function stuckTip(s: Session, now: number): string {
+  const at = absTime(s.stuck_at, now)
+  if (stuckOf(s) === 'context') return t.session.stuck.contextTip(wan(s.context_tokens ?? 0), wan(s.context_max ?? 0), at)
+  return t.session.stuck.idleTip(duration(s.state_since, now), at)
+}
+
+// StuckTag：泳道与会话列表上的「长时间空闲」「上下文超限」标记，醒目底色；窄处只留图标。
+export function StuckTag({ s, now }: { s: Session; now: number }) {
+  const kind = stuckOf(s)
+  if (!kind) return null
+  const ctx = kind === 'context'
+  const label = ctx ? t.session.stuck.context : t.session.stuck.idle
+  const Icon = ctx ? TriangleAlert : Hourglass
+  return (
+    <Tip content={stuckTip(s, now)}>
+      <span
+        data-stuck={kind}
+        className={cx(
+          'inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[11.5px] leading-4 font-medium whitespace-nowrap',
+          ctx ? 'bg-danger-soft text-danger' : 'bg-wait-soft text-wait',
+        )}
+        aria-label={label}
+      >
+        <Icon className="size-3 shrink-0" />
+        <span className="@max-[10rem]:hidden">{label}</span>
+      </span>
+    </Tip>
   )
 }
 

@@ -17,6 +17,7 @@ const (
 	AlertNoPM    = "no_pm"   // 项目无在线主调度（有待推进需求，或主调度身份被异常变更/清除）
 	AlertIdlePM  = "idle_pm" // 项目有在线主调度，但待开始需求长时间未指派
 	AlertNoAide  = "no_aide" // 项目无在线主助理（主助理身份被异常变更/清除，或会话结束超宽限且有需求）
+	AlertStuck   = "stuck"   // 会话长时间空闲或上下文超限，且主调度不在或叫不醒（R-665）
 
 	AlertActive   = "active"
 	AlertResolved = "resolved"
@@ -25,7 +26,7 @@ const (
 // StallAlert 是一条推进受阻告警（进工作台「待处理」并首次推送；恢复后标为 resolved 自动消失）。
 type StallAlert struct {
 	ID          string     `json:"id"`
-	Kind        string     `json:"kind" enum:"storage,no_pm,idle_pm,no_aide" doc:"受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理"`
+	Kind        string     `json:"kind" enum:"storage,no_pm,idle_pm,no_aide,stuck" doc:"受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话长时间空闲或上下文超限（R-665）"`
 	DedupKey    string     `json:"dedup_key" doc:"同一次受阻的去重键"`
 	ProjectID   string     `json:"project_id,omitempty" doc:"所属项目 ID；系统级受阻为空"`
 	ProjectName string     `json:"project_name,omitempty" doc:"所属项目名；系统级受阻为空"`
@@ -34,6 +35,7 @@ type StallAlert struct {
 	Detail      string     `json:"detail,omitempty" doc:"抽屉内详细说明"`
 	ActionHint  string     `json:"action_hint,omitempty" doc:"处理步骤说明"`
 	ReqCodes    []string   `json:"req_codes,omitempty" doc:"受阻等待推进的需求编号"`
+	SessionKey  string     `json:"session_key,omitempty" doc:"卡住的会话（stuck，R-665）"`
 	Status      string     `json:"status" enum:"active,resolved" doc:"告警状态"`
 	NotifiedAt  *time.Time `json:"notified_at,omitempty" doc:"首次推送时间"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -58,7 +60,7 @@ func scanStallAlert(scan func(...any) error) (StallAlert, error) {
 	if err := scan(
 		&a.ID, &a.Kind, &a.DedupKey, &a.ProjectID, &a.ProjectName,
 		&a.Title, &a.Summary, &a.Detail, &a.ActionHint, &reqJSON,
-		&a.Status, &notified, &created, &updated, &resolved,
+		&a.Status, &notified, &created, &updated, &resolved, &a.SessionKey,
 	); err != nil {
 		return a, err
 	}
@@ -78,7 +80,7 @@ func scanStallAlert(scan func(...any) error) (StallAlert, error) {
 const stallAlertSelect = `
 SELECT a.id, a.kind, a.dedup_key, a.project_id, COALESCE(p.name, ''),
        a.title, a.summary, a.detail, a.action_hint, a.req_codes,
-       a.status, a.notified_at, a.created_at, a.updated_at, a.resolved_at
+       a.status, a.notified_at, a.created_at, a.updated_at, a.resolved_at, a.session_key
 FROM stall_alerts a
 LEFT JOIN projects p ON p.id = a.project_id`
 
@@ -131,14 +133,15 @@ func (s *Store) UpsertActiveAlert(ctx context.Context, in StallAlert, now time.T
 			cur.Summary == in.Summary &&
 			cur.Detail == in.Detail &&
 			cur.ActionHint == in.ActionHint &&
+			cur.SessionKey == in.SessionKey &&
 			slices.Equal(cur.ReqCodes, codes)
 		if same {
 			return cur, false, false, nil
 		}
 		nowStr := ts(now)
 		_, err = s.db.ExecContext(ctx,
-			`UPDATE stall_alerts SET kind = ?, project_id = ?, title = ?, summary = ?, detail = ?, action_hint = ?, req_codes = ?, updated_at = ? WHERE id = ?`,
-			in.Kind, in.ProjectID, in.Title, in.Summary, in.Detail, in.ActionHint, reqJSON, nowStr, cur.ID,
+			`UPDATE stall_alerts SET kind = ?, project_id = ?, title = ?, summary = ?, detail = ?, action_hint = ?, req_codes = ?, session_key = ?, updated_at = ? WHERE id = ?`,
+			in.Kind, in.ProjectID, in.Title, in.Summary, in.Detail, in.ActionHint, reqJSON, in.SessionKey, nowStr, cur.ID,
 		)
 		if err != nil {
 			return cur, false, false, err
@@ -149,6 +152,7 @@ func (s *Store) UpsertActiveAlert(ctx context.Context, in StallAlert, now time.T
 		cur.Summary = in.Summary
 		cur.Detail = in.Detail
 		cur.ActionHint = in.ActionHint
+		cur.SessionKey = in.SessionKey
 		cur.ReqCodes = append([]string(nil), codes...)
 		cur.UpdatedAt = now.UTC()
 		return cur, false, true, nil
@@ -160,9 +164,9 @@ func (s *Store) UpsertActiveAlert(ctx context.Context, in StallAlert, now time.T
 	id := protocol.NewID()
 	nowStr := ts(now)
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO stall_alerts(id, kind, dedup_key, project_id, title, summary, detail, action_hint, req_codes, status, notified_at, created_at, updated_at, resolved_at)
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '')`,
-		id, in.Kind, in.DedupKey, in.ProjectID, in.Title, in.Summary, in.Detail, in.ActionHint, reqJSON, AlertActive, nowStr, nowStr,
+		`INSERT INTO stall_alerts(id, kind, dedup_key, project_id, title, summary, detail, action_hint, req_codes, status, notified_at, created_at, updated_at, resolved_at, session_key)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, '', ?)`,
+		id, in.Kind, in.DedupKey, in.ProjectID, in.Title, in.Summary, in.Detail, in.ActionHint, reqJSON, AlertActive, nowStr, nowStr, in.SessionKey,
 	)
 	if err != nil {
 		return StallAlert{}, false, false, err
@@ -171,7 +175,7 @@ func (s *Store) UpsertActiveAlert(ctx context.Context, in StallAlert, now time.T
 	if err != nil {
 		return StallAlert{
 			ID: id, Kind: in.Kind, DedupKey: in.DedupKey, ProjectID: in.ProjectID,
-			Title: in.Title, Summary: in.Summary, Detail: in.Detail, ActionHint: in.ActionHint,
+			Title: in.Title, Summary: in.Summary, Detail: in.Detail, ActionHint: in.ActionHint, SessionKey: in.SessionKey,
 			ReqCodes: codes, Status: AlertActive, CreatedAt: now.UTC(), UpdatedAt: now.UTC(),
 		}, true, true, nil
 	}

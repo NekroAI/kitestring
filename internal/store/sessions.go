@@ -115,6 +115,10 @@ type Session struct {
 	KillBgTasks       bool `json:"kill_bg_tasks,omitempty"`
 	// AutoStarted：是否由纸鸢自动开启（R-627），用于统计单台设备同时开启的活跃会话数与界面轻标。
 	AutoStarted       bool `json:"auto_started,omitempty"`
+	// StuckKind / StuckAt：会话卡住的提醒记录（R-665）：idle 长时间空闲（空闲且未待命超过项目设置的时长），context 上下文超限
+	// （上下文超过所用模型的上限）。纸鸢提醒时记下，会话恢复后清空；同一次卡住只提醒一次。
+	StuckKind string     `json:"stuck_kind,omitempty" enum:",idle,context" doc:"会话卡住的类型（R-665）：idle 长时间空闲，context 上下文超限；未卡住为空"`
+	StuckAt   *time.Time `json:"stuck_at,omitempty" doc:"纸鸢发出卡住提醒的时间（R-665）"`
 	// 以下由 Hub 在返回会话列表 / 详情时按设备连接与能力动态填充（不存库，R-592）。
 	RemoteKill        bool   `json:"remote_kill,omitempty"`          // 是否支持且此刻可执行远程结束
 	RemoteKillReason  string `json:"remote_kill_reason,omitempty"`   // 不可远程结束时的原因（如「设备离线」「该会话不支持远程结束」）
@@ -202,18 +206,18 @@ const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, 
 	s.client, s.terminal, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.approval_inferred, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
-	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started
+	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started, s.stuck_kind, s.stuck_at
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var x Session
-	var started, active, since, toolAt, doneAt, parkedUntil, tasks, retired, idle, idleWait, offline, stopped string
+	var started, active, since, toolAt, doneAt, parkedUntil, tasks, retired, idle, idleWait, offline, stopped, stuckAt string
 	var ended, keepOnlineUntil, relayExemptUntil, lastUserInputAt sql.NullString
 	err := row.Scan(&x.Key, &x.Tool, &x.SessionID, &x.DeviceID, &x.DeviceName, &x.DeviceHostname, &x.DevicePlatform, &x.DeviceVersion, &x.DeviceOnline, &x.ProjectID, &x.ProjectName,
 		&x.Client, &x.Terminal, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.ApprovalInferred, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
-		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted)
+		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted, &x.StuckKind, &stuckAt)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
 		_ = json.Unmarshal([]byte(tasks), &x.Tasks)
@@ -246,6 +250,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 		x.IdleAt = &t
 	}
 	x.IdleWaitSince, x.OfflineAt, x.StoppedAt = optTS(idleWait), optTS(offline), optTS(stopped)
+	x.StuckAt = optTS(stuckAt)
 	x.LastActiveAt = parseTS(active)
 	x.EndedAt = parseNullTS(ended)
 	x.KeepOnlineUntil = parseNullTS(keepOnlineUntil)

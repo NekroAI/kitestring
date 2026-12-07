@@ -58,6 +58,8 @@ function ProjectSettingsForm({ id }: { id: string }) {
   const stallMin = Math.min(2880, Math.max(30, Math.round(Number(stall)) || 120))
   const [nudge, setNudge] = useState(String(proj?.start_nudge_minutes || 10))
   const nudgeMin = Math.min(240, Math.max(2, Math.round(Number(nudge)) || 10))
+  const [stuckIdle, setStuckIdle] = useState(String(proj?.stuck_idle_minutes || 15))
+  const stuckIdleMin = Math.min(240, Math.max(5, Math.round(Number(stuckIdle)) || 15))
   const [idleOfflineEnabled, setIdleOfflineEnabled] = useState(proj?.idle_offline_enabled ?? true)
   const rawOffline = proj?.idle_offline_minutes ?? 0
   const [offline, setOffline] = useState(rawOffline > 0 ? String(rawOffline) : '')
@@ -83,6 +85,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
     setIdle(String(proj.dev_idle_minutes || 30))
     setStall(String(proj.stall_minutes || 120))
     setNudge(String(proj.start_nudge_minutes || 10))
+    setStuckIdle(String(proj.stuck_idle_minutes || 15))
     setIdleOfflineEnabled(proj.idle_offline_enabled ?? true)
     const offVal = proj.idle_offline_minutes ?? 0
     setOffline(offVal > 0 ? String(offVal) : '')
@@ -119,7 +122,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
       ...(g && { hidden }),
       ...(card === 'collab' && { auto_dispatch: auto, agent_release: release, commit_on_accept: commitOnAccept, disable_auto_start: disableAutoStart, allow_direct_start: disableAutoStart ? false : allowDirectStart, model_policy: policy as 'economy' | 'balanced' | 'quality' }),
       ...(card === 'style' && { working_style: workingStyle.trim() }),
-      ...(card === 'timers' && idleToggleRes.ok && { stall_minutes: stallMin, start_nudge_minutes: nudgeMin, ...idleToggleRes.patch }),
+      ...(card === 'timers' && idleToggleRes.ok && { stall_minutes: stallMin, start_nudge_minutes: nudgeMin, stuck_idle_minutes: stuckIdleMin, ...idleToggleRes.patch }),
     })
     setSaving('')
     if (ok) {
@@ -258,6 +261,15 @@ function ProjectSettingsForm({ id }: { id: string }) {
           <div className="flex items-center gap-2">
             <div className="w-28 shrink-0">
               <Input type="number" inputMode="numeric" min={2} max={240} value={nudge} onChange={(e) => setNudge(e.target.value)} />
+            </div>
+            <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
+          </div>
+        </Field>
+        {/* 长时间空闲提醒（R-665）：会话空闲且未待命这么久就提醒主调度，主调度不在时进「待处理」；上下文超限不等时长 */}
+        <Field label={t.projects.stuckIdle} hint={t.projects.stuckIdleHint}>
+          <div className="flex items-center gap-2" data-project-setting="stuck-idle">
+            <div className="w-28 shrink-0">
+              <Input type="number" inputMode="numeric" min={5} max={240} aria-label={t.projects.stuckIdle} value={stuckIdle} onChange={(e) => setStuckIdle(e.target.value)} />
             </div>
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>
