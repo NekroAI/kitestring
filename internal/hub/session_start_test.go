@@ -166,6 +166,30 @@ func TestR627_DeviceToolConfigAndDefaults(t *testing.T) {
 	if st != protocol.AuthLoggedIn || src != protocol.AuthSourceManual {
 		t.Fatalf("expected manual logged_in, got %s/%s", st, src)
 	}
+
+	// 4. 保存同时运行上限 32 成功，33 或小于 1 返回 400 并提示 1～32（R-686）
+	e.do(e.owner, "PUT", "/api/devices/"+e.dev.ID+"/tools", protocol.DeviceToolConfig{
+		MaxConcurrent: 32,
+	}, nil, http.StatusOK)
+	updated, err = e.h.store.GetDevice(e.ctx, e.dev.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protocol.EffectiveMaxConcurrent(updated.ToolConfig) != 32 {
+		t.Fatalf("expected max_concurrent=32, got %d", protocol.EffectiveMaxConcurrent(updated.ToolConfig))
+	}
+
+	for _, invalid := range []int{-1, 33} {
+		var errResp struct {
+			Detail string `json:"detail"`
+		}
+		e.do(e.owner, "PUT", "/api/devices/"+e.dev.ID+"/tools", protocol.DeviceToolConfig{
+			MaxConcurrent: invalid,
+		}, &errResp, http.StatusBadRequest)
+		if !strings.Contains(errResp.Detail, "1～32") {
+			t.Fatalf("expected 1～32 range hint for max_concurrent=%d, got %q", invalid, errResp.Detail)
+		}
+	}
 }
 
 func TestR627_DeviceSelectionStrictPMAndProjectDisableAndDirectStart(t *testing.T) {

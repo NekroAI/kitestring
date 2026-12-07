@@ -3926,7 +3926,7 @@ export const zh = {
         oldUnsupported: '设备版本较旧，更新后可自动检测工具并开启会话。',
         saved: '已保存设备配置',
         concurrencyTitle: '同时运行上限',
-        concurrencyHint: '单台设备由纸鸢同时开启的会话上限（1～6 个），超出需用户批准，30 分钟未批准视为拒绝。默认 3 个。',
+        concurrencyHint: '单台设备由纸鸢同时开启的会话上限（1～32 个），超出需用户批准，30 分钟未批准视为拒绝。默认 3 个。',
         concurrencyNow: (active: number, limit: number) => `当前 ${active} / ${limit}`,
         pillReady: (tool: string) => `${tool} 可用`,
         pillOff: (tool: string) => `${tool} 未开启`,

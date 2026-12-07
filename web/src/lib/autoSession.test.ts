@@ -63,8 +63,12 @@ test('默认开关与上限：agy 默认开、codex 默认关、claude 始终关
   assert.equal(effectiveToolAutoEnabled('claude', { tools: { claude: { auto_enabled: true } } }), false)
   assert.equal(effectiveToolAutoEnabled('codex', { tools: { codex: { auto_enabled: true } } }), true)
   assert.equal(effectiveMaxConcurrent(undefined), 3)
-  assert.equal(effectiveMaxConcurrent({ max_concurrent: 5 }), 5)
-  assert.equal(effectiveMaxConcurrent({ max_concurrent: 9 }), 6)
+  assert.equal(effectiveMaxConcurrent({ max_concurrent: 0 }), 3)
+  assert.equal(effectiveMaxConcurrent({ max_concurrent: -1 }), 3)
+  assert.equal(effectiveMaxConcurrent({ max_concurrent: 1 }), 1)
+  assert.equal(effectiveMaxConcurrent({ max_concurrent: 16 }), 16)
+  assert.equal(effectiveMaxConcurrent({ max_concurrent: 32 }), 32)
+  assert.equal(effectiveMaxConcurrent({ max_concurrent: 40 }), 32)
 })
 
 test('登录状态结合手动覆盖计算', () => {

@@ -5,7 +5,7 @@ export type AutoTool = 'agy' | 'codex' | 'claude'
 export const AUTO_TOOLS: readonly AutoTool[] = ['agy', 'codex', 'claude']
 export const DEFAULT_MAX_CONCURRENT = 3
 export const MIN_MAX_CONCURRENT = 1
-export const MAX_MAX_CONCURRENT = 6
+export const MAX_MAX_CONCURRENT = 32
 
 export function toolLabel(tool: string): string {
   switch (tool.trim().toLowerCase()) {

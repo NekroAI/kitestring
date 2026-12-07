@@ -24,7 +24,7 @@ const (
 	// 单台设备默认与允许的同时开启会话上限（D-11072 #8）。
 	DefaultDeviceMaxConcurrent = 3
 	MinDeviceMaxConcurrent     = 1
-	MaxDeviceMaxConcurrent     = 6
+	MaxDeviceMaxConcurrent     = 32
 
 	// 会话执行权限模式（D-11072 #5）。
 	SessionModeAuto        = "auto"
@@ -102,7 +102,7 @@ func EffectiveToolAuthState(info DeviceToolInfo, cfg *DeviceToolConfig) (state, 
 	}
 }
 
-// EffectiveMaxConcurrent 返回设备同时运行由纸鸢开启会话的上限（默认 3，范围 1～6）。
+// EffectiveMaxConcurrent 返回设备同时运行由纸鸢开启会话的上限（默认 3，范围 1～32）。
 func EffectiveMaxConcurrent(cfg *DeviceToolConfig) int {
 	if cfg == nil || cfg.MaxConcurrent <= 0 {
 		return DefaultDeviceMaxConcurrent
