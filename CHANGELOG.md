@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.2] — 2026-12-08
+
+0.8.1 之后的版本，按需求归纳主要变化。
+
+### 项目
+- 合并带 git remote 的项目时保留源项目 remote 别名（支持链式合并），旧目录活跃会话与新建 worktree / 跨设备目录上报不再重建被合并项目；同时补齐全部关联表迁移与单设备默认路径去重（R-685）。
+
+### 会话与设备
+- 单设备同时运行由纸鸢开启的会话上限可配置范围从 1～6 放宽至 1～32，默认值保持 3（R-686）。
+- 补齐纸鸢托管会话退场闭环与自动静默回收：支持任意身份（含开发）用 `ks session stop --self` 主动退场；托管会话空等下线或释放身份（`ks role none`）无在手需求时自动关闭进程；高上下文（达「建议压缩」）且无在手需求的托管开发空闲满 5 分钟自动静默回收；待命超时托管开发默认自动静默关闭（项目设置「提醒与下线」提供开关可关，不动终端手动开启的会话）；主调度开新会话触发并发上限时拦截报错并直接附带可回收会话清单与停机命令（R-687）。
+
 ## [0.8.1] — 2026-12-07
 
 0.8.0 之后的版本，按需求归纳主要变化。
