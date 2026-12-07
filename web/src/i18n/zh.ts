@@ -2489,6 +2489,8 @@ export const zh = {
       idleLine: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可回到终端让会话继续，或把需求改为指派给其他会话`,
       // 纸鸢托管的会话（纸鸢开的 agy / Codex）没有终端可回：写纸鸢上能做的
       idleLineManaged: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可在下方发消息让会话继续，或把需求改为指派给其他会话`,
+      // 纸鸢托管的 Codex 会话未待命时消息送不进去（R-678）：不写「发消息让会话继续」
+      idleLineManagedCodex: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可结束会话后开新会话接续，或把需求改为指派给其他会话`,
       contextLine: (used: string, max: string, at: string) => `上下文超限：${used} / ${max}，已超过模型上限，会话通常无法继续。纸鸢已于 ${at} 发出提醒`,
     },
     toolsStaleTip: (v: string) => `会话的纸鸢工具是旧版本（${v}），无法使用新功能。重启会话，或在终端输入 /mcp 重新连接 kitestring 后生效。`,
@@ -3747,6 +3749,8 @@ export const zh = {
     // 回复框的占位：会话状态顶栏已写，这里只说何时送达，手机上一行放得下（R-540）
     phParked: '发送后立即送达',
     phBusy: '本轮结束后送达',
+    // 纸鸢托管的 Codex 会话未待命：消息送不进去（R-678）
+    phManagedCodexIdle: '会话未待命，无法在后台接收',
     phOffline: '会话已下线，需先接任',
     phOfflinePlain: '下次激活或接班时送达',
     phIdle: '你下次在终端发消息时送达',

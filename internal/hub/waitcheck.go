@@ -248,7 +248,10 @@ func (h *Hub) registerSessionReply(api huma.API) {
 				return nil, err
 			}
 			h.decisionsChanged(ctx, d)
-			h.forwardPromptToManagedSession(x, d, comment, files)
+			if h.forwardPromptToManagedSession(x, d, comment, files) && dl.Status == "queued" {
+				// 托管 agy 会话本轮进行中也立即送进去，不等这一轮结束（R-678）
+				dl = &WebDelivery{Status: "woke", Reason: "已送达，处理中"}
+			}
 			h.sessionChanged(x.Key)
 			out := &replyOut{}
 			out.Body.ID, out.Body.Code, out.Body.Delivery = d.ID, d.Code, *dl

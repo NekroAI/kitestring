@@ -46,6 +46,15 @@ type Turn struct {
 	After     []TurnItem `json:"after" doc:"这一轮结束后、下一轮开始前发生的动作（多半是子任务）"`
 	AfterTool ToolSum    `json:"after_tools" doc:"这一轮结束后子任务调用的工具"`
 	Waits     []TurnWait `json:"waits,omitempty" doc:"这一轮里挂 ks wait 的记录"`
+	// Notes：一轮进行中对网页上发的话的当场回答（托管 agy 会话，R-678），时间正序
+	Notes []TurnNote `json:"notes,omitempty" doc:"一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序"`
+}
+
+// TurnNote 是一轮进行中对某句网页消息的当场回答（R-678）。
+type TurnNote struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text" doc:"回答（Markdown）"`
+	To   string    `json:"to,omitempty" doc:"回答的是哪句网页消息（收到的消息 ID）"`
 }
 
 // TurnWait 是一次 ks wait。
@@ -235,6 +244,7 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		return tool == "AskUserQuestion" || tool == "request_user_input" || tool == "ExitPlanMode"
 	}
 	var wk wakeTrack
+	var mids []protocol.Event // 一轮进行中对网页消息的当场回答，等网页消息放好再挂上（R-678）
 	for _, ev := range evs {
 		sub := ev.AgentID != ""
 		if !lo.IsZero() && ev.Time.Before(lo) {
@@ -242,6 +252,11 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			continue
 		}
 		switch {
+		case ev.Name == protocol.EventMidReply && !sub:
+			if strings.TrimSpace(ev.LastReply) != "" {
+				mids = append(mids, ev)
+			}
+			continue
 		case ev.Name == "UserPromptSubmit" && !sub:
 			t := &Turn{ID: ev.TurnID, Start: ev.Time, Source: "terminal", Prompt: ev.Prompt, PromptID: ev.ID, ReplyKind: "none"}
 			if t.ID == "" {
@@ -310,11 +325,12 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		}
 		return t
 	}
+	const slack = 3 * time.Second
+	turns, placed := placeMidWeb(turns, acts, inWindow, slack)
 	byID := map[string]*Turn{}
 	for _, t := range turns {
 		byID[t.ID] = t
 	}
-	const slack = 3 * time.Second
 	for _, a := range acts {
 		it := TurnItem{Act: a, Refs: actRefs(a)}
 		if a.Kind == store.ActAgent {
@@ -325,8 +341,8 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		}
 		if a.Kind == store.ActInbox {
 			// 收到的消息落在送达的那一轮：送达时记了轮 ID 的按 ID，经 ks wait 送达的落在送达之后开始的第一轮
-			var t *Turn
-			if a.DeliveredAt != nil {
+			t := placed[a.ID]
+			if t == nil && a.DeliveredAt != nil {
 				if bt, ok := byID[a.DeliveredTurn]; ok {
 					t = bt
 				} else {
@@ -386,6 +402,7 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			t.Items = append(t.Items, it)
 		}
 	}
+	attachMidReplies(turns, mids, slack)
 	for _, t := range turns {
 		sortItems(t.Items)
 		sortItems(t.After)
@@ -423,6 +440,171 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 	}
 	out.Body.Objects = sessionObjects(acts, texts)
 	return out, nil
+}
+
+// placeMidWeb 处理经 ACP 直接送进托管 agy 会话的网页消息（送达时记的轮是 acp-prompt，R-678）。
+//   - 送达时正有一轮在跑：agy 把这句话并进这一轮。在送达时刻把这一轮切开，这句话起新的一段，排在送达前的工具和记录之后；
+//     agy 随后把这句话记成一次提问（晚一些才记下），那不是新的一轮：这一段还在跑就并进来，已经结束的改记为后台任务通知；
+//   - 送达时没有在跑的轮：这句话开启新的一轮。agy 记下的提问就是这句话本身，这一轮算网页开启的，不再另画终端气泡。
+//
+// 返回处理后的轮和「网页消息 ID → 放进的轮」。
+func placeMidWeb(turns []*Turn, acts []store.Act, inWindow func(time.Time) bool, slack time.Duration) ([]*Turn, map[string]*Turn) {
+	placed := map[string]*Turn{}
+	for _, a := range acts {
+		if a.Kind != store.ActInbox || !a.Web || a.DeliveredAt == nil || a.DeliveredTurn != acpPromptTurn {
+			continue
+		}
+		d := *a.DeliveredAt
+		if !inWindow(d) {
+			continue
+		}
+		// 送达前后不远处开始、提问就是这句话的那一轮（同 sessionTurns 里按送达时间找轮的范围）
+		var near []*Turn
+		for _, x := range turns {
+			if !x.Start.Before(d.Add(-slack)) && x.Start.Before(d.Add(2*time.Minute)) {
+				near = append(near, x)
+			}
+		}
+		echo := echoTurn(near, a.Text)
+		i := -1
+		for j, x := range turns {
+			if x.Start.After(d) {
+				break
+			}
+			i = j
+		}
+		mid := i >= 0 && turns[i] != echo && d.After(turns[i].Start.Add(slack)) && (turns[i].End == nil || turns[i].End.After(d))
+		if !mid {
+			if echo != nil {
+				echo.Source, echo.Prompt = "web", ""
+				placed[a.ID] = echo
+			}
+			continue
+		}
+		n := splitTurn(turns[i], d, "web:"+a.ID)
+		turns = append(turns[:i+1], append([]*Turn{n}, turns[i+1:]...)...)
+		placed[a.ID] = n
+		if echo == nil {
+			continue
+		}
+		if n.End == nil {
+			mergeTurn(n, echo)
+			for j, x := range turns {
+				if x == echo {
+					turns = append(turns[:j], turns[j+1:]...)
+					break
+				}
+			}
+		} else {
+			echo.Source, echo.Prompt, echo.Wake = "wake", "", "bg"
+		}
+	}
+	return turns, placed
+}
+
+// acpPromptTurn 是 daemon 经 ACP 把网页消息直接送进托管 agy 会话时记的轮（R-639）。
+const acpPromptTurn = "acp-prompt"
+
+// mergeTurn 把 agy 晚记下的那次「提问」并进还在跑的这一段（R-678）。
+func mergeTurn(n, e *Turn) {
+	n.Tools.List = append(n.Tools.List, e.Tools.List...)
+	n.Tools.N += e.Tools.N
+	n.Tools.Sub += e.Tools.Sub
+	n.Items = append(n.Items, e.Items...)
+	n.Waits = append(n.Waits, e.Waits...)
+	n.End, n.ReplyID, n.Reply, n.ReplyKind = e.End, e.ReplyID, e.Reply, e.ReplyKind
+	n.After, n.AfterTool = e.After, e.AfterTool
+}
+
+// echoTurn：近处开始的轮里，提问就是这句网页消息的那一轮（agy 记下的提问可能截断，或带上附件路径）。
+func echoTurn(near []*Turn, text string) *Turn {
+	w := strings.TrimSpace(text)
+	if w == "" {
+		return nil
+	}
+	for _, x := range near {
+		p := strings.TrimSpace(x.Prompt)
+		if x.Source == "terminal" && p != "" && (strings.HasPrefix(p, w) || strings.HasPrefix(w, p)) {
+			return x
+		}
+	}
+	return nil
+}
+
+// splitTurn 在 at 时刻切开 t：at 及之后的工具调用、节点、待命记录，以及在 at 之后结束的回复，归新的一段。
+func splitTurn(t *Turn, at time.Time, id string) *Turn {
+	n := &Turn{ID: id, Start: at, Source: "web", ReplyKind: "none"}
+	var keep []ToolCall
+	for _, c := range t.Tools.List {
+		if c.At.Before(at) {
+			keep = append(keep, c)
+			continue
+		}
+		n.Tools.List = append(n.Tools.List, c)
+		n.Tools.N++
+		t.Tools.N--
+		if c.Sub {
+			n.Tools.Sub++
+			t.Tools.Sub--
+		}
+	}
+	t.Tools.List = keep
+	var items []TurnItem
+	for _, it := range t.Items {
+		if it.At.Before(at) {
+			items = append(items, it)
+		} else {
+			n.Items = append(n.Items, it)
+		}
+	}
+	t.Items = items
+	var waits []TurnWait
+	for _, w := range t.Waits {
+		if w.At.Before(at) {
+			waits = append(waits, w)
+		} else {
+			n.Waits = append(n.Waits, w)
+		}
+	}
+	t.Waits = waits
+	if t.End != nil && !t.End.Before(at) {
+		n.End, n.ReplyID, n.Reply, n.ReplyKind, n.AfterTool = t.End, t.ReplyID, t.Reply, t.ReplyKind, t.AfterTool
+		t.End, t.ReplyID, t.Reply, t.ReplyKind, t.AfterTool = nil, "", "", "none", ToolSum{}
+	}
+	return n
+}
+
+// attachMidReplies 把当场回答挂到它回答的那句网页消息所在的轮：回答之前最近送达的那句；找不到时挂在回答时正在进行的轮。
+func attachMidReplies(turns []*Turn, mids []protocol.Event, slack time.Duration) {
+	for _, ev := range mids {
+		var host *Turn
+		var to string
+		var best time.Time
+		for _, t := range turns {
+			for _, it := range t.Inbox {
+				if !it.Web || it.DeliveredAt == nil || it.DeliveredAt.After(ev.Time.Add(slack)) || it.DeliveredAt.Before(best) {
+					continue
+				}
+				host, to, best = t, it.ID, *it.DeliveredAt
+			}
+		}
+		if host == nil {
+			for _, t := range turns {
+				if t.Start.After(ev.Time) {
+					break
+				}
+				host = t
+			}
+		}
+		if host == nil {
+			continue
+		}
+		// 回答完这一轮就结束了：这段回答就是这一轮的回复，不再重复显示
+		if txt := strings.TrimSpace(ev.LastReply); host.Reply != "" && strings.Contains(host.Reply, txt) {
+			continue
+		}
+		host.Notes = append(host.Notes, TurnNote{At: ev.Time, Text: ev.LastReply, To: to})
+	}
 }
 
 func sortItems(a []TurnItem) {

@@ -358,7 +358,8 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
   // 「子任务」只在有子任务活动时写；被让停下 / 被结束的记录（R-656）、会话结束（R-674）不是子任务做的
   const afterSub = x.after_tools.n > 0 || after.some((it) => it.kind !== 'stop_by' && it.kind !== 'ended')
   const running = last && !x.end && busy
-  const empty = !x.source && !inbox.length && !items.length && !after.length && !x.tools.n && !x.after_tools.n && !x.reply
+  const notes = x.notes ?? []
+  const empty = !x.source && !inbox.length && !items.length && !after.length && !x.tools.n && !x.after_tools.n && !x.reply && !notes.length
   // 自动唤醒（R-287）：只有待命期间纸鸢送达的写「纸鸢送达」；后台任务通知、子任务回报等显示得轻
   const wk = wakeKind(x)
   const quiet = wk !== '' && wk !== 'kite' && !inbox.length
@@ -376,6 +377,17 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
           <You text={m.text ?? ''} web at={m.delivered_at ?? m.at}>
             <DeliveryLine d={m.delivery} busy={busy} />
           </You>
+        </Dim>
+      ))}
+      {/* 一轮进行中对网页消息的当场回答（托管 agy 会话，R-678）：紧跟在这句话后面，之后的工具照常往下排 */}
+      {notes.map((n, i) => (
+        <Dim key={`n${i}`} id={n.to || replyKey(x)} hit={hit} className="mt-1.5 mb-1">
+          <div className="mb-1 flex items-center gap-1.5 text-[12px] text-fg-3">
+            <span className="font-medium text-fg-2">{name}</span>
+            <span>·</span>
+            <At at={n.at} />
+          </div>
+          <Reply text={n.text} note={false} />
         </Dim>
       ))}
       {(other.length > 0 || items.length > 0 || x.tools.n > 0 || (x.source === 'wake' && !web.length)) && (

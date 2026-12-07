@@ -56,6 +56,9 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 	if ev.PermMode != "" {
 		x.PermMode = ev.PermMode
 	}
+	if ev.Name == protocol.EventMidReply {
+		return x // 中途回答（R-678）只进时间线，不改状态与活跃时间
+	}
 	if ev.Name == protocol.EventTasks {
 		// 后台 shell 全集（daemon 扫进程表得到，R-162）：只换掉 shell 类，不改状态与活跃时间
 		if x.State != store.StateEnded {

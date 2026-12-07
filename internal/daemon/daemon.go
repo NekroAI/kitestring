@@ -110,6 +110,7 @@ type Daemon struct {
 	agyPendingSubs map[string][]*agySubInfo
 	agyDeferred    map[string]*agyDeferredSession
 	agyMCP         map[string][]*agyPendingMCP
+	agyMidAsks     map[string][]agyMidAsk // 托管 agy 会话一轮进行中收到、还没找到回答的网页消息（R-678）
 	fetchAgyQuota  func(ctx context.Context) (*protocol.AgyQuota, error)                // 测试注入：读取 Antigravity 额度（R-626）
 	probeToolsFn   func(ctx context.Context) ([]protocol.DeviceToolInfo, *protocol.AgyQuota) // 测试注入：工具探测（R-627）
 	startSessionFn func(ctx context.Context, q protocol.StartSessionReq) protocol.StartSessionResult // 测试注入：跨设备开会话（R-627）
@@ -859,6 +860,12 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 					})
 				}
 			}
+		}
+		if agySub == nil {
+			// 一轮进行中送进去的网页消息：agy 当场回答后，把这段回答单独上报，时间线上才看得到（R-678）
+			d.mu.Lock()
+			extraEvents = append(extraEvents, d.takeAgyMidRepliesLocked(key, sid, str(p, "transcript_path"), time.Now())...)
+			d.mu.Unlock()
 		}
 	}
 	if ev.Instance != "" {

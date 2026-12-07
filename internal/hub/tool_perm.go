@@ -287,15 +287,17 @@ func (h *Hub) registerManagedSessionWeb(api huma.API) {
 }
 
 // forwardPromptToManagedSession 在用户向纸鸢开启的会话发送消息时，同步通过 WS 下发给设备后台服务直接驱动下一轮（R-639）。
-func (h *Hub) forwardPromptToManagedSession(x store.Session, d store.Decision, text string, files []store.FileRef) {
+// 返回是否由设备直接送进托管 agy 会话：空闲时开始新的一轮，本轮进行中时 agy 把它并进这一轮、做完当前这一步就处理（R-678）。
+// 托管 Codex 会话设备不处理，消息照常排队。
+func (h *Hub) forwardPromptToManagedSession(x store.Session, d store.Decision, text string, files []store.FileRef) bool {
 	if !x.AutoStarted || x.DeviceID == "" {
-		return
+		return false
 	}
 	h.mu.Lock()
 	c := h.conns[x.DeviceID]
 	h.mu.Unlock()
 	if c == nil {
-		return
+		return false
 	}
 	pFiles := make([]protocol.File, 0, len(files))
 	for _, f := range files {
@@ -311,4 +313,5 @@ func (h *Hub) forwardPromptToManagedSession(x store.Session, d store.Decision, t
 			Files:      pFiles,
 		},
 	})
+	return x.Tool == protocol.ToolAgy
 }

@@ -94,7 +94,7 @@ func (h *Hub) noteAgyApprovalEvent(next store.Session, ev protocol.Event) {
 		return
 	}
 	switch ev.Name {
-	case "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", protocol.EventTasks:
+	case "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", protocol.EventTasks, protocol.EventMidReply:
 		return
 	}
 

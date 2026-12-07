@@ -161,6 +161,13 @@ const (
 	EventWaitEnd = "KsWaitEnd"
 )
 
+// EventMidReply：托管 agy 会话一轮进行中收到网页消息后，当场对这句话的回答（R-678）。
+// daemon 从 agy 记录里取，时间是那一步的时间；Prompt 是那句网页消息，LastReply 是回答。不改会话状态。
+const EventMidReply = "KsMidReply"
+
+// MidReplyMax 是中途回答上送的字数上限（R-678）。
+const MidReplyMax = 4000
+
 // Decision 是下行到 daemon、等待注入的已决策项。
 type Decision struct {
 	ID         string    `json:"id"`

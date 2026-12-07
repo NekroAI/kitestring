@@ -30,6 +30,10 @@ func TestHelperDaemonACP(t *testing.T) {
 	}
 	logFile := os.Getenv("KS_TEST_DAEMON_ACP_LOG")
 	blockFirst := os.Getenv("KS_TEST_DAEMON_ACP_BLOCK") == "1"
+	// supersede：同真实 agy（R-678 实测）——一轮进行中又来 session/prompt 时，前一个立即以 end_turn 返回，新的接着跑
+	supersede := os.Getenv("KS_TEST_DAEMON_ACP_SUPERSEDE") == "1"
+	var supMu sync.Mutex
+	var supStop chan struct{}
 	askEdit := os.Getenv("KS_TEST_DAEMON_ACP_ASK_EDIT") == "1"
 	askAlways := os.Getenv("KS_TEST_DAEMON_ACP_ASK_ALWAYS") == "1"
 	permOptions := []map[string]any{
@@ -156,6 +160,24 @@ func TestHelperDaemonACP(t *testing.T) {
 							})
 							<-permReplyCh
 							send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
+							return
+						}
+						if supersede {
+							stop := make(chan struct{})
+							supMu.Lock()
+							if supStop != nil {
+								close(supStop)
+							}
+							supStop = stop
+							supMu.Unlock()
+							select {
+							case <-stop:
+								send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
+							case <-cancelCh:
+								send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "cancelled"}})
+							case <-time.After(15 * time.Second):
+								send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
+							}
 							return
 						}
 						if blockFirst {
@@ -592,4 +614,64 @@ func TestManagedAgy_EndSessionNoNewTurn(t *testing.T) {
 	})
 	d2.recoverManagedSessions(context.Background())
 	_ = d2.q.close()
+}
+
+// R-678：一轮进行中网页再发消息，agy 把它并进这一轮、先发的 prompt 随即返回；daemon 仍应记为在跑，
+// 停止本轮后才记空闲。
+func TestManagedAgy_MidTurnPromptKeepsRunning(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	logf := filepath.Join(ws, "acp.log")
+	d := makeTestDaemon(t, home)
+	d.SetACPStarter(testDaemonACPStarter(t, "KS_TEST_DAEMON_ACP_SID=conv-mid", "KS_TEST_DAEMON_ACP_SUPERSEDE=1", "KS_TEST_DAEMON_ACP_LOG="+logf))
+	defer func() {
+		d.shutdownManagedSessions()
+		_ = d.q.close()
+	}()
+	res := d.handleStartSession(protocol.StartSessionReq{ReqID: "r1", Tool: protocol.ToolAgy, Role: "dev", Cwd: ws, Mode: "auto", Prompt: "build feature X"})
+	if !res.OK {
+		t.Fatalf("start failed: %+v", res)
+	}
+	key := res.SessionKey
+	state := func() string {
+		r, _ := d.q.managedGet(key)
+		return r.State
+	}
+	inTurn := func() bool {
+		d.mu.Lock()
+		mp := d.managed[key]
+		d.mu.Unlock()
+		mp.mu.Lock()
+		defer mp.mu.Unlock()
+		return mp.inTurn
+	}
+	waitUntil := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				b, _ := os.ReadFile(logf)
+				t.Fatalf("等不到%s（state=%s inTurn=%v）log:\n%s", what, state(), inTurn(), b)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitUntil("首轮开始", func() bool { return state() == "running" && inTurn() })
+
+	d.handlePromptSession(protocol.PromptSessionReq{SessionKey: key, DecisionID: "dec-mid", Text: "你还在工作吗"})
+	waitUntil("插话送进 agy", func() bool {
+		b, _ := os.ReadFile(logf)
+		return strings.Contains(string(b), "prompt:你还在工作吗")
+	})
+	if !d.q.wasDelivered("dec-mid", key) {
+		t.Fatal("插话发出后应记为已送达")
+	}
+	// 先发的 prompt 已返回，但会话还在跑
+	time.Sleep(300 * time.Millisecond)
+	if state() != "running" || !inTurn() {
+		t.Fatalf("插话后会话仍在跑，不应记为空闲：state=%s inTurn=%v", state(), inTurn())
+	}
+
+	d.handleCancelTurn(protocol.CancelTurnReq{SessionKey: key})
+	waitUntil("停止本轮后记为空闲", func() bool { return state() == "idle" && !inTurn() })
 }

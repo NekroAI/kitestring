@@ -37,6 +37,9 @@ type managedProc struct {
 	acp         *relay.ACPClient
 	inTurn      bool
 	turnDone    chan struct{}
+	// prompts：还没返回的 session/prompt 个数。一轮进行中网页再发消息时，agy 把新消息并进这一轮，
+	// 先发的那个 prompt 随即返回、会话仍在跑；最后一个返回才算这一轮结束（R-678）
+	prompts int
 	wasParked   bool
 	tailCancel  context.CancelFunc
 	codexPID    int
@@ -248,9 +251,12 @@ func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []rela
 		mp.mu.Unlock()
 		return
 	}
-	done := make(chan struct{})
+	if mp.turnDone == nil {
+		mp.turnDone = make(chan struct{})
+	}
+	done := mp.turnDone
+	mp.prompts++
 	mp.inTurn = true
-	mp.turnDone = done
 	mp.mu.Unlock()
 
 	d.q.managedUpdateState(key, "running", false, false)
@@ -258,15 +264,24 @@ func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []rela
 	res, err := acp.Prompt(context.Background(), prompt, images)
 
 	mp.mu.Lock()
-	mp.inTurn = false
-	if mp.turnDone == done {
-		close(done)
-		mp.turnDone = nil
+	mp.prompts--
+	last := mp.prompts <= 0
+	if last {
+		mp.prompts = 0
+		mp.inTurn = false
+		if mp.turnDone == done {
+			close(done)
+			mp.turnDone = nil
+		}
 	}
 	mp.mu.Unlock()
 
 	if d.isShuttingDown() {
 		// 正在优雅重启：由 shutdownManagedSessions 负责落盘 interrupted_by_restart 或 parked
+		return
+	}
+	if !last {
+		// 这个 prompt 被后发的消息并进了同一轮（R-678）：会话还在跑，不记空闲、不补结束
 		return
 	}
 
@@ -511,9 +526,14 @@ func (d *Daemon) handlePromptSession(req protocol.PromptSessionReq) {
 	mp.mu.Lock()
 	acp := mp.acp
 	tool := mp.tool
+	busy := mp.inTurn
 	mp.mu.Unlock()
 	if tool != protocol.ToolAgy || acp == nil || !acp.Alive() {
 		return
+	}
+	if busy {
+		// 本轮进行中：agy 把这句话并进正在跑的这一轮，当场回答；记下来，好把回答单独上报（R-678）
+		d.noteAgyMidAsk(req.SessionKey, req.Text, time.Now())
 	}
 
 	var imgs []relay.ACPImage

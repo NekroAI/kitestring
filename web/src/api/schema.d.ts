@@ -12035,6 +12035,8 @@ export interface components {
             inbox: components["schemas"]["TurnItem"][] | null;
             /** @description 这一轮里纸鸢的动作，时间正序 */
             items: components["schemas"]["TurnItem"][] | null;
+            /** @description 一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序 */
+            notes?: components["schemas"]["TurnNote"][] | null;
             /** @description 你在终端说的话（截断）；纸鸢送达的消息开启的一轮为空 */
             prompt?: string;
             prompt_id?: string;
@@ -12086,6 +12088,14 @@ export interface components {
             to?: string;
             via?: string;
             web?: boolean;
+        };
+        TurnNote: {
+            /** Format: date-time */
+            at: string;
+            /** @description 回答（Markdown） */
+            text: string;
+            /** @description 回答的是哪句网页消息（收到的消息 ID） */
+            to?: string;
         };
         TurnWait: {
             /** Format: date-time */

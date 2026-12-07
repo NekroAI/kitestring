@@ -8,5 +8,7 @@ export const isManagedSession = (s: StuckSessionLike) => !!s.auto_started && (s.
 
 // stuckIdleLine：会话详情顶部「长时间空闲」提醒条，按会话类型写能做的事。
 export function stuckIdleLine(s: StuckSessionLike, dur: string, at: string, t = zh): string {
-  return (isManagedSession(s) ? t.session.stuck.idleLineManaged : t.session.stuck.idleLine)(dur, at)
+  if (!isManagedSession(s)) return t.session.stuck.idleLine(dur, at)
+  // 托管 Codex（codex exec）未待命时消息送不进去，不写「发消息让会话继续」（R-678）
+  return (s.tool === 'codex' ? t.session.stuck.idleLineManagedCodex : t.session.stuck.idleLineManaged)(dur, at)
 }

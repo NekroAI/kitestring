@@ -25,9 +25,11 @@ export function sendHint(s: Session): string {
   if (offlineOf(s)) return isMemberRole(s.role) ? t.turns.phOffline : t.turns.phOfflinePlain
   const ds = displayState(s)
   if (ds === 'parked') return t.turns.phParked
+  // 纸鸢托管的 agy 会话：网页上发的消息由设备直接送进会话，空闲时开始新的一轮，本轮进行中并进这一轮、做完当前这一步就处理（R-665、R-678）
+  if (isManagedSession(s) && s.tool === 'agy') return t.turns.phParked
   if (ds === 'running' || ds === 'background' || ds === 'waiting_approval' || ds === 'waiting_answer') return t.turns.phBusy
-  // 纸鸢托管的会话（纸鸢开的 agy / Codex）没有终端：网页上发的消息直接转给会话继续（R-665）
-  if (isManagedSession(s)) return t.turns.phParked
+  // 纸鸢托管的 Codex 会话没有终端，未待命时消息送不进去（R-678）
+  if (isManagedSession(s)) return t.turns.phManagedCodexIdle
   return t.turns.phIdle
 }
 

@@ -21573,6 +21573,16 @@
               "null"
             ]
           },
+          "notes": {
+            "description": "一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序",
+            "items": {
+              "$ref": "#/components/schemas/TurnNote"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "prompt": {
             "description": "你在终端说的话（截断）；纸鸢送达的消息开启的一轮为空",
             "type": "string"
@@ -21745,6 +21755,28 @@
           "id",
           "kind",
           "at"
+        ],
+        "type": "object"
+      },
+      "TurnNote": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "text": {
+            "description": "回答（Markdown）",
+            "type": "string"
+          },
+          "to": {
+            "description": "回答的是哪句网页消息（收到的消息 ID）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
         ],
         "type": "object"
       },

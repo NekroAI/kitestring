@@ -86,6 +86,10 @@ func wakeAbilityAt(x store.Session, at time.Time) (now bool, why string) {
 	// 在线：一轮结束、没挂 ks wait
 	switch x.Tool {
 	case protocol.ToolCodex:
+		if isManagedSession(x) {
+			// 纸鸢托管的 Codex（codex exec）没有终端，这一轮结束又没待命时纸鸢送不进去（R-678）
+			return false, "未待命，纸鸢托管的 Codex 会话无法在后台接收"
+		}
 		if x.CodexWaitExpired(at) {
 			return false, fmt.Sprintf("终端前台待命已到期（%s）；Codex 无法在后台接收，等用户下次发消息", x.ParkedUntil.Local().Format("15:04"))
 		}
