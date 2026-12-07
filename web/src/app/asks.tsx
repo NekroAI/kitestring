@@ -4,7 +4,7 @@ import { useMorning, useRequirement } from '../api/queries'
 import { t } from '../i18n'
 import { cx, relTime, shortClock } from '../lib/util'
 import { sessionAsk, titleOf } from '../lib/waiting'
-import { displayState, RoleBadge, RoleTag } from '../ui/marks'
+import { displayState, presence, RoleBadge, RoleTag } from '../ui/marks'
 import { Tip } from '../ui/base'
 import { plainText } from '../ui/markdown'
 import type { useWorkbench } from './inbox'
@@ -57,7 +57,9 @@ export type Ask = {
   blockedWhy?: BlockedWhy // 受阻需求本身进来的原因（R-243）
   gc?: ShareComment // 访客留言（R-281）
   alert?: StallAlert // 推进受阻告警（R-642）
-  whoText?: string // 条目头上写谁（没有会话对象时用）：会话记下草稿时的身份和会话名快照（R-668）
+  whoText?: string // 条目头上写谁（没有会话对象时用）：会话记下草稿时的会话名（R-668）
+  whoRole?: string // 和 whoText 一起：记下时的身份，画成和会话一样的身份标签（R-668）
+  whoPresence?: string // 身份标签上的在线点：会话已结束或已不在列表里时为 ended
 }
 
 type WB = ReturnType<typeof useWorkbench>
@@ -122,10 +124,10 @@ export function buildAsks(wb: WB): Ask[] {
     const live = byKey.get(n.session)
     const s = live && (live.role || '') === (n.role || '') ? live : undefined
     if (kind === 'released') {
-      released.push({ key: `f:${r.code}`, kind, title: r.title, at: r.release?.at || n.at, counted: false, code: r.code, s, req: r, projectId: r.project_id || live?.project_id || '', projectName: r.project_name || live?.project_name || '', whoText: noteWho(n.role, n.session_title) })
+      released.push({ key: `f:${r.code}`, kind, title: r.title, at: r.release?.at || n.at, counted: false, code: r.code, s, req: r, projectId: r.project_id || live?.project_id || '', projectName: r.project_name || live?.project_name || '', ...noteHead(n, live) })
       continue
     }
-    push({ key: `f:${r.code}`, kind, title: r.title, at: n.at, counted: true, code: r.code, s, req: r, projectId: r.project_id || live?.project_id || '', projectName: r.project_name || live?.project_name || '', whoText: noteWho(n.role, n.session_title) })
+    push({ key: `f:${r.code}`, kind, title: r.title, at: n.at, counted: true, code: r.code, s, req: r, projectId: r.project_id || live?.project_id || '', projectName: r.project_name || live?.project_name || '', ...noteHead(n, live) })
   }
   for (const x of att.blocked) {
     const r = full(x.r.code)
@@ -173,9 +175,9 @@ export function buildAsks(wb: WB): Ask[] {
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || a.at.localeCompare(b.at))
 }
 
-// noteWho：会话记下草稿时的身份和会话名快照，如「主助理 kitestring-claude」（R-668）。
-export function noteWho(role?: string, title?: string) {
-  return [role ? t.role[role] || role : '', title || ''].filter(Boolean).join(' ') || t.ask.noted.someone
+// noteHead：条目头上的身份标签和会话名（会话对象不能直接用时，R-668）。
+function noteHead(n: { role?: string; session_title?: string }, live?: Session): Partial<Ask> {
+  return { whoText: (live ? sessionTitle(live) : n.session_title) || t.ask.noted.someone, whoRole: n.role || undefined, whoPresence: live ? presence(live, true) || 'ended' : 'ended' }
 }
 
 // noteWhy：为什么记——会话写的 why，没写时取描述第一行（R-668）。
@@ -636,6 +638,7 @@ function AskCard({
       <span className="flex min-w-0 items-center gap-2 text-[11.5px] leading-5 text-fg-3">
         <b className={cx('shrink-0 font-semibold tracking-wider', kindTone[a.kind])}>{askKindLabel(a)}</b>
         {s && <RoleBadge s={s} />}
+        {!s && a.whoRole && <RoleTag role={a.whoRole} presence={a.whoPresence} />}
         <span className="min-w-0 truncate">{showProject && a.projectName && s ? `${a.projectName}${t.common.sep}${who}` : who}</span>
         {/* 有没发出的草稿（R-202） */}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">

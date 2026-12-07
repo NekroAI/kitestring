@@ -479,7 +479,7 @@ func (t *tools) register(s *mcp.Server) {
 			}
 			msg := "已记下 " + out.line()
 			if out.Status == "draft" {
-				msg += "（已进用户的待处理，用户放行后才排进待办）"
+				msg += "（已进用户的待处理，用户放行后改为待开始）"
 			}
 			for _, n := range out.Notices {
 				msg += "\n注意：" + n

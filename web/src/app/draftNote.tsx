@@ -5,8 +5,8 @@ import { t } from '../i18n'
 import { cx } from '../lib/util'
 import { draftNoticeKind } from '../lib/waiton'
 import { Button } from '../ui/base'
+import { presence, RoleTag } from '../ui/marks'
 import { useActions } from './actions'
-import { noteWho } from './asks'
 import { useSetStatus, useWithdrawRelease } from './requirements'
 import { sessionTitle } from './SessionCard'
 
@@ -27,7 +27,7 @@ export function NoteBar({ code }: { code: string }) {
   const n = r?.draft_notice
   if (!r || !kind || !n) return null
   const s = (sessions.data?.sessions ?? []).find((x) => x.key === n.session)
-  const who = noteWho(n.role, s ? sessionTitle(s) : n.session_title) // 身份写记下时的
+  const name = (s ? sessionTitle(s) : n.session_title) || t.ask.noted.someone // 身份写记下时的，画成身份标签
   const why = n.why?.trim() // 抽屉里只写会话写的原因；没写时不拿描述充数，描述就在下方
   const act = async (what: string, f: () => Promise<unknown>) => {
     setDoing(what)
@@ -36,7 +36,10 @@ export function NoteBar({ code }: { code: string }) {
   const released = kind === 'released'
   return (
     <div data-note-bar={kind} className={cx('mx-4 mb-1 shrink-0 space-y-1.5 rounded-lg border px-3 py-2 text-[13px] leading-relaxed text-fg-2 sm:mx-5', released ? 'border-line bg-sunken/70' : 'border-wait/25 bg-wait-soft')}>
-      <p className="font-medium text-fg">{t.ask.noted.by(who)}</p>
+      <p className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium text-fg">
+        {n.role && <RoleTag role={n.role} presence={s ? presence(s, true) || 'ended' : 'ended'} />}
+        <span>{t.ask.noted.by(name)}</span>
+      </p>
       {why && (
         <p>
           <span className="text-fg-3">{t.ask.noted.why}：</span>

@@ -31,6 +31,7 @@ import { isSecretReq, SecretRequestBody } from './secrets'
 import { DiscussRequestBody, isDiscussReq } from './discuss/ask'
 import { isScopeReq, ScopeRequestBody } from './discuss/scopeAsk'
 import { findPendingToolPerm } from '../lib/toolPerm'
+import { askQueue } from '../lib/askQueue'
 import { useAdvance, usePendingMap } from './verdict'
 import { GuestNoteBody } from './guestNote'
 import { NoteBar } from './draftNote'
@@ -110,7 +111,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
   const live = useMemo(() => new Set(asks.map((a) => a.key)), [asks])
   // 前后切换只在当前范围的「待处理」里走（R-510），和工作台左栏同一批；范围外的事项照样能打开，只是不排进队列
   const sc = useScope()
-  const queue = useMemo(() => asks.filter((a) => (a.kind === 'alert' && !a.projectId) || sc.inScope(a.projectId)), [asks, sc])
+  const queue = useMemo(() => askQueue(asks, sc.inScope), [asks, sc]) // 只告知的条目不排进队列（R-668）
   const [order, setOrder] = useState<string[]>([])
   const [dir, setDir] = useState<Dir>('next')
   const [finished, setFinished] = useState(false)

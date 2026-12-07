@@ -3196,8 +3196,8 @@ export const zh = {
     },
   },
   own: {
-    draftShort: '待确认',
-    draft: '草稿，确认（改为待开始）后才会排入会话的待办',
+    draftShort: '待放行',
+    draft: '草稿，放行后改为待开始，才会指派给会话',
     lockedShort: '未解锁',
     locked: (plan: string, n: number) => `计划 ${plan} 阶段 ${n} ${ACC.pass}后开始`,
     planNotStarted: (plan: string) => `属于计划 ${plan}，计划开始（或你批准）后按阶段推进`,
