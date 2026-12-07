@@ -67,6 +67,11 @@ type Daemon struct {
 	toolUses  map[string]toolUse  // tool_use_id → 发起调用的会话（用于 MCP 调用识别会话）
 	toolCond  *sync.Cond          // 工具调用登记、决策下发时广播（MCP 识别会话、ks wait 都在等它）
 	seeded    map[string][]string // 终端实例 → Hub 记着的会话键（重启后据此继续盯进程，R-204）
+	// lostPending：Hub 标为失联、等本机核对的会话（R-674）；核对前 checkInstances 不替它们补发结束，免得原因写成另一种
+	lostPending map[string]protocol.SessionInstance
+	// recovered：重启后接回托管会话做完时关闭（R-674）；失联核对等它，免得把正在接回的托管会话当成已不在
+	recovered     chan struct{}
+	recoveredOnce sync.Once
 	instances map[string]string   // 终端实例 → 会话键（ks wait 用来认出自己属于哪个会话）
 	// dshInst：DSH Host 实例 → 它承载的全部会话（R-251）。一个 Host 同时开多个会话共用同一个“进程号@启动时间”，
 	// instances 一对一只记得最后一个；Host 崩溃时要按这里把每个会话都结束。只有 DSH 用，Claude / Codex 不走这里。
@@ -152,7 +157,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}, managed: map[string]*managedProc{}, pendingPerms: map[string]*pendingPerm{}}
+	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, lostPending: map[string]protocol.SessionInstance{}, recovered: make(chan struct{}), latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}, managed: map[string]*managedProc{}, pendingPerms: map[string]*pendingPerm{}}
 	d.toolCond = sync.NewCond(&d.mu)
 	d.accel = newAccelState()
 	d.accel.onDown = func(base, reason string) {
@@ -234,7 +239,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.watchTasks(ctx)
 	go d.watchUsage(ctx)
 	go d.watchAssets(ctx)
-	go d.recoverManagedSessions(ctx)
+	go func() {
+		d.recoverManagedSessions(ctx)
+		d.markRecovered()
+	}()
 
 	backoff := time.Second
 	for ctx.Err() == nil {
@@ -399,6 +407,9 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 		d.mu.Unlock()
 	case protocol.MsgSessions:
 		d.seedInstances(e.Sessions)
+		if d.queueLostCheck(e.Sessions) {
+			go d.checkLostAfterRecover()
+		}
 	case protocol.MsgStopProc:
 		if e.StopProc != nil {
 			go d.handleStop(*e.StopProc)

@@ -17,7 +17,11 @@ func TestStatusLabelsFollowCopyRules(t *testing.T) {
 	}
 	var bad []string
 	bad = append(bad, r.CheckLabels("deliveryLabel", deliveryLabel, true, "delivery")...)
-	bad = append(bad, r.CheckLabels("availLabel", availLabel, true, "roster")...)
+	roster := map[string]string{"lost": lostLabel} // 失联单列（R-674）
+	for k, v := range availLabel {
+		roster[k] = v
+	}
+	bad = append(bad, r.CheckLabels("availLabel", roster, true, "roster")...)
 	bad = append(bad, r.CheckLabels("reqStatusZh", reqStatusZh, true, "req")...)
 	bad = append(bad, r.CheckLabels("hookEventStatusZh", hookEventStatusZh, true, "hookEvent")...)
 	bad = append(bad, r.CheckLabels("discussStatusZh", discussStatusZh, true, "discussion")...)

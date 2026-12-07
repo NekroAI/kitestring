@@ -835,7 +835,8 @@ func (s *Store) PromptsBetween(ctx context.Context, key string, from, to time.Ti
 
 // InstancesForDevice 列出设备上未结束会话记着的终端实例（R-204）。
 func (s *Store) InstancesForDevice(ctx context.Context, deviceID string) ([]protocol.SessionInstance, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, instance, prev_instance FROM sessions WHERE device_id = ? AND state <> ? AND (instance <> '' OR prev_instance <> '')`, deviceID, StateEnded)
+	// 失联的会话没有终端实例也下发（R-674）：托管会话由 daemon 按托管进程核对
+	rows, err := s.db.QueryContext(ctx, `SELECT key, instance, prev_instance, state = ? FROM sessions WHERE device_id = ? AND state <> ? AND (instance <> '' OR prev_instance <> '' OR state = ?)`, StateLost, deviceID, StateEnded, StateLost)
 	if err != nil {
 		return nil, err
 	}
@@ -843,7 +844,7 @@ func (s *Store) InstancesForDevice(ctx context.Context, deviceID string) ([]prot
 	var out []protocol.SessionInstance
 	for rows.Next() {
 		var x protocol.SessionInstance
-		if err := rows.Scan(&x.Key, &x.Instance, &x.PrevInstance); err != nil {
+		if err := rows.Scan(&x.Key, &x.Instance, &x.PrevInstance, &x.Lost); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -870,8 +871,33 @@ func (s *Store) MarkDeviceLost(ctx context.Context, deviceID string) ([]string, 
 	if len(keys) == 0 {
 		return nil, nil
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE sessions SET state = ?, state_detail = '', wait_kind = '' WHERE device_id = ? AND ended_at IS NULL`, StateLost, deviceID)
+	// 记下失联前的状态，设备重新连接后核对会话还在时恢复（R-674）；已失联的不覆盖
+	_, err = s.db.ExecContext(ctx, `UPDATE sessions SET
+		lost_state = CASE WHEN state <> ? THEN state ELSE lost_state END,
+		lost_detail = CASE WHEN state <> ? THEN state_detail ELSE lost_detail END,
+		lost_wait_kind = CASE WHEN state <> ? THEN wait_kind ELSE lost_wait_kind END,
+		state = ?, state_detail = '', wait_kind = '' WHERE device_id = ? AND ended_at IS NULL`, StateLost, StateLost, StateLost, StateLost, deviceID)
 	return keys, err
+}
+
+// RestoreLost 把设备上核对仍在的失联会话恢复成失联前的状态（没有记录的记为空闲），返回实际恢复的会话键（R-674）。
+// 只动仍是失联的：重连后已有新事件改过状态的不覆盖。
+func (s *Store) RestoreLost(ctx context.Context, deviceID string, keys []string) ([]string, error) {
+	var out []string
+	for _, k := range keys {
+		res, err := s.db.ExecContext(ctx, `UPDATE sessions SET
+			state = CASE WHEN lost_state NOT IN ('', ?, ?) THEN lost_state ELSE ? END,
+			state_detail = lost_detail, wait_kind = lost_wait_kind,
+			lost_state = '', lost_detail = '', lost_wait_kind = ''
+			WHERE key = ? AND device_id = ? AND state = ? AND ended_at IS NULL`, StateLost, StateEnded, StateIdle, k, deviceID, StateLost)
+		if err != nil {
+			return out, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			out = append(out, k)
+		}
+	}
+	return out, nil
 }
 
 // InsertEvent 幂等写入事件；已存在时返回 false。

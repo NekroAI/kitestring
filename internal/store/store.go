@@ -393,6 +393,10 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "stuck_at", "TEXT NOT NULL DEFAULT ''"},
 	{"projects", "stuck_idle_minutes", "INTEGER NOT NULL DEFAULT 0"},
 	{"stall_alerts", "session_key", "TEXT NOT NULL DEFAULT ''"},
+	// R-674：标为失联前的状态（state / state_detail / wait_kind），设备重新连接后核对会话还在时据此恢复
+	{"sessions", "lost_state", "TEXT NOT NULL DEFAULT ''"},
+	{"sessions", "lost_detail", "TEXT NOT NULL DEFAULT ''"},
+	{"sessions", "lost_wait_kind", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

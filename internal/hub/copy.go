@@ -25,6 +25,17 @@ var deliveryLabel = map[string]string{DeliveredSt: "已送达", PendingWakeSt: "
 // availLabel 是团队会话列表上的状态（5.2，statusSets.roster）。
 var availLabel = map[string]string{store.AvailStandby: "待命", store.AvailBusy: "运行中", store.AvailOnline: "空闲", store.AvailOffline: "已结束"}
 
+// lostLabel 是失联会话在团队会话列表上的状态（5.2）：和会话卡同一个词，不并进「已结束」（R-674）。
+const lostLabel = "失联"
+
+// rosterLabel 是会话 x 在团队会话列表上的状态标签：失联单列，其余按 status。
+func rosterLabel(x store.Session, status string) string {
+	if x.State == store.StateLost {
+		return lostLabel
+	}
+	return availLabel[status]
+}
+
 // reqStatusZh 是需求状态（5.3，statusSets.req）；纸鸢提醒、时间线、离开报告共用。
 var reqStatusZh = map[string]string{store.ReqDraft: "草稿", store.ReqReady: "待开始", store.ReqInProgress: "进行中", store.ReqBlocked: "受阻", store.ReqReview: "待验收", store.ReqDone: "已完成", store.ReqShelved: "已搁置"}
 

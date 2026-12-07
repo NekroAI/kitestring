@@ -278,6 +278,8 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		c.send(protocol.Envelope{Type: protocol.MsgAck, Ack: acks})
 	case protocol.MsgOrphans:
 		h.setOrphans(c.dev.ID, e.Orphans)
+	case protocol.MsgLostAlive:
+		h.restoreLost(ctx, c.dev, e.LostAlive)
 	case protocol.MsgUsage:
 		ctxOK := true
 		if len(e.Contexts) > 0 {
@@ -389,6 +391,26 @@ func (h *Hub) scheduleLostLocked(dev store.Device) {
 			h.sendNotify("", notify.Message{Event: notify.EventDeviceLost, Tag: pushTagDeviceLost(dev.ID), Title: pushDeviceLostTitle(dev.Name), Body: pushDeviceLostBody, Group: "kitestring"}, projPath("", ""))
 		}
 	})
+}
+
+// restoreLost：设备重新连接后核对仍在的失联会话，恢复成失联前的状态（R-674）。
+// 进程已不在的由 daemon 补发 SessionEnd（reason = lost_gone）走事件收掉；判断不了的 daemon 不回，保持失联。
+func (h *Hub) restoreLost(ctx context.Context, dev store.Device, keys []string) {
+	if len(keys) == 0 {
+		return
+	}
+	done, err := h.store.RestoreLost(ctx, dev.ID, keys)
+	if err != nil {
+		h.log.Warn("恢复失联会话失败", "device", dev.Name, "err", err)
+	}
+	if len(done) == 0 {
+		return
+	}
+	h.log.Info("设备重新连接，失联会话仍在，已恢复", "device", dev.Name, "sessions", done)
+	for _, k := range done {
+		h.sessionChanged(k)
+	}
+	h.broker.publish("sessions")
 }
 
 // fillAgyQuota 把各设备最近上报的 Antigravity 剩余额度填进设备列表（R-626）。

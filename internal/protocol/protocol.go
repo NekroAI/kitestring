@@ -239,7 +239,11 @@ const (
 	MsgPermReply       = "perm_reply"        // hub → daemon：用户批准/拒绝或超时/取消授权请求（R-639）
 	MsgPromptSession   = "prompt_session"    // hub → daemon：向纸鸢开启的会话发送后续消息/引导（R-639）
 	MsgCancelTurn      = "cancel_turn"       // hub → daemon：干净中止纸鸢开启会话的当前轮次（R-639）
+	MsgLostAlive       = "lost_alive"        // daemon → hub：Hub 标为失联的会话里，本机核对仍在的会话键（Sessions 里 Lost 的那些，R-674）
 )
+
+// EndLostGone 是设备重新连接后核对、失联会话的进程已不在时 daemon 补发的 SessionEnd.reason（R-674）。
+const EndLostGone = "lost_gone"
 
 // 单设备加速地址配置模式（R-554）。
 const (
@@ -304,6 +308,7 @@ type Envelope struct {
 	KeepOnline  map[string]time.Time `json:"keep_online,omitempty"`  // 会话键 → 锁定在线截止时间（R-421）
 	RelayExempt map[string]time.Time `json:"relay_exempt,omitempty"` // 会话键 → 长任务豁免截止时间（R-437）
 	Sessions    []SessionInstance    `json:"sessions,omitempty"`
+	LostAlive   []string             `json:"lost_alive,omitempty"` // MsgLostAlive：本机核对仍在的失联会话键（R-674）
 	// RolePrompts：身份 → 用户改写后的提示词正文（只含改写过的；没有的身份用内置默认模板，R-98）。
 	RolePrompts     map[string]string   `json:"role_prompts,omitempty"`
 	Orphans         []OrphanProc        `json:"orphans,omitempty"`
@@ -545,6 +550,9 @@ type SessionInstance struct {
 	Key          string `json:"key"`
 	Instance     string `json:"instance,omitempty"`
 	PrevInstance string `json:"prev_instance,omitempty"`
+	// Lost：Hub 上这个会话标为失联（设备断开超时）。daemon 据此核对：还在的回 MsgLostAlive，
+	// 进程已不在的补发 SessionEnd（reason = lost_gone），判断不了的不回（R-674）。
+	Lost bool `json:"lost,omitempty"`
 }
 
 // Daemon 能力标识（随 MsgHello 上报，供 Hub 判断旧版 daemon 兼容性，R-470 / R-554 / R-592）。

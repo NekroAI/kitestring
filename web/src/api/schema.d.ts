@@ -6743,7 +6743,7 @@ export interface components {
             /** @description 身份中文名；无身份写「无身份」 */
             role_name: string;
             /**
-             * @description standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束（含失联）
+             * @description standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束或失联（status_label 分别写「已结束」「失联」）
              * @enum {string}
              */
             status: "standby" | "busy" | "online" | "offline";
@@ -10358,7 +10358,7 @@ export interface components {
             /** @description 身份中文名；无身份写「无身份」 */
             role_name: string;
             /**
-             * @description standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束（含失联）
+             * @description standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束或失联（status_label 分别写「已结束」「失联」）
              * @enum {string}
              */
             status: "standby" | "busy" | "online" | "offline";

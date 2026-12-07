@@ -3706,6 +3706,9 @@ export const zh = {
     // 会话时间线：谁让会话停下 / 结束了会话（R-656）
     stopBy: (who: string, via: string) => (via === 'end' ? `${who}结束了会话` : `${who}发出了停下提醒`),
     stopReason: (r: string) => `理由：${r}`,
+    // 会话时间线：失联的会话在设备重新连接后核对已不在，自动记为已结束（R-674）
+    ended: '会话已结束',
+    endReason: { lost_gone: '设备重新连接后核对，会话已不在运行' } as Record<string, string>,
     ask: '提问',
     plan: '等待确认计划',
     // 收到的消息

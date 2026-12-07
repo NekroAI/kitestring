@@ -376,6 +376,9 @@ func (d *Daemon) checkInstances(alive func(string) bool) {
 	}
 	d.mu.Unlock()
 	for inst, set := range keys {
+		if d.lostPendingAny(set) {
+			continue // 失联核对还没做（R-674），由 checkLost 处理
+		}
 		if alive(inst) {
 			continue
 		}

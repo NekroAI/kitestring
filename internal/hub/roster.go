@@ -122,7 +122,7 @@ type RosterEntry struct {
 	ActiveSubagents int                    `json:"active_subagents" doc:"运行中的子任务数"`
 	WaitingMessages int                    `json:"waiting_messages" doc:"待送达的团队消息数（不含只告知）"`
 	KeepOnlineUntil   *time.Time             `json:"keep_online_until,omitempty" doc:"锁定在线截止时间（未到期时非空，R-421）"`
-	Status          string                 `json:"status" enum:"standby,busy,online,offline" doc:"standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束（含失联）"`
+	Status          string                 `json:"status" enum:"standby,busy,online,offline" doc:"standby 待命；busy 运行中；online 空闲（没挂 ks wait）；offline 已结束或失联（status_label 分别写「已结束」「失联」）"`
 	StatusLabel     string                 `json:"status_label"`
 	WakeNow         bool                   `json:"wake_now" doc:"现在发消息能否立即送达"`
 	WakeWhy         string                 `json:"wake_why" doc:"能 / 不能立即送达的原因"`
@@ -324,7 +324,7 @@ func (h *Hub) toRosterEntry(x store.Session, me string, at time.Time, waiting in
 	if e.Title == "" {
 		e.Title = x.LastPrompt
 	}
-	e.StatusLabel = availLabel[e.Status]
+	e.StatusLabel = rosterLabel(x, e.Status)
 	e.WakeNow, e.WakeWhy = wakeAbilityAt(x, at)
 	for _, r := range x.Requirements {
 		if r.Status == store.ReqReady || r.Status == store.ReqInProgress || r.Status == store.ReqBlocked {
@@ -421,13 +421,16 @@ func rosterText(out *rosterOut, role string, withEnded bool) string {
 	}
 	counts := map[string]int{}
 	for _, e := range b.Sessions {
-		counts[e.Status]++
+		counts[e.StatusLabel]++ // 按标签数：失联单列（R-674）
 	}
 	var parts []string
 	for _, st := range []string{store.AvailStandby, store.AvailBusy, store.AvailOnline, store.AvailOffline} {
-		if counts[st] > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", availLabel[st], counts[st]))
+		if l := availLabel[st]; counts[l] > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", l, counts[l]))
 		}
+	}
+	if counts[lostLabel] > 0 {
+		parts = append(parts, fmt.Sprintf("%s %d", lostLabel, counts[lostLabel]))
 	}
 	fmt.Fprintf(&sb, "%s：%d 个%s（%s）\n", scope, len(b.Sessions), kind, strings.Join(parts, " · "))
 	for _, e := range b.Sessions {
