@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,7 +23,20 @@ const (
 	probeRPCWait           = 35 * time.Second
 	concurrencyApproveMins = 30
 	agyQuotaMinFraction    = 0.10
+	maxReclaimableList     = 5
 )
+
+// ReclaimableSession 是触碰单设备并发上限时附带的可回收托管会话条目（R-687）。
+type ReclaimableSession struct {
+	SessionKey    string `json:"session_key"`
+	Name          string `json:"name"`
+	ProjectID     string `json:"project_id,omitempty"`
+	ProjectName   string `json:"project_name,omitempty"`
+	Role          string `json:"role,omitempty"`
+	Reason        string `json:"reason"`
+	ContextTokens int    `json:"context_tokens,omitempty"`
+	StopCmd       string `json:"stop_cmd,omitempty"`
+}
 
 // startSessionIn 是 Hub 内部统一开新会话参数（网页、CLI、主调度直开与审批通过均复用）。
 type startSessionIn struct {
@@ -52,9 +66,10 @@ type StartSessionResp struct {
 	DeviceName      string `json:"device_name,omitempty"`
 	ActualCwd       string `json:"actual_cwd,omitempty"`
 	WorktreeCreated bool   `json:"worktree_created,omitempty"`
-	Online          bool   `json:"online,omitempty" doc:"当 wait=true 且会话在超时前已上线时为 true"`
-	DecisionCode    string `json:"decision_code,omitempty" doc:"超出并发上限时生成的限时审批编号 D-x"`
-	Message         string `json:"message,omitempty"`
+	Online          bool                 `json:"online,omitempty" doc:"当 wait=true 且会话在超时前已上线时为 true"`
+	DecisionCode    string               `json:"decision_code,omitempty" doc:"超出并发上限时生成的限时审批编号 D-x"`
+	Message         string               `json:"message,omitempty"`
+	Reclaimable     []ReclaimableSession `json:"reclaimable,omitempty" doc:"触碰单设备同时运行上限时附带的可回收托管会话清单（最多 5 条，R-687）"`
 }
 
 func (h *Hub) startDone(res protocol.StartSessionResult) {
@@ -466,9 +481,14 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 	activeTotal := activeDB + h.inflightStarts[dev.ID]
 	if !in.BypassConcurrency && activeTotal >= limit {
 		h.mu.Unlock()
-		d, derr := h.createConcurrencyApproval(ctx, proj, dev, in, tool, role, cwd, activeTotal, limit)
+		reclaimable := h.reclaimableSessionsForDevice(ctx, dev.ID, proj.ID, in.CallerSessionKey, time.Now())
+		d, derr := h.createConcurrencyApproval(ctx, proj, dev, in, tool, role, cwd, activeTotal, limit, reclaimable)
 		if derr != nil {
 			return StartSessionResp{}, apiErr(derr)
+		}
+		msg := fmt.Sprintf("设备「%s」当前已有 %d / %d 个纸鸢开启的活跃会话，已提交限时审批 %s（30 分钟未审批视为拒绝）。", dev.Name, activeTotal, limit, d.Code)
+		if hint := formatReclaimableAgentHint(reclaimable, proj.ID); hint != "" {
+			msg += "\n" + hint
 		}
 		return StartSessionResp{
 			Status:       "pending_approval",
@@ -476,7 +496,8 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 			DeviceID:     dev.ID,
 			DeviceName:   dev.Name,
 			DecisionCode: d.Code,
-			Message:      fmt.Sprintf("设备「%s」当前已有 %d / %d 个纸鸢开启的活跃会话，已提交限时审批 %s（30 分钟未审批视为拒绝）。", dev.Name, activeTotal, limit, d.Code),
+			Message:      msg,
+			Reclaimable:  reclaimable,
 		}, nil
 	}
 	c := h.conns[dev.ID]
@@ -608,7 +629,159 @@ func (h *Hub) waitForSessionOnline(ctx context.Context, key, wantRole string, ti
 	}
 }
 
-func (h *Hub) createConcurrencyApproval(ctx context.Context, proj store.Project, dev store.Device, in startSessionIn, tool, role, cwd string, active, limit int) (store.Decision, error) {
+// reclaimableSessionsForDevice 按优先级查询指定设备上可回收的活跃托管会话（同项目优先，最多 5 条，R-687）：
+// 1. 已下线 / 已交接 / 已停下 / 已释放身份（无在手需求）
+// 2. 高上下文（≥ advise）且待命 / 空闲（无在手需求）
+// 3. 待命超时（无在手需求）
+// 4. 其他待命 / 空闲且无在手需求
+func (h *Hub) reclaimableSessionsForDevice(ctx context.Context, deviceID, projectID, callerKey string, now time.Time) []ReclaimableSession {
+	sessions, err := h.store.ActiveAutoSessionsOnDevice(ctx, deviceID)
+	if err != nil || len(sessions) == 0 {
+		return nil
+	}
+	settings, _ := h.Settings(ctx)
+	type cand struct {
+		item        ReclaimableSession
+		sameProject bool
+		tier        int
+		lastActive  time.Time
+	}
+	var cands []cand
+	for _, x := range sessions {
+		if !isManagedSession(x) || x.Key == callerKey || x.KeepOnlineActive(now) {
+			continue
+		}
+		avail := x.AvailabilityAt(now)
+		if avail == store.AvailBusy || len(liveAgents(x)) > 0 {
+			continue
+		}
+		busyWork := hasWork(x)
+		advise := settings.contextRelayFor(x.Tool).Advise
+		var tier int
+		var reason string
+		switch {
+		case x.OfflineAt != nil:
+			tier = 1
+			reason = "已下线"
+		case x.RetiredAt != nil:
+			tier = 1
+			reason = "已交接"
+		case x.StoppedAt != nil:
+			tier = 1
+			reason = "已停下"
+		case x.Role == "" && !busyWork:
+			tier = 1
+			reason = "已释放身份，空闲"
+		case !busyWork && advise > 0 && x.ContextTokens >= advise:
+			tier = 2
+			st := "空闲"
+			if avail == store.AvailStandby {
+				st = "待命"
+			}
+			reason = fmt.Sprintf("高上下文（%s / %s），%s", formatTokenCount(x.ContextTokens), formatTokenCount(advise), st)
+		case !busyWork && x.IdleAt != nil:
+			tier = 3
+			reason = "待命超时"
+		case !busyWork:
+			tier = 4
+			if avail == store.AvailStandby {
+				reason = "待命，无进行中需求"
+			} else {
+				reason = "空闲，无进行中需求"
+			}
+		default:
+			continue
+		}
+		sameProj := projectID == "" || x.ProjectID == projectID
+		stopCmd := ""
+		if sameProj {
+			stopCmd = "ks session stop " + x.Key
+		}
+		cands = append(cands, cand{
+			item: ReclaimableSession{
+				SessionKey:    x.Key,
+				Name:          brief(x.DisplayName(), 30),
+				ProjectID:     x.ProjectID,
+				ProjectName:   x.ProjectName,
+				Role:          x.Role,
+				Reason:        reason,
+				ContextTokens: x.ContextTokens,
+				StopCmd:       stopCmd,
+			},
+			sameProject: sameProj,
+			tier:        tier,
+			lastActive:  x.LastActiveAt,
+		})
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		if a.sameProject != b.sameProject {
+			return a.sameProject
+		}
+		if a.tier != b.tier {
+			return a.tier < b.tier
+		}
+		if a.item.ContextTokens != b.item.ContextTokens {
+			return a.item.ContextTokens > b.item.ContextTokens
+		}
+		return a.lastActive.Before(b.lastActive)
+	})
+	if len(cands) > maxReclaimableList {
+		cands = cands[:maxReclaimableList]
+	}
+	out := make([]ReclaimableSession, len(cands))
+	for i, c := range cands {
+		out[i] = c.item
+	}
+	return out
+}
+
+func formatReclaimableAgentHint(list []ReclaimableSession, projectID string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("当前设备上可回收的托管会话（可先释放名额再重开，不自动强杀）：")
+	for _, item := range list {
+		fmt.Fprintf(&b, "\n- 「%s」（%s）｜%s", item.Name, item.SessionKey, item.Reason)
+		if item.ContextTokens > 0 && !strings.Contains(item.Reason, "高上下文") {
+			fmt.Fprintf(&b, "｜上下文 %s", formatTokenCount(item.ContextTokens))
+		}
+		if item.StopCmd != "" {
+			fmt.Fprintf(&b, "｜停机命令：%s", item.StopCmd)
+		} else if projectID != "" && item.ProjectID != projectID {
+			proj := item.ProjectName
+			if proj == "" {
+				proj = "其他项目"
+			}
+			fmt.Fprintf(&b, "｜属项目「%s」，需在工作台或该项目主调度结束", proj)
+		}
+	}
+	return b.String()
+}
+
+func formatReclaimableApprovalMD(list []ReclaimableSession) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n**当前可回收的空闲会话**：")
+	for _, item := range list {
+		fmt.Fprintf(&b, "\n- 「%s」（`%s`）：%s", item.Name, item.SessionKey, item.Reason)
+		if item.ContextTokens > 0 && !strings.Contains(item.Reason, "高上下文") {
+			fmt.Fprintf(&b, "，上下文 %s", formatTokenCount(item.ContextTokens))
+		}
+		if item.ProjectName != "" {
+			fmt.Fprintf(&b, "，项目「%s」", item.ProjectName)
+		}
+	}
+	return b.String()
+}
+
+func (h *Hub) createConcurrencyApproval(ctx context.Context, proj store.Project, dev store.Device, in startSessionIn, tool, role, cwd string, active, limit int, reclaimable []ReclaimableSession) (store.Decision, error) {
 	exp := time.Now().Add(time.Duration(concurrencyApproveMins) * requestUnit)
 	meta := &store.StartSessionMeta{
 		Role:        role,
@@ -634,6 +807,9 @@ func (h *Hub) createConcurrencyApproval(ctx context.Context, proj store.Project,
 	fmt.Fprintf(&b, "\n\n**工具**：%s\n\n**目录**：`%s`", toolDisplayName(tool), cwd)
 	if t := strings.TrimSpace(in.Task); t != "" {
 		fmt.Fprintf(&b, "\n\n**初始任务**：%s", t)
+	}
+	if md := formatReclaimableApprovalMD(reclaimable); md != "" {
+		b.WriteString(md)
 	}
 	fmt.Fprintf(&b, "\n\n批准后将突破本次上限立即开启；%d 分钟内未审批按规则视为拒绝。", concurrencyApproveMins)
 

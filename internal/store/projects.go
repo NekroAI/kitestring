@@ -76,6 +76,8 @@ type Project struct {
 	WorkingStyleRef string     `json:"working_style_ref,omitempty" doc:"项目工作方式最近一次修改依据的决策 D-x（用户批准会话的申请后由纸鸢写入，R-493）；空表示用户在项目设置中修改"`
 	// DevIdleEnabled：是否启用开发会话待命超时提醒（R-475 / D-6559）；默认开启，关闭时不标「待命超时」也不发提醒，保留 DevIdleMinutes 不丢失
 	DevIdleEnabled bool `json:"dev_idle_enabled"`
+	// DevIdleAutoStop：待命超时后是否自动静默结束纸鸢开启的开发会话（R-687）；默认开启，仅作用于纸鸢开启的会话，不影响终端手动开启的会话
+	DevIdleAutoStop bool `json:"dev_idle_auto_stop"`
 	// DevIdleMinutes：开发会话待命超过多少分钟、且没有排给它的需求，就算「待命超时」（R-229）：提示收尾、不再送订阅事件；0 按默认 30 分钟
 	DevIdleMinutes int `json:"dev_idle_minutes"`
 	// StallMinutes：进行中的需求多久没动静、又没有会话在跑，就进「待处理」（R-243）；0 按默认 120 分钟
@@ -303,7 +305,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.name, p.remote, COALESCE(p.workspace_id, ''), p.doc_root,
 		       p.auto_dispatch, p.hidden, p.pinned, p.pinned_at, p.color, p.agent_release, p.commit_on_accept,
-		       p.model_policy, p.working_style, p.working_style_at, p.working_style_ref, p.dev_idle_enabled, p.dev_idle_minutes, p.stall_minutes, p.stuck_idle_minutes,
+		       p.model_policy, p.working_style, p.working_style_at, p.working_style_ref, p.dev_idle_enabled, p.dev_idle_auto_stop, p.dev_idle_minutes, p.stall_minutes, p.stuck_idle_minutes,
 		       p.start_nudge_minutes, p.idle_offline_enabled, p.idle_offline_minutes, p.wait_max_minutes,
 		       p.disable_auto_start, p.allow_direct_start,
 		       p.created_at, p.need_devs, p.need_reason, p.need_at,
@@ -331,7 +333,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var created, needAt, briefAt, briefLook, lastMsg, lastSess, wsAt, pinnedAt string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StuckIdleMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &p.DisableAutoStart, &p.AllowDirectStart, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleAutoStop, &p.DevIdleMinutes, &p.StallMinutes, &p.StuckIdleMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &p.DisableAutoStart, &p.AllowDirectStart, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook, &lastMsg, &lastSess); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = parseTS(created)
@@ -405,8 +407,8 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {
 	var p Project
 	var created, needAt, briefAt, briefLook, wsAt, pinnedAt string
-	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, pinned, pinned_at, color, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_minutes, stall_minutes, stuck_idle_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, disable_auto_start, allow_direct_start, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleMinutes, &p.StallMinutes, &p.StuckIdleMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &p.DisableAutoStart, &p.AllowDirectStart, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
+	err := s.db.QueryRowContext(ctx, `SELECT id, name, remote, COALESCE(workspace_id, ''), doc_root, auto_dispatch, hidden, pinned, pinned_at, color, agent_release, commit_on_accept, model_policy, working_style, working_style_at, working_style_ref, dev_idle_enabled, dev_idle_auto_stop, dev_idle_minutes, stall_minutes, stuck_idle_minutes, start_nudge_minutes, idle_offline_enabled, idle_offline_minutes, wait_max_minutes, disable_auto_start, allow_direct_start, created_at, need_devs, need_reason, need_at, brief, brief_by, brief_at, brief_headline, brief_look FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Remote, &p.WorkspaceID, &p.DocRoot, &p.AutoDispatch, &p.Hidden, &p.Pinned, &pinnedAt, &p.Color, &p.AgentRelease, &p.CommitOnAccept, &p.ModelPolicy, &p.WorkingStyle, &wsAt, &p.WorkingStyleRef, &p.DevIdleEnabled, &p.DevIdleAutoStop, &p.DevIdleMinutes, &p.StallMinutes, &p.StuckIdleMinutes, &p.StartNudgeMinutes, &p.IdleOfflineEnabled, &p.IdleOfflineMinutes, &p.WaitMaxMinutes, &p.DisableAutoStart, &p.AllowDirectStart, &created, &p.NeedDevs, &p.NeedReason, &needAt, &p.Brief, &p.BriefBy, &briefAt, &p.BriefHeadline, &briefLook)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -482,7 +484,7 @@ func (s *Store) UpdateProject(ctx context.Context, p Project) error {
 	if p.Pinned {
 		pinnedAt = ts(time.Now())
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, pinned = ?, pinned_at = CASE WHEN ? = 1 AND pinned = 0 THEN ? WHEN ? = 0 THEN '' ELSE pinned_at END, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style_at = CASE WHEN working_style <> ? THEN ? ELSE working_style_at END, working_style_ref = CASE WHEN working_style <> ? THEN '' ELSE working_style_ref END, working_style = ?, dev_idle_enabled = ?, dev_idle_minutes = ?, stall_minutes = ?, stuck_idle_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ?, disable_auto_start = ?, allow_direct_start = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.Pinned, p.Pinned, pinnedAt, p.Pinned, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, ts(time.Now()), p.WorkingStyle, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleMinutes, p.StallMinutes, p.StuckIdleMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.DisableAutoStart, p.AllowDirectStart, p.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, workspace_id = ?, doc_root = ?, auto_dispatch = ?, hidden = ?, pinned = ?, pinned_at = CASE WHEN ? = 1 AND pinned = 0 THEN ? WHEN ? = 0 THEN '' ELSE pinned_at END, agent_release = ?, commit_on_accept = ?, model_policy = ?, working_style_at = CASE WHEN working_style <> ? THEN ? ELSE working_style_at END, working_style_ref = CASE WHEN working_style <> ? THEN '' ELSE working_style_ref END, working_style = ?, dev_idle_enabled = ?, dev_idle_auto_stop = ?, dev_idle_minutes = ?, stall_minutes = ?, stuck_idle_minutes = ?, start_nudge_minutes = ?, idle_offline_enabled = ?, idle_offline_minutes = ?, wait_max_minutes = ?, disable_auto_start = ?, allow_direct_start = ? WHERE id = ?`, p.Name, nullStr(p.WorkspaceID), p.DocRoot, p.AutoDispatch, p.Hidden, p.Pinned, p.Pinned, pinnedAt, p.Pinned, p.AgentRelease, p.CommitOnAccept, p.ModelPolicy, p.WorkingStyle, ts(time.Now()), p.WorkingStyle, p.WorkingStyle, p.DevIdleEnabled, p.DevIdleAutoStop, p.DevIdleMinutes, p.StallMinutes, p.StuckIdleMinutes, p.StartNudgeMinutes, p.IdleOfflineEnabled, p.IdleOfflineMinutes, p.WaitMaxMinutes, p.DisableAutoStart, p.AllowDirectStart, p.ID)
 	if err != nil {
 		return err
 	}

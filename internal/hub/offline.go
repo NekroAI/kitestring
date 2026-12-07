@@ -248,6 +248,17 @@ func (h *Hub) goOffline(ctx context.Context, x store.Session, idle time.Duration
 		}
 		h.announcePresence(ctx, x, x.Role, presenceDown, text, []string{to}, nil)
 	}
+	// R-687：纸鸢托管会话空等下线必须真正关闭进程，不留僵尸占用并发名额
+	if isManagedSession(x) && x.State != store.StateEnded && x.State != store.StateLost {
+		if x.AvailabilityAt(now) != store.AvailBusy && len(liveAgents(x)) == 0 {
+			reason := fmt.Sprintf("连续待命 %s 空等下线，自动关闭托管会话", humanMinutes(idle))
+			if closed, _ := h.silentCloseManagedSession(ctx, x, reason, now); !closed {
+				_ = h.store.SetKillAfterStop(ctx, x.Key, true, false, false)
+			}
+		} else {
+			_ = h.store.SetKillAfterStop(ctx, x.Key, true, false, false)
+		}
+	}
 }
 
 // offlineHint：叫会话下线的指示（ks wait 超时醒来时输出）。

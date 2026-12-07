@@ -208,7 +208,12 @@ func (h *Hub) stopSessionBy(ctx context.Context, x store.Session, tellTeam bool,
 			if is.Session.Key == x.Key {
 				by = "" // 结束自己：「主调度 X 停下，……」
 			}
-			text := fmt.Sprintf(by+"%s %s 停下，写完交接后下线。点名给这个会话的消息先排队，用户开新会话（%s）接任时转过去；这期间不要再向这个会话指派需求。", roles.Display(x.Role), sessionName(x), takeoverCmd(x.Role))
+			var text string
+			if !roles.Unique(x.Role) && is.Session.Key == x.Key {
+				text = fmt.Sprintf("%s %s 已主动退场，结束本轮后关闭。这期间不要再向这个会话指派需求。", roles.Display(x.Role), sessionName(x))
+			} else {
+				text = fmt.Sprintf(by+"%s %s 停下，写完交接后下线。点名给这个会话的消息先排队，用户开新会话（%s）接任时转过去；这期间不要再向这个会话指派需求。", roles.Display(x.Role), sessionName(x), takeoverCmd(x.Role))
+			}
 			// 记下说的是哪个会话、哪个身份：送达时身份已由别的会话接任的，注明「已由 X 接任」（R-319）
 			d, err := h.store.CreateDecision(ctx, store.Decision{Kind: store.KindTell, SessionKey: to, ProjectID: x.ProjectID, Question: quietTellQ, Answer: text, FYI: true,
 				AboutKey: x.Key, AboutRole: x.Role})

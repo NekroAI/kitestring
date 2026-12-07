@@ -53,6 +53,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
   const wsLen = Array.from(workingStyle).length
   const wsBad = wsLen > wsMax
   const [devIdleEnabled, setDevIdleEnabled] = useState(proj?.dev_idle_enabled ?? true)
+  const [devIdleAutoStop, setDevIdleAutoStop] = useState(proj?.dev_idle_auto_stop ?? true)
   const [idle, setIdle] = useState(String(proj?.dev_idle_minutes || 30))
   const [stall, setStall] = useState(String(proj?.stall_minutes || 120))
   const stallMin = Math.min(2880, Math.max(30, Math.round(Number(stall)) || 120))
@@ -80,6 +81,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
     setPolicy(proj.model_policy || 'balanced')
     setWorkingStyle(proj.working_style ?? '')
     setDevIdleEnabled(proj.dev_idle_enabled ?? true)
+    setDevIdleAutoStop(proj.dev_idle_auto_stop ?? true)
     setIdle(String(proj.dev_idle_minutes || 30))
     setStall(String(proj.stall_minutes || 120))
     setNudge(String(proj.start_nudge_minutes || 10))
@@ -90,6 +92,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
 
   const idleToggleRes = buildIdleTogglePatch({
     devIdleEnabled,
+    devIdleAutoStop,
     devIdleRaw: idle,
     idleOfflineEnabled,
     idleOfflineRaw: offline,
@@ -243,6 +246,15 @@ function ProjectSettingsForm({ id }: { id: string }) {
             <span className="shrink-0 text-sm text-fg-2">{t.projects.minutes}</span>
           </div>
           <p className="text-xs leading-relaxed text-fg-3">{devIdleEnabled ? t.projects.devIdleHint : t.projects.devIdleOffHint}</p>
+          <div
+            className={cx('border-t border-line/70 pt-2.5', !devIdleEnabled && 'pointer-events-none opacity-55')}
+            aria-disabled={!devIdleEnabled || undefined}
+            data-project-setting="dev-idle-auto-stop"
+          >
+            <Checkbox checked={devIdleAutoStop} onChange={setDevIdleAutoStop} hint={t.projects.devIdleAutoStopHint}>
+              {t.projects.devIdleAutoStop}
+            </Checkbox>
+          </div>
         </div>
         {/* 进行中停滞（R-243）：进行中的需求这么久没动静、又没有会话在跑，就进「待处理」 */}
         <Field label={t.projects.stall} hint={t.projects.stallHint}>

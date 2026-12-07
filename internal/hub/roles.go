@@ -96,7 +96,13 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 				notes = h.roleNotes(ctx, in.Body.SessionKey)
 			}
 			// 轻接入（R-359）只拿几行短说明：没有接手概览、子任务模型策略、验证说明这些流程内容
-			out.Body.Label, out.Body.Name, out.Body.Prompt, out.Body.Demoted = roles.Label(role), roles.Name(role), h.rolePromptFor(ctx, role)+notes+ov+handoff+offlineBacklogNote(backlog)+named, demoted
+			prompt := h.rolePromptFor(ctx, role) + notes + ov + handoff + offlineBacklogNote(backlog) + named
+			if role == "" {
+				if cur, gerr := h.store.GetSession(ctx, in.Body.SessionKey); gerr == nil && cur.KillAfterStop && isManagedSession(cur) {
+					prompt = "[Kitestring] 已清除本会话的身份且当前无进行中需求：结束本轮后将由后台服务自动关闭本托管会话，不要再运行 ks wait。\n"
+				}
+			}
+			out.Body.Label, out.Body.Name, out.Body.Prompt, out.Body.Demoted = roles.Label(role), roles.Name(role), prompt, demoted
 			out.Body.Handoff = handoff != ""
 			if out.Body.Demoted == nil {
 				out.Body.Demoted = []string{}
@@ -154,6 +160,14 @@ func (h *Hub) setRoleWithMeta(ctx context.Context, key, role, source, caller str
 	}
 	_ = h.store.ResetIdleWait(ctx, key, time.Time{})
 	h.clearIdle(ctx, key) // 重新声明身份：待命超时从头算（R-229）
+	// R-687：纸鸢托管会话主动释放身份（从有身份变为无身份）且手上无进行中需求时，标记本轮结束自动关闭进程
+	if role == "" && x.Role != "" && isManagedSession(x) && len(h.inProgressReqsOfSession(ctx, x)) == 0 {
+		if err := h.store.SetKillAfterStop(ctx, key, true, false, false); err != nil {
+			h.log.Warn("托管会话释放身份后设置自动结束失败", "session", key, "err", err)
+		} else {
+			h.log.Info("托管会话释放身份且无进行中需求，已预约本轮结束关闭进程", "session", key, "prev_role", x.Role)
+		}
+	}
 	handoff, demoted, handoffFrom := h.takeOver(ctx, x, role, demoted)
 	backlog := 0
 	for _, k := range demoted {

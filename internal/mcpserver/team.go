@@ -91,7 +91,8 @@ type sessionStartIn struct {
 }
 
 type sessionStopIn struct {
-	Target  string `json:"target" jsonschema:"要结束的会话：会话名或会话键（tool:id），team_sessions 里看"`
+	Target  string `json:"target,omitempty" jsonschema:"要结束的会话：会话名或会话键（tool:id），team_sessions 里看；传 \"self\" 或配合 self = true 时结束当前会话自身"`
+	Self    bool   `json:"self,omitempty" jsonschema:"true 表示结束当前调用会话自身（开发等所有身份均可用于自退场，可不填 target）"`
 	Reason  string `json:"reason,omitempty" jsonschema:"理由（200 字以内），记进会话时间线和指令记录"`
 	Force   bool   `json:"force,omitempty" jsonschema:"纸鸢开的会话正在运行时立即中止（默认先送停下提醒，停在稳妥的点后结束）；对终端会话不起作用"`
 	Confirm bool   `json:"confirm,omitempty" jsonschema:"确认结束纸鸢无法重新开启的会话（如 Claude Code 会话，或该设备没开这种工具的自动开会话）"`
@@ -587,13 +588,16 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			}
 			return text(b.String()), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "session_stop", Description: "主调度 / 主助理结束本项目的会话（R-656，命令行 ks session stop）：纸鸢开的会话待命或空闲时直接结束，不唤醒、不花额度；运行中默认先送停下提醒，停在稳妥的点后结束，force = true 立即中止；终端里开的会话只送停下提醒（同工作台「停下」）。结束后纸鸢无法重新开启的会话（如 Claude Code）要 confirm = true。能结束自己，之后结束本轮时不再要求挂 ks wait。做完活在待命的会话用它结束，不要发消息唤醒它让它自己结束。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "session_stop", Description: "结束会话（R-656 / R-687，命令行 ks session stop）：主调度 / 主助理可结束本项目任意会话；任意身份（含开发）均可传 self = true 或 target = \"self\" 自退场（无进行中需求或已写交接时，本轮结束由后台服务关闭，不再要求挂 ks wait）。纸鸢开的会话待命或空闲时直接结束，不唤醒、不花额度；运行中默认先送停下提醒，停在稳妥的点后结束，force = true 立即中止；终端里开的会话只送停下提醒（同工作台「停下」）。结束后纸鸢无法重新开启的会话（如 Claude Code）要 confirm = true。做完活在待命的会话用它结束，不要发消息唤醒它让它自己结束。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in sessionStopIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			if key == "" {
 				return nil, nil, fmt.Errorf("无法识别当前会话")
 			}
 			body := map[string]any{"session_key": key, "target": in.Target, "reason": in.Reason}
+			if in.Self {
+				body["self"] = true
+			}
 			if in.Force {
 				body["force"] = true
 			}

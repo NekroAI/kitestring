@@ -208,6 +208,7 @@ func startSessionViaHub(p sessionStartParams) error {
 		Online          bool   `json:"online,omitempty"`
 		DecisionCode    string `json:"decision_code,omitempty"`
 		Message         string `json:"message,omitempty"`
+		Reclaimable     []any  `json:"reclaimable,omitempty"`
 	}
 	if err := client.New(httpTimeout).Do(ctx, "POST", "/agent/sessions/start", body, &out); err != nil {
 		return err

@@ -293,7 +293,9 @@ func (b *commsBuilder) buildRelayAuth(ctx context.Context, a store.RelayAuth) Co
 	if authRole == "" {
 		authRole = a.IssuerKind
 	}
-	if a.IssuerKind != "user" {
+	if a.IssuerKind == "system" {
+		authBy = "纸鸢"
+	} else if a.IssuerKind != "user" {
 		issuerKey = a.IssuerSession
 		authBy = a.IssuerSession
 		if ax := b.session(ctx, a.IssuerSession); ax != nil {

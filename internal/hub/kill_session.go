@@ -391,7 +391,7 @@ func (h *Hub) finalizeKilledSession(ctx context.Context, prev store.Session) {
 		}
 	}
 	h.sessionChanged(prev.Key)
-	h.broker.publish("sessions", "orphans", "comms")
+	h.broker.publish("sessions", "orphans", "comms", "devices")
 }
 
 // maybeKillAfterStop 在会话本轮 Stop 结束且不再待命 / 无子任务时，如已预约「收尾后结束」则立即自动执行结束（R-592）。

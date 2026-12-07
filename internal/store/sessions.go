@@ -1426,14 +1426,36 @@ func (s *Store) MarkSessionAutoStarted(ctx context.Context, key, tool, sessionID
 	return err
 }
 
-// CountDeviceAutoSessions 返回指定设备上当前未结束的由纸鸢自动开启的会话数（R-627）。
+// CountDeviceAutoSessions 返回指定设备上当前活跃的由纸鸢自动开启的会话数（R-627 / R-687）。
+// 排除已结束、失联、已下线、已归档、已交接退场，以及已停下且不再运行的僵尸托管会话。
 func (s *Store) CountDeviceAutoSessions(ctx context.Context, deviceID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sessions
-		WHERE device_id = ? AND auto_started = 1 AND ended_at IS NULL AND state NOT IN (?, ?) AND offline_at = '' AND done_at = ''`,
-		deviceID, StateEnded, StateLost).Scan(&n)
+		WHERE device_id = ? AND auto_started = 1 AND ended_at IS NULL AND state NOT IN (?, ?)
+		  AND offline_at = '' AND done_at = '' AND retired_at = ''
+		  AND (stopped_at = '' OR state = ?)`,
+		deviceID, StateEnded, StateLost, StateRunning).Scan(&n)
 	return n, err
+}
+
+// ActiveAutoSessionsOnDevice 列出指定设备上尚未结束且未归档的由纸鸢开启的托管会话，并补齐关联需求（R-687）。
+func (s *Store) ActiveAutoSessionsOnDevice(ctx context.Context, deviceID string) ([]Session, error) {
+	list, err := s.querySessions(ctx, sessionSelect+`
+		WHERE s.device_id = ? AND s.background = 0 AND s.auto_started = 1 AND s.ended_at IS NULL
+		  AND s.state NOT IN (?, ?) AND s.done_at = ''
+		ORDER BY s.last_active_at ASC`, deviceID, StateEnded, StateLost)
+	if err != nil || len(list) == 0 {
+		return list, err
+	}
+	ptrs := make([]*Session, len(list))
+	for i := range list {
+		ptrs[i] = &list[i]
+	}
+	if err := s.fillSessionBatch(ctx, ptrs); err != nil {
+		return nil, err
+	}
+	return list, nil
 }
 
 // SetSessionWaitApproval 将会话状态切换为「等待授权」（R-639）。
@@ -1473,13 +1495,15 @@ func (s *Store) ClearSessionWaitApproval(ctx context.Context, key string) error 
 	return err
 }
 
-// DeviceActiveAutoCounts 返回每台设备当前未结束的由纸鸢自动开启的会话数（R-627）。
+// DeviceActiveAutoCounts 返回每台设备当前活跃的由纸鸢自动开启的会话数（R-627 / R-687）。
 func (s *Store) DeviceActiveAutoCounts(ctx context.Context) (map[string]int, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT device_id, COUNT(*) FROM sessions
-		WHERE auto_started = 1 AND ended_at IS NULL AND state NOT IN (?, ?) AND offline_at = '' AND done_at = ''
+		WHERE auto_started = 1 AND ended_at IS NULL AND state NOT IN (?, ?)
+		  AND offline_at = '' AND done_at = '' AND retired_at = ''
+		  AND (stopped_at = '' OR state = ?)
 		GROUP BY device_id`,
-		StateEnded, StateLost)
+		StateEnded, StateLost, StateRunning)
 	if err != nil {
 		return nil, err
 	}

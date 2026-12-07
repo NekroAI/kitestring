@@ -1094,7 +1094,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 主调度 / 主助理结束本项目的会话（R-656）：托管会话待命或空闲时直接结束，运行中默认先送停下提醒；终端会话送停下提醒 */
+        /** 结束会话（R-656 / R-687）：主调度 / 主助理可结束本项目任意会话，任意角色可通过 self=true 或 target="self" 结束自己 */
         post: operations["agent-stop-session"];
         delete?: never;
         options?: never;
@@ -5183,10 +5183,12 @@ export interface components {
             force?: boolean;
             /** @description 理由（200 字以内），记进会话时间线和指令记录 */
             reason?: string;
-            /** @description 调用方会话键（必须是本项目的主调度或主助理） */
+            /** @description 结束当前调用会话自身（开发等所有角色均可用于自退场，可不填 target） */
+            self?: boolean;
+            /** @description 调用方会话键（结束其他会话须为本项目的主调度或主助理；自退场任意角色均可） */
             session_key: string;
-            /** @description 要结束的会话：会话名或会话键（tool:id） */
-            target: string;
+            /** @description 要结束的会话：会话名或会话键（tool:id）；传 "self" 或配合 self=true 时结束调用方自身 */
+            target?: string;
         };
         AgentStopOutBody: {
             /** @description 指令记录编号（RA-x） */
@@ -9618,6 +9620,7 @@ export interface components {
             commit_on_accept: boolean;
             /** Format: date-time */
             created_at: string;
+            dev_idle_auto_stop: boolean;
             dev_idle_enabled: boolean;
             /** Format: int64 */
             dev_idle_minutes: number;
@@ -9669,6 +9672,8 @@ export interface components {
             allow_direct_start?: boolean;
             auto_dispatch?: boolean;
             commit_on_accept?: boolean;
+            /** @description 待命超时后是否自动结束纸鸢开启的开发会话（默认开启；仅作用于纸鸢开启的会话，不影响终端手动开启的会话） */
+            dev_idle_auto_stop?: boolean;
             /** @description 是否启用开发待命超时提醒（默认开启；关闭时不标待命超时也不发提醒，保留原自定义分钟数） */
             dev_idle_enabled?: boolean;
             /**
@@ -9801,6 +9806,17 @@ export interface components {
             markdown: string;
             /** Format: date-time */
             to: string;
+        };
+        ReclaimableSession: {
+            /** Format: int64 */
+            context_tokens?: number;
+            name: string;
+            project_id?: string;
+            project_name?: string;
+            reason: string;
+            role?: string;
+            session_key: string;
+            stop_cmd?: string;
         };
         RecommendOutBody: {
             decision?: components["schemas"]["Decision"];
@@ -11807,6 +11823,8 @@ export interface components {
             message?: string;
             /** @description 当 wait=true 且会话在超时前已上线时为 true */
             online?: boolean;
+            /** @description 触碰单设备同时运行上限时附带的可回收托管会话清单（最多 5 条，R-687） */
+            reclaimable?: components["schemas"]["ReclaimableSession"][] | null;
             /** @description 新会话键（tool:session_id） */
             session_key?: string;
             /**

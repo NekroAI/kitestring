@@ -221,7 +221,7 @@ export function useActions() {
     probeDeviceTools: (id: string) =>
       run(() => unwrap(api.POST('/api/devices/{id}/probe-tools', { params: { path: { id } } })), ['devices'], fail.probeDeviceTools),
 
-    updateProject: (id: string, body: { name: string; workspace_id?: string; doc_root: string; auto_dispatch?: boolean; hidden?: boolean; agent_release?: boolean; commit_on_accept?: boolean; model_policy?: 'economy' | 'balanced' | 'quality'; working_style?: string; dev_idle_enabled?: boolean; dev_idle_minutes?: number; stall_minutes?: number; start_nudge_minutes?: number; idle_offline_enabled?: boolean; idle_offline_minutes?: number; disable_auto_start?: boolean; allow_direct_start?: boolean }) =>
+    updateProject: (id: string, body: { name: string; workspace_id?: string; doc_root: string; auto_dispatch?: boolean; hidden?: boolean; agent_release?: boolean; commit_on_accept?: boolean; model_policy?: 'economy' | 'balanced' | 'quality'; working_style?: string; dev_idle_enabled?: boolean; dev_idle_auto_stop?: boolean; dev_idle_minutes?: number; stall_minutes?: number; start_nudge_minutes?: number; idle_offline_enabled?: boolean; idle_offline_minutes?: number; disable_auto_start?: boolean; allow_direct_start?: boolean }) =>
       run(() => unwrap(api.PUT('/api/projects/{id}', { params: { path: { id } }, body })), ['projects', 'sessions', 'requirements'], fail.updateProject),
     saveProjectPath: (id: string, body: { device_id: string; path: string; old_path?: string; is_default?: boolean }) =>
       run(() => unwrap(api.PUT('/api/projects/{id}/paths', { params: { path: { id } }, body })), ['projects'], fail.saveProjectPath),

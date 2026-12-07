@@ -215,6 +215,9 @@ func projectSettingsChanges(before, after store.Project) []string {
 	} else if after.DevIdleEnabled && before.DevIdleLimit() != after.DevIdleLimit() {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「开发待命超时」从 %d 分钟改为 %d 分钟。开发会话待命超过这个时长、又没有指派的需求时，纸鸢提示结束，不再送订阅事件。", before.Name, int(before.DevIdleLimit()/time.Minute), int(after.DevIdleLimit()/time.Minute)))
 	}
+	if after.DevIdleEnabled && before.DevIdleAutoStop != after.DevIdleAutoStop {
+		out = append(out, fmt.Sprintf("用户把项目 %s 的「超时后自动结束纸鸢开启的开发会话」从%s改为%s。", before.Name, onOff(before.DevIdleAutoStop), onOff(after.DevIdleAutoStop)))
+	}
 	return out
 }
 

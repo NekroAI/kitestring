@@ -382,7 +382,9 @@ func (s *Store) SessionActs(ctx context.Context, key string) ([]Act, error) {
 	rows.Close()
 	for _, r := range dirs {
 		a := Act{ID: "directive:" + r.id, Kind: ActStopBy, At: parseTS(r.at), Via: r.kind, PeerRole: "user"}
-		if r.issuerKind != "user" && r.issuer != "" {
+		if r.issuerKind == "system" {
+			a.PeerRole = ""
+		} else if r.issuerKind != "user" && r.issuer != "" {
 			// 发起会话：名字优先（和会话卡一致），没有名字再用标题 / 最近一条消息
 			var name string
 			_ = s.db.QueryRowContext(ctx, `SELECT name FROM sessions WHERE key = ?`, r.issuer).Scan(&name)

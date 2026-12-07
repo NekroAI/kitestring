@@ -326,6 +326,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"relay_auths", "reject_reason", "TEXT NOT NULL DEFAULT ''"},
 	// R-475 / D-6559：空等下线与开发待命超时独立开关（默认开启，关闭时保留原自定义分钟数）
 	{"projects", "dev_idle_enabled", "INTEGER NOT NULL DEFAULT 1"},
+	// R-687：常规开发待命超时后自动静默结束纸鸢托管开发会话（默认开启，仅作用于纸鸢开启的会话）
+	{"projects", "dev_idle_auto_stop", "INTEGER NOT NULL DEFAULT 1"},
 	{"projects", "idle_offline_enabled", "INTEGER NOT NULL DEFAULT 1"},
 	// 项目工作方式与当前安排超 24 小时理由（R-481）
 	{"projects", "working_style", "TEXT NOT NULL DEFAULT ''"},

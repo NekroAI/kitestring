@@ -46,9 +46,10 @@ describe('projectSettings (R-475)', () => {
     assert.deepEqual(res, { ok: false, offlineBad: true })
   })
 
-  it('includes both minute fields when switches are enabled', () => {
+  it('includes both minute fields and auto-stop flag when switches are enabled', () => {
     const res = buildIdleTogglePatch({
       devIdleEnabled: true,
+      devIdleAutoStop: false,
       devIdleRaw: '60',
       idleOfflineEnabled: true,
       idleOfflineRaw: '180',
@@ -57,9 +58,28 @@ describe('projectSettings (R-475)', () => {
       ok: true,
       patch: {
         dev_idle_enabled: true,
+        dev_idle_auto_stop: false,
         dev_idle_minutes: 60,
         idle_offline_enabled: true,
         idle_offline_minutes: 180,
+      },
+    })
+  })
+
+  it('omits dev_idle_auto_stop when devIdleEnabled is off so server preserves custom toggle', () => {
+    const res = buildIdleTogglePatch({
+      devIdleEnabled: false,
+      devIdleAutoStop: false,
+      devIdleRaw: '30',
+      idleOfflineEnabled: true,
+      idleOfflineRaw: '',
+    })
+    assert.deepEqual(res, {
+      ok: true,
+      patch: {
+        dev_idle_enabled: false,
+        idle_offline_enabled: true,
+        idle_offline_minutes: 0,
       },
     })
   })

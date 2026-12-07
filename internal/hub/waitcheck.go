@@ -89,12 +89,26 @@ func (h *Hub) checkWait(ctx context.Context, key, text string, afterTimeout bool
 		// 停下（R-291）：停下提醒还没送达时照常挂起，马上收到提醒；停下中为等答复也可以挂；已下线后不再等待
 		pending, _ := h.store.StopNoticePending(ctx, key)
 		if x.OfflineAt != nil && !pending {
-			return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: stopDoneHint(x.Role, h.handedOff(ctx, x))}, nil
+			hint := stopDoneHint(x.Role, h.handedOff(ctx, x))
+			if isManagedSession(x) {
+				if !x.KillAfterStop {
+					_ = h.store.SetKillAfterStop(ctx, x.Key, true, false, false)
+				}
+				hint += "结束本轮后将由后台服务自动关闭本会话，不要再运行 ks wait。\n"
+			}
+			return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: hint}, nil
 		}
 		return waitCheck{Items: []string{}, MaxWait: maxWait.String()}, nil
 	}
 	if x.OfflineAt != nil {
-		return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: offlineDoneHint(x.Role, h.handedOff(ctx, x))}, nil
+		hint := offlineDoneHint(x.Role, h.handedOff(ctx, x))
+		if isManagedSession(x) {
+			if !x.KillAfterStop {
+				_ = h.store.SetKillAfterStop(ctx, x.Key, true, false, false)
+			}
+			hint += "结束本轮后将由后台服务自动关闭本会话，不要再运行 ks wait。\n"
+		}
+		return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: hint}, nil
 	}
 	if x.RetiredAt != nil {
 		return waitCheck{Items: []string{}, Retired: true, Hint: "[Kitestring] 你已交出身份（已由新会话接任），不要再挂 ks wait：用一两句话收尾后结束本轮。纸鸢不会再唤醒你。\n"}, nil
@@ -112,7 +126,11 @@ func (h *Hub) checkWait(ctx context.Context, key, text string, afterTimeout bool
 	if afterTimeout {
 		if idleOK && idle+idleSlack >= limit {
 			h.goOffline(ctx, x, idle, now)
-			return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: offlineHint(x.Role, idle)}, nil
+			hint := offlineHint(x.Role, idle)
+			if isManagedSession(x) {
+				hint += "结束本轮后将由后台服务自动关闭本会话，不要再运行 ks wait。\n"
+			}
+			return waitCheck{Items: []string{}, Retired: true, Offline: true, Hint: hint}, nil
 		}
 		return waitCheck{Items: []string{}, MaxWait: maxWait.String(), KeepOnlineUntil: keepOnlineUntil}, nil
 	}

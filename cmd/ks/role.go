@@ -68,7 +68,11 @@ func runRole(args []string) error {
 		return err
 	}
 	if role == "" {
-		fmt.Println("[Kitestring] 已清除本会话的身份，回到普通会话。")
+		if strings.TrimSpace(out.Prompt) != "" {
+			fmt.Print(out.Prompt)
+		} else {
+			fmt.Println("[Kitestring] 已清除本会话的身份，回到普通会话。")
+		}
 		return nil
 	}
 	if out.Handoff {
@@ -116,7 +120,7 @@ func runSession(args []string) error {
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
-	usage := fmt.Errorf("用法：ks session name <名字> [--note 一句说明]（名字 20 字以内、不含冒号、不和身份同名；本项目已有同名的会话时自动加后缀 -2）\n      ks session name --note <一句说明>（只改说明）\n      ks session start [--role 身份] [--tool agy|codex] [--device 设备] [--project 项目] [--cwd 目录] [--worktree] [--model 模型] [--mode 模式] [--task 任务说明] [--handoff H-x] [--wait] [--timeout 60] [--json]\n      ks session stop <会话名或会话键> [--reason 理由] [--force] [--confirm]（仅主调度、主助理）\n      ks session mute <会话名或会话键> --reason <理由> | --off（暂停无进展提醒，仅主调度、主助理）\n      ks session（看本会话现在的名字和说明）")
+	usage := fmt.Errorf("用法：ks session name <名字> [--note 一句说明]（名字 20 字以内、不含冒号、不和身份同名；本项目已有同名的会话时自动加后缀 -2）\n      ks session name --note <一句说明>（只改说明）\n      ks session start [--role 身份] [--tool agy|codex] [--device 设备] [--project 项目] [--cwd 目录] [--worktree] [--model 模型] [--mode 模式] [--task 任务说明] [--handoff H-x] [--wait] [--timeout 60] [--json]\n      ks session stop <会话名或会话键> [--reason 理由] [--force] [--confirm]（主调度、主助理；--self 可由任意身份结束自己）\n      ks session mute <会话名或会话键> --reason <理由> | --off（暂停无进展提醒，仅主调度、主助理）\n      ks session（看本会话现在的名字和说明）")
 	if fs.NArg() > 0 && fs.Arg(0) != "name" {
 		return usage
 	}

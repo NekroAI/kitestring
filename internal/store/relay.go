@@ -97,7 +97,7 @@ type RelayAuth struct {
 	Kind              string     `json:"kind,omitempty" enum:"relay,handoff,stop,end"`
 	ProjectID         string     `json:"project_id"`
 	TargetSession     string     `json:"target_session"`
-	IssuerKind        string     `json:"issuer_kind" enum:"pm,user"`
+	IssuerKind        string     `json:"issuer_kind" enum:"pm,user,system"`
 	IssuerSession     string     `json:"issuer_session,omitempty"`
 	IssuerRole        string     `json:"issuer_role,omitempty"`
 	Fresh             bool       `json:"fresh"`

@@ -2263,18 +2263,21 @@
             "description": "理由（200 字以内），记进会话时间线和指令记录",
             "type": "string"
           },
+          "self": {
+            "description": "结束当前调用会话自身（开发等所有角色均可用于自退场，可不填 target）",
+            "type": "boolean"
+          },
           "session_key": {
-            "description": "调用方会话键（必须是本项目的主调度或主助理）",
+            "description": "调用方会话键（结束其他会话须为本项目的主调度或主助理；自退场任意角色均可）",
             "type": "string"
           },
           "target": {
-            "description": "要结束的会话：会话名或会话键（tool:id）",
+            "description": "要结束的会话：会话名或会话键（tool:id）；传 \"self\" 或配合 self=true 时结束调用方自身",
             "type": "string"
           }
         },
         "required": [
-          "session_key",
-          "target"
+          "session_key"
         ],
         "type": "object"
       },
@@ -14640,6 +14643,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "dev_idle_auto_stop": {
+            "type": "boolean"
+          },
           "dev_idle_enabled": {
             "type": "boolean"
           },
@@ -14751,6 +14757,7 @@
           "model_policy",
           "working_style",
           "dev_idle_enabled",
+          "dev_idle_auto_stop",
           "dev_idle_minutes",
           "stall_minutes",
           "start_nudge_minutes",
@@ -14782,6 +14789,10 @@
             "type": "boolean"
           },
           "commit_on_accept": {
+            "type": "boolean"
+          },
+          "dev_idle_auto_stop": {
+            "description": "待命超时后是否自动结束纸鸢开启的开发会话（默认开启；仅作用于纸鸢开启的会话，不影响终端手动开启的会话）",
             "type": "boolean"
           },
           "dev_idle_enabled": {
@@ -15128,6 +15139,42 @@
           "markdown",
           "from",
           "to"
+        ],
+        "type": "object"
+      },
+      "ReclaimableSession": {
+        "additionalProperties": false,
+        "properties": {
+          "context_tokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "stop_cmd": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "name",
+          "reason"
         ],
         "type": "object"
       },
@@ -20725,6 +20772,16 @@
           "online": {
             "description": "当 wait=true 且会话在超时前已上线时为 true",
             "type": "boolean"
+          },
+          "reclaimable": {
+            "description": "触碰单设备同时运行上限时附带的可回收托管会话清单（最多 5 条，R-687）",
+            "items": {
+              "$ref": "#/components/schemas/ReclaimableSession"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "session_key": {
             "description": "新会话键（tool:session_id）",
@@ -28020,7 +28077,7 @@
             "description": "Error"
           }
         },
-        "summary": "主调度 / 主助理结束本项目的会话（R-656）：托管会话待命或空闲时直接结束，运行中默认先送停下提醒；终端会话送停下提醒",
+        "summary": "结束会话（R-656 / R-687）：主调度 / 主助理可结束本项目任意会话，任意角色可通过 self=true 或 target=\"self\" 结束自己",
         "tags": [
           "agent"
         ]
