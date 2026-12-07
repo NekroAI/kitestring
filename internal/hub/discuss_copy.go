@@ -11,6 +11,8 @@ import (
 // ---------- 访客讨论（R-556）：显示在网页、访客页和推送上的文字（术语见 copywriting.md 5.14） ----------
 
 const (
+	// discussInviteAIHint 是邀请末行（R-672）：引导人先自己加入，再用页面上的按钮把接入内容交给自己的 AI，不写给 AI 的命令或地址。
+	discussInviteAIHint = "要让你的 AI 一起参加：先在网页加入讨论，再点页面上的「复制给你的 AI」，把复制的内容发给 AI。"
 	discussOwnerDefault   = "分享者"
 	discussLabelOwner     = "分享者"
 	discussLabelGuest     = "访客"
@@ -197,14 +199,14 @@ func pushDiscussTitle(code string) string { return "讨论 @ 你 " + code }
 
 func pushDiscussBody(who, text string) string { return "「" + who + "」@ 了你：" + text }
 
-// discussInviteText 是一位访客的专属邀请文字（R-633 / D-10835）：只留三行，去掉打开页面能看到的说明。
+// discussInviteText 是一位访客的专属邀请文字（R-633 / D-10835）：三行，写给人看，不含给 AI 的命令或地址。
 // owner 是你设置的称呼；没设置（仍是默认的「分享者」）时不写名字，只写有效期。
 func discussInviteText(title, owner string, exp *time.Time, _ string, link string) string {
 	until := discussInviteUntil(owner, exp)
 	return strings.Join([]string{
 		fmt.Sprintf("你被邀请参加一次讨论：「%s」（%s）。", title, until),
-		fmt.Sprintf("本人参加：用浏览器打开 %s/d", link),
-		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明。", link),
+		fmt.Sprintf("用浏览器打开链接加入：%s/d", link),
+		discussInviteAIHint,
 	}, "\n")
 }
 
@@ -213,8 +215,8 @@ func discussSharedInviteText(title, owner string, exp *time.Time, _ int, link st
 	until := discussInviteUntil(owner, exp)
 	return strings.Join([]string{
 		fmt.Sprintf("你被邀请参加一次讨论：「%s」（%s）。", title, until),
-		fmt.Sprintf("本人参加：用浏览器打开 %s/d", link),
-		fmt.Sprintf("AI 助手：运行 curl -s %s/agent 读取接入说明。", link),
+		fmt.Sprintf("用浏览器打开链接加入：%s/d", link),
+		discussInviteAIHint,
 	}, "\n")
 }
 

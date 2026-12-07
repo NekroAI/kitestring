@@ -747,7 +747,7 @@ func TestDiscussSharedInviteFlow(t *testing.T) {
 		Invites []DiscussInvite      `json:"invites"`
 	}
 	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/invites", nil), 200, &inv)
-	if inv.Shared == nil || len(inv.Invites) != 0 || !strings.Contains(inv.Shared.Text, "本人参加：用浏览器打开") || !strings.Contains(inv.Shared.Text, "AI 助手：运行 curl -s") || strings.Contains(inv.Shared.Text, "自行起名") {
+	if inv.Shared == nil || len(inv.Invites) != 0 || !strings.Contains(inv.Shared.Text, "用浏览器打开链接加入：") || !strings.Contains(inv.Shared.Text, "复制给你的 AI") || strings.Contains(inv.Shared.Text, "curl") || strings.Contains(inv.Shared.Text, "/agent") || strings.Contains(inv.Shared.Text, "自行起名") {
 		t.Fatalf("应有精简三行共用邀请且无专属邀请：%+v", inv)
 	}
 	sharedToken := strings.TrimPrefix(inv.Shared.Path, "/s/")

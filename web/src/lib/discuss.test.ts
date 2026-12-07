@@ -169,10 +169,10 @@ test('日期分隔与连续发言分组', () => {
 })
 
 test('inviteText：有 url 时原样使用，没填对外地址时用当前地址 + path 替换占位', () => {
-  const text = 'AI 助手：运行 curl -s https://ks.example.com/s/kss_a/agent 读取接入说明，按说明参与。'
+  const text = '用浏览器打开链接加入：https://ks.example.com/s/kss_a/d'
   assert.equal(inviteText({ text, path: '/s/kss_a', url: 'https://ks.example.com/s/kss_a' }, 'http://127.0.0.1:7310'), text)
-  const ph = 'curl -s {{BASE}}/s/kss_a/agent\n用浏览器打开 {{BASE}}/s/kss_a/d'
-  assert.equal(inviteText({ text: ph, path: '/s/kss_a' }, 'http://127.0.0.1:7310'), 'curl -s http://127.0.0.1:7310/s/kss_a/agent\n用浏览器打开 http://127.0.0.1:7310/s/kss_a/d')
+  const ph = '用浏览器打开链接加入：{{BASE}}/s/kss_a/d'
+  assert.equal(inviteText({ text: ph, path: '/s/kss_a' }, 'http://127.0.0.1:7310'), '用浏览器打开链接加入：http://127.0.0.1:7310/s/kss_a/d')
 })
 
 test('AI 已读标记、未读计数与实时活动摘要（R-588）', () => {

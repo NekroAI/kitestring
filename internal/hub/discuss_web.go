@@ -853,7 +853,7 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			return &discussMemberOut{Body: h.memberView(c, m, true)}, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "discussion-invites", Method: http.MethodGet, Path: "/api/discussions/{ref}/invites", Tags: tag,
-		Summary: "讨论的共用邀请与个人专属邀请文字（只在网页上给你复制，不经会话）：同时写 AI 运行 curl 和人用浏览器打开两种用法"},
+		Summary: "讨论的共用邀请与个人专属邀请文字（只在网页上给你复制，不经会话）：写给人看：用浏览器打开链接加入，并提示加入后点「复制给你的 AI」把接入内容发给自己的 AI"},
 		func(ctx context.Context, in *struct {
 			Ref string `path:"ref"`
 		}) (*struct {
