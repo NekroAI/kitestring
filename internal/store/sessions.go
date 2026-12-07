@@ -900,6 +900,26 @@ func (s *Store) RestoreLost(ctx context.Context, deviceID string, keys []string)
 	return out, nil
 }
 
+// EndedSessionKeys 返回 keys 里属于这台设备、Hub 明确记为已结束的会话键（R-677）。
+// Hub 没有记录或还没结束的不返回：daemon 判断不了就保留托管进程。
+func (s *Store) EndedSessionKeys(ctx context.Context, deviceID string, keys []string) ([]string, error) {
+	var out []string
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		var n int
+		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE key = ? AND device_id = ? AND state = ?`, k, deviceID, StateEnded).Scan(&n)
+		if err != nil {
+			return out, err
+		}
+		if n > 0 {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
 // InsertEvent 幂等写入事件；已存在时返回 false。
 func (s *Store) InsertEvent(ctx context.Context, deviceID string, ev protocol.Event) (bool, error) {
 	payload, _ := json.Marshal(ev)

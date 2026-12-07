@@ -240,10 +240,16 @@ const (
 	MsgPromptSession   = "prompt_session"    // hub → daemon：向纸鸢开启的会话发送后续消息/引导（R-639）
 	MsgCancelTurn      = "cancel_turn"       // hub → daemon：干净中止纸鸢开启会话的当前轮次（R-639）
 	MsgLostAlive       = "lost_alive"        // daemon → hub：Hub 标为失联的会话里，本机核对仍在的会话键（Sessions 里 Lost 的那些，R-674）
+	MsgManagedCheck    = "managed_check"     // daemon → hub：重启后接回的纸鸢托管会话键，请 Hub 回其中已记为结束的（R-677）
+	MsgManagedEnded    = "managed_ended"     // hub → daemon：MsgManagedCheck 里 Hub 明确记为已结束的会话键，daemon 收掉进程并标记结束（R-677）
 )
 
 // EndLostGone 是设备重新连接后核对、失联会话的进程已不在时 daemon 补发的 SessionEnd.reason（R-674）。
 const EndLostGone = "lost_gone"
+
+// EndManagedReaped 是后台服务重启后接回的托管会话在 Hub 上早已结束、daemon 关掉接回的进程后补发的 SessionEnd.reason（R-677），
+// 只为在时间线写明原因；Hub 上会话本来就已结束，不改结束时间。
+const EndManagedReaped = "managed_reaped"
 
 // 单设备加速地址配置模式（R-554）。
 const (
@@ -309,6 +315,8 @@ type Envelope struct {
 	RelayExempt map[string]time.Time `json:"relay_exempt,omitempty"` // 会话键 → 长任务豁免截止时间（R-437）
 	Sessions    []SessionInstance    `json:"sessions,omitempty"`
 	LostAlive   []string             `json:"lost_alive,omitempty"` // MsgLostAlive：本机核对仍在的失联会话键（R-674）
+	// ManagedKeys：MsgManagedCheck 时是本机重启后接回的托管会话键；MsgManagedEnded 时是其中 Hub 已记为结束的（R-677）
+	ManagedKeys []string `json:"managed_keys,omitempty"`
 	// RolePrompts：身份 → 用户改写后的提示词正文（只含改写过的；没有的身份用内置默认模板，R-98）。
 	RolePrompts     map[string]string   `json:"role_prompts,omitempty"`
 	Orphans         []OrphanProc        `json:"orphans,omitempty"`

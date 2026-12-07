@@ -89,7 +89,7 @@ type TurnItem struct {
 const (
 	ItemCompact = "compact" // 压缩了上下文
 	ItemAsk     = "ask"     // 用提问工具在问你（AskUserQuestion / 计划待批准）
-	ItemEnded   = "ended"   // 会话结束，via 是原因；只记写明了原因的：失联后设备重新连接、核对会话已不在（R-674）
+	ItemEnded   = "ended"   // 会话结束，via 是原因；只记写明了原因的：失联后设备重新连接、核对会话已不在（R-674）；后台服务重启后关闭早已结束的托管会话（R-677）
 )
 
 // WebDelivery 是网页上发的一句话的送达状态。
@@ -272,7 +272,7 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			} else if ev.LastReply != "" {
 				t.Reply, t.ReplyKind = ev.LastReply, "brief"
 			}
-		case ev.Name == "SessionEnd" && !sub && ev.Reason == protocol.EndLostGone:
+		case ev.Name == "SessionEnd" && !sub && (ev.Reason == protocol.EndLostGone || ev.Reason == protocol.EndManagedReaped):
 			t := cur(ev.Time)
 			it := TurnItem{Act: store.Act{ID: ev.ID, Kind: ItemEnded, At: ev.Time, Via: ev.Reason}}
 			if t.End != nil {

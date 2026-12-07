@@ -3708,7 +3708,11 @@ export const zh = {
     stopReason: (r: string) => `理由：${r}`,
     // 会话时间线：失联的会话在设备重新连接后核对已不在，自动记为已结束（R-674）
     ended: '会话已结束',
-    endReason: { lost_gone: '设备重新连接后核对，会话已不在运行' } as Record<string, string>,
+    endReason: {
+      lost_gone: '设备重新连接后核对，会话已不在运行',
+      // 后台服务重启时接回了早已结束的托管会话，核对后关闭（R-677）
+      managed_reaped: '后台服务重启后核对，会话此前已结束，已关闭重新打开的会话',
+    } as Record<string, string>,
     ask: '提问',
     plan: '等待确认计划',
     // 收到的消息

@@ -72,6 +72,8 @@ type Daemon struct {
 	// recovered：重启后接回托管会话做完时关闭（R-674）；失联核对等它，免得把正在接回的托管会话当成已不在
 	recovered     chan struct{}
 	recoveredOnce sync.Once
+	// recoverKeys：本次启动要接回的托管会话（R-677）。接回做完前定时核对不替它们补发结束；连上 Hub 后请 Hub 核对其中已结束的收掉
+	recoverKeys map[string]bool
 	instances map[string]string   // 终端实例 → 会话键（ks wait 用来认出自己属于哪个会话）
 	// dshInst：DSH Host 实例 → 它承载的全部会话（R-251）。一个 Host 同时开多个会话共用同一个“进程号@启动时间”，
 	// instances 一对一只记得最后一个；Host 崩溃时要按这里把每个会话都结束。只有 DSH 用，Claude / Codex 不走这里。
@@ -239,6 +241,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.watchTasks(ctx)
 	go d.watchUsage(ctx)
 	go d.watchAssets(ctx)
+	d.noteRecoverKeys(d.q.managedListActive()) // 先同步记下，接回协程开始前定时核对就认得出（R-677）
 	go func() {
 		d.recoverManagedSessions(ctx)
 		d.markRecovered()
@@ -309,6 +312,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	d.log.Info("已连接 Hub", "hub", hubBase)
 	d.resendOrphans()
 	d.resendPendingPerms()
+	go d.checkManagedAfterRecover(cctx) // 接回的托管会话里 Hub 已记为结束的，收掉（R-677）
 	d.kickAssets()
 	d.usage.reset()
 	d.shells.reset()
@@ -409,6 +413,10 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 		d.seedInstances(e.Sessions)
 		if d.queueLostCheck(e.Sessions) {
 			go d.checkLostAfterRecover()
+		}
+	case protocol.MsgManagedEnded:
+		if len(e.ManagedKeys) > 0 {
+			go d.handleManagedEnded(e.ManagedKeys)
 		}
 	case protocol.MsgStopProc:
 		if e.StopProc != nil {

@@ -280,6 +280,8 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		h.setOrphans(c.dev.ID, e.Orphans)
 	case protocol.MsgLostAlive:
 		h.restoreLost(ctx, c.dev, e.LostAlive)
+	case protocol.MsgManagedCheck:
+		h.checkManagedEnded(ctx, c, e.ManagedKeys)
 	case protocol.MsgUsage:
 		ctxOK := true
 		if len(e.Contexts) > 0 {
@@ -411,6 +413,23 @@ func (h *Hub) restoreLost(ctx context.Context, dev store.Device, keys []string) 
 		h.sessionChanged(k)
 	}
 	h.broker.publish("sessions")
+}
+
+// checkManagedEnded：daemon 重启后接回了托管会话，回它其中 Hub 已记为结束的（R-677）。
+// 只回明确记为已结束的；没有记录或还没结束的不回，daemon 照常保留。
+func (h *Hub) checkManagedEnded(ctx context.Context, c *deviceConn, keys []string) {
+	if len(keys) == 0 {
+		return
+	}
+	ended, err := h.store.EndedSessionKeys(ctx, c.dev.ID, keys)
+	if err != nil {
+		h.log.Warn("核对托管会话是否已结束失败", "device", c.dev.Name, "err", err)
+		return
+	}
+	if len(ended) > 0 {
+		h.log.Info("设备接回的托管会话已记为结束，通知设备收掉", "device", c.dev.Name, "sessions", ended)
+	}
+	c.send(protocol.Envelope{Type: protocol.MsgManagedEnded, ManagedKeys: ended})
 }
 
 // fillAgyQuota 把各设备最近上报的 Antigravity 剩余额度填进设备列表（R-626）。

@@ -379,6 +379,9 @@ func (d *Daemon) checkInstances(alive func(string) bool) {
 		if d.lostPendingAny(set) {
 			continue // 失联核对还没做（R-674），由 checkLost 处理
 		}
+		if d.awaitingRecoverAny(set) {
+			continue // 重启后正在接回托管会话（R-677）：接回做完再核对，免得把正在接回的会话收掉
+		}
 		if alive(inst) {
 			continue
 		}
@@ -407,6 +410,7 @@ func (d *Daemon) checkInstances(alive func(string) bool) {
 				continue
 			}
 			d.log.Info("agent 进程已退出，补发会话结束", "session", key)
+			d.endManagedRecord(key) // 托管记录一并标为结束，重启后不再接回（R-677）
 			d.wake()
 		}
 	}

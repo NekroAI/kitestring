@@ -116,6 +116,7 @@ func (d *Daemon) checkLost(alive func(string) bool) {
 			d.mu.Lock()
 			d.dropSeededLocked(x.Instance, x.Key)
 			d.mu.Unlock()
+			d.endManagedRecord(x.Key) // 托管记录一并标为结束，重启后不再接回（R-677）
 			d.wake()
 		default:
 			d.log.Info("失联会话无法核对是否还在，保持失联", "session", x.Key)

@@ -162,6 +162,7 @@ func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSession
 		d.managed = map[string]*managedProc{}
 	}
 	d.managed[key] = mp
+	delete(d.recoverKeys, key) // 本次运行重新开的，不归重启接回的那批（R-677）
 	d.mu.Unlock()
 
 	pid := acp.PID()
@@ -884,6 +885,7 @@ func (d *Daemon) registerCodexManaged(ctx context.Context, out relay.StartSessio
 		UpdatedAt:    time.Now(),
 	}
 	_ = d.q.managedUpsert(rec)
+	d.dropRecoverKey(rec.SessionKey) // 本次运行重新开的，不归重启接回的那批（R-677）
 	d.startCodexTailer(ctx, rec)
 }
 
