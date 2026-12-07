@@ -88,6 +88,7 @@ type Decision struct {
 	DeliveredTurn    string     `json:"delivered_turn,omitempty"`
 	CloseReason      string     `json:"close_reason,omitempty"` // 撤回 / 关闭时写的原因（R-136）
 	ReplacedBy       string     `json:"replaced_by,omitempty"`  // 取代它的决策编号，如 D-142（R-136）
+	ClosedBy         string     `json:"closed_by,omitempty" doc:"撤回人（R-671）：会话撤回时记当时的身份和标题，如「主调度「kitestring-claude」」；用户在网页上关闭时为空"`
 	// 风险档与参谋代答（R-163）：Risk 是提问方标的风险档（low / medium / high，空 = 没标，按 high 算）；
 	// ProxyBy 非空表示是 Adv 在你的授权窗口内代答的：ProxyRisk 是代答时取的风险档（提问方与参谋判断中更高的一档），
 	// ProxyAnswer 是代答原文；OverriddenAt 非空表示你推翻了代答，Answer 换成你的答复
@@ -250,7 +251,7 @@ func parseDecRef(ref string) (int, bool) {
 const decSelect = `SELECT x.id, x.seq, COALESCE(x.session_key, ''), COALESCE(x.origin_session, ''), COALESCE(s.state, ''), COALESCE(dv.name, ''),
 	COALESCE(x.project_id, ''), COALESCE(p.name, ''), COALESCE(x.requirement_id, ''), COALESCE(r.seq, 0), COALESCE(r.title, ''),
 	x.question, x.context, x.blocks, x.points, x.summary, x.choices, x.options, x.option_files, x.approval, x.context_files, x.recommendation, x.short_title, x.kind, x.answer_files, x.status, x.answer, x.created_at, x.answered_at, x.delivered_at, x.delivered_turn,
-	COALESCE(x.plan_id, ''), COALESCE(pl.seq, 0), x.assigned_by, x.close_reason, x.replaced_by,
+	COALESCE(x.plan_id, ''), COALESCE(pl.seq, 0), x.assigned_by, x.close_reason, x.replaced_by, x.closed_by,
 	x.risk, x.proxy_by, x.proxy_reason, x.proxy_risk, x.proxy_answer, x.proxy_at, x.overridden_at, x.from_decision, x.overturns, x.answer_reason,
 	x.request_kind, x.request_count, x.expires_at, x.timed_out, x.request_from, x.request_to, x.request_voided, x.by_title, x.from_role, x.from_agent, x.reply_to, x.verdict, x.rec_option, x.hard, x.fyi, x.broadcast_id, x.guest, x.prototypes, x.option_prototypes, x.about_key, x.about_role, x.point_notes, x.request_meta
 	FROM decisions x
@@ -268,7 +269,7 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 	var proxyAt, overAt, expires, guest, protos, optProtos, reqMeta string
 	err := row.Scan(&d.ID, &seq, &d.SessionKey, &d.OriginSession, &d.SessionState, &d.DeviceName, &d.ProjectID, &d.ProjectName, &d.RequirementID, &rseq, &d.RequirementTitle,
 		&d.Question, &d.Context, &bs, &points, &summary, &choices, &options, &optFiles, &d.Approval, &ctxFiles, &d.Recommendation, &d.ShortTitle, &d.Kind, &files, &d.Status, &d.Answer, &created, &answered, &delivered, &d.DeliveredTurn,
-		&d.PlanID, &pseq, &d.AssignedBy, &d.CloseReason, &d.ReplacedBy,
+		&d.PlanID, &pseq, &d.AssignedBy, &d.CloseReason, &d.ReplacedBy, &d.ClosedBy,
 		&d.Risk, &d.ProxyBy, &d.ProxyReason, &d.ProxyRisk, &d.ProxyAnswer, &proxyAt, &overAt, &d.FromDecision, &d.Overturns, &d.AnswerReason,
 		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole, &pointNotes, &reqMeta)
 	if reqMeta != "" {
@@ -730,6 +731,11 @@ func (s *Store) DecisionsBetween(ctx context.Context, from, to time.Time) ([]Dec
 // 写了 replacedBy 时，目标必须仍待用户答复、且不会形成回环；检查与关闭在同一事务里（R-168），
 // 防止两个会话同时互相撤回、两条都关闭而用户面板上什么都不剩。
 func (s *Store) CloseDecision(ctx context.Context, ref, reason, replacedBy string) (Decision, error) {
+	return s.closeDecision(ctx, ref, reason, replacedBy, "")
+}
+
+// closeDecision 同 CloseDecision，并记下撤回人（R-671）。
+func (s *Store) closeDecision(ctx context.Context, ref, reason, replacedBy, closedBy string) (Decision, error) {
 	d, err := s.GetDecision(ctx, ref)
 	if err != nil {
 		return d, err
@@ -743,7 +749,7 @@ func (s *Store) CloseDecision(ctx context.Context, ref, reason, replacedBy strin
 			}
 			replacedBy = code
 		}
-		_, err := t.ExecContext(ctx, `UPDATE decisions SET status = ?, close_reason = ?, replaced_by = ? WHERE id = ?`, DecClosed, strings.TrimSpace(reason), replacedBy, d.ID)
+		_, err := t.ExecContext(ctx, `UPDATE decisions SET status = ?, close_reason = ?, replaced_by = ?, closed_by = ? WHERE id = ?`, DecClosed, strings.TrimSpace(reason), replacedBy, closedBy, d.ID)
 		return err
 	})
 	if err != nil {
@@ -810,28 +816,47 @@ func checkReplacement(ctx context.Context, t *sql.Tx, d Decision, target string)
 	return code, nil
 }
 
-// WithdrawDecision 是 Agent 撤回自己提的、还没答复的决策（R-136）：只能撤回本会话提的 decision 类、
-// 状态为待答复决策的那条；已答复、已接收或已关闭的不能撤回。
-func (s *Store) WithdrawDecision(ctx context.Context, ref, sessionKey, reason, replacedBy string) (Decision, error) {
+// WithdrawBy 是撤回决策的会话（R-671）：Lead 为真（主调度 / 主助理）可撤回本项目任一会话提的待答决策，其他身份只能撤回自己提的。
+type WithdrawBy struct {
+	Key       string // 撤回的会话
+	ProjectID string // 撤回会话所在项目
+	Lead      bool
+	Label     string // 记进时间线的称呼，如「主调度「标题」」
+}
+
+// DecisionOwner 返回提这条决策的会话（接任后以原提出的会话为准）。
+func DecisionOwner(d Decision) string {
+	if d.OriginSession != "" {
+		return d.OriginSession
+	}
+	return d.SessionKey
+}
+
+// WithdrawDecision 撤回还没答复的决策（R-136、R-671）：必须写理由；只能撤回 decision 类、
+// 状态为待答复的那条；已答复、已接收或已关闭的不能撤回。主调度 / 主助理可撤回本项目任一会话提的，其他身份只能撤回自己提的。
+func (s *Store) WithdrawDecision(ctx context.Context, ref string, by WithdrawBy, reason, replacedBy string) (Decision, error) {
 	d, err := s.GetDecision(ctx, ref)
 	if err != nil {
 		return d, err
 	}
-	owner := d.OriginSession
-	if owner == "" {
-		owner = d.SessionKey
-	}
+	own := by.Key != "" && DecisionOwner(d) == by.Key
 	switch {
 	case d.Kind != KindDecision:
 		return d, fmt.Errorf("%s 不是决策，不能撤回", d.Code)
-	case sessionKey == "" || owner != sessionKey:
+	case by.Key == "":
 		return d, fmt.Errorf("%s 不是本会话提的，只能撤回自己提的决策", d.Code)
+	case !own && !by.Lead:
+		return d, fmt.Errorf("%s 不是本会话提的，只有主调度、主助理能撤回别的会话提的决策", d.Code)
+	case !own && (by.ProjectID == "" || d.ProjectID != by.ProjectID):
+		return d, fmt.Errorf("%s 不属于你所在的项目，不能撤回", d.Code)
+	case strings.TrimSpace(reason) == "":
+		return d, fmt.Errorf("撤回 %s 必须写明理由（reason），用户会在时间线上看到", d.Code)
 	case d.Status == DecClosed:
 		return d, fmt.Errorf("%s 已关闭", d.Code)
 	case d.Status != DecPending:
 		return d, fmt.Errorf("%s 用户已答复，不能撤回", d.Code)
 	}
-	return s.CloseDecision(ctx, ref, reason, replacedBy)
+	return s.closeDecision(ctx, ref, reason, replacedBy, by.Label)
 }
 
 // DecisionsForDevice 返回目标会话位于该设备的待注入决策：“已决策待接收”的全部，

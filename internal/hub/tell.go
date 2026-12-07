@@ -97,6 +97,24 @@ func (h *Hub) tellFor(kind string) func(context.Context, string, string, string,
 	return h.tell
 }
 
+// tellWithdrawn：撤回的是别的会话提的决策时，告知原提出的会话（只告知，R-671）；它已结束、撤回自己提的都不通知。
+func (h *Hub) tellWithdrawn(ctx context.Context, d store.Decision, by store.WithdrawBy) {
+	owner := store.DecisionOwner(d)
+	if owner == "" || owner == by.Key {
+		return
+	}
+	x, err := h.store.GetSession(ctx, owner)
+	if err != nil || !seatHolder(x) {
+		return
+	}
+	text := by.Label + "撤回了你提的决策 " + d.Code + "「" + brief(d.Question, 40) + "」，理由：" + d.CloseReason
+	if d.ReplacedBy != "" {
+		text += "；由 " + d.ReplacedBy + " 取代"
+	}
+	text += "。不用再等这条的答复。"
+	_, _ = h.tellQuiet(ctx, owner, d.ProjectID, d.RequirementID, text)
+}
+
 // tellQuiet 和 tell 一样送一条团队消息，但不唤醒挂着的 ks wait（R-198、R-227）。
 func (h *Hub) tellQuiet(ctx context.Context, to, projectID, reqID, text string) (store.Decision, error) {
 	if to == "" {

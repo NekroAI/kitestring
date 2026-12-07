@@ -15,6 +15,7 @@ import (
 	"github.com/NekroAI/kitestring/internal/blocks"
 	"github.com/NekroAI/kitestring/internal/notify"
 	"github.com/NekroAI/kitestring/internal/protocol"
+	"github.com/NekroAI/kitestring/internal/roles"
 	"github.com/NekroAI/kitestring/internal/store"
 	"github.com/NekroAI/kitestring/internal/summary"
 	"github.com/NekroAI/kitestring/internal/version"
@@ -2382,19 +2383,27 @@ func (h *Hub) registerAgent(api huma.API) {
 			}
 			return &decisionOut{Body: d}, nil
 		})
-	huma.Register(api, huma.Operation{OperationID: "agent-withdraw-decision", Method: http.MethodPost, Path: "/api/agent/decisions/{ref}/withdraw", Tags: tag, Summary: "Agent 撤回自己提的、还没答复的决策（R-136）"},
+	huma.Register(api, huma.Operation{OperationID: "agent-withdraw-decision", Method: http.MethodPost, Path: "/api/agent/decisions/{ref}/withdraw", Tags: tag, Summary: "Agent 撤回还没答复的决策（R-136、R-671）：自己提的都能撤；主调度 / 主助理还能撤回本项目任一会话提的，必须写理由"},
 		func(ctx context.Context, in *struct {
 			Ref  string `path:"ref"`
 			Body struct {
 				SessionKey string `json:"session_key,omitempty"`
-				Reason     string `json:"reason,omitempty" doc:"撤回原因"`
+				Reason     string `json:"reason,omitempty" doc:"撤回理由（必填，缺了会被拒）：写进决策时间线，用户能看到是谁撤的、为什么"`
 				ReplacedBy string `json:"replaced_by,omitempty" doc:"取代它的决策编号，如 D-142；必须仍待用户答复，已关闭 / 已撤回 / 已答复或会形成回环时拒绝"`
 			}
 		}) (*decisionOut, error) {
-			d, err := h.store.WithdrawDecision(ctx, in.Ref, in.Body.SessionKey, in.Body.Reason, in.Body.ReplacedBy)
+			by := store.WithdrawBy{Key: in.Body.SessionKey}
+			if in.Body.SessionKey != "" {
+				if x, serr := h.store.GetSession(ctx, in.Body.SessionKey); serr == nil {
+					by.ProjectID, by.Lead = x.ProjectID, canRelease(x.Role)
+					by.Label = roles.Name(x.Role) + "「" + brief(x.DisplayName(), 30) + "」"
+				}
+			}
+			d, err := h.store.WithdrawDecision(ctx, in.Ref, by, in.Body.Reason, in.Body.ReplacedBy)
 			if err != nil {
 				return nil, apiErr(err)
 			}
+			h.tellWithdrawn(ctx, d, by)
 			h.decisionsChanged(ctx, d)
 			h.afterSecretRequest(ctx, d, "") // 撤回凭据申请：没填过值的凭据随之删除（R-295）
 			return &decisionOut{Body: d}, nil

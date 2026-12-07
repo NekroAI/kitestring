@@ -181,6 +181,7 @@ const DecisionDetailHelp = `决策详细用法（MCP：decision_raise/decision_w
   · 多套方案图：option_images（每项 1 张，与 options 对齐）或 option_image_sets（每项多张如明暗/双端）；可交互原型用 option_prototypes；
   · 涉及多条需求时用 table 块列「这条要做什么 / 建议 / 为什么」，每行一条、需求编号放句末；
   · 延续/推翻旧决策：from_decision="D-x"（推翻结论加 overturns=true）；修订先提新决策再 decision_withdraw --replaced-by D-y（目标须仍待答、无回环）。
+  · 撤回（decision_withdraw / ks decision withdraw）：reason 必填，写进时间线给用户看；自己提的都能撤，主调度 / 主助理还能撤回本项目任一会话提的（含上一任、已结束会话提的），原提出的会话还在会收到告知，撤回自己提的不通知；已答复的不能撤。
 - 风险与硬规则类别（标 hard 主助理永不代答、风险按 high）：
   · risk：low / medium / high（不填按 high）；
   · hard：product（产品方向）| design（设计选型）| semantics（语义/接口变更）| permission（权限变更）| gate（门禁/评测口径）| irreversible（不可逆或对外操作：删数据/发布/push/花钱/对外发消息）| acceptance（验收）。`

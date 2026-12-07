@@ -68,6 +68,7 @@ type decisionView struct {
 	Overturns        bool           `json:"overturns"`
 	ReplacedBy       string         `json:"replaced_by"`
 	CloseReason      string         `json:"close_reason"`
+	ClosedBy         string         `json:"closed_by"`
 	ProxyBy          string         `json:"proxy_by"`
 	ProxyReason      string         `json:"proxy_reason"`
 	ProxyRisk        string         `json:"proxy_risk"`
@@ -350,6 +351,9 @@ func (d decisionView) detail() string {
 			}
 		}
 		b.WriteString(line + "\n")
+	}
+	if d.ClosedBy != "" {
+		fmt.Fprintf(&b, "撤回人：%s\n", d.ClosedBy)
 	}
 	if d.CloseReason != "" {
 		fmt.Fprintf(&b, "关闭/撤回原因：%s\n", d.CloseReason)

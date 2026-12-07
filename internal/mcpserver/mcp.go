@@ -326,7 +326,7 @@ type evidenceVoidIn struct {
 
 type decisionWithdrawIn struct {
 	Decision   string `json:"decision" jsonschema:"要撤回的决策编号（如 D-135）"`
-	Reason     string `json:"reason,omitempty" jsonschema:"撤回原因，一句话"`
+	Reason     string `json:"reason" jsonschema:"撤回理由，一句话（必填；用户在时间线上看到）"`
 	ReplacedBy string `json:"replaced_by,omitempty" jsonschema:"取代它的新决策编号（D-y，须仍待答且无回环）"`
 }
 
@@ -486,7 +486,7 @@ func (t *tools) register(s *mcp.Server) {
 			}
 			return text(msg), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "decision_withdraw", Description: "撤回自己提的、用户尚未答复的决策（修订时先提新决策再填 replaced_by；目标须仍待答且无回环）。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "decision_withdraw", Description: "撤回用户尚未答复的决策，必须写 reason。自己提的都能撤；主调度 / 主助理还能撤回本项目任一会话提的（含上一任、已结束会话提的），原会话还在会收到告知。修订时先提新决策再填 replaced_by（目标须仍待答且无回环）。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in decisionWithdrawIn) (*mcp.CallToolResult, any, error) {
 			body := map[string]any{"reason": in.Reason, "replaced_by": in.ReplacedBy, "session_key": t.sessionKey(ctx, req)}
 			dropEmpty(body)

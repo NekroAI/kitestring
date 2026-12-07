@@ -149,6 +149,7 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "reply_ask", "TEXT NOT NULL DEFAULT ''"},
 	{"decisions", "close_reason", "TEXT NOT NULL DEFAULT ''"},
 	{"decisions", "replaced_by", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "closed_by", "TEXT NOT NULL DEFAULT ''"},
 	{"projects", "agent_release", "INTEGER NOT NULL DEFAULT 0"},
 	{"projects", "commit_on_accept", "INTEGER NOT NULL DEFAULT 0"},
 	{"projects", "model_policy", "TEXT NOT NULL DEFAULT ''"},

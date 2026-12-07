@@ -942,10 +942,20 @@ export function DecisionPeek({ d, inDrawer, onAnswer }: { d: Decision; inDrawer?
           <Linkify text={d.recommendation} />
         </p>
       )}
-      {d.status === 'closed' && d.close_reason && (
+      {d.status === 'closed' && (d.close_reason || d.closed_by) && (
         <div className="rounded-xl border border-line bg-sunken/70 px-3 py-2.5 text-sm leading-relaxed text-fg-2">
-          <span className="mr-1.5 text-xs font-medium text-fg-3">{t.timeline.withdrawnReason}</span>
-          <Linkify text={d.close_reason} />
+          {d.closed_by && (
+            <p>
+              <span className="mr-1.5 text-xs font-medium text-fg-3">{t.timeline.withdrawnBy}</span>
+              {d.closed_by}
+            </p>
+          )}
+          {d.close_reason && (
+            <p>
+              <span className="mr-1.5 text-xs font-medium text-fg-3">{t.timeline.withdrawnReason}</span>
+              <Linkify text={d.close_reason} />
+            </p>
+          )}
         </div>
       )}
 

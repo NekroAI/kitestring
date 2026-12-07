@@ -96,7 +96,7 @@ agent 调用：
   decision raise ...     提出决策（同话题多个待拍板事项优先用 --points 打包一次提出）
   decision get <D-x> [--json]   查看本项目单条决策详情与完整答复正文（R-431）
   decision list [--status ...] [--req R-x] [--limit 20] [--json]   列出本项目的决策（按编号倒序，R-431）
-  decision withdraw <D-x> [--reason 原因] [--replaced-by D-y]   撤回自己提的、用户还没答复的决策（--replaced-by 的目标须仍待答，已关闭 / 回环会被拒）
+  decision withdraw <D-x> --reason 理由 [--replaced-by D-y]   撤回用户还没答复的决策（理由必填；自己提的都能撤，主调度 / 主助理还能撤本项目任一会话提的，原会话还在会收到告知；--replaced-by 的目标须仍待答，已关闭 / 回环会被拒）
   decision answer <D-x> --answer 答复 --reason 理由 --risk low   Aide 在用户的授权窗口内代答（R-163）
   写作规范：证据第一句是结论（40 字以内），再逐条写验收判定；证据超 600 字、决策说明超 400 字时照常保存并提示压缩
   表达块：req evidence / decision raise / plan submit 可加 --blocks 块.json（清单、对比、截图、流程、指标、改动范围、选项、表格），纸鸢统一渲染

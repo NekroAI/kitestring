@@ -730,6 +730,11 @@ export function ReqTimeline({ r, decisions, focus, only }: { r: Requirement; dec
           {d.status !== 'closed' && d.approval && !!d.summary?.length && <PlanSummary lines={d.summary} />}
           {/* 当时的选项和你选的那个（R-241） */}
           {d.status !== 'closed' && <DecisionOutcome d={d} />}
+          {d.status === 'closed' && d.closed_by && (
+            <p className="text-sm text-fg-2">
+              {t.timeline.withdrawnBy}：{d.closed_by}
+            </p>
+          )}
           {d.status === 'closed' && d.close_reason && (
             <p className="text-sm text-fg-2">
               {t.timeline.withdrawnReason}：<Linkify text={d.close_reason} />

@@ -723,12 +723,12 @@ func runReq(args []string) error {
 	}
 }
 
-// runWithdraw：ks decision withdraw D-x [--reason 原因] [--replaced-by D-y]（R-136）。
+// runWithdraw：ks decision withdraw D-x --reason 理由 [--replaced-by D-y]（R-136、R-671）。
 func runWithdraw(args []string) error {
 	fs := flag.NewFlagSet("decision withdraw", flag.ContinueOnError)
-	setFlagUsage(fs, "ks decision withdraw <D-编号> [--reason <原因>] [--replaced-by D-y] [--session tool:id]")
+	setFlagUsage(fs, "ks decision withdraw <D-编号> --reason <理由> [--replaced-by D-y] [--session tool:id]")
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
-	reason := fs.String("reason", "", "撤回原因")
+	reason := fs.String("reason", "", "撤回理由（必填），写进决策时间线")
 	replaced := fs.String("replaced-by", "", "取代它的决策编号，如 D-142")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
@@ -736,8 +736,8 @@ func runWithdraw(args []string) error {
 	if err := onlyFlags(fs, "ks decision withdraw", "reason", "replaced-by"); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
-		return fmt.Errorf("用法：ks decision withdraw <D-编号> [--reason 原因] [--replaced-by D-y]（只能撤回自己提的、用户还没答复的决策）")
+	if fs.NArg() < 1 || strings.TrimSpace(*reason) == "" {
+		return fmt.Errorf("用法：ks decision withdraw <D-编号> --reason 理由 [--replaced-by D-y]（理由必填；自己提的、用户还没答复的都能撤回，主调度 / 主助理还能撤回本项目任一会话提的）")
 	}
 	_, err := agentCallOut("POST", "/agent/decisions/"+url.PathEscape(fs.Arg(0))+"/withdraw", compact(map[string]any{"session_key": cliSession(*session), "reason": *reason, "replaced_by": *replaced}))
 	return err
@@ -793,7 +793,7 @@ func runDecision(args []string) error {
 		}
 	}
 	if len(args) < 1 || args[0] != "raise" {
-		return fmt.Errorf("用法：ks decision get <D-编号> [--json]；ks decision list [--status pending|answered|delivered|closed] [--req R-x] [--limit 20] [--json]；ks decision withdraw <D-编号> [--reason 原因] [--replaced-by D-y]；ks decision answer <D-编号> --answer 答复 --reason 理由 --risk low --hard-check none（Adv 在授权窗口内代答）；ks decision raise --question <问题> [--context 说明] [--option A --option B] [--recommend ...] [--req R-1] [--risk low|medium|high] [--hard 类别] [--from D-x [--overturns]] [--blocks 块.json] [--points 要决策的点.json] [--summary 方案要点] [--option-image 图 | --option-images 图1,图2 每个选项写一次] [--prototype 原型] [--option-prototype 选项的原型]\n%s", decisionGuide)
+		return fmt.Errorf("用法：ks decision get <D-编号> [--json]；ks decision list [--status pending|answered|delivered|closed] [--req R-x] [--limit 20] [--json]；ks decision withdraw <D-编号> --reason 理由 [--replaced-by D-y]；ks decision answer <D-编号> --answer 答复 --reason 理由 --risk low --hard-check none（Adv 在授权窗口内代答）；ks decision raise --question <问题> [--context 说明] [--option A --option B] [--recommend ...] [--req R-1] [--risk low|medium|high] [--hard 类别] [--from D-x [--overturns]] [--blocks 块.json] [--points 要决策的点.json] [--summary 方案要点] [--option-image 图 | --option-images 图1,图2 每个选项写一次] [--prototype 原型] [--option-prototype 选项的原型]\n%s", decisionGuide)
 	}
 	fs := flag.NewFlagSet("decision raise", flag.ContinueOnError)
 	setFlagUsage(fs, "ks decision raise --question <问题> [--context <说明>] [--option A --option B] [--recommend ...] [--req R-x] [--risk low|medium|high] [--hard <类别>] [--points <JSON>] [--blocks <JSON>]（无位置参数）")

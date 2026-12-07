@@ -371,7 +371,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Agent 撤回自己提的、还没答复的决策（R-136） */
+        /** Agent 撤回还没答复的决策（R-136、R-671）：自己提的都能撤；主调度 / 主助理还能撤回本项目任一会话提的，必须写理由 */
         post: operations["agent-withdraw-decision"];
         delete?: never;
         options?: never;
@@ -4959,7 +4959,7 @@ export interface components {
             session_key: string;
         };
         "Agent-withdraw-decisionRequest": {
-            /** @description 撤回原因 */
+            /** @description 撤回理由（必填，缺了会被拒）：写进决策时间线，用户能看到是谁撤的、为什么 */
             reason?: string;
             /** @description 取代它的决策编号，如 D-142；必须仍待用户答复，已关闭 / 已撤回 / 已答复或会形成回环时拒绝 */
             replaced_by?: string;
@@ -5174,6 +5174,8 @@ export interface components {
              * @description 设备读取额度的时间
              */
             checked_at: string;
+            /** @description agy 默认模型显示名 */
+            default_model?: string;
             groups: components["schemas"]["AgyQuotaGroup"][] | null;
         };
         AgyQuotaBucket: {
@@ -5192,6 +5194,8 @@ export interface components {
         };
         AgyQuotaGroup: {
             buckets: components["schemas"]["AgyQuotaBucket"][] | null;
+            /** @description 本组包含的模型显示名（取自 agy usage 的组说明） */
+            models?: string[] | null;
             name: string;
         };
         AlertsListOutBody: {
@@ -6841,6 +6845,8 @@ export interface components {
             by_title?: string;
             choices?: number[] | null;
             close_reason?: string;
+            /** @description 撤回人（R-671）：会话撤回时记当时的身份和标题，如「主调度「kitestring-claude」」；用户在网页上关闭时为空 */
+            closed_by?: string;
             code: string;
             context: string;
             context_files: components["schemas"]["FileRef"][] | null;
@@ -6979,6 +6985,8 @@ export interface components {
             by_title?: string;
             choices?: number[] | null;
             close_reason?: string;
+            /** @description 撤回人（R-671）：会话撤回时记当时的身份和标题，如「主调度「kitestring-claude」」；用户在网页上关闭时为空 */
+            closed_by?: string;
             code: string;
             context: string;
             context_files: components["schemas"]["FileRef"][] | null;

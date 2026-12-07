@@ -49,7 +49,10 @@ func TestWithdrawDecision(t *testing.T) {
 	if _, err := withdraw(old.Code, map[string]any{"session_key": "claude:b"}); err == nil || !strings.Contains(err.Error(), "不是本会话提的") {
 		t.Fatalf("别的会话不应能撤回：%v", err)
 	}
-	if _, err := withdraw(old.Code, map[string]any{"session_key": "claude:a", "replaced_by": "D-999"}); err == nil || !strings.Contains(err.Error(), "不存在") {
+	if _, err := withdraw(old.Code, map[string]any{"session_key": "claude:a"}); err == nil || !strings.Contains(err.Error(), "必须写明理由") {
+		t.Fatalf("没写理由应被拒：%v", err)
+	}
+	if _, err := withdraw(old.Code, map[string]any{"session_key": "claude:a", "reason": "x", "replaced_by": "D-999"}); err == nil || !strings.Contains(err.Error(), "不存在") {
 		t.Fatalf("取代它的决策不存在应报错：%v", err)
 	}
 	got, err := withdraw(old.Code, map[string]any{"session_key": "claude:a", "reason": "提错了", "replaced_by": nw.Code})
@@ -62,13 +65,13 @@ func TestWithdrawDecision(t *testing.T) {
 	if st := status(old.Code); st.Status != store.DecClosed || st.ReplacedBy != nw.Code {
 		t.Fatalf("重新读取应仍是已关闭：%+v", st)
 	}
-	if _, err := withdraw(old.Code, map[string]any{"session_key": "claude:a"}); err == nil || !strings.Contains(err.Error(), "已关闭") {
+	if _, err := withdraw(old.Code, map[string]any{"session_key": "claude:a", "reason": "再撤一次"}); err == nil || !strings.Contains(err.Error(), "已关闭") {
 		t.Fatalf("已关闭的不能再撤回：%v", err)
 	}
 
 	// 用户已答复的不能被 Agent 撤回
 	e.call("POST", "/api/decisions/answers", map[string]any{"answers": []map[string]any{{"ref": nw.Code, "answer": "甲"}}}, nil)
-	if _, err := withdraw(nw.Code, map[string]any{"session_key": "claude:a"}); err == nil || !strings.Contains(err.Error(), "已答复") {
+	if _, err := withdraw(nw.Code, map[string]any{"session_key": "claude:a", "reason": "撤已答复的"}); err == nil || !strings.Contains(err.Error(), "已答复") {
 		t.Fatalf("已答复的不应能撤回：%v", err)
 	}
 	if st := status(nw.Code); st.Status == store.DecClosed {

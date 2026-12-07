@@ -1620,7 +1620,7 @@
         "additionalProperties": false,
         "properties": {
           "reason": {
-            "description": "撤回原因",
+            "description": "撤回理由（必填，缺了会被拒）：写进决策时间线，用户能看到是谁撤的、为什么",
             "type": "string"
           },
           "replaced_by": {
@@ -2273,6 +2273,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "default_model": {
+            "description": "agy 默认模型显示名",
+            "type": "string"
+          },
           "groups": {
             "items": {
               "$ref": "#/components/schemas/AgyQuotaGroup"
@@ -2319,6 +2323,16 @@
           "buckets": {
             "items": {
               "$ref": "#/components/schemas/AgyQuotaBucket"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "models": {
+            "description": "本组包含的模型显示名（取自 agy usage 的组说明）",
+            "items": {
+              "type": "string"
             },
             "type": [
               "array",
@@ -6636,6 +6650,10 @@
           "close_reason": {
             "type": "string"
           },
+          "closed_by": {
+            "description": "撤回人（R-671）：会话撤回时记当时的身份和标题，如「主调度「kitestring-claude」」；用户在网页上关闭时为空",
+            "type": "string"
+          },
           "code": {
             "type": "string"
           },
@@ -7141,6 +7159,10 @@
             ]
           },
           "close_reason": {
+            "type": "string"
+          },
+          "closed_by": {
+            "description": "撤回人（R-671）：会话撤回时记当时的身份和标题，如「主调度「kitestring-claude」」；用户在网页上关闭时为空",
             "type": "string"
           },
           "code": {
@@ -25355,7 +25377,7 @@
             "description": "Error"
           }
         },
-        "summary": "Agent 撤回自己提的、还没答复的决策（R-136）",
+        "summary": "Agent 撤回还没答复的决策（R-136、R-671）：自己提的都能撤；主调度 / 主助理还能撤回本项目任一会话提的，必须写理由",
         "tags": [
           "agent"
         ]

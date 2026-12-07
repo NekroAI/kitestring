@@ -3330,6 +3330,7 @@ export const zh = {
     answer: '答复',
     withdrawn: '已撤回',
     withdrawnReason: '原因',
+    withdrawnBy: '撤回人',
     release: (who: string) => `${who} 放行为待开始`,
     releaseReason: '理由',
     edit: (who: string) => `${who} 修改了需求`,
