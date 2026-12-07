@@ -681,6 +681,7 @@ function AskCard({
   return (
     <div className={cx('relative shrink-0', !flat && 'rounded-[14px]')}>
       {card}
+      {flat && <span aria-hidden className="pointer-events-none absolute inset-1 rounded-[10px] border border-dashed border-fg-3/50" />}
       <button
         type="button"
         data-ack-notice={a.code}
