@@ -4,6 +4,7 @@ import { api, errMsg, unwrap, type Session } from '../api/client'
 import { t } from '../i18n'
 import { absTime, copyText, cx, deadlineTime, duration, relTime, wan } from '../lib/util'
 import { Button, Tip } from '../ui/base'
+import { BLANK } from '../lib/blank'
 import { ctxColor, ctxLoad, ctxTip, CtxRing } from './assign'
 import { useCommand } from './command'
 import { sessionTitle } from './SessionCard'
@@ -147,24 +148,38 @@ export function IdleRow({ s, now }: { s: Session; now: number }) {
   )
 }
 
-// ---------- 长时间空闲 / 上下文超限（R-665） ----------
+// ---------- 无进展 / 上下文超限（R-665、R-679） ----------
 
 // 纸鸢巡查时记下 stuck_kind / stuck_at（明确记录，不在网页上猜）；会话恢复后后端清空，标记随之消失。
-export const stuckOf = (s: Session): '' | 'idle' | 'context' => (s.state !== 'ended' && (s.stuck_kind === 'idle' || s.stuck_kind === 'context') ? s.stuck_kind : '')
+// idle：主调度、主助理既没在运行也没待命；stalled：进行中需求的处理会话无进展（stuck_at 是无进展的起点）；context：上下文超限。
+export type StuckKind = '' | 'idle' | 'context' | 'stalled'
+export const stuckOf = (s: Session): StuckKind => (s.state !== 'ended' && (s.stuck_kind === 'idle' || s.stuck_kind === 'context' || s.stuck_kind === 'stalled') ? s.stuck_kind : '')
+
+// stuckSince：无进展从什么时候算——stalled 取记下的起点，idle 取状态起点。
+export const stuckSince = (s: Session) => (stuckOf(s) === 'stalled' && s.stuck_at ? s.stuck_at : s.state_since)
+
+// stalledCodes：会话名下进行中的需求编号（无进展提醒里写「R-x 未推进」）。
+export const stalledCodes = (s: Session) =>
+  (s.requirements ?? [])
+    .filter((r) => r.status === 'in_progress')
+    .map((r) => r.code)
+    .join('、') || BLANK
 
 // stuckTip：悬停与会话面板共用的一句事实。
 export function stuckTip(s: Session, now: number): string {
   const at = absTime(s.stuck_at, now)
-  if (stuckOf(s) === 'context') return t.session.stuck.contextTip(wan(s.context_tokens ?? 0), wan(s.context_max ?? 0), at)
+  const kind = stuckOf(s)
+  if (kind === 'context') return t.session.stuck.contextTip(wan(s.context_tokens ?? 0), wan(s.context_max ?? 0), at)
+  if (kind === 'stalled') return t.session.stuck.stalledTip(stalledCodes(s))
   return t.session.stuck.idleTip(duration(s.state_since, now), at)
 }
 
-// StuckTag：泳道与会话列表上的「长时间空闲」「上下文超限」标记，醒目底色；窄处只留图标。
+// StuckTag：泳道与会话列表上的「无进展 12 分钟」「上下文超限」标记，醒目底色；窄处只留图标。
 export function StuckTag({ s, now }: { s: Session; now: number }) {
   const kind = stuckOf(s)
   if (!kind) return null
   const ctx = kind === 'context'
-  const label = ctx ? t.session.stuck.context : t.session.stuck.idle
+  const label = ctx ? t.session.stuck.context : t.session.stuck.noProgressFor(duration(stuckSince(s), now))
   const Icon = ctx ? TriangleAlert : Hourglass
   return (
     <Tip content={stuckTip(s, now)}>

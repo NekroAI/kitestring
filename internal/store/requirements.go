@@ -79,6 +79,8 @@ type Requirement struct {
 	Release *Release `json:"release,omitempty"`
 	// DraftNotice：会话记下的草稿进「待处理」的记录（R-668）：谁记的、为什么记、用户处理过没有；用户在网页新建的和老草稿没有
 	DraftNotice *DraftNotice `json:"draft_notice,omitempty"`
+	// Stall：进行中却无进展的记录（R-679）：处理会话连续 30 秒无进展时记下，恢复后记恢复时间
+	Stall *ReqStall `json:"stall,omitempty" doc:"进行中需求的处理会话无进展的记录（R-679）"`
 	// FromDecision：产生这条需求的决策（D-x，R-154），Agent 新建时声明
 	FromDecision string `json:"from_decision,omitempty"`
 	// StatusChanges：状态变更历史（R-153），时间正序；上线前的旧需求没有
@@ -140,7 +142,7 @@ const reqSelect = `SELECT r.id, r.seq, COALESCE(r.project_id, ''), COALESCE(p.na
 	COALESCE(ps.plan_id, ''), COALESCE(pl.seq, 0), COALESCE(ps.seq, 0), COALESCE(ps.title, ''), COALESCE(ps.status, ''), r.offered_to, r.offered_at, r.offer_delivered_at, r.offer_nudged_at, r.offer_overdue_at,
 	r.no_owner_notified_at, r.no_owner_overdue_at,
 	COALESCE((SELECT x.seq || char(31) || x.assigned_by || char(31) || x.context || char(31) || x.answer || char(31) || x.created_at FROM decisions x
-		WHERE x.requirement_id = r.id AND x.kind = 'release' AND x.close_reason = '' ORDER BY x.seq DESC LIMIT 1), ''), r.from_decision, r.blocked_on, r.blocked_reason, r.draft_notice
+		WHERE x.requirement_id = r.id AND x.kind = 'release' AND x.close_reason = '' ORDER BY x.seq DESC LIMIT 1), ''), r.from_decision, r.blocked_on, r.blocked_reason, r.draft_notice, r.stall
 	FROM requirements r LEFT JOIN projects p ON p.id = r.project_id
 	LEFT JOIN plan_stages ps ON ps.id = r.stage_id LEFT JOIN plans pl ON pl.id = ps.plan_id`
 
@@ -155,11 +157,12 @@ func normKind(k string) string {
 func scanReq(row interface{ Scan(...any) error }) (Requirement, error) {
 	var r Requirement
 	var seq, planSeq int
-	var created, updated, files, offeredAt, release, offerDelivered, offerNudged, offerOverdue, noOwnerNotified, noOwnerOverdue, draftNotice string
+	var created, updated, files, offeredAt, release, offerDelivered, offerNudged, offerOverdue, noOwnerNotified, noOwnerOverdue, draftNotice, stall string
 	err := row.Scan(&r.ID, &seq, &r.ProjectID, &r.ProjectName, &r.Title, &r.Detail, &r.Status, &r.Priority, &r.Source, &r.Acceptance, &r.DocLink, &files, &r.CreatedBy, &created, &updated, &r.Kind, &r.PendingDecisions,
-		&r.PlanID, &planSeq, &r.StageSeq, &r.StageTitle, &r.StageStatus, &r.OfferedTo, &offeredAt, &offerDelivered, &offerNudged, &offerOverdue, &noOwnerNotified, &noOwnerOverdue, &release, &r.FromDecision, &r.BlockedOn, &r.BlockedReason, &draftNotice)
+		&r.PlanID, &planSeq, &r.StageSeq, &r.StageTitle, &r.StageStatus, &r.OfferedTo, &offeredAt, &offerDelivered, &offerNudged, &offerOverdue, &noOwnerNotified, &noOwnerOverdue, &release, &r.FromDecision, &r.BlockedOn, &r.BlockedReason, &draftNotice, &stall)
 	r.Release = parseRelease(release)
 	r.DraftNotice = parseDraftNotice(draftNotice)
+	r.Stall = parseReqStall(stall)
 	r.OfferedAt = parseNullTS(sql.NullString{String: offeredAt, Valid: offeredAt != ""})
 	r.OfferDeliveredAt = parseNullTS(sql.NullString{String: offerDelivered, Valid: offerDelivered != ""})
 	r.OfferNudgedAt = parseNullTS(sql.NullString{String: offerNudged, Valid: offerNudged != ""})

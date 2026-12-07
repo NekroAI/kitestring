@@ -1200,3 +1200,14 @@ CREATE TABLE IF NOT EXISTS stall_alerts (
 	resolved_at   TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS stall_alerts_status ON stall_alerts(status, dedup_key);
+
+-- 无进展提醒的暂停（R-679）：主调度、主助理写理由暂停对某个会话的无进展提醒；会话状态变了（state / state_since 与记下时不同）自动作废
+CREATE TABLE IF NOT EXISTS stall_mutes (
+	session_key TEXT PRIMARY KEY,
+	by_key      TEXT NOT NULL DEFAULT '',
+	by_role     TEXT NOT NULL DEFAULT '',
+	reason      TEXT NOT NULL DEFAULT '',
+	at          TEXT NOT NULL DEFAULT '',
+	state       TEXT NOT NULL DEFAULT '',
+	state_since TEXT NOT NULL DEFAULT ''
+);

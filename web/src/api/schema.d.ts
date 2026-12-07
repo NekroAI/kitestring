@@ -1014,6 +1014,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/sessions/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 主调度 / 主助理暂停对某个会话的无进展提醒（R-679）：写理由，会话状态一变自动恢复；off = true 取消暂停 */
+        post: operations["agent-stall-mute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/sessions/name": {
         parameters: {
             query?: never;
@@ -5088,6 +5105,22 @@ export interface components {
             mine: boolean;
             notice: string;
         };
+        AgentMuteInBody: {
+            /** @description true 取消暂停 */
+            off?: boolean;
+            /** @description 暂停理由（200 字以内，暂停时必填） */
+            reason?: string;
+            /** @description 调用方会话键（必须是主调度或主助理） */
+            session_key: string;
+            /** @description 要暂停提醒的会话：会话名或会话键（tool:id） */
+            target: string;
+        };
+        AgentMuteOutBody: {
+            message: string;
+            /** @description 现在是否暂停着 */
+            muted: boolean;
+            session_key: string;
+        };
         AgentReqInBody: {
             acceptance?: string;
             detail?: string;
@@ -7806,6 +7839,8 @@ export interface components {
             stage_seq?: number;
             stage_status?: string;
             stage_title?: string;
+            /** @description 进行中需求的处理会话无进展的记录（R-679） */
+            stall?: components["schemas"]["ReqStall"];
             status: string;
             status_changes?: components["schemas"]["StatusChange"][] | null;
             title: string;
@@ -9059,6 +9094,8 @@ export interface components {
             stage_seq?: number;
             stage_status?: string;
             stage_title?: string;
+            /** @description 进行中需求的处理会话无进展的记录（R-679） */
+            stall?: components["schemas"]["ReqStall"];
             status: string;
             status_changes?: components["schemas"]["StatusChange"][] | null;
             title: string;
@@ -9981,6 +10018,8 @@ export interface components {
             stage_seq?: number;
             stage_status?: string;
             stage_title?: string;
+            /** @description 进行中需求的处理会话无进展的记录（R-679） */
+            stall?: components["schemas"]["ReqStall"];
             status: string;
             status_changes?: components["schemas"]["StatusChange"][] | null;
             title: string;
@@ -10008,6 +10047,49 @@ export interface components {
             /** @enum {string} */
             status?: "draft" | "ready" | "in_progress" | "blocked" | "review" | "done" | "shelved";
             title: string;
+        };
+        ReqStall: {
+            /** @description 暂停提醒的理由 */
+            mute_reason?: string;
+            /** @description 暂停提醒的身份（pm / aide）；为空表示未暂停 */
+            muted_by?: string;
+            /** @description 会话名快照 */
+            name: string;
+            /** @description 会话所在项目（跨项目时与需求所在项目不同） */
+            project_id?: string;
+            /** @description 会话所在项目名快照 */
+            project_name?: string;
+            /**
+             * Format: date-time
+             * @description 会话恢复的时间；为空表示仍无进展
+             */
+            recovered_at?: string;
+            /** @description 会话身份快照 */
+            role?: string;
+            /** @description 无进展的处理会话键 */
+            session: string;
+            /**
+             * Format: date-time
+             * @description 无进展的起点
+             */
+            since: string;
+            /** @description 已列入用户「待处理」（主调度、主助理都不在，或连续提醒 3 次仍无进展） */
+            to_user?: boolean;
+            /**
+             * Format: int64
+             * @description 已提醒次数
+             */
+            told?: number;
+            /**
+             * Format: date-time
+             * @description 最近一次提醒的时间
+             */
+            told_at?: string;
+            /**
+             * @description 会话停在哪：reply 一轮结束未待命，parked 待命但无运行中的命令或子任务，ended 已结束，lost 失联，offline 已下线
+             * @enum {string}
+             */
+            why: "reply" | "parked" | "ended" | "lost" | "offline";
         };
         ReqsOutBody: {
             requirements: components["schemas"]["Requirement"][] | null;
@@ -10083,6 +10165,8 @@ export interface components {
             stage_seq?: number;
             stage_status?: string;
             stage_title?: string;
+            /** @description 进行中需求的处理会话无进展的记录（R-679） */
+            stall?: components["schemas"]["ReqStall"];
             status: string;
             status_changes?: components["schemas"]["StatusChange"][] | null;
             title: string;
@@ -10266,6 +10350,8 @@ export interface components {
             stage_seq?: number;
             stage_status?: string;
             stage_title?: string;
+            /** @description 进行中需求的处理会话无进展的记录（R-679） */
+            stall?: components["schemas"]["ReqStall"];
             status: string;
             status_changes?: components["schemas"]["StatusChange"][] | null;
             title: string;
@@ -10880,14 +10966,14 @@ export interface components {
             stopped_at?: string;
             /**
              * Format: date-time
-             * @description 纸鸢发出卡住提醒的时间（R-665）
+             * @description idle / context：纸鸢最近一次提醒的时间；stalled：无进展的起点（R-665、R-679）
              */
             stuck_at?: string;
             /**
-             * @description 会话卡住的类型（R-665）：idle 长时间空闲，context 上下文超限；未卡住为空
+             * @description 会话卡住的类型（R-665、R-679）：idle 主调度 / 主助理无进展（既没在运行也没待命），context 上下文超限，stalled 进行中需求的处理会话无进展；未卡住为空
              * @enum {string}
              */
-            stuck_kind?: "" | "idle" | "context";
+            stuck_kind?: "" | "idle" | "context" | "stalled";
             /** Format: int64 */
             subagents: number;
             summary: string;
@@ -11627,7 +11713,7 @@ export interface components {
             detail?: string;
             id: string;
             /**
-             * @description 受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话长时间空闲或上下文超限（R-665）
+             * @description 受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话或项目无进展、上下文超限（R-665、R-679）
              * @enum {string}
              */
             kind: "storage" | "no_pm" | "idle_pm" | "no_aide" | "stuck";
@@ -15117,6 +15203,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-stall-mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentMuteInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMuteOutBody"];
                 };
             };
             /** @description Error */

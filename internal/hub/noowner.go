@@ -212,6 +212,9 @@ func (h *Hub) noOwnerSweep(ctx context.Context, now time.Time) {
 		if !allEnded || endedAt.IsZero() || now.Sub(endedAt) < NoOwnerDefault {
 			continue
 		}
+		if r.Stall.Active() {
+			continue // 已按无进展提醒（R-679），每 10 分钟再提醒，不另提醒
+		}
 		waited := now.Sub(endedAt)
 		pm := h.onlineRole(ctx, r.ProjectID, roles.PM)
 		aide := h.onlineRole(ctx, r.ProjectID, roles.Aide)

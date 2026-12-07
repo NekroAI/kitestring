@@ -341,6 +341,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"requirements", "no_owner_overdue_at", "TEXT NOT NULL DEFAULT ''"},
 	// R-668：会话记下的草稿进「待处理」的记录（JSON，store.DraftNotice）；用户新建的和老草稿为空
 	{"requirements", "draft_notice", "TEXT NOT NULL DEFAULT ''"},
+	// R-679：进行中需求无进展的记录（JSON，store.ReqStall）
+	{"requirements", "stall", "TEXT NOT NULL DEFAULT ''"},
 	// R-535：项目印的颜色（色名，空 = 自动）
 	{"projects", "color", "TEXT NOT NULL DEFAULT ''"},
 	// R-554：设备上报的加速地址链路状态 JSON（protocol.DeviceAccel）；老版本 ks 不上报时为空

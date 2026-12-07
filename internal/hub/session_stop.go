@@ -89,6 +89,12 @@ func (h *Hub) resolveStopTarget(ctx context.Context, me store.Session, ref strin
 			ok, _ = h.store.SessionBelongsToProject(ctx, x, me.ProjectID)
 		}
 		if !ok {
+			// 别的项目的会话在处理本项目进行中的需求（R-679）：需求所在项目的主调度、主助理也能结束、暂停提醒
+			if rs, err := h.store.ActiveReqsOfSessions(ctx, me.ProjectID, []string{x.Key}); err == nil && len(rs) > 0 {
+				return x, nil
+			}
+		}
+		if !ok {
 			if x.ProjectID != "" {
 				return x, huma.Error403Forbidden(fmt.Sprintf("%s属于项目「%s」，不能结束其他项目的会话", sessionName(x), h.projectName(ctx, x.ProjectID)))
 			}

@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
-import { ChevronRight, CircleDashed, Clock3, Inbox, Loader, Lock, PauseCircle, UserX } from 'lucide-react'
+import { ChevronRight, CircleDashed, Clock3, Hourglass, Inbox, Loader, Lock, PauseCircle, UserX } from 'lucide-react'
 import type { Requirement, Session } from '../api/client'
 import { useDecisions, useProjects, useRequirements, useSessions } from '../api/queries'
 import { t } from '../i18n'
-import { cx } from '../lib/util'
+import { cx, duration, durationMs } from '../lib/util'
+import { stallShowing, stallText } from '../lib/stuck'
+import { roleName } from '../i18n/roles'
 import { StatusDot, displayState, isSessionEnded } from '../ui/marks'
 import { useOpenSession } from './nav'
 import { sessionTitle } from './SessionCard'
@@ -13,8 +15,9 @@ import { Linkify } from '../ui/refmark'
 // 待开始的需求归关联会话里最近活跃、没结束 / 没被收起的那个；它空闲时整批送达；没有这样的会话就是“没人接手”。
 // 顾问 / 审查员不参与自动排队，关联的只有它们时交给项目 PM（R-150）。
 
-export type OwnTone = 'draft' | 'locked' | 'queued' | 'sent' | 'working' | 'nobody' | 'off'
-export type Own = { tone: OwnTone; short: string; text: string; session?: Session; canAssign?: boolean }
+export type OwnTone = 'draft' | 'locked' | 'queued' | 'sent' | 'working' | 'nobody' | 'off' | 'stalled'
+// sessionKey：会话不在当前列表里（如跨项目的处理会话，R-679）时仍可点开
+export type Own = { tone: OwnTone; short: string; text: string; session?: Session; sessionKey?: string; canAssign?: boolean }
 
 const live = (s?: Session) => !!s && !isSessionEnded(s) && s.state !== 'lost' && !s.offline_at && !s.stopped_at
 
@@ -43,7 +46,15 @@ export function useOwnership() {
       return { tone: 'locked', short: t.own.lockedShort, text: r.stage_seq > 1 ? t.own.locked(r.plan_code ?? '', r.stage_seq - 1) : t.own.planNotStarted(r.plan_code ?? '') }
     if (r.status === 'draft') return { tone: 'draft', short: t.own.draftShort, text: t.own.draft }
     if (r.status === 'in_progress') {
+      // 进行中却无进展（R-679）：后端记下的处理会话没在做，写明哪个会话、停了多久、停在哪；恢复后 10 分钟内写「已恢复」
+      const st = r.stall
+      const show = stallShowing(r.status, st, Date.now())
+      if (st && show === 'stalled') {
+        const text = stallText(st, duration(st.since), (x) => roleName(x) ?? x)
+        return { tone: 'stalled', short: t.own.stalledShort, text, session: byKey.get(st.session), sessionKey: st.session, canAssign: true }
+      }
       const s = owner(r)
+      if (st && show === 'recovered' && s) return { tone: 'working', short: t.own.workingShort, text: t.own.recovered(st.name, durationMs(Date.parse(st.recovered_at!) - Date.parse(st.since))), session: s }
       return s ? { tone: 'working', short: t.own.workingShort, text: t.own.working(sessionTitle(s)), session: s } : { tone: 'nobody', short: t.own.nobodyShort, text: t.own.workingGone, canAssign: true }
     }
     if (r.status !== 'ready') return null
@@ -76,8 +87,9 @@ const toneCls: Record<OwnTone, string> = {
   working: 'bg-run-soft text-run',
   nobody: 'bg-wait-soft text-wait',
   off: 'bg-sunken text-fg-2',
+  stalled: 'bg-wait-soft text-wait',
 }
-const toneIcon: Record<OwnTone, typeof Clock3> = { draft: CircleDashed, locked: Lock, queued: Clock3, sent: Inbox, working: Loader, nobody: UserX, off: PauseCircle }
+const toneIcon: Record<OwnTone, typeof Clock3> = { draft: CircleDashed, locked: Lock, queued: Clock3, sent: Inbox, working: Loader, nobody: UserX, off: PauseCircle, stalled: Hourglass }
 
 // OwnBadge：看板卡片上的短标签，替代原来笼统的“轮到 Agent”。
 export function OwnBadge({ own, who, className }: { own: Own; who?: string; className?: string }) {
@@ -100,6 +112,7 @@ export function OwnLine({ r, action, className }: { r: Requirement; action?: Rea
   if (!own) return null
   const Icon = toneIcon[own.tone]
   const s = own.session
+  const key = s?.key ?? own.sessionKey
   return (
     <div className={cx('flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg px-2.5 py-1.5 text-[13px]', className ?? 'mt-2.5', toneCls[own.tone])}>
       <Icon className="size-3.5 shrink-0" />
@@ -107,6 +120,15 @@ export function OwnLine({ r, action, className }: { r: Requirement; action?: Rea
       <span className="min-w-0 flex-1 basis-[13rem]">
         <Linkify text={own.text} />
       </span>
+      {!s && key && (
+        <button
+          onClick={() => openSession(key)}
+          className="-my-0.5 inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md bg-surface/70 py-0.5 pr-1 pl-2 text-fg-2 transition hover:bg-surface hover:text-fg"
+        >
+          <span className="truncate">{t.ask.openSession}</span>
+          <ChevronRight className="size-3.5 shrink-0 text-fg-3" />
+        </button>
+      )}
       {s && (
         <button
           onClick={() => openSession(s.key)}

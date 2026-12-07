@@ -2012,6 +2012,53 @@
         ],
         "type": "object"
       },
+      "AgentMuteInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "off": {
+            "description": "true 取消暂停",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "暂停理由（200 字以内，暂停时必填）",
+            "type": "string"
+          },
+          "session_key": {
+            "description": "调用方会话键（必须是主调度或主助理）",
+            "type": "string"
+          },
+          "target": {
+            "description": "要暂停提醒的会话：会话名或会话键（tool:id）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "target"
+        ],
+        "type": "object"
+      },
+      "AgentMuteOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "muted": {
+            "description": "现在是否暂停着",
+            "type": "boolean"
+          },
+          "session_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "muted",
+          "message"
+        ],
+        "type": "object"
+      },
       "AgentReqInBody": {
         "additionalProperties": false,
         "properties": {
@@ -9389,6 +9436,10 @@
           "stage_title": {
             "type": "string"
           },
+          "stall": {
+            "$ref": "#/components/schemas/ReqStall",
+            "description": "进行中需求的处理会话无进展的记录（R-679）"
+          },
           "status": {
             "type": "string"
           },
@@ -12794,6 +12845,10 @@
           "stage_title": {
             "type": "string"
           },
+          "stall": {
+            "$ref": "#/components/schemas/ReqStall",
+            "description": "进行中需求的处理会话无进展的记录（R-679）"
+          },
           "status": {
             "type": "string"
           },
@@ -15738,6 +15793,10 @@
           "stage_title": {
             "type": "string"
           },
+          "stall": {
+            "$ref": "#/components/schemas/ReqStall",
+            "description": "进行中需求的处理会话无进展的记录（R-679）"
+          },
           "status": {
             "type": "string"
           },
@@ -15852,6 +15911,81 @@
         },
         "required": [
           "title"
+        ],
+        "type": "object"
+      },
+      "ReqStall": {
+        "additionalProperties": false,
+        "properties": {
+          "mute_reason": {
+            "description": "暂停提醒的理由",
+            "type": "string"
+          },
+          "muted_by": {
+            "description": "暂停提醒的身份（pm / aide）；为空表示未暂停",
+            "type": "string"
+          },
+          "name": {
+            "description": "会话名快照",
+            "type": "string"
+          },
+          "project_id": {
+            "description": "会话所在项目（跨项目时与需求所在项目不同）",
+            "type": "string"
+          },
+          "project_name": {
+            "description": "会话所在项目名快照",
+            "type": "string"
+          },
+          "recovered_at": {
+            "description": "会话恢复的时间；为空表示仍无进展",
+            "format": "date-time",
+            "type": "string"
+          },
+          "role": {
+            "description": "会话身份快照",
+            "type": "string"
+          },
+          "session": {
+            "description": "无进展的处理会话键",
+            "type": "string"
+          },
+          "since": {
+            "description": "无进展的起点",
+            "format": "date-time",
+            "type": "string"
+          },
+          "to_user": {
+            "description": "已列入用户「待处理」（主调度、主助理都不在，或连续提醒 3 次仍无进展）",
+            "type": "boolean"
+          },
+          "told": {
+            "description": "已提醒次数",
+            "format": "int64",
+            "type": "integer"
+          },
+          "told_at": {
+            "description": "最近一次提醒的时间",
+            "format": "date-time",
+            "type": "string"
+          },
+          "why": {
+            "description": "会话停在哪：reply 一轮结束未待命，parked 待命但无运行中的命令或子任务，ended 已结束，lost 失联，offline 已下线",
+            "enum": [
+              "reply",
+              "parked",
+              "ended",
+              "lost",
+              "offline"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "session",
+          "name",
+          "why",
+          "since"
         ],
         "type": "object"
       },
@@ -16051,6 +16185,10 @@
           },
           "stage_title": {
             "type": "string"
+          },
+          "stall": {
+            "$ref": "#/components/schemas/ReqStall",
+            "description": "进行中需求的处理会话无进展的记录（R-679）"
           },
           "status": {
             "type": "string"
@@ -16588,6 +16726,10 @@
           },
           "stage_title": {
             "type": "string"
+          },
+          "stall": {
+            "$ref": "#/components/schemas/ReqStall",
+            "description": "进行中需求的处理会话无进展的记录（R-679）"
           },
           "status": {
             "type": "string"
@@ -18283,16 +18425,17 @@
             "type": "string"
           },
           "stuck_at": {
-            "description": "纸鸢发出卡住提醒的时间（R-665）",
+            "description": "idle / context：纸鸢最近一次提醒的时间；stalled：无进展的起点（R-665、R-679）",
             "format": "date-time",
             "type": "string"
           },
           "stuck_kind": {
-            "description": "会话卡住的类型（R-665）：idle 长时间空闲，context 上下文超限；未卡住为空",
+            "description": "会话卡住的类型（R-665、R-679）：idle 主调度 / 主助理无进展（既没在运行也没待命），context 上下文超限，stalled 进行中需求的处理会话无进展；未卡住为空",
             "enum": [
               "",
               "idle",
-              "context"
+              "context",
+              "stalled"
             ],
             "type": "string"
           },
@@ -20339,7 +20482,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话长时间空闲或上下文超限（R-665）",
+            "description": "受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话或项目无进展、上下文超限（R-665、R-679）",
             "enum": [
               "storage",
               "no_pm",
@@ -27633,6 +27776,47 @@
           }
         },
         "summary": "上报取用命令的退出码",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/sessions/mute": {
+      "post": {
+        "operationId": "agent-stall-mute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentMuteInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMuteOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "主调度 / 主助理暂停对某个会话的无进展提醒（R-679）：写理由，会话状态一变自动恢复；off = true 取消暂停",
         "tags": [
           "agent"
         ]

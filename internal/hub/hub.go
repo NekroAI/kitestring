@@ -340,6 +340,8 @@ type Hub struct {
 	sharedJoinMu  sync.Mutex           // 访客讨论共用邀请首次加入互斥，防止并发超人数上限（R-582）
 	stallSince    map[string]time.Time // 推进受阻告警宽限起点：dedup_key -> 首次观测时间（R-642）
 	stuckMu       sync.Mutex           // 会话卡住巡查（R-665）：定时巡查与上报上下文超限时的即时巡查不并发，免得重复提醒
+	projBusyAt    map[string]time.Time    // 无进展（R-679）：各项目最近一次有会话在干活的巡查时刻（项目停滞计时，只在内存）；stuckMu 保护
+	stagnant      map[string]*stagnantRec // 无进展（R-679）：停滞中的项目；stuckMu 保护
 	aideEnded     map[string]time.Time // 主助理会话正常结束记录：project_id -> 结束时间，供 3 分钟宽限巡查（R-643）
 }
 

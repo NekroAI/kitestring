@@ -107,6 +107,8 @@ agent 调用：
   session stop <会话名或会话键> [--reason 理由] [--force] [--confirm]
                          主调度、主助理结束本项目的会话（R-656）：纸鸢开的会话待命或空闲时直接结束，运行中默认先送停下提醒，--force 立即中止；
                          终端里开的会话只送停下提醒（同工作台「停下」）；结束后纸鸢无法重新开启的会话（如 Claude Code）要加 --confirm
+  session mute <会话名或会话键> --reason <理由> | --off
+                         主调度、主助理暂停对这个会话的无进展提醒（R-679）：会话状态一变自动恢复；--off 取消暂停
   help [服务|主题]       不带参数打印本帮助与主题清单；带服务/主题名（decision / secret / asset / ask / wait / role / evidence / blocks / req / handoff / team / plan / away）打印对应按需手册
   takeover <身份> [--tool claude|codex|agy] [--print]
                          交接（R-224）：在项目目录启动新会话并带接任提示，新会话声明身份时自动读到上一任的交接

@@ -2,7 +2,6 @@ package hub
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/NekroAI/kitestring/internal/store"
 )
@@ -26,21 +25,16 @@ func stuckMarkZh(kind string) string {
 	if kind == store.StuckContext {
 		return "上下文超限"
 	}
-	return "长时间空闲"
+	return "无进展" // R-679：长时间空闲并入无进展
 }
 
 func alertStuckTitle(name, kind string) string {
 	return "「" + brief(name, 30) + "」" + stuckMarkZh(kind)
 }
 
-// alertStuckSummary 是卡片副行：卡住的情况和仍在进行中的需求；长时间空闲写设定时长，不写实时时长，免得每轮巡查都改。
-func alertStuckSummary(kind string, limit time.Duration, used, max int, codes []string) string {
-	var s string
-	if kind == store.StuckContext {
-		s = fmt.Sprintf("上下文 %s，已超过模型上限 %s", wanZh(used), wanZh(max))
-	} else {
-		s = fmt.Sprintf("空闲超过 %s，未待命", humanMinutes(limit))
-	}
+// alertStuckSummary 是上下文超限卡片副行：上下文用量和仍在进行中的需求。
+func alertStuckSummary(used, max int, codes []string) string {
+	s := fmt.Sprintf("上下文 %s，已超过模型上限 %s", wanZh(used), wanZh(max))
 	if len(codes) > 0 {
 		s += "，" + joinCodesZh(codes) + " 仍为进行中"
 	}
@@ -60,24 +54,21 @@ func alertStuckDetail(kind, why string, managed bool) string {
 	return why + stuckActIdle
 }
 
-func pushStuckBody(name, kind string, limit time.Duration, used, max int, codes []string) string {
-	return alertStuckTitle(name, kind) + "：" + alertStuckSummary(kind, limit, used, max, codes)
+func pushStuckBody(name, kind string, used, max int, codes []string) string {
+	return alertStuckTitle(name, kind) + "：" + alertStuckSummary(used, max, codes)
 }
 
 func stuckCopyTexts(out map[string]string) {
 	for k, v := range map[string]string{
 		"alertStuckTitleIdle":         alertStuckTitle("kitestring-agy", store.StuckIdle),
 		"alertStuckTitleContext":      alertStuckTitle("kitestring-agy", store.StuckContext),
-		"alertStuckSummaryIdle":       alertStuckSummary(store.StuckIdle, 15*time.Minute, 0, 0, []string{"R-663"}),
-		"alertStuckSummaryIdle0":      alertStuckSummary(store.StuckIdle, 15*time.Minute, 0, 0, nil),
-		"alertStuckSummaryCtx":        alertStuckSummary(store.StuckContext, 0, 316891, 200000, []string{"R-663", "R-664", "R-665"}),
+		"alertStuckSummaryCtx":        alertStuckSummary(316891, 200000, []string{"R-663", "R-664", "R-665"}),
 		"alertStuckDetailNoPM":        alertStuckDetail(store.StuckIdle, stuckWhyNoPM, false),
 		"alertStuckDetailSelfPM":      alertStuckDetail(store.StuckIdle, stuckWhySelfPM, false),
 		"alertStuckDetailPMIdle":      alertStuckDetail(store.StuckContext, stuckWhyPMIdle, false),
 		"alertStuckDetailManagedIdle": alertStuckDetail(store.StuckIdle, stuckWhyNoPM, true),
 		"alertStuckDetailManagedCtx":  alertStuckDetail(store.StuckContext, stuckWhyNoPM, true),
-		"pushStuckBodyIdle":           pushStuckBody("kitestring-agy", store.StuckIdle, 15*time.Minute, 0, 0, []string{"R-663"}),
-		"pushStuckBodyContext":        pushStuckBody("kitestring-agy", store.StuckContext, 0, 316891, 200000, []string{"R-663"}),
+		"pushStuckBodyContext":        pushStuckBody("kitestring-agy", store.StuckContext, 316891, 200000, []string{"R-663"}),
 	} {
 		out[k] = v
 	}

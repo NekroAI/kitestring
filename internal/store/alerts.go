@@ -26,7 +26,7 @@ const (
 // StallAlert 是一条推进受阻告警（进工作台「待处理」并首次推送；恢复后标为 resolved 自动消失）。
 type StallAlert struct {
 	ID          string     `json:"id"`
-	Kind        string     `json:"kind" enum:"storage,no_pm,idle_pm,no_aide,stuck" doc:"受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话长时间空闲或上下文超限（R-665）"`
+	Kind        string     `json:"kind" enum:"storage,no_pm,idle_pm,no_aide,stuck" doc:"受阻类型：storage 附件目录不可用 / no_pm 无在线主调度 / idle_pm 待开始需求未指派 / no_aide 无在线主助理 / stuck 会话或项目无进展、上下文超限（R-665、R-679）"`
 	DedupKey    string     `json:"dedup_key" doc:"同一次受阻的去重键"`
 	ProjectID   string     `json:"project_id,omitempty" doc:"所属项目 ID；系统级受阻为空"`
 	ProjectName string     `json:"project_name,omitempty" doc:"所属项目名；系统级受阻为空"`

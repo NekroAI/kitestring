@@ -125,10 +125,27 @@ export function ProgressRail({ now, className }: { now: number; className?: stri
                       {(r) => {
                         const o = own(r)
                         const who = o?.tone === 'working' && o.session ? sessionTitle(o.session) : ''
+                        // 进行中却无进展（R-679）：写「无进展」和停着的会话，悬停看停了多久、停在哪
+                        const stalled = o?.tone === 'stalled' ? r.stall : undefined
                         return (
                           <Row key={r.code} r={r} onOpen={open}>
-                            {who ? <span className="max-w-[9rem] min-w-0 truncate text-fg-2">{who}</span> : <span className="text-wait">{t.desk.prog.noOwner}</span>}
-                            <Dur r={r} at={sinceOf(r)} now={now} />
+                            {stalled ? (
+                              <span className="inline-flex max-w-[11rem] min-w-0 items-center gap-1 text-wait" title={o?.text} data-stall={r.code}>
+                                <span className="shrink-0 font-medium">{t.own.stalledShort}</span>
+                                <span className="min-w-0 truncate">{stalled.name}</span>
+                              </span>
+                            ) : who ? (
+                              <span className="max-w-[9rem] min-w-0 truncate text-fg-2">{who}</span>
+                            ) : (
+                              <span className="text-wait">{t.desk.prog.noOwner}</span>
+                            )}
+                            {stalled ? (
+                              <span className="tabular text-wait" title={o?.text}>
+                                {durText(stalled.since, now)}
+                              </span>
+                            ) : (
+                              <Dur r={r} at={sinceOf(r)} now={now} />
+                            )}
                           </Row>
                         )
                       }}

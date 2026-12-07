@@ -60,6 +60,7 @@ var KitestringMCPTools = []string{
 	"secret_list",
 	"secret_request",
 	"session_link_req",
+	"session_mute",
 	"session_start",
 	"session_stop",
 	"stage_submit",

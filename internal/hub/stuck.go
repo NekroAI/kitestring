@@ -20,7 +20,7 @@ import (
 // 同一会话同一次卡住只提醒一次（记在会话 stuck_kind / stuck_at 上）；会话恢复后清空记录、告警自动消失、
 // 还没送达的提醒关掉，之后再卡再提醒。无身份 / 轻接入会话不盯：用户亲自在终端用，空闲是在等用户。
 
-var stuckWatchEvery = 30 * time.Second
+var stuckWatchEvery = 10 * time.Second // 无进展 30 秒判定（R-679）要及时：每 10 秒巡查一次
 
 const (
 	stuckQ      = "会话长时间空闲或上下文超限"
@@ -41,40 +41,21 @@ func wanZh(n int) string {
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", w), ".0") + " 万"
 }
 
-// stuckOf 判断会话此刻是否卡住：上下文超限优先（不等时长，运行中不算），其次长时间空闲（空闲且未待命超过 limit）。
-// since 是这一次卡住的起点（长时间空闲为进入空闲的时间）。
-func stuckOf(x store.Session, now time.Time, limit time.Duration) (kind string, since time.Time) {
-	avail := x.AvailabilityAt(now)
+// stuckOf 判断会话此刻是否上下文超限（运行中不算，不等时长）。长时间空闲已并入无进展（R-679，见 stall.go）。
+func stuckOf(x store.Session, now time.Time) (kind string, since time.Time) {
 	// 上下文只在一轮结束时上报：会话又跑起来（如压缩后继续）就算恢复，下一轮结束仍超限再提醒
-	if x.ContextMax > 0 && x.ContextTokens > x.ContextMax && avail != store.AvailBusy {
+	if x.ContextMax > 0 && x.ContextTokens > x.ContextMax && x.AvailabilityAt(now) != store.AvailBusy {
 		return store.StuckContext, now
 	}
-	if avail != store.AvailOnline {
-		return "", time.Time{}
-	}
-	since = x.StateSince
-	if x.CodexWaitExpired(now) && x.ParkedUntil.After(since) {
-		since = *x.ParkedUntil
-	}
-	if since.IsZero() || now.Sub(since) < limit {
-		return "", time.Time{}
-	}
-	return store.StuckIdle, since
+	return "", time.Time{}
 }
 
-// stuckWatched 判断会话是否要盯：在线、有项目、非后台任务；主调度 / 主助理常驻身份一律盯，
-// 其他处理身份（开发等）只在关联了进行中需求时盯。
-func stuckWatched(x store.Session, reqs []store.Requirement) bool {
+// stuckWatched 判断会话的上下文超限是否由这里提醒：在线的主调度 / 主助理（进行中需求的处理会话由无进展提醒带上上下文用量，R-679）。
+func stuckWatched(x store.Session) bool {
 	if x.Background || x.ProjectID == "" || !presenceOnline(x) {
 		return false
 	}
-	switch x.Role {
-	case roles.PM, roles.Aide:
-		return true
-	case "", roles.Lite:
-		return false
-	}
-	return isHandlingRole(x.Role) && len(reqs) > 0
+	return x.Role == roles.PM || x.Role == roles.Aide
 }
 
 // pmReachable 判断主调度会话现在能否收到提醒：待命中立刻唤醒，运行中本轮结束后送达；空闲未待命则叫不醒。
@@ -139,34 +120,24 @@ func (h *Hub) stuckSweep(ctx context.Context, now time.Time) {
 			}
 		}
 	}
-	limits := map[string]time.Duration{}
 	names := map[string]string{}
 	if projs, err := h.store.ListProjects(ctx); err == nil {
 		for _, p := range projs {
-			limits[p.ID] = p.StuckIdleLimit()
 			names[p.ID] = p.Name
 		}
 	}
 
-	changed := false
+	handlers, changed := h.noProgressSweep(ctx, now, live, reqs)
 	seen := map[string]bool{}
 	for _, x := range live {
 		seen[x.Key] = true
+		if x.StuckKind == store.StuckStalled || x.StuckKind == store.StuckIdle {
+			continue // 无进展由 stallSweep 记与清（R-679）
+		}
 		rs := reqsOf[x.Key]
 		kind, since := "", time.Time{}
-		if stuckWatched(x, rs) {
-			limit := limits[x.ProjectID]
-			if limit <= 0 {
-				limit = store.StuckIdleDefault
-			}
-			kind, since = stuckOf(x, now, limit)
-			// 记下提醒后会话又跑过一轮再停住：算新的一次
-			if kind == store.StuckIdle && x.StuckKind == store.StuckIdle && x.StuckAt != nil && since.After(*x.StuckAt) {
-				if h.stuckRecover(ctx, x) {
-					changed = true
-				}
-				x.StuckKind = ""
-			}
+		if !handlers[x.Key] && stuckWatched(x) {
+			kind, since = stuckOf(x, now)
 		}
 		if kind == "" {
 			if x.StuckKind != "" && h.stuckRecover(ctx, x) {
@@ -177,16 +148,13 @@ func (h *Hub) stuckSweep(ctx context.Context, now time.Time) {
 		if x.StuckKind == kind {
 			continue // 同一次卡住已提醒过
 		}
-		if x.StuckKind != "" {
-			h.stuckRecover(ctx, x) // 类型变了（如空闲中上下文被判超限）：旧提醒作废，按新类型再提醒一次
-		}
 		if err := h.store.SetSessionStuck(ctx, x.Key, kind, now); err != nil {
 			h.log.Warn("记下会话卡住失败", "err", err, "session", x.Key)
 			continue
 		}
 		changed = true
 		sortQueue(rs)
-		h.stuckNotify(ctx, x, kind, now.Sub(since), rs, limits[x.ProjectID], names[x.ProjectID], now)
+		h.stuckNotify(ctx, x, kind, now.Sub(since), rs, names[x.ProjectID], now)
 	}
 	// 已结束、失联、归档的会话不在 live 里：清掉残留记录
 	if keys, err := h.store.StuckSessionKeys(ctx); err == nil {
@@ -194,7 +162,7 @@ func (h *Hub) stuckSweep(ctx context.Context, now time.Time) {
 			if seen[k] {
 				continue
 			}
-			if x, err := h.store.GetSession(ctx, k); err == nil && h.stuckRecover(ctx, x) {
+			if x, err := h.store.GetSession(ctx, k); err == nil && x.StuckKind != store.StuckStalled && h.stuckRecover(ctx, x) {
 				changed = true
 			}
 		}
@@ -233,10 +201,7 @@ func (h *Hub) stuckRecover(ctx context.Context, x store.Session) bool {
 }
 
 // stuckNotify 发这一次卡住的提醒：主调度能收到时提醒主调度（主助理只告知），否则进用户「待处理」并推送。
-func (h *Hub) stuckNotify(ctx context.Context, x store.Session, kind string, waited time.Duration, rs []store.Requirement, limit time.Duration, pname string, now time.Time) {
-	if limit <= 0 {
-		limit = store.StuckIdleDefault
-	}
+func (h *Hub) stuckNotify(ctx context.Context, x store.Session, kind string, waited time.Duration, rs []store.Requirement, pname string, now time.Time) {
 	codes := make([]string, 0, len(rs))
 	for _, r := range rs {
 		codes = append(codes, r.Code)
@@ -287,7 +252,7 @@ func (h *Hub) stuckNotify(ctx context.Context, x store.Session, kind string, wai
 		ProjectID:  x.ProjectID,
 		SessionKey: x.Key,
 		Title:      alertStuckTitle(x.DisplayName(), kind),
-		Summary:    alertStuckSummary(kind, limit, x.ContextTokens, x.ContextMax, codes),
+		Summary:    alertStuckSummary(x.ContextTokens, x.ContextMax, codes),
 		Detail:     alertStuckDetail(kind, why, isManagedSession(x)),
 		ReqCodes:   codes,
 	}, now)
@@ -301,7 +266,7 @@ func (h *Hub) stuckNotify(ctx context.Context, x store.Session, kind string, wai
 				Event: notify.EventProgressBlocked,
 				Tag:   pushTagAlert(alert.ID),
 				Title: pushBlockedProjectTitle(pname),
-				Body:  pushStuckBody(x.DisplayName(), kind, limit, x.ContextTokens, x.ContextMax, codes),
+				Body:  pushStuckBody(x.DisplayName(), kind, x.ContextTokens, x.ContextMax, codes),
 				Group: "kitestring",
 			}, projPath(x.ProjectID, "?a=al:"+alert.ID))
 		}
@@ -343,10 +308,7 @@ func stuckFact(x store.Session, kind string, waited time.Duration, rs []store.Re
 }
 
 func stuckLabel(kind string) string {
-	if kind == store.StuckContext {
-		return "stuck · 上下文超限"
-	}
-	return "stuck · 长时间空闲"
+	return "stuck · " + stuckMarkZh(kind)
 }
 
 // stuckTellPM 是给主调度的「要动手」提醒。

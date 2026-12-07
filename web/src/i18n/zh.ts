@@ -2481,16 +2481,24 @@ export const zh = {
     offlineTipPlain: '待命累计超过「空等下线时长」，已停止待命并下线。定向消息照常排队，待下次激活时送达',
     offlineNoHandoff: '尚未写交接：新会话接任时仍会收到接任概览和排队的消息',
     // 长时间空闲 / 上下文超限（R-665）：纸鸢已发出提醒，会话恢复后标记消失
+    // 无进展 / 上下文超限（R-665、R-679）：纸鸢已发出提醒，会话恢复后标记消失
     stuck: {
-      idle: '长时间空闲',
+      noProgress: '无进展',
+      noProgressFor: (dur: string) => `无进展 ${dur}`,
       context: '上下文超限',
-      idleTip: (dur: string, at: string) => `空闲 ${dur}，未待命。纸鸢已于 ${at} 发出提醒，会话继续后标记消失`,
+      // 主调度、主助理自己停下（idle）
+      idleTip: (dur: string, at: string) => `无进展 ${dur}：本轮已结束，未待命，收不到团队消息和指派。纸鸢已于 ${at} 发出提醒，会话继续后标记消失`,
+      // 进行中需求的处理会话无进展（stalled）
+      stalledTip: (codes: string) => `进行中的 ${codes} 未推进：会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度、主助理，会话继续后标记消失`,
       contextTip: (used: string, max: string, at: string) => `上下文 ${used} / ${max}，已超过模型上限。纸鸢已于 ${at} 发出提醒`,
-      idleLine: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可回到终端让会话继续，或把需求改为指派给其他会话`,
+      idleLine: (dur: string, at: string) => `无进展 ${dur}：本轮已结束，未待命。纸鸢已于 ${at} 发出提醒，对方不在时列入「待处理」。可回到终端让会话继续或待命`,
       // 纸鸢托管的会话（纸鸢开的 agy / Codex）没有终端可回：写纸鸢上能做的
-      idleLineManaged: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可在下方发消息让会话继续，或把需求改为指派给其他会话`,
+      idleLineManaged: (dur: string, at: string) => `无进展 ${dur}：本轮已结束，未待命。纸鸢已于 ${at} 发出提醒，对方不在时列入「待处理」。可在下方发消息让会话继续`,
       // 纸鸢托管的 Codex 会话未待命时消息送不进去（R-678）：不写「发消息让会话继续」
-      idleLineManagedCodex: (dur: string, at: string) => `长时间空闲：空闲 ${dur}，未待命。纸鸢已于 ${at} 提醒主调度，主调度不在时列入「待处理」。可结束会话后开新会话接续，或把需求改为指派给其他会话`,
+      idleLineManagedCodex: (dur: string, at: string) => `无进展 ${dur}：本轮已结束，未待命。纸鸢已于 ${at} 发出提醒，对方不在时列入「待处理」。可结束会话后开新会话接任`,
+      stalledLine: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度、主助理，都不在时列入「待处理」。可回到终端让会话继续，或把需求改为指派给其他会话`,
+      stalledLineManaged: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度、主助理，都不在时列入「待处理」。可在下方发消息让会话继续，或把需求改为指派给其他会话`,
+      stalledLineManagedCodex: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度、主助理，都不在时列入「待处理」。可结束会话后开新会话接续，或把需求改为指派给其他会话`,
       contextLine: (used: string, max: string, at: string) => `上下文超限：${used} / ${max}，已超过模型上限，会话通常无法继续。纸鸢已于 ${at} 发出提醒`,
     },
     toolsStaleTip: (v: string) => `会话的纸鸢工具是旧版本（${v}），无法使用新功能。重启会话，或在终端输入 /mcp 重新连接 kitestring 后生效。`,
@@ -3040,8 +3048,6 @@ export const zh = {
     stallHint: '进行中的需求超过这个时长无进展、且无会话运行时，列入「待处理」。只按记录计算，不唤醒会话。默认 120 分钟。',
     startNudge: '指派后未开始处理',
     startNudgeHint: '指派的需求送达后超过这个时长仍未开始处理，纸鸢再提醒接收方一次；再过同样时长仍未开始，列入「待处理」。默认 10 分钟。',
-    stuckIdle: '长时间空闲提醒',
-    stuckIdleHint: '有进行中需求的会话，以及在线的主调度、主助理，空闲且未待命超过这个时长时，标「长时间空闲」并提醒主调度；主调度不在或无法接收时列入「待处理」并推送。上下文超过模型上限时立即提醒，不等这个时长。同一次只提醒一次。默认 15 分钟。',
     minutes: '分钟',
     modelPolicyOptions: { economy: '经济', balanced: '均衡', quality: '质量优先' } as Record<string, string>,
     modelPolicyHints: {
@@ -3229,6 +3235,13 @@ export const zh = {
     workingShort: '处理中',
     working: (who: string) => `「${who}」处理中`,
     workingGone: '进行中，但关联会话已结束或已归档，无会话处理',
+    // 进行中却无进展（R-679）：处理会话没在做，写明哪个会话、停了多久、停在哪
+    stalledShort: '无进展',
+    stalled: (who: string, dur: string, why: string) => `「${who}」无进展 ${dur}：${why}`,
+    stalledCross: (who: string, project: string, dur: string, why: string) => `「${who}」（项目「${project}」）无进展 ${dur}：${why}`,
+    stalledWhy: { reply: '本轮已结束，未待命', parked: '待命，没有运行中的后台命令或子任务', ended: '已结束', lost: '失联', offline: '已下线' } as Record<string, string>,
+    stalledMuted: (role: string, reason: string) => `${role}已暂停提醒：${reason}`,
+    recovered: (who: string, dur: string) => `「${who}」已恢复运行，此前无进展 ${dur}`,
     nobodyShort: '未指派',
     nobody: '未指派给任何会话',
     nobodyGone: '无会话处理，关联会话已结束或已归档',

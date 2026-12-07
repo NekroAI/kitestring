@@ -7,7 +7,7 @@ import { useDecisions, useSessionDetail, useSessionTurns } from '../api/queries'
 import { t } from '../i18n'
 import { modelShort } from '../lib/model'
 import { canCancelSessionTurn, findPendingToolPerm } from '../lib/toolPerm'
-import { stuckIdleLine } from '../lib/stuck'
+import { stalledLine, stuckIdleLine } from '../lib/stuck'
 import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/turns'
 import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
 import { Badge, Blank, Button, ErrorState, Skeleton, Tip } from '../ui/base'
@@ -16,7 +16,7 @@ import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '..
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions, useBusy } from './actions'
 import { CtxRing, ctxLoad } from './assign'
-import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, StopIcon, stoppingOf, stuckOf, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, StopIcon, stalledCodes, stoppingOf, stuckOf, stuckSince, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
 import { KillIcon, useKillSession } from './killSession'
 import { canShowKill, killDisabledReason } from '../lib/killSession'
 import { RelayResumeGuide, relayStatusLabel, relayStatusTone, type CommsRelay } from './CommsDrawer'
@@ -121,7 +121,7 @@ function Notices({ s, now }: { s: Session; now: number }) {
       </Notice>,
     )
   const endAndNew = useEndAndNewSession()
-  // 长时间空闲 / 上下文超限（R-665）：纸鸢已提醒；上下文超限时代替下面的「建议压缩」细条，只说一遍
+  // 无进展 / 上下文超限（R-665、R-679）：纸鸢已提醒；上下文超限时代替下面的「建议压缩」细条，只说一遍
   if (stuck === 'context')
     rows.push(
       <Notice
@@ -141,6 +141,12 @@ function Notices({ s, now }: { s: Session; now: number }) {
     rows.push(
       <Notice key="stuck" tone="wait" icon={<Hourglass className="size-3.5" />}>
         {stuckIdleLine(s, duration(s.state_since, now), absTime(s.stuck_at, now))}
+      </Notice>,
+    )
+  else if (stuck === 'stalled')
+    rows.push(
+      <Notice key="stuck" tone="wait" icon={<Hourglass className="size-3.5" />}>
+        {stalledLine(s, duration(stuckSince(s), now), stalledCodes(s))}
       </Notice>,
     )
   if (c?.level === 'high' && stuck !== 'context') {

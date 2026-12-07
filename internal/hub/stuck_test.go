@@ -41,6 +41,9 @@ func (s *stuckEnv) save(x store.Session, role string) {
 	}
 	x.SessionID, x.DeviceID, x.ProjectID = x.Key, s.dev, s.pid
 	x.StartedAt, x.LastActiveAt = s.now.Add(-3*time.Hour), s.now
+	if !x.StateSince.IsZero() {
+		x.LastActiveAt = x.StateSince // 最近活动停在状态起点：无进展从这里算（R-679）
+	}
 	if err := s.e.st.SaveSession(s.ctx, x); err != nil {
 		s.t.Fatal(err)
 	}
@@ -96,177 +99,70 @@ func (s *stuckEnv) sess(key string) store.Session {
 	return x
 }
 
-// R-665：进行中需求关联的开发空闲且未待命超过 15 分钟，主调度待命 → 用要动手档提醒主调度一次；
-// 同一次卡住不重复提醒；恢复运行后清空，再卡再提醒；上下文超过模型上限立即提醒。
-func TestStuckIdleTellsPMOnceAndAgainAfterRecover(t *testing.T) {
+// R-665：上下文超过模型上限立即提醒（主调度 / 主助理这类不是进行中需求处理会话的）；又跑起来算恢复，一轮结束仍超限再提醒。
+// 长时间空闲已并入无进展（R-679，见 stall_test.go）。
+func TestStuckContextTellsPM(t *testing.T) {
 	s := newStuckEnv(t)
 	s.save(store.Session{Key: "claude:pm", Tool: protocol.ToolClaude, Name: "主调度会话", State: store.StateParked, Parked: true, StateSince: s.now}, roles.PM)
-	s.save(store.Session{Key: "agy:dev1", Name: "开发甲", State: store.StateWaitReply, StateSince: s.now.Add(-20 * time.Minute)}, roles.Dev)
-	r := s.req("移动端修复", "agy:dev1")
-
+	s.save(store.Session{Key: "agy:aide", Name: "主助理会话", State: store.StateParked, Parked: true, StateSince: s.now}, roles.Aide)
+	if err := s.e.st.SetContext(s.ctx, "agy:aide", 316891, 200000); err != nil {
+		t.Fatal(err)
+	}
 	s.e.h.StuckSweep(s.ctx, s.now)
 	got := s.tells("claude:pm")
-	if len(got) != 1 {
-		t.Fatalf("应提醒主调度 1 次，实际 %d", len(got))
+	if len(got) != 1 || !strings.Contains(got[0].Answer, "上下文超限") || !strings.Contains(got[0].Answer, "31.7 万") || !strings.Contains(got[0].Answer, "20 万") {
+		t.Fatalf("上下文超限提醒不对：%+v", got)
 	}
-	text := got[0].Answer
-	for _, want := range []string{"长时间空闲", "开发甲", "agy:dev1", r.Code, "20 分钟", "未待命"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("提醒缺少「%s」：%s", want, text)
-		}
-	}
-	if got[0].FYI {
-		t.Fatal("给主调度的提醒应为要动手档（非只告知），才能唤醒")
-	}
-	if x := s.sess("agy:dev1"); x.StuckKind != store.StuckIdle || x.StuckAt == nil {
-		t.Fatalf("应记下长时间空闲：%q %v", x.StuckKind, x.StuckAt)
-	}
-	if _, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:dev1")); err == nil {
-		t.Fatal("主调度能收到提醒时不应进用户「待处理」")
-	}
-
-	// 同一次卡住：再巡查几次也不重复提醒
-	s.e.h.StuckSweep(s.ctx, s.now.Add(time.Minute))
-	s.e.h.StuckSweep(s.ctx, s.now.Add(30*time.Minute))
-	if n := len(s.tells("claude:pm")); n != 1 {
-		t.Fatalf("同一次卡住只提醒一次，实际 %d", n)
-	}
-
-	// 恢复运行：清空记录
-	s.save(store.Session{Key: "agy:dev1", Name: "开发甲", State: store.StateRunning, StateSince: s.now.Add(31 * time.Minute)}, "")
-	s.e.h.StuckSweep(s.ctx, s.now.Add(32*time.Minute))
-	if x := s.sess("agy:dev1"); x.StuckKind != "" {
-		t.Fatalf("恢复后应清空：%q", x.StuckKind)
-	}
-	// 再次停住 16 分钟：再提醒
-	s.save(store.Session{Key: "agy:dev1", Name: "开发甲", State: store.StateIdle, StateSince: s.now.Add(40 * time.Minute)}, "")
-	s.e.h.StuckSweep(s.ctx, s.now.Add(50*time.Minute))
-	if n := len(s.tells("claude:pm")); n != 1 {
-		t.Fatalf("未满 15 分钟不应提醒，实际 %d", n)
-	}
-	s.e.h.StuckSweep(s.ctx, s.now.Add(56*time.Minute))
-	if n := len(s.tells("claude:pm")); n != 2 {
-		t.Fatalf("恢复后再卡应再提醒，实际 %d", n)
-	}
-
-	// 上下文超过模型上限：会话待命中也立即提醒（另一次卡住）
-	s.save(store.Session{Key: "agy:dev2", Name: "开发乙", State: store.StateParked, Parked: true, StateSince: s.now.Add(55 * time.Minute)}, roles.Dev)
-	s.req("推送修复", "agy:dev2")
-	if err := s.e.st.SetContext(s.ctx, "agy:dev2", 316891, 200000); err != nil {
-		t.Fatal(err)
-	}
-	s.e.h.StuckSweep(s.ctx, s.now.Add(56*time.Minute))
-	var ctxTell string
-	for _, d := range s.tells("claude:pm") {
-		if strings.Contains(d.Answer, "开发乙") {
-			ctxTell = d.Answer
-		}
-	}
-	if !strings.Contains(ctxTell, "上下文超限") || !strings.Contains(ctxTell, "31.7 万") || !strings.Contains(ctxTell, "20 万") {
-		t.Fatalf("上下文超限提醒不对：%q", ctxTell)
-	}
-	if x := s.sess("agy:dev2"); x.StuckKind != store.StuckContext {
+	if x := s.sess("agy:aide"); x.StuckKind != store.StuckContext {
 		t.Fatalf("应记下上下文超限：%q", x.StuckKind)
 	}
-	// 又跑起来（上下文只在一轮结束时上报，仍是超限的旧值）：算恢复，清空
-	s.save(store.Session{Key: "agy:dev2", Name: "开发乙", State: store.StateRunning, StateSince: s.now.Add(56 * time.Minute)}, "")
-	if err := s.e.st.SetContext(s.ctx, "agy:dev2", 316891, 200000); err != nil {
+	s.e.h.StuckSweep(s.ctx, s.now.Add(time.Minute))
+	if n := len(s.tells("claude:pm")); n != 1 {
+		t.Fatalf("同一次只提醒一次，实际 %d", n)
+	}
+	// 又跑起来：清空
+	s.save(store.Session{Key: "agy:aide", Name: "主助理会话", State: store.StateRunning, StateSince: s.now.Add(2 * time.Minute)}, "")
+	if err := s.e.st.SetContext(s.ctx, "agy:aide", 316891, 200000); err != nil {
 		t.Fatal(err)
 	}
-	s.e.h.StuckSweep(s.ctx, s.now.Add(57*time.Minute))
-	if x := s.sess("agy:dev2"); x.StuckKind != "" {
-		t.Fatalf("会话运行中应清空上下文超限：%q", x.StuckKind)
+	s.e.h.StuckSweep(s.ctx, s.now.Add(2*time.Minute))
+	if x := s.sess("agy:aide"); x.StuckKind != "" {
+		t.Fatalf("运行中应清空：%q", x.StuckKind)
 	}
-	// 一轮结束仍超限：再提醒一次
-	s.save(store.Session{Key: "agy:dev2", Name: "开发乙", State: store.StateWaitReply, StateSince: s.now.Add(57 * time.Minute)}, "")
-	s.e.h.StuckSweep(s.ctx, s.now.Add(57*time.Minute+30*time.Second))
-	if x := s.sess("agy:dev2"); x.StuckKind != store.StuckContext {
-		t.Fatalf("一轮结束仍超限应再记下：%q", x.StuckKind)
+	// 待命中一轮结束仍超限：再提醒
+	s.save(store.Session{Key: "agy:aide", Name: "主助理会话", State: store.StateParked, Parked: true, StateSince: s.now.Add(3 * time.Minute)}, "")
+	s.e.h.StuckSweep(s.ctx, s.now.Add(3*time.Minute))
+	if n := len(s.tells("claude:pm")); n != 2 {
+		t.Fatalf("恢复后再超限应再提醒，实际 %d", n)
 	}
 	// 压缩后回到上限以内：清空
-	if err := s.e.st.SetContext(s.ctx, "agy:dev2", 50000, 200000); err != nil {
+	if err := s.e.st.SetContext(s.ctx, "agy:aide", 50000, 200000); err != nil {
 		t.Fatal(err)
 	}
-	s.e.h.StuckSweep(s.ctx, s.now.Add(57*time.Minute))
-	if x := s.sess("agy:dev2"); x.StuckKind != "" {
+	s.e.h.StuckSweep(s.ctx, s.now.Add(4*time.Minute))
+	if x := s.sess("agy:aide"); x.StuckKind != "" {
 		t.Fatalf("上下文回到上限以内应清空：%q", x.StuckKind)
 	}
 }
 
-// R-665：主调度不在线时进用户「待处理」（推进受阻告警）并只推一次，恢复后自动消失；
-// 主调度自己空闲未待命时同样进「待处理」；无身份会话、没有进行中需求的开发不盯；项目设置的时长生效。
-func TestStuckAlertsUserWhenNoReachablePM(t *testing.T) {
+// R-665：主调度不在时上下文超限进用户「待处理」并推送，恢复后告警消失。
+func TestStuckContextAlertsUserWhenNoPM(t *testing.T) {
 	s := newStuckEnv(t)
-	s.save(store.Session{Key: "agy:dev1", Name: "开发甲", State: store.StateWaitReply, StateSince: s.now.Add(-20 * time.Minute)}, roles.Dev)
-	s.save(store.Session{Key: "agy:dev-free", Name: "空闲开发", State: store.StateWaitReply, StateSince: s.now.Add(-60 * time.Minute)}, roles.Dev)
-	s.save(store.Session{Key: "claude:plain", Tool: protocol.ToolClaude, Name: "无身份", State: store.StateWaitReply, StateSince: s.now.Add(-60 * time.Minute)}, "")
-	r := s.req("移动端修复", "agy:dev1", "claude:plain")
-
-	s.e.h.StuckSweep(s.ctx, s.now)
-	a, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:dev1"))
-	if err != nil {
-		t.Fatalf("无在线主调度应进「待处理」：%v", err)
-	}
-	if a.Kind != store.AlertStuck || a.SessionKey != "agy:dev1" || a.NotifiedAt == nil || len(a.ReqCodes) != 1 || a.ReqCodes[0] != r.Code {
-		t.Fatalf("告警内容不对：%+v", a)
-	}
-	if !strings.Contains(a.Title, "长时间空闲") || !strings.Contains(a.Detail, stuckWhyNoPM) {
-		t.Fatalf("告警文字不对：%q / %q", a.Title, a.Detail)
-	}
-	for _, k := range []string{"agy:dev-free", "claude:plain"} {
-		if x := s.sess(k); x.StuckKind != "" {
-			t.Fatalf("%s 不应被盯：%q", k, x.StuckKind)
-		}
-	}
-	// 再巡查不新建
-	s.e.h.StuckSweep(s.ctx, s.now.Add(time.Minute))
-	list, _ := s.e.st.ListActiveAlerts(s.ctx)
-	n := 0
-	for _, x := range list {
-		if x.Kind == store.AlertStuck {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatalf("同一次卡住只一条告警，实际 %d", n)
-	}
-	// 会话待命：告警消失
-	s.save(store.Session{Key: "agy:dev1", Name: "开发甲", State: store.StateParked, Parked: true, StateSince: s.now.Add(2 * time.Minute)}, "")
-	s.e.h.StuckSweep(s.ctx, s.now.Add(3*time.Minute))
-	if _, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:dev1")); err == nil {
-		t.Fatal("会话恢复待命后告警应自动消失")
-	}
-
-	// 主调度自己空闲未待命：进「待处理」，说明卡住的是主调度
-	s.save(store.Session{Key: "claude:pm", Tool: protocol.ToolClaude, Name: "主调度会话", State: store.StateWaitReply, StateSince: s.now.Add(-16 * time.Minute)}, roles.PM)
-	s.e.h.StuckSweep(s.ctx, s.now.Add(4*time.Minute))
-	pa, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("claude:pm"))
-	if err != nil || !strings.Contains(pa.Detail, stuckWhySelfPM) {
-		t.Fatalf("主调度自己卡住应进「待处理」：%v %+v", err, pa)
-	}
-	// 开发再卡：主调度叫不醒，同样进「待处理」，说明主调度也空闲
-	s.save(store.Session{Key: "agy:dev1", Name: "开发甲", State: store.StateIdle, StateSince: s.now.Add(5 * time.Minute)}, "")
-	s.e.h.StuckSweep(s.ctx, s.now.Add(21*time.Minute))
-	da, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:dev1"))
-	if err != nil || !strings.Contains(da.Detail, stuckWhyPMIdle) {
-		t.Fatalf("主调度叫不醒时应进「待处理」：%v %+v", err, da)
-	}
-
-	// 项目设置调到 60 分钟：另一条 30 分钟的空闲不提醒
-	p, _ := s.e.st.GetProject(s.ctx, s.pid)
-	p.StuckIdleMinutes = 60
-	if err := s.e.st.UpdateProject(s.ctx, p); err != nil {
+	s.save(store.Session{Key: "agy:aide", Name: "主助理会话", State: store.StateParked, Parked: true, StateSince: s.now}, roles.Aide)
+	if err := s.e.st.SetContext(s.ctx, "agy:aide", 316891, 200000); err != nil {
 		t.Fatal(err)
 	}
-	s.save(store.Session{Key: "agy:dev3", Name: "开发丙", State: store.StateWaitReply, StateSince: s.now.Add(-9 * time.Minute)}, roles.Dev)
-	s.req("另一条", "agy:dev3")
-	s.e.h.StuckSweep(s.ctx, s.now.Add(21*time.Minute))
-	if x := s.sess("agy:dev3"); x.StuckKind != "" {
-		t.Fatalf("未到项目设置的 60 分钟不应提醒：%q", x.StuckKind)
+	s.e.h.StuckSweep(s.ctx, s.now)
+	a, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:aide"))
+	if err != nil || a.NotifiedAt == nil || !strings.Contains(a.Title, "上下文超限") || !strings.Contains(a.Detail, stuckWhyNoPM) {
+		t.Fatalf("应进「待处理」：%v %+v", err, a)
 	}
-	s.e.h.StuckSweep(s.ctx, s.now.Add(52*time.Minute))
-	if x := s.sess("agy:dev3"); x.StuckKind != store.StuckIdle {
-		t.Fatalf("超过项目设置的 60 分钟应提醒：%q", x.StuckKind)
+	if err := s.e.st.SetContext(s.ctx, "agy:aide", 50000, 200000); err != nil {
+		t.Fatal(err)
+	}
+	s.e.h.StuckSweep(s.ctx, s.now.Add(time.Minute))
+	if _, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:aide")); err == nil {
+		t.Fatal("恢复后告警应消失")
 	}
 }
 
@@ -287,28 +183,10 @@ func TestStuckCopyByManagedOrTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.save(store.Session{Key: "agy:term", Name: "终端开发", State: store.StateWaitReply, StateSince: s.now.Add(-20 * time.Minute)}, roles.Dev)
-	s.req("托管", "agy:managed")
-	s.req("终端", "agy:term")
 	if !isManagedSession(s.sess("agy:managed")) || isManagedSession(s.sess("agy:term")) {
 		t.Fatal("托管 / 终端会话判断不对")
 	}
 
-	// 无主调度：进「待处理」
-	s.e.h.StuckSweep(s.ctx, s.now)
-	ma, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:managed"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(ma.Detail, "终端") || !strings.Contains(ma.Detail, "打开会话发消息") {
-		t.Fatalf("托管会话的说明不应写回到终端：%q", ma.Detail)
-	}
-	ta, err := s.e.st.GetActiveAlertByKey(s.ctx, stuckAlertKey("agy:term"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(ta.Detail, "回到终端") {
-		t.Fatalf("终端会话的说明应写回到终端：%q", ta.Detail)
-	}
 	// 上下文超限两种写法
 	for _, c := range []struct {
 		managed bool
@@ -323,7 +201,7 @@ func TestStuckCopyByManagedOrTerminal(t *testing.T) {
 	for _, c := range []struct {
 		key, kind string
 		managed   bool
-	}{{"agy:managed", store.StuckIdle, true}, {"agy:managed", store.StuckContext, true}, {"agy:term", store.StuckIdle, false}} {
+	}{{"agy:managed", store.StuckContext, true}, {"agy:term", store.StuckIdle, false}} {
 		text := stuckTellPM(s.sess(c.key), c.kind, 20*time.Minute, nil)
 		if c.managed && (strings.Contains(text, "回终端") || !strings.Contains(text, "没有终端")) {
 			t.Fatalf("托管会话的主调度提醒不应叫用户回终端：%q", text)

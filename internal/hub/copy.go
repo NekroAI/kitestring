@@ -414,6 +414,7 @@ func copyTexts() map[string]string {
 	stallCopyTexts(out)
 	residentRoleCopyTexts(out)
 	stuckCopyTexts(out)
+	reqStallCopyTexts(out)
 	return out
 }
 
