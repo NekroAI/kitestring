@@ -393,7 +393,7 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
         }
       />
     )
-  // 会话记下的草稿（R-668）：打开这条需求，顶上写谁记的、为什么记，放行 / 搁置（已放行的：撤回放行 / 移出待处理）
+  // 会话记下的草稿（R-668）：打开这条需求，顶上写谁记的、为什么记，放行 / 搁置（已放行的：撤回放行 / 标为已读）
   if (a.kind === 'noted' || a.kind === 'released')
     return (
       <ReqView

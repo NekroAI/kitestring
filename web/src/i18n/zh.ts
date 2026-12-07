@@ -2139,7 +2139,7 @@ export const zh = {
     startAway: '设为暂时离开',
     endAway: '结束暂时离开',
     withdraw: (ref: string) => `撤回 ${ref} 的放行`,
-    ackNote: (ref: string) => `把 ${ref} 移出待处理`,
+    ackNote: (ref: string) => `把 ${ref} 标为已读`,
     withdrawEdit: (ref: string) => `撤回修改 ${ref}`,
     review: (items: { ref: string; verdict: string }[]) =>
       items.length === 1 ? `${items[0].verdict === 'accept' ? '通过' : '退回'} ${items[0].ref}` : `验收 ${items.length} 条需求`,
@@ -2204,11 +2204,11 @@ export const zh = {
       by: (who: string) => `${who} 记下了这条草稿`,
       why: '原因',
       hint: '放行后改为待开始。需要修改时，在下方直接修改后再放行。',
-      releasedHint: '已放行的草稿只告知，不需要处理。不同意时可以撤回放行，改回草稿。',
+      releasedHint: '已放行的草稿只告知，需求照常推进。标为已读只是从待处理里拿掉；不同意时可以撤回放行，改回草稿。',
       release: '放行',
       shelve: '搁置',
       withdraw: '撤回放行',
-      ack: '移出待处理',
+      ack: '标为已读',
     },
     // 待处理里的等待关系（R-243）：受阻指向、被等着定稿的草稿、停滞的进行中需求
     waitedBy: (by: string[]) => `${joinCodes(by)} 等待这条需求`,

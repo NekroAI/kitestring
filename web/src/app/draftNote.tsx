@@ -12,7 +12,7 @@ import { sessionTitle } from './SessionCard'
 
 // NoteBar：会话记下的草稿在审批抽屉顶上的说明和操作（R-668）。抽屉中部就是这条需求，标题、描述、验收标准可以原地修改。
 // - 草稿：谁记的、为什么记，「搁置」「放行」（改为待开始）；只改内容不离开待处理，改完再放行即「改了再放行」。
-// - 已被主调度 / 主助理放行：只告知（谁放行、理由在下方进展里，不重复写），「撤回放行」（3 秒撤销期，撤回后回到草稿条目）或「移出待处理」。
+// - 已被主调度 / 主助理放行：只告知（谁放行、理由在下方进展里，不重复写），「撤回放行」（3 秒撤销期，撤回后回到草稿条目）或「标为已读」（R-673：只把告知从待处理拿掉，需求照常推进，用次要按钮）。
 // 已经处理过（不在待处理里了）时不画。
 export function NoteBar({ code }: { code: string }) {
   const reqs = useRequirements()
@@ -54,7 +54,7 @@ export function NoteBar({ code }: { code: string }) {
               <Button size="sm" icon={<Undo2 className="size-3.5" />} disabled={wr.pending(r.code) || busy} onClick={() => wr.withdraw(r.code)}>
                 {t.ask.noted.withdraw}
               </Button>
-              <Button size="sm" variant="primary" loading={doing === 'ack'} disabled={wr.pending(r.code) || busy} onClick={() => void act('ack', () => ackDraftNotice(r.code))}>
+              <Button size="sm" loading={doing === 'ack'} disabled={wr.pending(r.code) || busy} onClick={() => void act('ack', () => ackDraftNotice(r.code))}>
                 {t.ask.noted.ack}
               </Button>
             </>
