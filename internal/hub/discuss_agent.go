@@ -31,16 +31,18 @@ type agentDiscussRequestIn struct {
 	Days         *int          `json:"days,omitempty" doc:"有效期天数：7 / 30 / 自定义天数；0 表示永久；不写默认 7"`
 	BgPublic    string        `json:"bg_public,omitempty" maxLength:"1500" doc:"讨论背景（对外）：只写本次讨论的背景和约束，通用发言规矩纸鸢默认附带"`
 	BgInternal  string        `json:"bg_internal,omitempty" maxLength:"1500" doc:"讨论背景（内部）：只给我方参与会话，访客看不到"`
-	IdleMinutes int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟），默认 30"`
+	IdleMinutes  int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟），默认 30"`
+	AIPauseAfter *int          `json:"ai_pause_after,omitempty" minimum:"0" maximum:"100" doc:"连续 AI 发言上限（0 表示不限；省略默认 10）"`
 }
 
 // AgentDiscussion 是会话看到的讨论：含内部背景，不含访客令牌。
 type AgentDiscussion struct {
-	Code        string              `json:"code"`
-	ID          string              `json:"id"`
-	Title       string              `json:"title"`
-	Status      string              `json:"status" enum:"pending,active,ended"`
-	Paused      bool                `json:"paused"`
+	Code         string              `json:"code"`
+	ID           string              `json:"id"`
+	Title        string              `json:"title"`
+	Status       string              `json:"status" enum:"pending,active,ended"`
+	Paused       bool                `json:"paused"`
+	AIPauseAfter int                 `json:"ai_pause_after"`
 	BgPublic    string              `json:"bg_public"`
 	BgInternal  string              `json:"bg_internal"`
 	OwnerName   string              `json:"owner_name"`
@@ -54,7 +56,7 @@ type AgentDiscussion struct {
 }
 
 func (h *Hub) agentDiscussView(ctx context.Context, c *discussCtx, me *store.DiscussMember) AgentDiscussion {
-	v := AgentDiscussion{Code: c.d.Code, ID: c.d.ID, Title: c.d.Title, Status: c.d.Status, Paused: c.d.Paused, BgPublic: c.d.BgPublic, BgInternal: c.d.BgInternal,
+	v := AgentDiscussion{Code: c.d.Code, ID: c.d.ID, Title: c.d.Title, Status: c.d.Status, Paused: c.d.Paused, AIPauseAfter: c.d.AIPauseAfter, BgPublic: c.d.BgPublic, BgInternal: c.d.BgInternal,
 		OwnerName: c.owner, Members: h.memberViews(c, false), LastSeq: c.d.LastSeq}
 	for i := range v.Members {
 		v.Members[i].SessionKey = ""
@@ -157,7 +159,7 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			ap := discussApproveIn{Title: title, Items: append(slices.Clone(b.Items), refItems...), Sessions: sessions, Guests: b.Guests, SharedInvite: b.SharedInvite, MaxGuests: b.MaxGuests, BgPublic: strings.TrimSpace(b.BgPublic), BgInternal: strings.TrimSpace(b.BgInternal), IdleMinutes: b.IdleMinutes}
+			ap := discussApproveIn{Title: title, Items: append(slices.Clone(b.Items), refItems...), Sessions: sessions, Guests: b.Guests, SharedInvite: b.SharedInvite, MaxGuests: b.MaxGuests, BgPublic: strings.TrimSpace(b.BgPublic), BgInternal: strings.TrimSpace(b.BgInternal), IdleMinutes: b.IdleMinutes, AIPauseAfter: b.AIPauseAfter}
 			days := 7
 			if b.Days != nil {
 				days = *b.Days
@@ -185,7 +187,7 @@ func (h *Hub) registerDiscussAgent(api huma.API) {
 				return nil, apiErr(err)
 			}
 			d, err := h.store.CreateDiscussion(ctx, store.Discussion{ProjectID: me.ProjectID, Title: title, BgPublic: ap.BgPublic, BgInternal: ap.BgInternal, Status: store.DiscussPending,
-				IdleMinutes: r.IdleMinutes, DecisionID: dec.ID, RequestedBy: me.Key, Request: &r})
+				IdleMinutes: r.IdleMinutes, AIPauseAfter: r.EffectiveAIPauseAfter(), DecisionID: dec.ID, RequestedBy: me.Key, Request: &r})
 			if err != nil {
 				return nil, err
 			}

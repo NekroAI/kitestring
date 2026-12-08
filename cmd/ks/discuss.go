@@ -20,11 +20,11 @@ import (
 const discussUsage = `用法：
   ks discuss request --title <标题> [--quote 用户原话] [--reason 说明] [--item R-x|P-x|A-x|batch:批次|cat:类别 ...]
                      [--with 会话 ...] [--max-guests 10|0] [--no-shared] [--guest 专属访客名 ...]
-                     [--days 7|30|N|0] [--bg-public 对外背景] [--bg-internal 内部背景] [--idle 30]
+                     [--days 7|30|N|0] [--bg-public 对外背景] [--bg-internal 内部背景] [--idle 30] [--ai-pause 10|0]
       提分享申请（含讨论）：进入用户的待处理，用户可改后批准。
       --item 可重复：需求 R-x、计划 P-x、资源库素材 A-x（默认跟随新版本）、batch:批次名、cat:类别名（含以后新增的）。
       默认生成一条共用邀请（--max-guests 设人数上限，默认 10，0 表示不限；--no-shared 关闭共用邀请）；
-      --guest 可选，写了则额外生成对应的个人专属邀请。--days 0 表示永久；--idle 是空闲时限（分钟）。
+      --guest 可选，写了则额外生成对应的个人专属邀请。--days 0 表示永久；--idle 是空闲时限（分钟）；--ai-pause 是连续 AI 发言上限（默认 10，0 表示不限）。
       通用发言规矩纸鸢默认附带，讨论背景只写本次的背景和约束。
   ks discuss list
       本会话参与的讨论（含待批准的申请）。
@@ -136,6 +136,7 @@ func discussRequest(args []string) error {
 	bgPub := fs.String("bg-public", "", "讨论背景（对外）")
 	bgInt := fs.String("bg-internal", "", "讨论背景（内部，只给我方会话）")
 	idle := fs.Int("idle", 0, "空闲时限（分钟，默认 30）")
+	aiPause := fs.Int("ai-pause", -1, "连续 AI 发言上限（条，0 表示不限；不写默认 10）")
 	session := fs.String("session", "", "会话键")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
@@ -154,6 +155,9 @@ func discussRequest(args []string) error {
 	}
 	if *maxGuests >= 0 {
 		body["max_guests"] = *maxGuests
+	}
+	if *aiPause >= 0 {
+		body["ai_pause_after"] = *aiPause
 	}
 	if len(items) > 0 {
 		body["item_refs"] = []string(items) // 纸鸢认 R-x / P-x / A-x / batch: / cat:（R-621）

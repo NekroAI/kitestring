@@ -1141,6 +1141,7 @@ CREATE TABLE IF NOT EXISTS discussions (
 	requested_by     TEXT NOT NULL DEFAULT '', -- 申请的会话
 	request_json     TEXT NOT NULL DEFAULT '', -- 申请内容（分享内容、参与会话、访客、有效期、你的原话）
 	idle_minutes     INTEGER NOT NULL DEFAULT 30, -- 外部 AI 只等与自己有关的消息时，这么久没人 @ 它就停止等待（第八节）
+	ai_pause_after   INTEGER NOT NULL DEFAULT 10, -- 连续 AI 发言上限，达到后暂停 @ 唤醒；0 表示不限（R-689）
 	created_at       TEXT NOT NULL,
 	updated_at       TEXT NOT NULL
 );

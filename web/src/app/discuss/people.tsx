@@ -7,7 +7,7 @@ import { useSessions, useShare } from '../../api/queries'
 import { t } from '../../i18n'
 import { aiUnreadCount, discussPickable, groupMembers, isAIMember, readState } from '../../lib/discuss'
 import { copyText, cx, relTime, useNow } from '../../lib/util'
-import { Button, Input, Textarea, Tip } from '../../ui/base'
+import { Button, Input, Switch, Textarea, Tip } from '../../ui/base'
 import { ItemList, Modal, useConfirm } from '../../ui/overlay'
 import { assignSort, sessionItems } from '../assign'
 import { sessionTitle } from '../SessionCard'
@@ -295,6 +295,75 @@ function IdleRow({ d, editable }: { d: Discussion; editable: boolean }) {
   )
 }
 
+function AIPauseRow({ d, editable }: { d: Discussion; editable: boolean }) {
+  const enabled = d.ai_pause_after > 0
+  const [v, setV] = useState<string | null>(null)
+  const [lastLimit, setLastLimit] = useState(() => (d.ai_pause_after > 0 ? d.ai_pause_after : 10))
+  const [busy, setBusy] = useState(false)
+  const commit = async (next: number) => {
+    setBusy(true)
+    try {
+      const updated = await discussOps.update(d.id, { ai_pause_after: next })
+      if (next > 0) setLastLimit(next)
+      toast.success(d.paused && !updated.paused ? D.aiPauseResumed : D.aiPauseSaved)
+    } catch (e) {
+      toast.error(errMsg(e, D.fail.save))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const toggle = async (on: boolean) => {
+    if (busy) return
+    if (enabled && d.ai_pause_after > 0) setLastLimit(d.ai_pause_after)
+    setV(null)
+    await commit(on ? (lastLimit > 0 ? lastLimit : 10) : 0)
+  }
+  const saveNum = async () => {
+    const n = Math.round(Number(v))
+    if (!v || !Number.isFinite(n) || n < 1 || n > 100 || n === d.ai_pause_after) return setV(null)
+    await commit(n)
+    setV(null)
+  }
+  return (
+    <div data-ai-pause-row="" className="mx-2 mt-3.5 text-[12.5px] text-fg-2">
+      <div className="flex items-center gap-2">
+        <Tip content={D.aiPauseHint}>
+          <span className="underline decoration-dotted underline-offset-2">{D.aiPause}</span>
+        </Tip>
+        {editable ? (
+          <span className="ml-auto flex items-center gap-2">
+            {!enabled && <span className="text-xs text-fg-3">{D.aiPauseOff}</span>}
+            <Switch checked={enabled} disabled={busy} aria-label={D.aiPause} onChange={(on) => void toggle(on)} />
+          </span>
+        ) : (
+          <span className="ml-auto text-fg-3">{D.aiPauseValue(d.ai_pause_after)}</span>
+        )}
+      </div>
+      {editable && enabled && (
+        <div className="mt-2 flex items-center gap-2">
+          <span className="text-xs text-fg-3">{D.aiPauseLimit}</span>
+          <span className="ml-auto flex items-center gap-1.5">
+            <Input
+              type="number"
+              min={1}
+              max={100}
+              disabled={busy}
+              value={v ?? String(d.ai_pause_after)}
+              aria-label={D.aiPauseLimit}
+              onChange={(e) => setV(e.target.value)}
+              onBlur={() => void saveNum()}
+              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+              style={{ height: 28, width: 72 }}
+              className="text-right text-[12.5px]"
+            />
+            <span className="text-fg-3">{D.aiPauseUnit}</span>
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function ShareContent({ id }: { id: string }) {
   const x = useShare(id)
   const nodes = (x.data?.scope.nodes ?? []).filter((n) => (n.kind === 'req' || n.kind === 'plan') && n.code)
@@ -403,7 +472,8 @@ export function PeoplePanel({ d, me, viewer, onClose, className, bgPublic, rules
         )}
         {owner && (
           <>
-            <IdleRow d={d!} editable={!!live} />
+            <IdleRow key={`idle-${d!.id}`} d={d!} editable={!!live} />
+            <AIPauseRow key={`pause-${d!.id}`} d={d!} editable={!!live} />
           </>
         )}
       </div>

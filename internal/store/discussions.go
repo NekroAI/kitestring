@@ -62,6 +62,12 @@ const (
 // DiscussIdleDefault 是空闲时限的默认分钟数（第八节）。
 const DiscussIdleDefault = 30
 
+// DiscussAIPauseDefault 是连续 AI 发言暂停上限的默认条数（R-689；0 表示不限）；DiscussAIPauseMax 为最大可设条数。
+const (
+	DiscussAIPauseDefault = 10
+	DiscussAIPauseMax     = 100
+)
+
 // DiscussSharedMaxDefault 是共用邀请人数上限的默认值（R-582；0 表示不限）；DiscussSharedMaxLimit 为最大可设人数。
 const (
 	DiscussSharedMaxDefault = 10
@@ -81,8 +87,9 @@ type Discussion struct {
 	BgPublic      string          `json:"bg_public" doc:"讨论背景（对外）：全部参与方可见，含访客和访客的 AI"`
 	BgInternal    string          `json:"bg_internal" doc:"讨论背景（内部）：只给参与讨论的本项目会话，访客看不到"`
 	Status        string          `json:"status" enum:"pending,active,ended" doc:"pending 待批准 / active 进行中 / ended 已结束"`
-	Paused        bool            `json:"paused" doc:"连续 8 条 AI 发言后 @ 唤醒暂停（消息照常送达）；有人发言或你点继续后恢复"`
+	Paused        bool            `json:"paused" doc:"连续 AI 发言达上限后 @ 唤醒暂停（消息照常送达）；有人发言或你点继续后恢复"`
 	AIStreak      int             `json:"ai_streak" doc:"连续 AI 发言条数"`
+	AIPauseAfter  int             `json:"ai_pause_after" doc:"连续 AI 发言上限（条）：达到后暂停 @ 唤醒，0 表示不限，默认 10"`
 	LastSeq       int             `json:"last_seq" doc:"最后一条消息的序号"`
 	LastMessageAt *time.Time      `json:"last_message_at,omitempty"`
 	EndedAt       *time.Time      `json:"ended_at,omitempty"`
@@ -106,6 +113,18 @@ type DiscussRequest struct {
 	MaxGuests    *int        `json:"max_guests,omitempty" doc:"共用邀请的人数上限（0 表示不限；省略用默认）"`
 	ExpiresAt    *time.Time  `json:"expires_at,omitempty" doc:"到期时间；省略表示永久"`
 	IdleMinutes  int         `json:"idle_minutes,omitempty" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
+	AIPauseAfter *int        `json:"ai_pause_after,omitempty" doc:"连续 AI 发言上限（0 表示不限；省略默认 10）"`
+}
+
+// EffectiveAIPauseAfter：申请的连续 AI 发言上限（省略时返回默认值 10，<= 0 表示关闭限制即 0）。
+func (r DiscussRequest) EffectiveAIPauseAfter() int {
+	if r.AIPauseAfter != nil {
+		if *r.AIPauseAfter <= 0 {
+			return 0
+		}
+		return *r.AIPauseAfter
+	}
+	return DiscussAIPauseDefault
 }
 
 // UseSharedInvite：申请是否生成共用邀请（省略时默认为 true）。
@@ -168,14 +187,14 @@ type DiscussMessage struct {
 
 func discussCode(seq int) string { return "T-" + strconv.Itoa(seq) }
 
-const discussSelect = `SELECT id, seq, project_id, share_id, title, bg_public, bg_internal, status, paused, ai_streak, last_seq, last_message_at,
+const discussSelect = `SELECT id, seq, project_id, share_id, title, bg_public, bg_internal, status, paused, ai_streak, ai_pause_after, last_seq, last_message_at,
 	ended_at, ended_reason, idle_minutes, decision_id, requested_by, request_json, created_at, updated_at FROM discussions`
 
 func scanDiscussion(row interface{ Scan(...any) error }) (Discussion, error) {
 	var x Discussion
 	var seq int
 	var lastAt, ended, req, created, updated string
-	if err := row.Scan(&x.ID, &seq, &x.ProjectID, &x.ShareID, &x.Title, &x.BgPublic, &x.BgInternal, &x.Status, &x.Paused, &x.AIStreak, &x.LastSeq, &lastAt,
+	if err := row.Scan(&x.ID, &seq, &x.ProjectID, &x.ShareID, &x.Title, &x.BgPublic, &x.BgInternal, &x.Status, &x.Paused, &x.AIStreak, &x.AIPauseAfter, &x.LastSeq, &lastAt,
 		&ended, &x.EndedReason, &x.IdleMinutes, &x.DecisionID, &x.RequestedBy, &req, &created, &updated); err != nil {
 		return x, err
 	}
@@ -210,6 +229,7 @@ func reqJSON(r *DiscussRequest) string {
 }
 
 // CreateDiscussion 新建讨论（待批准或进行中），返回带编号的记录。
+// AIPauseAfter 为 0 表示关闭限制，< 0 时用默认值 DiscussAIPauseDefault（10）。
 func (s *Store) CreateDiscussion(ctx context.Context, x Discussion) (Discussion, error) {
 	if x.ID == "" {
 		x.ID = protocol.NewID()
@@ -220,15 +240,18 @@ func (s *Store) CreateDiscussion(ctx context.Context, x Discussion) (Discussion,
 	if x.IdleMinutes <= 0 {
 		x.IdleMinutes = DiscussIdleDefault
 	}
+	if x.AIPauseAfter < 0 {
+		x.AIPauseAfter = DiscussAIPauseDefault
+	}
 	n := now()
 	err := s.tx(ctx, func(t *sql.Tx) error {
 		var seq int
 		if err := t.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM discussions`).Scan(&seq); err != nil {
 			return err
 		}
-		_, err := t.ExecContext(ctx, `INSERT INTO discussions(id, seq, project_id, share_id, title, bg_public, bg_internal, status, idle_minutes, decision_id, requested_by, request_json, created_at, updated_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			x.ID, seq, x.ProjectID, x.ShareID, x.Title, x.BgPublic, x.BgInternal, x.Status, x.IdleMinutes, x.DecisionID, x.RequestedBy, reqJSON(x.Request), n, n)
+		_, err := t.ExecContext(ctx, `INSERT INTO discussions(id, seq, project_id, share_id, title, bg_public, bg_internal, status, ai_pause_after, idle_minutes, decision_id, requested_by, request_json, created_at, updated_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			x.ID, seq, x.ProjectID, x.ShareID, x.Title, x.BgPublic, x.BgInternal, x.Status, x.AIPauseAfter, x.IdleMinutes, x.DecisionID, x.RequestedBy, reqJSON(x.Request), n, n)
 		return err
 	})
 	if err != nil {
@@ -316,8 +339,9 @@ type DiscussionUpdate struct {
 	ProjectID   *string
 	Status      *string
 	EndedReason *string
-	Request     *DiscussRequest
-	IdleMinutes *int
+	Request      *DiscussRequest
+	IdleMinutes  *int
+	AIPauseAfter *int
 }
 
 // UpdateDiscussion 修改讨论的标题、背景、绑定的分享、状态。状态改为进行中时清除结束时间，改为已结束时记下。
@@ -336,6 +360,11 @@ func (s *Store) UpdateDiscussion(ctx context.Context, id string, u DiscussionUpd
 		}
 		if u.IdleMinutes != nil {
 			if err := set("idle_minutes", *u.IdleMinutes); err != nil {
+				return err
+			}
+		}
+		if u.AIPauseAfter != nil {
+			if err := set("ai_pause_after", *u.AIPauseAfter); err != nil {
 				return err
 			}
 		}

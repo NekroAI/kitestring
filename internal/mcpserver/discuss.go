@@ -58,7 +58,8 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 		Days         *int     `json:"days,omitempty" jsonschema:"有效期天数：7 / 30 / 自定义；0 表示永久；不写默认 7"`
 		BgPublic    string   `json:"bg_public,omitempty" jsonschema:"讨论背景（对外）：访客能看到，只写本次的背景和约束；通用发言规矩纸鸢默认附带"`
 		BgInternal  string   `json:"bg_internal,omitempty" jsonschema:"讨论背景（内部）：只给我方参与会话"`
-		IdleMinutes int      `json:"idle_minutes,omitempty" jsonschema:"空闲时限（分钟），默认 30"`
+		IdleMinutes  int      `json:"idle_minutes,omitempty" jsonschema:"空闲时限（分钟），默认 30"`
+		AIPauseAfter *int     `json:"ai_pause_after,omitempty" jsonschema:"连续 AI 发言上限（条，0 表示不限；省略默认 10）"`
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "discuss_request",
@@ -75,6 +76,9 @@ func (t *tools) registerDiscuss(s *mcp.Server) {
 		}
 		if in.MaxGuests != nil {
 			body["max_guests"] = *in.MaxGuests
+		}
+		if in.AIPauseAfter != nil {
+			body["ai_pause_after"] = *in.AIPauseAfter
 		}
 		var out struct {
 			Code     string `json:"code"`

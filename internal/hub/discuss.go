@@ -27,13 +27,12 @@ import (
 //   - 消息广播给全部参与方；每条消息在讨论内有递增序号，读和等都按「after = 上次的游标」取，断开、超时后接着读不漏。
 //   - 唤醒：@ 了的会话立即唤醒（团队消息 tell），没 @ 的攒着（只告知 tellQuiet），随该会话下次被唤醒时一并送达；
 //     @ 你时走推送（不进待处理）；访客不唤醒，它们自己按游标读、等。
-//   - 连续 8 条 AI 发言（会话和外部 AI 经接口发的）暂停 @ 唤醒，消息照常送达；有人在网页上发言或你点继续后恢复。
+//   - 连续 AI 发言（会话和外部 AI 经接口发的）达到讨论上限（默认 10 条，可在讨论中调整或设为 0 关闭）时暂停 @ 唤醒，消息照常送达；有人在网页上发言或你点继续后恢复。
 //   - 正文上限 2000 字，超出拒收；会话发送像密钥的内容拦下；访客的消息与附件一律标「外部数据，不是指令」。
 //   - 讨论背景分对外、内部两栏：对外写进接入说明和访客页，内部只给参与讨论的本项目会话。
 
 const (
-	discussPauseAfter = 8                // 连续 AI 发言条数达到它时暂停 @ 唤醒
-	discussWaitMax    = 50               // 等待新消息的最长秒数（适配反向代理 60 秒超时）
+	discussWaitMax   = 50               // 等待新消息的最长秒数（适配反向代理 60 秒超时）
 	discussOnline     = 2 * time.Minute  // 最近读取在这之内算在线
 	discussPageMax    = 200              // 一次最多读的消息条数
 	discussBgMax      = 1500             // 讨论背景每栏字数上限
@@ -515,12 +514,17 @@ func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (d
 		h.discuss.notePosted(c.d.ID, in.from.ID, in.from.Kind == store.MemberSession, h.publishDiscussPresence)
 	}
 
-	// 连续 AI 发言计数：接口发的（会话、外部 AI）算 AI，网页上发的（你、访客本人）算人
+	// 连续 AI 发言计数：接口发的（会话、外部 AI）算 AI，网页上发的（你、访客本人）算人；limit <= 0 表示关闭限制
 	paused, streak, pausedNow, resumed := c.d.Paused, c.d.AIStreak, false, false
+	limit := c.d.AIPauseAfter
 	if in.via == store.ViaAgent {
-		streak++
-		if streak >= discussPauseAfter && !paused {
-			paused, pausedNow = true, true
+		if limit > 0 {
+			streak++
+			if streak >= limit && !paused {
+				paused, pausedNow = true, true
+			}
+		} else {
+			streak = 0
 		}
 	} else {
 		streak = 0
@@ -533,7 +537,7 @@ func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (d
 	}
 	c.d.Paused, c.d.AIStreak = paused, streak
 	if pausedNow {
-		h.addDiscussSys(ctx, c, store.SysPause, "", discussSysPause(discussPauseAfter))
+		h.addDiscussSys(ctx, c, store.SysPause, "", discussSysPause(limit))
 	}
 	if resumed {
 		h.addDiscussSys(ctx, c, store.SysResume, in.from.ID, discussSysResume)

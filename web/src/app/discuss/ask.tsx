@@ -101,7 +101,14 @@ type Form = {
   bgPublic: string
   bgInternal: string
   idle: number
+  aiPauseEnabled: boolean
+  aiPauseAfter: string
   addr: string // 发出地址（R-636）：空 = 默认值，每次打开重新算
+}
+
+const clampAIPause = (raw: string): number => {
+  const v = Number(raw)
+  return Number.isFinite(v) && v >= 1 ? Math.max(1, Math.min(100, Math.round(v))) : 10
 }
 
 function initForm(x: Discussion): Form {
@@ -109,6 +116,7 @@ function initForm(x: Discussion): Form {
   const exp = r?.expires_at
   // 申请写的是天数：7 天 / 30 天对上快捷项，其它天数用自定义日期
   const days = exp ? Math.round((new Date(exp).getTime() - new Date(x.created_at).getTime()) / 86_400_000) : 0
+  const pauseRaw = r?.ai_pause_after ?? x.ai_pause_after ?? 10
   return {
     title: x.title,
     items: (r?.items ?? []).map((i) => ({ kind: i.kind, ref: i.ref, auto: !!i.auto, excluded: !!i.excluded })),
@@ -121,6 +129,8 @@ function initForm(x: Discussion): Form {
     bgPublic: x.bg_public,
     bgInternal: x.bg_internal,
     idle: r?.idle_minutes || x.idle_minutes || 30,
+    aiPauseEnabled: pauseRaw > 0,
+    aiPauseAfter: String(pauseRaw > 0 ? pauseRaw : 10),
     addr: '',
   }
 }
@@ -281,6 +291,7 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
       bg_public: f.bgPublic.trim(),
       bg_internal: f.bgInternal.trim(),
       idle_minutes: f.idle,
+      ai_pause_after: f.aiPauseEnabled ? clampAIPause(f.aiPauseAfter) : 0,
       note: note.trim() || undefined,
       addr: (f.addr || undefined) as 'share' | 'public' | 'accel' | undefined,
     }
@@ -456,6 +467,32 @@ function AskForm({ d, x, top }: { d: Decision; x: Discussion; top: ReactNode }) 
           <div className="flex w-[160px] items-center gap-2">
             <Input type="number" min={1} max={1440} value={String(f.idle)} aria-label={A.idle} onChange={(e) => set({ idle: Math.max(1, Math.min(1440, Number(e.target.value) || 30)) })} />
             <span className="shrink-0 text-[13px] whitespace-nowrap text-fg-3">{t.discuss.idleUnit}</span>
+          </div>
+        </Sec>
+        <Sec title={t.discuss.aiPause} hint={t.discuss.aiPauseHint}>
+          <div data-ask-ai-pause="" className="space-y-2.5 rounded-xl border border-line bg-surface px-3 py-2.5">
+            <Checkbox checked={f.aiPauseEnabled} onChange={(on) => set({ aiPauseEnabled: on })}>
+              {t.discuss.aiPauseEnable}
+            </Checkbox>
+            {f.aiPauseEnabled && (
+              <div className="flex flex-wrap items-center gap-2 pl-6">
+                <span className="text-[13px] text-fg-2">{t.discuss.aiPauseLimit}</span>
+                <div className="flex w-[110px] items-center gap-1.5">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={f.aiPauseAfter}
+                    aria-label={t.discuss.aiPauseLimit}
+                    onChange={(e) => set({ aiPauseAfter: e.target.value })}
+                    onBlur={() => set({ aiPauseAfter: String(clampAIPause(f.aiPauseAfter)) })}
+                    style={{ height: 30 }}
+                  />
+                  <span className="shrink-0 text-xs text-fg-3">{t.discuss.aiPauseUnit}</span>
+                </div>
+                <span className="text-xs text-fg-3">{t.discuss.aiPauseLimitHint}</span>
+              </div>
+            )}
           </div>
         </Sec>
       </div>

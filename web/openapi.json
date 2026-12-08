@@ -1809,6 +1809,13 @@
       "AgentDiscussRequestIn": {
         "additionalProperties": false,
         "properties": {
+          "ai_pause_after": {
+            "description": "连续 AI 发言上限（0 表示不限；省略默认 10）",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
           "bg_internal": {
             "description": "讨论背景（内部）：只给我方参与会话，访客看不到",
             "maxLength": 1500,
@@ -1912,6 +1919,10 @@
       "AgentDiscussion": {
         "additionalProperties": false,
         "properties": {
+          "ai_pause_after": {
+            "format": "int64",
+            "type": "integer"
+          },
           "bg_internal": {
             "type": "string"
           },
@@ -1981,6 +1992,7 @@
           "title",
           "status",
           "paused",
+          "ai_pause_after",
           "bg_public",
           "bg_internal",
           "owner_name",
@@ -7906,6 +7918,13 @@
             ],
             "type": "string"
           },
+          "ai_pause_after": {
+            "description": "连续 AI 发言上限（0 表示不限；省略时沿用申请或默认 10）",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
           "bg_internal": {
             "description": "讨论背景（内部）",
             "maxLength": 1500,
@@ -8483,6 +8502,11 @@
       "DiscussRequest": {
         "additionalProperties": false,
         "properties": {
+          "ai_pause_after": {
+            "description": "连续 AI 发言上限（0 表示不限；省略默认 10）",
+            "format": "int64",
+            "type": "integer"
+          },
           "expires_at": {
             "description": "到期时间；省略表示永久",
             "format": "date-time",
@@ -8693,6 +8717,11 @@
       "DiscussionView": {
         "additionalProperties": false,
         "properties": {
+          "ai_pause_after": {
+            "description": "连续 AI 发言上限（条）：达到后暂停 @ 唤醒，0 表示不限，默认 10",
+            "format": "int64",
+            "type": "integer"
+          },
           "ai_streak": {
             "description": "连续 AI 发言条数",
             "format": "int64",
@@ -8772,7 +8801,7 @@
             "type": "string"
           },
           "paused": {
-            "description": "连续 8 条 AI 发言后 @ 唤醒暂停（消息照常送达）；有人发言或你点继续后恢复",
+            "description": "连续 AI 发言达上限后 @ 唤醒暂停（消息照常送达）；有人发言或你点继续后恢复",
             "type": "boolean"
           },
           "project_id": {
@@ -8841,6 +8870,7 @@
           "status",
           "paused",
           "ai_streak",
+          "ai_pause_after",
           "last_seq",
           "idle_minutes",
           "created_at",
@@ -10020,6 +10050,10 @@
             "description": "给 AI 的接入说明路径 /s/\u003ctoken\u003e/agent",
             "type": "string"
           },
+          "ai_pause_after": {
+            "format": "int64",
+            "type": "integer"
+          },
           "bg_public": {
             "description": "讨论背景（对外）",
             "type": "string"
@@ -10118,6 +10152,7 @@
           "paused",
           "owner_name",
           "idle_minutes",
+          "ai_pause_after",
           "members",
           "me",
           "cursor",
@@ -22152,6 +22187,13 @@
       "Update-discussionRequest": {
         "additionalProperties": false,
         "properties": {
+          "ai_pause_after": {
+            "description": "连续 AI 发言上限（0 表示不限；不传表示不改）",
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
           "bg_internal": {
             "maxLength": 1500,
             "type": "string"
@@ -31375,7 +31417,7 @@
             "description": "Error"
           }
         },
-        "summary": "改讨论标题、讨论背景（对外 / 内部）、空闲时限",
+        "summary": "改讨论标题、讨论背景（对外 / 内部）、空闲时限、连续 AI 发言上限",
         "tags": [
           "discussions"
         ]
@@ -31426,7 +31468,7 @@
             "description": "Error"
           }
         },
-        "summary": "批准分享申请（可在审批卡上改标题、内容、参与会话、访客、有效期、讨论背景、空闲时限）：建分享、每位访客一条邀请，讨论开始",
+        "summary": "批准分享申请（可在审批卡上改标题、内容、参与会话、访客、有效期、讨论背景、空闲时限、连续 AI 发言上限）：建分享、每位访客一条邀请，讨论开始",
         "tags": [
           "discussions"
         ]

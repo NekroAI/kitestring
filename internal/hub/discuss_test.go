@@ -397,19 +397,26 @@ func TestDiscussMentionWakeAndQuiet(t *testing.T) {
 	}
 }
 
-func TestDiscussPauseAfterEightAndResume(t *testing.T) {
+func TestDiscussPauseDefaultTenAndResume(t *testing.T) {
 	e := newDiscussEnv(t)
 	e.join("外部助手")
 	c, _ := e.h.loadDiscuss(e.ctx, e.code)
+	if c.d.AIPauseAfter != store.DiscussAIPauseDefault {
+		t.Fatalf("默认连续 AI 发言上限应为 %d，got %d", store.DiscussAIPauseDefault, c.d.AIPauseAfter)
+	}
 	pm, _ := c.sessionMember(e.pmKey)
-	for i := 1; i <= 7; i++ {
+	for i := 1; i <= 9; i++ {
 		e.say(fmt.Sprintf("第 %d 条", i))
 	}
+	c, _ = e.h.loadDiscuss(e.ctx, e.code)
+	if c.d.Paused {
+		t.Fatal("连续 9 条 AI 发言时不应提前暂停")
+	}
 	w0, _ := e.tells(e.pmKey)
-	out := e.say("@" + pm.Name + " 第 8 条")
+	out := e.say("@" + pm.Name + " 第 10 条")
 	c, _ = e.h.loadDiscuss(e.ctx, e.code)
 	if !c.d.Paused {
-		t.Fatal("连续 8 条 AI 发言后应暂停")
+		t.Fatal("连续 10 条 AI 发言后应暂停")
 	}
 	if w, _ := e.tells(e.pmKey); w != w0 {
 		t.Fatal("暂停那一条的 @ 不应唤醒")
@@ -419,7 +426,7 @@ func TestDiscussPauseAfterEightAndResume(t *testing.T) {
 	}
 	// 暂停时 for=me 等待立刻返回（暂停与我有关）
 	_, out = e.plain("GET", "/messages?after=0&for=me&wait=5", nil)
-	if !strings.Contains(out, discussSysPause(discussPauseAfter)) {
+	if !strings.Contains(out, discussSysPause(store.DiscussAIPauseDefault)) {
 		t.Fatalf("暂停的系统消息应在：\n%s", out)
 	}
 	// 人在网页上发言 → 恢复
@@ -429,7 +436,7 @@ func TestDiscussPauseAfterEightAndResume(t *testing.T) {
 		t.Fatalf("有人发言后应恢复并重新计数：%+v", c.d)
 	}
 	// 再暂停，用「继续」恢复
-	for i := 0; i < 8; i++ {
+	for i := 0; i < store.DiscussAIPauseDefault; i++ {
 		e.say("又一条")
 	}
 	e.mustJSON(e.w("POST", "/api/discussions/"+e.code+"/resume", nil), 200, nil)
@@ -440,6 +447,150 @@ func TestDiscussPauseAfterEightAndResume(t *testing.T) {
 	e.say("@" + pm.Name + " 恢复后")
 	if w, _ := e.tells(e.pmKey); w != w0+1 {
 		t.Fatal("恢复后的 @ 应唤醒")
+	}
+}
+
+func TestDiscussAIPauseConfigDisableAndAutoResume(t *testing.T) {
+	e := newDiscussEnv(t)
+	e.join("外部助手")
+	c, _ := e.h.loadDiscuss(e.ctx, e.code)
+	pm, _ := c.sessionMember(e.pmKey)
+
+	// 1. 调小为 3 条：第 3 条触发暂停，系统消息显示 3 条
+	var view DiscussionView
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code, map[string]any{"ai_pause_after": 3}), 200, &view)
+	if view.AIPauseAfter != 3 {
+		t.Fatalf("修改后 ai_pause_after 应为 3，got %d", view.AIPauseAfter)
+	}
+	e.say("第 1 条")
+	e.say("第 2 条")
+	c, _ = e.h.loadDiscuss(e.ctx, e.code)
+	if c.d.Paused {
+		t.Fatal("第 2 条不应暂停")
+	}
+	e.say("第 3 条")
+	c, _ = e.h.loadDiscuss(e.ctx, e.code)
+	if !c.d.Paused || c.d.AIStreak != 3 {
+		t.Fatalf("第 3 条后应暂停且计数为 3：%+v", c.d)
+	}
+	_, out := e.plain("GET", "/messages?after=0&for=me&wait=5", nil)
+	if !strings.Contains(out, discussSysPause(3)) {
+		t.Fatalf("暂停提示应写 3 条：\n%s", out)
+	}
+
+	// 2. 暂停中调高上限（3 -> 5 > streak 3）：自动解除暂停并写恢复记录，再发 2 条到 5 时再次暂停
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code, map[string]any{"ai_pause_after": 5}), 200, &view)
+	if view.Paused || view.AIPauseAfter != 5 || view.AIStreak != 3 {
+		t.Fatalf("调高上限超过当前计数应自动解除暂停：paused=%v limit=%d streak=%d", view.Paused, view.AIPauseAfter, view.AIStreak)
+	}
+	msgs, _ := e.st.DiscussMessagesAfter(e.ctx, c.d.ID, 0, 50)
+	if last := msgs[len(msgs)-1]; last.Kind != store.MsgSystem || last.Sys != store.SysResume {
+		t.Fatalf("自动解除暂停应写 SysResume：%#v", last)
+	}
+	e.say("第 4 条")
+	c, _ = e.h.loadDiscuss(e.ctx, e.code)
+	if c.d.Paused {
+		t.Fatal("第 4 条未达新上限 5，不应暂停")
+	}
+	e.say("第 5 条")
+	c, _ = e.h.loadDiscuss(e.ctx, e.code)
+	if !c.d.Paused || c.d.AIStreak != 5 {
+		t.Fatalf("第 5 条达到新上限 5，应暂停：%+v", c.d)
+	}
+
+	// 3. 暂停中关闭限制（5 -> 0）：自动解除暂停、清零计数并写恢复记录；连续发 12 条都不暂停且每次 @ 都能唤醒
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code, map[string]any{"ai_pause_after": 0}), 200, &view)
+	if view.Paused || view.AIPauseAfter != 0 || view.AIStreak != 0 {
+		t.Fatalf("关闭限制应自动解除暂停并清零计数：paused=%v limit=%d streak=%d", view.Paused, view.AIPauseAfter, view.AIStreak)
+	}
+	msgs, _ = e.st.DiscussMessagesAfter(e.ctx, c.d.ID, 0, 50)
+	if last := msgs[len(msgs)-1]; last.Kind != store.MsgSystem || last.Sys != store.SysResume {
+		t.Fatalf("关闭限制解除暂停应写 SysResume：%#v", last)
+	}
+	w0, _ := e.tells(e.pmKey)
+	for i := 1; i <= 12; i++ {
+		e.say(fmt.Sprintf("关闭限制后第 %d 条", i))
+	}
+	e.say("@" + pm.Name + " 第 13 条照常唤醒")
+	c, _ = e.h.loadDiscuss(e.ctx, e.code)
+	if c.d.Paused || c.d.AIStreak != 0 {
+		t.Fatalf("关闭限制后连续发言不应暂停也不应累计：paused=%v streak=%d", c.d.Paused, c.d.AIStreak)
+	}
+	if w, _ := e.tells(e.pmKey); w != w0+1 {
+		t.Fatalf("关闭限制后第 13 条的 @ 应正常唤醒：got %d want %d", w, w0+1)
+	}
+}
+
+func TestDiscussAIPauseRequestApproveAndRules(t *testing.T) {
+	e := newDiscussEnv(t)
+
+	// 申请时显式传 ai_pause_after=0，不覆盖批准时保留 0（关闭限制）
+	var created AgentDiscussion
+	e.mustJSON(e.a("POST", "/api/agent/discussions/request", map[string]any{
+		"session_key":    e.pmKey,
+		"title":          "不限轮数讨论",
+		"guests":         []string{"阿明"},
+		"ai_pause_after": 0,
+	}), 200, &created)
+	if created.AIPauseAfter != 0 {
+		t.Fatalf("申请传入 0 时待批准讨论应保留 0，got %d", created.AIPauseAfter)
+	}
+	var approved DiscussionView
+	e.mustJSON(e.w("POST", "/api/discussions/"+created.Code+"/approve", map[string]any{
+		"title":      "不限轮数讨论",
+		"items":      []any{},
+		"sessions":   []string{e.pmKey},
+		"guests":     []string{"阿明"},
+		"bg_public":  "",
+		"bg_internal": "",
+	}), 200, &approved)
+	if approved.AIPauseAfter != 0 {
+		t.Fatalf("批准省略 ai_pause_after 时应沿用申请的 0，got %d", approved.AIPauseAfter)
+	}
+
+	// 检查规矩：开启限制（12）与关闭限制（0）
+	rOn := discussRules(12)
+	rOff := discussRules(0)
+	if len(rOn) != 7 || len(rOff) != 7 {
+		t.Fatalf("规矩条数应均为 7：on=%d off=%d", len(rOn), len(rOff))
+	}
+	// 其余 6 条规矩完全不变
+	for _, idx := range []int{0, 1, 2, 3, 5, 6} {
+		if rOn[idx] != rOff[idx] {
+			t.Fatalf("第 %d 条规矩不应变化：\non=%s\noff=%s", idx+1, rOn[idx], rOff[idx])
+		}
+	}
+	if !strings.Contains(rOn[4], "连续 12 条都是 AI 发言时 @ 唤醒暂停") {
+		t.Fatalf("开启限制时第 5 条规矩应包含设定条数：%s", rOn[4])
+	}
+	if rOff[4] != "只在需要对方回应时 @。" {
+		t.Fatalf("关闭限制时第 5 条规矩应省略暂停说明：%s", rOff[4])
+	}
+
+	// 访客端 JSON 与纯文本接入说明同步反映当前设定
+	var inv struct {
+		Invites []DiscussInvite `json:"invites"`
+	}
+	e.mustJSON(e.w("GET", "/api/discussions/"+approved.Code+"/invites", nil), 200, &inv)
+	tok := strings.TrimPrefix(inv.Invites[0].Path, "/s/")
+	var gd GuestDiscussion
+	e.mustJSON(e.w("GET", "/api/share/"+tok+"/discussion", nil), 200, &gd)
+	if gd.AIPauseAfter != 0 || gd.Rules[4] != "只在需要对方回应时 @。" {
+		t.Fatalf("关闭限制时访客页规矩不对：limit=%d rule5=%s", gd.AIPauseAfter, gd.Rules[4])
+	}
+	// 改为 15 条后，访客接入说明里的规矩立即变成 15 条
+	e.mustJSON(e.w("PUT", "/api/discussions/"+approved.Code, map[string]any{"ai_pause_after": 15}), 200, nil)
+	resp, err := http.Get(e.ts.URL + "/s/" + tok + "/agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("agent text status=%d", resp.StatusCode)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(raw), "连续 15 条都是 AI 发言时 @ 唤醒暂停") {
+		t.Fatalf("接入说明应反映最新上限 15 条：\n%s", raw)
 	}
 }
 

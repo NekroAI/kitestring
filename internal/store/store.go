@@ -401,6 +401,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "lost_state", "TEXT NOT NULL DEFAULT ''"},
 	{"sessions", "lost_detail", "TEXT NOT NULL DEFAULT ''"},
 	{"sessions", "lost_wait_kind", "TEXT NOT NULL DEFAULT ''"},
+	// R-689：讨论连续 AI 发言上限（0 表示不限，默认 10）
+	{"discussions", "ai_pause_after", "INTEGER NOT NULL DEFAULT 10"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。

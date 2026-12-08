@@ -2114,7 +2114,7 @@ export interface paths {
         };
         /** 讨论详情：ref 可以是 ID、编号 T-x 或分享申请的决策编号 D-x（待批准时带申请内容） */
         get: operations["get-discussion"];
-        /** 改讨论标题、讨论背景（对外 / 内部）、空闲时限 */
+        /** 改讨论标题、讨论背景（对外 / 内部）、空闲时限、连续 AI 发言上限 */
         put: operations["update-discussion"];
         post?: never;
         delete?: never;
@@ -2132,7 +2132,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 批准分享申请（可在审批卡上改标题、内容、参与会话、访客、有效期、讨论背景、空闲时限）：建分享、每位访客一条邀请，讨论开始 */
+        /** 批准分享申请（可在审批卡上改标题、内容、参与会话、访客、有效期、讨论背景、空闲时限、连续 AI 发言上限）：建分享、每位访客一条邀请，讨论开始 */
         post: operations["approve-discussion-request"];
         delete?: never;
         options?: never;
@@ -5052,6 +5052,11 @@ export interface components {
             summary?: string[] | null;
         };
         AgentDiscussRequestIn: {
+            /**
+             * Format: int64
+             * @description 连续 AI 发言上限（0 表示不限；省略默认 10）
+             */
+            ai_pause_after?: number;
             /** @description 讨论背景（内部）：只给我方参与会话，访客看不到 */
             bg_internal?: string;
             /** @description 讨论背景（对外）：只写本次讨论的背景和约束，通用发言规矩纸鸢默认附带 */
@@ -5090,6 +5095,8 @@ export interface components {
             title: string;
         };
         AgentDiscussion: {
+            /** Format: int64 */
+            ai_pause_after: number;
             bg_internal: string;
             bg_public: string;
             /** @description 给本会话的说明：这里对外可见、讨论背景、参与者与用法 */
@@ -7251,6 +7258,11 @@ export interface components {
              * @enum {string}
              */
             addr?: "" | "share" | "public" | "accel";
+            /**
+             * Format: int64
+             * @description 连续 AI 发言上限（0 表示不限；省略时沿用申请或默认 10）
+             */
+            ai_pause_after?: number;
             /** @description 讨论背景（内部） */
             bg_internal: string;
             /** @description 讨论背景（对外） */
@@ -7467,6 +7479,11 @@ export interface components {
         };
         DiscussRequest: {
             /**
+             * Format: int64
+             * @description 连续 AI 发言上限（0 表示不限；省略默认 10）
+             */
+            ai_pause_after?: number;
+            /**
              * Format: date-time
              * @description 到期时间；省略表示永久
              */
@@ -7552,6 +7569,11 @@ export interface components {
         DiscussionView: {
             /**
              * Format: int64
+             * @description 连续 AI 发言上限（条）：达到后暂停 @ 唤醒，0 表示不限，默认 10
+             */
+            ai_pause_after: number;
+            /**
+             * Format: int64
              * @description 连续 AI 发言条数
              */
             ai_streak: number;
@@ -7595,7 +7617,7 @@ export interface components {
             owner_member_id?: string;
             /** @description 你的称呼 */
             owner_name: string;
-            /** @description 连续 8 条 AI 发言后 @ 唤醒暂停（消息照常送达）；有人发言或你点继续后恢复 */
+            /** @description 连续 AI 发言达上限后 @ 唤醒暂停（消息照常送达）；有人发言或你点继续后恢复 */
             paused: boolean;
             project_id?: string;
             project_name?: string;
@@ -8060,6 +8082,8 @@ export interface components {
         GuestDiscussion: {
             /** @description 给 AI 的接入说明路径 /s/<token>/agent */
             agent_path: string;
+            /** Format: int64 */
+            ai_pause_after: number;
             /** @description 讨论背景（对外） */
             bg_public: string;
             code: string;
@@ -12278,6 +12302,11 @@ export interface components {
             revoked?: boolean;
         };
         "Update-discussionRequest": {
+            /**
+             * Format: int64
+             * @description 连续 AI 发言上限（0 表示不限；不传表示不改）
+             */
+            ai_pause_after?: number;
             bg_internal?: string;
             bg_public?: string;
             /** Format: int64 */

@@ -32,6 +32,7 @@ type discussApproveIn struct {
 	BgPublic     string        `json:"bg_public" maxLength:"1500" doc:"讨论背景（对外）"`
 	BgInternal   string        `json:"bg_internal" maxLength:"1500" doc:"讨论背景（内部）"`
 	IdleMinutes  int           `json:"idle_minutes,omitempty" minimum:"0" maximum:"1440" doc:"空闲时限（分钟）：外部 AI 连续这段时间未被 @ 就停止等待；0 用默认 30"`
+	AIPauseAfter *int          `json:"ai_pause_after,omitempty" minimum:"0" maximum:"100" doc:"连续 AI 发言上限（0 表示不限；省略时沿用申请或默认 10）"`
 	Note         string        `json:"note,omitempty" maxLength:"500" doc:"附言，随结果送达申请方"`
 	Addr         string        `json:"addr,omitempty" enum:",share,public,accel" doc:"用哪个地址发出（R-636，只在你批准时选，申请方不能选）；不传用默认值（填了分享地址用分享地址，否则对外地址）"`
 }
@@ -65,7 +66,7 @@ func (h *Hub) buildDiscussRequest(ctx context.Context, projectID string, in disc
 	var r store.DiscussRequest
 	if prev != nil {
 		r.Quote, r.Reason, r.ExpiresAt = prev.Quote, prev.Reason, prev.ExpiresAt
-		r.SharedInvite, r.MaxGuests = prev.SharedInvite, prev.MaxGuests
+		r.SharedInvite, r.MaxGuests, r.AIPauseAfter = prev.SharedInvite, prev.MaxGuests, prev.AIPauseAfter
 	}
 	if in.SharedInvite != nil {
 		v := *in.SharedInvite
@@ -77,6 +78,13 @@ func (h *Hub) buildDiscussRequest(ctx context.Context, projectID string, in disc
 		}
 		v := *in.MaxGuests
 		r.MaxGuests = &v
+	}
+	if in.AIPauseAfter != nil {
+		if *in.AIPauseAfter < 0 || *in.AIPauseAfter > store.DiscussAIPauseMax {
+			return r, huma.Error400BadRequest(discussAIPauseInvalid)
+		}
+		v := *in.AIPauseAfter
+		r.AIPauseAfter = &v
 	}
 	items, err := h.store.NormShareItems(ctx, toItems(in.Items))
 	if err != nil {
@@ -140,8 +148,8 @@ func (h *Hub) approveDiscuss(ctx context.Context, d store.Discussion, r store.Di
 		}
 		shareID = x.ID
 	}
-	st, idle := store.DiscussActive, r.IdleMinutes
-	d, err := h.store.UpdateDiscussion(ctx, d.ID, store.DiscussionUpdate{Title: &title, BgPublic: &bgPub, BgInternal: &bgInt, ShareID: &shareID, Status: &st, Request: &r, IdleMinutes: &idle})
+	st, idle, pauseAfter := store.DiscussActive, r.IdleMinutes, r.EffectiveAIPauseAfter()
+	d, err := h.store.UpdateDiscussion(ctx, d.ID, store.DiscussionUpdate{Title: &title, BgPublic: &bgPub, BgInternal: &bgInt, ShareID: &shareID, Status: &st, Request: &r, IdleMinutes: &idle, AIPauseAfter: &pauseAfter})
 	if err != nil {
 		return nil, err
 	}
@@ -395,14 +403,15 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			}
 			return &discussionOut{Body: h.discussView(ctx, c)}, nil
 		})
-	huma.Register(api, huma.Operation{OperationID: "update-discussion", Method: http.MethodPut, Path: "/api/discussions/{ref}", Tags: tag, Summary: "改讨论标题、讨论背景（对外 / 内部）、空闲时限"},
+	huma.Register(api, huma.Operation{OperationID: "update-discussion", Method: http.MethodPut, Path: "/api/discussions/{ref}", Tags: tag, Summary: "改讨论标题、讨论背景（对外 / 内部）、空闲时限、连续 AI 发言上限"},
 		func(ctx context.Context, in *struct {
 			Ref  string `path:"ref"`
 			Body struct {
-				Title       *string `json:"title,omitempty" minLength:"1" maxLength:"80"`
-				BgPublic    *string `json:"bg_public,omitempty" maxLength:"1500"`
-				BgInternal  *string `json:"bg_internal,omitempty" maxLength:"1500"`
-				IdleMinutes *int    `json:"idle_minutes,omitempty" minimum:"1" maximum:"1440"`
+				Title        *string `json:"title,omitempty" minLength:"1" maxLength:"80"`
+				BgPublic     *string `json:"bg_public,omitempty" maxLength:"1500"`
+				BgInternal   *string `json:"bg_internal,omitempty" maxLength:"1500"`
+				IdleMinutes  *int    `json:"idle_minutes,omitempty" minimum:"1" maximum:"1440"`
+				AIPauseAfter *int    `json:"ai_pause_after,omitempty" minimum:"0" maximum:"100" doc:"连续 AI 发言上限（0 表示不限；不传表示不改）"`
 			}
 		}) (*discussionOut, error) {
 			c, err := h.discussRef(ctx, in.Ref)
@@ -429,11 +438,39 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 				}
 				b.Title = &t
 			}
-			d, err := h.store.UpdateDiscussion(ctx, c.d.ID, store.DiscussionUpdate{Title: b.Title, BgPublic: b.BgPublic, BgInternal: b.BgInternal, IdleMinutes: b.IdleMinutes})
+			if b.AIPauseAfter != nil && (*b.AIPauseAfter < 0 || *b.AIPauseAfter > store.DiscussAIPauseMax) {
+				return nil, huma.Error400BadRequest(discussAIPauseInvalid)
+			}
+			d, err := h.store.UpdateDiscussion(ctx, c.d.ID, store.DiscussionUpdate{Title: b.Title, BgPublic: b.BgPublic, BgInternal: b.BgInternal, IdleMinutes: b.IdleMinutes, AIPauseAfter: b.AIPauseAfter})
 			if err != nil {
 				return nil, err
 			}
 			c.d = d
+			// 关闭限制或调高上限超过当前连续计数时，若当前已暂停则自动解除暂停（关闭限制时同时清零连续计数）
+			if b.AIPauseAfter != nil {
+				newLimit := *b.AIPauseAfter
+				switch {
+				case newLimit == 0:
+					wasPaused := c.d.Paused
+					if wasPaused || c.d.AIStreak != 0 {
+						if err := h.store.SetDiscussionPause(ctx, c.d.ID, false, 0); err != nil {
+							return nil, err
+						}
+						c.d.Paused, c.d.AIStreak = false, 0
+						if wasPaused {
+							o, _ := c.ownerMember()
+							h.addDiscussSys(ctx, c, store.SysResume, o.ID, discussSysResume)
+						}
+					}
+				case c.d.Paused && newLimit > c.d.AIStreak:
+					if err := h.store.SetDiscussionPause(ctx, c.d.ID, false, c.d.AIStreak); err != nil {
+						return nil, err
+					}
+					c.d.Paused = false
+					o, _ := c.ownerMember()
+					h.addDiscussSys(ctx, c, store.SysResume, o.ID, discussSysResume)
+				}
+			}
 			if c.d.Status == store.DiscussActive && ((b.BgPublic != nil && *b.BgPublic != "") || b.BgInternal != nil) {
 				h.addDiscussSys(ctx, c, store.SysEdited, "", discussSysEdited)
 				for _, m := range c.members {
@@ -446,7 +483,7 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			return &discussionOut{Body: h.discussView(ctx, c)}, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "approve-discussion-request", Method: http.MethodPost, Path: "/api/discussions/{ref}/approve", Tags: tag,
-		Summary: "批准分享申请（可在审批卡上改标题、内容、参与会话、访客、有效期、讨论背景、空闲时限）：建分享、每位访客一条邀请，讨论开始"},
+		Summary: "批准分享申请（可在审批卡上改标题、内容、参与会话、访客、有效期、讨论背景、空闲时限、连续 AI 发言上限）：建分享、每位访客一条邀请，讨论开始"},
 		func(ctx context.Context, in *struct {
 			Ref  string `path:"ref"`
 			Body discussApproveIn

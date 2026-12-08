@@ -53,6 +53,7 @@ const (
 	discussSharedJoinFirst  = "请先完成第 1 步起名获取专属地址，再用专属地址继续"
 	discussSharedNotFound   = "这个讨论没有共用邀请"
 	discussMaxGuestsInvalid = "人数上限要在 0～100 之间（0 表示不限）"
+	discussAIPauseInvalid   = "连续 AI 发言上限要在 0～100 之间（0 表示不限）"
 	discussSysSharedRevoked = "共用邀请已撤回，已加入的参与者不受影响"
 	discussSysSharedRegen   = "共用邀请已重新生成，原链接不再接受新加入，已加入的参与者不受影响"
 	// discussBasePlaceholder：没填对外地址时邀请文字里链接的占位，网页换成当前地址
@@ -271,10 +272,10 @@ func discussCopyTexts(out map[string]string) {
 		"discussNotMember": discussNotMember, "discussSecretBlocked": discussSecretBlocked, "discussNeedName": discussNeedName, "discussNeedNameForAI": discussNeedNameForAI, "discussAIOnlyWeb": discussAIOnlyWeb, "discussPasswordPlain": discussPasswordPlain,
 		"discussSysResume": discussSysResume, "discussSysReopened": discussSysReopened, "discussSysEdited": discussSysEdited,
 		"discussSharedName": discussSharedName, "discussSharedFull": discussSharedFull, "discussSharedRevoked": discussSharedRevoked,
-		"discussSharedJoinFirst": discussSharedJoinFirst, "discussSharedNotFound": discussSharedNotFound, "discussMaxGuestsInvalid": discussMaxGuestsInvalid,
+		"discussSharedJoinFirst": discussSharedJoinFirst, "discussSharedNotFound": discussSharedNotFound, "discussMaxGuestsInvalid": discussMaxGuestsInvalid, "discussAIPauseInvalid": discussAIPauseInvalid,
 		"discussSysSharedRevoked": discussSysSharedRevoked, "discussSysSharedRegen": discussSysSharedRegen,
 		"discussTooLongAgent": discussTooLongAgent(2400), "discussTooLongWeb": discussTooLongWeb(2400), "discussBgTooLong": discussBgTooLong(1500),
-		"discussSysPause": discussSysPause(8), "discussSysJoin": discussSysJoin("阿宁"), "discussSysRemovedGuest": discussSysRemoved(store.MemberGuest, "阿宁", false),
+		"discussSysPause": discussSysPause(store.DiscussAIPauseDefault), "discussSysJoin": discussSysJoin("阿宁"), "discussSysRemovedGuest": discussSysRemoved(store.MemberGuest, "阿宁", false),
 		"discussSysRemovedShared": discussSysRemoved(store.MemberGuest, "阿宁", true),
 		"discussSysRemoved":       discussSysRemoved(store.MemberSession, "甲", false), "discussSysRestored": discussSysRestored("甲"),
 		"discussSysEnded":    discussSysEnded(store.DiscussEndExpired) + discussSysEnded(store.DiscussEndRevoked) + discussSysEnded(store.DiscussEndClosed),
