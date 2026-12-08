@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
 import type { Member, Msg } from '../../api/discuss'
 import { t } from '../../i18n'
-import { aiActivitySummary, aiReadMarks, applyMention, charCount, clock, dayKey, dayLabel, dropLiveReaders, filterMentions, longSummary, MSG_MAX, mentionQuery, offlineMentions, overLimit, sameRun, segments, unreadAfter } from '../../lib/discuss'
+import { aiActivitySummary, aiReadMarks, applyMention, charCount, clock, dayKey, dayLabel, filterMentions, longSummary, MSG_MAX, mentionQuery, offlineMentions, overLimit, sameRun, segments, sliceSideMarks, unreadAfter } from '../../lib/discuss'
 import { fmtSize, isImage } from '../../lib/files'
 import { modelShort } from '../../lib/model'
 import { cx } from '../../lib/util'
@@ -19,8 +19,8 @@ import { AssetRefCards } from './refs'
 import { discussRefPattern, Linkify } from '../../ui/refmark'
 import { noAutofill } from '../../lib/autofill'
 
-// 讨论界面（R-556 / R-588）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」。
-// 形式参照聊天软件：别人的消息在左（头像、名字、身份），自己的在右；同一个人 5 分钟内连发的并成一组；消息下方显示已读到这里的 AI 头像。
+// 讨论界面（R-556 / R-588 / R-690）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」。
+// 形式参照聊天软件：别人的消息在左（头像、名字、身份），自己的在右；同一个人 5 分钟内连发的并成一组；正在回复标记与 AI 已读头像合并在气泡外侧底部同一行。
 
 const D = t.discuss
 export type FileRef = { id: string; name: string; mime: string; size: number; w?: number; h?: number }
@@ -153,7 +153,7 @@ function PauseLine({ text, viewer, live, onResume }: { text: string; viewer: Vie
 
 type GroupProps = { items: Msg[]; who?: Member; me: string; viewer: Viewer; members: Member[]; readBy: Map<number, Member[]>; compact: boolean; src: FileSrc; files: FileRef[]; live?: LiveAI; liveSeq: number }
 
-// Group：同一个人连续发的几条，头像和名字只画一次；每条下方画已读到这里的 AI 头像（只显示 AI，R-588）
+// Group：同一个人连续发的几条，头像和名字只画一次；正在回复标记与 AI 已读头像合并挂在气泡外侧底部同一行（不占行高，R-690）
 function Group({ items, who, me, viewer, members, readBy, compact, src, files, live, liveSeq }: GroupProps) {
   const first = items[0]
   const p: Member = who ?? {
@@ -171,10 +171,18 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
   const mine = p.id === me
   const c = colorOf(p)
   const tag = tagOf(p, viewer, !!first.model)
+  // 气泡最大宽度预留外侧轨道空间（含别人消息左侧头像与间距），长消息同时出现正在回复与已读头像时也不溢出视口（R-690）
+  const bubbleMaxW = compact
+    ? mine
+      ? 'max-w-[min(78%,calc(100%-66px))]'
+      : 'max-w-[min(78%,calc(100%-106px))]'
+    : mine
+      ? 'max-w-[min(640px,78%,calc(100%-120px))]'
+      : 'max-w-[min(640px,78%,calc(100%-164px))]'
   return (
     <div data-msg-group={p.kind} className={cx('flex gap-2.5', mine && 'flex-row-reverse', compact ? 'px-3' : 'px-5')}>
       {!mine && <Avatar p={p} size={compact ? 30 : 34} className="mt-0.5" />}
-      <div className={cx('flex min-w-0 flex-col gap-1', mine ? 'items-end' : 'items-start', compact ? 'max-w-[78%]' : 'max-w-[min(640px,78%)]')}>
+      <div className={cx('flex min-w-0 flex-col gap-1', mine ? 'items-end' : 'items-start', bubbleMaxW)}>
         {!mine && (
           <div className="flex max-w-full items-center gap-1.5 px-1 text-[12.5px] whitespace-nowrap">
             <span className="min-w-0 truncate font-semibold" style={{ color: c.fg }}>
@@ -192,47 +200,31 @@ function Group({ items, who, me, viewer, members, readBy, compact, src, files, l
         )}
         {items.map((m) => {
           const liveHere = !!live && m.seq === liveSeq
-          const readers = dropLiveReaders(readBy.get(m.seq), liveHere ? live.ais.slice(0, 3) : undefined) // LiveMark 只画前 3 个 AI（R-632）
           return (
-            <Fragment key={m.seq}>
-              <div
-                data-seq={m.seq}
-                className={cx(
-                  'relative max-w-full rounded-[14px] px-3.5 py-2 text-[14px] leading-[1.65] break-words whitespace-pre-wrap text-fg',
-                  mine ? 'rounded-tr-[5px] bg-accent-soft' : 'rounded-tl-[5px] border border-line bg-surface shadow-[0_1px_1px_rgb(70_50_18/0.04)]',
-                  m.to_me && !mine && 'ring-1 ring-seal/35',
-                )}
-              >
-                {m.text && <Body text={m.text} members={members} me={me} />}
-                {m.text && <AssetRefCards text={m.text} />}
-                {m.files.some((f) => isImage(f.mime)) && (
-                  <div className={m.text ? 'mt-1.5' : undefined}>
-                    <ChatImages images={m.files.filter((f) => isImage(f.mime))} group={files.filter((f) => isImage(f.mime))} src={src} compact={compact} />
-                  </div>
-                )}
-                {m.files
-                  .filter((f) => !isImage(f.mime))
-                  .map((f) => (
-                    <FileCard key={f.id} f={f} src={src} group={files} />
-                  ))}
-                <span className="float-right mt-1.5 ml-3 translate-y-0.5 text-[11px] text-fg-3 tabular">{clock(m.created_at)}</span>
-                {liveHere && live && <LiveMark live={live} mine={mine} compact={compact} />}
-              </div>
-              {readers && readers.length > 0 && (
-                <div data-read-marks={m.seq} className={cx('flex items-center gap-1 px-1', mine ? 'justify-end' : 'justify-start')}>
-                  <Tip content={D.readByTip(readers.map((r) => `@${nameOf(r)}`).join('、'))}>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-fg-3">
-                      <span className="flex -space-x-1">
-                        {readers.slice(0, 5).map((r) => (
-                          <Avatar key={r.id} p={r} size={16} className="ring-1 ring-bg" />
-                        ))}
-                      </span>
-                      {readers.length > 5 && <span className="tabular">+{readers.length - 5}</span>}
-                    </span>
-                  </Tip>
+            <div
+              key={m.seq}
+              data-seq={m.seq}
+              className={cx(
+                'relative max-w-full rounded-[14px] px-3.5 py-2 text-[14px] leading-[1.65] break-words whitespace-pre-wrap text-fg',
+                mine ? 'rounded-tr-[5px] bg-accent-soft' : 'rounded-tl-[5px] border border-line bg-surface shadow-[0_1px_1px_rgb(70_50_18/0.04)]',
+                m.to_me && !mine && 'ring-1 ring-seal/35',
+              )}
+            >
+              {m.text && <Body text={m.text} members={members} me={me} />}
+              {m.text && <AssetRefCards text={m.text} />}
+              {m.files.some((f) => isImage(f.mime)) && (
+                <div className={m.text ? 'mt-1.5' : undefined}>
+                  <ChatImages images={m.files.filter((f) => isImage(f.mime))} group={files.filter((f) => isImage(f.mime))} src={src} compact={compact} />
                 </div>
               )}
-            </Fragment>
+              {m.files
+                .filter((f) => !isImage(f.mime))
+                .map((f) => (
+                  <FileCard key={f.id} f={f} src={src} group={files} />
+                ))}
+              <span className="float-right mt-1.5 ml-3 translate-y-0.5 text-[11px] text-fg-3 tabular">{clock(m.created_at)}</span>
+              <SideMarks seq={m.seq} live={liveHere ? live : undefined} readers={readBy.get(m.seq)} mine={mine} compact={compact} />
+            </div>
           )
         })}
       </div>
@@ -455,24 +447,52 @@ function liveAI(members: Member[]): LiveAI | undefined {
   return { state, ais, text: state === 'replying' ? D.aiReplyingLine(names) : D.aiProcessingLine(names) }
 }
 
-// 放在气泡外侧：别人的消息在右侧，自己的在左侧；绝对定位，不影响消息高度
-function LiveMark({ live, mine, compact }: { live: LiveAI; mine: boolean; compact: boolean }) {
+// 气泡外侧底部统一横向轨道（R-690）：承载正在回复标记与 AI 已读头像，绝对定位不占行高。
+// 自己发的消息挂在左侧并反向排列，别人发的消息挂在右侧，使最靠近气泡的始终是正在回复标记、更外侧是已读头像叠放。
+function SideMarks({ seq, live, readers, mine, compact }: { seq: number; live?: LiveAI; readers?: Member[]; mine: boolean; compact: boolean }) {
+  const { live: liveShown, read, readMore, allReaders } = sliceSideMarks(readers, live?.ais, compact)
+  if (!liveShown.length && !read.length) return null
   return (
-    <span data-ai-live={live.state} className={cx('absolute bottom-0.5 flex items-center', mine ? (compact ? 'right-full mr-0.5' : 'right-full mr-1') : compact ? 'left-full ml-0.5' : 'left-full ml-1')}>
-      <Tip content={live.text}>
-        <span role="status" aria-label={live.text} className={cx('flex items-center rounded-full bg-surface/90 py-0.5', compact ? 'gap-0.5 px-px' : 'gap-1 pr-1 pl-0.5')}>
-          <span aria-hidden className={cx('flex', compact ? '-space-x-2.5' : '-space-x-1.5')}>
-            {live.ais.slice(0, 3).map((m) => (
-              <Avatar key={m.id} p={m} size={compact ? 14 : 16} className="ring-1 ring-surface" />
-            ))}
-          </span>
-          <span aria-hidden className={cx('flex items-center', compact ? 'gap-px' : 'gap-[2px]')}>
-            {[0, 1, 2].map((i) => (
-              <i key={i} data-live-dot={live.state} style={{ animationDelay: `${i * 0.18}s` }} className={cx('ks-live-dot block size-[3px] rounded-full', aiDotClass(live.state).replace('animate-pulse', ''), live.state === 'processing' && 'ks-live-slow')} />
-            ))}
-          </span>
+    <span
+      data-side-marks={seq}
+      className={cx(
+        'absolute bottom-0.5 flex items-center whitespace-nowrap select-none',
+        compact ? 'gap-0.5' : 'gap-1',
+        mine ? cx('flex-row-reverse right-full', compact ? 'mr-0.5' : 'mr-1.5') : cx('left-full', compact ? 'ml-0.5' : 'ml-1.5'),
+      )}
+    >
+      {live && liveShown.length > 0 && (
+        <span data-ai-live={live.state} className="inline-flex items-center">
+          <Tip content={live.text}>
+            <span role="status" aria-label={live.text} className={cx('flex items-center rounded-full bg-surface/90 py-0.5', compact ? 'gap-0.5 px-px' : 'gap-1 pr-1 pl-0.5')}>
+              <span aria-hidden className={cx('flex', compact ? '-space-x-2.5' : '-space-x-1.5')}>
+                {liveShown.map((m) => (
+                  <Avatar key={m.id} p={m} size={compact ? 14 : 16} className="ring-1 ring-surface" />
+                ))}
+              </span>
+              <span aria-hidden className={cx('flex items-center', compact ? 'gap-px' : 'gap-[2px]')}>
+                {[0, 1, 2].map((i) => (
+                  <i key={i} data-live-dot={live.state} style={{ animationDelay: `${i * 0.18}s` }} className={cx('ks-live-dot block size-[3px] rounded-full', aiDotClass(live.state).replace('animate-pulse', ''), live.state === 'processing' && 'ks-live-slow')} />
+                ))}
+              </span>
+            </span>
+          </Tip>
         </span>
-      </Tip>
+      )}
+      {read.length > 0 && (
+        <span data-read-marks={seq} className="inline-flex items-center">
+          <Tip content={D.readByTip(allReaders.map((r) => `@${nameOf(r)}`).join('、'))}>
+            <span className={cx('inline-flex items-center py-0.5 text-fg-3', compact ? 'gap-0.5 text-[10px] leading-none' : 'gap-0.5 text-[11px] leading-none')}>
+              <span className={cx('flex', compact ? '-space-x-2' : '-space-x-1')}>
+                {read.map((r) => (
+                  <Avatar key={r.id} p={r} size={compact ? 14 : 16} className="ring-1 ring-bg" />
+                ))}
+              </span>
+              {readMore > 0 && <span className="tabular">+{readMore}</span>}
+            </span>
+          </Tip>
+        </span>
+      )}
     </span>
   )
 }

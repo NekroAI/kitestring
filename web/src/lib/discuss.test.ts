@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aiActivitySummary, aiReadMarks, dropLiveReaders, assetCodesOf, scopeApproval, msgRefCodes, refCodesOf, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
+import { aiActivitySummary, aiReadMarks, dropLiveReaders, sideMarkLimits, sliceSideMarks, assetCodesOf, scopeApproval, msgRefCodes, refCodesOf, aiUnreadCount, anyMention, applyMention, askedFirst, charCount, dayLabel, discussPickable, filterMentions, firstUnread, groupMembers, inviteText, isAIMember, longSummary, mentionQuery, mentionTotal, mentioned, mergeMessages, modelFamily, nameProblem, offlineMentions, overLimit, readState, sameRun, segments, sideMark, unreadAfter, validName } from './discuss.ts'
 
 const people = [
   { id: 'me', name: 'Miose' },
@@ -300,4 +300,46 @@ test('处理中标记和已读头像不重复画同一个 AI（R-632）', () => 
   assert.equal(dropLiveReaders(undefined, [a]), undefined)
   // 别的 AI 不受影响
   assert.deepEqual(dropLiveReaders([b], [a]), [b])
+})
+
+test('R-690：气泡外侧标记的桌面 / 窄屏上限、去重与完整已读名单', () => {
+  assert.deepEqual(sideMarkLimits(false, false), { liveMax: 3, readMax: 4 })
+  assert.deepEqual(sideMarkLimits(false, true), { liveMax: 3, readMax: 3 })
+  assert.deepEqual(sideMarkLimits(true, false), { liveMax: 3, readMax: 2 })
+  assert.deepEqual(sideMarkLimits(true, true), { liveMax: 3, readMax: 1 })
+
+  const ms = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id }))
+
+  // 桌面端仅已读：最多显示 4 个 +2，悬停名单保留全部 6 个
+  const pcReadOnly = sliceSideMarks(ms, undefined, false)
+  assert.deepEqual(pcReadOnly.live, [])
+  assert.deepEqual(pcReadOnly.read.map((x) => x.id), ['a', 'b', 'c', 'd'])
+  assert.equal(pcReadOnly.readMore, 2)
+  assert.equal(pcReadOnly.allReaders.length, 6)
+
+  // 桌面端同时有正在回复与已读：a、b 去重后剩余 4 个，显示前 3 个 +1
+  const pcBoth = sliceSideMarks(ms, [ms[0], ms[1]], false)
+  assert.deepEqual(pcBoth.live.map((x) => x.id), ['a', 'b'])
+  assert.deepEqual(pcBoth.read.map((x) => x.id), ['c', 'd', 'e'])
+  assert.equal(pcBoth.readMore, 1)
+  assert.deepEqual(pcBoth.allReaders.map((x) => x.id), ['c', 'd', 'e', 'f'])
+
+  // 窄屏仅已读：最多显示 2 个 +4
+  const mobReadOnly = sliceSideMarks(ms, undefined, true)
+  assert.deepEqual(mobReadOnly.read.map((x) => x.id), ['a', 'b'])
+  assert.equal(mobReadOnly.readMore, 4)
+
+  // 窄屏同时有正在回复与已读：live 最多 3 个，去重后已读收紧为 1 个 +2
+  const mobBoth = sliceSideMarks(ms, [ms[0], ms[1], ms[2], ms[3]], true)
+  assert.deepEqual(mobBoth.live.map((x) => x.id), ['a', 'b', 'c'])
+  assert.deepEqual(mobBoth.read.map((x) => x.id), ['d'])
+  assert.equal(mobBoth.readMore, 2)
+  assert.deepEqual(mobBoth.allReaders.map((x) => x.id), ['d', 'e', 'f'])
+
+  // 全部已读 AI 都在正在回复里：已读为空、无 +N
+  const onlyLive = sliceSideMarks([ms[0]], [ms[0]], false)
+  assert.deepEqual(onlyLive.live.map((x) => x.id), ['a'])
+  assert.deepEqual(onlyLive.read, [])
+  assert.equal(onlyLive.readMore, 0)
+  assert.deepEqual(onlyLive.allReaders, [])
 })

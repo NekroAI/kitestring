@@ -186,11 +186,33 @@ export function dropLiveReaders<M extends { id: string }>(readers: M[] | undefin
   return readers.filter((r) => !ids.has(r.id))
 }
 
+// sideMarkLimits：消息气泡外侧底部的「正在回复 / 已读头像」显示上限（R-690）。
+// 窄屏（compact）同时展示两者时收紧已读头像上限，避免 375px 宽屏长气泡外侧溢出视口。
+export function sideMarkLimits(compact: boolean, hasLive: boolean): { liveMax: number; readMax: number } {
+  if (compact) return { liveMax: 3, readMax: hasLive ? 1 : 2 }
+  return { liveMax: 3, readMax: hasLive ? 3 : 4 }
+}
+
+// sliceSideMarks：把同条消息外侧轨道上的正在回复 AI 与已读 AI 统一去重并按上限裁切（R-690）。
+// allReaders 保留去重后的完整已读名单，供悬停提示显示。
+export function sliceSideMarks<M extends { id: string }>(
+  readers: M[] | undefined,
+  liveAis: M[] | undefined,
+  compact: boolean,
+): { live: M[]; read: M[]; readMore: number; allReaders: M[] } {
+  const hasLive = !!liveAis?.length
+  const { liveMax, readMax } = sideMarkLimits(compact, hasLive)
+  const live = hasLive ? liveAis.slice(0, liveMax) : []
+  const allReaders = dropLiveReaders(readers, live) ?? []
+  const read = allReaders.slice(0, readMax)
+  return { live, read, readMore: Math.max(0, allReaders.length - read.length), allReaders }
+}
+
 export type AIState = 'waiting' | 'replying' | 'processing' | 'stopped' | 'offline'
 
 export const isAIMember = (m: { kind: string; is_ai?: boolean | null }) => m.kind === 'session' || !!m.is_ai
 
-// aiReadMarks：按已有的 read_seq 算出每条文字消息下方应显示的「已读到这里」的 AI 参与者（只含在场 AI，不含该条发言者自己）。
+// aiReadMarks：按已有的 read_seq 算出每条文字消息外侧应显示的「已读到这里」的 AI 参与者（只含在场 AI，不含该条发言者自己）。
 export function aiReadMarks<M extends { id: string; kind: string; is_ai?: boolean | null; state?: string; read_seq?: number | null }>(
   msgs: { seq: number; kind: string; member_id?: string }[],
   members: M[],
