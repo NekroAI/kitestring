@@ -289,14 +289,6 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 			if err != nil {
 				return nil, err
 			}
-			path := shareGuestPath(aiLink.Token) + "/agent"
-			base, backup := "", ""
-			if s, err := h.Settings(ctx); err == nil {
-				base = s.shareAIBase(g.share.Addr) // 按这个分享所选的地址；选了加速地址时用加速地址，附对外地址作备用（R-636）
-				if fb := s.shareAIFallback(g.share.Addr); fb != "" {
-					backup = fb + path
-				}
-			}
 			out := &struct {
 				Body struct {
 					Text string `json:"text"`
@@ -304,17 +296,11 @@ func (h *Hub) registerDiscussGuest(api huma.API) {
 					URL  string `json:"url,omitempty" doc:"按分享地址或对外地址拼好的完整链接；没填时为空，网页用当前地址拼"`
 				}
 			}{}
-			out.Body.Path = path
-			link := discussBasePlaceholder + path
-			if base != "" {
-				out.Body.URL = base + path
-				link = out.Body.URL
-			}
 			who := me.Name
 			if who == "" {
 				who = me.InviteName
 			}
-			out.Body.Text = discussForAIText(who, link, backup)
+			out.Body.Text, out.Body.Path, out.Body.URL = h.discussForAIBody(ctx, g.share, aiLink, who)
 			return out, nil
 		})
 }
@@ -947,9 +933,7 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 	ownerHint := ""
 	if g.link.AIOnly {
 		if parent, ok := findAIInviteOwner(c, g.link); ok {
-			if parent.Name != "" {
-				ownerHint = parent.Name
-			} else {
+			if ownerHint = c.name(parent); ownerHint == "" {
 				ownerHint = parent.InviteName
 			}
 		}
@@ -1037,6 +1021,93 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 		fmt.Fprintf(&s, "\n下一步：你上次读到 %d，运行第 2 步时 after 填 %d 接着读；需要回应时发言，然后按「怎么等」等待。", me.ReadSeq, me.ReadSeq)
 	}
 	return s.String()
+}
+
+// discussForAIBody 拼出「复制给你的 AI」接口返回的说明与链接（访客端 R-633 与所有者端 R-688 共用）。
+func (h *Hub) discussForAIBody(ctx context.Context, x store.Share, aiLink store.ShareLink, who string) (text, path, url string) {
+	path = shareGuestPath(aiLink.Token) + "/agent"
+	base, backup := "", ""
+	if s, err := h.Settings(ctx); err == nil {
+		base = s.shareAIBase(x.Addr) // 按这个分享所选的地址；选了加速地址时用加速地址，附对外地址作备用（R-636）
+		if fb := s.shareAIFallback(x.Addr); fb != "" {
+			backup = fb + path
+		}
+	}
+	link := discussBasePlaceholder + path
+	if base != "" {
+		url = base + path
+		link = url
+	}
+	text = discussForAIText(who, link, backup)
+	return text, path, url
+}
+
+// ensureOwnerAILink 为分享者派生（或复用）一条仅用于 AI 接入的链接（R-688）。
+// 讨论未绑定分享（纯内部讨论）时自动补建一条默认永久、默认地址、无分享内容、无共用邀请的绑定分享。
+func (h *Hub) ensureOwnerAILink(ctx context.Context, ref string) (store.Share, store.ShareLink, *discussCtx, error) {
+	h.sharedJoinMu.Lock()
+	defer h.sharedJoinMu.Unlock()
+
+	c, err := h.discussRef(ctx, ref)
+	if err != nil {
+		return store.Share{}, store.ShareLink{}, nil, err
+	}
+	if c.d.Status == store.DiscussPending {
+		return store.Share{}, store.ShareLink{}, nil, huma.Error409Conflict(discussRequestPending)
+	}
+	if c.d.Status != store.DiscussActive {
+		return store.Share{}, store.ShareLink{}, nil, huma.Error409Conflict(discussEndedText)
+	}
+	if o, ok := c.ownerMember(); !ok {
+		o, err := h.store.AddDiscussMember(ctx, store.DiscussMember{DiscussionID: c.d.ID, Kind: store.MemberOwner})
+		if err != nil {
+			return store.Share{}, store.ShareLink{}, nil, err
+		}
+		c.members = append(c.members, o)
+	} else if !o.Active() {
+		return store.Share{}, store.ShareLink{}, nil, huma.Error409Conflict(discussRemovedText)
+	}
+
+	var x store.Share
+	shareCreated := false
+	if c.d.ShareID == "" {
+		addr, err := h.pickShareAddr(ctx, "")
+		if err != nil {
+			return store.Share{}, store.ShareLink{}, nil, err
+		}
+		x, err = h.store.CreateShare(ctx, store.Share{Name: c.d.Title, ProjectID: c.d.ProjectID, Addr: addr}, nil)
+		if err != nil {
+			return store.Share{}, store.ShareLink{}, nil, apiErr(err)
+		}
+		d, err := h.store.UpdateDiscussion(ctx, c.d.ID, store.DiscussionUpdate{ShareID: &x.ID})
+		if err != nil {
+			return store.Share{}, store.ShareLink{}, nil, err
+		}
+		c.d = d
+		shareCreated = true
+	} else {
+		x, err = h.store.GetShare(ctx, c.d.ShareID)
+		if err != nil || x.Status != store.ShareActive {
+			return store.Share{}, store.ShareLink{}, nil, huma.Error409Conflict(discussShareInactive)
+		}
+	}
+
+	aiLink, err := h.store.FindAIOnlyShareLink(ctx, x.ID, ownerAILinkFrom)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			return store.Share{}, store.ShareLink{}, nil, err
+		}
+		aiLink, err = h.store.CreateAIOnlyShareLink(ctx, x.ID, c.owner, randomToken(sharePrefix), store.PermComment, ownerAILinkFrom)
+		if err != nil {
+			return store.Share{}, store.ShareLink{}, nil, err
+		}
+	}
+
+	if shareCreated {
+		h.broker.publish("shares")
+		h.discussChanged(c.d.ID)
+	}
+	return x, aiLink, c, nil
 }
 
 // ensureGuestAILink 从访客本人的身份链接派生（或复用）一条仅用于 AI 接入的链接（R-633）。

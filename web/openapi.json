@@ -8647,6 +8647,26 @@
         ],
         "type": "object"
       },
+      "Discussion-for-aiResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "专属 AI 接入说明路径 /s/\u003cai_token\u003e/agent",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "url": {
+            "description": "按分享地址或对外地址拼好的完整链接；没填时为空，网页用当前地址拼",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "Discussion-invitesResponse": {
         "additionalProperties": false,
         "properties": {
@@ -31448,6 +31468,47 @@
           }
         },
         "summary": "结束讨论：参与会话收到结束通知，访客不能再发言；记录保留可回看。绑定了分享的讨论随分享撤回而结束",
+        "tags": [
+          "discussions"
+        ]
+      }
+    },
+    "/api/discussions/{ref}/for-ai": {
+      "get": {
+        "operationId": "discussion-for-ai",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Discussion-for-aiResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "所有者：「复制给你的 AI」的简短说明与分享者专属 AI 接入链接（R-688）；纯内部讨论时自动补建无共用邀请的绑定分享",
         "tags": [
           "discussions"
         ]

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { OwnerRefs } from '../app/discuss/refs'
 import { Link, useParams } from 'react-router'
-import { ChevronLeft, MessagesSquare, MoreHorizontal, Share2, Users } from 'lucide-react'
+import { Bot, ChevronLeft, MessagesSquare, MoreHorizontal, Share2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../api/client'
 import { discussOps, ownerPage, useDiscussion, useMessageFeed, type Discussion } from '../api/discuss'
 import { t } from '../i18n'
 import { expiryAt, type ExpiryChoice } from '../lib/share'
 import { firstUnread } from '../lib/discuss'
-import { cx, useMedia, usePref } from '../lib/util'
+import { copyText, cx, useMedia, usePref } from '../lib/util'
 import { Button, Empty, ErrorState, Tip } from '../ui/base'
 import { BottomSheet, Menu, Modal, useConfirm } from '../ui/overlay'
 import { defaultSrc, uploadFile } from '../ui/attach'
@@ -165,6 +165,7 @@ export default function DiscussPage() {
   const [panel, setPanel] = usePref<boolean>('ks.discuss.panel', true)
   const [sheet, setSheet] = useState(false)
   const [atBottom, setAtBottom] = useState(true)
+  const [copyingAi, setCopyingAi] = useState(false)
   const fetchPage = useCallback((p: Parameters<typeof ownerPage>[1]) => ownerPage(id, p), [id])
   const feed = useMessageFeed(id, d?.last_seq, fetchPage)
   const me = d?.owner_member_id ?? ''
@@ -192,6 +193,19 @@ export default function DiscussPage() {
   const active = d?.status === 'active'
   const meMember = d?.members.find((m) => m.id === me)
   const disabled = !d ? ' ' : !active ? D.placeholderEnded : meMember?.state === 'removed' ? D.placeholderRemoved : undefined
+  const forAI = async () => {
+    if (!d || copyingAi) return
+    setCopyingAi(true)
+    try {
+      const text = await discussOps.forAI(d.id)
+      if (await copyText(text)) toast.success(D.guestPage.copiedForAi)
+      else throw new Error('')
+    } catch (e) {
+      toast.error(errMsg(e, D.fail.copy))
+    } finally {
+      setCopyingAi(false)
+    }
+  }
   const resume = async () => {
     try {
       await discussOps.resume(id)
@@ -249,6 +263,11 @@ export default function DiscussPage() {
               <div className="truncate font-display text-[16px] font-semibold text-fg">{d?.title ?? ''}</div>
               {d && <HeadMeta d={d} />}
             </div>
+            {active && (
+              <button type="button" data-copy-for-ai="" aria-label={D.guestPage.copyForAi} disabled={copyingAi} onClick={() => void forAI()} className="flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2 disabled:opacity-50">
+                <Bot className="size-5" />
+              </button>
+            )}
             <button aria-label={D.peopleHead} onClick={() => setSheet(true)} className="flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2">
               <Users className="size-5" />
             </button>
@@ -269,6 +288,13 @@ export default function DiscussPage() {
             <h1 className="truncate font-display text-[18px] font-semibold tracking-wide text-fg">{d?.title ?? ''}</h1>
             {d && <HeadMeta d={d} />}
           </div>
+          {active && (
+            <Tip content={D.guestPage.copyForAiTip}>
+              <Button data-copy-for-ai="" size="sm" variant="secondary" icon={<Bot className="size-4" />} aria-label={D.guestPage.copyForAi} loading={copyingAi} onClick={() => void forAI()}>
+                {D.guestPage.copyForAi}
+              </Button>
+            </Tip>
+          )}
           {d?.share_id && (
             <Link to={sc.to(`shares/${d.share_id}`)}>
               <Button size="sm" variant="ghost" icon={<Share2 className="size-4" />}>

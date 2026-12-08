@@ -133,10 +133,13 @@ func (h *Hub) linkShare(ctx context.Context, l store.ShareLink) (store.Share, st
 	case x.Status == store.ShareExpired:
 		return x, l, huma.Error410Gone(shareExpiredText)
 	}
-	// R-589 / R-633：沿 from_link_id 链路检查父链接（专属邀请 → 个人链接 → 专属 AI 接入链接 → AI 凭证链接）：
-	// 任一非共用父链接被撤回或删除时一并失效（共用邀请撤回不影响已加入者）。
+	// R-589 / R-633 / R-688：沿 from_link_id 链路检查父链接（专属邀请 → 个人链接 → 专属 AI 接入链接 → AI 凭证链接）：
+	// 任一非共用父链接被撤回或删除时一并失效（共用邀请撤回不影响已加入者；分享者专属 AI 链接无父分享链接）。
 	cur := l
 	for depth := 0; depth < 8 && cur.FromLinkID != ""; depth++ {
+		if cur.FromLinkID == ownerAILinkFrom {
+			break
+		}
 		parent, err := h.store.GetShareLink(ctx, x.ID, cur.FromLinkID)
 		if errors.Is(err, store.ErrNotFound) {
 			return x, l, huma.Error410Gone(shareLinkRevoked)

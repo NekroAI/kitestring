@@ -852,6 +852,31 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 			}
 			return &discussMemberOut{Body: h.memberView(c, m, true)}, nil
 		})
+	huma.Register(api, huma.Operation{OperationID: "discussion-for-ai", Method: http.MethodGet, Path: "/api/discussions/{ref}/for-ai", Tags: tag,
+		Summary: "所有者：「复制给你的 AI」的简短说明与分享者专属 AI 接入链接（R-688）；纯内部讨论时自动补建无共用邀请的绑定分享"},
+		func(ctx context.Context, in *struct {
+			Ref string `path:"ref"`
+		}) (*struct {
+			Body struct {
+				Text string `json:"text"`
+				Path string `json:"path,omitempty" doc:"专属 AI 接入说明路径 /s/<ai_token>/agent"`
+				URL  string `json:"url,omitempty" doc:"按分享地址或对外地址拼好的完整链接；没填时为空，网页用当前地址拼"`
+			}
+		}, error) {
+			x, aiLink, c, err := h.ensureOwnerAILink(ctx, in.Ref)
+			if err != nil {
+				return nil, err
+			}
+			out := &struct {
+				Body struct {
+					Text string `json:"text"`
+					Path string `json:"path,omitempty" doc:"专属 AI 接入说明路径 /s/<ai_token>/agent"`
+					URL  string `json:"url,omitempty" doc:"按分享地址或对外地址拼好的完整链接；没填时为空，网页用当前地址拼"`
+				}
+			}{}
+			out.Body.Text, out.Body.Path, out.Body.URL = h.discussForAIBody(ctx, x, aiLink, c.owner)
+			return out, nil
+		})
 	huma.Register(api, huma.Operation{OperationID: "discussion-invites", Method: http.MethodGet, Path: "/api/discussions/{ref}/invites", Tags: tag,
 		Summary: "讨论的共用邀请与个人专属邀请文字（只在网页上给你复制，不经会话）：写给人看：用浏览器打开链接加入，并提示加入后点「复制给你的 AI」把接入内容发给自己的 AI"},
 		func(ctx context.Context, in *struct {

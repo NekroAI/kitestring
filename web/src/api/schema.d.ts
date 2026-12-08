@@ -2157,6 +2157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/discussions/{ref}/for-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 所有者：「复制给你的 AI」的简短说明与分享者专属 AI 接入链接（R-688）；纯内部讨论时自动补建无共用邀请的绑定分享 */
+        get: operations["discussion-for-ai"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/discussions/{ref}/invites": {
         parameters: {
             query?: never;
@@ -7517,6 +7534,13 @@ export interface components {
             /** @description 共用邀请文字（链接按对外地址拼；没填时用 {{BASE}} 占位，网页换成当前地址） */
             text: string;
             /** @description 按对外地址拼好的完整链接；没填对外地址时为空，网页用当前地址拼 */
+            url?: string;
+        };
+        "Discussion-for-aiResponse": {
+            /** @description 专属 AI 接入说明路径 /s/<ai_token>/agent */
+            path?: string;
+            text: string;
+            /** @description 按分享地址或对外地址拼好的完整链接；没填时为空，网页用当前地址拼 */
             url?: string;
         };
         "Discussion-invitesResponse": {
@@ -17692,6 +17716,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiscussionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "discussion-for-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Discussion-for-aiResponse"];
                 };
             };
             /** @description Error */

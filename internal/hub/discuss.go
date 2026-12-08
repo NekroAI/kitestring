@@ -327,9 +327,18 @@ func (c *discussCtx) guestAIOwner(m store.DiscussMember) (ownerName string, veri
 	return "", false
 }
 
-// findAIInviteOwner 找专属 AI 接入链接（l.AIOnly）所归属的本人参与者（R-633）。
+// ownerAILinkFrom 是分享者专属 AI 接入链接在 share_links.from_link_id 里的固定标记（R-688）。
+const ownerAILinkFrom = "owner"
+
+// findAIInviteOwner 找专属 AI 接入链接（l.AIOnly）所归属的本人参与者（R-633 / R-688）。
 func findAIInviteOwner(c *discussCtx, l store.ShareLink) (store.DiscussMember, bool) {
 	if !l.AIOnly || l.FromLinkID == "" {
+		return store.DiscussMember{}, false
+	}
+	if l.FromLinkID == ownerAILinkFrom {
+		if o, ok := c.ownerMember(); ok && o.Active() {
+			return o, true
+		}
 		return store.DiscussMember{}, false
 	}
 	for _, m := range c.members {

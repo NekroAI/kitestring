@@ -109,6 +109,8 @@ export const discussOps = {
   setOwnerName: (name: string) => unwrap(api.PUT('/api/discussion-owner-name', { body: { name } })),
   sharedUpdate: (ref: string, body: { max_guests?: number; revoked?: boolean }) => unwrap(api.PUT('/api/discussions/{ref}/shared-invite', { params: { path: { ref } }, body })),
   sharedRegenerate: (ref: string, body?: { max_guests?: number }) => unwrap(api.POST('/api/discussions/{ref}/shared-invite/regenerate', { params: { path: { ref } }, body: body ?? {} })),
+  forAI: (ref: string) =>
+    unwrap(api.GET('/api/discussions/{ref}/for-ai', { params: { path: { ref } } })).then((d) => (d.path ? inviteText({ text: d.text, path: d.path, url: d.url }) : d.text)),
 }
 
 // ---------- 访客的接口（只调 /api/share/<token>/discussion…，不用所有者的客户端） ----------

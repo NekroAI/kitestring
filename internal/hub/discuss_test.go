@@ -1590,3 +1590,291 @@ func TestDiscussGuestAIOwnerLinkAndSource(t *testing.T) {
 		t.Fatalf("专属邀请撤回后派生的专属 AI 接入链接应 410，得到 %d", code)
 	}
 }
+
+func TestDiscussOwnerForAIWithShare(t *testing.T) {
+	e := &discussEnv{hookTestEnv: newHookTestEnv(t)}
+	ctx := context.Background()
+
+	// 配对外地址与加速地址，验证分享选加速地址时返回加速主地址 + 对外备用地址
+	st, _ := e.h.Settings(ctx)
+	st.PublicURL = "https://ks.example.com"
+	st.AccelURL = "https://accel.example.com"
+	if err := e.h.SaveSettings(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+
+	inReq, err := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: e.projID, Title: "范围内需求", Detail: "分享者外部 AI 可读正文", Priority: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outReq, err := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: e.projID, Title: "范围外需求", Detail: "不该被外部 AI 读到", Priority: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var req AgentDiscussion
+	e.mustJSON(e.a("POST", "/api/agent/discussions/request", map[string]any{
+		"session_key": e.devKey, "title": "所有者接入外部 AI 测试", "days": 7,
+	}), 200, &req)
+	// 待批准状态调用 for-ai 应 409
+	e.mustJSON(e.w("GET", "/api/discussions/"+req.Code+"/for-ai", nil), 409, nil)
+
+	var v DiscussionView
+	e.mustJSON(e.w("POST", "/api/discussions/"+req.DecisionRef+"/approve", map[string]any{
+		"title": "所有者接入外部 AI 测试",
+		"items": []map[string]any{{"kind": "req", "ref": inReq.ID}},
+		"sessions": []string{e.devKey}, "guests": []string{}, "addr": "accel",
+		"bg_public": "对外背景", "bg_internal": "绝密内部背景",
+	}), 200, &v)
+	e.code, e.id = v.Code, v.ID
+	ownerID := v.OwnerID
+	if ownerID == "" || v.ShareID == "" {
+		t.Fatalf("批准后应有 owner_member_id 与 share_id：%+v", v)
+	}
+
+	type forAIResp struct {
+		Text string `json:"text"`
+		Path string `json:"path"`
+		URL  string `json:"url"`
+	}
+	var fa1, fa2 forAIResp
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/for-ai", nil), 200, &fa1)
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/for-ai", nil), 200, &fa2)
+	if fa1.Path == "" || fa1.Path != fa2.Path {
+		t.Fatalf("所有者 for-ai 应复用同一专属 AI 链接：fa1=%+v fa2=%+v", fa1, fa2)
+	}
+	if fa1.URL != "https://accel.example.com"+fa1.Path {
+		t.Fatalf("选加速地址时 url 应为加速地址：%q", fa1.URL)
+	}
+	if !strings.Contains(fa1.Text, "你是「分享者」的助手") || !strings.Contains(fa1.Text, fa1.URL) || !strings.Contains(fa1.Text, "https://ks.example.com"+fa1.Path) {
+		t.Fatalf("所有者 for-ai 文本应含分享者称呼、加速地址与备用地址：\n%s", fa1.Text)
+	}
+	aiOnlyTok := strings.TrimSuffix(strings.TrimPrefix(fa1.Path, "/s/"), "/agent")
+
+	// ai_only 链接不出现在分享访客链接列表中
+	var sv ShareView
+	e.mustJSON(e.w("GET", "/api/shares/"+v.ShareID, nil), 200, &sv)
+	for _, l := range sv.Links {
+		if l.Token == aiOnlyTok || l.AIOnly {
+			t.Fatalf("分享访客链接列表不应暴露所有者专属 AI 链接：%+v", l)
+		}
+	}
+
+	// ai_only 链接不能在网页打开（403）
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/api/share/" + aiOnlyTok, ""},
+		{"GET", "/api/share/" + aiOnlyTok + "/discussion", ""},
+		{"POST", "/api/share/" + aiOnlyTok + "/discussion/messages", `{"text":"冒充"}`},
+		{"POST", "/api/share/" + aiOnlyTok + "/discussion/join", `{"name":"冒充"}`},
+	} {
+		var rdr io.Reader
+		if tc.body != "" {
+			rdr = strings.NewReader(tc.body)
+		}
+		reqHTTP, _ := http.NewRequest(tc.method, e.ts.URL+tc.path, rdr)
+		if tc.body != "" {
+			reqHTTP.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(reqHTTP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Fatalf("所有者专属 AI 链接 %s %s 应 403，得到 %d", tc.method, tc.path, resp.StatusCode)
+		}
+	}
+
+	// /agent 说明正确显示分享者称呼（默认「分享者」）且不泄露内部背景
+	e.token = aiOnlyTok
+	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "分享者的 AI") || !strings.Contains(out, "已关联到「分享者」") || strings.Contains(out, "绝密内部背景") {
+		t.Fatalf("默认称呼下 /agent 文案不对：%d\n%s", code, out)
+	}
+
+	// 两个外部 AI 经所有者专属 AI 链接加入（故意填假 owner 也不应覆盖）
+	codeB1, outB1 := e.plain("POST", "/join", map[string]string{"name": "外脑一号", "tool": "Codex", "model": "gpt-5.3-codex", "owner": "冒充者"})
+	if codeB1 != 200 || !strings.Contains(outB1, "已关联到「分享者」") {
+		t.Fatalf("外部 AI 1 加入失败：%d\n%s", codeB1, outB1)
+	}
+	bot1Tok := strings.SplitN(strings.TrimPrefix(outB1[strings.Index(outB1, "/s/kss_"):], "/s/"), "\n", 2)[0]
+
+	codeB2, outB2 := e.plain("POST", "/join", map[string]string{"name": "外脑二号", "tool": "Claude Code", "model": "claude-opus-4-5"})
+	if codeB2 != 200 || !strings.Contains(outB2, "已关联到「分享者」") {
+		t.Fatalf("外部 AI 2 加入失败：%d\n%s", codeB2, outB2)
+	}
+	bot2Tok := strings.SplitN(strings.TrimPrefix(outB2[strings.Index(outB2, "/s/kss_"):], "/s/"), "\n", 2)[0]
+
+	// 校验参与者归属到分享者本人（ParentID == ownerID, OwnerVerified == true, Kind == guest, IsAI == true）
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+	byName := map[string]DiscussMemberView{}
+	for _, m := range v.Members {
+		byName[m.Name] = m
+	}
+	b1, b2 := byName["外脑一号"], byName["外脑二号"]
+	if b1.ParentID != ownerID || b1.OwnerName != "分享者" || !b1.OwnerVerified || b1.Kind != store.MemberGuest || !b1.IsAI {
+		t.Fatalf("外脑一号应归属分享者且保留外部 AI 身份：%+v", b1)
+	}
+	if b2.ParentID != ownerID || b2.OwnerName != "分享者" || !b2.OwnerVerified {
+		t.Fatalf("外脑二号应归属分享者：%+v", b2)
+	}
+
+	// 外部 AI 发言带外部数据标记，且受分享范围约束
+	e.token = bot1Tok
+	e.say("外脑一号的意见")
+	if code, body := e.plain("GET", "/content/"+inReq.Code, nil); code != 200 || !strings.Contains(body, "分享者外部 AI 可读正文") {
+		t.Fatalf("分享范围内内容应可读：%d\n%s", code, body)
+	}
+	if code, body := e.plain("GET", "/content/"+outReq.Code, nil); code == 200 || strings.Contains(body, "不该被外部 AI 读到") {
+		t.Fatalf("分享范围外内容应拒绝读取：%d\n%s", code, body)
+	}
+	var agentMsgs discussMessagesBody
+	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"/messages?session_key="+e.devKey+"&after=0", nil), 200, &agentMsgs)
+	sawB1 := false
+	for _, m := range agentMsgs.Messages {
+		if m.FromName == "外脑一号" {
+			if !m.External || m.FromOwnerName != "分享者" || !m.FromOwnerVerified {
+				t.Fatalf("外部 AI 发言应标 external=true 且归属分享者：%+v", m)
+			}
+			sawB1 = true
+		}
+	}
+	if !sawB1 {
+		t.Fatalf("会话未读到外脑一号的发言")
+	}
+
+	// 修改「你的称呼」后，参与者视图、消息视图、for-ai 与 /agent 动态同步更新
+	e.mustJSON(e.w("PUT", "/api/discussion-owner-name", map[string]string{"name": "阿远"}), 200, nil)
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+	for _, m := range v.Members {
+		if m.ID == b1.ID && (m.OwnerName != "阿远" || !m.OwnerVerified) {
+			t.Fatalf("改称呼后外脑一号 owner_name 应同步为阿远：%+v", m)
+		}
+	}
+	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"/messages?session_key="+e.devKey+"&after=0", nil), 200, &agentMsgs)
+	for _, m := range agentMsgs.Messages {
+		if m.FromName == "外脑一号" && (m.FromOwnerName != "阿远" || !m.FromOwnerVerified) {
+			t.Fatalf("改称呼后消息 from_owner_name 应同步为阿远：%+v", m)
+		}
+	}
+	var faRenamed forAIResp
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/for-ai", nil), 200, &faRenamed)
+	if faRenamed.Path != fa1.Path || !strings.Contains(faRenamed.Text, "你是「阿远」的助手") {
+		t.Fatalf("改称呼后 for-ai 应复用链接并更新称呼：%+v", faRenamed)
+	}
+	e.token = aiOnlyTok
+	if code, out := e.plain("GET", "/agent", nil); code != 200 || !strings.Contains(out, "阿远的 AI") || !strings.Contains(out, "已关联到「阿远」") {
+		t.Fatalf("改称呼后 /agent 应同步显示阿远：%d\n%s", code, out)
+	}
+
+	// 每个外部 AI 可单独移出和恢复，不影响其他外部 AI 或分享者专属 AI 链接
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+b1.ID, map[string]any{"removed": true}), 200, nil)
+	e.token = bot1Tok
+	if code, _ := e.plain("GET", "/messages?after=0", nil); code != 410 {
+		t.Fatalf("移出外脑一号后其链接应 410，得到 %d", code)
+	}
+	e.token = bot2Tok
+	if code, _ := e.plain("GET", "/messages?after=0", nil); code != 200 {
+		t.Fatalf("移出外脑一号不应影响外脑二号，得到 %d", code)
+	}
+	e.token = aiOnlyTok
+	if code, _ := e.plain("GET", "/agent", nil); code != 200 {
+		t.Fatalf("移出外脑一号不应影响分享者专属 AI 链接，得到 %d", code)
+	}
+	// 恢复外脑一号
+	e.mustJSON(e.w("PUT", "/api/discussions/"+e.code+"/members/"+b1.ID, map[string]any{"removed": false}), 200, nil)
+	e.token = bot1Tok
+	if code, _ := e.plain("GET", "/messages?after=0", nil); code != 200 {
+		t.Fatalf("恢复外脑一号后应可正常读取，得到 %d", code)
+	}
+
+	// 结束讨论后调 for-ai 应 409；恢复讨论后撤回分享，调 for-ai 应 409
+	e.mustJSON(e.w("POST", "/api/discussions/"+e.code+"/end", nil), 200, nil)
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/for-ai", nil), 409, nil)
+	e.mustJSON(e.w("POST", "/api/discussions/"+e.code+"/reopen", nil), 200, nil)
+	e.mustJSON(e.w("POST", "/api/shares/"+v.ShareID+"/revoke", nil), 200, nil)
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/for-ai", nil), 409, nil)
+}
+
+func TestDiscussOwnerForAIInternalAutoShare(t *testing.T) {
+	e := &discussEnv{hookTestEnv: newHookTestEnv(t)}
+	ctx := context.Background()
+
+	secretReq, err := e.st.CreateRequirement(ctx, store.Requirement{ProjectID: e.projID, Title: "内部需求", Detail: "纯内部讨论自动补建分享不应暴露此需求", Priority: "P1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var req AgentDiscussion
+	e.mustJSON(e.a("POST", "/api/agent/discussions/request", map[string]any{
+		"session_key": e.devKey, "title": "纯内部讨论接入外部 AI", "days": 7,
+	}), 200, &req)
+	// 关闭共用邀请、无内容、无访客 -> 纯内部讨论（ShareID == ""）
+	var v DiscussionView
+	e.mustJSON(e.w("POST", "/api/discussions/"+req.DecisionRef+"/approve", map[string]any{
+		"title": "纯内部讨论接入外部 AI", "items": []any{}, "sessions": []string{e.devKey}, "guests": []string{},
+		"shared_invite": false, "bg_public": "只讨论架构", "bg_internal": "内部备注",
+	}), 200, &v)
+	e.code, e.id = v.Code, v.ID
+	if v.ShareID != "" || v.Share != nil {
+		t.Fatalf("纯内部讨论批准时不应创建分享：%+v", v)
+	}
+
+	// 内部会话先发一条消息，确认参与状态正常
+	e.mustJSON(e.a("POST", "/api/agent/discussions/"+e.code+"/messages", map[string]any{
+		"session_key": e.devKey, "text": "内部会话先发言",
+	}), 200, nil)
+
+	// 所有者点击「复制给你的 AI」：自动补建无共用邀请、无分享内容、永久有效的绑定分享
+	var fa1, fa2 struct {
+		Text string `json:"text"`
+		Path string `json:"path"`
+		URL  string `json:"url"`
+	}
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/for-ai", nil), 200, &fa1)
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code+"/for-ai", nil), 200, &fa2)
+	if fa1.Path == "" || fa1.Path != fa2.Path {
+		t.Fatalf("纯内部讨论多次调 for-ai 应复用同一分享与 AI 链接：fa1=%+v fa2=%+v", fa1, fa2)
+	}
+
+	e.mustJSON(e.w("GET", "/api/discussions/"+e.code, nil), 200, &v)
+	if v.ShareID == "" || v.Share == nil || v.Share.Status != store.ShareActive || v.Share.ExpiresAt != nil {
+		t.Fatalf("补建的绑定分享应生效中且默认永久：%+v", v.Share)
+	}
+	if v.SharedInvite != nil {
+		t.Fatalf("补建的绑定分享不应创建共用邀请：%+v", v.SharedInvite)
+	}
+	var sv ShareView
+	e.mustJSON(e.w("GET", "/api/shares/"+v.ShareID, nil), 200, &sv)
+	if len(sv.Items) != 0 || len(sv.Links) != 0 {
+		t.Fatalf("补建的绑定分享应无 items 且访客链接列表为空：items=%d links=%d", len(sv.Items), len(sv.Links))
+	}
+
+	// 外部 AI 加入后挂在分享者名下，不能读范围外需求，原内部会话不受影响
+	e.token = strings.TrimSuffix(strings.TrimPrefix(fa1.Path, "/s/"), "/agent")
+	codeJ, outJ := e.plain("POST", "/join", map[string]string{"name": "外部顾问", "tool": "Codex", "model": "gpt-5.3-codex"})
+	if codeJ != 200 || !strings.Contains(outJ, "已关联到「分享者」") {
+		t.Fatalf("补建分享后外部 AI 加入失败：%d\n%s", codeJ, outJ)
+	}
+	botTok := strings.SplitN(strings.TrimPrefix(outJ[strings.Index(outJ, "/s/kss_"):], "/s/"), "\n", 2)[0]
+	e.token = botTok
+	if code, _ := e.plain("GET", "/content/"+secretReq.Code, nil); code == 200 {
+		t.Fatalf("补建空分享后外部 AI 不应能读项目需求，得到 %d", code)
+	}
+	e.say("外部顾问已加入")
+
+	// 原内部会话仍活跃且可正常读写消息
+	var agentMsgs discussMessagesBody
+	e.mustJSON(e.a("GET", "/api/agent/discussions/"+e.code+"/messages?session_key="+e.devKey+"&after=0", nil), 200, &agentMsgs)
+	var sawInternal, sawExternal bool
+	for _, m := range agentMsgs.Messages {
+		if m.Text == "内部会话先发言" {
+			sawInternal = true
+		}
+		if m.Text == "外部顾问已加入" && m.External && m.FromOwnerVerified {
+			sawExternal = true
+		}
+	}
+	if !sawInternal || !sawExternal {
+		t.Fatalf("内部会话应正常保留原有消息并读到外部 AI 发言：internal=%v external=%v", sawInternal, sawExternal)
+	}
+}

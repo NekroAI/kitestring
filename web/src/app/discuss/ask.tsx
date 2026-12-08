@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { ChevronDown, Copy, EyeOff, Globe, Link2, Plus, X } from 'lucide-react'
+import { Bot, ChevronDown, Copy, EyeOff, Globe, Link2, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg, type Decision, type Session } from '../../api/client'
 import { discussOps, inviteText, useDiscussInvites, useDiscussion, type BgWarning, type Discussion } from '../../api/discuss'
@@ -130,9 +130,23 @@ function ApprovedDiscussBody({ d, x, top }: { d: Decision; x: Discussion; top: R
   const invites = useDiscussInvites(x.id, !!x.share_id)
   const shared = invites.data?.shared
   const exclusives = (invites.data?.invites ?? []).filter((i) => i.state !== 'removed')
+  const [copyingAi, setCopyingAi] = useState(false)
   const copy = async (text: string, name?: string) => {
     if (await copyText(text)) toast.success(name ? t.discuss.invitedCopied(name) : t.discuss.sharedCopied)
     else toast.error(errMsg(new Error(''), t.discuss.fail.copy))
+  }
+  const copyForAi = async () => {
+    if (copyingAi) return
+    setCopyingAi(true)
+    try {
+      const text = await discussOps.forAI(x.id)
+      if (await copyText(text)) toast.success(t.discuss.guestPage.copiedForAi)
+      else throw new Error('')
+    } catch (e) {
+      toast.error(errMsg(e, t.discuss.fail.copy))
+    } finally {
+      setCopyingAi(false)
+    }
   }
   return (
     <div data-discuss-approved={d.code} className="flex min-h-0 flex-1 flex-col">
@@ -174,6 +188,15 @@ function ApprovedDiscussBody({ d, x, top }: { d: Decision; x: Discussion; top: R
                 <pre className="rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-[12px] leading-relaxed break-all whitespace-pre-wrap text-fg-2">{inviteText(r)}</pre>
               </div>
             ))}
+          </div>
+        )}
+        {x.status === 'active' && (
+          <div data-approved-for-ai="" className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface p-3.5">
+            <Bot className="size-4 shrink-0 text-accent" />
+            <span className="min-w-0 flex-1 text-[13px] text-fg-2">{t.discuss.guestPage.copyForAiTip}</span>
+            <Button size="sm" variant="secondary" icon={<Copy className="size-3.5" />} loading={copyingAi} onClick={() => void copyForAi()}>
+              {t.discuss.guestPage.copyForAi}
+            </Button>
           </div>
         )}
       </div>
