@@ -170,6 +170,7 @@ in_daemon_service() {
 
 # handoff_detached_deploy：在独立的一次性 launchd 任务中重新运行 deploy.sh，使其完全脱离 ai.nekro.kitestring.daemon；
 # 这样即使 bootout 停掉了 daemon 和发起部署的托管会话，独立任务仍会完成 bootstrap、核对与失败回滚。
+# macOS 上若 $KS_LAUNCHER 可执行，经它启动 wrapper 以继承外置硬盘等隐私访问授权（R-703）。
 handoff_detached_deploy() {
   local label="ai.nekro.kitestring.deploy.$$"
   local log_dir="$KS_HOME/logs"
@@ -180,7 +181,7 @@ handoff_detached_deploy() {
   local rc_file="${tmp_base}/ks-deploy-detached-${TS}-$$.rc"
   local wrapper="${tmp_base}/ks-deploy-detached-${TS}-$$.sh"
   local plist="${tmp_base}/${label}.plist"
-  local v arg tail_pid="" rc=1
+  local v arg tail_pid="" rc=1 launcher_arg=""
 
   mkdir -p "$log_dir"
   : > "$detach_log"
@@ -219,6 +220,10 @@ handoff_detached_deploy() {
   } > "$wrapper"
   chmod 700 "$wrapper"
 
+  if [ -n "${KS_LAUNCHER:-}" ] && [ -f "$KS_LAUNCHER" ] && [ -x "$KS_LAUNCHER" ]; then
+    launcher_arg=$'\t\t<string>'"${KS_LAUNCHER}"$'</string>\n'
+  fi
+
   cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -228,7 +233,7 @@ handoff_detached_deploy() {
 	<string>${label}</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>${wrapper}</string>
+${launcher_arg}		<string>${wrapper}</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -236,7 +241,11 @@ handoff_detached_deploy() {
 </plist>
 EOF
 
-  log "检测到当前进程位于 ${LAUNCHD_DAEMON} 服务内，转交独立 launchd 一次性任务（${label}）执行，避免 bootout 中断自身；日志：${detach_log}"
+  if [ -n "$launcher_arg" ]; then
+    log "检测到当前进程位于 ${LAUNCHD_DAEMON} 服务内，经启动器 ${KS_LAUNCHER} 转交独立 launchd 一次性任务（${label}）执行，避免 bootout 中断自身；日志：${detach_log}"
+  else
+    log "检测到当前进程位于 ${LAUNCHD_DAEMON} 服务内，转交独立 launchd 一次性任务（${label}）执行，避免 bootout 中断自身；日志：${detach_log}"
+  fi
   if ! "$KS_LAUNCHCTL" bootstrap "$LAUNCHD_PREFIX" "$plist"; then
     rm -f "$plist" "$wrapper" "$rc_file"
     log "转交独立 launchd 任务失败（launchctl bootstrap ${LAUNCHD_PREFIX} ${plist}）"

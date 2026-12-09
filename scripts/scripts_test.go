@@ -786,7 +786,8 @@ func TestDeployDaemonReload(t *testing.T) {
 }
 
 // 托管会话运行在 ai.nekro.kitestring.daemon 的 launchd job 内时，deploy.sh 必须先转交独立一次性 launchd 任务，
-// 避免 bootout 杀掉自身导致后续 bootstrap / 核对 / 回滚全部中断。
+// 避免 bootout 杀掉自身导致后续 bootstrap / 核对 / 回滚全部中断；
+// R-703：$KS_LAUNCHER 可执行时以它作为首参启动 wrapper（继承外置硬盘权限），不可用时回退直接执行 wrapper。
 func TestDeployDetachesWhenInsideDaemon(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("仅 macOS launchd 需要脱离 daemon job")
@@ -799,50 +800,126 @@ func TestDeployDetachesWhenInsideDaemon(t *testing.T) {
 		t.Fatalf("dry-run 应提示转交并继续预览（退出码 %d）：%s", code, out)
 	}
 
-	// 2. 真实执行：模拟 launchctl bootstrap 异步拉起 plist 里的包装脚本（用不存在的备份目录让子脚本在构建前快速失败返回 1）
-	logFile := filepath.Join(home, "fake-launchctl.log")
-	fakeCtl := filepath.Join(home, "fake-launchctl.sh")
-	script := `#!/bin/sh
+	// 编译真实的 ks-launcher，验证经它拉起 #!/usr/bin/env bash 包装脚本无 ENOEXEC 且透传退出码
+	realLauncher := filepath.Join(t.TempDir(), "ks-launcher")
+	buildCmd := exec.Command("go", "build", "-o", realLauncher, "../cmd/ks-launcher")
+	if buildOut, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("编译 ks-launcher 失败：%v\n%s", err, buildOut)
+	}
+
+	extractProgramArgs := func(plistXML string) []string {
+		start := strings.Index(plistXML, "<key>ProgramArguments</key>")
+		if start < 0 {
+			t.Fatalf("plist 缺少 ProgramArguments：%s", plistXML)
+		}
+		rest := plistXML[start:]
+		arrStart := strings.Index(rest, "<array>")
+		arrEnd := strings.Index(rest, "</array>")
+		if arrStart < 0 || arrEnd < arrStart {
+			t.Fatalf("plist 的 ProgramArguments 缺少 <array>：%s", plistXML)
+		}
+		var args []string
+		for _, line := range strings.Split(rest[arrStart:arrEnd], "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "<string>") && strings.HasSuffix(line, "</string>") {
+				args = append(args, strings.TrimSuffix(strings.TrimPrefix(line, "<string>"), "</string>"))
+			}
+		}
+		return args
+	}
+
+	runCase := func(t *testing.T, launcherPath string, expectLauncher bool) {
+		t.Helper()
+		caseHome := t.TempDir()
+		logFile := filepath.Join(caseHome, "fake-launchctl.log")
+		capturedPlist := filepath.Join(caseHome, "captured.plist")
+		fakeCtl := filepath.Join(caseHome, "fake-launchctl.sh")
+		script := `#!/bin/sh
 echo "$*" >> "` + logFile + `"
 if [ "$1" = "bootstrap" ]; then
   plist="$3"
-  wrapper=$(sed -n 's/.*<string>\(.*\.sh\)<\/string>.*/\1/p' "$plist" | head -n1)
-  if [ -n "$wrapper" ] && [ -x "$wrapper" ]; then
-    "$wrapper" >/dev/null 2>&1 &
+  cp "$plist" "` + capturedPlist + `"
+  prog_args=$(awk '/<key>ProgramArguments<\/key>/{f=1; next} f && /<\/array>/{exit} f && /<string>/{sub(/.*<string>/, ""); sub(/<\/string>.*/, ""); print}' "$plist")
+  set --
+  OLD_IFS="$IFS"
+  IFS='
+'
+  for a in $prog_args; do
+    set -- "$@" "$a"
+  done
+  IFS="$OLD_IFS"
+  if [ $# -gt 0 ]; then
+    "$@" >/dev/null 2>&1 &
   fi
 fi
 exit 0
 `
-	if err := os.WriteFile(fakeCtl, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+		if err := os.WriteFile(fakeCtl, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		missingBackup := filepath.Join(caseHome, "not-mounted", "backups")
+		extra := []string{
+			"KS_MANAGED_BY_DAEMON=1",
+			"KS_LAUNCHCTL=" + fakeCtl,
+			"KS_BACKUP_DIR=" + missingBackup,
+		}
+		if launcherPath != "" {
+			extra = append(extra, "KS_LAUNCHER="+launcherPath)
+		}
+		out, code := runScript(t, deployEnv(t, caseHome, extra...), "deploy.sh")
+		if code != 1 {
+			t.Fatalf("子任务因备份目录不可用失败时，父进程应透传退出码 1（实际 %d）：%s", code, out)
+		}
+		if !strings.Contains(out, "转交独立 launchd 一次性任务") || !strings.Contains(out, "备份目录不可用") {
+			t.Fatalf("应包含转交日志与子任务输出：%s", out)
+		}
+		ctlRaw, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctlLog := string(ctlRaw)
+		if !strings.Contains(ctlLog, "bootstrap gui/0 ") || !strings.Contains(ctlLog, "ai.nekro.kitestring.deploy.") {
+			t.Fatalf("应通过 launchctl bootstrap 启动独立一次性任务：%s", ctlLog)
+		}
+		if !strings.Contains(ctlLog, "bootout gui/0/ai.nekro.kitestring.deploy.") {
+			t.Fatalf("独立任务结束后应自我 bootout 清理：%s", ctlLog)
+		}
+		lastLog, err := os.ReadFile(filepath.Join(caseHome, "logs", "deploy-last.log"))
+		if err != nil || !strings.Contains(string(lastLog), "备份目录不可用") {
+			t.Fatalf("应写出 deploy-last.log 供重启后查验（err=%v）：%s", err, string(lastLog))
+		}
+		plistRaw, err := os.ReadFile(capturedPlist)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := extractProgramArgs(string(plistRaw))
+		if expectLauncher {
+			if len(args) != 2 || args[0] != launcherPath || !strings.HasSuffix(args[1], ".sh") {
+				t.Fatalf("KS_LAUNCHER 可执行时 ProgramArguments 应为 [launcher wrapper]，实际 %v\nplist:\n%s", args, string(plistRaw))
+			}
+			if !strings.Contains(out, "经启动器 "+launcherPath) {
+				t.Fatalf("日志应提示经启动器转交：%s", out)
+			}
+		} else {
+			if len(args) != 1 || !strings.HasSuffix(args[0], ".sh") {
+				t.Fatalf("KS_LAUNCHER 不可用时 ProgramArguments 应回退为 [wrapper]，实际 %v\nplist:\n%s", args, string(plistRaw))
+			}
+		}
 	}
-	missingBackup := filepath.Join(home, "not-mounted", "backups")
-	out, code = runScript(t, deployEnv(t, home,
-		"KS_MANAGED_BY_DAEMON=1",
-		"KS_LAUNCHCTL="+fakeCtl,
-		"KS_BACKUP_DIR="+missingBackup,
-	), "deploy.sh")
-	if code != 1 {
-		t.Fatalf("子任务因备份目录不可用失败时，父进程应透传退出码 1（实际 %d）：%s", code, out)
-	}
-	if !strings.Contains(out, "转交独立 launchd 一次性任务") || !strings.Contains(out, "备份目录不可用") {
-		t.Fatalf("应包含转交日志与子任务输出：%s", out)
-	}
-	ctlRaw, err := os.ReadFile(logFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctlLog := string(ctlRaw)
-	if !strings.Contains(ctlLog, "bootstrap gui/0 ") || !strings.Contains(ctlLog, "ai.nekro.kitestring.deploy.") {
-		t.Fatalf("应通过 launchctl bootstrap 启动独立一次性任务：%s", ctlLog)
-	}
-	if !strings.Contains(ctlLog, "bootout gui/0/ai.nekro.kitestring.deploy.") {
-		t.Fatalf("独立任务结束后应自我 bootout 清理：%s", ctlLog)
-	}
-	lastLog, err := os.ReadFile(filepath.Join(home, "logs", "deploy-last.log"))
-	if err != nil || !strings.Contains(string(lastLog), "备份目录不可用") {
-		t.Fatalf("应写出 deploy-last.log 供重启后查验（err=%v）：%s", err, string(lastLog))
-	}
+
+	t.Run("KS_LAUNCHER存在且可执行时经启动器拉起wrapper", func(t *testing.T) {
+		runCase(t, realLauncher, true)
+	})
+	t.Run("KS_LAUNCHER不存在时回退直接执行wrapper", func(t *testing.T) {
+		runCase(t, filepath.Join(t.TempDir(), "missing-ks-launcher"), false)
+	})
+	t.Run("KS_LAUNCHER不可执行时回退直接执行wrapper", func(t *testing.T) {
+		nonExec := filepath.Join(t.TempDir(), "ks-launcher")
+		if err := os.WriteFile(nonExec, []byte("#!/bin/sh\nexit 0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runCase(t, nonExec, false)
+	})
 }
 
 // buildFakeRelease 造一个内存假发布源，供 install.sh 完整走通版本查询、下载、校验、安装与 PATH 配置。
