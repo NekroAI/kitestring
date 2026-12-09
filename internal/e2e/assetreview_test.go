@@ -126,7 +126,7 @@ func TestAssetReview(t *testing.T) {
 		got = hook(t, "claude", map[string]any{"session_id": "asset-pm", "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "继续", "prompt_id": "p1"})
 		return strings.Contains(got, "箱子太新")
 	})
-	if !strings.Contains(got, "已结束，审核意见转给主调度：请安排会话按意见修改后重新推送。") {
+	if !strings.Contains(got, "已结束或不在线，审核意见转给主调度：请安排会话按意见修改后重新推送。") {
 		t.Fatalf("转给主调度的文字：%s", got)
 	}
 
