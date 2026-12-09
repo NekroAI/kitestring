@@ -35,6 +35,7 @@ import { askQueue } from '../lib/askQueue'
 import { useAdvance, usePendingMap } from './verdict'
 import { GuestNoteBody } from './guestNote'
 import { NoteBar } from './draftNote'
+import { draftNoticeKind } from '../lib/waiton'
 import { useScope } from './scope'
 import { ProjectMark, ScopeJump } from './scopeJump'
 
@@ -393,17 +394,13 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
         }
       />
     )
-  // 会话记下的草稿（R-668）：打开这条需求，顶上写谁记的、为什么记，放行 / 搁置（已放行的：撤回放行 / 标为已读）
+  // 会话记下的草稿（R-668、R-697）：打开这条需求，底部固定判断区写谁记的、为什么记，放行 / 搁置（已放行的：撤回放行 / 标为已读）
   if (a.kind === 'noted' || a.kind === 'released')
     return (
       <ReqView
         refId={a.code!}
-        top={
-          <>
-            {top}
-            <NoteBar code={a.code!} />
-          </>
-        }
+        top={top}
+        footer={(r) => (draftNoticeKind(r) ? <NoteBar r={r} /> : null)}
       />
     )
   if (a.kind === 'plan' || a.kind === 'stage') {

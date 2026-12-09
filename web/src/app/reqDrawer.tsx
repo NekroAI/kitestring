@@ -49,7 +49,7 @@ type Dir = 'next' | 'prev' | 'pass'
 // peek：左边那张只读预览纸（R-196）——不带底部的留言 / 验收。
 // focus：从「要你处理」点开挂在这条需求上的待答决策（R-241）——顶部是状态和验收要点，时间线早期折叠、最后一步是这条决策，
 // 在时间线里原地作答（答复草稿和决策卡同一份，切来切去不丢）；底部不再放留言框，免得两个输入框。
-export function ReqView({ refId, top, peek, focus }: { refId: string; top?: ReactNode; peek?: boolean; focus?: string }) {
+export function ReqView({ refId, top, footer, peek, focus }: { refId: string; top?: ReactNode; footer?: (r: Requirement) => ReactNode; peek?: boolean; focus?: string }) {
   const q = useRequirement(refId)
   const decisions = useDecisions()
   const r = q.data
@@ -71,6 +71,8 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
   // 只有一条时间线（R-195）：打开时停在最新那份证据的开头（证据很长时，直接滚到底只能看到它的尾巴）；
   // 本轮还没有证据（刚被退回、还没开工）时停在最新的记录。之后有新记录、且本来就在底部附近时跟上去。
   const reviewing = r?.status === 'review'
+  const customFooter = r && !peek && !focus ? footer?.(r) : null
+  const coverMove = !!customFooter && r?.status === 'draft'
   const stick = useRef(true)
   // 记下需求说明区和底部操作区的高度，下次加载时骨架照这个画（R-211）
   const headBox = useRef<HTMLDivElement>(null)
@@ -176,7 +178,7 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
             data-req-scroll=""
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface"
           >
-            <PageHead r={r} />
+            <PageHead r={r} hideMovePending={coverMove} />
             <div ref={tabs} role="tablist" className="sticky top-0 z-10 flex gap-6 border-b border-line bg-surface px-4">
               {(['brief', 'evidence', 'activity', 'commits'] as const).map((k) => {
                 const n = k === 'evidence' ? (r.evidence?.length ?? 0) + (r.reviews?.length ?? 0) : k === 'commits' ? (commitN ?? 0) : 0
@@ -208,21 +210,23 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
             </div>
           </div>
           <footer data-composer="" className="relative z-[1] shrink-0 border-t border-line bg-surface px-3 pt-3 pb-[max(0.625rem,var(--safe-b))]">
-            <Composer
-              key={r.code}
-              r={r}
-              row
-              pending={related.filter((d) => d.status === 'pending').length}
-              onJump={() => pick('activity')}
-              incoming={incoming}
-              onIncoming={() => setIncoming([])}
-            />
+            {customFooter ?? (
+              <Composer
+                key={r.code}
+                r={r}
+                row
+                pending={related.filter((d) => d.status === 'pending').length}
+                onJump={() => pick('activity')}
+                incoming={incoming}
+                onIncoming={() => setIncoming([])}
+              />
+            )}
           </footer>
         </>
       ) : (
         <>
           <div ref={headBox} className="contents">
-            <Brief r={r} compact={reviewing && !focus} focus={!!focus} />
+            <Brief r={r} compact={reviewing && !focus} focus={!!focus} hideMovePending={coverMove} />
           </div>
           <div
             ref={scroller}
@@ -241,14 +245,16 @@ export function ReqView({ refId, top, peek, focus }: { refId: string; top?: Reac
           </div>
           {!peek && !focus && (
           <footer data-composer="" className="shrink-0 border-t border-line bg-surface px-4 pt-3 pb-[max(0.875rem,var(--safe-b))] sm:px-5">
-            <Composer
-              key={r.code}
-              r={r}
-              pending={related.filter((d) => d.status === 'pending').length}
-              onJump={() => (reviewing ? toLatest(true) : scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' }))}
-              incoming={incoming}
-              onIncoming={() => setIncoming([])}
-            />
+            {customFooter ?? (
+              <Composer
+                key={r.code}
+                r={r}
+                pending={related.filter((d) => d.status === 'pending').length}
+                onJump={() => (reviewing ? toLatest(true) : scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' }))}
+                incoming={incoming}
+                onIncoming={() => setIncoming([])}
+              />
+            )}
           </footer>
           )}
         </>
@@ -262,12 +268,12 @@ type ReqTab = 'brief' | 'evidence' | 'activity' | 'commits'
 
 // PageHead：手机详情页的需求头部（R-510）——文楷标题、一行元信息（项目、谁创建、什么时候）、附带的标记，告警条右端是「指派」。
 // 状态、优先级在顶栏的芯片里，项目、放行、邀请评审、分享、删除在顶栏的 ⋯ 里。
-function PageHead({ r }: { r: Requirement }) {
+function PageHead({ r, hideMovePending }: { r: Requirement; hideMovePending?: boolean }) {
   const { updateReq } = useActions()
   const now = useNow()
   const own = useOwnership()(r)
   const save = (patch: Partial<ReqFields>) => void updateReq(r.code, toFields(r, patch))
-  const movePending = usePending(r.code)?.act === 'move'
+  const movePending = !hideMovePending && usePending(r.code)?.act === 'move'
   const assignable = r.status !== 'done' && r.status !== 'shelved' && r.status !== 'review'
   const assign = assignable ? <AssignButton code={r.code} projectId={r.project_id} inline /> : null
   return (
@@ -362,7 +368,7 @@ export function DrawerSkeleton({ peek }: { peek?: boolean }) {
 // Brief：需求本身——标题、状态、可折叠的说明（描述、验收标准、关联会话、来源）。
 // compact：验收时手机上不显示两行摘要，把第一屏留给证据（说明仍可展开）。
 // focus：在这条需求上作答决策时（R-241），两行摘要换成验收要点——作答时要对照的是这条需求要做到什么。
-function Brief({ r, compact, focus }: { r: Requirement; compact?: boolean; focus?: boolean }) {
+function Brief({ r, compact, focus, hideMovePending }: { r: Requirement; compact?: boolean; focus?: boolean; hideMovePending?: boolean }) {
   const projects = useProjects()
   const { updateReq } = useActions()
   // 每次打开需求都先收起说明，只显示两行摘要（R-76）；不再记住上次展开过。描述 / 验收标准有没保存的草稿时展开（R-202）
@@ -371,7 +377,7 @@ function Brief({ r, compact, focus }: { r: Requirement; compact?: boolean; focus
   useEffect(() => setOpen(editing()), [r.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const save = (patch: Partial<ReqFields>) => void updateReq(r.code, toFields(r, patch))
   const chip = 'inline-flex max-w-[220px] items-center gap-1.5 rounded-md bg-sunken px-2.5 py-1 text-sm text-fg-2 transition hover:text-fg active:scale-[0.97]'
-  const movePending = usePending(r.code)?.act === 'move'
+  const movePending = !hideMovePending && usePending(r.code)?.act === 'move'
 
   return (
     <header className="shrink-0 border-b border-line px-4 pt-1 pb-3 sm:px-5">
