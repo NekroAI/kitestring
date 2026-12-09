@@ -12,6 +12,7 @@ import (
 )
 
 func TestRestartServicesLaunchd(t *testing.T) {
+	t.Setenv("KS_MANAGED_BY_DAEMON", "")
 	home := t.TempDir()
 	agents := filepath.Join(home, "Library", "LaunchAgents")
 	os.MkdirAll(agents, 0o755)
@@ -49,6 +50,7 @@ func TestRestartServicesLaunchd(t *testing.T) {
 
 // R-389：daemon bootout 异步卸载中，print 轮询等待卸载完，bootstrap 遇 5 / 37 重试；非 5 / 37 错误立刻失败。
 func TestRestartServicesLaunchdDaemonRetries(t *testing.T) {
+	t.Setenv("KS_MANAGED_BY_DAEMON", "")
 	home := t.TempDir()
 	agents := filepath.Join(home, "Library", "LaunchAgents")
 	os.MkdirAll(agents, 0o755)
@@ -148,6 +150,7 @@ esac
 	if err := os.WriteFile(fakeCtl, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("KS_MANAGED_BY_DAEMON", "")
 	t.Setenv("KS_LAUNCHCTL", fakeCtl)
 	t.Setenv("LAUNCHD_PREFIX", "gui/99999")
 
@@ -170,6 +173,86 @@ esac
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("launchctl 调用序列不对：\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+// 位于 daemon launchd job 内（如托管会话运行 ks update）时，不能同步 bootout 杀掉自身，
+// 应通过独立一次性 launchd 任务执行 bootout -> print 轮询 -> bootstrap -> 自清理。
+func TestRestartServicesLaunchdDetachedWhenInsideDaemon(t *testing.T) {
+	t.Setenv("KS_MANAGED_BY_DAEMON", "1")
+	home := t.TempDir()
+	agents := filepath.Join(home, "Library", "LaunchAgents")
+	os.MkdirAll(agents, 0o755)
+	exe := "/opt/ks/ks"
+	daemonPlist := filepath.Join(agents, launchLabel+".daemon.plist")
+	os.WriteFile(daemonPlist, []byte("<string>"+exe+"</string>\n<string>daemon</string>"), 0o644)
+
+	var calls []string
+	var helperPlist string
+	var out bytes.Buffer
+	n, err := RestartServices(exe, RestartOptions{
+		Home:      home,
+		GOOS:      "darwin",
+		Launchctl: "fakectl",
+		Domain:    "gui/501",
+		Out:       &out,
+		Pause:     func(time.Duration) {},
+		Exec: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			if len(args) == 3 && args[0] == "bootstrap" {
+				helperPlist = args[2]
+			}
+			return nil, nil
+		},
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("转交独立重启任务应成功：n=%d err=%v out=%s", n, err, out.String())
+	}
+	if len(calls) != 1 || !strings.HasPrefix(calls[0], "fakectl bootstrap gui/501 ") {
+		t.Fatalf("不应直接同步 bootout，只应 bootstrap 独立一次性任务：%v", calls)
+	}
+	if !strings.Contains(out.String(), "已转交独立 launchd 一次性任务重启后台服务") {
+		t.Fatalf("缺少转交提示：%s", out.String())
+	}
+	plistBytes, err := os.ReadFile(helperPlist)
+	if err != nil {
+		t.Fatalf("应生成临时 plist：%v", err)
+	}
+	defer os.Remove(helperPlist)
+	plistStr := string(plistBytes)
+	if !strings.Contains(plistStr, "<key>RunAtLoad</key>") || !strings.Contains(plistStr, launchLabel+".reload.") {
+		t.Fatalf("临时 plist 内容不对：\n%s", plistStr)
+	}
+	// 提取并核对包装脚本内容
+	start := strings.Index(plistStr, "<array>")
+	end := strings.Index(plistStr, "</array>")
+	if start < 0 || end < start {
+		t.Fatalf("找不到 ProgramArguments：\n%s", plistStr)
+	}
+	arr := plistStr[start:end]
+	s0 := strings.Index(arr, "<string>")
+	s1 := strings.Index(arr, "</string>")
+	if s0 < 0 || s1 < s0 {
+		t.Fatalf("找不到包装脚本路径：\n%s", arr)
+	}
+	scriptPath := arr[s0+len("<string>") : s1]
+	defer os.Remove(scriptPath)
+	scriptBytes, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatalf("应生成包装脚本：%v", err)
+	}
+	scriptStr := string(scriptBytes)
+	for _, wantSub := range []string{
+		"bootout",
+		"gui/501/ai.nekro.kitestring.daemon",
+		"print",
+		"bootstrap",
+		daemonPlist,
+		"rm -f",
+	} {
+		if !strings.Contains(scriptStr, wantSub) {
+			t.Fatalf("包装脚本缺少 %q：\n%s", wantSub, scriptStr)
+		}
 	}
 }
 

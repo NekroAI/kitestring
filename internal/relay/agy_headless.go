@@ -281,7 +281,7 @@ func (d *AgyDriver) startDetachedAgy(ctx context.Context, bin string, args []str
 			cmd.Dir = cwd
 		}
 	}
-	cmd.Env = withToolDirInPath(agyChildEnv(os.Environ()), bin)
+	cmd.Env = append(withToolDirInPath(agyChildEnv(os.Environ()), bin), "KS_MANAGED_BY_DAEMON=1")
 	cmd.Stdin = nil
 	cmd.Stdout = f
 	cmd.Stderr = f

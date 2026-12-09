@@ -60,6 +60,9 @@ func deployEnv(t *testing.T, home string, extra ...string) []string {
 		"KS_LOGIN_KEYCHAIN=" + loginKC,
 		"KS_KEYCHAIN_SERVICE=",
 		"KS_KEYCHAIN_ACCOUNT=",
+		"KS_MANAGED_BY_DAEMON=",
+		"KS_DEPLOY_FORCE_IN_DAEMON=",
+		"KS_DEPLOY_DETACHED=",
 	}, extra...)
 }
 
@@ -779,6 +782,66 @@ func TestDeployDaemonReload(t *testing.T) {
 	// 部署和回滚都经 restart_services → restart_daemon 重启 daemon，别处不再有 daemon 的 kickstart -k
 	if strings.Count(string(src), `kickstart -k "$LAUNCHD_PREFIX/$LAUNCHD_DAEMON"`) != 1 {
 		t.Fatal("daemon 的 kickstart -k 只应留在没有 plist 时的退路里")
+	}
+}
+
+// 托管会话运行在 ai.nekro.kitestring.daemon 的 launchd job 内时，deploy.sh 必须先转交独立一次性 launchd 任务，
+// 避免 bootout 杀掉自身导致后续 bootstrap / 核对 / 回滚全部中断。
+func TestDeployDetachesWhenInsideDaemon(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("仅 macOS launchd 需要脱离 daemon job")
+	}
+	home := t.TempDir()
+
+	// 1. --dry-run：提示会转交独立任务，但仍继续打印后续预览步骤
+	out, code := runScript(t, deployEnv(t, home, "KS_MANAGED_BY_DAEMON=1"), "deploy.sh", "--dry-run")
+	if code != 0 || !strings.Contains(out, "转交独立 launchd 一次性任务") || !strings.Contains(out, "pnpm build") {
+		t.Fatalf("dry-run 应提示转交并继续预览（退出码 %d）：%s", code, out)
+	}
+
+	// 2. 真实执行：模拟 launchctl bootstrap 异步拉起 plist 里的包装脚本（用不存在的备份目录让子脚本在构建前快速失败返回 1）
+	logFile := filepath.Join(home, "fake-launchctl.log")
+	fakeCtl := filepath.Join(home, "fake-launchctl.sh")
+	script := `#!/bin/sh
+echo "$*" >> "` + logFile + `"
+if [ "$1" = "bootstrap" ]; then
+  plist="$3"
+  wrapper=$(sed -n 's/.*<string>\(.*\.sh\)<\/string>.*/\1/p' "$plist" | head -n1)
+  if [ -n "$wrapper" ] && [ -x "$wrapper" ]; then
+    "$wrapper" >/dev/null 2>&1 &
+  fi
+fi
+exit 0
+`
+	if err := os.WriteFile(fakeCtl, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missingBackup := filepath.Join(home, "not-mounted", "backups")
+	out, code = runScript(t, deployEnv(t, home,
+		"KS_MANAGED_BY_DAEMON=1",
+		"KS_LAUNCHCTL="+fakeCtl,
+		"KS_BACKUP_DIR="+missingBackup,
+	), "deploy.sh")
+	if code != 1 {
+		t.Fatalf("子任务因备份目录不可用失败时，父进程应透传退出码 1（实际 %d）：%s", code, out)
+	}
+	if !strings.Contains(out, "转交独立 launchd 一次性任务") || !strings.Contains(out, "备份目录不可用") {
+		t.Fatalf("应包含转交日志与子任务输出：%s", out)
+	}
+	ctlRaw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctlLog := string(ctlRaw)
+	if !strings.Contains(ctlLog, "bootstrap gui/0 ") || !strings.Contains(ctlLog, "ai.nekro.kitestring.deploy.") {
+		t.Fatalf("应通过 launchctl bootstrap 启动独立一次性任务：%s", ctlLog)
+	}
+	if !strings.Contains(ctlLog, "bootout gui/0/ai.nekro.kitestring.deploy.") {
+		t.Fatalf("独立任务结束后应自我 bootout 清理：%s", ctlLog)
+	}
+	lastLog, err := os.ReadFile(filepath.Join(home, "logs", "deploy-last.log"))
+	if err != nil || !strings.Contains(string(lastLog), "备份目录不可用") {
+		t.Fatalf("应写出 deploy-last.log 供重启后查验（err=%v）：%s", err, string(lastLog))
 	}
 }
 

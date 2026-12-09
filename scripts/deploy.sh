@@ -54,6 +54,13 @@
 # 不用 kickstart -k——launchd 按程序签名记的启动约束（LWCR）在换程序后可能要不回来，daemon 会一直 spawn failed（退出码 78），
 # 原因见 restart_daemon 的注释。没有 $KS_DAEMON_PLIST 时退回 kickstart -k。hub 经启动器运行、启动器不换，不受影响。
 #
+# 托管会话内执行部署的脱离保护（macOS）：由 ks daemon 拉起的托管会话（agy acp / codex）运行在 ai.nekro.kitestring.daemon
+# 的 launchd job 内。若在其中直接执行 launchctl bootout，launchd 与 daemon 停机流程会立刻杀掉托管会话和部署脚本自身，
+# 导致后续 bootstrap、核对与回滚全部中断、本机 daemon 停在卸载态。部署前会检测当前进程是否位于 daemon 服务内（环境变量
+# KS_MANAGED_BY_DAEMON=1 或祖先 PID 命中 daemon 主进程）；命中时自动创建独立的一次性 launchd 任务（不在 daemon job 内）
+# 接管完整部署流程（构建 -> 替换 -> bootout + bootstrap -> 核对 -> 失败回滚），日志写到 $KS_HOME/logs/deploy-detached-*.log
+# 并同步更新 $KS_HOME/logs/deploy-last.log。
+#
 # 签名（R-641 / R-648，macOS）：编译后、替换前用纸鸢专用签名钥匙串（默认 ~/Library/Keychains/kitestring-signing.keychain-db）
 # 里的固定证书给新构建的 ks 签名（--identifier ai.nekro.kitestring），签名前从登录钥匙串静默取出随机密码解锁、
 # 用 --keychain 指定专用钥匙串签名、签完立即锁回，再用 codesign --verify --strict 与 -dv 核对。
@@ -62,12 +69,13 @@
 # 缺失或签名失败就非零退出、走回滚（这一步在替换之前，线上程序不动），绝不退回临时签名。试跑环境（KS_BIN 等）同样签名。
 set -euo pipefail
 
+ORIG_ARGS=("$@")
 DRY=0
 TARGET=""
 for a in "$@"; do
   case "$a" in
     --dry-run) DRY=1 ;;
-    -h | --help) sed -n '2,62p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,69p' "$0"; exit 0 ;;
     -*) echo "未知参数：$a" >&2; exit 2 ;;
     *) TARGET="$a" ;;
   esac
@@ -135,6 +143,120 @@ run() {
   else
     "$@"
   fi
+}
+
+# in_daemon_service：判断当前进程是否运行在 macOS 的 daemon launchd 服务内。
+# 命中 KS_MANAGED_BY_DAEMON=1、测试开关 KS_DEPLOY_FORCE_IN_DAEMON=1，或祖先 PID 命中 daemon 主进程时为真。
+in_daemon_service() {
+  [ "$(uname -s)" = Darwin ] || return 1
+  [ "${KS_DEPLOY_DETACHED:-0}" = 1 ] && return 1
+  if [ "${KS_DEPLOY_FORCE_IN_DAEMON:-0}" = 1 ] || [ "${KS_MANAGED_BY_DAEMON:-0}" = 1 ]; then
+    return 0
+  fi
+  local dpid p ppid
+  dpid="$("$KS_LAUNCHCTL" print "$LAUNCHD_PREFIX/$LAUNCHD_DAEMON" 2>/dev/null | awk '/^[[:space:]]*pid = [0-9]+$/ {print $3; exit}' || true)"
+  [ -n "$dpid" ] || return 1
+  p="$$"
+  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
+    if [ "$p" = "$dpid" ]; then
+      return 0
+    fi
+    ppid="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d '[:space:]' || true)"
+    [ -n "$ppid" ] && [ "$ppid" != "$p" ] || break
+    p="$ppid"
+  done
+  return 1
+}
+
+# handoff_detached_deploy：在独立的一次性 launchd 任务中重新运行 deploy.sh，使其完全脱离 ai.nekro.kitestring.daemon；
+# 这样即使 bootout 停掉了 daemon 和发起部署的托管会话，独立任务仍会完成 bootstrap、核对与失败回滚。
+handoff_detached_deploy() {
+  local label="ai.nekro.kitestring.deploy.$$"
+  local log_dir="$KS_HOME/logs"
+  local detach_log="$log_dir/deploy-detached-${TS}-$$.log"
+  local last_log="$log_dir/deploy-last.log"
+  local tmp_base="${TMPDIR:-/tmp}"
+  tmp_base="${tmp_base%/}"
+  local rc_file="${tmp_base}/ks-deploy-detached-${TS}-$$.rc"
+  local wrapper="${tmp_base}/ks-deploy-detached-${TS}-$$.sh"
+  local plist="${tmp_base}/${label}.plist"
+  local v arg tail_pid="" rc=1
+
+  mkdir -p "$log_dir"
+  : > "$detach_log"
+
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -u\n'
+    printf 'unset KS_MANAGED_BY_DAEMON KS_DEPLOY_FORCE_IN_DAEMON\n'
+    printf 'export KS_DEPLOY_DETACHED=1\n'
+    for v in PATH HOME TMPDIR USER LOGNAME \
+      KS_HOME KS_BIN KS_HUB_URL LAUNCHD_PREFIX LAUNCHD_HUB LAUNCHD_DAEMON \
+      KS_LAUNCHCTL KS_EXPECT_COMMIT KS_BACKUP_DIR KS_KEEP_BACKUPS \
+      KS_VERIFY_TIMEOUT KS_LAUNCHER KS_HUB_PLIST KS_DAEMON_PLIST \
+      KS_CODESIGN_IDENTITY KS_SIGNING_KEYCHAIN KS_LOGIN_KEYCHAIN \
+      KS_KEYCHAIN_SERVICE KS_KEYCHAIN_ACCOUNT KS_CODESIGN KS_SECURITY; do
+      if [ -n "${!v+x}" ]; then
+        printf 'export %s=%q\n' "$v" "${!v}"
+      fi
+    done
+    printf 'cd %q\n' "$REPO"
+    printf 'rc=0\n'
+    printf '%q %q' "bash" "$REPO/scripts/deploy.sh"
+    if [ "${#ORIG_ARGS[@]}" -gt 0 ]; then
+      for arg in "${ORIG_ARGS[@]}"; do
+        printf ' %q' "$arg"
+      done
+    fi
+    printf ' >> %q 2>&1 || rc=$?\n' "$detach_log"
+    printf 'cp %q %q 2>/dev/null || true\n' "$detach_log" "$last_log"
+    printf 'printf "%%s\\n" "$rc" > %q\n' "$rc_file"
+    printf 'rm -f %q %q\n' "$plist" "$wrapper"
+    printf '%q bootout %q >/dev/null 2>&1 || true\n' "$KS_LAUNCHCTL" "$LAUNCHD_PREFIX/$label"
+    printf 'exit "$rc"\n'
+  } > "$wrapper"
+  chmod 700 "$wrapper"
+
+  cat > "$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>${label}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>${wrapper}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>
+EOF
+
+  log "检测到当前进程位于 ${LAUNCHD_DAEMON} 服务内，转交独立 launchd 一次性任务（${label}）执行，避免 bootout 中断自身；日志：${detach_log}"
+  if ! "$KS_LAUNCHCTL" bootstrap "$LAUNCHD_PREFIX" "$plist"; then
+    rm -f "$plist" "$wrapper" "$rc_file"
+    log "转交独立 launchd 任务失败（launchctl bootstrap ${LAUNCHD_PREFIX} ${plist}）"
+    exit 1
+  fi
+
+  tail -n +1 -f "$detach_log" 2>/dev/null &
+  tail_pid=$!
+  trap 'if [ -n "${tail_pid:-}" ]; then kill "$tail_pid" 2>/dev/null || true; fi' EXIT
+
+  while [ ! -f "$rc_file" ]; do
+    sleep 0.2
+  done
+  sleep 0.2
+  if [ -n "$tail_pid" ]; then
+    kill "$tail_pid" 2>/dev/null || true
+    wait "$tail_pid" 2>/dev/null || true
+    tail_pid=""
+  fi
+  rc="$(cat "$rc_file" 2>/dev/null || echo 1)"
+  rm -f "$rc_file"
+  exit "$rc"
 }
 
 lock_signing_keychain() {
@@ -311,6 +433,14 @@ fail() {
   cleanup
   exit 1
 }
+
+if in_daemon_service; then
+  if [ "$DRY" = 1 ]; then
+    log "[dry-run] 检测到当前进程位于 ${LAUNCHD_DAEMON} 服务内，真实部署会先转交独立 launchd 一次性任务（${LAUNCHD_PREFIX}/ai.nekro.kitestring.deploy.<pid>）执行，避免 bootout 中断自身"
+  else
+    handoff_detached_deploy
+  fi
+fi
 
 trap 'fail' ERR
 trap cleanup EXIT

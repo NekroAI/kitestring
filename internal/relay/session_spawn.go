@@ -156,7 +156,7 @@ func startCodexSession(ctx context.Context, opts StartSessionOpts, prompt string
 			cmd.Dir = cwd
 		}
 	}
-	cmd.Env = withToolDirInPath(codexChildEnv(os.Environ()), bin)
+	cmd.Env = append(withToolDirInPath(codexChildEnv(os.Environ()), bin), "KS_MANAGED_BY_DAEMON=1")
 	cmd.Stdin = nil
 	cmd.Stdout = f
 	cmd.Stderr = f

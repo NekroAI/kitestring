@@ -562,7 +562,7 @@ func (d *AgyDriver) Wake(ctx context.Context, req WakeRequest) (WakeResult, erro
 
 	runCtx, cancel := context.WithTimeout(context.Background(), defaultAgyWakeMaxRun)
 	cmd := exec.CommandContext(runCtx, bin, args...)
-	cmd.Env = withToolDirInPath(agyChildEnv(os.Environ()), bin)
+	cmd.Env = append(withToolDirInPath(agyChildEnv(os.Environ()), bin), "KS_MANAGED_BY_DAEMON=1")
 	if cwd != "" {
 		if st, serr := os.Stat(cwd); serr == nil && st.IsDir() {
 			cmd.Dir = cwd

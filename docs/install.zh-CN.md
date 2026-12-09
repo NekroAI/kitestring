@@ -53,6 +53,7 @@ macOS 上 Hub 常驻服务经一个固定的小启动器运行：`~/.kitestring/
 - **不能替换**：`ks install` 和 `scripts/deploy.sh` 都只在它不存在时安装，已有的绝不替换（和新构建的内容不同也只提示）。不要手动覆盖它；`ks uninstall` 也不删它。
 - **从源码部署要先初始化专用签名钥匙串**：第一次用 `scripts/deploy.sh` 部署前，先运行一次 `scripts/codesign-init.sh`，新建纸鸢专用签名钥匙串 `~/Library/Keychains/kitestring-signing.keychain-db`，随机生成密码存入登录钥匙串（仅授权 `/usr/bin/security` 静默读取），并生成一张本机自签名代码签名证书「Kitestring Local Signing」导入专用钥匙串、设好私钥分区列表（已有就复用，不需要在终端输入任何密码；登录钥匙串锁着时会说明原因并退出，在这台 Mac 的桌面上登录后重跑）。之后每次部署都会静默取出密码解锁专用钥匙串，用 `--keychain` 指定它给 `ks` 签名（标识 `ai.nekro.kitestring`），签完立即锁回——既让 macOS 按证书认 `ks`、授权一次后续部署不失效，也不再弹出钥匙串授权窗。专用钥匙串或密码条目缺失时部署在构建前就失败退出，签名失败时停在替换之前，都不会退回临时签名。若之前按旧方式在登录钥匙串里建过证书，运行 `scripts/codesign-init.sh` 会自动迁移到专用钥匙串（因换成新证书，首次部署后 macOS 会再询问一次外接盘等目录授权；需重建时可加 `--reset`）。说明：为了免弹窗，专用钥匙串密码允许本机以当前用户身份调用的 `/usr/bin/security` 静默读取（即同用户下其他进程也可读出并用同一张本机自签证书签名）；这对本机自用签名证书是可接受的取舍。
 - **被删或换掉之后**：重跑 `ks install --hub`（或部署）会装一份新的，要按上面的办法重新授权一次，并在「系统设置」里删掉旧的那条。
+- **托管会话内部署自动脱离 daemon（macOS）**：由 `ks daemon` 托管启动的会话（`agy acp` / `codex`）位于 `ai.nekro.kitestring.daemon` 的 launchd job 内，直接同步 `bootout` 会把自身连同部署脚本一起杀掉、走不到 `bootstrap`。`scripts/deploy.sh` 与 `ks update` 会检测是否处于 daemon 服务内（`KS_MANAGED_BY_DAEMON=1` 或祖先进程命中 daemon），命中时自动转交独立的一次性 launchd 任务完成完整重启、核对与失败回滚；日志保留在 `~/.kitestring/logs/deploy-last.log`。
 
 已注册过 Hub 服务的机器切换到启动器：部署（或升级）后运行一次 `ks install --hub`，附件目录沿用原来的配置；然后按上面的办法授权。
 

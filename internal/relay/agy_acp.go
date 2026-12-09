@@ -191,7 +191,7 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 		}
 		cmd = exec.Command(bin, agyACPArgs(opts.SkipPermissions && !opts.ReadOnly)...)
 		cmd.Dir = cwd
-		cmd.Env = withToolDirInPath(agyChildEnv(os.Environ()), bin)
+		cmd.Env = append(withToolDirInPath(agyChildEnv(os.Environ()), bin), "KS_MANAGED_BY_DAEMON=1")
 	}
 
 	stdin, err := cmd.StdinPipe()
