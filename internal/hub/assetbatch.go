@@ -168,22 +168,26 @@ func (f AssetBatchFilter) store() store.AssetFilter {
 
 // AssetBatchIn 是一次批量审核的请求。
 type AssetBatchIn struct {
-	Assets  []string         `json:"assets,omitempty" maxItems:"1000" doc:"素材：编号 A-x、ID 或素材 id；不给时按 filter 选"`
-	Filter  AssetBatchFilter `json:"filter,omitempty" doc:"筛选条件：当前筛选结果全选（与 assets 同时给时取交集）"`
-	Verdict string           `json:"verdict" enum:"approved,rework" doc:"approved 通过 / rework 返工"`
-	Comment string           `json:"comment,omitempty" maxLength:"20000" doc:"共用的意见；返工时必填（或附图）"`
-	Files   []string         `json:"files,omitempty" maxItems:"20" doc:"附图（附件 ID）"`
-	DryRun  bool             `json:"dry_run,omitempty" doc:"只预检：返回会改几件、跳过哪些，不写入"`
+	Assets            []string         `json:"assets,omitempty" maxItems:"1000" doc:"素材：编号 A-x、ID 或素材 id；不给时按 filter 选"`
+	Filter            AssetBatchFilter `json:"filter,omitempty" doc:"筛选条件：当前筛选结果全选（与 assets 同时给时取交集）"`
+	Verdict           string           `json:"verdict" enum:"approved,rework,pending" doc:"approved 通过 / rework 返工 / pending 标为待审"`
+	Comment           string           `json:"comment,omitempty" maxLength:"20000" doc:"共用的意见；返工时必填（或附图）"`
+	Files             []string         `json:"files,omitempty" maxItems:"20" doc:"附图（附件 ID）"`
+	DryRun            bool             `json:"dry_run,omitempty" doc:"只预检：返回会改几件、跳过哪些，不写入"`
+	TargetSession     string           `json:"target_session,omitempty" doc:"指定送达的目标会话键；留空按默认路由（各自活跃提交者 → 在线主调度）"`
+	NoNotify          bool             `json:"no_notify,omitempty" doc:"只记录审核与意见，不送达任何会话"`
+	CreateRequirement bool             `json:"create_requirement,omitempty" doc:"返工时顺手建一条关联这批素材与意见的需求草稿"`
 }
 
 // AssetBatchOut 是批量审核的结果（预检时只有件数和跳过的）。
 type AssetBatchOut struct {
-	DryRun   bool              `json:"dry_run"`
-	Count    int               `json:"count" doc:"会改（预检）/ 改了的件数"`
-	Assets   []string          `json:"assets" doc:"会改 / 改了的素材编号"`
-	Skipped  []store.AssetSkip `json:"skipped" doc:"跳过的素材和原因（已是这个状态、状态不能这样改、预检后变了）"`
-	BatchID  string            `json:"batch_id,omitempty" doc:"这次批量审核的 ID，撤销用"`
-	Messages int               `json:"messages" doc:"意见合并后送出的条数（每个收件会话一条）"`
+	DryRun          bool              `json:"dry_run"`
+	Count           int               `json:"count" doc:"会改（预检）/ 改了的件数"`
+	Assets          []string          `json:"assets" doc:"会改 / 改了的素材编号"`
+	Skipped         []store.AssetSkip `json:"skipped" doc:"跳过的素材和原因（已是这个状态、状态不能这样改、预检后变了）"`
+	BatchID         string            `json:"batch_id,omitempty" doc:"这次批量审核的 ID，撤销用"`
+	Messages        int               `json:"messages" doc:"意见合并后送出的条数（每个收件会话一条）"`
+	RequirementCode string            `json:"requirement_code,omitempty" doc:"勾选顺手建草稿时新建的需求编号 R-x"`
 }
 
 type assetBatchOut struct{ Body AssetBatchOut }
@@ -200,12 +204,22 @@ type assetBatchUndoOut struct{ Body AssetBatchUndoOut }
 // reviewAssetBatch：选素材 → 预检 → 写入 → 意见按收件会话合并送达。projectID 不为空时只在这个项目里选（Agent）。
 func (h *Hub) reviewAssetBatch(ctx context.Context, in AssetBatchIn, projectID string, author store.AssetAuthor) (AssetBatchOut, error) {
 	out := AssetBatchOut{DryRun: in.DryRun, Assets: []string{}, Skipped: []store.AssetSkip{}}
-	if in.Verdict != store.AssetApproved && in.Verdict != store.AssetRework {
-		return out, huma.Error400BadRequest("审核结论只能是 approved（通过）或 rework（返工）")
+	if in.Verdict != store.AssetApproved && in.Verdict != store.AssetRework && in.Verdict != store.AssetPending {
+		return out, huma.Error400BadRequest("审核结论只能是 approved（通过）、rework（返工）或 pending（待审）")
 	}
 	// 预检只核对个数，意见可以还没写（网页先核对个数、再在确认框里写返工意见）
 	if in.Verdict == store.AssetRework && !in.DryRun && strings.TrimSpace(in.Comment) == "" && len(in.Files) == 0 {
 		return out, huma.Error400BadRequest("返工需写明修改意见")
+	}
+	var explicit store.Session
+	if !in.DryRun && in.Verdict != store.AssetPending && !in.NoNotify {
+		if target := strings.TrimSpace(in.TargetSession); target != "" {
+			var err error
+			explicit, err = h.resolveExplicitReviewTarget(ctx, target)
+			if err != nil {
+				return out, err
+			}
+		}
 	}
 	f := in.Filter.store()
 	if projectID != "" {
@@ -246,8 +260,35 @@ func (h *Hub) reviewAssetBatch(ctx context.Context, in AssetBatchIn, projectID s
 	for _, x := range done.Assets {
 		out.Assets = append(out.Assets, x.Code)
 	}
-	out.Messages = h.sendAssetBatch(ctx, done, author)
-	h.broker.publish("assets")
+	switch {
+	case in.Verdict == store.AssetPending:
+		// 标为待审不送达会话
+	case in.NoNotify:
+		if len(done.Reviews) > 0 {
+			ids := make([]string, len(done.Reviews))
+			for i, r := range done.Reviews {
+				ids[i] = r.ID
+			}
+			if err := h.store.LinkAssetReviews(ctx, ids, "", "", store.SentToNone, ""); err != nil {
+				h.log.Warn("记录批量审核不送达标记失败", "err", err)
+			}
+		}
+	default:
+		out.Messages = h.sendAssetBatch(ctx, done, author, explicit)
+	}
+	if in.CreateRequirement && in.Verdict == store.AssetRework && len(done.Assets) > 0 {
+		pid := done.Assets[0].ProjectID
+		if code, err := h.createReworkRequirement(ctx, pid, done.Assets, in.Comment, files, nil); err != nil {
+			h.log.Warn("批量返工顺手创建需求草稿失败", "err", err)
+		} else {
+			out.RequirementCode = code
+		}
+	}
+	if out.RequirementCode != "" {
+		h.broker.publish("assets", "requirements")
+	} else {
+		h.broker.publish("assets")
+	}
 	return out, nil
 }
 
@@ -260,8 +301,8 @@ type batchTarget struct {
 	pmFor         []string // 转给主调度时：提交这些素材的会话名
 }
 
-// sendAssetBatch：同一个收件会话的意见合并成一条送达（R-393 第 3 条）。返回送出的条数。
-func (h *Hub) sendAssetBatch(ctx context.Context, done store.AssetBatchDone, author store.AssetAuthor) int {
+// sendAssetBatch：同一个收件会话的意见合并成一条送达（R-393 第 3 条）；explicit 非空时全部合并送给指定会话（R-700）。返回送出的条数。
+func (h *Hub) sendAssetBatch(ctx context.Context, done store.AssetBatchDone, author store.AssetAuthor, explicit store.Session) int {
 	if len(done.Reviews) == 0 {
 		return 0
 	}
@@ -269,12 +310,18 @@ func (h *Hub) sendAssetBatch(ctx context.Context, done store.AssetBatchDone, aut
 	var order []string
 	cache := map[string][3]string{} // 提交者 + 项目 → 收件人
 	for i, x := range done.Assets {
-		ck := x.Submitter.Kind + "|" + x.Submitter.Ref + "|" + x.ProjectID
-		to, ok := cache[ck]
-		if !ok {
-			key, as, name := h.assetReviewTarget(ctx, store.Asset{ProjectID: x.ProjectID, Submitter: x.Submitter})
-			to = [3]string{key, as, name}
-			cache[ck] = to
+		var to [3]string
+		if explicit.Key != "" {
+			to = [3]string{explicit.Key, store.SentToManual, explicit.Title}
+		} else {
+			ck := x.Submitter.Kind + "|" + x.Submitter.Ref + "|" + x.ProjectID
+			var ok bool
+			to, ok = cache[ck]
+			if !ok {
+				key, as, name := h.assetReviewTarget(ctx, store.Asset{ProjectID: x.ProjectID, Submitter: x.Submitter})
+				to = [3]string{key, as, name}
+				cache[ck] = to
+			}
 		}
 		if to[0] == "" {
 			continue
@@ -343,7 +390,7 @@ func assetBatchText(t *batchTarget, r store.AssetReview, author store.AssetAutho
 		if len(t.pmFor) > 0 {
 			who += "「" + strings.Join(t.pmFor, "」「") + "」"
 		}
-		b.WriteString("\n" + who + "已结束，审核意见转给主调度")
+		b.WriteString("\n" + who + "已结束或不在线，审核意见转给主调度")
 		if r.Verdict == store.AssetRework {
 			b.WriteString("：请安排会话按意见修改后重新推送")
 		}

@@ -113,26 +113,40 @@ test('审片队列：只取待审，按图片墙顺序，同组候选展开；�
   assert.equal(nextInQueue(q, 2, (c) => st[c]), null)
 })
 
-// R-351 第 4 步：撤销期里先按审核后的状态显示；能下的结论与 Hub 的状态机一致；意见去向的提示；审片模式的前后切换
+// R-351 第 4 步 & R-700：撤销期里先按审核后的状态显示；wip 可直接通过 / 返工 / 标为待审；返工送达仅认同项目在线活跃提交者或主调度
 test('审核：撤销期显示、可下的结论、意见去向、前后切换', () => {
   assert.equal(pendingStatus('pending', 'pass'), 'approved')
   assert.equal(pendingStatus('pending', 'back'), 'rework')
+  assert.equal(pendingStatus('wip', 'move', 'pending'), 'pending')
   assert.equal(pendingStatus('pending', undefined), 'pending')
   assert.equal(canReview('pending', 'approved'), true)
   assert.equal(canReview('pending', 'rework'), true)
+  assert.equal(canReview('pending', 'pending'), false)
   assert.equal(canReview('approved', 'approved'), false)
   assert.equal(canReview('approved', 'rework'), true)
+  assert.equal(canReview('approved', 'pending'), true)
   assert.equal(canReview('rework', 'approved'), true)
   assert.equal(canReview('rework', 'rework'), false)
-  assert.equal(canReview('wip', 'approved'), false)
+  assert.equal(canReview('rework', 'pending'), true)
+  assert.equal(canReview('wip', 'approved'), true)
+  assert.equal(canReview('wip', 'rework'), true)
+  assert.equal(canReview('wip', 'pending'), true)
   const sessions = [
-    { key: 'claude:a', state: 'parked', title: '美术零件' },
-    { key: 'claude:b', state: 'ended', title: '旧会话' },
+    { key: 'claude:a', state: 'parked', title: '美术零件', project_id: 'p1' },
+    { key: 'claude:b', state: 'ended', title: '旧会话', project_id: 'p1' },
+    { key: 'claude:lost', state: 'lost', title: '失联会话', project_id: 'p1' },
+    { key: 'claude:done', state: 'idle', title: '归档会话', project_id: 'p1', done_at: '2026-12-01T00:00:00Z' },
+    { key: 'claude:other', state: 'running', title: '别项目会话', project_id: 'p2' },
+    { key: 'claude:pm', state: 'parked', role: 'pm', title: '主调度', project_id: 'p1' },
   ]
-  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:a', name: '推送时的标题' }, sessions), { kind: 'submitter', name: '美术零件' })
-  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:b' }, sessions), { kind: 'pm' })
-  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:x' }, sessions), { kind: 'unknown' })
-  assert.deepEqual(recipientOf({ kind: 'guest', ref: 'g1', name: '小王' }, sessions), { kind: 'unknown' })
+  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:a', name: '推送时的标题' }, sessions, 'p1'), { kind: 'submitter', key: 'claude:a', name: '美术零件' })
+  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:b' }, sessions, 'p1'), { kind: 'pm', key: 'claude:pm', name: '主调度' })
+  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:lost' }, sessions, 'p1'), { kind: 'pm', key: 'claude:pm', name: '主调度' })
+  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:done' }, sessions, 'p1'), { kind: 'pm', key: 'claude:pm', name: '主调度' })
+  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:other' }, sessions, 'p1'), { kind: 'pm', key: 'claude:pm', name: '主调度' })
+  assert.deepEqual(recipientOf({ kind: 'guest', ref: 'g1', name: '小王' }, sessions, 'p1'), { kind: 'pm', key: 'claude:pm', name: '主调度' })
+  // 无在线主调度且无活跃提交者 → none
+  assert.deepEqual(recipientOf({ kind: 'session', ref: 'claude:lost' }, sessions.filter((s) => s.key !== 'claude:pm'), 'p1'), { kind: 'none' })
   const q = ['A-1', 'A-2', 'A-3']
   assert.equal(stepQueue(q, 'A-2', 1), 'A-3')
   assert.equal(stepQueue(q, 'A-2', -1), 'A-1')

@@ -4794,18 +4794,24 @@ export interface components {
             assets?: string[] | null;
             /** @description 共用的意见；返工时必填（或附图） */
             comment?: string;
+            /** @description 返工时顺手建一条关联这批素材与意见的需求草稿 */
+            create_requirement?: boolean;
             /** @description 只预检：返回会改几件、跳过哪些，不写入 */
             dry_run?: boolean;
             /** @description 附图（附件 ID） */
             files?: string[] | null;
             /** @description 筛选条件：当前筛选结果全选（与 assets 同时给时取交集） */
             filter?: components["schemas"]["AssetBatchFilter"];
+            /** @description 只记录审核与意见，不送达任何会话 */
+            no_notify?: boolean;
             session_key: string;
+            /** @description 指定送达的目标会话键；留空按默认路由（各自活跃提交者 → 在线主调度） */
+            target_session?: string;
             /**
-             * @description approved 通过 / rework 返工
+             * @description approved 通过 / rework 返工 / pending 标为待审
              * @enum {string}
              */
-            verdict: "approved" | "rework";
+            verdict: "approved" | "rework" | "pending";
         };
         "Agent-revoke-arrangementRequest": {
             session_key: string;
@@ -5442,7 +5448,7 @@ export interface components {
             id: string;
             undone: boolean;
             /** @enum {string} */
-            verdict: "approved" | "rework";
+            verdict: "approved" | "rework" | "pending";
         };
         AssetBatchFilter: {
             batch?: string;
@@ -5461,17 +5467,23 @@ export interface components {
             assets?: string[] | null;
             /** @description 共用的意见；返工时必填（或附图） */
             comment?: string;
+            /** @description 返工时顺手建一条关联这批素材与意见的需求草稿 */
+            create_requirement?: boolean;
             /** @description 只预检：返回会改几件、跳过哪些，不写入 */
             dry_run?: boolean;
             /** @description 附图（附件 ID） */
             files?: string[] | null;
             /** @description 筛选条件：当前筛选结果全选（与 assets 同时给时取交集） */
             filter?: components["schemas"]["AssetBatchFilter"];
+            /** @description 只记录审核与意见，不送达任何会话 */
+            no_notify?: boolean;
+            /** @description 指定送达的目标会话键；留空按默认路由（各自活跃提交者 → 在线主调度） */
+            target_session?: string;
             /**
-             * @description approved 通过 / rework 返工
+             * @description approved 通过 / rework 返工 / pending 标为待审
              * @enum {string}
              */
-            verdict: "approved" | "rework";
+            verdict: "approved" | "rework" | "pending";
         };
         AssetBatchOut: {
             /** @description 会改 / 改了的素材编号 */
@@ -5489,6 +5501,8 @@ export interface components {
              * @description 意见合并后送出的条数（每个收件会话一条）
              */
             messages: number;
+            /** @description 勾选顺手建草稿时新建的需求编号 R-x */
+            requirement_code?: string;
             /** @description 跳过的素材和原因（已是这个状态、状态不能这样改、预检后变了） */
             skipped: components["schemas"]["AssetSkip"][] | null;
         };
@@ -5882,19 +5896,19 @@ export interface components {
             frame?: components["schemas"]["AssetFrame"];
             id: string;
             /**
-             * @description submitter 提交素材的会话 / pm 提交的会话已结束，转给同项目主调度
+             * @description submitter 提交素材的会话 / pm 转给同项目主调度 / manual 用户手动指定 / none 仅记录意见不送达
              * @enum {string}
              */
-            sent_as?: "submitter" | "pm" | "";
+            sent_as?: "submitter" | "pm" | "manual" | "none" | "";
             /** @description 收件会话当时的标题 */
             sent_name?: string;
-            /** @description 意见送给的会话键；空 = 没有可送达的会话 */
+            /** @description 意见送给的会话键；空 = 没有送达任何会话 */
             sent_to?: string;
             /**
-             * @description approved 通过 / rework 返工 / note 只送意见（访客的意见，不改状态）
+             * @description approved 通过 / rework 返工 / pending 标为待审 / note 只送意见（访客的意见，不改状态）
              * @enum {string}
              */
-            verdict: "approved" | "rework" | "note";
+            verdict: "approved" | "rework" | "pending" | "note";
             /**
              * Format: int64
              * @description 审核时的最新版本；访客的意见是访客看的那一版
@@ -5906,6 +5920,8 @@ export interface components {
         AssetReviewInBody: {
             /** @description 意见；返工时必填（或附图） */
             comment?: string;
+            /** @description 返工时顺手为该项目建一条关联素材与意见的需求草稿 */
+            create_requirement?: boolean;
             /** @description 附图（附件 ID） */
             files?: string[] | null;
             /** @description 意见挂在模型动作的哪一帧（R-392）：动作名、秒数、模型版本 */
@@ -5915,11 +5931,15 @@ export interface components {
              * @enum {string}
              */
             from?: "wip" | "pending" | "approved" | "rework" | "";
+            /** @description 只记录审核与意见，不送达任何会话 */
+            no_notify?: boolean;
+            /** @description 指定送达的目标会话键；留空走默认路由（在线活跃提交者 → 在线主调度） */
+            target_session?: string;
             /**
-             * @description approved 通过 / rework 返工
+             * @description approved 通过 / rework 返工 / pending 标为待审
              * @enum {string}
              */
-            verdict: "approved" | "rework";
+            verdict: "approved" | "rework" | "pending";
             /**
              * Format: int64
              * @description 审核时看到的最新版本；不为 0 时要求仍是最新，否则 409
@@ -5928,6 +5948,8 @@ export interface components {
         };
         AssetReviewOutBody: {
             asset: components["schemas"]["AssetDetail"];
+            /** @description 勾选顺手建草稿时新建的需求编号 R-x */
+            requirement_code?: string;
             review: components["schemas"]["AssetReview"];
         };
         AssetReviewersOutBody: {

@@ -1047,6 +1047,10 @@
             "maxLength": 20000,
             "type": "string"
           },
+          "create_requirement": {
+            "description": "返工时顺手建一条关联这批素材与意见的需求草稿",
+            "type": "boolean"
+          },
           "dry_run": {
             "description": "只预检：返回会改几件、跳过哪些，不写入",
             "type": "boolean"
@@ -1066,15 +1070,24 @@
             "$ref": "#/components/schemas/AssetBatchFilter",
             "description": "筛选条件：当前筛选结果全选（与 assets 同时给时取交集）"
           },
+          "no_notify": {
+            "description": "只记录审核与意见，不送达任何会话",
+            "type": "boolean"
+          },
           "session_key": {
             "minLength": 1,
             "type": "string"
           },
+          "target_session": {
+            "description": "指定送达的目标会话键；留空按默认路由（各自活跃提交者 → 在线主调度）",
+            "type": "string"
+          },
           "verdict": {
-            "description": "approved 通过 / rework 返工",
+            "description": "approved 通过 / rework 返工 / pending 标为待审",
             "enum": [
               "approved",
-              "rework"
+              "rework",
+              "pending"
             ],
             "type": "string"
           }
@@ -2870,7 +2883,8 @@
           "verdict": {
             "enum": [
               "approved",
-              "rework"
+              "rework",
+              "pending"
             ],
             "type": "string"
           }
@@ -2946,6 +2960,10 @@
             "maxLength": 20000,
             "type": "string"
           },
+          "create_requirement": {
+            "description": "返工时顺手建一条关联这批素材与意见的需求草稿",
+            "type": "boolean"
+          },
           "dry_run": {
             "description": "只预检：返回会改几件、跳过哪些，不写入",
             "type": "boolean"
@@ -2965,11 +2983,20 @@
             "$ref": "#/components/schemas/AssetBatchFilter",
             "description": "筛选条件：当前筛选结果全选（与 assets 同时给时取交集）"
           },
+          "no_notify": {
+            "description": "只记录审核与意见，不送达任何会话",
+            "type": "boolean"
+          },
+          "target_session": {
+            "description": "指定送达的目标会话键；留空按默认路由（各自活跃提交者 → 在线主调度）",
+            "type": "string"
+          },
           "verdict": {
-            "description": "approved 通过 / rework 返工",
+            "description": "approved 通过 / rework 返工 / pending 标为待审",
             "enum": [
               "approved",
-              "rework"
+              "rework",
+              "pending"
             ],
             "type": "string"
           }
@@ -3008,6 +3035,10 @@
             "description": "意见合并后送出的条数（每个收件会话一条）",
             "format": "int64",
             "type": "integer"
+          },
+          "requirement_code": {
+            "description": "勾选顺手建草稿时新建的需求编号 R-x",
+            "type": "string"
           },
           "skipped": {
             "description": "跳过的素材和原因（已是这个状态、状态不能这样改、预检后变了）",
@@ -4072,10 +4103,12 @@
             "type": "string"
           },
           "sent_as": {
-            "description": "submitter 提交素材的会话 / pm 提交的会话已结束，转给同项目主调度",
+            "description": "submitter 提交素材的会话 / pm 转给同项目主调度 / manual 用户手动指定 / none 仅记录意见不送达",
             "enum": [
               "submitter",
               "pm",
+              "manual",
+              "none",
               ""
             ],
             "type": "string"
@@ -4085,14 +4118,15 @@
             "type": "string"
           },
           "sent_to": {
-            "description": "意见送给的会话键；空 = 没有可送达的会话",
+            "description": "意见送给的会话键；空 = 没有送达任何会话",
             "type": "string"
           },
           "verdict": {
-            "description": "approved 通过 / rework 返工 / note 只送意见（访客的意见，不改状态）",
+            "description": "approved 通过 / rework 返工 / pending 标为待审 / note 只送意见（访客的意见，不改状态）",
             "enum": [
               "approved",
               "rework",
+              "pending",
               "note"
             ],
             "type": "string"
@@ -4127,6 +4161,10 @@
             "maxLength": 20000,
             "type": "string"
           },
+          "create_requirement": {
+            "description": "返工时顺手为该项目建一条关联素材与意见的需求草稿",
+            "type": "boolean"
+          },
           "files": {
             "description": "附图（附件 ID）",
             "items": {
@@ -4153,11 +4191,20 @@
             ],
             "type": "string"
           },
+          "no_notify": {
+            "description": "只记录审核与意见，不送达任何会话",
+            "type": "boolean"
+          },
+          "target_session": {
+            "description": "指定送达的目标会话键；留空走默认路由（在线活跃提交者 → 在线主调度）",
+            "type": "string"
+          },
           "verdict": {
-            "description": "approved 通过 / rework 返工",
+            "description": "approved 通过 / rework 返工 / pending 标为待审",
             "enum": [
               "approved",
-              "rework"
+              "rework",
+              "pending"
             ],
             "type": "string"
           },
@@ -4177,6 +4224,10 @@
         "properties": {
           "asset": {
             "$ref": "#/components/schemas/AssetDetail"
+          },
+          "requirement_code": {
+            "description": "勾选顺手建草稿时新建的需求编号 R-x",
+            "type": "string"
           },
           "review": {
             "$ref": "#/components/schemas/AssetReview"

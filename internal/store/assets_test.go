@@ -106,10 +106,8 @@ func TestAssetMoves(t *testing.T) {
 	if a.Status != AssetWIP {
 		t.Fatalf("指定制作中：%s", a.Status)
 	}
-	if err := s.SetAssetStatus(ctx, a.ID, "", AssetApproved); !errors.Is(err, ErrAssetMove) {
-		t.Fatalf("制作中不能直接通过：%v", err)
-	}
-	for _, step := range [][2]string{{AssetWIP, AssetPending}, {AssetPending, AssetApproved}, {AssetApproved, AssetRework}} {
+	// R-700：制作中可直接通过、返工或标为待审
+	for _, step := range [][2]string{{AssetWIP, AssetApproved}, {AssetApproved, AssetPending}, {AssetPending, AssetWIP}, {AssetWIP, AssetRework}, {AssetRework, AssetPending}, {AssetPending, AssetApproved}, {AssetApproved, AssetRework}} {
 		if err := s.SetAssetStatus(ctx, a.ID, step[0], step[1]); err != nil {
 			t.Fatalf("%v：%v", step, err)
 		}
@@ -119,6 +117,65 @@ func TestAssetMoves(t *testing.T) {
 	}
 	if _, err := s.GetAsset(ctx, "A-99"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("不存在的编号")
+	}
+}
+
+// R-700：同一份文件（digest 不变）重推时，wip → pending 必须更新状态并刷新提交者；
+// 同状态带新提交者也刷新提交者；已通过 / 返工中的素材内容没变时保持原状态。
+func TestPushAssetsUnchangedStatusAndSubmitter(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	f, _ := s.CreateFile(ctx, "a.png", "image/png", "sha-same", 10, "device:x")
+	item := protocol.AssetItem{Key: "a", Kind: protocol.AssetImage, File: &protocol.AssetFile{ID: f.ID, Name: "a.png"}}
+
+	// 1. 先以 wip 推送（会话 old）
+	r, err := s.PushAssets(ctx, NewAssetPush{
+		PushID: "u1", ProjectID: "p1", Batch: "B1", Status: AssetWIP,
+		Submitter: AssetSubmitter{Kind: SubmitterSession, Ref: "claude:old", Name: "旧会话"},
+		Items:     []protocol.AssetItem{item},
+	})
+	if err != nil || len(r.Items) != 1 || r.Items[0].Version != 1 {
+		t.Fatalf("首推 wip：%v %+v", err, r)
+	}
+	// 2. 同一份文件以默认 pending 重推（会话 new）：状态必须更新为 pending，提交者刷新，版本号不变
+	r2, err := s.PushAssets(ctx, NewAssetPush{
+		PushID: "u2", ProjectID: "p1", Batch: "B1", Status: "",
+		Submitter: AssetSubmitter{Kind: SubmitterSession, Ref: "claude:new", Name: "新会话"},
+		Items:     []protocol.AssetItem{item},
+	})
+	if err != nil || r2.Items[0].Version != 1 {
+		t.Fatalf("重推 pending：%v %+v", err, r2)
+	}
+	a, _ := s.GetAsset(ctx, r.Items[0].Code)
+	if a.Status != AssetPending || a.Version != 1 || a.Submitter.Ref != "claude:new" || a.Submitter.Name != "新会话" {
+		t.Fatalf("wip 重推为 pending 应更新状态并刷新提交者：status=%s v=%d sub=%+v", a.Status, a.Version, a.Submitter)
+	}
+	// 3. 状态相同（仍是 pending），换一个新会话重推：提交者也同步刷新
+	if _, err := s.PushAssets(ctx, NewAssetPush{
+		PushID: "u3", ProjectID: "p1", Batch: "B1", Status: AssetPending,
+		Submitter: AssetSubmitter{Kind: SubmitterSession, Ref: "claude:newer", Name: "最新会话"},
+		Items:     []protocol.AssetItem{item},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ = s.GetAsset(ctx, r.Items[0].Code)
+	if a.Status != AssetPending || a.Submitter.Ref != "claude:newer" || a.Submitter.Name != "最新会话" {
+		t.Fatalf("同状态带新提交者应刷新提交者：%+v", a.Submitter)
+	}
+	// 4. 已通过的素材重推相同内容：保持 approved，不退回 pending
+	if err := s.SetAssetStatus(ctx, a.ID, AssetPending, AssetApproved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PushAssets(ctx, NewAssetPush{
+		PushID: "u4", ProjectID: "p1", Batch: "B1", Status: AssetPending,
+		Submitter: AssetSubmitter{Kind: SubmitterSession, Ref: "claude:newer", Name: "最新会话"},
+		Items:     []protocol.AssetItem{item},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ = s.GetAsset(ctx, r.Items[0].Code)
+	if a.Status != AssetApproved {
+		t.Fatalf("已通过的素材内容未变不应退回待审：%s", a.Status)
 	}
 }
 

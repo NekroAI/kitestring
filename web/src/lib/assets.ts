@@ -1,4 +1,5 @@
 import type { ComposeItem } from './compose.ts'
+import { isSessionEnded, type SessionStateInput } from './sessionState.ts'
 // 资源库（R-351 第 3 步）的纯函数：筛选、分面、图片墙分组（同一用途的候选成组）、封面图、版本对比、审片队列。
 // 界面在 app/assets.tsx；这里不碰 React，便于单测。
 
@@ -701,31 +702,62 @@ export function reviewQueue(tiles: WallTile[]): string[] {
 // reviewKey：素材审核在撤销期调度器（app/verdict.tsx 的 schedule）里的键。
 export const reviewKey = (code: string) => `asset:${code}`
 
-// pendingStatus：撤销期里结果立刻到位（docs/principles.md 第 8 条）——通过 / 返工还没生效时，图片墙和抽屉先按审核后的状态显示。
-export function pendingStatus(status: AssetStatus, act?: string): AssetStatus {
+// pendingStatus：撤销期里结果立刻到位（docs/principles.md 第 8 条）——通过 / 返工 / 标为待审还没生效时，图片墙和抽屉先按目标状态显示。
+export function pendingStatus(status: AssetStatus, act?: string, to?: string): AssetStatus {
+  if (to === 'wip' || to === 'pending' || to === 'approved' || to === 'rework') return to
   if (act === 'pass') return 'approved'
   if (act === 'back') return 'rework'
   return status
 }
 
-// canReview：这个状态能不能下这个结论（与 Hub 的 AssetCanMove 一致：制作中不能审；已通过只能改判返工，已返工只能改判通过）。
-export function canReview(status: AssetStatus, verdict: 'approved' | 'rework'): boolean {
-  if (status === 'pending') return true
-  if (status === 'approved') return verdict === 'rework'
-  if (status === 'rework') return verdict === 'approved'
+// canReview：这个状态能不能下这个结论（与 Hub 的 AssetCanMove 一致：制作中可直接通过、返工或标为待审；已通过可改判返工或待审，已返工可改判通过或待审）。
+export function canReview(status: AssetStatus, verdict: 'approved' | 'rework' | 'pending'): boolean {
+  if (status === verdict) return false
+  if (status === 'wip') return verdict === 'pending' || verdict === 'approved' || verdict === 'rework'
+  if (status === 'pending') return verdict === 'approved' || verdict === 'rework'
+  if (status === 'approved') return verdict === 'rework' || verdict === 'pending'
+  if (status === 'rework') return verdict === 'approved' || verdict === 'pending'
   return false
 }
 
-export type Recipient = { kind: 'submitter'; name: string } | { kind: 'pm' } | { kind: 'unknown' }
+export type AssetSessionLite = SessionStateInput & {
+  key: string
+  title?: string
+  role?: string
+  project_id?: string | null
+  ended_at?: string | null
+  offline_at?: string | null
+  stopped_at?: string | null
+}
 
-// recipientOf：意见会送到哪里（审核前在判断栏旁提示；实际收件人以 Hub 为准）。提交者是会话且还没结束 → 送它；
-// 已结束 → 送同项目主调度；会话不在列表里（已清理）或提交者不是会话 → 不确定，只写「会话」。
-export function recipientOf(sub: { kind: string; ref?: string; name?: string } | undefined, sessions: { key: string; state: string; title?: string }[]): Recipient {
-  if (sub?.kind !== 'session' || !sub.ref) return { kind: 'unknown' }
-  const x = sessions.find((s) => s.key === sub.ref)
-  if (!x) return { kind: 'unknown' }
-  if (x.state === 'ended') return { kind: 'pm' }
-  return { kind: 'submitter', name: x.title || sub.name || '' }
+// isAssetSessionLive：素材审核可送达的在线活跃会话（排除已结束、失联、已归档、空等下线、已停止、已交班）。
+export function isAssetSessionLive(s: AssetSessionLite): boolean {
+  if (s.state === 'ended' || s.state === 'lost') return false
+  if (s.ended_at || s.offline_at || s.stopped_at) return false
+  return !isSessionEnded(s)
+}
+
+export type Recipient =
+  | { kind: 'submitter'; key: string; name: string }
+  | { kind: 'pm'; key: string; name: string }
+  | { kind: 'none' }
+
+// recipientOf：默认意见送达对象预测（与 Hub 的 assetReviewTarget 口径一致，R-700）：
+// 仅当原提交者是同项目且在线活跃会话时默认送给它；否则自动回退到同项目在线活跃主调度；都没有时为 none。
+export function recipientOf(
+  sub: { kind: string; ref?: string; name?: string } | undefined,
+  sessions: AssetSessionLite[],
+  projectId?: string | null,
+): Recipient {
+  if (sub?.kind === 'session' && sub.ref) {
+    const x = sessions.find((s) => s.key === sub.ref)
+    if (x && isAssetSessionLive(x) && (!projectId || (x.project_id ?? '') === projectId)) {
+      return { kind: 'submitter', key: x.key, name: x.title || sub.name || '' }
+    }
+  }
+  const pm = sessions.find((s) => s.role === 'pm' && isAssetSessionLive(s) && (!projectId || (s.project_id ?? '') === projectId))
+  if (pm) return { kind: 'pm', key: pm.key, name: pm.title || '' }
+  return { kind: 'none' }
 }
 
 // stepQueue：审片模式里 ← / → 在队列里前后切换（不跳过已审的，回头还能看）；到头返回 null。

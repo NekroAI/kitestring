@@ -25,7 +25,9 @@ func QuietKind(kind string) bool { return kind == KindTell || kind == KindAssetR
 // 审核意见的收件人是谁（asset_reviews.sent_as）。
 const (
 	SentToSubmitter = "submitter" // 提交素材的会话
-	SentToPM        = "pm"        // 提交的会话已结束，转给同项目主调度
+	SentToPM        = "pm"        // 提交的会话已结束或不在线，转给同项目主调度
+	SentToManual    = "manual"    // 用户手动指定的会话（R-700）
+	SentToNone      = "none"      // 仅记录意见，不送达会话（R-700）
 )
 
 // AssetAuthor 是审核意见的作者，与提交者同一种表示（user 你 / session 会话 / guest 分享页访客）。
@@ -39,14 +41,14 @@ type AssetReview struct {
 	ID       string      `json:"id"`
 	AssetID  string      `json:"asset_id"`
 	Version  int         `json:"version" doc:"审核时的最新版本；访客的意见是访客看的那一版"`
-	Verdict  string      `json:"verdict" enum:"approved,rework,note" doc:"approved 通过 / rework 返工 / note 只送意见（访客的意见，不改状态）"`
+	Verdict  string      `json:"verdict" enum:"approved,rework,pending,note" doc:"approved 通过 / rework 返工 / pending 标为待审 / note 只送意见（访客的意见，不改状态）"`
 	Comment  string      `json:"comment"`
 	Files    []FileRef   `json:"files"`
 	Author   AssetAuthor `json:"author" doc:"写意见的人：user 你 / session 会话 / guest 分享页访客（由你放入，R-365）"`
 	Via      string      `json:"via,omitempty" doc:"访客的意见：经由的分享名称"`
 	Addend   string      `json:"addend,omitempty" doc:"访客的意见：你放入时写的附言"`
-	SentTo   string      `json:"sent_to,omitempty" doc:"意见送给的会话键；空 = 没有可送达的会话"`
-	SentAs   string      `json:"sent_as,omitempty" enum:"submitter,pm," doc:"submitter 提交素材的会话 / pm 提交的会话已结束，转给同项目主调度"`
+	SentTo   string      `json:"sent_to,omitempty" doc:"意见送给的会话键；空 = 没有送达任何会话"`
+	SentAs   string      `json:"sent_as,omitempty" enum:"submitter,pm,manual,none," doc:"submitter 提交素材的会话 / pm 转给同项目主调度 / manual 用户手动指定 / none 仅记录意见不送达"`
 	SentName string      `json:"sent_name,omitempty" doc:"收件会话当时的标题"`
 	Frame    *AssetFrame `json:"frame,omitempty" doc:"意见挂在模型动作的哪一帧（R-392）；没挂时为空"`
 	// 送达情况取自那条送达记录
@@ -137,11 +139,11 @@ var ErrAssetStale = errors.New("素材已变化")
 func (s *Store) ReviewAsset(ctx context.Context, n NewAssetReview) (AssetReview, Asset, error) {
 	var r AssetReview
 	guest := n.Author.Kind == SubmitterGuest
-	if n.Verdict != AssetApproved && n.Verdict != AssetRework && !(guest && n.Verdict == AssetNote) {
-		return r, Asset{}, fmt.Errorf("审核结论只能是 approved（通过）或 rework（返工）：%s", n.Verdict)
+	if n.Verdict != AssetApproved && n.Verdict != AssetRework && n.Verdict != AssetPending && !(guest && n.Verdict == AssetNote) {
+		return r, Asset{}, fmt.Errorf("审核结论只能是 approved（通过）、rework（返工）或 pending（待审）：%s", n.Verdict)
 	}
-	if guest && n.Verdict == AssetApproved {
-		return r, Asset{}, errors.New("访客的意见不能作为通过")
+	if guest && (n.Verdict == AssetApproved || n.Verdict == AssetPending) {
+		return r, Asset{}, errors.New("访客的意见不能作为通过或待审")
 	}
 	n.Comment = strings.TrimSpace(n.Comment)
 	if n.Verdict == AssetRework && n.Comment == "" && len(n.Files) == 0 {

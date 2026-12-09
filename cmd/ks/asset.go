@@ -99,7 +99,7 @@ func runAsset(args []string) error {
 		return err
 	}
 	allowed := map[string][]string{
-		"push":      {"previews", "batch", "category", "id", "status", "req", "project", "branch", "commit", "json", "dry-run", "skip-invalid", "categories", "baseline", "docs"},
+		"push":      {"previews", "batch", "category", "id", "status", "req", "project", "branch", "commit", "json", "dry-run", "skip-invalid", "categories", "baseline", "docs", "session"},
 		"review":    {"id", "batch", "category", "status", "kind", "approve", "rework", "comment", "dry-run", "undo", "json"},
 		"list":      {"id", "q", "sort", "batch", "category", "status", "project", "json", "limit", "offset", "all", "full"},
 		"summary":   {"project", "json"},

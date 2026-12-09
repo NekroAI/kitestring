@@ -140,7 +140,7 @@ func PlanAssetBatch(xs []AssetBrief, verdict string) (ok []AssetBrief, skip []As
 // NewAssetBatch 是一次批量审核的参数。
 type NewAssetBatch struct {
 	Assets  []AssetBrief // 预检时看到的素材（版本、状态）；提交时仍要一致，变了的跳过
-	Verdict string       // approved / rework
+	Verdict string       // approved / rework / pending
 	Comment string
 	Files   []FileRef
 	Author  AssetAuthor
@@ -157,8 +157,8 @@ type AssetBatchDone struct {
 // ReviewAssetBatch 在一个事务里批量通过 / 返工：返工必须写意见或附图；预检后状态或版本变了的跳过。
 func (s *Store) ReviewAssetBatch(ctx context.Context, n NewAssetBatch) (AssetBatchDone, error) {
 	var out AssetBatchDone
-	if n.Verdict != AssetApproved && n.Verdict != AssetRework {
-		return out, fmt.Errorf("审核结论只能是 approved（通过）或 rework（返工）：%s", n.Verdict)
+	if n.Verdict != AssetApproved && n.Verdict != AssetRework && n.Verdict != AssetPending {
+		return out, fmt.Errorf("审核结论只能是 approved（通过）、rework（返工）或 pending（待审）：%s", n.Verdict)
 	}
 	n.Comment = strings.TrimSpace(n.Comment)
 	if n.Verdict == AssetRework && n.Comment == "" && len(n.Files) == 0 {
@@ -235,7 +235,7 @@ func (s *Store) LinkAssetReviews(ctx context.Context, ids []string, decisionID, 
 // AssetBatch 是一次批量审核。
 type AssetBatch struct {
 	ID        string      `json:"id"`
-	Verdict   string      `json:"verdict" enum:"approved,rework"`
+	Verdict   string      `json:"verdict" enum:"approved,rework,pending"`
 	Comment   string      `json:"comment"`
 	Count     int         `json:"count" doc:"这次改了几件"`
 	Author    AssetAuthor `json:"author"`

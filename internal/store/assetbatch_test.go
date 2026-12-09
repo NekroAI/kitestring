@@ -60,3 +60,41 @@ func TestAssetBatchUndo(t *testing.T) {
 		t.Fatalf("撤销后没有可撤销的：%v", err)
 	}
 }
+
+// R-700：批量审核支持 wip 素材直接通过、返工或标为待审，且撤销后正确还原回 wip。
+func TestAssetBatchWIPAndPending(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	f, _ := s.CreateFile(ctx, "w.png", "image/png", "w", 1, "device:x")
+	if _, err := s.PushAssets(ctx, NewAssetPush{ProjectID: "p", Batch: "W", Status: AssetWIP, Items: []protocol.AssetItem{
+		{Key: "w1", Kind: protocol.AssetImage, File: &protocol.AssetFile{ID: f.ID}},
+		{Key: "w2", Kind: protocol.AssetImage, File: &protocol.AssetFile{ID: f.ID}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	xs, err := s.AssetTargets(ctx, "p", nil, AssetFilter{Batch: "W"})
+	if err != nil || len(xs) != 2 {
+		t.Fatalf("targets：%v %v", xs, err)
+	}
+	for _, v := range []string{AssetPending, AssetApproved, AssetRework} {
+		ok, skip := PlanAssetBatch(xs, v)
+		if len(ok) != 2 || len(skip) != 0 {
+			t.Fatalf("wip 预检 %s 应全部可执行：ok=%d skip=%d", v, len(ok), len(skip))
+		}
+	}
+	user := AssetAuthor{Kind: SubmitterUser}
+	done, err := s.ReviewAssetBatch(ctx, NewAssetBatch{Assets: xs, Verdict: AssetPending, Author: user})
+	if err != nil || len(done.Reviews) != 2 {
+		t.Fatalf("批量标为待审：%v %+v", err, done)
+	}
+	if a, _ := s.GetAsset(ctx, xs[0].ID); a.Status != AssetPending {
+		t.Fatalf("应变为 pending：%s", a.Status)
+	}
+	u, err := s.UndoAssetBatch(ctx, done.BatchID)
+	if err != nil || len(u.Restored) != 2 {
+		t.Fatalf("撤销应还原：%v %+v", err, u)
+	}
+	if a, _ := s.GetAsset(ctx, xs[0].ID); a.Status != AssetWIP {
+		t.Fatalf("撤销后应还原回 wip：%s", a.Status)
+	}
+}

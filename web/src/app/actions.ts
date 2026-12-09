@@ -108,12 +108,41 @@ export function useActions() {
         ['requirements', 'decisions', 'sessions', 'morning'],
         fail.review(items),
       ),
-    // 资源库的审核（R-351）：version / from 是审核时看到的最新版本和状态，变了 Hub 返回 409
-    reviewAsset: (code: string, body: { verdict: 'approved' | 'rework'; comment?: string; files?: string[]; version?: number; from?: 'wip' | 'pending' | 'approved' | 'rework'; frame?: { anim: string; t: number; v: number } }) =>
-      send(() => unwrap(api.POST('/api/assets/{ref}/review', { params: { path: { ref: code } }, body })), ['assets', 'decisions', 'sessions'], fail.reviewAsset(body.verdict === 'approved' ? t.verdict.pass('asset') : t.verdict.back('asset'), code)),
-    // 批量审核（R-393）：dry_run 只预检个数和跳过的，不写入；意见按收件会话合并成一条送达
-    reviewAssetBatch: (body: { assets: string[]; verdict: 'approved' | 'rework'; comment?: string; dry_run?: boolean }) =>
-      send(() => unwrap(api.POST('/api/asset-batches', { body })), body.dry_run ? [] : ['assets', 'decisions', 'sessions'], fail.reviewAssetBatch(body.verdict === 'approved' ? t.verdict.pass('asset') : t.verdict.back('asset'), body.assets.length)),
+    // 资源库的审核（R-351 / R-700）：version / from 是审核时看到的最新版本和状态，变了 Hub 返回 409；支持标为待审、指定送达会话、仅记意见与顺手建需求草稿
+    reviewAsset: (
+      code: string,
+      body: {
+        verdict: 'approved' | 'rework' | 'pending'
+        comment?: string
+        files?: string[]
+        version?: number
+        from?: 'wip' | 'pending' | 'approved' | 'rework'
+        frame?: { anim: string; t: number; v: number }
+        target_session?: string
+        no_notify?: boolean
+        create_requirement?: boolean
+      },
+    ) =>
+      send(
+        () => unwrap(api.POST('/api/assets/{ref}/review', { params: { path: { ref: code } }, body })),
+        body.create_requirement ? ['assets', 'decisions', 'sessions', 'requirements'] : ['assets', 'decisions', 'sessions'],
+        fail.reviewAsset(body.verdict === 'approved' ? t.verdict.pass('asset') : body.verdict === 'rework' ? t.verdict.back('asset') : t.asset.review.markPending, code),
+      ),
+    // 批量审核（R-393 / R-700）：dry_run 只预检个数和跳过的，不写入；意见按收件会话合并成一条送达；支持标为待审、指定送达会话、仅记意见与顺手建需求草稿
+    reviewAssetBatch: (body: {
+      assets: string[]
+      verdict: 'approved' | 'rework' | 'pending'
+      comment?: string
+      dry_run?: boolean
+      target_session?: string
+      no_notify?: boolean
+      create_requirement?: boolean
+    }) =>
+      send(
+        () => unwrap(api.POST('/api/asset-batches', { body })),
+        body.dry_run ? [] : body.create_requirement ? ['assets', 'decisions', 'sessions', 'requirements'] : ['assets', 'decisions', 'sessions'],
+        fail.reviewAssetBatch(body.verdict === 'approved' ? t.verdict.pass('asset') : body.verdict === 'rework' ? t.verdict.back('asset') : t.asset.multi.markPending, body.assets.length),
+      ),
     undoAssetBatch: (batchId: string) =>
       run(() => unwrap(api.POST('/api/asset-batches/undo', { body: { batch_id: batchId } })), ['assets', 'decisions', 'sessions'], fail.undoAssetBatch),
     setAssetReviewer: (key: string, allow: boolean) =>

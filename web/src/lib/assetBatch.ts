@@ -6,7 +6,7 @@ import { canReview, type AssetStatus, type WallTile } from './assets.ts'
 // MAX_BATCH：一次最多审多少个（与 Hub 的 store.MaxAssetBatch 一致）。
 export const MAX_BATCH = 1000
 
-export type Verdict = 'approved' | 'rework'
+export type Verdict = 'approved' | 'rework' | 'pending'
 
 // tileCodes：图片墙上的素材编号，按墙上的顺序；候选组展开成组里的每一个。
 export function tileCodes(tiles: WallTile[]): string[] {

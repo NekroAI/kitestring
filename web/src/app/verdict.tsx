@@ -640,6 +640,7 @@ export type VerdictProps = {
   // stack：附言占满一行，按钮在下一行右侧（抽屉、面板底部）；默认同一行
   stack?: boolean
   extra?: ReactNode // stack 时按钮行左侧的内容（提示、交给审查员等）
+  extraButtons?: ReactNode // 按钮行右侧、否定按钮前的次要紧凑操作（如素材「标为待审」）
   hideNote?: boolean // 不要附言框（例如自由回答的决策，答复框在上面）
   // 附言框的草稿（R-202）：框内右上角的清空（R-317）；draftEmpty 只清这几项、其余保留（决策答复保留已选的选项）。
   // 「已恢复上次未发送的内容」由调用方用 DraftHint 放在按钮行左侧的说明位（extra）。
@@ -703,6 +704,7 @@ export function Verdict(p: VerdictProps) {
   )
   const buttons = (
     <div className="flex shrink-0 items-center gap-2">
+      {p.extraButtons}
       {mode === 'verdict' && p.onBack && (
         <Button size={size} className={btnCls} disabled={off} icon={<Undo2 className="size-4" />} onClick={back}>
           {p.backByAdvice && !hasNote ? t.verdict.backByAdvice : t.verdict.back(scene)}
@@ -726,7 +728,7 @@ export function Verdict(p: VerdictProps) {
       <div className={cx('relative space-y-2.5', p.className)}>
         {cover}
         {box}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <div className="min-w-0 flex-1">{p.extra}</div>
           {buttons}
         </div>

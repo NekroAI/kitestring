@@ -59,7 +59,7 @@ const tone: Record<AssetStatus, 'neutral' | 'wait' | 'run' | 'danger'> = { wip: 
 // AssetBadge：素材状态；传了 code 时撤销期里先按审核后的状态显示（结果立刻到位）。
 export function AssetBadge({ status, code, className }: { status: AssetStatus; code?: string; className?: string }) {
   const e = usePending(code ? reviewKey(code) : undefined)
-  const st = pendingStatus(status, e?.act)
+  const st = pendingStatus(status, e?.act, e?.to)
   return (
     <Badge tone={tone[st]} className={className}>
       {t.asset.status[st]}
@@ -442,7 +442,8 @@ function useReviewMode(all: AssetLite[], tiles: WallTile[], on: boolean, code: s
   }, [on, all.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const statusOf = (c: string) => {
     const a = all.find((x) => x.code === c)
-    return a ? pendingStatus(a.status, pend.get(reviewKey(c))?.act) : undefined
+    const e = pend.get(reviewKey(c))
+    return a ? pendingStatus(a.status, e?.act, e?.to) : undefined
   }
   const go = (c: string) => {
     setFinished(false)
@@ -782,7 +783,12 @@ export function AssetCard({ a, active, onOpen, variants = 0, onFamily, label }: 
 export function GroupCard({ tile, active, onOpen }: { tile: Extract<WallTile, { type: 'group' }>; active: boolean; onOpen: () => void }) {
   const shown = tile.assets.slice(0, 3)
   const pend = usePendingMap()
-  const st = groupStatus(tile.assets.map((a) => ({ status: pendingStatus(a.status, pend.get(reviewKey(a.code))?.act) })))
+  const st = groupStatus(
+    tile.assets.map((a) => {
+      const e = pend.get(reviewKey(a.code))
+      return { status: pendingStatus(a.status, e?.act, e?.to) }
+    }),
+  )
   const codes = tile.assets.map((a) => a.code)
   const tap = useTileClick(codes, onOpen)
   return (
@@ -966,7 +972,8 @@ function ReviewStage({ review, code, all }: { review: Review; code: string | nul
   const byCode = useMemo(() => new Map(all.map((x) => [x.code, x])), [all])
   const statusOf = (c: string) => {
     const x = byCode.get(c)
-    return x ? pendingStatus(x.status, pend.get(reviewKey(c))?.act) : undefined
+    const e = pend.get(reviewKey(c))
+    return x ? pendingStatus(x.status, e?.act, e?.to) : undefined
   }
   const prog = reviewProgress(review.queue, statusOf)
   const exit = useRef(review.exit)

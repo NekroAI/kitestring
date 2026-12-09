@@ -33,7 +33,7 @@ var AssetStatuses = []string{AssetWIP, AssetPending, AssetApproved, AssetRework}
 
 // assetMoves 是审核（第 4 步）能做的状态变化；推送不走这里：有新版本时一律回到待审（或推送时指定的制作中）。
 var assetMoves = map[string][]string{
-	AssetWIP:      {AssetPending},
+	AssetWIP:      {AssetPending, AssetApproved, AssetRework},
 	AssetPending:  {AssetApproved, AssetRework, AssetWIP},
 	AssetApproved: {AssetPending, AssetRework}, // 撤回、改判
 	AssetRework:   {AssetPending, AssetApproved},
@@ -290,9 +290,9 @@ func pushAsset(ctx context.Context, t *sql.Tx, n NewAssetPush, it protocol.Asset
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	digest := hex.EncodeToString(sum[:])
 
-	var id, latest, had string
+	var id, latest, had, curStatus, curSubKind, curSubRef, curSubName string
 	var seq, version int
-	err := t.QueryRowContext(ctx, `SELECT id, seq, version, latest_id, batches FROM assets WHERE project_id = ? AND batch = ? AND key = ?`, n.ProjectID, n.Batch, it.Key).Scan(&id, &seq, &version, &latest, &had)
+	err := t.QueryRowContext(ctx, `SELECT id, seq, version, latest_id, batches, status, submitter_kind, submitter_ref, submitter_name FROM assets WHERE project_id = ? AND batch = ? AND key = ?`, n.ProjectID, n.Batch, it.Key).Scan(&id, &seq, &version, &latest, &had, &curStatus, &curSubKind, &curSubRef, &curSubName)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		id = protocol.NewID()
@@ -321,9 +321,29 @@ func pushAsset(ctx context.Context, t *sql.Tx, n NewAssetPush, it protocol.Asset
 			merged = batchesJSON(cleanBatches(append(parseBatches(had), batches...)))
 		}
 		if old == digest {
-			// 内容没变不新增版本，但批次是元数据，照样并入（同一素材进了新批次）
+			// 内容没变不新增版本，但批次照常并入；若状态在 wip / pending 间有变化（例如制作中推为待审），
+			// 或本次推送带有明确新提交者，同步更新状态与提交者，避免老素材停在制作中或锁死在废弃会话（R-700）。
+			statusChanged := (curStatus == AssetWIP || curStatus == AssetPending) && curStatus != status
+			hasSub := n.Submitter.Kind != "" && (n.Submitter.Kind == SubmitterUser || n.Submitter.Ref != "" || n.Submitter.Name != "")
+			subChanged := hasSub && (curSubKind != n.Submitter.Kind || curSubRef != n.Submitter.Ref || curSubName != n.Submitter.Name)
+			var sets []string
+			var uargs []any
 			if merged != had {
-				if _, err := t.ExecContext(ctx, `UPDATE assets SET batches = ?, updated_at = ? WHERE id = ?`, merged, at, id); err != nil {
+				sets = append(sets, "batches = ?")
+				uargs = append(uargs, merged)
+			}
+			if statusChanged {
+				sets = append(sets, "status = ?", "status_at = ?")
+				uargs = append(uargs, status, at)
+			}
+			if subChanged {
+				sets = append(sets, "submitter_kind = ?", "submitter_ref = ?", "submitter_name = ?")
+				uargs = append(uargs, n.Submitter.Kind, n.Submitter.Ref, n.Submitter.Name)
+			}
+			if len(sets) > 0 {
+				sets = append(sets, "updated_at = ?")
+				uargs = append(uargs, at, id)
+				if _, err := t.ExecContext(ctx, `UPDATE assets SET `+strings.Join(sets, ", ")+` WHERE id = ?`, uargs...); err != nil {
 					return r, err
 				}
 			}

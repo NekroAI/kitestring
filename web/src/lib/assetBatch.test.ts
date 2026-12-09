@@ -51,10 +51,11 @@ test('换了筛选只留墙上还在的；没变化时原样返回', () => {
   assert.equal(pruneSel(same, ['A-1', 'A-2']), same)
 })
 
-test('能下结论的个数：已是这个状态的、制作中的不算', () => {
+test('能下结论的个数：已是这个状态的不算，制作中可直接通过 / 返工 / 标为待审（R-700）', () => {
   const list = [a('1', 'pending'), a('2', 'approved'), a('3', 'rework'), a('4', 'wip')]
-  assert.equal(movable(list, 'approved'), 2)
-  assert.equal(movable(list, 'rework'), 2)
+  assert.equal(movable(list, 'approved'), 3)
+  assert.equal(movable(list, 'rework'), 3)
+  assert.equal(movable(list, 'pending'), 3)
 })
 
 test('跳过原因按个数汇总', () => {

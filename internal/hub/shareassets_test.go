@@ -51,6 +51,9 @@ func (e *shareEnv) pushFixture() assetFixture {
 	if _, err := e.st.DB().Exec(`INSERT OR IGNORE INTO projects(id, name, created_at) VALUES('p1', 'rollcall', ?)`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		e.t.Fatal(err)
 	}
+	if _, err := e.st.DB().Exec(`UPDATE sessions SET project_id = 'p1' WHERE key = ?`, e.dev1); err != nil {
+		e.t.Fatal(err)
+	}
 	x.glb1 = e.assetFile("wheel.glb", glbMime, append(append([]byte{}, glbHead...), 'a'))
 	x.prev1 = e.assetFile("wheel.png", "image/png", append(append([]byte{}, pngHead...), 'a'))
 	x.png = e.assetFile("crate.png", "image/png", append(append([]byte{}, pngHead...), 'b'))

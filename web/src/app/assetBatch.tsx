@@ -4,11 +4,12 @@ import { toast } from 'sonner'
 import { useAssetReviewers, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { MAX_BATCH, movable, pruneSel, rangeSel, sharedCommit, skipGroups, toggleCodes, type Verdict } from '../lib/assetBatch'
-import { reviewKey, type AssetLite } from '../lib/assets'
+import { reviewKey, recipientOf, type AssetLite } from '../lib/assets'
 import { cx, useMedia } from '../lib/util'
 import { Button, Textarea, Tip } from '../ui/base'
 import { Menu, Modal, useConfirm } from '../ui/overlay'
 import { useActions } from './actions'
+import { resolveReviewTarget, ReviewTargetPicker, type TargetSelection } from './assetReview'
 import { DraftHint, useDraft } from './draft'
 import { useOpenAsk } from './nav'
 import { sessionTitle } from './SessionCard'
@@ -110,17 +111,20 @@ export function useTileClick(codes: string[], open: () => void) {
 
 // ---------- 底部操作条 ----------
 
-// BatchBar：多选时贴在图片墙底部（手机在底部导航上方）：已选几个、全选当前筛选结果、清空、返工…、通过…
+// BatchBar：多选时贴在图片墙底部（手机在底部导航上方）：已选几个、全选当前筛选结果、清空、标为待审（含制作中时）、返工、通过
 export function BatchBar({ sel, list, total, onAll, onClear, onExit }: { sel: ReadonlySet<string>; list: AssetLite[]; total: number; onAll: () => void; onClear: () => void; onExit: () => void }) {
   const M = t.asset.multi
   const [ask, setAsk] = useState<Verdict | null>(null)
   const picked = useMemo(() => list.filter((a) => sel.has(a.code)), [list, sel])
   const over = picked.length > MAX_BATCH
+  const hasWip = picked.some((a) => a.status === 'wip')
   const btn = (v: Verdict) => {
     const n = movable(picked, v)
+    const label = v === 'approved' ? M.pass : v === 'rework' ? M.back : M.markPending
+    const variant = v === 'approved' ? 'primary' : v === 'rework' ? 'secondary' : 'ghost'
     const b = (
-      <Button size="sm" variant={v === 'approved' ? 'primary' : 'secondary'} disabled={over || !n} onClick={() => setAsk(v)} data-batch={v}>
-        {v === 'approved' ? M.pass : M.back}
+      <Button size="sm" variant={variant} disabled={over || !n} onClick={() => setAsk(v)} data-batch={v}>
+        {label}
         {n > 0 && <span className="tabular">{n}</span>}
       </Button>
     )
@@ -152,27 +156,56 @@ export function BatchBar({ sel, list, total, onAll, onClear, onExit }: { sel: Re
           </Button>
         )}
         <span className="flex-1" />
-        {/* 手机上两个按钮另起一行、各占一半 */}
-        <div className="flex gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:[&_button]:w-full">
+        {/* 手机上操作按钮另起一行、等宽排布 */}
+        <div className={cx('flex gap-2 max-sm:grid max-sm:w-full max-sm:[&_button]:w-full', hasWip ? 'max-sm:grid-cols-3' : 'max-sm:grid-cols-2')}>
+          {hasWip && btn('pending')}
           {btn('rework')}
           {btn('approved')}
         </div>
       </div>
-      {ask && <BatchConfirm verdict={ask} codes={picked.map((a) => a.code)} onClose={() => setAsk(null)} onDone={onExit} />}
+      {ask && <BatchConfirm verdict={ask} picked={picked} onClose={() => setAsk(null)} onDone={onExit} />}
     </div>
   )
 }
 
-type BatchOut = { count: number; assets: string[]; skipped: { code: string; why: string }[] | null; batch_id?: string }
+type BatchOut = { count: number; assets: string[]; skipped: { code: string; why: string }[] | null; batch_id?: string; requirement_code?: string }
 
-// BatchConfirm：先预检（Hub 按当前状态算会改几个、跳过哪些），确认框写清楚个数；返工在这里写共用的意见（存草稿）。
-function BatchConfirm({ verdict, codes, onClose, onDone }: { verdict: Verdict; codes: string[]; onClose: () => void; onDone: () => void }) {
+// BatchConfirm：先预检（Hub 按当前状态算会改几个、跳过哪些），确认框写清楚个数；返工在这里写共用的意见并选择送达对象（复用现有会话选择器）。
+function BatchConfirm({ verdict, picked, onClose, onDone }: { verdict: Verdict; picked: AssetLite[]; onClose: () => void; onDone: () => void }) {
   const M = t.asset.multi
+  const R = t.asset.review
   const { reviewAssetBatch } = useActions()
+  const sessions = useSessions().data?.sessions ?? []
+  const codes = useMemo(() => picked.map((a) => a.code), [picked])
   const [pre, setPre] = useState<BatchOut | null | undefined>(undefined)
+  const [target, setTarget] = useState<TargetSelection>({ mode: 'auto' })
+  const [createReq, setCreateReq] = useState(false)
   const dr = useDraft<{ text: string }>('asset-batch', { text: '' })
   const text = dr.value.text
   const back = verdict === 'rework'
+  const isPending = verdict === 'pending'
+
+  // 单项目批量时锁定该项目会话，跨项目时不限项目
+  const projectIds = useMemo(() => [...new Set(picked.map((a) => a.project_id).filter(Boolean))], [picked])
+  const projectId = projectIds.length === 1 ? projectIds[0] : null
+
+  const batchTargets = useMemo(() => {
+    const keys = new Set<string>()
+    for (const a of picked) {
+      const sub = (a as { submitter?: { kind: string; ref?: string; name?: string } }).submitter
+      const r = recipientOf(sub, sessions, a.project_id)
+      if (r.kind !== 'none') keys.add(r.key)
+    }
+    const onlyKey = keys.size === 1 ? [...keys][0] : ''
+    const single = onlyKey ? sessions.find((s) => s.key === onlyKey) : undefined
+    return { count: keys.size, single }
+  }, [picked, sessions])
+
+  const resolved = useMemo(
+    () => resolveReviewTarget({ projectId, sessions, value: target, batchTargets }),
+    [projectId, sessions, target, batchTargets],
+  )
+
   useEffect(() => {
     let live = true
     void reviewAssetBatch({ assets: codes, verdict, dry_run: true }).then((r) => live && setPre((r as BatchOut | undefined) ?? null))
@@ -187,6 +220,9 @@ function BatchConfirm({ verdict, codes, onClose, onDone }: { verdict: Verdict; c
   const go = () => {
     if (!pre || !n || (back && !text.trim())) return
     const comment = back ? text.trim() : undefined
+    const noNotify = !isPending && resolved.noDelivery
+    const targetSession = !isPending && !noNotify && target.mode === 'session' && resolved.activeKey ? resolved.activeKey : undefined
+    const withReq = back && resolved.noDelivery && createReq
     const commits = new Set<() => Promise<boolean>>()
     const shared = sharedCommit(
       pre.assets,
@@ -196,9 +232,17 @@ function BatchConfirm({ verdict, codes, onClose, onDone }: { verdict: Verdict; c
       },
       (assets) =>
         done(
-          reviewAssetBatch({ assets, verdict, comment }).then((r) => {
+          reviewAssetBatch({
+            assets,
+            verdict,
+            comment,
+            target_session: targetSession,
+            no_notify: noNotify || undefined,
+            create_requirement: withReq || undefined,
+          }).then((r) => {
             const out = r as BatchOut | undefined
             if (out?.batch_id) setLast({ id: out.batch_id, verdict, n: out.count })
+            if (out?.requirement_code) toast.success(R.reqCreated(out.requirement_code))
             const changed = out ? assets.length - out.count : 0
             if (changed > 0) toast(M.changed(changed))
             return out
@@ -210,7 +254,15 @@ function BatchConfirm({ verdict, codes, onClose, onDone }: { verdict: Verdict; c
       pre.assets.map((code) => {
         const commit = () => shared(code)
         commits.add(commit)
-        return { key: reviewKey(code), act: back ? ('back' as const) : ('pass' as const), scene: 'asset' as const, subject: code, to: verdict, commit }
+        return {
+          key: reviewKey(code),
+          act: back ? ('back' as const) : isPending ? ('move' as const) : ('pass' as const),
+          label: isPending ? M.markPending : undefined,
+          scene: 'asset' as const,
+          subject: code,
+          to: verdict,
+          commit,
+        }
       }),
     )
     onClose()
@@ -218,17 +270,19 @@ function BatchConfirm({ verdict, codes, onClose, onDone }: { verdict: Verdict; c
   }
   const skipped = pre?.skipped ?? []
   const skips = skipGroups(skipped)
+  const title = pre ? (back ? M.askBack(n) : isPending ? M.askPending(n) : M.askPass(n)) : M.checking
+  const actionLabel = isPending ? M.markPending : t.verdict[back ? 'back' : 'pass']('asset')
   return (
     <Modal
       open
       onClose={onClose}
       wide={back}
-      title={pre ? (back ? M.askBack(n) : M.askPass(n)) : M.checking}
+      title={title}
       footer={
         <>
           <Button onClick={onClose}>{t.common.cancel}</Button>
           <Button variant={back ? 'danger' : 'primary'} disabled={!pre || !n || (back && !text.trim())} onClick={go} autoFocus={!back} data-batch-go="">
-            {t.verdict[back ? 'back' : 'pass']('asset')}
+            {actionLabel}
           </Button>
         </>
       }
@@ -242,11 +296,26 @@ function BatchConfirm({ verdict, codes, onClose, onDone }: { verdict: Verdict; c
               {skips.map((s) => M.skipItem(s.why, s.n)).join(t.asset.listSep)}
             </p>
           )}
-          {n > 0 && <p>{back ? `${M.effect}${M.merge}` : M.effect}</p>}
+          {n > 0 && <p>{back && !resolved.noDelivery ? `${M.effect}${M.merge}` : M.effect}</p>}
           {back && n > 0 && (
-            <div>
+            <div className="space-y-2">
               <Textarea value={text} onChange={(e) => dr.set({ text: e.target.value })} placeholder={M.note} minRows={3} autoFocus />
-              <DraftHint h={dr} className="mt-1" />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <ReviewTargetPicker projectId={projectId} sessions={sessions} value={target} onChange={setTarget} batchTargets={batchTargets} />
+                  {resolved.noDelivery && (
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-xs text-fg-2 select-none transition hover:bg-hover hover:text-fg"
+                      title={M.batchCreateReqTip}
+                      data-batch-create-req=""
+                    >
+                      <input type="checkbox" checked={createReq} onChange={(e) => setCreateReq(e.target.checked)} className="size-3.5 cursor-pointer rounded accent-accent" />
+                      <span className="whitespace-nowrap">{R.createReq}</span>
+                    </label>
+                  )}
+                </div>
+                <DraftHint h={dr} />
+              </div>
             </div>
           )}
         </div>
@@ -284,7 +353,7 @@ export function UndoLastBatch() {
     if (r) toast(M.undone(r.restored?.length ?? 0, r.kept?.length ?? 0))
   }
   return (
-    <Tip content={M.undoTip(t.verdict[l.verdict === 'approved' ? 'pass' : 'back']('asset'), l.n)}>
+    <Tip content={M.undoTip(l.verdict === 'pending' ? M.markPending : t.verdict[l.verdict === 'approved' ? 'pass' : 'back']('asset'), l.n)}>
       <Button size="sm" variant="ghost" className="text-fg-2" icon={<Undo2 className="size-4" />} onClick={run} data-batch-undo="">
         {M.undo}
       </Button>
