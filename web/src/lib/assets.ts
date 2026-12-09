@@ -760,6 +760,37 @@ export function recipientOf(
   return { kind: 'none' }
 }
 
+export type TargetSelection = { mode: 'auto' } | { mode: 'session'; key: string } | { mode: 'none' }
+
+// reviewDeliveryOpts：拼装审核请求里的送达与联动字段（R-702）：
+// 仅在用户显式选择「仅记意见」（mode='none'）时传 no_notify: true；
+// 项目自然无在线会话（mode='auto' 且 noDelivery）时不传 no_notify，由后端留空 sent_as 以如实记录无可送达会话。
+export function reviewDeliveryOpts({
+  verdict,
+  target,
+  resolved,
+  createReq,
+}: {
+  verdict: 'approved' | 'rework' | 'pending'
+  target: TargetSelection
+  resolved: { noDelivery: boolean; activeKey: string }
+  createReq: boolean
+}): {
+  target_session?: string
+  no_notify?: true
+  create_requirement?: true
+} {
+  if (verdict === 'pending') return {}
+  const noNotify = target.mode === 'none'
+  const targetSession = !noNotify && target.mode === 'session' && resolved.activeKey ? resolved.activeKey : undefined
+  const withReq = verdict === 'rework' && resolved.noDelivery && createReq
+  return {
+    target_session: targetSession,
+    no_notify: noNotify || undefined,
+    create_requirement: withReq || undefined,
+  }
+}
+
 // stepQueue：审片模式里 ← / → 在队列里前后切换（不跳过已审的，回头还能看）；到头返回 null。
 export function stepQueue(queue: string[], cur: string, d: 1 | -1): string | null {
   const i = queue.indexOf(cur)

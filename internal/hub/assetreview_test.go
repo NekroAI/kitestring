@@ -122,13 +122,37 @@ func TestAssetSingleReviewR700(t *testing.T) {
 		t.Fatalf("dev2 应收到返工意见：%+v", msgs)
 	}
 
-	// 4. 指定已失联会话应返回 400
+	// 4. 指定已失联会话应返回 400（文案使用「已结束或失联」，不用「不在线」）
 	if _, err := e.st.DB().Exec(`UPDATE sessions SET state = ? WHERE key = ?`, store.StateLost, e.dev3); err != nil {
 		t.Fatal(err)
 	}
-	e.do(e.owner, "POST", "/api/assets/"+c1+"/review", map[string]any{
+	_, rawLost := e.do(e.owner, "POST", "/api/assets/"+c1+"/review", map[string]any{
 		"verdict": "rework", "comment": "测试失效目标", "target_session": e.dev3,
 	}, nil, 400)
+	if !strings.Contains(string(rawLost), "已结束或失联") || strings.Contains(string(rawLost), "不在线") {
+		t.Fatalf("失联目标错误文案不符合规范：%s", rawLost)
+	}
+
+	// 4b. 指定跨项目活跃会话应返回 400 并拒绝修改素材状态（R-702）
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := e.st.DB().Exec(`INSERT OR IGNORE INTO projects(id, name, created_at) VALUES('p2', 'other-proj', ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.DB().Exec(`UPDATE sessions SET state = 'idle', project_id = 'p2' WHERE key = ?`, e.dev3); err != nil {
+		t.Fatal(err)
+	}
+	_, rawCross := e.do(e.owner, "POST", "/api/assets/"+c1+"/review", map[string]any{
+		"verdict": "approved", "target_session": e.dev3,
+	}, nil, 400)
+	if !strings.Contains(string(rawCross), "不属于素材所在项目") {
+		t.Fatalf("跨项目目标应返回明确错误：%s", rawCross)
+	}
+	if got, _ := e.st.GetAsset(e.ctx, c1); got.Status != store.AssetPending {
+		t.Fatalf("跨项目 target_session 被拒后素材状态不应改变：%s", got.Status)
+	}
+	if len(e.reviewMsgs(e.dev3)) != 0 {
+		t.Fatalf("跨项目 target_session 被拒后不应送达消息：%d", len(e.reviewMsgs(e.dev3)))
+	}
 
 	// 5. no_notify + create_requirement：不送达会话，记录 sent_as=none，顺手建需求草稿 R-x
 	beforeDev1 := len(e.reviewMsgs(e.dev1))
@@ -196,16 +220,44 @@ func TestAssetBatchR700(t *testing.T) {
 	if outPM.Count != 2 || outPM.Messages != 1 {
 		t.Fatalf("回退主调度应合并送出 1 条：%+v", outPM)
 	}
-	if msgs := e.reviewMsgs(e.pm); len(msgs) != 1 || !strings.Contains(msgs[0].Answer, "统一提亮") {
-		t.Fatalf("主调度应收到合并返工消息：%+v", msgs)
+	if msgs := e.reviewMsgs(e.pm); len(msgs) != 1 || !strings.Contains(msgs[0].Answer, "统一提亮") || !strings.Contains(msgs[0].Answer, "已结束或失联") || strings.Contains(msgs[0].Answer, "不在线") {
+		t.Fatalf("主调度应收到合并返工消息且使用标准状态表述：%+v", msgs)
+	}
+
+	// 2b. 单项目批量审核指定跨项目活跃 target_session 应返回 400 并拒绝修改（R-702）
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := e.st.DB().Exec(`INSERT OR IGNORE INTO projects(id, name, created_at) VALUES('p2', 'other-proj', ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.DB().Exec(`UPDATE sessions SET state = 'idle', project_id = 'p2' WHERE key = ?`, e.dev3); err != nil {
+		t.Fatal(err)
+	}
+	_, rawBatchCross := e.do(e.owner, "POST", "/api/asset-batches", map[string]any{
+		"assets": codes, "verdict": "approved", "target_session": e.dev3,
+	}, nil, 400)
+	if !strings.Contains(string(rawBatchCross), "不属于素材所在项目") {
+		t.Fatalf("单项目批量跨项目 target_session 应返回明确错误：%s", rawBatchCross)
+	}
+	if got, _ := e.st.GetAsset(e.ctx, codes[0]); got.Status != store.AssetRework {
+		t.Fatalf("批量跨项目 target_session 被拒后状态不应改变：%s", got.Status)
+	}
+	if len(e.reviewMsgs(e.dev3)) != 0 {
+		t.Fatalf("批量跨项目 target_session 被拒后不应送达消息：%d", len(e.reviewMsgs(e.dev3)))
+	}
+
+	// 2c. 单项目批量审核指定同项目活跃 target_session（dev2）正常合并送达
+	var outManual AssetBatchOut
+	e.do(e.owner, "POST", "/api/asset-batches", map[string]any{
+		"assets": codes, "verdict": "approved", "target_session": e.dev2,
+	}, &outManual, 200)
+	if outManual.Count != 2 || outManual.Messages != 1 {
+		t.Fatalf("同项目批量指定目标应合并送出 1 条：%+v", outManual)
+	}
+	if msgs := e.reviewMsgs(e.dev2); len(msgs) != 1 {
+		t.Fatalf("dev2 应收到 1 条合并消息：%+v", msgs)
 	}
 
 	// 3. 批量返工（从 approved 改判）指定 no_notify + create_requirement
-	var outApprove AssetBatchOut
-	e.do(e.owner, "POST", "/api/asset-batches", map[string]any{"assets": codes, "verdict": "approved", "no_notify": true}, &outApprove, 200)
-	if outApprove.Count != 2 || outApprove.Messages != 0 {
-		t.Fatalf("no_notify 批量通过应发 0 条：%+v", outApprove)
-	}
 	var outDraft AssetBatchOut
 	e.do(e.owner, "POST", "/api/asset-batches", map[string]any{
 		"assets": codes, "verdict": "rework", "comment": "批量离线返工意见", "no_notify": true, "create_requirement": true,
@@ -214,7 +266,13 @@ func TestAssetBatchR700(t *testing.T) {
 		t.Fatalf("批量 no_notify + 建草稿：%+v", outDraft)
 	}
 	req, err := e.st.GetRequirement(e.ctx, outDraft.RequirementCode)
-	if err != nil || req.Status != store.ReqDraft || !strings.Contains(req.Detail, codes[0]) || !strings.Contains(req.Detail, codes[1]) || !strings.Contains(req.Detail, "批量离线返工意见") {
+	if err != nil || req.Status != store.ReqDraft || !strings.Contains(req.Title, "等 2 个") || strings.Contains(req.Title, "件") || !strings.Contains(req.Detail, codes[0]) || !strings.Contains(req.Detail, codes[1]) || !strings.Contains(req.Detail, "批量离线返工意见") {
 		t.Fatalf("批量新建需求草稿不对：%+v %v", req, err)
+	}
+	// 验证 no_notify 批量通过不发消息
+	var outApprove AssetBatchOut
+	e.do(e.owner, "POST", "/api/asset-batches", map[string]any{"assets": codes, "verdict": "approved", "no_notify": true}, &outApprove, 200)
+	if outApprove.Count != 2 || outApprove.Messages != 0 {
+		t.Fatalf("no_notify 批量通过应发 0 条：%+v", outApprove)
 	}
 }

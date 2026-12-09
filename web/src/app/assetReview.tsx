@@ -3,7 +3,7 @@ import { BellOff, ChevronDown, ChevronLeft, ChevronRight, Send } from 'lucide-re
 import type { Schemas, Session } from '../api/client'
 import { useSessions, type Asset } from '../api/queries'
 import { t } from '../i18n'
-import { canReview, isAssetSessionLive, recipientOf, reviewKey, type AssetStatus, type Recipient } from '../lib/assets'
+import { canReview, isAssetSessionLive, recipientOf, reviewDeliveryOpts, reviewKey, type AssetStatus, type Recipient, type TargetSelection } from '../lib/assets'
 import { cx, relTime, useNow } from '../lib/util'
 import { Thumbs, uploadFile, type FileRef } from '../ui/attach'
 import { Button } from '../ui/base'
@@ -29,7 +29,7 @@ import { done, PendingBar, schedule, usePending, Verdict } from './verdict'
 type Review = Schemas['AssetReview']
 type Author = { kind: string; ref?: string; name?: string }
 
-export type TargetSelection = { mode: 'auto' } | { mode: 'session'; key: string } | { mode: 'none' }
+export type { TargetSelection }
 
 export function resolveReviewTarget({
   projectId,
@@ -136,7 +136,7 @@ export function ReviewTargetPicker({
     icon: <BellOff className="size-4" />,
     label: R.noNotify,
     hint: R.noNotifyHint,
-    checked: resolved.noDelivery,
+    checked: value.mode === 'none',
     onSelect: () => onChange({ mode: 'none' }),
   })
 
@@ -214,9 +214,7 @@ export function ReviewBar({ a, shown, keys, barRef }: { a: Asset; shown: number;
   const run = (verdict: 'approved' | 'rework' | 'pending') => {
     if (pend || !canReview(status, verdict)) return
     const isPending = verdict === 'pending'
-    const noNotify = !isPending && resolved.noDelivery
-    const targetSession = !isPending && !noNotify && target.mode === 'session' && resolved.activeKey ? resolved.activeKey : undefined
-    const withReq = verdict === 'rework' && resolved.noDelivery && createReq
+    const delivery = reviewDeliveryOpts({ verdict, target, resolved, createReq })
     const body = {
       verdict,
       comment: isPending ? undefined : text.trim() || undefined,
@@ -224,9 +222,7 @@ export function ReviewBar({ a, shown, keys, barRef }: { a: Asset; shown: number;
       version: a.version,
       from: status,
       frame: isPending ? undefined : frame ?? undefined,
-      target_session: targetSession,
-      no_notify: noNotify || undefined,
-      create_requirement: withReq || undefined,
+      ...delivery,
     }
     schedule(k, {
       act: verdict === 'approved' ? 'pass' : verdict === 'rework' ? 'back' : 'move',

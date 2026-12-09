@@ -144,11 +144,14 @@ func (h *Hub) activeProjectPM(ctx context.Context, projectID string) (store.Sess
 	return store.Session{}, false
 }
 
-// resolveExplicitReviewTarget 校验用户手动指定的送达会话，要求存在且在线活跃。
-func (h *Hub) resolveExplicitReviewTarget(ctx context.Context, sessionKey string) (store.Session, error) {
+// resolveExplicitReviewTarget 校验用户手动指定的送达会话，要求存在、在线活跃，且属于素材所在项目（projectID 非空时）。
+func (h *Hub) resolveExplicitReviewTarget(ctx context.Context, sessionKey, projectID string) (store.Session, error) {
 	x, err := h.store.GetSession(ctx, sessionKey)
 	if err != nil || !assetSessionActive(x) {
-		return store.Session{}, huma.Error400BadRequest("所选会话已结束或不在线，重新选择送达对象后再提交")
+		return store.Session{}, huma.Error400BadRequest("所选会话已结束或失联，重新选择送达对象后再提交")
+	}
+	if projectID != "" && x.ProjectID != projectID {
+		return store.Session{}, huma.Error400BadRequest("所选会话不属于素材所在项目，重新选择送达对象后再提交")
 	}
 	return x, nil
 }
@@ -164,8 +167,11 @@ func (h *Hub) reviewAssetWith(ctx context.Context, n store.NewAssetReview, opts 
 	var explicit store.Session
 	if n.Verdict != store.AssetPending && !opts.NoNotify {
 		if target := strings.TrimSpace(opts.TargetSession); target != "" {
-			var err error
-			explicit, err = h.resolveExplicitReviewTarget(ctx, target)
+			cur, err := h.store.GetAsset(ctx, n.Asset)
+			if err != nil {
+				return store.AssetDetail{}, store.AssetReview{}, "", err
+			}
+			explicit, err = h.resolveExplicitReviewTarget(ctx, target, cur.ProjectID)
 			if err != nil {
 				return store.AssetDetail{}, store.AssetReview{}, "", err
 			}
@@ -243,7 +249,7 @@ func (h *Hub) createReworkRequirement(ctx context.Context, projectID string, ass
 	if len(assets) == 1 {
 		title = fmt.Sprintf("素材返工：%s %s", assets[0].Code, assets[0].Name())
 	} else {
-		title = fmt.Sprintf("素材返工：%s 等 %d 件", assets[0].Code, len(assets))
+		title = fmt.Sprintf("素材返工：%s 等 %d 个", assets[0].Code, len(assets))
 	}
 	var b strings.Builder
 	if len(assets) == 1 {
@@ -335,7 +341,7 @@ func assetReviewText(a store.Asset, r store.AssetReview, as string) string {
 		if a.Submitter.Name != "" {
 			who += "「" + a.Submitter.Name + "」"
 		}
-		b.WriteString("\n" + who + "已结束或不在线，审核意见转给主调度")
+		b.WriteString("\n" + who + "已结束或失联，审核意见转给主调度")
 		if r.Verdict == store.AssetRework {
 			b.WriteString("：请安排会话按意见修改后重新推送")
 		}

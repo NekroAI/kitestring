@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { useAssetReviewers, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { MAX_BATCH, movable, pruneSel, rangeSel, sharedCommit, skipGroups, toggleCodes, type Verdict } from '../lib/assetBatch'
-import { reviewKey, recipientOf, type AssetLite } from '../lib/assets'
+import { reviewDeliveryOpts, reviewKey, recipientOf, type AssetLite } from '../lib/assets'
 import { cx, useMedia } from '../lib/util'
 import { Button, Textarea, Tip } from '../ui/base'
 import { Menu, Modal, useConfirm } from '../ui/overlay'
@@ -220,9 +220,7 @@ function BatchConfirm({ verdict, picked, onClose, onDone }: { verdict: Verdict; 
   const go = () => {
     if (!pre || !n || (back && !text.trim())) return
     const comment = back ? text.trim() : undefined
-    const noNotify = !isPending && resolved.noDelivery
-    const targetSession = !isPending && !noNotify && target.mode === 'session' && resolved.activeKey ? resolved.activeKey : undefined
-    const withReq = back && resolved.noDelivery && createReq
+    const delivery = reviewDeliveryOpts({ verdict, target, resolved, createReq })
     const commits = new Set<() => Promise<boolean>>()
     const shared = sharedCommit(
       pre.assets,
@@ -236,9 +234,7 @@ function BatchConfirm({ verdict, picked, onClose, onDone }: { verdict: Verdict; 
             assets,
             verdict,
             comment,
-            target_session: targetSession,
-            no_notify: noNotify || undefined,
-            create_requirement: withReq || undefined,
+            ...delivery,
           }).then((r) => {
             const out = r as BatchOut | undefined
             if (out?.batch_id) setLast({ id: out.batch_id, verdict, n: out.count })

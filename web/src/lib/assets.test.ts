@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { sortAssets, parseSort, displayNameOf, titleOf, subIdOf, matchesQuery, assetName, familyId, variantFamily, variantLabel, variantsOf, dirCount, dirTree, inDir, ROOT_DIR, subtypeOf, variantCount, wallSections, batchesOf, metaRows, variantNames, viewGroups, canReview, candidateLabel, comparePair, pendingStatus, recipientOf, stepQueue, coverOf, wallCover, needsAutoThumb, reviewProgress, facetsOf, fileTypeOf, fileTypesOf, fileTagsOf, mediaKindOf, uniqTags, defaultView, detailViews, audioOf, fontOf, isSvg, FONT_SIZES, isDeclared, waveBars, splitWidth, splitWidthCss, SPLIT_MIN, isWideMetaValue, isWideScalarField, partitionSpecRows, filterAssets, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, naturalSort, nextInQueue, overBudget, projectsOf, projectSegments, segmentShown, reviewQueue, wallTiles, type AssetLite, type FileLite, metaView } from './assets.ts'
+import { sortAssets, parseSort, displayNameOf, titleOf, subIdOf, matchesQuery, assetName, familyId, variantFamily, variantLabel, variantsOf, dirCount, dirTree, inDir, ROOT_DIR, subtypeOf, variantCount, wallSections, batchesOf, metaRows, variantNames, viewGroups, canReview, candidateLabel, comparePair, pendingStatus, recipientOf, reviewDeliveryOpts, stepQueue, coverOf, wallCover, needsAutoThumb, reviewProgress, facetsOf, fileTypeOf, fileTypesOf, fileTagsOf, mediaKindOf, uniqTags, defaultView, detailViews, audioOf, fontOf, isSvg, FONT_SIZES, isDeclared, waveBars, splitWidth, splitWidthCss, SPLIT_MIN, isWideMetaValue, isWideScalarField, partitionSpecRows, filterAssets, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, naturalSort, nextInQueue, overBudget, projectsOf, projectSegments, segmentShown, reviewQueue, wallTiles, type AssetLite, type FileLite, metaView } from './assets.ts'
 
 const png = (name: string): FileLite => ({ id: name, name, mime: 'image/png', size: 1 })
 const glb = (name: string): FileLite => ({ id: name, name, mime: 'model/gltf-binary', size: 1 })
@@ -153,6 +153,37 @@ test('审核：撤销期显示、可下的结论、意见去向、前后切换',
   assert.equal(stepQueue(q, 'A-3', 1), null)
   assert.equal(stepQueue(q, 'A-1', -1), null)
   assert.equal(stepQueue(q, 'A-9', 1), 'A-1')
+})
+
+test('送达参数拼装（R-702）：无在线会话时不误传 no_notify，仅用户显式选仅记意见时传 true', () => {
+  // 自然无在线会话（auto + noDelivery）：通过和返工都不传 no_notify，以免审核记录被标为主动不送达（sent_as: none）
+  assert.deepEqual(
+    reviewDeliveryOpts({ verdict: 'approved', target: { mode: 'auto' }, resolved: { noDelivery: true, activeKey: '' }, createReq: false }),
+    { target_session: undefined, no_notify: undefined, create_requirement: undefined },
+  )
+  assert.deepEqual(
+    reviewDeliveryOpts({ verdict: 'rework', target: { mode: 'auto' }, resolved: { noDelivery: true, activeKey: '' }, createReq: true }),
+    { target_session: undefined, no_notify: undefined, create_requirement: true },
+  )
+  // 用户显式选择仅记意见（mode: none）：无论通过或返工都传 no_notify: true
+  assert.deepEqual(
+    reviewDeliveryOpts({ verdict: 'approved', target: { mode: 'none' }, resolved: { noDelivery: true, activeKey: '' }, createReq: false }),
+    { target_session: undefined, no_notify: true, create_requirement: undefined },
+  )
+  assert.deepEqual(
+    reviewDeliveryOpts({ verdict: 'rework', target: { mode: 'none' }, resolved: { noDelivery: true, activeKey: '' }, createReq: true }),
+    { target_session: undefined, no_notify: true, create_requirement: true },
+  )
+  // 指定同项目活跃会话：传 target_session，不传 no_notify
+  assert.deepEqual(
+    reviewDeliveryOpts({ verdict: 'approved', target: { mode: 'session', key: 'claude:dev2' }, resolved: { noDelivery: false, activeKey: 'claude:dev2' }, createReq: false }),
+    { target_session: 'claude:dev2', no_notify: undefined, create_requirement: undefined },
+  )
+  // 标为待审不带任何送达或建草稿参数
+  assert.deepEqual(
+    reviewDeliveryOpts({ verdict: 'pending', target: { mode: 'none' }, resolved: { noDelivery: true, activeKey: '' }, createReq: true }),
+    {},
+  )
 })
 
 test('按素材 id 推送的素材批次是多值：分面列出全部批次，按任一批次都筛得到；旧条目仍按 batch（R-376）', () => {

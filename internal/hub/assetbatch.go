@@ -212,13 +212,12 @@ func (h *Hub) reviewAssetBatch(ctx context.Context, in AssetBatchIn, projectID s
 		return out, huma.Error400BadRequest("返工需写明修改意见")
 	}
 	var explicit store.Session
-	if !in.DryRun && in.Verdict != store.AssetPending && !in.NoNotify {
-		if target := strings.TrimSpace(in.TargetSession); target != "" {
-			var err error
-			explicit, err = h.resolveExplicitReviewTarget(ctx, target)
-			if err != nil {
-				return out, err
-			}
+	target := strings.TrimSpace(in.TargetSession)
+	if !in.DryRun && in.Verdict != store.AssetPending && !in.NoNotify && target != "" {
+		var err error
+		explicit, err = h.resolveExplicitReviewTarget(ctx, target, projectID)
+		if err != nil {
+			return out, err
 		}
 	}
 	f := in.Filter.store()
@@ -246,6 +245,14 @@ func (h *Hub) reviewAssetBatch(ctx context.Context, in AssetBatchIn, projectID s
 		}
 		out.Count = len(ok)
 		return out, nil
+	}
+	if explicit.Key != "" {
+		if pid := singleBatchProject(ok); pid != "" {
+			var err error
+			if explicit, err = h.resolveExplicitReviewTarget(ctx, explicit.Key, pid); err != nil {
+				return out, err
+			}
+		}
 	}
 	files, err := h.store.ResolveFiles(ctx, in.Files)
 	if err != nil {
@@ -290,6 +297,22 @@ func (h *Hub) reviewAssetBatch(ctx context.Context, in AssetBatchIn, projectID s
 		h.broker.publish("assets")
 	}
 	return out, nil
+}
+
+// singleBatchProject 若这批素材都属于同一个项目则返回该项目 ID；跨项目或为空返回 ""。
+func singleBatchProject(assets []store.AssetBrief) string {
+	pid := ""
+	for _, a := range assets {
+		if a.ProjectID == "" {
+			continue
+		}
+		if pid == "" {
+			pid = a.ProjectID
+		} else if pid != a.ProjectID {
+			return ""
+		}
+	}
+	return pid
 }
 
 // batchTarget 是一个收件会话和送给它的那几件。
@@ -390,7 +413,7 @@ func assetBatchText(t *batchTarget, r store.AssetReview, author store.AssetAutho
 		if len(t.pmFor) > 0 {
 			who += "「" + strings.Join(t.pmFor, "」「") + "」"
 		}
-		b.WriteString("\n" + who + "已结束或不在线，审核意见转给主调度")
+		b.WriteString("\n" + who + "已结束或失联，审核意见转给主调度")
 		if r.Verdict == store.AssetRework {
 			b.WriteString("：请安排会话按意见修改后重新推送")
 		}
