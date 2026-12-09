@@ -210,9 +210,11 @@ handoff_detached_deploy() {
     fi
     printf ' >> %q 2>&1 || rc=$?\n' "$detach_log"
     printf 'cp %q %q 2>/dev/null || true\n' "$detach_log" "$last_log"
+    # shellcheck disable=SC2016
     printf 'printf "%%s\\n" "$rc" > %q\n' "$rc_file"
     printf 'rm -f %q %q\n' "$plist" "$wrapper"
     printf '%q bootout %q >/dev/null 2>&1 || true\n' "$KS_LAUNCHCTL" "$LAUNCHD_PREFIX/$label"
+    # shellcheck disable=SC2016
     printf 'exit "$rc"\n'
   } > "$wrapper"
   chmod 700 "$wrapper"
