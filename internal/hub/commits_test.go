@@ -71,12 +71,19 @@ func TestGitHubCIReadOnly(t *testing.T) {
 	}
 	t.Setenv("GITHUB_TOKEN", "tok")
 	h.refreshCI("p1", mustCommits(t, st, ctx).Commits)
-	deadline := time.Now().Add(3 * time.Second)
-	for calls.Load() < 3 && time.Now().Before(deadline) {
+	deadline := time.Now().Add(15 * time.Second)
+	var m map[string]store.ChainCommit
+	for time.Now().Before(deadline) {
+		m = cs()
+		missAt, _, _, _ := st.CommitCIAt(ctx, "p1", missSHA)
+		_, okBusy := ciFetching.Load("p1/" + okSHA)
+		_, failBusy := ciFetching.Load("p1/" + failSHA)
+		_, missBusy := ciFetching.Load("p1/" + missSHA)
+		if calls.Load() >= 3 && m[okSHA].CI != nil && m[failSHA].CI != nil && !missAt.IsZero() && !okBusy && !failBusy && !missBusy {
+			break
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	time.Sleep(100 * time.Millisecond)
-	m := cs()
 	if c := m[okSHA].CI; c == nil || c.State != "success" || c.Source != "github" {
 		t.Fatalf("全部通过 / 跳过应算通过：%+v", c)
 	}
