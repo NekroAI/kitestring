@@ -74,11 +74,18 @@ func checkGit(q protocol.GitCheck) protocol.GitResult {
 	return res
 }
 
-// mainBranch 取主线分支名：main，没有就 master；都没有时为空。
+// mainBranch 取主线分支名：main，没有就 master；都没有时尝试 origin/HEAD 指向的本地分支，再没有为空。
 func mainBranch(dir string) string {
 	for _, b := range []string{"main", "master"} {
 		if _, err := gitCmd(dir, 2*time.Second, "rev-parse", "--verify", "-q", "refs/heads/"+b); err == nil {
 			return b
+		}
+	}
+	if ref, err := gitCmd(dir, 2*time.Second, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"); err == nil {
+		if b, ok := strings.CutPrefix(ref, "origin/"); ok && b != "" {
+			if _, err := gitCmd(dir, 2*time.Second, "rev-parse", "--verify", "-q", "refs/heads/"+b); err == nil {
+				return b
+			}
 		}
 	}
 	return ""
@@ -107,13 +114,14 @@ func commitOn(dir, sha, target string) string {
 		return protocol.PlaceUnknown
 	}
 	// cherry <target> <sha> <sha^>：只列出 sha 这一个提交，前面是「-」表示 target 上已有补丁相同的提交
+	// 注意：merge 提交在 git cherry 下输出为空，len(f) < 2 时绝不能误判为已合入（R-696）
 	if out, err := gitCmd(dir, 10*time.Second, "cherry", target, sha, sha+"^"); err == nil { // 根提交没有父提交时跳过
 		same := true
 		f := strings.Fields(out)
 		for i := 0; i+1 < len(f); i += 2 {
 			same = same && f[i] == "-"
 		}
-		if same {
+		if len(f) >= 2 && same {
 			return protocol.PlacePatch
 		}
 	}

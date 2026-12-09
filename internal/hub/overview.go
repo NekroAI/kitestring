@@ -43,16 +43,21 @@ func (h *Hub) gitDone(r protocol.GitResult) {
 // deployCommit：运行中 ks 的构建提交；开发构建（unknown / dev）时为空。
 func (h *Hub) deployCommit() string { return store.NormSHA(h.deploy) }
 
-// gitCheck 请会话 x 所在设备的 daemon 在 x 的工作目录里查提交。查不了时返回 nil 和原因。
+// gitCheck 请会话 x 所在设备的后台服务在 x 的工作目录里查提交。查不了时返回 nil 和原因。
 func (h *Hub) gitCheck(ctx context.Context, x store.Session, shas []string, wait time.Duration) (*protocol.GitResult, string) {
-	if x.Cwd == "" {
-		return nil, "不知道仓库在哪（会话没有工作目录）"
+	return h.gitCheckAt(ctx, x.DeviceID, x.Cwd, shas, h.deployCommit(), wait)
+}
+
+// gitCheckAt 请指定设备的后台服务在 dir 仓库里查提交；deploy 为空时不查部署状态。查不了时返回 nil 和原因。
+func (h *Hub) gitCheckAt(ctx context.Context, deviceID, dir string, shas []string, deploy string, wait time.Duration) (*protocol.GitResult, string) {
+	if dir == "" {
+		return nil, "未记录仓库目录"
 	}
 	h.mu.Lock()
-	c := h.conns[x.DeviceID]
+	c := h.conns[deviceID]
 	h.mu.Unlock()
 	if c == nil {
-		return nil, "会话所在设备的 daemon 没连上"
+		return nil, "会话所在设备的后台服务未连接"
 	}
 	reqID := protocol.NewID()
 	ch := make(chan protocol.GitResult, 1)
@@ -64,7 +69,7 @@ func (h *Hub) gitCheck(ctx context.Context, x store.Session, shas []string, wait
 		delete(h.gits, reqID)
 		h.mu.Unlock()
 	}
-	c.send(protocol.Envelope{Type: protocol.MsgGitCheck, GitCheck: &protocol.GitCheck{ReqID: reqID, Dir: x.Cwd, SHAs: shas, Deploy: h.deployCommit()}})
+	c.send(protocol.Envelope{Type: protocol.MsgGitCheck, GitCheck: &protocol.GitCheck{ReqID: reqID, Dir: dir, SHAs: shas, Deploy: deploy}})
 	select {
 	case r := <-ch:
 		if r.Err != "" {
@@ -73,7 +78,7 @@ func (h *Hub) gitCheck(ctx context.Context, x store.Session, shas []string, wait
 		return &r, ""
 	case <-time.After(wait):
 		drop()
-		return nil, "daemon 没有及时回音"
+		return nil, "后台服务未及时响应"
 	case <-ctx.Done():
 		drop()
 		return nil, "查询被取消"

@@ -221,4 +221,8 @@ func TestRoundCommits(t *testing.T) {
 	if got := RoundStart([]StatusChange{{From: ReqInProgress, To: ReqReview, At: day(25)}, {From: ReqReview, To: ReqDone, At: day(26)}, {From: ReqDone, To: ReqInProgress, At: day(27)}, {From: ReqInProgress, To: ReqReview, At: day(28)}}); !got.Equal(day(27)) {
 		t.Fatalf("重开返工应从重开那一刻算：%v", got)
 	}
+	// 退回后直接标已完成（跳过待验收）：同样从退回那一刻起算（R-696）
+	if got := RoundStart([]StatusChange{{From: ReqInProgress, To: ReqReview, At: day(25)}, {From: ReqReview, To: ReqInProgress, At: day(26)}, {From: ReqInProgress, To: ReqDone, At: day(28)}}); !got.Equal(day(26)) {
+		t.Fatalf("退回后直接完成应从退回那一刻算：%v", got)
+	}
 }

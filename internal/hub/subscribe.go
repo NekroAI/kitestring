@@ -338,9 +338,14 @@ func (h *Hub) onUserPlanEvent(ctx context.Context, x store.Plan, text string) {
 	h.broadcast(ctx, protocol.OnStatus, x.ProjectID, "", text, x.OwnerSession)
 }
 
-// commitHint（R-192）：需求 r 刚被验收通过，项目开了「验收通过后自动提交」时，给负责的主调度（指派的 PM，没有时为项目 PM）送一条团队消息，
-// 请它按项目设置提交属于这条需求的改动、不推送。纸鸢自己不执行 git，只送消息；head 是同一事件已有的状态说明，合成一条送出，调用方不用再给它送 status 通知。
-// 需求已有提交记录时不提示（R-473；阶段验收逐条走这里，所以只对没记录的需求提示）。返回已送到的会话键（没送为空）。
+const commitHintGitWait = 3 * time.Second // 验收通过后查关联提交是否已合入主分支的时限（不阻塞 HTTP 验收接口）
+
+// commitHint（R-192 / R-473 / R-696）：需求 r 刚被验收通过，项目开了「验收通过后自动提交」时，给负责的主调度（指派的 PM，没有时为项目 PM）
+// 送一条团队消息，请它按项目设置提交或合入属于这条需求的改动、不推送。纸鸢自己不执行 git，只送消息；
+// head 是同一事件已有的状态说明，合成一条送出，调用方不用再给它送 status 通知。
+// 仅当最近一轮关联提交经本机仓库确认全部已合入主分支时才跳过提示（R-473 / R-696）；
+// 若无关联提交、关联提交仅在 worktree / 功能分支尚未合入主分支，或无法确认合入状态，均须唤醒主调度处理。
+// 返回已送到的会话键（没送为空）。
 func (h *Hub) commitHint(ctx context.Context, r store.Requirement, head string) string {
 	if r.Status != store.ReqDone || r.ProjectID == "" {
 		return ""
@@ -349,21 +354,104 @@ func (h *Hub) commitHint(ctx context.Context, r store.Requirement, head string) 
 	if err != nil || !p.CommitOnAccept {
 		return ""
 	}
-	// 已有提交关联记录（commit_link / 标题写了编号 / commit 类证据，R-473）说明改动早已提交，不再提示
-	if rc, err := h.store.GetReqCommits(ctx, r.Code); err == nil && len(rc.Commits) > 0 {
-		return ""
-	}
 	to := h.assigner(ctx, r)
 	if to == "" {
+		return ""
+	}
+	body, skip := h.commitHintBody(ctx, r, to)
+	if skip {
 		return ""
 	}
 	if head != "" {
 		head += " "
 	}
-	msg := fmt.Sprintf("团队消息（status · %s）：%s%s 已验收，按项目设置提交这条需求的改动（不推送）。只提交这条需求的文件，提交说明用中文并带需求编号 %s；提交由你来做，纸鸢不动仓库。", waitOnZh[protocol.OnStatus], head, r.Code, r.Code)
+	msg := fmt.Sprintf("团队消息（status · %s）：%s%s", waitOnZh[protocol.OnStatus], head, body)
 	if _, err := h.tell(ctx, to, r.ProjectID, r.ID, msg); err != nil {
 		h.log.Warn("送验收后提交提示失败", "err", err, "to", to)
 		return ""
 	}
 	return to
+}
+
+// commitHintBody 判定需求最近一轮关联提交是否均已合入主分支（R-696）：
+// skip=true 表示已确认全部合入主分支，可按 R-473 跳过提示；否则返回要发给主调度的提示正文。
+func (h *Hub) commitHintBody(ctx context.Context, r store.Requirement, pmKey string) (string, bool) {
+	defaultBody := fmt.Sprintf("%s 已验收，按项目设置提交这条需求的改动（不推送）。只提交这条需求的文件，提交说明用中文并带需求编号 %s；提交由你来做，纸鸢不动仓库。", r.Code, r.Code)
+	full := r
+	ref := r.ID
+	if ref == "" {
+		ref = r.Code
+	}
+	if ref != "" {
+		if got, err := h.store.GetRequirement(ctx, ref); err == nil {
+			full = got
+		}
+	}
+	cs, err := h.store.RoundCommits(ctx, full)
+	if err != nil || len(cs) == 0 {
+		return defaultBody, false
+	}
+	shas := make([]string, 0, len(cs))
+	shortAll := make([]string, 0, len(cs))
+	seen := map[string]bool{}
+	for _, c := range cs {
+		if seen[c.Link] {
+			continue
+		}
+		seen[c.Link] = true
+		shas = append(shas, c.Link)
+		shortAll = append(shortAll, short7(c.Link))
+	}
+	res, why := h.checkCommitsForPM(ctx, full.ProjectID, pmKey, shas)
+	if res == nil {
+		return fmt.Sprintf("%s 已验收，但无法检查本机仓库（%s），无法确认最近一轮关联提交（%s）是否已合入主分支。按项目设置核对并合入或提交这条需求的改动（不推送），提交说明用中文并带需求编号 %s；仓库操作由你来做，纸鸢不动仓库。",
+			r.Code, why, strings.Join(shortAll, "、"), r.Code), false
+	}
+	if res.Main == "" {
+		return fmt.Sprintf("%s 已验收，但仓库中找不到 main / master 主分支，无法确认最近一轮关联提交（%s）是否已合入主分支。按项目设置核对并合入或提交这条需求的改动（不推送），提交说明用中文并带需求编号 %s；仓库操作由你来做，纸鸢不动仓库。",
+			r.Code, strings.Join(shortAll, "、"), r.Code), false
+	}
+	place := map[string]protocol.CommitPlace{}
+	for _, p := range res.Commits {
+		place[p.SHA] = p
+	}
+	notMain, missing, _ := roundPlaces(cs, place)
+	if len(notMain) == 0 && len(missing) == 0 {
+		return "", true
+	}
+	switch {
+	case len(notMain) > 0 && len(missing) > 0:
+		return fmt.Sprintf("%s 已验收，但最近一轮关联提交中 %s 尚未合入 %s 分支（另有 %s 在本机仓库中找不到）。按项目设置核对并合入或提交这条需求的改动（不推送），提交说明用中文并带需求编号 %s；仓库操作由你来做，纸鸢不动仓库。",
+			r.Code, strings.Join(notMain, "、"), res.Main, strings.Join(missing, "、"), r.Code), false
+	case len(notMain) > 0:
+		return fmt.Sprintf("%s 已验收，但最近一轮关联提交（%s）尚未合入 %s 分支。按项目设置核对并合入或提交这条需求的改动（不推送），提交说明用中文并带需求编号 %s；仓库操作由你来做，纸鸢不动仓库。",
+			r.Code, strings.Join(notMain, "、"), res.Main, r.Code), false
+	default:
+		return fmt.Sprintf("%s 已验收，但本机仓库中找不到最近一轮关联提交（%s），无法确认是否已合入 %s 分支。按项目设置核对并合入或提交这条需求的改动（不推送），提交说明用中文并带需求编号 %s；仓库操作由你来做，纸鸢不动仓库。",
+			r.Code, strings.Join(missing, "、"), res.Main, r.Code), false
+	}
+}
+
+// checkCommitsForPM 在主调度所在设备的项目目录检查提交是否已合入主分支；
+// 优先用主调度会话的 Cwd，缺失或非 git 目录时回退到项目在该设备上的首选主目录。
+func (h *Hub) checkCommitsForPM(ctx context.Context, projectID, pmKey string, shas []string) (*protocol.GitResult, string) {
+	x, err := h.store.GetSession(ctx, pmKey)
+	if err != nil {
+		return nil, "找不到主调度会话"
+	}
+	dir := strings.TrimSpace(x.Cwd)
+	var fallback string
+	if projectID != "" && x.DeviceID != "" {
+		if paths, err := h.store.BestProjectPath(ctx, projectID, x.DeviceID); err == nil && len(paths) > 0 {
+			fallback = strings.TrimSpace(paths[0].Path)
+		}
+	}
+	if dir == "" {
+		dir = fallback
+	}
+	res, why := h.gitCheckAt(ctx, x.DeviceID, dir, shas, "", commitHintGitWait)
+	if res == nil && fallback != "" && fallback != dir && strings.HasPrefix(why, "这里不是 git 仓库") {
+		res, why = h.gitCheckAt(ctx, x.DeviceID, fallback, shas, "", commitHintGitWait)
+	}
+	return res, why
 }

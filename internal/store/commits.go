@@ -393,11 +393,11 @@ func CommitHints(code string, cs []ChainCommit) []string {
 // 一条需求可能交过几轮验收，只看「最近一轮」：最近一次交验收之前、最近一次被退回（从待验收 / 已完成退回去返工）之后的提交，
 // 也包括交验收之后才有的（合入 main 时 cherry-pick 出来的那份）。
 
-// RoundStart 是需求最近一轮从哪一刻算起：最近一次交验收之前的最近一次退回；没退回过时为零值（全部提交都算）。changes 按时间正序。
+// RoundStart 是需求最近一轮从哪一刻算起：最近一次交验收或验收通过之前的最近一次退回；没退回过时为零值（全部提交都算）。changes 按时间正序。
 func RoundStart(changes []StatusChange) time.Time {
 	end := len(changes)
 	for i, c := range changes {
-		if c.To == ReqReview {
+		if c.To == ReqReview || c.To == ReqDone {
 			end = i
 		}
 	}

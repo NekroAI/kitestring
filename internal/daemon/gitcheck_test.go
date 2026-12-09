@@ -104,3 +104,50 @@ func TestCheckGit(t *testing.T) {
 		t.Fatal("不是仓库应报错")
 	}
 }
+
+// R-696：独立 worktree 分支上的提交、以及分支上合入过 main 的 merge 提交，在未合入 main 前都必须判为 PlaceNo；
+// 只有在真正合入（merge / cherry-pick -x）到 main 后才判为已合入。
+func TestCheckGitWorktreeAndMergeCommit(t *testing.T) {
+	dir, run := testRepo(t)
+	commitFile(t, dir, run, "base.txt", "base\n", "初始")
+
+	wtDir := filepath.Join(t.TempDir(), "wt-r696")
+	run("worktree", "add", "-q", "-b", "feat-r696", wtDir)
+	t.Cleanup(func() { _ = exec.Command("git", "-C", dir, "worktree", "remove", "--force", wtDir).Run() })
+
+	runWT := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", wtDir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@x", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@x", "GIT_CONFIG_GLOBAL=/dev/null")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git(wt) %v：%v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	wtCommit := commitFile(t, wtDir, runWT, "wt.txt", "worktree change\n", "worktree 上的改动（R-696）")
+
+	// main 前进一步，并在 worktree 分支里把 main merge 进来产生 merge 提交
+	commitFile(t, dir, run, "main.txt", "main change\n", "main 上的其他改动")
+	runWT("merge", "-q", "--no-edit", "main")
+	mergeInWT := runWT("rev-parse", "HEAD")
+
+	// 从主仓检查：worktree 提交与分支上的 merge 提交均未合入 main，都不能误判为已合入
+	res := checkGit(protocol.GitCheck{Dir: dir, SHAs: []string{wtCommit, mergeInWT}})
+	if res.Err != "" || res.Main != "main" {
+		t.Fatalf("主仓检查失败：%+v", res)
+	}
+	if res.Commits[0].Main != protocol.PlaceNo {
+		t.Fatalf("worktree 提交未合入 main 应为 no，实际 %+v", res.Commits[0])
+	}
+	if res.Commits[1].Main != protocol.PlaceNo {
+		t.Fatalf("分支上的 merge 提交未合入 main 绝不能误判为已合入，实际 %+v", res.Commits[1])
+	}
+
+	// cherry-pick -x 合入 main 后，再查应判为已合入
+	run("cherry-pick", "-x", wtCommit)
+	res = checkGit(protocol.GitCheck{Dir: dir, SHAs: []string{wtCommit}})
+	if res.Commits[0].Main != protocol.PlacePatch && res.Commits[0].Main != protocol.PlacePicked {
+		t.Fatalf("cherry-pick -x 到 main 后应判为已合入，实际 %+v", res.Commits[0])
+	}
+}
