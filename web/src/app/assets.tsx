@@ -25,6 +25,7 @@ import { AnimBar, FrameCtx, type FrameCtxValue, type FrameMark } from './animBar
 import { createAnimSync, type AnimSync, type Frame } from '../lib/anim'
 import { composeOf } from '../lib/compose'
 import { eventsOf } from '../lib/events'
+import { assetChromeMode } from '../lib/peek'
 import { useAdvance, usePending, usePendingMap } from './verdict'
 import { BaselineChip, BaselineLink, BatchBar, PickBox, ReviewerMenu, SelectButton, SelectCtx, UndoLastBatch, useTileClick, useWallSelect } from './assetBatch'
 import { tileCodes } from '../lib/assetBatch'
@@ -49,8 +50,8 @@ const Viewer3D = lazy(() => import('./viewer3d'))
 export type AssetExtras = { useDetail: typeof useAsset; footer: (a: Detail, shown: number) => ReactNode }
 export const AssetExtrasContext = createContext<AssetExtras | null>(null)
 
-// AssetNav：文档之间的相对链接（R-586）在哪些素材里找、怎么打开。所有者页是本项目全部素材，访客页是分享里的；missing 是找不到时的说明。
-export type AssetNav = { list: AssetLite[]; open: (code: string) => void; missing: string }
+// AssetNav：文档之间的相对链接（R-586）和变体/取代关系（R-699）在哪些素材里找、怎么打开。所有者页是本项目全部素材，访客页是分享里的；missing 是找不到时的说明。
+export type AssetNav = { list: AssetLite[]; open: (code: string) => void; missing: string; compare?: (uid: string) => void }
 export const AssetNavContext = createContext<AssetNav | null>(null)
 // 跨篇跳转带的 #章节：打开目标文档后滚到那里（只用一次）
 let pendingDocHash = ''
@@ -144,7 +145,15 @@ export function AssetsPage() {
   const ws = useWallSelect(order)
   const exitSelect = ws.exit
   useEffect(() => exitSelect(), [project, merged]) // eslint-disable-line react-hooks/exhaustive-deps
-  const nav = useMemo<AssetNav>(() => ({ list: all, open: (code) => set({ asset: code, cmp: null }), missing: t.asset.doc.linkMissing }), [all, set])
+  const nav = useMemo<AssetNav>(
+    () => ({
+      list: all,
+      open: (code) => set({ asset: code, cmp: null }),
+      compare: (uid) => set({ cmp: VARIANT_CMP + uid, asset: null }),
+      missing: t.asset.doc.linkMissing,
+    }),
+    [all, set],
+  )
 
   return (
     <AssetNavContext.Provider value={nav}>
@@ -596,6 +605,7 @@ function DocStage({ a, v, file }: { a: Detail; v: Ver; file: FileLite }) {
   const nav = useContext(AssetNavContext)
   const src = useContext(FileSrcContext)
   const noDl = useContext(NoDownloadContext)
+  const box = useRef<HTMLDivElement>(null)
   const [hash] = useState(() => {
     const h = pendingDocHash
     pendingDocHash = ''
@@ -610,7 +620,7 @@ function DocStage({ a, v, file }: { a: Detail; v: Ver; file: FileLite }) {
         link: (href) => {
           const r = resolveDocRef(uid, href)
           if (!r) return null
-          if (r.uid === uid) return () => scrollToHeading(document.querySelector('[data-stage="doc"]'), r.hash)
+          if (r.uid === uid) return () => scrollToHeading(box.current ?? document.querySelector('[data-stage="doc"]'), r.hash)
           const to = nav?.list.find((x) => x.uid === r.uid && x.project_id === a.project_id)
           if (!to || !nav) return 'missing'
           return () => {
@@ -629,7 +639,11 @@ function DocStage({ a, v, file }: { a: Detail; v: Ver; file: FileLite }) {
     }),
     [uid, hash, nav, a.project_id, v.previews, src],
   )
-  return <DocPane f={file} room={{ w: 0, h: 0 }} active src={src} noDl={noDl} phone={false} doc={doc} />
+  return (
+    <div ref={box} className="h-full w-full">
+      <DocPane f={file} room={{ w: 0, h: 0 }} active src={src} noDl={noDl} phone={false} doc={doc} />
+    </div>
+  )
 }
 
 // DocCover：文档的封面（R-586）——像阅读软件的书架，一页纸上写标题和正文开头几行（Hub 收文档时取好的 excerpt，不下载全文）。
@@ -1095,7 +1109,27 @@ export type Detail = NonNullable<ReturnType<typeof useAsset>['data']>
 type Ver = Detail['versions'][number]
 
 // AssetBody：一条素材的详情。layout = drawer（抽屉 / 分栏 / 二级抽屉：大图在上、信息在下，一起滚动，3D 支持一键全屏）/ stage（审片舞台：大图占满左边，信息和审核栏固定在右侧）。
-export function AssetBody({ a, onClose, keys = false, shell, layout = 'drawer', pos }: { a: Detail; onClose: () => void; keys?: boolean; shell: React.RefObject<HTMLDivElement | null>; layout?: 'drawer' | 'stage'; pos?: string }) {
+// top / peek（R-699）：用于二级预览纸（RefPeek），顶栏复用 RefPeek，隐藏重复关闭按钮与只读态不展示的底部审核/删除条。
+export function AssetBody({
+  a,
+  onClose,
+  keys = false,
+  shell,
+  layout = 'drawer',
+  pos,
+  top,
+  peek,
+}: {
+  a: Detail
+  onClose: () => void
+  keys?: boolean
+  shell: React.RefObject<HTMLDivElement | null>
+  layout?: 'drawer' | 'stage'
+  pos?: string
+  top?: ReactNode
+  peek?: boolean
+}) {
+  const chrome = assetChromeMode({ layout, peek })
   const ex = useContext(AssetExtrasContext)
   const now = useNow()
   const versions = a.versions
@@ -1376,13 +1410,13 @@ export function AssetBody({ a, onClose, keys = false, shell, layout = 'drawer', 
       <Attachments list={a.attachments} now={now} />
       {!ex && <ReviewHistory reviews={a.reviews} />}
       {pos && <p className="mt-3.5 text-xs text-fg-3 tabular">{pos}</p>}
-      {!pos && <DeleteAsset a={a} />}
+      {!pos && chrome.showDelete && <DeleteAsset a={a} />}
     </div>
   )
 
   const head = (
-    <div className="flex items-start gap-3 border-b border-line px-5 py-3.5 max-pc:px-3 max-pc:pt-1">
-      {!onStage && <PanelBack onClose={onClose} className="-my-1" />}
+    <div className={cx('flex items-start gap-3 border-b border-line', peek ? 'px-4 pt-1 pb-2.5 sm:px-5' : 'px-5 py-3.5 max-pc:px-3 max-pc:pt-1')}>
+      {chrome.showHeaderBack && <PanelBack onClose={onClose} className="-my-1" />}
       <div className="min-w-0 flex-1">
         <div className="truncate font-display text-[17px] font-semibold text-fg" title={a.key}>
           {a.latest?.name ? titleOf(a) : a.key}
@@ -1396,14 +1430,14 @@ export function AssetBody({ a, onClose, keys = false, shell, layout = 'drawer', 
       </div>
       <BaselineLink code={a.baseline} />
       <AssetBadge status={a.status as AssetStatus} code={a.code} className="mt-1" />
-      {!onStage && (
+      {chrome.showHeaderClose && (
         <Button variant="ghost" size="icon-sm" aria-label={t.common.close} onClick={onClose} className="max-pc:hidden">
           <X className="size-4" />
         </Button>
       )}
     </div>
   )
-  const footer = ex ? ex.footer(a, v?.version ?? a.version) : <ReviewBar a={a} shown={v?.version ?? a.version} keys={keys} barRef={activeShell} />
+  const footer = !chrome.showFooter ? null : ex ? ex.footer(a, v?.version ?? a.version) : <ReviewBar a={a} shown={v?.version ?? a.version} keys={keys} barRef={activeShell} />
 
   if (onStage)
     return (
@@ -1427,8 +1461,9 @@ export function AssetBody({ a, onClose, keys = false, shell, layout = 'drawer', 
     <FrameCtx.Provider value={frameCtx}>
       {stageHost && createPortal(stageBox, stageHost)}
       <div className="flex min-h-0 flex-1 flex-col">
+        {top}
         {head}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 max-pc:px-3.5">
+        <div className={cx('min-h-0 flex-1 overflow-y-auto overscroll-contain', peek ? 'px-4 py-3 sm:px-5' : 'px-5 py-4 max-pc:px-3.5')}>
           {viewSwitch}
           <div ref={setInlineSlot} className={cx('relative w-full', cur === 'doc' ? 'h-[min(72vh,52rem)]' : 'aspect-[4/3]')} />
           {!fullscreen && animBar}
@@ -1471,7 +1506,7 @@ export function AssetBody({ a, onClose, keys = false, shell, layout = 'drawer', 
                     onClick={() => setSideOpen((o) => !o)}
                     data-fullscreen-side-toggle=""
                   >
-                    {ex ? (sideOpen ? t.asset.fullscreen.hideDetail : t.asset.fullscreen.showDetail) : sideOpen ? t.asset.fullscreen.hideSide : t.asset.fullscreen.showSide}
+                    {ex || chrome.fullscreenDetailOnly ? (sideOpen ? t.asset.fullscreen.hideDetail : t.asset.fullscreen.showDetail) : sideOpen ? t.asset.fullscreen.hideSide : t.asset.fullscreen.showSide}
                   </Button>
                   <Button size="icon-sm" variant="ghost" aria-label={t.asset.fullscreen.exit} title={t.asset.fullscreen.exit} onClick={() => setFullscreen(false)} data-fullscreen-close="">
                     <X className="size-4" />

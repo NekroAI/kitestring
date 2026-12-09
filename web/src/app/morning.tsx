@@ -179,7 +179,7 @@ export function HoldNote({ code }: { code: string }) {
       <RoleTag role="aide" className="mt-0.5" />
       <span className="min-w-0">
         <span className="text-fg-3">{t.morning.held}</span>
-        {h.reason}
+        <Linkify text={h.reason} />
       </span>
     </p>
   )

@@ -13,7 +13,7 @@ import { NotInPage, Panel, PanelBack } from '../ui/overlay'
 import { Pager } from '../ui/gesture'
 import { RoleBadge } from '../ui/marks'
 import { Md } from '../ui/markdown'
-import { RefChip } from '../ui/refmark'
+import { Linkify, RefChip } from '../ui/refmark'
 import { askKindLabel, askTitle, buildAsks, decisionKind, offeredName, pendingKeyOf, roughDuration, type Ask } from './asks'
 import { useCommand, useKsEvent } from './command'
 import { DecisionComposer, OrphanCard } from './DecisionCard'
@@ -483,7 +483,9 @@ function VoidedBody({ d, top }: { d: Decision; top: ReactNode }) {
     <div className="flex min-h-0 flex-1 flex-col">
       {top}
       <Scroll>
-        <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">{d.question}</h3>
+        <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">
+          <Linkify text={d.question} />
+        </h3>
         {isWorkingStyleReq(d) ? <WorkingStyleReqNote d={d} /> : <StatusReqNote d={d} />}
       </Scroll>
     </div>
@@ -509,8 +511,14 @@ function ProxyBody({ d, top }: { d: Decision; top: ReactNode }) {
     <div className="flex min-h-0 flex-1 flex-col">
       {top}
       <Scroll>
-        <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">{titleOf(d)}</h3>
-        {titleOf(d) !== bareQuestion(d) && <p className="text-sm leading-relaxed text-fg-2">{d.question}</p>}
+        <h3 className="font-display text-[17px] leading-snug font-semibold text-fg">
+          <Linkify text={titleOf(d)} />
+        </h3>
+        {titleOf(d) !== bareQuestion(d) && (
+          <p className="text-sm leading-relaxed text-fg-2">
+            <Linkify text={d.question} />
+          </p>
+        )}
         {d.context && <Md text={d.context} className="text-sm leading-relaxed text-fg-2" />}
         <ProxyNote d={d} withOverride={false} />
       </Scroll>

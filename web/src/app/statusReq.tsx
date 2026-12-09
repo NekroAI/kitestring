@@ -71,9 +71,11 @@ export function StatusReqNote({ d }: { d: Decision }) {
       <div data-status-req className="space-y-2.5 rounded-xl border border-line bg-surface px-3.5 py-3">
         <div className="flex min-w-0 items-center gap-2">
           {d.requirement_code && <RefChip code={d.requirement_code} />}
-          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fg">{r?.title ?? d.requirement_title}</span>
+          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fg">
+            <Linkify text={r?.title ?? d.requirement_title ?? ''} />
+          </span>
         </div>
-        {r && <p className="text-sm leading-relaxed text-fg-2">{brief || t.ask.status.noDetail}</p>}
+        {r && <p className="text-sm leading-relaxed text-fg-2">{brief ? <Linkify text={brief} /> : t.ask.status.noDetail}</p>}
         {hasMore && (
           <div>
             <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-[13px] font-medium text-accent hover:underline">

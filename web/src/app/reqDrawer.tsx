@@ -424,7 +424,13 @@ function Brief({ r, compact, focus, hideMovePending }: { r: Requirement; compact
       </div>
       <OwnLine r={r} />
       {!open && (
-        <button onClick={() => setOpen(true)} className={cx('mt-2 block w-full text-left text-[13px] leading-relaxed text-fg-3 transition hover:text-fg-2', compact && 'max-sm:hidden')}>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setOpen(true)}
+          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpen(true))}
+          className={cx('mt-2 block w-full cursor-pointer text-left text-[13px] leading-relaxed text-fg-3 transition outline-none hover:text-fg-2 focus-visible:text-fg-2', compact && 'max-sm:hidden')}
+        >
           {/* 截断放在里面的块上：WebKit（iPad Safari）不让 button 变成 -webkit-box，line-clamp 直接加在 button 上会失效（R-182） */}
           <span className="line-clamp-2">
             {focus && r.acceptance ? (
@@ -436,7 +442,7 @@ function Brief({ r, compact, focus, hideMovePending }: { r: Requirement; compact
               <Linkify text={plainText(r.detail || r.acceptance) || t.reqs.briefEmpty} />
             )}
           </span>
-        </button>
+        </div>
       )}
       <Collapse show={open}>
         <div className="mt-3 max-h-[34dvh] space-y-3 overflow-y-auto overscroll-contain rounded-xl bg-surface-2 p-3 text-sm">

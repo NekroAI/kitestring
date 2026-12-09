@@ -1,12 +1,16 @@
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { titleOf } from '../lib/waiting'
 import { useNavigate } from 'react-router'
-import { useDecisions, usePlans, useRequirements, useSecrets } from '../api/queries'
+import { useAssets, useDecisions, usePlans, useProjects, useRequirements, useSecrets } from '../api/queries'
 import { PeekContext, SideReqContext, useNavReq, useOpenAsk, useOpenDecision, useOpenPlan } from '../app/nav'
 import { t } from '../i18n'
 import { cx } from '../lib/util'
 import { buildDecWindow, isHistoricalDecRef, type DecWindow } from '../lib/refdec'
+import { activateRefEvent, assetToRefInfo, discussRefPattern, refKind, refPattern, shortTitle, type RefInfo } from '../lib/refmark'
+import { scopedPath } from '../lib/scope'
 import { Tip } from './base'
+
+export { discussRefPattern, refKind, refPattern, shortTitle, type RefInfo }
 
 // 印记（R-96）：形状只表示类型（需求 = 折角纸片、计划 = 一根线串起阶段、决策 = 菱形、会话 = 圆、项目 = 页签），
 // 颜色只表示状态；编号永远跟着形状出现。全站的需求 / 计划 / 决策编号都走 RefChip，别处不再手写编号样式。
@@ -168,34 +172,23 @@ export function ReqStatus({ status, className }: { status: string; className?: s
 
 // ---------- 编号 → 对象 ----------
 
-export type RefInfo = {
-  kind: 'req' | 'plan' | 'dec' | 'secret' | 'asset'
-  id?: string // 凭据的内部 ID（凭据页按它打开详情）
-  code: string
-  title: string
-  status: string
-  turn: boolean // 轮到你处理
-  reqCode?: string // 决策挂在哪条需求上
-  planCode?: string
-  stage?: number
-  project?: string
-  doc?: boolean // 素材是文档（R-621，印记画成书页）
-}
-
 export const RefIndexContext = createContext<Map<string, RefInfo> | null>(null)
 // DecWindowContext（R-432）：/api/decisions 仅返回最近 500 条；满 500 条时，序号小于窗口下限的历史 D-x 仍识别为可点击印记，点开后经单条接口拉取。
 const DecWindowContext = createContext<DecWindow | null>(null)
 // DeadRefContext（R-281 访客页）：为真时，索引里没有的编号画成虚线框、不能点（不在分享里的内容只显示编号）。
 export const DeadRefContext = createContext(false)
 
-// RefIndexProvider：把需求、计划、决策按编号建一次索引（挂在 Shell），所有印记共用。
+// RefIndexProvider：把需求、计划、决策、凭据、素材按编号建一次索引（挂在 Shell），所有印记共用。
 export function RefIndexProvider({ children }: { children: ReactNode }) {
   const reqs = useRequirements()
   const plans = usePlans()
   const decs = useDecisions()
   const secrets = useSecrets()
+  const assets = useAssets()
+  const projects = useProjects()
   const { index, decWindow } = useMemo(() => {
     const m = new Map<string, RefInfo>()
+    const projNames = new Map((projects.data?.projects ?? []).map((p) => [p.id, p.name]))
     for (const r of reqs.data ?? [])
       m.set(r.code, {
         kind: 'req',
@@ -220,8 +213,9 @@ export function RefIndexProvider({ children }: { children: ReactNode }) {
         project: d.project_name || undefined,
       })
     for (const x of secrets.data ?? []) if (x.code) m.set(x.code, { kind: 'secret', id: x.id, code: x.code, title: x.name, status: x.status, turn: false, project: x.project_names.join('、') || undefined })
+    for (const a of assets.data?.assets ?? []) if (a.code) m.set(a.code, assetToRefInfo(a, projNames.get(a.project_id)))
     return { index: m, decWindow: buildDecWindow((decs.data ?? []).map((d) => d.code)) }
-  }, [reqs.data, plans.data, decs.data, secrets.data])
+  }, [reqs.data, plans.data, decs.data, secrets.data, assets.data, projects.data])
   return (
     <RefIndexContext.Provider value={index}>
       <DecWindowContext.Provider value={decWindow}>{children}</DecWindowContext.Provider>
@@ -232,9 +226,6 @@ export function RefIndexProvider({ children }: { children: ReactNode }) {
 export function useRefInfo(code: string): RefInfo | undefined {
   return useContext(RefIndexContext)?.get(code)
 }
-
-export const refKind = (code: string): RefInfo['kind'] | null =>
-  code.startsWith('R-') ? 'req' : code.startsWith('P-') ? 'plan' : code.startsWith('D-') ? 'dec' : code.startsWith('S-') ? 'secret' : code.startsWith('A-') ? 'asset' : null
 
 // ---------- 悬停联动 ----------
 
@@ -280,7 +271,10 @@ export function useGoRef() {
     if (kind === 'req') return openReq(code, back)
     if (kind === 'plan') return openPlan(code, back)
     if (kind === 'secret') return nav(`/secrets?k=${index?.get(code)?.id ?? code}`)
-    if (kind === 'asset') return nav(`/assets?asset=${code}`) // 素材（R-621）：讨论页里另有查看器，别处落到资源库
+    if (kind === 'asset') {
+      const pid = index?.get(code)?.projectId
+      return nav(pid ? scopedPath({ kind: 'project', id: pid }, 'assets', `asset=${encodeURIComponent(code)}`) : `/assets?asset=${encodeURIComponent(code)}`)
+    } // 素材（R-621、R-699）：抽屉内走 RefPeek，别处或「在资源库打开」落到资源库
     const d = index?.get(code)
     // 还在等你答的决策点开审批抽屉（R-177）；挂在待验收需求上的，落到那件验收
     if (d?.status === 'pending') return openAsk(d.reqCode && index?.get(d.reqCode)?.status === 'review' ? `r:${d.reqCode}` : `d:${code}`, back)
@@ -320,13 +314,6 @@ type ChipProps = {
 
 // RefChip：一个对象，三种尺寸，同一套零件。
 // inline：印记 + 编号（或短标题 + 小编号），放在句子、会话卡、通知里；row：再加标题、状态词、朱印；card：一张小卡。
-// shortTitle：引用里用的短标题：有「：」时取前半句，否则截到 12 个字。
-export function shortTitle(title: string) {
-  const head = title.split(/[：:]/)[0].trim()
-  const s = head.length >= 2 && head.length <= 14 ? head : title
-  return s.length > 12 ? s.slice(0, 12) + '…' : s
-}
-
 export function RefChip({ code, size = 'inline', status, title, suffix, hint, turn, showStatus, link = true, onOpen, className, label = 'code', flow }: ChipProps) {
   const info = useRefInfo(code)
   const open = useOpenRef()
@@ -337,11 +324,7 @@ export function RefChip({ code, size = 'inline', status, title, suffix, hint, tu
   const st = status ?? info?.status ?? ''
   const name = title ?? info?.title ?? ''
   const isTurn = turn ?? info?.turn ?? false
-  const go = (e: React.SyntheticEvent) => {
-    e.stopPropagation()
-    e.preventDefault()
-    ;(onOpen ?? open)(code)
-  }
+  const go = (e: React.SyntheticEvent) => activateRefEvent(e, onOpen ?? open, code)
   const byTitle = label === 'title' && !!name
   const tip = [byTitle ? `${code} ${name}` : name, hint, count > 1 ? t.ref.onPage(count) : ''].filter(Boolean).join(t.common.sep)
   const chip = (
@@ -350,7 +333,7 @@ export function RefChip({ code, size = 'inline', status, title, suffix, hint, tu
       role={link ? 'link' : undefined}
       tabIndex={link ? 0 : undefined}
       onClick={link ? go : undefined}
-      onKeyDown={link ? (e) => e.key === 'Enter' && go(e) : undefined}
+      onKeyDown={link ? (e) => (e.key === 'Enter' || e.key === ' ') && go(e) : undefined}
       onPointerEnter={(e) => {
         if (e.pointerType === 'touch') return
         setCount(document.querySelectorAll(`.ref-chip[data-ref="${code}"]`).length)
@@ -422,11 +405,6 @@ export function RefChip({ code, size = 'inline', status, title, suffix, hint, tu
 }
 
 // ---------- 文本里的编号 ----------
-
-// 编号前后不能紧挨字母、数字或连字符（“R-95-D”这类子编号不识别）。
-export const refPattern = /(?<![A-Za-z0-9_-])([RPDS]-\d+)(?![A-Za-z0-9_-])/g
-// 讨论正文（R-621）只认需求、计划、素材：和纸鸢拒绝范围外引用时认的一致（后端 refCodes）
-export const discussRefPattern = /(?<![A-Za-z0-9_-])([RPA]-\d+)(?![A-Za-z0-9_-])/g
 
 // RefText：文本里认出的一个编号。索引里有这个对象（或超出最近 500 条决策窗口的早期 D-x，R-432）画成印记，否则原样输出（不误伤）。
 // 文本里的编号都是在引用别的对象，默认显示短标题（R-151）。

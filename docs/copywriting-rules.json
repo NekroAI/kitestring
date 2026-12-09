@@ -142,7 +142,8 @@
     "link.clear", "link.ev.ignore", "link.ev.markViewed", "link.ev.unignore", "link.more", "link.revoke", "link.rotate", "link.rules.add", "link.rules.edit", "link.rules.save", "link.viewDecision", "link.rotateOk", "link.revokeOk",
     "settings.devices.route.toggle",
     "ask.alert.recheck", "ask.alert.startPM", "ask.alert.startAide",
-    "ask.noted.release", "ask.noted.shelve", "ask.noted.withdraw", "ask.noted.ack"
+    "ask.noted.release", "ask.noted.shelve", "ask.noted.withdraw", "ask.noted.ack",
+    "peek.openAsset"
   ],
   "buttonMax": 6,
   "allow": [

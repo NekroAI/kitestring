@@ -381,8 +381,14 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
         <Source d={d} now={now} embedded={embedded} />
         <HoldNote code={d.code} />
         <div>
-          <h3 className="font-display text-base leading-snug font-semibold text-fg sm:text-[17px]">{title}</h3>
-          {titleOf(d) !== bareQuestion(d) && <p className="mt-1 text-sm leading-relaxed text-fg-2">{d.question}</p>}
+          <h3 className="font-display text-base leading-snug font-semibold text-fg sm:text-[17px]">
+            <Linkify text={title} />
+          </h3>
+          {titleOf(d) !== bareQuestion(d) && (
+            <p className="mt-1 text-sm leading-relaxed text-fg-2">
+              <Linkify text={d.question} />
+            </p>
+          )}
         </div>
         {isStatusReq(d) ? (
           <StatusReqNote d={d} />
@@ -479,7 +485,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
                   <div className="flex items-start gap-2.5 px-3 py-2.5 text-sm">
                     <span className={cx('mt-px flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold tabular transition-colors', on ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong text-fg-3')}>{i + 1}</span>
                     <span className="min-w-0 flex-1 leading-relaxed break-words">
-                      {o}
+                      <Linkify text={o} />
                       {pr && <span className="mt-0.5 block text-xs text-fg-3">{t.proto.tapToOpen(pr.version)}</span>}
                     </span>
                     {i === ri && (
@@ -500,18 +506,22 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
               if (visual && (d.option_files?.[i]?.length || optProto(i))) return null
               const on = draft.choice === i
               return (
-                <button
+                <div
                   key={i}
                   role="radio"
                   aria-checked={on}
+                  tabIndex={0}
                   onClick={() => choose(i)}
+                  onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), choose(i))}
                   className={cx(
-                    'flex w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left text-sm transition-[background,border,box-shadow] duration-150',
+                    'flex w-full cursor-pointer items-start gap-3 rounded-xl border px-3 py-2.5 text-left text-sm transition-[background,border,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
                     on ? 'border-accent bg-accent-soft text-fg shadow-xs' : 'border-line bg-surface hover:border-line-strong hover:bg-hover',
                   )}
                 >
                   <span className={cx('mt-px flex size-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold tabular transition-colors', on ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong text-fg-3')}>{i + 1}</span>
-                  <span className="min-w-0 flex-1 leading-relaxed break-words">{o}</span>
+                  <span className="min-w-0 flex-1 leading-relaxed break-words">
+                    <Linkify text={o} />
+                  </span>
                   {i === ri && (
                     <Tip content={rec !== o ? rec : undefined}>
                       <span className="shrink-0">
@@ -521,7 +531,7 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
                       </span>
                     </Tip>
                   )}
-                </button>
+                </div>
               )
             })}
             <button
@@ -544,7 +554,9 @@ export function DecisionComposer({ d, embedded, drawer, autoFocus }: { d: Decisi
         {rec && ri < 0 && (
           <div className="flex items-start gap-2.5 rounded-xl bg-accent-soft/60 px-3 py-2.5 text-sm">
             <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" />
-            <div className="min-w-0 flex-1 leading-relaxed break-words text-fg-2">{rec}</div>
+            <div className="min-w-0 flex-1 leading-relaxed break-words text-fg-2">
+              <Linkify text={rec} />
+            </div>
             {options.length === 0 && !approval && (
               <Button size="sm" variant="soft" onClick={() => setDraft(d.code, { note: rec })}>
                 {t.decision.useRecommendation}
@@ -658,7 +670,9 @@ export function OrphanCard({ d, sessions }: { d: Decision; sessions: Session[] }
   return (
     <Card className="flex h-full flex-col gap-3 p-4">
       <Source d={d} now={now} />
-      <div className="text-[15px] font-semibold text-fg">{titleOf(d)}</div>
+      <div className="text-[15px] font-semibold text-fg">
+        <Linkify text={titleOf(d)} />
+      </div>
       <AnswerBlock d={d} />
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-fg-3">{t.decision.orphan}</span>
@@ -746,17 +760,28 @@ export function DecisionRow({ d }: { d: Decision }) {
   const structuredPts = hasStructuredPointsAnswer(d)
   return (
     <div className="border-b border-line last:border-0">
-      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left hover:bg-hover/60">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setOpen(!open))}
+        className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left outline-none hover:bg-hover/60 focus-visible:bg-hover/60"
+      >
         <span className="w-[68px] shrink-0">
           <RefChip code={d.code} status={d.status} link={false} />
         </span>
         <span className="min-w-0 flex-1">
           <Tip truncated content={titleOf(d)}>
-            <span className="block truncate text-sm text-fg">{titleOf(d)}</span>
+            <span className="block truncate text-sm text-fg">
+              <Linkify text={titleOf(d)} />
+            </span>
           </Tip>
           {d.answer && (
             <Tip truncated content={d.answer}>
-              <span className="block truncate text-[13px] text-fg-3">{d.answer}</span>
+              <span className="block truncate text-[13px] text-fg-3">
+                <Linkify text={d.answer} />
+              </span>
             </Tip>
           )}
         </span>
@@ -766,10 +791,14 @@ export function DecisionRow({ d }: { d: Decision }) {
             <Badge tone={tone}>{t.decision.status[d.status]}</Badge>
           </span>
         </Tip>
-      </button>
+      </div>
       {open && (
         <div className="rise space-y-3 px-3.5 pb-3.5 sm:pl-[60px]">
-          {titleOf(d) !== bareQuestion(d) && <p className="text-sm text-fg-2">{d.question}</p>}
+          {titleOf(d) !== bareQuestion(d) && (
+            <p className="text-sm text-fg-2">
+              <Linkify text={d.question} />
+            </p>
+          )}
           {d.context && <Context text={d.context} />}
           <BlockList blocks={d.blocks} />
           {!!d.points?.length && <DecisionOutcome d={d} />}

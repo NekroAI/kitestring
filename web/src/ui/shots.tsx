@@ -1,4 +1,5 @@
 import { SquareDashed } from 'lucide-react'
+import { Linkify } from './refmark'
 import { t } from '../i18n'
 import { cx } from '../lib/util'
 
@@ -65,7 +66,9 @@ export function BoxLegend({ boxes, className }: { boxes?: Box[] | null; classNam
           b.label && (
             <li key={i} className="flex min-w-0 items-start gap-1.5">
               <span className="mt-px flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-seal text-[10px] font-semibold text-seal-fg tabular">{i + 1}</span>
-              <span className="min-w-0 break-words">{b.label}</span>
+              <span className="min-w-0 break-words">
+                <Linkify text={b.label} />
+              </span>
             </li>
           ),
       )}

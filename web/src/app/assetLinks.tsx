@@ -6,10 +6,12 @@ import { Columns2, Trash2 } from 'lucide-react'
 import { api, errMsg, unwrap } from '../api/client'
 import { t } from '../i18n'
 import { VARIANT_CMP, type AssetRefLite, type AssetStatus } from '../lib/assets'
+import { resolveAssetLinkOpen } from '../lib/peek'
 import { cx } from '../lib/util'
 import { Button } from '../ui/base'
 import { useConfirm } from '../ui/overlay'
-import { AssetBadge, AssetExtrasContext, type Detail } from './assets'
+import { AssetBadge, AssetExtrasContext, AssetNavContext, type Detail } from './assets'
+import { PeekContext } from './nav'
 
 // 素材详情里的变体与取代关系（R-380），和删除推错的素材（只有所有者，网页上确认）。
 // 变体、上级、取代关系都可点开那件素材；访客页同样显示，点开范围外的素材时显示「素材不存在或已删除」。
@@ -50,7 +52,16 @@ function Row({ k, children }: { k: string; children: ReactNode }) {
 // AssetLinks：变体（素材本身列出全部变体，变体写它属于哪件素材）、取代关系。没有时不显示。
 export function AssetLinks({ a }: { a: Detail }) {
   const set = useOpen()
-  const open = (code: string) => set({ asset: code, cmp: null })
+  const nav = useContext(AssetNavContext)
+  const peek = useContext(PeekContext)
+  const open = (code: string) =>
+    resolveAssetLinkOpen({
+      code,
+      peek,
+      navOpen: nav?.open,
+      urlOpen: (c) => set({ asset: c, cmp: null }),
+    })
+  const compare = nav ? nav.compare : peek ? undefined : (uid: string) => set({ cmp: VARIANT_CMP + uid, asset: null })
   const variants = a.variants ?? []
   const supersedes = a.supersedes ?? []
   if (!variants.length && !a.parent && !a.superseded_by && !supersedes.length) return null
@@ -62,8 +73,8 @@ export function AssetLinks({ a }: { a: Detail }) {
           {variants.map((v) => (
             <RefChip key={v.id} r={v} label={v.variant} onOpen={() => open(v.code)} />
           ))}
-          {a.uid && (
-            <Button size="sm" variant="ghost" icon={<Columns2 className="size-4" />} onClick={() => set({ cmp: VARIANT_CMP + a.uid, asset: null })}>
+          {a.uid && compare && (
+            <Button size="sm" variant="ghost" icon={<Columns2 className="size-4" />} onClick={() => compare(a.uid!)}>
               {t.asset.compareVariants}
             </Button>
           )}

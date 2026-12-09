@@ -3555,6 +3555,8 @@ export const zh = {
     label: '引用 · 只读预览',
     openHere: '在这里打开',
     openHereTip: '在当前抽屉打开，可从顶部返回',
+    openAsset: '在资源库打开',
+    openAssetTip: '在资源库中打开完整详情与审核',
     back: (code: string) => `返回 ${code}`,
     backPlain: '返回',
     pending: '待答复：点「在这里打开」作答',

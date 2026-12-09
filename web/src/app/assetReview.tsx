@@ -9,6 +9,7 @@ import { Thumbs, uploadFile, type FileRef } from '../ui/attach'
 import { Button } from '../ui/base'
 import { StatusDot, displayState } from '../ui/marks'
 import { Menu, type MenuItem } from '../ui/overlay'
+import { Linkify } from '../ui/refmark'
 import { toast } from 'sonner'
 import type { Frame } from '../lib/anim'
 import { FrameChip, useFrameSink, type FrameMark } from './animBar'
@@ -389,11 +390,15 @@ export function ReviewHistory({ reviews }: { reviews: Review[] }) {
               </div>
               {guest && r.via && <div className="mt-0.5 truncate text-xs text-fg-3">{R.via(r.via)}</div>}
               {r.frame && <FrameChip frame={r.frame} className="mt-1.5" />}
-              {r.comment && <p className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-fg-2">{r.comment}</p>}
+              {r.comment && (
+                <p className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-fg-2">
+                  <Linkify text={r.comment} />
+                </p>
+              )}
               {r.addend && (
                 <p className="mt-1.5 border-t border-dashed border-line pt-1.5 text-[13px] whitespace-pre-wrap text-fg-2">
                   <b className="mr-1 font-semibold">{R.addend}：</b>
-                  {r.addend}
+                  <Linkify text={r.addend} />
                 </p>
               )}
               {(r.files?.length ?? 0) > 0 && (

@@ -11,7 +11,7 @@ import { Menu, Modal, useConfirm } from '../ui/overlay'
 import { useActions } from './actions'
 import { resolveReviewTarget, ReviewTargetPicker, type TargetSelection } from './assetReview'
 import { DraftHint, useDraft } from './draft'
-import { useOpenAsk } from './nav'
+import { PeekContext, useOpenAsk } from './nav'
 import { sessionTitle } from './SessionCard'
 import { done, pendingEntry, scheduleMany } from './verdict'
 
@@ -418,10 +418,11 @@ export function BaselineChip({ code }: { code?: string }) {
 // BaselineLink：素材详情里的标记，点开那条批准类决策（在审批抽屉里批准或拒绝，docs/principles.md 第 2 条）。
 export function BaselineLink({ code }: { code?: string }) {
   const openAsk = useOpenAsk()
+  const peek = useContext(PeekContext)
   if (!code) return null
   return (
     <Tip content={t.asset.baseline.tip(code)}>
-      <Button size="sm" className="mt-0.5 shrink-0" onClick={() => openAsk(`d:${code}`)} data-baseline-open={code}>
+      <Button size="sm" className="mt-0.5 shrink-0" onClick={() => (peek ? peek(code) : openAsk(`d:${code}`))} data-baseline-open={code}>
         {t.asset.baseline.mark}
         <span className="font-mono text-fg-3">{code}</span>
       </Button>

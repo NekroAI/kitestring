@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Download, Images, Upload } from 'lucide-react'
 import { errMsg } from '../api/client'
 import { t } from '../i18n'
-import { titleOf, facetsOf, variantLabel, type AssetDir, type AssetLite, type CatNames } from '../lib/assets'
+import { titleOf, facetsOf, variantLabel, VARIANT_CMP, type AssetDir, type AssetLite, type CatNames } from '../lib/assets'
 import { absTime, cx, relTime, useNow } from '../lib/util'
 import { Badge, Button, Input, Segmented, Skeleton, Textarea, Tip } from '../ui/base'
 import { downloadUrl, NoDownloadContext } from '../ui/attach'
@@ -56,7 +56,12 @@ export function GuestAssets({ token }: { token: string }) {
   )
 
   // 文档之间的相对链接（R-586）只在分享里的素材中找
-  const nav: AssetNav = { list: all, open: (code) => set({ asset: code, cmp: null }), missing: t.asset.doc.linkNotShared }
+  const nav: AssetNav = {
+    list: all,
+    open: (code) => set({ asset: code, cmp: null }),
+    compare: (uid) => set({ cmp: VARIANT_CMP + uid, asset: null }),
+    missing: t.asset.doc.linkNotShared,
+  }
 
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />
   return (

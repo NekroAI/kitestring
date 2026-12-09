@@ -85,14 +85,15 @@ export function Checklist({
         const tag = it.see ? refLabel?.(it.see) : undefined
         const can = !!(it.see && onSee)
         return (
-          <button
+          <div
             key={k}
-            type="button"
-            disabled={!can}
-            onClick={() => can && onSee!(it.see!, k)}
+            role={can ? 'button' : undefined}
+            tabIndex={can ? 0 : undefined}
+            onClick={can ? () => onSee!(it.see!, k) : undefined}
+            onKeyDown={can ? (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onSee!(it.see!, k)) : undefined}
             className={cx(
-              'grid w-full grid-cols-[18px_1fr_auto] items-start gap-2.5 rounded-lg px-2.5 py-2 text-left @max-[680px]:py-1.5 transition-colors disabled:cursor-default',
-              can && 'cursor-pointer hover:bg-hover',
+              'grid w-full grid-cols-[18px_1fr_auto] items-start gap-2.5 rounded-lg px-2.5 py-2 text-left @max-[680px]:py-1.5 transition-colors outline-none',
+              can && 'cursor-pointer hover:bg-hover focus-visible:bg-hover',
               active === k && 'bg-hover',
             )}
           >
@@ -109,7 +110,7 @@ export function Checklist({
               )}
             </span>
             {tag && <span className="mt-0.5 rounded-[5px] border border-line px-1.5 py-px font-mono text-[11px] font-semibold whitespace-nowrap text-accent">{tag}</span>}
-          </button>
+          </div>
         )
       })}
     </div>
@@ -201,12 +202,17 @@ export function Metrics({ items }: { items: BlockItem[] }) {
       {items.map((m, k) => (
         <div key={k} className="grid min-w-0 content-start gap-0.5 rounded-[10px] border border-line bg-surface-2 p-3">
           <span className="font-display text-[22px] leading-tight font-semibold break-words text-fg tabular-nums">
-            {m.value}
+            <Linkify text={m.value ?? ''} />
             {m.unit && <small className="ml-1 font-sans text-[13px] font-medium text-fg-3">{m.unit}</small>}
           </span>
           <span className="text-xs break-words text-fg-3">
-            {m.label}
-            {m.note && <> · {m.note}</>}
+            <Linkify text={m.label ?? ''} />
+            {m.note && (
+              <>
+                {' · '}
+                <Linkify text={m.note} />
+              </>
+            )}
           </span>
           {!!m.trend?.length && m.trend.length > 1 && <Spark data={m.trend} />}
         </div>
@@ -222,7 +228,9 @@ export function Scope({ items }: { items: BlockItem[] }) {
       {items.map((m, k) => (
         <div key={k} className="grid grid-cols-[minmax(4.5rem,8rem)_1fr_auto] items-center gap-2.5 text-[13px]">
           <Tip truncated content={m.note ? `${m.label} · ${m.note}` : m.label}>
-            <span className="truncate text-fg">{m.label}</span>
+            <span className="truncate text-fg">
+              <Linkify text={m.label ?? ''} />
+            </span>
           </Tip>
           <span className="h-2 overflow-hidden rounded-full bg-sunken">
             <i className="block h-full rounded-full bg-accent" style={{ width: `${((m.count ?? 0) / max) * 100}%` }} />
@@ -245,7 +253,9 @@ export function Options({ items }: { items: BlockItem[] }) {
           <div key={k} className={cx('grid min-w-0 content-start gap-1.5 rounded-xl border bg-surface px-3 py-2.5', o.recommended ? 'border-run/50' : 'border-line-strong')}>
             {o.image && <Media f={o.image} className="max-h-48 object-cover object-top" />}
             <span className="flex min-w-0 items-start gap-1.5 text-sm font-semibold text-fg">
-              <span className="min-w-0 flex-1 leading-snug break-words">{o.label}</span>
+              <span className="min-w-0 flex-1 leading-snug break-words">
+                <Linkify text={o.label ?? ''} />
+              </span>
               {o.recommended && <span className="mt-0.5 shrink-0 rounded bg-run-soft px-1.5 py-px text-[11px] font-bold text-run">{t.blocks.recommended}</span>}
             </span>
             {o.desc && (
@@ -268,7 +278,7 @@ export function Table({ columns, rows }: { columns: string[]; rows: string[][] }
           <tr className="bg-surface-2">
             {columns.map((c, k) => (
               <th key={k} className="border-b border-line px-2.5 py-1.5 text-left text-xs font-semibold whitespace-nowrap text-fg-3">
-                {c}
+                <Linkify text={c} />
               </th>
             ))}
           </tr>
@@ -377,16 +387,26 @@ export function BlockView({ block, figNo, lit, criteria, className, limit, group
         <div className="flex min-w-0 items-start gap-2">
           <span className="min-w-0 flex-1 text-[13px] leading-snug font-medium break-words text-fg">
             {figNo ? <span className="mr-1.5 text-xs font-normal text-fg-3 tabular">{t.blocks.figure(figNo)}</span> : null}
-            {title}
+            <Linkify text={title} />
           </span>
           {!!boxes?.length && <BoxToggle hidden={hideBoxes} onToggle={() => setHideBoxes((v) => !v)} className="-mt-0.5 -mr-1.5" />}
         </div>
       ) : (
-        (typeName || b.title) && <Cap>{[typeName, b.title].filter(Boolean).join(' · ')}</Cap>
+        (typeName || b.title) && (
+          <Cap>
+            {typeName}
+            {typeName && b.title ? ' · ' : ''}
+            {b.title && <Linkify text={b.title} />}
+          </Cap>
+        )
       )}
       {body}
       {shot && <BoxLegend boxes={boxes} />}
-      {caption && <figcaption className="text-xs break-words text-fg-3">{caption}</figcaption>}
+      {caption && (
+        <figcaption className="text-xs break-words text-fg-3">
+          <Linkify text={caption} />
+        </figcaption>
+      )}
     </figure>
   )
 }
