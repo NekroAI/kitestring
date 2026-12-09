@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { sortAssets, parseSort, displayNameOf, titleOf, subIdOf, matchesQuery, assetName, familyId, variantFamily, variantLabel, variantsOf, dirCount, dirTree, inDir, ROOT_DIR, subtypeOf, variantCount, wallSections, batchesOf, metaRows, variantNames, viewGroups, canReview, candidateLabel, comparePair, pendingStatus, recipientOf, stepQueue, coverOf, wallCover, needsAutoThumb, reviewProgress, facetsOf, fileTypeOf, fileTypesOf, fileTagsOf, mediaKindOf, uniqTags, defaultView, detailViews, audioOf, fontOf, isSvg, FONT_SIZES, isDeclared, waveBars, splitWidth, splitWidthCss, SPLIT_MIN, filterAssets, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, naturalSort, nextInQueue, overBudget, projectsOf, projectSegments, segmentShown, reviewQueue, wallTiles, type AssetLite, type FileLite, metaView } from './assets.ts'
+import { sortAssets, parseSort, displayNameOf, titleOf, subIdOf, matchesQuery, assetName, familyId, variantFamily, variantLabel, variantsOf, dirCount, dirTree, inDir, ROOT_DIR, subtypeOf, variantCount, wallSections, batchesOf, metaRows, variantNames, viewGroups, canReview, candidateLabel, comparePair, pendingStatus, recipientOf, stepQueue, coverOf, wallCover, needsAutoThumb, reviewProgress, facetsOf, fileTypeOf, fileTypesOf, fileTagsOf, mediaKindOf, uniqTags, defaultView, detailViews, audioOf, fontOf, isSvg, FONT_SIZES, isDeclared, waveBars, splitWidth, splitWidthCss, SPLIT_MIN, isWideMetaValue, isWideScalarField, partitionSpecRows, filterAssets, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, naturalSort, nextInQueue, overBudget, projectsOf, projectSegments, segmentShown, reviewQueue, wallTiles, type AssetLite, type FileLite, metaView } from './assets.ts'
 
 const png = (name: string): FileLite => ({ id: name, name, mime: 'image/png', size: 1 })
 const glb = (name: string): FileLite => ({ id: name, name, mime: 'model/gltf-binary', size: 1 })
@@ -304,13 +304,37 @@ test('详情默认视图（R-395）：有 GLB 的零件先看 3D，3D 排在切�
   assert.deepEqual(detailViews({ glb: false, pair: false, pair3d: false }), ['image'])
 })
 
-test('宽屏分栏（R-396）：1920px 起分栏，详情栏宽度 560～720px', () => {
+test('宽屏分栏（R-396、R-698）：1920px 起分栏，详情栏宽度 560～1120px（34vw）', () => {
   assert.equal(SPLIT_MIN, 1920)
-  assert.equal(splitWidth(1920), 560)
-  assert.equal(splitWidth(2560), 666)
-  assert.equal(splitWidth(3440), 720)
-  assert.equal(splitWidth(5120), 720)
-  assert.equal(splitWidthCss, 'clamp(560px, 26vw, 720px)')
+  assert.equal(splitWidth(1920), 653)
+  assert.equal(splitWidth(2560), 870)
+  assert.equal(splitWidth(3440), 1120)
+  assert.equal(splitWidth(5120), 1120)
+  assert.equal(splitWidthCss, 'clamp(560px, 34vw, 1120px)')
+})
+
+test('素材详情多列紧凑网格（R-698）：短值入多列，长值 / 链接 / 说明跨整行', () => {
+  assert.equal(isWideMetaValue('G12'), false)
+  assert.equal(isWideMetaValue('MIT', { preferWide: true }), false)
+  assert.equal(isWideMetaValue('CC-BY-4.0 International', { preferWide: true }), true)
+  assert.equal(isWideMetaValue('https://example.com/model'), true)
+  assert.equal(isWideMetaValue('G1, G2, G3, G4, G5, G6, G7, G8'), true)
+
+  assert.equal(isWideScalarField('lod', '0'), false)
+  assert.equal(isWideScalarField('description', '这是一段很长的素材用途和制作细节说明文字'), true)
+  assert.equal(isWideScalarField('notes', '第一行\n第二行'), true)
+  assert.equal(isWideScalarField('very_long_custom_field_key_name', '1'), true)
+
+  const rows = [
+    { k: 'batch', wide: false },
+    { k: 'source', wide: true },
+    { k: 'category', wide: false },
+    { k: 'license', wide: true },
+  ]
+  assert.deepEqual(
+    partitionSpecRows(rows).map((x) => x.k),
+    ['batch', 'category', 'source', 'license'],
+  )
 })
 
 // ---------- 变体与取代（R-380） ----------

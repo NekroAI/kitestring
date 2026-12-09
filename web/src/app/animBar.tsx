@@ -222,20 +222,135 @@ export function AnimBar({
     }
   };
 
-  // 排布（R-407 返工）：按用途分行，每行都不换行——
-  //   动作行：选动作；右侧速度、循环、标记此帧
-  //   进度行：上一帧、播放、下一帧、进度条、时间
-  //   显示行（细线隔开）：挂点、挂件、参照、骨骼，一律图标加文字
-  // 控件统一高 h-8（触屏 h-9），开关都用 ghost、打开时 accent-soft；窄屏只截断动作名和挂点名，不换行、不横向滚动
-  // （这两个下拉按钮用 style 覆盖 Button 自带的 shrink-0，才截断得了）。
+  // 排布（R-407、R-698）：@container 自适配紧凑排布——
+  //   宽屏（>= 34rem）或静止姿势（无右侧播放控件）时，动作选择与挂点/挂件/参照/骨骼合在同一行，避免单一控件独占一行；
+  //   窄屏播动作时自动换行并用细线隔开，不溢出、不横向滚动；进度条单独占一行保证拖动精度。
   const ib = "h-8 w-8 rounded-lg"; // 图标按钮和文字按钮一样高
   const on = (v: boolean) => v && "bg-accent-soft text-accent";
   const viewRow = showSockets || hasAttach || hasRefs || skeleton;
+  const inlineView = viewRow && rows.length > 0;
+
+  const viewControls = viewRow && (
+    <div
+      className={cx(
+        "flex flex-wrap items-center gap-1",
+        inlineView &&
+          has &&
+          "order-last -mx-2.5 w-[calc(100%+1.25rem)] border-t border-line px-2.5 pt-1.5 @[34rem]:order-none @[34rem]:mx-0 @[34rem]:w-auto @[34rem]:border-t-0 @[34rem]:px-0 @[34rem]:pt-0",
+      )}
+      data-anim-row="view"
+    >
+      {showSockets && (
+        <Menu
+          width="w-[min(320px,calc(100vw-32px))]"
+          trigger={
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={C.sockets}
+              className={cx("max-w-[180px] min-w-0", on(!!s.socket))}
+              style={{ flexShrink: 1 }}
+              data-sockets=""
+            >
+              <Crosshair className="size-4 shrink-0" />
+              <span className="min-w-0 truncate">{s.socket ?? C.sockets}</span>
+              <ChevronDown className="size-3.5 shrink-0 text-fg-3" />
+            </Button>
+          }
+          items={[
+            { type: "label", label: C.socketsCount(sockets.length) },
+            {
+              label: C.noSocket,
+              hint: C.noSocketHint,
+              checked: !s.socket,
+              onSelect: () => sync.setCompose({ socket: null }),
+            },
+            ...sockets.map((r) => ({
+              label: r.name,
+              hint: r.missing
+                ? C.notInModel
+                : [
+                    r.bone ? C.bone : C.empty,
+                    r.attached.length
+                      ? C.holds(r.attached.join(t.asset.listSep))
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(t.common.sep),
+              disabled: r.missing,
+              checked: r.name === s.socket,
+              onSelect: () =>
+                sync.setCompose({
+                  socket: r.name === s.socket ? null : r.name,
+                }),
+            })),
+            ...(more > 0
+              ? [
+                  { type: "separator" as const },
+                  {
+                    label: C.allNodes,
+                    hint: s.allNodes ? undefined : C.allNodesHint(more),
+                    checked: s.allNodes,
+                    onSelect: () =>
+                      sync.setCompose({ allNodes: !s.allNodes }),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
+      {hasAttach && (
+        <Tip content={s.attach ? C.attachOff : C.attachOn}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={s.attach}
+            onClick={() => sync.setCompose({ attach: !s.attach })}
+            className={cx(on(s.attach))}
+            data-compose-attach=""
+          >
+            <BoxIcon className="size-4" />
+            {C.attach}
+          </Button>
+        </Tip>
+      )}
+      {hasRefs && (
+        <Tip content={s.refs ? C.refsOff : C.refsOn}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={s.refs}
+            onClick={() => sync.setCompose({ refs: !s.refs })}
+            className={cx(on(s.refs))}
+            data-compose-refs=""
+          >
+            <Ruler className="size-4" />
+            {C.refs}
+          </Button>
+        </Tip>
+      )}
+      {skeleton && (
+        <Tip content={A.skeleton}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={A.skeleton}
+            aria-pressed={s.skeleton}
+            onClick={() => sync.setSkeleton(!s.skeleton)}
+            className={cx(on(s.skeleton))}
+          >
+            <Bone className="size-4" />
+            {A.bones}
+          </Button>
+        </Tip>
+      )}
+    </div>
+  );
 
   return (
     <div
       className={cx(
-        "rounded-xl border border-line bg-surface px-2.5 py-2",
+        "@container rounded-xl border border-line bg-surface px-2.5 py-2",
         className,
       )}
       data-anim-bar=""
@@ -243,7 +358,10 @@ export function AnimBar({
       data-playing={s.playing || undefined}
     >
       {rows.length > 0 && (
-        <div className="flex items-center gap-1" data-anim-row="clip">
+        <div
+          className="flex flex-wrap items-center gap-x-1 gap-y-1.5"
+          data-anim-row="clip"
+        >
           <Menu
             align="start"
             width="w-[min(340px,calc(100vw-32px))]"
@@ -310,8 +428,20 @@ export function AnimBar({
               })),
             ]}
           />
+          {inlineView && (
+            <>
+              <span
+                className={cx(
+                  "mx-0.5 h-4 w-px shrink-0 bg-line",
+                  has && "hidden @[34rem]:block",
+                )}
+                aria-hidden="true"
+              />
+              {viewControls}
+            </>
+          )}
           {has && (
-            <div className="ml-auto flex shrink-0 items-center gap-1 pl-2">
+            <div className="ml-auto flex shrink-0 items-center gap-1 pl-1">
               <Menu
                 trigger={
                   <Button
@@ -496,123 +626,7 @@ export function AnimBar({
           />
         </div>
       )}
-      {viewRow && (
-        <div
-          className={cx(
-            "flex items-center gap-1",
-            (rows.length > 0 || has) &&
-              "-mx-2.5 mt-2 border-t border-line px-2.5 pt-2",
-          )}
-          data-anim-row="view"
-        >
-          {showSockets && (
-            <Menu
-              width="w-[min(320px,calc(100vw-32px))]"
-              trigger={
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={C.sockets}
-                  className={cx("max-w-[180px] min-w-0", on(!!s.socket))}
-                  style={{ flexShrink: 1 }}
-                  data-sockets=""
-                >
-                  <Crosshair className="size-4 shrink-0" />
-                  <span className="min-w-0 truncate">
-                    {s.socket ?? C.sockets}
-                  </span>
-                  <ChevronDown className="size-3.5 shrink-0 text-fg-3" />
-                </Button>
-              }
-              items={[
-                { type: "label", label: C.socketsCount(sockets.length) },
-                {
-                  label: C.noSocket,
-                  hint: C.noSocketHint,
-                  checked: !s.socket,
-                  onSelect: () => sync.setCompose({ socket: null }),
-                },
-                ...sockets.map((r) => ({
-                  label: r.name,
-                  hint: r.missing
-                    ? C.notInModel
-                    : [
-                        r.bone ? C.bone : C.empty,
-                        r.attached.length
-                          ? C.holds(r.attached.join(t.asset.listSep))
-                          : "",
-                      ]
-                        .filter(Boolean)
-                        .join(t.common.sep),
-                  disabled: r.missing,
-                  checked: r.name === s.socket,
-                  onSelect: () =>
-                    sync.setCompose({
-                      socket: r.name === s.socket ? null : r.name,
-                    }),
-                })),
-                ...(more > 0
-                  ? [
-                      { type: "separator" as const },
-                      {
-                        label: C.allNodes,
-                        hint: s.allNodes ? undefined : C.allNodesHint(more),
-                        checked: s.allNodes,
-                        onSelect: () =>
-                          sync.setCompose({ allNodes: !s.allNodes }),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-          )}
-          {hasAttach && (
-            <Tip content={s.attach ? C.attachOff : C.attachOn}>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-pressed={s.attach}
-                onClick={() => sync.setCompose({ attach: !s.attach })}
-                className={cx(on(s.attach))}
-                data-compose-attach=""
-              >
-                <BoxIcon className="size-4" />
-                {C.attach}
-              </Button>
-            </Tip>
-          )}
-          {hasRefs && (
-            <Tip content={s.refs ? C.refsOff : C.refsOn}>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-pressed={s.refs}
-                onClick={() => sync.setCompose({ refs: !s.refs })}
-                className={cx(on(s.refs))}
-                data-compose-refs=""
-              >
-                <Ruler className="size-4" />
-                {C.refs}
-              </Button>
-            </Tip>
-          )}
-          {skeleton && (
-            <Tip content={A.skeleton}>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={A.skeleton}
-                aria-pressed={s.skeleton}
-                onClick={() => sync.setSkeleton(!s.skeleton)}
-                className={cx(on(s.skeleton))}
-              >
-                <Bone className="size-4" />
-                {A.bones}
-              </Button>
-            </Tip>
-          )}
-        </div>
-      )}
+      {viewRow && !inlineView && viewControls}
       {hidden.length > 0 && (
         <div
           className="mt-1.5 flex flex-col gap-0.5 text-[12px] leading-[18px] text-fg-3"

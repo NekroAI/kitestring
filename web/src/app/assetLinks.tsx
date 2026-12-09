@@ -145,11 +145,11 @@ export function DeleteAsset({ a, onDone }: { a: Detail; onDone?: () => void }) {
     }
   }
   return (
-    <div className={cx('mt-6 border-t border-line pt-4')}>
+    <div className={cx('mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3')}>
       <Button size="sm" variant="ghost" className="text-danger" icon={<Trash2 className="size-4" />} loading={busy} onClick={run} data-delete-asset="">
         {t.asset.del.button}
       </Button>
-      <p className="mt-1 text-xs text-fg-3">{t.asset.del.hint}</p>
+      <p className="text-xs text-fg-3">{t.asset.del.hint}</p>
     </div>
   )
 }

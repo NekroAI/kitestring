@@ -631,13 +631,32 @@ export function waveBars(wave: number[] | null | undefined, n: number): number[]
   })
 }
 
-// 宽屏分栏（R-396）：视口不小于 SPLIT_MIN 时资源库右侧固定一栏详情，点素材直接在栏里切换；更窄时仍用抽屉。
-// 1920px 起：去掉侧边栏、目录和详情栏后图片墙还能放三列以上；21:9 带鱼屏（2560 / 3440）都在分栏范围里，1440 这类普通宽度仍是抽屉。
+// 宽屏分栏（R-396、R-698）：视口不小于 SPLIT_MIN 时资源库右侧固定一栏详情，点素材直接在栏里切换；更窄时仍用抽屉。
+// 1920px 起：去掉侧边栏、目录和详情栏后图片墙还能放三列；21:9 带鱼屏（2560 / 3440）按 34vw 舒展到 1120px，看 3D 模型更大更清晰。
 export const SPLIT_MIN = 1920
-// SPLIT_W：详情栏宽度，视口的 26%，夹在 560～720px 之间（560 和抽屉一样能放下大图和判断栏，720 起再宽只是留白）。
-export const SPLIT_W = { min: 560, vw: 26, max: 720 }
+export const SPLIT_W = { min: 560, vw: 34, max: 1120 }
 export const splitWidth = (viewport: number) => Math.round(Math.min(SPLIT_W.max, Math.max(SPLIT_W.min, (viewport * SPLIT_W.vw) / 100)))
 export const splitWidthCss = `clamp(${SPLIT_W.min}px, ${SPLIT_W.vw}vw, ${SPLIT_W.max}px)`
+
+// 素材详情多列紧凑网格（R-698）：判断哪些字段值偏长应独占整行（col-span-full），避免被窄格截断；短字段排在前面凑成多列。
+export function isWideMetaValue(text: string, opts?: { preferWide?: boolean }): boolean {
+  const s = text.trim()
+  if (!s) return false
+  if (s.includes('\n') || s.includes('://')) return true
+  return s.length > (opts?.preferWide ? 18 : 26)
+}
+
+export function isWideScalarField(key: string, val: string): boolean {
+  const v = val.trim()
+  if (v.includes('\n') || v.includes('://')) return true
+  if (key.length > 20 || v.length > 28) return true
+  if (/^(desc|description|note|notes|summary|prompt|comment|url|path|href|source|license)/i.test(key) && v.length > 16) return true
+  return false
+}
+
+export function partitionSpecRows<T extends { wide?: boolean }>(rows: T[]): T[] {
+  return [...rows.filter((r) => !r.wide), ...rows.filter((r) => r.wide)]
+}
 
 // comparePair：版本对比的两版。shown 是正在看的版本（默认最新），和它前一版比；只有一版时返回 null。
 // versions 新的在前（与 Hub 一致），但这里不依赖顺序。

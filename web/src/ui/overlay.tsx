@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Dialog as RDialog, DropdownMenu } from 'radix-ui'
 import { AnimatePresence, motion, useMotionValue, useTransform, type AnimationPlaybackControls, type MotionValue } from 'motion/react'
 import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react'
-import { cx, useDesktop, useMedia } from '../lib/util'
+import { cx, useDesktop } from '../lib/util'
+import { asideFitsSideBySide, asideSideWidth, dragNextWidth, panelDragBounds, panelKindOf, panelWidthStorageKey, parseSavedWidth, resolvePanelWidth, type PanelKind } from '../lib/panelWidth'
 import { t } from '../i18n'
 import { Button, Input, Textarea } from './base'
 import { DraftField, useDraft } from '../app/draft'
@@ -40,8 +41,170 @@ export function FullSheet({ open, onClose, title, header, children }: { open: bo
 // AsideStackedContext（R-196）：左边那张纸此刻是不是盖在面板上（放不下并排时 / 手机），纸顶据此写「‹ 返回 R-x」。
 export const AsideStackedContext = createContext(false)
 
-// 左边那张纸（R-196）：面板宽度 + 纸至少 460 + 边距放得下就并排，放不下就盖在面板上（面板略缩、右边露一条边）。
-const PANEL_W = { approval: 860, wide: 640, normal: 520 }
+// ---------- 面板宽屏自适配与左边缘拖拽调宽（R-698）----------
+const vpSubs = new Set<() => void>()
+function notifyViewport() {
+  vpSubs.forEach((f) => f())
+}
+function subViewport(cb: () => void) {
+  vpSubs.add(cb)
+  if (vpSubs.size === 1 && typeof window !== 'undefined') window.addEventListener('resize', notifyViewport)
+  return () => {
+    vpSubs.delete(cb)
+    if (vpSubs.size === 0 && typeof window !== 'undefined') window.removeEventListener('resize', notifyViewport)
+  }
+}
+export function useViewportWidth(): number {
+  return useSyncExternalStore(
+    subViewport,
+    () => (typeof window === 'undefined' ? 1440 : window.innerWidth),
+    () => 1440,
+  )
+}
+
+const widthSubs = new Set<() => void>()
+const widthMem = new Map<PanelKind, number | null>()
+function subSavedWidth(cb: () => void) {
+  widthSubs.add(cb)
+  return () => widthSubs.delete(cb)
+}
+function readSavedWidth(kind: PanelKind): number | null {
+  if (widthMem.has(kind)) return widthMem.get(kind) ?? null
+  try {
+    const v = parseSavedWidth(localStorage.getItem(panelWidthStorageKey(kind)))
+    widthMem.set(kind, v)
+    return v
+  } catch {
+    return null
+  }
+}
+function writeSavedWidth(kind: PanelKind, v: number | null) {
+  widthMem.set(kind, v)
+  try {
+    const k = panelWidthStorageKey(kind)
+    if (v == null) localStorage.removeItem(k)
+    else localStorage.setItem(k, String(v))
+  } catch {
+    // 隐私模式等情况下只保留在内存
+  }
+  widthSubs.forEach((f) => f())
+}
+
+// useResizableWidth：桌面端面板与分栏左边缘拖拽调宽（双击还原默认，按面板类型持久化到 localStorage）。
+export function useResizableWidth(kind: PanelKind, containerWidth?: number) {
+  const viewport = useViewportWidth()
+  const saved = useSyncExternalStore(
+    subSavedWidth,
+    () => readSavedWidth(kind),
+    () => null,
+  )
+  const [dragging, setDragging] = useState<number | null>(null)
+  const bounds = panelDragBounds(kind, viewport, containerWidth)
+  const width = dragging ?? resolvePanelWidth(kind, saved, viewport, containerWidth)
+  const cleanupRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => cleanupRef.current?.(), [])
+
+  const onPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      cleanupRef.current?.()
+      const startX = e.clientX
+      const startW = width
+      let cur = startW
+      setDragging(startW)
+      const prevCursor = document.body.style.cursor
+      const prevSelect = document.body.style.userSelect
+      document.body.style.cursor = 'col-resize'
+      document.body.style.userSelect = 'none'
+      const onMove = (ev: PointerEvent) => {
+        cur = dragNextWidth(startW, startX, ev.clientX, bounds)
+        setDragging(cur)
+      }
+      const finish = (commit: boolean) => {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onCancel)
+        document.body.style.cursor = prevCursor
+        document.body.style.userSelect = prevSelect
+        cleanupRef.current = null
+        setDragging(null)
+        if (commit && cur !== startW) writeSavedWidth(kind, cur)
+      }
+      const onUp = () => finish(true)
+      const onCancel = () => finish(false)
+      cleanupRef.current = () => finish(false)
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onCancel)
+    },
+    [bounds, kind, width],
+  )
+
+  const onDoubleClick = useCallback(() => {
+    writeSavedWidth(kind, null)
+  }, [kind])
+
+  const onKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        writeSavedWidth(kind, Math.min(bounds.max, width + 24))
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        writeSavedWidth(kind, Math.max(bounds.min, width - 24))
+      } else if (e.key === 'Home' || e.key === 'Enter') {
+        e.preventDefault()
+        writeSavedWidth(kind, null)
+      }
+    },
+    [bounds.max, bounds.min, kind, width],
+  )
+
+  return {
+    width,
+    resizing: dragging !== null,
+    bounds,
+    handleProps: { onPointerDown, onDoubleClick, onKeyDown },
+  }
+}
+
+// ResizeHandle：贴在面板 / 分栏左边缘的无感拖拽调宽手柄；悬停显细亮线，双击还原默认宽度。
+export function ResizeHandle({
+  resizing,
+  handleProps,
+  className,
+}: {
+  resizing: boolean
+  handleProps: ReturnType<typeof useResizableWidth>['handleProps']
+  className?: string
+}) {
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t.common.resizePanel}
+      title={t.common.resizePanelTip}
+      tabIndex={0}
+      data-no-drag=""
+      data-resize-handle=""
+      data-resizing={resizing || undefined}
+      {...handleProps}
+      className={cx(
+        'group/resize absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-col-resize items-stretch justify-start touch-none select-none outline-none',
+        className,
+      )}
+    >
+      <span
+        className={cx(
+          'my-3 ml-0.5 w-[2px] rounded-full transition-colors duration-150',
+          resizing ? 'bg-accent' : 'bg-transparent group-hover/resize:bg-accent/65 group-focus-visible/resize:bg-accent/65',
+        )}
+      />
+    </div>
+  )
+}
 
 // ---------- 抽屉手势（R-73）----------
 // 一种弹簧、按下即打断（ui/gesture.tsx）：
@@ -261,8 +424,11 @@ function MobilePage({ open, onClose, title, extend, extra, children }: { open: b
 // 里面放 Pager 时，左右拖 / 妙控板双指横滑切换上一件 / 下一件（R-73）。
 export function Panel({ open, onClose, title, subtitle, children, actions, wide, bare, aside, onAsideClose }: { open: boolean; onClose: () => void; title: ReactNode; subtitle?: ReactNode; children: ReactNode; actions?: ReactNode; wide?: boolean | 'approval'; bare?: boolean; aside?: ReactNode; onAsideClose?: () => void }) {
   const desktop = useDesktop()
-  const mainW = wide === 'approval' ? PANEL_W.approval : wide ? PANEL_W.wide : PANEL_W.normal
-  const side = useMedia(`(min-width: ${mainW + 24 + 460}px)`)
+  const vp = useViewportWidth()
+  const kind = panelKindOf(wide)
+  const { width: mainW, resizing, handleProps } = useResizableWidth(kind)
+  const side = asideFitsSideBySide(vp, mainW)
+  const asideW = side ? asideSideWidth(vp, mainW) : undefined
   const stacked = !!aside && !side
   const pager = useRef<PagerHandle | null>(null)
   const bindPager = useCallback((h: PagerHandle | null) => void (pager.current = h), [])
@@ -311,7 +477,7 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
           initial={{ opacity: 0, x: initialX }}
           animate={{ opacity: 1, x: 0, transition: spring() }}
           exit={asideExit}
-          style={{ x: ax.x, ['--panel-w' as string]: `${mainW}px` }}
+          style={{ x: ax.x, ['--panel-w' as string]: `${mainW}px`, ...(asideW ? { width: asideW } : {}) }}
           className={cls}
         >
           {aside}
@@ -349,18 +515,18 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
                     cx(
                       paper,
                       'bg-surface-2',
-                      // 并排：纸宽 = 剩下的地方（最多 640）；盖在上面：和面板左边对齐，右边让出 28px 露出后面那张
-                      stacked ? 'absolute inset-y-0 right-7 left-0 z-10' : 'w-[min(640px,calc(100vw-var(--panel-w)-24px))]',
+                      // 并排：纸宽随视口放宽（上限 960）且动态让出主面板宽度；盖在上面：和面板左边对齐，右边让出 28px 露出后面那张
+                      stacked ? 'absolute inset-y-0 right-7 left-0 z-10' : '',
                     ),
                     28,
                   )}
                 </AsideStackedContext>
                 <div
+                  style={{ width: mainW }}
                   className={cx(
                     paper,
-                    'bg-surface transition-[width,transform,filter] duration-300 ease-out',
-                    // approval：审批抽屉（需求验收 / 决策 / 计划批准 / 会话等你……）不论内容类型同一个宽度，翻页不跳（R-178）；证据图库排得下三列（R-195）
-                    wide === 'approval' ? 'w-[min(860px,calc(100vw-1rem))]' : wide ? 'w-[min(640px,calc(100vw-1rem))]' : 'w-[min(520px,calc(100vw-1rem))]',
+                    'relative bg-surface',
+                    resizing ? 'transition-[transform,filter] duration-300 ease-out' : 'transition-[width,transform,filter] duration-300 ease-out',
                     // 纸盖在上面时，后面这张略缩、变暗，往左让一点（R-196）
                     stacked && '-translate-x-3.5 scale-[.985] brightness-[.93]',
                   )}
@@ -372,6 +538,7 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
                     onAsideClose()
                   }}
                 >
+                  {!stacked && <ResizeHandle resizing={resizing} handleProps={handleProps} />}
                   {bare ? (
                     <>
                       <RDialog.Title className="sr-only">{title}</RDialog.Title>
@@ -557,12 +724,12 @@ export function Modal({ open, onClose, title, description, children, footer, wid
   return (
     <RDialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <RDialog.Portal>
-        <RDialog.Overlay className="modal-fade fixed inset-0 z-50 bg-black/35 dark:bg-black/55" />
+        <RDialog.Overlay className="modal-fade fixed inset-0 z-[65] bg-black/35 dark:bg-black/55" />
         <RDialog.Content
           aria-describedby={undefined}
           data-ks-modal=""
           data-kb="center"
-          className={cx('modal-pop fixed top-1/2 left-1/2 z-50 flex max-h-[88dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none', wide ? 'max-w-xl' : 'max-w-md')}
+          className={cx('modal-pop fixed top-1/2 left-1/2 z-[65] flex max-h-[88dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop outline-none', wide ? 'max-w-xl' : 'max-w-md')}
         >
           <div className="px-5 pt-5">
             <RDialog.Title className="font-display text-[17px] font-semibold text-fg">{title}</RDialog.Title>
@@ -726,7 +893,7 @@ export type MenuItem =
   | { type: 'sub'; label: ReactNode; icon?: ReactNode; items: MenuItem[]; disabled?: boolean; width?: string }
 
 const itemCls = 'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-hover pointer-coarse:py-2.5'
-const contentCls = 'menu-pop z-50 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pop'
+const contentCls = 'menu-pop z-[65] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pop'
 
 function MenuItems({ items }: { items: MenuItem[] }) {
   return items.map((it, i) =>

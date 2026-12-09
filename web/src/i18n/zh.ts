@@ -291,6 +291,15 @@ export const zh = {
     // 宽屏分栏（R-396）：右侧详情栏没选素材时
     detail: '素材详情',
     splitEmpty: '点选素材查看详情',
+    // 全屏 3D 查看器（R-698）
+    fullscreen: {
+      open: '全屏查看',
+      exit: '退出全屏',
+      showSide: '展开审核栏',
+      hideSide: '收起审核栏',
+      showDetail: '展开详情',
+      hideDetail: '收起详情',
+    },
     batch: '批次',
     category: '类别',
     project: '项目',
@@ -1802,6 +1811,8 @@ export const zh = {
     requestFailed: '请求失败，请稍后重试',
     showAll: '展开',
     collapse: '收起',
+    resizePanel: '调整面板宽度',
+    resizePanelTip: '拖动调整宽度，双击恢复默认',
     sep: ' · ',
     labeled: (label: string, value: string) => `${label}：${value}`,
     withStatus: (msg: string, status: number) => `${msg}（${status}）`,

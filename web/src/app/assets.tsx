@@ -1,17 +1,19 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { Dialog as RDialog } from 'radix-ui'
 import { useSearchParams } from 'react-router'
 import { useScope } from './scope'
 import { useQueryClient } from '@tanstack/react-query'
-import { AudioLines, Box as BoxIcon, FileText, Type, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Image as ImageIcon, Images, Layers, ListChecks, Maximize2, Search, SplitSquareHorizontal, X } from 'lucide-react'
+import { AudioLines, Box as BoxIcon, FileText, Type, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Image as ImageIcon, Images, Layers, ListChecks, Maximize2, PanelRightClose, PanelRightOpen, Search, SplitSquareHorizontal, X } from 'lucide-react'
 import { api, unwrap } from '../api/client'
 import { useAsset, useAssets, useProjects } from '../api/queries'
 import { t } from '../i18n'
 import { toast } from 'sonner'
 import { accelPostForm } from '../lib/accel'
 import { copyText, cx, relTime, useDesktop, useMedia, useNow, usePref } from '../lib/util'
-import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, docOf, docImage, resolveDocRef, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, splitWidthCss, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable, type CatNames } from '../lib/assets'
+import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, docOf, docImage, resolveDocRef, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, isWideMetaValue, isWideScalarField, partitionSpecRows, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable, type CatNames } from '../lib/assets'
 import { Badge, Button, Card, Empty, ErrorState, Input, Segmented, Skeleton, Tip } from '../ui/base'
-import { Menu, Panel, PanelBack } from '../ui/overlay'
+import { Menu, Panel, PanelBack, ResizeHandle, useResizableWidth } from '../ui/overlay'
 import { fileUrl, FileSrcContext, Lightbox, NoDownloadContext, ThumbImg, Thumbs, type ViewShot } from '../ui/attach'
 import { DocPane, scrollToHeading, type DocView } from '../ui/fileview'
 import { ReviewBar, ReviewHistory, ReviewNav } from './assetReview'
@@ -129,9 +131,8 @@ export function AssetsPage() {
   const pendingN = reviewQueue(tiles).length
   // 桌面上审片是全宽的舞台（R-366，D-1713 方案 B）；手机上仍是底部抽屉里逐个翻
   const stage = review.on && desktop
-  // 宽屏（R-396）：详情在右侧分栏里看，不弹抽屉；审片仍是全宽的舞台
-  // 分段时没有左侧目录，详情照常在抽屉里看
-  const split = useSplit() && !merged
+  // 宽屏（R-396、R-698）：单项目与按项目分段视图下详情都在右侧固定分栏里看，不弹抽屉；审片仍是全宽的舞台
+  const split = useSplit()
   const go = (d: AssetDir) => set(dirParams(d))
   const open = all.find((a) => a.code === params.get('asset'))
   const reset = { q: null, b: null, c: null, sub: null, old: null, ob: null, ft: null, st: null, asset: null, cmp: null }
@@ -219,22 +220,31 @@ export function AssetsPage() {
       ) : list.isError ? (
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
       ) : merged ? (
-        <ProjectWalls
-          segs={segBrowse}
-          filtered={!!(status || ftype || q.trim())}
-          folded={folded}
-          onFold={(p) => setFolded(folded.includes(p) ? folded.filter((x) => x !== p) : [...folded, p])}
-          nameOf={nameOf}
-          enter={(p, d) => set({ ...reset, ...(d ? dirParams(d) : {}), p, st: status || null, ft: ftype || null, q: q || null })}
-          onClear={() => set(reset)}
-          ws={ws}
-          all={all}
-          order={order}
-          active={params.get('asset')}
-          activeGroup={params.get('cmp')}
-          onOpen={(code) => set({ asset: code, cmp: null })}
-          onGroup={(k) => set({ cmp: k, asset: null })}
-        />
+        <WallArea>
+          {(h) => (
+            <div className="lg:flex lg:gap-5" style={h ? { height: h } : undefined}>
+              <div className={cx('min-w-0 flex-1', h && 'lg:-mx-2 lg:overflow-y-auto lg:overscroll-contain lg:px-2 lg:pb-4')} data-asset-wall="">
+                <ProjectWalls
+                  segs={segBrowse}
+                  filtered={!!(status || ftype || q.trim())}
+                  folded={folded}
+                  onFold={(p) => setFolded(folded.includes(p) ? folded.filter((x) => x !== p) : [...folded, p])}
+                  nameOf={nameOf}
+                  enter={(p, d) => set({ ...reset, ...(d ? dirParams(d) : {}), p, st: status || null, ft: ftype || null, q: q || null })}
+                  onClear={() => set(reset)}
+                  ws={ws}
+                  all={all}
+                  order={order}
+                  active={params.get('asset')}
+                  activeGroup={params.get('cmp')}
+                  onOpen={(code) => set({ asset: code, cmp: null })}
+                  onGroup={(k) => set({ cmp: k, asset: null })}
+                />
+              </div>
+              {split && <AssetSplit code={stage ? null : params.get('asset')} onClose={() => set({ asset: null })} height />}
+            </div>
+          )}
+        </WallArea>
       ) : !project ? (
         <Card>
           <Empty icon={<Images />} title={t.asset.empty}>
@@ -887,13 +897,25 @@ export function AssetDrawer({ code, review, onClose }: { code: string | null; re
   )
 }
 
-// AssetSplit（R-396）：宽屏时资源库右侧固定的详情栏，内容和抽屉一样（3D / 大图 / 对比、动作播放、判断栏或访客底栏）。
+// AssetSplit（R-396、R-698）：宽屏时资源库右侧固定的详情栏，内容和抽屉一样（3D / 大图 / 对比、动作播放、判断栏或访客底栏）；
+// 左边缘支持拖拽调宽（双击还原默认，按分栏类型持久化到 localStorage）。
 // 没选素材时写一句提示；Esc 关掉当前素材（有别的弹层盖着、或正在输入时不拦截）。
 // height 给了时（所有者页铺满一屏）占满这一屏的高度；不给时（分享页整页滚动）贴在顶部、高一屏。
 export function AssetSplit({ code, onClose, height }: { code: string | null; onClose: () => void; height?: boolean }) {
   const ex = useContext(AssetExtrasContext)
   const q = (ex?.useDetail ?? useAsset)(code)
   const shell = useRef<HTMLDivElement>(null)
+  const [containerW, setContainerW] = useState<number>()
+  useLayoutEffect(() => {
+    const parent = shell.current?.parentElement
+    if (!parent) return
+    const measure = () => setContainerW(parent.clientWidth || undefined)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(parent)
+    return () => ro.disconnect()
+  }, [])
+  const { width, resizing, handleProps } = useResizableWidth('split', containerW)
   const close = useRef(onClose)
   close.current = onClose
   useEffect(() => {
@@ -909,11 +931,16 @@ export function AssetSplit({ code, onClose, height }: { code: string | null; onC
   return (
     <aside
       ref={shell}
-      style={{ width: splitWidthCss }}
-      className={cx('flex shrink-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card', height ? 'h-full' : 'sticky top-4 h-[calc(100dvh-2rem)] self-start')}
+      style={{ width }}
+      className={cx(
+        'relative flex shrink-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card',
+        !resizing && 'transition-[width] duration-200 ease-out',
+        height ? 'h-full' : 'sticky top-4 h-[calc(100dvh-2rem)] self-start',
+      )}
       aria-label={t.asset.detail}
       data-asset-split={code ?? ''}
     >
+      <ResizeHandle resizing={resizing} handleProps={handleProps} />
       {code ? (
         <DetailInner q={q} onClose={onClose} shell={shell} code={code} />
       ) : (
@@ -1060,8 +1087,8 @@ function ReviewStage({ review, code, all }: { review: Review; code: string | nul
 export type Detail = NonNullable<ReturnType<typeof useAsset>['data']>
 type Ver = Detail['versions'][number]
 
-// AssetBody：一条素材的详情。layout = drawer（抽屉：大图在上、信息在下，一起滚动）/ stage（审片舞台：大图占满左边，信息和审核栏固定在右侧）。
-function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Detail; onClose: () => void; keys: boolean; shell: React.RefObject<HTMLDivElement | null>; layout?: 'drawer' | 'stage'; pos?: string }) {
+// AssetBody：一条素材的详情。layout = drawer（抽屉 / 分栏 / 二级抽屉：大图在上、信息在下，一起滚动，3D 支持一键全屏）/ stage（审片舞台：大图占满左边，信息和审核栏固定在右侧）。
+export function AssetBody({ a, onClose, keys = false, shell, layout = 'drawer', pos }: { a: Detail; onClose: () => void; keys?: boolean; shell: React.RefObject<HTMLDivElement | null>; layout?: 'drawer' | 'stage'; pos?: string }) {
   const ex = useContext(AssetExtrasContext)
   const now = useNow()
   const versions = a.versions
@@ -1091,35 +1118,85 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
   const groups = viewGroups(previews)
   const ordered = groups.flatMap((g) => g.items)
   const variants = variantNames(v?.variants)
-  const meta: [string, ReactNode][] = [
-    [t.asset.meta.code, a.code],
-    [t.asset.meta.batch, batchesOf(a.uid ? a : (v ?? a)).join(t.asset.listSep)],
-    [t.asset.meta.category, a.category],
-    [t.asset.meta.subtype, v?.subtype],
-    [t.asset.meta.fileType, fileTagsOf({ latest: v }).length ? <FileTypeTags tags={fileTagsOf({ latest: v })} /> : ''],
-    [t.asset.meta.previews, v?.previews?.length && a.kind !== 'doc' ? t.asset.previewCount(v.previews.length) : ''],
-    [t.asset.meta.branch, v?.branch],
-    [t.asset.meta.commit, v?.commit ? <span className="font-mono text-[12px]">{v.commit.slice(0, 10)}</span> : ''],
-    [t.asset.meta.triangles, v && fmtTris(v.triangles, v.budget) ? <span className={cx(overBudget(v.triangles, v.budget) && 'text-danger')} title={overBudget(v.triangles, v.budget) ? t.asset.overBudget : undefined}>{fmtTris(v.triangles, v.budget)}</span> : ''],
-    [t.asset.meta.size, fmtSize(v?.size)],
-    [t.asset.meta.pixels, fmtPixels(v?.pixels)],
-    ...audioRows(a.kind === 'audio' ? v?.audio : null),
-    [t.asset.meta.source, v?.source],
-    [t.asset.meta.license, v?.license],
-    // 变体拆开存了（R-380）时在下面的「变体」里逐个列出、可点开；还没拆开的旧数据照旧列 asset.json 里的名字
-    [t.asset.meta.variants, a.variants?.length || a.parent ? '' : variants.join(t.asset.listSep)],
-    [t.asset.meta.submitter, v ? submitterName(v.submitter) : ''],
+  const batchText = batchesOf(a.uid ? a : (v ?? a)).join(t.asset.listSep)
+  const variantsText = a.variants?.length || a.parent ? '' : variants.join(t.asset.listSep)
+  const submitterText = v ? submitterName(v.submitter) : ''
+  const sizeText = fmtSize(v?.size)
+  const pixelsText = fmtPixels(v?.pixels)
+  const trisText = v ? fmtTris(v.triangles, v.budget) : ''
+  const previewText = v?.previews?.length && a.kind !== 'doc' ? t.asset.previewCount(v.previews.length) : ''
+  const fileTags = fileTagsOf({ latest: v })
+  // 固定元信息（R-698）：顶栏副标题已写编号与版本，此处不再重复「编号」；短字段按 @container 2~4 列排布，长值跨满整行。
+  type SpecRow = { key: string; label: string; value: ReactNode; title?: string; wide?: boolean }
+  const rawMeta: (SpecRow | null)[] = [
+    batchText ? { key: 'batch', label: t.asset.meta.batch, value: batchText, title: batchText, wide: isWideMetaValue(batchText) } : null,
+    a.category ? { key: 'category', label: t.asset.meta.category, value: a.category, title: a.category, wide: isWideMetaValue(a.category) } : null,
+    v?.subtype ? { key: 'subtype', label: t.asset.meta.subtype, value: v.subtype, title: v.subtype, wide: isWideMetaValue(v.subtype) } : null,
+    fileTags.length ? { key: 'fileType', label: t.asset.meta.fileType, value: <FileTypeTags tags={fileTags} /> } : null,
+    previewText ? { key: 'previews', label: t.asset.meta.previews, value: previewText } : null,
+    v?.branch ? { key: 'branch', label: t.asset.meta.branch, value: v.branch, title: v.branch, wide: isWideMetaValue(v.branch) } : null,
+    v?.commit ? { key: 'commit', label: t.asset.meta.commit, value: <span className="font-mono text-[12px]">{v.commit.slice(0, 10)}</span>, title: v.commit } : null,
+    trisText
+      ? {
+          key: 'triangles',
+          label: t.asset.meta.triangles,
+          value: (
+            <span className={cx('tabular', overBudget(v?.triangles, v?.budget) && 'text-danger')} title={overBudget(v?.triangles, v?.budget) ? t.asset.overBudget : undefined}>
+              {trisText}
+            </span>
+          ),
+        }
+      : null,
+    sizeText ? { key: 'size', label: t.asset.meta.size, value: <span className="text-[12.5px] tabular">{sizeText}</span>, title: sizeText } : null,
+    pixelsText ? { key: 'pixels', label: t.asset.meta.pixels, value: <span className="tabular">{pixelsText}</span>, title: pixelsText } : null,
+    ...audioRows(a.kind === 'audio' ? v?.audio : null).map(([label, val], i) => (val ? { key: `audio-${i}`, label, value: val } : null)),
+    variantsText ? { key: 'variants', label: t.asset.meta.variants, value: variantsText, title: variantsText, wide: isWideMetaValue(variantsText) } : null,
+    submitterText ? { key: 'submitter', label: t.asset.meta.submitter, value: submitterText, title: submitterText, wide: isWideMetaValue(submitterText, { preferWide: true }) } : null,
+    v?.source ? { key: 'source', label: t.asset.meta.source, value: v.source, title: v.source, wide: isWideMetaValue(v.source, { preferWide: true }) } : null,
+    v?.license ? { key: 'license', label: t.asset.meta.license, value: v.license, title: v.license, wide: isWideMetaValue(v.license, { preferWide: true }) } : null,
   ]
-  // 项目特有字段（R-376）：asset.json 里纸鸢不认识的字段，原样展示
+  const rows = partitionSpecRows(rawMeta.filter((x): x is SpecRow => x !== null))
+  // 项目特有字段（R-376、R-698）：asset.json 里纸鸢不认识的字段，短标量同样用紧凑多列排布，长正文跨整行
   const fields = useMemo(() => metaView(v?.meta), [v?.meta])
-  const rows = meta.filter(([, val]) => val !== undefined && val !== '' && val !== null)
+  const scalarRows = useMemo(
+    () => partitionSpecRows(fields.scalars.map(([k, val]) => ({ key: k, val, wide: isWideScalarField(k, val) }))),
+    [fields.scalars],
+  )
   const onStage = layout === 'stage'
 
-  // 动作动画（R-392）：一件素材一个时钟，切版本、切 3D / 3D 对比时动作和进度不丢；动作名、循环标记以这一版的 asset.json 为准
+  // 通用 3D 全屏查看器（R-698，D-13871 #5）：通过单一稳定的 stageHost Portal 在抽屉/分栏与全屏弹层间迁移舞台 DOM，
+  // 避免重复挂载两份 Viewer3D WebGL 上下文或重新拉取 GLB，动画/挂点/相机/版本对比状态完整保留。
+  const [fullscreen, setFullscreen] = useState(false)
+  const [sideOpen, setSideOpen] = useState(false)
+  const fullShell = useRef<HTMLDivElement>(null)
+  const activeShell = fullscreen ? fullShell : shell
+  const [stageHost] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === 'undefined') return null
+    const d = document.createElement('div')
+    d.className = 'relative h-full w-full'
+    return d
+  })
+  const [inlineSlot, setInlineSlot] = useState<HTMLDivElement | null>(null)
+  const [fullSlot, setFullSlot] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    if (onStage || !stageHost) return
+    const target = fullscreen ? fullSlot : inlineSlot
+    if (target && stageHost.parentNode !== target) target.appendChild(stageHost)
+  }, [onStage, fullscreen, fullSlot, inlineSlot, stageHost])
+  useEffect(() => () => stageHost?.remove(), [stageHost])
+
+  // 动作动画（R-392）：一件素材一个时钟，切版本、切 3D / 3D 对比或进出全屏时动作和进度不丢；动作名、循环标记以这一版的 asset.json 为准
   const sync = useMemo<AnimSync>(() => createAnimSync(), [])
   useEffect(() => sync.setMeta(v?.meta), [sync, v?.meta])
   const [sink, setSinkState] = useState<((m: FrameMark) => void) | null>(null)
   const setSink = useCallback((f: ((m: FrameMark) => void) | null) => setSinkState(() => f), [])
+  const dispatchSink = useCallback(
+    (m: FrameMark) => {
+      if (fullscreen) setSideOpen(true)
+      sink?.(m)
+    },
+    [fullscreen, sink],
+  )
   const jump = useCallback(
     (f: Frame) => {
       if (f.v && f.v !== shownN && versions.some((x) => x.version === f.v)) setShownN(f.v) // 旧版本上的意见：先切到那一版
@@ -1128,30 +1205,39 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
     },
     [sync, shownN, versions],
   )
-  const frameCtx = useMemo<FrameCtxValue>(() => ({ sync, version: v?.version ?? a.version, jump, sink, setSink }), [sync, v?.version, a.version, jump, sink, setSink])
-  const animated = (cur === 'model' && !!glb) || (cur === 'compare3d' && !!pair3d)
-
-  const viewSwitch = views.length > 1 && (
-    <div className={onStage ? '' : 'mb-3'}>
-      <Segmented
-        size="sm"
-        value={cur}
-        onChange={(x) => setView(x)}
-        options={views.map((x) => ({
-          value: x,
-          label: (
-            <span className="flex items-center gap-1.5">
-              {x === 'image' ? <ImageIcon className="size-3.5" /> : x === 'doc' ? <FileText className="size-3.5" /> : x === 'audio' ? <AudioLines className="size-3.5" /> : x === 'font' ? <Type className="size-3.5" /> : x === 'model' ? <BoxIcon className="size-3.5" /> : x === 'compare3d' ? <Columns2 className="size-3.5" /> : <SplitSquareHorizontal className="size-3.5" />}
-              {x === 'compare' && pair ? `${t.asset.view.compare} ${t.asset.ver(pair.before.version)}` : x === 'compare3d' && pair3d ? `${t.asset.view.compare3d} ${t.asset.ver(pair3d.before.version)}` : t.asset.view[x]}
-            </span>
-          ),
-        }))}
-      />
-    </div>
+  const frameCtx = useMemo<FrameCtxValue>(
+    () => ({ sync, version: v?.version ?? a.version, jump, sink: sink ? dispatchSink : null, setSink }),
+    [sync, v?.version, a.version, jump, sink, dispatchSink, setSink],
   )
+  const animated = (cur === 'model' && !!glb) || (cur === 'compare3d' && !!pair3d)
+  const showExpandBtn = !onStage && !fullscreen && animated
+
+  const viewSwitchEl = views.length > 1 && (
+    <Segmented
+      size="sm"
+      value={cur}
+      onChange={(x) => setView(x)}
+      options={views.map((x) => ({
+        value: x,
+        label: (
+          <span className="flex items-center gap-1.5">
+            {x === 'image' ? <ImageIcon className="size-3.5" /> : x === 'doc' ? <FileText className="size-3.5" /> : x === 'audio' ? <AudioLines className="size-3.5" /> : x === 'font' ? <Type className="size-3.5" /> : x === 'model' ? <BoxIcon className="size-3.5" /> : x === 'compare3d' ? <Columns2 className="size-3.5" /> : <SplitSquareHorizontal className="size-3.5" />}
+            {x === 'compare' && pair ? `${t.asset.view.compare} ${t.asset.ver(pair.before.version)}` : x === 'compare3d' && pair3d ? `${t.asset.view.compare3d} ${t.asset.ver(pair3d.before.version)}` : t.asset.view[x]}
+          </span>
+        ),
+      }))}
+    />
+  )
+  const viewSwitch = viewSwitchEl && <div className={onStage ? '' : 'mb-2.5'}>{viewSwitchEl}</div>
 
   const stageBox = (
-    <div className={cx('relative w-full overflow-hidden rounded-xl border border-line bg-[radial-gradient(ellipse_at_50%_40%,var(--color-surface-2),var(--color-sunken))]', onStage ? 'min-h-0 flex-1' : cur === 'doc' ? 'h-[min(72vh,52rem)]' : 'aspect-[4/3]')} data-stage={cur}>
+    <div
+      className={cx(
+        'relative w-full overflow-hidden rounded-xl border border-line bg-[radial-gradient(ellipse_at_50%_40%,var(--color-surface-2),var(--color-sunken))]',
+        onStage ? 'min-h-0 flex-1' : 'h-full',
+      )}
+      data-stage={cur}
+    >
       {cur === 'doc' && docFile && v ? (
         <DocStage key={docFile.id} a={a} v={v} file={docFile} />
       ) : cur === 'audio' && sound ? (
@@ -1162,13 +1248,13 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
         <SvgStage key={main.id} id={main.id} />
       ) : cur === 'model' && glb ? (
         <Suspense fallback={null}>
-          <Viewer3D key={glb.id} url={fileUrl(glb.id)} className="absolute inset-0 rounded-[11px]" sync={sync} main compose={composeOf(v)} events={eventsOf(v)} />
+          <Viewer3D key={glb.id} url={fileUrl(glb.id)} className="absolute inset-0 rounded-[11px]" sync={sync} main compose={composeOf(v)} events={eventsOf(v)} topRightInset={showExpandBtn} />
         </Suspense>
       ) : cur === 'compare3d' && pair3d ? (
         <Suspense fallback={null}>
           <div className="absolute inset-0 grid grid-cols-2 divide-x divide-line" data-compare3d="">
             {[pair3d.before, pair3d.after].map((x) => (
-              <Viewer3D key={x.id} url={fileUrl(glbOf(a.kind, x)!.id)} className={cx('relative min-w-0', x === pair3d.before ? 'rounded-l-[11px]' : 'rounded-r-[11px]')} sync={sync} label={t.asset.ver(x.version)} main={x === pair3d.after} compose={composeOf(x)} events={eventsOf(x)} />
+              <Viewer3D key={x.id} url={fileUrl(glbOf(a.kind, x)!.id)} className={cx('relative min-w-0', x === pair3d.before ? 'rounded-l-[11px]' : 'rounded-r-[11px]')} sync={sync} label={t.asset.ver(x.version)} main={x === pair3d.after} compose={composeOf(x)} events={eventsOf(x)} topRightInset={showExpandBtn && x === pair3d.after} />
             ))}
           </div>
         </Suspense>
@@ -1187,15 +1273,28 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
           {t.asset.noPreview}
         </div>
       )}
+      {showExpandBtn && (
+        <Tip content={t.asset.fullscreen.open}>
+          <button
+            type="button"
+            aria-label={t.asset.fullscreen.open}
+            onClick={() => setFullscreen(true)}
+            data-stage-fullscreen=""
+            className="absolute top-2 right-2 z-10 flex size-8 items-center justify-center rounded-lg bg-black/45 text-white backdrop-blur transition hover:bg-black/65 active:scale-95"
+          >
+            <Maximize2 className="size-4" />
+          </button>
+        </Tip>
+      )}
     </div>
   )
 
-  const animBar = animated && <AnimBar sync={sync} className={onStage ? 'shrink-0' : 'mt-2'} />
+  const animBar = animated && <AnimBar sync={sync} className={onStage || fullscreen ? 'shrink-0' : 'mt-2'} />
   // 同一件音效的变体逐个试听（R-381）
   const plays = sound && <VariantPlays a={a} shown={v} />
 
   const strip = cur === 'image' && previews.length > 1 && (
-    <div className={cx('flex gap-3 overflow-x-auto', onStage ? 'shrink-0' : 'mt-2')} aria-label={t.asset.previews} data-views={groups.length}>
+    <div className={cx('flex gap-3 overflow-x-auto', onStage || fullscreen ? 'shrink-0' : 'mt-2')} aria-label={t.asset.previews} data-views={groups.length}>
       {groups.map((g) => (
         <div key={g.view} className="flex shrink-0 flex-col gap-1">
           <div className="flex gap-2">
@@ -1211,32 +1310,44 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
     </div>
   )
 
+  const singleShortMeta = rows.filter((r) => !r.wide).length === 1
+  const singleShortScalar = scalarRows.filter((r) => !r.wide).length === 1
   const info = (
-    <>
-      <dl className={cx('overflow-hidden rounded-xl border border-line text-[13px]', !onStage && 'mt-4')}>
-        {rows.map(([k, val]) => (
-          <div key={k} className="flex min-w-0 gap-3 border-b border-line px-3 py-2 last:border-b-0">
-            <dt className="w-[4.5em] shrink-0 text-fg-3">{k}</dt>
-            <dd className="min-w-0 truncate text-fg">{val}</dd>
-          </div>
-        ))}
-      </dl>
+    <div className="@container">
+      {rows.length > 0 && (
+        <div className={cx('overflow-hidden rounded-xl border border-line bg-surface', !onStage && !fullscreen && 'mt-3')}>
+          <dl className={cx('-mr-px -mb-px grid', singleShortMeta ? 'grid-cols-1' : 'grid-cols-2 @[30rem]:grid-cols-3 @[52rem]:grid-cols-4')} data-asset-meta="">
+            {rows.map((r) => (
+              <div key={r.key} className={cx('min-w-0 border-r border-b border-line px-2.5 py-1.5 @[30rem]:px-3', r.wide && 'col-span-full')}>
+                <dt className="truncate text-[11px] leading-[15px] text-fg-3">{r.label}</dt>
+                <dd className={cx('mt-0.5 min-w-0 text-[13px] leading-[19px] text-fg', r.wide ? 'break-words whitespace-pre-wrap' : 'truncate')} title={r.wide ? undefined : r.title}>
+                  {r.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
       <AssetLinks a={a} />
 
-      {(fields.scalars.length > 0 || fields.tables.length > 0 || fields.raw) && (
-        <section className="mt-4" data-fields>
-          <h3 className="mb-2 text-[13px] font-medium text-fg-3">{t.asset.projectFields}</h3>
-          {fields.scalars.length > 0 && (
-            <dl className="overflow-hidden rounded-xl border border-line text-[13px]">
-              {fields.scalars.map(([k, val]) => (
-                <div key={k} className="flex min-w-0 gap-3 border-b border-line px-3 py-2 last:border-b-0">
-                  <dt className="w-24 shrink-0 truncate font-mono text-[12px] text-fg-3" title={k}>
-                    {k}
-                  </dt>
-                  <dd className="min-w-0 break-all text-fg">{val}</dd>
-                </div>
-              ))}
-            </dl>
+      {(scalarRows.length > 0 || fields.tables.length > 0 || fields.raw) && (
+        <section className="mt-3.5" data-fields>
+          <h3 className="mb-1.5 text-[12.5px] font-medium text-fg-3">{t.asset.projectFields}</h3>
+          {scalarRows.length > 0 && (
+            <div className="overflow-hidden rounded-xl border border-line bg-surface">
+              <dl className={cx('-mr-px -mb-px grid', singleShortScalar ? 'grid-cols-1' : 'grid-cols-2 @[30rem]:grid-cols-3 @[52rem]:grid-cols-4')}>
+                {scalarRows.map(({ key: k, val, wide }) => (
+                  <div key={k} className={cx('min-w-0 border-r border-b border-line px-2.5 py-1.5 @[30rem]:px-3', wide && 'col-span-full')}>
+                    <dt className="truncate font-mono text-[11px] leading-[15px] text-fg-3" title={k}>
+                      {k}
+                    </dt>
+                    <dd className={cx('mt-0.5 min-w-0 text-[13px] leading-[19px] text-fg', wide ? 'break-words whitespace-pre-wrap' : 'truncate')} title={wide ? undefined : val}>
+                      {val}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
           )}
           {fields.tables.map((tb) => (
             <MetaTableView key={tb.key} tb={tb} />
@@ -1245,9 +1356,9 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
         </section>
       )}
 
-      {versions.length > 0 && (
-        <section className="mt-5">
-          <h3 className="mb-2 text-[13px] font-medium text-fg-3">{t.asset.versions}</h3>
+      {versions.length > 1 && (
+        <section className="mt-4">
+          <h3 className="mb-1.5 text-[12.5px] font-medium text-fg-3">{t.asset.versions}</h3>
           <div className="overflow-hidden rounded-xl border border-line">
             {versions.map((x) => (
               <VersionRow key={x.id} a={a} x={x} latest={x.version === a.version} active={x.version === (v?.version ?? a.version)} now={now} onPick={() => setShownN(x.version)} />
@@ -1257,13 +1368,13 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
       )}
       <Attachments list={a.attachments} now={now} />
       {!ex && <ReviewHistory reviews={a.reviews} />}
-      {pos && <p className="mt-4 text-xs text-fg-3 tabular">{pos}</p>}
+      {pos && <p className="mt-3.5 text-xs text-fg-3 tabular">{pos}</p>}
       {!pos && <DeleteAsset a={a} />}
-    </>
+    </div>
   )
 
   const head = (
-    <div className="flex items-start gap-3 border-b border-line px-5 py-4 max-pc:px-3 max-pc:pt-1">
+    <div className="flex items-start gap-3 border-b border-line px-5 py-3.5 max-pc:px-3 max-pc:pt-1">
       {!onStage && <PanelBack onClose={onClose} className="-my-1" />}
       <div className="min-w-0 flex-1">
         <div className="truncate font-display text-[17px] font-semibold text-fg" title={a.key}>
@@ -1274,7 +1385,7 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
             {a.key}
           </div>
         )}
-        <div className="mt-1 text-[13px] text-fg-3">{metaLine(a.code, t.asset.ver(a.version), relTime(a.updated_at, now))}</div>
+        <div className="mt-0.5 text-[13px] text-fg-3">{metaLine(a.code, t.asset.ver(a.version), relTime(a.updated_at, now))}</div>
       </div>
       <BaselineLink code={a.baseline} />
       <AssetBadge status={a.status as AssetStatus} code={a.code} className="mt-1" />
@@ -1285,7 +1396,7 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
       )}
     </div>
   )
-  const footer = ex ? ex.footer(a, v?.version ?? a.version) : <ReviewBar a={a} shown={v?.version ?? a.version} keys={keys} barRef={shell} />
+  const footer = ex ? ex.footer(a, v?.version ?? a.version) : <ReviewBar a={a} shown={v?.version ?? a.version} keys={keys} barRef={activeShell} />
 
   if (onStage)
     return (
@@ -1307,18 +1418,81 @@ function AssetBody({ a, onClose, keys, shell, layout = 'drawer', pos }: { a: Det
 
   return (
     <FrameCtx.Provider value={frameCtx}>
+      {stageHost && createPortal(stageBox, stageHost)}
       <div className="flex min-h-0 flex-1 flex-col">
         {head}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 max-pc:px-3.5">
           {viewSwitch}
-          {stageBox}
-          {animBar}
-          {strip}
-          {plays}
+          <div ref={setInlineSlot} className={cx('relative w-full', cur === 'doc' ? 'h-[min(72vh,52rem)]' : 'aspect-[4/3]')} />
+          {!fullscreen && animBar}
+          {!fullscreen && strip}
+          {!fullscreen && plays}
           {info}
         </div>
-        {footer}
+        {!fullscreen && footer}
       </div>
+      <RDialog.Root open={fullscreen} onOpenChange={(o) => !o && setFullscreen(false)}>
+        <RDialog.Portal>
+          <RDialog.Content
+            aria-describedby={undefined}
+            data-ks-modal=""
+            data-asset-fullscreen=""
+            data-kb="fill"
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            onInteractOutside={(e) => (e.target as HTMLElement | null)?.closest?.('[data-undo-dock]') && e.preventDefault()}
+            className="fixed inset-0 z-[60] flex flex-col bg-bg outline-none"
+          >
+            <div ref={fullShell} className="flex min-h-0 flex-1 flex-col">
+              <RDialog.Title className="sr-only">{a.latest?.name ? titleOf(a) : a.key}</RDialog.Title>
+              <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface-2 px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-display text-[16px] font-semibold text-fg" title={a.key}>
+                    {a.latest?.name ? titleOf(a) : a.key}
+                  </span>
+                  <span className="hidden shrink-0 text-xs text-fg-3 sm:inline">{metaLine(a.code, t.asset.ver(v?.version ?? a.version))}</span>
+                  <BaselineLink code={a.baseline} />
+                  <AssetBadge status={a.status as AssetStatus} code={a.code} className="shrink-0" />
+                </div>
+                {viewSwitchEl && <div className="max-sm:order-last max-sm:w-full">{viewSwitchEl}</div>}
+                <span className="flex-1" />
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={sideOpen ? 'secondary' : 'ghost'}
+                    aria-pressed={sideOpen}
+                    icon={sideOpen ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
+                    onClick={() => setSideOpen((o) => !o)}
+                    data-fullscreen-side-toggle=""
+                  >
+                    {ex ? (sideOpen ? t.asset.fullscreen.hideDetail : t.asset.fullscreen.showDetail) : sideOpen ? t.asset.fullscreen.hideSide : t.asset.fullscreen.showSide}
+                  </Button>
+                  <Button size="icon-sm" variant="ghost" aria-label={t.asset.fullscreen.exit} title={t.asset.fullscreen.exit} onClick={() => setFullscreen(false)} data-fullscreen-close="">
+                    <X className="size-4" />
+                  </Button>
+                </div>
+              </div>
+              <div className="relative flex min-h-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col gap-2.5 p-3 sm:p-4" data-fullscreen-stage="">
+                  <div ref={setFullSlot} className="relative min-h-0 flex-1" />
+                  {animBar}
+                  {strip}
+                  {plays}
+                </div>
+                <aside
+                  className={cx(
+                    'flex w-[360px] shrink-0 flex-col border-l border-line bg-surface xl:w-[400px] max-pc:absolute max-pc:inset-0 max-pc:z-20 max-pc:w-full max-pc:border-l-0',
+                    !sideOpen && 'hidden',
+                  )}
+                  data-fullscreen-side=""
+                >
+                  <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 max-pc:px-3.5">{info}</div>
+                  {fullscreen && footer}
+                </aside>
+              </div>
+            </div>
+          </RDialog.Content>
+        </RDialog.Portal>
+      </RDialog.Root>
     </FrameCtx.Provider>
   )
 }
@@ -1352,8 +1526,8 @@ function submitterName(x?: { kind: string; ref?: string; name?: string }): strin
 
 function VersionRow({ a, x, latest, active, now, onPick }: { a: Pick<AssetLite, 'code' | 'kind'>; x: Ver; latest: boolean; active: boolean; now: number; onPick: () => void }) {
   return (
-    <button onClick={onPick} aria-pressed={active} className={cx('flex w-full items-center gap-3 border-b border-line px-3 py-2 text-left text-[13px] last:border-b-0 transition', active ? 'bg-accent-soft/60' : 'hover:bg-hover')}>
-      <AssetCover a={a} v={x} tag={false} className="h-9 w-12 shrink-0 rounded-md border border-line [&_svg]:size-4" />
+    <button onClick={onPick} aria-pressed={active} className={cx('flex w-full items-center gap-2.5 border-b border-line px-3 py-1.5 text-left text-[13px] last:border-b-0 transition', active ? 'bg-accent-soft/60' : 'hover:bg-hover')}>
+      <AssetCover a={a} v={x} tag={false} className="h-8 w-11 shrink-0 rounded-md border border-line [&_svg]:size-4" />
       <b className="w-7 shrink-0 font-mono text-fg">{t.asset.ver(x.version)}</b>
       <span className="min-w-0 flex-1 truncate text-fg-3">{metaLine(latest ? t.asset.current : undefined, relTime(x.created_at, now), x.commit ? x.commit.slice(0, 7) : undefined)}</span>
       {active && !latest && <span className="shrink-0 text-xs text-accent">{t.asset.viewing}</span>}
@@ -1517,10 +1691,10 @@ export function CompareDrawer({ gkey, all, onClose, onOpen }: { gkey: string | n
 function MetaTableView({ tb }: { tb: MetaTable }) {
   return (
     <details className="group mt-2 overflow-hidden rounded-xl border border-line text-[13px]" data-meta-table={tb.key}>
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-bg-2">
+      <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-bg-2">
         <ChevronDown className="size-3.5 -rotate-90 text-fg-3 transition-transform group-open:rotate-0" />
         <span className="font-mono text-[12px] text-fg">{tb.key}</span>
-        <span className="text-fg-3">{t.asset.fieldCount(tb.rows.length)}</span>
+        <span className="text-xs text-fg-3">{t.asset.fieldCount(tb.rows.length)}</span>
       </summary>
       <div className="max-h-72 overflow-auto border-t border-line">
         <table className="w-full border-collapse text-left text-[12px]">
@@ -1557,13 +1731,13 @@ function MetaTableView({ tb }: { tb: MetaTable }) {
 function MetaRaw({ raw }: { raw: string }) {
   return (
     <details className="group mt-2 overflow-hidden rounded-xl border border-line text-[13px]" data-meta-raw>
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 hover:bg-bg-2">
+      <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-bg-2">
         <ChevronDown className="size-3.5 -rotate-90 text-fg-3 transition-transform group-open:rotate-0" />
         <span className="text-fg">{t.asset.rawData}</span>
         <Button
           size="sm"
           variant="ghost"
-          className="ml-auto"
+          className="ml-auto h-6 px-2 text-xs"
           onClick={async (e) => {
             e.preventDefault()
             if (await copyText(raw)) toast.success(t.common.copied)

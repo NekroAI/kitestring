@@ -30,6 +30,7 @@ type Props = {
   main?: boolean // 并排时正在看的那一版：动作列表、时长、截图顺序以它为准
   compose?: ComposeItem[] // R-407：这一版的挂件和比例参照（Hub 解析好的）；自动缩略图不走这里，不带挂件
   events?: ClipEvents // R-408：这一版的动作事件（挂上 / 摘下挂件、特效标记；音效由播放控件放，只有正在看的那一版出声）
+  topRightInset?: boolean // R-698：右上角有全屏按钮时，提示条向下错位避免叠字
 }
 
 // ---------- 手势 ----------
@@ -327,7 +328,7 @@ const boxOf = (b: Box3): Box => ({ min: [b.min.x, b.min.y, b.min.z], max: [b.max
 const MARK_RING = 'absolute -top-3.5 -left-3.5 size-7 rounded-full border-2 border-amber-400 bg-amber-300/30 shadow-[0_0_12px_rgba(251,191,36,0.9)]'
 const MARK_LABEL = 'absolute top-[-9px] left-4 rounded bg-black/65 px-1.5 py-px text-[11px] leading-[18px] whitespace-nowrap text-white'
 
-export default function Viewer3D({ url, className, sync, label, main, compose, events }: Props) {
+export default function Viewer3D({ url, className, sync, label, main, compose, events, topRightInset }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<'loading' | 'ok' | 'fail'>('loading')
   const [vc, setVc] = useState('')
@@ -684,7 +685,7 @@ export default function Viewer3D({ url, className, sync, label, main, compose, e
         </div>
       )}
       {state === 'ok' && notes.length > 0 && (
-        <ul className="pointer-events-none absolute top-2 right-2 flex max-w-[min(72%,360px)] flex-col items-end gap-1" data-compose-notes="">
+        <ul className={cx('pointer-events-none absolute right-2 flex max-w-[min(72%,360px)] flex-col items-end gap-1', topRightInset ? 'top-11' : 'top-2')} data-compose-notes="">
           {notes.map((n, i) => (
             <li key={i} className="rounded bg-surface/85 px-1.5 py-0.5 text-right text-[12px] leading-[18px] text-wait shadow-sm backdrop-blur">
               {t.asset.compose.note(n)}
