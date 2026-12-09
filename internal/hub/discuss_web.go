@@ -1075,7 +1075,7 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 		func(ctx context.Context, _ *struct{}) (*ownerNameOut, error) {
 			return h.ownerNameResp(ctx)
 		})
-	huma.Register(api, huma.Operation{OperationID: "set-discussion-owner-name", Method: http.MethodPut, Path: "/api/discussion-owner-name", Tags: tag, Summary: "设置你在讨论里的称呼：2～16 字，只用中文、字母、数字、- 和 _"},
+	huma.Register(api, huma.Operation{OperationID: "set-discussion-owner-name", Method: http.MethodPut, Path: "/api/discussion-owner-name", Tags: tag, Summary: "设置你在讨论里的称呼：2～24 字，只用中文、字母、数字、单空格、- 和 _"},
 		func(ctx context.Context, in *struct {
 			Body struct {
 				Name string `json:"name"`

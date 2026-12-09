@@ -147,7 +147,7 @@ func nameRune(r rune) bool {
 	return unicode.Is(unicode.Han, r) || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_'
 }
 
-// atNameFrom 把会话名、访客名整理成合法的 @ 名：去掉不认的字符，截到 16 字；不够 2 字时用 fallback。
+// atNameFrom 把会话名、访客名整理成合法的 @ 名：去掉不认的字符，截到 discussNameMax（24）字；不够 2 字时用 fallback。
 func atNameFrom(s, fallback string) string {
 	var b []rune
 	for _, r := range strings.TrimSpace(s) {
@@ -159,7 +159,7 @@ func atNameFrom(s, fallback string) string {
 				b = append(b, '-')
 			}
 		}
-		if len(b) >= 16 {
+		if len(b) >= discussNameMax {
 			break
 		}
 	}

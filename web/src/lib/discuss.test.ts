@@ -343,3 +343,16 @@ test('R-690：气泡外侧标记的桌面 / 窄屏上限、去重与完整已读
   assert.equal(onlyLive.readMore, 0)
   assert.deepEqual(onlyLive.allReaders, [])
 })
+
+test('R-692：@ 补全支持 17～24 字查询，超过 24 字不触发', () => {
+  const name21 = 'rollcall-squad-claude'
+  assert.deepEqual(mentionQuery(`请看 @${name21}`, 3 + 1 + name21.length), { start: 3, query: name21 })
+  const name24 = 'abcdefghijklmnopqrstuvwx'
+  assert.deepEqual(mentionQuery(`@${name24}`, 1 + name24.length), { start: 0, query: name24 })
+  const name25 = `${name24}y`
+  assert.equal(mentionQuery(`@${name25}`, 1 + name25.length), null)
+  assert.deepEqual(
+    filterMentions([{ id: 's1', name: name21 }, ...people], name21).map((m) => m.id),
+    ['s1'],
+  )
+})

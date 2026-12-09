@@ -22,7 +22,7 @@ import { useActions, useBusy } from '../app/actions'
 import { DeviceGuide } from '../app/deviceGuide'
 import { PublicGuide, ShareGuide } from '../app/shareGuide'
 import { discussOps, useOwnerName } from '../api/discuss'
-import { nameProblem } from '../lib/discuss'
+import { DISCUSS_NAME_MAX, nameProblem } from '../lib/discuss'
 import { HarnessSettings } from '../app/HarnessSettings'
 import { canMaskText, secretInputProps } from '../lib/secrets'
 import { fmtSize } from '../lib/files'
@@ -1774,7 +1774,7 @@ function OwnerName() {
       <div className="text-sm font-semibold text-fg">{t.discuss.ownerName.title}</div>
       <Field label={t.discuss.ownerName.label} hint={t.discuss.ownerName.hint}>
         <div className="flex gap-2">
-          <Input value={val} maxLength={17} placeholder={q.data?.default ?? ''} aria-invalid={!!problem} onChange={(e) => setV(e.target.value)} className="max-w-[280px]" />
+          <Input value={val} maxLength={DISCUSS_NAME_MAX + 1} placeholder={q.data?.default ?? ''} aria-invalid={!!problem} onChange={(e) => setV(e.target.value)} className="max-w-[280px]" />
           <Button variant="primary" loading={busy} disabled={v === null || v.trim() === cur || !!problem} onClick={() => void save()}>
             {t.common.save}
           </Button>

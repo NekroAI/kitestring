@@ -2062,7 +2062,7 @@ export interface paths {
         };
         /** 你在讨论里的称呼（可被 @） */
         get: operations["get-discussion-owner-name"];
-        /** 设置你在讨论里的称呼：2～16 字，只用中文、字母、数字、- 和 _ */
+        /** 设置你在讨论里的称呼：2～24 字，只用中文、字母、数字、单空格、- 和 _ */
         put: operations["set-discussion-owner-name"];
         post?: never;
         delete?: never;

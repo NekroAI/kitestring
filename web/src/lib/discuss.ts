@@ -1,5 +1,5 @@
 // 访客讨论（R-556）的纯函数：头像匹配、@ 解析与补全、长度上限、名字校验、侧栏未读 / @ 计数、读取时间。
-// 和后端 internal/hub/discuss.go 的规则一致（名字 2～16 字只用中文、字母、数字、- 和 _；@ 取能匹配上的最长名字；正文上限 2000 字）。
+// 和后端 internal/hub/discuss.go 的规则一致（名字 2～24 字只用中文、字母、数字、单空格、- 和 _；@ 取能匹配上的最长名字；正文上限 2000 字）。
 
 import { linkURL } from './share.ts'
 import { isSessionEnded, type SessionStateInput } from './sessionState.ts'
@@ -26,6 +26,7 @@ export function longSummary(text: string, lines = SUMMARY_LINES): string {
 
 // ---------- 名字 ----------
 
+export const DISCUSS_NAME_MAX = 24
 const NAME_CHAR = /[\p{Script=Han}A-Za-z0-9_-]/u
 const asciiNameChar = (c: string) => /^[A-Za-z0-9_-]$/.test(c)
 
@@ -36,7 +37,7 @@ export function nameProblem(raw: string): NameProblem {
   if (!s) return 'empty'
   const cs = [...s]
   if (s.includes('  ') || cs.some((c) => c !== ' ' && !NAME_CHAR.test(c))) return 'chars'
-  if (cs.length < 2 || cs.length > 24) return 'length'
+  if (cs.length < 2 || cs.length > DISCUSS_NAME_MAX) return 'length'
   return ''
 }
 export const validName = (s: string) => nameProblem(s) === ''
@@ -128,7 +129,7 @@ export function mentionQuery(text: string, caret: number): { start: number; quer
   if (i < 0) return null
   if (i > 0 && asciiNameChar(text[i - 1])) return null
   const query = text.slice(i + 1, caret)
-  if ([...query].length > 16) return null
+  if ([...query].length > DISCUSS_NAME_MAX) return null
   return { start: i, query }
 }
 

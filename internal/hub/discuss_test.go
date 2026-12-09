@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/NekroAI/kitestring/internal/store"
 )
@@ -2027,5 +2028,96 @@ func TestDiscussOwnerForAIInternalAutoShare(t *testing.T) {
 	}
 	if !sawInternal || !sawExternal {
 		t.Fatalf("内部会话应正常保留原有消息并读到外部 AI 发言：internal=%v external=%v", sawInternal, sawExternal)
+	}
+}
+
+func TestAtNameAndUniqueName(t *testing.T) {
+	// 17～24 字的会话名完整保留（R-692）
+	if got := atNameFrom("rollcall-squad-claude", "session"); got != "rollcall-squad-claude" {
+		t.Fatalf("21 字会话名不应被截断，got=%q (len=%d)", got, utf8.RuneCountInString(got))
+	}
+	exact24 := "abcdefghijklmnopqrstuvwx"
+	if got := atNameFrom(exact24, "session"); got != exact24 {
+		t.Fatalf("24 字会话名应完整保留，got=%q", got)
+	}
+	// 超过 24 字截断至 24 字
+	over24 := "abcdefghijklmnopqrstuvwxyz"
+	if got := atNameFrom(over24, "session"); got != exact24 || utf8.RuneCountInString(got) != discussNameMax {
+		t.Fatalf("超过 24 字应截断至 %d 字，got=%q (len=%d)", discussNameMax, got, utf8.RuneCountInString(got))
+	}
+	// 重名加后缀不超 24 字
+	taken := map[string]bool{strings.ToLower(exact24): true}
+	uniq := uniqueName(exact24, taken)
+	if utf8.RuneCountInString(uniq) != discussNameMax || !strings.HasSuffix(uniq, "-2") || !validDiscussName(uniq) {
+		t.Fatalf("24 字重名加后缀后应仍为合法且不超 %d 字，got=%q (len=%d)", discussNameMax, uniq, utf8.RuneCountInString(uniq))
+	}
+	// 21 字重名加 -2 后为 23 字，完整保留原名 + 后缀
+	taken21 := map[string]bool{"rollcall-squad-claude": true}
+	if uniq21 := uniqueName("rollcall-squad-claude", taken21); uniq21 != "rollcall-squad-claude-2" {
+		t.Fatalf("21 字重名应为 rollcall-squad-claude-2，got=%q", uniq21)
+	}
+	// 合法性边界：24 字合法，25 字不合法
+	if !validDiscussName(exact24) || validDiscussName(exact24+"y") {
+		t.Fatalf("validDiscussName 边界应为 %d 字", discussNameMax)
+	}
+}
+
+func TestDiscussSessionLongName(t *testing.T) {
+	e := newDiscussEnv(t)
+	c, err := e.h.loadDiscuss(e.ctx, e.code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	dev, err := e.st.GetSession(e.ctx, e.devKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 21 字会话名加入讨论完整保留
+	long21 := store.Session{
+		Key: "claude:long-21", Tool: "claude", SessionID: "long-21",
+		DeviceID: dev.DeviceID, ProjectID: e.projID, Name: "rollcall-squad-claude",
+		State: store.StateParked, Parked: true, StartedAt: now, LastActiveAt: now, StateSince: now,
+	}
+	if err := e.st.SaveSession(e.ctx, long21); err != nil {
+		t.Fatal(err)
+	}
+	m21, err := e.h.addSessionMember(e.ctx, c, long21)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m21.Name != "rollcall-squad-claude" {
+		t.Fatalf("21 字会话名加入讨论应完整保留，got=%q", m21.Name)
+	}
+
+	// 超过 24 字的会话名加入讨论截断至 24 字，重名时加后缀不超 24 字
+	overA := store.Session{
+		Key: "claude:over-a", Tool: "claude", SessionID: "over-a",
+		DeviceID: dev.DeviceID, ProjectID: e.projID, Name: "session-name-exceeds-24chars",
+		State: store.StateParked, Parked: true, StartedAt: now, LastActiveAt: now, StateSince: now,
+	}
+	overB := store.Session{
+		Key: "claude:over-b", Tool: "claude", SessionID: "over-b",
+		DeviceID: dev.DeviceID, ProjectID: e.projID, Name: "session-name-exceeds-24chars",
+		State: store.StateParked, Parked: true, StartedAt: now, LastActiveAt: now, StateSince: now,
+	}
+	for _, s := range []store.Session{overA, overB} {
+		if err := e.st.SaveSession(e.ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mA, err := e.h.addSessionMember(e.ctx, c, overA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mA.Name != "session-name-exceeds-24c" || utf8.RuneCountInString(mA.Name) != discussNameMax {
+		t.Fatalf("超长会话名应截断至 24 字，got=%q (len=%d)", mA.Name, utf8.RuneCountInString(mA.Name))
+	}
+	mB, err := e.h.addSessionMember(e.ctx, c, overB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mB.Name != "session-name-exceeds-2-2" || utf8.RuneCountInString(mB.Name) != discussNameMax {
+		t.Fatalf("24 字重名会话加入讨论加后缀后应不超 24 字，got=%q (len=%d)", mB.Name, utf8.RuneCountInString(mB.Name))
 	}
 }
