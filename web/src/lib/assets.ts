@@ -38,13 +38,16 @@ export type VersionLite = {
   audio?: AudioLite | null
   subtype?: string
   name?: string
+  variant_label?: string
+  variant_note?: string
   excerpt?: string // R-586：文档开头一小段（纯文本，段落之间一个换行）
+  meta?: unknown
   variants?: unknown
   created_at: string
   compose?: ComposeItem[] | null // R-407：挂件和比例参照（只在素材详情里有）
 }
-// AssetRefLite（R-380）：对另一件素材的引用——变体的上级、取代关系。
-export type AssetRefLite = { id: string; code: string; uid?: string; key: string; batch?: string; variant?: string; status: AssetStatus }
+// AssetRefLite（R-380、R-701）：对另一件素材的引用——变体的上级、兄弟变体、取代关系。
+export type AssetRefLite = { id: string; code: string; uid?: string; key: string; batch?: string; variant?: string; variant_label?: string; variant_note?: string; status: AssetStatus }
 export type AssetLite = {
   id: string
   code: string
@@ -154,16 +157,25 @@ export type CatNames = Record<string, { name?: string; subtypes?: Record<string,
 export const catNameOf = (n: CatNames | undefined, cat: string) => n?.[cat]?.name ?? ''
 export const subNameOf = (n: CatNames | undefined, cat: string, sub: string) => (sub ? (n?.[cat]?.subtypes?.[sub] ?? '') : '')
 
+// catLabelOf（R-701）：卡片副行显示的类别 / 细类中文名——按素材 id 推送且有细类时优先细类中文名，否则类别中文名；未配中文名时回退 key。
+export function catLabelOf(names: CatNames | undefined, a: Pick<AssetLite, 'uid' | 'category' | 'latest'>): string {
+  if (a.uid) {
+    const sub = subtypeOf(a)
+    if (sub) return subNameOf(names, a.category, sub) || sub
+  }
+  return catNameOf(names, a.category) || a.category
+}
+
 export function filterAssets(list: AssetLite[], f: AssetFilter, names?: CatNames): AssetLite[] {
   return list.filter((a) => a.project_id === f.project && (!f.batch || batchesOf(a).includes(f.batch)) && (!f.category || a.category === f.category) && (!f.status || a.status === f.status) && (!f.ftype || fileTypesOf(a).includes(f.ftype)) && matchesQuery(a, f.q, names))
 }
 
-// matchesQuery（R-400）：关键字按素材 id、key 和中文名找，不分大小写；空关键字都算。
+// matchesQuery（R-400、R-701）：关键字按素材 id、key、中文名（含 meta.title 兜底）、变体短名与差异说明找，不分大小写；空关键字都算。
 // R-411：传了 names 时，类别和细类的中文名也算（搜「道具」找到 prop 类下的全部素材）。
 export function matchesQuery(a: Pick<AssetLite, 'uid' | 'key' | 'latest'> & { category?: string }, q?: string, names?: CatNames): boolean {
   const w = (q ?? '').trim().toLowerCase()
   const cat = a.category ?? ''
-  return !w || `${a.uid ?? ''} ${a.key} ${a.latest?.name ?? ''} ${catNameOf(names, cat)} ${subNameOf(names, cat, a.latest?.subtype ?? '')}`.toLowerCase().includes(w)
+  return !w || `${a.uid ?? ''} ${a.key} ${rawDisplayNameOf(a.latest)} ${a.latest?.variant_label ?? ''} ${a.latest?.variant_note ?? ''} ${catNameOf(names, cat)} ${subNameOf(names, cat, a.latest?.subtype ?? '')}`.toLowerCase().includes(w)
 }
 
 // ---------- 目录层级（R-394，D-2093 方案 C） ----------
@@ -176,7 +188,15 @@ export type AssetDir = { old: boolean; cat: string; sub: string; batch: string; 
 export const ROOT_DIR: AssetDir = { old: false, cat: '', sub: '', batch: '' }
 
 export const isLegacy = (a: Pick<AssetLite, 'uid'>) => !a.uid
+export const hasActiveLegacy = (list: Pick<AssetLite, 'uid' | 'superseded_by'>[]) => list.some((a) => isLegacy(a) && !a.superseded_by)
 export const subtypeOf = (a: Pick<AssetLite, 'latest'>) => a.latest?.subtype ?? ''
+// metaTitleOf / rawDisplayNameOf（R-701）：display.name 优先；为空时兜底读取项目字段 meta.title，让已有历史素材无需重推即可显示中文名。
+export function metaTitleOf(meta: unknown): string {
+  if (!isObj(meta)) return ''
+  const title = (meta as Record<string, unknown>).title
+  return typeof title === 'string' ? title.trim() : ''
+}
+export const rawDisplayNameOf = (v?: Pick<VersionLite, 'name' | 'meta'> | null): string => (v?.name ?? '').trim() || metaTitleOf(v?.meta)
 // assetName：素材在目录里的名字——素材 id 去掉命名空间和类别（core:weapon.carbine → carbine）；旧条目用 key。
 // 变体（R-380，素材 id 是 core:weapon.carbine@desert）写成「carbine · desert」。
 export function assetName(a: Pick<AssetLite, 'uid' | 'key'> & { variant?: string; parent?: AssetRefLite | null }): string {
@@ -186,14 +206,36 @@ export function assetName(a: Pick<AssetLite, 'uid' | 'key'> & { variant?: string
   const name = rest.slice(rest.indexOf('.') + 1) || id
   return v ? `${name} · ${v}` : name
 }
-// displayNameOf（R-400）：推送方给的中文名；变体沿用素材的，写成「卡宾枪 · desert」；没有写 ''。
+// displayNameOf（R-400、R-701）：推送方给的中文名（display.name 优先，为空兜底 meta.title）；变体叠加变体中文短名（label 优先）或变体 key；没有写 ''。
 export function displayNameOf(a: Pick<AssetLite, 'latest'> & { variant?: string; parent?: AssetRefLite | null }): string {
-  const n = a.latest?.name ?? ''
-  return n && a.parent && a.variant ? `${n} · ${a.variant}` : n
+  const n = rawDisplayNameOf(a.latest)
+  const vTag = a.latest?.variant_label?.trim() || a.variant || ''
+  return n && a.parent && vTag ? `${n} · ${vTag}` : n
 }
-// titleOf（R-400）：素材的主标题——有中文名用中文名，没有照旧用 assetName；有中文名时素材 id 作副标题（subIdOf）。
-export const titleOf = (a: Pick<AssetLite, 'uid' | 'key' | 'latest'> & { variant?: string; parent?: AssetRefLite | null }) => displayNameOf(a) || assetName(a)
-export const subIdOf = (a: Pick<AssetLite, 'key' | 'latest'>) => (a.latest?.name ? a.key : '')
+// titleOf（R-400、R-701）：素材的主标题——有中文名用中文名，否则若有子变体独立中文短名叠加到基础名，都没有照旧用 assetName；有中文名时素材 id 作副标题（subIdOf）。
+export function titleOf(a: Pick<AssetLite, 'uid' | 'key' | 'latest'> & { variant?: string; parent?: AssetRefLite | null }): string {
+  const dn = displayNameOf(a)
+  if (dn) return dn
+  const vLabel = a.latest?.variant_label?.trim()
+  if (a.parent && vLabel) {
+    const baseUid = a.parent.uid || (a.uid?.includes('@') ? a.uid.slice(0, a.uid.lastIndexOf('@')) : a.uid)
+    const base = assetName({ uid: baseUid, key: a.parent.key || a.key })
+    return `${base} · ${vLabel}`
+  }
+  return assetName(a)
+}
+// detailTitleOf（R-701）：详情顶栏主标题——有中文名用中文名，无中文名时保留完整素材 id（a.key）。
+export function detailTitleOf(a: Pick<AssetLite, 'uid' | 'key' | 'latest'> & { variant?: string; parent?: AssetRefLite | null }): string {
+  if (displayNameOf(a)) return titleOf(a)
+  const vLabel = a.latest?.variant_label?.trim()
+  if (a.parent && vLabel) {
+    const baseKey = a.parent.uid || (a.key.includes('@') ? a.key.slice(0, a.key.lastIndexOf('@')) : a.key)
+    return `${baseKey} · ${vLabel}`
+  }
+  return a.key
+}
+export const subIdOf = (a: Pick<AssetLite, 'key' | 'latest'> & { variant?: string; parent?: AssetRefLite | null }) =>
+  displayNameOf(a) || (a.parent && a.latest?.variant_label?.trim()) ? a.key : ''
 // familyId（R-380）：素材本身的素材 id——变体取上级的，素材本身取自己的；旧条目为空。
 export const familyId = (a: Pick<AssetLite, 'uid'> & { parent?: AssetRefLite | null }) => (a.parent ? (a.parent.uid ?? '') : (a.uid ?? ''))
 // variantsOf（R-380）：素材的变体条目，按变体名排。
@@ -206,13 +248,110 @@ export function variantFamily(all: AssetLite[], uid: string): AssetLite[] {
   const kids = all.filter((a) => a.parent?.uid === uid).sort((x, y) => natural.compare(x.variant ?? '', y.variant ?? ''))
   return main ? [main, ...kids] : kids
 }
-// variantLabel：变体在变体层、变体对比里的叫法——变体名；素材本身写默认变体名，没写时用素材名。
-export const variantLabel = (a: AssetLite) => a.variant || titleOf(a)
-// variantCount：素材的具名变体个数。拆开存了（R-380）就数变体条目（加上素材本身）；还没拆开的旧数据按 asset.json 的 variants 数。
+// variantRawEntry（R-701）：兼容老数据——若变体尚未重推（variant_label / variant_note 为空），从主素材原 variants JSON 兜底读取该变体的 label / note。
+function variantRawEntry(variants: unknown, name: string): { label: string; note: string } {
+  if (!name) return { label: '', note: '' }
+  let entry: unknown
+  if (Array.isArray(variants)) {
+    entry = variants.find((x) => isObj(x) && String((x as { name?: unknown }).name ?? '') === name)
+  } else if (isObj(variants)) {
+    entry = (variants as Record<string, unknown>)[name]
+  }
+  if (!isObj(entry)) return { label: '', note: '' }
+  const o = entry as Record<string, unknown>
+  return {
+    label: typeof o.label === 'string' ? o.label.trim() : '',
+    note: typeof o.note === 'string' ? o.note.trim() : '',
+  }
+}
+// variantLabel（R-701）：变体在变体层、切换条、对比里的叫法——优先变体中文短名（label），否则变体 key，都没有用素材名。
+export const variantLabel = (a: Pick<AssetLite, 'uid' | 'key' | 'latest' | 'variant' | 'parent'>, mainVariants?: unknown) =>
+  a.latest?.variant_label?.trim() || variantRawEntry(mainVariants ?? a.latest?.variants, a.variant ?? '').label || a.variant || titleOf(a)
+// variantNoteOf（R-701）：变体与默认变体的差异说明（优先 variant_note，老数据兜底读主素材 variants 原文里的 note）。
+export const variantNoteOf = (a: Pick<AssetLite, 'latest' | 'variant'>, mainVariants?: unknown) =>
+  a.latest?.variant_note?.trim() || variantRawEntry(mainVariants ?? a.latest?.variants, a.variant ?? '').note || ''
+// variantCount（R-701）：素材的具名变体个数——仅按实际入库的变体条目计数（加上素材本身），不再兜底读原始 JSON 导致主卡虚标且点不动。
 export function variantCount(a: AssetLite, all?: AssetLite[]): number {
   const kids = all ? all.filter((x) => x.parent?.id === a.id).length : 0
-  return kids ? kids + 1 : variantNames(a.latest?.variants).length
+  return kids > 0 ? kids + 1 : 0
 }
+// VariantSibling / detailVariantFamily（R-701）：主素材与任意子变体详情统一使用的完整兄弟变体列表（默认变体在前，其余按变体名排序）。
+export type VariantSibling = {
+  id: string
+  code: string
+  uid?: string
+  key: string
+  variant: string
+  label: string
+  note: string
+  status: AssetStatus
+  isDefault: boolean
+  current: boolean
+}
+export function detailVariantFamily(a: {
+  id: string
+  code: string
+  uid?: string
+  key: string
+  variant?: string
+  status: AssetStatus
+  latest?: Pick<VersionLite, 'variant_label' | 'variant_note' | 'variants'> | null
+  parent?: AssetRefLite | null
+  variants?: AssetRefLite[] | null
+  siblings?: AssetRefLite[] | null
+}): { familyUid: string; items: VariantSibling[] } | null {
+  const rawVars = a.latest?.variants
+  const toItem = (r: AssetRefLite, isDefault: boolean, current: boolean): VariantSibling => {
+    const fb = variantRawEntry(rawVars, r.variant ?? '')
+    return {
+      id: r.id,
+      code: r.code,
+      uid: r.uid,
+      key: r.key,
+      variant: r.variant ?? '',
+      label: r.variant_label?.trim() || fb.label || r.variant || '',
+      note: r.variant_note?.trim() || fb.note || '',
+      status: r.status,
+      isDefault,
+      current,
+    }
+  }
+  if (a.parent) {
+    const main = toItem(a.parent, true, false)
+    const rawKids =
+      a.siblings && a.siblings.length > 0
+        ? a.siblings
+        : [{ id: a.id, code: a.code, uid: a.uid, key: a.key, variant: a.variant, variant_label: a.latest?.variant_label, variant_note: a.latest?.variant_note, status: a.status }]
+    const kids = [...rawKids]
+      .sort((x, y) => natural.compare(x.variant ?? '', y.variant ?? ''))
+      .map((r) => toItem(r, false, r.id === a.id || r.code === a.code))
+    return { familyUid: a.parent.uid ?? '', items: [main, ...kids] }
+  }
+  const rawKids = a.variants ?? []
+  if (!rawKids.length) return null
+  const mainFb = variantRawEntry(rawVars, a.variant ?? '')
+  const main: VariantSibling = {
+    id: a.id,
+    code: a.code,
+    uid: a.uid,
+    key: a.key,
+    variant: a.variant ?? '',
+    label: a.latest?.variant_label?.trim() || mainFb.label || a.variant || '',
+    note: a.latest?.variant_note?.trim() || mainFb.note || '',
+    status: a.status,
+    isDefault: true,
+    current: true,
+  }
+  const kids = [...rawKids]
+    .sort((x, y) => natural.compare(x.variant ?? '', y.variant ?? ''))
+    .map((r) => toItem(r, false, false))
+  return { familyUid: a.uid ?? '', items: [main, ...kids] }
+}
+// defaultCompareMode / compareCoverOf（R-701）：含 3D 模型的对比默认直进 3D 同步对比；图片模式无手动预览图时回退 auto_thumb。
+export function defaultCompareMode(members: Pick<AssetLite, 'kind' | 'latest'>[]): 'model' | 'image' {
+  return members.filter((m) => glbOf(m.kind, m.latest)).length >= 2 ? 'model' : 'image'
+}
+export const compareCoverOf = (a: Pick<AssetLite, 'kind' | 'latest'>) => wallCover(a.kind, a.latest)
 // VARIANT_CMP（R-380）：并排比较一件素材的变体时 ?cmp= 的前缀，后面是素材 id。
 export const VARIANT_CMP = 'v:'
 
@@ -260,10 +399,11 @@ export const segmentShown = (tiles: number, filtered: boolean) => tiles > 0 || !
 // dirTree：目录树。list 传项目里按批次、文件类型筛过的素材（状态不筛，待审 / 返工数照样看得到）。
 // cats：按素材 id 推送的素材的类别，每个类别下是细类（没写细类的 key 为空，排在最后）；old：旧条目一栏，下面是批次。
 // names（R-411）：有类别 / 细类中文名时记在节点的 name 上，同级按显示的名字排（中文名没写的用 key）。
-export function dirTree(list: AssetLite[], names?: CatNames): { all: DirCount; cats: DirNode[]; old: DirNode } {
+export function dirTree(list: AssetLite[], names?: CatNames): { all: DirCount; cats: DirNode[]; old: DirNode; oldActive: number } {
   const all = zero()
   const cats = new Map<string, DirNode>()
   const old: DirNode = { key: '', ...zero(), children: [] }
+  let oldActive = 0
   const child = (n: DirNode, key: string) => {
     let c = n.children.find((x) => x.key === key)
     if (!c) n.children.push((c = { key, ...zero(), children: [] }))
@@ -274,6 +414,7 @@ export function dirTree(list: AssetLite[], names?: CatNames): { all: DirCount; c
     if (isLegacy(a)) {
       tally(old, a)
       tally(child(old, a.batch), a)
+      if (!a.superseded_by) oldActive++
       continue
     }
     let c = cats.get(a.category)
@@ -295,7 +436,7 @@ export function dirTree(list: AssetLite[], names?: CatNames): { all: DirCount; c
   out.sort((x, y) => natural.compare(shown(x), shown(y)) || natural.compare(x.key, y.key))
   out.forEach(sortKids)
   sortKids(old)
-  return { all, cats: out, old }
+  return { all, cats: out, old, oldActive }
 }
 
 // dirCount：目录里某一层的统计（面包屑、标签用）；找不到时全是 0。
@@ -338,7 +479,7 @@ const seqOf = (a: Pick<AssetLite, 'code'>) => Number(a.code.replace(/^A-/, '')) 
 
 // sortAssets：组内排序。recent 新的在前；name 有中文名用中文名、否则素材 id（旧条目用 key），自然排序；seq 按素材编号。
 export function sortAssets(list: AssetLite[], sort: AssetSort, stamp: (a: AssetLite) => number = recentStamps(list)): AssetLite[] {
-  const nm = (a: AssetLite) => a.latest?.name || a.uid || a.key
+  const nm = (a: AssetLite) => displayNameOf(a) || a.uid || a.key
   const by = {
     recent: (x: AssetLite, y: AssetLite) => stamp(y) - stamp(x) || seqOf(y) - seqOf(x),
     name: (x: AssetLite, y: AssetLite) => natural.compare(nm(x), nm(y)) || seqOf(x) - seqOf(y),

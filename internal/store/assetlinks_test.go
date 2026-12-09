@@ -296,3 +296,68 @@ func TestAssetLinksMigrate(t *testing.T) {
 		t.Fatalf("升级后能写新列：%v", err)
 	}
 }
+
+// R-701：变体中文短名（VariantLabel）与差异说明（VariantNote）完整入库返回；子变体详情返回全部兄弟变体（Siblings）；搜索命中 meta.title 与 variant_label。
+func TestAssetVariantLabelNoteAndSiblings(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	file, push := linkFixture(t, s)
+	main := protocol.AssetItem{
+		Key: "core:vehicle.drone", Kind: protocol.AssetPart, Category: "vehicle", File: file("d0"),
+		Variant: "default", VariantLabel: "标准涂装", VariantNote: "工业灰标准货舱",
+		Meta: json.RawMessage(`{"title":"C-2 货运无人机","subtype":"drone"}`),
+	}
+	desert := protocol.AssetItem{
+		Key: "core:vehicle.drone@desert", Parent: "core:vehicle.drone", Kind: protocol.AssetPart, Category: "vehicle", File: file("d1"),
+		Variant: "desert", VariantLabel: "沙漠涂装", VariantNote: "沙色迷彩与防尘进气口",
+		Meta: json.RawMessage(`{"title":"C-2 货运无人机","subtype":"drone"}`),
+	}
+	snow := protocol.AssetItem{
+		Key: "core:vehicle.drone@snow", Parent: "core:vehicle.drone", Kind: protocol.AssetPart, Category: "vehicle", File: file("d2"),
+		Variant: "snow", VariantLabel: "雪地涂装", VariantNote: "雪地白防冻涂装",
+		Meta: json.RawMessage(`{"title":"C-2 货运无人机","subtype":"drone"}`),
+	}
+	push(main, desert, snow)
+
+	// 主素材详情：Latest 与 Variants 均带 label / note
+	dMain, err := s.FindAsset(ctx, "p1", "core:vehicle.drone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dMain.Latest.VariantLabel != "标准涂装" || dMain.Latest.VariantNote != "工业灰标准货舱" {
+		t.Fatalf("主素材默认变体 label/note 丢失：%+v", dMain.Latest)
+	}
+	if len(dMain.Variants) != 2 || dMain.Variants[0].VariantLabel != "沙漠涂装" || dMain.Variants[0].VariantNote != "沙色迷彩与防尘进气口" || dMain.Variants[1].VariantLabel != "雪地涂装" {
+		t.Fatalf("主素材 Variants 应带 label/note：%+v", dMain.Variants)
+	}
+
+	// 子变体详情：Parent 带默认变体 label/note，Siblings 包含全部兄弟变体
+	dDesert, err := s.FindAsset(ctx, "p1", "core:vehicle.drone@desert")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dDesert.Parent == nil || dDesert.Parent.VariantLabel != "标准涂装" || dDesert.Parent.VariantNote != "工业灰标准货舱" {
+		t.Fatalf("子变体 Parent 应带默认变体 label/note：%+v", dDesert.Parent)
+	}
+	if len(dDesert.Siblings) != 2 || dDesert.Siblings[0].Variant != "desert" || dDesert.Siblings[1].Variant != "snow" || dDesert.Siblings[1].VariantLabel != "雪地涂装" {
+		t.Fatalf("子变体 Siblings 应包含完整兄弟列表：%+v", dDesert.Siblings)
+	}
+
+	// 修改差异说明重推应记新版本
+	desert.VariantNote = "沙色迷彩 + 双挂点"
+	push(main, desert, snow)
+	dDesert2, _ := s.FindAsset(ctx, "p1", "core:vehicle.drone@desert")
+	if dDesert2.Version != 2 || dDesert2.Latest.VariantNote != "沙色迷彩 + 双挂点" {
+		t.Fatalf("修改 variant_note 应记新版本：v%d %+v", dDesert2.Version, dDesert2.Latest)
+	}
+
+	// 搜索应命中 meta.title 与 variant_label
+	gotTitle, err := s.ListAssets(ctx, AssetFilter{ProjectID: "p1", Q: "货运无人机"})
+	if err != nil || len(gotTitle) != 3 {
+		t.Fatalf("搜索 meta.title 应命中：%d %v", len(gotTitle), err)
+	}
+	gotLabel, err := s.ListAssets(ctx, AssetFilter{ProjectID: "p1", Q: "雪地涂装"})
+	if err != nil || len(gotLabel) != 1 || gotLabel[0].UID != "core:vehicle.drone@snow" {
+		t.Fatalf("搜索 variant_label 应命中：%+v %v", gotLabel, err)
+	}
+}

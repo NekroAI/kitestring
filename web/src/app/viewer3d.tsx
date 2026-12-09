@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { Loader2 } from 'lucide-react'
 import { t } from '../i18n'
 import { glbLoop, inferFps, wrapTime, type AnimSync, type ClipInfo } from '../lib/anim'
+import type { CamSync } from '../lib/camSync'
 import { isDoubleTap, KIND_GAP, swipeAsDrag, tapOf, wheel3d, WheelKind, type Tap } from '../lib/wheelKind'
 import { scrollerOf } from '../ui/gesture'
 import { cx } from '../lib/util'
@@ -26,6 +27,7 @@ type Props = {
   url: string
   className?: string
   sync?: AnimSync // 共用的动画时钟；不传时只显示静止模型
+  camSync?: CamSync // R-701：并排 3D 对比时同步相机视角与缩放
   label?: string // 并排时角上标的名字（如 v2）
   main?: boolean // 并排时正在看的那一版：动作列表、时长、截图顺序以它为准
   compose?: ComposeItem[] // R-407：这一版的挂件和比例参照（Hub 解析好的）；自动缩略图不走这里，不带挂件
@@ -328,7 +330,7 @@ const boxOf = (b: Box3): Box => ({ min: [b.min.x, b.min.y, b.min.z], max: [b.max
 const MARK_RING = 'absolute -top-3.5 -left-3.5 size-7 rounded-full border-2 border-amber-400 bg-amber-300/30 shadow-[0_0_12px_rgba(251,191,36,0.9)]'
 const MARK_LABEL = 'absolute top-[-9px] left-4 rounded bg-black/65 px-1.5 py-px text-[11px] leading-[18px] whitespace-nowrap text-white'
 
-export default function Viewer3D({ url, className, sync, label, main, compose, events, topRightInset }: Props) {
+export default function Viewer3D({ url, className, sync, camSync, label, main, compose, events, topRightInset }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<'loading' | 'ok' | 'fail'>('loading')
   const [vc, setVc] = useState('')
@@ -339,6 +341,8 @@ export default function Viewer3D({ url, className, sync, label, main, compose, e
   const marksHost = useRef<HTMLDivElement>(null)
   const syncRef = useRef(sync)
   syncRef.current = sync
+  const camSyncRef = useRef(camSync)
+  camSyncRef.current = camSync
   const composeKey = JSON.stringify(compose ?? [])
   const composeRef = useRef<ComposeItem[]>([])
   composeRef.current = compose ?? []
@@ -368,8 +372,11 @@ export default function Viewer3D({ url, className, sync, label, main, compose, e
     scene.add(fill)
 
     let home: Home | null = null
+    let homeDist = 0
     let fly: Fly | null = null
     let nudgeTimer = 0
+    let syncingCam = false
+    const viewerId = `${url}#${Math.random().toString(36).slice(2, 8)}`
     const { ctl, dispose: disposeControls } = setupControls(cam, renderer.domElement, {
       engaged: setEngaged,
       passed: () => {
@@ -382,6 +389,32 @@ export default function Viewer3D({ url, className, sync, label, main, compose, e
         ctl.autoRotate = false
         fly = { from: { pos: cam.position.clone(), target: ctl.target.clone() }, to: home, t0: performance.now() }
       },
+    })
+    if (camSyncRef.current) ctl.autoRotate = false
+    const onCamChange = () => {
+      const cs = camSyncRef.current
+      if (!cs || syncingCam || !(homeDist > 0)) return
+      const offset = cam.position.clone().sub(ctl.target)
+      const len = offset.length()
+      if (!(len > 1e-6)) return
+      offset.divideScalar(len)
+      cs.publish(viewerId, {
+        dir: [offset.x, offset.y, offset.z],
+        zoom: len / homeDist,
+        pan: [ctl.target.x / homeDist, ctl.target.y / homeDist, ctl.target.z / homeDist],
+      })
+    }
+    ctl.addEventListener('change', onCamChange)
+    const unsubCam = camSyncRef.current?.subscribe((pose, from) => {
+      if (from === viewerId || !(homeDist > 0)) return
+      syncingCam = true
+      ctl.autoRotate = false
+      fly = null
+      ctl.target.set(pose.pan[0] * homeDist, pose.pan[1] * homeDist, pose.pan[2] * homeDist)
+      const r = Math.max(ctl.minDistance, Math.min(ctl.maxDistance, pose.zoom * homeDist))
+      cam.position.set(ctl.target.x + pose.dir[0] * r, ctl.target.y + pose.dir[1] * r, ctl.target.z + pose.dir[2] * r)
+      ctl.update()
+      syncingCam = false
     })
 
     const size = () => {
@@ -647,6 +680,16 @@ export default function Viewer3D({ url, className, sync, label, main, compose, e
       ctl.maxDistance = Math.max(dist * 5, (reach / m) * dist * 1.2)
       ctl.update()
       home = { pos: cam.position.clone(), target: ctl.target.clone() }
+      homeDist = home.pos.distanceTo(home.target)
+      const existingPose = camSyncRef.current?.latest()
+      if (existingPose && homeDist > 0) {
+        syncingCam = true
+        ctl.target.set(existingPose.pan[0] * homeDist, existingPose.pan[1] * homeDist, existingPose.pan[2] * homeDist)
+        const r = Math.max(ctl.minDistance, Math.min(ctl.maxDistance, existingPose.zoom * homeDist))
+        cam.position.set(ctl.target.x + existingPose.dir[0] * r, ctl.target.y + existingPose.dir[1] * r, ctl.target.z + existingPose.dir[2] * r)
+        ctl.update()
+        syncingCam = false
+      }
       if (sy && anim && (anim.clips.length || anim.helper || info.nodes.length || items.length || Object.keys(evs).length))
         unregister = sy.register({ id: url, main, label, clips: anim.infos, skeleton: !!anim.helper, canvas: () => renderer.domElement, nodes: info.nodes, compose: items, events: evs })
       setState('ok')
@@ -660,6 +703,8 @@ export default function Viewer3D({ url, className, sync, label, main, compose, e
       ro.disconnect()
       io.disconnect()
       window.clearTimeout(nudgeTimer)
+      unsubCam?.()
+      ctl.removeEventListener('change', onCamChange)
       disposeControls()
       for (const el of markEls.values()) el.remove()
       disposeTree(stage)

@@ -129,19 +129,40 @@ func supersedeText(out supersedeReply, dryRun bool) string {
 	return b.String()
 }
 
-// detailLinks：ks asset get 里的变体和取代关系（R-380）。
+// detailLinks：ks asset get 里的变体和取代关系（R-380、R-701）。
 func detailLinks(d store.AssetDetail) []string {
 	var out []string
+	fmtRef := func(v store.AssetRef) string {
+		s := v.Variant
+		if v.VariantLabel != "" {
+			s = v.VariantLabel + "（" + v.Variant + "）"
+		}
+		if v.VariantNote != "" {
+			s += "：" + v.VariantNote
+		}
+		return s + " [" + v.Code + " " + assetStatusLabel[v.Status] + "]"
+	}
 	if len(d.Variants) > 0 {
 		var xs []string
 		for _, v := range d.Variants {
-			xs = append(xs, v.Variant+"（"+v.Code+" "+assetStatusLabel[v.Status]+"）")
+			xs = append(xs, fmtRef(v))
 		}
 		def := ""
 		if d.Variant != "" {
-			def = "默认变体 " + d.Variant + "；"
+			def = "默认变体 " + d.Variant
+			if d.Latest != nil && d.Latest.VariantLabel != "" {
+				def = "默认变体 " + d.Latest.VariantLabel + "（" + d.Variant + "）"
+			}
+			def += "；"
 		}
 		out = append(out, fmt.Sprintf("变体 %d 个：%s其余 %s", len(d.Variants)+1, def, strings.Join(xs, "、")))
+	} else if d.Parent != nil {
+		var xs []string
+		xs = append(xs, "默认 "+fmtRef(*d.Parent))
+		for _, v := range d.Siblings {
+			xs = append(xs, fmtRef(v))
+		}
+		out = append(out, fmt.Sprintf("变体家族（共 %d 个）：%s", len(d.Siblings)+1, strings.Join(xs, "、")))
 	}
 	if len(d.Supersedes) > 0 {
 		var xs []string

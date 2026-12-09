@@ -15,8 +15,14 @@ func TestBuildSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Batch != "S1" || len(notes) != 0 {
-		t.Fatalf("批次应取 manifest 里的 S1：%s %v", p.Batch, notes)
+	if p.Batch != "S1" || len(notes) != 1 || notes[0] != LegacyPushDeprecationWarning {
+		t.Fatalf("批次应取 manifest 里的 S1 并附带旧推送废弃提示：%s %v", p.Batch, notes)
+	}
+	if dry := DryRunText(p, notes); !strings.Contains(dry, "已废弃") || !strings.Contains(dry, "asset.json") {
+		t.Fatalf("旧推送 dry-run 应提示已废弃：\n%s", dry)
+	}
+	if txt := Text(p, protocol.AssetPushReply{Queued: true, Reason: "离线"}, notes); !strings.Contains(txt, "已废弃") {
+		t.Fatalf("旧推送输出应提示已废弃：\n%s", txt)
 	}
 	by := map[string]protocol.AssetItem{}
 	for _, it := range p.Items {
@@ -39,13 +45,13 @@ func TestBuildSample(t *testing.T) {
 		t.Fatalf("A/B 候选应成组：%q %q", a.Group, b.Group)
 	}
 
-	// --batch 与 manifest 不同时按 --batch，并提示
+	// --batch 与 manifest 不同时按 --batch，并提示（含第 0 条旧推送废弃提示）
 	p, notes, err = Build(Options{Manifest: "testdata/sample/assets/manifest.json", Batch: "S2"})
-	if err != nil || p.Batch != "S2" || len(notes) != 3 || !strings.Contains(notes[0], "--batch S2") {
+	if err != nil || p.Batch != "S2" || len(notes) != 4 || notes[0] != LegacyPushDeprecationWarning || !strings.Contains(notes[1], "--batch S2") {
 		t.Fatalf("批次提示：%v %v", notes, err)
 	}
 	// 没有预览图的零件逐个提示，说明会自动生成缩略图（R-383）
-	if !strings.Contains(notes[1], "零件 crate 没有预览图") && !strings.Contains(notes[1], "零件 wheel 没有预览图") || !strings.Contains(notes[1], "自动生成缩略图") || !strings.Contains(notes[2], "自动生成缩略图") {
+	if !strings.Contains(notes[2], "零件 crate 没有预览图") && !strings.Contains(notes[2], "零件 wheel 没有预览图") || !strings.Contains(notes[2], "自动生成缩略图") || !strings.Contains(notes[3], "自动生成缩略图") {
 		t.Fatalf("没有预览图的提示：%v", notes)
 	}
 	// 只有预览目录、没写批次

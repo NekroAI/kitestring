@@ -16,15 +16,41 @@ import (
 // 变体可写 file / files（主文件）、previews（预览图）、triangles、source / license；没写的来源、许可、项目字段沿用素材本身的。
 // 预览图也能按文件名归属：「<名字>@<变体名>__<机位>.png」。
 
+// MaxVariantNote 是变体差异说明（variants.*.note）的最长字数（R-701）。
+const MaxVariantNote = 200
+
 type variantSpec struct {
-	Name      string            `json:"name"`
-	File      string            `json:"file"`
-	Files     map[string]string `json:"files"`
-	Previews  []previewRef      `json:"previews"`
-	Triangles int               `json:"triangles"`
-	Source    json.RawMessage   `json:"source"`
-	License   json.RawMessage   `json:"license"`
-	Audio     json.RawMessage   `json:"audio"`
+	Name       string            `json:"name"`
+	Label      string            `json:"label"`
+	Note       string            `json:"note"`
+	File       string            `json:"file"`
+	Files      map[string]string `json:"files"`
+	Previews   []previewRef      `json:"previews"`
+	Triangles  int               `json:"triangles"`
+	Budget     json.RawMessage   `json:"budget"`
+	BudgetMax  int               `json:"budget_max"`
+	Size       json.RawMessage   `json:"size"`
+	Bounds     *bounds           `json:"bounds_m"`
+	BoundsLoc  *bounds           `json:"bounds_local_m"`
+	Dimensions []float64         `json:"dimensions_m"`
+	Source     json.RawMessage   `json:"source"`
+	License    json.RawMessage   `json:"license"`
+	Audio      json.RawMessage   `json:"audio"`
+}
+
+func checkVariantMeta(label, note string) (string, string, []string) {
+	var errs []string
+	label = strings.TrimSpace(label)
+	if strings.ContainsAny(label, "\r\n") || len([]rune(label)) > MaxDisplayName {
+		errs = append(errs, "变体短名（label）不能换行，最多 "+strconv.Itoa(MaxDisplayName)+" 个字")
+		label = ""
+	}
+	note = strings.TrimSpace(note)
+	if strings.ContainsAny(note, "\r\n") || len([]rune(note)) > MaxVariantNote {
+		errs = append(errs, "变体差异说明（note）不能换行，最多 "+strconv.Itoa(MaxVariantNote)+" 个字")
+		note = ""
+	}
+	return label, note, errs
 }
 
 // mainFile 是变体的主文件：file，或 files 里按 pickMainFile 的顺序取。
@@ -82,15 +108,21 @@ type variantBuilt struct {
 	check Check
 }
 
-// variantItems 把素材的非默认变体做成单独的推送条目，返回默认变体名和这些条目（逐件带校验结果）。
+type defaultVariantMeta struct {
+	name  string
+	label string
+	note  string
+}
+
+// variantItems 把素材的非默认变体做成单独的推送条目，返回默认变体信息（名、中文短名、差异说明）和这些条目（逐件带校验结果）。
 // dirs 是找文件的目录（asset.json 所在目录、previews_base、仓库根）。
-func variantItems(main protocol.AssetItem, src string, raw json.RawMessage, def string, dirs []string, root string, ffmpeg bool) (string, []variantBuilt, []string) {
+func variantItems(main protocol.AssetItem, src string, raw json.RawMessage, def string, dirs []string, root string, ffmpeg bool) (defaultVariantMeta, []variantBuilt, []string) {
 	list, ok := parseVariants(raw)
 	if !ok {
-		return "", nil, []string{"variants 要写成对象 {\"名字\": {...}} 或数组 [{\"name\": ...}]"}
+		return defaultVariantMeta{}, nil, []string{"variants 要写成对象 {\"名字\": {...}} 或数组 [{\"name\": ...}]"}
 	}
 	if len(list) == 0 {
-		return "", nil, nil
+		return defaultVariantMeta{}, nil, nil
 	}
 	var mainErrs []string
 	defName := defaultVariantName(list, def)
@@ -99,13 +131,20 @@ func variantItems(main protocol.AssetItem, src string, raw json.RawMessage, def 
 	}
 	if msg := protocol.CheckVariantName(defName); msg != "" {
 		mainErrs = append(mainErrs, "默认变体名「"+defName+"」"+msg)
-		return "", nil, mainErrs
+		return defaultVariantMeta{}, nil, mainErrs
+	}
+	defMeta := defaultVariantMeta{name: defName}
+	defIdx := indexOf(list, defName)
+	if defIdx >= 0 {
+		var errs []string
+		defMeta.label, defMeta.note, errs = checkVariantMeta(list[defIdx].Label, list[defIdx].Note)
+		mainErrs = append(mainErrs, errs...)
 	}
 	var out []variantBuilt
 	seen := map[string]bool{strings.ToLower(defName): true}
 	for i, v := range list {
 		name := strings.TrimSpace(v.Name)
-		if name == defName && i == indexOf(list, defName) {
+		if name == defName && i == defIdx {
 			continue
 		}
 		b := variantBuilt{}
@@ -124,8 +163,18 @@ func variantItems(main protocol.AssetItem, src string, raw json.RawMessage, def 
 			continue
 		}
 		seen[strings.ToLower(name)] = true
-		it := protocol.AssetItem{Key: c.ID, Parent: main.Key, Variant: name, Category: main.Category, Batches: main.Batches,
-			Source: main.Source, License: main.License, Name: main.Name, Meta: main.Meta, Triangles: v.Triangles}
+		vLabel, vNote, metaErrs := checkVariantMeta(v.Label, v.Note)
+		c.Errors = append(c.Errors, metaErrs...)
+		it := protocol.AssetItem{Key: c.ID, Parent: main.Key, Variant: name, VariantLabel: vLabel, VariantNote: vNote,
+			Category: main.Category, Batches: main.Batches,
+			Source: main.Source, License: main.License, Name: main.Name, Meta: main.Meta}
+		it.Triangles, it.Budget = parseBudget(v.Triangles, v.BudgetMax, v.Budget)
+		if it.Budget == 0 {
+			it.Budget = main.Budget
+		}
+		it.Size = parseSize(v.Size, v.Bounds, v.BoundsLoc, v.Dimensions)
+		c.Name = main.Name
+		c.VariantLabel, c.VariantNote = vLabel, vNote
 		if s := textOf(v.Source); s != "" {
 			it.Source = s
 		}
@@ -207,7 +256,7 @@ func variantItems(main protocol.AssetItem, src string, raw json.RawMessage, def 
 		b.it = it
 		out = append(out, b)
 	}
-	return defName, out, mainErrs
+	return defMeta, out, mainErrs
 }
 
 func indexOf(list []variantSpec, name string) int {

@@ -492,13 +492,16 @@ export const zh = {
     uploadedBy: (name: string) => `访客「${name}」上传`,
     compareTitle: '并排比较',
     compareSub: (batch: string, n: number) => `${batch} · ${n} 张候选`,
-    // 变体与取代（R-380）：变体各有版本和审核，可并排比较；旧条目可标为被某件素材取代
+    // 变体与取代（R-380、R-701）：变体各有版本和审核，可并排比较；旧条目可标为被某件素材取代
     compareVariants: '比较变体',
     compareVariantsSub: (n: number) => `${n} 个变体`,
+    compareReworkSubmit: '提交返工',
     openVariants: '查看各个变体',
     defaultVariant: (name: string) => `默认 ${name}`,
+    defaultVariantTag: '默认',
     variantOf: '所属素材',
     variantName: (name: string) => `变体 ${name}`,
+    variantNote: '差异说明',
     superseded: '已被取代',
     supersededBy: (id: string) => `已被 ${id} 取代`,
     supersedes: '取代',

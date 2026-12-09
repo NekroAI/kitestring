@@ -211,16 +211,24 @@ func buildDocs(o IDOptions) (protocol.AssetPush, Report, error) {
 		return p, rep, err
 	}
 	rep.Config = cfg.path
-	rep.Categories, rep.CatSource = cfg.Categories, cfg.path
-	if cfg.path != "" {
+	rep.Categories, rep.CatSource, rep.CatLegacyArray = cfg.Categories, cfg.path, cfg.CatLegacyArray
+	if cfg.path != "" && cfg.CatObject {
 		p.HasCategoryNames, p.CategoryNames = true, cfg.Names
 		rep.CategoryNames = cfg.Names
 	}
 	if o.Categories != "" {
-		if rep.Categories, err = loadCategories(o.Categories); err != nil {
+		keys, names, isObj, isArr, err := loadCategories(o.Categories)
+		if err != nil {
 			return p, rep, err
 		}
-		rep.CatSource = o.Categories
+		rep.Categories, rep.CatSource, rep.CatLegacyArray = keys, o.Categories, isArr
+		if isObj {
+			p.HasCategoryNames, p.CategoryNames = true, names
+			rep.CategoryNames = names
+		} else {
+			p.HasCategoryNames, p.CategoryNames = false, nil
+			rep.CategoryNames = nil
+		}
 	}
 	batches := cleanList([]string{o.Batch})
 	ids := map[string]bool{}

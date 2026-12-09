@@ -290,6 +290,9 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"asset_versions", "audio", "TEXT NOT NULL DEFAULT ''"},
 	// 素材中文名（R-400）：asset.json 的 display.name，可选；没有为空
 	{"asset_versions", "name", "TEXT NOT NULL DEFAULT ''"},
+	// 变体中文短名与差异说明（R-701）：asset.json variants 里的 label / note
+	{"asset_versions", "variant_label", "TEXT NOT NULL DEFAULT ''"},
+	{"asset_versions", "variant_note", "TEXT NOT NULL DEFAULT ''"},
 	// 文档开头一小段（R-586）：Hub 收文档时从正文取的纯文本，图片墙封面用；不是文档、取不出时为空
 	{"asset_versions", "excerpt", "TEXT NOT NULL DEFAULT ''"},
 	// 会话自报的名字和说明（R-416）：和模型生成的标题分开存；没自报时 name 是接入项目时定下的默认名

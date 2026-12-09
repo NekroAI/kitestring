@@ -21,6 +21,8 @@ import (
 const assetUsage = `用法：
   ks asset push <asset.json|目录>... [--category 类别] [--id 素材 id|前缀*] [--batch 批次] [--categories 类别表] [--previews <目录>] [--dry-run] [--skip-invalid] [--status wip] [--baseline] [--req R-x] [--project 项目]
       按 asset.json 推送（推荐）：素材以带命名空间的稳定 id（如 core:weapon.carbine）为主键，批次是可多值的元数据。
+      推荐在 asset.json 填写 display.name 中文名（勿写在顶层 title），在 .kitestring/assets.json 用对象格式配置类别 / 细类中文名，
+      同系变体写在主素材 variants 中并配 label（中文短名）与 note（差异说明）；制作中加 --status wip，就绪后不带 --status wip 重推即可推进到待审（pending）。
       给目录时逐个找下面的 asset.json；--category、--id 只推其中一部分；--batch 给每件素材再带上一个批次。
       推送前先在本地逐件校验并报告；有错时整批不推（--skip-invalid 只推合格的），--dry-run 只校验不推送。
       预览图文件名写「<名字>__<机位>.png」（名字不含冒号），挂不上的逐个列出。字段、项目配置和命名规则见 ks asset help。
@@ -30,8 +32,8 @@ const assetUsage = `用法：
       --baseline：申请标为已在用（游戏里已经在用的历史素材）。推送后自动提一条批准类决策给用户，批准后整批记为通过、不进待审，
       拒绝则照常待审；之后有新版本照常回到待审。只用于真正已在用的历史素材。
   ks asset push [manifest.json] --previews <目录> [--previews <目录>] --batch <批次> [--category 类别] [--dry-run] [--status wip] [--req R-x] [--project 项目] [--branch 分支] [--commit 提交]
-      旧的按批次推送（仍可用）：manifest 里的 GLB 是零件，预览目录里文件名以零件 id 开头的图挂到零件上，其余是独立的图（目录图、概念图……，文件名去扩展名当 id）。
-      同一批次里同一 id 内容有变的重推记为新版本（旧版本保留），内容相同的不新增；Hub 已有的文件不重传；未连接 Hub 时排队，连上后自动补传。
+      旧的按批次推送（已废弃，仅兼容老批次，新素材请改用 asset.json）：manifest 里的 GLB 是零件，预览目录里文件名以零件 id 开头的图挂到零件上，其余是独立的图。
+      已有旧条目迁到素材 id 后用 ks asset supersede --map 标记取代，全部取代后网页侧栏自动隐藏「按批次（旧）」。
   ks asset summary [--project 项目] [--json]   只出统计：总数、各状态和各类别的数量、批次（几百字，先看它）
   ks asset list [--id 素材 id|前缀*] [--q 关键字] [--batch 批次] [--status wip|pending|approved|rework] [--category 类别] [--project 项目] [--sort recent|name|seq] [--limit N] [--offset N] [--all] [--json] [--full]
       默认查当前目录所在的项目（--project 填项目名、项目 ID 或 git remote 可改）；默认最多列 50 条，开头给总数和统计。
@@ -81,7 +83,7 @@ func runAsset(args []string) error {
 	asJSON := fs.Bool("json", false, "输出原始 JSON")
 	dryRun := fs.Bool("dry-run", false, "push：只在本地校验、报告，不推送；supersede：只校验，不改")
 	skipInvalid := fs.Bool("skip-invalid", false, "push（asset.json）：有错的素材跳过，只推合格的")
-	categories := fs.String("categories", "", "push（asset.json）：类别允许表（JSON 数组或 {\"categories\": [...]}）；不写时用仓库里 "+assetpush.ConfigFile+" 的 categories")
+	categories := fs.String("categories", "", "push（asset.json）：类别表（推荐对象格式 {\"categories\": {\"prop\": {\"name\": \"道具\", \"subtypes\": {...}}}} 以保留中文名）；不写时用仓库里 "+assetpush.ConfigFile)
 	id := fs.String("id", "", "list：素材 id（如 core:weapon.carbine）或编号 A-x，末尾带 * 按前缀查；push（asset.json）：只推这些")
 	query := fs.String("q", "", "list：关键字，按素材 id 或中文名找（不分大小写）")
 	sortBy := fs.String("sort", "", "list：排序 recent 最近更新在前 / name 名称自然排序 / seq 编号（推送先后）；不写按批次、编号")

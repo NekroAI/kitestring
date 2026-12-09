@@ -118,3 +118,17 @@ func TestAnimHint(t *testing.T) {
 		t.Errorf("没有动作不该提示：%v", h)
 	}
 }
+
+// R-701：ks asset help 必须去掉旧误导示例，明确指导 display.name、对象格式类别中文名、wip→pending 与变体 label/note。
+func TestFormatHelpR701Guidance(t *testing.T) {
+	for _, bad := range []string{"不想填就别填", "别为了填而编", `"title": "卡宾枪"`} {
+		if strings.Contains(FormatHelp, bad) {
+			t.Errorf("FormatHelp 不应再包含旧误导文案 %q", bad)
+		}
+	}
+	for _, want := range []string{"display.name", ".kitestring/assets.json", "wip → pending", `"label"`, `"note"`, "散落的独立 asset.json"} {
+		if !strings.Contains(FormatHelp, want) {
+			t.Errorf("FormatHelp 缺少 R-701 指引 %q", want)
+		}
+	}
+}

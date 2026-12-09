@@ -22,21 +22,23 @@ import (
 
 // AssetRef 是对另一件素材的引用（变体的上级、取代关系）。
 type AssetRef struct {
-	ID      string `json:"id"`
-	Code    string `json:"code" doc:"素材编号 A-x"`
-	UID     string `json:"uid,omitempty" doc:"素材 id；旧的按批次推送的条目为空"`
-	Key     string `json:"key"`
-	Batch   string `json:"batch,omitempty" doc:"旧条目的批次"`
-	Variant string `json:"variant,omitempty"`
-	Status  string `json:"status" enum:"wip,pending,approved,rework"`
+	ID           string `json:"id"`
+	Code         string `json:"code" doc:"素材编号 A-x"`
+	UID          string `json:"uid,omitempty" doc:"素材 id；旧的按批次推送的条目为空"`
+	Key          string `json:"key"`
+	Batch        string `json:"batch,omitempty" doc:"旧条目的批次"`
+	Variant      string `json:"variant,omitempty"`
+	VariantLabel string `json:"variant_label,omitempty" doc:"R-701：变体的独立中文短名"`
+	VariantNote  string `json:"variant_note,omitempty" doc:"R-701：变体与默认变体的差异说明"`
+	Status       string `json:"status" enum:"wip,pending,approved,rework"`
 }
 
-const refCols = `id, seq, uid, key, batch, variant, status`
+const refFrom = `SELECT a.id, a.seq, a.uid, a.key, a.batch, a.variant, COALESCE(v.variant_label, ''), COALESCE(v.variant_note, ''), a.status FROM assets a LEFT JOIN asset_versions v ON v.id = a.latest_id`
 
 func scanRef(row interface{ Scan(...any) error }) (AssetRef, error) {
 	var r AssetRef
 	var seq int
-	err := row.Scan(&r.ID, &seq, &r.UID, &r.Key, &r.Batch, &r.Variant, &r.Status)
+	err := row.Scan(&r.ID, &seq, &r.UID, &r.Key, &r.Batch, &r.Variant, &r.VariantLabel, &r.VariantNote, &r.Status)
 	r.Code = AssetCode(seq)
 	return r, err
 }
@@ -71,7 +73,7 @@ func (s *Store) inIDs(ctx context.Context, q string, ids []string, fn func(*sql.
 
 func (s *Store) assetRefs(ctx context.Context, ids []string) (map[string]AssetRef, error) {
 	out := map[string]AssetRef{}
-	err := s.inIDs(ctx, `SELECT `+refCols+` FROM assets WHERE id IN `, ids, func(r *sql.Rows) error {
+	err := s.inIDs(ctx, refFrom+` WHERE a.id IN `, ids, func(r *sql.Rows) error {
 		x, err := scanRef(r)
 		out[x.ID] = x
 		return err
@@ -136,15 +138,20 @@ func (s *Store) fillAssetDetail(ctx context.Context, d *AssetDetail) error {
 	}
 	d.Asset = one[0]
 	var err error
-	if d.Variants, err = s.refsWhere(ctx, `parent_id = ? ORDER BY variant, seq`, d.ID); err != nil {
+	if d.Variants, err = s.refsWhere(ctx, `a.parent_id = ? ORDER BY a.variant, a.seq`, d.ID); err != nil {
 		return err
 	}
-	d.Supersedes, err = s.refsWhere(ctx, `superseded_by = ? ORDER BY seq`, d.ID)
+	if d.Parent != nil {
+		if d.Siblings, err = s.refsWhere(ctx, `a.parent_id = ? ORDER BY a.variant, a.seq`, d.Parent.ID); err != nil {
+			return err
+		}
+	}
+	d.Supersedes, err = s.refsWhere(ctx, `a.superseded_by = ? ORDER BY a.seq`, d.ID)
 	return err
 }
 
 func (s *Store) refsWhere(ctx context.Context, where string, args ...any) ([]AssetRef, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+refCols+` FROM assets WHERE `+where, args...)
+	rows, err := s.db.QueryContext(ctx, refFrom+` WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +247,7 @@ func (s *Store) SupersedeAssets(ctx context.Context, projectID string, pairs []S
 		case projectID != "" && a.ProjectID != projectID:
 			return nil, ref + " 不在这个项目里", nil
 		}
-		r, err := scanRef(s.db.QueryRowContext(ctx, `SELECT `+refCols+` FROM assets WHERE id = ?`, a.ID))
+		r, err := scanRef(s.db.QueryRowContext(ctx, refFrom+` WHERE a.id = ?`, a.ID))
 		return &r, "", err
 	}
 	bad := false
@@ -436,7 +443,7 @@ func (s *Store) AssetDeleteCheck(ctx context.Context, ref string) (AssetDeleteIn
 	if err != nil {
 		return info, err
 	}
-	r, err := scanRef(s.db.QueryRowContext(ctx, `SELECT `+refCols+` FROM assets WHERE id = ?`, d.ID))
+	r, err := scanRef(s.db.QueryRowContext(ctx, refFrom+` WHERE a.id = ?`, d.ID))
 	if err != nil {
 		return info, err
 	}

@@ -62,10 +62,13 @@ type bounds struct {
 	Size []float64 `json:"size"`
 }
 
+// LegacyPushDeprecationWarning 是旧的按批次 manifest 推送时的废弃提醒（R-701）。
+const LegacyPushDeprecationWarning = "旧的按批次 manifest 推送方式已废弃（仅作历史兼容），新素材请改用 asset.json 按素材 id 推送（见 ks asset help）；已有旧条目迁新 id 后请用 ks asset supersede --map 标记取代"
+
 // Build 读 manifest 和预览目录，返回推送内容（文件写本机绝对路径）和提示。
 func Build(o Options) (protocol.AssetPush, []string, error) {
 	p := protocol.AssetPush{Batch: strings.TrimSpace(o.Batch), Status: o.Status, Project: o.Project, Requirement: o.Requirement, SessionKey: o.SessionKey, Branch: o.Branch, Commit: o.Commit}
-	var notes []string
+	notes := []string{LegacyPushDeprecationWarning}
 	base := ""
 	if o.Manifest != "" {
 		items, batch, err := readManifest(o.Manifest, o.Category)

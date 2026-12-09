@@ -8,7 +8,7 @@ import type { AssetLite, VersionLite } from '../../lib/assets'
 import { cx } from '../../lib/util'
 import { RefIndexContext, refKind, useGoRef, type RefInfo } from '../../ui/refmark'
 import { PeekContext, useNavReq, useOpenPlan } from '../nav'
-import { AssetCover, AssetDrawer, AssetNavContext, type AssetNav } from '../assets'
+import { AssetCatNamesContext, AssetCover, AssetDrawer, AssetNavContext, type AssetNav } from '../assets'
 
 // 讨论里引用分享内容（R-621）：正文里的 R-x / P-x / A-x 画成印记，点开在讨论页里看，不离开讨论、不丢输入框草稿。
 // 引用信息按消息里出现的编号向纸鸢取一次：所有者看全部，访客只拿到分享范围里的（范围外的画成虚线、点不开，后端也拒）。
@@ -113,9 +113,12 @@ export function OwnerRefs({ id, msgs, children }: { id: string; msgs: Msg[]; chi
 function OwnerAsset({ code, onClose, onOpen }: { code: string | null; onClose: () => void; onOpen: (code: string) => void }) {
   const list = useAssets()
   const nav = useMemo<AssetNav>(() => ({ list: (list.data?.assets ?? []) as AssetLite[], open: onOpen, missing: t.asset.doc.linkMissing }), [list.data, onOpen])
+  const namesOf = useCallback((p?: string) => (p ? list.data?.byProject?.[p] : undefined) ?? list.data?.categoryNames, [list.data])
   return (
-    <AssetNavContext.Provider value={nav}>
-      <AssetDrawer code={code} onClose={onClose} />
-    </AssetNavContext.Provider>
+    <AssetCatNamesContext.Provider value={namesOf}>
+      <AssetNavContext.Provider value={nav}>
+        <AssetDrawer code={code} onClose={onClose} />
+      </AssetNavContext.Provider>
+    </AssetCatNamesContext.Provider>
   )
 }

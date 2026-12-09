@@ -208,7 +208,7 @@ function DirTree({ b, go }: { b: Browse; go: (d: AssetDir) => void }) {
           </div>
         )
       })}
-      {tree.old.total > 0 && (
+      {tree.oldActive > 0 && (
         <>
           <div className={cx('grid gap-0.5', tree.cats.length > 0 && 'mt-2 border-t border-line pt-2')}>
             <button className={row(dir.old && !dir.batch, 0)} onClick={() => go({ ...ROOT_DIR, old: true })} data-dir="old">
@@ -288,7 +288,7 @@ function DirTags({ b, go }: { b: Browse; go: (d: AssetDir) => void }) {
     tags = tree.old.children.map((x) => ({ key: x.key, label: x.key, c: x, to: { ...ROOT_DIR, old: true, batch: x.key } }))
   } else if (!dir.cat) {
     tags = tree.cats.map((x) => ({ key: x.key, label: x.name || x.key, hint: x.name ? x.key : '', c: x, to: { ...ROOT_DIR, cat: x.key } }))
-    if (tree.old.total) tags.push({ key: 'old', label: t.asset.dir.old, c: tree.old, to: { ...ROOT_DIR, old: true }, icon: <Archive className="size-3.5" /> })
+    if (tree.oldActive > 0) tags.push({ key: 'old', label: t.asset.dir.old, c: tree.old, to: { ...ROOT_DIR, old: true }, icon: <Archive className="size-3.5" /> })
   } else {
     const c = tree.cats.find((x) => x.key === dir.cat)
     if (c && !onlyBlank(c)) tags = c.children.filter((x) => x.key).map((x) => ({ key: x.key, label: x.name || x.key, hint: x.name ? x.key : '', c: x, to: { ...ROOT_DIR, cat: dir.cat, sub: x.key } }))

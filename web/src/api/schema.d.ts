@@ -5615,6 +5615,8 @@ export interface components {
             requirement_id?: string;
             /** @description 审核记录（R-351 第 4 步），新的在前 */
             reviews: components["schemas"]["AssetReview"][] | null;
+            /** @description R-701：当前为子变体时，所属主素材下的全部非默认变体（含自身），供详情页统一渲染兄弟变体切换条 */
+            siblings?: components["schemas"]["AssetRef"][] | null;
             /** @enum {string} */
             status: "wip" | "pending" | "approved" | "rework";
             /**
@@ -5757,6 +5759,10 @@ export interface components {
             triangles?: number;
             /** @description asset.json：变体名（素材本身写默认变体名） */
             variant?: string;
+            /** @description R-701：变体的独立中文短名（asset.json variants 里的 label） */
+            variant_label?: string;
+            /** @description R-701：变体与默认变体的差异说明（asset.json variants 里的 note） */
+            variant_note?: string;
             /** @description asset.json：具名变体的原文（各变体另作一条推送，见 Parent） */
             variants?: unknown;
         };
@@ -5873,6 +5879,10 @@ export interface components {
             /** @description 素材 id；旧的按批次推送的条目为空 */
             uid?: string;
             variant?: string;
+            /** @description R-701：变体的独立中文短名 */
+            variant_label?: string;
+            /** @description R-701：变体与默认变体的差异说明 */
+            variant_note?: string;
         };
         AssetReview: {
             /** @description 访客的意见：你放入时写的附言 */
@@ -6048,6 +6058,10 @@ export interface components {
             subtype?: string;
             /** Format: int64 */
             triangles?: number;
+            /** @description R-701：变体的独立中文短名（asset.json variants 里的 label） */
+            variant_label?: string;
+            /** @description R-701：变体与默认变体的差异说明（asset.json variants 里的 note） */
+            variant_note?: string;
             /** @description asset.json 里具名变体的原文（R-376 先存下，R-380 拆成各自的版本与审核） */
             variants?: unknown;
             /** Format: int64 */

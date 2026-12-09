@@ -3,6 +3,7 @@ package assetpush
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -69,5 +70,53 @@ func TestParseSupersedeMap(t *testing.T) {
 		if c.bad != (err != nil) || !slices.Equal(got, c.want) {
 			t.Errorf("%q：%v %v", c.in, got, err)
 		}
+	}
+}
+
+// R-701：variantSpec 支持独立中文短名（label）与差异说明（note）；推送报告检测同名系散落的独立 asset.json。
+func TestVariantLabelNoteAndScatteredWarning(t *testing.T) {
+	dir := fixture(t, `{"assets": [
+	  {"id": "core:vehicle.drone", "category": "vehicle", "display": {"name": "C-2 货运无人机"},
+	   "budget": {"triangles": 1200, "max_triangles": 1500}, "size": [1.2, 0.4, 1.2],
+	   "variants": {
+	     "default": {"label": "标准涂装", "note": "工业灰标准货舱", "file": "drone.glb"},
+	     "desert": {"label": "沙漠涂装", "note": "沙色迷彩与防尘进气口", "file": "drone_desert.glb", "triangles": 1280, "size": [1.25, 0.42, 1.2]},
+	     "badnote": {"label": "坏\n名", "note": "正常", "file": "drone_desert.glb"}
+	   }},
+	  {"id": "core:vehicle.drone_heavy", "category": "vehicle", "display": {"name": "重载款"}, "file": "drone_heavy.glb"}
+	]}`, "drone.glb", "drone_desert.glb", "drone_heavy.glb")
+	p, rep, err := BuildByID(IDOptions{Paths: []string{filepath.Join(dir, "asset.json")}, SkipInvalid: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]int{}
+	for i, it := range p.Items {
+		by[it.Key] = i
+	}
+	main := p.Items[by["core:vehicle.drone"]]
+	desert := p.Items[by["core:vehicle.drone@desert"]]
+	if main.VariantLabel != "标准涂装" || main.VariantNote != "工业灰标准货舱" {
+		t.Fatalf("默认变体应保留 label / note：%+v", main)
+	}
+	if desert.VariantLabel != "沙漠涂装" || desert.VariantNote != "沙色迷彩与防尘进气口" || desert.Triangles != 1280 || desert.Budget != 1500 || len(desert.Size) != 3 {
+		t.Fatalf("子变体应保留独立 label / note / 指标：%+v", desert)
+	}
+	var badErr, heavyWarn bool
+	for _, c := range rep.Items {
+		if c.ID == "core:vehicle.drone@badnote" && strings.Contains(strings.Join(c.Errors, " "), "label") {
+			badErr = true
+		}
+		if c.ID == "core:vehicle.drone_heavy" && strings.Contains(strings.Join(c.Warnings, " "), "同名系的独立条目") {
+			heavyWarn = true
+		}
+	}
+	if !badErr {
+		t.Fatalf("label 含换行应报错：\n%s", ReportText(rep))
+	}
+	if !heavyWarn {
+		t.Fatalf("同名系散落独立 asset.json 应提示合并进 variants：\n%s", ReportText(rep))
+	}
+	if txt := ReportText(rep); !strings.Contains(txt, "变体「沙漠涂装」") || !strings.Contains(txt, "差异：沙色迷彩与防尘进气口") {
+		t.Fatalf("报告应列出变体中文短名与差异说明：\n%s", txt)
 	}
 }

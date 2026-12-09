@@ -307,11 +307,12 @@ test('图片墙按下一层分组：全部按类别（旧条目按批次排在�
   assert.deepEqual(wallSections([list[3]], { ...ROOT_DIR, old: true }).map((s) => [s.kind, s.key]), [['batch', 'G9']])
 })
 
-test('素材名去掉命名空间和类别，变体按 asset.json 数', () => {
+test('素材名去掉命名空间和类别，变体计数只统计实际入库子变体（R-701 不再兜底读原始 JSON）', () => {
   assert.equal(assetName({ uid: 'core:weapon.carbine', key: 'core:weapon.carbine' }), 'carbine')
   assert.equal(assetName({ uid: 'core:ui.icons.reload', key: '' }), 'icons.reload')
   assert.equal(assetName({ uid: '', key: 'wheel_A' }), 'wheel_A')
-  assert.equal(variantCount(idAsset('core:concept.a', '', 'approved', { a: {}, b: {}, c: {} })), 3)
+  // 只有原始 variants JSON 但未拆分入库子变体时，计数应为 0（避免主卡虚标「N 个变体」且点不动）
+  assert.equal(variantCount(idAsset('core:concept.a', '', 'approved', { a: {}, b: {}, c: {} })), 0)
   assert.equal(variantCount(idAsset('core:concept.a', '')), 0)
   assert.equal(subtypeOf(idAsset('core:concept.a', 'gear')), 'gear')
 })
@@ -589,4 +590,124 @@ test('文档的相对链接和图片', async () => {
   assert.deepEqual(detailViews({ glb: false, pair: false, pair3d: false, doc: true }), ['doc'])
   assert.equal(mediaKindOf('MD', 'text/markdown'), 'doc')
   assert.equal(mediaKindOf('PDF', 'application/pdf'), 'doc')
+})
+
+// R-701：display.name 优先、为空兜底 meta.title；类别 / 细类中文名映射；全 superseded 隐藏「按批次（旧）」；统一兄弟变体切换；3D 默认对比与 auto_thumb 回退。
+test('R-701 中文名兜底 meta.title 与类别中文名显示', async () => {
+  const { detailTitleOf, rawDisplayNameOf, catLabelOf, variantNoteOf } = await import('./assets.ts')
+  const fallback = mk({
+    key: 'core:vehicle.drone_c2',
+    uid: 'core:vehicle.drone_c2',
+    category: 'vehicle',
+    latest: { id: 'v', version: 1, batch: '', branch: '', commit: '', created_at: '', subtype: 'drone', meta: { title: 'C-2 货运无人机' } },
+  })
+  const preferDisplay = mk({
+    key: 'core:vehicle.drone_c2',
+    uid: 'core:vehicle.drone_c2',
+    category: 'vehicle',
+    latest: { id: 'v', version: 1, batch: '', branch: '', commit: '', created_at: '', name: '货运无人机（新）', meta: { title: '旧标题' } },
+  })
+  assert.equal(rawDisplayNameOf(fallback.latest), 'C-2 货运无人机')
+  assert.equal(displayNameOf(fallback), 'C-2 货运无人机')
+  assert.equal(titleOf(fallback), 'C-2 货运无人机')
+  assert.equal(detailTitleOf(fallback), 'C-2 货运无人机')
+  assert.equal(subIdOf(fallback), 'core:vehicle.drone_c2')
+  assert.equal(matchesQuery(fallback, '货运无人机'), true)
+  assert.equal(titleOf(preferDisplay), '货运无人机（新）')
+  // 子变体带独立 label 与 note
+  const child = mk({
+    key: 'core:vehicle.drone_c2@desert',
+    uid: 'core:vehicle.drone_c2@desert',
+    variant: 'desert',
+    parent: { id: fallback.id, code: fallback.code, uid: fallback.uid, key: fallback.key, status: 'approved' },
+    latest: { id: 'v2', version: 1, batch: '', branch: '', commit: '', created_at: '', variant_label: '沙漠涂装', variant_note: '沙色防尘涂装', meta: { title: 'C-2 货运无人机' } },
+  })
+  assert.equal(titleOf(child), 'C-2 货运无人机 · 沙漠涂装')
+  assert.equal(detailTitleOf(child), 'C-2 货运无人机 · 沙漠涂装')
+  assert.equal(variantLabel(child), '沙漠涂装')
+  assert.equal(variantNoteOf(child), '沙色防尘涂装')
+  assert.equal(matchesQuery(child, '防尘'), true)
+  // 类别 / 细类中文名映射
+  const names = { vehicle: { name: '载具', subtypes: { drone: '无人机' } } }
+  assert.equal(catLabelOf(names, fallback), '无人机')
+  assert.equal(catLabelOf(names, { ...fallback, latest: { ...fallback.latest!, subtype: '' } }), '载具')
+  assert.equal(catLabelOf(undefined, fallback), 'drone')
+})
+
+test('R-701 旧按批次全部被取代或无有效旧条目时自动隐藏「按批次（旧）」', async () => {
+  const { hasActiveLegacy } = await import('./assets.ts')
+  const modern = idAsset('core:vehicle.drone_c2', 'drone')
+  const oldSuperseded = mk({
+    key: 'drone_old',
+    batch: 'G1',
+    superseded_by: { id: modern.id, code: modern.code, uid: modern.uid, key: modern.key, status: 'approved' },
+  })
+  const oldActive = mk({ key: 'crate_old', batch: 'G1' })
+  // 1. 无旧条目
+  assert.equal(dirTree([modern]).oldActive, 0)
+  assert.equal(hasActiveLegacy([modern]), false)
+  // 2. 全部旧条目均已被取代
+  assert.equal(dirTree([modern, oldSuperseded]).oldActive, 0)
+  assert.equal(hasActiveLegacy([modern, oldSuperseded]), false)
+  // 3. 仍有未取代的有效旧条目
+  assert.equal(dirTree([modern, oldSuperseded, oldActive]).oldActive, 1)
+  assert.equal(hasActiveLegacy([modern, oldSuperseded, oldActive]), true)
+})
+
+test('R-701 主素材与任意子变体详情返回同一条完整的兄弟变体切换列表', async () => {
+  const { detailVariantFamily } = await import('./assets.ts')
+  const mainRef = { id: 'm1', code: 'A-10', uid: 'core:v.drone', key: 'core:v.drone', variant: 'default', variant_label: '标准涂装', variant_note: '默认货舱', status: 'approved' as const }
+  const desertRef = { id: 'c1', code: 'A-11', uid: 'core:v.drone@desert', key: 'core:v.drone@desert', variant: 'desert', variant_label: '沙漠涂装', variant_note: '沙色迷彩', status: 'pending' as const }
+  const snowRef = { id: 'c2', code: 'A-12', uid: 'core:v.drone@snow', key: 'core:v.drone@snow', variant: 'snow', variant_label: '雪地涂装', variant_note: '防冻机身', status: 'rework' as const }
+
+  const fromMain = detailVariantFamily({
+    id: 'm1', code: 'A-10', uid: 'core:v.drone', key: 'core:v.drone', variant: 'default', status: 'approved',
+    latest: { variant_label: '标准涂装', variant_note: '默认货舱' },
+    variants: [snowRef, desertRef],
+  })
+  const fromChild = detailVariantFamily({
+    id: 'c1', code: 'A-11', uid: 'core:v.drone@desert', key: 'core:v.drone@desert', variant: 'desert', status: 'pending',
+    latest: { variant_label: '沙漠涂装', variant_note: '沙色迷彩' },
+    parent: mainRef,
+    siblings: [snowRef, desertRef],
+  })
+  assert.equal(fromMain?.familyUid, 'core:v.drone')
+  assert.equal(fromChild?.familyUid, 'core:v.drone')
+  assert.deepEqual(fromMain?.items.map((x) => [x.code, x.label, x.note, x.isDefault, x.current]), [
+    ['A-10', '标准涂装', '默认货舱', true, true],
+    ['A-11', '沙漠涂装', '沙色迷彩', false, false],
+    ['A-12', '雪地涂装', '防冻机身', false, false],
+  ])
+  assert.deepEqual(fromChild?.items.map((x) => [x.code, x.label, x.note, x.isDefault, x.current]), [
+    ['A-10', '标准涂装', '默认货舱', true, false],
+    ['A-11', '沙漠涂装', '沙色迷彩', false, true],
+    ['A-12', '雪地涂装', '防冻机身', false, false],
+  ])
+})
+
+test('R-701 比较视图：3D 素材默认进 3D 对比，图片模式回退 auto_thumb，相机同步通知兄弟视口', async () => {
+  const { defaultCompareMode, compareCoverOf } = await import('./assets.ts')
+  const { createCamSync } = await import('./camSync.ts')
+  const glbFile = { id: 'g1', name: 'm.glb', mime: 'model/gltf-binary', size: 10 }
+  const thumb = { id: 't1', name: 'auto.png', mime: 'image/png', size: 10 }
+  const partWithAuto = mk({ kind: 'part', latest: { id: 'v1', version: 1, batch: '', branch: '', commit: '', created_at: '', file: glbFile, previews: [], auto_thumb: thumb } })
+  const partWithPreview = mk({ kind: 'part', latest: { id: 'v2', version: 1, batch: '', branch: '', commit: '', created_at: '', file: glbFile, previews: [png('m__front.png')], auto_thumb: thumb } })
+  const imgAsset = mk({ kind: 'image', latest: { id: 'v3', version: 1, batch: '', branch: '', commit: '', created_at: '', file: png('a.png') } })
+
+  assert.equal(defaultCompareMode([partWithAuto, partWithPreview]), 'model')
+  assert.equal(defaultCompareMode([partWithAuto, imgAsset]), 'image')
+  assert.equal(defaultCompareMode([imgAsset, imgAsset]), 'image')
+  assert.deepEqual(compareCoverOf(partWithAuto), { file: thumb, auto: true })
+  assert.deepEqual(compareCoverOf(partWithPreview), { file: png('m__front.png'), auto: false })
+
+  // 相机同步：广播给订阅者并保留最新姿态
+  const cs = createCamSync()
+  const got: string[] = []
+  const unsub = cs.subscribe((pose, from) => got.push(`${from}:${pose.zoom}`))
+  cs.publish('v1', { dir: [0, 0, 1], zoom: 1.5, pan: [0, 0, 0] })
+  assert.deepEqual(got, ['v1:1.5'])
+  assert.equal(cs.latest()?.zoom, 1.5)
+  unsub()
+  cs.publish('v2', { dir: [1, 0, 0], zoom: 2, pan: [0, 0, 0] })
+  assert.deepEqual(got, ['v1:1.5'])
 })

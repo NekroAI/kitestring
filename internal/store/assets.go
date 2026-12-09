@@ -90,7 +90,9 @@ type AssetVersion struct {
 	Audio     *protocol.AssetAudioInfo `json:"audio,omitempty" doc:"音效的时长、声道、采样率、响度、峰值、波形（R-381）"`
 	Meta      json.RawMessage          `json:"meta,omitempty" doc:"旧 manifest：这一项的原文；asset.json：项目特有字段（原样）"`
 	Subtype   string                   `json:"subtype,omitempty" doc:"细类（R-394）：asset.json 的 subtype 字段（在项目字段里），资源库按类别 → 细类 → 素材 → 变体分层浏览"`
-	Name      string                   `json:"name,omitempty" doc:"中文名（R-400）：asset.json 的 display.name，推送方按需传；没有时为空，网页只显示素材 id"`
+	Name         string                   `json:"name,omitempty" doc:"中文名（R-400）：asset.json 的 display.name，推送方按需传；没有时为空，网页只显示素材 id"`
+	VariantLabel string                   `json:"variant_label,omitempty" doc:"R-701：变体的独立中文短名（asset.json variants 里的 label）"`
+	VariantNote  string                   `json:"variant_note,omitempty" doc:"R-701：变体与默认变体的差异说明（asset.json variants 里的 note）"`
 	Excerpt   string                   `json:"excerpt,omitempty" doc:"文档开头一小段（R-586）：Hub 收文档时从正文取的纯文本（Markdown 去掉标记，最多约 240 字），图片墙封面显示；PDF 和别的素材没有"`
 	Source    string                   `json:"source,omitempty" doc:"来源（R-376）"`
 	License   string                   `json:"license,omitempty" doc:"许可（R-376）"`
@@ -129,6 +131,7 @@ type AssetDetail struct {
 	Reviews     []AssetReview     `json:"reviews" doc:"审核记录（R-351 第 4 步），新的在前"`
 	Attachments []AssetAttachment `json:"attachments" doc:"附件（R-365：访客上传、你收下为附件的文件），新的在前"`
 	Variants    []AssetRef        `json:"variants" doc:"R-380：这件素材的具名变体（各自有版本和审核），按名字排序"`
+	Siblings    []AssetRef        `json:"siblings,omitempty" doc:"R-701：当前为子变体时，所属主素材下的全部非默认变体（含自身），供详情页统一渲染兄弟变体切换条"`
 	Supersedes  []AssetRef        `json:"supersedes" doc:"R-380：被这件素材取代的旧条目"`
 }
 
@@ -274,6 +277,12 @@ func pushAsset(ctx context.Context, t *sql.Tx, n NewAssetPush, it protocol.Asset
 	}
 	if n.ByID { // asset.json：来源许可、变体原文变了也记新版本；批次只是元数据，不算
 		parts = append(parts, "s:"+it.Source, "l:"+it.License, "v:"+string(it.Variants), "n:"+it.Name)
+		if it.VariantLabel != "" {
+			parts = append(parts, "vl:"+it.VariantLabel)
+		}
+		if it.VariantNote != "" {
+			parts = append(parts, "vn:"+it.VariantNote)
+		}
 		// R-407：挂件、比例参照改了也记新版本（没写时不加，老素材的摘要不变）
 		if c := protocol.MetaCompose(it.Meta); !c.Empty() {
 			b, _ := json.Marshal(c)
@@ -363,11 +372,11 @@ func pushAsset(ctx context.Context, t *sql.Tx, n NewAssetPush, it protocol.Asset
 	if n.Batch == "" {
 		vbatches = batchesJSON(batches)
 	}
-	if _, err := t.ExecContext(ctx, `INSERT INTO asset_versions(id, asset_id, version, push_id, batch, branch, commit_sha, file_id, previews, triangles, budget, size, pixels, meta, digest, submitter_kind, submitter_ref, submitter_name, created_at, batches, source, license, variants, audio, name, excerpt)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := t.ExecContext(ctx, `INSERT INTO asset_versions(id, asset_id, version, push_id, batch, branch, commit_sha, file_id, previews, triangles, budget, size, pixels, meta, digest, submitter_kind, submitter_ref, submitter_name, created_at, batches, source, license, variants, audio, name, excerpt, variant_label, variant_note)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		vid, id, version, n.PushID, n.Batch, n.Branch, n.Commit, fileID, previewsJSON(previews), it.Triangles, it.Budget,
 		jsonOrEmpty(it.Size), jsonOrEmpty(it.Pixels), string(it.Meta), digest, n.Submitter.Kind, n.Submitter.Ref, n.Submitter.Name, at,
-		vbatches, it.Source, it.License, string(it.Variants), audioJSON(it.Audio), it.Name, it.Excerpt); err != nil {
+		vbatches, it.Source, it.License, string(it.Variants), audioJSON(it.Audio), it.Name, it.Excerpt, it.VariantLabel, it.VariantNote); err != nil {
 		return r, err
 	}
 	reqSet := ""
@@ -448,7 +457,7 @@ type AssetFilter struct {
 const assetCols = `a.id, a.seq, a.project_id, a.batch, a.key, a.kind, a.category, a.grp, a.status, a.version, a.submitter_kind, a.submitter_ref, a.submitter_name, a.requirement_id, a.status_at, a.created_at, a.updated_at, a.uid, a.batches,
 	COALESCE((SELECT 'D-' || d.seq FROM asset_baselines b JOIN decisions d ON d.id = b.decision_id WHERE b.id = a.baseline_id AND b.status = 'pending'), '')`
 
-const versionCols = `v.id, v.version, v.batch, v.branch, v.commit_sha, v.file_id, v.previews, v.triangles, v.budget, v.size, v.pixels, v.meta, v.submitter_kind, v.submitter_ref, v.submitter_name, v.created_at, v.batches, v.source, v.license, v.variants, v.auto_thumb, v.audio, v.name, v.excerpt`
+const versionCols = `v.id, v.version, v.batch, v.branch, v.commit_sha, v.file_id, v.previews, v.triangles, v.budget, v.size, v.pixels, v.meta, v.submitter_kind, v.submitter_ref, v.submitter_name, v.created_at, v.batches, v.source, v.license, v.variants, v.auto_thumb, v.audio, v.name, v.excerpt, v.variant_label, v.variant_note`
 
 func scanAsset(row interface{ Scan(...any) error }, extra ...any) (Asset, error) {
 	var a Asset
@@ -478,7 +487,7 @@ type versionRow struct {
 
 func (r *versionRow) dst() []any {
 	return []any{&r.v.ID, &r.v.Version, &r.v.Batch, &r.v.Branch, &r.v.Commit, &r.fileID, &r.previews, &r.v.Triangles, &r.v.Budget, &r.size, &r.pixels, &r.meta, &r.v.Submitter.Kind, &r.v.Submitter.Ref, &r.v.Submitter.Name, &r.crtd,
-		&r.batches, &r.v.Source, &r.v.License, &r.variants, &r.autoThumb, &r.audio, &r.v.Name, &r.v.Excerpt}
+		&r.batches, &r.v.Source, &r.v.License, &r.variants, &r.autoThumb, &r.audio, &r.v.Name, &r.v.Excerpt, &r.v.VariantLabel, &r.v.VariantNote}
 }
 
 func (s *Store) finishVersion(ctx context.Context, r versionRow) AssetVersion {
@@ -623,7 +632,7 @@ func assetWhere(f AssetFilter) (string, []any) {
 		}
 	}
 	if q := strings.TrimSpace(f.Q); q != "" {
-		where = append(where, "(instr(lower(a.uid || ' ' || a.key || ' ' || COALESCE((SELECT name FROM asset_versions n WHERE n.id = a.latest_id), '')), lower(?)) > 0 OR "+assetCatNameMatch+")")
+		where = append(where, "(instr(lower(a.uid || ' ' || a.key || ' ' || COALESCE((SELECT n.name || ' ' || n.variant_label || ' ' || n.variant_note || ' ' || CASE WHEN json_valid(n.meta) THEN COALESCE(json_extract(n.meta, '$.title'), '') ELSE '' END FROM asset_versions n WHERE n.id = a.latest_id), '')), lower(?)) > 0 OR "+assetCatNameMatch+")")
 		args = append(args, q, q, q)
 	}
 	if b := strings.TrimSpace(f.Batch); b != "" {

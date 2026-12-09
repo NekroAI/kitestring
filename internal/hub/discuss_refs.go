@@ -114,8 +114,22 @@ func (h *Hub) discussScope(ctx context.Context, d store.Discussion) (store.Share
 }
 
 func assetDisplayName(a store.Asset) string {
-	if a.Latest != nil && a.Latest.Name != "" {
-		return a.Latest.Name
+	if a.Latest != nil {
+		if n := strings.TrimSpace(a.Latest.Name); n != "" {
+			return n
+		}
+		if len(a.Latest.Meta) > 0 {
+			var m struct {
+				Title any `json:"title"`
+			}
+			if json.Unmarshal(a.Latest.Meta, &m) == nil {
+				if s, ok := m.Title.(string); ok {
+					if s = strings.TrimSpace(s); s != "" {
+						return s
+					}
+				}
+			}
+		}
 	}
 	return a.Key
 }

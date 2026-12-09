@@ -895,9 +895,11 @@ CREATE TABLE IF NOT EXISTS asset_versions (
 	submitter_name TEXT NOT NULL DEFAULT '',
 	created_at  TEXT NOT NULL,
 	batches     TEXT NOT NULL DEFAULT '[]', -- R-376：这一版推送时带的批次（JSON 数组）
-	source      TEXT NOT NULL DEFAULT '',   -- R-376：来源
-	license     TEXT NOT NULL DEFAULT '',   -- R-376：许可
-	variants    TEXT NOT NULL DEFAULT '',   -- R-376：asset.json 里具名变体的原文（R-380 再拆成各自的版本与审核）
+	source        TEXT NOT NULL DEFAULT '',   -- R-376：来源
+	license       TEXT NOT NULL DEFAULT '',   -- R-376：许可
+	variants      TEXT NOT NULL DEFAULT '',   -- R-376：asset.json 里具名变体的原文（R-380 再拆成各自的版本与审核）
+	variant_label TEXT NOT NULL DEFAULT '',   -- R-701：变体的独立中文短名（variants 里的 label）
+	variant_note  TEXT NOT NULL DEFAULT '',   -- R-701：变体与默认变体的差异说明（variants 里的 note）
 	UNIQUE(asset_id, version)
 );
 

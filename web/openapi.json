@@ -3377,6 +3377,16 @@
               "null"
             ]
           },
+          "siblings": {
+            "description": "R-701：当前为子变体时，所属主素材下的全部非默认变体（含自身），供详情页统一渲染兄弟变体切换条",
+            "items": {
+              "$ref": "#/components/schemas/AssetRef"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "status": {
             "enum": [
               "wip",
@@ -3739,6 +3749,14 @@
             "description": "asset.json：变体名（素材本身写默认变体名）",
             "type": "string"
           },
+          "variant_label": {
+            "description": "R-701：变体的独立中文短名（asset.json variants 里的 label）",
+            "type": "string"
+          },
+          "variant_note": {
+            "description": "R-701：变体与默认变体的差异说明（asset.json variants 里的 note）",
+            "type": "string"
+          },
           "variants": {
             "description": "asset.json：具名变体的原文（各变体另作一条推送，见 Parent）"
           }
@@ -4037,6 +4055,14 @@
             "type": "string"
           },
           "variant": {
+            "type": "string"
+          },
+          "variant_label": {
+            "description": "R-701：变体的独立中文短名",
+            "type": "string"
+          },
+          "variant_note": {
+            "description": "R-701：变体与默认变体的差异说明",
             "type": "string"
           }
         },
@@ -4512,6 +4538,14 @@
           "triangles": {
             "format": "int64",
             "type": "integer"
+          },
+          "variant_label": {
+            "description": "R-701：变体的独立中文短名（asset.json variants 里的 label）",
+            "type": "string"
+          },
+          "variant_note": {
+            "description": "R-701：变体与默认变体的差异说明（asset.json variants 里的 note）",
+            "type": "string"
           },
           "variants": {
             "description": "asset.json 里具名变体的原文（R-376 先存下，R-380 拆成各自的版本与审核）"

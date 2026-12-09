@@ -55,6 +55,19 @@ func TestLite(t *testing.T) {
 	if _, ok := FindService("厨师"); ok {
 		t.Fatal("不认识的服务应找不到")
 	}
+	// R-701：轻接入与 ks help asset 去掉旧误导，明确新推送规范
+	if strings.Contains(p, "没有就别填") || strings.Contains(p, "不想填就别填") {
+		t.Fatalf("lite.md 不应再包含旧误导文案：%s", p)
+	}
+	assetSvc, ok := FindService("asset")
+	if !ok {
+		t.Fatal("找不到 asset 服务说明")
+	}
+	for _, want := range []string{"display.name", ".kitestring/assets.json", "--status wip", "pending", "label", "note", "已废弃"} {
+		if !strings.Contains(assetSvc.Text, want) {
+			t.Errorf("ks help asset 缺少 %q：%s", want, assetSvc.Text)
+		}
+	}
 }
 
 // R-359：原来 MCP 说明里的流程规矩挪进身份提示词，五个身份都带上（改写过的正文也带），行为不变。

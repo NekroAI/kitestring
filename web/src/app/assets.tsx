@@ -11,13 +11,16 @@ import { t } from '../i18n'
 import { toast } from 'sonner'
 import { accelPostForm } from '../lib/accel'
 import { copyText, cx, relTime, useDesktop, useMedia, useNow, usePref } from '../lib/util'
-import { titleOf, subIdOf, batchesOf, candidateLabel, subtypeOf, variantCount, variantFamily, variantLabel, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, docOf, docImage, resolveDocRef, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, isWideMetaValue, isWideScalarField, partitionSpecRows, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable, type CatNames } from '../lib/assets'
+import { titleOf, detailTitleOf, rawDisplayNameOf, subIdOf, catNameOf, subNameOf, catLabelOf, batchesOf, candidateLabel, canReview, compareCoverOf, defaultCompareMode, subtypeOf, variantFamily, variantLabel, variantNoteOf, VARIANT_CMP, ROOT_DIR, type AssetDir, comparePair, variantNames, viewGroups, coverOf, audioOf, fontOf, docOf, docImage, resolveDocRef, isSvg, defaultView, detailViews, facetsOf, fileTagsOf, fileTypesOf, naturalSort, projectSegments, segmentShown, type ProjectSegment, uniqTags, SPLIT_MIN, isWideMetaValue, isWideScalarField, partitionSpecRows, type FileTag, type MediaKind, fmtPixels, fmtSize, fmtTris, glbOf, groupMembers, groupStatus, needsAutoThumb, nextInQueue, overBudget, pendingStatus, reviewKey, reviewProgress, reviewQueue, stepQueue, wallCover, type AssetKind, type AssetLite, type AssetStatus, type FileLite, type VersionLite, type WallTile, metaView, META_COLS, type MetaTable, type CatNames } from '../lib/assets'
+import { createCamSync, type CamSync } from '../lib/camSync'
 import { Badge, Button, Card, Empty, ErrorState, Input, Segmented, Skeleton, Tip } from '../ui/base'
 import { Menu, Panel, PanelBack, ResizeHandle, useResizableWidth } from '../ui/overlay'
 import { fileUrl, FileSrcContext, Lightbox, NoDownloadContext, ThumbImg, Thumbs, type ViewShot } from '../ui/attach'
 import { DocPane, scrollToHeading, type DocView } from '../ui/fileview'
 import { ReviewBar, ReviewHistory, ReviewNav } from './assetReview'
-import { AssetLinks, DeleteAsset } from './assetLinks'
+import { AssetLinks, DeleteAsset, VariantSwitcher } from './assetLinks'
+import { useActions } from './actions'
+import { done, schedule, useAdvance, usePending, usePendingMap } from './verdict'
 import { browseAssets, CountPills, DirBrowser, SortMenu, useAssetSort, dirParams, sectionDir, sectionLabel, sectionHint, KeyHint, useBrowse, type Browse } from './assetDir'
 import { KeyCaps } from './command'
 import { useFillHeight } from './pool'
@@ -26,7 +29,6 @@ import { createAnimSync, type AnimSync, type Frame } from '../lib/anim'
 import { composeOf } from '../lib/compose'
 import { eventsOf } from '../lib/events'
 import { assetChromeMode } from '../lib/peek'
-import { useAdvance, usePending, usePendingMap } from './verdict'
 import { BaselineChip, BaselineLink, BatchBar, PickBox, ReviewerMenu, SelectButton, SelectCtx, UndoLastBatch, useTileClick, useWallSelect } from './assetBatch'
 import { tileCodes } from '../lib/assetBatch'
 import { AudioCover, AudioStage, audioRows, PlayChip, VariantPlays } from './assetAudio'
@@ -53,6 +55,8 @@ export const AssetExtrasContext = createContext<AssetExtras | null>(null)
 // AssetNav：文档之间的相对链接（R-586）和变体/取代关系（R-699）在哪些素材里找、怎么打开。所有者页是本项目全部素材，访客页是分享里的；missing 是找不到时的说明。
 export type AssetNav = { list: AssetLite[]; open: (code: string) => void; missing: string; compare?: (uid: string) => void }
 export const AssetNavContext = createContext<AssetNav | null>(null)
+// AssetCatNamesContext（R-701）：按项目取类别 / 细类中文名，供卡片副行与详情元数据表统一显示中文名。
+export const AssetCatNamesContext = createContext<((projectId?: string) => CatNames | undefined) | null>(null)
 // 跨篇跳转带的 #章节：打开目标文档后滚到那里（只用一次）
 let pendingDocHash = ''
 
@@ -105,7 +109,7 @@ export function AssetsPage() {
   const merged = !sc.projectId && !project && segs.length > 0
   // 各项目自己的类别名随列表一次拿全（facets.category_names_by_project）；某项目没有时退回合在一起的那份
   const catNames = list.data?.byProject ?? noNames
-  const namesOf = (p: string) => catNames[p] ?? list.data?.categoryNames
+  const namesOf = useCallback((p?: string) => (p ? catNames[p] : undefined) ?? list.data?.categoryNames, [catNames, list.data?.categoryNames])
   const batch = params.get('b') ?? ''
   const status = params.get('st') ?? ''
   const ftype = params.get('ft') ?? ''
@@ -156,6 +160,7 @@ export function AssetsPage() {
   )
 
   return (
+    <AssetCatNamesContext.Provider value={namesOf}>
     <AssetNavContext.Provider value={nav}>
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 lg:mb-5">
         <h1 className="font-display text-[24px] font-semibold tracking-wide text-fg lg:text-[28px]">{t.asset.title}</h1>
@@ -293,6 +298,7 @@ export function AssetsPage() {
       <AssetDrawer code={stage || split ? null : params.get('asset')} review={review.on ? review : undefined} onClose={() => set({ asset: null, rv: null })} />
       <CompareDrawer gkey={params.get('cmp')} all={all} onClose={() => set({ cmp: null })} onOpen={(code) => set({ asset: code, cmp: null })} />
     </AssetNavContext.Provider>
+    </AssetCatNamesContext.Provider>
   )
 }
 
@@ -405,7 +411,7 @@ export function SectionWall({ b, go, ...p }: WallProps & { b: Browse; go: (d: As
                 )}
               </h2>
             )}
-            <AssetWall tiles={s.tiles} {...p} onFamily={b.dir.asset ? undefined : onFamily} variantLayer={!!b.dir.asset} />
+            <AssetWall tiles={s.tiles} {...p} names={b.names} onFamily={b.dir.asset ? undefined : onFamily} variantLayer={!!b.dir.asset} />
           </section>
         )
       })}
@@ -414,7 +420,7 @@ export function SectionWall({ b, go, ...p }: WallProps & { b: Browse; go: (d: As
 }
 
 // AssetWall：图片墙（所有者页和访客页共用，R-365）。
-export function AssetWall({ tiles, active, activeGroup, onOpen, onGroup, onFamily, variantLayer }: WallProps & { tiles: WallTile[]; onFamily?: (a: AssetLite) => void; variantLayer?: boolean }) {
+export function AssetWall({ tiles, active, activeGroup, onOpen, onGroup, onFamily, variantLayer, names }: WallProps & { tiles: WallTile[]; onFamily?: (a: AssetLite) => void; variantLayer?: boolean; names?: CatNames }) {
   return (
     <WallGrid>
       {tiles.map((tile) =>
@@ -422,14 +428,15 @@ export function AssetWall({ tiles, active, activeGroup, onOpen, onGroup, onFamil
           <AssetCard
             key={tile.asset.id}
             a={tile.asset}
+            names={names}
             active={active === tile.asset.code}
             onOpen={() => onOpen(tile.asset.code)}
-            variants={variantLayer ? 0 : tile.variants ? tile.variants.length + 1 : variantCount(tile.asset)}
-            onFamily={tile.variants && onFamily ? () => onFamily(tile.asset) : undefined}
+            variants={variantLayer ? 0 : tile.variants?.length ? tile.variants.length + 1 : 0}
+            onFamily={tile.variants?.length && onFamily ? () => onFamily(tile.asset) : undefined}
             label={variantLayer ? variantLabel(tile.asset) : undefined}
           />
         ) : (
-          <GroupCard key={tile.key} tile={tile} active={activeGroup === tile.key} onOpen={() => onGroup(tile.key)} />
+          <GroupCard key={tile.key} tile={tile} names={names} active={activeGroup === tile.key} onOpen={() => onGroup(tile.key)} />
         ),
       )}
     </WallGrid>
@@ -649,7 +656,7 @@ function DocStage({ a, v, file }: { a: Detail; v: Ver; file: FileLite }) {
 // DocCover：文档的封面（R-586）——像阅读软件的书架，一页纸上写标题和正文开头几行（Hub 收文档时取好的 excerpt，不下载全文）。
 // 纸面和查看器同一张（doc-paper，浅色宣纸、深色暗纸）；格子太小（胶片条、版本行）或 PDF 没有文字时只放文档图标。
 export function DocCover({ v, className }: { v?: VersionLite | null; className?: string }) {
-  const title = v?.name || (v?.file?.name ?? '').replace(/\.[^.]+$/, '')
+  const title = rawDisplayNameOf(v) || (v?.file?.name ?? '').replace(/\.[^.]+$/, '')
   const paras = (v?.excerpt ?? '').split('\n').filter(Boolean)
   const icon = <FileText className="size-9" strokeWidth={1.3} />
   return (
@@ -735,7 +742,9 @@ export function FileTypeTags({ tags, className }: { tags: FileTag[]; className?:
 // AssetCard：一件素材。外层留给多选（R-393）的勾选框，不嵌进按钮里，右上角归勾选框。
 // 封面左下角：「N 个变体」（变体拆开存了时点它进到变体层，R-380；多选时不接点击，点格子仍是选中）和「已被取代」。
 // label：变体层里写变体名。
-export function AssetCard({ a, active, onOpen, variants = 0, onFamily, label }: { a: AssetLite; active: boolean; onOpen: () => void; variants?: number; onFamily?: () => void; label?: string }) {
+export function AssetCard({ a, active, onOpen, variants = 0, onFamily, label, names }: { a: AssetLite; active: boolean; onOpen: () => void; variants?: number; onFamily?: () => void; label?: string; names?: CatNames }) {
+  const catNamesCtx = useContext(AssetCatNamesContext)
+  const catNames = names ?? catNamesCtx?.(a.project_id)
   const nv = variants
   const tap = useTileClick([a.code], onOpen)
   const selecting = !!useContext(SelectCtx)?.on
@@ -774,7 +783,7 @@ export function AssetCard({ a, active, onOpen, variants = 0, onFamily, label }: 
             </div>
           )}
           <div className="mt-0.5 flex items-center gap-2">
-            <div className="min-w-0 flex-1 truncate text-xs text-fg-3">{metaLine(batchesOf(a).join(t.asset.listSep), a.uid ? subtypeOf(a) || a.category : a.category, t.asset.ver(a.version))}</div>
+            <div className="min-w-0 flex-1 truncate text-xs text-fg-3">{metaLine(batchesOf(a).join(t.asset.listSep), catLabelOf(catNames, a), t.asset.ver(a.version))}</div>
             <FileTypeTags tags={fileTagsOf(a)} className="shrink-0" />
           </div>
         </div>
@@ -794,7 +803,9 @@ export function AssetCard({ a, active, onOpen, variants = 0, onFamily, label }: 
   )
 }
 
-export function GroupCard({ tile, active, onOpen }: { tile: Extract<WallTile, { type: 'group' }>; active: boolean; onOpen: () => void }) {
+export function GroupCard({ tile, active, onOpen, names }: { tile: Extract<WallTile, { type: 'group' }>; active: boolean; onOpen: () => void; names?: CatNames }) {
+  const catNamesCtx = useContext(AssetCatNamesContext)
+  const catNames = names ?? catNamesCtx?.(tile.assets[0]?.project_id)
   const shown = tile.assets.slice(0, 3)
   const pend = usePendingMap()
   const st = groupStatus(
@@ -823,7 +834,7 @@ export function GroupCard({ tile, active, onOpen }: { tile: Extract<WallTile, { 
             {tile.group}
           </div>
           <div className="mt-0.5 flex items-center gap-2">
-            <div className="min-w-0 flex-1 truncate text-xs text-fg-3">{metaLine(tile.batch, tile.assets[0].category, t.asset.candidates(tile.assets.map(candidateLabel)))}</div>
+            <div className="min-w-0 flex-1 truncate text-xs text-fg-3">{metaLine(tile.batch, catNameOf(catNames, tile.assets[0].category) || tile.assets[0].category, t.asset.candidates(tile.assets.map(candidateLabel)))}</div>
             <FileTypeTags tags={uniqTags(tile.assets.flatMap(fileTagsOf))} className="shrink-0" />
           </div>
         </div>
@@ -1090,7 +1101,7 @@ function ReviewStage({ review, code, all }: { review: Review; code: string | nul
               key={c}
               onClick={() => review.go(c)}
               aria-current={cur}
-              title={x?.key ?? c}
+              title={x ? titleOf(x) : c}
               className={cx('relative h-[86px] w-[132px] shrink-0 overflow-hidden rounded-lg border-2 bg-sunken transition', cur ? 'border-accent ring-3 ring-accent/30' : 'border-transparent hover:border-line-strong')}
               data-film-item={c}
             >
@@ -1131,6 +1142,7 @@ export function AssetBody({
 }) {
   const chrome = assetChromeMode({ layout, peek })
   const ex = useContext(AssetExtrasContext)
+  const catNames = useContext(AssetCatNamesContext)?.(a.project_id)
   const now = useNow()
   const versions = a.versions
   const [shownN, setShownN] = useState(a.version)
@@ -1167,12 +1179,44 @@ export function AssetBody({
   const trisText = v ? fmtTris(v.triangles, v.budget) : ''
   const previewText = v?.previews?.length && a.kind !== 'doc' ? t.asset.previewCount(v.previews.length) : ''
   const fileTags = fileTagsOf({ latest: v })
-  // 固定元信息（R-698）：顶栏副标题已写编号与版本，此处不再重复「编号」；短字段按 @container 2~4 列排布，长值跨满整行。
+  const catCN = catNameOf(catNames, a.category)
+  const subCN = v?.subtype ? subNameOf(catNames, a.category, v.subtype) : ''
+  // 固定元信息（R-698、R-701）：顶栏副标题已写编号与版本，此处不再重复「编号」；类别 / 细类优先显示中文名并附英文 key；短字段按 @container 2~4 列排布，长值跨满整行。
   type SpecRow = { key: string; label: string; value: ReactNode; title?: string; wide?: boolean }
   const rawMeta: (SpecRow | null)[] = [
     batchText ? { key: 'batch', label: t.asset.meta.batch, value: batchText, title: batchText, wide: isWideMetaValue(batchText) } : null,
-    a.category ? { key: 'category', label: t.asset.meta.category, value: a.category, title: a.category, wide: isWideMetaValue(a.category) } : null,
-    v?.subtype ? { key: 'subtype', label: t.asset.meta.subtype, value: v.subtype, title: v.subtype, wide: isWideMetaValue(v.subtype) } : null,
+    a.category
+      ? {
+          key: 'category',
+          label: t.asset.meta.category,
+          value: catCN ? (
+            <>
+              {catCN}
+              <KeyHint k={a.category} />
+            </>
+          ) : (
+            a.category
+          ),
+          title: catCN ? `${catCN} (${a.category})` : a.category,
+          wide: isWideMetaValue(catCN || a.category),
+        }
+      : null,
+    v?.subtype
+      ? {
+          key: 'subtype',
+          label: t.asset.meta.subtype,
+          value: subCN ? (
+            <>
+              {subCN}
+              <KeyHint k={v.subtype} />
+            </>
+          ) : (
+            v.subtype
+          ),
+          title: subCN ? `${subCN} (${v.subtype})` : v.subtype,
+          wide: isWideMetaValue(subCN || v.subtype),
+        }
+      : null,
     fileTags.length ? { key: 'fileType', label: t.asset.meta.fileType, value: <FileTypeTags tags={fileTags} /> } : null,
     previewText ? { key: 'previews', label: t.asset.meta.previews, value: previewText } : null,
     v?.branch ? { key: 'branch', label: t.asset.meta.branch, value: v.branch, title: v.branch, wide: isWideMetaValue(v.branch) } : null,
@@ -1269,7 +1313,7 @@ export function AssetBody({
       }))}
     />
   )
-  const viewSwitch = viewSwitchEl && <div className={onStage ? '' : 'mb-2.5'}>{viewSwitchEl}</div>
+  const viewSwitch = <VariantSwitcher a={a} lead={viewSwitchEl} className={onStage ? '' : 'mb-2.5'} />
 
   const stageBox = (
     <div
@@ -1419,7 +1463,7 @@ export function AssetBody({
       {chrome.showHeaderBack && <PanelBack onClose={onClose} className="-my-1" />}
       <div className="min-w-0 flex-1">
         <div className="truncate font-display text-[17px] font-semibold text-fg" title={a.key}>
-          {a.latest?.name ? titleOf(a) : a.key}
+          {detailTitleOf(a)}
         </div>
         {subIdOf(a) && (
           <div className="truncate font-mono text-[12px] text-fg-3" data-asset-id="">
@@ -1485,17 +1529,17 @@ export function AssetBody({
             className="fixed inset-0 z-[60] flex flex-col bg-bg outline-none"
           >
             <div ref={fullShell} className="flex min-h-0 flex-1 flex-col">
-              <RDialog.Title className="sr-only">{a.latest?.name ? titleOf(a) : a.key}</RDialog.Title>
+              <RDialog.Title className="sr-only">{detailTitleOf(a)}</RDialog.Title>
               <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface-2 px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="truncate font-display text-[16px] font-semibold text-fg" title={a.key}>
-                    {a.latest?.name ? titleOf(a) : a.key}
+                    {detailTitleOf(a)}
                   </span>
                   <span className="hidden shrink-0 text-xs text-fg-3 sm:inline">{metaLine(a.code, t.asset.ver(v?.version ?? a.version))}</span>
                   <BaselineLink code={a.baseline} />
                   <AssetBadge status={a.status as AssetStatus} code={a.code} className="shrink-0" />
                 </div>
-                {viewSwitchEl && <div className="max-sm:order-last max-sm:w-full">{viewSwitchEl}</div>}
+                <VariantSwitcher a={a} lead={viewSwitchEl} className="max-sm:order-last max-sm:w-full" />
                 <span className="flex-1" />
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button
@@ -1616,26 +1660,133 @@ function CompareSlider({ kind, before, after }: { kind: AssetKind; before: Ver; 
 // ---------- 并排比较（同一用途的候选；一件素材的变体，R-380） ----------
 
 // MemberViewer：并排比较里的一个 3D 查看器。图片墙的列表不带组合预览（R-407），先取这件素材的详情拿到挂件和参照再加载，免得加载两遍
-function MemberViewer({ m, sync, label, main }: { m: AssetLite; sync: AnimSync; label: string; main: boolean }) {
+function MemberViewer({ m, sync, camSync, label, main }: { m: AssetLite; sync: AnimSync; camSync: CamSync; label: string; main: boolean }) {
   const useDetail = useContext(AssetExtrasContext)?.useDetail ?? useAsset
   const d = useDetail(m.code)
   if (d.isPending) return null
   const v = d.data?.versions.find((x) => x.version === m.version) ?? d.data?.latest
-  return <Viewer3D url={fileUrl(glbOf(m.kind, m.latest)!.id)} className="absolute inset-0 rounded-[11px]" sync={sync} label={label} main={main} compose={composeOf(v)} events={eventsOf(v)} />
+  return <Viewer3D url={fileUrl(glbOf(m.kind, m.latest)!.id)} className="absolute inset-0 rounded-[11px]" sync={sync} camSync={camSync} label={label} main={main} compose={composeOf(v)} events={eventsOf(v)} />
+}
+
+// CompareMemberFooter（R-701）：对比卡片底部紧凑展示变体中文名、差异说明、关键指标（面数 / 尺寸 / 状态）与直接通过 / 返工审核操作。
+function CompareMemberFooter({ m, fam, label, mainVariants, onOpen }: { m: AssetLite; fam: boolean; label: string; mainVariants?: unknown; onOpen: (code: string) => void }) {
+  const ex = useContext(AssetExtrasContext)
+  const { reviewAsset } = useActions()
+  const k = reviewKey(m.code)
+  const pend = usePending(k)
+  const curStatus = pendingStatus(m.status, pend?.act, pend?.to)
+  const [reworking, setReworking] = useState(false)
+  const [noteText, setNoteText] = useState('')
+  const note = fam ? variantNoteOf(m, mainVariants) : ''
+  const tris = fmtTris(m.latest?.triangles, m.latest?.budget)
+  const over = overBudget(m.latest?.triangles, m.latest?.budget)
+  const dim = fmtSize(m.latest?.size) || fmtPixels(m.latest?.pixels)
+  const canPass = !ex && !pend && canReview(curStatus, 'approved')
+  const canBack = !ex && !pend && canReview(curStatus, 'rework')
+  const showDef = fam && !m.parent && label !== t.asset.defaultVariantTag
+
+  const submit = (verdict: 'approved' | 'rework', comment?: string) => {
+    if (pend || !canReview(curStatus, verdict)) return
+    const body = { verdict, comment: comment?.trim() || undefined, version: m.version, from: m.status }
+    schedule(k, {
+      act: verdict === 'approved' ? 'pass' : 'back',
+      scene: 'asset',
+      subject: m.code,
+      to: verdict,
+      beacon: { method: 'POST', url: `/api/assets/${encodeURIComponent(m.code)}/review`, body },
+      commit: () => done(reviewAsset(m.code, body)),
+    })
+    if (verdict === 'rework') {
+      setReworking(false)
+      setNoteText('')
+    }
+  }
+
+  return (
+    <div className="mt-2 space-y-1" data-compare-footer={m.code}>
+      <div className="flex items-center gap-1.5">
+        <b className="truncate text-sm text-fg" title={m.variant ? `${label} (${m.variant})` : label}>
+          {label}
+        </b>
+        {showDef && <span className="shrink-0 rounded bg-sunken px-1 text-[10.5px] leading-[17px] text-fg-3">{t.asset.defaultVariantTag}</span>}
+        <AssetBadge status={m.status} code={m.code} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{metaLine(m.code, t.asset.ver(m.version))}</span>
+        <Button size="sm" variant="ghost" className="h-6 shrink-0 px-1.5 text-xs" onClick={() => onOpen(m.code)}>
+          {t.asset.openOne}
+        </Button>
+      </div>
+      {note && (
+        <p className="truncate text-xs text-fg-2" title={note} data-compare-note="">
+          {note}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 tabular" data-compare-metrics="">
+          {tris && (
+            <span className={cx(over && 'font-medium text-danger')} title={over ? t.asset.overBudget : t.asset.meta.triangles}>
+              {t.asset.meta.triangles} {tris}
+            </span>
+          )}
+          {dim && <span title={t.asset.meta.size}>{dim}</span>}
+        </span>
+        {(canPass || canBack) && (
+          <span className="flex shrink-0 items-center gap-1" data-compare-actions="">
+            {canPass && (
+              <Button size="sm" variant="secondary" className="h-6 px-2 text-xs" onClick={() => submit('approved')} data-compare-pass={m.code}>
+                {t.verdict.pass('asset')}
+              </Button>
+            )}
+            {canBack && (
+              <Button size="sm" variant={reworking ? 'primary' : 'ghost'} className={cx('h-6 px-2 text-xs', !reworking && 'text-danger hover:text-danger')} onClick={() => setReworking((v) => !v)} data-compare-rework={m.code}>
+                {t.verdict.back('asset')}
+              </Button>
+            )}
+          </span>
+        )}
+      </div>
+      {reworking && canBack && (
+        <form
+          className="flex items-center gap-1.5 pt-0.5"
+          data-compare-rework-form={m.code}
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!noteText.trim()) return
+            submit('rework', noteText)
+          }}
+        >
+          <Input
+            value={noteText}
+            onChange={(e) => setNoteText(e.target.value)}
+            placeholder={t.asset.review.note}
+            className="h-7 min-w-0 flex-1 text-xs"
+            autoFocus
+          />
+          <Button type="submit" size="sm" variant="danger" className="h-7 shrink-0 px-2 text-xs" disabled={!noteText.trim()}>
+            {t.asset.compareReworkSubmit}
+          </Button>
+        </form>
+      )}
+    </div>
+  )
 }
 
 export function CompareDrawer({ gkey, all, onClose, onOpen }: { gkey: string | null; all: AssetLite[]; onClose: () => void; onOpen: (code: string) => void }) {
   // ?cmp=v:<素材 id> 比的是这件素材的变体（各自的最新版），其余是同一用途的候选
   const fam = !!gkey?.startsWith(VARIANT_CMP)
-  const members = !gkey ? [] : fam ? variantFamily(all, gkey.slice(VARIANT_CMP.length)) : groupMembers(all, gkey)
-  const labelOf = (m: AssetLite) => (fam ? variantLabel(m) : candidateLabel(m))
-  const shots: ViewShot[] = members.map((m) => coverOf(m.kind, m.latest)).filter((f): f is FileLite => !!f && !isSvg(f)) // SVG 不进看图（看图会把它当文本），在格子里直接显示
+  const members = useMemo(() => (!gkey ? [] : fam ? variantFamily(all, gkey.slice(VARIANT_CMP.length)) : groupMembers(all, gkey)), [gkey, fam, all])
+  const labelOf = (m: AssetLite) => (fam ? variantLabel(m, first?.latest?.variants) : candidateLabel(m))
+  const shots: ViewShot[] = members.map((m) => compareCoverOf(m)?.file).filter((f): f is FileLite => !!f && !isSvg(f)) // SVG 不进看图（看图会把它当文本），在格子里直接显示
   const first = members[0]
-  // 候选都有 GLB 时可切到 3D 并排（R-392）：共用一个动画时钟，同步播放同一动作
-  const glbs = members.filter((m) => glbOf(m.kind, m.latest))
-  const [by, setBy] = useState<'image' | 'model'>('image')
+  // R-701：含 3D 模型的变体对比默认直进 3D 同步对比（同步动画时钟 + 同步视角旋转缩放）
+  const glbs = useMemo(() => members.filter((m) => glbOf(m.kind, m.latest)), [members])
+  const can3d = glbs.length >= 2
+  const [by, setBy] = useState<'image' | 'model'>(() => defaultCompareMode(members))
+  useEffect(() => {
+    setBy(defaultCompareMode(members))
+  }, [gkey, can3d]) // eslint-disable-line react-hooks/exhaustive-deps
   const sync = useMemo<AnimSync>(() => createAnimSync(), [gkey])
-  const in3d = by === 'model' && glbs.length >= 2
+  const camSync = useMemo<CamSync>(() => createCamSync(), [gkey])
+  const in3d = by === 'model' && can3d
   return (
     <Panel
       open={!!gkey}
@@ -1644,59 +1795,56 @@ export function CompareDrawer({ gkey, all, onClose, onOpen }: { gkey: string | n
       title={first ? `${t.asset.compareTitle}${t.common.sep}${fam ? titleOf(first) : first.group}` : t.asset.compareTitle}
       subtitle={first ? (fam ? t.asset.compareVariantsSub(members.length) : t.asset.compareSub(first.batch, members.length)) : undefined}
     >
-      {glbs.length >= 2 && (
-        <div className="mb-3">
+      {can3d && (
+        <div className="mb-2.5 flex items-center justify-between gap-2">
           <Segmented
             size="sm"
             value={by}
             onChange={setBy}
             options={[
-              { value: 'image', label: <span className="flex items-center gap-1.5"><ImageIcon className="size-3.5" />{t.asset.compareBy.image}</span> },
               { value: 'model', label: <span className="flex items-center gap-1.5"><BoxIcon className="size-3.5" />{t.asset.compareBy.model}</span> },
+              { value: 'image', label: <span className="flex items-center gap-1.5"><ImageIcon className="size-3.5" />{t.asset.compareBy.image}</span> },
             ]}
           />
         </div>
       )}
       {in3d ? (
         <div data-compare-3d="">
-          <div className={cx('grid gap-4', glbs.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3')}>
+          <div className={cx('grid gap-3.5', glbs.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3')}>
             {glbs.map((m, i) => (
               <div key={m.id} className="min-w-0" data-candidate={labelOf(m)}>
                 <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line bg-[radial-gradient(ellipse_at_50%_40%,var(--color-surface-2),var(--color-sunken))]">
                   <Suspense fallback={null}>
-                    <MemberViewer m={m} sync={sync} label={labelOf(m)} main={i === 0} />
+                    <MemberViewer m={m} sync={sync} camSync={camSync} label={labelOf(m)} main={i === 0} />
                   </Suspense>
                 </div>
-                <div className="mt-2 flex items-center gap-2">
-                  <b className="text-sm text-fg">{labelOf(m)}</b>
-                  <AssetBadge status={m.status} code={m.code} />
-                  <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{metaLine(m.code, t.asset.ver(m.version))}</span>
-                  <Button size="sm" variant="ghost" onClick={() => onOpen(m.code)}>
-                    {t.asset.openOne}
-                  </Button>
-                </div>
+                <CompareMemberFooter m={m} fam={fam} label={labelOf(m)} mainVariants={first?.latest?.variants} onOpen={onOpen} />
               </div>
             ))}
           </div>
-          <AnimBar sync={sync} className="mt-3" />
+          <AnimBar sync={sync} className="mt-2.5" />
         </div>
       ) : !members.length ? (
         <Empty icon={<Images />} title={t.asset.notFound} />
       ) : (
-        <div className={cx('grid gap-4', members.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3')}>
+        <div className={cx('grid gap-3.5', members.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3')} data-compare-image="">
           {members.map((m) => {
-            const f = coverOf(m.kind, m.latest)
+            const c = compareCoverOf(m)
+            const f = c?.file ?? null
             return (
               <div key={m.id} className="min-w-0" data-candidate={labelOf(m)}>
-                <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line bg-sunken">
+                <div className={cx('relative aspect-[4/3] overflow-hidden rounded-xl border border-line', c?.auto ? 'bg-[radial-gradient(ellipse_at_50%_40%,var(--color-surface-2),var(--color-sunken))]' : 'bg-sunken')}>
                   {f && isSvg(f) ? (
                     <SvgImg id={f.id} className="absolute inset-0" />
                   ) : f ? (
                     <Lightbox f={f} group={shots}>
                       <button className="absolute inset-0 cursor-zoom-in">
-                        <img src={fileUrl(f.id)} alt="" className="h-full w-full object-contain" draggable={false} />
+                        <img src={fileUrl(f.id)} alt="" className={cx('h-full w-full object-contain', c?.auto && 'p-3')} draggable={false} />
+                        {c?.auto && <span className="pointer-events-none absolute right-2 bottom-2 rounded bg-black/45 px-1.5 text-[11px] leading-[18px] text-white">{t.asset.autoThumb}</span>}
                       </button>
                     </Lightbox>
+                  ) : needsAutoThumb(m.kind, m.latest) ? (
+                    <AssetCover a={m} v={m.latest} className="absolute inset-0" />
                   ) : m.kind === 'doc' ? (
                     <DocCover v={m.latest} className="absolute inset-0" />
                   ) : m.kind === 'font' ? (
@@ -1712,14 +1860,7 @@ export function CompareDrawer({ gkey, all, onClose, onOpen }: { gkey: string | n
                     <div className="absolute inset-0 flex items-center justify-center text-sm text-fg-3">{t.asset.noPreview}</div>
                   )}
                 </div>
-                <div className="mt-2 flex items-center gap-2">
-                  <b className="text-sm text-fg">{labelOf(m)}</b>
-                  <AssetBadge status={m.status} code={m.code} />
-                  <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{metaLine(m.code, t.asset.ver(m.version))}</span>
-                  <Button size="sm" variant="ghost" onClick={() => onOpen(m.code)}>
-                    {t.asset.openOne}
-                  </Button>
-                </div>
+                <CompareMemberFooter m={m} fam={fam} label={labelOf(m)} mainVariants={first?.latest?.variants} onOpen={onOpen} />
               </div>
             )
           })}

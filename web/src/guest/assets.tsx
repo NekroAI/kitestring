@@ -12,7 +12,7 @@ import { downloadUrl, NoDownloadContext } from '../ui/attach'
 import { DraftField, useDraft } from '../app/draft'
 import { FrameChip, useFrameSink } from '../app/animBar'
 import type { Frame } from '../lib/anim'
-import { AssetDrawer, AssetExtrasContext, AssetNavContext, AssetSplit, AssetSearch, CompareDrawer, FacetMenu, SectionWall, useSplit, WallGrid, type AssetExtras, type AssetNav, type Detail } from '../app/assets'
+import { AssetCatNamesContext, AssetDrawer, AssetExtrasContext, AssetNavContext, AssetSplit, AssetSearch, CompareDrawer, FacetMenu, SectionWall, useSplit, WallGrid, type AssetExtras, type AssetNav, type Detail } from '../app/assets'
 import { DirBrowser, SortMenu, useAssetSort, dirParams, useBrowse } from '../app/assetDir'
 import { gk, guestAssetDetail, postComment, postUpload, useGuestAssets, useMyComments } from './data'
 import { mineText } from './slots'
@@ -41,7 +41,9 @@ export function GuestAssets({ token }: { token: string }) {
   const facets = useMemo(() => facetsOf(all, ''), [all])
   // 目录层级（R-394）：和所有者页一样分层，只有分享范围内的素材
   const [sort, setSort] = useAssetSort()
-  const b = useBrowse(all, '', params, sort, (q.data?.facets?.category_names ?? undefined) as CatNames | undefined)
+  const guestCatNames = (q.data?.facets?.category_names ?? undefined) as CatNames | undefined
+  const b = useBrowse(all, '', params, sort, guestCatNames)
+  const namesOf = useMemo(() => () => guestCatNames, [guestCatNames])
   const tiles = b.tiles
   const go = (d: AssetDir) => set(dirParams(d))
   const open = all.find((a) => a.code === params.get('asset'))
@@ -66,6 +68,7 @@ export function GuestAssets({ token }: { token: string }) {
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />
   return (
     // 和所有者的资源库页一样铺满宽度（R-383），图片墙宽屏上一行放得更多；整页在访客上下文里，自动缩略图只在本页渲染、不回传
+    <AssetCatNamesContext.Provider value={namesOf}>
     <AssetNavContext.Provider value={nav}>
     <AssetExtrasContext.Provider value={extras}>
     <NoDownloadContext.Provider value={!allow}>
@@ -116,6 +119,7 @@ export function GuestAssets({ token }: { token: string }) {
     </NoDownloadContext.Provider>
     </AssetExtrasContext.Provider>
     </AssetNavContext.Provider>
+    </AssetCatNamesContext.Provider>
   )
 }
 

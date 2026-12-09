@@ -556,7 +556,15 @@ func (h *Hub) pushAssets(ctx context.Context, p protocol.AssetPush) (protocol.As
 			if strings.ContainsAny(it.Name, "\r\n") || len([]rune(it.Name)) > 64 {
 				return res, fmt.Errorf("素材 %s 的中文名（display.name）不能换行，最多 64 个字", it.Key)
 			}
-		} else if it.Name != "" || len(it.Batches) > 0 || it.Source != "" || it.License != "" || len(it.Variants) > 0 || it.Variant != "" || it.Parent != "" {
+			it.VariantLabel = strings.TrimSpace(it.VariantLabel)
+			if strings.ContainsAny(it.VariantLabel, "\r\n") || len([]rune(it.VariantLabel)) > 64 {
+				return res, fmt.Errorf("素材 %s 的变体短名（label）不能换行，最多 64 个字", it.Key)
+			}
+			it.VariantNote = strings.TrimSpace(it.VariantNote)
+			if strings.ContainsAny(it.VariantNote, "\r\n") || len([]rune(it.VariantNote)) > 200 {
+				return res, fmt.Errorf("素材 %s 的变体差异说明（note）不能换行，最多 200 个字", it.Key)
+			}
+		} else if it.Name != "" || len(it.Batches) > 0 || it.Source != "" || it.License != "" || len(it.Variants) > 0 || it.Variant != "" || it.VariantLabel != "" || it.VariantNote != "" || it.Parent != "" {
 			return res, fmt.Errorf("素材 %s：batches / source / license / variants / 中文名只用于按 asset.json 推送", it.Key)
 		}
 		if it.File == nil || it.File.ID == "" {

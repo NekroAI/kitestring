@@ -106,3 +106,42 @@ func TestAssetLinksHub(t *testing.T) {
 	// Agent 不能删
 	e.agent(tok, "DELETE", "/api/agent/assets/A-1", nil, nil, 405)
 }
+
+// R-701：Hub 校验并原样返回 variant_label / variant_note / siblings，以及 discuss 引用名兜底 meta.title。
+func TestAssetVariantMetaHub(t *testing.T) {
+	e := newShareEnv(t)
+	e.pushFixture()
+	glb1 := e.assetFile("drone.glb", glbMime, append(append([]byte{}, glbHead...), '1'))
+	glb2 := e.assetFile("drone_d.glb", glbMime, append(append([]byte{}, glbHead...), '2'))
+	glb3 := e.assetFile("drone_s.glb", glbMime, append(append([]byte{}, glbHead...), '3'))
+	// 校验非法 label / note
+	badLabel := protocol.AssetItem{Key: "core:v.d", Kind: protocol.AssetPart, Category: "vehicle", File: &glb1, Variant: "default", VariantLabel: "坏\n名"}
+	if _, err := e.h.pushAssets(e.ctx, protocol.AssetPush{ByID: true, Project: "p1", SessionKey: e.dev1, Items: []protocol.AssetItem{badLabel}}); err == nil || !strings.Contains(err.Error(), "变体短名") {
+		t.Fatalf("非法 variant_label 应拒收：%v", err)
+	}
+	badNote := protocol.AssetItem{Key: "core:v.d", Kind: protocol.AssetPart, Category: "vehicle", File: &glb1, Variant: "default", VariantNote: strings.Repeat("说", 201)}
+	if _, err := e.h.pushAssets(e.ctx, protocol.AssetPush{ByID: true, Project: "p1", SessionKey: e.dev1, Items: []protocol.AssetItem{badNote}}); err == nil || !strings.Contains(err.Error(), "变体差异说明") {
+		t.Fatalf("超长 variant_note 应拒收：%v", err)
+	}
+	// 正常推送：主素材 + 2 个子变体（主素材 display.name 为空但 meta.title 非空）
+	res, err := e.h.pushAssets(e.ctx, protocol.AssetPush{ByID: true, Project: "p1", SessionKey: e.dev1, Items: []protocol.AssetItem{
+		{Key: "core:v.drone", Kind: protocol.AssetPart, Category: "vehicle", File: &glb1, Variant: "default", VariantLabel: "标准款", VariantNote: "默认货舱", Meta: []byte(`{"title":"C-2 货运无人机"}`)},
+		{Key: "core:v.drone@desert", Parent: "core:v.drone", Kind: protocol.AssetPart, Category: "vehicle", File: &glb2, Variant: "desert", VariantLabel: "沙漠款", VariantNote: "沙色涂装"},
+		{Key: "core:v.drone@snow", Parent: "core:v.drone", Kind: protocol.AssetPart, Category: "vehicle", File: &glb3, Variant: "snow", VariantLabel: "雪地款", VariantNote: "防冻涂装"},
+	}})
+	if err != nil || len(res.Items) != 3 {
+		t.Fatalf("推送变体家族失败：%+v %v", res, err)
+	}
+	// GET 子变体详情返回 parent + 完整 siblings + variant_label/note
+	var detail store.AssetDetail
+	e.do(e.owner, "GET", "/api/assets/"+res.Items[1].Code, nil, &detail, 200)
+	if detail.Parent == nil || detail.Parent.VariantLabel != "标准款" || len(detail.Siblings) != 2 || detail.Siblings[1].VariantLabel != "雪地款" || detail.Latest.VariantNote != "沙色涂装" {
+		t.Fatalf("GET 子变体详情应返回完整兄弟与说明：%+v", detail)
+	}
+	// discuss 引用标题兜底 meta.title
+	var mainDetail store.AssetDetail
+	e.do(e.owner, "GET", "/api/assets/"+res.Items[0].Code, nil, &mainDetail, 200)
+	if got := assetDisplayName(mainDetail.Asset); got != "C-2 货运无人机" {
+		t.Fatalf("assetDisplayName 应兜底 meta.title，实际 %q", got)
+	}
+}

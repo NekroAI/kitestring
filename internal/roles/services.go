@@ -31,13 +31,12 @@ var Services = []Service{
 - 取用：ks secret run S-x -- <命令>，值只作为这条命令的环境变量出现；命令里写编号 S-x，ks secret list 看能用的。
 - 被拒（命令不在范围、到期、没授权写盘）或要换 Token：ks secret amend S-x --reason 理由（--add-allow、--replace 等）。
 - 不要打印、回显值，不要让用户在终端里输入或粘贴凭据。完整用法见 ks secret help 或 ks help secret detail。`},
-	{Name: "asset", Aliases: []string{"资源库", "素材", "assets"}, Title: "把素材、音效、字体、文档推进资源库给用户审核", Text: `资源库（ks asset push，MCP asset_push）：用户网页审核。
-- ks asset push asset.json [--dry-run]：id 带命名空间，写法见 ks asset help；有错整批不推（--skip-invalid）。
-- 文档目录加 --docs 命名空间。重推同一 id 记新版本；离线先排队。旧素材加 --baseline（批准后整批过）。
-- 具名变体各是一条（id@变体名）；旧条目迁新 id：ks asset supersede --map。
-- display 可选：name 中文名、animations 动作表；网页能看什么见 ks asset help，挂件 / 参照见 ks help asset compose。
-- 查询：先 summary，再 list --status / --category / --id 'core:weapon.*' / --q；单件 get <id|A-x>，别整表拉 --json。
-- 网页授权本会话后可 ks asset review 批量审（--dry-run 预检、--undo 撤销）。`},
+	{Name: "asset", Aliases: []string{"资源库", "素材", "assets"}, Title: "把素材、音效、字体、文档推进资源库给用户审核", Text: `资源库（ks asset push / MCP asset_push）：
+- ks asset push asset.json [--dry-run]：id 带命名空间（旧 manifest 已废弃），写法见 ks asset help；--skip-invalid 跳过出错项。
+- 推荐填 display.name 中文名（勿写顶层 title），在 .kitestring/assets.json 用对象格式配类别/细类中文名。
+- 制作中用 --status wip，就绪后不带 --status wip 重推即推进到 pending 待审；文档加 --docs，旧素材加 --baseline。
+- 变体统一写进主素材 variants 并配 label（短名）与 note（差异），勿散落独立 asset.json；旧条目迁新 id 用 ks asset supersede --map。
+- 动作表与 3D 挂件/参照见 ks help asset compose；查素材先 summary 再 list/get，授权后可 ks asset review。`},
 	{Name: "ask", Aliases: []string{"求助", "aide", "主助理", "team", "消息", "团队消息"}, Title: "设计取舍问主助理、给本项目的会话发消息", Text: `求助主助理：设计取舍、拿不准的判断，用 ks team tell --to aide <问题，写清选项和倾向>（MCP 工具 team_tell），问完不等，先做不受影响的部分；答复送回本会话，挂着 ks wait 时立刻唤醒。
 - 本项目没有主助理时退回给主调度；都没有时用 ks decision raise 问用户。
 - 给别的会话发消息：ks team sessions 看本项目在线的会话（「名字」（身份 · 说明）），ks team tell --to <名字|身份|会话键> <话>；收到的消息用 ks team tell --reply M-x <回复>。只发本项目；对方下一轮收到，不用一直挂 ks wait 等回复。
