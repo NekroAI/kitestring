@@ -16,7 +16,7 @@ import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '..
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions, useBusy } from './actions'
 import { CtxRing, ctxLoad } from './assign'
-import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, StopIcon, stalledCodes, stoppingOf, stuckOf, stuckSince, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, silentTool, StopIcon, stalledCodes, stoppingOf, stuckOf, stuckSince, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
 import { KillIcon, useKillSession } from './killSession'
 import { canShowKill, killDisabledReason } from '../lib/killSession'
 import { RelayResumeGuide, relayStatusLabel, relayStatusTone, type CommsRelay } from './CommsDrawer'
@@ -149,6 +149,16 @@ function Notices({ s, now }: { s: Session; now: number }) {
         {stalledLine(s, duration(stuckSince(s), now), stalledCodes(s))}
       </Notice>,
     )
+  else if (stuck === 'silent') {
+    // 运行中无活动（R-714）：最后一个事件是未结束的命令时写正在运行什么、已运行多久
+    const dur = duration(stuckSince(s), now)
+    const tool = silentTool(s)
+    rows.push(
+      <Notice key="stuck" tone="wait" icon={<Hourglass className="size-3.5" />}>
+        {tool ? t.session.stuck.silentLineTool(dur, tool) : t.session.stuck.silentLine(dur, absTime(s.stuck_at, now))}
+      </Notice>,
+    )
+  }
   if (c?.level === 'high' && stuck !== 'context') {
     const cmd = compactCommand(s)
     rows.push(

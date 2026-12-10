@@ -723,6 +723,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		return err
 	}
 	h.noteAgyApprovalEvent(next, ev) // 追踪终端 agy 主线程未结工具调用（R-644）
+	h.silentOnEvent(ctx, prev, ev)   // 运行中无活动的会话收到新事件：立即撤掉标记（R-714）
 	if prev == nil {
 		if err := setWaitOn(); err != nil {
 			return err

@@ -117,8 +117,8 @@ type Session struct {
 	AutoStarted       bool `json:"auto_started,omitempty"`
 	// StuckKind / StuckAt：会话卡住的提醒记录（R-665）：idle 长时间空闲（空闲且未待命超过项目设置的时长），context 上下文超限
 	// （上下文超过所用模型的上限）。纸鸢提醒时记下，会话恢复后清空；同一次卡住只提醒一次。
-	StuckKind string     `json:"stuck_kind,omitempty" enum:",idle,context,stalled" doc:"会话卡住的类型（R-665、R-679）：idle 主调度 / 主助理无进展（既没在运行也没待命），context 上下文超限，stalled 进行中需求的处理会话无进展；未卡住为空"`
-	StuckAt   *time.Time `json:"stuck_at,omitempty" doc:"idle / context：纸鸢最近一次提醒的时间；stalled：无进展的起点（R-665、R-679）"`
+	StuckKind string     `json:"stuck_kind,omitempty" enum:",idle,context,stalled,silent" doc:"会话卡住的类型（R-665、R-679、R-714）：idle 主调度 / 主助理无进展（既没在运行也没待命），context 上下文超限，stalled 进行中需求的处理会话无进展，silent 运行中却连续 20 分钟没有任何事件；未卡住为空"`
+	StuckAt   *time.Time `json:"stuck_at,omitempty" doc:"idle / context：纸鸢最近一次提醒的时间；stalled：无进展的起点；silent：最后一个事件的时间（R-665、R-679、R-714）"`
 	// 以下由 Hub 在返回会话列表 / 详情时按设备连接与能力动态填充（不存库，R-592）。
 	RemoteKill        bool   `json:"remote_kill,omitempty"`          // 是否支持且此刻可执行远程结束
 	RemoteKillReason  string `json:"remote_kill_reason,omitempty"`   // 不可远程结束时的原因（如「设备离线」「该会话不支持远程结束」）

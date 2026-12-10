@@ -151,12 +151,20 @@ export function IdleRow({ s, now }: { s: Session; now: number }) {
 // ---------- 无进展 / 上下文超限（R-665、R-679） ----------
 
 // 纸鸢巡查时记下 stuck_kind / stuck_at（明确记录，不在网页上猜）；会话恢复后后端清空，标记随之消失。
-// idle：主调度、主助理既没在运行也没待命；stalled：进行中需求的处理会话无进展（stuck_at 是无进展的起点）；context：上下文超限。
-export type StuckKind = '' | 'idle' | 'context' | 'stalled'
-export const stuckOf = (s: Session): StuckKind => (s.state !== 'ended' && (s.stuck_kind === 'idle' || s.stuck_kind === 'context' || s.stuck_kind === 'stalled') ? s.stuck_kind : '')
+// idle：主调度、主助理既没在运行也没待命；stalled：进行中需求的处理会话无进展（stuck_at 是无进展的起点）；context：上下文超限；
+// silent：运行中却连续 20 分钟没有任何事件（stuck_at 是最后一个事件的时间，R-714）。
+export type StuckKind = '' | 'idle' | 'context' | 'stalled' | 'silent'
+export const stuckOf = (s: Session): StuckKind =>
+  s.state !== 'ended' && (s.stuck_kind === 'idle' || s.stuck_kind === 'context' || s.stuck_kind === 'stalled' || s.stuck_kind === 'silent') ? s.stuck_kind : ''
 
-// stuckSince：无进展从什么时候算——stalled 取记下的起点，idle 取状态起点。
-export const stuckSince = (s: Session) => (stuckOf(s) === 'stalled' && s.stuck_at ? s.stuck_at : s.state_since)
+// stuckSince：无进展从什么时候算——stalled 取记下的起点，silent 取最后一个事件的时间，idle 取状态起点。
+export const stuckSince = (s: Session) => ((stuckOf(s) === 'stalled' || stuckOf(s) === 'silent') && s.stuck_at ? s.stuck_at : s.state_since)
+
+// silentTool：运行中无活动时，最后一个事件是还没结束的工具调用（主线程最近一次工具调用就是最后一个事件）则返回它的简述（R-714）。
+export function silentTool(s: Session): string {
+  if (stuckOf(s) !== 'silent' || !s.last_tool || !s.last_tool_at || !s.stuck_at) return ''
+  return Math.abs(Date.parse(s.last_tool_at) - Date.parse(s.stuck_at)) < 1000 ? s.last_tool : ''
+}
 
 // stalledCodes：会话名下进行中的需求编号（无进展提醒里写「R-x 未推进」）。
 export const stalledCodes = (s: Session) =>
@@ -171,15 +179,21 @@ export function stuckTip(s: Session, now: number): string {
   const kind = stuckOf(s)
   if (kind === 'context') return t.session.stuck.contextTip(wan(s.context_tokens ?? 0), wan(s.context_max ?? 0), at)
   if (kind === 'stalled') return t.session.stuck.stalledTip(stalledCodes(s))
+  if (kind === 'silent') {
+    const dur = duration(stuckSince(s), now)
+    const tool = silentTool(s)
+    return tool ? t.session.stuck.silentToolTip(tool, dur) : t.session.stuck.silentTip(dur)
+  }
   return t.session.stuck.idleTip(duration(s.state_since, now), at)
 }
 
-// StuckTag：泳道与会话列表上的「无进展 12 分钟」「上下文超限」标记，醒目底色；窄处只留图标。
+// StuckTag：泳道与会话列表上的「无进展 12 分钟」「无活动 23 分钟」「上下文超限」标记，醒目底色；窄处只留图标。
 export function StuckTag({ s, now }: { s: Session; now: number }) {
   const kind = stuckOf(s)
   if (!kind) return null
   const ctx = kind === 'context'
-  const label = ctx ? t.session.stuck.context : t.session.stuck.noProgressFor(duration(stuckSince(s), now))
+  const dur = duration(stuckSince(s), now)
+  const label = ctx ? t.session.stuck.context : kind === 'silent' ? t.session.stuck.silentFor(dur) : t.session.stuck.noProgressFor(dur)
   const Icon = ctx ? TriangleAlert : Hourglass
   return (
     <Tip content={stuckTip(s, now)}>

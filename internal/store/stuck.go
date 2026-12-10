@@ -9,6 +9,9 @@ import (
 const (
 	StuckIdle    = "idle"    // 长时间空闲：空闲且未待命超过项目设置的时长
 	StuckContext = "context" // 上下文超限：上下文超过所用模型的上限
+	// StuckSilent 运行中无活动（R-714）：会话显示运行中，却连续 20 分钟没有任何事件；stuck_at 记最后一个事件的时间（无活动的起点）。
+	// 只标出、不改会话状态，一有新事件就清空。
+	StuckSilent = "silent"
 )
 
 // StuckIdleDefault 是项目未设置时的长时间空闲提醒时长（R-665，主助理裁定 15 分钟）。

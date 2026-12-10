@@ -11066,14 +11066,14 @@ export interface components {
             stopped_at?: string;
             /**
              * Format: date-time
-             * @description idle / context：纸鸢最近一次提醒的时间；stalled：无进展的起点（R-665、R-679）
+             * @description idle / context：纸鸢最近一次提醒的时间；stalled：无进展的起点；silent：最后一个事件的时间（R-665、R-679、R-714）
              */
             stuck_at?: string;
             /**
-             * @description 会话卡住的类型（R-665、R-679）：idle 主调度 / 主助理无进展（既没在运行也没待命），context 上下文超限，stalled 进行中需求的处理会话无进展；未卡住为空
+             * @description 会话卡住的类型（R-665、R-679、R-714）：idle 主调度 / 主助理无进展（既没在运行也没待命），context 上下文超限，stalled 进行中需求的处理会话无进展，silent 运行中却连续 20 分钟没有任何事件；未卡住为空
              * @enum {string}
              */
-            stuck_kind?: "" | "idle" | "context" | "stalled";
+            stuck_kind?: "" | "idle" | "context" | "stalled" | "silent";
             /** Format: int64 */
             subagents: number;
             summary: string;

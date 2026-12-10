@@ -127,12 +127,15 @@ func (h *Hub) stuckSweep(ctx context.Context, now time.Time) {
 		}
 	}
 
+	// 运行中无活动（R-714）先跑：会话离开运行中时先撤掉 silent 标记，再交给无进展巡查
+	silentChanged := h.silentSweep(ctx, now, live)
 	handlers, changed := h.noProgressSweep(ctx, now, live, reqs)
+	changed = changed || silentChanged
 	seen := map[string]bool{}
 	for _, x := range live {
 		seen[x.Key] = true
-		if x.StuckKind == store.StuckStalled || x.StuckKind == store.StuckIdle {
-			continue // 无进展由 stallSweep 记与清（R-679）
+		if x.StuckKind == store.StuckStalled || x.StuckKind == store.StuckIdle || x.StuckKind == store.StuckSilent {
+			continue // 无进展由 stallSweep 记与清（R-679），运行中无活动由 silentSweep 记与清（R-714）
 		}
 		rs := reqsOf[x.Key]
 		kind, since := "", time.Time{}
@@ -162,7 +165,17 @@ func (h *Hub) stuckSweep(ctx context.Context, now time.Time) {
 			if seen[k] {
 				continue
 			}
-			if x, err := h.store.GetSession(ctx, k); err == nil && x.StuckKind != store.StuckStalled && h.stuckRecover(ctx, x) {
+			x, err := h.store.GetSession(ctx, k)
+			if err != nil || x.StuckKind == store.StuckStalled {
+				continue
+			}
+			if x.StuckKind == store.StuckSilent {
+				if h.silentRecover(ctx, x) {
+					changed = true
+				}
+				continue
+			}
+			if h.stuckRecover(ctx, x) {
 				changed = true
 			}
 		}

@@ -1,4 +1,4 @@
-import { Copy, UserPlus } from 'lucide-react'
+import { Copy, Hourglass, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, errMsg, unwrap, type Project, type Session } from '../api/client'
@@ -6,13 +6,13 @@ import { useProjects, useSessions } from '../api/queries'
 import { t } from '../i18n'
 import { stoppableByProject, type StopProjectGroup } from '../lib/stopAll'
 import { copyText, cx, relTime } from '../lib/util'
-import { Button, Card } from '../ui/base'
+import { Button, Card, Tip } from '../ui/base'
 import { useConfirm } from '../ui/overlay'
 import { presence, presenceDot } from '../ui/marks'
 import { ProjGlyph } from '../ui/refmark'
 import { useActions } from './actions'
 import { useCommand } from './command'
-import { StopIcon } from './compact'
+import { StopIcon, stuckOf, stuckTip } from './compact'
 
 // 原项目页（/projects）上「这个项目的人手」相关的部件，R-510 去掉项目页后搬到工作台：
 //   Team：常驻身份一行（主调度 / 主助理在线状态、开发在线数），工作台左栏「常驻身份」用；
@@ -43,6 +43,7 @@ export function Team({ sessions }: { sessions: Session[] }) {
           ) : (
             label('aide', aide, ap)
           )}
+          <SilentMark s={aide} />
         </span>
       )}
       <span className="flex items-center gap-1.5">
@@ -58,6 +59,7 @@ export function Team({ sessions }: { sessions: Session[] }) {
         ) : (
           t.projects.noPm
         )}
+        {pm && <SilentMark s={pm} />}
       </span>
       {online > 0 && (
         <span className="flex items-center gap-1.5">
@@ -66,6 +68,19 @@ export function Team({ sessions }: { sessions: Session[] }) {
         </span>
       )}
     </span>
+  )
+}
+
+// SilentMark：主调度 / 主助理运行中却连续 20 分钟无活动（R-714）时，在常驻身份那一行状态后标「无活动」，悬停看详情。
+function SilentMark({ s }: { s: Session }) {
+  if (stuckOf(s) !== 'silent') return null
+  return (
+    <Tip content={stuckTip(s, Date.now())}>
+      <span data-stuck="silent" className="inline-flex items-center gap-0.5 font-medium text-wait">
+        <Hourglass className="size-3 shrink-0" />
+        {t.session.stuck.silent}
+      </span>
+    </Tip>
   )
 }
 
