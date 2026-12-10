@@ -20909,6 +20909,10 @@
           "message": {
             "type": "string"
           },
+          "mode_notice": {
+            "description": "只读身份（评审、顾问）传了计划模式以外的模式时的提示：仍按计划模式开启（R-709 / D-14212）",
+            "type": "string"
+          },
           "online": {
             "description": "当 wait=true 且会话在超时前已上线时为 true",
             "type": "boolean"

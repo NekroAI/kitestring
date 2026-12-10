@@ -11905,6 +11905,8 @@ export interface components {
             device_id?: string;
             device_name?: string;
             message?: string;
+            /** @description 只读身份（评审、顾问）传了计划模式以外的模式时的提示：仍按计划模式开启（R-709 / D-14212） */
+            mode_notice?: string;
             /** @description 当 wait=true 且会话在超时前已上线时为 true */
             online?: boolean;
             /** @description 触碰单设备同时运行上限时附带的可回收托管会话清单（最多 5 条，R-687） */
