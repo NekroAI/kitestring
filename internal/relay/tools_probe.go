@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,7 +14,7 @@ import (
 
 const (
 	// CodexMinVersion 是支持 codex exec --json 与 login status 的最低版本（R-627）。
-	CodexMinVersion = "0.1.0"
+	CodexMinVersion = protocol.CodexMinVersion
 )
 
 // ToolProbeRunner 允许单测替换外部 CLI 命令执行。
@@ -21,6 +22,51 @@ type ToolProbeRunner struct {
 	LookPath func(file string) (string, error)
 	Run      func(ctx context.Context, bin string, args ...string) (stdout []byte, stderr string, err error)
 	Now      func() time.Time
+	// Logf 可选：记下读不到版本等检测失败的原因（R-731），便于事后排查。
+	Logf func(format string, args ...any)
+}
+
+// probeVersionAttempts / probeVersionTimeout：读 --version 的尝试次数与单次超时（R-731）。
+// --version 平时零点几秒返回；偶发卡住时（实测 daemon 日志里 agy --version 被 20 秒超时杀掉）再试一次，
+// 不让一次卡顿把已装好的工具报成「版本过低」。
+const (
+	probeVersionAttempts = 2
+	probeVersionTimeout  = 8 * time.Second
+)
+
+func (r *ToolProbeRunner) logf(format string, args ...any) {
+	if r != nil && r.Logf != nil {
+		r.Logf(format, args...)
+	}
+}
+
+// readVersion 运行 <bin> --version 取 x.y.z，失败或读不出版本号时重试；都失败返回最后一次的原因。
+func (r *ToolProbeRunner) readVersion(ctx context.Context, bin string) (string, error) {
+	var lastErr error
+	for i := 0; i < probeVersionAttempts; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		vctx, cancel := context.WithTimeout(ctx, probeVersionTimeout)
+		out, stderr, err := r.run(vctx, bin, "--version")
+		cancel()
+		if err == nil {
+			if v := ParseAgyVersion(string(out)); v != "" {
+				return v, nil
+			}
+			lastErr = fmt.Errorf("输出里没有版本号：%s", oneLineClip(string(out), 80))
+			continue
+		}
+		if msg := oneLineClip(stderr, 200); msg != "" {
+			lastErr = fmt.Errorf("%v：%s", err, msg)
+		} else {
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = ctx.Err()
+	}
+	return "", lastErr
 }
 
 func (r *ToolProbeRunner) lookPath(file string) (string, error) {
@@ -74,9 +120,11 @@ func probeAgy(ctx context.Context, r *ToolProbeRunner, now time.Time) (protocol.
 		return info, nil
 	}
 	info.Installed = true
-	if out, _, verr := r.run(ctx, bin, "--version"); verr == nil {
-		info.Version = ParseAgyVersion(string(out))
+	if v, verr := r.readVersion(ctx, bin); verr == nil {
+		info.Version = v
 		info.MinVersionOK = AgyVersionAtLeast(info.Version, agyHeadlessMinVersion)
+	} else {
+		r.logf("读不到 agy 版本：%v", verr)
 	}
 	if !AgyVersionAtLeast(info.Version, AgyUsageMinVersion) {
 		return info, nil
@@ -112,9 +160,11 @@ func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol
 		return info
 	}
 	info.Installed = true
-	if out, _, verr := r.run(ctx, bin, "--version"); verr == nil {
-		info.Version = ParseAgyVersion(string(out))
-		info.MinVersionOK = info.Version != "" && AgyVersionAtLeast(info.Version, CodexMinVersion)
+	if v, verr := r.readVersion(ctx, bin); verr == nil {
+		info.Version = v
+		info.MinVersionOK = AgyVersionAtLeast(info.Version, CodexMinVersion)
+	} else {
+		r.logf("读不到 codex 版本：%v", verr)
 	}
 	out, stderr, lerr := r.run(ctx, bin, "login", "status")
 	text := strings.TrimSpace(string(out))

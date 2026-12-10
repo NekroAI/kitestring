@@ -111,6 +111,7 @@ type ACPClient struct {
 	readOnly  bool
 	sessionID string
 	mode      string
+	model     string // 实际生效的模型 ID（指定了模型且切换成功时），没指定为空
 	canImage  bool
 	canResume bool
 	canLoad   bool
@@ -262,13 +263,18 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 	}
 
 	// 2. session/new 或 session/resume（退回 session/load）
+	var sessModels acpSessionModels
 	if rid := strings.TrimSpace(opts.ResumeSessionID); rid != "" {
 		resParams := map[string]any{
 			"sessionId":  rid,
 			"cwd":        cwd,
 			"mcpServers": []any{},
 		}
-		if _, rerr := c.call(initCtx, "session/resume", resParams); rerr != nil {
+		resumeRes, rerr := c.call(initCtx, "session/resume", resParams)
+		if rerr == nil {
+			sessModels = parseACPSessionModels(resumeRes)
+		}
+		if rerr != nil {
 			if c.logf != nil {
 				c.logf("agy acp session/resume 失败，尝试 session/load：%v", rerr)
 			}
@@ -293,6 +299,7 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 			return cleanup(fmt.Errorf("agy acp session/new 未返回 sessionId"))
 		}
 		c.sessionID = strings.TrimSpace(sessOut.SessionID)
+		sessModels = parseACPSessionModels(newRes)
 	}
 
 	// 3. session/set_mode（必须每次新建和 resume 后都显式下发：实测 resume 会重置为 default！）
@@ -303,13 +310,38 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 		return cleanup(fmt.Errorf("agy acp session/set_mode(%s) 失败：%w", c.mode, merr))
 	}
 
-	// 4. 可选：显式指定模型（不因不支持而失败）
+	// 4. 可选：显式指定模型（R-731）。按 session/new 返回的可选模型把简写（如 carbon）对到完整模型 ID；
+	// 新开的会话对不上或切换失败就报错并列出可选值，不再静默沿用默认模型。
+	// 接回的会话（重启恢复）只记日志，不因模型问题接不回来。
 	if m := sanitizeExactModel(opts.Model); m != "" {
-		if _, err := c.call(initCtx, "session/set_model", map[string]any{
-			"sessionId": c.sessionID,
-			"modelId":   m,
-		}); err != nil && c.logf != nil {
-			c.logf("agy acp session/set_model(%s) 未生效（将沿用默认模型）：%v", m, err)
+		resumed := strings.TrimSpace(opts.ResumeSessionID) != ""
+		id, rerr := resolveAgyModel(m, sessModels)
+		if rerr != nil {
+			if !resumed {
+				_ = c.Close()
+				return nil, rerr
+			}
+			if c.logf != nil {
+				c.logf("agy acp 接回会话时模型 %s 对不上（沿用会话原模型）：%v", m, rerr)
+			}
+		} else {
+			if _, err := c.call(initCtx, "session/set_model", map[string]any{
+				"sessionId": c.sessionID,
+				"modelId":   id,
+			}); err != nil {
+				if !resumed {
+					_ = c.Close()
+					return nil, fmt.Errorf("无法切换到模型「%s」：%v", id, err)
+				}
+				if c.logf != nil {
+					c.logf("agy acp session/set_model(%s) 未生效（沿用会话原模型）：%v", id, err)
+				}
+			} else {
+				c.model = id
+				if id != m && c.logf != nil {
+					c.logf("agy acp 模型 %s 对应到 %s", m, id)
+				}
+			}
 		}
 	}
 
@@ -318,9 +350,12 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 
 func (c *ACPClient) SessionID() string { return c.sessionID }
 func (c *ACPClient) Mode() string      { return c.mode }
-func (c *ACPClient) ReadOnly() bool    { return c.readOnly }
-func (c *ACPClient) Cwd() string       { return c.cwd }
-func (c *ACPClient) CanImage() bool    { return c.canImage }
+
+// Model 返回指定模型时实际生效的模型 ID；没指定或没切换成功时为空。
+func (c *ACPClient) Model() string  { return c.model }
+func (c *ACPClient) ReadOnly() bool { return c.readOnly }
+func (c *ACPClient) Cwd() string    { return c.cwd }
+func (c *ACPClient) CanImage() bool { return c.canImage }
 func (c *ACPClient) Done() <-chan struct{} {
 	return c.done
 }

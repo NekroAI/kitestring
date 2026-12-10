@@ -34,7 +34,7 @@ const (
 	// agyHeadlessMinVersion：headless 换班要求的最低 agy 版本。
 	// 依据 agy changelog：1.5.0 起 -p 不再有隐藏的 30 分钟上限，1.5.2 起 -p 带跳过权限时不再等交互，
 	// 1.5.15 修了后台任务未完就结束轮次；本机实测 1.5.25。更低版本退回原路径。
-	agyHeadlessMinVersion = "1.5.15"
+	agyHeadlessMinVersion = protocol.AgyMinVersion
 	// AgyUsageMinVersion：agy usage 子命令从 1.5.22 起才有。
 	AgyUsageMinVersion = "1.5.22"
 

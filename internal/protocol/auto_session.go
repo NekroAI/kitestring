@@ -33,6 +33,23 @@ const (
 	SessionModeDefault     = "default"
 )
 
+// 自动开启会话要求的最低工具版本（R-627）；Hub 在「版本过低」提示里写明所需版本（R-731）。
+const (
+	AgyMinVersion   = "1.5.15" // agy -p headless 新建会话
+	CodexMinVersion = "0.1.0"  // codex exec --json 与 login status
+)
+
+// ToolMinVersion 返回自动开启会话要求的最低版本；不需要版本判断的工具返回空。
+func ToolMinVersion(tool string) string {
+	switch tool {
+	case ToolAgy:
+		return AgyMinVersion
+	case ToolCodex:
+		return CodexMinVersion
+	}
+	return ""
+}
+
 // DeviceToolInfo 是设备后台服务上报的单个 CLI 工具安装与登录态快照（R-627）。
 // 仅包含版本号、安装状态、登录状态与安全摘要，绝不包含账号邮箱、Token 或凭据原文。
 type DeviceToolInfo struct {

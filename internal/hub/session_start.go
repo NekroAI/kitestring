@@ -176,6 +176,77 @@ func (h *Hub) fillDeviceAutoCounts(ctx context.Context, devs []store.Device) {
 	h.mu.Unlock()
 }
 
+// probeDeviceToolsWait 让设备立即重新检测已装工具，等到上报（或超时）后返回。
+func (h *Hub) probeDeviceToolsWait(ctx context.Context, deviceID string, c *deviceConn) error {
+	ch := make(chan []protocol.DeviceToolInfo, 1)
+	h.mu.Lock()
+	h.toolProbes[deviceID] = append(h.toolProbes[deviceID], ch)
+	h.mu.Unlock()
+	c.send(protocol.Envelope{
+		Type:       protocol.MsgProbeTools,
+		ProbeTools: &protocol.ProbeToolsReq{ReqID: protocol.NewID()},
+	})
+	timer := time.NewTimer(probeRPCWait)
+	defer timer.Stop()
+	select {
+	case <-ch:
+	case <-timer.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+// toolVersionUnread：设备上报工具已安装、但没读到版本号（检测时 --version 失败或超时）。
+func toolVersionUnread(dev store.Device, tool string) bool {
+	for _, t := range dev.Tools {
+		if t.Tool == tool {
+			return t.Installed && strings.TrimSpace(t.Version) == ""
+		}
+	}
+	return false
+}
+
+// reprobeIfVersionUnread 在设备上报的工具版本为空时先让设备重新检测一次再判断（R-731）：
+// 一次偶发的检测失败不该直接让开启会话报「版本过低」。重新检测失败时沿用原设备信息。
+func (h *Hub) reprobeIfVersionUnread(ctx context.Context, dev store.Device, tool string) store.Device {
+	if !toolVersionUnread(dev, tool) || !dev.Online {
+		return dev
+	}
+	h.mu.Lock()
+	c := h.conns[dev.ID]
+	h.mu.Unlock()
+	if c == nil || (!c.supportsAutoSession() && !dev.SupportsAutoSession) {
+		return dev
+	}
+	if err := h.probeDeviceToolsWait(ctx, dev.ID, c); err != nil {
+		return dev
+	}
+	if updated, err := h.store.GetDevice(ctx, dev.ID); err == nil {
+		return updated
+	}
+	return dev
+}
+
+// toolVersionNotice 写出版本不满足时的原因：读不到版本、或当前版本低于所需版本，都带上所需版本（R-731）。
+func toolVersionNotice(devName, tool, version string) string {
+	need := ""
+	if min := protocol.ToolMinVersion(tool); min != "" {
+		need = "需要 " + min + " 或更高"
+	}
+	if strings.TrimSpace(version) == "" {
+		msg := fmt.Sprintf("读不到设备「%s」上的 %s 版本", devName, toolDisplayName(tool))
+		if need != "" {
+			msg += "（" + need + "）"
+		}
+		return msg + "，可在「设置 → 设备」重新检测"
+	}
+	if need != "" {
+		return fmt.Sprintf("设备「%s」上的 %s 版本过低（当前 %s，%s）", devName, toolDisplayName(tool), version, need)
+	}
+	return fmt.Sprintf("设备「%s」上的 %s 版本过低（当前 %s）", devName, toolDisplayName(tool), version)
+}
+
 // checkDeviceToolReady 检查指定设备对指定工具是否可自动开启，不可用时返回面向用户与代理的清晰原因。
 func (h *Hub) checkDeviceToolReady(dev store.Device, tool string, requireQuota bool, model string) (bool, string) {
 	tool = strings.ToLower(strings.TrimSpace(tool))
@@ -213,7 +284,7 @@ func (h *Hub) checkDeviceToolReady(dev store.Device, tool string, requireQuota b
 			return false, fmt.Sprintf("设备「%s」未安装 %s", dev.Name, toolDisplayName(tool))
 		}
 		if !found.MinVersionOK {
-			return false, fmt.Sprintf("设备「%s」上的 %s 版本过低（%s）", dev.Name, toolDisplayName(tool), found.Version)
+			return false, toolVersionNotice(dev.Name, tool, found.Version)
 		}
 		authState, _ := protocol.EffectiveToolAuthState(*found, dev.ToolConfig)
 		if authState != protocol.AuthLoggedIn {
@@ -482,6 +553,7 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		return StartSessionResp{}, huma.Error400BadRequest(err.Error())
 	}
 
+	dev = h.reprobeIfVersionUnread(ctx, dev, tool)
 	if ok, reason := h.checkDeviceToolReady(dev, tool, !in.ByUser, in.Model); !ok {
 		return StartSessionResp{}, huma.Error400BadRequest(reason)
 	}
@@ -1055,21 +1127,8 @@ func (h *Hub) registerAutoSessionWeb(api huma.API) {
 		if !c.supportsAutoSession() && !d.SupportsAutoSession {
 			return nil, huma.Error400BadRequest("设备版本较旧，不支持自动检测工具")
 		}
-		ch := make(chan []protocol.DeviceToolInfo, 1)
-		h.mu.Lock()
-		h.toolProbes[d.ID] = append(h.toolProbes[d.ID], ch)
-		h.mu.Unlock()
-		c.send(protocol.Envelope{
-			Type:       protocol.MsgProbeTools,
-			ProbeTools: &protocol.ProbeToolsReq{ReqID: protocol.NewID()},
-		})
-		timer := time.NewTimer(probeRPCWait)
-		defer timer.Stop()
-		select {
-		case <-ch:
-		case <-timer.C:
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if err := h.probeDeviceToolsWait(ctx, d.ID, c); err != nil {
+			return nil, err
 		}
 		updated, err := h.store.GetDevice(ctx, d.ID)
 		if err != nil {

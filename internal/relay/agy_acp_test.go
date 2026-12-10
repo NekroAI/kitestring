@@ -93,11 +93,37 @@ func TestHelperACPServer(t *testing.T) {
 					})
 				case "session/new":
 					logLine("session/new")
+					result := map[string]any{"sessionId": sid}
+					if os.Getenv("KS_TEST_ACP_MODELS") == "1" {
+						// 与 agy 1.5.28 实测返回的结构一致（R-731）
+						result["models"] = map[string]any{
+							"currentModelId": "gemini-4-neon-high",
+							"availableModels": []map[string]any{
+								{"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+								{"modelId": "gemini-4-neon-low", "name": "Gemini 4 Neon (Low)"},
+								{"modelId": "gemini-4-carbon-medium", "name": "Gemini 4 Carbon (Medium)"},
+								{"modelId": "gemini-4-carbon-high", "name": "Gemini 4 Carbon (High)"},
+								{"modelId": "gemini-4-carbon-low", "name": "Gemini 4 Carbon (Low)"},
+								{"modelId": "gemini-pro-orchestrator", "name": "Orchestrator (Carbon)"},
+							},
+						}
+					}
 					send(map[string]any{
 						"jsonrpc": "2.0",
 						"id":      msg.ID,
-						"result":  map[string]any{"sessionId": sid},
+						"result":  result,
 					})
+				case "session/set_model":
+					var p struct {
+						ModelID string `json:"modelId"`
+					}
+					_ = json.Unmarshal(msg.Params, &p)
+					logLine("set_model=" + p.ModelID)
+					if strings.HasPrefix(p.ModelID, "gemini-") {
+						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+					} else {
+						send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "Unknown model ID: " + p.ModelID}})
+					}
 				case "session/resume":
 					mode = "default" // 模拟真实 agy acp 行为：resume 后重置为 default
 					logLine("session/resume")

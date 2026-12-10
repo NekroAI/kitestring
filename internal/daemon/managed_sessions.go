@@ -24,28 +24,32 @@ const (
 )
 
 type managedProc struct {
-	mu          sync.Mutex
-	sessionKey  string
-	tool        string
-	convID      string
-	cwd         string
-	worktree    string
-	role        string
-	model       string
-	mode        string
-	readOnly    bool
-	acp         *relay.ACPClient
-	inTurn      bool
-	turnDone    chan struct{}
+	mu         sync.Mutex
+	sessionKey string
+	tool       string
+	convID     string
+	cwd        string
+	worktree   string
+	role       string
+	model      string
+	mode       string
+	readOnly   bool
+	acp        *relay.ACPClient
+	inTurn     bool
+	turnDone   chan struct{}
 	// prompts：还没返回的 session/prompt 个数。一轮进行中网页再发消息时，agy 把新消息并进这一轮，
 	// 先发的那个 prompt 随即返回、会话仍在跑；最后一个返回才算这一轮结束（R-678）
 	prompts int
-	wasParked   bool
-	tailCancel  context.CancelFunc
-	codexPID    int
-	codexStart  string
-	codexLog    string
-	codexOffset int64
+	// denied：只读会话本轮被拒的命令或工具（R-731）。agy 遇到拒绝会直接结束本轮，
+	// 本轮结束时有拒绝就自动续发一条提示让它改用只读方式继续；autoContinues 是连续自动续发的次数，用户或主调度再发消息时清零
+	denied        []string
+	autoContinues int
+	wasParked     bool
+	tailCancel    context.CancelFunc
+	codexPID      int
+	codexStart    string
+	codexLog      string
+	codexOffset   int64
 }
 
 type pendingPerm struct {
@@ -154,10 +158,15 @@ func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSession
 
 	sid := acp.SessionID()
 	key := protocol.SessionKey(protocol.ToolAgy, sid)
+	model := q.Model
+	if m := acp.Model(); m != "" {
+		model = m // 简写已对到完整模型 ID（R-731），记录和上报都用实际生效的
+	}
 	mp.mu.Lock()
 	mp.sessionKey = key
 	mp.convID = sid
 	mp.acp = acp
+	mp.model = model
 	mp.mu.Unlock()
 
 	d.mu.Lock()
@@ -179,7 +188,7 @@ func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSession
 		Cwd:          actualCwd,
 		WorktreePath: wtPath,
 		Role:         q.Role,
-		Model:        q.Model,
+		Model:        model,
 		Mode:         mode,
 		ReadOnly:     q.ReadOnly,
 		State:        "starting",
@@ -196,7 +205,7 @@ func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSession
 		Name:      "SessionStart",
 		SessionID: sid,
 		Cwd:       actualCwd,
-		Model:     q.Model,
+		Model:     model,
 		PermMode:  mode,
 		Source:    "managed_acp",
 		Git:       d.git.get(actualCwd),
@@ -236,8 +245,30 @@ func (d *Daemon) isShuttingDown() bool {
 	return d.shuttingDown
 }
 
+// readOnlyAutoContinueMax：只读会话因拒绝而中断时，连续自动续发的上限（R-731），防止反复被拒来回打转。
+const readOnlyAutoContinueMax = 3
+
+// readOnlyContinuePrompt 是只读会话本轮因命令被拒而中断后自动续发的提示（R-731）。
+func readOnlyContinuePrompt(denied []string) string {
+	what := "刚才的操作"
+	if len(denied) > 0 {
+		what = "刚才的命令「" + strings.Join(denied, "」「") + "」"
+	}
+	return "纸鸢：" + what + "在只读会话里被拒绝，本轮因此中断。不要重试，也不要换个写法绕过；" +
+		"改用 agy 自带的读文件和搜索工具，或只用 | 相连的只读命令（grep、rg、cat、head、tail、ls、wc、find、git log / show / diff / status / blame、ks），" +
+		"继续完成上面的任务。确实需要写文件或执行的部分，在结论里写明，不要尝试执行。"
+}
+
 // runManagedAgyTurn 在一个托管 agy acp 会话上执行一轮 session/prompt，并维护持久化状态。
+// 这是用户、主调度或接回时发起的一轮：清零只读会话的自动续发计数（R-731）。
 func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []relay.ACPImage, isInit bool) {
+	mp.mu.Lock()
+	mp.autoContinues = 0
+	mp.mu.Unlock()
+	d.runManagedAgyTurnInner(mp, prompt, images, isInit)
+}
+
+func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images []relay.ACPImage, isInit bool) {
 	if d.isShuttingDown() {
 		return
 	}
@@ -255,6 +286,9 @@ func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []rela
 		mp.turnDone = make(chan struct{})
 	}
 	done := mp.turnDone
+	if mp.prompts == 0 {
+		mp.denied = nil // 新的一轮从头记拒绝
+	}
 	mp.prompts++
 	mp.inTurn = true
 	mp.mu.Unlock()
@@ -297,6 +331,17 @@ func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []rela
 		return
 	}
 
+	if res.StopReason != "cancelled" && !d.isSessionParked(key) {
+		if next, ok := mp.takeReadOnlyContinue(); ok {
+			// 只读会话本轮因拒绝而中断（R-731）：不记空闲、不补结束，直接续发一轮让它改用只读方式继续
+			d.log.Info("只读会话本轮因拒绝中断，自动续发提示", "session", key)
+			if isInit {
+				d.q.managedUpdateState(key, "running", true, false)
+			}
+			go d.runManagedAgyTurnInner(mp, next, nil, false)
+			return
+		}
+	}
 	nextState := "idle"
 	if d.isSessionParked(key) {
 		nextState = "parked"
@@ -363,6 +408,7 @@ func (d *Daemon) onACPPermission(mp *managedProc, ev relay.ACPPermEvent) {
 	// 只读会话（评审 / 顾问）硬兜底：即使 plan 模式外泄了写/执行请求，daemon 也直接拒绝，绝不放行。
 	if readOnly && isMutatingTool(ev.ToolName, ev.ToolKind) {
 		d.log.Info("只读会话拦截写/执行工具请求并自动拒绝", "session", key, "tool", ev.ToolName, "kind", ev.ToolKind, "cmd", permCmdBrief(ev))
+		mp.noteDenied(ev)
 		denyID := pickPermOption(ev.Options, false)
 		_ = acp.ReplyPermission(ev.RPCID, denyID, false)
 		return
@@ -804,6 +850,7 @@ func (d *Daemon) shutdownManagedSessions() {
 // - agy acp：重拉进程 + session/resume（退回 session/load）+ 必须重发 session/set_mode 恢复原模式；
 //   - 重启前正在干活（interrupted_by_restart / running）：记录时间线并自动发送「请检查现场继续」（带 3 分钟防循环保护）；
 //   - 重启前待命 / 空闲（parked / idle）：静默接回，不发任何提示词；
+//
 // - Codex：核对 pid + proc_start，从上次 log_offset 续读 NDJSON 输出直至结束。
 func (d *Daemon) recoverManagedSessions(ctx context.Context) {
 	recs := d.q.managedListActive()
@@ -1100,4 +1147,38 @@ func (d *Daemon) tailCodexLoop(ctx context.Context, mp *managedProc) {
 			}
 		}
 	}
+}
+
+// noteDenied 记下只读会话本轮被拒的命令或工具（R-731），本轮结束时据此自动续发。
+func (mp *managedProc) noteDenied(ev relay.ACPPermEvent) {
+	what := permCmdBrief(ev)
+	if what == "" {
+		what = strings.TrimSpace(ev.ToolName)
+	}
+	mp.mu.Lock()
+	defer mp.mu.Unlock()
+	if len(mp.denied) < 3 && what != "" {
+		mp.denied = append(mp.denied, what)
+	} else if what == "" && len(mp.denied) == 0 {
+		mp.denied = append(mp.denied, "")
+	}
+}
+
+// takeReadOnlyContinue 在只读会话本轮有拒绝、且连续自动续发未到上限时，返回要续发的提示并计数（R-731）。
+func (mp *managedProc) takeReadOnlyContinue() (string, bool) {
+	mp.mu.Lock()
+	defer mp.mu.Unlock()
+	if !mp.readOnly || len(mp.denied) == 0 || mp.autoContinues >= readOnlyAutoContinueMax {
+		mp.denied = nil
+		return "", false
+	}
+	var named []string
+	for _, w := range mp.denied {
+		if w != "" {
+			named = append(named, w)
+		}
+	}
+	mp.denied = nil
+	mp.autoContinues++
+	return readOnlyContinuePrompt(named), true
 }
