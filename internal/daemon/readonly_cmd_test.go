@@ -95,7 +95,188 @@ func TestIsPlainKsCommand(t *testing.T) {
 	}
 }
 
-func TestReadOnlyAllowsKsCommand(t *testing.T) {
+// R-715 / D-14372：只读会话放行一组只读命令，可用管道相连；拼接、替换、重定向和写或执行选项一律拒绝。
+func TestIsReadOnlyPipeline(t *testing.T) {
+	allow := []string{
+		"grep -n foo internal/daemon/managed_sessions.go",
+		`grep -rn "readOnly && isMutatingTool" internal`,
+		`grep -n "a | b > c" x.go`,
+		`grep -rn 'func (d \*Daemon) on.*(' internal/daemon`,
+		`grep -E "^(foo|bar)" x`,
+		"grep -n '^func' x.go",
+		`grep -n "it's" x`,
+		"grep -n foo *.go",
+		"grep -rn 只读 internal | head -20",
+		"rg -n 'isPlainKsCommand' internal",
+		"rg -n --type go foo",
+		"rg -g '*.go' foo",
+		"cat internal/daemon/readonly_cmd.go",
+		"cat /etc/hosts",
+		"head -50 a.go",
+		"tail -n 100 ~/.kitestring/logs/daemon.log",
+		"ls -la",
+		"ls",
+		"wc -l internal/daemon/*.go",
+		"find . -name '*.go' -type f",
+		"find internal -name x.go | wc -l",
+		"git log --oneline -20",
+		"git -C /Users/miose/Projects/kitestring log --oneline -5",
+		"git -C ../x --no-pager log -p -1",
+		"git --no-pager diff main...HEAD -- internal/daemon",
+		"git diff --stat",
+		"git diff --text a b",
+		"git diff --no-ext-diff",
+		"git show HEAD:internal/daemon/readonly_cmd.go",
+		"git status --short",
+		"git blame -L 10,20 internal/daemon/readonly_cmd.go",
+		"grep -rn a@b.c x",
+		"git log --format='%h %s' -5",
+		"git log --oneline | head -5",
+		"ks req get R-715 | grep acceptance",
+		"git diff | grep -n '^+' | wc -l",
+		"ls|wc -l",
+		"  grep  x  y  ",
+		`grep "" x`,
+		"grep a#b x",
+	}
+	deny := []string{
+		`grep -n "func (d \*Daemon)" x.go`, // 双引号里的 \ 会被 shell 解释，宁可误拒，改用单引号
+		`grep -E "^(foo|bar)$" x`,          // 双引号里的 $ 会展开
+		// Windows cmd 不认单引号：单引号里的 | & < > " 会让 cmd 看到的命令和这里解析的不一样
+		"grep -E '^(foo|bar)$' x",
+		"grep 'a | del /q x' y",
+		"grep 'a && b' x",
+		"grep 'a > b' x",
+		`grep '"' "| rm x"`,
+		// PowerShell：a,-b 拆成两个参数、@x 展开变量
+		"find . -name x,-delete",
+		"find . -name x,'-delete'",
+		`git log --oneline,"--output=f"`,
+		"git log @args",
+		"",
+		"   ",
+		"|",
+		"grep x |",
+		"| grep x",
+		"grep x || rm f",
+		"grep x | | wc",
+		"grep x > f",
+		"grep x >> f",
+		"grep x 2> f",
+		"grep x &> f",
+		"grep x < f",
+		"cat <(rm f)",
+		"cat $(rm f)",
+		`cat "$(rm f)"`,
+		"cat `rm f`",
+		`cat "` + "`rm f`" + `"`,
+		"cat $HOME/x",
+		"cat ${HOME}",
+		`cat "$HOME"`,
+		`grep "a\" | sh \"" x`,
+		`grep a\ b x`,
+		"find . -delete",
+		"find . -exec rm {} \\;",
+		"find . -exec rm {} +",
+		"find . -execdir rm {} +",
+		"find . -ok rm {} +",
+		"find . -okdir rm {} +",
+		"find . -fprint out",
+		"find . -fprintf out %p",
+		"find . -fls out",
+		`find . "-delete"`,
+		"find . '-exec' rm '{}' +",
+		"find . --delete",
+		"find . -name *.go",
+		"find internal -name x.go | xargsless",
+		"git diff --output=f",
+		"git diff --output f",
+		"git diff --out=f",
+		"git log -p --output=/tmp/x",
+		"git diff --ext-diff",
+		"git diff --ext",
+		"git log --textconv -p",
+		"git -c core.pager=sh log",
+		"git -c diff.external=sh diff",
+		"git --git-dir=/x log",
+		"git --exec-path=/x log",
+		"git -p log",
+		"git -C",
+		"git -C --no-pager log",
+		"git",
+		"git push",
+		"git commit -m x",
+		"git checkout .",
+		"git reset --hard",
+		"git config core.pager sh",
+		`git "log"`,
+		"git diff *",
+		"git log -- *",
+		"rg --pre sh x",
+		"rg --pre=sh x",
+		"rg --pre-glob '*' --pre sh x",
+		"rg -z x",
+		"rg -nz x",
+		"rg --search-zip x",
+		"rg --hostname-bin=sh x",
+		"rg x *",
+		"ls; rm f",
+		"ls;rm f",
+		"ls && rm f",
+		"ls & rm f",
+		"tail -f x & rm f",
+		"tail -f x &",
+		`grep "a" | sh`,
+		"grep a | bash",
+		"grep a | xargs rm",
+		"grep a | tee f",
+		"grep a | sed -i s/a/b/ f",
+		"cat x | python3",
+		"ls\nrm f",
+		"ls\rrm f",
+		"ls\x00rm",
+		"grep 'x",
+		`grep "x`,
+		`grep "x' y`,
+		"grep x # | sh",
+		"# grep x",
+		"grep {a,b} x",
+		"grep (x) y",
+		"grep ^func x",
+		"\"grep\" x",
+		"'cat' x",
+		"g*p x",
+		"FOO=1 grep x",
+		"env grep x",
+		"sudo cat /etc/shadow",
+		"sh -c 'grep x'",
+		"bash -c ls",
+		"rm -rf /",
+		"echo hi",
+		"/bin/cat x",
+		"./grep x",
+		"grep x | sh",
+		"find . -delete",
+		"find . –delete",
+		"grep ‘x | sh’",
+		"cat 'a’ | sh ‘b'",
+		"grep x　y",
+		"ks x | sh",
+		"ks $(rm)",
+	}
+	for _, c := range allow {
+		if !isReadOnlyPipeline(c) {
+			t.Errorf("应放行：%q", c)
+		}
+	}
+	for _, c := range deny {
+		if isReadOnlyPipeline(c) {
+			t.Errorf("应拒绝：%q", c)
+		}
+	}
+}
+
+func TestReadOnlyAllowsCommand(t *testing.T) {
 	raw := func(m map[string]any) string { b, _ := json.Marshal(m); return string(b) }
 	for _, tc := range []struct {
 		name string
@@ -105,6 +286,11 @@ func TestReadOnlyAllowsKsCommand(t *testing.T) {
 		{"agy_run_command", relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": "ks role reviewer", "BypassSandbox": true})}, true},
 		{"kind_execute_only", relay.ACPPermEvent{ToolKind: "execute", RawInput: raw(map[string]any{"command": "ks req get R-1"})}, true},
 		{"name_only", relay.ACPPermEvent{ToolName: "run_command", RawInput: raw(map[string]any{"cmd": "ks wait"})}, true},
+		{"ks_with_comment", relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": "ks req get R-1 # 看一下"})}, true},
+		{"grep_pipe", relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": `grep -n "foo|bar" a.go | head -5`})}, true},
+		{"git_C_log", relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": "git -C /repo log --oneline -3"})}, true},
+		{"grep_redirect", relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": "grep x a > b"})}, false},
+		{"grep_via_write_tool", relay.ACPPermEvent{ToolName: "write_file", ToolKind: "edit", RawInput: raw(map[string]any{"command": "grep x a"})}, false},
 		{"chained", relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": "ks role reviewer && rm -rf /"})}, false},
 		{"other_command", relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": "rm -rf /"})}, false},
 		{"conflicting_fields", relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": "ks role reviewer", "command": "rm -rf /"})}, false},
@@ -115,7 +301,7 @@ func TestReadOnlyAllowsKsCommand(t *testing.T) {
 		{"write_file_with_ks_text", relay.ACPPermEvent{ToolName: "write_file", ToolKind: "edit", RawInput: raw(map[string]any{"command": "ks role reviewer", "Path": "/tmp/x"})}, false},
 		{"delete_kind", relay.ACPPermEvent{ToolName: "delete_file", ToolKind: "delete", RawInput: raw(map[string]any{"command": "ks role reviewer"})}, false},
 	} {
-		if got := readOnlyAllowsKsCommand(tc.ev); got != tc.want {
+		if got := readOnlyAllowsCommand(tc.ev); got != tc.want {
 			t.Errorf("%s：got %v want %v", tc.name, got, tc.want)
 		}
 	}
@@ -138,8 +324,8 @@ func TestPickAllowOnceOption(t *testing.T) {
 	}
 }
 
-// 端到端：只读评审会话里，ks role 收到「仅本次允许」；带拼接的 ks 命令和其他命令照旧被拒。
-func TestManagedAgy_ReadOnlyAllowsOnlyPlainKs(t *testing.T) {
+// 端到端：只读评审会话里，ks role 和只读命令（R-715）收到「仅本次允许」；带拼接、重定向的和其他命令照旧被拒。
+func TestManagedAgy_ReadOnlyAllowsKsAndReadCommands(t *testing.T) {
 	for _, tc := range []struct {
 		name, cmd, want string
 	}{
@@ -148,6 +334,9 @@ func TestManagedAgy_ReadOnlyAllowsOnlyPlainKs(t *testing.T) {
 		{"ks_chained", "ks role reviewer && rm -rf /", "perm_reply=selected:deny"},
 		{"ks_subst", "ks $(rm -rf /)", "perm_reply=selected:deny"},
 		{"other", "go test ./...", "perm_reply=selected:deny"},
+		{"grep_pipe", "grep -n 'readOnly' internal/daemon/managed_sessions.go | head -5", "perm_reply=selected:allow"},
+		{"grep_redirect", "grep -n x a.go > out.txt", "perm_reply=selected:deny"},
+		{"find_delete", "find . -delete", "perm_reply=selected:deny"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home, ws := t.TempDir(), t.TempDir()

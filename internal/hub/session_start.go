@@ -392,8 +392,11 @@ func buildAutoStartPrompt(role, projectName, handoffCode, task string, readOnly 
 	}
 	if readOnly {
 		// ks 命令在只读会话里照常放行（R-709 / D-14212），写明免得模型以为连 ks role 都不能跑；
-		// 带拼接、重定向的会被拒，所以提醒单独运行
-		parts = append(parts, "当前为只读模式，仅阅读代码与审查，不要修改仓库文件。ks 命令（如 ks role、ks req）可以照常运行，每条单独运行，不要用 ;、|、&&、重定向等和别的命令连在一起。")
+		// R-715 / D-14372 再放行一组只读命令，可用管道相连；读代码优先用 agy 自带工具，少走执行命令。
+		// 带拼接、重定向的会被拒，所以写明不要这样连
+		parts = append(parts, "当前为只读模式，仅阅读代码与审查，不要修改仓库文件。读代码优先用 agy 自带的读文件和搜索工具。"+
+			"ks 命令（如 ks role、ks req）可以照常运行；也可以运行 grep、rg、cat、head、tail、ls、wc、find 和 git log、show、diff、status、blame 这些只读命令，"+
+			"命令之间只能用 | 相连，不要用 ;、&&、重定向、$( ) 等和别的命令连在一起，find 不要带 -exec、-delete；搜索内容里有 | 时用双引号括起来。")
 	}
 	if t := strings.TrimSpace(task); t != "" {
 		parts = append(parts, "初始任务：\n"+t)

@@ -87,6 +87,10 @@ func TestR709_AgyStartPromptModeAndNotice(t *testing.T) {
 			if tc.wantReadOnly && !strings.Contains(req.Prompt, "ks 命令（如 ks role、ks req）可以照常运行") {
 				t.Fatalf("只读会话首轮应写明 ks 命令可以照常运行：%q", req.Prompt)
 			}
+			// R-715：读代码优先用 agy 自带工具
+			if tc.wantReadOnly && !strings.Contains(req.Prompt, "读代码优先用 agy 自带的读文件和搜索工具") {
+				t.Fatalf("只读会话首轮应提示优先用 agy 自带的读文件和搜索工具：%q", req.Prompt)
+			}
 			if out.ModeNotice != tc.wantNotice {
 				t.Fatalf("mode_notice=%q，期望 %q", out.ModeNotice, tc.wantNotice)
 			}
