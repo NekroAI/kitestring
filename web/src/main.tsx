@@ -18,6 +18,7 @@ import { onShareHost } from './lib/sharehost'
 import { ConfirmProvider } from './ui/overlay'
 import { TipProvider } from './ui/base'
 import { UpdateBanner } from './ui/UpdateBanner'
+import { Crash } from './ui/crash'
 import { installGestureLog, installWheelGuard } from './ui/gesture'
 import App from './App'
 import './index.css'
@@ -128,7 +129,10 @@ function renderOwner() {
           <ConfirmProvider>
             <KillSessionProvider>
               <OutboxProvider>
-                <App />
+                {/* 最后一道兜底（R-712）：页面框架本身出错时也显示可恢复的提示，不整页白屏 */}
+                <Crash whole>
+                  <App />
+                </Crash>
               </OutboxProvider>
               {/* 撤销期的顶部浮动条：受影响的元素不在屏幕上时才出现（R-201） */}
               <UndoDock />

@@ -71,6 +71,7 @@ function Notices({ s, now }: { s: Session; now: number }) {
   const c = s.state !== 'ended' ? ctxLoad(s) : null
   const decisions = useDecisions()
   const openAsk = useOpenAsk()
+  const endAndNew = useEndAndNewSession() // hook 都放在早 return 之前（R-712）：会话结束 / 恢复时 hook 数量不变
   const permDec = ds === 'waiting_approval' ? findPendingToolPerm(decisions.data ?? [], s.key) : undefined
   const rows: ReactNode[] = []
   if (s.state === 'ended') return null
@@ -120,7 +121,6 @@ function Notices({ s, now }: { s: Session; now: number }) {
         {t.session.otherTerminalShort}
       </Notice>,
     )
-  const endAndNew = useEndAndNewSession()
   // 无进展 / 上下文超限（R-665、R-679）：纸鸢已提醒；上下文超限时代替下面的「建议压缩」细条，只说一遍
   if (stuck === 'context')
     rows.push(

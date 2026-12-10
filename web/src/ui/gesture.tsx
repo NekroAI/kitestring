@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform, type AnimationPlaybackControls, type MotionValue, type Transition } from 'motion/react'
 import { cx } from '../lib/util'
+import { Crash } from './crash'
 import { clamp, G, rebase, rub } from '../lib/gesture'
 import { springCurve, StripCore, type StripOpts } from '../lib/strip'
 
@@ -524,7 +525,10 @@ export function Pager({ k, dir, prev, next, onNav, render }: { k: string; dir: n
             inert={s.off !== 0}
             aria-hidden={s.off !== 0 || undefined}
           >
-            <Leaving value={s.off !== 0}>{render(s.key)}</Leaving>
+            <Leaving value={s.off !== 0}>
+              {/* 逐页兜底（R-712）：预先画好的上一件 / 下一件出错，不连累正在看的这一件 */}
+              <Crash>{render(s.key)}</Crash>
+            </Leaving>
           </div>
         ))}
       </div>

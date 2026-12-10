@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import { DropdownMenu } from 'radix-ui'
 import { RefIndexProvider } from '../ui/refmark'
+import { Crash } from '../ui/crash'
 import { Check, Contrast, FolderGit2, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Sun, WifiOff } from 'lucide-react'
 import { useAuthStatus, useCommsPending, useLiveUpdates } from '../api/queries'
 import { useScopesPending } from '../api/workspaces'
@@ -434,6 +435,7 @@ export function Shell() {
 
 function ShellBody() {
   const sc = useScope()
+  const { pathname } = useLocation()
   const now = useNow()
   const connected = useLiveUpdates(true)
   const version = useAuthStatus().data?.version ?? ''
@@ -517,7 +519,8 @@ function ShellBody() {
             需求池盘面随屏幕一直放宽到 3600px（R-133，2K / 4K / 21:9 用满），其余页面保持 1360px 的阅读宽度 */}
         <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'pc:pt-6' : 'pc:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
           {!home && <AwayBar now={now} />}
-          {sc.missing && sc.section !== null ? <ScopeMissing /> : <Outlet />}
+          {/* 页面主体出错时只换掉主体，侧栏、底栏和抽屉照常；换页面自动重来（R-712） */}
+          <Crash resetKey={pathname}>{sc.missing && sc.section !== null ? <ScopeMissing /> : <Outlet />}</Crash>
         </div>
       </main>
       <TabBar counts={counts} commsSearch={commsSearch} />

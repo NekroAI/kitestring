@@ -119,7 +119,7 @@
   },
   "buttons": [
     "spaces.create", "settings.about.check", "spaces.rename", "spaces.remove", "spaces.editProjects", "scope.pin", "scope.unpin", "scope.backAll", "scope.jump", "scope.viewAll",
-    "common.save", "common.cancel", "common.close", "common.confirm", "common.delete", "common.edit", "common.create",
+    "crash.reload", "common.save", "common.cancel", "common.close", "common.confirm", "common.delete", "common.edit", "common.create",
     "proto.open", "proto.newTab", "proto.download", "proto.close",
     "common.undo", "common.retry", "common.copy", "common.more", "common.showAll", "common.collapse",
     "verdict.undo", "verdict.undoAll", "verdict.startPlan", "verdict.revokeGrant", "verdict.withdrawRelease", "verdict.backByAdvice",

@@ -9,6 +9,7 @@
     "typecheck": "tsc -b",
     "build": "tsc -b && vite build && node scripts/brotli.mjs && touch dist/.keep",
     "test": "node --test src/lib/*.test.ts",
+    "test:ui": "vitest run .test.tsx",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -33,13 +34,16 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
+    "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/three": "0.170.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "jsdom": "^31.0.1",
     "openapi-typescript": "^7.13.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
-    "vite": "^8.3.4"
+    "vite": "^8.3.4",
+    "vitest": "^5.1.2"
   }
 }

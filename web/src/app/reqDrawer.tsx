@@ -268,12 +268,14 @@ type ReqTab = 'brief' | 'evidence' | 'activity' | 'commits'
 
 // PageHead：手机详情页的需求头部（R-510）——文楷标题、一行元信息（项目、谁创建、什么时候）、附带的标记，告警条右端是「指派」。
 // 状态、优先级在顶栏的芯片里，项目、放行、邀请评审、分享、删除在顶栏的 ⋯ 里。
-function PageHead({ r, hideMovePending }: { r: Requirement; hideMovePending?: boolean }) {
+export function PageHead({ r, hideMovePending }: { r: Requirement; hideMovePending?: boolean }) {
   const { updateReq } = useActions()
   const now = useNow()
   const own = useOwnership()(r)
   const save = (patch: Partial<ReqFields>) => void updateReq(r.code, toFields(r, patch))
-  const movePending = !hideMovePending && usePending(r.code)?.act === 'move'
+  // 先无条件订阅再判断（R-712）：写成 `!hide && usePending()` 时，草稿放行后 hide 由真变假，hook 数量变多，React 报 #310 整页白屏
+  const pendingAct = usePending(r.code)?.act
+  const movePending = !hideMovePending && pendingAct === 'move'
   const assignable = r.status !== 'done' && r.status !== 'shelved' && r.status !== 'review'
   const assign = assignable ? <AssignButton code={r.code} projectId={r.project_id} inline /> : null
   return (
@@ -368,7 +370,7 @@ export function DrawerSkeleton({ peek }: { peek?: boolean }) {
 // Brief：需求本身——标题、状态、可折叠的说明（描述、验收标准、关联会话、来源）。
 // compact：验收时手机上不显示两行摘要，把第一屏留给证据（说明仍可展开）。
 // focus：在这条需求上作答决策时（R-241），两行摘要换成验收要点——作答时要对照的是这条需求要做到什么。
-function Brief({ r, compact, focus, hideMovePending }: { r: Requirement; compact?: boolean; focus?: boolean; hideMovePending?: boolean }) {
+export function Brief({ r, compact, focus, hideMovePending }: { r: Requirement; compact?: boolean; focus?: boolean; hideMovePending?: boolean }) {
   const projects = useProjects()
   const { updateReq } = useActions()
   // 每次打开需求都先收起说明，只显示两行摘要（R-76）；不再记住上次展开过。描述 / 验收标准有没保存的草稿时展开（R-202）
@@ -377,7 +379,9 @@ function Brief({ r, compact, focus, hideMovePending }: { r: Requirement; compact
   useEffect(() => setOpen(editing()), [r.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const save = (patch: Partial<ReqFields>) => void updateReq(r.code, toFields(r, patch))
   const chip = 'inline-flex max-w-[220px] items-center gap-1.5 rounded-md bg-sunken px-2.5 py-1 text-sm text-fg-2 transition hover:text-fg active:scale-[0.97]'
-  const movePending = !hideMovePending && usePending(r.code)?.act === 'move'
+  // 先无条件订阅再判断（R-712）：写成 `!hide && usePending()` 时，草稿放行后 hide 由真变假，hook 数量变多，React 报 #310 整页白屏
+  const pendingAct = usePending(r.code)?.act
+  const movePending = !hideMovePending && pendingAct === 'move'
 
   return (
     <header className="shrink-0 border-b border-line px-4 pt-1 pb-3 sm:px-5">

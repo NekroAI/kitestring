@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Crash, CrashClose } from './crash'
 import { Dialog as RDialog, DropdownMenu } from 'radix-ui'
 import { AnimatePresence, motion, useMotionValue, useTransform, type AnimationPlaybackControls, type MotionValue } from 'motion/react'
 import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react'
@@ -423,6 +424,14 @@ function MobilePage({ open, onClose, title, extend, extra, children }: { open: b
 // 底部的输入框贴在键盘上方，收起后复原。
 // 里面放 Pager 时，左右拖 / 妙控板双指横滑切换上一件 / 下一件（R-73）。
 export function Panel({ open, onClose, title, subtitle, children, actions, wide, bare, aside, onAsideClose }: { open: boolean; onClose: () => void; title: ReactNode; subtitle?: ReactNode; children: ReactNode; actions?: ReactNode; wide?: boolean | 'approval'; bare?: boolean; aside?: ReactNode; onAsideClose?: () => void }) {
+  // 抽屉内容出错时只换掉内容，显示可恢复的提示，抽屉和底下的工作台照常（R-712）；切到下一件（标题变了）自动重来
+  const content = (
+    <CrashClose value={onClose}>
+      <Crash resetKey={typeof title === 'string' ? title : undefined} onClose={onClose}>
+        {children}
+      </Crash>
+    </CrashClose>
+  )
   const desktop = useDesktop()
   const vp = useViewportWidth()
   const kind = panelKindOf(wide)
@@ -486,7 +495,7 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
     </AnimatePresence>
   )
   const body = bare ? (
-    <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+    <div className="flex min-h-0 flex-1 flex-col">{content}</div>
   ) : null
   if (desktop) {
     return (
@@ -558,7 +567,7 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
                           </Button>
                         </RDialog.Close>
                       </div>
-                      <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+                      <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4">{content}</div>
                     </>
                   )}
                 </div>
@@ -593,7 +602,7 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
               </div>
               {actions}
             </div>
-            <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-[max(1.5rem,var(--safe-b))]">{children}</div>
+            <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-[max(1.5rem,var(--safe-b))]">{content}</div>
           </>
         )}
       </MobilePage>

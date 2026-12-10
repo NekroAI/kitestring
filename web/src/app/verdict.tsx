@@ -256,7 +256,8 @@ const anchors = { has: (key: string) => [...(anchorEls.get(key) ?? [])].some((el
 // useUndoAnchor：把撤销条 / 遮罩登记为这件事的锚点；元素进出视口（含列内滚动、抽屉翻走）时更新。
 // 正在退场的元素（抽屉翻页时滑走的上一件）不算：它马上就不在了，撤回应当立刻挪到浮动条。
 export function useUndoAnchor(k: string | undefined) {
-  const present = useIsPresent() && !useContext(Leaving)
+  const leaving = useContext(Leaving) // 先取再判断，不在 && 后面条件调用 hook（R-712）
+  const present = useIsPresent() && !leaving
   const key = present ? k : undefined
   const [el, setEl] = useState<HTMLElement | null>(null)
   useEffect(() => {

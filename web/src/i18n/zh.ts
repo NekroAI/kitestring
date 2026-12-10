@@ -1814,6 +1814,13 @@ export const zh = {
     coldTip: (n: string) => `下次回复约要重算 ${n} token`,
     manual: '按你设置的时长估算',
   },
+  // 错误边界（R-712，ui/crash.tsx）：一块界面渲染出错时的提示，只换掉出错的那一块
+  crash: {
+    title: '这部分内容无法显示',
+    wholeTitle: '页面无法显示',
+    hint: '显示时出现错误，数据未受影响。可重试，仍无法显示时刷新页面。',
+    reload: '刷新页面',
+  },
   common: {
     minuteUnit: '分钟',
     save: '保存',
