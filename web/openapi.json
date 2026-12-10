@@ -1427,6 +1427,10 @@
             "description": "只告知（R-227）：对方不必动手，不唤醒挂着的 ks wait，等它下次因别的事被唤醒或用户发消息时一并带上；默认 false（要对方动手的话：提问、求裁定、指派、回复，立刻唤醒）。部署 / 重启、进展通报这类用 true",
             "type": "boolean"
           },
+          "lead": {
+            "description": "ks team tell 没写 to / to_session / reply_to 时，命令行把第一个位置参数放在这里（text 只含其余参数）（R-732）：它是本项目没结束的会话键或会话名时当作 to；不是就把它放回 text 开头，按普通正文处理。MCP 不用填",
+            "type": "string"
+          },
           "project": {
             "description": "发给其他项目的会话（R-379）：项目名或项目 ID；只有主调度、主助理能填，to / to_session 按对方项目的身份或会话键寻址。回复时不填",
             "type": "string"
