@@ -16,7 +16,7 @@ import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '..
 import { DecGlyph, Linkify, RefChip } from '../ui/refmark'
 import { useActions, useBusy } from './actions'
 import { CtxRing, ctxLoad } from './assign'
-import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, silentTool, StopIcon, stalledCodes, stoppingOf, stuckOf, stuckSince, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
+import { canHandoff, canStop, compactCommand, HandoffCard, HandoffIcon, isMemberRole, keepOnlineActive, offlineOf, silentTail, silentTool, StopIcon, stalledCodes, stoppingOf, stuckOf, stuckSince, useEndAndNewSession, useRequestHandoff, useStopSession, type Handoff } from './compact'
 import { KillIcon, useKillSession } from './killSession'
 import { canShowKill, killDisabledReason } from '../lib/killSession'
 import { RelayResumeGuide, relayStatusLabel, relayStatusTone, type CommsRelay } from './CommsDrawer'
@@ -155,7 +155,7 @@ function Notices({ s, now }: { s: Session; now: number }) {
     const tool = silentTool(s)
     rows.push(
       <Notice key="stuck" tone="wait" icon={<Hourglass className="size-3.5" />}>
-        {tool ? t.session.stuck.silentLineTool(dur, tool) : t.session.stuck.silentLine(dur, absTime(s.stuck_at, now))}
+        {(tool ? t.session.stuck.silentLineTool(dur, tool) : t.session.stuck.silentLine(dur, absTime(s.stuck_at, now))) + silentTail(s)}
       </Notice>,
     )
   }

@@ -267,3 +267,34 @@ func TestSilentOnlyRunning(t *testing.T) {
 		t.Fatalf("待命的会话不应标「无活动」：%q", x.StuckKind)
 	}
 }
+
+// D-14348：轻接入和无身份会话只在网页上标出，不发团队消息、不进「待处理」。
+func TestSilentLiteAndNoRoleMarkOnly(t *testing.T) {
+	for _, role := range []string{roles.Lite, ""} {
+		t.Run("role="+role, func(t *testing.T) {
+			s := newSilentEnv(t)
+			s.parked("pm", roles.PM)
+			key := s.running("solo", role, s.t0)
+			s.e.h.StuckSweep(s.ctx, s.t0.Add(silentAfter+time.Minute))
+			if x := s.sess(key); x.StuckKind != store.StuckSilent {
+				t.Fatalf("应标出：%q", x.StuckKind)
+			}
+			if n := len(s.silentTells("")); n != 0 {
+				t.Fatalf("不应发团队消息，实际 %d", n)
+			}
+			if _, err := s.e.st.GetActiveAlertByKey(s.ctx, silentAlertKey(key)); err == nil {
+				t.Fatal("不应进「待处理」")
+			}
+		})
+	}
+	// 没有主调度、主助理时也一样不进「待处理」
+	s := newSilentEnv(t)
+	key := s.running("solo", "", s.t0)
+	s.e.h.StuckSweep(s.ctx, s.t0.Add(silentAfter+time.Minute))
+	if _, err := s.e.st.GetActiveAlertByKey(s.ctx, silentAlertKey(key)); err == nil {
+		t.Fatal("无身份会话不应进「待处理」")
+	}
+	if x := s.sess(key); x.StuckKind != store.StuckSilent {
+		t.Fatalf("应标出：%q", x.StuckKind)
+	}
+}

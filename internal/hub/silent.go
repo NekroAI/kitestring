@@ -13,7 +13,7 @@ import (
 // 运行中无活动（R-714 / D-14254）：会话状态全靠事件推导，漏掉一轮结束的 Stop 时会长期显示运行中。
 // 纸鸢巡查显示运行中的会话（有项目、不是桌面应用的后台任务），连续 20 分钟没有任何事件（后台服务定时上报的后台命令全集不算）即：
 //   - 在会话上记 stuck_kind = silent、stuck_at = 最后一个事件的时间，网页标「无活动」；只标出，不改会话状态；
-//   - 告知（只告知，不唤醒）项目的在线主调度；没有在线主调度时告知主助理；都不在时进用户「待处理」并推送。被标的会话自己不算；
+//   - 担任身份的会话（轻接入、无身份的只标出，D-14348）告知（只告知，不唤醒）项目的在线主调度；没有在线主调度时告知主助理；都不在时进用户「待处理」并推送。被标的会话自己不算；
 //   - 最后一个事件是还没结束的工具调用（只有 PreToolUse）时，提醒里写正在运行什么、已运行多久，便于分辨长命令和异常；
 //   - 同一次只提醒一次；一有新事件就清掉标记、告警和还没送达的提醒，之后再出现算新的一次。
 // 阈值固定 20 分钟，不设设置项（用户改定：长命令期间也没有事件，10 分钟分不清）。
@@ -142,8 +142,20 @@ func (h *Hub) silentTarget(ctx context.Context, x store.Session) (key, role stri
 	return "", ""
 }
 
+// silentNotified：只有担任身份的会话（主调度、主助理、开发、评审、顾问）才发提醒；轻接入和无身份会话只标出（D-14348）。
+func silentNotified(x store.Session) bool {
+	switch x.Role {
+	case roles.PM, roles.Aide, roles.Dev, roles.Reviewer, roles.Advisor:
+		return true
+	}
+	return false
+}
+
 // silentNotify 发这一次运行中无活动的提醒：告知主调度，主调度不在时告知主助理，都不在时进用户「待处理」并推送。
 func (h *Hub) silentNotify(ctx context.Context, x store.Session, since time.Time, last *protocol.Event, pname string, now time.Time) {
+	if !silentNotified(x) {
+		return
+	}
 	quiet := now.Sub(since)
 	tool, toolAt, hasTool := runningTool(last)
 	ran := now.Sub(toolAt)

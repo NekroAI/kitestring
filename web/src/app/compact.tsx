@@ -160,6 +160,10 @@ export const stuckOf = (s: Session): StuckKind =>
 // stuckSince：无进展从什么时候算——stalled 取记下的起点，silent 取最后一个事件的时间，idle 取状态起点。
 export const stuckSince = (s: Session) => ((stuckOf(s) === 'stalled' || stuckOf(s) === 'silent') && s.stuck_at ? s.stuck_at : s.state_since)
 
+// silentTail：担任身份的会话（主调度、主助理、开发、评审、顾问）纸鸢已发提醒；轻接入、无身份的只标出（D-14348，与后端 silentNotified 一致）。
+export const silentTail = (s: Session) =>
+  ['pm', 'aide', 'dev', 'reviewer', 'advisor'].includes(s.role ?? '') ? t.session.stuck.silentTold : t.session.stuck.silentUntold
+
 // silentTool：运行中无活动时，最后一个事件是还没结束的工具调用（主线程最近一次工具调用就是最后一个事件）则返回它的简述（R-714）。
 export function silentTool(s: Session): string {
   if (stuckOf(s) !== 'silent' || !s.last_tool || !s.last_tool_at || !s.stuck_at) return ''
@@ -182,7 +186,7 @@ export function stuckTip(s: Session, now: number): string {
   if (kind === 'silent') {
     const dur = duration(stuckSince(s), now)
     const tool = silentTool(s)
-    return tool ? t.session.stuck.silentToolTip(tool, dur) : t.session.stuck.silentTip(dur)
+    return (tool ? t.session.stuck.silentToolTip(tool, dur) : t.session.stuck.silentTip(dur)) + silentTail(s)
   }
   return t.session.stuck.idleTip(duration(s.state_since, now), at)
 }

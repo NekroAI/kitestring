@@ -2554,10 +2554,13 @@ export const zh = {
       // 运行中无活动（silent，R-714）：显示运行中，却连续 20 分钟没有任何事件；只标出，不改状态
       silent: '无活动',
       silentFor: (dur: string) => `无活动 ${dur}`,
-      silentTip: (dur: string) => `运行中，已 ${dur}无活动，没有正在运行的命令，推测本轮已结束，但纸鸢未收到结束记录。纸鸢已提醒主调度（不在时提醒主助理，都不在时列入「待处理」），有新活动后标记消失`,
-      silentToolTip: (tool: string, ran: string) => `正在运行「${tool}」，已运行 ${ran}，期间无其他活动，可能是命令运行时间较长，也可能命令异常未结束。纸鸢已提醒主调度（不在时提醒主助理，都不在时列入「待处理」），有新活动后标记消失`,
-      silentLine: (dur: string, at: string) => `无活动 ${dur}：最后一次活动在 ${at}，没有正在运行的命令，推测本轮已结束，但纸鸢未收到结束记录。纸鸢已提醒主调度，不在时提醒主助理，都不在时列入「待处理」。有新活动后标记消失`,
-      silentLineTool: (dur: string, tool: string) => `无活动 ${dur}：正在运行「${tool}」，期间无其他活动，可能是命令运行时间较长，也可能命令异常未结束。纸鸢已提醒主调度，不在时提醒主助理，都不在时列入「待处理」。有新活动后标记消失`,
+      silentTip: (dur: string) => `运行中，已 ${dur}无活动，没有正在运行的命令，推测本轮已结束，但纸鸢未收到结束记录`,
+      silentToolTip: (tool: string, ran: string) => `正在运行「${tool}」，已运行 ${ran}，期间无其他活动，可能是命令运行时间较长，也可能命令异常未结束`,
+      silentLine: (dur: string, at: string) => `无活动 ${dur}：最后一次活动在 ${at}，没有正在运行的命令，推测本轮已结束，但纸鸢未收到结束记录`,
+      silentLineTool: (dur: string, tool: string) => `无活动 ${dur}：正在运行「${tool}」，期间无其他活动，可能是命令运行时间较长，也可能命令异常未结束`,
+      // 担任身份的会话才发提醒（D-14348）；轻接入、无身份的只标出
+      silentTold: '。纸鸢已提醒主调度（不在时提醒主助理，都不在时列入「待处理」），有新活动后标记消失',
+      silentUntold: '。有新活动后标记消失',
     },
     toolsStaleTip: (v: string) => `会话的纸鸢工具是旧版本（${v}），无法使用新功能。重启会话，或在终端输入 /mcp 重新连接 kitestring 后生效。`,
     sessionId: '会话 ID',
