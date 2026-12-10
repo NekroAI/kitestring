@@ -36,6 +36,8 @@ func TestHelperDaemonACP(t *testing.T) {
 	var supStop chan struct{}
 	askEdit := os.Getenv("KS_TEST_DAEMON_ACP_ASK_EDIT") == "1"
 	askAlways := os.Getenv("KS_TEST_DAEMON_ACP_ASK_ALWAYS") == "1"
+	// askCmd：本轮先发一条 run_command 授权请求，命令行取这个值（R-709：只读会话放行 ks 命令）
+	askCmd := os.Getenv("KS_TEST_DAEMON_ACP_ASK_CMD")
 	// waitFile：本轮回复一段正文后，等这个文件出现才以 end_turn 返回（R-710：控制 prompt 返回时机）
 	waitFile := os.Getenv("KS_TEST_DAEMON_ACP_WAIT_FILE")
 	// exitOnPrompt：收到 prompt 后进程直接退出（R-710：进程退出走 SessionEnd，不补发 Stop）
@@ -166,6 +168,26 @@ func TestHelperDaemonACP(t *testing.T) {
 								}
 								time.Sleep(20 * time.Millisecond)
 							}
+							send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
+							return
+						}
+						if askCmd != "" {
+							send(map[string]any{
+								"jsonrpc": "2.0",
+								"id":      8,
+								"method":  "session/request_permission",
+								"params": map[string]any{
+									"sessionId": sid,
+									"toolCall": map[string]any{
+										"toolCallId": "c-cmd",
+										"name":       "run_command",
+										"kind":       "execute",
+										"args":       map[string]any{"CommandLine": askCmd, "Cwd": "/tmp", "BypassSandbox": true},
+									},
+									"options": permOptions,
+								},
+							})
+							<-permReplyCh
 							send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
 							return
 						}

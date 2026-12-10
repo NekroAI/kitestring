@@ -69,6 +69,7 @@ type StartSessionResp struct {
 	Online          bool                 `json:"online,omitempty" doc:"当 wait=true 且会话在超时前已上线时为 true"`
 	DecisionCode    string               `json:"decision_code,omitempty" doc:"超出并发上限时生成的限时审批编号 D-x"`
 	Message         string               `json:"message,omitempty"`
+	ModeNotice      string               `json:"mode_notice,omitempty" doc:"只读身份（评审、顾问）传了计划模式以外的模式时的提示：仍按计划模式开启（R-709 / D-14212）"`
 	Reclaimable     []ReclaimableSession `json:"reclaimable,omitempty" doc:"触碰单设备同时运行上限时附带的可回收托管会话清单（最多 5 条，R-687）"`
 }
 
@@ -390,7 +391,9 @@ func buildAutoStartPrompt(role, projectName, handoffCode, task string, readOnly 
 		}
 	}
 	if readOnly {
-		parts = append(parts, "当前为只读模式，仅阅读代码与审查，不要修改仓库文件。")
+		// ks 命令在只读会话里照常放行（R-709 / D-14212），写明免得模型以为连 ks role 都不能跑；
+		// 带拼接、重定向的会被拒，所以提醒单独运行
+		parts = append(parts, "当前为只读模式，仅阅读代码与审查，不要修改仓库文件。ks 命令（如 ks role、ks req）可以照常运行，每条单独运行，不要用 ;、|、&&、重定向等和别的命令连在一起。")
 	}
 	if t := strings.TrimSpace(task); t != "" {
 		parts = append(parts, "初始任务：\n"+t)
@@ -402,6 +405,36 @@ func buildAutoStartPrompt(role, projectName, handoffCode, task string, readOnly 
 		return "已通过纸鸢开启新会话，请等待进一步指示。"
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// permModeName 是会话执行模式在界面上的叫法（与 web/src/i18n/zh.ts 的 permMode 一致）。
+func permModeName(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "auto":
+		return "自动处理，越界时确认"
+	case "default":
+		return "默认确认"
+	case "plan":
+		return "计划模式"
+	case "accept_edits", "accept-edits", "acceptedits":
+		return "自动接受编辑"
+	case "bypasspermissions", "dontask":
+		return "免审批"
+	}
+	return strings.TrimSpace(mode)
+}
+
+// readOnlyModeNotice 在只读身份（评审、顾问）收到计划模式以外的模式时给出提示（R-709 / D-14212 第 2 点）：
+// 仍按计划模式开启，不再悄悄忽略传入的模式。没传模式或本来就是计划模式时返回空串。
+func readOnlyModeNotice(role, mode string) string {
+	if role != roles.Reviewer && role != roles.Advisor {
+		return ""
+	}
+	m := strings.TrimSpace(mode)
+	if m == "" || strings.EqualFold(m, protocol.SessionModePlan) {
+		return ""
+	}
+	return fmt.Sprintf("%s不改文件，已按计划模式开启，未采用「%s」。", roles.Name(role), permModeName(m))
 }
 
 // startSession 执行跨设备自动开启会话的完整校验、并发控制与下发流程（R-627）。
@@ -490,8 +523,13 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		if hint := formatReclaimableAgentHint(reclaimable, proj.ID); hint != "" {
 			msg += "\n" + hint
 		}
+		modeNotice := readOnlyModeNotice(role, in.Mode)
+		if modeNotice != "" {
+			msg += "\n" + modeNotice
+		}
 		return StartSessionResp{
 			Status:       "pending_approval",
+			ModeNotice:   modeNotice,
 			Tool:         tool,
 			DeviceID:     dev.ID,
 			DeviceName:   dev.Name,
@@ -574,6 +612,12 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		h.broker.publish("sessions", "devices")
 	}
 
+	msg := fmt.Sprintf("已在设备「%s」开启 %s 会话 %s。", dev.Name, toolDisplayName(tool), res.SessionKey)
+	modeNotice := readOnlyModeNotice(role, in.Mode)
+	if modeNotice != "" {
+		msg += "\n" + modeNotice
+	}
+
 	online := false
 	if in.Wait && res.SessionKey != "" {
 		waitDur := defaultStartOnlineWait
@@ -595,7 +639,8 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		ActualCwd:       res.ActualCwd,
 		WorktreeCreated: res.WorktreeCreated,
 		Online:          online,
-		Message:         fmt.Sprintf("已在设备「%s」开启 %s 会话 %s。", dev.Name, toolDisplayName(tool), res.SessionKey),
+		Message:         msg,
+		ModeNotice:      modeNotice,
 	}, nil
 }
 

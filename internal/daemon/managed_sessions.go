@@ -347,6 +347,18 @@ func (d *Daemon) onACPPermission(mp *managedProc, ev relay.ACPPermEvent) {
 		return
 	}
 
+	// 只读会话放行单纯的 ks 命令（R-709 / D-14212 第 1 点）：评审、顾问要靠 ks role 拿身份、ks req 交意见；
+	// 解析严格，带拼接、替换、重定向的一律落到下面的兜底拒绝。只给「仅本次允许」，绝不「总是允许」。
+	if readOnly && readOnlyAllowsKsCommand(ev) {
+		if allowID := pickAllowOnceOption(ev.Options); allowID != "" {
+			d.log.Info("只读会话放行 ks 命令", "session", key, "tool", ev.ToolName, "cmd", permCmdBrief(ev))
+			if err := acp.ReplyPermission(ev.RPCID, allowID, false); err != nil {
+				d.log.Warn("只读会话放行 ks 命令失败", "session", key, "err", err)
+			}
+			return
+		}
+	}
+
 	// 只读会话（评审 / 顾问）硬兜底：即使 plan 模式外泄了写/执行请求，daemon 也直接拒绝，绝不放行。
 	if readOnly && isMutatingTool(ev.ToolName, ev.ToolKind) {
 		d.log.Info("只读会话拦截写/执行工具请求并自动拒绝", "session", key, "tool", ev.ToolName, "kind", ev.ToolKind)
