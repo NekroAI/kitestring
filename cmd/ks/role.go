@@ -520,15 +520,21 @@ func runTeam(args []string) error {
 	if tell {
 		// ks team tell [--body <文字> | <文字>] [--to aide|pm|reviewer] [--reply M-x] [--req R-x] [--project 项目]：按身份给本项目的团队成员发消息，
 		// 或回复收到的团队消息；主调度 / 主助理加 --project 发给其他项目的会话（R-379）；只送给 Agent、不进用户收件箱（R-135 / R-191）
-		text, _, err := resolveBodyText(fs, *bodyFlag, fs.Args()[1:])
+		posArgs := fs.Args()[1:]
+		lead := ""
+		if len(posArgs) >= 2 && *to == "" && *toSession == "" && *reply == "" && *project == "" && !flagVisited(fs, "body") {
+			// R-732：没写 --to / --to-session / --reply 时，第一个参数可能是收件人（会话键或会话名）；是否认由 hub 查本项目的在线会话决定，不是就原样当正文
+			lead, posArgs = posArgs[0], posArgs[1:]
+		}
+		text, _, err := resolveBodyText(fs, *bodyFlag, posArgs)
 		if err != nil {
 			return err
 		}
 		if text == "" {
-			return fmt.Errorf("用法：ks team tell [--body <要说的话>] [<要说的话>] [--to aide|pm|reviewer|advisor|会话名|会话键] [--req R-x]\n      ks team tell --project <项目名> --to <身份或会话键> [--body <要说的话>] [<要说的话>]（只有主调度、主助理能跨项目发）\n      ks team tell --reply M-x [--body <回复>] [<回复>]\n消息只做通知：编号加一句话（%d 字以内），细节先写进 ks req comment", writing.MessageMax)
+			return fmt.Errorf("用法：ks team tell [--body <要说的话>] [<要说的话>] [--to aide|pm|reviewer|advisor|会话名|会话键] [--req R-x]\n      ks team tell <会话名|会话键> <要说的话>（没写 --to 时，第一个参数是本项目在线会话的名字或会话键就当作收件人）\n      ks team tell --project <项目名> --to <身份或会话键> [--body <要说的话>] [<要说的话>]（只有主调度、主助理能跨项目发）\n      ks team tell --reply M-x [--body <回复>] [<回复>]\n消息只做通知：编号加一句话（%d 字以内），细节先写进 ks req comment", writing.MessageMax)
 		}
 		body := map[string]any{"session_key": key, "text": text}
-		for k, v := range map[string]string{"requirement": *req, "to": *to, "to_session": *toSession, "reply_to": *reply, "project": *project, "agent_id": agent} {
+		for k, v := range map[string]string{"lead": lead, "requirement": *req, "to": *to, "to_session": *toSession, "reply_to": *reply, "project": *project, "agent_id": agent} {
 			if v != "" {
 				body[k] = v
 			}

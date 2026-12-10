@@ -376,6 +376,7 @@ func (h *Hub) registerAgentTell(api huma.API) {
 				SessionClaimed bool   `json:"session_claimed,omitempty" doc:"session_key 是调用方用 --session 自报的（自动识别不到当前会话时，R-248）：hub 校验它是没结束、属于某个项目的会话，并在返回里注明按它认定发送方"`
 				AgentID        string `json:"agent_id,omitempty" doc:"发消息的子任务的 agent_id；会话主线程发时为空，ks 命令和 MCP 自动带上"`
 				Project        string `json:"project,omitempty" doc:"发给其他项目的会话（R-379）：项目名或项目 ID；只有主调度、主助理能填，to / to_session 按对方项目的身份或会话键寻址。回复时不填"`
+				Lead           string `json:"lead,omitempty" doc:"ks team tell 没写 to / to_session / reply_to 时，命令行把第一个位置参数放在这里（text 只含其余参数）（R-732）：它是本项目没结束的会话键或会话名时当作 to；不是就把它放回 text 开头，按普通正文处理。MCP 不用填"`
 			}
 		}) (*tellOut, error) {
 			me, err := h.store.GetSession(ctx, in.Body.SessionKey)
@@ -384,6 +385,19 @@ func (h *Hub) registerAgentTell(api huma.API) {
 			}
 			if in.Body.SessionClaimed && (me.State == store.StateEnded || me.State == store.StateLost || me.DoneAt != nil || me.ProjectID == "") {
 				return nil, huma.Error409Conflict("--session " + me.Key + " 不是一个没结束、属于某个项目的会话，不能据此认定发送方，消息没有送出")
+			}
+			leadUsed := ""
+			if lead := strings.TrimSpace(in.Body.Lead); lead != "" {
+				// R-732：命令行第一个参数可能是收件人（会话键 / 会话名），只在 hub 查得到本项目没结束的会话时认；否则原样放回正文
+				if strings.TrimSpace(in.Body.To) == "" && strings.TrimSpace(in.Body.ToSession) == "" && strings.TrimSpace(in.Body.ReplyTo) == "" && strings.TrimSpace(in.Body.Project) == "" && me.ProjectID != "" &&
+					strings.TrimSpace(in.Body.Text) != "" {
+					if looksLikeSessionKey(lead) && h.liveIn(ctx, lead, me.ProjectID) || !looksLikeSessionKey(lead) && len(h.byName(ctx, me.ProjectID, lead, "")) > 0 {
+						in.Body.To, leadUsed = lead, lead
+					}
+				}
+				if leadUsed == "" {
+					in.Body.Text = lead + " " + in.Body.Text
+				}
 			}
 			text := strings.TrimSpace(in.Body.Text)
 			if text == "" {
@@ -624,6 +638,9 @@ func (h *Hub) registerAgentTell(api huma.API) {
 			out.Body.Message += "之后用 ks team sent " + d.Code + "（MCP team_sent）查送达。"
 			if in.Body.SessionClaimed {
 				out.Body.Message += "（自动识别不到当前会话，已按 --session " + me.Key + " 认定发送方）"
+			}
+			if leadUsed != "" {
+				out.Body.Message += "第一个参数「" + leadUsed + "」已认作收件人；要把它写进正文，请改用 --body 写正文。"
 			}
 			if hint := writing.MessageHint(in.Body.Text); hint != "" {
 				out.Body.Message += "\n" + hint // 消息只做通知（R-249）：照常送出，提示把细节挪到需求留言
