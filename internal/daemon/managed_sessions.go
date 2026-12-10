@@ -260,6 +260,7 @@ func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []rela
 	mp.mu.Unlock()
 
 	d.q.managedUpdateState(key, "running", false, false)
+	stopBase, _ := d.agyStopState(key) // 本轮开始时已上送的 Stop 计数，返回时据此判断要不要补发（R-710）
 
 	res, err := acp.Prompt(context.Background(), prompt, images)
 
@@ -291,6 +292,8 @@ func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []rela
 			return
 		}
 		d.q.managedUpdateState(key, "idle", isInit, false)
+		// 出错但进程仍在：本轮已结束，hub 没收到 Stop 就补一条，免得一直显示运行中（R-710）
+		d.fillManagedAgyStop(mp, stopBase, "")
 		return
 	}
 
@@ -311,7 +314,11 @@ func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []rela
 			Reply:     res.ReplyText,
 			LastReply: res.ReplyText,
 		})
+		return
 	}
+	// 其他结束方式（end_turn、max_tokens、refusal 等）：agy 通常自己发 Stop hook；
+	// 没发的（如工具被拒后模型直接结束本轮）由 daemon 补发（R-710）
+	d.fillManagedAgyStop(mp, stopBase, res.ReplyText)
 }
 
 func isMutatingTool(toolName, toolKind string) bool {

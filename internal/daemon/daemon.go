@@ -125,6 +125,10 @@ type Daemon struct {
 	shutdownGrace  time.Duration                                                         // 测试注入：关闭等待宽限期（默认 15s，R-639）
 	cancelFlush    time.Duration                                                         // 测试注入：取消刷盘等待（默认 2s，R-639）
 	procAliveFn    func(pid int, procStart string) bool                                  // 测试注入：进程存活检查（R-639）
+	agyStopSeq         map[string]uint64 // 会话键 → 已上送 hub 的 agy 顶层 Stop/Interrupt 计数（托管会话补发 Stop 去重，R-710）
+	agyStopInflight    map[string]int    // 会话键 → 进门还没处理完的 agy Stop hook 数（R-710）
+	managedStopGrace   time.Duration     // 测试注入：prompt 返回后等 hook Stop 的宽限期（默认 1s，R-710）
+	managedStopMaxWait time.Duration     // 测试注入：有在途 Stop hook 时最多等多久（默认 10s，R-710）
 }
 
 type toolUse struct {
@@ -595,6 +599,13 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ev, ok := d.buildEvent(req)
+	stopPushed := false // agy 顶层 Stop/Interrupt 已上送 hub（被拦下继续的不算）
+	if ok && isAgyTopStopEvent(ev) {
+		// 托管 agy 会话在 prompt 返回时据此判断本轮 hub 是否已收到 Stop，没收到才补发（R-710）
+		stopKey := protocol.SessionKey(ev.Tool, ev.SessionID)
+		d.agyStopBegin(stopKey)
+		defer func() { d.agyStopEnd(stopKey, stopPushed) }()
+	}
 	rawEvent := req.Event
 	if rawEvent == "" {
 		rawEvent = firstNonEmptyString(req.Payload, "hook_event_name", "hookEventName")
@@ -699,6 +710,8 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 	ev.Tools = d.toolsForEvent(protocol.SessionKey(ev.Tool, ev.SessionID))
 	if err := d.q.pushEvent(ev); err != nil {
 		d.log.Warn("事件入队失败", "err", err)
+	} else if isAgyTopStopEvent(ev) {
+		stopPushed = true
 	}
 	resp := protocol.HookResponse{Context: d.injection(ev)}
 	if p := d.rolePrompt(ev); p != "" {

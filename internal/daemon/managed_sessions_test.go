@@ -36,6 +36,12 @@ func TestHelperDaemonACP(t *testing.T) {
 	var supStop chan struct{}
 	askEdit := os.Getenv("KS_TEST_DAEMON_ACP_ASK_EDIT") == "1"
 	askAlways := os.Getenv("KS_TEST_DAEMON_ACP_ASK_ALWAYS") == "1"
+	// waitFile：本轮回复一段正文后，等这个文件出现才以 end_turn 返回（R-710：控制 prompt 返回时机）
+	waitFile := os.Getenv("KS_TEST_DAEMON_ACP_WAIT_FILE")
+	// exitOnPrompt：收到 prompt 后进程直接退出（R-710：进程退出走 SessionEnd，不补发 Stop）
+	exitOnPrompt := os.Getenv("KS_TEST_DAEMON_ACP_EXIT_ON_PROMPT") == "1"
+	// errOnPrompt：prompt 以 JSON-RPC 错误返回，进程仍在（R-710）
+	errOnPrompt := os.Getenv("KS_TEST_DAEMON_ACP_ERR_ON_PROMPT") == "1"
 	permOptions := []map[string]any{
 		{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
 		{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
@@ -141,7 +147,28 @@ func TestHelperDaemonACP(t *testing.T) {
 						}
 					}
 					appendLog("prompt:" + strings.ReplaceAll(txt, "\n", " "))
+					if exitOnPrompt {
+						os.Exit(0)
+					}
 					go func(reqID json.RawMessage) {
+						if errOnPrompt {
+							send(map[string]any{"jsonrpc": "2.0", "id": reqID, "error": map[string]any{"code": -32603, "message": "model overloaded"}})
+							return
+						}
+						if waitFile != "" {
+							send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+								"sessionId": sid,
+								"update":    map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "本轮完成"}},
+							}})
+							for {
+								if _, err := os.Stat(waitFile); err == nil {
+									break
+								}
+								time.Sleep(20 * time.Millisecond)
+							}
+							send(map[string]any{"jsonrpc": "2.0", "id": reqID, "result": map[string]any{"stopReason": "end_turn"}})
+							return
+						}
 						if askEdit {
 							send(map[string]any{
 								"jsonrpc": "2.0",
