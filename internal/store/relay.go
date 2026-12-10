@@ -375,7 +375,7 @@ func (s *Store) UpdateRelaySpawn(ctx context.Context, ref, spawnMode, toConvID, 
 //   - 身份（含 lite 与无身份）
 //   - 会话名与说明（原会话释出名称并标记 retired_at，防重名）
 //   - 锁定在线剩余时长（keep_online_until 过户给新会话并清除旧会话）
-//   - 关联需求（复制活跃关联至新会话）
+//   - 关联需求（复制活跃关联至新会话）与需求订阅 / 退订（复制未完成需求的，不覆盖新会话已有设置）
 //   - 换班间隙发给旧会话的待送达消息与待答决策（MoveUndelivered + CloseDupBroadcasts）
 func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConvID, toTitle, toTool string, now time.Time) (RelayTransferResult, error) {
 	var res RelayTransferResult
@@ -588,6 +588,16 @@ func (s *Store) CompleteRelayHandoff(ctx context.Context, ref, toSession, toConv
 			if _, err := t.ExecContext(ctx, `UPDATE requirements SET no_owner_notified_at = '', no_owner_overdue_at = '' WHERE id = ? AND (no_owner_notified_at <> '' OR no_owner_overdue_at <> '')`, rid); err != nil {
 				return err
 			}
+		}
+
+		// 4b. 复制旧会话对未完成需求的显式订阅与退订（R-736）：mode、off 原样带过去；
+		// 接班会话已有同一需求的设置时保留它自己的，不覆盖。已完成 / 已搁置的需求不再有变动可收，不复制。
+		if _, err := t.ExecContext(ctx, `INSERT INTO req_watches(requirement_id, session_key, mode, off, created_at)
+			SELECT w.requirement_id, ?, w.mode, w.off, ? FROM req_watches w JOIN requirements r ON r.id = w.requirement_id
+			WHERE w.session_key = ? AND r.status NOT IN (?, ?)
+			ON CONFLICT(requirement_id, session_key) DO NOTHING`,
+			toSession, ts(now), h.FromSession, ReqDone, ReqShelved); err != nil {
+			return err
 		}
 
 		// 5. 过户换班间隙发给旧会话的待送达消息与待答决策（排除 kind = role）
