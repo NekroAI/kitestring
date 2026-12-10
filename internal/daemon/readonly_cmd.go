@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -18,6 +19,18 @@ import (
 //
 // R-715 / D-14372：评审读代码离不开 grep 等命令，再放行一组只读命令，命令之间可用管道 | 相连，
 // ks 也可参与管道（isReadOnlyPipeline）。判不准一律拒绝，宁可误拒也不放过。
+//
+// R-719 / D-14514：按 daemon 所在系统区分引号规则。macOS、Linux 上命令由 POSIX sh 类 shell 执行，
+// 按 sh 的规则判断（单引号内全是字面量，双引号内只有 $ 和反引号会展开）；Windows 上可能经 cmd 或 PowerShell
+// 执行，保持 R-715 的保守规则。放行的命令范围不变。
+
+// readOnlyGOOS 是判断时依据的系统，默认取 daemon 所在系统；测试里按参数传入，不改它。
+var readOnlyGOOS = runtime.GOOS
+
+// readOnlyPOSIXShell 判断该系统上是否按 POSIX sh 的引号规则判断；其他系统一律按保守规则。
+func readOnlyPOSIXShell(goos string) bool {
+	return goos == "darwin" || goos == "linux"
+}
 
 // readOnlyKsForbidden 是只读放行时整条命令里一律不许出现的字符：
 // 拼接 / 管道 / 后台（; | &）、替换（$ `）、重定向（< >）、分组与 PowerShell 子表达式（( ) { }）、
@@ -113,11 +126,16 @@ func isPlainKsCommand(cmd string) bool {
 // readOnlyAllowsCommand 判断只读会话发来的这条授权请求能否放行：单纯的 ks 命令（R-709），
 // 或由只读命令经管道连成的一条命令（R-715）。
 func readOnlyAllowsCommand(ev relay.ACPPermEvent) bool {
+	return readOnlyAllowsCommandOn(ev, readOnlyGOOS)
+}
+
+// readOnlyAllowsCommandOn 同 readOnlyAllowsCommand，按指定系统（runtime.GOOS 的取值）的 shell 规则判断。
+func readOnlyAllowsCommandOn(ev relay.ACPPermEvent, goos string) bool {
 	if !isExecTool(ev.ToolName, ev.ToolKind) {
 		return false
 	}
 	cmd := permCommandLine(ev.RawInput)
-	return isPlainKsCommand(cmd) || isReadOnlyPipeline(cmd)
+	return isPlainKsCommand(cmd) || isReadOnlyPipelineOn(cmd, goos)
 }
 
 // pickAllowOnceOption 只选「仅本次允许」（kind 为 allow_once，或 optionId 为 allow 且不是 allow_always）；
@@ -136,7 +154,7 @@ func pickAllowOnceOption(options []protocol.PermOption) string {
 	return ""
 }
 
-// permCmdBrief 截取放行命令的前一段写日志，便于事后核对放行了什么。
+// permCmdBrief 截取命令的前一段写日志，便于事后核对放行或拒绝了什么。
 func permCmdBrief(ev relay.ACPPermEvent) string {
 	return summary.Truncate(permCommandLine(ev.RawInput), 120)
 }
@@ -146,15 +164,24 @@ func permCmdBrief(ev relay.ACPPermEvent) string {
 // 放行范围（D-14372）：grep、rg、cat、head、tail、ls、wc、find（不带写或执行的表达式），
 // git log / show / diff / status / blame（全局选项只许 -C <路径> 和 --no-pager），以及 ks；之间只许用管道 | 相连。
 //
-// 按 POSIX shell 的引号规则逐字扫描，同时照顾 PowerShell、Windows cmd 的差异，宁可误拒：
-//   - 引号外：只认空格、制表符分词，| 分段；; & $ ` < > ( ) { } \ ^ 一律拒绝，|| 与空段拒绝，
+// 逐字扫描，宁可误拒。两种系统共同的规则：
+//   - 引号外：只认空格、制表符分词，| 分段；; & $ ` < > ( ) { } ^ 一律拒绝，|| 与空段拒绝，
 //     词首的 # 拒绝（注释会吞掉后文，实际执行的与检查的不一致）；词首的 @ 和紧跟 - 或引号的逗号拒绝
 //     （PowerShell 会展开变量、把 a,-b 拆成两个参数）。
-//   - 单引号内：字面量（PowerShell 单引号也一样）；但 cmd 不认单引号，所以其中的 " | & < > 拒绝，
-//     要搜 a|b 这类模式请用双引号。
-//   - 双引号内：$ ` \ 仍会被 shell 解释，一律拒绝；| > 等是字面量（sh、PowerShell、cmd 一致）。
+//   - 双引号内：$ ` 会被 shell 展开，一律拒绝；| & < > ; 是字面量。
 //   - 任何位置的控制字符、换行、弯引号（PowerShell 当引号用）拒绝；引号外的非 ASCII 空白和长短横线
 //     （PowerShell 当空白、当 - 用）拒绝。引号没闭合拒绝。
+// macOS、Linux（R-719，按 POSIX sh）：
+//   - 单引号内全是字面量（含 \ " | & < > $）；但 \ 紧挨收尾的单引号时拒绝（fish 把 \' 当转义的引号，
+//     引号边界与 sh 错开）。
+//   - 双引号内 \ 只在后跟 " 或 \ 时转义该字符，后跟其他字符时连同该字符原样保留（"a\|b" 即 a\|b）；
+//     \$ 与 \` 也拒绝。
+//   - 引号外 \ 让下一个可打印 ASCII 字符变成字面量（该词按带引号处理）；后跟其他字符或在结尾拒绝。
+// Windows 及其他系统（R-715 保守规则）：
+//   - 引号外 \ 拒绝。
+//   - 单引号内：字面量（PowerShell 单引号也一样）；但 cmd 不认单引号，所以其中的 " | & < > 拒绝，
+//     要搜 a|b 这类模式请用双引号。
+//   - 双引号内：\ 拒绝（各 shell 解释不一）。
 // 各命令的选项按去掉引号后的值检查：shell 会去引号，"-delete" 与 -delete 对命令是一样的。
 
 // shellWord 是解析后的一个词。
@@ -165,7 +192,8 @@ type shellWord struct {
 }
 
 // splitReadOnlyPipeline 把命令行切成管道段，每段是若干词；任何不确定的写法返回 ok=false。
-func splitReadOnlyPipeline(cmd string) (segs [][]shellWord, ok bool) {
+func splitReadOnlyPipeline(cmd, goos string) (segs [][]shellWord, ok bool) {
+	posix := readOnlyPOSIXShell(goos)
 	var (
 		cur    []shellWord
 		w      shellWord
@@ -173,6 +201,7 @@ func splitReadOnlyPipeline(cmd string) (segs [][]shellWord, ok bool) {
 		inWord bool
 		quote  rune // 0、'\'' 或 '"'
 		prev   rune // 上一个字符（不论在不在引号里）
+		esc    bool // POSIX：上一个字符是未被转义的 \（引号外或双引号内）
 	)
 	flushWord := func() {
 		if inWord {
@@ -192,12 +221,38 @@ func splitReadOnlyPipeline(cmd string) (segs [][]shellWord, ok bool) {
 		if r >= 0x2018 && r <= 0x201f { // ‘ ’ ‚ ‛ “ ” „ ‟
 			return nil, false
 		}
+		if esc {
+			esc = false
+			if quote == '"' {
+				// 双引号内：\ 只转义 " 和 \（$ ` 一律拒绝）；后跟其他字符时 \ 原样保留，该字符照常处理
+				switch r {
+				case '"', '\\':
+					val.WriteRune(r)
+					continue
+				case '$', '`':
+					return nil, false
+				}
+				val.WriteRune('\\')
+			} else {
+				// 引号外：只允许转义可打印 ASCII 字符，转义后是字面量
+				if r < 0x20 || r > 0x7e {
+					return nil, false
+				}
+				val.WriteRune(r)
+				w.quoted = true
+				inWord = true
+				continue
+			}
+		}
 		switch quote {
 		case '\'':
-			switch r {
-			case '\'':
+			switch {
+			case r == '\'' && posix && p == '\\':
+				// sh 里 'a\' 在 \ 后结束，fish 却把 \' 当转义的引号、字符串继续：两种 shell 的引号边界错开，拒绝
+				return nil, false
+			case r == '\'':
 				quote = 0
-			case '"', '|', '&', '<', '>':
+			case !posix && strings.ContainsRune("\"|&<>", r):
 				// Windows cmd 不认单引号：其中的 | & < > 会被当成操作符，" 会让 cmd 的引号状态与这里错开
 				return nil, false
 			default:
@@ -208,14 +263,23 @@ func splitReadOnlyPipeline(cmd string) (segs [][]shellWord, ok bool) {
 			switch r {
 			case '"':
 				quote = 0
-			case '$', '`', '\\':
+			case '$', '`':
 				return nil, false
+			case '\\':
+				if !posix {
+					return nil, false
+				}
+				esc = true
 			default:
 				val.WriteRune(r)
 			}
 			continue
 		}
 		// 引号外
+		if r == '\\' && posix {
+			esc = true
+			continue
+		}
 		switch {
 		case r == ' ' || r == '\t':
 			flushWord()
@@ -249,8 +313,8 @@ func splitReadOnlyPipeline(cmd string) (segs [][]shellWord, ok bool) {
 		val.WriteRune(r)
 		inWord = true
 	}
-	if quote != 0 {
-		return nil, false // 引号没闭合
+	if quote != 0 || esc {
+		return nil, false // 引号没闭合，或结尾是 \
 	}
 	flushWord()
 	if len(cur) == 0 {
@@ -261,7 +325,12 @@ func splitReadOnlyPipeline(cmd string) (segs [][]shellWord, ok bool) {
 
 // isReadOnlyPipeline 判断整条命令是不是只由放行的只读命令（及 ks）经管道连成（R-715 / D-14372）。
 func isReadOnlyPipeline(cmd string) bool {
-	segs, ok := splitReadOnlyPipeline(cmd)
+	return isReadOnlyPipelineOn(cmd, readOnlyGOOS)
+}
+
+// isReadOnlyPipelineOn 同 isReadOnlyPipeline，按指定系统的 shell 规则判断（R-719）。
+func isReadOnlyPipelineOn(cmd, goos string) bool {
+	segs, ok := splitReadOnlyPipeline(cmd, goos)
 	if !ok {
 		return false
 	}
@@ -305,8 +374,12 @@ func noGlob(args []shellWord) bool {
 	return true
 }
 
-// rgArgsReadOnly：禁 --pre（对每个文件执行外部程序，--pre-glob 一并拒绝）、--hostname-bin（执行程序取主机名）、
-// -z / --search-zip（调用外部解压程序）。短选项可合写（如 -nz），凡以单个 - 开头且含 z 的都拒绝。
+// rgForbiddenLongOpts 是 rg 会执行外部程序的长选项：--pre（对每个文件执行外部程序，--pre-glob 一并拒绝）、
+// --hostname-bin（执行程序取主机名）、--search-zip（调用外部解压程序）。rg 不接受长选项缩写，按选项名精确匹配
+// （R-719：原先按前缀会误拒 --pretty）。
+var rgForbiddenLongOpts = map[string]bool{"--pre": true, "--pre-glob": true, "--hostname-bin": true, "--search-zip": true}
+
+// rgArgsReadOnly：禁 rgForbiddenLongOpts 和 -z（同 --search-zip）。短选项可合写（如 -nz），凡以单个 - 开头且含 z 的都拒绝。
 func rgArgsReadOnly(args []shellWord) bool {
 	if !noGlob(args) {
 		return false
@@ -315,10 +388,8 @@ func rgArgsReadOnly(args []shellWord) bool {
 		v := a.val
 		if strings.HasPrefix(v, "--") {
 			name, _, _ := strings.Cut(v, "=")
-			for _, bad := range []string{"--pre", "--hostname-bin", "--search-zip"} {
-				if strings.HasPrefix(name, bad) {
-					return false
-				}
+			if rgForbiddenLongOpts[name] {
+				return false
 			}
 			continue
 		}
@@ -352,7 +423,8 @@ func findArgsReadOnly(args []shellWord) bool {
 var readOnlyGitSubcommands = map[string]bool{"log": true, "show": true, "diff": true, "status": true, "blame": true}
 
 // gitForbiddenLongOpts 是子命令里会写文件或执行外部程序的长选项。git 接受无歧义的前缀缩写（如 --out），
-// 所以这些选项的前缀（及以它们开头的选项）一并拒绝；gitExactLongOpts 是恰好是前缀、但本身是另一个完整选项的例外。
+// 所以这些选项本身及其前缀一并拒绝；gitExactLongOpts 是恰好是前缀、但本身是另一个完整选项的例外。
+// 以它们开头的更长选项（如 --output-indicator-new）是另一个选项，不拒绝（R-719）。
 var (
 	gitForbiddenLongOpts = []string{"--output", "--ext-diff", "--textconv", "--open-files-in-pager"}
 	gitExactLongOpts     = map[string]bool{"--text": true}
@@ -395,7 +467,7 @@ globals:
 			return false
 		}
 		for _, bad := range gitForbiddenLongOpts {
-			if strings.HasPrefix(bad, name) || strings.HasPrefix(name, bad) {
+			if strings.HasPrefix(bad, name) {
 				return false
 			}
 		}

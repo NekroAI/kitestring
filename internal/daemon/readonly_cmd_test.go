@@ -3,7 +3,9 @@ package daemon
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -96,8 +98,9 @@ func TestIsPlainKsCommand(t *testing.T) {
 }
 
 // R-715 / D-14372：只读会话放行一组只读命令，可用管道相连；拼接、替换、重定向和写或执行选项一律拒绝。
-func TestIsReadOnlyPipeline(t *testing.T) {
-	allow := []string{
+// R-719：macOS、Linux 按 POSIX sh 的引号规则判断，Windows 保持保守规则。下面是两种系统判定相同的写法。
+var (
+	readOnlyPipelineAllowBoth = []string{
 		"grep -n foo internal/daemon/managed_sessions.go",
 		`grep -rn "readOnly && isMutatingTool" internal`,
 		`grep -n "a | b > c" x.go`,
@@ -138,16 +141,19 @@ func TestIsReadOnlyPipeline(t *testing.T) {
 		"  grep  x  y  ",
 		`grep "" x`,
 		"grep a#b x",
+		// R-719：危险选项按选项名精确匹配，不再误拒以它们开头的其他选项
+		"rg --pretty foo",
+		"rg -n --pretty foo | head -5",
+		"rg --no-pre foo",
+		"git log --output-indicator-new=+",
+		"git diff --output-indicator-old=- --output-indicator-context=' '",
+		// 单引号里的 \ $ ` 两种系统都是字面量（PowerShell 单引号不展开，cmd 不认它们）
+		`grep 'a\b' x`,
+		`grep '$(rm)' x`,
+		"grep '`rm`' x",
 	}
-	deny := []string{
-		`grep -n "func (d \*Daemon)" x.go`, // 双引号里的 \ 会被 shell 解释，宁可误拒，改用单引号
-		`grep -E "^(foo|bar)$" x`,          // 双引号里的 $ 会展开
-		// Windows cmd 不认单引号：单引号里的 | & < > " 会让 cmd 看到的命令和这里解析的不一样
-		"grep -E '^(foo|bar)$' x",
-		"grep 'a | del /q x' y",
-		"grep 'a && b' x",
-		"grep 'a > b' x",
-		`grep '"' "| rm x"`,
+	readOnlyPipelineDenyBoth = []string{
+		`grep -E "^(foo|bar)$" x`, // 双引号里的 $ 会展开
 		// PowerShell：a,-b 拆成两个参数、@x 展开变量
 		"find . -name x,-delete",
 		"find . -name x,'-delete'",
@@ -173,8 +179,6 @@ func TestIsReadOnlyPipeline(t *testing.T) {
 		"cat $HOME/x",
 		"cat ${HOME}",
 		`cat "$HOME"`,
-		`grep "a\" | sh \"" x`,
-		`grep a\ b x`,
 		"find . -delete",
 		"find . -exec rm {} \\;",
 		"find . -exec rm {} +",
@@ -192,6 +196,7 @@ func TestIsReadOnlyPipeline(t *testing.T) {
 		"git diff --output=f",
 		"git diff --output f",
 		"git diff --out=f",
+		"git diff --o=f",
 		"git log -p --output=/tmp/x",
 		"git diff --ext-diff",
 		"git diff --ext",
@@ -215,6 +220,7 @@ func TestIsReadOnlyPipeline(t *testing.T) {
 		"rg --pre sh x",
 		"rg --pre=sh x",
 		"rg --pre-glob '*' --pre sh x",
+		"rg --pre-glob=* x",
 		"rg -z x",
 		"rg -nz x",
 		"rg --search-zip x",
@@ -227,6 +233,9 @@ func TestIsReadOnlyPipeline(t *testing.T) {
 		"tail -f x & rm f",
 		"tail -f x &",
 		`grep "a" | sh`,
+		`grep "a" x | sh`,
+		"grep 'a' x; rm y",
+		`grep "$(rm)" x`,
 		"grep a | bash",
 		"grep a | xargs rm",
 		"grep a | tee f",
@@ -235,9 +244,13 @@ func TestIsReadOnlyPipeline(t *testing.T) {
 		"ls\nrm f",
 		"ls\rrm f",
 		"ls\x00rm",
+		// 引号没闭合
 		"grep 'x",
 		`grep "x`,
 		`grep "x' y`,
+		`grep 'x" y`,
+		`grep "a\" x`,
+		`grep "a\\\" x`,
 		"grep x # | sh",
 		"# grep x",
 		"grep {a,b} x",
@@ -255,23 +268,134 @@ func TestIsReadOnlyPipeline(t *testing.T) {
 		"echo hi",
 		"/bin/cat x",
 		"./grep x",
-		"grep x | sh",
-		"find . -delete",
+		"grep x | sh",
 		"find . –delete",
 		"grep ‘x | sh’",
 		"cat 'a’ | sh ‘b'",
 		"grep x　y",
 		"ks x | sh",
 		"ks $(rm)",
+		// 反斜杠拼不出被放行的命令名，也绕不过选项检查
+		`\grep x`,
+		`gr\ep x`,
+		`\ks role reviewer`,
+		`find . \-delete`,
+		`find . -\exec rm '{}' +`,
+		`git log --\output=f`,
+		`rg --pr\e sh x`,
+		`git \push`,
+		`grep x | \sh`,
+		`grep x |\ sh`,
+		`grep "a\$(rm)" x`,
+		"grep \"a\\`rm`\" x",
+		`grep "a\\" ; rm y "`, // \\ 转义的是反斜杠，随后的 " 闭合引号，; 在引号外
+		`grep "a\\" | sh "x"`,
+		`grep x\`,
+		"grep x\\ y",
+		"grep x\\\ty",
 	}
-	for _, c := range allow {
-		if !isReadOnlyPipeline(c) {
-			t.Errorf("应放行：%q", c)
+	// macOS、Linux 上按 sh 规则放行、Windows 上按保守规则拒绝的写法（R-719 修掉的误拒）。
+	readOnlyPipelinePOSIXOnly = []string{
+		`grep -n "a\|b" x | head -5`,
+		`grep -n "readOnlyAllowed\|只读会话放行" internal/daemon/*.go | head -5`,
+		`grep 'a|b' x`,
+		`grep -n "func (d \*Daemon)" x.go`,
+		"grep -E '^(foo|bar)$' x",
+		"grep 'a | del /q x' y",
+		"grep 'a && b' x",
+		"grep 'a > b' x",
+		`grep '"' "| rm x"`,
+		`grep "a\" ; rm y"`, // sh 里 \" 是字面引号，整段是一个参数 a" ; rm y
+		`grep "a\" | sh \"" x`,
+		`grep "a\\\" ; rm y"`,
+		`grep "a\\b" x`,
+		`grep a\ b x`,
+		`grep a\|b x`,
+		`grep a\;b x`,
+		`grep \$HOME x`,
+		`grep \# x`,
+		`grep -e \-x x`,
+		`grep x \| sh`, // \| 是字面量：grep 的参数 x、|、sh，不是管道
+	}
+	// macOS、Linux 上拒绝、Windows 上沿用 R-715 规则放行的写法：单引号里 \ 紧挨收尾引号。
+	// fish 把 \' 当转义的引号，'a\' x '; rm y; echo ' 在 fish 里会执行 rm y。
+	readOnlyPipelineDenyPOSIX = []string{
+		`grep 'a\' x`,
+		`grep 'a\' x '; rm y; echo '`,
+		`grep 'a\\' x`,
+	}
+)
+
+func TestIsReadOnlyPipeline(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux", "windows", "freebsd"} {
+		posix := goos == "darwin" || goos == "linux"
+		for _, c := range readOnlyPipelineAllowBoth {
+			if !isReadOnlyPipelineOn(c, goos) {
+				t.Errorf("%s 应放行：%q", goos, c)
+			}
+		}
+		for _, c := range readOnlyPipelineDenyBoth {
+			if isReadOnlyPipelineOn(c, goos) {
+				t.Errorf("%s 应拒绝：%q", goos, c)
+			}
+		}
+		for _, c := range readOnlyPipelinePOSIXOnly {
+			if got := isReadOnlyPipelineOn(c, goos); got != posix {
+				t.Errorf("%s：%q got %v want %v", goos, c, got, posix)
+			}
+		}
+		for _, c := range readOnlyPipelineDenyPOSIX {
+			if got := isReadOnlyPipelineOn(c, goos); got != !posix {
+				t.Errorf("%s：%q got %v want %v", goos, c, got, !posix)
+			}
 		}
 	}
-	for _, c := range deny {
-		if isReadOnlyPipeline(c) {
-			t.Errorf("应拒绝：%q", c)
+}
+
+// R-719：macOS、Linux 上解析出的每个词必须与 sh 实际拿到的参数一致，否则检查的和执行的不是同一回事。
+func TestSplitReadOnlyPipelineMatchesSh(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("需要 POSIX shell")
+	}
+	// 只含参数的写法（不含管道），逐个交给 sh 打印出参数，与解析结果比对
+	cases := []string{
+		`grep -n "a\|b" x`,
+		`grep 'a|b' x`,
+		`grep "a\" ; rm y"`,
+		`grep "a\\\" ; rm y"`,
+		`grep "a\\b" "c\d" 'e\f' g\h`,
+		`grep "a\" | sh \"" x`,
+		`grep '"' "'" x`,
+		`grep a\ b\|c\;d x`,
+		`grep \$HOME \# x\#y`,
+		`grep "it's" 'say "hi"' x`,
+		`grep "" '' x`,
+		`grep "a"'b'c x`,
+		`grep -n "readOnlyAllowed\|只读会话放行" internal/daemon/x.go`,
+	}
+	for _, shell := range []string{"/bin/sh", "/bin/bash", "/bin/zsh"} {
+		if _, err := os.Stat(shell); err != nil {
+			continue
+		}
+		for _, c := range cases {
+			segs, ok := splitReadOnlyPipeline(c, "darwin")
+			if !ok || len(segs) != 1 {
+				t.Fatalf("应解析成功：%q", c)
+			}
+			var got []string
+			for _, w := range segs[0] {
+				got = append(got, w.val)
+			}
+			// 把命令名换成 printf，参数原样交给 shell
+			script := `printf '%s\0' ` + strings.TrimPrefix(c, "grep")
+			out, err := exec.Command(shell, "-c", script).Output()
+			if err != nil {
+				t.Fatalf("%s 执行 %q 失败：%v", shell, script, err)
+			}
+			want := append([]string{"grep"}, strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")...)
+			if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+				t.Errorf("%s：%q 解析为 %q，shell 实际为 %q", shell, c, got, want)
+			}
 		}
 	}
 }
@@ -305,6 +429,16 @@ func TestReadOnlyAllowsCommand(t *testing.T) {
 			t.Errorf("%s：got %v want %v", tc.name, got, tc.want)
 		}
 	}
+	// R-719：同一条请求按 daemon 所在系统判断，macOS、Linux 放行，Windows 按保守规则拒绝
+	ev := relay.ACPPermEvent{ToolName: "run_command", ToolKind: "execute", RawInput: raw(map[string]any{"CommandLine": `grep -n "readOnlyAllowed\|只读会话放行" internal/daemon/*.go | head -5`})}
+	for goos, want := range map[string]bool{"darwin": true, "linux": true, "windows": false} {
+		if got := readOnlyAllowsCommandOn(ev, goos); got != want {
+			t.Errorf("%s：got %v want %v", goos, got, want)
+		}
+	}
+	if got, want := readOnlyAllowsCommand(ev), readOnlyPOSIXShell(runtime.GOOS); got != want {
+		t.Errorf("默认按 daemon 所在系统判断：got %v want %v", got, want)
+	}
 }
 
 func TestPickAllowOnceOption(t *testing.T) {
@@ -337,6 +471,8 @@ func TestManagedAgy_ReadOnlyAllowsKsAndReadCommands(t *testing.T) {
 		{"grep_pipe", "grep -n 'readOnly' internal/daemon/managed_sessions.go | head -5", "perm_reply=selected:allow"},
 		{"grep_redirect", "grep -n x a.go > out.txt", "perm_reply=selected:deny"},
 		{"find_delete", "find . -delete", "perm_reply=selected:deny"},
+		// R-719：实测被误拒的写法；macOS、Linux 上放行，Windows 上仍按保守规则拒绝
+		{"grep_dq_backslash", `grep -n "readOnlyAllowed\|只读会话放行" internal/daemon/*.go | head -5`, map[bool]string{true: "perm_reply=selected:allow", false: "perm_reply=selected:deny"}[readOnlyPOSIXShell(runtime.GOOS)]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home, ws := t.TempDir(), t.TempDir()

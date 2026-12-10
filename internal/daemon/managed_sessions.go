@@ -362,7 +362,7 @@ func (d *Daemon) onACPPermission(mp *managedProc, ev relay.ACPPermEvent) {
 
 	// 只读会话（评审 / 顾问）硬兜底：即使 plan 模式外泄了写/执行请求，daemon 也直接拒绝，绝不放行。
 	if readOnly && isMutatingTool(ev.ToolName, ev.ToolKind) {
-		d.log.Info("只读会话拦截写/执行工具请求并自动拒绝", "session", key, "tool", ev.ToolName, "kind", ev.ToolKind)
+		d.log.Info("只读会话拦截写/执行工具请求并自动拒绝", "session", key, "tool", ev.ToolName, "kind", ev.ToolKind, "cmd", permCmdBrief(ev))
 		denyID := pickPermOption(ev.Options, false)
 		_ = acp.ReplyPermission(ev.RPCID, denyID, false)
 		return
