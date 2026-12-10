@@ -529,30 +529,36 @@ func TestManagedCodex_RestartContinuesReadingOutput(t *testing.T) {
 	d2 := makeTestDaemon(t, home)
 	d2.SetProcAliveCheck(isAlive)
 	d2.recoverManagedSessions(context.Background())
-	time.Sleep(350 * time.Millisecond)
 
-	evs, _, err := d2.q.pending(100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = d2.q.close()
-
+	// 续读是异步的，Windows CI 上偶尔超过固定的 350ms；轮询到 Stop 出现或 5 秒超时
 	var preCount, postCount, stopCount int
 	var stopReply string
-	for _, ev := range evs {
-		if ev.SessionID != "th-99" {
-			continue
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		evs, _, err := d2.q.pending(100)
+		if err != nil {
+			t.Fatal(err)
 		}
-		switch ev.Name {
-		case "PreToolUse":
-			preCount++
-		case "PostToolUse":
-			postCount++
-		case "Stop":
-			stopCount++
-			stopReply = ev.Reply
+		preCount, postCount, stopCount, stopReply = 0, 0, 0, ""
+		for _, ev := range evs {
+			if ev.SessionID != "th-99" {
+				continue
+			}
+			switch ev.Name {
+			case "PreToolUse":
+				preCount++
+			case "PostToolUse":
+				postCount++
+			case "Stop":
+				stopCount++
+				stopReply = ev.Reply
+			}
 		}
+		if stopCount > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
+	_ = d2.q.close()
 	if preCount != 1 || postCount != 1 || stopCount != 1 || stopReply != "codex finished cleanly" {
 		t.Fatalf("expected 1 PreToolUse, 1 PostToolUse, 1 Stop('codex finished cleanly'), got pre=%d post=%d stop=%d reply=%q", preCount, postCount, stopCount, stopReply)
 	}
