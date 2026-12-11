@@ -101,6 +101,10 @@ func TestIsPlainKsCommand(t *testing.T) {
 // R-719：macOS、Linux 按 POSIX sh 的引号规则判断，Windows 保持保守规则。下面是两种系统判定相同的写法。
 var (
 	readOnlyPipelineAllowBoth = []string{
+		// R-745：分支名带 /、rev:path 写法本来就放行，锁住不回退
+		`git show design/r733-oneop-spec:docs/design/one-operator-draft.md`,
+		`git log --oneline -n 20 design/r733-oneop-spec`,
+		`git diff main..design/x -- docs/a-b.md`,
 		"grep -n foo internal/daemon/managed_sessions.go",
 		`grep -rn "readOnly && isMutatingTool" internal`,
 		`grep -n "a | b > c" x.go`,
@@ -153,6 +157,14 @@ var (
 		"grep '`rm`' x",
 	}
 	readOnlyPipelineDenyBoth = []string{
+		// R-745：只放行独立的 2>&1 / 2>/dev/null，写文件的重定向与写选项仍拒绝
+		"git show a:b 2>/tmp/x",
+		"git show a:b 2>&1x",
+		"git show a:b 2>/dev/nullx",
+		"git show a:b >/dev/null",
+		"git show a:b 2>&1 > f",
+		"git show --output=f a:b",
+		"git show --output f HEAD^",
 		`grep -E "^(foo|bar)$" x`, // 双引号里的 $ 会展开
 		// PowerShell：a,-b 拆成两个参数、@x 展开变量
 		"find . -name x,-delete",
@@ -255,7 +267,6 @@ var (
 		"# grep x",
 		"grep {a,b} x",
 		"grep (x) y",
-		"grep ^func x",
 		"\"grep\" x",
 		"'cat' x",
 		"g*p x",
@@ -315,6 +326,13 @@ var (
 		`grep \$HOME x`,
 		`grep \# x`,
 		`grep -e \-x x`,
+		// R-745：git 的 rev:path、HEAD^、stderr 合并 / 丢弃是只读写法
+		`git show HEAD^`,
+		`git show HEAD^:docs/a.md | head -20`,
+		`git show a:b 2>&1`,
+		`git show a:b 2>/dev/null | head -5`,
+		`git show --stat HEAD 2>&1 | head`,
+		"grep ^func x",
 		`grep x \| sh`, // \| 是字面量：grep 的参数 x、|、sh，不是管道
 	}
 	// macOS、Linux 上拒绝、Windows 上沿用 R-715 规则放行的写法：单引号里 \ 紧挨收尾引号。

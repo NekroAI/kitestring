@@ -212,7 +212,11 @@ func splitReadOnlyPipeline(cmd, goos string) (segs [][]shellWord, ok bool) {
 		val.Reset()
 		inWord = false
 	}
-	for _, r := range cmd {
+	skipTo := 0 // 已按整体放行的 2>&1 / 2>/dev/null 跳过到的字节位置
+	for bi, r := range cmd {
+		if bi < skipTo {
+			continue
+		}
 		p := prev
 		prev = r
 		if (r < 0x20 && r != '\t') || r == 0x7f || r == 0x85 || r == 0x2028 || r == 0x2029 {
@@ -280,6 +284,13 @@ func splitReadOnlyPipeline(cmd, goos string) (segs [][]shellWord, ok bool) {
 			esc = true
 			continue
 		}
+		if posix && !inWord && len(cur) > 0 && r == '2' {
+			if n := stderrRedirectLen(cmd[bi:]); n > 0 {
+				// R-745：词首独立的 2>&1 / 2>/dev/null 只改 stderr 去向，不写文件，放行（其余重定向仍拒绝）
+				skipTo = bi + n
+				continue
+			}
+		}
 		switch {
 		case r == ' ' || r == '\t':
 			flushWord()
@@ -292,6 +303,8 @@ func splitReadOnlyPipeline(cmd, goos string) (segs [][]shellWord, ok bool) {
 			segs = append(segs, cur)
 			cur = nil
 			continue
+		case r == '^' && posix:
+			// R-745：POSIX sh 里 ^ 是普通字符（git 的 HEAD^ 写法）；PowerShell / cmd 里是转义，仍拒绝
 		case strings.ContainsRune(";&$`<>(){}\\^", r):
 			return nil, false
 		case (r == '#' || r == '@') && !inWord:
@@ -321,6 +334,19 @@ func splitReadOnlyPipeline(cmd, goos string) (segs [][]shellWord, ok bool) {
 		return nil, false // 空命令或结尾是 |
 	}
 	return append(segs, cur), true
+}
+
+// stderrRedirectLen 若 s 以独立的 2>&1 或 2>/dev/null 开头（后面紧跟空白、| 或结尾），返回其长度，否则 0（R-745）。
+func stderrRedirectLen(s string) int {
+	for _, t := range []string{"2>&1", "2>/dev/null"} {
+		if strings.HasPrefix(s, t) {
+			rest := s[len(t):]
+			if rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '|' {
+				return len(t)
+			}
+		}
+	}
+	return 0
 }
 
 // isReadOnlyPipeline 判断整条命令是不是只由放行的只读命令（及 ks）经管道连成（R-715 / D-14372）。
