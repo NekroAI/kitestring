@@ -127,6 +127,7 @@ type Daemon struct {
 	procAliveFn    func(pid int, procStart string) bool                                  // 测试注入：进程存活检查（R-639）
 	agyStopSeq         map[string]uint64 // 会话键 → 已上送 hub 的 agy 顶层 Stop/Interrupt 计数（托管会话补发 Stop 去重，R-710）
 	agyStopInflight    map[string]int    // 会话键 → 进门还没处理完的 agy Stop hook 数（R-710）
+	agyRoundBase       map[string]uint64 // 会话键 → agy 顶层最近一个回合开始（UserPromptSubmit）时的 Stop 计数：一次托管 prompt 里 agy 会跑多个回合，补发只看最后一个回合（R-749）
 	managedStopGrace   time.Duration     // 测试注入：prompt 返回后等 hook Stop 的宽限期（默认 1s，R-710）
 	managedStopMaxWait time.Duration     // 测试注入：有在途 Stop hook 时最多等多久（默认 10s，R-710）
 }
@@ -605,6 +606,10 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		stopKey := protocol.SessionKey(ev.Tool, ev.SessionID)
 		d.agyStopBegin(stopKey)
 		defer func() { d.agyStopEnd(stopKey, stopPushed) }()
+	}
+	if ok && ev.Tool == protocol.ToolAgy && ev.AgentID == "" && ev.Name == "UserPromptSubmit" {
+		// agy 的一个新回合（后台任务通知、ks wait 送来的消息都会在同一次托管 prompt 里开新回合）：补发去重的基准从这里重算（R-749）
+		d.agyRoundBegin(protocol.SessionKey(ev.Tool, ev.SessionID))
 	}
 	rawEvent := req.Event
 	if rawEvent == "" {

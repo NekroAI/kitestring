@@ -65,8 +65,28 @@ func (d *Daemon) agyStopState(key string) (seq uint64, inflight int) {
 	return d.agyStopSeq[key], d.agyStopInflight[key]
 }
 
+// agyRoundBegin 记下 agy 顶层一个新回合开始时的 Stop 计数（R-749）。
+func (d *Daemon) agyRoundBegin(key string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.agyRoundBase == nil {
+		d.agyRoundBase = map[string]uint64{}
+	}
+	d.agyRoundBase[key] = d.agyStopSeq[key]
+}
+
+// agyRoundStart 返回 agy 顶层最近一个回合开始时的 Stop 计数；没记过时 ok 为 false。
+func (d *Daemon) agyRoundStart(key string) (base uint64, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	base, ok = d.agyRoundBase[key]
+	return base, ok
+}
+
 // awaitAgyHookStop 在 prompt 返回后判断本轮 hub 是否已（或即将）收到 agy hook 的 Stop。
-// base 是本轮开始时的 Stop 计数。返回 true 表示不用补发。
+// base 是本次 prompt 开始时的 Stop 计数。一次 prompt 里 agy 可能跑了多个回合（后台任务通知、ks wait 送来的消息都会开新回合，
+// 每个回合各自发 Stop），前面回合上送过的 Stop 不能算作最后一个回合的结束：基准取 base 与最后一个回合开始时计数的较大者（R-749）。
+// 返回 true 表示不用补发。
 func (d *Daemon) awaitAgyHookStop(mp *managedProc, key string, base uint64) bool {
 	grace, maxWait := d.managedStopGrace, d.managedStopMaxWait
 	if grace <= 0 {
@@ -81,6 +101,9 @@ func (d *Daemon) awaitAgyHookStop(mp *managedProc, key string, base uint64) bool
 	start := time.Now()
 	for {
 		seq, inflight := d.agyStopState(key)
+		if rb, ok := d.agyRoundStart(key); ok && rb > base {
+			base = rb
+		}
 		if seq != base {
 			return true
 		}

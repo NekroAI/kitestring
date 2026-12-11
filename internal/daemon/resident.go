@@ -182,6 +182,14 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		return waitDiscardedText(ev.Tool)
 	}
 	d.mu.Unlock()
+	// 正在停下且停下提醒已送达（R-291）：会话按提醒收尾、结束本轮，ks wait 刚带回的内容它已读过，不再拦下重送；
+	// 否则这一轮的 Stop 被拦下不上送，会话一直停在「停下中」（R-749）。
+	if d.stopReminderDelivered(key) {
+		d.mu.Lock()
+		delete(d.pendingWaitDelivery, key)
+		d.mu.Unlock()
+		return ""
+	}
 	// 本轮内后台 ks wait 刚收到答复/消息并秒退（当前已无运行中的 ks wait）：直接把正文内联带出，
 	// 避免 Stop hook 只催促重挂 ks wait 导致答复漏读（R-431）。
 	if ev.Tool != protocol.ToolCodex {
@@ -487,6 +495,18 @@ func (d *Daemon) staleNote(inst string) string {
 	}
 	d.staleWarn[inst] = true
 	return staleText + "\n"
+}
+
+// stopReminderDelivered：会话有已送达的停下提醒（R-291），即正在停下、已知道要收尾。
+func (d *Daemon) stopReminderDelivered(key string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, dec := range d.decisions {
+		if dec.SessionKey == key && dec.Kind == "role" && dec.Question == protocol.StopQuestion && (dec.Delivered || d.q.wasDelivered(dec.ID, key)) {
+			return true
+		}
+	}
+	return false
 }
 
 // stopNotice：会话这一轮结束（Stop）时，如果有还没送达的停下提醒（R-291），

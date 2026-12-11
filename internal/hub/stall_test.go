@@ -64,7 +64,7 @@ func TestStallCrossProjectTellsRequirementProject(t *testing.T) {
 	s.save(store.Session{Key: "claude:aideA", Tool: protocol.ToolClaude, Name: "主助理A", State: store.StateParked, Parked: true, StateSince: s.now.Add(-time.Hour)}, roles.Aide)
 	s.saveIn(pidB, store.Session{Key: "claude:pmB", Tool: protocol.ToolClaude, Name: "主调度B", State: store.StateParked, Parked: true, StateSince: s.now.Add(-time.Hour)}, roles.PM)
 	s.saveIn(pidB, store.Session{Key: "claude:watchB", Tool: protocol.ToolClaude, Name: "订阅者B", State: store.StateParked, Parked: true, StateSince: s.now.Add(-time.Hour)}, roles.Advisor)
-	s.saveIn(pidB, store.Session{Key: "agy:assets", Name: "assets-agy", State: store.StateWaitReply, StateSince: s.now.Add(-20 * time.Second), LastTool: "Bash go test ./...", Compactions: 1}, roles.Dev)
+	s.saveIn(pidB, store.Session{Key: "agy:assets", Name: "assets-agy", State: store.StateWaitReply, StateSince: s.now.Add(-10 * time.Second), LastTool: "Bash go test ./...", Compactions: 1}, roles.Dev)
 	if err := s.e.st.SetContext(s.ctx, "agy:assets", 123000, 200000); err != nil {
 		t.Fatal(err)
 	}
@@ -73,14 +73,17 @@ func TestStallCrossProjectTellsRequirementProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 停了 20 秒：防抖，不算
+	// 停了 10 秒：防抖，不算
 	s.e.h.StuckSweep(s.ctx, s.now)
 	if r2 := s.reqOf(r.ID); r2.Stall != nil || len(s.stallTells("claude:pmA", stallQ)) != 0 {
-		t.Fatalf("未满 30 秒不应判无进展：%+v", r2.Stall)
+		t.Fatalf("未满 15 秒不应判无进展：%+v", r2.Stall)
 	}
-	// 满 30 秒
-	s.e.h.StuckSweep(s.ctx, s.now.Add(15*time.Second))
-	for _, k := range []string{"claude:pmA", "claude:aideA"} {
+	// 满 15 秒：只提醒主调度，主调度在线时不同时叫醒主助理
+	s.e.h.StuckSweep(s.ctx, s.now.Add(6*time.Second))
+	if n := len(s.stallTells("claude:aideA", stallQ)); n != 0 {
+		t.Fatalf("主调度在线时主助理不应收到无进展提醒，实际 %d", n)
+	}
+	for _, k := range []string{"claude:pmA"} {
 		got := s.stallTells(k, stallQ)
 		if len(got) != 1 {
 			t.Fatalf("%s 应收到 1 条无进展提醒，实际 %d", k, len(got))
@@ -181,6 +184,7 @@ func TestStallNotWhenWorkingOrWaiting(t *testing.T) {
 	old := time.Minute
 	cases := []struct {
 		name  string
+		ago   time.Duration // 停下多久；不写为 1 分钟
 		x     store.Session
 		setup func(s *stuckEnv, r store.Requirement)
 		want  bool
@@ -208,7 +212,8 @@ func TestStallNotWhenWorkingOrWaiting(t *testing.T) {
 				s.t.Fatal(err)
 			}
 		}},
-		{name: "待命无命令无子任务", x: store.Session{State: store.StateParked, Parked: true}, want: true},
+		{name: "待命无命令无子任务未满 10 分钟", x: store.Session{State: store.StateParked, Parked: true}},
+		{name: "待命无命令无子任务", ago: 11 * time.Minute, x: store.Session{State: store.StateParked, Parked: true}, want: true},
 		{name: "本轮已结束未待命", x: store.Session{State: store.StateWaitReply}, want: true},
 		{name: "已结束", x: store.Session{State: store.StateEnded}, want: true},
 		{name: "失联", x: store.Session{State: store.StateLost}, want: true},
@@ -217,10 +222,14 @@ func TestStallNotWhenWorkingOrWaiting(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newStuckEnv(t)
 			s.save(store.Session{Key: "claude:pm", Tool: protocol.ToolClaude, Name: "主调度", State: store.StateParked, Parked: true, StateSince: s.now.Add(-time.Hour)}, roles.PM)
+			ago := old
+			if c.ago > 0 {
+				ago = c.ago
+			}
 			x := c.x
-			x.Key, x.Name, x.StateSince = "agy:dev", "开发甲", s.now.Add(-old)
+			x.Key, x.Name, x.StateSince = "agy:dev", "开发甲", s.now.Add(-ago)
 			if x.State == store.StateEnded {
-				x.EndedAt = ptrTime(s.now.Add(-old))
+				x.EndedAt = ptrTime(s.now.Add(-ago))
 			}
 			s.save(x, roles.Dev)
 			r := s.req("某需求", "agy:dev")
@@ -241,6 +250,21 @@ func TestStallNotWhenWorkingOrWaiting(t *testing.T) {
 
 // R-679：主调度、主助理都不在时直接进用户「待处理」；连续提醒 3 次仍无进展同时进「待处理」；
 // 主调度可写理由暂停（告警收回、不再提醒），会话状态一变暂停自动作废、照常提醒。
+// 主调度不在时，无进展提醒改发主助理（主调度在线时只发主调度，见 TestStallCrossProjectTellsRequirementProject）。
+func TestStallFallsBackToAideWithoutPM(t *testing.T) {
+	s := newStuckEnv(t)
+	s.save(store.Session{Key: "claude:aide", Tool: protocol.ToolClaude, Name: "主助理", State: store.StateParked, Parked: true, StateSince: s.now.Add(-time.Hour)}, roles.Aide)
+	s.save(store.Session{Key: "agy:dev", Name: "开发甲", State: store.StateWaitReply, StateSince: s.now.Add(-time.Minute)}, roles.Dev)
+	r := s.req("某需求", "agy:dev")
+	s.e.h.StuckSweep(s.ctx, s.now)
+	if !s.reqOf(r.ID).Stall.Active() {
+		t.Fatal("应判无进展")
+	}
+	if n := len(s.stallTells("claude:aide", stallQ)); n != 1 {
+		t.Fatalf("没有主调度时主助理应收到 1 条无进展提醒，实际 %d", n)
+	}
+}
+
 func TestStallEscalateAndMute(t *testing.T) {
 	s := newStuckEnv(t)
 	s.save(store.Session{Key: "agy:dev", Name: "开发甲", State: store.StateWaitReply, StateSince: s.now.Add(-time.Minute)}, roles.Dev)

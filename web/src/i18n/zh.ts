@@ -2540,16 +2540,16 @@ export const zh = {
       // 主调度、主助理自己停下（idle）
       idleTip: (dur: string, at: string) => `无进展 ${dur}：本轮已结束，未待命，收不到团队消息和指派。纸鸢已于 ${at} 发出提醒，会话继续后标记消失`,
       // 进行中需求的处理会话无进展（stalled）
-      stalledTip: (codes: string) => `进行中的 ${codes} 未推进：会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度、主助理，会话继续后标记消失`,
+      stalledTip: (codes: string) => `进行中的 ${codes} 未推进：会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度（不在时提醒主助理），会话继续后标记消失`,
       contextTip: (used: string, max: string, at: string) => `上下文 ${used} / ${max}，已超过模型上限。纸鸢已于 ${at} 发出提醒`,
       idleLine: (dur: string, at: string) => `无进展 ${dur}：本轮已结束，未待命。纸鸢已于 ${at} 发出提醒，对方不在时列入「待处理」。可回到终端让会话继续或待命`,
       // 纸鸢托管的会话（纸鸢开的 agy / Codex）没有终端可回：写纸鸢上能做的
       idleLineManaged: (dur: string, at: string) => `无进展 ${dur}：本轮已结束，未待命。纸鸢已于 ${at} 发出提醒，对方不在时列入「待处理」。可在下方发消息让会话继续`,
       // 纸鸢托管的 Codex 会话未待命时消息送不进去（R-678）：不写「发消息让会话继续」
       idleLineManagedCodex: (dur: string, at: string) => `无进展 ${dur}：本轮已结束，未待命。纸鸢已于 ${at} 发出提醒，对方不在时列入「待处理」。可结束会话后开新会话接任`,
-      stalledLine: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度、主助理，都不在时列入「待处理」。可回到终端让会话继续，或把需求改为指派给其他会话`,
-      stalledLineManaged: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度、主助理，都不在时列入「待处理」。可在下方发消息让会话继续，或把需求改为指派给其他会话`,
-      stalledLineManagedCodex: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度、主助理，都不在时列入「待处理」。可结束会话后开新会话接续，或把需求改为指派给其他会话`,
+      stalledLine: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度（不在时提醒主助理），都不在时列入「待处理」。可回到终端让会话继续，或把需求改为指派给其他会话`,
+      stalledLineManaged: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度（不在时提醒主助理），都不在时列入「待处理」。可在下方发消息让会话继续，或把需求改为指派给其他会话`,
+      stalledLineManagedCodex: (dur: string, codes: string) => `无进展 ${dur}：进行中的 ${codes} 未推进，会话没有运行中的命令或子任务。纸鸢已提醒需求所在项目的主调度（不在时提醒主助理），都不在时列入「待处理」。可结束会话后开新会话接续，或把需求改为指派给其他会话`,
       contextLine: (used: string, max: string, at: string) => `上下文超限：${used} / ${max}，已超过模型上限，会话通常无法继续。纸鸢已于 ${at} 发出提醒`,
       // 运行中无活动（silent，R-714）：显示运行中，却连续 20 分钟没有任何事件；只标出，不改状态
       silent: '无活动',

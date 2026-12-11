@@ -20,7 +20,7 @@ import (
 // 同一会话同一次卡住只提醒一次（记在会话 stuck_kind / stuck_at 上）；会话恢复后清空记录、告警自动消失、
 // 还没送达的提醒关掉，之后再卡再提醒。无身份 / 轻接入会话不盯：用户亲自在终端用，空闲是在等用户。
 
-var stuckWatchEvery = 10 * time.Second // 无进展 30 秒判定（R-679）要及时：每 10 秒巡查一次
+var stuckWatchEvery = 10 * time.Second // 无进展 15 秒判定（R-679）要及时：每 10 秒巡查一次
 
 const (
 	stuckQ      = "会话长时间空闲或上下文超限"

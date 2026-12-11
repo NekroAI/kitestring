@@ -14,7 +14,7 @@ import (
 
 const (
 	stallWhyNoLead       = "需求所在项目暂无能接收提醒的主调度、主助理。"
-	stallWhyRepeated     = "已连续提醒主调度、主助理 %d 次，仍无进展。"
+	stallWhyRepeated     = "已连续提醒 %d 次，仍无进展。"
 	stallWhyRepeatedLead = "已连续提醒%s %d 次，仍无进展。"
 	stagnantWhyNoLead    = "项目暂无能接收提醒的主调度、主助理。"
 	stagnantActUser      = "可以打开项目查看需求和会话，唤醒主调度或开新会话推进。"

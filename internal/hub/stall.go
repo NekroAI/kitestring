@@ -14,19 +14,20 @@ import (
 
 // 无进展（R-679，与 R-665 合成一套，和会话卡住巡查同一个定时器）：
 //
-// 一、需求无进展：进行中需求的处理会话（关联的开发等处理身份；同时关联了别的处理会话时主调度不算）全部没在做，持续 30 秒即记下。
+// 一、需求无进展：进行中需求的处理会话（关联的开发等处理身份；同时关联了别的处理会话时主调度不算）全部没在做，持续 15 秒即记下；
+//    停在待命（挂着 ks wait，但没有运行中的后台命令或子任务）的放宽到 10 分钟——开发常在待命里等远端作业或别人的回复，短暂待命不算停。
 //   - 在做：这一轮还在跑（含模型出字、思考、跑前台命令）、后台运行、等待授权 / 回答（这两种进用户「待处理」，不提醒主调度），
 //     或还有后台命令、子任务在运行（ks wait 不算后台命令）。一条需求关联多个会话时，有一个在做就算在做。
 //   - 在等别人，不算没在做：需求或会话有待用户答复的决策；会话向主调度、主助理提的问题还没收到回复；
 //     用户正亲自和会话对话（用户发起的一轮结束后 10 分钟内）。
 //   - 一轮结束没待命、待命但没有在运行的命令或子任务、失联、已结束、已下线，都算没在做。
-//   - 提醒需求所在项目（会话在别的项目也是）的主调度、主助理（要动手档，能收到的才发；被判无进展的会话自己不收）；
+//   - 提醒需求所在项目（会话在别的项目也是）的主调度（要动手档，能收到的才发；被判无进展的会话自己不收）；主调度收不到时改提醒主助理；
 //     都收不到时进用户「待处理」并推送一次。之后每 10 分钟仍无进展再提醒一次；连续提醒 3 次仍无进展、又没人暂停时同时进「待处理」。
 //     主调度、主助理可以写理由暂停对这个会话的提醒，会话状态一变暂停自动作废。订阅者（含跨项目订阅的）收到只告知。
 //   - 会话恢复：记下恢复时间（网页短时显示「已恢复」）、还没送达的提醒关掉、已送达的补一句已恢复、「待处理」里的告警消失。
 //   - 记录期间 R-537「进行中无会话处理」不再另提醒，R-665 的长时间空闲 / 上下文超限也不再盯这些处理会话。
 //
-// 二、主调度、主助理自己停下：既没在运行也没待命（且不在等别人），持续 30 秒即算；主调度停了提醒主助理，主助理停了提醒主调度，
+// 二、主调度、主助理自己停下：既没在运行也没待命（且不在等别人），持续 15 秒即算；主调度停了提醒主助理，主助理停了提醒主调度，
 //    都收不到时进「待处理」。每 10 分钟再提醒，3 次后同时进「待处理」，可暂停。记在会话 stuck_kind = idle 上（网页标「无进展」）。
 //
 // 三、项目停滞：项目有待开始或进行中的需求，却超过 10 分钟没有任何会话在干活（项目里的会话和这些需求的处理会话都算），
@@ -34,7 +35,8 @@ import (
 //    已有需求无进展记录或主调度停下记录的项目不另提醒。记录只在内存里，重启后重新计时。
 
 var (
-	stallAfter         = 30 * time.Second // 持续这么久没在做才算无进展（防抖）
+	stallAfter         = 15 * time.Second // 持续这么久没在做才算无进展（防抖）
+	stallParkedAfter   = 10 * time.Minute // 停在待命（挂着 ks wait、没有运行中的命令或子任务）持续这么久才算无进展
 	stallRepeat        = 10 * time.Minute // 仍无进展时再提醒的间隔
 	stallShowRecovered = 10 * time.Minute // 恢复后网页显示「已恢复」的时长
 	stallUserTalk      = 10 * time.Minute // 用户亲自发起的一轮结束后这段时间内算在和用户对话
@@ -134,7 +136,7 @@ func stallHandlers(r store.Requirement, sess map[string]*store.Session) []store.
 	return hs
 }
 
-// reqStalled 判断需求此刻是否无进展（不看 30 秒防抖）；是时返回最近停下的那个会话和它停下的时间。
+// reqStalled 判断需求此刻是否无进展（不看防抖）；是时返回最近停下的那个会话和它停下的时间。
 func (h *Hub) reqStalled(ctx context.Context, r store.Requirement, hs []store.Session, now time.Time) (bool, store.Session, time.Time) {
 	if len(hs) == 0 || r.PendingDecisions > 0 {
 		return false, store.Session{}, time.Time{}
@@ -227,8 +229,12 @@ func (h *Hub) noProgressSweep(ctx context.Context, now time.Time, live []store.S
 		}
 		rec := r.Stall
 		if !rec.Active() {
-			if now.Sub(since) < stallAfter {
-				continue // 防抖：没在做还不到 30 秒
+			after := stallAfter
+			if stallWhyOf(rep, now) == store.StallParked {
+				after = stallParkedAfter // 待命：等远端作业或别人回复，放宽
+			}
+			if now.Sub(since) < after {
+				continue // 防抖：没在做还不到 15 秒（待命的不到 10 分钟）
 			}
 			rec = &store.ReqStall{Since: since}
 		}
@@ -392,7 +398,7 @@ func (h *Hub) closeUndelivered(ctx context.Context, match func(store.Decision) b
 	}
 }
 
-// stallNotify 发一次需求无进展提醒：需求所在项目能收到的主调度、主助理（要动手档）；都收不到、或已连续提醒 3 次时进用户「待处理」。
+// stallNotify 发一次需求无进展提醒：需求所在项目能收到的主调度（要动手档），主调度收不到时改发主助理；都收不到、或已连续提醒 3 次时进用户「待处理」。
 // 第一次提醒时另告知订阅者。
 func (h *Hub) stallNotify(ctx context.Context, r store.Requirement, rec *store.ReqStall, x store.Session, hs []store.Session, first bool, now time.Time) {
 	waited := now.Sub(rec.Since)
@@ -402,6 +408,7 @@ func (h *Hub) stallNotify(ctx context.Context, r store.Requirement, rec *store.R
 	for _, role := range []string{roles.PM, roles.Aide} {
 		if k := h.leadReachable(ctx, r.ProjectID, role, x.Key, now); k != "" {
 			recips = append(recips, k)
+			break // 主调度能收到就只发主调度，不同时叫醒主助理
 		}
 	}
 	text := stallTell(r, x, rec, waited, h.stallAct(ctx, r, x), rec.Told+1)

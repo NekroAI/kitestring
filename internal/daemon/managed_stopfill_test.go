@@ -271,3 +271,56 @@ func aliveACPForTest(t *testing.T) *relay.ACPClient {
 	t.Cleanup(func() { _ = acp.Close() })
 	return acp
 }
+
+// R-749：一次托管 prompt 里 agy 跑了多个回合（后台任务通知、ks wait 送来的消息都会开新回合），
+// 前面回合上送过的 Stop 不能算作最后一个回合的结束；最后一个回合的 Stop 被拦下没上送时要补发。
+func TestManagedAgy_EarlierRoundStopDoesNotSuppressFill(t *testing.T) {
+	d := &Daemon{sessions: map[string]*sessionInfo{}}
+	key := protocol.SessionKey(protocol.ToolAgy, "conv-rounds")
+	d.managedStopGrace = 50 * time.Millisecond
+	d.managedStopMaxWait = time.Second
+	mp := &managedProc{sessionKey: key, acp: aliveACPForTest(t)}
+	base, _ := d.agyStopState(key) // prompt 开始
+
+	// 第一个回合：Stop 正常上送
+	d.agyRoundBegin(key)
+	d.agyStopBegin(key)
+	d.agyStopEnd(key, true)
+	// 第二个回合（如 ks wait 送来消息）：Stop 被拦下、没上送，随后 prompt 返回
+	d.agyRoundBegin(key)
+	d.agyStopBegin(key)
+	d.agyStopEnd(key, false)
+	if d.awaitAgyHookStop(mp, key, base) {
+		t.Fatal("最后一个回合没上送 Stop，不能因前面回合的 Stop 而不补发")
+	}
+
+	// 最后一个回合的 Stop 已上送：不补发
+	base, _ = d.agyStopState(key)
+	d.agyRoundBegin(key)
+	d.agyStopBegin(key)
+	d.agyStopEnd(key, true)
+	if !d.awaitAgyHookStop(mp, key, base) {
+		t.Fatal("最后一个回合已上送 Stop，不应再补发")
+	}
+}
+
+// R-749：agy 顶层的新回合（UserPromptSubmit）经 hook 进门时重算补发基准；子代理的不算。
+func TestHandleHook_AgyUserPromptSubmitBeginsRound(t *testing.T) {
+	home := t.TempDir()
+	d := makeTestDaemon(t, home)
+	defer func() { _ = d.q.close() }()
+	sid := "conv-round-hook"
+	key := protocol.SessionKey(protocol.ToolAgy, sid)
+	d.agyStopEnd(key, true) // 之前已上送过一条 Stop
+	body, _ := json.Marshal(protocol.HookRequest{Tool: protocol.ToolAgy, Event: "UserPromptSubmit", Payload: map[string]any{
+		"session_id": sid, "hook_event_name": "UserPromptSubmit", "prompt": "继续",
+	}})
+	rec := httptest.NewRecorder()
+	d.handleHook(rec, httptest.NewRequest("POST", "/hook", bytes.NewReader(body)))
+	if rec.Code >= 300 {
+		t.Fatalf("hook 返回 %d：%s", rec.Code, rec.Body.String())
+	}
+	if rb, ok := d.agyRoundStart(key); !ok || rb != 1 {
+		t.Fatalf("新回合应记下当时的 Stop 计数 1，得到 %d（记过=%v）", rb, ok)
+	}
+}
