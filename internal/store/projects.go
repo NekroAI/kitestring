@@ -909,6 +909,15 @@ func (s *Store) BestProjectPath(ctx context.Context, projectID, deviceID string)
 			devPaths = append(devPaths, p)
 		}
 	}
+	// 目录名和项目名一致的优先（R-743）：项目在设备上跑过会话的各个目录都会被登记，
+	// 没标默认、没确认时若只按路径长短挑，rollcall-G22 会压过 rollcall-squad。
+	projName := ""
+	if proj, perr := s.GetProject(ctx, projectID); perr == nil {
+		projName = strings.TrimSpace(proj.Name)
+	}
+	nameMatch := func(path string) bool {
+		return projName != "" && strings.EqualFold(protocol.PathBase(path), projName)
+	}
 	sort.SliceStable(devPaths, func(i, j int) bool {
 		a, b := devPaths[i], devPaths[j]
 		if a.IsDefault != b.IsDefault {
@@ -919,6 +928,9 @@ func (s *Store) BestProjectPath(ctx context.Context, projectID, deviceID string)
 		}
 		if a.Confirmed != b.Confirmed {
 			return a.Confirmed
+		}
+		if am, bm := nameMatch(a.Path), nameMatch(b.Path); am != bm {
+			return am
 		}
 		return len(a.Path) < len(b.Path)
 	})
