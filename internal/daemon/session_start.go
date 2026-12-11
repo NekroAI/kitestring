@@ -11,6 +11,7 @@ import (
 
 	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/relay"
+	"github.com/NekroAI/kitestring/internal/roles"
 )
 
 const (
@@ -81,9 +82,10 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 	wtCreated := false
 	wtPath := ""
 	// 同一目录同时只允许一个写代码的会话（D-11072 #8 / R-627 验收标准 6）：
-	// 若显式要求 worktree，或当前目录已被本机另一个活跃写会话占用，则自动建独立 worktree。
+	// 若显式要求 worktree，或开发身份遇到当前目录已被本机另一个活跃写会话占用，则自动建独立 worktree。
+	// 轻接入等其他会话不自动建（R-744）：没加 --worktree 就开在项目目录本身。
 	if !q.ReadOnly {
-		needWT := q.Worktree || d.isWriteDirOccupied(actualCwd)
+		needWT := d.needIsolatedWorktree(q, actualCwd)
 		if needWT {
 			createdWT, err := relay.CreateIsolatedWorktree(ctx, actualCwd, q.ProjectName, "")
 			if err != nil {
@@ -135,7 +137,7 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 		}
 	}
 
-	if !q.ReadOnly && out.SessionKey != "" {
+	if !q.ReadOnly && q.Role != roles.Lite && out.SessionKey != "" {
 		d.markWriteDirOccupied(actualCwd, out.SessionKey)
 	}
 
@@ -165,6 +167,16 @@ func (d *Daemon) sessionAlreadyActiveLocked(sessionKey string) bool {
 	return false
 }
 
+// needIsolatedWorktree 判断是否要为新会话建独立工作树（R-744）：
+// 显式要求（--worktree）一定建；否则只有开发身份遇到目录被另一个写会话占用才自动建，
+// 轻接入等其他会话开在项目目录本身。
+func (d *Daemon) needIsolatedWorktree(q protocol.StartSessionReq, cwd string) bool {
+	if q.Worktree {
+		return true
+	}
+	return q.Role == roles.Dev && d.isWriteDirOccupied(cwd)
+}
+
 func (d *Daemon) isWriteDirOccupied(cwd string) bool {
 	norm := strings.ToLower(filepath.Clean(cwd))
 	d.mu.Lock()
@@ -184,7 +196,7 @@ func (d *Daemon) isWriteDirOccupied(cwd string) bool {
 		}
 		// 跳过只读身份（评审 / 顾问 / 主助理 / 主调度）
 		role := d.roles[key]
-		if role == "reviewer" || role == "advisor" || role == "aide" || role == "pm" {
+		if role == "reviewer" || role == "advisor" || role == "aide" || role == "pm" || role == roles.Lite {
 			continue
 		}
 		if d.sessionAlreadyActiveLocked(key) {
