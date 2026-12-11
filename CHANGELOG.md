@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.5] — 2026-12-11
+
+0.8.4 之后的版本，按需求归纳主要变化。
+
+### 会话与设备
+- 不带 `--cwd` 开会话时，登记目录里目录名与项目名一致的优先，不再让名字更短的目录抢先（R-743）。
+- 轻接入等非开发会话不再因目录被占用而自动放进 `.ks-worktrees`，只有加 `--worktree` 或开发身份遇到占用才新建工作树（R-744）。
+- 只读会话放行 git 的 `HEAD^` 写法和单独的 `2>&1`、`2>/dev/null`（R-745）。
+- 托管 agy 会话被要求停下、收尾后不再一直显示「运行中 · 停下中」：一轮里跑了多个回合时也能补上结束事件，停下提醒送达后结束本轮不再被拦下（R-749）。
+
+### 无进展提醒
+- 需求无进展的判定从 30 秒改为 15 秒；挂着 `ks wait` 待命、又没有运行中命令或子任务的，满 10 分钟才算，开发等远端作业或回复时不再频繁被报。主调度能收到时只提醒主调度，不再同时叫醒主助理（R-749）。
+
 ## [0.8.4] — 2026-12-11
 
 0.8.3 之后的版本，按需求归纳主要变化。
