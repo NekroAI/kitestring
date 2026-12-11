@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.4] — 2026-12-11
+
+0.8.3 之后的版本，按需求归纳主要变化。
+
+### 会话与设备
+- 纸鸢开的 agy 托管会话：指定的模型按可选模型对到完整 ID，对不上时报错并列出可选值；偶发读不到 agy 版本时重新检测，报错写明实际版本和所需版本；只读会话的命令被拒、中断后自动续发，带首轮任务开出的评审会话能直接开始执行（R-731）。
+- 新会话接任身份时，上一任单独订阅的需求（含订阅方式）和退订设置一并转给接任会话，不再接任后收不到变动或恢复默认订阅（R-736）。
+
+### 团队消息
+- `ks team tell` 没写 `--to` 时，第一个参数是本项目在线会话的会话键或会话名就当作收件人，回执写明送给谁，不再把消息误送主调度（R-732）。
+
 ## [0.8.3] — 2026-12-10
 
 0.8.2 之后的版本，按需求归纳主要变化。
