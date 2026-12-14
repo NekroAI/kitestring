@@ -1,9 +1,10 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import { DropdownMenu } from 'radix-ui'
 import { RefIndexProvider } from '../ui/refmark'
 import { Crash } from '../ui/crash'
-import { Check, Contrast, FolderGit2, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Sun, WifiOff } from 'lucide-react'
+import { lazyNamed } from '../ui/lazy'
+import { Check, Contrast, FolderGit2, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, WifiOff } from 'lucide-react'
 import { useAuthStatus, useCommsPending, useLiveUpdates } from '../api/queries'
 import { useScopesPending } from '../api/workspaces'
 import { t } from '../i18n'
@@ -14,25 +15,28 @@ import { Tip } from '../ui/base'
 import { useWorkbench } from './inbox'
 import { useTodo } from './desk'
 import { useHistoryLog, usePanelParams } from './nav'
-import { useTabDrag } from './tabDrag'
-import { useSwitchTab, useTabHistory } from './tabHistory'
+import { useTabHistory } from './tabHistory'
+import { useMobileMode } from '../mobile/mode'
+import { MobileShell } from '../mobile/shell/MobileShell'
 import { AwayBar } from './brief'
 import { planState, PlanPanel } from './plans'
-import { ApprovalPanel } from './approval'
-import { DecisionPanel } from './DecisionPanel'
-import { useDecisions, usePlans, useRequirements } from '../api/queries'
 import { ReqPanel } from './reqDrawer'
-import { SessionPanel } from './SessionPanel'
+import { useDecisions, usePlans, useRequirements } from '../api/queries'
 import { useDraftSweep } from './draft'
 import { useCompactSync } from './assign'
 import { usePushNotificationSync } from '../lib/push'
 import { CommandProvider, modKey, useCommand, withKey } from './command'
 import { ScopeProvider, useScope } from './scope'
-import { MobileScopeTrigger, Num, openScopePanel, ScopePanel, ScopeTitle } from './scopeSwitch'
+import { Num, ScopePanel, ScopeTitle } from './scopeSwitch'
 import { countByProject, outsideCount } from '../lib/scope'
 import { Card, Empty } from '../ui/base'
 import { globalNav, navCount, scopedNav, ShellCtx, type Counts } from './shellNav'
-import { SideChannels, useMentionDot } from './discuss/side'
+import { SideChannels } from './discuss/side'
+
+// 重型会话与审批面板按需分包：首屏冷启动不解析这些模块；首次打开后保留挂载，桌面退出动效不受影响。
+const SessionPanel = lazyNamed(() => import('./SessionPanel'), (m) => m.SessionPanel, { fallback: null })
+const DecisionPanel = lazyNamed(() => import('./DecisionPanel'), (m) => m.DecisionPanel, { fallback: null })
+const ApprovalPanel = lazyNamed(() => import('./approval'), (m) => m.ApprovalPanel, { fallback: null })
 
 // 页面切换不做进出场动画：路由直接切换，避免闪烁与白屏。
 
@@ -46,15 +50,10 @@ export function Logo({ className }: { className?: string }) {
         <polygon points="64,10 22,54 64,54" fill="#D9503D" />
         <polygon points="64,10 64,54 106,54" fill="#EE7A60" />
         <polygon points="22,54 64,118 64,54" fill="#A9311F" />
-        <polygon points="64,54 64,118 106,54" fill="#C2402D" />
+        <polygon points="64,54 106,54 64,118" fill="#C2402D" />
       </g>
     </svg>
   )
-}
-
-function Count({ n, tone = 'seal' }: { n: number; tone?: 'seal' | 'wait' }) {
-  if (!n) return null
-  return <span key={n} className={cx('pop flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] leading-none font-semibold tabular', tone === 'wait' ? 'bg-wait text-white dark:text-bg' : 'bg-seal text-seal-fg')}>{n > 99 ? '99+' : n}</span>
 }
 
 const tabOf = (search: string) => new URLSearchParams(search).get('tab')
@@ -281,117 +280,6 @@ function DevicesTip() {
   )
 }
 
-// 手机底部导航（R-510，D-7455）：悬浮玻璃胶囊，工作台、需求、通讯、分享常驻，最后一格「更多」（独立页 /…/more）。
-// 选中项下面是一块滑块，换页时弹簧位移；胶囊上方一段底色渐隐，内容滑到栏下时不被硬切。
-// 按住横拖切换（R-531，app/tabDrag.ts）：滑块跟手，松手吸附到最近一格；轻点时滑块先过去，不等新页面画完。
-// 各格平级（R-532，app/tabHistory.ts）：切换不压历史栈，左滑 / 返回只在当前这一格里后退；切换不播整页的视图过渡，内容直接换上（原生标签栏的做法），
-// 整页过渡在慢机上会把画面冻住到新页面画完，滑块也跟着停住。
-// 工作台旁是朱砂数字（待处理）；通讯、分享、更多（资源库待审）旁是藤黄小点，语义同侧栏。
-function TabBar({ counts, commsSearch }: { counts: Counts; commsSearch: string }) {
-  const sc = useScope()
-  const all = scopedNav(sc)
-  const main = all.filter((n) => n.mobile)
-  const rest = all.filter((n) => !n.mobile)
-  const mention = useMentionDot() // 讨论里有人 @ 你：「更多」的小点变朱砂（R-556）
-  const moreTip = rest
-    .map((n) => navCount(n.page, counts).tip)
-    .filter(Boolean)
-    .join(t.common.sep)
-  const cells = [
-    ...main.map((n) => {
-      const k = navCount(n.page, counts)
-      return { key: n.page, to: n.page === 'comms' ? sc.to('comms', commsSearch) : sc.to(n.page), label: n.label, icon: n.icon, active: sc.section === n.page, n: k.tone === 'seal' ? k.n : 0, dot: k.tone === 'wait' && k.n > 0, tip: k.tip }
-    }),
-    { key: 'more', to: sc.to('more'), label: t.nav.more, icon: MoreHorizontal, active: sc.section === 'more' || sc.section === 'discuss' || sc.section === null || rest.some((n) => n.page === sc.section), n: 0, dot: !!moreTip || mention, tip: [mention ? t.discuss.mentionTip : '', moreTip].filter(Boolean).join(t.common.sep) || undefined },
-  ]
-  const at = cells.findIndex((c) => c.active)
-  const switchTab = useSwitchTab()
-  const drag = useTabDrag({ count: cells.length, at, onPick: (i) => switchTab(cells[i].to) })
-  const lit = drag.over ?? drag.shown
-  return (
-    <>
-      {/* 渐隐照搬 nekro-nxt 的做法：胶囊下半段近乎不透明，往上淡到透明，文字滑到栏下不和标签叠在一起 */}
-      <div
-        aria-hidden
-        data-tabbar=""
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-20 h-[calc(var(--chrome-bottom)+40px)] pc:hidden"
-        style={{ background: 'linear-gradient(to top, color-mix(in srgb, var(--bg) 88%, transparent) var(--nav-gap), color-mix(in srgb, var(--bg) 50%, transparent) calc(var(--nav-gap) + 36px), transparent)' }}
-      />
-      <nav aria-label={t.nav.scoped} data-tabbar="" className="glass fixed right-[calc(12px+var(--safe-r))] bottom-(--nav-gap) left-[calc(12px+var(--safe-l))] z-30 h-(--nav-h) touch-none rounded-full shadow-sh3 select-none pc:hidden">
-        <div ref={drag.bar} {...drag.handlers} className="group/tabs relative mx-auto grid h-full max-w-md grid-cols-5 p-1">
-          {drag.shown >= 0 && (
-            <span
-              ref={drag.knob}
-              aria-hidden
-              className="absolute inset-y-1 left-1 w-[calc((100%-8px)/5)] rounded-full bg-reply-soft will-change-transform data-[ready]:transition-transform data-[ready]:duration-(--dur-3) data-[ready]:ease-(--spring) data-[follow]:!transition-none dark:bg-surface-3 dark:shadow-[var(--hl)]"
-            />
-          )}
-          {cells.map((c, i) => (
-            <Link
-              key={c.key}
-              to={c.to}
-              data-tab={i}
-              draggable={false}
-              onClick={(e) => {
-                // 底部导航切换不压历史栈（R-532）；带修饰键时照旧交给浏览器（新标签页打开等）
-                if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-                e.preventDefault()
-                switchTab(c.to) // 点的是自己这一格：回到这一格的首页
-              }}
-              aria-current={c.active ? 'page' : undefined}
-              aria-label={c.tip ? `${c.label}${t.common.sep}${c.tip}` : c.label}
-              className={cx(
-                'relative z-[1] flex flex-col items-center justify-center gap-0.5 rounded-full text-[11px] font-medium transition-[color,transform] duration-(--dur-1) active:scale-95 group-data-[dragging]/tabs:active:scale-100',
-                i === lit ? 'text-seal dark:text-accent' : 'text-fg-3',
-              )}
-            >
-              <span key={i === drag.shown ? 'on' : 'off'} className={cx('relative', i === drag.shown && drag.over === null && 'tab-pop')}>
-                <c.icon className="size-[22px]" strokeWidth={i === lit ? 2 : 1.8} />
-                {c.n > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5">
-                    <Count n={c.n} />
-                  </span>
-                )}
-                {c.dot && <span className={cx('absolute -top-0.5 -right-1 size-[7px] rounded-full ring-2 ring-surface', c.key === 'more' && mention ? 'bg-reply' : 'bg-wait')} />}
-              </span>
-              {c.label}
-            </Link>
-          ))}
-        </div>
-      </nav>
-    </>
-  )
-}
-
-// 手机顶栏（R-510，R-520）：玻璃材质。标题位是文楷空间名 ▾，点开从顶栏下方落下空间切换（和桌面侧栏同一份）；
-// 右侧依次是其他空间的待处理（「其他 3」，只在别的空间有事时出现，点开同一块面板看在哪个空间）、断线提示（连接正常时不显示，D-7878）、搜索。
-function MobileHeader({ connected, outside }: { connected: boolean; outside: number }) {
-  const { openPalette } = useCommand()
-  const icon = 'press tap flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2'
-  return (
-    <header className="glass sticky top-0 z-30 border-b border-line/70 pt-(--safe-t) pc:hidden">
-      <div className="flex h-(--bar-h) items-center gap-1 pr-[calc(6px+var(--safe-r))] pl-[calc(10px+var(--safe-l))]">
-        <MobileScopeTrigger className="max-w-[62vw]" />
-        <span className="flex-1" />
-        {outside > 0 && (
-          <button onClick={() => openScopePanel({ focusPending: true })} aria-label={t.scope.outside(outside)} className="press mr-1 flex h-[26px] shrink-0 items-center rounded-full bg-reply-soft px-2.5 text-[12.5px] font-semibold whitespace-nowrap text-reply tabular">
-            {t.scope.outsideChip(outside)}
-          </button>
-        )}
-        {!connected && (
-          <span role="status" aria-label={t.conn.offline} className="flex h-8 shrink-0 items-center gap-1 px-1 text-xs text-danger">
-            <WifiOff className="size-4 animate-pulse" />
-            {t.conn.offlineShort}
-          </span>
-        )}
-        <button onClick={openPalette} aria-label={t.cmd.open} className={icon}>
-          <Search className="size-5" />
-        </button>
-      </div>
-    </header>
-  )
-}
-
 // 网址里的项目不存在（合并、删除后的旧链接）
 function ScopeMissing() {
   return (
@@ -505,34 +393,62 @@ function ShellBody() {
   const home = sc.section === ''
   const full = home || sc.section === 'assets' || sc.section === 'comms' || sc.section === 'link' || sc.section === 'discuss'
 
+  const mobile = useMobileMode()
   const info = useMemo(() => ({ counts, byProject, total, outside, connected, version }), [counts.todo, counts.unsent, counts.guests, counts.assets, byProject, total, outside, connected, version]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeAsk = ask ?? planAsk ?? decAsk
+  const activePlan = planAsk ? null : plan
+  const activeDec = decAsk ? null : dec
+  const seenPanels = useRef({ session: false, dec: false, ask: false })
+  if (session) seenPanels.current.session = true
+  if (activeDec) seenPanels.current.dec = true
+  if (activeAsk) seenPanels.current.ask = true
+
+  const overlays = (
+    <>
+      <ScopePanel byProject={byProject} total={total} />
+      <ReqPanel refId={req} onClose={close} />
+      <PlanPanel code={activePlan} onClose={close} />
+      <Suspense fallback={null}>
+        {seenPanels.current.session && <SessionPanel sessionKey={session} onClose={close} />}
+        {seenPanels.current.dec && <DecisionPanel code={activeDec} onClose={close} />}
+        {seenPanels.current.ask && <ApprovalPanel askKey={activeAsk} onClose={close} />}
+      </Suspense>
+    </>
+  )
 
   return (
     <RefIndexProvider>
-    <CommandProvider>
-    <ShellCtx value={info}>
-    <div className="min-h-dvh">
-      <Sidebar counts={counts} commsSearch={commsSearch} outside={outside} connected={connected} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
-      <MobileHeader connected={connected} outside={outside} />
-      <main className={cx('pb-chrome transition-[padding] duration-200 ease-out', full ? 'pc:pb-5' : 'pc:pb-10', collapsed ? 'pc:pl-[68px]' : 'pc:pl-[248px]')}>
-        {/* 工作台是一屏驾驶舱，用满任意宽度（R-170，去掉原来 1880px 的上限）；资源库与通讯页同样铺满全屏、各栏独立滚动（R-383、R-424）；
-            需求池盘面随屏幕一直放宽到 3600px（R-133，2K / 4K / 21:9 用满），其余页面保持 1360px 的阅读宽度 */}
-        <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'pc:pt-6' : 'pc:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
-          {!home && <AwayBar now={now} />}
-          {/* 页面主体出错时只换掉主体，侧栏、底栏和抽屉照常；换页面自动重来（R-712） */}
-          <Crash resetKey={pathname}>{sc.missing && sc.section !== null ? <ScopeMissing /> : <Outlet />}</Crash>
-        </div>
-      </main>
-      <TabBar counts={counts} commsSearch={commsSearch} />
-      <ScopePanel byProject={byProject} total={total} />
-      <SessionPanel sessionKey={session} onClose={close} />
-      <ReqPanel refId={req} onClose={close} />
-      <PlanPanel code={planAsk ? null : plan} onClose={close} />
-      <DecisionPanel code={decAsk ? null : dec} onClose={close} />
-      <ApprovalPanel askKey={ask ?? planAsk ?? decAsk} onClose={close} />
-    </div>
-    </ShellCtx>
-    </CommandProvider>
+      <ShellCtx value={info}>
+        {mobile ? (
+          <MobileShell
+            counts={counts}
+            commsSearch={commsSearch}
+            outside={outside}
+            connected={connected}
+            now={now}
+            home={home}
+            missing={sc.missing}
+            missingNode={<ScopeMissing />}
+            overlays={overlays}
+          >
+            <Outlet />
+          </MobileShell>
+        ) : (
+          <CommandProvider>
+            <div data-desk-shell="" className="min-h-dvh">
+              <Sidebar counts={counts} commsSearch={commsSearch} outside={outside} connected={connected} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+              <main className={cx('pb-chrome transition-[padding] duration-200 ease-out', full ? 'pc:pb-5' : 'pc:pb-10', collapsed ? 'pc:pl-[68px]' : 'pc:pl-[248px]')}>
+                <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'pc:pt-6' : 'pc:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
+                  {!home && <AwayBar now={now} />}
+                  <Crash resetKey={pathname}>{sc.missing && sc.section !== null ? <ScopeMissing /> : <Outlet />}</Crash>
+                </div>
+              </main>
+              {overlays}
+            </div>
+          </CommandProvider>
+        )}
+      </ShellCtx>
     </RefIndexProvider>
   )
 }

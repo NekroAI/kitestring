@@ -58,10 +58,26 @@ const authMiddleware: Middleware = {
   },
 }
 
-// 写操作最多等 30 秒（R-236 / R-265）：纸鸢重启、代理挂住时请求可能一直没有回音，按钮转着、什么提示都没有，像是「点了没反应」；
-// 到点按失败处理，提示写明「纸鸢长时间未响应。未做改动，可重试。」。读取（GET）和实时推送不受影响；上传附件走 XHR，另有进度和超时。
+// 写操作最多等 30 秒（R-236 / R-265），普通接口读取最多等 15 秒（Mobile V2 第 5.1 节）：
+// 弱网或反代挂住时及时进入可重试状态，不再无限挂起；实时推送（/api/stream*）与文件上传不经此处。
 const WRITE_TIMEOUT_MS = 30_000
-const timedFetch = (req: Request) => (req.method === 'GET' || req.signal.aborted ? fetch(req) : fetch(new Request(req, { signal: AbortSignal.timeout(WRITE_TIMEOUT_MS) })))
+const GET_TIMEOUT_MS = 15_000
+
+function withTimeout(req: Request, ms: number): Request {
+  const timeout = AbortSignal.timeout(ms)
+  if (!req.signal) return new Request(req, { signal: timeout })
+  if (typeof AbortSignal.any === 'function') return new Request(req, { signal: AbortSignal.any([req.signal, timeout]) })
+  return new Request(req, { signal: timeout })
+}
+
+const timedFetch = (req: Request) => {
+  if (req.signal?.aborted) return fetch(req)
+  if (req.method === 'GET') {
+    if (req.url.includes('/api/stream')) return fetch(req)
+    return fetch(withTimeout(req, GET_TIMEOUT_MS))
+  }
+  return fetch(withTimeout(req, WRITE_TIMEOUT_MS))
+}
 
 export const api = createClient<paths>({ baseUrl: '', credentials: 'same-origin', fetch: timedFetch })
 api.use(authMiddleware)

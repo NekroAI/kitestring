@@ -1,9 +1,21 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform, type AnimationPlaybackControls, type MotionValue, type Transition } from 'motion/react'
-import { cx } from '../lib/util'
+import { cx, useDesktop } from '../lib/util'
 import { Crash } from './crash'
 import { clamp, G, rebase, rub } from '../lib/gesture'
 import { springCurve, StripCore, type StripOpts } from '../lib/strip'
+import {
+  animateSpringAxis,
+  animateTransformEase,
+  clearTransformStyles,
+  GESTURE_PHYSICS,
+  guardPostDragClick,
+  MOTION_DURATION,
+  MOTION_EASE,
+  readTranslate,
+  type MotionHandle,
+} from '../mobile/motion'
 
 // 全站手势（R-73，D-491 定稿）：一套参数、一种弹簧、按下即打断。
 // - 参数与纯逻辑（松手判定、妙控板一段手势的聚合）在 lib/gesture.ts，这里是接到 DOM / React 上的部分。
@@ -111,14 +123,17 @@ export function tracker() {
   }
 }
 
-// swallowClick：拖动后松手的那次点击不算点击。
+// swallowClick：只拦截本次成功拖动松手后紧跟着派发的同一次合成 click（<= 80ms），不吞掉取消后或 135ms 后的独立点击（Mobile V2 第 3.4 节）。
 export function swallowClick() {
+  const armedAt = performance.now()
   const f = (e: Event) => {
+    window.removeEventListener('click', f, { capture: true })
+    if (performance.now() - armedAt > 80) return
     e.stopPropagation()
     e.preventDefault()
   }
   window.addEventListener('click', f, { capture: true, once: true })
-  window.setTimeout(() => window.removeEventListener('click', f, { capture: true }), 400)
+  window.setTimeout(() => window.removeEventListener('click', f, { capture: true }), 80)
 }
 
 // scrollsX：el 往 dx 方向（正数向右）还能横向滚动的最近祖先（到 stop 为止）；没有返回 null。
@@ -341,7 +356,7 @@ export function useDrag<S>(el: HTMLElement | null, h: DragHandlers<S>) {
       a = null
       if (!cur) return
       if (cur.axis) {
-        swallowClick()
+        if (!cancel) swallowClick()
         hr.current.end(cur.s, cancel ? { x: 0, y: 0 } : cur.tr.v(), cancel)
       } else hr.current.tap?.(cur.s)
     }
@@ -419,7 +434,402 @@ type Leave = { k: string; side: number }
 // - 按钮、← →、盖印后自动翻到下一件：k 直接变了，带子从原位置换参照后弹过来；动画中途再变也接着当前速度走。
 // - 动画中途再按住：停在手指下面接着拖。
 // render(key)：画任意一件（这一件和邻件同一个函数）。dir：k 不是邻件时（跳着前进）从哪边来。
-export function Pager({ k, dir, prev, next, onNav, render }: { k: string; dir: number; prev?: string; next?: string; onNav: (d: 1 | -1) => boolean | void; render: (key: string) => ReactNode }) {
+export type PagerPreview = { title: string; code?: string; tag?: string; meta?: string }
+
+export function Pager({
+  k,
+  dir,
+  prev,
+  next,
+  prevPreview,
+  nextPreview,
+  onNav,
+  render,
+}: {
+  k: string
+  dir: number
+  prev?: string
+  next?: string
+  prevPreview?: PagerPreview
+  nextPreview?: PagerPreview
+  onNav: (d: 1 | -1) => boolean | void
+  render: (key: string) => ReactNode
+}) {
+  const desktop = useDesktop()
+  if (!desktop) {
+    return (
+      <MobilePager
+        k={k}
+        dir={dir}
+        prev={prev}
+        next={next}
+        prevPreview={prevPreview}
+        nextPreview={nextPreview}
+        onNav={onNav}
+        render={render}
+      />
+    )
+  }
+  return <DesktopPager k={k} dir={dir} prev={prev} next={next} onNav={onNav} render={render} />
+}
+
+// MobilePager：单页零膨胀（绝不挂载 inert 邻页），基于 touch-action: pan-y + 纯局部 Pointer Events 实现无阻塞左右轻滑切上一条/下一条，
+// 拖动时在边缘展示目标条目的毛玻璃摘要胶囊（类型 / 编号 / 标题），松手前即可预见将要切换的内容。
+function MobilePager({
+  k,
+  dir,
+  prev,
+  next,
+  prevPreview,
+  nextPreview,
+  onNav,
+  render,
+}: {
+  k: string
+  dir: number
+  prev?: string
+  next?: string
+  prevPreview?: PagerPreview
+  nextPreview?: PagerPreview
+  onNav: (d: 1 | -1) => boolean | void
+  render: (key: string) => ReactNode
+}) {
+  const SLOP = GESTURE_PHYSICS.pagerSlop
+  const THRESHOLD = GESTURE_PHYSICS.pagerThreshold
+  const FLICK_MIN = GESTURE_PHYSICS.pagerFlickMinPx
+  const FLICK_V = GESTURE_PHYSICS.pagerFlickVx
+  const EDGE_OFF = GESTURE_PHYSICS.pagerEdgePreviewOffset
+
+  const pageRef = useRef<HTMLDivElement>(null)
+  const hintBoxRef = useRef<HTMLDivElement>(null)
+  const pageAnimRef = useRef<MotionHandle | null>(null)
+  const prevKeyRef = useRef(k)
+  const navDirRef = useRef<'next' | 'prev' | null>(null)
+  const resetTimerRef = useRef<number | null>(null)
+  const [hint, setHint] = useState<{ side: 'left' | 'right'; armed: boolean } | null>(null)
+  const dragRef = useRef<{
+    id: number
+    x0: number
+    y0: number
+    lockX: number
+    startShift: number
+    lastX: number
+    lastT: number
+    side: 'left' | 'right' | null
+    pull: number
+    pullV: number
+    canPrev: boolean
+    canNext: boolean
+  } | null>(null)
+
+  const clearResetTimer = () => {
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current)
+      resetTimerRef.current = null
+    }
+  }
+
+  const applyHintFrame = (el: HTMLDivElement | null, side: 'left' | 'right', pull: number) => {
+    if (!el) return
+    const p = clamp(pull / THRESHOLD, 0, 1)
+    const over = Math.max(0, pull - THRESHOLD)
+    const edgeSign = side === 'left' ? -1 : 1
+    // 0 -> THRESHOLD 从屏幕边缘外随手指连续滑入到位，越过阈值后带轻微橡皮筋超程
+    const baseTx = edgeSign * EDGE_OFF * (1 - p)
+    const overTx = -edgeSign * Math.min(12, rub(over, 24))
+    const scale = 0.85 + 0.15 * p + Math.min(0.03, over / 700)
+    const opacity = clamp((p - 0.03) / 0.75, 0, 1)
+    el.style.transition = 'none'
+    el.style.transform = `translate3d(${(baseTx + overTx).toFixed(2)}px, 0, 0) scale(${scale.toFixed(4)})`
+    el.style.opacity = opacity.toFixed(3)
+  }
+
+  // 切页后用可中断 WAAPI 顺向推入（完成后立刻释放控制权，彻底避免 CSS animation 阻塞下一次手势 transform）
+  useLayoutEffect(() => {
+    if (prevKeyRef.current === k) return
+    prevKeyRef.current = k
+    const el = pageRef.current
+    if (!el) return
+    pageAnimRef.current?.stop()
+    pageAnimRef.current = null
+    const moveDir = navDirRef.current ?? (dir < 0 ? 'prev' : 'next')
+    navDirRef.current = null
+    const w = el.clientWidth || window.innerWidth || 390
+    const fromX = moveDir === 'next' ? Math.round(w * 0.24) : -Math.round(w * 0.24)
+    pageAnimRef.current = animateTransformEase(el, {
+      fromTransform: `translate3d(${fromX}px, 0, 0)`,
+      toTransform: 'translate3d(0, 0, 0)',
+      fromOpacity: 0.52,
+      toOpacity: 1,
+      duration: MOTION_DURATION.swap,
+      easing: MOTION_EASE.spatial,
+      clearOnDone: true,
+      onDone: () => {
+        pageAnimRef.current = null
+      },
+    })
+  }, [k, dir])
+
+  // 胶囊挂载首帧在绘制前对齐到当前手势行程
+  useLayoutEffect(() => {
+    if (!hint) return
+    const d = dragRef.current
+    const pull = d && d.side === hint.side ? d.pull : 0
+    applyHintFrame(hintBoxRef.current, hint.side, pull)
+  }, [hint?.side]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => {
+    clearResetTimer()
+    pageAnimRef.current?.stop()
+    pageAnimRef.current = null
+  }, [])
+
+  const inHorizontalScroller = (target: Element | null, boundary: Element | null) => {
+    let cur = target
+    while (cur && cur !== boundary) {
+      if (cur instanceof HTMLElement && cur.scrollWidth > cur.clientWidth + 4) {
+        const ox = getComputedStyle(cur).overflowX
+        if (ox === 'auto' || ox === 'scroll') return true
+      }
+      cur = cur.parentElement
+    }
+    return false
+  }
+
+  const resetVisual = (springBack: boolean, releaseVx = 0) => {
+    clearResetTimer()
+    const el = pageRef.current
+    const hEl = hintBoxRef.current
+    const side = dragRef.current?.side ?? hint?.side ?? null
+    dragRef.current = null
+
+    if (springBack && el && !reducedMotion()) {
+      const curPos = pageAnimRef.current ? pageAnimRef.current.stop() : readTranslate(el)
+      pageAnimRef.current = animateSpringAxis(el, {
+        axis: 'x',
+        from: curPos.x,
+        to: 0,
+        velocityPxPerMs: releaseVx,
+        clearOnDone: true,
+        onDone: () => {
+          pageAnimRef.current = null
+        },
+      })
+      if (hEl && side) {
+        const edgeSign = side === 'left' ? -1 : 1
+        hEl.style.transition = `transform ${MOTION_DURATION.swap}ms ${MOTION_EASE.soft}, opacity 170ms ease`
+        hEl.style.transform = `translate3d(${edgeSign * EDGE_OFF}px, 0, 0) scale(0.85)`
+        hEl.style.opacity = '0'
+      }
+      setHint((cur) => (cur && cur.armed ? { ...cur, armed: false } : cur))
+      resetTimerRef.current = window.setTimeout(() => {
+        resetTimerRef.current = null
+        if (!dragRef.current) setHint(null)
+      }, MOTION_DURATION.swap + 20)
+    } else {
+      pageAnimRef.current?.stop()
+      pageAnimRef.current = null
+      clearTransformStyles(el, { opacity: true })
+      setHint(null)
+    }
+  }
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if ((e.pointerType !== 'touch' && e.pointerType !== 'pen') || !e.isPrimary) return
+    // 屏幕左缘留给主屏独立模式边缘返回与 Safari 系统返回
+    if (e.clientX < GESTURE_PHYSICS.edgeWidth + 2) return
+    const target = e.target instanceof Element ? e.target : null
+    if (!target || noDrag(target) || target.closest('[data-no-edge-back]')) return
+    if (inHorizontalScroller(target, e.currentTarget)) return
+    if (!prev && !next) return
+    clearResetTimer()
+    const pos = pageAnimRef.current ? pageAnimRef.current.stop() : { x: 0, y: 0 }
+    pageAnimRef.current = null
+    if (hint) setHint(null)
+    dragRef.current = {
+      id: e.pointerId,
+      x0: e.clientX,
+      y0: e.clientY,
+      lockX: e.clientX,
+      startShift: pos.x,
+      lastX: e.clientX,
+      lastT: performance.now(),
+      side: null,
+      pull: 0,
+      pullV: 0,
+      canPrev: !!prev,
+      canNext: !!next,
+    }
+  }
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current
+    if (!d || d.id !== e.pointerId) return
+    const dx = e.clientX - d.x0
+    const dy = e.clientY - d.y0
+    if (!d.side) {
+      if (Math.hypot(dx, dy) < SLOP) return
+      // 纵向滚动优先：立刻放弃，让浏览器 pan-y 合成线程满帧接管
+      if (Math.abs(dy) * 1.35 > Math.abs(dx)) {
+        if (Math.abs(d.startShift) > 0.5 && pageRef.current) {
+          pageAnimRef.current = animateSpringAxis(pageRef.current, { axis: 'x', from: d.startShift, to: 0, clearOnDone: true })
+        }
+        dragRef.current = null
+        return
+      }
+      // 单次手势锁定方向：松手前不再翻转到另一侧，反悔往回推只平滑收回到 0
+      const side: 'left' | 'right' = dx > 0 ? 'left' : 'right'
+      d.side = side
+      d.lockX = e.clientX
+      d.lastX = e.clientX
+      d.lastT = performance.now()
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        /* 合成事件或已释放时忽略 */
+      }
+      const hasTarget = side === 'left' ? d.canPrev : d.canNext
+      if (hasTarget) setHint({ side, armed: false })
+      return
+    }
+
+    const now = performance.now()
+    const dt = Math.max(1, now - d.lastT)
+    const stepX = e.clientX - d.lastX
+    const rawV = (d.side === 'left' ? stepX : -stepX) / dt
+    d.pullV = d.pullV * 0.4 + rawV * 0.6
+    d.lastX = e.clientX
+    d.lastT = now
+
+    const pull = Math.max(0, d.side === 'left' ? e.clientX - d.lockX : d.lockX - e.clientX)
+    d.pull = pull
+
+    const hasTarget = d.side === 'left' ? d.canPrev : d.canNext
+    const maxShift = hasTarget ? 52 : 14
+    const pageSign = d.side === 'left' ? 1 : -1
+    const damped = pageSign * Math.min(maxShift, rub(pull, maxShift * 1.6))
+    if (pageRef.current) {
+      pageRef.current.style.transition = 'none'
+      pageRef.current.style.willChange = 'transform'
+      pageRef.current.style.transform = `translate3d(${damped.toFixed(2)}px, 0, 0)`
+    }
+
+    if (hasTarget) {
+      applyHintFrame(hintBoxRef.current, d.side, pull)
+      const armed = pull >= THRESHOLD
+      setHint((cur) => (cur && cur.side === d.side && cur.armed === armed ? cur : { side: d.side!, armed }))
+    }
+  }
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current
+    if (!d || d.id !== e.pointerId) return
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      } catch {
+        /* 忽略 */
+      }
+    }
+    if (!d.side) {
+      if (Math.abs(d.startShift) > 0.5 && pageRef.current) {
+        pageAnimRef.current = animateSpringAxis(pageRef.current, { axis: 'x', from: d.startShift, to: 0, clearOnDone: true })
+      }
+      dragRef.current = null
+      return
+    }
+    guardPostDragClick(window)
+    const hasTarget = d.side === 'left' ? d.canPrev : d.canNext
+    const liveV = performance.now() - d.lastT > 90 ? 0 : d.pullV
+    const reversing = liveV < -0.25
+    const commit = hasTarget && !reversing && (d.pull >= THRESHOLD || (d.pull >= FLICK_MIN && liveV >= FLICK_V))
+    if (commit) {
+      const goPrev = d.side === 'left'
+      navDirRef.current = goPrev ? 'prev' : 'next'
+      // 直接切页并清除提示，不先把当前页弹回 0 再播第二段入场动画（第 5.3 节）
+      dragRef.current = null
+      clearResetTimer()
+      setHint(null)
+      onNav(goPrev ? -1 : 1)
+    } else {
+      const pageSign = d.side === 'left' ? 1 : -1
+      resetVisual(true, pageSign * liveV)
+    }
+  }
+
+  const preview = hint ? (hint.side === 'left' ? prevPreview : nextPreview) : undefined
+
+  return (
+    <div
+      className="relative flex min-h-0 flex-1 touch-pan-y flex-col overflow-hidden bg-surface"
+      data-page={k}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => resetVisual(true, 0)}
+    >
+      <div
+        ref={pageRef}
+        key={k}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <Crash>{k ? render(k) : null}</Crash>
+      </div>
+      {hint && (
+        <div
+          aria-hidden
+          className={cx(
+            'pointer-events-none absolute top-[40%] z-20 -translate-y-1/2',
+            hint.side === 'left' ? 'left-3' : 'right-3',
+          )}
+        >
+          <div
+            ref={hintBoxRef}
+            className="will-change-[transform,opacity]"
+          >
+            <div
+              data-pager-preview={hint.side}
+              data-armed={hint.armed ? '1' : '0'}
+              className={cx(
+                'flex items-center gap-2.5 border bg-surface/94 shadow-sh3 backdrop-blur-xl transition-[border-color,background-color] duration-150 dark:bg-surface-2/92',
+                hint.side === 'right' && 'flex-row-reverse text-right',
+                preview
+                  ? hint.side === 'right'
+                    ? 'max-w-[min(264px,calc(100vw-32px))] rounded-2xl py-2.5 pr-2.5 pl-3.5'
+                    : 'max-w-[min(264px,calc(100vw-32px))] rounded-2xl py-2.5 pr-3.5 pl-2.5'
+                  : 'size-10 justify-center rounded-full',
+                hint.armed ? 'border-seal/50 dark:border-reply/60' : 'border-line-strong/75',
+              )}
+            >
+              <span
+                className={cx(
+                  'flex size-8 shrink-0 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150',
+                  hint.armed ? 'scale-110 bg-seal text-seal-fg shadow-xs' : 'bg-sunken text-fg-2',
+                )}
+              >
+                {hint.side === 'left' ? <ChevronLeft className="size-[18px]" /> : <ChevronRight className="size-[18px]" />}
+              </span>
+              {preview && (
+                <div className="min-w-0 flex-1">
+                  {(preview.tag || preview.code || preview.meta) && (
+                    <div className={cx('flex items-center gap-1.5 text-[11px] leading-4', hint.side === 'right' && 'justify-end')}>
+                      {preview.tag && <span className={cx('shrink-0 font-semibold transition-colors duration-150', hint.armed ? 'text-reply' : 'text-fg-2')}>{preview.tag}</span>}
+                      {preview.code && <span className="shrink-0 font-mono text-fg-3">{preview.code}</span>}
+                      {preview.meta && <span className="min-w-0 truncate text-fg-3">{preview.meta}</span>}
+                    </div>
+                  )}
+                  <div className="line-clamp-2 text-[13px] leading-[1.35] font-medium text-fg">{preview.title}</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DesktopPager({ k, dir, prev, next, onNav, render }: { k: string; dir: number; prev?: string; next?: string; onNav: (d: 1 | -1) => boolean | void; render: (key: string) => ReactNode }) {
   const bind = useContext(PagerBind)
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const track = useRef<HTMLDivElement>(null)
@@ -553,9 +963,242 @@ if (typeof document !== 'undefined')
 
 const ACT_W = 84
 
-// SwipeRow：列表条目左滑露出快捷操作（D-491：「通过 / 退回」，再点一下才执行）。只接触屏；
-// 过 G.rowOpen 或左甩松手停在打开，右滑或点条目本身收起；同一时间只开一行。
+// SwipeRow：列表条目左滑露出快捷操作（D-491：「通过 / 退回」，再点一下才执行）。
+// - 移动端采用纯 touch-action: pan-y + 局部 Pointer Events（零非被动 touchmove），纵向滚屏永远由浏览器合成线程满帧接管，
+//   明确左滑时才跟手露出操作条并带弹簧回弹；
+// - 桌面 / 平板保留原 DesktopSwipeRow。
 export function SwipeRow({ actions, disabled, children, className, flat }: { actions: RowAction[]; disabled?: boolean; children: ReactNode; className?: string; flat?: boolean }) {
+  const desktop = useDesktop()
+  if (!desktop) {
+    if (disabled || !actions.length) return <div className={cx('relative', className)}>{children}</div>
+    return (
+      <MobileSwipeRow actions={actions} disabled={disabled} className={className} flat={flat}>
+        {children}
+      </MobileSwipeRow>
+    )
+  }
+  return <DesktopSwipeRow actions={actions} disabled={disabled} className={className} flat={flat}>{children}</DesktopSwipeRow>
+}
+
+function MobileSwipeRow({ actions, disabled, children, className, flat }: { actions: RowAction[]; disabled?: boolean; children: ReactNode; className?: string; flat?: boolean }) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const fgRef = useRef<HTMLDivElement>(null)
+  const actRef = useRef<HTMLDivElement>(null)
+  const actInnerRef = useRef<HTMLDivElement>(null)
+  const animRef = useRef<MotionHandle | null>(null)
+  const curX = useRef(0)
+  const [opened, setOpened] = useState(false)
+  const [clip, setClip] = useState(false)
+  const dragRef = useRef<{ id: number; x0: number; y0: number; from: number; lastX: number; lastT: number; vx: number; locked: boolean } | null>(null)
+  const full = ACT_W * actions.length
+
+  const syncVisual = (px: number) => {
+    curX.current = px
+    const fg = fgRef.current
+    const act = actRef.current
+    const inner = actInnerRef.current
+    if (fg) {
+      fg.style.transform = Math.abs(px) < 0.25 ? '' : `translate3d(${px.toFixed(2)}px, 0, 0)`
+    }
+    const openW = Math.max(0, -px)
+    if (act) {
+      act.style.width = `${openW.toFixed(2)}px`
+    }
+    // 快捷按钮跟随卡片平滑渐显与微放，避免窄缝挤压或突兀露出（第 5.4 节）
+    if (inner) {
+      const p = clamp(openW / Math.max(1, full), 0, 1)
+      const op = clamp((p - 0.1) / 0.62, 0, 1)
+      const sc = 0.88 + 0.12 * p
+      inner.style.opacity = op.toFixed(3)
+      inner.style.transform = `scale(${sc.toFixed(4)})`
+    }
+  }
+
+  const settle = (target: number, releaseVx = 0) => {
+    const fg = fgRef.current
+    const isOpen = target !== 0
+    setOpened(isOpen)
+    if (isOpen) setClip(true)
+    const fromX = animRef.current ? animRef.current.stop().x : curX.current
+    animRef.current = null
+    if (fg) {
+      animRef.current = animateSpringAxis(fg, {
+        axis: 'x',
+        from: fromX,
+        to: target,
+        velocityPxPerMs: releaseVx,
+        clearOnDone: target === 0,
+        onFrame: (pos) => syncVisual(pos),
+        onDone: () => {
+          animRef.current = null
+          syncVisual(target)
+          if (!isOpen && !dragRef.current) setClip(false)
+        },
+      })
+    } else {
+      syncVisual(target)
+      if (!isOpen) setClip(false)
+    }
+    const el = wrapRef.current
+    if (isOpen && el) {
+      if (openRow && openRow.el !== el) openRow.close()
+      openRow = { el, close: () => settle(0) }
+    } else if (openRow?.el === el) {
+      openRow = null
+    }
+  }
+
+  const settleRef = useRef(settle)
+  settleRef.current = settle
+
+  useEffect(() => {
+    if (disabled && curX.current !== 0) settleRef.current(0)
+  }, [disabled])
+
+  useEffect(() => {
+    const el = wrapRef.current
+    return () => {
+      animRef.current?.stop()
+      animRef.current = null
+      if (openRow?.el === el) openRow = null
+    }
+  }, [])
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (disabled || (e.pointerType !== 'touch' && e.pointerType !== 'pen') || !e.isPrimary) return
+    if (e.clientX < GESTURE_PHYSICS.edgeWidth) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest('[data-row-act], [data-ask-actions]')) return
+    // 若正在回弹或展开途中再次按下，立刻中断并从当前视觉位置接手
+    const pos = animRef.current ? animRef.current.stop() : { x: curX.current, y: 0 }
+    animRef.current = null
+    curX.current = pos.x
+    dragRef.current = {
+      id: e.pointerId,
+      x0: e.clientX,
+      y0: e.clientY,
+      from: pos.x,
+      lastX: e.clientX,
+      lastT: performance.now(),
+      vx: 0,
+      locked: false,
+    }
+  }
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current
+    if (!d || d.id !== e.pointerId) return
+    const dx = e.clientX - d.x0
+    const dy = e.clientY - d.y0
+    if (!d.locked) {
+      if (Math.hypot(dx, dy) < GESTURE_PHYSICS.rowSlop) return
+      // 纵向优先或闭合态右滑：立刻交还浏览器原生滚屏
+      if (Math.abs(dy) > Math.abs(dx) * 0.7 || (Math.abs(d.from) < 1 && dx > 0)) {
+        if (Math.abs(d.from) >= 1) settle(opened ? -full : 0, 0)
+        dragRef.current = null
+        return
+      }
+      d.locked = true
+      d.x0 = e.clientX
+      setClip(true)
+      if (fgRef.current) {
+        fgRef.current.style.willChange = 'transform'
+        if (!fgRef.current.hasPointerCapture(e.pointerId)) {
+          try {
+            fgRef.current.setPointerCapture(e.pointerId)
+          } catch {
+            // 忽略捕获失败
+          }
+        }
+      }
+    }
+    const now = performance.now()
+    const dt = Math.max(1, now - d.lastT)
+    const stepV = (e.clientX - d.lastX) / dt
+    d.vx = d.vx * 0.4 + stepV * 0.6
+    d.lastX = e.clientX
+    d.lastT = now
+    let next = d.from + (e.clientX - d.x0)
+    if (next > 0) next = rub(next, 90)
+    if (next < -full) next = -full - rub(-full - next, 90)
+    syncVisual(next)
+  }
+
+  const onPointerEnd = (e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const d = dragRef.current
+    if (!d || d.id !== e.pointerId) return
+    if (fgRef.current?.hasPointerCapture(e.pointerId)) {
+      try {
+        fgRef.current.releasePointerCapture(e.pointerId)
+      } catch {
+        // 忽略释放失败
+      }
+    }
+    dragRef.current = null
+    if (!d.locked) {
+      if (Math.abs(curX.current) >= 1 && !opened) settle(0, 0)
+      return
+    }
+    if (fgRef.current) fgRef.current.style.willChange = ''
+    if (cancelled) {
+      settle(d.from < -full / 2 ? -full : 0, 0)
+      return
+    }
+    guardPostDragClick(fgRef.current ?? window)
+    const liveVx = performance.now() - d.lastT > 90 ? 0 : d.vx
+    if (liveVx > GESTURE_PHYSICS.rowFlickVx) settle(0, liveVx)
+    else if (liveVx < -GESTURE_PHYSICS.rowFlickVx || curX.current < -Math.min(56, full * GESTURE_PHYSICS.rowOpenRatio)) settle(-full, liveVx)
+    else settle(0, liveVx)
+  }
+
+  return (
+    <div ref={wrapRef} data-swipe-row="" className={cx('relative touch-pan-y select-none', !flat && 'rounded-[14px]', clip && 'overflow-hidden', className)}>
+      <div ref={actRef} className="absolute inset-y-0 right-0 flex w-0 overflow-hidden" aria-hidden={!opened}>
+        <div ref={actInnerRef} className="flex h-full w-full origin-right" style={{ minWidth: full }}>
+          {actions.map((a, i) => (
+            <button
+              key={i}
+              type="button"
+              data-row-act=""
+              tabIndex={opened ? 0 : -1}
+              onClick={(e) => {
+                e.stopPropagation()
+                settle(0)
+                a.run()
+              }}
+              className={cx(
+                'flex h-full flex-1 flex-col items-center justify-center gap-1 text-[13px] font-medium whitespace-nowrap [&_svg]:size-[18px]',
+                a.tone === 'primary' ? 'bg-seal text-seal-fg' : 'bg-sunken text-fg-2',
+              )}
+            >
+              {a.icon}
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div
+        ref={fgRef}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => onPointerEnd(e, false)}
+        onPointerCancel={(e) => onPointerEnd(e, true)}
+        onClickCapture={(e) => {
+          if (Math.abs(curX.current) >= 1) {
+            e.preventDefault()
+            e.stopPropagation()
+            settle(0)
+          }
+        }}
+        className="relative rounded-[inherit]"
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function DesktopSwipeRow({ actions, disabled, children, className, flat }: { actions: RowAction[]; disabled?: boolean; children: ReactNode; className?: string; flat?: boolean }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null)
   const x = useMotionValue(0)
   const reveal = useTransform(x, (v) => Math.max(0, -v))

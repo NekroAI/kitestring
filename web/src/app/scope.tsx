@@ -5,6 +5,7 @@ import { useProjects } from '../api/queries'
 import { useSpaces, type Space } from '../api/workspaces'
 import { t } from '../i18n'
 import { ALL, entryScope, inScope as scopeHas, legacyTarget, parseScope, parseScopeKey, scopedPath, scopeKey, sectionOf, writeDefault, type Scope, type Section } from '../lib/scope'
+import { isStandaloneDisplay, readColdStartRoute } from '../mobile/navigation/state'
 import { loadPref, savePref } from '../lib/util'
 
 // 当前范围（R-510）：从网址前缀解析，作为全局 context。每个标签页各自一个范围：
@@ -129,11 +130,15 @@ export function useScopedTo() {
   return useCallback((page = '', search = '') => scopedPath(scope, page, search), [scope])
 }
 
-// ScopeEntry：「/」和旧网址的落点。旧链接（推送、团队消息、证据里的 /requirements?r= 等）转到新网址；认不出的回到默认范围的工作台。
+// ScopeEntry：「/」和旧网址的落点。
+// 优先级：显式旧链接 / 深链接 > 主屏独立模式冷启动安全恢复 > 默认范围工作台。
 export function ScopeEntry() {
   const { pathname, search } = useLocation()
   const fb = entry()
-  return <Navigate to={legacyTarget(pathname, search, fb) ?? scopedPath(fb)} replace />
+  const legacy = legacyTarget(pathname, search, fb)
+  if (legacy) return <Navigate to={legacy} replace />
+  const cold = readColdStartRoute({ standalone: isStandaloneDisplay(), pathname, search })
+  return <Navigate to={cold ?? scopedPath(fb)} replace />
 }
 
 // 写操作（新建需求、建分享）落到哪个项目（R-510）：上次用的项目各处共用一个键。

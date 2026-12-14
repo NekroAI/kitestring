@@ -203,19 +203,28 @@ function ShareCard({ x }: { x: Share }) {
     <Link to={to(`shares/${x.id}`)} className={cx('press block min-w-0 overflow-hidden rounded-card bg-surface shadow-sh1 active:scale-[.98]', !on && 'opacity-70')}>
       <div className="relative aspect-video overflow-hidden bg-surface-2">
         {cover ? (
-          <ThumbImg id={cover} alt="" loading="lazy" className="size-full object-cover" />
+          <>
+            <ThumbImg id={cover} alt="" loading="lazy" className="size-full object-cover" />
+            {x.has_password && (
+              <span className="absolute bottom-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-surface/85 text-fg-3" aria-label={t.share.locked}>
+                <Lock className="size-3" />
+              </span>
+            )}
+          </>
         ) : (
           <div className="flex size-full flex-col justify-between bg-[linear-gradient(135deg,var(--accent-soft),transparent_70%)] p-2.5">
-            <span className="text-accent">{lead?.kind === 'plan' ? <PlanGlyph className="size-4" /> : lead?.kind === 'req' ? <ReqGlyph status={lead.status ?? 'draft'} /> : <Share2 className="size-4" />}</span>
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-accent">{lead?.kind === 'plan' ? <PlanGlyph className="size-4" /> : lead?.kind === 'req' ? <ReqGlyph status={lead.status ?? 'draft'} /> : <Share2 className="size-4" />}</span>
+              {x.has_password && (
+                <span className={cx('flex size-5 items-center justify-center rounded-full bg-surface/85 text-fg-3', x.pending > 0 && 'mr-6')} aria-label={t.share.locked}>
+                  <Lock className="size-3" />
+                </span>
+              )}
+            </div>
             <span className="line-clamp-2 font-display text-[14px] leading-snug text-fg-2">{lead?.title ?? x.name}</span>
           </div>
         )}
         {x.pending > 0 && <span className="absolute top-1.5 right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-wait px-1.5 text-[12px] font-semibold text-bg tabular shadow-sh1">{x.pending}</span>}
-        {x.has_password && (
-          <span className="absolute bottom-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-surface/85 text-fg-3" aria-label={t.share.locked}>
-            <Lock className="size-3" />
-          </span>
-        )}
       </div>
       <div className="px-3 pt-2 pb-2.5">
         <div className="truncate text-[15px] font-semibold text-fg">{x.name}</div>

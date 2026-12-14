@@ -91,7 +91,7 @@ function Bar({ children }: { children: ReactNode }) {
 // Foot：截断提示与下载完整文件
 function Foot({ note, f, src, noDl }: { note: string; f: F; src: FileSrc; noDl: boolean }) {
   return (
-    <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 py-2 pb-[max(0.5rem,var(--safe-b,0px))] text-[12px] text-fg-3">
+    <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 py-2 pb-[max(0.5rem,var(--mv-safe-b))] text-[12px] text-fg-3">
       <span>{note}</span>
       {!noDl && (
         <a href={src.file(f.id, { download: true })} download={f.name} className="shrink-0 text-accent underline-offset-2 hover:underline">
@@ -283,8 +283,21 @@ export function scrollToHeading(root: HTMLElement | null, hash: string) {
   } catch {
     /* 原样 */
   }
-  const el = root.querySelector(`#${CSS.escape(docAnchor(headingSlug(h)))}`) ?? root.querySelector(`#${CSS.escape(docAnchor(h))}`)
-  el?.scrollIntoView({ block: 'start' })
+  const el = root.querySelector<HTMLElement>(`#${CSS.escape(docAnchor(headingSlug(h)))}`) ?? root.querySelector<HTMLElement>(`#${CSS.escape(docAnchor(h))}`)
+  if (!el) return
+  let scroller: HTMLElement | null = root
+  while (scroller) {
+    const oy = getComputedStyle(scroller).overflowY
+    if ((oy === 'auto' || oy === 'scroll') && scroller.scrollHeight > scroller.clientHeight + 1) break
+    scroller = scroller.parentElement
+  }
+  if (scroller) {
+    const sr = scroller.getBoundingClientRect()
+    const er = el.getBoundingClientRect()
+    scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + er.top - sr.top - 12) })
+  } else {
+    el.scrollIntoView({ block: 'start' })
+  }
 }
 
 // ---------- PDF ----------

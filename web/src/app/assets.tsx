@@ -1014,25 +1014,35 @@ function ReviewStage({ review, code, all }: { review: Review; code: string | nul
   }, [])
   const film = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    film.current?.querySelector('[aria-current=true]')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' })
+    const f = film.current
+    const curEl = f?.querySelector<HTMLElement>('[aria-current=true]')
+    if (!f || !curEl) return
+    const left = curEl.offsetLeft - (f.clientWidth - curEl.offsetWidth) / 2
+    f.scrollTo({ left: Math.max(0, left), behavior: 'smooth' })
   }, [code])
   const navBtn =
     'flex size-8 items-center justify-center rounded-lg text-fg-2 transition hover:bg-hover hover:text-fg active:scale-95 disabled:pointer-events-none disabled:opacity-30'
   return (
-    <div ref={shell} data-kb="fill" className="fixed inset-y-0 right-0 left-[var(--sidebar-w,232px)] z-30 flex flex-col bg-bg transition-[left] duration-200 ease-out" data-review-stage="">
-      <div className="flex shrink-0 items-center gap-3 border-b border-line bg-surface-2 px-5 py-2.5">
+    <div
+      ref={shell}
+      data-kb="fill"
+      data-no-edge-back=""
+      className="fixed inset-y-0 right-0 left-0 z-30 flex flex-col bg-bg pt-[var(--mv-safe-t)] pb-[var(--mv-safe-b)] transition-[left] duration-200 ease-out pc:left-[var(--sidebar-w,232px)] pc:pt-0 pc:pb-0"
+      data-review-stage=""
+    >
+      <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-2 px-3 py-2 sm:gap-3 sm:px-5 sm:py-2.5">
         <Button size="sm" variant="ghost" icon={<ChevronLeft className="size-4" />} onClick={() => review.exit(true)}>
           {t.asset.title}
         </Button>
-        <b className="font-display text-[17px] font-semibold tracking-wide text-fg">{R.mode}</b>
-        <span className="h-1.5 w-40 overflow-hidden rounded-full bg-sunken" aria-hidden>
+        <b className="font-display text-[16px] font-semibold tracking-wide text-fg sm:text-[17px]">{R.mode}</b>
+        <span className="hidden h-1.5 w-32 overflow-hidden rounded-full bg-sunken sm:block lg:w-40" aria-hidden>
           <i className="block h-full rounded-full bg-run transition-[width] duration-200" style={{ width: `${review.queue.length ? (prog.done / review.queue.length) * 100 : 0}%` }} />
         </span>
         <span className="text-[13px] text-fg-3 tabular" data-review-progress="">
           {R.reviewed(prog.done, review.queue.length)}
         </span>
         <span className="flex-1" />
-        <span className="flex items-center gap-3 text-xs text-fg-3">
+        <span className="hidden items-center gap-3 text-xs text-fg-3 lg:flex">
           <span className="flex items-center gap-1">
             <KeyCaps keys={['←', '→']} />
             {R.keySwitch}
@@ -1060,7 +1070,7 @@ function ReviewStage({ review, code, all }: { review: Review; code: string | nul
         </span>
       </div>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col pc:flex-row">
         {review.finished ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2" data-review-done="">
             <span className="flex size-12 items-center justify-center rounded-full bg-run-soft text-run">
@@ -1493,7 +1503,7 @@ export function AssetBody({
           {strip}
           {plays}
         </div>
-        <aside className="flex w-[360px] shrink-0 flex-col border-l border-line bg-surface xl:w-[380px]" data-review-side="">
+        <aside className="flex min-h-0 shrink-0 flex-col border-t border-line bg-surface max-pc:max-h-[44%] pc:w-[360px] pc:border-t-0 pc:border-l xl:w-[380px]" data-review-side="">
           {head}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{info}</div>
           {footer}
@@ -1523,6 +1533,7 @@ export function AssetBody({
             aria-describedby={undefined}
             data-ks-modal=""
             data-asset-fullscreen=""
+            data-no-edge-back=""
             data-kb="fill"
             onOpenAutoFocus={(e) => e.preventDefault()}
             onInteractOutside={(e) => (e.target as HTMLElement | null)?.closest?.('[data-undo-dock]') && e.preventDefault()}
@@ -1530,7 +1541,7 @@ export function AssetBody({
           >
             <div ref={fullShell} className="flex min-h-0 flex-1 flex-col">
               <RDialog.Title className="sr-only">{detailTitleOf(a)}</RDialog.Title>
-              <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface-2 px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+              <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface-2 px-4 py-2 pt-[max(0.5rem,var(--mv-safe-t))]">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="truncate font-display text-[16px] font-semibold text-fg" title={a.key}>
                     {detailTitleOf(a)}

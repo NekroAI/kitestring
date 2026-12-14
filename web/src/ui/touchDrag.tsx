@@ -14,7 +14,7 @@ const SLOP = G.slop
 
 type Drag = { id: string; x: number; y: number; w: number; ghost: ReactNode }
 
-export function useTouchDrag(onDrop: (id: string, target: string) => void) {
+export function useTouchDrag(onDrop: (id: string, target: string) => void, enabled = true) {
   const [drag, setDrag] = useState<Drag | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const st = useRef<{ id: string; x0: number; y0: number; lifted: boolean; moving: boolean; timer: number; w: number; ghost: ReactNode } | null>(null)
@@ -22,6 +22,7 @@ export function useTouchDrag(onDrop: (id: string, target: string) => void) {
   drop.current = onDrop
 
   useEffect(() => {
+    if (!enabled) return
     // 拖到屏幕上下边缘时自动滚动，目标列在屏幕外也能放
     let raf = 0
     let last = { x: 0, y: 0 }
@@ -92,7 +93,7 @@ export function useTouchDrag(onDrop: (id: string, target: string) => void) {
       document.removeEventListener('touchend', up)
       document.removeEventListener('touchcancel', end)
     }
-  }, [])
+  }, [enabled])
 
   // 给可拖的元素用：onTouchStart 开始计时
   const source = (id: string, ghost: ReactNode) => ({

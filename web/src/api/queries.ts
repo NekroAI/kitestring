@@ -4,6 +4,7 @@ import type { CatNames } from '../lib/assets'
 import { applyListDelta, cmpDecision, cmpRequirement, createDeltaSync, type DeltaSyncController } from '../lib/deltaSync'
 import { LiveLink, LiveRefused, POLL_WAIT, type LiveEvent } from '../lib/live'
 import { flushDelay } from '../lib/liveGate'
+import { classifyQueryWave, createWakeCoalescer } from '../lib/recovery'
 import { schedulePushSync } from '../lib/push'
 import { api, unwrap, type Plan, type Requirement, type Schemas, type Session } from './client'
 import type { paths } from './schema'
@@ -887,11 +888,13 @@ export function refreshTopics(qc: QueryClient, topics: string[]) {
   }
 }
 
-// 推送来的补拉避开正在进行的触摸和滚动（R-531，lib/liveGate.ts）：手指按着、刚滚过时先攒着，停手后一起拉，最多攒 2 秒。
+// 推送来的补拉避开正在进行的触摸、滚动与输入法组合态（R-531 / Mobile V2，lib/liveGate.ts）：
+// 手指按着、刚滚过或正在中文输入法拼字时先攒着，停手后一起拉，最多攒 2 秒。
 const queued = new Set<string>()
 let queuedSince = 0
 let flushTimer: number | undefined
 let touching = 0
+let composing = false
 let lastInput = 0
 let gateQc: QueryClient | null = null
 // liveQueued：有攒着还没补拉的主题或正在进行的增量同步（提交后等数据到位时一并等它，lib/settle.ts）
@@ -899,7 +902,7 @@ export const liveQueued = () => queued.size > 0 || deltaInFlight > 0
 const flush = () => {
   flushTimer = undefined
   if (!gateQc || !queued.size) return
-  const wait = flushDelay({ now: performance.now(), active: touching > 0, lastInput, since: queuedSince })
+  const wait = flushDelay({ now: performance.now(), active: touching > 0 || composing, lastInput, since: queuedSince })
   if (wait > 0) {
     flushTimer = window.setTimeout(flush, wait)
     return
@@ -920,6 +923,8 @@ if (typeof document !== 'undefined') {
   document.addEventListener('touchstart', (e) => ((touching = e.touches.length), input()), opts)
   document.addEventListener('touchend', (e) => ((touching = e.touches.length), input()), opts)
   document.addEventListener('touchcancel', (e) => ((touching = e.touches.length), input()), opts)
+  document.addEventListener('compositionstart', () => ((composing = true), input()), opts)
+  document.addEventListener('compositionend', () => ((composing = false), input()), opts)
   document.addEventListener('scroll', input, opts)
   document.addEventListener('wheel', input, opts)
 }
@@ -985,7 +990,10 @@ export function useLiveUpdates(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
     let everConnected = false
+    let lastBoot = ''
+    let wave2Timer: number | undefined
     let lastSeen = Date.now()
+    const wake = createWakeCoalescer({ minGapMs: 1500, silentMs: 20_000 })
     const seen = () => {
       lastSeen = Date.now()
     }
@@ -1048,16 +1056,46 @@ export function useLiveUpdates(enabled: boolean) {
         syncClock(data)
         setConnected(true)
         setLive(true)
-        // 重连后补齐断线期间错过的变化：清掉断线前攒的增量主题，直接全量重拉（R-536）。
+        let boot = ''
+        try {
+          boot = String((JSON.parse(data) as { boot?: string }).boot ?? '')
+        } catch {
+          // 忽略无 boot 字段的旧版握手
+        }
+        const bootChanged = !!lastBoot && !!boot && boot !== lastBoot
+        if (boot) lastBoot = boot
+        // 重连后分级补齐断线期间错过的变化（Mobile V2 第 5.1 节）：
+        // 第 1 波立即恢复当前关键视图与增量同步（服务端重启过才强制全量），第 2 波错峰 250ms 补齐次级活跃视图，避免一次重连打出全站请求风暴。
         if (everConnected) {
           queued.clear()
           if (flushTimer !== undefined) {
             window.clearTimeout(flushTimer)
             flushTimer = undefined
           }
-          void qc.invalidateQueries()
-          laneSink.resync()
-          schedulePushSync(0)
+          if (wave2Timer !== undefined) {
+            window.clearTimeout(wave2Timer)
+            wave2Timer = undefined
+          }
+          void getReqSync(qc).sync({ forceFull: bootChanged })
+          void getDecSync(qc).sync({ forceFull: bootChanged })
+          void qc.invalidateQueries({
+            refetchType: 'active',
+            predicate: (q) => classifyQueryWave(q.queryKey) === 1,
+          })
+          wave2Timer = window.setTimeout(() => {
+            wave2Timer = undefined
+            void qc.invalidateQueries({
+              refetchType: 'active',
+              predicate: (q) => {
+                if (classifyQueryWave(q.queryKey) !== 2) return false
+                if (q.queryKey[0] === 'requirements' && q.queryKey[1] === 'all') return false
+                if (q.queryKey[0] === 'decisions' && q.queryKey[1] === 'all') return false
+                return true
+              },
+            })
+            laneSink.resync()
+            schedulePushSync(0)
+          }, 250)
         }
         everConnected = true
       },
@@ -1079,26 +1117,28 @@ export function useLiveUpdates(enabled: boolean) {
     // 本页已改用过长轮询就直接用它，不再试 SSE（页面重新加载时再试）
     if (streamBuffered) link.mode = 'poll'
 
-    const reconnect = () => {
+    const triggerWake = (force = false) => {
+      const now = Date.now()
+      const visible = document.visibilityState === 'visible'
+      if (!wake.shouldReconnect({ now, silentForMs: now - lastSeen, connected: liveOn && link.open, force, visible })) return
       seen()
       link.reconnect()
     }
-    // 回到前台 / 网络恢复：连接可能早就断了，静默太久就直接重连（重连后会补拉）
-    const onWake = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastSeen > 20_000) reconnect()
-    }
+    const onWake = () => triggerWake(false)
+    const onOnline = () => triggerWake(true)
     const watchdog = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && Date.now() - lastSeen > SILENT_MS) reconnect()
+      if (document.visibilityState === 'visible' && Date.now() - lastSeen > SILENT_MS) triggerWake(true)
     }, 10_000)
     document.addEventListener('visibilitychange', onWake)
-    window.addEventListener('online', reconnect)
+    window.addEventListener('online', onOnline)
     window.addEventListener('pageshow', onWake)
     link.start()
     return () => {
       link.stop()
+      if (wave2Timer !== undefined) window.clearTimeout(wave2Timer)
       window.clearInterval(watchdog)
       document.removeEventListener('visibilitychange', onWake)
-      window.removeEventListener('online', reconnect)
+      window.removeEventListener('online', onOnline)
       window.removeEventListener('pageshow', onWake)
     }
   }, [enabled, qc])

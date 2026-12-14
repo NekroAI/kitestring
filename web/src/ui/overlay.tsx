@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Crash, CrashClose } from './crash'
 import { Dialog as RDialog, DropdownMenu } from 'radix-ui'
 import { AnimatePresence, motion, useMotionValue, useTransform, type AnimationPlaybackControls, type MotionValue } from 'motion/react'
@@ -9,10 +9,24 @@ import { t } from '../i18n'
 import { Button, Input, Textarea } from './base'
 import { DraftField, useDraft } from '../app/draft'
 import { clamp, G, noDrag, PagerBind, rub, scrollerOf, scrollsX, spring, springTo, useDrag, type DragStart, type PagerHandle } from './gesture'
+import { useMobileShell } from '../mobile/shell/MobileContext'
+import { MobilePageHost } from '../mobile/components/MobilePageHost'
+import { MobileSheet } from '../mobile/components/MobileSheet'
 
-// FullSheet：手机上的全屏编辑页（R-72）。header 里放取消 / 提交，键盘挡不住。
-// 键盘弹起时内容区让到键盘上方、整页仍铺满（data-kb="fill"，R-531、R-540），聚焦的输入框由 lib/keyboard.ts 滚进可见区。
+// FullSheet：手机上的全屏编辑 / 搜索页（Mobile V2）。
+// 在 MobileShell 内直接挂载为页面栈上的完整页面，继承精确的 visualViewport 几何（顶栏与输入焦点稳定，不锁文档滚）。
 export function FullSheet({ open, onClose, title, header, children }: { open: boolean; onClose: () => void; title: string; header: ReactNode; children: ReactNode }) {
+  const mobileShell = useMobileShell()
+  if (mobileShell.active) {
+    return (
+      <MobilePageHost open={open} onClose={onClose} title={title} edgeBack={false}>
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">{header}</div>
+        <div data-mobile-panel-scroll="" className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-[var(--mv-safe-b)]">
+          {children}
+        </div>
+      </MobilePageHost>
+    )
+  }
   return (
     <RDialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <AnimatePresence>
@@ -20,16 +34,16 @@ export function FullSheet({ open, onClose, title, header, children }: { open: bo
           <RDialog.Portal forceMount>
             <RDialog.Content forceMount asChild aria-describedby={undefined} data-ks-modal="" onOpenAutoFocus={(e) => e.preventDefault()}>
               <motion.div
-                initial={{ y: '100%' }}
-                animate={{ y: 0 }}
-                exit={{ y: '100%' }}
-                transition={spring()}
+                initial={{ opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 16 }}
+                transition={{ duration: 0.18, ease: [0.2, 0.8, 0.2, 1] }}
                 data-kb="fill"
                 className="fixed inset-x-0 top-0 z-50 flex h-[100dvh] flex-col bg-surface outline-none"
               >
                 <RDialog.Title className="sr-only">{title}</RDialog.Title>
-                <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">{header}</div>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-(--safe-b)">{children}</div>
+                <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 pt-[max(0.5rem,var(--mv-safe-t))] pb-2">{header}</div>
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[var(--mv-safe-b)]">{children}</div>
               </motion.div>
             </RDialog.Content>
           </RDialog.Portal>
@@ -356,63 +370,31 @@ export function NotInPage({ children }: { children: ReactNode }) {
   return usePageMode() ? null : children
 }
 
-// 主屏应用（standalone）里才接管左缘右拖：浏览器里这个手势归浏览器自己的返回，两边都接会退两次
-const standalone = () =>
-  typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true)
-
-// MobilePage：全屏详情页的容器。从右侧推入，关掉时滑回右侧；内容区左右拖交给里面的 Pager 翻上一件 / 下一件。
-function MobilePage({ open, onClose, title, extend, extra, children }: { open: boolean; onClose: () => void; title: ReactNode; extend?: (o: DragOpts) => DragOpts; extra?: ReactNode; children: ReactNode }) {
-  const [el, setEl] = useState<HTMLDivElement | null>(null)
-  const x = useMotionValue(0)
-  const anim = useRef<AnimationPlaybackControls | null>(null)
-  useEffect(() => {
-    if (open) {
-      anim.current?.stop()
-      x.set(0)
-    }
-  }, [open, x])
-  const pagerNone = useRef<PagerHandle | null>(null)
-  const base: DragOpts = {
-    sheet: true,
-    pager: pagerNone,
-    aside: () => null,
-    close: () => null,
-    edgeBack: standalone()
-      ? () => {
-          anim.current?.stop()
-          return closeDrag(x, (vx) => {
-            anim.current = springTo(x, (el?.offsetWidth ?? 400) + 24, vx, onClose)
-          }, anim)
-        }
-      : undefined,
-  }
-  usePanelDrag(el, extend ? extend(base) : base)
+// MobileGuestPage：访客页等不在 MobileShell 内的移动全屏页（例如访客讨论引用预览），无非被动触摸监听，直接对齐 --mv-* 可见视口。
+function MobileGuestPage({ open, onClose, title, extra, children }: { open: boolean; onClose: () => void; title: ReactNode; extra?: ReactNode; children: ReactNode }) {
+  if (!open) return null
   return (
     <RDialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
-      <AnimatePresence>
-        {open && (
-          <RDialog.Portal forceMount>
-            <RDialog.Content forceMount asChild aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()} {...keepForDock}>
-              <motion.div
-                initial={{ x: '100%' }}
-                animate={{ x: 0 }}
-                exit={{ x: '100%', transition: { duration: 0.22, ease: [0.4, 0, 1, 1] } }}
-                transition={{ duration: 0.34, ease: [0.2, 0.8, 0.2, 1] }}
-                data-kb="fill"
-                className="fixed inset-0 z-50 outline-none"
-              >
-                <motion.div ref={setEl} style={{ x }} className="flex h-full flex-col overflow-hidden bg-surface pt-(--safe-t) shadow-sh3">
-                  <RDialog.Title className="sr-only">{title}</RDialog.Title>
-                  <PageModeContext value>
-                    {children}
-                    {extra}
-                  </PageModeContext>
-                </motion.div>
-              </motion.div>
-            </RDialog.Content>
-          </RDialog.Portal>
-        )}
-      </AnimatePresence>
+      <RDialog.Portal>
+        <RDialog.Content
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          {...keepForDock}
+          style={{
+            top: 'var(--mv-top, 0px)',
+            left: 'var(--mv-left, 0px)',
+            width: 'var(--mv-width, 100%)',
+            height: 'var(--mv-height, 100dvh)',
+          }}
+          className="fixed z-50 flex flex-col overflow-hidden bg-surface pt-[var(--mv-safe-t)] outline-none"
+        >
+          <RDialog.Title className="sr-only">{title}</RDialog.Title>
+          <PageModeContext value>
+            {children}
+            {extra}
+          </PageModeContext>
+        </RDialog.Content>
+      </RDialog.Portal>
     </RDialog.Root>
   )
 }
@@ -433,6 +415,7 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
     </CrashClose>
   )
   const desktop = useDesktop()
+  const mobileShell = useMobileShell()
   const vp = useViewportWidth()
   const kind = panelKindOf(wide)
   const { width: mainW, resizing, handleProps } = useResizableWidth(kind)
@@ -578,42 +561,59 @@ export function Panel({ open, onClose, title, subtitle, children, actions, wide,
       </PagerBind>
     )
   }
-  return (
-    <PagerBind value={bindPager}>
-      <MobilePage
+  const mobileInner = bare ? (
+    body
+  ) : (
+    <>
+      <div data-mobile-header="" className="flex min-h-12 shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2 py-1">
+        <PanelBack onClose={onClose} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-title text-fg">{title}</div>
+          {subtitle && <div className="truncate text-caption text-fg-3">{subtitle}</div>}
+        </div>
+        {actions}
+      </div>
+      <div data-mobile-panel-scroll="" className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 pt-3 pb-[max(1.5rem,var(--mv-safe-b))]">
+        {content}
+      </div>
+    </>
+  )
+  if (mobileShell.active) {
+    return (
+      <MobilePageHost
         open={open}
         onClose={onClose}
         title={title}
-        extend={(o) => ({ ...o, pager, aside: () => (aside ? ax.make() : null) })}
-        extra={
-          // 左边那张纸盖满整个页面（R-196），顶上「‹ 返回 R-x」回去
-          <AsideStackedContext value>{asidePaper('absolute inset-0 z-10 flex flex-col overflow-hidden bg-surface pt-(--safe-t)', '100%')}</AsideStackedContext>
-        }
+        aside={aside ? <AsideStackedContext value>{aside}</AsideStackedContext> : undefined}
       >
-        {bare ? (
-          body
-        ) : (
-          <>
-            <div className="flex min-h-(--target) shrink-0 items-center gap-1.5 px-2 py-1">
-              <PanelBack onClose={onClose} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-title text-fg">{title}</div>
-                {subtitle && <div className="truncate text-caption text-fg-3">{subtitle}</div>}
-              </div>
-              {actions}
+        <PageModeContext value>{mobileInner}</PageModeContext>
+      </MobilePageHost>
+    )
+  }
+  return (
+    <MobileGuestPage
+      open={open}
+      onClose={onClose}
+      title={title}
+      extra={
+        aside ? (
+          <AsideStackedContext value>
+            <div data-aside="" className="absolute inset-0 z-10 flex flex-col overflow-hidden bg-surface pt-[var(--mv-safe-t)]">
+              {aside}
             </div>
-            <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-[max(1.5rem,var(--safe-b))]">{content}</div>
-          </>
-        )}
-      </MobilePage>
-    </PagerBind>
+          </AsideStackedContext>
+        ) : null
+      }
+    >
+      {mobileInner}
+    </MobileGuestPage>
   )
 }
 
 type DragOpts = Parameters<typeof usePanelDrag>[1]
 
-// BottomSheet：手机上的底部抽屉（详情面板、长按菜单共用）。出现、下拉关闭、弹回都是同一种弹簧，动画中途可以再按住接着拖。
-// handleOnly：只有顶部能拖（长按菜单：整块可拖时点菜单项手指稍动就会被当成拖动）。title 只给读屏用。
+// BottomSheet：移动端短弹层（长按菜单、参与者面板、单项选择等）。
+// 仅把手允许下拉关闭，内容区上下滑永远原生滚动，位置与最大高度自动感知唯一视口管理器。
 export function BottomSheet({
   open,
   onClose,
@@ -621,9 +621,7 @@ export function BottomSheet({
   className,
   z = 'z-50',
   scrimClass = 'bg-black/30 dark:bg-black/50',
-  handleOnly,
   onClosed,
-  extend,
   extra,
   children,
 }: {
@@ -639,89 +637,11 @@ export function BottomSheet({
   extra?: ReactNode
   children: ReactNode
 }) {
-  const [mounted, setMounted] = useState(open)
-  const [el, setEl] = useState<HTMLDivElement | null>(null)
-  const elRef = useRef<HTMLDivElement | null>(null)
-  elRef.current = el
-  const OFF = 100000
-  const y = useMotionValue(OFF)
-  const anim = useRef<AnimationPlaybackControls | null>(null)
-  const flingV = useRef(0)
-  const height = () => elRef.current?.offsetHeight ?? (typeof window === 'undefined' ? 800 : window.innerHeight)
-  const done = useRef(onClosed)
-  done.current = onClosed
-  useEffect(() => {
-    if (open) setMounted(true)
-  }, [open])
-  useLayoutEffect(() => {
-    if (!el) return
-    anim.current?.stop()
-    if (open) {
-      if (y.get() >= OFF) y.set(height())
-      anim.current = springTo(y, 0, flingV.current)
-    } else
-      anim.current = springTo(y, height() + 24, flingV.current, () => {
-        y.set(OFF)
-        setMounted(false)
-        done.current?.()
-      })
-    flingV.current = 0
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, el])
-  const scrim = useTransform(y, (v) => (v >= OFF ? 0 : clamp(1 - v / Math.max(1, height()), 0, 1)))
-  const pagerNone = useRef<PagerHandle | null>(null)
-  const base: DragOpts = {
-    sheet: true,
-    pager: pagerNone,
-    aside: () => null,
-    close: () => null,
-    pull: (p) => {
-      if (handleOnly && p.y0 - elRef.current!.getBoundingClientRect().top > 36) return null
-      anim.current?.stop()
-      const from = y.get()
-      return {
-        move: (dy) => {
-          const v = from + dy
-          y.set(v < 0 ? -rub(-v, 120) : v)
-        },
-        end: (vy, cancel) => {
-          anim.current?.stop()
-          if (!cancel && ((y.get() > G.closeDist && vy > -200) || vy > G.closeV)) {
-            flingV.current = vy
-            onClose()
-          } else anim.current = springTo(y, 0, vy)
-        },
-      }
-    },
-    resume: () => {
-      if (open && Math.abs(y.get()) > 0.5 && y.get() < OFF) anim.current = springTo(y, 0)
-    },
-  }
-  // 按下即打断：手指一按下，出现 / 弹回的动画停在当前位置
-  useEffect(() => {
-    if (!el) return
-    const stop = () => anim.current?.stop()
-    el.addEventListener('touchstart', stop, { passive: true })
-    return () => el.removeEventListener('touchstart', stop)
-  }, [el])
-  usePanelDrag(el, extend ? extend(base) : base)
-  if (!mounted && !open) return null
   return (
-    <RDialog.Root open onOpenChange={(o) => !o && onClose()}>
-      <RDialog.Portal>
-        <RDialog.Overlay asChild>
-          <motion.div style={{ opacity: scrim }} className={cx('fixed inset-0', z, scrimClass)} />
-        </RDialog.Overlay>
-        <RDialog.Content asChild aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()} {...keepForDock}>
-          <motion.div ref={setEl} style={{ y }} data-kb="bottom" className={cx('fixed inset-x-0 bottom-0 flex flex-col outline-none', z, className)}>
-            <div className="mx-auto mt-2.5 mb-1 h-1.5 w-10 shrink-0 rounded-full bg-line-strong" />
-            <RDialog.Title className="sr-only">{title}</RDialog.Title>
-            {children}
-            {extra}
-          </motion.div>
-        </RDialog.Content>
-      </RDialog.Portal>
-    </RDialog.Root>
+    <MobileSheet open={open} onClose={onClose} onClosed={onClosed} title={title} z={z} scrimClass={scrimClass} className={className}>
+      {children}
+      {extra}
+    </MobileSheet>
   )
 }
 

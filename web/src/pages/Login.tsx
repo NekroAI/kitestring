@@ -47,7 +47,7 @@ export default function LoginPage({ initialized, passkey }: { initialized: boole
   }
 
   return (
-    <div className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4">
+    <div className="relative flex min-h-[var(--mv-height,100dvh)] items-center justify-center overflow-x-hidden overflow-y-auto px-4 py-6">
       <div className="pointer-events-none absolute -top-40 left-1/2 size-[560px] -translate-x-1/2 rounded-full bg-seal/8 blur-3xl" />
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }} className="relative w-full max-w-sm">
         <div className="mb-8 text-center">

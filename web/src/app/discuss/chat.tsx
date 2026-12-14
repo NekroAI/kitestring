@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, AtSign, Download, Eye, FileText, Loader2, Paperclip, PauseCircle, SendHorizontal, X } from 'lucide-react'
+import { ArrowDown, AtSign, Download, Eye, FileText, Loader2, Maximize2, Paperclip, PauseCircle, SendHorizontal, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../../api/client'
 import type { Member, Msg } from '../../api/discuss'
@@ -18,6 +18,8 @@ import { ChatImages } from './images'
 import { AssetRefCards } from './refs'
 import { discussRefPattern, Linkify } from '../../ui/refmark'
 import { noAutofill } from '../../lib/autofill'
+import { shouldOfferFullscreenEdit, useComposerMaxHeight } from '../../mobile/composer/sizing'
+import { FullscreenEditor } from '../../mobile/components/FullscreenEditor'
 
 // 讨论界面（R-556 / R-588 / R-690）：所有者网页和访客讨论页共用。viewer 决定「自己」是谁、能不能点「继续」。
 // 形式参照聊天软件：别人的消息在左（头像、名字、身份），自己的在右；同一个人 5 分钟内连发的并成一组；正在回复标记与 AI 已读头像合并在气泡外侧底部同一行。
@@ -252,6 +254,7 @@ export type StreamProps = {
 export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, hasMore, onOlder, onResume, src, compact, ready, onBottom }: StreamProps) {
   const files = useMemo(() => msgs.flatMap((m) => m.files), [msgs]) // 整个讨论的附件为一组
   const ref = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
   const readBy = useMemo(() => aiReadMarks(msgs, members), [msgs, members])
   const lastPause = useMemo(() => [...msgs].reverse().find((m) => m.sys === 'pause')?.seq ?? 0, [msgs])
@@ -260,10 +263,79 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
   const liveSeq = useMemo(() => [...msgs].reverse().find((m) => m.kind === 'text')?.seq ?? 0, [msgs])
 
   // 滚动：第一次画完停在未读分隔线（没有就到底）；之后新消息到来时在底部附近就跟到底，自己发的总是到底；往上翻页时保持位置。
+  // 软键盘开合或图片撑开高度时：在底部附近继续贴底，在翻历史则保持当前阅读锚点不动。
   const first = msgs[0]?.seq ?? 0
   const last = msgs[msgs.length - 1]
   const prev = useRef<{ first: number; height: number; last: number; placed: boolean }>({ first: 0, height: 0, last: 0, placed: false })
   const near = useRef(true)
+  const lastClientH = useRef(0)
+  const loadingOlderRef = useRef(false)
+  const anchorRef = useRef<{ seq: number; top: number } | null>(null)
+  const anchorTimerRef = useRef<number | null>(null)
+
+  // O(log N) 二分定位当前可视区最顶部的消息，仅在滚动静止后或尺寸突变时调用，滚动热路径零全表测量（第 3.5 节）
+  const captureAnchor = (el: HTMLDivElement) => {
+    const nodes = el.querySelectorAll<HTMLElement>('[data-seq]')
+    const len = nodes.length
+    if (!len) {
+      anchorRef.current = null
+      return
+    }
+    const er = el.getBoundingClientRect()
+    const cutoff = er.top + 8
+    let lo = 0
+    let hi = len - 1
+    let hit: { node: HTMLElement; top: number } | null = null
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const node = nodes[mid]
+      const r = node.getBoundingClientRect()
+      if (r.bottom >= cutoff) {
+        hit = { node, top: r.top - er.top }
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
+    }
+    if (hit) {
+      const seq = Number(hit.node.dataset.seq)
+      if (Number.isFinite(seq)) anchorRef.current = { seq, top: hit.top }
+    }
+  }
+
+  const scheduleAnchorCapture = (el: HTMLDivElement) => {
+    if (anchorTimerRef.current !== null) window.clearTimeout(anchorTimerRef.current)
+    anchorTimerRef.current = window.setTimeout(() => {
+      anchorTimerRef.current = null
+      if (!near.current && ref.current === el) captureAnchor(el)
+    }, 160)
+  }
+
+  useEffect(() => () => {
+    if (anchorTimerRef.current !== null) window.clearTimeout(anchorTimerRef.current)
+  }, [])
+
+  const restoreAnchor = (el: HTMLDivElement) => {
+    const a = anchorRef.current
+    if (!a) return
+    const node = el.querySelector<HTMLElement>(`[data-seq="${a.seq}"]`)
+    if (!node) return
+    const er = el.getBoundingClientRect()
+    const curTop = node.getBoundingClientRect().top - er.top
+    const delta = curTop - a.top
+    if (Math.abs(delta) > 1) {
+      el.scrollTop = Math.max(0, el.scrollTop + delta)
+    }
+  }
+
+  const triggerOlder = () => {
+    if (!hasMore || loadingOlderRef.current) return
+    loadingOlderRef.current = true
+    void Promise.resolve(onOlder()).finally(() => {
+      loadingOlderRef.current = false
+    })
+  }
+
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || !ready) return
@@ -282,16 +354,40 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
     p.first = first
     p.height = el.scrollHeight
     p.last = last?.seq ?? 0
+    lastClientH.current = el.clientHeight
     // 回到最新按钮（R-619）：在底部附近就把已到的消息记为看过；第一次画完已有的消息不算新消息
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight
     near.current = gap < 80
     setNearUI(near.current)
+    if (!near.current) captureAnchor(el)
     if (!seenInit.current) {
       seenInit.current = true
       setSeen(p.last)
     } else if (near.current) setSeen(p.last)
     setAway(gap > el.clientHeight)
   }, [ready, first, last, me, unreadFrom])
+
+  // 键盘开合或图片异步加载改变高度时保持贴底或历史锚点
+  useEffect(() => {
+    const el = ref.current
+    const list = listRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const syncOnResize = () => {
+      if (!prev.current.placed) return
+      const clientChanged = Math.abs(el.clientHeight - lastClientH.current) >= 1
+      if (near.current) {
+        el.scrollTop = el.scrollHeight
+      } else if (clientChanged) {
+        restoreAnchor(el)
+      }
+      lastClientH.current = el.clientHeight
+      prev.current.height = el.scrollHeight
+    }
+    const ro = new ResizeObserver(syncOnResize)
+    ro.observe(el)
+    if (list) ro.observe(list)
+    return () => ro.disconnect()
+  }, [])
   const [seen, setSeen] = useState(0) // 看过的最后一条消息序号：新消息数从它之后算
   const [away, setAway] = useState(false) // 离开底部超过一屏
   const [nearUI, setNearUI] = useState(true)
@@ -303,20 +399,38 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
   const toLatest = () => {
     const el = ref.current
     if (!el) return
+    near.current = true
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     setSeen(latest.current)
   }
   const onScroll = () => {
     const el = ref.current
     if (!el) return
+    // 若容器因软键盘开合突然变矮，先按原本的贴底状态修正，不误判为离开底部
+    if (lastClientH.current > 0 && Math.abs(el.clientHeight - lastClientH.current) >= 1) {
+      lastClientH.current = el.clientHeight
+      if (near.current) {
+        el.scrollTop = el.scrollHeight
+        return
+      }
+    }
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight
     const bottom = gap < 80
     if (bottom !== near.current) onBottom?.(bottom)
     near.current = bottom
     setNearUI(bottom)
     setAway(gap > el.clientHeight)
-    if (bottom) setSeen(latest.current)
-    if (el.scrollTop < 60 && hasMore) void onOlder()
+    if (bottom) {
+      if (anchorTimerRef.current !== null) {
+        window.clearTimeout(anchorTimerRef.current)
+        anchorTimerRef.current = null
+      }
+      anchorRef.current = null
+      setSeen(latest.current)
+    } else {
+      scheduleAnchorCapture(el)
+    }
+    if (el.scrollTop < 60 && hasMore) triggerOlder()
   }
   useEffect(() => onBottom?.(true), []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -362,7 +476,7 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
     <div ref={ref} onScroll={onScroll} data-stream="" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain py-3">
       {hasMore && (
         <div className="flex justify-center py-1">
-          <Button size="sm" variant="ghost" onClick={() => void onOlder()}>
+          <Button size="sm" variant="ghost" onClick={triggerOlder}>
             {D.loadOlder}
           </Button>
         </div>
@@ -378,7 +492,7 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
           <Loader2 className="size-5 animate-spin" />
         </div>
       )}
-      <div className="flex flex-col gap-3">{out}</div>
+      <div ref={listRef} className="flex flex-col gap-3">{out}</div>
     </div>
       {showJump && <JumpLatest n={fresh.length} atMe={atMe} live={live} onClick={toLatest} />}
     </div>
@@ -509,6 +623,7 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(0)
   const [long, setLong] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   const others = useMemo(() => members.filter((m) => m.id !== me && m.state !== 'removed' && m.name), [members, me])
   const q = mentionQuery(text, caret)
@@ -516,14 +631,27 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
   const showPop = !!q && q.start !== closedAt && !disabled
   const offline = offlineMentions(text, members, me)
   const n = charCount(text)
+  const maxBoxH = useComposerMaxHeight({
+    hasAttachments: files.length > 0 || uploading > 0,
+    hasActionRow: false,
+    compact: !!compact,
+  }) ?? 160
+  const canExpand = !disabled && shouldOfferFullscreenEdit(text)
 
-  // 自动长高
+  // 自动长高：按当前可见视口动态封顶，超限后内部原生滚动（第 3.2 / 5.5 节）
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
-  }, [text])
+    const wanted = el.scrollHeight
+    if (wanted > maxBoxH) {
+      el.style.height = `${maxBoxH}px`
+      el.style.overflowY = 'auto'
+    } else {
+      el.style.height = `${wanted}px`
+      el.style.overflowY = 'hidden'
+    }
+  }, [text, maxBoxH])
   useEffect(() => setPick(0), [q?.query, q?.start])
 
   const setText = (v: string, c?: number) => {
@@ -571,9 +699,19 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
     setBusy(true)
     try {
       const notes = await send(body, ids)
+      const wasExpanded = expanded
+      setExpanded(false)
       draft.drop()
       setCaret(0)
       for (const s of notes ?? []) toast(s)
+      // 发送后保持合理焦点在输入框内，避免焦点跳到无关位置（第 5.5 节）
+      if (!wasExpanded && !disabled) {
+        requestAnimationFrame(() => {
+          if (box.current && box.current.isConnected && !box.current.disabled) {
+            box.current.focus({ preventScroll: true })
+          }
+        })
+      }
     } catch (e) {
       toast.error(errMsg(e, D.fail.send))
     } finally {
@@ -601,7 +739,7 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
   }
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (showPop && cands.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -626,10 +764,10 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
   }
 
   return (
-    <div data-composer="" className={cx('relative shrink-0 border-t border-line bg-surface pt-2.5 pb-[max(0.75rem,var(--safe-b))]', compact ? 'px-3' : 'px-5')}>
+    <div data-composer="" className={cx('relative shrink-0 border-t border-line bg-surface pt-2.5 pb-[max(0.625rem,var(--mv-safe-b))]', compact ? 'px-3' : 'px-5')}>
       {showPop && (
         <div data-mention-pop="" className={cx('absolute bottom-[calc(100%-6px)] z-10 w-[300px] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-line bg-surface shadow-pop', compact ? 'left-3' : 'left-5')}>
-          <div className="max-h-[280px] overflow-y-auto py-1" role="listbox">
+          <div className="max-h-[min(260px,calc(var(--mv-height,100dvh)-180px))] overflow-y-auto py-1" role="listbox">
             {cands.map((m, i) => (
               <button
                 key={m.id}
@@ -663,7 +801,7 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
         </div>
       )}
       {(files.length > 0 || uploading > 0) && (
-        <div className="mb-2 flex flex-wrap gap-1.5">
+        <div className={cx('mb-2 flex gap-1.5', compact ? 'flex-nowrap overflow-x-auto no-scrollbar' : 'flex-wrap')}>
           {files.filter((f) => isImage(f.mime)).map((f) => (
             <span key={f.id} data-pending-image="" className="relative block size-14 shrink-0 overflow-hidden rounded-lg bg-surface-2">
               <FileSrcContext.Provider value={src ?? defaultSrc}>
@@ -730,9 +868,15 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
           }}
           placeholder={disabled || D.placeholder}
           aria-label={D.placeholder}
-          className="max-h-40 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-fg outline-none placeholder:text-fg-3"
+          style={{ maxHeight: maxBoxH }}
+          className="min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-fg outline-none placeholder:text-fg-3"
         />
         {n > MSG_MAX * 0.9 && <span className={cx('mb-2 shrink-0 text-xs font-medium tabular', n > MSG_MAX ? 'text-danger' : 'text-fg-3')}>{D.count(n)}</span>}
+        {canExpand && (
+          <Button size="icon-sm" variant="ghost" data-expand-editor="" aria-label={t.draft.expandEdit} className="mb-0.5 text-fg-3 hover:text-fg" onMouseDown={(e) => e.preventDefault()} onClick={() => setExpanded(true)}>
+            <Maximize2 className="size-4" />
+          </Button>
+        )}
         {!compact && (
           <Tip content={D.mention}>
             <Button size="icon-sm" variant="ghost" aria-label={D.mention} className="mb-0.5" disabled={!!disabled} onMouseDown={(e) => e.preventDefault()} onClick={insertAt}>
@@ -749,6 +893,27 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
           {D.offlineHint(offline.map((m) => `「${m.name}」`).join('、'))}
         </p>
       )}
+      <FullscreenEditor
+        open={expanded}
+        onClose={() => setExpanded(false)}
+        title={D.send}
+        value={disabled ? '' : text}
+        onChange={(v) => setText(v)}
+        placeholder={disabled || D.placeholder}
+        disabled={!!disabled}
+        sourceRef={box}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button size="sm" variant="ghost" icon={<Paperclip className="size-4" />} disabled={!!disabled} onClick={() => fileInput.current?.click()}>
+              {D.attach}
+            </Button>
+            <span className="flex-1" />
+            <Button variant="primary" icon={<SendHorizontal className="size-4" />} loading={busy} disabled={!!disabled || uploading > 0 || (!text.trim() && !files.length)} onClick={submit}>
+              {D.send}
+            </Button>
+          </div>
+        }
+      />
       <Modal
         open={long}
         onClose={() => setLong(false)}

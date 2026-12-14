@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { OwnerRefs } from '../app/discuss/refs'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { Bot, ChevronLeft, MessagesSquare, MoreHorizontal, Share2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { errMsg } from '../api/client'
@@ -8,7 +8,7 @@ import { discussOps, ownerPage, useDiscussion, useMessageFeed, type Discussion }
 import { t } from '../i18n'
 import { expiryAt, type ExpiryChoice } from '../lib/share'
 import { firstUnread } from '../lib/discuss'
-import { copyText, cx, useMedia, usePref } from '../lib/util'
+import { copyText, cx, useDesktop, usePref } from '../lib/util'
 import { Button, Empty, ErrorState, Tip } from '../ui/base'
 import { BottomSheet, Menu, Modal, useConfirm } from '../ui/overlay'
 import { defaultSrc, uploadFile } from '../ui/attach'
@@ -17,6 +17,9 @@ import { ExpiryPicker, isoDay } from '../app/shares'
 import { Avatar } from '../app/discuss/avatar'
 import { Composer, Stream } from '../app/discuss/chat'
 import { PeoplePanel, shareUntil } from '../app/discuss/people'
+import { useMobileShell } from '../mobile/shell/MobileContext'
+import { useEdgeBack } from '../mobile/navigation/useEdgeBack'
+import { useViewportState } from '../mobile/viewport/manager'
 
 // 讨论界面（R-556）：侧栏（手机在「更多」）点讨论进入。
 // 桌面：左边消息流 + 输入框，右边参与者面板（可收起，记在本机）；手机：全屏，参与者从底部抽屉打开。
@@ -159,13 +162,19 @@ function useEnd(d: Discussion | undefined) {
 export default function DiscussPage() {
   const { id = '' } = useParams()
   const sc = useScope()
-  const pc = useMedia('(min-width: 768px)')
+  const navigate = useNavigate()
+  const pc = useDesktop()
+  const mobileShell = useMobileShell()
+  const vp = useViewportState()
+  const mobile = mobileShell.active || !pc
+  const tightHeader = mobile && vp.heightBucket > 0 && vp.heightBucket <= 280
   const q = useDiscussion(id)
   const d = q.data
   const [panel, setPanel] = usePref<boolean>('ks.discuss.panel', true)
   const [sheet, setSheet] = useState(false)
   const [atBottom, setAtBottom] = useState(true)
   const [copyingAi, setCopyingAi] = useState(false)
+  const [pageEl, setPageEl] = useState<HTMLDivElement | null>(null)
   const fetchPage = useCallback((p: Parameters<typeof ownerPage>[1]) => ownerPage(id, p), [id])
   const feed = useMessageFeed(id, d?.last_seq, fetchPage)
   const me = d?.owner_member_id ?? ''
@@ -177,18 +186,41 @@ export default function DiscussPage() {
   useReadMark(d, lastSeq, atBottom)
   const end = useEnd(d)
 
+  const goBack = useCallback(() => {
+    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0
+    if (idx > 0) navigate(-1)
+    else navigate(sc.to('more'))
+  }, [navigate, sc])
+
+  useEdgeBack(pageEl, { enabled: mobile && !sheet, onBack: goBack })
+
   useEffect(() => {
     if (d?.title) document.title = `${d.title}${t.common.sep}${t.app.name}`
   }, [d?.title])
 
-  if (q.isError)
-    return q.error && (q.error as { status?: number }).status === 404 ? (
-      <Empty icon={<MessagesSquare className="size-5" />} title={D.notFound}>
-        {D.notFoundHint}
-      </Empty>
-    ) : (
-      <ErrorState error={q.error} onRetry={() => q.refetch()} />
+  if (q.isError) {
+    const errNode =
+      q.error && (q.error as { status?: number }).status === 404 ? (
+        <Empty icon={<MessagesSquare className="size-5" />} title={D.notFound}>
+          {D.notFoundHint}
+        </Empty>
+      ) : (
+        <ErrorState error={q.error} onRetry={() => q.refetch()} />
+      )
+    if (!mobile) return errNode
+    return (
+      <div ref={setPageEl} data-discuss-page="" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-bg pr-[var(--mv-safe-r)] pl-[var(--mv-safe-l)]">
+        <header className="flex shrink-0 items-center gap-1 border-b border-line bg-surface pt-[var(--mv-safe-t)] pr-2 pl-1">
+          <div className="flex h-12 min-w-0 flex-1 items-center gap-1">
+            <button type="button" onClick={goBack} aria-label={t.common.back} className="press flex size-11 shrink-0 items-center justify-center rounded-full text-fg-2">
+              <ChevronLeft className="size-6" />
+            </button>
+          </div>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">{errNode}</div>
+      </div>
     )
+  }
 
   const active = d?.status === 'active'
   const meMember = d?.members.find((m) => m.id === me)
@@ -233,49 +265,55 @@ export default function DiscussPage() {
       onOlder={feed.loadOlder}
       onResume={resume}
       src={defaultSrc}
-      compact={!pc}
+      compact={mobile}
       ready={feed.ready}
       onBottom={setAtBottom}
     />
     </OwnerRefs>
   )
-  const composer = d && (active ? <Composer draftKey={`discuss:${d.id}`} members={d.members} me={me} viewer="owner" disabled={disabled} compact={!pc} upload={uploadFile} src={defaultSrc} send={send} /> : <EndedBar d={d} compact={!pc} />)
+  const composer = d && (active ? <Composer draftKey={`discuss:${d.id}`} members={d.members} me={me} viewer="owner" disabled={disabled} compact={mobile} upload={uploadFile} src={defaultSrc} send={send} /> : <EndedBar d={d} compact={mobile} />)
   const more = d && (
     <Menu
       trigger={
-        <Button size="icon-sm" variant="ghost" aria-label={t.common.more}>
+        <Button size="icon-sm" variant="ghost" aria-label={t.common.more} className={mobile ? 'size-11' : undefined}>
           <MoreHorizontal className="size-4" />
         </Button>
       }
-      items={[active ? { label: D.end, danger: true, onSelect: () => void end() } : { label: D.reopen, onSelect: () => void discussOps.reopen(d.id).then(() => toast.success(D.reopened), (e) => toast.error(errMsg(e, D.fail.reopen))) }]}
+      items={[
+        ...(mobile && d.share_id ? [{ label: D.manageShare, icon: <Share2 className="size-3.5" />, onSelect: () => navigate(sc.to(`shares/${d.share_id}`)) }] : []),
+        active
+          ? { label: D.end, danger: true, onSelect: () => void end() }
+          : { label: D.reopen, onSelect: () => void discussOps.reopen(d.id).then(() => toast.success(D.reopened), (e) => toast.error(errMsg(e, D.fail.reopen))) },
+      ]}
     />
   )
 
-  if (!pc)
+  if (mobile)
     return (
-      <div data-discuss-page="" className="fixed inset-0 z-40 flex flex-col bg-bg">
-        <header className="glass flex shrink-0 items-center gap-1 border-b border-line/70 pt-(--safe-t) pr-2 pl-1">
-          <div className="flex h-14 min-w-0 flex-1 items-center gap-1">
-            <Link to={sc.to('more')} aria-label={t.common.back} className="flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2">
-              <ChevronLeft className="size-6" />
-            </Link>
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-display text-[16px] font-semibold text-fg">{d?.title ?? ''}</div>
-              {d && <HeadMeta d={d} />}
+      <div ref={setPageEl} data-discuss-page="" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-bg pr-[var(--mv-safe-r)] pl-[var(--mv-safe-l)]">
+        <header className="glass flex shrink-0 items-center gap-1 border-b border-line pt-[var(--mv-safe-t)] pr-1.5 pl-1">
+          <div className={cx('flex min-w-0 flex-1 items-center gap-0.5', tightHeader ? 'h-10' : 'min-h-[54px] py-1.5')}>
+            <button type="button" onClick={goBack} aria-label={t.common.back} className={cx('press flex shrink-0 items-center justify-center rounded-full text-fg-2', tightHeader ? 'size-9' : 'size-11')}>
+              <ChevronLeft className={tightHeader ? 'size-5' : 'size-6'} />
+            </button>
+            <div className="min-w-0 flex-1 pr-1">
+              <div className={cx('truncate font-display font-semibold text-fg', tightHeader ? 'text-[14.5px]' : 'text-[16px]')}>{d?.title ?? ''}</div>
+              {d && !tightHeader && <HeadMeta d={d} />}
             </div>
             {active && (
-              <button type="button" data-copy-for-ai="" aria-label={D.guestPage.copyForAi} disabled={copyingAi} onClick={() => void forAI()} className="flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2 disabled:opacity-50">
-                <Bot className="size-5" />
+              <button type="button" data-copy-for-ai="" aria-label={D.guestPage.copyForAi} disabled={copyingAi} onClick={() => void forAI()} className={cx('press flex shrink-0 items-center justify-center rounded-full text-fg-2 disabled:opacity-50', tightHeader ? 'size-9' : 'size-11')}>
+                <Bot className={tightHeader ? 'size-4' : 'size-5'} />
               </button>
             )}
-            <button aria-label={D.peopleHead} onClick={() => setSheet(true)} className="flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2">
-              <Users className="size-5" />
+            <button type="button" aria-label={D.peopleHead} onClick={() => setSheet(true)} className={cx('press flex shrink-0 items-center justify-center rounded-full text-fg-2', tightHeader ? 'size-9' : 'size-11')}>
+              <Users className={tightHeader ? 'size-4' : 'size-5'} />
             </button>
+            {more}
           </div>
         </header>
         {stream}
         {composer}
-        <BottomSheet open={sheet} onClose={() => setSheet(false)} title={D.peopleHead} className="flex max-h-[82dvh] flex-col rounded-t-3xl border-t border-line bg-surface pb-[max(1rem,var(--safe-b))]">
+        <BottomSheet open={sheet} onClose={() => setSheet(false)} title={D.peopleHead} className="flex flex-col">
           {d && <PeoplePanel d={d} me={me} viewer="owner" msgs={feed.msgs} lastSeq={d.last_seq} />}
         </BottomSheet>
       </div>

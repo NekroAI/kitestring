@@ -18,9 +18,10 @@ import { isDiscussReq } from './discuss/ask'
 import { isScopeReq, scopeReqTitle } from './discuss/scopeAsk'
 import { SecretReqLine } from './secrets'
 import { DraftMark, dropDraft } from './draft'
-import { Check, CirclePause, FilePen, Flag, Hourglass, Inbox, KeyRound, LockOpen, Map as MapIcon, MessageCircleQuestionMark, MessageSquareText, OctagonAlert, Shuffle, Snowflake, Stamp, Timer, Undo2, UserCheck, UserX } from 'lucide-react'
+import { Check, CirclePause, FilePen, Flag, Hourglass, Inbox, KeyRound, LockOpen, Map as MapIcon, MessageCircleQuestionMark, MessageSquareText, MoreHorizontal, OctagonAlert, Shuffle, Snowflake, Stamp, Timer, Undo2, UserCheck, UserX } from 'lucide-react'
 import { SwipeRow, type RowAction } from '../ui/gesture'
-import { useAskReason } from '../ui/overlay'
+import { Menu, useAskReason } from '../ui/overlay'
+import { useMobileShell } from '../mobile/shell/MobileContext'
 import { composeAnswer, decKey, useOutbox } from './outbox'
 import { useWarmFlag } from './laneFeed'
 import { PendingCover, usePending, usePendingMap, useReqVerdict } from './verdict'
@@ -554,23 +555,56 @@ function useAskActions(a: Ask): RowAction[] {
 }
 
 // AskItem：固定高度的条目，点开审批抽屉。高度不随内容变（标题、状态都只占一行）。
-// 触屏上验收、批准类决策可以左滑露出「通过 / 退回」（swipe = false 时不给，例如会话面板里）。
+// 移动端取消横滑手势，改为明确的「⋯」菜单操作；平板/桌面触屏仍保留左滑快捷操作（swipe = false 时不给）。
 export function AskItem(props: Parameters<typeof AskCard>[0] & { swipe?: boolean }) {
   const { swipe = true, ...rest } = props
   const flat = props.flat
+  const mobileShell = useMobileShell()
   const actions = useAskActions(props.a)
   const key = swipeKey(props.a)
   const pend = usePending(key)
-  // 访客留言（R-281）、凭据申请（R-295）、越界操作授权（R-639）不能左滑，但撤销期里条目上同样盖遮罩
+  // 访客留言（R-281）、凭据申请（R-295）、越界操作授权（R-639）不能快捷操作，但撤销期里条目上同样盖遮罩
   const gk = props.a.kind === 'guest' || isSecretReq(props.a.d) || isToolPermReq(props.a.d) ? pendingKeyOf(props.a) : undefined
   if (gk)
     return (
-      <div className={cx('relative shrink-0', !flat && 'rounded-[14px]')}>
+      <div data-anchor-id={props.a.key} className={cx('relative shrink-0', !flat && 'rounded-[14px]')}>
         <AskCard {...rest} spotKey={props.a.s?.key ?? ''} />
         <PendingCover k={gk} />
       </div>
     )
   if (!swipe || !actions.length) return <AskCard {...rest} spotKey={props.a.s?.key ?? ''} />
+  if (mobileShell.active) {
+    return (
+      <div data-anchor-id={props.a.key} className="shrink-0">
+        <SwipeRow actions={actions} disabled={!!pend} flat={flat}>
+          <AskCard {...rest} spotKey={props.a.s?.key ?? ''} className={cx(rest.className, 'pr-12')} />
+          {!pend && (
+            <div className="absolute top-1/2 right-1 z-[1] -translate-y-1/2">
+              <Menu
+                align="end"
+                trigger={
+                  <button
+                    type="button"
+                    data-ask-actions={props.a.key}
+                    aria-label={t.common.more}
+                    className="press flex size-11 items-center justify-center rounded-lg text-fg-3 active:bg-hover active:text-fg"
+                  >
+                    <MoreHorizontal className="size-4" />
+                  </button>
+                }
+                items={[...actions].reverse().map((act) => ({
+                  label: act.label,
+                  icon: act.icon,
+                  onSelect: () => void act.run(),
+                }))}
+              />
+            </div>
+          )}
+          {key && <PendingCover k={key} />}
+        </SwipeRow>
+      </div>
+    )
+  }
   return (
     <SwipeRow actions={actions} disabled={!!pend} flat={flat} className="shrink-0">
       <AskCard {...rest} spotKey={props.a.s?.key ?? ''} />
@@ -623,6 +657,7 @@ function AskCard({
     <button
       type="button"
       data-nav-item=""
+      data-anchor-id={a.key}
       data-ask={a.key}
       onClick={() => onOpen(a.key)}
       data-spot-key={spotKey}

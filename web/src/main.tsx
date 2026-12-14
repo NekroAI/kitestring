@@ -11,7 +11,7 @@ import { OutboxProvider } from './app/outbox'
 import { setSettle, UndoDock } from './app/verdict'
 import { waitIdle } from './lib/settle'
 import { initTheme } from './lib/theme'
-import { installKeyboardFlag } from './lib/keyboard'
+import { installViewportManager } from './mobile/viewport/manager'
 import { registerSW } from './lib/push'
 import { accelReady, installAccel } from './lib/accel'
 import { onShareHost } from './lib/sharehost'
@@ -24,11 +24,12 @@ import App from './App'
 import './index.css'
 
 initTheme()
-// 屏幕键盘弹起时标 data-keyboard，弹层按键盘上方的可见区重排；页面本身和底部导航不改排版（R-510，R-531，R-543）
-installKeyboardFlag()
-// 分享地址上（R-622）只有访客页：不注册 Service Worker（不缓存、不订阅推送）
+// 唯一视口管理器（Mobile V2）：统一处理可见视口、软键盘与安全区，不挂阻塞式文档触摸监听，不复位 window.scrollTo
+installViewportManager()
+// 分享地址与访客页（/s/*，R-622）不注册所有者 Service Worker（不缓存、不订阅推送）
 const shareHost = onShareHost()
-if (!shareHost) registerSW()
+const guestMode = window.location.pathname.startsWith('/s/')
+if (!shareHost && !guestMode) registerSW()
 // 加速地址（R-369）：加载失败逐个回主地址
 installAccel()
 // 妙控板双指横滑归纸鸢，不触发浏览器前进 / 后退（R-73）
@@ -36,32 +37,9 @@ installWheelGuard()
 // 地址带 ?gesturelog 时记录手势事件序列，供排查真机手感（不带参数时什么都不做）
 installGestureLog()
 
-// iOS Safari 无视 viewport 的 user-scalable=no：拦下页面级的捏合与多指缩放（gesturestart 是 Safari 的捏合手势，html 上另有
-// touch-action: pan-x pan-y）。看图器用指针事件自己算缩放，不受影响。
-// 不再在 document 上挂非被动的 touchmove（R-531）：有它在，浏览器每次滑动都要先等主线程跑完这个监听才能滚，
-// 主线程正忙（推送来的列表补拉、重画）时滚动就卡住、不跟手。
-document.addEventListener('gesturestart', (e) => e.preventDefault())
-// 连点两下会触发 iOS 的双击放大：第二下拦掉默认行为，自己补发点击。看图器、批注板（touch-none）自己处理双击。
-let lastTap = { t: 0, x: 0, y: 0 }
-document.addEventListener(
-  'touchend',
-  (e) => {
-    const p = e.changedTouches[0]
-    if (!p || e.touches.length) return
-    const quick = e.timeStamp - lastTap.t < 350 && Math.abs(p.clientX - lastTap.x) < 40 && Math.abs(p.clientY - lastTap.y) < 40
-    lastTap = { t: e.timeStamp, x: p.clientX, y: p.clientY }
-    const el = e.target as HTMLElement
-    if (!quick || el.closest('input, textarea, select, [contenteditable], .touch-none')) return
-    e.preventDefault()
-    el.click()
-  },
-  { passive: false },
-)
-
 // 访客页（R-281）：/s/<token> 走单独的根，不挂所有者的登录、导航、草稿和撤销条，也不调所有者的接口。
 const GuestApp = lazy(() => import('./guest/GuestApp'))
 const ShareHostDenied = lazy(() => import('./guest/ShareHostDenied'))
-const guestMode = window.location.pathname.startsWith('/s/')
 
 // 分享地址上打开根路径或所有者页面（R-622）：不显示登录页和所有者界面，只显示一句「链接无效或已过期」，也不调任何接口
 function renderShareHostDenied() {

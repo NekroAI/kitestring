@@ -480,9 +480,9 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
             <Dialog.Overlay asChild forceMount>
               <motion.div className="fixed inset-0 z-[70] bg-[#141210]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} />
             </Dialog.Overlay>
-            <Dialog.Content forceMount aria-describedby={undefined} data-ks-modal="" data-viewer="" data-kb="fill" {...shield} className="fixed inset-0 z-[70] flex flex-col overflow-hidden text-white outline-none">
+            <Dialog.Content forceMount aria-describedby={undefined} data-ks-modal="" data-viewer="" data-no-edge-back="" data-kb="fill" {...shield} className="fixed inset-0 z-[70] flex flex-col overflow-hidden text-white outline-none">
               <Dialog.Title className="sr-only">{shotTitle(cur)}</Dialog.Title>
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 text-[13px] sm:flex-nowrap sm:px-4">
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3 pt-[max(0.625rem,var(--mv-safe-t))] pb-2.5 text-[13px] sm:flex-nowrap sm:px-4">
                 {nav && <span className="shrink-0 text-white/55 tabular">{allMedia ? `${t.proof.figure(nav.i + 1)} / ${nav.n}` : t.attach.position(nav.i + 1, nav.n)}</span>}
                 <span className="min-w-0 flex-1 truncate font-medium max-sm:order-last max-sm:line-clamp-2 max-sm:basis-full max-sm:whitespace-normal" title={shotTitle(cur)}>
                   {shotTitle(cur)}
@@ -551,7 +551,7 @@ export function Lightbox({ f, group, focus: focusAt, children }: { f: ViewShot; 
                     exit={{ opacity: 0 }}
                     className={cx(
                       'absolute overflow-y-auto overscroll-contain bg-[#1b1916]/95 px-3 pb-4 text-[13px] text-white/90 [scrollbar-width:thin]',
-                      phone ? 'inset-x-0 bottom-0 border-t border-white/12 pb-[max(1rem,var(--safe-b))]' : 'top-0 right-0 bottom-0 border-l border-white/12',
+                      phone ? 'inset-x-0 bottom-0 border-t border-white/12 pb-[max(1rem,var(--mv-safe-b))]' : 'top-0 right-0 bottom-0 border-l border-white/12',
                     )}
                     style={phone ? { height: sideH } : { width: sideW }}
                   >
@@ -1018,7 +1018,14 @@ export function AttachZone({ value, onChange, children, className, listClassName
         <SlotCtx.Provider value={compact ? 1 : 0}>{children}</SlotCtx.Provider>
         {compact && <AttachTrigger onPick={() => input.current?.click()} />}
       </div>
-      <div className={cx('flex flex-wrap items-center gap-2', (value.length || pending.length || !compact) && 'mt-2', listClassName)}>
+      <div
+        className={cx(
+          'flex items-center gap-2',
+          compact ? 'flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible' : 'flex-wrap',
+          (value.length || pending.length || !compact) && 'mt-2',
+          listClassName,
+        )}
+      >
         {value.map((f) => (
           <Thumb key={f.id} f={f} size="sm" onRemove={() => remove(f.id)} onAnnotate={() => setAnnotating(f)} group={value} />
         ))}

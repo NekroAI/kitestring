@@ -98,6 +98,7 @@ function Row({
       role="button"
       tabIndex={0}
       aria-selected={selected}
+      data-anchor-id={`msg:${m.code}`}
       data-comms-row={m.code}
       onClick={() => onOpen(m)}
       onKeyDown={(e) => {
@@ -202,6 +203,7 @@ function RelayRow({
       role="button"
       tabIndex={0}
       aria-selected={selected}
+      data-anchor-id={`relay:${r.code}`}
       data-comms-relay={r.code}
       onClick={() => onOpen(r)}
       onKeyDown={(e) => {
@@ -315,7 +317,7 @@ function SessionLine({ s, multi, now, stuck, onClick }: { s: Sess; multi?: boole
   const open = s.open ?? []
   const why = s.waiting && s.waiting_since ? t.comms.waitingOn(s.waiting, duration(s.waiting_since, now)) : s.held ? t.comms.heldOn(s.held) : s.wake_now ? `${t.comms.wakeNow} · ${s.wake_why}` : s.wake_why
   return (
-    <button type="button" onClick={onClick} className="press flex h-[68px] w-full min-w-0 items-center gap-3 bg-surface px-3.5 text-left active:scale-100">
+    <button type="button" data-anchor-id={`sess:${s.key}`} onClick={onClick} className="press flex h-[68px] w-full min-w-0 items-center gap-3 bg-surface px-3.5 text-left active:scale-100">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-sunken">
         <ToolMark tool={s.tool} size="sm" />
       </span>
@@ -619,7 +621,7 @@ function CommsBody() {
   const chipBtn = (on: boolean) => cx('inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', on ? 'border-accent/60 bg-accent-soft text-accent' : 'border-line bg-surface text-fg-2 hover:border-line-strong')
 
   const filterBar = (
-    <div className={cx('mb-2.5 flex shrink-0 items-center gap-1.5', desktop ? 'flex-wrap' : 'no-scrollbar -mx-4 overflow-x-auto px-4 pb-0.5 [&>*]:shrink-0')}>
+    <div data-no-edge-back="" className={cx('mb-2.5 flex shrink-0 items-center gap-1.5', desktop ? 'flex-wrap' : 'no-scrollbar -mx-4 overflow-x-auto px-4 pb-0.5 [&>*]:shrink-0')}>
       <Segmented size="sm" value={kind} onChange={setKind} options={(['all', 'action', 'fyi', 'cast', 'relay'] as const).map((v) => ({ value: v, label: t.comms.kind[v] }))} />
       <Menu align="start" trigger={<button className={chipBtn(!!role)}>{role ? (role === 'none' ? t.comms.noRole : t.role[role]) : t.comms.role}<ChevronDown className="size-3.5" /></button>} items={roleItems} />
       <Menu align="start" width="min-w-[260px] max-w-[360px]" trigger={<button className={chipBtn(!!req)}>{req || t.comms.req}<ChevronDown className="size-3.5" /></button>} items={reqItems} />

@@ -36,6 +36,8 @@ export const zh = {
     clear: '清空',
     clearAll: '清空文字和附件', // 清空按钮的悬停说明：要清的里面有附件时
     revert: '恢复原文',
+    expandEdit: '展开编辑',
+    collapseEdit: '收起编辑',
     mark: '草稿',
     subject: '草稿',
   },

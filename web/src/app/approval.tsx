@@ -155,7 +155,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
   }
   const liveBefore = (k: string) => order.slice(0, order.indexOf(k)).reverse().find((x) => live.has(x))
   const liveAfter = (k: string) => order.slice(order.indexOf(k) + 1).find((x) => live.has(x))
-  usePrefetchReqs([reviewCode(prev && liveBefore(prev)), reviewCode(next && liveAfter(next))])
+  usePrefetchReqs([reviewCode(prev), reviewCode(next), reviewCode(prev && liveBefore(prev)), reviewCode(next && liveAfter(next))])
 
   const go = (key: string, d: Dir) => {
     internal.current = true
@@ -245,7 +245,7 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
     const a = find(key)
     const n = navOf(key)
     return (
-      <div className="flex shrink-0 items-center gap-1 px-3 pt-3 pb-1 max-pc:pt-1 sm:px-4">
+      <div data-req-header="" className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-3 pt-3 pb-1 max-pc:h-12 max-pc:py-0 sm:px-4">
         <PanelBack onClose={onClose} />
         {goBack ? <BackButton back={goBack} /> : loading && !n.inQ ? (
           // 加载中先占住前后切换的位置（R-211）
@@ -315,6 +315,13 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
     return <Gone top={tp} />
   }
 
+  const previewOf = (key: string | undefined) => {
+    if (!key) return undefined
+    const a = find(key)
+    if (!a) return undefined
+    return { tag: askKindLabel(a), code: a.code, meta: a.projectName || undefined, title: a.title }
+  }
+
   return (
     <PeekScope peek={peek}>
     <Panel
@@ -332,6 +339,8 @@ export function ApprovalPanel({ askKey, onClose }: { askKey: string | null; onCl
         dir={dir === 'prev' ? -1 : 1}
         prev={finished ? undefined : prev}
         next={finished ? undefined : next}
+        prevPreview={finished ? undefined : previewOf(prev)}
+        nextPreview={finished ? undefined : previewOf(next)}
         onNav={(d) => {
           const k = d > 0 ? next : prev
           if (!k) return false
@@ -372,13 +381,8 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
     return (
       <ReqView
         refId={a.code!}
-        top={
-          <>
-            {top}
-            {/* 参谋的验收建议（R-165）挂在抽屉顶上；手机上收成一行（R-540） */}
-            <AdviceTop code={a.code!} />
-          </>
-        }
+        top={top}
+        banner={<AdviceTop code={a.code!} />}
       />
     )
   // 等你的事（R-243）：打开这条需求，顶上一句写明为什么在这里、谁在等它；改状态、发消息都在需求里做
@@ -386,12 +390,8 @@ function AskBody({ a, top, sealed }: { a: Ask; top: ReactNode; sealed: boolean }
     return (
       <ReqView
         refId={a.code!}
-        top={
-          <>
-            {top}
-            <WhyHere a={a} />
-          </>
-        }
+        top={top}
+        banner={<WhyHere a={a} />}
       />
     )
   // 会话记下的草稿（R-668、R-697）：打开这条需求，底部固定判断区写谁记的、为什么记，放行 / 搁置（已放行的：撤回放行 / 标为已读）

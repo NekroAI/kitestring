@@ -527,7 +527,7 @@ function PaletteBody({ q, setQ, onClose, onAction, cur, desktop }: { q: string; 
   }, [active])
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.nativeEvent.isComposing) return
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
       e.preventDefault()
       setActive((i) => (flat.length ? (i + 1) % flat.length : 0))

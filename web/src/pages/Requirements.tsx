@@ -12,6 +12,10 @@ import { useReqMenu } from '../app/menus'
 import { useOpenDraftQueue, useParamPage } from '../app/nav'
 import { Collapse, Item, List as MotionList } from '../ui/motion'
 import { cx, relTime, useMedia, useNow, usePref } from '../lib/util'
+import { scopeKey } from '../lib/scope'
+import { useMobileShell } from '../mobile/shell/MobileContext'
+import { useScrollAnchor } from '../mobile/scroll/useScrollAnchor'
+import { loadPageState, savePageState } from '../mobile/scroll/store'
 import { useTouchDrag } from '../ui/touchDrag'
 import { Button, Card, CardSkeleton, Empty, ErrorState, Input, PageHeader, Segmented, Switch, Tip } from '../ui/base'
 import { GhostSkeleton, useGhost } from '../ui/shape'
@@ -22,7 +26,6 @@ import { PlanGlyph, ProjGlyph, RefChip, ReqGlyph, statusCls, TurnSeal } from '..
 import { nextView, useKsEvent } from '../app/command'
 import { Flights } from '../app/flight'
 import { PendingCover, usePendingMap } from '../app/verdict'
-import { G } from '../ui/gesture'
 import { DraftMark } from '../app/draft'
 import { shownStatus } from '../lib/pending'
 import { ReviewBadge } from '../app/verify'
@@ -122,7 +125,7 @@ function ReqListRow({ r, expanded, onToggle }: { r: Requirement; expanded: boole
   )
 }
 
-function ListView({ items, projects }: { items: Requirement[]; projects: { id: string; name: string }[] }) {
+function ListView({ items, projects, mobile }: { items: Requirement[]; projects: { id: string; name: string }[]; mobile?: boolean }) {
   const [expanded, setExpanded] = useState<string | null>(null)
   const order = new Map(allStatuses.map((s, i) => [s as string, i]))
   const groups = new Map<string, Requirement[]>()
@@ -141,15 +144,27 @@ function ListView({ items, projects }: { items: Requirement[]; projects: { id: s
               <span className="text-xs text-fg-3 tabular">{rs.length}</span>
             </div>
             <Card className="p-1.5">
-              <MotionList space={2}>
-                {rs
-                  .sort((a, b) => (order.get(a.status) ?? 9) - (order.get(b.status) ?? 9) || sortReqs(a, b))
-                  .map((r) => (
-                    <Item key={r.id} space={2} layout>
-                      <ReqListRow r={r} expanded={expanded === r.code} onToggle={() => setExpanded(expanded === r.code ? null : r.code)} />
-                    </Item>
-                  ))}
-              </MotionList>
+              {mobile ? (
+                <div className="space-y-0.5">
+                  {rs
+                    .sort((a, b) => (order.get(a.status) ?? 9) - (order.get(b.status) ?? 9) || sortReqs(a, b))
+                    .map((r) => (
+                      <div key={r.id} data-anchor-id={r.code}>
+                        <ReqListRow r={r} expanded={expanded === r.code} onToggle={() => setExpanded(expanded === r.code ? null : r.code)} />
+                      </div>
+                    ))}
+                </div>
+              ) : (
+                <MotionList space={2}>
+                  {rs
+                    .sort((a, b) => (order.get(a.status) ?? 9) - (order.get(b.status) ?? 9) || sortReqs(a, b))
+                    .map((r) => (
+                      <Item key={r.id} space={2} layout>
+                        <ReqListRow r={r} expanded={expanded === r.code} onToggle={() => setExpanded(expanded === r.code ? null : r.code)} />
+                      </Item>
+                    ))}
+                </MotionList>
+              )}
             </Card>
           </section>
         ))}
@@ -243,41 +258,56 @@ function Board({ width, pool, items, shelved, active, onAll, onConfirmEach }: Bo
   )
 }
 
-// 手机：状态胶囊横滑 + 左右滑切换，需求块单列全宽
-function PhoneBoard({ items, statuses, status, setStatus, pool }: { items: Requirement[]; statuses: string[]; status: string; setStatus: (s: string) => void; pool: Pool }) {
+// 手机（Mobile V2）：仅页签条自身原生横滚，单击切换；唯一接管主滚动容器锚点，切页签前先保存旧状态快照，绝不把新 DOM 写进旧锚点。
+function PhoneBoard({
+  items,
+  statuses,
+  status,
+  setStatus,
+  pool,
+  scopeId,
+  searchKey,
+}: {
+  items: Requirement[]
+  statuses: string[]
+  status: string
+  setStatus: (s: string) => void
+  pool: Pool
+  scopeId: string
+  searchKey: string
+}) {
+  const mobileShell = useMobileShell()
   const since = useMemo(() => new Map(pool.items.map((x) => [x.code, x])), [pool.items])
   const count = (s: string) => items.filter((r) => r.status === s).length
   const list = items.filter((r) => r.status === status).sort(status === 'draft' ? sortDrafts : status === 'done' || status === 'shelved' ? sortRecent(since) : sortReqs)
   const strip = useRef<HTMLDivElement>(null)
-  const touch = useRef<{ x: number; y: number } | null>(null)
+
+  const anchorKey = searchKey ? `${scopeId}::reqs::${status}::q=${searchKey}` : `${scopeId}::reqs::${status}`
+  const { saveNow } = useScrollAnchor(mobileShell.contentEl, anchorKey, {
+    enabled: mobileShell.active && mobileShell.layers.length === 0,
+    claimOwner: true,
+    resetOnMissing: true,
+    readySignal: list.length,
+  })
+
+  const switchStatus = (next: string) => {
+    if (next === status) return
+    saveNow()
+    setStatus(next)
+  }
+
   useEffect(() => {
     const box = strip.current?.querySelector<HTMLElement>('[role=tablist]')
     const el = box?.querySelector<HTMLElement>('[aria-selected=true]')
     if (el && box) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2, behavior: 'smooth' })
   }, [status])
-  const step = (d: number) => {
-    const i = statuses.indexOf(status) + d
-    if (i >= 0 && i < statuses.length) setStatus(statuses[i])
-  }
+
   return (
     <div>
-      {/* 状态改下划线页签（R-510），吸在顶栏下面；左右滑列表照旧切换 */}
-      <div ref={strip} className="glass sticky top-(--chrome-top) z-20 -mx-4">
-        <LineTabs value={status} onChange={setStatus} items={statuses.map((s) => ({ v: s, label: t.reqStatus[s], n: count(s) }))} />
+      <div ref={strip} className="glass sticky top-0 z-10 -mx-4 border-b border-line">
+        <LineTabs value={status} onChange={switchStatus} items={statuses.map((s) => ({ v: s, label: t.reqStatus[s], n: count(s) }))} />
       </div>
-      <div
-        className="min-h-[40vh] pt-4 pb-16"
-        onTouchStart={(e) => (touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
-        onTouchEnd={(e) => {
-          const s = touch.current
-          touch.current = null
-          if (!s) return
-          const dx = e.changedTouches[0].clientX - s.x
-          const dy = e.changedTouches[0].clientY - s.y
-          // 横滑换列：阈值与全站手势同一套（R-73），左缘起手留给浏览器返回
-          if (s.x >= G.edge && Math.abs(dx) > G.rowOpen && Math.abs(dx) > Math.abs(dy) * G.ratio) step(dx < 0 ? 1 : -1)
-        }}
-      >
+      <div className="min-h-[40vh] pt-3 pb-4">
         <PhoneList status={status} items={list} />
       </div>
     </div>
@@ -324,8 +354,9 @@ export default function RequirementsPage() {
   const openNewReq = useParamPage('new')[1]
   const openNewPlan = useParamPage('newplan')[1]
   const searchRef = useRef<HTMLInputElement>(null)
+  const mobileShell = useMobileShell()
   const pool = usePool(sc.query)
-  const phone = width > 0 && width < PHONE
+  const phone = mobileShell.active || (width > 0 && width < PHONE)
   // 桌面 / 平板的盘面占满视口剩余高度，各区域内滚动；手机维持整页纵向滚动
   const fillH = useFillHeight(rootEl, view === 'pool' && !phone && width > 0)
   // 加载骨架按上次的版面画（R-211）：需求池和计数一起到齐前都算加载中，否则分布条、计数会在需求块出来后再插进来
@@ -391,12 +422,22 @@ export default function RequirementsPage() {
     if (r && shownMap.get(code) !== status) void setStatus(r, status)
   }
   const coarse = useMedia('(pointer: coarse)')
-  const touch = useTouchDrag(drop)
-  const td = coarse && !phone ? touch : null
+  const touchDragEnabled = coarse && !phone && !mobileShell.active
+  const touch = useTouchDrag(drop, touchDragEnabled)
+  const td = touchDragEnabled ? touch : null
 
-  // 手机上的状态：默认停在数量最多的未完成状态
+  // 手机上的状态：按空间记住上次选中项（切到其他底部入口再回来不丢失），未选过时停在数量最多的未完成状态
+  const scopeId = scopeKey(sc.scope)
+  const statusStateKey = `${scopeId}::reqs::status`
   const phoneStatuses = useMemo(() => [...openStatuses, 'done', ...(shelved ? ['shelved'] : [])], [shelved])
-  const [mStatus, setMStatus] = useState<string | null>(null)
+  const [mStatus, setMStatusRaw] = useState<string | null>(() => loadPageState(statusStateKey) ?? null)
+  useEffect(() => {
+    setMStatusRaw(loadPageState(statusStateKey) ?? null)
+  }, [statusStateKey])
+  const setMStatus = (s: string) => {
+    setMStatusRaw(s)
+    savePageState(statusStateKey, s)
+  }
   const autoStatus = useMemo(() => [...openStatuses].sort((a, b) => filtered.filter((r) => r.status === b).length - filtered.filter((r) => r.status === a).length)[0], [filtered])
   const phoneStatus = mStatus && phoneStatuses.includes(mStatus) ? mStatus : autoStatus
 
@@ -482,6 +523,9 @@ export default function RequirementsPage() {
               </button>
             )}
             <span className="flex-1" />
+            <Button variant="primary" size="sm" icon={<Plus className="size-4" />} onClick={newItem} className="mr-0.5 h-9 shrink-0">
+              {view === 'plans' ? t.plan.new : t.reqs.new}
+            </Button>
             <Button variant="ghost" size="icon" className="tap shrink-0" aria-label={t.reqs.search} onClick={() => setPhoneSearch(!phoneSearch)}>
               <Search className="size-[18px]" />
             </Button>
@@ -593,13 +637,13 @@ export default function RequirementsPage() {
             </div>
           )}
           {view === 'list' ? (
-            <ListView items={listItems} projects={projList} />
+            <ListView items={listItems} projects={projList} mobile={phone} />
           ) : (
             p && (
               <PoolProvider value={{ colorOf, since, td, phone, drop, colorBy }}>
                 <Flights shown={shownMap} over={overMap}>
                 {phone ? (
-                  <PhoneBoard items={filtered} statuses={phoneStatuses} status={phoneStatus} setStatus={setMStatus} pool={p} />
+                  <PhoneBoard items={filtered} statuses={phoneStatuses} status={phoneStatus} setStatus={setMStatus} pool={p} scopeId={scopeId} searchKey={search.trim().toLowerCase()} />
                 ) : (
                   <div className={fillH ? 'min-h-[260px] flex-1' : undefined}>
                   <Board width={width} pool={p} items={filtered} shelved={shelved} active={active} onAll={showAll} onConfirmEach={confirmEach} />
@@ -612,16 +656,6 @@ export default function RequirementsPage() {
         </div>
       )}
 
-      {/* 「＋ 新建」胶囊停在底部导航上方右侧（R-510）；列表底部留出同样高度，不遮挡最后一行 */}
-      {phone && view !== 'plans' && (
-        <button
-          onClick={newItem}
-          className="fixed right-4 bottom-[calc(var(--chrome-bottom)+12px)] z-20 flex h-12 items-center gap-1.5 rounded-full bg-seal pr-5 pl-4 text-[16px] font-semibold text-seal-fg shadow-sh3 transition active:scale-95"
-        >
-          <Plus className="size-5" />
-          {t.reqs.new}
-        </button>
-      )}
       {td?.layer}
     </div>
   )

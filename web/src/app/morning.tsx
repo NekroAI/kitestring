@@ -136,35 +136,33 @@ export function AdviceTop({ code }: { code: string }) {
   if (!a) return null
   const verdict = <span className={cx('font-medium', a.verdict === 'pass' ? 'text-run' : 'text-danger')}>{t.morning.verdict[a.verdict]}</span>
   return (
-    <div data-advice-fold="" className="grid shrink-0 grid-rows-[1fr] transition-[grid-template-rows] duration-200 ease-out">
-      <div className="min-h-0 overflow-hidden">
-        {open ? (
-          <div className="flex items-start gap-1.5 px-4 pb-2 text-[13px] leading-relaxed text-fg-2">
-            <RoleTag role="aide" className="mt-0.5 shrink-0" />
-            <div className="max-h-[40vh] min-w-0 flex-1 overflow-y-auto overscroll-contain">
-              {verdict}
-              {a.reason && (
-                <>
-                  {t.common.sep}
-                  <Linkify text={a.reason} />
-                </>
-              )}
-            </div>
-            <button aria-label={t.morning.adviceLess} aria-expanded onClick={() => setOpen(false)} className="-my-1 -mr-2 flex size-8 shrink-0 items-center justify-center text-fg-3">
-              <ChevronDown className="size-4 rotate-180" />
-            </button>
+    <div className="border-b border-line/70 bg-surface-2/60 pt-2">
+      {open ? (
+        <div className="flex items-start gap-1.5 px-4 pb-2 text-[13px] leading-relaxed text-fg-2">
+          <RoleTag role="aide" className="mt-0.5 shrink-0" />
+          <div className="min-w-0 flex-1">
+            {verdict}
+            {a.reason && (
+              <>
+                {t.common.sep}
+                <Linkify text={a.reason} />
+              </>
+            )}
           </div>
-        ) : (
-          <button aria-label={t.morning.adviceMore} aria-expanded={false} onClick={() => setOpen(true)} className="flex w-full min-w-0 items-center gap-1.5 px-4 pb-2 text-left text-[13px] leading-relaxed text-fg-2">
-            <RoleTag role="aide" className="shrink-0" />
-            <span className="min-w-0 flex-1 truncate">
+          <button type="button" aria-label={t.morning.adviceLess} aria-expanded onClick={() => setOpen(false)} className="-my-1 -mr-2 flex size-9 shrink-0 items-center justify-center text-fg-3">
+            <ChevronDown className="size-4 rotate-180" />
+          </button>
+        </div>
+      ) : (
+        <button type="button" aria-label={t.morning.adviceMore} aria-expanded={false} onClick={() => setOpen(true)} className="flex min-h-9 w-full min-w-0 items-center gap-1.5 px-4 pb-2 text-left text-[13px] leading-relaxed text-fg-2">
+          <RoleTag role="aide" className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">
               {verdict}
               {a.reason && t.common.sep + a.reason}
             </span>
             <ChevronDown className="size-4 shrink-0 text-fg-3" />
           </button>
         )}
-      </div>
     </div>
   )
 }

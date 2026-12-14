@@ -74,7 +74,7 @@ export function LineTabs<T extends string>({
   sticky?: boolean
 }) {
   return (
-    <div role="tablist" className={cx('no-scrollbar flex gap-5 overflow-x-auto border-b border-line px-4', sticky && 'glass sticky top-(--chrome-top) z-20', className)}>
+    <div data-no-edge-back="" role="tablist" className={cx('no-scrollbar flex gap-5 overflow-x-auto border-b border-line px-4', sticky && 'glass sticky top-0 z-20', className)}>
       {items.map((x) => {
         const on = x.v === value
         return (
@@ -86,7 +86,11 @@ export function LineTabs<T extends string>({
             data-drop={x.drop ? x.v : undefined}
             onClick={(e) => {
               onChange(x.v)
-              e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+              const parent = e.currentTarget.parentElement
+              if (parent) {
+                const target = e.currentTarget.offsetLeft - (parent.clientWidth - e.currentTarget.offsetWidth) / 2
+                parent.scrollTo({ left: Math.max(0, target), behavior: 'smooth' })
+              }
             }}
             className={cx(
               'relative flex h-11 shrink-0 items-center gap-1 text-[16px] whitespace-nowrap transition-colors',

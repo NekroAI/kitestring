@@ -148,14 +148,23 @@
   --glass-filter: blur(18px) saturate(1.5);
   /* 触控：可点区域至少 44px（外观可以更小，用 ::after 扩热区） */
   --target: 44px;
-  /* 安全区与外壳 */
+  /* 安全区与外壳（Mobile V2：安全区只在各边界消费一次） */
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
+  --mv-safe-t: env(safe-area-inset-top, 0px);
+  --mv-safe-b: env(safe-area-inset-bottom, 0px);
+  --mv-safe-l: env(safe-area-inset-left, 0px);
+  --mv-safe-r: env(safe-area-inset-right, 0px);
+  --mv-top: 0px;
+  --mv-left: 0px;
+  --mv-width: 100%;
+  --mv-height: 100dvh;
+  --mv-kb-inset: 0px;
   --bar-h: 0px; /* 手机顶栏 */
-  --nav-h: 0px; /* 手机底部导航胶囊 */
-  --nav-gap: 0px; /* 胶囊离底边 */
+  --nav-h: 0px; /* 手机底部导航 */
+  --nav-gap: 0px;
   --chrome-top: calc(var(--bar-h) + var(--safe-t));
   --chrome-bottom: calc(var(--nav-h) + var(--nav-gap));
   --content-inset-bottom: calc(var(--chrome-bottom) + var(--s-4));
@@ -173,93 +182,83 @@
   --sh-3: var(--hl), 0 6px 16px -6px rgb(0 0 0 / 0.4), 0 24px 52px -18px rgb(0 0 0 / 0.7);
   --glass-bg: color-mix(in srgb, var(--surface) 78%, transparent);
 }
-@media (max-width: 767.98px) {
-  :root {
-    --bar-h: 44px;
-    --nav-h: 60px;
-    /* 直接取安全区，不跟键盘弹着时归零的 --safe-b 走：键盘弹起时胶囊位置和内容区底部留白都不变（R-543） */
-    --nav-gap: max(8px, calc(env(safe-area-inset-bottom, 0px) - 8px));
-  }
-}
 /*
- * 打字时底部导航不改排版（R-543，取代 R-510 的收起留白）：--nav-h、--nav-gap 和内容区底部留白一概不动，页面不重排，
- * 免得和 iOS 把输入框滚进可见区同时发生、整页跳一下。
- *   iOS（data-keyboard="cover"）：键盘盖在布局视口底部，胶囊留在原处被键盘盖住；iOS 平移 visual viewport 露出底部时，
- *     胶囊落在内容区给它留的底部空白上，不挡输入框。
- *   Android（data-keyboard="resize"）：布局视口缩到键盘上沿，胶囊会浮在键盘上、挡住刚滚上来的输入框，只把它藏起来（不占位，不重排）。
+ * Mobile V2 外壳生效期间（html[data-mobile-app]）：
+ * - 文档本身不承载可滚动业务内容，唯一纵向滚动在当前页正文容器内发生。
+ * - 顶栏与底栏在正常网格布局流中，不再叠加浮动胶囊留白。
+ * - 卸载或切回桌面（>= 768px）时移除 data-mobile-app，桌面与访客完全不受影响。
  */
-@media (max-width: 767.98px) {
-  html[data-keyboard='resize'] [data-tabbar] {
-    visibility: hidden;
-  }
+html[data-mobile-app],
+html[data-mobile-app] body {
+  overflow: hidden;
+  height: 100%;
+}
+html[data-mobile-app] {
+  --bar-h: 0px;
+  --nav-h: 0px;
+  --nav-gap: 0px;
+  --content-inset-bottom: 16px;
+}
+/* 移动端外壳下（含手机横屏）输入框维持 >= 16px 字号，自然避免 iOS 聚焦自动放大，同时保留正文自由缩放与选字 */
+html[data-mobile-app] input:not([type='checkbox']):not([type='radio']):not([type='range']),
+html[data-mobile-app] textarea,
+html[data-mobile-app] select {
+  font-size: 16px;
 }
 /*
- * 键盘上方的可见区（R-531，lib/keyboard.ts）：iOS 弹键盘不缩布局视口，固定元素照旧按整屏排，底部的输入框落在键盘后面。
- * 键盘弹着时，固定定位的层按 visual viewport 重排：
- *   fill   全屏详情页、全屏编辑页、看图 / 标注：整页仍铺满，内容区上下让出可见区之外的部分，底部的输入框正好贴在键盘上方
- *   inset  iPad 上的右侧抽屉：同上，四周留 8px
- *   bottom 底部弹层：底边抬到键盘上沿，最高不超过可见区
- *   center 居中对话框：居中到可见区，最高不超过可见区
- *   top    ⌘K 搜索：贴可见区顶部
- * 变量只在 iOS 键盘弹着时才有（Android 缩布局视口，整屏就是可见区，用默认值），收起后全部复原。
- * 键盘盖住了底部横条，安全区底边不再留白。这些规则不在 @layer 里，盖得过 Tailwind 的 top-0 / inset-0 / h-[100dvh]。
+ * 软键盘弹起时（由 mobile/viewport/manager.ts 统一管理）：
+ * - 键盘已遮盖底部系统横条，底部安全区归零，避免双重留白。
+ * - 桌面 iPad 右侧抽屉（inset）、居中弹窗（center）、⌘K（top）、访客粘性输入（sticky）及看图器（fill）
+ *   统一使用 --mv-top / --mv-height / --mv-kb-inset，不叠加 CSS 缓动。
  */
 html[data-keyboard] {
   --safe-b: 0px;
+  --mv-safe-b: 0px;
 }
-/* 底部输入区（R-532）：手机上不透明底 + 上沿一道细阴影，和上方滚动的内容分开，层次清楚 */
 @media (pointer: coarse) {
   [data-composer] {
-    box-shadow: 0 -10px 20px -16px rgb(40 30 10 / 0.3);
+    box-shadow: 0 -8px 16px -14px rgb(40 30 10 / 0.25);
   }
   .dark [data-composer] {
-    box-shadow: 0 -10px 22px -14px rgb(0 0 0 / 0.6);
+    box-shadow: 0 -8px 18px -12px rgb(0 0 0 / 0.5);
   }
 }
-/*
- * 键盘弹着时全屏页底部输入区的底色一直铺到键盘上沿（R-539 返工）：带输入区的全屏页不再用外层的下内边距让位，
- * 改成输入区自己的下内边距吃掉键盘高度，输入区的底色连同内容一起落在键盘上沿，输入辅助条浮在这层底色上，下沿不再露出页面底色形成切线；
- * 不另叠遮盖层。上沿的分隔阴影保持（阴影只向上投）。
- */
-html[data-keyboard] [data-kb='fill']:has([data-composer]) {
-  padding-bottom: 0;
-}
-html[data-keyboard] [data-kb='fill'] [data-composer] {
-  padding-bottom: calc(0.75rem + var(--keyboard-inset, 0px));
-}
-/* fill：仍铺满整个布局视口，上下内边距把内容挤进可见区，键盘和输入辅助条后面是这一页自己的底（R-539 返工，R-540） */
-html[data-keyboard] [data-kb='fill'] {
-  top: 0;
-  bottom: 0;
-  height: auto;
-  padding-top: var(--viewport-top, 0px);
-  padding-bottom: var(--keyboard-inset, 0px);
-}
-html[data-keyboard] [data-kb='inset'] {
-  top: calc(var(--viewport-top, 0px) + 0.5rem);
+html[data-keyboard='cover'] [data-kb='fill'] {
+  top: var(--mv-top, 0px);
   bottom: auto;
-  height: calc(var(--viewport-height, 100dvh) - 1rem);
+  height: var(--mv-height, 100dvh);
 }
-html[data-keyboard] [data-kb='bottom'] {
-  bottom: var(--keyboard-inset, 0px);
-  max-height: calc(var(--viewport-height, 100dvh) - var(--safe-t));
+html[data-keyboard='cover'] [data-kb='inset'] {
+  top: calc(var(--mv-top, 0px) + 0.5rem);
+  bottom: auto;
+  height: calc(var(--mv-height, 100dvh) - 1rem);
 }
-/* 贴底的输入区（sticky，访客页留言框）：底边让到键盘上沿 */
-html[data-keyboard] [data-kb='sticky'] {
-  bottom: var(--keyboard-inset, 0px);
+html[data-keyboard='cover'] [data-kb='bottom'] {
+  bottom: var(--mv-kb-inset, 0px);
+  max-height: calc(var(--mv-height, 100dvh) - var(--mv-safe-t));
 }
-html[data-keyboard] [data-kb='center'] {
-  top: calc(var(--viewport-top, 0px) + var(--viewport-height, 100dvh) / 2);
-  max-height: calc(var(--viewport-height, 100dvh) - 1.5rem);
+html[data-keyboard='cover'] [data-kb='sticky'] {
+  bottom: var(--mv-kb-inset, 0px);
 }
-html[data-keyboard] [data-kb='top'] {
-  top: calc(var(--viewport-top, 0px) + max(0.75rem, var(--safe-t)));
-  max-height: calc(var(--viewport-height, 100dvh) - max(0.75rem, var(--safe-t)) - 0.75rem);
+html[data-keyboard='cover'] [data-kb='center'] {
+  top: calc(var(--mv-top, 0px) + var(--mv-height, 100dvh) / 2);
+  max-height: calc(var(--mv-height, 100dvh) - 1.5rem);
 }
-/*
- * 占位文字只占一行（R-540）：手机上（触屏或窄屏）输入框的占位文字不换行，放不下就末尾省略号；框的高度只按 minRows 算
- * （ui/base.tsx 的 Textarea 空着时不按内容量高），不再被长占位撑成两三行。一写字就恢复正常换行。
- */
+html[data-keyboard='cover'] [data-kb='top'] {
+  top: calc(var(--mv-top, 0px) + max(0.75rem, var(--mv-safe-t)));
+  max-height: calc(var(--mv-height, 100dvh) - max(0.75rem, var(--mv-safe-t)) - 0.75rem);
+}
+/* 平板 / 桌面在软键盘覆盖可见区时，全视口讨论页随 visualViewport 连续定位，不遮挡底部输入区 */
+html[data-keyboard='cover'] [data-desk-shell] [data-discuss-page] {
+  position: fixed;
+  top: calc(var(--mv-top, 0px) + 12px);
+  left: calc(var(--sidebar-w, 68px) + 16px);
+  right: 16px;
+  height: calc(var(--mv-height, 100dvh) - 24px);
+  margin-top: 0;
+  z-index: 20;
+}
+/* 占位文字只占一行，避免长占位撑开空输入框 */
 @media (pointer: coarse), (max-width: 767.98px) {
   textarea:placeholder-shown {
     white-space: nowrap;
@@ -276,23 +275,8 @@ html[data-keyboard] [data-kb='top'] {
     text-overflow: ellipsis;
   }
 }
-/* 手机验收页顶上的一行验收建议（R-540，app/morning.tsx 的 AdviceTop）：往下翻内容时收起，键盘弹起时也收起 */
-[data-head-hidden] [data-advice-fold],
-html[data-keyboard] [data-advice-fold] {
-  grid-template-rows: 0fr;
-}
-/* 手机详情页键盘弹起时（R-540，app/reqDrawer.tsx 的 PageHead）：项目 · 作者 · 时间、附带标记收起不占位，标题只留一行（末尾省略）；正在改标题时不收 */
-html[data-keyboard] [data-head-fold] {
-  grid-template-rows: 0fr;
-}
-html[data-keyboard] [data-head-title] textarea:not(:focus) {
-  height: 2.2rem !important;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-/* 键盘弹着时弹层里的多行输入框滚到头不再带着外面滚（R-539）：只滚输入区或上层页面 */
-html[data-keyboard] :is([role='dialog'], [data-kb]) textarea {
+/* 多行输入框滚到头时局部阻止向祖先穿透 */
+textarea {
   overscroll-behavior: contain;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -411,11 +395,7 @@ html[data-keyboard] :is([role='dialog'], [data-kb]) textarea {
   html {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
-    /* 应用式界面：页面不随手势缩放（看图器自己处理捏合） */
-    touch-action: pan-x pan-y;
     font-feature-settings: 'cv11', 'ss01';
-    /* 页面整体不回弹：iOS 上回弹会把底部切换栏一起拖走（R-24）；内部滚动区各自 overscroll-contain。
-       横向也不回弹、不连到浏览器的前进 / 后退：妙控板双指横滑归纸鸢（R-73，配合 ui/gesture.tsx 的 installWheelGuard） */
     overscroll-behavior: none;
     overscroll-behavior-x: none;
   }
@@ -423,6 +403,12 @@ html[data-keyboard] :is([role='dialog'], [data-kb]) textarea {
     @apply bg-bg text-fg antialiased;
     text-rendering: optimizeLegibility;
     overscroll-behavior: none;
+  }
+  button,
+  a,
+  [role='button'],
+  summary {
+    touch-action: manipulation;
   }
   /* 文楷只有常规字重：标题不做假粗体，靠字号和字形本身区分层级 */
   .font-display {
@@ -1171,6 +1157,8 @@ nav.fixed {
 
 /* 密钥框（R-327）：用文字框加圆点遮盖，不是 type=password，浏览器不把它当登录密码、不弹已存密码建议 */
 .secret-mask { -webkit-text-security: disc; }
+
+/* 纸鸢 Mobile V2 动效已统一收归 web/src/mobile/motion/（WAAPI 真实时间驱动，结束后自动释放控制权，避免 animation-fill-mode: both 阻塞手势 transform） */
 
 /* 讨论页「正在回复 / 正在处理」小动效（R-618）：回复是三点依次跳动，处理是三点缓慢明暗；减少动态效果时静态 */
 @keyframes ks-live-bounce {

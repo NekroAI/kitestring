@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { HoverCard } from 'radix-ui'
-import { Check, ChevronDown, ChevronRight, ListChecks } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ListChecks, MoreHorizontal } from 'lucide-react'
 import type { Requirement, Schemas } from '../api/client'
 import { useDecisions, useRequirement } from '../api/queries'
 import { t } from '../i18n'
 import { cx, formatAbs, formatAbsDate, useMedia, useNow } from '../lib/util'
 import { Button, Tip } from '../ui/base'
+import { Menu } from '../ui/overlay'
 import { Ctx, type CtxItem } from '../ui/contextMenu'
 import { RoleTag } from '../ui/marks'
 import { RefChip, ReqGlyph, ReqStatus, statusCls } from '../ui/refmark'
@@ -701,29 +702,48 @@ function PhoneRow({ r, faded }: { r: Requirement; faded?: boolean }) {
   const statusMenu = useStatusMenu()
   const now = useNow()
   const stripe = c.colorBy !== 'priority' ? c.colorOf(r) : undefined
+  const items = statusMenu(r)
   return (
-    <Ctx items={statusMenu(r)}>
+    <Ctx items={items}>
       <div
         role="button"
         tabIndex={0}
         data-nav-item=""
         data-tile={r.code}
+        data-req-code={r.code}
+        data-anchor-id={r.code}
         onClick={() => open(r.code)}
         onKeyDown={(e) => e.key === 'Enter' && open(r.code)}
-        className={cx('press relative flex h-[68px] cursor-pointer flex-col justify-center gap-1 bg-surface px-3.5 outline-none active:scale-100', faded && 'opacity-75')}
+        className={cx('press relative flex h-[68px] cursor-pointer items-center gap-2 bg-surface pr-1.5 pl-3.5 outline-none active:scale-100', faded && 'opacity-75')}
       >
         {stripe && <span aria-hidden className="absolute inset-y-3 left-0 w-[3px] rounded-r-full" style={{ background: stripe }} />}
-        <div className="flex min-w-0 items-center gap-1.5 text-meta leading-5">
-          <span className="shrink-0 font-mono text-[13px] text-fg-3">{r.code}</span>
-          {r.kind === 'design' && <span className="shrink-0 rounded-md bg-accent-soft px-1.5 text-[12px] leading-5 text-accent">{t.design.label}</span>}
-          {r.plan_code && <span className="min-w-0 truncate rounded-md bg-sunken px-1.5 font-mono text-[12px] leading-5 text-fg-2">{r.plan_code}</span>}
-          <ReviewChip r={r} />
-          <DraftMark owners={[r.code]} />
-          <span className="ml-auto shrink-0 text-fg-3 tabular" title={t.pool.ageTip(createdAt(r.created_at))}>
-            {ageText(r.created_at, now)}
-          </span>
+        <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
+          <div className="flex min-w-0 items-center gap-1.5 text-meta leading-5">
+            <span className="shrink-0 font-mono text-[13px] text-fg-3">{r.code}</span>
+            {r.kind === 'design' && <span className="shrink-0 rounded-md bg-accent-soft px-1.5 text-[12px] leading-5 text-accent">{t.design.label}</span>}
+            {r.plan_code && <span className="min-w-0 truncate rounded-md bg-sunken px-1.5 font-mono text-[12px] leading-5 text-fg-2">{r.plan_code}</span>}
+            <ReviewChip r={r} />
+            <DraftMark owners={[r.code]} />
+            <span className="ml-auto shrink-0 text-fg-3 tabular" title={t.pool.ageTip(createdAt(r.created_at))}>
+              {ageText(r.created_at, now)}
+            </span>
+          </div>
+          <div className="truncate text-[16px] leading-6 text-fg">{r.title}</div>
         </div>
-        <div className="truncate text-[16px] leading-6 text-fg">{r.title}</div>
+        <span onClick={(e) => e.stopPropagation()} className="shrink-0">
+          <Menu
+            trigger={
+              <button
+                type="button"
+                aria-label={`${r.code} ${t.common.more}`}
+                className="press flex size-11 items-center justify-center rounded-full text-fg-3 hover:bg-hover hover:text-fg"
+              >
+                <MoreHorizontal className="size-[18px]" />
+              </button>
+            }
+            items={items}
+          />
+        </span>
         <PendingCover k={r.code} />
       </div>
     </Ctx>

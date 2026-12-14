@@ -68,7 +68,7 @@ export function Sheet({ items, open, onClose }: { items: CtxItem[]; open: boolea
   const row = 'flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] active:bg-hover disabled:opacity-40'
   return (
     // handleOnly：只有顶部把手能拖。整块可拖时，点菜单项手指稍微一动就被当成拖动，点击被吞掉、面板弹一下又回来
-    <BottomSheet open={open} onClose={onClose} onClosed={() => setSub(null)} handleOnly title={t.common.more} z="z-[60]" scrimClass="bg-black/40" className="max-h-[85dvh] overflow-y-auto rounded-t-3xl border-t border-line bg-surface px-3 pb-[max(1rem,var(--safe-b))]">
+    <BottomSheet open={open} onClose={onClose} onClosed={() => setSub(null)} handleOnly title={t.common.more} z="z-[60]" scrimClass="bg-black/40" className="overflow-y-auto px-3">
           {items.map((it, i) =>
             it.type === 'separator' ? (
               <div key={i} className="mx-3 my-1 h-px bg-line" />

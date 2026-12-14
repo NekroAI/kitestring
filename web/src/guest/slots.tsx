@@ -89,7 +89,7 @@ export function Compose({ fallback }: { fallback?: CommentTarget }) {
       }}
       data-kb="sticky"
       data-composer=""
-      className="sticky bottom-0 z-10 mt-auto border-t border-line bg-surface/95 px-4 pt-3 pb-[max(0.75rem,var(--safe-b))] backdrop-blur sm:px-6"
+      className="sticky bottom-0 z-10 mt-auto border-t border-line bg-surface px-4 pt-3 pb-[max(0.75rem,var(--mv-safe-b))] sm:px-6"
     >
       <div className="mx-auto grid w-full max-w-3xl gap-2">
       <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-fg-3">
@@ -117,7 +117,7 @@ export function Compose({ fallback }: { fallback?: CommentTarget }) {
               value={draft.value.text}
               onChange={(e) => draft.set({ text: e.target.value })}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault()
                   void send()
                 }

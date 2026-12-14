@@ -124,7 +124,7 @@ function NameGate({ token, compact }: { token: string; compact: boolean }) {
     }
   }
   return (
-    <form data-name-gate="" onSubmit={submit} className={cx('shrink-0 border-t border-line bg-surface pt-3 pb-[max(0.875rem,var(--safe-b))]', compact ? 'px-4' : 'px-5')}>
+    <form data-name-gate="" onSubmit={submit} className={cx('shrink-0 border-t border-line bg-surface pt-3 pb-[max(0.875rem,var(--mv-safe-b))]', compact ? 'px-4' : 'px-5')}>
       <div className="text-[13.5px] font-semibold text-fg">{G.gateTitle}</div>
       <p className="mt-0.5 text-[12.5px] text-fg-3">{G.gateSub}</p>
       <div className="mt-2.5 flex max-w-lg items-center gap-2">
@@ -276,7 +276,7 @@ export default function GuestDiscuss({ token }: { token: string }) {
       </div>
       {pc && people && <div className="w-[300px] shrink-0 border-l border-line bg-surface">{panel}</div>}
       {!pc && (
-        <BottomSheet open={people} onClose={() => setPeople(false)} title={D.peopleHead} className="flex max-h-[82dvh] flex-col rounded-t-3xl border-t border-line bg-surface pb-[max(1rem,var(--safe-b))]">
+        <BottomSheet open={people} onClose={() => setPeople(false)} title={D.peopleHead} className="flex flex-col">
           {panel}
         </BottomSheet>
       )}

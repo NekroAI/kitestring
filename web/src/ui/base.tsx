@@ -195,9 +195,9 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   return <input ref={ref} className={cx(inputCls, 'h-10 sm:h-9', className)} {...noAutofill} {...rest} />
 })
 
-// Textarea 随内容自动增高。
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement> & { minRows?: number; unstyled?: boolean }>(function Textarea(
-  { className, minRows = 2, value, unstyled, ...rest },
+// Textarea 随内容自动增高；提供 maxHeight 时在达到上限后切换内部原生滚动，防止挤出操作栏（Mobile V2 第 3.2 节）。
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement> & { minRows?: number; maxHeight?: number; unstyled?: boolean }>(function Textarea(
+  { className, minRows = 2, maxHeight, value, unstyled, style, ...rest },
   outer,
 ) {
   const inner = useRef<HTMLTextAreaElement | null>(null)
@@ -206,8 +206,19 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
     const el = inner.current
     if (!el) return
     el.style.height = 'auto'
-    if (el.value) el.style.height = `${el.scrollHeight + 2}px`
-  }, [value, className])
+    if (el.value) {
+      const wanted = el.scrollHeight + 2
+      if (maxHeight && wanted > maxHeight) {
+        el.style.height = `${maxHeight}px`
+        el.style.overflowY = 'auto'
+      } else {
+        el.style.height = `${wanted}px`
+        el.style.overflowY = 'hidden'
+      }
+    } else {
+      el.style.overflowY = 'hidden'
+    }
+  }, [value, className, maxHeight])
   return (
     <textarea
       ref={(el) => {
@@ -217,6 +228,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
       }}
       rows={minRows}
       value={value}
+      style={maxHeight ? { ...style, maxHeight } : style}
       className={unstyled ? className : cx(inputCls, 'resize-none py-2 leading-relaxed', className)}
       {...noAutofill}
       {...rest}

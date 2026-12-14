@@ -639,11 +639,53 @@ function Timeline({ s, pages, more, loadingOlder, loadOlder, hit, filterKey, mod
   now: number
 }) {
   const box = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const top = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
+  const lastClientH = useRef(0)
   const prevH = useRef(0)
   const prevPages = useRef(0)
+  const anchorRef = useRef<{ entry: string; top: number } | null>(null)
+  const anchorTimerRef = useRef<number | null>(null)
   const turns = useMemo(() => mergePages(pages), [pages])
+
+  // O(log N) 二分定位当前可视最顶部的轮次条目，仅在滚动静止后采集，滚动热路径 0 次测量
+  const captureTurnAnchor = (el: HTMLDivElement) => {
+    const nodes = el.querySelectorAll<HTMLElement>('[data-entry]:not([data-entry=""])')
+    const len = nodes.length
+    if (!len) {
+      anchorRef.current = null
+      return
+    }
+    const er = el.getBoundingClientRect()
+    const cutoff = er.top + 8
+    let lo = 0
+    let hi = len - 1
+    let hit: { entry: string; top: number } | null = null
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const node = nodes[mid]
+      const r = node.getBoundingClientRect()
+      if (r.bottom >= cutoff) {
+        const entry = node.dataset.entry || ''
+        if (entry) hit = { entry, top: r.top - er.top }
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
+    }
+    if (hit) anchorRef.current = hit
+  }
+
+  const restoreTurnAnchor = (el: HTMLDivElement) => {
+    const a = anchorRef.current
+    if (!a) return
+    const node = el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(a.entry)}"]`)
+    if (!node) return
+    const er = el.getBoundingClientRect()
+    const delta = node.getBoundingClientRect().top - er.top - a.top
+    if (Math.abs(delta) > 1) el.scrollTop = Math.max(0, el.scrollTop + delta)
+  }
   const pending = pages[0]?.pending ?? []
   const ds = displayState(s)
   const busy = ds === 'running' || ds === 'background' || ds === 'waiting_approval' || ds === 'waiting_answer'
@@ -658,7 +700,28 @@ function Timeline({ s, pages, more, loadingOlder, loadOlder, hit, filterKey, mod
     else if (atBottom.current) el.scrollTop = el.scrollHeight
     prevPages.current = pages.length
     prevH.current = el.scrollHeight
+    lastClientH.current = el.clientHeight
   })
+  // 软键盘开合或媒体加载撑开高度时：在底部附近继续贴底，翻看历史时保持锚点不跳动
+  useEffect(() => {
+    const el = box.current
+    const list = listRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const sync = () => {
+      const clientChanged = Math.abs(el.clientHeight - lastClientH.current) >= 1
+      if (atBottom.current) el.scrollTop = el.scrollHeight
+      else if (clientChanged) restoreTurnAnchor(el)
+      lastClientH.current = el.clientHeight
+      prevH.current = el.scrollHeight
+    }
+    const ro = new ResizeObserver(sync)
+    ro.observe(el)
+    if (list) ro.observe(list)
+    return () => {
+      ro.disconnect()
+      if (anchorTimerRef.current !== null) window.clearTimeout(anchorTimerRef.current)
+    }
+  }, [])
   useEffect(() => {
     const el = top.current
     if (!el || !more) return
@@ -666,34 +729,61 @@ function Timeline({ s, pages, more, loadingOlder, loadOlder, hit, filterKey, mod
     io.observe(el)
     return () => io.disconnect()
   }, [more, loadingOlder, loadOlder])
-  // 选中对象：滚到第一条相关的
+  // 选中对象：仅在当前时间线容器内滚到第一条相关的，避免外层容器跟随跳动
   useEffect(() => {
     if (!filterKey) return
-    const first = box.current?.querySelector('[data-hit][data-entry]:not([data-entry=""])')
-    first?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const el = box.current
+    const first = el?.querySelector<HTMLElement>('[data-hit][data-entry]:not([data-entry=""])')
+    if (!el || !first) return
+    const br = el.getBoundingClientRect()
+    const fr = first.getBoundingClientRect()
+    const target = el.scrollTop + fr.top - br.top - (el.clientHeight - fr.height) / 2
+    el.scrollTo({ top: Math.max(0, target), behavior: 'smooth' })
   }, [filterKey])
   return (
     <div
       ref={box}
       onScroll={(e) => {
         const el = e.currentTarget
+        if (lastClientH.current > 0 && Math.abs(el.clientHeight - lastClientH.current) >= 1) {
+          lastClientH.current = el.clientHeight
+          if (atBottom.current) {
+            el.scrollTop = el.scrollHeight
+            return
+          }
+        }
         atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        if (atBottom.current) {
+          if (anchorTimerRef.current !== null) {
+            window.clearTimeout(anchorTimerRef.current)
+            anchorTimerRef.current = null
+          }
+          anchorRef.current = null
+        } else {
+          if (anchorTimerRef.current !== null) window.clearTimeout(anchorTimerRef.current)
+          anchorTimerRef.current = window.setTimeout(() => {
+            anchorTimerRef.current = null
+            if (!atBottom.current && box.current === el) captureTurnAnchor(el)
+          }, 160)
+        }
       }}
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-5"
       data-timeline
     >
-      <div ref={top} className="py-2 text-center text-[12px] text-fg-3">
-        {more ? (loadingOlder ? t.turns.loading : <button onClick={loadOlder} className="hover:text-fg-2">{t.turns.loadOlder}</button>) : turns.length ? t.turns.start : ''}
-      </div>
-      {!turns.length && !pending.length && <p className="py-8 text-center text-sm text-fg-3">{t.turns.noTurns}</p>}
-      <TurnList turns={turns} who={who} busy={busy} models={models} hit={hit} now={now} briefAt={briefAt} />
-      {pending.length > 0 && (
-        <div className="pb-3">
-          {pending.map((p) => (
-            <PendingWeb key={p.id} x={p} busy={busy} hit={hit} />
-          ))}
+      <div ref={listRef}>
+        <div ref={top} className="py-2 text-center text-[12px] text-fg-3">
+          {more ? (loadingOlder ? t.turns.loading : <button onClick={loadOlder} className="hover:text-fg-2">{t.turns.loadOlder}</button>) : turns.length ? t.turns.start : ''}
         </div>
-      )}
+        {!turns.length && !pending.length && <p className="py-8 text-center text-sm text-fg-3">{t.turns.noTurns}</p>}
+        <TurnList turns={turns} who={who} busy={busy} models={models} hit={hit} now={now} briefAt={briefAt} />
+        {pending.length > 0 && (
+          <div className="pb-3">
+            {pending.map((p) => (
+              <PendingWeb key={p.id} x={p} busy={busy} hit={hit} />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -861,7 +951,7 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
             {canMessage(s) ? (
               <MessageBox s={s} who={s.role && t.role[s.role] ? t.role[s.role] : t.turns.self} onNew={() => openNewReq(`s:${s.key}`)} />
             ) : (
-              <div className="shrink-0 border-t border-line px-5 py-3 text-center text-[12.5px] text-fg-3">{t.turns.phEnded}</div>
+              <div className="shrink-0 border-t border-line px-5 pt-3 pb-[max(0.75rem,var(--mv-safe-b))] text-center text-[12.5px] text-fg-3">{t.turns.phEnded}</div>
             )}
             <SessionInfo s={s} hs={handoffs} relays={relays} open={info} onClose={() => setInfo(false)} now={now} />
           </div>

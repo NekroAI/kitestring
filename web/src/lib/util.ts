@@ -86,23 +86,34 @@ export function shortClock(iso?: string | null): string {
 
 export { deadlineTime } from './keepOnline'
 
-// useNow：每 interval 毫秒刷新一次的当前时间，所有组件共享一个计时器。
+// useNow：每 5 秒刷新一次的当前时间，所有组件共享一个计时器；页面在后台时暂停，回到前台立即同步一次。
 const nowListeners = new Set<() => void>()
 let nowValue = Date.now()
 let nowTimer: number | undefined
+let nowVisBound = false
+const tickNow = () => {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  nowValue = Date.now()
+  nowListeners.forEach((l) => l())
+}
 function subscribeNow(fn: () => void) {
   nowListeners.add(fn)
   if (!nowTimer) {
-    nowTimer = window.setInterval(() => {
-      nowValue = Date.now()
-      nowListeners.forEach((l) => l())
-    }, 5000)
+    nowTimer = window.setInterval(tickNow, 5000)
+  }
+  if (!nowVisBound && typeof document !== 'undefined') {
+    nowVisBound = true
+    document.addEventListener('visibilitychange', tickNow)
   }
   return () => {
     nowListeners.delete(fn)
     if (!nowListeners.size && nowTimer) {
       window.clearInterval(nowTimer)
       nowTimer = undefined
+    }
+    if (!nowListeners.size && nowVisBound && typeof document !== 'undefined') {
+      nowVisBound = false
+      document.removeEventListener('visibilitychange', tickNow)
     }
   }
 }
@@ -124,9 +135,9 @@ export function useMedia(query: string): boolean {
   return match
 }
 
-// 桌面外壳（侧栏）从 768px 起（R-520）：768～1179 默认折叠侧栏，更窄才是手机外壳（顶栏 + 底部导航）。和 index.css 的 pc 断点一致
+// 桌面外壳（侧栏）从 768px 起（R-520）：768～1179 默认折叠侧栏，更窄或手机横屏（宽 <= 1023 且高 <= 500）走手机外壳。
 export const PC_MIN = 768
-export const useDesktop = () => useMedia(`(min-width: ${PC_MIN}px)`)
+export const useDesktop = () => useMedia(`(min-width: 1024px), (min-width: ${PC_MIN}px) and (min-height: 501px)`)
 
 // noKbd：触屏设备上去掉提示文字里的键盘快捷键（“ · ⌘↵ …”）。
 const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches

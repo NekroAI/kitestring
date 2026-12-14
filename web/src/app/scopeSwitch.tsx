@@ -260,7 +260,7 @@ export function ScopePanel({ byProject, total }: { byProject: Map<string, number
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.2 }}
-                className={cx('fixed z-40', desktop ? 'inset-0' : 'inset-x-0 top-(--chrome-top) bottom-0 bg-black/25 dark:bg-black/45')}
+                className={cx('fixed z-40', desktop ? 'inset-0' : 'inset-0 bg-black/25 dark:bg-black/45')}
               />
             </RDialog.Overlay>
             <RDialog.Content forceMount asChild aria-describedby={undefined} onOpenAutoFocus={(e) => (!desktop || !!focusKey) && e.preventDefault()}>
@@ -270,12 +270,20 @@ export function ScopePanel({ byProject, total }: { byProject: Map<string, number
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.985, y: -4, transition: { duration: 0.14 } }}
                 transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
-                style={desktop ? { ...pos, maxHeight: `calc(100dvh - ${pos.top + 14}px)`, transformOrigin: at.collapsed ? '0 20px' : '24px 0' } : { transformOrigin: '24px 0' }}
+                style={
+                  desktop
+                    ? { ...pos, maxHeight: `calc(100dvh - ${pos.top + 14}px)`, transformOrigin: at.collapsed ? '0 20px' : '24px 0' }
+                    : {
+                        top: 'calc(var(--mv-top, 0px) + var(--mv-safe-t) + 52px)',
+                        maxHeight: 'calc(var(--mv-height, 100dvh) - var(--mv-safe-t) - 64px)',
+                        transformOrigin: '24px 0',
+                      }
+                }
                 className={cx(
                   'pop-paper fixed z-50 flex flex-col overflow-hidden border border-line shadow-sh3 outline-none',
                   desktop
                     ? 'w-[316px] rounded-card p-2'
-                    : 'top-[calc(var(--chrome-top)+6px)] right-[calc(8px+var(--safe-r))] left-[calc(8px+var(--safe-l))] max-h-[calc(100dvh-var(--chrome-top)-var(--chrome-bottom)-16px)] rounded-float p-2.5',
+                    : 'right-[calc(8px+var(--mv-safe-r))] left-[calc(8px+var(--mv-safe-l))] rounded-float p-2.5',
                 )}
               >
                 <RDialog.Title className="sr-only">{t.scope.switch}</RDialog.Title>

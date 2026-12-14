@@ -137,7 +137,7 @@ export function BatchBar({ sel, list, total, onAll, onClear, onExit }: { sel: Re
     )
   }
   return (
-    <div className="sticky bottom-0 z-10 pt-3 max-pc:bottom-[calc(var(--chrome-bottom)+8px)]" data-batch-bar="">
+    <div className="sticky bottom-0 z-10 pt-3 max-pc:bottom-[calc(76px+var(--mv-safe-b))]" data-batch-bar="">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-2xl border border-line bg-surface/95 px-3 py-2.5 shadow-pop backdrop-blur">
         <Button variant="ghost" size="icon-sm" aria-label={M.exit} onClick={onExit}>
           <X className="size-4" />

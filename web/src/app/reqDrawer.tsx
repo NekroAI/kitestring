@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { ArrowUp, Check, CheckCheck, ChevronDown, CornerDownLeft, ChevronLeft, ChevronRight, ExternalLink, FolderGit2, Link2, Loader2, MoreHorizontal, ScanSearch, Share2, Trash2, X } from 'lucide-react'
+import { ArrowUp, Check, CheckCheck, ChevronDown, CornerDownLeft, ChevronLeft, ChevronRight, ExternalLink, FolderGit2, Link2, Loader2, Maximize2, MoreHorizontal, ScanSearch, Share2, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { ApiError, type ReqFields, type Requirement } from '../api/client'
 import { useDecisions, usePrefetchReqs, useProjects, useRequirement, useRequirements, useSessions } from '../api/queries'
@@ -34,6 +34,8 @@ import { Linkify, ProjGlyph, RefChip, ReqGlyph } from '../ui/refmark'
 import { ReviewBadge } from './verify'
 import { useScopedTo } from './scope'
 import { ScopeJump } from './scopeJump'
+import { shouldOfferFullscreenEdit, useComposerMaxHeight } from '../mobile/composer/sizing'
+import { FullscreenEditor } from '../mobile/components/FullscreenEditor'
 
 // 需求抽屉：从上到下是“需求是什么”（固定）→ 来回的记录（滚动，最新在下）→ 轮到你做的事（固定在底部）。
 // 验收时可以在同一个抽屉里连续处理同一项目的待验收：通过后自动滑到下一条，顶部左右按钮切换。
@@ -49,7 +51,7 @@ type Dir = 'next' | 'prev' | 'pass'
 // peek：左边那张只读预览纸（R-196）——不带底部的留言 / 验收。
 // focus：从「要你处理」点开挂在这条需求上的待答决策（R-241）——顶部是状态和验收要点，时间线早期折叠、最后一步是这条决策，
 // 在时间线里原地作答（答复草稿和决策卡同一份，切来切去不丢）；底部不再放留言框，免得两个输入框。
-export function ReqView({ refId, top, footer, peek, focus }: { refId: string; top?: ReactNode; footer?: (r: Requirement) => ReactNode; peek?: boolean; focus?: string }) {
+export function ReqView({ refId, top, banner, footer, peek, focus }: { refId: string; top?: ReactNode; banner?: ReactNode; footer?: (r: Requirement) => ReactNode; peek?: boolean; focus?: string }) {
   const q = useRequirement(refId)
   const decisions = useDecisions()
   const r = q.data
@@ -93,47 +95,56 @@ export function ReqView({ refId, top, footer, peek, focus }: { refId: string; to
     const top = target ? target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 12 : el.scrollHeight
     el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' })
   }
-  // 决策、提交、验收建议是分头加载的，到齐前时间线还会变长：用户没动过滚动之前，每次变化都重新停到最新证据的开头
+  // 决策、提交、验收建议分头加载：用有界 ResizeObserver 取代多组固定延时，用户开始触摸 / 滚动即刻取消，不抢位置（Mobile V2 第 3.3 节）。
   const touched = useRef(false)
   const seen = useRef(0)
-  // 手机全屏页（R-540）：顶上的验收建议往下翻时收起、往上翻再出来。只认手指翻动（程序把时间线停到最新证据不算）；
-  // 收起 / 出来会改变滚动区高度，滚到底时浏览器跟着改 scrollTop，所以切换后 300ms 内不再判断，免得来回抖。
   const root = useRef<HTMLDivElement>(null)
-  const lastY = useRef(0)
-  const acc = useRef(0)
-  const quiet = useRef(0)
-  const foldHead = (el: HTMLElement) => {
-    const y = el.scrollTop
-    const d = y - lastY.current
-    lastY.current = y
-    const box = root.current
-    if (!box || !touched.current || performance.now() < quiet.current) return
-    if (d * acc.current < 0) acc.current = 0
-    acc.current += d
-    const hidden = box.dataset.headHidden !== undefined
-    const flip = hidden ? acc.current < -24 || y < 8 : acc.current > 24 && y > 40
-    if (!flip) return
-    if (hidden) delete box.dataset.headHidden
-    else box.dataset.headHidden = ''
-    acc.current = 0
-    quiet.current = performance.now() + 300
-  }
-  useLayoutEffect(() => {
-    if (root.current) delete root.current.dataset.headHidden
-  }, [r?.id])
   useLayoutEffect(() => {
     if (!r) return
     touched.current = false
     seen.current = count
     stick.current = false
-    toLatest()
-    const ids = [120, 400, 900, 1600].map((ms) => window.setTimeout(() => !touched.current && toLatest(), ms))
-    return () => ids.forEach((id) => window.clearTimeout(id))
+    const el = scroller.current
+    if (!el) return
+    // 待验收或非 page 模式：打开时定位到最新证据开头；说明页签从顶部开始看
+    if (!page || tab === 'evidence' || tab === 'activity') toLatest()
+    else el.scrollTop = 0
+
+    let stopped = false
+    const stop = () => {
+      touched.current = true
+      stopped = true
+      ro?.disconnect()
+    }
+    el.addEventListener('touchstart', stop, { passive: true, once: true })
+    el.addEventListener('pointerdown', stop, { passive: true, once: true })
+    el.addEventListener('wheel', stop, { passive: true, once: true })
+    let ro: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined' && (!page || tab === 'evidence' || tab === 'activity')) {
+      const start = performance.now()
+      ro = new ResizeObserver(() => {
+        if (stopped || touched.current || performance.now() - start > 900) {
+          ro?.disconnect()
+          return
+        }
+        toLatest()
+      })
+      if (el.firstElementChild) ro.observe(el.firstElementChild)
+    }
+    const maxTimer = window.setTimeout(() => ro?.disconnect(), 900)
+    return () => {
+      stopped = true
+      window.clearTimeout(maxTimer)
+      ro?.disconnect()
+      el.removeEventListener('touchstart', stop)
+      el.removeEventListener('pointerdown', stop)
+      el.removeEventListener('wheel', stop)
+    }
   }, [r?.id, focus]) // eslint-disable-line react-hooks/exhaustive-deps
   // 换页签：证据、动态停到最新证据；说明、提交回到页签栏
   const pick = (k: ReqTab) => {
     setTab(k)
-    window.setTimeout(() => {
+    requestAnimationFrame(() => {
       const el = scroller.current
       if (!el) return
       if (k === 'evidence' || k === 'activity') {
@@ -143,15 +154,15 @@ export function ReqView({ refId, top, footer, peek, focus }: { refId: string; to
       }
       const at = tabs.current?.offsetTop ?? 0
       if (el.scrollTop > at) el.scrollTo({ top: at })
-    }, 0)
+    })
   }
   useEffect(() => {
     const el = scroller.current
     const grew = count > seen.current
     seen.current = count
     if (!el || !grew) return
-    if (!touched.current) toLatest()
-    else if (stick.current) window.setTimeout(() => el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }), 320)
+    if (!touched.current && (!page || tab === 'evidence' || tab === 'activity')) toLatest()
+    else if (stick.current) requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }))
   }, [count]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -159,6 +170,7 @@ export function ReqView({ refId, top, footer, peek, focus }: { refId: string; to
     <div ref={root} className="relative flex min-h-0 flex-1 flex-col">
       {r && <Seal k={r.code} className="bg-transparent" />}
       {top}
+      {!page && banner}
       {q.isError && q.error instanceof ApiError && q.error.status === 404 ? null : q.isError ? ( // 刚被删除：列表马上会收起这一条，不闪报错
         <div className="p-5">
           <ErrorState error={q.error} onRetry={() => q.refetch()} />
@@ -172,12 +184,13 @@ export function ReqView({ refId, top, footer, peek, focus }: { refId: string; to
             onScroll={(e) => {
               const el = e.currentTarget
               stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-              foldHead(el)
             }}
             onTouchStart={() => (touched.current = true)}
+            onPointerDown={() => (touched.current = true)}
             data-req-scroll=""
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-surface"
           >
+            {banner}
             <PageHead r={r} hideMovePending={coverMove} />
             <div ref={tabs} role="tablist" className="sticky top-0 z-10 flex gap-6 border-b border-line bg-surface px-4">
               {(['brief', 'evidence', 'activity', 'commits'] as const).map((k) => {
@@ -209,7 +222,7 @@ export function ReqView({ refId, top, footer, peek, focus }: { refId: string; to
               )}
             </div>
           </div>
-          <footer data-composer="" className="relative z-[1] shrink-0 border-t border-line bg-surface px-3 pt-3 pb-[max(0.625rem,var(--safe-b))]">
+          <footer data-composer="" className="relative z-[1] shrink-0 border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.625rem,var(--mv-safe-b))]">
             {customFooter ?? (
               <Composer
                 key={r.code}
@@ -279,27 +292,22 @@ export function PageHead({ r, hideMovePending }: { r: Requirement; hideMovePendi
   const assignable = r.status !== 'done' && r.status !== 'shelved' && r.status !== 'review'
   const assign = assignable ? <AssignButton code={r.code} projectId={r.project_id} inline /> : null
   return (
-    <div data-head-title="" className="px-4 pt-1 pb-4">
+    <div data-head-title="" className="px-4 pt-2 pb-4">
       <EditableText wrap draftKey={`edit:${r.code}:title`} value={r.title} placeholder={t.reqs.titlePlaceholder} onSave={(v) => v && save({ title: v })} boxClassName="-mx-3" className="h-auto py-1 font-display text-h-sheet" />
-      {/* 键盘弹起时（R-540）：项目 · 作者 · 时间、附带标记收起不占位，标题只留一行，给内容让位（index.css 的 data-head-fold / data-head-title） */}
-      <div data-head-fold="" className="grid grid-rows-[1fr] transition-[grid-template-rows] duration-200 ease-out">
-        <div className="min-h-0 overflow-hidden">
-          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-meta text-fg-3">
-            <ProjGlyph />
-            <span className="min-w-0 truncate">{r.project_name || t.reqs.noProject}</span>
-            <ScopeJump projectId={r.project_id} />
-            <span aria-hidden>·</span>
-            <CreatedBy r={r} />
-            <span aria-hidden>·</span>
-            <span className="shrink-0 whitespace-nowrap">{relTime(r.created_at, now)}</span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 empty:hidden">
-            <PlanBadge r={r} className="px-2 py-0.5 text-xs" />
-            <DesignBadge r={r} className="px-2 py-0.5 text-xs" />
-            <ReleaseBadge r={r} />
-            <ReviewBadge r={r} />
-          </div>
-        </div>
+      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-meta text-fg-3">
+        <ProjGlyph />
+        <span className="min-w-0 truncate">{r.project_name || t.reqs.noProject}</span>
+        <ScopeJump projectId={r.project_id} />
+        <span aria-hidden>·</span>
+        <CreatedBy r={r} />
+        <span aria-hidden>·</span>
+        <span className="shrink-0 whitespace-nowrap">{relTime(r.created_at, now)}</span>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 empty:hidden">
+        <PlanBadge r={r} className="px-2 py-0.5 text-xs" />
+        <DesignBadge r={r} className="px-2 py-0.5 text-xs" />
+        <ReleaseBadge r={r} />
+        <ReviewBadge r={r} />
       </div>
       {own ? (
         <OwnLine r={r} action={assign} className="mt-3 rounded-field px-3 py-2" />
@@ -558,11 +566,15 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
   // 主助理建议退回时，用户同意可以不写附言（R-242）
   const byAdvice = reviewing && r.advice?.verdict === 'return'
   const box = useRef<HTMLTextAreaElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const maxBoxH = useComposerMaxHeight({ hasAttachments: files.length > 0, hasActionRow: !row, compact: !!row })
+  const canExpand = !reviewing && shouldOfferFullscreenEdit(text)
   const pend = usePending(r.code)
   const clear = dr.drop
   const send = () =>
     wrap(async () => {
       if (await note(r.code, text, files.map((f) => f.id))) {
+        setExpanded(false)
         toast(t.reqs.noteSent)
         clear()
       }
@@ -629,19 +641,52 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
       />
     )
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault()
       if (dirty) void send()
     }
   }
+  const fullEditor = (
+    <FullscreenEditor
+      open={expanded}
+      onClose={() => setExpanded(false)}
+      title={t.reqs.noteSend}
+      value={text}
+      onChange={setText}
+      placeholder={row ? t.reqs.notePlaceholderShort : t.reqs.notePlaceholder}
+      sourceRef={box}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          <div className="min-w-0 flex-1">
+            <DraftHint h={dr}>{hint}</DraftHint>
+          </div>
+          <Button variant="primary" disabled={!dirty || uploading} loading={busy} icon={<CornerDownLeft className="size-4" />} onClick={() => void send()}>
+            {t.reqs.noteSend}
+          </Button>
+        </div>
+      }
+    />
+  )
   if (row)
     return (
       <div onKeyDown={onKey}>
         {pending > 0 && <div className="mb-2 px-1">{hint}</div>}
         <div className="flex items-end gap-2">
           <AttachZone value={files} onChange={setFiles} compact incoming={incoming} onIncoming={onIncoming} className="min-w-0 flex-1">
-            <DraftField h={dr}>{(pad) => <Textarea ref={box} minRows={1} value={text} placeholder={t.reqs.notePlaceholderShort} onChange={(e) => setText(e.target.value)} className={cx(pad, 'max-h-40')} />}</DraftField>
+            <DraftField h={dr}>{(pad) => <Textarea ref={box} minRows={1} maxHeight={maxBoxH} value={text} placeholder={t.reqs.notePlaceholderShort} onChange={(e) => setText(e.target.value)} className={pad} />}</DraftField>
           </AttachZone>
+          {canExpand && (
+            <button
+              type="button"
+              data-expand-editor=""
+              aria-label={t.draft.expandEdit}
+              onClick={() => setExpanded(true)}
+              className="press flex size-10 shrink-0 items-center justify-center rounded-full text-fg-3 hover:bg-hover hover:text-fg pointer-coarse:size-11"
+            >
+              <Maximize2 className="size-4" />
+            </button>
+          )}
           <button
             onClick={() => void send()}
             disabled={!dirty || uploading || busy}
@@ -651,23 +696,30 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
             {busy ? <Loader2 className="size-[18px] animate-spin" /> : <ArrowUp className="size-5" strokeWidth={2.2} />}
           </button>
         </div>
+        {fullEditor}
       </div>
     )
   return (
     <div onKeyDown={onKey}>
       <AttachZone value={files} onChange={setFiles} compact incoming={incoming} onIncoming={onIncoming}>
-        <DraftField h={dr}>{(pad) => <Textarea ref={box} minRows={1} value={text} placeholder={t.reqs.notePlaceholder} onChange={(e) => setText(e.target.value)} className={pad} />}</DraftField>
+        <DraftField h={dr}>{(pad) => <Textarea ref={box} minRows={1} maxHeight={maxBoxH} value={text} placeholder={t.reqs.notePlaceholder} onChange={(e) => setText(e.target.value)} className={pad} />}</DraftField>
       </AttachZone>
       <div className="mt-2.5 flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <DraftHint h={dr}>{hint}</DraftHint>
         </div>
+        {canExpand && (
+          <Button type="button" size="icon-sm" variant="ghost" data-expand-editor="" aria-label={t.draft.expandEdit} onClick={() => setExpanded(true)} className="shrink-0 text-fg-3 hover:text-fg">
+            <Maximize2 className="size-4" />
+          </Button>
+        )}
         {reviewer}
         {r.status !== 'done' && r.status !== 'shelved' && <AssignButton code={r.code} projectId={r.project_id} />}
         <Button variant="primary" disabled={!dirty || uploading} loading={busy} icon={<CornerDownLeft className="size-4" />} onClick={send}>
           {t.reqs.noteSend}
         </Button>
       </div>
+      {fullEditor}
     </div>
   )
 }
@@ -719,7 +771,7 @@ export function ReqPanel({ refId, onClose }: { refId: string | null; onClose: ()
   const idx = queue.findIndex((x) => x.code === refId)
   const prev = idx > 0 ? queue[idx - 1] : undefined
   const next = idx >= 0 && idx < queue.length - 1 ? queue[idx + 1] : undefined
-  usePrefetchReqs([queue[idx - 2]?.code, idx >= 0 ? queue[idx + 2]?.code : undefined])
+  usePrefetchReqs([prev?.code, next?.code, queue[idx - 2]?.code, idx >= 0 ? queue[idx + 2]?.code : undefined])
 
   const go = (code: string, d: Dir) => {
     internal.current = true
@@ -912,6 +964,8 @@ export function ReqPanel({ refId, onClose }: { refId: string | null; onClose: ()
         dir={dir === 'prev' ? -1 : 1}
         prev={finished ? undefined : prev?.code}
         next={finished ? undefined : next?.code}
+        prevPreview={finished || !prev ? undefined : { code: prev.code, tag: t.reqStatus[prev.status], meta: prev.priority, title: prev.title }}
+        nextPreview={finished || !next ? undefined : { code: next.code, tag: t.reqStatus[next.status], meta: next.priority, title: next.title }}
         onNav={(d) => {
           const x = d > 0 ? next : prev
           if (!x) return false
@@ -953,7 +1007,7 @@ function PageTop({ x, pos, prev, next, onNav, onClose, more }: { x?: Requirement
       ]
     : []
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 pr-1 pl-2">
+    <div data-req-header="" className="flex h-12 shrink-0 items-center gap-1 border-b border-line bg-surface pr-1 pl-2">
       <PanelBack onClose={onClose} />
       {x && (
         <div className="flex min-w-0 items-center gap-1.5">

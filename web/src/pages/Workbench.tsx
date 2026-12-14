@@ -33,7 +33,9 @@ import { useCommand } from '../app/command'
 import { useOpenSession, useParamPage } from '../app/nav'
 import { RoleBadge } from '../ui/marks'
 import { GroupCard, GroupHead, groupDivide, SegTabs } from '../ui/group'
-import { scopedPath } from '../lib/scope'
+import { scopeKey, scopedPath } from '../lib/scope'
+import { useMobileShell } from '../mobile/shell/MobileContext'
+import { useScrollAnchor } from '../mobile/scroll/useScrollAnchor'
 
 // 工作台（R-170，D-228 原型；R-170 返工按真实运行截图改）：一屏驾驶舱，整页不滚动，各栏在区域内滚动。
 //   左「待处理」：只放固定高度的条目（R-177），点开右侧的审批抽屉处理；没有待办时放概况，下方接「常驻身份」（R-506），栏宽不变（R-211）。
@@ -235,7 +237,7 @@ function RunPreview({ rows, now, onAll }: { rows: LaneRow[]; now: number; onAll:
           const req = workReq(s)
           const line = tone === 'you' ? youLine(s, you) : sessionNow(s) || req?.title || s.summary || s.last_prompt || sessionTitle(s)
           return (
-            <button key={s.key} onClick={() => open(s.key)} className="press flex h-[60px] w-full min-w-0 items-center gap-3 bg-surface px-3.5 text-left active:scale-100">
+            <button key={s.key} data-anchor-id={`run:${s.key}`} onClick={() => open(s.key)} className="press flex h-[60px] w-full min-w-0 items-center gap-3 bg-surface px-3.5 text-left active:scale-100">
               <i className="desk-lamp mx-1 shrink-0" style={{ ['--lamp' as string]: lampColor[tone] }} />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className={cx('truncate text-[15px] leading-5', tone === 'you' ? 'text-reply' : 'text-fg')}>{line}</span>
@@ -285,7 +287,20 @@ export default function WorkbenchPage() {
   const desk = useDesk(wb, asks, k, now, doneSig)
   const search = useRef<HTMLInputElement>(null)
   const [el, setEl, w] = useBox()
-  const phone = w > 0 && w < 640
+  const mobileShell = useMobileShell()
+  const phone = mobileShell.active || (w > 0 && w < 640)
+  const wbScopeId = scopeKey(sc.scope)
+  const { saveNow: saveWbAnchor } = useScrollAnchor(mobileShell.contentEl, `${wbScopeId}::wb::${tab}`, {
+    enabled: mobileShell.active && mobileShell.layers.length === 0,
+    claimOwner: true,
+    resetOnMissing: true,
+    readySignal: tab === 'ask' ? todo.length : tab === 'run' ? desk.lanes.length : 0,
+  })
+  const switchWbTab = (next: Tab) => {
+    if (next === tab) return
+    saveWbAnchor()
+    setTab(next)
+  }
   const fillH = useFillHeight(el, !phone && w > 0)
   const W = w
   const rail = W >= 960
@@ -398,11 +413,11 @@ export default function WorkbenchPage() {
 
   // ---- 左：要你处理 ----
   const askPane = (
-    <section className={cx('flex min-h-0 min-w-0 flex-col gap-2.5', phone && tab !== 'ask' && 'hidden')}>
+    <section className="flex min-h-0 min-w-0 flex-col gap-2.5">
       {!phone && (
         <PaneHead title={t.desk.paneAsk} n={wb.loading || asks.length ? <Held k="ks.skel.askN" text={String(todo.length)} loading={wb.loading} /> : undefined} />
       )}
-      <motion.div layoutScroll ref={setAskBox} className={cx('desk-scroll flex min-h-0 flex-col', phone ? 'gap-4' : 'flex-1 gap-2 overflow-y-auto overscroll-contain p-0.5 pr-1.5')}>
+      <motion.div layoutScroll={!phone} ref={setAskBox} className={cx('desk-scroll flex min-h-0 flex-col', phone ? 'gap-4' : 'flex-1 gap-2 overflow-y-auto overscroll-contain p-0.5 pr-1.5')}>
         {wb.loading ? (
           <ShapeSkeleton shape={askShape} />
         ) : phone ? (
@@ -410,21 +425,19 @@ export default function WorkbenchPage() {
             {needDevs.map((p) => (
               <NeedDevs key={p.id} p={p} now={now} showName={sc.scope.kind !== 'project'} />
             ))}
-            {/* 手机（R-510）：待处理合成一张分组卡，每行固定高度；无待处理时显示今日情况（R-516） */}
+            {/* 手机（R-510 / Mobile V2）：待处理合成一张分组卡，取消列表项布局动画，滚动跟手 */}
             {asks.length ? (
               <GroupCard inset={62}>
-                <List className={groupDivide}>
+                <div className={groupDivide}>
                   {asks.map((a) => (
-                    <Item key={a.key} layout fluid still={still}>
-                      <AskItem a={a} now={now} onOpen={openAsk} active={openKey === a.key} showProject={multiAsk} flat />
-                    </Item>
+                    <AskItem key={a.key} a={a} now={now} onOpen={openAsk} active={openKey === a.key} showProject={multiAsk} flat />
                   ))}
-                </List>
+                </div>
               </GroupCard>
             ) : (
               <TodaySummary phone />
             )}
-            <RunPreview rows={desk.lanes} now={now} onAll={() => setTab('run')} />
+            <RunPreview rows={desk.lanes} now={now} onAll={() => switchWbTab('run')} />
             <TeamRail groups={wb.projects} flat />
           </>
         ) : (
@@ -483,12 +496,14 @@ export default function WorkbenchPage() {
         </Item>
       ),
       ...g.rows.map((r) => (
-        <Item key={r.s.key} space={8} layout fluid still={still}>
-          <Lane s={r.s} tone={r.tone} now={now} mode={mode} zoom={zoom} still={still} you={r.you} pend={r.pend} />
+        <Item key={r.s.key} space={8} layout={!phone} fluid still={still || phone}>
+          <div data-anchor-id={`lane:${r.s.key}`}>
+            <Lane s={r.s} tone={r.tone} now={now} mode={mode} zoom={zoom} still={still || phone} you={r.you} pend={r.pend} />
+          </div>
         </Item>
       )),
       ...g.done.map((m) => (
-        <Item key={`e:${m.k}`} space={8} layout fluid still={still}>
+        <Item key={`e:${m.k}`} space={8} layout={!phone} fluid still={still || phone}>
           <EndedLane m={m} now={now} mode={mode} zoom={zoom} />
         </Item>
       )),
@@ -503,7 +518,7 @@ export default function WorkbenchPage() {
       <div className="@container rounded-[14px] p-1 ring-1 ring-line ring-inset">
         <List>
           {(showOlder ? desk.ended : desk.recent).map((s) => (
-            <Item key={s.key} layout fluid still={still}>
+            <Item key={s.key} layout={!phone} fluid still={still || phone}>
               <SessionRow s={s} now={now} showProject={multi} />
             </Item>
           ))}
@@ -512,7 +527,7 @@ export default function WorkbenchPage() {
     </div>
   )
   const lanePane = (
-    <section className={cx('flex min-h-0 min-w-0 flex-col gap-2.5', phone && tab !== 'run' && 'hidden')}>
+    <section className="flex min-h-0 min-w-0 flex-col gap-2.5">
       <PaneHead title={phone ? '' : t.desk.paneLanes} n={<Held k={`ks.skel.laneN.${mode === 'full' ? 'f' : 's'}`} text={mode === 'full' ? t.desk.laneSub(run, park, quiet) : t.desk.laneSubShort(run, desk.lanes.length)} loading={laneLoading} />}>
         <ZoomSwitch zoom={zoom} onChange={pickZoom} short={mode !== 'full'} />
         <span className="flex-1" />
@@ -534,7 +549,7 @@ export default function WorkbenchPage() {
           <span className={cx(phone && 'sr-only')}>{t.settings.newSession.button}</span>
         </Button>
       </PaneHead>
-      <motion.div layoutScroll ref={setLaneBox} className={cx('desk-scroll flex min-h-0 flex-col gap-2', !phone && 'flex-1 overflow-y-auto overscroll-contain p-0.5 pr-1.5')}>
+      <motion.div layoutScroll={!phone} ref={setLaneBox} className={cx('desk-scroll flex min-h-0 flex-col gap-2', !phone && 'flex-1 overflow-y-auto overscroll-contain p-0.5 pr-1.5')}>
         {laneLoading ? (
           <ShapeSkeleton shape={laneShape} />
         ) : !wb.devices.length ? (
@@ -582,7 +597,7 @@ export default function WorkbenchPage() {
 
   // ---- 右：风向 ----
   const sidePane = (
-    <aside ref={setSideBox} className={cx('flex min-h-0 min-w-0 flex-col gap-2.5', phone && tab !== 'side' && 'hidden')}>
+    <aside ref={setSideBox} className="flex min-h-0 min-w-0 flex-col gap-2.5">
       {!phone && <PaneHead title={t.desk.paneWind} />}
       {sideLoading && !phone ? (
         <ShapeSkeleton shape={sideShape} />
@@ -597,11 +612,12 @@ export default function WorkbenchPage() {
     </aside>
   )
 
+  // 移动端按当前激活分段按需挂载，避免三个分栏同时驻留 DOM 与重复订阅
   const body = phone ? (
     <div className="min-w-0">
-      {askPane}
-      {lanePane}
-      {sidePane}
+      {tab === 'ask' && askPane}
+      {tab === 'run' && lanePane}
+      {tab === 'side' && sidePane}
     </div>
   ) : (
     <div
@@ -640,26 +656,26 @@ export default function WorkbenchPage() {
           </div>}
           <BriefStrip sessions={wb.sessions} now={now} zoom={zoom} />
           {!rail && <PlanChips className={cx(!phone && 'col-span-2')} />}
-          {phone && (
-            <div className="flex min-w-0 items-center gap-2">
-              <SegTabs
-                className="min-w-0 flex-1"
-                value={tab}
-                onChange={setTab}
-                items={[
-                  { v: 'ask', label: t.desk.paneAsk, n: todo.length || (wb.loading ? <Held k="ks.skel.tab.ask" text="0" loading /> : undefined), hot: todo.length > 0 },
-                  { v: 'run', label: t.desk.tabRun, n: run || (wb.loading ? <Held k="ks.skel.tab.run" text="0" loading /> : undefined) },
-                  { v: 'side', label: t.desk.paneWind },
-                ]}
-              />
-              {showRecap && (
-                <Button size="icon" variant="ghost" className="tap size-11 shrink-0 rounded-field" aria-label={t.home.recap} disabled={!recapOn} onClick={() => openRecap()}>
-                  <History className="size-5" />
-                </Button>
-              )}
-            </div>
-          )}
         </div>
+        {phone && (
+          <div className="glass sticky top-0 z-10 -mx-4 flex min-w-0 items-center gap-2 border-b border-line/70 px-4 py-2">
+            <SegTabs
+              className="min-w-0 flex-1"
+              value={tab}
+              onChange={switchWbTab}
+              items={[
+                { v: 'ask', label: t.desk.paneAsk, n: todo.length || (wb.loading ? <Held k="ks.skel.tab.ask" text="0" loading /> : undefined), hot: todo.length > 0 },
+                { v: 'run', label: t.desk.tabRun, n: run || (wb.loading ? <Held k="ks.skel.tab.run" text="0" loading /> : undefined) },
+                { v: 'side', label: t.desk.paneWind },
+              ]}
+            />
+            {showRecap && (
+              <Button size="icon" variant="ghost" className="tap size-11 shrink-0 rounded-field" aria-label={t.home.recap} disabled={!recapOn} onClick={() => openRecap()}>
+                <History className="size-5" />
+              </Button>
+            )}
+          </div>
+        )}
         <div className={cx('flex min-h-0 min-w-0 flex-1 flex-col', !connected && 'desk-offline')}>{body}</div>
         {recapOn && <RecapPanel open={recap} onClose={closeRecap} />}
       </div>

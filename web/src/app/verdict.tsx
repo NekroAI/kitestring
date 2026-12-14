@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, CornerDownLeft, Undo2 } from 'lucide-react'
+import { Check, ChevronDown, CornerDownLeft, Maximize2, Undo2 } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { t } from '../i18n'
 import type { Scene } from '../i18n/zh'
@@ -12,6 +12,8 @@ import { slotPad } from '../lib/drafts'
 import { Button, Textarea } from '../ui/base'
 import { AttachZone, useUploading, type FileRef } from '../ui/attach'
 import { Leaving, reducedMotion as reduced, spring } from '../ui/gesture'
+import { useComposerMaxHeight, shouldOfferFullscreenEdit } from '../mobile/composer/sizing'
+import { FullscreenEditor } from '../mobile/components/FullscreenEditor'
 import { useActions } from './actions'
 import { DraftField, type DraftHandle } from './draft'
 
@@ -246,8 +248,9 @@ const bump = (key: string, el: HTMLElement, on: boolean) => {
   else anchorEls.delete(key)
   emit()
 }
-// covered：开着抽屉 / 弹窗（模态）时，不在它里面的元素点不到——算看不见（R-218：手机上审批抽屉盖住了列表，撤回要到浮动条）
+// covered：开着抽屉 / 弹窗（模态）或 MobileShell 全屏二级页覆盖底层（inert）时，不在活动层里的元素点不到——算看不见
 const covered = (el: HTMLElement) => {
+  if (el.closest('[inert]')) return true
   const open = document.querySelectorAll('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')
   return open.length > 0 && ![...open].some((d) => d.contains(el))
 }
@@ -496,7 +499,7 @@ export function UndoDock() {
     const mo = new MutationObserver(() => {
       if (!raf) raf = requestAnimationFrame(() => ((raf = 0), tick((n) => n + 1)))
     })
-    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state'] })
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state', 'inert'] })
     return () => (mo.disconnect(), cancelAnimationFrame(raf))
   }, [waiting])
   const back = (e: Entry) => {
@@ -508,7 +511,14 @@ export function UndoDock() {
   const panel = typeof document !== 'undefined' ? document.querySelector('.panel-slide')?.getBoundingClientRect() : undefined
   const right = panel && panel.left > 420 ? window.innerWidth - panel.left : 0
   return createPortal(
-    <div data-undo-dock="" style={right ? { right } : undefined} className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex flex-col items-center gap-2 px-4">
+    <div
+      data-undo-dock=""
+      style={{
+        ...(right ? { right } : {}),
+        top: 'calc(var(--mv-top, 0px) + max(0.75rem, var(--mv-safe-t)))',
+      }}
+      className="pointer-events-none fixed inset-x-0 z-[70] flex flex-col items-center gap-2 px-4"
+    >
       <AnimatePresence initial={false}>
         {v.groups.map((g) => (
           <motion.div key={g.id} layout initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.18 }} className="pointer-events-auto">
@@ -660,8 +670,15 @@ export function Verdict(p: VerdictProps) {
   const own = useRef<HTMLTextAreaElement>(null)
   const ref = p.noteRef ?? own
   const [need, setNeed] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const pend = usePending(p.pendingKey)
   const hasNote = !!p.note.trim() || !!p.files?.length
+  const maxNoteH = useComposerMaxHeight({
+    hasAttachments: (p.files?.length ?? 0) > 0,
+    hasActionRow: true,
+    compact: !p.stack,
+  })
+  const canExpand = !p.hideNote && shouldOfferFullscreenEdit(p.note)
   useEffect(() => {
     if (hasNote) setNeed(false)
   }, [hasNote])
@@ -672,6 +689,7 @@ export function Verdict(p: VerdictProps) {
   const off = p.disabled || p.busy || uploading
   const pass = () => {
     if (off || p.canPass === false) return
+    setExpanded(false)
     p.onPass()
   }
   // 否定（退回 / 拒绝）必须附意见：没写就先把焦点放到附言框，并提示要写什么
@@ -682,16 +700,19 @@ export function Verdict(p: VerdictProps) {
       ref.current?.focus()
       return
     }
+    setExpanded(false)
     p.onBack()
   }
   const size = p.size ?? 'sm'
   const btnCls = size === 'sm' ? 'h-9' : undefined
+  const placeholder = need ? t.verdict.needNote(scene) : (p.placeholder ?? (mode === 'answer' || p.backNoteOptional ? t.verdict.noteOptional : p.backByAdvice ? t.verdict.noteByAdvice : t.verdict.note(scene)))
   const noteBox = (pad: string) => (
     <Textarea
       ref={ref}
       minRows={p.minRows ?? 1}
+      maxHeight={maxNoteH}
       value={p.note}
-      placeholder={need ? t.verdict.needNote(scene) : (p.placeholder ?? (mode === 'answer' || p.backNoteOptional ? t.verdict.noteOptional : p.backByAdvice ? t.verdict.noteByAdvice : t.verdict.note(scene)))}
+      placeholder={placeholder}
       aria-invalid={need || undefined}
       onChange={(e) => p.onNote(e.target.value)}
       onKeyDown={(e) => verdictKey(e, { pass, back: mode === 'verdict' ? back : undefined })}
@@ -703,8 +724,22 @@ export function Verdict(p: VerdictProps) {
       {p.draft ? <DraftField h={p.draft} empty={p.draftEmpty}>{noteBox}</DraftField> : noteBox(slotPad(1))}
     </AttachZone>
   )
+  const expandBtn = canExpand && (
+    <Button
+      type="button"
+      size="icon-sm"
+      variant="ghost"
+      data-expand-editor=""
+      aria-label={t.draft.expandEdit}
+      onClick={() => setExpanded(true)}
+      className="shrink-0 text-fg-3 hover:text-fg"
+    >
+      <Maximize2 className="size-4" />
+    </Button>
+  )
   const buttons = (
     <div className="flex shrink-0 items-center gap-2">
+      {expandBtn}
       {p.extraButtons}
       {mode === 'verdict' && p.onBack && (
         <Button size={size} className={btnCls} disabled={off} icon={<Undo2 className="size-4" />} onClick={back}>
@@ -724,6 +759,40 @@ export function Verdict(p: VerdictProps) {
       </Button>
     </div>
   )
+  const fullEditor = !p.hideNote && (
+    <FullscreenEditor
+      open={expanded}
+      onClose={() => setExpanded(false)}
+      title={t.verdict.pass(scene)}
+      value={p.note}
+      onChange={p.onNote}
+      placeholder={placeholder}
+      disabled={p.disabled}
+      sourceRef={ref}
+      onKeyDown={(e) => verdictKey(e, { pass, back: mode === 'verdict' ? back : undefined })}
+      footer={
+        <div className="flex items-center justify-end gap-2">
+          {p.extra && <div className="min-w-0 flex-1">{p.extra}</div>}
+          {mode === 'verdict' && p.onBack && (
+            <Button size={size} className={btnCls} disabled={off} icon={<Undo2 className="size-4" />} onClick={back}>
+              {p.backByAdvice && !hasNote ? t.verdict.backByAdvice : t.verdict.back(scene)}
+            </Button>
+          )}
+          <Button
+            size={size}
+            variant="primary"
+            className={cx(btnCls, 'min-w-20')}
+            disabled={off || p.canPass === false}
+            loading={p.busy}
+            icon={mode === 'answer' ? <CornerDownLeft className="size-4" /> : <Check className="size-4" />}
+            onClick={pass}
+          >
+            {t.verdict.pass(scene)}
+          </Button>
+        </div>
+      }
+    />
+  )
   if (p.stack)
     return (
       <div className={cx('relative space-y-2.5', p.className)}>
@@ -733,6 +802,7 @@ export function Verdict(p: VerdictProps) {
           <div className="min-w-0 flex-1">{p.extra}</div>
           {buttons}
         </div>
+        {fullEditor}
       </div>
     )
   return (
@@ -741,6 +811,7 @@ export function Verdict(p: VerdictProps) {
       {p.extra}
       {box}
       {buttons}
+      {fullEditor}
     </div>
   )
 }

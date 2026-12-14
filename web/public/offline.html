@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6f3ec" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#161513" media="(prefers-color-scheme: dark)" />
+    <title>纸鸢 · 离线</title>
+    <style>
+      :root {
+        --bg: #f6f3ec;
+        --surface: #fcfaf5;
+        --fg: #1d1b18;
+        --fg2: #5d574d;
+        --line: rgba(45, 36, 22, 0.12);
+        --accent: #b84231;
+        --accent-fg: #fff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #161513;
+          --surface: #1e1c19;
+          --fg: #ebe6dc;
+          --fg2: #9d9587;
+          --line: rgba(255, 248, 236, 0.12);
+          --accent: #d9624f;
+          --accent-fg: #fff;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        min-height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+      }
+      section {
+        width: 100%;
+        max-width: 360px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 28px 24px;
+        text-align: center;
+      }
+      svg { width: 40px; height: 40px; margin-bottom: 14px; }
+      h1 { margin: 0 0 8px; font-size: 19px; font-weight: 600; }
+      p { margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: var(--fg2); }
+      button {
+        appearance: none;
+        border: 0;
+        border-radius: 10px;
+        background: var(--accent);
+        color: var(--accent-fg);
+        font-size: 15px;
+        font-weight: 500;
+        padding: 10px 22px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      button:active { opacity: 0.85; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section>
+        <svg viewBox="0 0 128 128" aria-hidden="true">
+          <g transform="rotate(-10 64 64)">
+            <polygon points="64,10 22,54 64,54" fill="#D9503D" />
+            <polygon points="64,10 64,54 106,54" fill="#EE7A60" />
+            <polygon points="22,54 64,118 64,54" fill="#A9311F" />
+            <polygon points="64,54 106,54 64,118" fill="#C2402D" />
+          </g>
+        </svg>
+        <h1>当前无法连接纸鸢</h1>
+        <p>网络连接中断或服务暂不可用。已保存的本地草稿不会丢失，恢复网络后重新加载即可继续。</p>
+        <button type="button" onclick="window.location.reload()">重新加载</button>
+      </section>
+    </main>
+  </body>
+</html>

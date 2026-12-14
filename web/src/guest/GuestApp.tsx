@@ -6,7 +6,7 @@ import { ApiError } from '../api/client'
 import { t } from '../i18n'
 import { actKey, freshOf, guestPath, guestTree, navRows, navSessions, refIndex } from '../lib/guest'
 import { reasonOf, classify } from '../lib/fail'
-import { cx } from '../lib/util'
+import { cx, useDesktop } from '../lib/util'
 import { setFileBase } from '../ui/attach'
 import { Button, Input } from '../ui/base'
 import { displayState, StatusDot } from '../ui/marks'
@@ -88,7 +88,7 @@ function Denied({ error }: { error: unknown }) {
   const gone = error instanceof ApiError && (error.status === 404 || error.status === 410)
   const full = error instanceof ApiError && error.status === 409
   return (
-    <div className="flex min-h-dvh flex-col bg-bg">
+    <div className="flex min-h-[var(--mv-height,100dvh)] flex-col bg-bg">
       <Bar />
       <div className="grid flex-1 place-items-center px-4 py-10">
         <div className="grid w-full max-w-[360px] justify-items-center gap-3 rounded-[14px] border border-line bg-surface px-6 py-8 text-center shadow-[0_1px_2px_rgb(70_50_18/0.05)]">
@@ -120,7 +120,7 @@ function Gate({ token, meta }: { token: string; meta: GuestMeta }) {
     }
   }
   return (
-    <div className="flex min-h-dvh flex-col bg-bg">
+    <div className="flex min-h-[var(--mv-height,100dvh)] flex-col bg-bg">
       <Bar meta={meta} />
       <div className="grid flex-1 place-items-center px-4 py-10">
         <form onSubmit={submit} className="grid w-full max-w-[360px] gap-4 rounded-[14px] border border-line bg-surface px-6 py-7 shadow-[0_1px_2px_rgb(70_50_18/0.05)]">
@@ -148,9 +148,10 @@ const fmtDay = (iso: string) => {
 // Bar：顶栏。只有纸鸢标志、分享名称、「实时」、新动态、有效期和访客名字，没有所有者的导航和设置。
 function Bar({ meta, token, live, news, onMenu, menu }: { meta?: GuestMeta; token?: string; live?: boolean; news?: number; onMenu?: () => void; menu?: boolean }) {
   return (
-    <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-2.5 border-b border-line bg-bg/90 px-3 backdrop-blur sm:px-5">
+    <header className="sticky top-0 z-30 flex shrink-0 items-center gap-2.5 border-b border-line bg-surface pt-[var(--mv-safe-t)] pr-[max(0.75rem,var(--mv-safe-r))] pl-[max(0.75rem,var(--mv-safe-l))] sm:pr-5 sm:pl-5">
+      <div className="flex h-12 min-w-0 flex-1 items-center gap-2.5">
       {onMenu && (
-        <button type="button" onClick={onMenu} aria-label={t.guest.contents} aria-expanded={menu} className="-ml-1 flex size-8 items-center justify-center rounded-lg text-fg-2 hover:bg-hover lg:hidden">
+        <button type="button" onClick={onMenu} aria-label={t.guest.contents} aria-expanded={menu} className="-ml-1 flex size-10 items-center justify-center rounded-lg text-fg-2 hover:bg-hover lg:hidden">
           {menu ? <X className="size-[18px]" /> : <List className="size-[18px]" />}
         </button>
       )}
@@ -182,17 +183,28 @@ function Bar({ meta, token, live, news, onMenu, menu }: { meta?: GuestMeta; toke
           {meta.guest && <span className="max-w-[8em] truncate">{meta.guest}</span>}
         </span>
       )}
+      </div>
     </header>
   )
 }
 
 function Space({ token, meta }: { token: string; meta: GuestMeta }) {
+  const desktop = useDesktop()
   const ov = useOverview(token)
   const live = useGuestLive(token, true)
   const nav = useNavigate()
   const loc = useLocation()
   const [menu, setMenu] = useState(false)
   const home = loc.pathname.replace(/\/+$/, '') === guestPath(token)
+
+  // 手机访客页同样锁定在可见视口内（独立于所有者外壳，绝不混入所有者逻辑）
+  useEffect(() => {
+    if (desktop) return
+    document.documentElement.dataset.mobileApp = '1'
+    return () => {
+      delete document.documentElement.dataset.mobileApp
+    }
+  }, [desktop])
 
   // 新动态：上次在概览时看到的之外的，离开概览后在顶栏计数；概览里新出现的那几条闪一下
   const acts = ov.data?.activity
@@ -228,13 +240,25 @@ function Space({ token, meta }: { token: string; meta: GuestMeta }) {
     <RefIndexContext.Provider value={index}>
       <DeadRefContext.Provider value={true}>
         <PeekContext.Provider value={peek}>
-          <div className="flex h-dvh flex-col bg-bg">
+          <div
+            className={cx('flex flex-col overflow-hidden bg-bg', desktop ? 'h-dvh' : 'fixed z-10')}
+            style={
+              desktop
+                ? undefined
+                : {
+                    top: 'var(--mv-top, 0px)',
+                    left: 'var(--mv-left, 0px)',
+                    width: 'var(--mv-width, 100%)',
+                    height: 'var(--mv-height, 100dvh)',
+                  }
+            }
+          >
             <Bar meta={meta} token={token} live={live} news={news} onMenu={() => setMenu((v) => !v)} menu={menu} />
             <div className="relative flex min-h-0 flex-1">
-              <nav aria-label={t.guest.contentsAria} className={cx('shrink-0 overflow-y-auto px-2.5 py-3.5', menu ? 'absolute inset-0 z-20 block bg-bg lg:static lg:w-[280px] lg:border-r lg:border-line lg:bg-sunken/40' : 'hidden w-[280px] border-r border-line bg-sunken/40 lg:block')}>
+              <nav aria-label={t.guest.contentsAria} className={cx('shrink-0 overflow-y-auto overscroll-contain px-2.5 py-3.5', menu ? 'absolute inset-0 z-20 block bg-bg lg:static lg:w-[280px] lg:border-r lg:border-line lg:bg-sunken/40' : 'hidden w-[280px] border-r border-line bg-sunken/40 lg:block')}>
                 {ov.data && <Tree token={token} ov={ov.data} />}
               </nav>
-              <main className="min-w-0 flex-1 overflow-y-auto bg-surface">
+              <main className="min-w-0 flex-1 overflow-y-auto overscroll-contain bg-surface">
                 {ov.isPending ? (
                   <Loading />
                 ) : ov.isError ? (
