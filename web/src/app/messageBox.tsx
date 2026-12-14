@@ -3,7 +3,7 @@ import { ArrowUp, ClipboardList, Maximize2, Plus } from 'lucide-react'
 import type { Session } from '../api/client'
 import { useRequirements } from '../api/queries'
 import { t } from '../i18n'
-import { cx } from '../lib/util'
+import { cx, useDesktop } from '../lib/util'
 import { Button, Textarea, Tip } from '../ui/base'
 import { AttachZone, useUploading, type FileRef } from '../ui/attach'
 import { Menu } from '../ui/overlay'
@@ -16,6 +16,7 @@ import { isManagedSession } from '../lib/stuck'
 import { DraftField, DraftHint, useDraft } from './draft'
 import { shouldOfferFullscreenEdit, useComposerMaxHeight } from '../mobile/composer/sizing'
 import { FullscreenEditor } from '../mobile/components/FullscreenEditor'
+import { MOBILE_TEXTAREA_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
 
 // canMessage：会话面板上能不能直接给它发一句话——没结束、没被接任卸任的会话都能发；
 // 送达方式同留言：挂着 ks wait 时立刻叫醒，在跑时排到下一轮，已交接下线的排队等新会话接任（R-273）。
@@ -78,11 +79,13 @@ function GiveButton({ s, onNew }: { s: Session; onNew: () => void }) {
 // MessageBox：会话面板底部固定的输入框（R-273）。和在终端里给它发话一样，发出的话在时间线上标「网页」并显示送达状态。
 // 只是留言，不算待办、不进「要你处理」（R-239）。草稿存本机（设计原则第 9 条）。
 export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string; onNew: () => void; onSent?: () => void }) {
+  const desktop = useDesktop()
   const { replySession } = useActions()
   const [busy, wrap] = useBusy()
   const uploading = useUploading()
   const [expanded, setExpanded] = useState(false)
   const boxRef = useRef<HTMLTextAreaElement>(null)
+  const attachRef = useRef<(() => void) | null>(null)
   // 草稿（R-202）：reply:会话键
   const dr = useDraft<{ text: string; files: FileRef[] }>(`reply:${s.key}`, { text: '', files: [] })
   const { text, files } = dr.value
@@ -101,44 +104,85 @@ export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string;
     })
   const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
   const ph = t.turns.to(who) + sendHint(s)
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
+    // 桌面上 Enter 发送、Shift+Enter 换行；触屏上 Enter 换行，用发送按钮；⌘ / Ctrl+Enter 都发送
+    if (e.metaKey || e.ctrlKey || (!coarse && !e.shiftKey)) {
+      e.preventDefault()
+      void send()
+    }
+  }
   return (
-    // 手机上（R-532）：不透明底 + 上沿一道细阴影和上方的时间线分开；左右两个按钮与输入框底边那一行（附件、清空）对齐
-    <div data-composer="" className="relative z-[1] shrink-0 border-t border-line bg-surface px-3 pt-3 pb-[max(0.75rem,var(--mv-safe-b))] sm:px-4">
-      <div className="flex items-end gap-1.5">
-        {ok && <GiveButton s={s} onNew={onNew} />}
-        <div
-          className="min-w-0 flex-1"
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
-            // 桌面上 Enter 发送、Shift+Enter 换行；触屏上 Enter 换行，用发送按钮；⌘ / Ctrl+Enter 都发送
-            if (e.metaKey || e.ctrlKey || (!coarse && !e.shiftKey)) {
-              e.preventDefault()
-              void send()
-            }
-          }}
-        >
-          <AttachZone value={files} onChange={(v) => dr.set({ files: v })} compact>
-            <DraftField h={dr}>{(pad) => <Textarea ref={boxRef} minRows={1} maxHeight={maxBoxH} value={text} disabled={!ok} placeholder={ph} onChange={(e) => dr.set({ text: e.target.value })} className={pad} />}</DraftField>
-          </AttachZone>
-        </div>
-        {canExpand && (
-          <Button size="icon" variant="ghost" data-expand-editor="" aria-label={t.draft.expandEdit} onClick={() => setExpanded(true)} className="shrink-0 text-fg-3 hover:text-fg pointer-coarse:size-11">
-            <Maximize2 className="size-4" />
-          </Button>
-        )}
-        <Button size="icon" variant="primary" aria-label={t.turns.send} disabled={!dirty || uploading} loading={busy} icon={<ArrowUp className="size-4" />} onClick={() => void send()} className="shrink-0 pointer-coarse:size-11 pointer-coarse:rounded-full" />
-      </div>
-      <div className={cx('mt-1 flex items-center gap-2 text-[11.5px] text-fg-3', !ok && 'hidden')}>
-        <span className="min-w-0 flex-1">
-          <DraftHint h={dr} className="text-[11.5px]" />
-        </span>
-        <span className="ml-auto hidden shrink-0 items-center gap-1 pointer-fine:flex">
-          <kbd className="rounded border border-line px-1 font-mono text-[10.5px]">Enter</kbd>
-          {t.turns.keys}
-          <kbd className="ml-1.5 rounded border border-line px-1 font-mono text-[10.5px]">⇧Enter</kbd>
-          {t.turns.newline}
-        </span>
-      </div>
+    <div data-composer="" className="relative z-[1] shrink-0 border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.625rem,var(--mv-safe-b))] sm:px-4 sm:pt-3 sm:pb-3">
+      {desktop ? (
+        <>
+          <div className="flex items-end gap-1.5">
+            {ok && <GiveButton s={s} onNew={onNew} />}
+            <div className="min-w-0 flex-1" onKeyDown={onKeyDown}>
+              <AttachZone value={files} onChange={(v) => dr.set({ files: v })} compact>
+                <DraftField h={dr}>{(pad) => <Textarea ref={boxRef} minRows={1} maxHeight={maxBoxH} value={text} disabled={!ok} placeholder={ph} onChange={(e) => dr.set({ text: e.target.value })} className={pad} />}</DraftField>
+              </AttachZone>
+            </div>
+            {canExpand && (
+              <Button size="icon" variant="ghost" data-expand-editor="" aria-label={t.draft.expandEdit} onClick={() => setExpanded(true)} className="shrink-0 text-fg-3 hover:text-fg">
+                <Maximize2 className="size-4" />
+              </Button>
+            )}
+            <Button size="icon" variant="primary" aria-label={t.turns.send} disabled={!dirty || uploading} loading={busy} icon={<ArrowUp className="size-4" />} onClick={() => void send()} className="shrink-0" />
+          </div>
+          <div className={cx('mt-1 flex items-center gap-2 text-[11.5px] text-fg-3', !ok && 'hidden')}>
+            <span className="min-w-0 flex-1">
+              <DraftHint h={dr} className="text-[11.5px]" />
+            </span>
+            <span className="ml-auto hidden shrink-0 items-center gap-1 pointer-fine:flex">
+              <kbd className="rounded border border-line px-1 font-mono text-[10.5px]">Enter</kbd>
+              {t.turns.keys}
+              <kbd className="ml-1.5 rounded border border-line px-1 font-mono text-[10.5px]">⇧Enter</kbd>
+              {t.turns.newline}
+            </span>
+          </div>
+        </>
+      ) : (
+        // 移动端统一三段式：[附件] + [宽输入框（短文本纯单行，长文本独立底栏不遮字不挤列）] + [发送]，去掉移动端「交需求」
+        <AttachZone value={files} onChange={(v) => dr.set({ files: v })} compact hideTrigger stripAbove triggerRef={attachRef}>
+          <div className="flex items-end gap-1.5" onKeyDown={onKeyDown}>
+            <MobileAttachButton disabled={!ok} onClick={() => attachRef.current?.()} />
+            <MobileInputShell
+              disabled={!ok}
+              hint={dr.hint ? <DraftHint h={dr} className="text-[11.5px]" /> : undefined}
+              canClear={dirty}
+              onClear={() => {
+                dr.clear()
+                boxRef.current?.focus()
+              }}
+              canExpand={canExpand}
+              onExpand={() => setExpanded(true)}
+            >
+              <Textarea
+                ref={boxRef}
+                unstyled
+                minRows={1}
+                maxHeight={maxBoxH}
+                value={text}
+                disabled={!ok}
+                placeholder={ph}
+                onChange={(e) => dr.set({ text: e.target.value })}
+                className={MOBILE_TEXTAREA_CLS}
+              />
+            </MobileInputShell>
+            <Button
+              size="icon"
+              variant="primary"
+              aria-label={t.turns.send}
+              disabled={!dirty || uploading}
+              loading={busy}
+              icon={<ArrowUp className="size-[18px]" />}
+              onClick={() => void send()}
+              className="size-10 shrink-0 rounded-full"
+            />
+          </div>
+        </AttachZone>
+      )}
       <FullscreenEditor
         open={expanded}
         onClose={() => setExpanded(false)}

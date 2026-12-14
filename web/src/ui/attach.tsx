@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SyntheticEvent } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type DragEvent, type MutableRefObject, type PointerEvent as ReactPointerEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { AnimatePresence, motion, useMotionValueEvent, useTransform } from 'motion/react'
 import { createPortal } from 'react-dom'
 import { Dialog } from 'radix-ui'
@@ -978,10 +978,34 @@ export function ZoomButton({ f, className, group }: { f: ViewShot; className?: s
   )
 }
 
-// AttachZone：包住输入框，支持粘贴与拖拽任意文件；下方显示附件（图片缩略图、文件块）与“添加附件”按钮。
+// AttachZone：包住输入框，支持粘贴与拖拽任意文件；显示附件（图片缩略图、文件块）与“添加附件”按钮。
 // compact：输入框右上角的工具槽里放回形针（最右一格），框里的清空 / 恢复原文从它左边排起（SlotCtx，R-317）。
-// listClassName：附件列表那一行的额外样式（输入框向外伸出时让附件仍和标题对齐）。
-export function AttachZone({ value, onChange, children, className, listClassName, compact, incoming, onIncoming }: { value: FileRef[]; onChange: (v: FileRef[]) => void; children: ReactNode; className?: string; listClassName?: string; compact?: boolean; incoming?: File[]; onIncoming?: () => void }) {
+// hideTrigger + triggerRef：移动端把回形针挪到输入框外左侧，不再浮在框内文字上方；stripAbove：附件条置于输入框上方。
+export function AttachZone({
+  value,
+  onChange,
+  children,
+  className,
+  listClassName,
+  compact,
+  hideTrigger,
+  stripAbove,
+  triggerRef,
+  incoming,
+  onIncoming,
+}: {
+  value: FileRef[]
+  onChange: (v: FileRef[]) => void
+  children: ReactNode
+  className?: string
+  listClassName?: string
+  compact?: boolean
+  hideTrigger?: boolean
+  stripAbove?: boolean
+  triggerRef?: MutableRefObject<(() => void) | null>
+  incoming?: File[]
+  onIncoming?: () => void
+}) {
   const { pending, add, onPaste, cancel, remove } = useAttach(value, onChange)
   const [annotating, setAnnotating] = useState<FileRef | null>(null)
   // 从看图处“标注并附上”送来的图片：上传后加进来
@@ -994,44 +1018,35 @@ export function AttachZone({ value, onChange, children, className, listClassName
   }, [incoming])
   const [over, setOver] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!triggerRef) return
+    triggerRef.current = () => input.current?.click()
+    return () => {
+      triggerRef.current = null
+    }
+  }, [triggerRef])
   const onDrop = (e: DragEvent) => {
     e.preventDefault()
     setOver(false)
     void add([...e.dataTransfer.files])
   }
-  return (
+  const hasStrip = value.length > 0 || pending.length > 0 || !compact
+  const strip = hasStrip ? (
     <div
-      onPaste={onPaste}
-      onDragOver={(e) => {
-        if ([...e.dataTransfer.items].some((i) => i.kind === 'file')) {
-          e.preventDefault()
-          setOver(true)
-        }
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={onDrop}
-      className={cx('relative rounded-xl transition', over && 'ring-2 ring-accent/50', className)}
+      data-attach-strip=""
+      className={cx(
+        'flex items-center gap-2',
+        compact ? 'flex-nowrap overflow-x-auto pt-1.5 pr-1.5 no-scrollbar sm:flex-wrap sm:overflow-visible sm:pt-0 sm:pr-0' : 'flex-wrap',
+        stripAbove ? 'mb-2' : 'mt-2',
+        listClassName,
+      )}
     >
-      {/* 回形针紧跟输入框（和框里的清空同一个槽），Tab 顺序：输入框 → 清空 → 附件 → 附件缩略图。
-          包一层定位：触屏上槽贴输入框底边（R-532），不能跟着下面的附件缩略图跑 */}
-      <div className="relative">
-        <SlotCtx.Provider value={compact ? 1 : 0}>{children}</SlotCtx.Provider>
-        {compact && <AttachTrigger onPick={() => input.current?.click()} />}
-      </div>
-      <div
-        className={cx(
-          'flex items-center gap-2',
-          compact ? 'flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible' : 'flex-wrap',
-          (value.length || pending.length || !compact) && 'mt-2',
-          listClassName,
-        )}
-      >
-        {value.map((f) => (
-          <Thumb key={f.id} f={f} size="sm" onRemove={() => remove(f.id)} onAnnotate={() => setAnnotating(f)} group={value} />
-        ))}
-        {pending.map((p) => (
-          <span key={p.key} className={cx('relative h-12 shrink-0', p.kind === 'file' ? 'w-[13.5rem] max-w-full' : 'w-12')}>
-            <span className="absolute inset-0 overflow-hidden rounded-lg border border-line">
+      {value.map((f) => (
+        <Thumb key={f.id} f={f} size="sm" onRemove={() => remove(f.id)} onAnnotate={() => setAnnotating(f)} group={value} />
+      ))}
+      {pending.map((p) => (
+        <span key={p.key} className={cx('relative h-12 shrink-0', p.kind === 'file' ? 'w-[13.5rem] max-w-full' : 'w-12')}>
+          <span className="absolute inset-0 overflow-hidden rounded-lg border border-line">
             {p.kind === 'video' ? (
               <video src={p.url} muted className="size-full object-cover opacity-50" />
             ) : p.kind === 'image' ? (
@@ -1048,14 +1063,37 @@ export function AttachZone({ value, onChange, children, className, listClassName
               <Loader2 className="absolute inset-0 m-auto size-4 animate-spin text-fg" />
             )}
             <span className="absolute inset-x-0 bottom-0 h-1 bg-accent transition-[width]" style={{ width: `${p.progress * 100}%` }} />
-            </span>
-            <button type="button" onClick={() => cancel(p.key)} aria-label={t.attach.cancel} className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-line bg-surface text-fg-2 shadow-xs pointer-coarse:size-7 hover:text-danger">
-              <X className="size-3" />
-            </button>
           </span>
-        ))}
-        {!compact && <AddImageButton onPick={() => input.current?.click()} />}
+          <button type="button" onClick={() => cancel(p.key)} aria-label={t.attach.cancel} className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-line bg-surface text-fg-2 shadow-xs pointer-coarse:size-7 hover:text-danger">
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+      {!compact && <AddImageButton onPick={() => input.current?.click()} />}
+    </div>
+  ) : null
+  const showInnerTrigger = !!compact && !hideTrigger
+  return (
+    <div
+      onPaste={onPaste}
+      onDragOver={(e) => {
+        if ([...e.dataTransfer.items].some((i) => i.kind === 'file')) {
+          e.preventDefault()
+          setOver(true)
+        }
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={onDrop}
+      className={cx('relative rounded-xl transition', over && 'ring-2 ring-accent/50', className)}
+    >
+      {stripAbove && strip}
+      {/* 回形针紧跟输入框（和框里的清空同一个槽），Tab 顺序：输入框 → 清空 → 附件 → 附件缩略图。
+          包一层定位：触屏上槽贴输入框底边（R-532），不能跟着下面的附件缩略图跑 */}
+      <div className="relative">
+        <SlotCtx.Provider value={showInnerTrigger ? 1 : 0}>{children}</SlotCtx.Provider>
+        {showInnerTrigger && <AttachTrigger onPick={() => input.current?.click()} />}
       </div>
+      {!stripAbove && strip}
       <input ref={input} type="file" multiple hidden onChange={(e) => void add([...(e.target.files ?? [])]).then(() => (e.target.value = ''))} />
       {over && <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-xl bg-accent-soft/80 text-sm font-medium text-accent">{t.attach.drop}</div>}
       {annotating && (

@@ -1,19 +1,20 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, CornerDownLeft, Maximize2, Undo2 } from 'lucide-react'
+import { Check, ChevronDown, CornerDownLeft, Maximize2, Undo2, X } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { t } from '../i18n'
 import type { Scene } from '../i18n/zh'
-import { cx } from '../lib/util'
+import { cx, useDesktop } from '../lib/util'
 import { dockView } from '../lib/pending'
 import { secsAt } from '../lib/undo'
 import { advanceStep } from '../lib/advance'
-import { slotPad } from '../lib/drafts'
+import { clearPlan, slotPad } from '../lib/drafts'
 import { Button, Textarea } from '../ui/base'
 import { AttachZone, useUploading, type FileRef } from '../ui/attach'
 import { Leaving, reducedMotion as reduced, spring } from '../ui/gesture'
 import { useComposerMaxHeight, shouldOfferFullscreenEdit } from '../mobile/composer/sizing'
 import { FullscreenEditor } from '../mobile/components/FullscreenEditor'
+import { MOBILE_TEXTAREA_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
 import { useActions } from './actions'
 import { DraftField, type DraftHandle } from './draft'
 
@@ -664,10 +665,12 @@ export type VerdictProps = {
 }
 
 export function Verdict(p: VerdictProps) {
+  const desktop = useDesktop()
   const mode = p.mode ?? 'verdict'
   const scene: Scene = mode === 'answer' ? 'answer' : (p.scene ?? 'accept')
   const uploading = useUploading()
   const own = useRef<HTMLTextAreaElement>(null)
+  const attachRef = useRef<(() => void) | null>(null)
   const ref = p.noteRef ?? own
   const [need, setNeed] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -719,10 +722,50 @@ export function Verdict(p: VerdictProps) {
       className={cx(pad, need && 'border-danger/60 ring-2 ring-danger/20 placeholder:text-danger/80')}
     />
   )
-  const box = !p.hideNote && (
-    <AttachZone value={p.files ?? []} onChange={p.onFiles ?? (() => {})} compact incoming={p.incoming} onIncoming={p.onIncoming} className={cx('min-w-0', p.stack ? 'w-full' : 'min-w-[12rem] flex-1')}>
-      {p.draft ? <DraftField h={p.draft} empty={p.draftEmpty}>{noteBox}</DraftField> : noteBox(slotPad(1))}
-    </AttachZone>
+  const draftClear = p.draft ? clearPlan(p.draft.value, p.draft.dirty, p.draftEmpty) : null
+  const box = !p.hideNote &&
+    (desktop ? (
+      <AttachZone value={p.files ?? []} onChange={p.onFiles ?? (() => {})} compact incoming={p.incoming} onIncoming={p.onIncoming} className={cx('min-w-0', p.stack ? 'w-full' : 'min-w-[12rem] flex-1')}>
+        {p.draft ? <DraftField h={p.draft} empty={p.draftEmpty}>{noteBox}</DraftField> : noteBox(slotPad(1))}
+      </AttachZone>
+    ) : (
+      // 移动端附言框：左置附件按钮 + 纯文本圆角框（无 pb-11 假底白，无 absolute 图标遮字）
+      <AttachZone value={p.files ?? []} onChange={p.onFiles ?? (() => {})} compact hideTrigger stripAbove triggerRef={attachRef} incoming={p.incoming} onIncoming={p.onIncoming} className={cx('min-w-0', p.stack ? 'w-full' : 'min-w-[12rem] flex-1')}>
+        <div className="flex items-end gap-1.5">
+          {p.onFiles && <MobileAttachButton disabled={p.disabled} onClick={() => attachRef.current?.()} />}
+          <MobileInputShell invalid={need} disabled={p.disabled}>
+            <Textarea
+              ref={ref}
+              unstyled
+              minRows={1}
+              maxHeight={maxNoteH}
+              value={p.note}
+              disabled={p.disabled}
+              placeholder={placeholder}
+              aria-invalid={need || undefined}
+              onChange={(e) => p.onNote(e.target.value)}
+              onKeyDown={(e) => verdictKey(e, { pass, back: mode === 'verdict' ? back : undefined })}
+              className={cx(MOBILE_TEXTAREA_CLS, need && 'placeholder:text-danger/80')}
+            />
+          </MobileInputShell>
+        </div>
+      </AttachZone>
+    ))
+  const clearBtn = !desktop && !p.hideNote && p.draft && draftClear?.can && (
+    <Button
+      type="button"
+      size="icon-sm"
+      variant="ghost"
+      aria-label={t.draft.clear}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        p.draft?.clear(draftClear.next)
+        ref.current?.focus()
+      }}
+      className="shrink-0 text-fg-3 hover:text-fg"
+    >
+      <X className="size-4" />
+    </Button>
   )
   const expandBtn = canExpand && (
     <Button
@@ -739,6 +782,7 @@ export function Verdict(p: VerdictProps) {
   )
   const buttons = (
     <div className="flex shrink-0 items-center gap-2">
+      {clearBtn}
       {expandBtn}
       {p.extraButtons}
       {mode === 'verdict' && p.onBack && (

@@ -846,33 +846,54 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
             void addFiles(list)
           }}
         />
-        <textarea {...noAutofill}
-          ref={box}
-          rows={1}
-          value={disabled ? '' : text}
-          disabled={!!disabled}
-          onChange={(e) => {
-            setText(e.target.value)
-            setCaret(e.target.selectionStart)
-          }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onKeyDown={onKey}
-          onBlur={() => setTimeout(() => setClosedAt(q?.start ?? -1), 150)}
-          onFocus={() => setClosedAt(-1)}
-          onPaste={(e) => {
-            const fs = [...e.clipboardData.files]
-            if (fs.length) {
-              e.preventDefault()
-              void addFiles(fs)
-            }
-          }}
-          placeholder={disabled || D.placeholder}
-          aria-label={D.placeholder}
-          style={{ maxHeight: maxBoxH }}
-          className="min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-fg outline-none placeholder:text-fg-3"
-        />
-        {n > MSG_MAX * 0.9 && <span className={cx('mb-2 shrink-0 text-xs font-medium tabular', n > MSG_MAX ? 'text-danger' : 'text-fg-3')}>{D.count(n)}</span>}
-        {canExpand && (
+        <div className="flex min-w-0 flex-1 flex-col">
+          <textarea {...noAutofill}
+            ref={box}
+            rows={1}
+            value={disabled ? '' : text}
+            disabled={!!disabled}
+            onChange={(e) => {
+              setText(e.target.value)
+              setCaret(e.target.selectionStart)
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onKeyDown={onKey}
+            onBlur={() => setTimeout(() => setClosedAt(q?.start ?? -1), 150)}
+            onFocus={() => setClosedAt(-1)}
+            onPaste={(e) => {
+              const fs = [...e.clipboardData.files]
+              if (fs.length) {
+                e.preventDefault()
+                void addFiles(fs)
+              }
+            }}
+            placeholder={disabled || D.placeholder}
+            aria-label={D.placeholder}
+            style={{ maxHeight: maxBoxH }}
+            className="min-h-8 w-full resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-fg outline-none placeholder:text-fg-3"
+          />
+          {compact && (canExpand || n > MSG_MAX * 0.9) && (
+            <div data-mobile-input-tools="" className="mt-1 flex items-center justify-between gap-2 border-t border-line/60 pt-1">
+              <span className={cx('text-[11.5px] font-medium tabular', n > MSG_MAX ? 'text-danger' : 'text-fg-3')}>
+                {n > MSG_MAX * 0.9 ? D.count(n) : ''}
+              </span>
+              {canExpand && (
+                <button
+                  type="button"
+                  data-expand-editor=""
+                  aria-label={t.draft.expandEdit}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setExpanded(true)}
+                  className="press flex size-7 items-center justify-center rounded-full text-fg-3 active:bg-hover active:text-fg"
+                >
+                  <Maximize2 className="size-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {!compact && n > MSG_MAX * 0.9 && <span className={cx('mb-2 shrink-0 text-xs font-medium tabular', n > MSG_MAX ? 'text-danger' : 'text-fg-3')}>{D.count(n)}</span>}
+        {!compact && canExpand && (
           <Button size="icon-sm" variant="ghost" data-expand-editor="" aria-label={t.draft.expandEdit} className="mb-0.5 text-fg-3 hover:text-fg" onMouseDown={(e) => e.preventDefault()} onClick={() => setExpanded(true)}>
             <Maximize2 className="size-4" />
           </Button>

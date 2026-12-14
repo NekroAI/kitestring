@@ -207,7 +207,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
     if (!el) return
     el.style.height = 'auto'
     if (el.value) {
-      const wanted = el.scrollHeight + 2
+      const wanted = unstyled ? el.scrollHeight : el.scrollHeight + 2
       if (maxHeight && wanted > maxHeight) {
         el.style.height = `${maxHeight}px`
         el.style.overflowY = 'auto'
@@ -218,7 +218,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
     } else {
       el.style.overflowY = 'hidden'
     }
-  }, [value, className, maxHeight])
+  }, [value, className, maxHeight, unstyled])
   return (
     <textarea
       ref={(el) => {

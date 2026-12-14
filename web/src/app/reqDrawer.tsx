@@ -36,6 +36,7 @@ import { useScopedTo } from './scope'
 import { ScopeJump } from './scopeJump'
 import { shouldOfferFullscreenEdit, useComposerMaxHeight } from '../mobile/composer/sizing'
 import { FullscreenEditor } from '../mobile/components/FullscreenEditor'
+import { MOBILE_TEXTAREA_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
 
 // 需求抽屉：从上到下是“需求是什么”（固定）→ 来回的记录（滚动，最新在下）→ 轮到你做的事（固定在底部）。
 // 验收时可以在同一个抽屉里连续处理同一项目的待验收：通过后自动滑到下一条，顶部左右按钮切换。
@@ -566,6 +567,7 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
   // 主助理建议退回时，用户同意可以不写附言（R-242）
   const byAdvice = reviewing && r.advice?.verdict === 'return'
   const box = useRef<HTMLTextAreaElement>(null)
+  const attachRef = useRef<(() => void) | null>(null)
   const [expanded, setExpanded] = useState(false)
   const maxBoxH = useComposerMaxHeight({ hasAttachments: files.length > 0, hasActionRow: !row, compact: !!row })
   const canExpand = !reviewing && shouldOfferFullscreenEdit(text)
@@ -672,30 +674,40 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
     return (
       <div onKeyDown={onKey}>
         {pending > 0 && <div className="mb-2 px-1">{hint}</div>}
-        <div className="flex items-end gap-2">
-          <AttachZone value={files} onChange={setFiles} compact incoming={incoming} onIncoming={onIncoming} className="min-w-0 flex-1">
-            <DraftField h={dr}>{(pad) => <Textarea ref={box} minRows={1} maxHeight={maxBoxH} value={text} placeholder={t.reqs.notePlaceholderShort} onChange={(e) => setText(e.target.value)} className={pad} />}</DraftField>
-          </AttachZone>
-          {canExpand && (
-            <button
-              type="button"
-              data-expand-editor=""
-              aria-label={t.draft.expandEdit}
-              onClick={() => setExpanded(true)}
-              className="press flex size-10 shrink-0 items-center justify-center rounded-full text-fg-3 hover:bg-hover hover:text-fg pointer-coarse:size-11"
+        <AttachZone value={files} onChange={setFiles} compact hideTrigger stripAbove triggerRef={attachRef} incoming={incoming} onIncoming={onIncoming}>
+          <div className="flex items-end gap-1.5">
+            <MobileAttachButton onClick={() => attachRef.current?.()} />
+            <MobileInputShell
+              hint={dr.hint ? <DraftHint h={dr} className="text-[11.5px]" /> : undefined}
+              canClear={dirty}
+              onClear={() => {
+                dr.clear()
+                box.current?.focus()
+              }}
+              canExpand={canExpand}
+              onExpand={() => setExpanded(true)}
             >
-              <Maximize2 className="size-4" />
+              <Textarea
+                ref={box}
+                unstyled
+                minRows={1}
+                maxHeight={maxBoxH}
+                value={text}
+                placeholder={t.reqs.notePlaceholderShort}
+                onChange={(e) => setText(e.target.value)}
+                className={MOBILE_TEXTAREA_CLS}
+              />
+            </MobileInputShell>
+            <button
+              onClick={() => void send()}
+              disabled={!dirty || uploading || busy}
+              aria-label={t.reqs.noteSend}
+              className={cx('press flex size-10 shrink-0 items-center justify-center rounded-full transition-colors', dirty && !uploading ? 'bg-seal text-seal-fg' : 'bg-surface-2 text-fg-3')}
+            >
+              {busy ? <Loader2 className="size-[18px] animate-spin" /> : <ArrowUp className="size-5" strokeWidth={2.2} />}
             </button>
-          )}
-          <button
-            onClick={() => void send()}
-            disabled={!dirty || uploading || busy}
-            aria-label={t.reqs.noteSend}
-            className={cx('press flex size-10 shrink-0 items-center justify-center rounded-full transition-colors pointer-coarse:size-11', dirty && !uploading ? 'bg-seal text-seal-fg' : 'bg-surface-2 text-fg-3')}
-          >
-            {busy ? <Loader2 className="size-[18px] animate-spin" /> : <ArrowUp className="size-5" strokeWidth={2.2} />}
-          </button>
-        </div>
+          </div>
+        </AttachZone>
         {fullEditor}
       </div>
     )
