@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] — 2026-12-14
+
+0.8.5 之后的版本，主要包含移动端第二版（Mobile V2）独立外壳、动效体系与交互精修。
+
+### 移动端第二版（Mobile V2）
+- 独立移动端外壳与唯一连续视口管理器（`MobileShell` / `viewport`）：软键盘正反向连续开合零跳变、无 `window.scrollTo` 复位抖动，兼容 iPhone 横屏保活不切壳、iPad 软键盘避让、Android `resizes-content` 零双重补偿及 Safari 地址栏 / 双指缩放免疫。
+- 统一可中断 WAAPI 动效体系（`mobile/motion`）：消除 CSS 动画与手指位移控制权冲突，精修悬浮毛玻璃底部导航胶囊滑块横拖与中途打断、主屏独立模式（PWA）左缘右滑返回、底部弹层把手拖动、详情左右滑 1:1 连续相邻预览胶囊（单次方向锁定不翻边）及审批卡片左滑渐进操作，同时保留桌面端三栏与滑出抽屉体验。
+- 统一移动端输入与长文本体验：会话面板、需求留言、讨论流与审批附言统一采用左置附件按钮 + 宽输入框布局（移除移动端会话「交需求」按钮），去除触屏假底白与框内图标遮字，长意见与多附件下审批按钮始终可见，支持长文本全屏编辑与草稿双向同步。
+- 滚动性能与状态稳定性：建立滚动锚点唯一归属权与 `O(log N)` 二分采样，消除讨论流与列表滚动热路径 `O(N)` DOM 测量，跨入口 / 跨状态切换与深处进退零漂移；补齐 PWA 离线兜底页（`/offline.html`）、可恢复动态分包重试（`?retry` 穿透缓存）、断线唤醒去重及临时 503 工作区保护。
+
 ## [0.8.5] — 2026-12-11
 
 0.8.4 之后的版本，按需求归纳主要变化。
