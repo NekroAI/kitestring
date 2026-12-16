@@ -9428,6 +9428,13 @@
           "created_by": {
             "type": "string"
           },
+          "decisions": {
+            "description": "关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文）",
+            "items": {
+              "$ref": "#/components/schemas/ReqDecisionRef"
+            },
+            "type": "array"
+          },
           "detail": {
             "type": "string"
           },
@@ -12846,6 +12853,13 @@
           "created_by": {
             "type": "string"
           },
+          "decisions": {
+            "description": "关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文）",
+            "items": {
+              "$ref": "#/components/schemas/ReqDecisionRef"
+            },
+            "type": "array"
+          },
           "detail": {
             "type": "string"
           },
@@ -15838,6 +15852,13 @@
           "created_by": {
             "type": "string"
           },
+          "decisions": {
+            "description": "关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文）",
+            "items": {
+              "$ref": "#/components/schemas/ReqDecisionRef"
+            },
+            "type": "array"
+          },
           "detail": {
             "type": "string"
           },
@@ -16026,6 +16047,28 @@
           "sessions",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "ReqDecisionRef": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "replaced_by": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "voided": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "status"
         ],
         "type": "object"
       },
@@ -16240,6 +16283,13 @@
           },
           "created_by": {
             "type": "string"
+          },
+          "decisions": {
+            "description": "关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文）",
+            "items": {
+              "$ref": "#/components/schemas/ReqDecisionRef"
+            },
+            "type": "array"
           },
           "detail": {
             "type": "string"
@@ -16769,6 +16819,13 @@
           },
           "created_by": {
             "type": "string"
+          },
+          "decisions": {
+            "description": "关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文）",
+            "items": {
+              "$ref": "#/components/schemas/ReqDecisionRef"
+            },
+            "type": "array"
           },
           "detail": {
             "type": "string"

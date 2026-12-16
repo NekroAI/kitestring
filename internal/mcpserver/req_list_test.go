@@ -122,18 +122,33 @@ func TestMCPReqListScopeAndActive(t *testing.T) {
 		t.Fatalf("active=true 参数不对：%v", gotQuery)
 	}
 
-	// 4. active=true 与 status 冲突明确报错且不发请求
+	// 4. active=true 与 status（含显式空数组 status=[]）冲突明确报错且不发请求
 	before := calls
-	resConflict, err := cs.CallTool(ctx, &mcp.CallToolParams{
-		Meta:      mcp.Meta{"kitestring/session": "dsh:s-1"},
-		Name:      "req_list",
-		Arguments: map[string]any{"active": true, "status": []string{"draft"}},
-	})
-	if err == nil && !resConflict.IsError {
-		t.Fatalf("active 与 status 冲突应报错，got: %+v", resConflict)
+	for _, args := range []map[string]any{
+		{"active": true, "status": []string{"draft"}},
+		{"active": true, "status": []string{}},
+	} {
+		resConflict, err := cs.CallTool(ctx, &mcp.CallToolParams{
+			Meta:      mcp.Meta{"kitestring/session": "dsh:s-1"},
+			Name:      "req_list",
+			Arguments: args,
+		})
+		if err == nil && !resConflict.IsError {
+			t.Fatalf("active 与 status 冲突 %v 应报错，got: %+v", args, resConflict)
+		}
 	}
 	if calls != before {
-		t.Fatalf("冲突报错不应发请求")
+		t.Fatalf("冲突报错不应发请求，实际多发 %d 次", calls-before)
+	}
+
+	// 5. 未传 active 时，显式 status=[] 仍按无过滤正常查询
+	resEmptySt, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Meta:      mcp.Meta{"kitestring/session": "dsh:s-1"},
+		Name:      "req_list",
+		Arguments: map[string]any{"status": []string{}},
+	})
+	if err != nil || resEmptySt.IsError {
+		t.Fatalf("非 active 传 status=[] 应兼容成功，err=%v res=%+v", err, resEmptySt)
 	}
 }
 

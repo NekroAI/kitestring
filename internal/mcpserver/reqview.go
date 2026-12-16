@@ -179,18 +179,76 @@ func fileBrief(f fileView) string {
 }
 
 func (r reqView) pendingDecisionSummary() (total int, codes []string) {
+	seen := map[string]bool{}
+	unnamed := 0
 	for _, f := range r.Feedback {
 		if f.isPendingDecision() {
-			if f.Code != "" {
-				codes = append(codes, f.Code)
+			if c := strings.TrimSpace(f.Code); c != "" {
+				if !seen[c] {
+					seen[c] = true
+					codes = append(codes, c)
+				}
+			} else {
+				unnamed++
 			}
-			total++
 		}
 	}
+	if r.Decisions != nil {
+		for _, d := range *r.Decisions {
+			if d.Status == "pending" && !d.Voided {
+				if c := strings.TrimSpace(d.Code); c != "" {
+					if !seen[c] {
+						seen[c] = true
+						codes = append(codes, c)
+					}
+				} else {
+					unnamed++
+				}
+			}
+		}
+	}
+	total = len(codes) + unnamed
 	if r.PendingDecisions > total {
 		total = r.PendingDecisions
 	}
 	return total, codes
+}
+
+// relatedDecisionRefs 从轻量关联索引 r.Decisions 中区分已答复决策与已关闭 / 撤回 / 替代决策，
+// 跳过已在 Feedback 中出现过的决策编号。known=false 表示旧版 Hub 未返回 decisions 字段。
+func (r reqView) relatedDecisionRefs() (known bool, answeredCodes []string, closedLabels []string) {
+	if r.Decisions == nil {
+		return false, nil, nil
+	}
+	inFeedback := map[string]bool{}
+	for _, f := range r.Feedback {
+		if f.isDecision() {
+			if c := strings.TrimSpace(f.Code); c != "" {
+				inFeedback[c] = true
+			}
+		}
+	}
+	for _, d := range *r.Decisions {
+		c := strings.TrimSpace(d.Code)
+		if c == "" || inFeedback[c] {
+			continue
+		}
+		switch {
+		case d.Status == "pending" && !d.Voided:
+			// 已在 pendingDecisionSummary 中展示
+		case d.Status == "closed" || d.Voided:
+			label := c
+			if rep := strings.TrimSpace(d.ReplacedBy); rep != "" {
+				label += "（已由 " + rep + " 替代）"
+			} else if d.Voided {
+				label += "（已作废）"
+			}
+			closedLabels = append(closedLabels, label)
+		case d.Status == "answered" || d.Status == "delivered":
+			answeredCodes = append(answeredCodes, c)
+		}
+	}
+	return true, answeredCodes, closedLabels
 }
 
 // StatusLine 是 status 视图：严格一行，仅含编号、标题、状态、当前轮到谁、受阻对象或待决数量（有记录才显示）。
@@ -263,7 +321,9 @@ func (r reqView) Work() string {
 	}
 
 	// 3. 明确受阻项与待答复决策
+	ref := r.refOrFallback()
 	pendingTotal, pendingCodes := r.pendingDecisionSummary()
+	decKnown, answeredDecs, closedDecs := r.relatedDecisionRefs()
 	var blockers []string
 	blockedOn := singleLine(r.BlockedOn)
 	blockedReason := singleLine(r.BlockedReason)
@@ -279,16 +339,26 @@ func (r reqView) Work() string {
 	}
 	if pendingTotal > 0 {
 		switch {
+		case pendingTotal == 1 && len(pendingCodes) == 1:
+			blockers = append(blockers, fmt.Sprintf("1 个待答复决策（%s；核对用 decision_get / ks decision get %s）", pendingCodes[0], pendingCodes[0]))
 		case len(pendingCodes) == pendingTotal && len(pendingCodes) > 0:
-			blockers = append(blockers, fmt.Sprintf("%d 个待答复决策（%s）", pendingTotal, strings.Join(pendingCodes, "、")))
+			blockers = append(blockers, fmt.Sprintf("%d 个待答复决策（%s；核对用 decision_list(requirement=%q) / ks decision list --req %s）", pendingTotal, joinLimited(pendingCodes, 6), ref, ref))
 		case len(pendingCodes) > 0:
-			blockers = append(blockers, fmt.Sprintf("%d 个待答复决策（含 %s；完整明细用 decision_list / ks decision list --req %s）", pendingTotal, strings.Join(pendingCodes, "、"), r.refOrFallback()))
+			blockers = append(blockers, fmt.Sprintf("%d 个待答复决策（含 %s；明细用 decision_list(requirement=%q) / ks decision list --req %s）", pendingTotal, joinLimited(pendingCodes, 6), ref, ref))
 		default:
-			blockers = append(blockers, fmt.Sprintf("%d 个待答复决策（本视图未展开明细，用 decision_list(requirement=%q) / ks decision list --req %s 查看）", pendingTotal, r.refOrFallback(), r.refOrFallback()))
+			blockers = append(blockers, fmt.Sprintf("%d 个待答复决策（本视图未展开明细，用 decision_list(requirement=%q) / ks decision list --req %s 查看）", pendingTotal, ref, ref))
 		}
 	}
 	if len(blockers) > 0 {
 		b.WriteString("受阻 / 待决：" + strings.Join(blockers, "；") + "\n")
+	}
+	if len(answeredDecs) == 1 {
+		fmt.Fprintf(&b, "已答复决策（1 条，不含正文）：%s（核对结论用 decision_get / ks decision get %s 或 decision_list(requirement=%q) / ks decision list --req %s）\n", answeredDecs[0], answeredDecs[0], ref, ref)
+	} else if len(answeredDecs) > 1 {
+		fmt.Fprintf(&b, "已答复决策（%d 条，不含正文）：%s（核对结论用 decision_list(requirement=%q) / ks decision list --req %s）\n", len(answeredDecs), joinLimited(answeredDecs, 6), ref, ref)
+	}
+	if len(closedDecs) > 0 {
+		fmt.Fprintf(&b, "已关闭 / 撤回决策（非当前有效指令，共 %d 条）：%s\n", len(closedDecs), joinLimited(closedDecs, 6))
 	}
 
 	// 4. 可用的文档与来源引用（不推断、不虚构编号）
@@ -592,12 +662,18 @@ func (r reqView) Work() string {
 		}
 	}
 
-	// 8. 明确可追溯读取指引
-	ref := r.refOrFallback()
-	if hasOmitted || pendingTotal > 0 {
-		fmt.Fprintf(&b, "\n尚有未展开或待核对原件；视觉验收、核对修订或看附件请读完整需求：req_get(ref=%q) 或 ks req get %s（全量 JSON 用 full=true）", ref, ref)
-	} else {
-		fmt.Fprintf(&b, "\n完整读取（含关联提交与元数据）：req_get(ref=%q) 或 ks req get %s（全量 JSON 用 full=true）", ref, ref)
+	// 8. 明确可追溯读取指引（简单卡尽量短；独立决策另查，不误导调用者认为 req_get(full=true) 包含全部独立决策）
+	hasActiveDecRefs := pendingTotal > 0 || len(answeredDecs) > 0
+	hasAnyDecRefs := hasActiveDecRefs || len(closedDecs) > 0
+	switch {
+	case !hasOmitted && !hasAnyDecRefs && decKnown:
+		fmt.Fprintf(&b, "\n完整需求：req_get(%q) / ks req get %s", ref, ref)
+	case !hasOmitted && !hasActiveDecRefs:
+		fmt.Fprintf(&b, "\n完整需求：req_get(%q) / ks req get %s；独立决策另查 decision_list / ks decision list --req %s", ref, ref, ref)
+	case hasOmitted && !hasAnyDecRefs && decKnown:
+		fmt.Fprintf(&b, "\n尚有未展开原件，核对修订/附件/视觉验收用 req_get(%q) / ks req get %s（全量加 full=true）", ref, ref)
+	default:
+		fmt.Fprintf(&b, "\n尚有未展开原件，核对修订/附件/视觉验收用 req_get(%q) / ks req get %s（全量加 full=true）；独立决策另查 decision_list / ks decision list --req %s", ref, ref, ref)
 	}
 
 	return strings.TrimRight(b.String(), "\n")

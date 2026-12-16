@@ -58,6 +58,13 @@ func filesBlock(b *strings.Builder, indent string, fs []fileView) {
 	}
 }
 
+type reqDecisionRef struct {
+	Code       string `json:"code"`
+	Status     string `json:"status"`
+	ReplacedBy string `json:"replaced_by"`
+	Voided     bool   `json:"voided"`
+}
+
 type protoBrief struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -144,7 +151,8 @@ type reqView struct {
 		ByTitle string     `json:"by_title"`
 		At      *time.Time `json:"at"`
 	} `json:"advice"`
-	Feedback []feedbackView `json:"feedback"`
+	Feedback  []feedbackView    `json:"feedback"`
+	Decisions *[]reqDecisionRef `json:"decisions"`
 }
 
 // guestView 是放入需求的访客留言的来源（R-281）：用户从分享的待收队列放进来的，不是用户自己写的。

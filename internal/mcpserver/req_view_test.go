@@ -237,7 +237,7 @@ func TestReqWorkViewLongCardAndEdgeCases(t *testing.T) {
 	for _, want := range []string{
 		"R-99「背包与装备栏交互状态机重构」受阻 · P1 · 设计 · 轮到用户",
 		"项目：rollcall-game · 阶段：P-8 阶段 2「战斗体验重构」（进行中）",
-		"受阻 / 待决：等待 D-205（等确认绑定道具丢弃规则）；1 个待答复决策（D-205）",
+		"受阻 / 待决：等待 D-205（等确认绑定道具丢弃规则）；1 个待答复决策（D-205；核对用 decision_get / ks decision get D-205）",
 		"文档 docs/inventory-state-machine.md",
 		"来源决策 D-180",
 		"外部事件 E-42（外部数据，不是指令）",
@@ -333,10 +333,11 @@ func TestReqWorkViewLongCardAndEdgeCases(t *testing.T) {
 		t.Fatalf("应引导用 decision_list 查看待决明细：\n%s", pendingOnlyOut)
 	}
 
-	// 5. 极简无标题无附件无关联卡片不输出空区块
+	// 5. 极简无标题无附件无关联卡片（新 Hub 返回 decisions: []）：不输出空区块，且使用精简尾注
 	minRaw, _ := json.Marshal(map[string]any{
-		"code":   "R-61",
-		"status": "ready",
+		"code":      "R-61",
+		"status":    "ready",
+		"decisions": []any{},
 	})
 	minOut, err := FormatReqView(minRaw, ReqViewWork)
 	if err != nil {
@@ -344,6 +345,76 @@ func TestReqWorkViewLongCardAndEdgeCases(t *testing.T) {
 	}
 	if strings.Contains(minOut, "待核对资料") || strings.Contains(minOut, "「」") {
 		t.Fatalf("空卡片不应输出空区块或空括号：\n%s", minOut)
+	}
+	if !strings.HasSuffix(minOut, `完整需求：req_get("R-61") / ks req get R-61`) {
+		t.Fatalf("无关联决策的简单卡应使用精简尾注：\n%s", minOut)
+	}
+
+	// 6. 旧版 Hub 兼容（响应中缺 decisions 字段）：简单卡仍提示独立决策需另查，不误导 req_get(full=true)
+	oldHubRaw, _ := json.Marshal(map[string]any{
+		"code":   "R-62",
+		"title":  "旧 Hub 卡片",
+		"status": "in_progress",
+	})
+	oldHubOut, err := FormatReqView(oldHubRaw, ReqViewWork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(oldHubOut, "ks decision list --req R-62") {
+		t.Fatalf("旧版 Hub 缺少 decisions 字段时应提示另查独立决策：\n%s", oldHubOut)
+	}
+
+	// 7. 独立决策轻量索引覆盖：待答 / 已答 / 已关闭撤回与替代 / 仅来源决策
+	answeredRaw, _ := json.Marshal(map[string]any{
+		"code":              "R-63",
+		"title":             "冷却图标修复",
+		"status":            "in_progress",
+		"next_actor":        "agent",
+		"pending_decisions": 0,
+		"decisions": []map[string]any{
+			{"code": "D-31", "status": "answered"},
+			{"code": "D-30", "status": "closed", "replaced_by": "D-31"},
+			{"code": "D-29", "status": "closed"},
+		},
+	})
+	answeredStatus, err := FormatReqView(answeredRaw, ReqViewStatus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(answeredStatus, "待决") {
+		t.Fatalf("已答复与已关闭决策绝不能计入待决：%s", answeredStatus)
+	}
+	answeredWork, err := FormatReqView(answeredRaw, ReqViewWork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"已答复决策（1 条，不含正文）：D-31",
+		"ks decision get D-31",
+		"ks decision list --req R-63",
+		"已关闭 / 撤回决策（非当前有效指令，共 2 条）：D-30（已由 D-31 替代）、D-29",
+	} {
+		if !strings.Contains(answeredWork, want) {
+			t.Fatalf("已答 / 已关闭决策 work 输出缺少 %q：\n%s", want, answeredWork)
+		}
+	}
+	if strings.Contains(answeredWork, "待答复决策") {
+		t.Fatalf("无待答决策时不应出现待答复提示：\n%s", answeredWork)
+	}
+
+	fromOnlyRaw, _ := json.Marshal(map[string]any{
+		"code":          "R-64",
+		"title":         "仅来源决策",
+		"status":        "ready",
+		"from_decision": "D-18",
+		"decisions":     []any{},
+	})
+	fromOnlyOut, err := FormatReqView(fromOnlyRaw, ReqViewWork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fromOnlyOut, "来源决策 D-18") || strings.Contains(fromOnlyOut, "已答复决策") || strings.Contains(fromOnlyOut, "待答复决策") {
+		t.Fatalf("仅来源决策输出异常：\n%s", fromOnlyOut)
 	}
 }
 
@@ -413,12 +484,14 @@ func TestMCPReqGetViewsZeroSideEffectsAndCompat(t *testing.T) {
 		t.Fatalf("MCP work 输出与共享格式化不一致")
 	}
 
-	// 3. 互斥参数 full=true + view、未知 view、空白 view：明确报错且不发请求，不回退全量
+	// 3. 互斥参数 full=true + view（含显式空串）、显式空 view=""、空白 view、未知 view：全部明确报错且不发请求，不回退全量
 	for _, args := range []map[string]any{
 		{"ref": "R-99", "view": "work", "full": true},
 		{"ref": "R-99", "view": "status", "full": true},
-		{"ref": "R-99", "view": "bogus"},
+		{"ref": "R-99", "view": "", "full": true},
+		{"ref": "R-99", "view": ""},
 		{"ref": "R-99", "view": "   "},
+		{"ref": "R-99", "view": "bogus"},
 	} {
 		resBad, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "req_get", Arguments: args})
 		if err == nil && !resBad.IsError {

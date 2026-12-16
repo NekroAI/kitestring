@@ -7867,6 +7867,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
+            /** @description 关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文） */
+            decisions?: components["schemas"]["ReqDecisionRef"][];
             detail: string;
             doc_link: string;
             draft_notice?: components["schemas"]["DraftNotice"];
@@ -9126,6 +9128,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
+            /** @description 关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文） */
+            decisions?: components["schemas"]["ReqDecisionRef"][];
             detail: string;
             doc_link: string;
             draft_notice?: components["schemas"]["DraftNotice"];
@@ -10064,6 +10068,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
+            /** @description 关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文） */
+            decisions?: components["schemas"]["ReqDecisionRef"][];
             detail: string;
             doc_link: string;
             draft_notice?: components["schemas"]["DraftNotice"];
@@ -10127,6 +10133,12 @@ export interface components {
             title: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        ReqDecisionRef: {
+            code: string;
+            replaced_by?: string;
+            status: string;
+            voided?: boolean;
         };
         ReqFields: {
             acceptance?: string;
@@ -10213,6 +10225,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
+            /** @description 关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文） */
+            decisions?: components["schemas"]["ReqDecisionRef"][];
             detail: string;
             doc_link: string;
             draft_notice?: components["schemas"]["DraftNotice"];
@@ -10396,6 +10410,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             created_by: string;
+            /** @description 关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文） */
+            decisions?: components["schemas"]["ReqDecisionRef"][];
             detail: string;
             doc_link: string;
             draft_notice?: components["schemas"]["DraftNotice"];

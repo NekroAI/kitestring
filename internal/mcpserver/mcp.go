@@ -442,10 +442,24 @@ type linkIn struct {
 	Requirement string `json:"requirement" jsonschema:"需求编号（如 R-12）或 ID"`
 }
 
+// hasArgKey 判断 MCP 原始 JSON 参数对象里是否显式传入了指定字段（用于区分未传与显式空串/空数组）。
+func hasArgKey(req *mcp.CallToolRequest, key string) bool {
+	if req == nil || req.Params == nil || len(req.Params.Arguments) == 0 {
+		return false
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(req.Params.Arguments, &m); err != nil {
+		return false
+	}
+	_, ok := m[key]
+	return ok
+}
+
 func (t *tools) register(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{Name: "req_list", Description: "列出需求（默认当前项目，需有效会话；跨项目传 all=true）。查在办传 active=true（ready/in_progress/blocked/review，与 status 互斥）；查草稿或查重用原列表或 status。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqListIn) (*mcp.CallToolResult, any, error) {
-			if in.Active && len(in.Status) > 0 {
+			statusProvided := in.Status != nil || hasArgKey(req, "status")
+			if in.Active && statusProvided {
 				return nil, nil, fmt.Errorf("active 与 status 不能同时指定：查在办需求只传 active=true，按状态筛选只传 status")
 			}
 			k := t.sessionKey(ctx, req)
@@ -472,11 +486,12 @@ func (t *tools) register(s *mcp.Server) {
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "req_get", Description: "读取单条需求：查进度传 view=status（一行）；开始处理先传 view=work（目标、验收原文、受阻、待核对项与至多 2 条近期留言，不下载附件不返图）；核对历史、用户修订、附件或视觉验收时不传 view（要点、最新 3 条留言与附图），完整 JSON 传 full=true（与 view 互斥）。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqGetIn) (*mcp.CallToolResult, any, error) {
-			if in.Full && in.View != "" {
+			viewProvided := in.View != "" || hasArgKey(req, "view")
+			if in.Full && viewProvided {
 				return nil, nil, fmt.Errorf("full=true 与 view 不能同时使用：查精简视图只传 view（status / work），查完整 JSON 只传 full=true")
 			}
 			var reqViewMode string
-			if in.View != "" {
+			if viewProvided {
 				var err error
 				reqViewMode, err = ParseReqView(in.View)
 				if err != nil {

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -423,7 +424,21 @@ func TestReqReadingE2EAndMetrics(t *testing.T) {
 	cliListAllJSON := measureCLIListJSON("session_key=" + url.QueryEscape(sessGame))
 	cliListActiveJSON := measureCLIListJSON("session_key=" + url.QueryEscape(sessGame) + "&status=ready,in_progress,blocked,review")
 
+	// 编译真实 ks 二进制用于端到端 CLI / MCP 规范化文本完全一致性验证（不碰全局 PATH）
+	ksBin := filepath.Join(t.TempDir(), "ks-e2e")
+	buildCmd := exec.Command("go", "build", "-o", ksBin, "../../cmd/ks")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("编译测试 ks 失败：%v\n%s", err, string(out))
+	}
+	runKS := func(args ...string) (string, error) {
+		cmd := exec.Command(ksBin, args...)
+		cmd.Env = append(os.Environ(), "KS_HOME="+dir)
+		b, err := cmd.CombinedOutput()
+		return string(b), err
+	}
+
 	type getMetric struct {
+		text    string
 		runes   int
 		dls     int64
 		commits int64
@@ -432,24 +447,16 @@ func TestReqReadingE2EAndMetrics(t *testing.T) {
 	measureCLIGet := func(code, view string) getMetric {
 		fileDLs.Store(0)
 		commitReqs.Store(0)
+		args := []string{"req", "get", code}
 		if view != "" {
-			var raw json.RawMessage
-			if err := cliClient.Do(ctx, "GET", "/agent/requirements/"+code, nil, &raw); err != nil {
-				t.Fatal(err)
-			}
-			out, err := mcpserver.FormatReqView(raw, view)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return getMetric{runes: utf8.RuneCountInString(out), dls: fileDLs.Load(), commits: commitReqs.Load(), images: 0}
+			args = append(args, "--view", view)
 		}
-		var out any
-		if err := cliClient.Do(ctx, "GET", "/agent/requirements/"+code, nil, &out); err != nil {
-			t.Fatal(err)
+		out, err := runKS(args...)
+		if err != nil {
+			t.Fatalf("ks %v 失败：%v\n%s", args, err, out)
 		}
-		cliClient.LocalizeFiles(ctx, out)
-		b, _ := json.MarshalIndent(out, "", "  ")
-		return getMetric{runes: utf8.RuneCountInString(string(b)), dls: fileDLs.Load(), commits: commitReqs.Load(), images: 0}
+		trimmed := strings.TrimSpace(out)
+		return getMetric{text: trimmed, runes: utf8.RuneCountInString(trimmed), dls: fileDLs.Load(), commits: commitReqs.Load(), images: 0}
 	}
 	measureMCPGet := func(code, view string, full bool) getMetric {
 		fileDLs.Store(0)
@@ -465,16 +472,18 @@ func TestReqReadingE2EAndMetrics(t *testing.T) {
 		if err != nil || res.IsError {
 			t.Fatalf("MCP req_get(%s, view=%s, full=%v) 失败：err=%v res=%+v", code, view, full, err, res)
 		}
-		chars, imgs := 0, 0
+		var sb strings.Builder
+		imgs := 0
 		for _, c := range res.Content {
 			switch x := c.(type) {
 			case *mcp.TextContent:
-				chars += utf8.RuneCountInString(x.Text)
+				sb.WriteString(x.Text)
 			case *mcp.ImageContent:
 				imgs++
 			}
 		}
-		return getMetric{runes: chars, dls: fileDLs.Load(), commits: commitReqs.Load(), images: imgs}
+		trimmed := strings.TrimSpace(sb.String())
+		return getMetric{text: trimmed, runes: utf8.RuneCountInString(trimmed), dls: fileDLs.Load(), commits: commitReqs.Load(), images: imgs}
 	}
 
 	var report bytes.Buffer
@@ -507,9 +516,11 @@ func TestReqReadingE2EAndMetrics(t *testing.T) {
 			t.Fatalf("%s 新视图必须零下载零返图零提交请求：cliSt=%+v cliWk=%+v mcpSt=%+v mcpWk=%+v",
 				tc.label, cliSt, cliWk, mcpSt, mcpWk)
 		}
-		if cliSt.runes != mcpSt.runes || cliWk.runes != mcpWk.runes {
-			t.Fatalf("%s CLI 与 MCP 视图输出不一致：status(%d vs %d) work(%d vs %d)",
-				tc.label, cliSt.runes, mcpSt.runes, cliWk.runes, mcpWk.runes)
+		if cliSt.text != mcpSt.text {
+			t.Fatalf("%s 真实 CLI 与 MCP status 完整文本不一致：\nCLI:\n%s\nMCP:\n%s", tc.label, cliSt.text, mcpSt.text)
+		}
+		if cliWk.text != mcpWk.text {
+			t.Fatalf("%s 真实 CLI 与 MCP work 完整文本不一致：\nCLI:\n%s\nMCP:\n%s", tc.label, cliWk.text, mcpWk.text)
 		}
 
 		// 再清附件缓存目录后分别测原 CLI JSON、原 MCP 默认、原 MCP full=true
@@ -564,6 +575,147 @@ func TestReqReadingE2EAndMetrics(t *testing.T) {
 		if strings.Contains(longWorkText, no) {
 			t.Fatalf("端到端长卡 work 不应包含 %q：\n%s", no, longWorkText)
 		}
+	}
+
+	// === C. 复审回归 1：独立决策全生命周期发现路径（不存在 / 待答 / 已答 / 已关闭撤回与替代 / 仅来源决策）===
+	// C1. 列表响应不携带 decisions 字段（零额外体积），无关联决策的普通卡使用精简尾注
+	var listRaw json.RawMessage
+	if err := cliClient.Do(ctx, "GET", "/agent/requirements?session_key="+url.QueryEscape(sessGame)+"&status=ready,in_progress,blocked,review", nil, &listRaw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(listRaw), `"decisions"`) {
+		t.Fatalf("列表响应不应携带 decisions 索引字段：%s", string(listRaw))
+	}
+	noDecWork := measureMCPGet(normalReq.Code, mcpserver.ReqViewWork, false).text
+	if strings.Contains(noDecWork, "已答复决策") || strings.Contains(noDecWork, "待答复决策") || !strings.HasSuffix(noDecWork, fmt.Sprintf(`完整需求：req_get(%q) / ks req get %s`, normalReq.Code, normalReq.Code)) {
+		t.Fatalf("无关联决策普通卡应精简无决策提示：\n%s", noDecWork)
+	}
+
+	// C2. 挂一条待答独立决策 → status 计 1 个待决，work 给出编号与查询路径
+	dc, err := st.CreateDecision(ctx, store.Decision{
+		Kind:          store.KindDecision,
+		ProjectID:     projGame,
+		RequirementID: normalReq.ID,
+		SessionKey:    sessGame,
+		OriginSession: sessGame,
+		Question:      "本轮是否允许改动冷却时间？",
+		Options:       []string{"允许", "不允许"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingSt := measureMCPGet(normalReq.Code, mcpserver.ReqViewStatus, false).text
+	pendingWk := measureMCPGet(normalReq.Code, mcpserver.ReqViewWork, false).text
+	if !strings.Contains(pendingSt, "1 个待决") {
+		t.Fatalf("待答决策应在 status 计 1 个待决：%s", pendingSt)
+	}
+	if !strings.Contains(pendingWk, "1 个待答复决策（"+dc.Code) || !strings.Contains(pendingWk, "ks decision get "+dc.Code) {
+		t.Fatalf("待答决策应在 work 标出编号与读取方式：\n%s", pendingWk)
+	}
+
+	// C3. 用户明确答复该决策 → status 不再计待决，work 标出已答复决策编号与 decision_list/decision_get 路径，顺路径能读到用户答复原文
+	const userAnswer = "不允许改动冷却时间，只修复显示问题。"
+	if _, err := st.AnswerDecision(ctx, dc.Code, userAnswer, nil); err != nil {
+		t.Fatal(err)
+	}
+	answeredSt := measureMCPGet(normalReq.Code, mcpserver.ReqViewStatus, false).text
+	answeredWk := measureMCPGet(normalReq.Code, mcpserver.ReqViewWork, false).text
+	answeredCLIWk := measureCLIGet(normalReq.Code, mcpserver.ReqViewWork).text
+	if strings.Contains(answeredSt, "待决") {
+		t.Fatalf("已答复决策不得算成待决：%s", answeredSt)
+	}
+	if answeredWk != answeredCLIWk {
+		t.Fatalf("已答复决策下 CLI 与 MCP work 文本不一致：\nCLI:\n%s\nMCP:\n%s", answeredCLIWk, answeredWk)
+	}
+	for _, want := range []string{
+		"已答复决策（1 条，不含正文）：" + dc.Code,
+		"ks decision get " + dc.Code,
+		"ks decision list --req " + normalReq.Code,
+	} {
+		if !strings.Contains(answeredWk, want) {
+			t.Fatalf("已答复决策 work 缺少 %q：\n%s", want, answeredWk)
+		}
+	}
+	if strings.Contains(answeredWk, "待答复决策") || strings.Contains(answeredWk, userAnswer) {
+		t.Fatalf("已答复决策不应算作待答且不应重复把正文塞进 work：\n%s", answeredWk)
+	}
+	// 沿发现路径用真实 MCP decision_get 验证能拿到用户原话
+	decRes, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Meta:      mcp.Meta{"kitestring/session": sessGame},
+		Name:      "decision_get",
+		Arguments: map[string]any{"ref": dc.Code},
+	})
+	if err != nil || decRes.IsError || !strings.Contains(decRes.Content[0].(*mcp.TextContent).Text, userAnswer) {
+		t.Fatalf("沿 work 提示路径调 decision_get(%s) 应读到用户答复原文：err=%v res=%+v", dc.Code, err, decRes)
+	}
+
+	// C4. 已关闭 / 撤回且被替代的决策 → 不算待答、不混入已答复指令，明确标注「非当前有效指令」及替代编号
+	dcOld, err := st.CreateDecision(ctx, store.Decision{
+		Kind: store.KindDecision, ProjectID: projGame, RequirementID: normalReq.ID,
+		SessionKey: sessGame, OriginSession: sessGame, Question: "旧方案要不要加特效？",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dcNew, err := st.CreateDecision(ctx, store.Decision{
+		Kind: store.KindDecision, ProjectID: projGame, RequirementID: normalReq.ID,
+		SessionKey: sessGame, OriginSession: sessGame, Question: "新方案是否只改高亮帧？",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WithdrawDecision(ctx, dcOld.Code, store.WithdrawBy{Key: sessGame, ProjectID: projGame}, "改为新方案", dcNew.Code); err != nil {
+		t.Fatal(err)
+	}
+	mixedWk := measureMCPGet(normalReq.Code, mcpserver.ReqViewWork, false).text
+	for _, want := range []string{
+		"1 个待答复决策（" + dcNew.Code,
+		"已答复决策（1 条，不含正文）：" + dc.Code,
+		"已关闭 / 撤回决策（非当前有效指令，共 1 条）：" + dcOld.Code + "（已由 " + dcNew.Code + " 替代）",
+	} {
+		if !strings.Contains(mixedWk, want) {
+			t.Fatalf("混合决策状态 work 缺少 %q：\n%s", want, mixedWk)
+		}
+	}
+
+	// C5. 仅来源决策（from_decision 非空，无挂在本需求下的决策）
+	fromOnlyReq, err := st.CreateRequirement(ctx, store.Requirement{
+		ProjectID: projGame, Title: "按决策拆出的子任务", Status: store.ReqReady, Priority: "P2", FromDecision: dc.Code,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromOnlyWk := measureMCPGet(fromOnlyReq.Code, mcpserver.ReqViewWork, false).text
+	if !strings.Contains(fromOnlyWk, "来源决策 "+dc.Code) || strings.Contains(fromOnlyWk, "已答复决策") || strings.Contains(fromOnlyWk, "待答复决策") {
+		t.Fatalf("仅来源决策卡片不应误报挂在需求下的决策：\n%s", fromOnlyWk)
+	}
+
+	// === D. 复审回归 2：MCP 显式空参数（view="" / view="" + full=true / active=true + status=[]）与 CLI --view= 均报错且零请求 ===
+	fileDLs.Store(0)
+	commitReqs.Store(0)
+	for _, args := range []map[string]any{
+		{"ref": attachReq.Code, "view": ""},
+		{"ref": attachReq.Code, "view": "   "},
+		{"ref": attachReq.Code, "view": "", "full": true},
+		{"ref": attachReq.Code, "view": "bad"},
+	} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "req_get", Arguments: args})
+		if err == nil && !res.IsError {
+			t.Fatalf("MCP req_get(%v) 应报错且不回退读取，got %+v", args, res)
+		}
+	}
+	if res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Meta:      mcp.Meta{"kitestring/session": sessGame},
+		Name:      "req_list",
+		Arguments: map[string]any{"active": true, "status": []string{}},
+	}); err == nil && !res.IsError {
+		t.Fatalf("MCP req_list(active=true, status=[]) 应报错，got %+v", res)
+	}
+	if _, err := runKS("req", "get", attachReq.Code, "--view="); err == nil {
+		t.Fatal("CLI ks req get --view= 应报错")
+	}
+	if fileDLs.Load() != 0 || commitReqs.Load() != 0 {
+		t.Fatalf("显式空参数报错路径不得触发附件下载或 commits 请求：dls=%d commits=%d", fileDLs.Load(), commitReqs.Load())
 	}
 
 	t.Log(report.String())

@@ -74,7 +74,10 @@ type Requirement struct {
 	NoOwnerOverdueAt  *time.Time `json:"no_owner_overdue_at,omitempty" doc:"进行中需求关联会话全部结束超时且无在线主调度，进「待处理」的时间（R-537）"`
 	Evidence         []Evidence `json:"evidence,omitempty"`
 	Reviews          []Evidence `json:"reviews,omitempty"`  // 审查员的审查意见（R-88）：不改状态、不算验收证据
-	Feedback         []Decision `json:"feedback,omitempty"` // 用户的修改意见（时间倒序）
+	// Feedback：用户意见、留言、修订与会话留言等时间线记录（时间倒序；不含独立 KindDecision）
+	Feedback []Decision `json:"feedback,omitempty"` // 用户的修改意见（时间倒序）
+	// Decisions：挂在这条需求下的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文；仅 GetRequirement 填充，ListRequirements 为 nil 省略）
+	Decisions *[]ReqDecisionRef `json:"decisions,omitempty" doc:"关联的独立决策轻量索引（仅编号、状态、替代与作废标记，不含正文）"`
 	// Release：最近一次没撤回的放行（R-166）——PM / Adv 把草稿改为待开始时留下的记录：谁、什么身份、为什么
 	Release *Release `json:"release,omitempty"`
 	// DraftNotice：会话记下的草稿进「待处理」的记录（R-668）：谁记的、为什么记、用户处理过没有；用户在网页新建的和老草稿没有
@@ -95,6 +98,14 @@ type Requirement struct {
 	Review    *ReviewState `json:"review,omitempty"`
 	CreatedAt time.Time    `json:"created_at"`
 	UpdatedAt time.Time    `json:"updated_at"`
+}
+
+// ReqDecisionRef 是挂在需求下的独立决策轻量索引（仅编号、状态、替代关系与作废标记，不含正文）。
+type ReqDecisionRef struct {
+	Code       string `json:"code"`
+	Status     string `json:"status"`
+	ReplacedBy string `json:"replaced_by,omitempty"`
+	Voided     bool   `json:"voided,omitempty"`
 }
 
 // Evidence 是需求的验收证据。
@@ -291,6 +302,11 @@ func (s *Store) GetRequirement(ctx context.Context, ref string) (Requirement, er
 	if r.Feedback, err = s.queryDecs(ctx, decSelect+` WHERE x.requirement_id = ? AND x.kind IN (?, ?, ?, ?, ?, ?, ?) ORDER BY x.seq DESC`, r.ID, KindFeedback, KindNote, KindAssign, KindReviewTask, KindRelease, KindEdit, KindComment); err != nil {
 		return r, err
 	}
+	decRefs, err := s.listReqDecisionRefs(ctx, r.ID)
+	if err != nil {
+		return r, err
+	}
+	r.Decisions = &decRefs
 	r.Review = s.ReviewOf(ctx, r, time.Now())
 	if r.Status == ReqReview {
 		if a, ok := s.AdviceOf(ctx, r.ID); ok {
@@ -298,6 +314,30 @@ func (s *Store) GetRequirement(ctx context.Context, ref string) (Requirement, er
 		}
 	}
 	return r, nil
+}
+
+func (s *Store) listReqDecisionRefs(ctx context.Context, reqID string) ([]ReqDecisionRef, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT seq, status, COALESCE(replaced_by, ''), COALESCE(request_voided, 0) FROM decisions WHERE requirement_id = ? AND (kind = ? OR kind = '') ORDER BY seq DESC`,
+		reqID, KindDecision,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	refs := []ReqDecisionRef{}
+	for rows.Next() {
+		var seq int
+		var ref ReqDecisionRef
+		var voided int
+		if err := rows.Scan(&seq, &ref.Status, &ref.ReplacedBy, &voided); err != nil {
+			return nil, err
+		}
+		ref.Code = decCode(seq)
+		ref.Voided = voided != 0
+		refs = append(refs, ref)
+	}
+	return refs, rows.Err()
 }
 
 func (s *Store) fillReqSessions(ctx context.Context, r *Requirement) error {
