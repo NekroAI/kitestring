@@ -253,7 +253,8 @@ type refIn struct {
 
 type reqGetIn struct {
 	Ref  string `json:"ref" jsonschema:"需求编号（如 R-12）或 ID"`
-	Full bool   `json:"full,omitempty" jsonschema:"true 返回完整 JSON（含全部留言与元数据）并附证据截图；默认要点与最新 3 条留言"`
+	View string `json:"view,omitempty" jsonschema:"精简只读视图：status（一行状态）/ work（开工要点，不下载附件不返图）；不可与 full 同时传"`
+	Full bool   `json:"full,omitempty" jsonschema:"true 返回完整 JSON（含全部留言与元数据）并附证据截图；不可与 view 同时传"`
 }
 
 type reqCreateIn struct {
@@ -466,9 +467,27 @@ func (t *tools) register(s *mcp.Server) {
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "req_get", Description: "读取一条需求：说明、验收标准、关联会话、证据要点、最新 3 条会话留言（req_comment 写的），以及用户的修改意见与决策（描述和意见里的附图以图片形式返回；用户附的文件会下载到本机，列出本机路径，直接读即可）。需要完整历史与元数据（含全部会话留言）时传 full = true。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqGetIn) (*mcp.CallToolResult, any, error) {
+			if in.Full && in.View != "" {
+				return nil, nil, fmt.Errorf("full=true 与 view 不能同时使用：查精简视图只传 view（status / work），查完整 JSON 只传 full=true")
+			}
+			var reqViewMode string
+			if in.View != "" {
+				var err error
+				reqViewMode, err = ParseReqView(in.View)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
 			var raw json.RawMessage
 			if err := t.c.Do(ctx, "GET", "/agent/requirements/"+url.PathEscape(in.Ref), nil, &raw); err != nil {
 				return nil, nil, err
+			}
+			if reqViewMode != "" {
+				out, err := FormatReqView(raw, reqViewMode)
+				if err != nil {
+					return nil, nil, err
+				}
+				return text(out), nil, nil
 			}
 			// 用户附的文件下载到本机，每个附件带上 path（R-221）
 			var doc any

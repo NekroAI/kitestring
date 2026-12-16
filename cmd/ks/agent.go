@@ -113,7 +113,7 @@ func resolveBodyText(fs *flag.FlagSet, bodyFlag string, posArgs []string) (text 
 // reqFlags 是 ks req 各子命令认的选项（--session 除外）。
 var reqFlags = map[string][]string{
 	"list":     {"all", "active", "status", "json"},
-	"get":      {},
+	"get":      {"view"},
 	"create":   {"title", "detail", "acceptance", "status", "from-decision", "priority", "image", "project", "why"},
 	"edit":     {"title", "detail", "acceptance", "priority", "type", "approval", "user-said", "reason", "from-decision"},
 	"status":   {"reason", "reason-kind", "on", "waiting-on"},
@@ -130,7 +130,7 @@ var reqFlags = map[string][]string{
 
 var reqUsage = map[string]string{
 	"list":     "ks req list [--active | --status draft,ready,in_progress,blocked,review,done,shelved] [--all] [--json] [--session tool:id]",
-	"get":      "ks req get <R-编号> [--session tool:id]",
+	"get":      "ks req get <R-编号> [--view status|work] [--session tool:id]",
 	"create":   "ks req create --title <标题> [--why 为什么记] [--detail ...] [--acceptance ...] [--priority P0-P3] [--project <项目>] [--image <图>]",
 	"edit":     "ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason <理由>] [--user-said <用户原话> | --approval D-x]",
 	"status":   "ks req status <R-编号> <状态> [--on|--waiting-on R-x|D-x] [--reason <理由>] [--reason-kind duplicate|changed|dropped|other]",
@@ -430,6 +430,7 @@ func runReq(args []string) error {
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
 	all := fs.Bool("all", false, "list：列出所有项目")
 	active := fs.Bool("active", false, "list：仅列在办需求（ready/in_progress/blocked/review），不可与 --status 同时使用")
+	view := fs.String("view", "", "get：只读精简视图（status 一行状态 / work 开始处理要点，不下载附件；不传返回原完整 JSON）")
 	title := fs.String("title", "", "create / edit：标题")
 	detail := fs.String("detail", "", "create / edit：细节")
 	acceptance := fs.String("acceptance", "", "create / edit：验收标准")
@@ -529,12 +530,35 @@ func runReq(args []string) error {
 		return nil
 	case "get":
 		if fs.NArg() < 1 {
-			return fmt.Errorf("用法：ks req get <R-编号>")
+			return fmt.Errorf("用法：%s", reqUsage["get"])
 		}
-		// 用户附的文件下载到本机，每个附件带上 path（R-221）
+		if fs.NArg() > 1 {
+			return fmt.Errorf("ks req get 只接受一个需求编号，多余参数 %q（切换视图请用 --view status 或 --view work）", strings.Join(fs.Args()[1:], " "))
+		}
+		var reqViewMode string
+		if flagVisited(fs, "view") {
+			var err error
+			reqViewMode, err = mcpserver.ParseReqView(*view)
+			if err != nil {
+				return err
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		c := client.New(2 * time.Minute)
+		if reqViewMode != "" {
+			var raw json.RawMessage
+			if err := c.Do(ctx, "GET", "/agent/requirements/"+url.PathEscape(fs.Arg(0)), nil, &raw); err != nil {
+				return err
+			}
+			out, err := mcpserver.FormatReqView(raw, reqViewMode)
+			if err != nil {
+				return err
+			}
+			fmt.Println(out)
+			return nil
+		}
+		// 用户附的文件下载到本机，每个附件带上 path（R-221）
 		var out any
 		if err := c.Do(ctx, "GET", "/agent/requirements/"+url.PathEscape(fs.Arg(0)), nil, &out); err != nil {
 			return err

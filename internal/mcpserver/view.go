@@ -58,6 +58,45 @@ func filesBlock(b *strings.Builder, indent string, fs []fileView) {
 	}
 }
 
+type protoBrief struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+type payloadBrief struct {
+	Verdict string `json:"verdict"`
+	Blocks  []any  `json:"blocks"`
+}
+
+type feedbackView struct {
+	Code             string         `json:"code"`
+	Kind             string         `json:"kind"`
+	Question         string         `json:"question"`
+	Answer           string         `json:"answer"`
+	Verdict          string         `json:"verdict"`
+	AnswerReason     string         `json:"answer_reason"`
+	Status           string         `json:"status"`
+	AnsweredAt       *time.Time     `json:"answered_at"`
+	AnswerFiles      []fileView     `json:"answer_files"`
+	ContextFiles     []fileView     `json:"context_files"`
+	OptionFiles      [][]fileView   `json:"option_files"`
+	Prototypes       []protoBrief   `json:"prototypes"`
+	OptionPrototypes [][]protoBrief `json:"option_prototypes"`
+	AssignedBy       string         `json:"assigned_by"`
+	Context          string         `json:"context"`
+	CloseReason      string         `json:"close_reason"`
+	FromRole         string         `json:"from_role"`
+	ByTitle          string         `json:"by_title"`
+	FromDecision     string         `json:"from_decision"`
+	Overturns        bool           `json:"overturns"`
+	ProxyBy          string         `json:"proxy_by"`
+	Blocks           []any          `json:"blocks"`
+	Points           []any          `json:"points"`
+	Choices          []int          `json:"choices"`
+	PointNotes       []string       `json:"point_notes"`
+	Guest            *guestView     `json:"guest"`
+}
+
 type reqView struct {
 	Notices          []string   `json:"notices"`
 	Code             string     `json:"code"`
@@ -69,6 +108,7 @@ type reqView struct {
 	Source           string     `json:"source"`
 	Acceptance       string     `json:"acceptance"`
 	DocLink          string     `json:"doc_link"`
+	FromDecision     string     `json:"from_decision"`
 	ProjectName      string     `json:"project_name"`
 	NextActor        string     `json:"next_actor"`
 	PendingDecisions int        `json:"pending_decisions"`
@@ -81,18 +121,22 @@ type reqView struct {
 	BlockedReason    string     `json:"blocked_reason"`
 	Files            []fileView `json:"files"`
 	Evidence         []struct {
-		ID      string     `json:"id"`
-		Kind    string     `json:"kind"`
-		Summary string     `json:"summary"`
-		Link    string     `json:"link"`
-		Files   []fileView `json:"files"`
-		Voided  bool       `json:"voided"`
+		ID         string        `json:"id"`
+		Kind       string        `json:"kind"`
+		Summary    string        `json:"summary"`
+		Link       string        `json:"link"`
+		Files      []fileView    `json:"files"`
+		Prototypes []protoBrief  `json:"prototypes"`
+		Payload    *payloadBrief `json:"payload"`
+		Voided     bool          `json:"voided"`
 	} `json:"evidence"`
 	Reviews []struct {
-		SessionKey string     `json:"session_key"`
-		Summary    string     `json:"summary"`
-		Files      []fileView `json:"files"`
-		Voided     bool       `json:"voided"`
+		ID         string        `json:"id"`
+		SessionKey string        `json:"session_key"`
+		Summary    string        `json:"summary"`
+		Files      []fileView    `json:"files"`
+		Payload    *payloadBrief `json:"payload"`
+		Voided     bool          `json:"voided"`
 	} `json:"reviews"`
 	Advice *struct {
 		Verdict string     `json:"verdict"`
@@ -100,23 +144,7 @@ type reqView struct {
 		ByTitle string     `json:"by_title"`
 		At      *time.Time `json:"at"`
 	} `json:"advice"`
-	Feedback []struct {
-		Code         string     `json:"code"`
-		Kind         string     `json:"kind"`
-		Question     string     `json:"question"`
-		Answer       string     `json:"answer"`
-		AnswerReason string     `json:"answer_reason"`
-		Status       string     `json:"status"`
-		AnsweredAt   *time.Time `json:"answered_at"`
-		AnswerFiles  []fileView `json:"answer_files"`
-		AssignedBy   string     `json:"assigned_by"`
-		Context      string     `json:"context"`
-		CloseReason  string     `json:"close_reason"`
-		FromRole     string     `json:"from_role"`
-		ByTitle      string     `json:"by_title"`
-		Blocks       []any      `json:"blocks"`
-		Guest        *guestView `json:"guest"`
-	} `json:"feedback"`
+	Feedback []feedbackView `json:"feedback"`
 }
 
 // guestView 是放入需求的访客留言的来源（R-281）：用户从分享的待收队列放进来的，不是用户自己写的。

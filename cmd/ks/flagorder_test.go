@@ -278,6 +278,8 @@ func TestR476HelpListsPositionalArgs(t *testing.T) {
 		{"brief --help", runBrief, []string{"--help"}, []string{"<简报>", "--body"}},
 		{"away --help", runMorning, []string{"--help"}, []string{"<总述>", "--body", "advise <R-x>"}},
 		{"away escalate --help", runMorning, []string{"escalate", "--help"}, []string{"<D-x>", "--reason"}},
+		{"req list --help", runReq, []string{"list", "--help"}, []string{"--active", "--status", "--all", "--json"}},
+		{"req get --help", runReq, []string{"get", "--help"}, []string{"<R-编号>", "--view status|work"}},
 		{"req comment --help", runReq, []string{"comment", "--help"}, []string{"<R-编号>", "--body", "<留言>"}},
 		{"req status --help", runReq, []string{"status", "--help"}, []string{"<R-编号>", "<状态>", "--waiting-on"}},
 		{"decision get --help", runDecision, []string{"get", "--help"}, []string{"<D-编号|ID>"}},
