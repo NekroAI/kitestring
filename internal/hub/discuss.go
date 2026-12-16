@@ -464,10 +464,11 @@ type discussPost struct {
 	via   string
 }
 
-// discussPostResult 是发言的结果：消息，以及给发言方的提示（@ 了不在线的参与者、@ 唤醒已暂停）。
+// discussPostResult 是发言的结果：消息、发言后持久化的已读游标，以及给发言方的提示（@ 了不在线的参与者、@ 唤醒已暂停）。
 type discussPostResult struct {
-	msg   store.DiscussMessage
-	notes []string
+	msg     store.DiscussMessage
+	readSeq int
+	notes   []string
 }
 
 // speakModel 是参与者此刻发言所用的模型（R-631）：我方会话取会话当前的模型（中途换了会跟着变），报了模型的访客 AI 取它报的；
@@ -509,7 +510,15 @@ func (h *Hub) postDiscuss(ctx context.Context, c *discussCtx, in discussPost) (d
 	}
 	res.msg = msg
 	seq := msg.Seq
-	_, _ = h.store.UpdateDiscussMember(ctx, c.d.ID, in.from.ID, store.MemberUpdate{ReadSeq: &seq, Seen: true})
+	contig := in.from.Kind != store.MemberOwner
+	if updated, uerr := h.store.UpdateDiscussMember(ctx, c.d.ID, in.from.ID, store.MemberUpdate{ReadSeq: &seq, ReadSeqContig: contig, Seen: true}); uerr == nil {
+		res.readSeq = updated.ReadSeq
+	} else {
+		res.readSeq = in.from.ReadSeq
+		if !contig || in.from.ReadSeq >= msg.Seq-1 {
+			res.readSeq = msg.Seq
+		}
+	}
 	if isAIMember(in.from) || h.discuss.hasGuestWatch(in.from.ID) {
 		h.discuss.notePosted(c.d.ID, in.from.ID, in.from.Kind == store.MemberSession, h.publishDiscussPresence)
 	}
@@ -658,9 +667,10 @@ type discussRead struct {
 	aiClient bool // 经外部 AI 纯文本接口调用（兼容未填模型的老访客 AI）
 }
 
-// discussReadResult：读到的消息；Idle 为真表示只等与自己有关的消息时已空闲超时（这么久没人 @ 它），等待方应停止等待。
+// discussReadResult：读到的消息；HasMore 表示本次返回之后还有未读消息；Idle 为真表示只等与自己有关的消息时已空闲超时（这么久没人 @ 它），等待方应停止等待。
 type discussReadResult struct {
 	msgs            []store.DiscussMessage
+	hasMore         bool
 	idle            bool
 	presenceChanged bool
 }
@@ -730,23 +740,39 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 			}
 			return res, err
 		}
-		msgs, err := h.store.DiscussMessagesAfter(ctx, id, in.after, in.limit)
+		raw, err := h.store.DiscussMessagesAfter(ctx, id, in.after, in.limit+1)
 		if err != nil {
 			if waiting {
 				res.presenceChanged = h.discuss.waitEnd(id, in.me.ID, waitOutcomeCanceled, false, h.publishDiscussPresence)
 			}
 			return res, err
 		}
+		hasMore := len(raw) > in.limit
+		msgs := raw
+		if hasMore {
+			msgs = raw[:in.limit]
+		}
 		ended := d.Status != store.DiscussActive
 		if !in.forMe {
 			if len(msgs) > 0 || in.wait <= 0 || ended {
-				res.msgs = msgs
+				res.msgs, res.hasMore = msgs, hasMore
 				finish(ended)
 				return res, nil
 			}
 		} else {
-			if ended || in.wait <= 0 || discussConcerns(msgs, in.me.ID) {
-				res.msgs = msgs
+			concern := discussConcerns(msgs, in.me.ID)
+			if !concern && hasMore && len(msgs) > 0 {
+				var cerr error
+				concern, cerr = h.store.DiscussHasConcernAfter(ctx, id, in.me.ID, msgs[len(msgs)-1].Seq)
+				if cerr != nil {
+					if waiting {
+						res.presenceChanged = h.discuss.waitEnd(id, in.me.ID, waitOutcomeCanceled, false, h.publishDiscussPresence)
+					}
+					return res, cerr
+				}
+			}
+			if ended || in.wait <= 0 || concern {
+				res.msgs, res.hasMore = msgs, hasMore
 				finish(ended)
 				return res, nil
 			}
@@ -760,7 +786,7 @@ func (h *Hub) readDiscuss(ctx context.Context, id string, in discussRead) (discu
 				last = b // 隔了很久被叫回来（补读或重新开始等待）：空闲从接回时算起，不会一等就空闲（R-587）
 			}
 			if err == nil && d.IdleMinutes > 0 && time.Since(last) >= time.Duration(d.IdleMinutes)*time.Minute {
-				res.msgs, res.idle = msgs, true
+				res.msgs, res.hasMore, res.idle = msgs, hasMore, true
 				finish(ended)
 				return res, nil
 			}

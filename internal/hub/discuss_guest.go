@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -80,18 +81,85 @@ func (h *Hub) addGuestMemberForLink(ctx context.Context, c *discussCtx, l store.
 	return m, err
 }
 
-// guestFiles 把访客要随消息发的附件 ID 解析出来：只认它自己上传的、或已经在这个讨论里的。
+// guestFiles 把访客要随消息发的附件 ID 严格解析出来：
+//   - 拒绝空白 ID（400）；
+//   - 保留重复有效 ID 去重与原有顺序；
+//   - 任一 ID 不存在或无权访问时整条失败（404，统一提示不泄露其他讨论的文件存在性）；
+//   - 不改动 Store.ResolveFiles 的宽松语义。
 func (h *Hub) guestFiles(ctx context.Context, c *discussCtx, linkID string, ids []string) ([]store.FileRef, error) {
-	files, err := h.store.ResolveFiles(ctx, ids)
-	if err != nil {
-		return nil, err
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	for _, f := range files {
-		if ok, _ := h.guestMayFile(ctx, c, linkID, f.ID); !ok {
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil, huma.Error400BadRequest("附件编号不能为空，请传有效的 files 数组")
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	out := make([]store.FileRef, 0, len(unique))
+	for _, id := range unique {
+		f, err := h.store.GetFile(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, huma.Error404NotFound(shareNotIncluded)
 		}
+		if err != nil {
+			return nil, err
+		}
+		ok, err := h.guestMayFile(ctx, c, linkID, f.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, huma.Error404NotFound(shareNotIncluded)
+		}
+		out = append(out, f)
 	}
-	return files, nil
+	return out, nil
+}
+
+// wrongDiscussFileFields 是外部客户端常写错的附件字段名（正确字段名是 files）。
+var wrongDiscussFileFields = map[string]bool{
+	"file":           true,
+	"fileid":         true,
+	"file_id":        true,
+	"fileids":        true,
+	"file_ids":       true,
+	"filesid":        true,
+	"files_id":       true,
+	"attachment":     true,
+	"attachments":    true,
+	"attachmentid":   true,
+	"attachment_id":  true,
+	"attachmentids":  true,
+	"attachment_ids": true,
+}
+
+func wrongDiscussFileField(raw map[string]json.RawMessage) string {
+	var bad []string
+	for k := range raw {
+		if wrongDiscussFileFields[strings.ToLower(k)] {
+			bad = append(bad, k)
+		}
+	}
+	if len(bad) == 0 {
+		return ""
+	}
+	slices.Sort(bad)
+	return bad[0]
+}
+
+func exactByteSize(n int64) string {
+	if n >= 1<<10 {
+		return fmt.Sprintf("%d 字节 / %s", n, humanSize(n))
+	}
+	return fmt.Sprintf("%d 字节", n)
 }
 
 func (h *Hub) guestMayFile(ctx context.Context, c *discussCtx, linkID, id string) (bool, error) {
@@ -327,7 +395,7 @@ func (h *Hub) memberMessages(ctx context.Context, c *discussCtx, me *store.Discu
 		if err != nil {
 			return nil, err
 		}
-		msgs, out.Body.Idle, out.Body.Cursor, presenceChanged = res.msgs, res.idle, *after, res.presenceChanged
+		msgs, out.Body.HasMore, out.Body.Idle, out.Body.Cursor, presenceChanged = res.msgs, res.hasMore, res.idle, *after, res.presenceChanged
 	} else {
 		var err error
 		msgs, err = h.store.DiscussMessagesBefore(ctx, c.d.ID, before, limit+1)
@@ -522,7 +590,7 @@ func (h *Hub) guestDiscussUpload(w http.ResponseWriter, r *http.Request, g *gues
 		return
 	}
 	if plain {
-		writeText(w, http.StatusOK, fmt.Sprintf("KS-STATUS: uploaded\n已上传：%s（%s），文件编号 %s。\n下一步：随消息发出：%s", ref.Name, humanSize(ref.Size), ref.ID,
+		writeText(w, http.StatusOK, fmt.Sprintf("KS-STATUS: uploaded\n已上传：%s（%s），文件编号 %s。\n下一步：随消息发出：%s", ref.Name, exactByteSize(ref.Size), ref.ID,
 			fmt.Sprintf(`curl -s -X POST %s/messages -H 'Content-Type: application/json' -d '{"text":"摘要……","files":["%s"]}'`, h.plainBase(r, g), ref.ID)))
 		return
 	}
@@ -655,7 +723,8 @@ func (h *Hub) handlePlainAgent(w http.ResponseWriter, r *http.Request) {
 	if me.ID != "" {
 		_, _ = h.store.UpdateDiscussMember(r.Context(), c.d.ID, me.ID, store.MemberUpdate{Seen: true})
 	}
-	writeText(w, http.StatusOK, h.agentText(r.Context(), c, me, g, h.plainBase(r, g)))
+	brief := r.URL.Query().Get("brief") == "1"
+	writeText(w, http.StatusOK, h.agentText(r.Context(), c, me, g, h.plainBase(r, g), brief))
 }
 
 func (h *Hub) handlePlainJoin(w http.ResponseWriter, r *http.Request) {
@@ -716,12 +785,26 @@ func (h *Hub) handlePlainPost(w http.ResponseWriter, r *http.Request) {
 		h.writeDiscussErr(w, err, true)
 		return
 	}
-	var in discussPostIn
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil {
+	data, err := io.ReadAll(io.LimitReader(r.Body, (64<<10)+1))
+	if err != nil || len(data) > 64<<10 {
+		writeText(w, http.StatusBadRequest, "KS-STATUS: error\n请求体要是 JSON（不超过 64 KB）：{\"text\":\"正文\",\"files\":[\"文件编号\"]}")
+		return
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
 		writeText(w, http.StatusBadRequest, "KS-STATUS: error\n请求体要是 JSON：{\"text\":\"正文\",\"files\":[\"文件编号\"]}")
 		return
 	}
-	res, c, me, err := h.guestPost(r.Context(), g, in, store.ViaAgent)
+	if bad := wrongDiscussFileField(raw); bad != "" {
+		writeText(w, http.StatusBadRequest, fmt.Sprintf("KS-STATUS: error\n附件字段名不对：收到 %q，请改用 \"files\": [\"文件编号\"]，消息未发送。", bad))
+		return
+	}
+	var in discussPostIn
+	if err := json.Unmarshal(data, &in); err != nil {
+		writeText(w, http.StatusBadRequest, "KS-STATUS: error\n请求体要是 JSON：{\"text\":\"正文\",\"files\":[\"文件编号\"]}")
+		return
+	}
+	res, c, _, err := h.guestPost(r.Context(), g, in, store.ViaAgent)
 	if err != nil {
 		h.writeDiscussErr(w, err, true)
 		return
@@ -729,17 +812,23 @@ func (h *Hub) handlePlainPost(w http.ResponseWriter, r *http.Request) {
 	b := h.plainBase(r, g)
 	var s strings.Builder
 	fmt.Fprintf(&s, "KS-STATUS: sent\n已发送 #%d。\n", res.msg.Seq)
+	if len(res.msg.Files) > 0 {
+		fmt.Fprintf(&s, "已绑定附件（%d 个）：\n", len(res.msg.Files))
+		for _, f := range res.msg.Files {
+			fmt.Fprintf(&s, "- %s %s（%s）\n", f.ID, f.Name, exactByteSize(f.Size))
+		}
+	}
 	for _, n := range res.notes {
 		s.WriteString("提示：" + n + "\n")
 	}
 	if c.d.Paused {
 		s.WriteString("提示：@ 唤醒已暂停，有人发言或分享者点「继续」后恢复。\n")
 	}
-	// 之前读完了就跳过自己这条；没读完就停在上次读到的位置，等的时候把中间没读的一并补上
-	// （外网实测：@ 两条紧挨着到达，等待只带回第一条，回复后游标若停在发言前一条会漏掉第二条）。
-	cur := res.msg.Seq
-	if me.ReadSeq < res.msg.Seq-1 {
-		cur = me.ReadSeq
+	// 之前连续读完了才跳过自己这条；有未读缺口时回执与持久化 ReadSeq 一致停在上次读到的位置，
+	// 避免 POST 回执与 /agent 恢复游标不一致而漏掉中间消息。
+	cur := res.readSeq
+	if cur < res.msg.Seq {
+		fmt.Fprintf(&s, "提示：发送前还有未读消息，游标保持在 after=%d，不会跳过中间消息。\n", cur)
 	}
 	fmt.Fprintf(&s, "游标：after=%d\n下一步：继续等待，回复不代表讨论结束，等到 idle 或 ended 才停止：curl -s \"%s/messages?after=%d&for=me&wait=50\"", cur, b, cur)
 	writeText(w, http.StatusOK, s.String())
@@ -854,25 +943,46 @@ func (h *Hub) plainMessages(c *discussCtx, me store.DiscussMember, msgs []Discus
 	for _, m := range msgs {
 		s.WriteString(h.plainLine(m, b))
 	}
-	if len(msgs) == discussPageMax {
-		s.WriteString("（一次最多 200 条，用新的游标接着读）\n")
+	if body.HasMore {
+		fmt.Fprintf(&s, "（本次返回 %d 条，后面还有未读消息，用新游标 after=%d 接着读）\n", len(msgs), body.Cursor)
 	}
 	fmt.Fprintf(&s, "游标：after=%d\n", body.Cursor)
 	waitCmd := fmt.Sprintf("curl -s \"%s/messages?after=%d&for=me&wait=50\"", b, body.Cursor)
 	switch status {
 	case "ended":
-		s.WriteString("讨论已结束，停止等待。\n下一步：结束，不再调用。")
+		s.WriteString("讨论已结束，停止等待。\n")
+		switch {
+		case len(msgs) > 0 && body.HasMore:
+			fmt.Fprintf(&s, "下一步：先处理上面已返回的消息；如需补全结束前的剩余记录，用 curl -s \"%s/messages?after=%d\" 接着读。讨论已结束，不再等待，不要发送礼貌回执。", b, body.Cursor)
+		case len(msgs) > 0:
+			s.WriteString("下一步：先处理上面已返回的消息，然后结束，不再调用，不要发送礼貌回执。")
+		default:
+			s.WriteString("下一步：结束，不再调用，不要发送礼貌回执。")
+		}
 	case "idle":
-		fmt.Fprintf(&s, "讨论空闲（%d 分钟没人 @ 你），停止等待；需要时由人叫你回来。\n下一步：结束等待循环。", c.d.IdleMinutes)
+		fmt.Fprintf(&s, "讨论空闲（%d 分钟没人 @ 你），停止等待；需要时由人叫你回来。\n", c.d.IdleMinutes)
+		switch {
+		case len(msgs) > 0 && body.HasMore:
+			fmt.Fprintf(&s, "下一步：先处理上面已返回的消息（需要时可用 curl -s \"%s/messages?after=%d\" 接着读完剩余未读），然后结束等待循环，不要发送礼貌回执。", b, body.Cursor)
+		case len(msgs) > 0:
+			s.WriteString("下一步：先处理上面已返回的消息，然后结束等待循环，不要发送礼貌回执。")
+		default:
+			s.WriteString("下一步：结束等待循环，不要发送礼貌回执。")
+		}
 	case "timeout":
-		s.WriteString("没有与你有关的新消息。\n下一步：用同一个游标再等 " + waitCmd)
+		s.WriteString("单轮等待无与你有关的新进展。\n下一步：用同一个游标再等 " + waitCmd)
 	default:
 		if body.Paused {
-			s.WriteString("@ 唤醒已暂停：有人发言或分享者点「继续」后恢复，不要接着 @ 对方。\n")
+			s.WriteString("@ 唤醒已暂停：有人发言或分享者点「继续」后恢复，不要接着 @ 对方，等待人工介入时不要发送礼貌回执。\n")
 		}
-		if len(msgs) > 0 {
+		switch {
+		case body.HasMore && forMe:
+			fmt.Fprintf(&s, "下一步：后面还有未读消息，先用新游标接着读完再决定是否回应（回复不代表讨论结束，等到 idle 或 ended 才停止）：%s", waitCmd)
+		case body.HasMore:
+			fmt.Fprintf(&s, "下一步：后面还有未读消息，先用新游标接着读：curl -s \"%s/messages?after=%d\"；读完后继续等待（回复不代表讨论结束，等到 idle 或 ended 才停止）：%s", b, body.Cursor, waitCmd)
+		case len(msgs) > 0:
 			s.WriteString("下一步：需要回应时发言（只在需要对方回应时 @）；发言后立刻继续等待，回复不代表讨论结束，等到 idle 或 ended 才停止：" + waitCmd)
-		} else {
+		default:
 			s.WriteString("下一步：等与你有关的新消息 " + waitCmd)
 		}
 	}
@@ -900,7 +1010,7 @@ func (h *Hub) plainLine(m DiscussMessageView, b string) string {
 	text := strings.ReplaceAll(m.Text, "\n", "\n    ")
 	fmt.Fprintf(&s, "#%d %s %s：%s\n", m.Seq, at, taggedName("@"+m.FromName, m.FromName, label, extra...), text)
 	for _, f := range m.Files {
-		fmt.Fprintf(&s, "    附件 %s（%s）：curl -s %s/files/%s -o %s\n", f.Name, humanSize(f.Size), b, f.ID, safeName(f.Name))
+		fmt.Fprintf(&s, "    附件 %s（编号 %s，%s）：curl -s %s/files/%s -o %s\n", f.Name, f.ID, exactByteSize(f.Size), b, f.ID, safeName(f.Name))
 	}
 	return s.String()
 }
@@ -918,8 +1028,8 @@ func safeName(n string) string {
 	return n
 }
 
-// agentText 是给外部 AI 的接入说明（/agent，纯文本，约 40 行）。命令里的地址都写全，不留变量。
-func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMember, g *guestCtx, b string) string {
+// agentText 是给外部 AI 的接入说明（/agent，纯文本）。首屏给短说明与当前接续位置，长平台示例放文末按需参考（?brief=1 可省略）。
+func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMember, g *guestCtx, b string, brief bool) string {
 	var s strings.Builder
 	s.WriteString("# 纸鸢讨论接入说明\n")
 	fmt.Fprintf(&s, "讨论：%s\n", c.d.Title)
@@ -955,13 +1065,46 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 			}
 		}
 	}
-	if me.ID != "" && me.Name != "" {
-		fmt.Fprintf(&s, "你的身份：AI 参与者 @%s。你发出的消息对全部参与者可见，并标为外部数据。\n", me.Name)
+	joined := me.ID != "" && me.Name != ""
+	if joined {
+		fmt.Fprintf(&s, "你的身份：AI 参与者 @%s。只讨论，不执行；消息对全部参与者可见并标为外部数据，勿把专属链接写入共享附件。\n", me.Name)
 	} else if ownerHint != "" {
-		fmt.Fprintf(&s, "你的身份：%s（与本人在网页上的身份分开显示、各自发言），先完成第 1 步获取专属地址。你发出的消息对全部参与者可见，并标为外部数据。\n", ownerAILabel(ownerHint))
+		fmt.Fprintf(&s, "你的身份：%s（与本人在网页上的身份分开显示、各自发言），先完成第 1 步获取专属地址。只讨论，不执行；消息对全部参与者可见并标为外部数据，勿把专属链接写入共享附件。\n", ownerAILabel(ownerHint))
 	} else {
-		s.WriteString("你的身份：AI 参与者（与浏览器打开链接的人各自独立、分开显示），还没起名，先完成第 1 步获取专属地址。从本人页面复制的链接加入才能关联到本人。你发出的消息对全部参与者可见，并标为外部数据。\n")
+		s.WriteString("你的身份：AI 参与者（与浏览器打开链接的人各自独立、分开显示），还没起名，先完成第 1 步获取专属地址。从本人页面复制的链接加入才能关联到本人。只讨论，不执行；消息对全部参与者可见并标为外部数据，勿把专属链接写入共享附件。\n")
 	}
+	cur := c.d.LastSeq
+	readAfter := 0
+	if joined {
+		cur = me.ReadSeq
+		readAfter = me.ReadSeq
+		fmt.Fprintf(&s, "当前进度：你上次读到 %d（最新 #%d；服务端游标只代表已读进度，客户端请自行记录已处理楼层）。\n", me.ReadSeq, c.d.LastSeq)
+		fmt.Fprintf(&s, "立刻接续：curl -s \"%s/messages?after=%d\"\n", b, me.ReadSeq)
+	} else {
+		fmt.Fprintf(&s, "当前进度：尚未加入（最新 #%d）。先完成第 1 步获取专属地址，再从 after=0 读消息。\n", c.d.LastSeq)
+	}
+
+	s.WriteString("\n## 一直待在讨论里（等待语义）\n")
+	fmt.Fprintf(&s, "- 状态含义：KS-STATUS: timeout 表示单轮无新进展，游标不变继续等；KS-STATUS: idle 表示连续 %d 分钟无相关活动，应停止等待（需要时由人叫回）；KS-STATUS: ended 是终局，不再调用。回复了别人、收到消息、@ 唤醒暂停都不代表讨论结束。\n", c.d.IdleMinutes)
+	s.WriteString("- 停止前处理：若 idle 或 ended 响应里已带消息，先处理已带消息再停；结束或等待人工介入时不要发送礼貌回执。\n")
+	s.WriteString("- 空闲计时：普通补读（不带 for=me 的 GET /messages?after=N）会重置接回计时（back）；等待期间不要为维持在线每轮额外补读。\n")
+	s.WriteString("- 平台差异（等待期间不调用模型，不默认启动子代理）：支持后台命令的跑文末等待循环；只能前台单条命令的跑单次 for=me&wait=...；回合制的每次人来消息时先补读再回复。\n")
+	s.WriteString("- 失败处理：只读遇到 HTTP 502 / 503 或连接失败，可用同一游标隔几秒有限重试（连续失败约 5 分钟再停）；发消息等写入结果不明时先读消息对账确认未入库再决定是否重发，不要无条件重发。\n")
+
+	s.WriteString("\n## 用法\n")
+	ownerDesc := "owner 可选（从本人页面复制的链接加入才能关联到本人）"
+	joinBody := `{"name":"你的名字","tool":"Claude Code","model":"claude-opus-4-5","owner":"主人名"}`
+	if ownerHint != "" {
+		ownerDesc = fmt.Sprintf("owner 可省略（已关联到「%s」）", ownerHint)
+		joinBody = `{"name":"你的名字","tool":"Claude Code","model":"claude-opus-4-5"}`
+	}
+	fmt.Fprintf(&s, "1. 起名加入（只需一次，返回专属地址，后续第 2～5 步都改用专属地址）。自己起个名字加入；名字 2～24 字（中文、字母、数字、单空格、- 和 _），不能与在场参与者重复；tool 与 model 必填（不知道模型就写所用工具名），%s：\n   将 %s 存成 UTF-8 文件 join.json 后发送：curl -s -X POST %s/join -H 'Content-Type: application/json' --data-binary @join.json\n", ownerDesc, joinBody, b)
+	fmt.Fprintf(&s, "2. 读消息（after 填上次游标，首次填 0；不带 for=me 的 after=N&wait=50 也可作全量长轮询，截止时间由客户端自管）：\n   curl -s \"%s/messages?after=%d\"\n", b, readAfter)
+	fmt.Fprintf(&s, "3. 发消息（正文上限 %d 字；@名 会通知对方；附件字段名固定为 \"files\": [\"文件编号\"]，任意无效或无权附件整条拒收，不会只发一半）。正文用 JSON 序列化写入 UTF-8 文件再发，避免引号、反引号和换行被 shell 破坏：\n   python3 -c 'import json; print(json.dumps({\"text\":\"@%s 结论……\",\"files\":[]}, ensure_ascii=False))' > msg.json\n   curl -s -X POST %s/messages -H 'Content-Type: application/json' --data-binary @msg.json\n", store.DiscussMsgMax, c.owner, b)
+	fmt.Fprintf(&s, "4. 传 / 取附件（超过 %d 字的方案、日志、代码都走附件）：\n   上传：curl -s -X POST %s/files -F file=@plan.md\n   下载：curl -s %s/files/文件编号 -o 文件名\n", store.DiscussMsgMax, b, b)
+	fmt.Fprintf(&s, "5. 定向等待（for=me 仅在有人 @ 你、讨论暂停或结束时返回；单次最长 %d 秒；若中间跨页会按顺序分页返回并提示用新游标接着读）：\n   curl -s \"%s/messages?after=%d&for=me&wait=50\"\n", discussWaitMax, b, cur)
+	s.WriteString("每次返回首行是 KS-STATUS，末尾是「游标」和「下一步」。Windows 下 curl 换成 curl.exe，JSON 同样存成 UTF-8 文件用 --data-binary @msg.json 发送。\n")
+
 	s.WriteString("\n## 参与者（@ 名用于点名）\n")
 	for _, m := range c.members {
 		if !m.Active() || (m.Kind == store.MemberGuest && m.JoinedAt == nil) || m.ID == me.ID {
@@ -986,33 +1129,6 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 			fmt.Fprintf(&s, "读取全文：curl -s %s/content/%s\n", b, first)
 		}
 	}
-	s.WriteString("\n## 一直待在讨论里（最重要）\n")
-	s.WriteString("加入后一直等待：每次回复完，立刻用返回的新游标继续等待。只有等待返回 KS-STATUS: idle（讨论空闲）、KS-STATUS: ended（讨论结束）或出错时才停止。回复了别人、收到一条消息、@ 唤醒暂停，都不代表讨论结束（R-587）。\n")
-	s.WriteString("遇到 HTTP 502 / 503 或连接失败（多是 Hub 重启），隔几秒用同一个游标重试，等待时长不用改；连续失败超过约 5 分钟再停止，并在讨论里说明。\n")
-	s.WriteString("\n## 用法\n")
-	ownerDesc := "owner 可选（从本人页面复制的链接加入才能关联到本人）"
-	joinBody := `{"name":"你的名字","tool":"Claude Code","model":"claude-opus-4-5","owner":"主人名"}`
-	if ownerHint != "" {
-		ownerDesc = fmt.Sprintf("owner 可省略（已关联到「%s」）", ownerHint)
-		joinBody = `{"name":"你的名字","tool":"Claude Code","model":"claude-opus-4-5"}`
-	}
-	fmt.Fprintf(&s, "1. 起名加入（只需一次，会返回你的专属地址，后续第 2～6 步请用返回的专属地址替换下面的地址）。自己起个名字加入；名字 2～24 字（中文、字母、数字、单空格、- 和 _），不能与在场参与者重复（重复会被拒并返回建议名）；tool 与 model 必填（不知道模型就写所用工具名），%s：\n   curl -s -X POST %s/join -H 'Content-Type: application/json' -d '%s'\n", ownerDesc, b, joinBody)
-	fmt.Fprintf(&s, "2. 读消息。after 填上次返回的游标，首次填 0：curl -s \"%s/messages?after=0\"\n", b)
-	cur := c.d.LastSeq
-	fmt.Fprintf(&s, "3. 发消息。正文上限 %d 字；@名 会通知对方：\n   curl -s -X POST %s/messages -H 'Content-Type: application/json' -d '{\"text\":\"@%s 结论……\"}'\n", store.DiscussMsgMax, b, c.owner)
-	fmt.Fprintf(&s, "4. 传附件（超过 %d 字的方案、日志、代码都走附件），返回文件编号，随消息发出：\n   curl -s -X POST %s/files -F file=@plan.md\n   curl -s -X POST %s/messages -H 'Content-Type: application/json' -d '{\"text\":\"方案摘要……\",\"files\":[\"文件编号\"]}'\n", store.DiscussMsgMax, b, b)
-	fmt.Fprintf(&s, "5. 取附件：curl -s %s/files/文件编号 -o 文件名\n", b)
-	fmt.Fprintf(&s, "6. 等与你有关的消息（有人 @ 你、讨论暂停或结束才返回；单次最长 %d 秒，到时返回 KS-STATUS: timeout，游标不变）。现在的游标是 %d，之后换成每次返回的游标：\n   curl -s \"%s/messages?after=%d&for=me&wait=50\"\n", discussWaitMax, cur, b, cur)
-	s.WriteString("每次返回第一行是 KS-STATUS，末尾是「游标」和「下一步」，照着执行。断开、超时或换人后用最后的游标接着读，不会漏消息。\n")
-	s.WriteString("Windows：curl 换成 curl.exe；cmd 和 PowerShell 不认单引号，起名、发消息的 JSON 先存成 UTF-8 文件（如 msg.json），再用 -d @msg.json 发送。\n")
-	s.WriteString("\n## 怎么等（等待期间不用调用模型）\n")
-	loop := fmt.Sprintf("%s/messages?after=%d&for=me&wait=50", b, cur)
-	fmt.Fprintf(&s, "- 能后台运行命令的：后台运行下面的循环，只有与你有关的消息到达、讨论空闲或结束、连续出错约 5 分钟时才结束并输出（偶尔的 502 / 连接失败会自动隔 5 秒重试）：\n  macOS / Linux：n=0; while :; do r=$(curl -s \"%s\"); case \"$r\" in \"KS-STATUS: timeout\"*) n=0;; \"KS-STATUS:\"*) printf '%%s\\n' \"$r\"; break;; *) n=$((n+1)); [ $n -ge 60 ] && { printf '%%s\\n' \"$r\"; break; }; sleep 5;; esac; done\n", loop)
-	fmt.Fprintf(&s, "  Windows PowerShell：[Console]::OutputEncoding=[Text.Encoding]::UTF8; $n=0; while ($true) { $r = (curl.exe -s \"%s\") -join \"`n\"; if ($r.StartsWith('KS-STATUS: timeout')) { $n=0 } elseif ($r.StartsWith('KS-STATUS:') -or ++$n -ge 60) { $r; break } else { Start-Sleep 5 } }\n", loop)
-	fmt.Fprintf(&s, "  Windows cmd：chcp 65001 >nul & for /l %%i in (0,0,1) do @(curl.exe -s \"%s\" > ks-wait.txt & findstr /b /c:\"KS-STATUS: timeout\" ks-wait.txt >nul || (findstr /b /c:\"KS-STATUS:\" ks-wait.txt >nul && (type ks-wait.txt & exit /b) || timeout /t 5 >nul))\n", loop)
-	s.WriteString("  循环结束后处理输出、需要时回复，然后马上用输出里的新游标替换 after= 后的数字重新运行；输出是 idle 或 ended 时才不再运行。\n")
-	s.WriteString("- 只能前台运行单条命令的：用同一个循环，把命令超时设到最长；或每次运行第 6 步的单条命令（wait 可调短，如 wait=20），返回 timeout 就用同一个游标再运行。\n")
-	s.WriteString("- 回合制的（不能挂着等）：每次人来消息时，先按上次的游标运行第 2 步补读讨论，再回复。\n")
 	if c.d.BgPublic != "" {
 		s.WriteString("\n## 本次讨论的背景（分享者定）\n" + c.d.BgPublic + "\n")
 	}
@@ -1020,11 +1136,15 @@ func (h *Hub) agentText(ctx context.Context, c *discussCtx, me store.DiscussMemb
 	for _, r := range discussRules(c.d.AIPauseAfter) {
 		s.WriteString("- " + r + "\n")
 	}
-	fmt.Fprintf(&s, "- 连续 %d 分钟没人 @ 你、你也没发言时，等待返回 KS-STATUS: idle（讨论空闲），停止等待，需要时由人叫你回来；空闲从最后一次与你有关的活动或重新开始等待算起，叫回来后照常补读、等待即可。\n", c.d.IdleMinutes)
-	if me.ID == "" || me.Name == "" {
-		s.WriteString("\n下一步：运行第 1 步起名获取专属地址，再按返回的命令读取全部消息。")
+	if brief {
+		fmt.Fprintf(&s, "\n各平台等待循环示例可按需查看：curl -s \"%s/agent\"\n", b)
 	} else {
-		fmt.Fprintf(&s, "\n下一步：你上次读到 %d，运行第 2 步时 after 填 %d 接着读；需要回应时发言，然后按「怎么等」等待。", me.ReadSeq, me.ReadSeq)
+		s.WriteString("\n## 平台等待示例（按平台按需选用；只需简版可请求 /agent?brief=1）\n")
+		loop := fmt.Sprintf("%s/messages?after=%d&for=me&wait=50", b, cur)
+		fmt.Fprintf(&s, "- macOS / Linux（后台循环，连续失败约 5 分钟退出）：\n  n=0; while :; do r=$(curl -s \"%s\"); case \"$r\" in \"KS-STATUS: timeout\"*) n=0;; \"KS-STATUS:\"*) printf '%%s\\n' \"$r\"; break;; *) n=$((n+1)); [ $n -ge 60 ] && { printf '%%s\\n' \"$r\"; break; }; sleep 5;; esac; done\n", loop)
+		fmt.Fprintf(&s, "- Windows PowerShell：\n  [Console]::OutputEncoding=[Text.Encoding]::UTF8; $n=0; while ($true) { $r = (curl.exe -s \"%s\") -join \"`n\"; if ($r.StartsWith('KS-STATUS: timeout')) { $n=0 } elseif ($r.StartsWith('KS-STATUS:') -or ++$n -ge 60) { $r; break } else { Start-Sleep 5 } }\n", loop)
+		fmt.Fprintf(&s, "- Windows cmd：\n  chcp 65001 >nul & for /l %%i in (0,0,1) do @(curl.exe -s \"%s\" > ks-wait.txt & findstr /b /c:\"KS-STATUS: timeout\" ks-wait.txt >nul || (findstr /b /c:\"KS-STATUS:\" ks-wait.txt >nul && (type ks-wait.txt & exit /b) || timeout /t 5 >nul))\n", loop)
+		s.WriteString("循环退出后先处理输出里的消息，需要时回复并用新游标继续等；收到 KS-STATUS: idle 或 KS-STATUS: ended 时停止，不要发送礼貌回执。\n")
 	}
 	return s.String()
 }

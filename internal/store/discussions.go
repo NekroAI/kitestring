@@ -518,10 +518,11 @@ type MemberUpdate struct {
 	Model        *string
 	Tool         *string
 	OwnerName    *string
-	Joined       bool  // 记下加入时间（访客起名）
-	Removed      *bool // 移出 / 撤回，false 恢复
-	ReadSeq      *int  // 只往前走
-	Seen         bool
+	Joined        bool  // 记下加入时间（访客起名）
+	Removed       *bool // 移出 / 撤回，false 恢复
+	ReadSeq       *int  // 只往前走
+	ReadSeqContig bool  // 为真时仅在当前 read_seq >= *ReadSeq-1（前序已连续读完）时推进
+	Seen          bool
 }
 
 // UpdateDiscussMember 修改参与者。
@@ -560,8 +561,14 @@ func (s *Store) UpdateDiscussMember(ctx context.Context, discussionID, id string
 			}
 		}
 		if u.ReadSeq != nil {
-			if _, err := t.ExecContext(ctx, `UPDATE discussion_members SET read_seq = MAX(read_seq, ?) WHERE discussion_id = ? AND id = ?`, *u.ReadSeq, discussionID, id); err != nil {
-				return err
+			if u.ReadSeqContig {
+				if _, err := t.ExecContext(ctx, `UPDATE discussion_members SET read_seq = MAX(read_seq, ?) WHERE discussion_id = ? AND id = ? AND read_seq >= ?`, *u.ReadSeq, discussionID, id, *u.ReadSeq-1); err != nil {
+					return err
+				}
+			} else {
+				if _, err := t.ExecContext(ctx, `UPDATE discussion_members SET read_seq = MAX(read_seq, ?) WHERE discussion_id = ? AND id = ?`, *u.ReadSeq, discussionID, id); err != nil {
+					return err
+				}
 			}
 		}
 		if u.Seen {
@@ -631,6 +638,22 @@ func (s *Store) AddDiscussMessage(ctx context.Context, m DiscussMessage) (Discus
 // DiscussMessagesAfter 读 after 之后的消息（序号升序），最多 limit 条。
 func (s *Store) DiscussMessagesAfter(ctx context.Context, discussionID string, after, limit int) ([]DiscussMessage, error) {
 	return s.discussMsgs(ctx, ` WHERE discussion_id = ? AND seq > ? ORDER BY seq LIMIT ?`, discussionID, after, limit)
+}
+
+// DiscussHasConcernAfter 判断 after 之后是否存在与 memberID 有关的消息（别人 @ 了它，或系统暂停 / 结束记录）。
+// 用 EXISTS 在 (discussion_id, seq) 主键上有界查找，命中即止，不把后续消息载入内存。
+func (s *Store) DiscussHasConcernAfter(ctx context.Context, discussionID, memberID string, after int) (bool, error) {
+	needle, _ := json.Marshal(memberID)
+	var hit int
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM discussion_messages
+		WHERE discussion_id = ? AND seq > ?
+		  AND (
+			(member_id != ? AND instr(mentions_json, ?) > 0)
+			OR (kind = ? AND sys IN (?, ?))
+		  )
+	)`, discussionID, after, memberID, string(needle), MsgSystem, SysPause, SysEnded).Scan(&hit)
+	return hit != 0, err
 }
 
 // DiscussMessagesBefore 读 before 之前的最近 limit 条（序号升序）；before 为 0 表示最新的。

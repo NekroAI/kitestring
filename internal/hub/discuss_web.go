@@ -602,7 +602,7 @@ func (h *Hub) registerDiscussWeb(api huma.API) {
 				if err != nil {
 					return nil, err
 				}
-				msgs = res.msgs
+				msgs, out.Body.HasMore = res.msgs, res.hasMore
 				out.Body.Cursor = in.After
 			} else {
 				msgs, err = h.store.DiscussMessagesBefore(ctx, c.d.ID, in.Before, limit+1)
