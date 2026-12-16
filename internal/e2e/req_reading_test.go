@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -426,6 +427,9 @@ func TestReqReadingE2EAndMetrics(t *testing.T) {
 
 	// 编译真实 ks 二进制用于端到端 CLI / MCP 规范化文本完全一致性验证（不碰全局 PATH）
 	ksBin := filepath.Join(t.TempDir(), "ks-e2e")
+	if runtime.GOOS == "windows" {
+		ksBin += ".exe"
+	}
 	buildCmd := exec.Command("go", "build", "-o", ksBin, "../../cmd/ks")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("编译测试 ks 失败：%v\n%s", err, string(out))
