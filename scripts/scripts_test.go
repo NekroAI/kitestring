@@ -1149,3 +1149,37 @@ func TestInstallShModifyPath(t *testing.T) {
 		}
 	})
 }
+
+// find-identity 在目标证书之后还会继续输出。让尾部超过管道容量，
+// 避免靠 sleep 或调度时机触发 grep -q 提前退出造成的 SIGPIPE。
+func TestSigningIdentityConsumesFullOutput(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("只用于 macOS")
+	}
+	home := t.TempDir()
+	mock := filepath.Join(home, "security")
+	const script = `#!/bin/bash
+case "$1" in
+  find-identity)
+    echo '  1) ABCD "Kitestring Local Signing"'
+    printf '%262144s\n' '1 valid identities found' || exit 1
+    exit "$MOCK_IDENTITY_EXIT" ;;
+  find-generic-password) exit 0 ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(mock, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"codesign-init.sh", "deploy.sh"} {
+		t.Run(name, func(t *testing.T) {
+			for _, rc := range []string{"0", "1"} {
+				env := deployEnv(t, home, "KS_SECURITY="+mock, "MOCK_IDENTITY_EXIT="+rc)
+				out, code := runScript(t, env, name, "--dry-run")
+				if (code == 0) != (rc == "0") {
+					t.Errorf("find-identity 返回 %s，脚本退出码 %d：%s", rc, code, out)
+				}
+			}
+		})
+	}
+}

@@ -61,7 +61,8 @@ die() { log "$*" >&2; exit 1; }
 
 # has_identity_in <keychain>：目标钥匙串里证书和私钥都在（find-identity 只列有私钥的；不加 -v，自签名证书照样能签）
 has_identity_in() {
-  "$SECURITY" find-identity -p codesigning "$1" 2>/dev/null | grep -Fq "\"$IDENTITY\""
+  # 读完证书列表，避免 grep -q 提前关闭管道时 pipefail 将 SIGPIPE 判为查询失败。
+  "$SECURITY" find-identity -p codesigning "$1" 2>/dev/null | grep -F "\"$IDENTITY\"" >/dev/null
 }
 
 # has_stored_password：登录钥匙串里存在专用钥匙串密码条目（不读出明文，适合 dry-run 核对）

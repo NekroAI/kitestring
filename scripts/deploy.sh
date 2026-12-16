@@ -492,7 +492,8 @@ if [ "$(uname -s)" = Darwin ]; then
     codesign_hint
     false
   fi
-  if ! "$KS_SECURITY" find-identity -p codesigning "$KS_SIGNING_KEYCHAIN" 2>/dev/null | grep -Fq "\"$KS_CODESIGN_IDENTITY\""; then
+  # 读完证书列表，避免 grep -q 提前关闭管道时 pipefail 将 SIGPIPE 判为查询失败。
+  if ! "$KS_SECURITY" find-identity -p codesigning "$KS_SIGNING_KEYCHAIN" 2>/dev/null | grep -F "\"$KS_CODESIGN_IDENTITY\"" >/dev/null; then
     log "专用签名钥匙串 ${KS_SIGNING_KEYCHAIN} 里没有签名证书「${KS_CODESIGN_IDENTITY}」（或没有它的私钥）"
     codesign_hint
     false
