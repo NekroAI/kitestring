@@ -253,8 +253,8 @@ type refIn struct {
 
 type reqGetIn struct {
 	Ref  string `json:"ref" jsonschema:"需求编号（如 R-12）或 ID"`
-	View string `json:"view,omitempty" jsonschema:"精简只读视图：status（一行状态）/ work（开工要点，不下载附件不返图）；不可与 full 同时传"`
-	Full bool   `json:"full,omitempty" jsonschema:"true 返回完整 JSON（含全部留言与元数据）并附证据截图；不可与 view 同时传"`
+	View string `json:"view,omitempty" jsonschema:"只读精简视图：status（一行状态）/ work（开始处理要点，不下载附件不返图）；与 full 互斥"`
+	Full bool   `json:"full,omitempty" jsonschema:"true 返回完整 JSON（含全部留言与元数据）并附证据截图；与 view 互斥"`
 }
 
 type reqCreateIn struct {
@@ -438,7 +438,7 @@ type linkIn struct {
 }
 
 func (t *tools) register(s *mcp.Server) {
-	mcp.AddTool(s, &mcp.Tool{Name: "req_list", Description: "列出需求（默认当前会话所在项目），返回编号、标题、状态、轮到谁、待决决策数。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "req_list", Description: "列出需求（默认当前项目，需有效会话；跨项目传 all=true）。查在办传 active=true（ready/in_progress/blocked/review，与 status 互斥）；查草稿或查重用原列表或 status。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqListIn) (*mcp.CallToolResult, any, error) {
 			if in.Active && len(in.Status) > 0 {
 				return nil, nil, fmt.Errorf("active 与 status 不能同时指定：查在办需求只传 active=true，按状态筛选只传 status")
@@ -465,7 +465,7 @@ func (t *tools) register(s *mcp.Server) {
 			}
 			return text(out.String()), nil, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "req_get", Description: "读取一条需求：说明、验收标准、关联会话、证据要点、最新 3 条会话留言（req_comment 写的），以及用户的修改意见与决策（描述和意见里的附图以图片形式返回；用户附的文件会下载到本机，列出本机路径，直接读即可）。需要完整历史与元数据（含全部会话留言）时传 full = true。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "req_get", Description: "读取单条需求：查进度传 view=status（一行）；开始处理先传 view=work（目标、验收原文、受阻、待核对项与至多 2 条近期留言，不下载附件不返图）；核对历史、用户修订、附件或视觉验收时不传 view（要点、最新 3 条留言与附图），完整 JSON 传 full=true（与 view 互斥）。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqGetIn) (*mcp.CallToolResult, any, error) {
 			if in.Full && in.View != "" {
 				return nil, nil, fmt.Errorf("full=true 与 view 不能同时使用：查精简视图只传 view（status / work），查完整 JSON 只传 full=true")

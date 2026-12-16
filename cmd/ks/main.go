@@ -47,7 +47,7 @@ const usage = `纸鸢 Kitestring —— 多设备、多 agent 的个人驾驶舱
 agent 调用：
   hook <claude|codex|agy> <event>   由 agent 的 hook 调用
   mcp                    stdio MCP server
-  req list|get|create|status|evidence ...   需求操作（list 默认一行一条，支持 --status / --all / --json；evidence void <证据 id> --reason 作废交错的证据）
+  req list|get|create|status|evidence ...   需求操作（list 默认一行一条，支持 --active / --status / --all / --json；get 支持 --view status|work 只读精简视图，不传给原完整 JSON；evidence void <证据 id> --reason 作废交错的证据）
   proto check <目录|.html|.zip> [--entry 入口] [--max-mb 20]
                                  交可交互原型之前自检（R-197）：找入口、查大小和文件数、列出引用的外部地址；
                                  原型用 req evidence / decision raise 的 --prototype（决策选项用 --option-prototype）交

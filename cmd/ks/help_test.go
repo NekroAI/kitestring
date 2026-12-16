@@ -15,7 +15,7 @@ func TestRunHelpTopicsAndSubpages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runHelp(nil) error: %v", err)
 	}
-	for _, want := range []string{"ks help decision", "ks help evidence", "ks help blocks", "ks help req", "ks help handoff", "ks help team", "ks help plan", "ks help away"} {
+	for _, want := range []string{"--active", "--view status|work", "ks help decision", "ks help evidence", "ks help blocks", "ks help req", "ks help handoff", "ks help team", "ks help plan", "ks help away"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ks help 首页缺少 %q", want)
 		}

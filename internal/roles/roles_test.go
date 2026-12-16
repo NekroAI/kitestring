@@ -304,3 +304,42 @@ func TestNoRelayWordingR640(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentReadingGuidance(t *testing.T) {
+	for _, r := range All {
+		p := Prompt(r)
+		for _, want := range []string{
+			"req_list(active=true)", "ks req list --active",
+			`req_get(view="work")`, "ks req get R-x --view work",
+			"查进度用 status", "不反复重拉", "有变更或重接手时刷新",
+		} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s 提示词缺失按需读取引导 %q", r, want)
+			}
+		}
+	}
+	dev := Prompt(Dev)
+	for _, want := range []string{"不必频繁拉全项目 JSON", "先检索定位再按需读片段", "长测试日志保留本地"} {
+		if !strings.Contains(dev, want) {
+			t.Errorf("dev 提示词缺失 %q", want)
+		}
+	}
+	pm := Prompt(PM)
+	for _, want := range []string{"查在办用 active、跟进度用 status", "已知编号先取 work", "先检索定位再按需读片段"} {
+		if !strings.Contains(pm, want) {
+			t.Errorf("pm 提示词缺失 %q", want)
+		}
+	}
+	if strings.Contains(LitePrompt(), "--view work") {
+		t.Error("轻接入提示词不应强塞完整身份需求读取流程")
+	}
+	gReq, ok := FindHelp("req")
+	if !ok {
+		t.Fatal("ks help req 应命中")
+	}
+	for _, want := range []string{"--active", "--view status", "--view work", "full=true"} {
+		if !strings.Contains(gReq.Text, want) {
+			t.Errorf("ks help req 缺失 %q", want)
+		}
+	}
+}

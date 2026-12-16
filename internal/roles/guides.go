@@ -61,20 +61,19 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
 		Aliases: []string{"需求", "requirement", "commit", "提交"},
 		Title:   "需求全生命周期、留言、订阅与提交关联",
 		Text: `需求操作（MCP：req_list/req_get/req_create/session_link_req/req_edit/req_update_status/req_request_status/req_comment/req_watch/req_watching/commit_link，CLI：ks req list|get|create|edit|status|request|evidence|comment|watch|assign|review）：
-- 查与建：开始前 req_list / ks req list 看已有需求（CLI 默认一行一条，支持 --status ready,in_progress 筛选、--all 查全部项目，需全量 JSON 加 --json）；req_get 默认给要点与最新 3 条会话留言（完整 JSON 含全部留言与元数据传 full=true）；用户新需求/反馈用 req_create 记成 draft（进用户的待处理并推送，同一会话 60 秒内连记的合并成一条；why 写一句为什么记；标题不写 R-编号前缀；kind="design" 标设计类；由决策触发填 from_decision="D-x"；跨项目记需求填 project）。
-- 关联与状态流转：
-  · 动手前 session_link_req：ready 自动转 in_progress；draft 仅主调度/主助理在项目开放行时记放行并转 in_progress，否则仍是 draft；
+- 查与建：查在办用 req_list(active=true) / ks req list --active（ready/in_progress/blocked/review，与 status 互斥）；查草稿、全状态或查重用 req_list / ks req list（CLI 默认一行一条，支持 --status、--all 跨项目、--json 全量；未传 --all 须有已归属项目的有效会话）。读单条：查进度用 req_get(view="status") / ks req get R-x --view status（一行）；已知编号开始处理先用 view="work" / --view work（目标、验收原文、受阻、待核对项与至多 2 条近期留言，不下载附件、不返图、不查提交；信息完整时不反复重拉，有变更或重接手时刷新）；查重、历史、用户修改意见、附件与视觉验收用原查询（MCP 不传 view 给要点与附图，full=true 给全量 JSON 且与 view 互斥；CLI 不传 --view 给原完整 JSON）。新需求 / 反馈用 req_create 记成 draft（进待处理并推送；why 写一句为什么记；标题勿带 R-前缀；kind="design" 标设计类；from_decision="D-x" 标来源决策；跨项目填 project）。
+- 关联与状态：
+  · 动手前 session_link_req：ready 自动转 in_progress；draft 仅主调度 / 主助理在项目开放行时放行转 in_progress；
   · req_update_status：可选 draft/ready/in_progress/blocked/review/shelved，done 仅用户验收可设；
-  · 放行草稿（ready）：仅主调度/主助理在项目开放行时可用，必写 reason；没开放行或 Dev/顾问申请改状态用 req_request_status（ks req request R-x ready|draft --reason 理由）；
-  · 受阻（blocked）：等别的需求或决策时必写 waiting_on（R-x/D-x）与 reason，完成后纸鸢自动解除受阻恢复原状态；自己正在做的不设受阻；
-  · 搁置（shelved）：必写 reason，可写 reason_kind（duplicate/changed/dropped/other）。
-- 修改需求（req_edit）：需求演进时在原需求上改（写 reason），不另建替代；仅关联会话及 PM/Aide/Adv 可改，已完成/已搁置不可改；**进行中/受阻/待验收后改验收标准要有用户本人的依据，三选一**：
-  · 用户在对话里说清了怎么改：带 user_said=用户原话（ks：--user-said），本会话 30 分钟内须有用户亲手输入（自动消息、resume、compact、自动开启首轮不算）；只摘用户说这次改动的原话，不转述、不补充，最长 1000 字；
-  · 用户在挂在该需求上的决策里答过（不限批准类，含多点决策的子点与附言）：填 approval=D-x；主助理代答、已撤回、用户拒绝的不算；
-  · 都没有，或是会话自己想改、用户没说过：先 decision_raise（单点 approval=true 或多点指向该需求的批准子点）获批，再填 approval=D-x。
-  按原话 / 决策改的，时间线标明依据（用户原话 / D-x）并列出改前改后，用户可一键撤回（恢复改前内容并通知改的会话；撤回后不要再改回去，先和用户确认）。
-- 留言与订阅：细节先写 req_comment（先结论分条 ≤600 字，可附 images/blocks）；关联或在做需求默认订阅变动，跟进其他用 req_watch（mode=all|action，off=true 退订），req_watching 查清单。
-- 提交关联（commit_link / ks commit）：提交标题末尾写（R-x）自动从本地 git log 关联并认 revert；补关联或上报 CI（pending/success/failure）用 commit_link；纸鸢只记录不执行 git。`,
+  · 放行草稿（ready）：仅主调度 / 主助理在项目开放行时可用且必写 reason；否则用 req_request_status（ks req request R-x ready|draft --reason 理由）；
+  · 受阻（blocked）：等需求或决策时必写 waiting_on（R-x/D-x）与 reason，完成后自动解阻；正在做的不设受阻；
+  · 搁置（shelved）：必写 reason，可填 reason_kind（duplicate/changed/dropped/other）。
+- 修改需求（req_edit）：演进时改原需求（写 reason），不另建替代；仅关联会话及 PM/Aide/Adv 可改，已完成 / 已搁置不可改；**进行中 / 受阻 / 待验收改验收标准须用户依据三选一**：
+  · 对话说清：带 user_said=用户原话（ks：--user-said，30 分钟内须有用户亲输，只摘原话 ≤1000 字）；
+  · 该需求决策答过（含多点子点与附言）：填 approval=D-x（代答、已撤回、拒绝不算）；
+  · 都没有：先 decision_raise（approval=true 或批准子点）获批再填 approval=D-x。
+  修改留痕并支持用户一键撤回（撤回后先和用户确认，勿直接改回）。
+- 留言、订阅与提交：细节写 req_comment（≤600 字，可附 images/blocks）；关联或在做需求默认订阅，其他用 req_watch（mode=all|action，off=true 退订）、req_watching 查清单；提交标题末尾写（R-x）自动关联并认 revert，补关联或上报 CI 用 commit_link（只记录不执行 git）。`,
 	},
 	{
 		Name:    "handoff",
