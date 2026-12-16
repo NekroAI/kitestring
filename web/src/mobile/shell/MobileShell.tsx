@@ -48,10 +48,11 @@ export function MobileShell({
   const baseLayerRef = useRef<HTMLDivElement | null>(null)
   const scrimRef = useRef<HTMLDivElement | null>(null)
 
-  const setBackdropProgress = useCallback((progress: number | null) => {
+  const setBackdropProgress = useCallback((progress: number | null, animateMs = 0) => {
     const base = baseLayerRef.current
     const scrim = scrimRef.current
-    if (progress === null || progress <= 0.001) {
+    const useTransition = animateMs > 0 && !prefersReducedMotion()
+    if (progress === null) {
       if (base) {
         base.style.transition = ''
         base.style.transform = ''
@@ -65,13 +66,26 @@ export function MobileShell({
       return
     }
     const p = Math.max(0, Math.min(1, progress))
+    if (p <= 0.001 && !useTransition) {
+      if (base) {
+        base.style.transition = ''
+        base.style.transform = ''
+        base.style.willChange = ''
+      }
+      if (scrim) {
+        scrim.style.transition = ''
+        scrim.style.opacity = '0'
+        scrim.style.visibility = 'hidden'
+      }
+      return
+    }
     if (base && !prefersReducedMotion()) {
-      base.style.transition = 'none'
+      base.style.transition = useTransition ? `transform ${animateMs}ms ${MOTION_EASE.exit}` : 'none'
       base.style.willChange = 'transform'
       base.style.transform = `translate3d(${(-16 * p).toFixed(2)}px, 0, 0)`
     }
     if (scrim) {
-      scrim.style.transition = 'none'
+      scrim.style.transition = useTransition ? `opacity ${animateMs}ms ${MOTION_EASE.exit}` : 'none'
       scrim.style.visibility = 'visible'
       scrim.style.opacity = p.toFixed(3)
     }
@@ -169,9 +183,9 @@ function MobileShellFrame({
     return () => a.cancel()
   }, [loc.pathname, isDiscussRoute])
 
-  // 当所有二级页彻底关闭时确保清理底层视差与暗幕，避免残留样式影响粘性吸顶
+  // 当所有二级页彻底关闭且没有正在播放离场动画的层时，确保清理底层视差与暗幕
   useEffect(() => {
-    if (!hasOverlayScreen) {
+    if (!hasOverlayScreen && !document.querySelector('[data-mobile-screen="leaving"]')) {
       setBackdropProgress(null)
     }
   }, [hasOverlayScreen, setBackdropProgress])

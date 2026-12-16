@@ -49,6 +49,8 @@ export function MobileTabBar({
   const knobAnimRef = useRef<MotionHandle | null>(null)
   const knobReadyRef = useRef(false)
   const knobPxRef = useRef(0)
+  const knobTargetRef = useRef(-1)
+  const lastBarWidthRef = useRef(0)
   const [over, setOver] = useState<number | null>(null)
   const [optimistic, setOptimistic] = useState<number | null>(null)
   const dragRef = useRef<{
@@ -65,6 +67,7 @@ export function MobileTabBar({
     lastT: number
     vx: number
     lastIdx: number
+    wasMoving: boolean
   } | null>(null)
 
   const all = scopedNav(sc)
@@ -109,6 +112,8 @@ export function MobileTabBar({
 
   const activeIdx = cells.findIndex((c) => c.active)
   const shown = optimistic !== null && optimistic !== activeIdx ? optimistic : activeIdx
+  const shownRef = useRef(shown)
+  shownRef.current = shown
   const lit = over ?? shown
   const hiddenForKeyboard = vp.occluded && vp.editing
 
@@ -154,26 +159,37 @@ export function MobileTabBar({
     setOptimistic(null)
   }, [activeIdx, loc.pathname])
 
-  // 滑块跟随目标索引（首次渲染直接落位，之后走统一可中断弹簧）
+  // 滑块跟随目标索引（首次渲染直接落位；点击/拖动松手与外部路由变化共享同一根弹簧，绝不重复覆盖速度或提前取消）
   useLayoutEffect(() => {
     if (hiddenForKeyboard || shown < 0 || dragRef.current?.dragging) return
     if (!knobReadyRef.current) {
       knobReadyRef.current = true
+      knobTargetRef.current = shown
+      lastBarWidthRef.current = barRef.current?.clientWidth ?? 0
       placeKnobImmediate(shown)
       return
     }
+    if (knobTargetRef.current === shown) return
+    knobTargetRef.current = shown
     springKnobTo(shown, 0)
   }, [shown, hiddenForKeyboard]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 横竖屏或窗口宽度变化时同步重新对齐滑块像素位置
+  // 仅在实际宽度变化（横竖屏旋转、窗口缩放）时重新对齐滑块像素位置，绝不在切换 tab 时重建观察器或取消正在运行的弹簧
   useEffect(() => {
+    if (hiddenForKeyboard) return
     const bar = barRef.current
     if (!bar || typeof ResizeObserver === 'undefined') return
+    lastBarWidthRef.current = bar.clientWidth
     const ro = new ResizeObserver(() => {
-      if (dragRef.current?.dragging || shown < 0) return
+      const w = bar.clientWidth
+      if (w <= 0 || Math.abs(w - lastBarWidthRef.current) <= 0.5) return
+      lastBarWidthRef.current = w
+      const curShown = shownRef.current
+      if (dragRef.current?.dragging || curShown < 0) return
       knobAnimRef.current?.stop()
       knobAnimRef.current = null
-      placeKnobImmediate(shown)
+      knobTargetRef.current = curShown
+      placeKnobImmediate(curShown)
     })
     ro.observe(bar)
     return () => {
@@ -181,10 +197,11 @@ export function MobileTabBar({
       knobAnimRef.current?.stop()
       knobAnimRef.current = null
     }
-  }, [shown]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hiddenForKeyboard])
 
   if (hiddenForKeyboard) {
     knobReadyRef.current = false
+    knobTargetRef.current = -1
     return null
   }
 
@@ -199,6 +216,7 @@ export function MobileTabBar({
     const cell = cells[idx]
     if (!cell) return
     setOptimistic(idx)
+    knobTargetRef.current = idx
     springKnobTo(idx, releaseVx)
     if (cell.active) {
       const isAtRoot = loc.pathname === new URL(cell.rootTo, window.location.origin).pathname && !loc.search
@@ -225,6 +243,7 @@ export function MobileTabBar({
     const wasMoving = !!knobAnimRef.current?.active
     const visual = knobAnimRef.current ? knobAnimRef.current.stop() : readTranslate(knob)
     knobAnimRef.current = null
+    if (wasMoving) knobTargetRef.current = -1
     const startPx = wasMoving ? visual.x : Math.max(0, shown) * cw
     knobPxRef.current = startPx
     const pointerInBar = e.clientX - (rect.left + 4)
@@ -246,6 +265,7 @@ export function MobileTabBar({
       lastT: performance.now(),
       vx: 0,
       lastIdx: Math.max(0, activeIdx),
+      wasMoving,
     }
   }
 
@@ -257,7 +277,12 @@ export function MobileTabBar({
     if (!d.dragging) {
       if (Math.hypot(dx, dy) < GESTURE_PHYSICS.tabDragSlop) return
       if (Math.abs(dy) > Math.abs(dx) * 1.2) {
+        const resume = d.wasMoving
         dragRef.current = null
+        if (resume && shownRef.current >= 0) {
+          knobTargetRef.current = shownRef.current
+          springKnobTo(shownRef.current, 0)
+        }
         return
       }
       d.dragging = true
@@ -308,17 +333,35 @@ export function MobileTabBar({
       }
     }
     const wasDragging = d.dragging
+    const wasMoving = d.wasMoving
     const idx = d.lastIdx
     const liveVx = performance.now() - d.lastT > 90 ? 0 : d.vx
     dragRef.current = null
     setOver(null)
-    if (!wasDragging) return
+    if (!wasDragging) {
+      if (wasMoving && shownRef.current >= 0) {
+        if (!commit) {
+          knobTargetRef.current = shownRef.current
+          springKnobTo(shownRef.current, 0)
+        } else {
+          // 轻点若落在 Link 上，随后的 onClick 会设置新目标并启动弹簧；若落在空白边缘则自动收回当前项，避免滑块停在中途
+          requestAnimationFrame(() => {
+            if (!dragRef.current && !knobAnimRef.current && knobTargetRef.current < 0 && shownRef.current >= 0) {
+              knobTargetRef.current = shownRef.current
+              springKnobTo(shownRef.current, 0)
+            }
+          })
+        }
+      }
+      return
+    }
 
     // 精准一次性拦截本次拖动尾随的合成 click，新一次独立轻点绝不受影响
     guardPostDragClick(barRef.current ?? window)
     if (commit) {
       pickCell(idx, liveVx)
     } else if (shown >= 0) {
+      knobTargetRef.current = shown
       springKnobTo(shown, liveVx)
     }
   }

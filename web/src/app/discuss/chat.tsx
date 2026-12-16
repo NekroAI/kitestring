@@ -631,12 +631,13 @@ export function Composer({ draftKey, members, me, viewer, disabled, compact, upl
   const showPop = !!q && q.start !== closedAt && !disabled
   const offline = offlineMentions(text, members, me)
   const n = charCount(text)
+  const canExpand = !disabled && shouldOfferFullscreenEdit(text)
   const maxBoxH = useComposerMaxHeight({
     hasAttachments: files.length > 0 || uploading > 0,
     hasActionRow: false,
+    hasToolsBar: !!compact && (canExpand || n > MSG_MAX * 0.9),
     compact: !!compact,
   }) ?? 160
-  const canExpand = !disabled && shouldOfferFullscreenEdit(text)
 
   // 自动长高：按当前可见视口动态封顶，超限后内部原生滚动（第 3.2 / 5.5 节）
   useLayoutEffect(() => {

@@ -229,7 +229,17 @@ export function useAttach(value: FileRef[], onChange: (v: FileRef[]) => void) {
     x.cancelled = true
     x.abort()
   }
-  return { pending, add, onPaste, cancel, remove: (id: string) => onChange(latest.current.filter((f) => f.id !== id)) }
+  return {
+    pending,
+    add,
+    onPaste,
+    cancel,
+    remove: (id: string) => {
+      const next = latest.current.filter((f) => f.id !== id)
+      latest.current = next
+      onChange(next)
+    },
+  }
 }
 
 // Still：GIF 在列表里只显示第一帧，放大后才播放。
@@ -258,9 +268,9 @@ function Preview({ f }: { f: FileRef }) {
 
 // Thumb：附件缩略图，点击放大；录屏与动图带播放标记。
 // group：同组的其它附件，放大后可以左右切换（R-69）。
-export function Thumb({ f, onRemove, onAnnotate, size = 'md', group }: { f: FileRef; onRemove?: () => void; onAnnotate?: () => void; size?: 'sm' | 'md'; group?: FileRef[] }) {
-  if (!isMedia(f.mime)) return <FileChip f={f} onRemove={onRemove} size={size} group={group} />
-  const box = size === 'sm' ? 'size-12' : 'size-16'
+export function Thumb({ f, onRemove, onAnnotate, size = 'md', group }: { f: FileRef; onRemove?: () => void; onAnnotate?: () => void; size?: 'xs' | 'sm' | 'md'; group?: FileRef[] }) {
+  if (!isMedia(f.mime)) return <FileChip f={f} onRemove={onRemove} size={size === 'xs' ? 'sm' : size} group={group} />
+  const box = size === 'xs' ? 'size-8' : size === 'sm' ? 'size-12' : 'size-16'
   return (
     <span className={cx('group relative inline-block shrink-0', box)}>
       <Lightbox f={f} group={group}>
@@ -273,13 +283,13 @@ export function Thumb({ f, onRemove, onAnnotate, size = 'md', group }: { f: File
           )}
         </button>
       </Lightbox>
-      {onAnnotate && isImage(f.mime) && (
+      {onAnnotate && size !== 'xs' && isImage(f.mime) && (
         <button onClick={onAnnotate} aria-label={t.annotate.title} className="absolute -bottom-1.5 -left-1.5 flex size-5 pointer-coarse:size-7 items-center justify-center rounded-full border border-line bg-surface text-fg-2 shadow-xs opacity-0 transition group-hover:opacity-100 hover:text-accent focus:opacity-100 max-lg:opacity-100 pointer-coarse:opacity-100">
           <PenLine className="size-3" />
         </button>
       )}
       {onRemove && (
-        <button onClick={onRemove} aria-label={t.attach.remove} className="absolute -top-1.5 -right-1.5 flex size-5 pointer-coarse:size-7 items-center justify-center rounded-full border border-line bg-surface text-fg-2 shadow-xs opacity-0 transition group-hover:opacity-100 hover:text-danger focus:opacity-100 max-lg:opacity-100 pointer-coarse:opacity-100">
+        <button onClick={onRemove} aria-label={t.attach.remove} className={cx('absolute -top-1.5 -right-1.5 flex items-center justify-center rounded-full border border-line bg-surface text-fg-2 shadow-xs opacity-0 transition group-hover:opacity-100 hover:text-danger focus:opacity-100 max-lg:opacity-100 pointer-coarse:opacity-100', size === 'xs' ? 'size-5' : 'size-5 pointer-coarse:size-7')}>
           <X className="size-3" />
         </button>
       )}
@@ -988,6 +998,7 @@ export function AttachZone({
   className,
   listClassName,
   compact,
+  tight,
   hideTrigger,
   stripAbove,
   triggerRef,
@@ -1000,6 +1011,7 @@ export function AttachZone({
   className?: string
   listClassName?: string
   compact?: boolean
+  tight?: boolean
   hideTrigger?: boolean
   stripAbove?: boolean
   triggerRef?: MutableRefObject<(() => void) | null>
@@ -1036,13 +1048,13 @@ export function AttachZone({
       data-attach-strip=""
       className={cx(
         'flex items-center gap-2',
-        compact ? 'flex-nowrap overflow-x-auto pt-1.5 pr-1.5 no-scrollbar sm:flex-wrap sm:overflow-visible sm:pt-0 sm:pr-0' : 'flex-wrap',
-        stripAbove ? 'mb-2' : 'mt-2',
+        compact ? (tight ? 'flex-nowrap overflow-x-auto pt-1 pr-1.5 no-scrollbar' : 'flex-nowrap overflow-x-auto pt-1.5 pr-1.5 no-scrollbar sm:flex-wrap sm:overflow-visible sm:pt-0 sm:pr-0') : 'flex-wrap',
+        stripAbove ? (tight ? 'mb-1' : 'mb-2') : 'mt-2',
         listClassName,
       )}
     >
       {value.map((f) => (
-        <Thumb key={f.id} f={f} size="sm" onRemove={() => remove(f.id)} onAnnotate={() => setAnnotating(f)} group={value} />
+        <Thumb key={f.id} f={f} size={tight ? 'xs' : 'sm'} onRemove={() => remove(f.id)} onAnnotate={() => setAnnotating(f)} group={value} />
       ))}
       {pending.map((p) => (
         <span key={p.key} className={cx('relative h-12 shrink-0', p.kind === 'file' ? 'w-[13.5rem] max-w-full' : 'w-12')}>

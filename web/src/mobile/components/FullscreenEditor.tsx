@@ -4,6 +4,7 @@ import { Minimize2 } from 'lucide-react'
 import { t } from '../../i18n'
 import { cx } from '../../lib/util'
 import { noAutofill } from '../../lib/autofill'
+import { scrollTextareaCaretIntoView } from '../composer/caret'
 import { useMobileShell } from '../shell/MobileContext'
 
 // FullscreenEditor：长文本全屏编辑覆盖层（Mobile V2 第二阶段，第 3.2 / 5.5 节）。
@@ -37,7 +38,7 @@ export function FullscreenEditor({
   const editorRef = useRef<HTMLTextAreaElement>(null)
   const savedSelRef = useRef<{ start: number; end: number } | null>(null)
 
-  // 打开时从原输入框接手选区并聚焦
+  // 打开时从原输入框接手选区并聚焦，同时仅在 textarea 内部将光标滚入可见区域（绝不滚动背景文档）
   useLayoutEffect(() => {
     if (!open) return
     const src = sourceRef?.current
@@ -47,21 +48,44 @@ export function FullscreenEditor({
       savedSelRef.current = { start: value.length, end: value.length }
     }
     const el = editorRef.current
-    if (el) {
-      el.focus({ preventScroll: true })
-      const sel = savedSelRef.current
-      try {
-        el.setSelectionRange(sel.start, sel.end)
-      } catch {
-        // 忽略选区越界
+    if (!el) return
+    el.focus({ preventScroll: true })
+    const sel = savedSelRef.current
+    try {
+      el.setSelectionRange(sel.start, sel.end)
+    } catch {
+      // 忽略选区越界
+    }
+    scrollTextareaCaretIntoView(el, sel.end)
+    let cancelled = false
+    const onUser = () => {
+      cancelled = true
+    }
+    el.addEventListener('touchstart', onUser, { passive: true, once: true })
+    el.addEventListener('wheel', onUser, { passive: true, once: true })
+    el.addEventListener('input', onUser, { passive: true, once: true })
+    const raf = requestAnimationFrame(() => {
+      el.removeEventListener('touchstart', onUser)
+      el.removeEventListener('wheel', onUser)
+      el.removeEventListener('input', onUser)
+      if (!cancelled && editorRef.current === el) {
+        scrollTextareaCaretIntoView(el, sel.end)
       }
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(raf)
+      el.removeEventListener('touchstart', onUser)
+      el.removeEventListener('wheel', onUser)
+      el.removeEventListener('input', onUser)
     }
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Escape 收起全屏编辑
+  // Escape 收起全屏编辑（IME 中文组合输入中不拦截）
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault()
         closeWithSelection()
@@ -85,6 +109,7 @@ export function FullscreenEditor({
       } catch {
         // 忽略
       }
+      scrollTextareaCaretIntoView(src, end)
     })
   }
 

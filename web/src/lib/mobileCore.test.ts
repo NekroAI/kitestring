@@ -284,23 +284,49 @@ describe('Mobile V2 第二阶段基础修复回归', () => {
       vvLeft: 0,
       scale: 1,
       editing: false,
+      pendingEdit: false,
       wasCover: false,
       hasVisualViewport: true,
     })
     assert.equal(safariBar.height, 844)
     assert.equal(safariBar.keyboardMode, '')
+
+    // 反序事件边界：指针已落在输入框（pendingEdit=true）但 focusin 晚于 visualViewport.resize 到达
+    let revWasCover = false
+    for (const h of [844, 810, 770, 745, 744, 480]) {
+      const g = computeViewportGeometry({
+        layoutWidth: 390,
+        layoutHeight: 844,
+        maxLayoutHeight: 844,
+        vvWidth: 390,
+        vvHeight: h,
+        vvTop: 0,
+        vvLeft: 0,
+        scale: 1,
+        editing: false,
+        pendingEdit: true,
+        wasCover: revWasCover,
+        hasVisualViewport: true,
+      })
+      assert.equal(g.height, h, `反序待聚焦帧 vvHeight=${h} 必须从首帧连续跟随，零跳变`)
+      revWasCover = g.followingCover
+    }
   })
 
-  it('3.2 自适应输入区高度策略：竖屏、开键盘、多附件与极矮横屏均留足操作栏与正文空间', () => {
+  it('3.2 自适应输入区高度策略：竖屏、小屏 310px、横屏 195px、多附件与长文工具条均保留正文可读空间', () => {
     const portraitNoKb = computeComposerMaxHeight({ viewportHeight: 844, hasActionRow: true })
     const portraitKb = computeComposerMaxHeight({ viewportHeight: 480, hasActionRow: true })
     const portraitKbAttach = computeComposerMaxHeight({ viewportHeight: 480, hasActionRow: true, hasAttachments: true })
-    const landscapeKb = computeComposerMaxHeight({ viewportHeight: 195, hasActionRow: false, compact: true })
+    const small310Long = computeComposerMaxHeight({ viewportHeight: 310, headerReserve: 46, hasToolsBar: true, compact: true })
+    const landscape195Long = computeComposerMaxHeight({ viewportHeight: 195, headerReserve: 42, hasToolsBar: true, compact: true })
+    const landscape195Attach = computeComposerMaxHeight({ viewportHeight: 195, headerReserve: 42, hasToolsBar: true, hasAttachments: true, compact: true })
 
     assert.ok(portraitNoKb <= 184 && portraitNoKb >= 120)
     assert.ok(portraitKb + 56 + 28 + 52 < 480 - 80, '竖屏开键盘审批区+顶栏后正文仍保留充足可见高度')
     assert.ok(portraitKbAttach < portraitKb, '多附件存在时自动收敛文本框最大高度')
-    assert.ok(landscapeKb >= 38 && landscapeKb <= 90, '横屏极矮键盘态（195px）仍保留输入与消息可见区')
+    assert.ok(small310Long + 46 + 38 + 26 <= 310 - 54, `小屏 310px 长文工具条下正文应留足可读高度，实际 maxH=${small310Long}`)
+    assert.ok(landscape195Long >= 36 && landscape195Long + 42 + 32 + 14 <= 195 - 36, `横屏 195px 长文工具条下正文与发送按钮必须全部可见，实际 maxH=${landscape195Long}`)
+    assert.ok(landscape195Attach >= 36 && landscape195Attach <= landscape195Long, '横屏带附件时进一步收敛文本框高度')
 
     assert.equal(shouldOfferFullscreenEdit('短评'), false)
     assert.equal(shouldOfferFullscreenEdit('1\n2\n3\n4'), true)

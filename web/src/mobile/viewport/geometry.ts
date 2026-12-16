@@ -42,6 +42,8 @@ export type ViewportSample = {
   vvLeft: number
   scale: number
   editing: boolean
+  // 指针刚落在可编辑元素 / 输入栏内但 focusin 尚未触发（兼容 iOS 反序事件：视口先缩、focusin 晚到）
+  pendingEdit?: boolean
   // 上一帧是否已处于 visualViewport 覆盖跟随态（用于键盘收起动画中焦点先失焦时的连续回升，避免反向跳变）
   wasCover?: boolean
   hasVisualViewport: boolean
@@ -104,7 +106,7 @@ export function computeViewportGeometry(s: ViewportSample): ViewportGeometry {
 
   const shouldFollowCover =
     hasGap &&
-    (s.editing || !!s.wasCover || covered >= KEYBOARD_OCCLUDE_MIN || (vvTop > 0 && covered > 0))
+    (s.editing || !!s.pendingEdit || !!s.wasCover || covered >= KEYBOARD_OCCLUDE_MIN || (vvTop > 0 && covered > 0))
 
   if (shouldFollowCover) {
     const clampedH = Math.min(layoutH, vvH)

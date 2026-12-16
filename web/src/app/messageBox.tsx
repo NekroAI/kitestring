@@ -16,7 +16,7 @@ import { isManagedSession } from '../lib/stuck'
 import { DraftField, DraftHint, useDraft } from './draft'
 import { shouldOfferFullscreenEdit, useComposerMaxHeight } from '../mobile/composer/sizing'
 import { FullscreenEditor } from '../mobile/components/FullscreenEditor'
-import { MOBILE_TEXTAREA_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
+import { MOBILE_TEXTAREA_CLS, MOBILE_TEXTAREA_TIGHT_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
 
 // canMessage：会话面板上能不能直接给它发一句话——没结束、没被接任卸任的会话都能发；
 // 送达方式同留言：挂着 ks wait 时立刻叫醒，在跑时排到下一轮，已交接下线的排队等新会话接任（R-273）。
@@ -78,7 +78,21 @@ function GiveButton({ s, onNew }: { s: Session; onNew: () => void }) {
 
 // MessageBox：会话面板底部固定的输入框（R-273）。和在终端里给它发话一样，发出的话在时间线上标「网页」并显示送达状态。
 // 只是留言，不算待办、不进「要你处理」（R-239）。草稿存本机（设计原则第 9 条）。
-export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string; onNew: () => void; onSent?: () => void }) {
+export function MessageBox({
+  s,
+  who,
+  onNew,
+  onSent,
+  headerReserve,
+  tight,
+}: {
+  s: Session
+  who: string
+  onNew: () => void
+  onSent?: () => void
+  headerReserve?: number
+  tight?: boolean
+}) {
   const desktop = useDesktop()
   const { replySession } = useActions()
   const [busy, wrap] = useBusy()
@@ -91,8 +105,15 @@ export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string;
   const { text, files } = dr.value
   const ok = canMessage(s)
   const dirty = dr.dirty && ok
-  const maxBoxH = useComposerMaxHeight({ hasAttachments: files.length > 0, hasActionRow: false, compact: true })
   const canExpand = ok && shouldOfferFullscreenEdit(text)
+  const hasToolsBar = !desktop && ok && (canExpand || (dirty && dr.hint))
+  const maxBoxH = useComposerMaxHeight({
+    hasAttachments: files.length > 0,
+    hasActionRow: false,
+    hasToolsBar,
+    headerReserve,
+    compact: true,
+  })
   const send = () =>
     wrap(async () => {
       if (!dirty || uploading) return
@@ -113,7 +134,13 @@ export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string;
     }
   }
   return (
-    <div data-composer="" className="relative z-[1] shrink-0 border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.625rem,var(--mv-safe-b))] sm:px-4 sm:pt-3 sm:pb-3">
+    <div
+      data-composer=""
+      className={cx(
+        'relative z-[1] shrink-0 border-t border-line bg-surface px-3 sm:px-4',
+        tight ? 'pt-1.5 pb-[max(0.375rem,var(--mv-safe-b))]' : 'pt-2.5 pb-[max(0.625rem,var(--mv-safe-b))] sm:pt-3 sm:pb-3',
+      )}
+    >
       {desktop ? (
         <>
           <div className="flex items-end gap-1.5">
@@ -144,11 +171,12 @@ export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string;
         </>
       ) : (
         // 移动端统一三段式：[附件] + [宽输入框（短文本纯单行，长文本独立底栏不遮字不挤列）] + [发送]，去掉移动端「交需求」
-        <AttachZone value={files} onChange={(v) => dr.set({ files: v })} compact hideTrigger stripAbove triggerRef={attachRef}>
+        <AttachZone value={files} onChange={(v) => dr.set({ files: v })} compact tight={tight} hideTrigger stripAbove triggerRef={attachRef}>
           <div className="flex items-end gap-1.5" onKeyDown={onKeyDown}>
-            <MobileAttachButton disabled={!ok} onClick={() => attachRef.current?.()} />
+            <MobileAttachButton disabled={!ok} tight={tight} onClick={() => attachRef.current?.()} />
             <MobileInputShell
               disabled={!ok}
+              tight={tight}
               hint={dr.hint ? <DraftHint h={dr} className="text-[11.5px]" /> : undefined}
               canClear={dirty}
               onClear={() => {
@@ -167,7 +195,7 @@ export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string;
                 disabled={!ok}
                 placeholder={ph}
                 onChange={(e) => dr.set({ text: e.target.value })}
-                className={MOBILE_TEXTAREA_CLS}
+                className={tight ? MOBILE_TEXTAREA_TIGHT_CLS : MOBILE_TEXTAREA_CLS}
               />
             </MobileInputShell>
             <Button
@@ -176,9 +204,9 @@ export function MessageBox({ s, who, onNew, onSent }: { s: Session; who: string;
               aria-label={t.turns.send}
               disabled={!dirty || uploading}
               loading={busy}
-              icon={<ArrowUp className="size-[18px]" />}
+              icon={<ArrowUp className={tight ? 'size-4' : 'size-[18px]'} />}
               onClick={() => void send()}
-              className="size-10 shrink-0 rounded-full"
+              className={cx('shrink-0 rounded-full', tight ? 'size-9' : 'size-10')}
             />
           </div>
         </AttachZone>

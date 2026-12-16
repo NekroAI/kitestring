@@ -16,6 +16,7 @@ export function MobileInputShell({
   onExpand,
   invalid,
   disabled,
+  tight,
   className,
 }: {
   children: ReactNode
@@ -26,6 +27,7 @@ export function MobileInputShell({
   onExpand?: () => void
   invalid?: boolean
   disabled?: boolean
+  tight?: boolean
   className?: string
 }) {
   const showTools = !disabled && (!!canExpand || (!!canClear && !!hint))
@@ -33,7 +35,8 @@ export function MobileInputShell({
     <div
       data-mobile-input-shell=""
       className={cx(
-        'flex min-w-0 flex-1 flex-col overflow-hidden rounded-[20px] border bg-surface-2/65 transition-[border-color,background-color,box-shadow]',
+        'flex min-w-0 flex-1 flex-col overflow-hidden border bg-surface-2/65 transition-[border-color,background-color,box-shadow]',
+        tight ? 'rounded-[16px]' : 'rounded-[20px]',
         invalid
           ? 'border-danger/60 ring-2 ring-danger/20'
           : 'border-line focus-within:border-line-strong focus-within:bg-surface focus-within:ring-2 focus-within:ring-[var(--ring)]',
@@ -45,7 +48,7 @@ export function MobileInputShell({
       {showTools && (
         <div
           data-mobile-input-tools=""
-          className="flex items-center justify-between gap-2 border-t border-line/60 px-3 py-1"
+          className={cx('flex items-center justify-between gap-2 border-t border-line/60 px-3', tight ? 'py-0.5' : 'py-1')}
         >
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-fg-3">{hint}</span>
           <div className="flex shrink-0 items-center gap-0.5">
@@ -55,7 +58,7 @@ export function MobileInputShell({
                 aria-label={t.draft.clear}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={onClear}
-                className="press flex size-7 items-center justify-center rounded-full text-fg-3 active:bg-hover active:text-fg"
+                className={cx('press flex items-center justify-center rounded-full text-fg-3 active:bg-hover active:text-fg', tight ? 'size-6' : 'size-7')}
               >
                 <X className="size-3.5" />
               </button>
@@ -67,7 +70,7 @@ export function MobileInputShell({
                 aria-label={t.draft.expandEdit}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={onExpand}
-                className="press flex size-7 items-center justify-center rounded-full text-fg-3 active:bg-hover active:text-fg"
+                className={cx('press flex items-center justify-center rounded-full text-fg-3 active:bg-hover active:text-fg', tight ? 'size-6' : 'size-7')}
               >
                 <Maximize2 className="size-3.5" />
               </button>
@@ -84,10 +87,12 @@ export function MobileAttachButton({
   disabled,
   onClick,
   label,
+  tight,
 }: {
   disabled?: boolean
   onClick: () => void
   label?: string
+  tight?: boolean
 }) {
   return (
     <button
@@ -96,9 +101,12 @@ export function MobileAttachButton({
       disabled={disabled}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className="press flex size-10 shrink-0 items-center justify-center rounded-full text-fg-2 transition-colors active:bg-hover active:text-fg disabled:opacity-40"
+      className={cx(
+        'press flex shrink-0 items-center justify-center rounded-full text-fg-2 transition-colors active:bg-hover active:text-fg disabled:opacity-40',
+        tight ? 'size-9' : 'size-10',
+      )}
     >
-      <Paperclip className="size-[19px]" />
+      <Paperclip className={tight ? 'size-[17px]' : 'size-[19px]'} />
     </button>
   )
 }
@@ -106,3 +114,5 @@ export function MobileAttachButton({
 // 移动端纯文本 Textarea 默认类（无边框、无 pb-11 假底白、16px 防 iOS 放大、自然行高）
 export const MOBILE_TEXTAREA_CLS =
   'block w-full min-w-0 resize-none bg-transparent px-3.5 py-2 text-[16px] leading-[1.45] text-fg outline-none placeholder:text-fg-3 disabled:cursor-not-allowed'
+export const MOBILE_TEXTAREA_TIGHT_CLS =
+  'block w-full min-w-0 resize-none bg-transparent px-3 py-1.5 text-[16px] leading-[1.35] text-fg outline-none placeholder:text-fg-3 disabled:cursor-not-allowed'

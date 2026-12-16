@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { cx } from '../../lib/util'
+import { Leaving } from '../../ui/gesture'
 import { useMobileShell } from '../shell/MobileContext'
 import { useEdgeBack } from '../navigation/useEdgeBack'
 import {
@@ -46,15 +47,30 @@ export function MobilePageHost({
   const asideAnimRef = useRef<MotionHandle | null>(null)
   const exitedByGestureRef = useRef(false)
   const wasOpenRef = useRef(false)
+  // 退出动画期间保留最后一份打开态内容，防止路由参数清空瞬间退化成空白页右滑；
+  // 退出结束、失活或卸载时立即释放引用，确保退出登录 / 权限撤销不残留敏感内容。
+  const frozenChildrenRef = useRef<ReactNode>(null)
+  const frozenAsideRef = useRef<ReactNode>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const layersLenRef = useRef(layers.length)
+  layersLenRef.current = layers.length
   const prevFocusRef = useRef<HTMLElement | null>(null)
 
   const isTop = open && layers.length > 0 && layers[layers.length - 1] === id
-  const hasAside = !!aside
 
-  // open 变 true 时立刻保持挂载；open 变 false 时等退出动画播完再卸载
+  // open 变 true 时立刻保持挂载并刷新内容；open 变 false 时等退出动画播完再卸载
   if (open && !present) setPresent(true)
+  if (open && active) {
+    frozenChildrenRef.current = children
+    frozenAsideRef.current = aside ?? null
+  } else if (!present || !active) {
+    frozenChildrenRef.current = null
+    frozenAsideRef.current = null
+  }
+  const renderedChildren = open ? children : frozenChildrenRef.current
+  const renderedAside = open ? aside : frozenAsideRef.current
+  const hasAside = !!renderedAside
 
   // 注册到页面栈并管理合理焦点归还（仅 open=true 时占栈，退场期间底层立即可交互）
   useEffect(() => {
@@ -94,7 +110,7 @@ export function MobilePageHost({
       animRef.current = null
       const w = surfaceEl.clientWidth || window.innerWidth || 390
       const fromX = !wasOpen && current.x === 0 ? w : current.x
-      setBackdropProgress(1)
+      setBackdropProgress(1, fromX > 1 ? MOTION_DURATION.pageEnter : 0)
       if (prefersReducedMotion() || fromX <= 1) {
         clearTransformStyles(surfaceEl)
         return
@@ -119,12 +135,15 @@ export function MobilePageHost({
       exitedByGestureRef.current = false
       animRef.current?.stop()
       animRef.current = null
+      frozenChildrenRef.current = null
+      frozenAsideRef.current = null
+      if (layersLenRef.current === 0) setBackdropProgress(null)
       setPresent(false)
       return
     }
     const current = animRef.current ? animRef.current.stop() : readTranslate(surfaceEl)
     const w = surfaceEl.clientWidth || window.innerWidth || 390
-    if (layers.length <= 1) setBackdropProgress(0)
+    if (layersLenRef.current <= 1) setBackdropProgress(0, MOTION_DURATION.pageExit)
     animRef.current = animateTransformEase(surfaceEl, {
       fromTransform: `translate3d(${Math.max(0, current.x).toFixed(2)}px, 0, 0)`,
       toTransform: `translate3d(${w}px, 0, 0)`,
@@ -134,6 +153,9 @@ export function MobilePageHost({
       finalTransform: `translate3d(${w}px, 0, 0)`,
       onDone: () => {
         animRef.current = null
+        frozenChildrenRef.current = null
+        frozenAsideRef.current = null
+        if (layersLenRef.current === 0) setBackdropProgress(null)
         setPresent(false)
       },
     })
@@ -162,10 +184,12 @@ export function MobilePageHost({
     }
   }, [hasAside, asideEl])
 
-  // 组件卸载清理残留动画
+  // 组件卸载清理残留动画与冻结快照（退出登录 / 权限撤销立即释放）
   useEffect(() => () => {
     animRef.current?.stop()
     asideAnimRef.current?.stop()
+    frozenChildrenRef.current = null
+    frozenAsideRef.current = null
   }, [])
 
   // Escape 键支持（外接键盘场景，仅顶层响应）
@@ -199,7 +223,8 @@ export function MobilePageHost({
 
   const labelStr = typeof title === 'string' ? title : undefined
   const idx = layers.indexOf(id)
-  const zIndex = 10 + Math.max(0, idx >= 0 ? idx : layers.length) * 2
+  // 退出中的页面放在已打开层下方（但仍高于底层一级页），确保退出途中重新打开另一页时新页立即覆盖在最上层
+  const zIndex = open ? 10 + Math.max(0, idx >= 0 ? idx : layers.length) * 2 : 9
 
   return createPortal(
     <div
@@ -215,23 +240,26 @@ export function MobilePageHost({
         className,
       )}
     >
-      <div
-        inert={hasAside || undefined}
-        aria-hidden={hasAside || undefined}
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-      >
-        {children}
-      </div>
-      {hasAside && (
+      <Leaving value={!open}>
         <div
-          ref={setAsideEl}
-          data-aside=""
-          data-mobile-screen="active"
-          className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface pt-[var(--mv-safe-t)] pr-[var(--mv-safe-r)] pl-[var(--mv-safe-l)] shadow-[-12px_0_32px_rgb(0_0_0/0.16)]"
+          inert={!open || hasAside || undefined}
+          aria-hidden={!open || hasAside || undefined}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         >
-          {aside}
+          {renderedChildren}
         </div>
-      )}
+        {hasAside && (
+          <div
+            ref={setAsideEl}
+            data-aside=""
+            data-mobile-screen={open ? 'active' : 'leaving'}
+            inert={!open || undefined}
+            className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface pt-[var(--mv-safe-t)] pr-[var(--mv-safe-r)] pl-[var(--mv-safe-l)] shadow-[-12px_0_32px_rgb(0_0_0/0.16)]"
+          >
+            {renderedAside}
+          </div>
+        )}
+      </Leaving>
     </div>,
     stackHost,
   )

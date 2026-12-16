@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Copy, HelpCircle, Hourglass, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, Square, TimerOff, TriangleAlert, Unlink } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, Copy, HelpCircle, Hourglass, Info, ListChecks, Lock, LockOpen, MonitorDot, MoreHorizontal, RefreshCw, ShieldAlert, Square, TimerOff, TriangleAlert, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { Schemas, Session } from '../api/client'
@@ -9,7 +9,7 @@ import { modelShort } from '../lib/model'
 import { canCancelSessionTurn, findPendingToolPerm } from '../lib/toolPerm'
 import { stalledLine, stuckIdleLine } from '../lib/stuck'
 import { countHits, fitRows, mergePages, relatedIds, sortObjects } from '../lib/turns'
-import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
+import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useDesktop, useNow, wan } from '../lib/util'
 import { Badge, Blank, Button, ErrorState, Skeleton, Tip } from '../ui/base'
 import { Menu, Modal, Panel, PanelBack, PanelX, type MenuItem } from '../ui/overlay'
 import { displayState, isRetiredQuiet, RoleBadge, StatusDot, ToolMark } from '../ui/marks'
@@ -27,6 +27,7 @@ import { hm, PendingWeb, TurnList, type Hit } from './sessionTurns'
 import { scopedPath } from '../lib/scope'
 import { ProjectMark } from './scopeJump'
 import { useOpenAsk, useParamPage } from './nav'
+import { useViewportState } from '../mobile/viewport/manager'
 
 // 会话详情页（R-273，D-1145 选 B）：顶部一处状态 + 对象索引 + 按轮的对话时间线 + 底部输入框。
 // 状态只在头部出现一次（设计原则第 5 条）；模型概括标明是概括（第 11 条）；健康提醒是细条，没有时不占位。
@@ -231,6 +232,12 @@ function Head({
   onClose,
   onCancelTurn,
   cancellingTurn,
+  desktop,
+  compactChrome,
+  ultraTight,
+  chromeExpanded,
+  onToggleChrome,
+  hasPendingObj,
 }: {
   s: Session
   hs: Handoff[]
@@ -240,6 +247,12 @@ function Head({
   onClose: () => void
   onCancelTurn?: () => void
   cancellingTurn?: boolean
+  desktop: boolean
+  compactChrome?: boolean
+  ultraTight?: boolean
+  chromeExpanded?: boolean
+  onToggleChrome?: () => void
+  hasPendingObj?: boolean
 }) {
   const st = stateLine(s, hs, now)
   const working = (s.requirements ?? []).filter((r) => r.status === 'in_progress' || r.status === 'review' || r.status === 'blocked')
@@ -254,13 +267,28 @@ function Head({
       {children}
     </span>
   )
+  const collapsed = !!compactChrome && !chromeExpanded
   return (
-    <div className="shrink-0 border-b border-line px-4 pt-2.5 pb-2 sm:px-5 sm:pt-3.5 sm:pb-3">
-      <div className="flex items-center gap-2">
+    <div className={cx('shrink-0 border-b border-line px-3 sm:px-5', collapsed ? (ultraTight ? 'py-0.5' : 'py-1') : 'pt-2.5 pb-2 sm:pt-3.5 sm:pb-3')}>
+      <div className={cx('flex items-center gap-1.5 sm:gap-2', collapsed && (ultraTight ? 'h-9' : 'h-10'))}>
         <PanelBack onClose={onClose} />
-        <RoleBadge s={s} />
-        <h2 className="min-w-0 flex-1 truncate font-display text-[17px] font-semibold text-fg">{sessionTitle(s)}</h2>
-        {onCancelTurn && (
+        {collapsed ? <StatusDot state={st.dot} /> : <RoleBadge s={s} />}
+        <h2 className={cx('min-w-0 flex-1 truncate font-display font-semibold text-fg', collapsed ? 'text-[15px]' : 'text-[17px]')}>{sessionTitle(s)}</h2>
+        {compactChrome && onToggleChrome && (
+          <button
+            type="button"
+            data-session-chrome-toggle=""
+            aria-expanded={!!chromeExpanded}
+            aria-label={t.turns.info}
+            onClick={onToggleChrome}
+            className="press relative flex h-8 shrink-0 items-center gap-1 rounded-full bg-sunken px-2 text-[12px] text-fg-2"
+          >
+            {hasPendingObj && !chromeExpanded && <span className="size-1.5 rounded-full bg-reply" />}
+            <span className="max-[359px]:hidden">{st.label}</span>
+            <ChevronDown className={cx('size-3.5 transition-transform duration-150', chromeExpanded && 'rotate-180')} />
+          </button>
+        )}
+        {!collapsed && onCancelTurn && (
           <Tip content={t.session.cancelTurnHint}>
             <Button size="sm" variant="soft" loading={cancellingTurn} icon={<Square className="size-3 fill-current" />} onClick={onCancelTurn} data-cancel-turn="">
               {t.session.cancelTurn}
@@ -278,70 +306,75 @@ function Head({
         />
         <PanelX onClose={onClose} />
       </div>
-      <div className="mt-1.5 -ml-1 overflow-x-clip pl-1">
-        <div className="-ml-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-fg-3" data-state-line>
-          {seg(
-            'state',
-            <>
-              <span className="inline-flex items-center gap-1.5 font-medium text-fg">
-                <StatusDot state={st.dot} />
-                {st.label}
+      {!collapsed && (
+        <>
+          <div className="mt-1.5 -ml-1 overflow-x-clip pl-1">
+            <div className="-ml-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-fg-3" data-state-line>
+              {seg(
+                'state',
+                <>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-fg">
+                    <StatusDot state={st.dot} />
+                    {st.label}
+                  </span>
+                  {st.detail && <span>{st.detail}</span>}
+                </>,
+              )}
+              {keepOnlineActive(s, now) &&
+                seg(
+                  'keep-online',
+                  <Tip content={t.keepOnline.tip(deadlineTime(s.keep_online_until, now))}>
+                    <span data-keep-online className="inline-flex items-center gap-1 font-medium text-accent tabular">
+                      <Lock className="size-3.5 shrink-0" />
+                      {t.keepOnline.tagUntil(deadlineTime(s.keep_online_until, now))}
+                    </span>
+                  </Tip>,
+                )}
+              {/* 自报的说明、此刻在做什么（R-416）：名字在标题里，这两项作小字 */}
+              {s.note && seg('note', <span className="min-w-0 truncate">{s.note}</span>, 'min-w-0')}
+              {sessionNow(s) && seg('now', <span className="min-w-0 truncate">{t.session.now(sessionNow(s))}</span>, 'min-w-0')}
+              {working.length > 0 && (
+                <>
+                  {seg('working', <span>{t.turns.working}</span>)}
+                  {working.slice(0, 2).map((r) => seg(r.id, <RefChip code={r.code} title={r.title} status={r.status} label="title" />, 'min-w-0', false))}
+                  {working.length > 2 && seg('more', <span>+{working.length - 2}</span>, '', false)}
+                </>
+              )}
+              {/* 所属项目（R-510）：当前范围不含它时给「切到该项目」 */}
+              {s.project_id && seg('project', <ProjectMark projectId={s.project_id} projectName={s.project_name} />, 'min-w-0')}
+              {/* 移动端（含手机横屏）时长、工具、模型、设备收进「会话信息」，头部只留状态（D-1171） */}
+              {desktop &&
+                seg(
+                  'age',
+                  <Tip content={absTime(s.started_at)}>
+                    <span className="tabular">{t.turns.age(duration(s.started_at, s.state === 'ended' && s.last_active_at ? Date.parse(s.last_active_at) : now))}</span>
+                  </Tip>,
+                )}
+              {desktop &&
+                seg(
+                  'meta',
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <ToolMark tool={s.tool} size="sm" />
+                    <span className="truncate">{meta}</span>
+                  </span>,
+                  'max-w-full',
+                )}
+            </div>
+          </div>
+          {s.summary && (
+            <div className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-relaxed text-fg-2">
+              <Tip content={t.turns.guessTip}>
+                <span className="mt-[2px] shrink-0 rounded border border-line px-1 text-[11px] leading-4 text-fg-3">{t.turns.guess}</span>
+              </Tip>
+              <span className="min-w-0 max-sm:line-clamp-1">
+                <Linkify text={s.summary} />
               </span>
-              {st.detail && <span>{st.detail}</span>}
-            </>,
+            </div>
           )}
-          {keepOnlineActive(s, now) &&
-            seg(
-              'keep-online',
-              <Tip content={t.keepOnline.tip(deadlineTime(s.keep_online_until, now))}>
-                <span data-keep-online className="inline-flex items-center gap-1 font-medium text-accent tabular">
-                  <Lock className="size-3.5 shrink-0" />
-                  {t.keepOnline.tagUntil(deadlineTime(s.keep_online_until, now))}
-                </span>
-              </Tip>,
-            )}
-          {/* 自报的说明、此刻在做什么（R-416）：名字在标题里，这两项作小字 */}
-          {s.note && seg('note', <span className="min-w-0 truncate">{s.note}</span>, 'min-w-0')}
-          {sessionNow(s) && seg('now', <span className="min-w-0 truncate">{t.session.now(sessionNow(s))}</span>, 'min-w-0')}
-          {working.length > 0 && (
-            <>
-              {seg('working', <span>{t.turns.working}</span>)}
-              {working.slice(0, 2).map((r) => seg(r.id, <RefChip code={r.code} title={r.title} status={r.status} label="title" />, 'min-w-0', false))}
-              {working.length > 2 && seg('more', <span>+{working.length - 2}</span>, '', false)}
-            </>
-          )}
-          {/* 所属项目（R-510）：当前范围不含它时给「切到该项目」 */}
-          {s.project_id && seg('project', <ProjectMark projectId={s.project_id} projectName={s.project_name} />, 'min-w-0')}
-          {/* 手机宽度下时长、工具、模型、设备收进「会话信息」，头部只留状态（D-1171） */}
-          {seg(
-            'age',
-            <Tip content={absTime(s.started_at)}>
-              <span className="tabular">{t.turns.age(duration(s.started_at, s.state === 'ended' && s.last_active_at ? Date.parse(s.last_active_at) : now))}</span>
-            </Tip>,
-            'max-sm:hidden',
-          )}
-          {seg(
-            'meta',
-            <span className="inline-flex min-w-0 items-center gap-1">
-              <ToolMark tool={s.tool} size="sm" />
-              <span className="truncate">{meta}</span>
-            </span>,
-            'max-w-full max-sm:hidden',
-          )}
-        </div>
-      </div>
-      {s.summary && (
-        <div className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-relaxed text-fg-2">
-          <Tip content={t.turns.guessTip}>
-            <span className="mt-[2px] shrink-0 rounded border border-line px-1 text-[11px] leading-4 text-fg-3">{t.turns.guess}</span>
-          </Tip>
-          <span className="min-w-0 max-sm:line-clamp-1">
-            <Linkify text={s.summary} />
-          </span>
-        </div>
+          <Notices s={s} now={now} />
+          <Tasks list={running} now={now} />
+        </>
       )}
-      <Notices s={s} now={now} />
-      <Tasks list={running} now={now} />
     </div>
   )
 }
@@ -789,6 +822,8 @@ function Timeline({ s, pages, more, loadingOlder, loadOlder, hit, filterKey, mod
 }
 
 export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | null; onClose: () => void }) {
+  const desktop = useDesktop()
+  const vp = useViewportState()
   const now = useNow()
   const q = useSessionDetail(sessionKey)
   const tq = useSessionTurns(sessionKey)
@@ -798,9 +833,36 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
   const openNewReq = useParamPage('new')[1]
   const [info, setInfo] = useState(false)
   const [kindSel, setKindSel] = useState<string | null>(null)
+  // 矮视口（375×667 开键盘、844×390 横屏等）默认收起状态摘要与对象索引，保留可展开入口，确保正文与输入框绝不被挤出视口
+  const compactChrome = !desktop && (vp.visibleHeight <= 390 || (vp.occluded && vp.visibleHeight <= 520))
+  const ultraTight = !desktop && vp.visibleHeight <= 240
+  const [chromeExpanded, setChromeExpanded] = useState(false)
+  const [chromeEl, setChromeEl] = useState<HTMLDivElement | null>(null)
+  const [headerHeight, setHeaderHeight] = useState<number | undefined>(undefined)
   // 点需求 / 决策在会话抽屉左边再展开一张纸（R-196）
   const peek = usePeek(null, sessionKey)
-  useEffect(() => setKindSel(null), [sessionKey])
+  useEffect(() => {
+    setKindSel(null)
+    setChromeExpanded(false)
+  }, [sessionKey])
+  useEffect(() => {
+    if (compactChrome && vp.occluded) setChromeExpanded(false)
+  }, [compactChrome, vp.occluded])
+  useLayoutEffect(() => {
+    if (!chromeEl || desktop) {
+      setHeaderHeight(undefined)
+      return
+    }
+    const sync = () => {
+      const h = Math.round(chromeEl.getBoundingClientRect().height)
+      setHeaderHeight((prev) => (prev === h ? prev : h))
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(sync)
+    ro.observe(chromeEl)
+    return () => ro.disconnect()
+  }, [chromeEl, desktop])
   const s: Session | undefined = q.data?.session
   const handoffs = (q.data?.handoffs ?? []) as Handoff[]
   const relays = (q.data?.relays ?? []) as CommsRelay[]
@@ -909,33 +971,48 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
             <Skeleton className="h-32" />
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col" data-session-panel>
-            <Head
-              s={s}
-              hs={handoffs}
-              running={displayState(s) === 'done' ? [] : (pages[0]?.running ?? [])}
-              now={now}
-              menu={menu}
-              onClose={onClose}
-              onCancelTurn={canCancelTurn ? doCancelTurn : undefined}
-              cancellingTurn={cancellingTurn}
-            />
-            <SessionRelayBanner s={s} relays={relays} />
-            <Index objs={objs} sel={sel} onPick={pick} />
-            {sel && (
-              <div className="flex shrink-0 items-center gap-1.5 border-b border-accent/20 bg-accent-soft/60 px-4 py-1.5 text-[12.5px] text-accent sm:px-5" data-filter>
-                <span className="min-w-0 truncate">{selObj && (selObj.kind === 'req' || selObj.kind === 'dec') ? t.turns.filterLine(sel, (selObj.items ?? []).length) : t.turns.filterKind(t.turns.count[sel] ?? sel, (selObj?.items ?? []).length)}</span>
-                <span>·</span>
-                <button onClick={clear} className="shrink-0 font-medium underline-offset-2 hover:underline">
-                  {t.turns.clear}
-                </button>
-                {loaded === 0 && tq.hasNextPage && (
-                  <button onClick={loadOlder} className="ml-auto shrink-0 text-fg-3 hover:text-fg-2">
-                    {t.turns.loadOlder}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-session-panel>
+            <div
+              ref={setChromeEl}
+              className={cx('shrink-0', compactChrome && chromeExpanded && (ultraTight ? 'max-h-[38%] overflow-y-auto overscroll-contain' : 'max-h-[42%] overflow-y-auto overscroll-contain'))}
+            >
+              <Head
+                s={s}
+                hs={handoffs}
+                running={displayState(s) === 'done' ? [] : (pages[0]?.running ?? [])}
+                now={now}
+                menu={menu}
+                onClose={onClose}
+                onCancelTurn={canCancelTurn ? doCancelTurn : undefined}
+                cancellingTurn={cancellingTurn}
+                desktop={desktop}
+                compactChrome={compactChrome}
+                ultraTight={ultraTight}
+                chromeExpanded={chromeExpanded}
+                onToggleChrome={() => setChromeExpanded((v) => !v)}
+                hasPendingObj={objs.some((o) => o.pending)}
+              />
+              {(!compactChrome || chromeExpanded) && (
+                <>
+                  <SessionRelayBanner s={s} relays={relays} />
+                  <Index objs={objs} sel={sel} onPick={pick} />
+                </>
+              )}
+              {sel && (
+                <div className="flex shrink-0 items-center gap-1.5 border-b border-accent/20 bg-accent-soft/60 px-4 py-1.5 text-[12.5px] text-accent sm:px-5" data-filter>
+                  <span className="min-w-0 truncate">{selObj && (selObj.kind === 'req' || selObj.kind === 'dec') ? t.turns.filterLine(sel, (selObj.items ?? []).length) : t.turns.filterKind(t.turns.count[sel] ?? sel, (selObj?.items ?? []).length)}</span>
+                  <span>·</span>
+                  <button onClick={clear} className="shrink-0 font-medium underline-offset-2 hover:underline">
+                    {t.turns.clear}
                   </button>
-                )}
-              </div>
-            )}
+                  {loaded === 0 && tq.hasNextPage && (
+                    <button onClick={loadOlder} className="ml-auto shrink-0 text-fg-3 hover:text-fg-2">
+                      {t.turns.loadOlder}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             {tq.isError ? (
               <div className="p-5">
                 <ErrorState error={tq.error} onRetry={() => tq.refetch()} />
@@ -949,7 +1026,13 @@ export function SessionPanel({ sessionKey, onClose }: { sessionKey: string | nul
               <Timeline s={s} pages={pages} more={!!tq.hasNextPage} loadingOlder={tq.isFetchingNextPage} loadOlder={loadOlder} hit={hit} filterKey={sel} models={models} now={now} />
             )}
             {canMessage(s) ? (
-              <MessageBox s={s} who={s.role && t.role[s.role] ? t.role[s.role] : t.turns.self} onNew={() => openNewReq(`s:${s.key}`)} />
+              <MessageBox
+                s={s}
+                who={s.role && t.role[s.role] ? t.role[s.role] : t.turns.self}
+                onNew={() => openNewReq(`s:${s.key}`)}
+                headerReserve={headerHeight}
+                tight={ultraTight}
+              />
             ) : (
               <div className="shrink-0 border-t border-line px-5 pt-3 pb-[max(0.75rem,var(--mv-safe-b))] text-center text-[12.5px] text-fg-3">{t.turns.phEnded}</div>
             )}

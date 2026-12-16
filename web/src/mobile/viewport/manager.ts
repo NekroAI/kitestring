@@ -14,8 +14,9 @@ export type ViewportState = {
   editing: boolean
   occluded: boolean
   zoomed: boolean
-  // 当前可见区高度档位（供自适应输入区封顶、极矮横屏紧凑顶栏使用，离散到 24px 步进避免逐帧触发 React 重渲染）
+  // 当前可见区高度档位（离散到 24px 步进）与精确矮屏可见高度（<= 420px 时保留真实像素，避免矮屏输入区超界）
   heightBucket: number
+  visibleHeight: number
   // 同一方向记录到的最大布局高度与当前布局宽度（用于稳定区分手机横屏与平板弹键盘）
   layoutWidth: number
   stableLayoutHeight: number
@@ -30,6 +31,7 @@ const DEFAULT_STATE: ViewportState = {
   occluded: false,
   zoomed: false,
   heightBucket: 768,
+  visibleHeight: 768,
   layoutWidth: 1024,
   stableLayoutHeight: 768,
 }
@@ -37,6 +39,7 @@ const DEFAULT_STATE: ViewportState = {
 let state: ViewportState = {
   ...DEFAULT_STATE,
   heightBucket: Math.round(initialH() / 24) * 24,
+  visibleHeight: initialH(),
   layoutWidth: initialW(),
   stableLayoutHeight: initialH(),
 }
@@ -49,6 +52,7 @@ function setState(next: ViewportState) {
     state.occluded === next.occluded &&
     state.zoomed === next.zoomed &&
     state.heightBucket === next.heightBucket &&
+    state.visibleHeight === next.visibleHeight &&
     state.layoutWidth === next.layoutWidth &&
     state.stableLayoutHeight === next.stableLayoutHeight
   ) {
@@ -154,6 +158,22 @@ export function installViewportManager(root: HTMLElement = document.documentElem
   let rafId = 0
   let blurGraceTimer = 0
   let graceEditing = false
+  let pendingEditUntil = 0
+  let pendingEditTimer = 0
+
+  const isEditableTarget = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false
+    const hit = target.closest('input, textarea, select, [contenteditable="true"], [data-mobile-input-shell], label')
+    if (!hit) return false
+    if (hit instanceof HTMLLabelElement) {
+      const ctl = hit.control
+      if (ctl instanceof HTMLElement) return isEditableElement(ctl.tagName, (ctl as HTMLInputElement).type ?? '', ctl.isContentEditable)
+      return false
+    }
+    if (hit.hasAttribute('data-mobile-input-shell')) return true
+    if (hit instanceof HTMLElement) return isEditableElement(hit.tagName, (hit as HTMLInputElement).type ?? '', hit.isContentEditable)
+    return false
+  }
 
   const apply = (geom: ViewportGeometry, editing: boolean, layoutW: number, stableH: number) => {
     if (!sameGeometry(lastGeom, geom)) {
@@ -182,12 +202,17 @@ export function installViewportManager(root: HTMLElement = document.documentElem
         root.style.removeProperty('--keyboard-inset')
       }
     }
+    const rawH = geom.height || stableH
+    const bucket = Math.round(rawH / 24) * 24
+    // 矮视口（<= 420px，如横屏软键盘 195px / 小屏软键盘 310px）保留 4px 精度，避免向下取整或向上取整把输入区顶出屏外
+    const visibleHeight = rawH <= 420 ? Math.floor(rawH / 4) * 4 : bucket
     setState({
       keyboardMode: geom.keyboardMode,
       editing,
       occluded: geom.occluded,
       zoomed: geom.zoomed,
-      heightBucket: Math.round((geom.height || stableH) / 24) * 24,
+      heightBucket: bucket,
+      visibleHeight,
       layoutWidth: layoutW,
       stableLayoutHeight: stableH,
     })
@@ -206,6 +231,7 @@ export function installViewportManager(root: HTMLElement = document.documentElem
     }
     const el = activeEditable()
     const editing = !!el || graceEditing
+    const pendingEdit = !editing && performance.now() < pendingEditUntil
     const geom = computeViewportGeometry({
       layoutWidth: layoutW,
       layoutHeight: layoutH,
@@ -216,6 +242,7 @@ export function installViewportManager(root: HTMLElement = document.documentElem
       vvLeft: vv?.offsetLeft ?? 0,
       scale: vv?.scale ?? 1,
       editing,
+      pendingEdit,
       wasCover: lastGeom?.followingCover ?? false,
       hasVisualViewport: !!vv,
     })
@@ -228,11 +255,22 @@ export function installViewportManager(root: HTMLElement = document.documentElem
     rafId = requestAnimationFrame(measureAndApply)
   }
 
+  const onPointerEditIntent = (e: Event) => {
+    if (!isEditableTarget(e.target)) return
+    pendingEditUntil = performance.now() + 650
+    if (pendingEditTimer) window.clearTimeout(pendingEditTimer)
+    pendingEditTimer = window.setTimeout(() => {
+      pendingEditTimer = 0
+      if (performance.now() >= pendingEditUntil) schedule()
+    }, 680)
+  }
+
   const onFocusIn = () => {
     if (blurGraceTimer) {
       window.clearTimeout(blurGraceTimer)
       blurGraceTimer = 0
     }
+    pendingEditUntil = 0
     graceEditing = false
     schedule()
     const el = activeEditable()
@@ -261,6 +299,8 @@ export function installViewportManager(root: HTMLElement = document.documentElem
   window.addEventListener('orientationchange', schedule)
   window.addEventListener('pageshow', schedule)
   document.addEventListener('visibilitychange', onWake)
+  document.addEventListener('pointerdown', onPointerEditIntent, { passive: true, capture: true })
+  document.addEventListener('touchstart', onPointerEditIntent, { passive: true, capture: true })
   document.addEventListener('focusin', onFocusIn)
   document.addEventListener('focusout', onFocusOut)
 
@@ -270,6 +310,7 @@ export function installViewportManager(root: HTMLElement = document.documentElem
   teardownFn = () => {
     if (rafId) cancelAnimationFrame(rafId)
     if (blurGraceTimer) window.clearTimeout(blurGraceTimer)
+    if (pendingEditTimer) window.clearTimeout(pendingEditTimer)
     cancelPendingReveal?.()
     vv?.removeEventListener('resize', schedule)
     vv?.removeEventListener('scroll', schedule)
@@ -277,6 +318,8 @@ export function installViewportManager(root: HTMLElement = document.documentElem
     window.removeEventListener('orientationchange', schedule)
     window.removeEventListener('pageshow', schedule)
     document.removeEventListener('visibilitychange', onWake)
+    document.removeEventListener('pointerdown', onPointerEditIntent, true)
+    document.removeEventListener('touchstart', onPointerEditIntent, true)
     document.removeEventListener('focusin', onFocusIn)
     document.removeEventListener('focusout', onFocusOut)
     delete root.dataset.keyboard

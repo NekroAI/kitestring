@@ -1114,6 +1114,267 @@ async function runSuiteForBrowser(browserKind) {
       )
     }
 
+    // ========== V03e（会话页小屏/横屏输入区防挤出 + 真实命中发送 + 需求验收横屏安全，整改重点 #1） ==========
+    if (seed?.sessions?.dev) {
+      const { ctx, page } = await loginContext(browser, { viewport: { width: 390, height: 844 }, hasTouch: true })
+      await page.goto(`${HUB}/all/?s=${encodeURIComponent(seed.sessions.dev)}`, { waitUntil: 'networkidle' })
+      await page.waitForSelector('[data-session-panel] [data-timeline]', { timeout: 6000 })
+      await page.waitForTimeout(300)
+
+      const measureSessionCombo = async (vw, vh, vvH, lines, label) => {
+        await page.setViewportSize({ width: vw, height: vh })
+        await page.waitForTimeout(160)
+        const text =
+          lines === 1
+            ? '单行验证消息'
+            : Array.from({ length: lines }, (_, i) => `第 ${i + 1} 行会话小屏/横屏回归验证文本`).join('\n')
+        await setTextareaValue(page, '[data-session-panel] [data-composer] textarea', text)
+        await page.evaluate(
+          ({ w, h }) => window.__ksProbe.setVV({ width: w, height: h, offsetTop: 0 }, ['resize', 'scroll']),
+          { w: vw, h: vvH },
+        )
+        await page.waitForTimeout(150)
+        const m = await page.evaluate((targetH) => {
+          const tl = document.querySelector('[data-session-panel] [data-timeline]')
+          const cmp = document.querySelector('[data-session-panel] [data-composer]')
+          const btn = document.querySelector('[data-session-panel] [data-composer] button[aria-label="发送"]')
+          const tlR = tl?.getBoundingClientRect()
+          const cmpR = cmp?.getBoundingClientRect()
+          const btnR = btn?.getBoundingClientRect()
+          let hitOk = false
+          if (btn && btnR && btnR.width > 0 && btnR.height > 0 && btnR.bottom <= targetH + 2) {
+            const cx = Math.min(window.innerWidth - 2, Math.max(2, btnR.left + btnR.width / 2))
+            const cy = Math.min(targetH - 2, Math.max(2, btnR.top + btnR.height / 2))
+            const hit = document.elementFromPoint(cx, cy)
+            hitOk = !!hit && (hit === btn || btn.contains(hit))
+          }
+          return {
+            timelineH: tlR ? Math.round(tlR.height) : 0,
+            composerBottom: cmpR ? Math.round(cmpR.bottom) : 999,
+            sendBottom: btnR ? Math.round(btnR.bottom) : 999,
+            sendVisible: !!btnR && btnR.top >= 0 && btnR.bottom <= targetH + 2 && btnR.height >= 24,
+            hitOk,
+            overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          }
+        }, vvH)
+        return { label, vw, vh, vvH, lines, ...m, ok: m.timelineH >= 32 && m.sendVisible && m.hitOk && m.overflowX <= 1 }
+      }
+
+      const matrix = []
+      for (const lines of [1, 4, 8, 32]) {
+        matrix.push(await measureSessionCombo(390, 844, 480, lines, `390x844/480-${lines}L`))
+      }
+      for (const lines of [1, 4, 8, 32]) {
+        const r = await measureSessionCombo(375, 667, 310, lines, `375x667/310-${lines}L`)
+        matrix.push(r)
+        if (lines === 4) await shot(page, 'session-375x310-4lines')
+      }
+      for (const lines of [1, 4, 8, 32]) {
+        matrix.push(await measureSessionCombo(844, 390, 195, lines, `844x390/195-${lines}L`))
+      }
+
+      // 844x390 / vvH=195 下叠加 2 张图片附件 + 32 行长文
+      let attachLandOk = false
+      let attachLandMetrics = null
+      const fileInp = page.locator('[data-session-panel] [data-composer] input[type="file"]').first()
+      if (await fileInp.count()) {
+        await fileInp.setInputFiles([
+          { name: 'sess-1.png', mimeType: 'image/png', buffer: TINY_PNG },
+          { name: 'sess-2.png', mimeType: 'image/png', buffer: TINY_PNG },
+        ])
+        await waitUntil(
+          page,
+          () => ({ done: document.querySelectorAll('[data-session-panel] [data-composer] img').length >= 2 }),
+          undefined,
+          4000,
+        )
+        await page.waitForTimeout(160)
+        await shot(page, 'session-844x195-long')
+        attachLandMetrics = await page.evaluate(() => {
+          const tl = document.querySelector('[data-session-panel] [data-timeline]')?.getBoundingClientRect()
+          const btn = document.querySelector('[data-session-panel] [data-composer] button[aria-label="发送"]')
+          const btnR = btn?.getBoundingClientRect()
+          const hit = btnR ? document.elementFromPoint(btnR.left + btnR.width / 2, btnR.top + btnR.height / 2) : null
+          return {
+            timelineH: tl ? Math.round(tl.height) : 0,
+            sendBottom: btnR ? Math.round(btnR.bottom) : 999,
+            hitOk: !!btn && !!hit && (hit === btn || btn.contains(hit)),
+            imgs: document.querySelectorAll('[data-session-panel] [data-composer] img').length,
+          }
+        })
+        attachLandOk =
+          attachLandMetrics.imgs >= 2 &&
+          attachLandMetrics.timelineH >= 24 &&
+          attachLandMetrics.sendBottom <= 197 &&
+          attachLandMetrics.hitOk
+        // 清理附件避免影响后续测试
+        await page.evaluate(() => {
+          for (const b of document.querySelectorAll('[data-session-panel] [data-composer] button[aria-label="移除"], [data-session-panel] [data-composer] button[aria-label="删除"]')) {
+            if (b instanceof HTMLElement) b.click()
+          }
+        })
+        await page.waitForTimeout(140)
+      }
+
+      // 横屏折叠头部展开/收起切换：展开头部信息后发送按钮依然可见可点，收起后恢复时间线高度
+      let chromeToggleOk = false
+      let chromeToggleMetrics = null
+      const toggleBtn = page.locator('[data-session-chrome-toggle]').first()
+      if (await toggleBtn.count()) {
+        await toggleBtn.click()
+        await page.waitForTimeout(150)
+        const expandedSt = await page.evaluate(() => {
+          const t = document.querySelector('[data-session-chrome-toggle]')
+          const btn = document.querySelector('[data-session-panel] [data-composer] button[aria-label="发送"]')
+          const r = btn?.getBoundingClientRect()
+          return { expanded: t?.getAttribute('aria-expanded') === 'true', sendBottom: r ? Math.round(r.bottom) : 999 }
+        })
+        await toggleBtn.click()
+        await page.waitForTimeout(150)
+        const collapsedSt = await page.evaluate(() => {
+          const t = document.querySelector('[data-session-chrome-toggle]')
+          const tl = document.querySelector('[data-session-panel] [data-timeline]')?.getBoundingClientRect()
+          return { collapsed: t?.getAttribute('aria-expanded') === 'false', timelineH: tl ? Math.round(tl.height) : 0 }
+        })
+        chromeToggleMetrics = { expandedSt, collapsedSt }
+        chromeToggleOk = expandedSt.expanded && expandedSt.sendBottom <= 197 && collapsedSt.collapsed && collapsedSt.timelineH >= 32
+      }
+
+      // 844x390 / vvH=195 下真实点击发送按钮并验证 HTTP 200（POST /api/sessions/{key}/reply）
+      const landMsg = `横屏195实测发送 ${browserKind} ${Date.now()}`
+      await setTextareaValue(page, '[data-session-panel] [data-composer] textarea', landMsg)
+      await page.waitForTimeout(120)
+      let realSendOk = false
+      const sendRect = await page.locator('[data-session-panel] [data-composer] button[aria-label="发送"]').first().boundingBox()
+      if (sendRect) {
+        const postP = page.waitForResponse(
+          (r) => r.request().method() === 'POST' && r.url().includes('/reply'),
+          { timeout: 6000 },
+        )
+        await page.mouse.click(sendRect.x + sendRect.width / 2, sendRect.y + sendRect.height / 2)
+        try {
+          const resp = await postP
+          realSendOk = resp.ok()
+        } catch {
+          realSendOk = false
+        }
+      }
+      await page.evaluate(() => window.__ksProbe.resetVV())
+
+      // 举一反三：审批 Verdict 在 844x390 / vvH=195 横屏键盘下同样按钮可见且正文可读
+      let verdictLandOk = true
+      let verdictLandMetrics = null
+      if (seed?.reqs?.review3) {
+        await page.setViewportSize({ width: 844, height: 390 })
+        await page.goto(`${HUB}/all/?a=r:${seed.reqs.review3}`, { waitUntil: 'networkidle' })
+        await page.waitForSelector('[data-req-scroll]', { timeout: 6000 })
+        await setTextareaValue(page, '[data-composer] textarea', '横屏195验收附言验证\n第二行\n第三行\n第四行')
+        await page.evaluate(() => window.__ksProbe.setVV({ width: 844, height: 195, offsetTop: 0 }, ['resize', 'scroll']))
+        await page.waitForTimeout(160)
+        verdictLandMetrics = await page.evaluate(() => {
+          const body = document.querySelector('[data-req-scroll]')?.getBoundingClientRect()
+          const passBtn = [...document.querySelectorAll('button')].find((b) => !b.closest('[inert]') && b.textContent?.trim() === '通过')
+          const backBtn = [...document.querySelectorAll('button')].find((b) => !b.closest('[inert]') && b.textContent?.trim() === '退回')
+          return {
+            bodyH: body ? Math.round(body.height) : 0,
+            passBottom: passBtn ? Math.round(passBtn.getBoundingClientRect().bottom) : 999,
+            backBottom: backBtn ? Math.round(backBtn.getBoundingClientRect().bottom) : 999,
+          }
+        })
+        verdictLandOk =
+          verdictLandMetrics.bodyH >= 24 &&
+          verdictLandMetrics.passBottom <= 197 &&
+          verdictLandMetrics.backBottom <= 197
+        await setTextareaValue(page, '[data-composer] textarea', '')
+        await page.evaluate(() => window.__ksProbe.resetVV())
+      }
+
+      const v03ePass = matrix.every((x) => x.ok) && attachLandOk && chromeToggleOk && realSendOk && verdictLandOk
+      record('V03e_session_short_screen_and_landscape', v03ePass, {
+        matrix,
+        attachLandMetrics,
+        chromeToggleOk,
+        chromeToggleMetrics,
+        realSendOk,
+        verdictLandMetrics,
+      })
+      await ctx.close()
+    }
+
+    // ========== V03f（键盘反序事件 pointerdown -> vv.resize 早于 focusin 零跳变 + Safari 地址栏微变免疫，整改重点 #5） ==========
+    {
+      const { ctx, page } = await loginContext(browser, { viewport: { width: 390, height: 844 }, hasTouch: true })
+      await page.goto(`${HUB}/all/requirements?r=${seed?.reqs?.deep17 || 'R-17'}`, { waitUntil: 'networkidle' })
+      await page.waitForSelector('[data-composer] textarea', { timeout: 6000 })
+      await page.waitForTimeout(260)
+
+      // 1) 反序：仅派发输入区 touch pointerdown（尚未 focus），立刻逐步收缩 vv.height 844→810→770→745→744→650→480
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        const ta = [...document.querySelectorAll('[data-composer] textarea')].find((el) => !el.closest('[inert]'))
+        if (ta) {
+          const r = ta.getBoundingClientRect()
+          ta.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              cancelable: true,
+              pointerId: 91,
+              pointerType: 'touch',
+              isPrimary: true,
+              clientX: r.left + 20,
+              clientY: r.top + 12,
+              buttons: 1,
+            }),
+          )
+        }
+      })
+      const revFrames = []
+      for (const h of [844, 810, 770, 745, 744, 650, 480]) {
+        await page.evaluate((vh) => window.__ksProbe.setVV({ height: vh, offsetTop: 0 }, ['resize']), h)
+        await page.waitForTimeout(24)
+        const st = await page.evaluate(() => {
+          const shell = document.querySelector('[data-mobile-shell]')
+          const cmp = [...document.querySelectorAll('[data-composer]')].find((el) => !el.closest('[inert]'))
+          return {
+            shellH: shell ? Math.round(shell.getBoundingClientRect().height) : 0,
+            cmpBottom: cmp ? Math.round(cmp.getBoundingClientRect().bottom) : 0,
+          }
+        })
+        revFrames.push({ vvH: h, ...st })
+      }
+      let revMaxJump = 0
+      for (let i = 1; i < revFrames.length; i++) {
+        const dv = Math.abs(revFrames[i].vvH - revFrames[i - 1].vvH)
+        const ds = Math.abs(revFrames[i].shellH - revFrames[i - 1].shellH)
+        revMaxJump = Math.max(revMaxJump, Math.abs(ds - dv))
+      }
+      const revAllVisible = revFrames.every((f) => f.cmpBottom > 0 && f.cmpBottom <= f.vvH + 2)
+
+      // 2) 非编辑态 Safari 地址栏微变（844 -> 800，44px，无输入区 pointerdown 且无焦点）：必须保持 keyboardMode='' 且 shellH=844
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        window.__ksProbe.resetVV()
+      })
+      await page.waitForTimeout(720)
+      await page.evaluate(() => window.__ksProbe.setVV({ height: 800, offsetTop: 0 }, ['resize']))
+      await page.waitForTimeout(60)
+      const safariBar = await page.evaluate(() => {
+        const shell = document.querySelector('[data-mobile-shell]')
+        return {
+          kbAttr: document.documentElement.dataset.mobileKb || '',
+          shellH: shell ? Math.round(shell.getBoundingClientRect().height) : 0,
+        }
+      })
+      await page.evaluate(() => window.__ksProbe.resetVV())
+
+      record(
+        'V03f_reverse_order_keyboard_and_safari_bar',
+        revMaxJump <= 1 && revAllVisible && safariBar.kbAttr === '' && safariBar.shellH === 844,
+        { revMaxJump, revAllVisible, revFrames, safariBar },
+      )
+      await ctx.close()
+    }
+
     // ========== V07, V08 & P03（审批 3 秒撤销、草稿刷新恢复、长文本 10/16/24/32 行 + 多附件 + 全屏编辑） ==========
     if (seed?.reqs?.review3) {
       const { ctx, page } = await loginContext(browser, { viewport: { width: 390, height: 844 }, hasTouch: true })
@@ -1191,16 +1452,93 @@ async function runSuiteForBrowser(browserKind) {
         passBottomWithFiles = attachSt.passBottom
       }
 
-      // 打开全屏编辑器并同步修改草稿
+      // 打开全屏编辑器：验证末尾光标滚入可见区、收起恢复、中间光标滚入可见区、IME Escape 不误关、草稿同步（整改重点 #4）
       let fsOpened = false
       let fsSynced = false
+      let fsCaretEnd = null
+      let fsCollapseBack = null
+      let fsCaretMid = null
+      let fsImeSafe = false
+      const long32Text = Array.from({ length: 32 }, (_, i) => `第 ${i + 1} 行长审批意见，用于验证输入区封顶、正文可读且审批按钮绝不被推出视口。`).join('\n')
+      await setTextareaValue(page, '[data-composer] textarea', long32Text)
+      await page.evaluate((len) => {
+        const ta = [...document.querySelectorAll('[data-composer] textarea')].find((el) => !el.closest('[inert]'))
+        if (ta instanceof HTMLTextAreaElement) {
+          ta.focus()
+          ta.setSelectionRange(len, len)
+        }
+      }, long32Text.length)
+      await page.waitForTimeout(80)
+
       const expandBtn = page.locator('[data-expand-editor]').first()
       if (await expandBtn.count()) {
         await expandBtn.click()
         await page.waitForSelector('[data-fullscreen-editor]', { timeout: 3000 })
-        await page.waitForTimeout(200)
+        await page.waitForTimeout(180)
         fsOpened = (await page.locator('[data-fullscreen-editor]').count()) > 0
+        fsCaretEnd = await page.evaluate((expectedLen) => {
+          const ed = document.querySelector('[data-fullscreen-editor] textarea')
+          if (!(ed instanceof HTMLTextAreaElement)) return null
+          return {
+            selStart: ed.selectionStart,
+            selEnd: ed.selectionEnd,
+            expectedLen,
+            scrollTop: Math.round(ed.scrollTop),
+            scrollHeight: Math.round(ed.scrollHeight),
+            clientHeight: Math.round(ed.clientHeight),
+            maxScroll: Math.max(0, Math.round(ed.scrollHeight - ed.clientHeight)),
+            windowScrollY: Math.round(window.scrollY),
+          }
+        }, long32Text.length)
         await shot(page, 'p03-fullscreen-editor')
+
+        // 收起编辑：验证原 textarea 保留末尾选区与滚动，且背景不滚
+        await page.locator('[data-fullscreen-editor] button[aria-label="收起编辑"]').first().click()
+        await page.waitForTimeout(180)
+        fsCollapseBack = await page.evaluate((expectedLen) => {
+          const ta = [...document.querySelectorAll('[data-composer] textarea')].find((el) => !el.closest('[inert]'))
+          if (!(ta instanceof HTMLTextAreaElement)) return null
+          return {
+            selEnd: ta.selectionEnd,
+            expectedLen,
+            scrollTop: Math.round(ta.scrollTop),
+            maxScroll: Math.max(0, Math.round(ta.scrollHeight - ta.clientHeight)),
+            windowScrollY: Math.round(window.scrollY),
+          }
+        }, long32Text.length)
+
+        // 中间光标（第 17 行附近）展开验证 + IME Escape 不关闭验证
+        const midPos = long32Text.indexOf('第 17 行')
+        await page.evaluate((pos) => {
+          const ta = [...document.querySelectorAll('[data-composer] textarea')].find((el) => !el.closest('[inert]'))
+          if (ta instanceof HTMLTextAreaElement) {
+            ta.focus()
+            ta.setSelectionRange(pos, pos)
+          }
+        }, midPos)
+        await page.waitForTimeout(60)
+        await expandBtn.click()
+        await page.waitForSelector('[data-fullscreen-editor]', { timeout: 3000 })
+        await page.waitForTimeout(180)
+        fsCaretMid = await page.evaluate((expectedPos) => {
+          const ed = document.querySelector('[data-fullscreen-editor] textarea')
+          if (!(ed instanceof HTMLTextAreaElement)) return null
+          return {
+            selEnd: ed.selectionEnd,
+            expectedPos,
+            scrollTop: Math.round(ed.scrollTop),
+            maxScroll: Math.max(0, Math.round(ed.scrollHeight - ed.clientHeight)),
+            windowScrollY: Math.round(window.scrollY),
+          }
+        }, midPos)
+
+        // 中文输入法组合态 Escape 不误关全屏编辑器
+        await page.evaluate(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true }))
+        })
+        await page.waitForTimeout(80)
+        fsImeSafe = (await page.locator('[data-fullscreen-editor]').count()) > 0
+
         await setTextareaValue(page, '[data-fullscreen-editor] textarea', '全屏编辑器同步回归文本')
         await page.waitForTimeout(100)
         await page.locator('[data-fullscreen-editor] button[aria-label="收起编辑"]').first().click()
@@ -1231,10 +1569,55 @@ async function runSuiteForBrowser(browserKind) {
         }
       })
 
+      const fsCaretEndOk =
+        !!fsCaretEnd &&
+        fsCaretEnd.selStart === fsCaretEnd.expectedLen &&
+        fsCaretEnd.selEnd === fsCaretEnd.expectedLen &&
+        fsCaretEnd.maxScroll > 100 &&
+        fsCaretEnd.scrollTop >= fsCaretEnd.maxScroll - 40 &&
+        fsCaretEnd.windowScrollY === 0
+      const fsCollapseOk =
+        !!fsCollapseBack &&
+        fsCollapseBack.selEnd === fsCollapseBack.expectedLen &&
+        (fsCollapseBack.maxScroll <= 1 || fsCollapseBack.scrollTop >= fsCollapseBack.maxScroll - 40) &&
+        fsCollapseBack.windowScrollY === 0
+      const fsCaretMidOk =
+        !!fsCaretMid &&
+        fsCaretMid.selEnd === fsCaretMid.expectedPos &&
+        fsCaretMid.scrollTop > 20 &&
+        fsCaretMid.scrollTop < fsCaretMid.maxScroll - 20 &&
+        fsCaretMid.windowScrollY === 0
+
       record(
         'P03_long_text_attachments_and_fullscreen_editor',
-        lineChecks.every((x) => x.ok) && lineChecks[3].taInternalScroll && attachCount >= 3 && passBottomWithFiles <= 482 && fsOpened && fsSynced && undoVisible && stillHere,
-        { lineChecks, attachCount, passBottomWithFiles, fsOpened, fsSynced, undoVisible, stillHere },
+        lineChecks.every((x) => x.ok) &&
+          lineChecks[3].taInternalScroll &&
+          attachCount >= 3 &&
+          passBottomWithFiles <= 482 &&
+          fsOpened &&
+          fsCaretEndOk &&
+          fsCollapseOk &&
+          fsCaretMidOk &&
+          fsImeSafe &&
+          fsSynced &&
+          undoVisible &&
+          stillHere,
+        {
+          lineChecks,
+          attachCount,
+          passBottomWithFiles,
+          fsOpened,
+          fsCaretEnd,
+          fsCaretEndOk,
+          fsCollapseBack,
+          fsCollapseOk,
+          fsCaretMid,
+          fsCaretMidOk,
+          fsImeSafe,
+          fsSynced,
+          undoVisible,
+          stillHere,
+        },
       )
 
       // V07b: 手动切到队列下一条审批 + 工作台显式快捷菜单
@@ -1327,15 +1710,103 @@ async function runSuiteForBrowser(browserKind) {
       const returnedToList = (await eb.page.locator('[data-req-scroll]').count()) === 0
       await eb.ctx.close()
 
-      // P01b: 底部悬浮胶囊滑块：中途打断弹簧 + 跟手横拖 + 松手切换 + 拖动后独立轻点不被吞
+      // P01b: 底部悬浮胶囊滑块：逐帧真实弹簧验证（绝不提前取消瞬移，整改重点 #3）+ 中途反向点击 + 中途抓住横拖 + 拖动后独立轻点不被吞
       const tb = await loginContext(browser, { viewport: { width: 390, height: 844 }, hasTouch: true })
       await tb.page.goto(`${HUB}/all/`, { waitUntil: 'networkidle' })
       await tb.page.waitForTimeout(300)
       const barBox = await tb.page.locator('[data-mobile-tabbar] .grid').first().boundingBox()
       const knob0 = await readVisualBox(tb.page, '[data-tab-knob]')
-      // 点击「更多」（第 5 项）启动弹簧，55ms 后中途按下打断并测量真实中段坐标
+
+      // 1) 逐帧采样 Tab 0 -> Tab 4 弹簧轨迹（必须存在 >= 4 个真正中间帧与运行中 WAAPI 动画）
+      const tabSpring = await tb.page.evaluate(async () => {
+        const knob = document.querySelector('[data-tab-knob]')
+        const btn = document.querySelector('[data-mobile-tabbar] [data-tab="4"]')
+        if (!knob || !(btn instanceof HTMLElement)) return { frames: [], maxAnims: 0 }
+        const frames = []
+        const t0 = performance.now()
+        const readTx = () => {
+          const cs = getComputedStyle(knob).transform
+          if (!cs || cs === 'none') return 0
+          try {
+            return Math.round(new DOMMatrixReadOnly(cs).m41 * 10) / 10
+          } catch {
+            return 0
+          }
+        }
+        const capture = () => {
+          const ms = Math.round(performance.now() - t0)
+          const r = knob.getBoundingClientRect()
+          const anims = knob.getAnimations ? knob.getAnimations().filter((a) => a.playState === 'running').length : 0
+          frames.push({ ms, left: Math.round(r.left * 10) / 10, tx: readTx(), anims })
+        }
+        capture()
+        btn.click()
+        await new Promise((resolve) => {
+          const tick = () => {
+            capture()
+            if (performance.now() - t0 >= 460) resolve(true)
+            else requestAnimationFrame(tick)
+          }
+          requestAnimationFrame(tick)
+        })
+        return {
+          frames,
+          maxAnims: frames.reduce((m, f) => Math.max(m, f.anims), 0),
+        }
+      })
+      const startTx = tabSpring.frames[0]?.tx ?? 0
+      const endTx = tabSpring.frames[tabSpring.frames.length - 1]?.tx ?? 0
+      const tabMidFrames = tabSpring.frames.filter((f) => f.tx > startTx + 15 && f.tx < endTx - 15)
+      const tabSettleFrame = tabSpring.frames.find((f) => f.ms > 0 && Math.abs(f.tx - endTx) <= 3)
+      const tabSettleMs = tabSettleFrame?.ms ?? 0
+      const tabTraceLine = tabSpring.frames
+        .filter((_, idx) => idx % 2 === 0 || idx === tabSpring.frames.length - 1)
+        .map((f) => `${f.ms}ms:left=${f.left}:tx=${f.tx}:anim=${f.anims}`)
+        .join(' | ')
+      results.metrics.tabSpring = {
+        startTx,
+        endTx,
+        midFrameCount: tabMidFrames.length,
+        maxAnims: tabSpring.maxAnims,
+        settleMs: tabSettleMs,
+        trace: tabTraceLine,
+      }
+
+      // 2) 中途点击反向打断：从 Tab 0 点 Tab 4，约 75ms 后仍在飞行中立刻点回 Tab 0
+      await tb.page.locator('[data-mobile-tabbar] [data-tab="0"]').first().click()
+      await tb.page.waitForTimeout(480)
+      const tabReversal = await tb.page.evaluate(async () => {
+        const knob = document.querySelector('[data-tab-knob]')
+        const b4 = document.querySelector('[data-mobile-tabbar] [data-tab="4"]')
+        const b0 = document.querySelector('[data-mobile-tabbar] [data-tab="0"]')
+        if (!knob || !(b4 instanceof HTMLElement) || !(b0 instanceof HTMLElement)) return null
+        const readTx = () => {
+          const cs = getComputedStyle(knob).transform
+          if (!cs || cs === 'none') return 0
+          return Math.round(new DOMMatrixReadOnly(cs).m41 * 10) / 10
+        }
+        b4.click()
+        await new Promise((r) => setTimeout(r, 75))
+        const txAtReverse = readTx()
+        const frames = []
+        const t0 = performance.now()
+        b0.click()
+        await new Promise((resolve) => {
+          const tick = () => {
+            frames.push({ ms: Math.round(performance.now() - t0), tx: readTx() })
+            if (performance.now() - t0 >= 460) resolve(true)
+            else requestAnimationFrame(tick)
+          }
+          requestAnimationFrame(tick)
+        })
+        const finalTx = frames[frames.length - 1]?.tx ?? 999
+        const returnMid = frames.filter((f) => f.tx > 15 && f.tx < txAtReverse - 15).length
+        return { txAtReverse, finalTx, returnMid, path: location.pathname }
+      })
+
+      // 3) 真实中途抓住并拖动到「通讯」，再立刻独立轻点「需求」（确认不瞬移也不吞点击）
       await tb.page.locator('[data-mobile-tabbar] [data-tab="4"]').first().click()
-      await tb.page.waitForTimeout(55)
+      await tb.page.waitForTimeout(75)
       const knobMidFlight = await readVisualBox(tb.page, '[data-tab-knob]')
       let knobDragX = 0
       let tabAfterDrag = ''
@@ -1351,11 +1822,11 @@ async function runSuiteForBrowser(browserKind) {
         knobDragX = knobDuringDrag?.tx ?? 0
         await shot(tb.page, 'p01-tabbar-knob-drag')
         await emitPointer(tb.page, '[data-mobile-tabbar] .grid', 'pointerup', targetX, y, 41)
-        await tb.page.waitForTimeout(260)
+        await tb.page.waitForTimeout(320)
         tabAfterDrag = new URL(tb.page.url()).pathname
         // 紧接着独立轻点「需求」（不能被时间窗误吞）
         await tb.page.locator('[data-mobile-tabbar] [data-tab="1"]').first().click()
-        await tb.page.waitForTimeout(260)
+        await tb.page.waitForTimeout(320)
         tabAfterImmediateTap = new URL(tb.page.url()).pathname
       }
       await tb.ctx.close()
@@ -1504,8 +1975,18 @@ async function runSuiteForBrowser(browserKind) {
         Math.abs(ebAfterCancel?.left ?? 99) <= 1 &&
         stillOnDetailAfterCancel &&
         returnedToList &&
-        // TabBar knob
-        (knobMidFlight?.tx ?? 0) > (knob0?.tx ?? 0) + 10 &&
+        // TabBar knob（必须有真实中间帧、运行中 WAAPI 弹簧、真实中途反向与中途抓住）
+        tabMidFrames.length >= 4 &&
+        tabSpring.maxAnims >= 1 &&
+        tabSettleMs >= 120 &&
+        !!tabReversal &&
+        tabReversal.txAtReverse > 25 &&
+        tabReversal.txAtReverse < endTx - 25 &&
+        tabReversal.returnMid >= 2 &&
+        Math.abs(tabReversal.finalTx) <= 3 &&
+        tabReversal.path === '/all/' &&
+        (knobMidFlight?.tx ?? 0) > (knob0?.tx ?? 0) + 20 &&
+        (knobMidFlight?.tx ?? 999) < endTx - 20 &&
         knobDragX > 60 &&
         tabAfterDrag === '/all/comms' &&
         tabAfterImmediateTap === '/all/requirements' &&
@@ -1538,6 +2019,11 @@ async function runSuiteForBrowser(browserKind) {
         },
         tabBar: {
           knob0Tx: knob0?.tx,
+          endTx,
+          midFrameCount: tabMidFrames.length,
+          maxAnims: tabSpring.maxAnims,
+          settleMs: tabSettleMs,
+          tabReversal,
           knobMidFlightTx: knobMidFlight?.tx,
           knobDragX,
           tabAfterDrag,
@@ -1547,6 +2033,242 @@ async function runSuiteForBrowser(browserKind) {
         pager: { pagerMid, pagerReversed, pagerArmed, switched: pagerUrlAfter !== pagerUrlBefore, pagerInertCount },
         swipeRow: { rowCount, row0OpenTx, row1OpenTx, row0ClosedByRow1 },
       })
+
+      // ========== P01f（按钮返回 / 浏览器后退 / 退场途中重开 / MobileSheet 关闭正文存续逐帧校验，整改重点 #2） ==========
+      const ex = await loginContext(browser, { viewport: { width: 390, height: 844 }, hasTouch: true })
+      const samplePageExit = async (triggerFn, captureShotName = '') => {
+        // 先启动页内 rAF 采集，再触发关闭动作，逐帧记录位置、正文长度、inert 与 WAAPI 状态
+        const monitorP = ex.page.evaluate(async () => {
+          const frames = []
+          const t0 = performance.now()
+          const sample = () => {
+            const el =
+              document.querySelector('[data-mobile-screen="leaving"]') ||
+              document.querySelector('[data-mobile-screen="active"]')
+            const ms = Math.round(performance.now() - t0)
+            if (!el) {
+              frames.push({ ms, mounted: false, x: 390, textLen: 0, inert: false, pe: '', anims: 0 })
+              return
+            }
+            const r = el.getBoundingClientRect()
+            const cs = getComputedStyle(el)
+            const anims = el.getAnimations ? el.getAnimations().filter((a) => a.playState === 'running').length : 0
+            frames.push({
+              ms,
+              mounted: true,
+              state: el.getAttribute('data-mobile-screen'),
+              x: Math.round(r.left * 10) / 10,
+              textLen: (el.textContent || '').trim().length,
+              inert: el.hasAttribute('inert'),
+              pe: cs.pointerEvents,
+              anims,
+            })
+          }
+          sample()
+          await new Promise((resolve) => {
+            const tick = () => {
+              sample()
+              if (performance.now() - t0 >= 480) resolve(true)
+              else requestAnimationFrame(tick)
+            }
+            requestAnimationFrame(tick)
+          })
+          const stillLeaving = document.querySelectorAll('[data-mobile-screen="leaving"]').length
+          const scrim = document.querySelector('[data-mobile-shell] > .pointer-events-none')
+          const scrimHidden = !scrim || getComputedStyle(scrim).visibility === 'hidden' || parseFloat(getComputedStyle(scrim).opacity || '0') < 0.02
+          return { frames, stillLeaving, scrimHidden }
+        })
+        await ex.page.waitForTimeout(12)
+        await triggerFn()
+        if (captureShotName) {
+          await ex.page.waitForTimeout(68)
+          await shot(ex.page, captureShotName)
+        }
+        const res = await monitorP
+        const mid = res.frames.filter((f) => f.mounted && f.state === 'leaving' && f.x > 18 && f.x < 372)
+        const minMidTextLen = mid.length ? Math.min(...mid.map((f) => f.textLen)) : 0
+        const maxAnims = res.frames.reduce((m, f) => Math.max(m, f.anims), 0)
+        const allMidInert = mid.length > 0 && mid.every((f) => f.inert && f.pe === 'none')
+        const trace = res.frames
+          .filter((_, i) => i % 2 === 0 || i === res.frames.length - 1)
+          .map((f) => `${f.ms}ms:${f.mounted ? `${f.state}@x=${f.x}:len=${f.textLen}:a=${f.anims}` : 'gone'}`)
+          .join(' | ')
+        return {
+          startTextLen: res.frames[0]?.textLen ?? 0,
+          midFrames: mid.length,
+          minMidTextLen,
+          maxAnims,
+          allMidInert,
+          cleanUnmount: res.stillLeaving === 0,
+          scrimHidden: res.scrimHidden,
+          trace,
+        }
+      }
+
+      // 1) ReqPanel 按钮返回（逐帧留证 + 中段截图）
+      await ex.page.goto(`${HUB}/all/requirements`, { waitUntil: 'networkidle' })
+      await ex.page.waitForTimeout(260)
+      await ex.page.locator('[role="tab"]', { hasText: '待开始' }).first().click()
+      await ex.page.waitForTimeout(240)
+      const r17Btn = ex.page.locator(`[data-req-code="${seed?.reqs?.deep17 || 'R-17'}"]`).first()
+      await r17Btn.click()
+      await ex.page.waitForSelector('[data-req-scroll]', { timeout: 6000 })
+      await ex.page.waitForTimeout(320)
+      const reqExit = await samplePageExit(
+        () => ex.page.locator('[data-mobile-screen="active"] button[aria-label="返回"]').first().click(),
+        'p01f-req-button-back-mid',
+      )
+
+      // 2) ApprovalPanel 按钮返回
+      await ex.page.goto(`${HUB}/all/?a=r:${seed?.reqs?.review3 || 'R-3'}`, { waitUntil: 'networkidle' })
+      await ex.page.waitForSelector('[data-req-scroll]', { timeout: 6000 })
+      await ex.page.waitForTimeout(320)
+      const apprExit = await samplePageExit(() =>
+        ex.page.locator('[data-mobile-screen="active"] button[aria-label="返回"]').first().click(),
+      )
+
+      // 3) SessionPanel 按钮返回
+      let sessExit = null
+      if (seed?.sessions?.dev) {
+        await ex.page.goto(`${HUB}/all/?s=${encodeURIComponent(seed.sessions.dev)}`, { waitUntil: 'networkidle' })
+        await ex.page.waitForSelector('[data-session-panel] [data-timeline]', { timeout: 6000 })
+        await ex.page.waitForTimeout(320)
+        sessExit = await samplePageExit(() =>
+          ex.page.locator('[data-mobile-screen="active"] button[aria-label="返回"]').first().click(),
+        )
+      }
+
+      // 4) 浏览器原生后退（page.goBack）正文存续
+      await ex.page.goto(`${HUB}/all/requirements`, { waitUntil: 'networkidle' })
+      await ex.page.waitForTimeout(250)
+      await ex.page.locator('[data-req-code]').first().click()
+      await ex.page.waitForSelector('[data-req-scroll]', { timeout: 6000 })
+      await ex.page.waitForTimeout(320)
+      const goBackExit = await samplePageExit(() => ex.page.goBack())
+
+      // 5) 退场途中重开（点击返回 70ms 后立刻重开另一需求，不能白屏、卡死或双层残留）
+      await ex.page.waitForTimeout(160)
+      const cards = ex.page.locator('[data-req-code]')
+      const c0 = await cards.nth(0).getAttribute('data-req-code')
+      const c1 = (await cards.count()) > 1 ? await cards.nth(1).getAttribute('data-req-code') : c0
+      await cards.nth(0).click()
+      await ex.page.waitForSelector('[data-req-scroll]', { timeout: 6000 })
+      await ex.page.waitForTimeout(300)
+      await ex.page.locator('[data-mobile-screen="active"] button[aria-label="返回"]').first().click()
+      await ex.page.waitForTimeout(70)
+      await ex.page.locator(`[data-req-code="${c1}"]`).first().click()
+      await ex.page.waitForTimeout(380)
+      const midReopen = await ex.page.evaluate(() => {
+        const active = document.querySelector('[data-mobile-screen="active"]')
+        const leaving = document.querySelectorAll('[data-mobile-screen="leaving"]').length
+        return {
+          hasActive: !!active,
+          left: active ? Math.round(active.getBoundingClientRect().left) : 999,
+          textLen: active ? (active.textContent || '').trim().length : 0,
+          leaving,
+          errors: window.__ksProbe.getErrors(),
+        }
+      })
+
+      // 6) 举一反三：MobileSheet 按钮关闭退场期间正文存续
+      let sheetExit = null
+      if (seed?.discussion?.id) {
+        await ex.page.goto(`${HUB}/all/discuss/${seed.discussion.id}`, { waitUntil: 'networkidle' })
+        await ex.page.waitForSelector('button[aria-label="参与者"]', { timeout: 6000 })
+        await ex.page.locator('button[aria-label="参与者"]').first().click()
+        await ex.page.waitForSelector('[data-mobile-sheet="open"]', { timeout: 4000 })
+        await ex.page.waitForTimeout(320)
+        const shMonP = ex.page.evaluate(async () => {
+          const frames = []
+          const t0 = performance.now()
+          const sample = () => {
+            const el = document.querySelector('[data-mobile-sheet]')
+            const ms = Math.round(performance.now() - t0)
+            if (!el) {
+              frames.push({ ms, mounted: false, y: 999, textLen: 0 })
+              return
+            }
+            frames.push({
+              ms,
+              mounted: true,
+              state: el.getAttribute('data-mobile-sheet'),
+              y: Math.round(el.getBoundingClientRect().top),
+              textLen: (el.textContent || '').trim().length,
+            })
+          }
+          sample()
+          await new Promise((resolve) => {
+            const tick = () => {
+              sample()
+              if (performance.now() - t0 >= 320) resolve(true)
+              else requestAnimationFrame(tick)
+            }
+            requestAnimationFrame(tick)
+          })
+          return { frames, remaining: document.querySelectorAll('[data-mobile-sheet]').length }
+        })
+        await ex.page.waitForTimeout(12)
+        await ex.page.keyboard.press('Escape')
+        const shRes = await shMonP
+        const shMid = shRes.frames.filter((f) => f.mounted && f.state === 'leaving')
+        sheetExit = {
+          midFrames: shMid.length,
+          minMidTextLen: shMid.length ? Math.min(...shMid.map((f) => f.textLen)) : 0,
+          cleanUnmount: shRes.remaining === 0,
+        }
+      }
+      await ex.ctx.close()
+
+      const checkExitOk = (x, minText = 60) =>
+        !!x && x.midFrames >= 2 && x.minMidTextLen >= minText && x.allMidInert && x.maxAnims >= 1 && x.cleanUnmount && x.scrimHidden
+      const p01fPass =
+        checkExitOk(reqExit, 80) &&
+        checkExitOk(apprExit, 60) &&
+        (!sessExit || checkExitOk(sessExit, 40)) &&
+        checkExitOk(goBackExit, 80) &&
+        midReopen.hasActive &&
+        Math.abs(midReopen.left) <= 2 &&
+        midReopen.textLen >= 80 &&
+        midReopen.leaving === 0 &&
+        midReopen.errors.length === 0 &&
+        (!sheetExit || (sheetExit.midFrames >= 1 && sheetExit.minMidTextLen >= 10 && sheetExit.cleanUnmount))
+
+      record('P01f_exit_content_persistence_and_reopen', p01fPass, {
+        reqExit,
+        apprExit,
+        sessExit,
+        goBackExit,
+        midReopen,
+        sheetExit,
+      })
+      results.metrics.exitTraces = {
+        tabSpring: tabTraceLine,
+        reqExit: reqExit.trace,
+        apprExit: apprExit.trace,
+        sessExit: sessExit?.trace || '',
+        goBackExit: goBackExit.trace,
+      }
+      writeFileSync(
+        join(OUT_DIR, `${MODE}-${browserKind}-traces.txt`),
+        [
+          `=== ${browserKind.toUpperCase()} FRAME-BY-FRAME TRACES ===`,
+          `[TabBar 0->4 Spring] midFrames=${tabMidFrames.length} maxAnims=${tabSpring.maxAnims} settleMs=${tabSettleMs}`,
+          tabTraceLine,
+          '',
+          `[ReqPanel Button-Back] midFrames=${reqExit.midFrames} minMidTextLen=${reqExit.minMidTextLen} inert=${reqExit.allMidInert} clean=${reqExit.cleanUnmount}`,
+          reqExit.trace,
+          '',
+          `[ApprovalPanel Button-Back] midFrames=${apprExit.midFrames} minMidTextLen=${apprExit.minMidTextLen} inert=${apprExit.allMidInert}`,
+          apprExit.trace,
+          '',
+          `[SessionPanel Button-Back] midFrames=${sessExit?.midFrames ?? 0} minMidTextLen=${sessExit?.minMidTextLen ?? 0}`,
+          sessExit?.trace || '(skipped)',
+          '',
+          `[ReqPanel Browser Back] midFrames=${goBackExit.midFrames} minMidTextLen=${goBackExit.minMidTextLen}`,
+          goBackExit.trace,
+          '',
+        ].join('\n'),
+      )
     }
 
     // ========== P02（跨入口/跨状态锚点唯一归属与状态恢复，任务书第七节 #6 & 3.3） ==========
@@ -2195,15 +2917,28 @@ async function recordDemoVideo(browser) {
     await page.waitForTimeout(450)
   }
 
-  // 2) 底部悬浮毛玻璃胶囊滑块拖动切换
+  // 2) 底部悬浮毛玻璃胶囊滑块：真实物理弹簧点击跨 5 格 + 中途反向 + 跟手拖动
+  await page.locator('[data-mobile-tabbar] [data-tab="4"]').first().click()
+  await page.waitForTimeout(480)
+  await page.locator('[data-mobile-tabbar] [data-tab="0"]').first().click()
+  await page.waitForTimeout(100)
+  await page.locator('[data-mobile-tabbar] [data-tab="3"]').first().click()
+  await page.waitForTimeout(450)
   const barBox = await page.locator('[data-mobile-tabbar] .grid').first().boundingBox()
   if (barBox) {
     const y = barBox.y + barBox.height / 2
-    await emitPointer(page, '[data-mobile-tabbar] .grid', 'pointerdown', barBox.x + 36, y, 82)
-    await movePointerSteps(page, '[data-mobile-tabbar] .grid', barBox.x + 36, y, barBox.x + barBox.width * 0.3, y, 10, 24, 82)
+    await emitPointer(page, '[data-mobile-tabbar] .grid', 'pointerdown', barBox.x + barBox.width * 0.7, y, 82)
+    await movePointerSteps(page, '[data-mobile-tabbar] .grid', barBox.x + barBox.width * 0.7, y, barBox.x + barBox.width * 0.3, y, 10, 24, 82)
     await emitPointer(page, '[data-mobile-tabbar] .grid', 'pointerup', barBox.x + barBox.width * 0.3, y, 82)
     await page.waitForTimeout(550)
   }
+
+  // 2b) 需求详情按钮返回（正文随退出动画完整滑出，无空白页）
+  await page.locator('[data-req-code]').first().click()
+  await page.waitForSelector('[data-req-scroll]', { timeout: 6000 })
+  await page.waitForTimeout(420)
+  await page.locator('[data-mobile-screen="active"] button[aria-label="返回"]').first().click()
+  await page.waitForTimeout(450)
 
   // 3) 进入审批详情 -> 横滑连续展示相邻条目摘要胶囊 -> 反拉不翻边 -> 达阈平滑切换
   await page.goto(`${HUB}/all/?a=r:${seed?.reqs?.review3 || 'R-3'}`, { waitUntil: 'networkidle' })
@@ -2228,13 +2963,13 @@ async function recordDemoVideo(browser) {
   await setTextareaValue(
     page,
     '[data-composer] textarea',
-    Array.from({ length: 18 }, (_, i) => `第 ${i + 1} 行验收意见：按钮保持可见，正文保持可读。`).join('\n'),
+    Array.from({ length: 32 }, (_, i) => `第 ${i + 1} 行验收意见：全屏展开后光标自动滚入可见区，按钮保持可见。`).join('\n'),
   )
   await page.waitForTimeout(350)
   const exp = page.locator('[data-expand-editor]').first()
   if (await exp.count()) {
     await exp.click()
-    await page.waitForTimeout(550)
+    await page.waitForTimeout(650)
     await page.locator('[data-fullscreen-editor] button[aria-label="收起编辑"]').first().click()
     await page.waitForTimeout(350)
   }

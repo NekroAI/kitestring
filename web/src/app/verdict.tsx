@@ -13,8 +13,9 @@ import { Button, Textarea } from '../ui/base'
 import { AttachZone, useUploading, type FileRef } from '../ui/attach'
 import { Leaving, reducedMotion as reduced, spring } from '../ui/gesture'
 import { useComposerMaxHeight, shouldOfferFullscreenEdit } from '../mobile/composer/sizing'
+import { useViewportState } from '../mobile/viewport/manager'
 import { FullscreenEditor } from '../mobile/components/FullscreenEditor'
-import { MOBILE_TEXTAREA_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
+import { MOBILE_TEXTAREA_CLS, MOBILE_TEXTAREA_TIGHT_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
 import { useActions } from './actions'
 import { DraftField, type DraftHandle } from './draft'
 
@@ -666,6 +667,8 @@ export type VerdictProps = {
 
 export function Verdict(p: VerdictProps) {
   const desktop = useDesktop()
+  const vp = useViewportState()
+  const ultraTight = !desktop && vp.visibleHeight <= 240
   const mode = p.mode ?? 'verdict'
   const scene: Scene = mode === 'answer' ? 'answer' : (p.scene ?? 'accept')
   const uploading = useUploading()
@@ -707,7 +710,7 @@ export function Verdict(p: VerdictProps) {
     p.onBack()
   }
   const size = p.size ?? 'sm'
-  const btnCls = size === 'sm' ? 'h-9' : undefined
+  const btnCls = ultraTight ? 'h-8' : size === 'sm' ? 'h-9' : undefined
   const placeholder = need ? t.verdict.needNote(scene) : (p.placeholder ?? (mode === 'answer' || p.backNoteOptional ? t.verdict.noteOptional : p.backByAdvice ? t.verdict.noteByAdvice : t.verdict.note(scene)))
   const noteBox = (pad: string) => (
     <Textarea
@@ -730,10 +733,10 @@ export function Verdict(p: VerdictProps) {
       </AttachZone>
     ) : (
       // 移动端附言框：左置附件按钮 + 纯文本圆角框（无 pb-11 假底白，无 absolute 图标遮字）
-      <AttachZone value={p.files ?? []} onChange={p.onFiles ?? (() => {})} compact hideTrigger stripAbove triggerRef={attachRef} incoming={p.incoming} onIncoming={p.onIncoming} className={cx('min-w-0', p.stack ? 'w-full' : 'min-w-[12rem] flex-1')}>
+      <AttachZone value={p.files ?? []} onChange={p.onFiles ?? (() => {})} compact tight={ultraTight} hideTrigger stripAbove triggerRef={attachRef} incoming={p.incoming} onIncoming={p.onIncoming} className={cx('min-w-0', p.stack ? 'w-full' : 'min-w-[12rem] flex-1')}>
         <div className="flex items-end gap-1.5">
-          {p.onFiles && <MobileAttachButton disabled={p.disabled} onClick={() => attachRef.current?.()} />}
-          <MobileInputShell invalid={need} disabled={p.disabled}>
+          {p.onFiles && <MobileAttachButton tight={ultraTight} disabled={p.disabled} onClick={() => attachRef.current?.()} />}
+          <MobileInputShell tight={ultraTight} invalid={need} disabled={p.disabled}>
             <Textarea
               ref={ref}
               unstyled
@@ -745,7 +748,7 @@ export function Verdict(p: VerdictProps) {
               aria-invalid={need || undefined}
               onChange={(e) => p.onNote(e.target.value)}
               onKeyDown={(e) => verdictKey(e, { pass, back: mode === 'verdict' ? back : undefined })}
-              className={cx(MOBILE_TEXTAREA_CLS, need && 'placeholder:text-danger/80')}
+              className={cx(ultraTight ? MOBILE_TEXTAREA_TIGHT_CLS : MOBILE_TEXTAREA_CLS, need && 'placeholder:text-danger/80')}
             />
           </MobileInputShell>
         </div>
@@ -839,7 +842,7 @@ export function Verdict(p: VerdictProps) {
   )
   if (p.stack)
     return (
-      <div className={cx('relative space-y-2.5', p.className)}>
+      <div className={cx('relative', ultraTight ? 'space-y-1.5' : 'space-y-2.5', p.className)}>
         {cover}
         {box}
         <div className="flex flex-wrap items-center justify-end gap-2">

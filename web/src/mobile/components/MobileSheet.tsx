@@ -63,8 +63,12 @@ export function MobileSheet({
   } | null>(null)
   const exitedByGestureRef = useRef(false)
   const wasOpenRef = useRef(false)
+  const frozenChildrenRef = useRef<ReactNode>(null)
 
   if (open && !present) setPresent(true)
+  if (open) frozenChildrenRef.current = children
+  else if (!present) frozenChildrenRef.current = null
+  const renderedChildren = open ? children : frozenChildrenRef.current
 
   useEffect(() => {
     if (!present) onClosed?.()
@@ -120,6 +124,7 @@ export function MobileSheet({
       finalTransform: `translate3d(0, ${h}px, 0)`,
       onDone: () => {
         animRef.current = null
+        frozenChildrenRef.current = null
         setPresent(false)
       },
     })
@@ -127,6 +132,7 @@ export function MobileSheet({
 
   useEffect(() => () => {
     animRef.current?.stop()
+    frozenChildrenRef.current = null
   }, [])
 
   const springBack = (fromY: number, vy: number) => {
@@ -269,7 +275,7 @@ export function MobileSheet({
           ) : (
             <RDialog.Title className="sr-only">{title}</RDialog.Title>
           )}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{children}</div>
+          <div inert={!open || undefined} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">{renderedChildren}</div>
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>

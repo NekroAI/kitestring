@@ -35,8 +35,9 @@ import { ReviewBadge } from './verify'
 import { useScopedTo } from './scope'
 import { ScopeJump } from './scopeJump'
 import { shouldOfferFullscreenEdit, useComposerMaxHeight } from '../mobile/composer/sizing'
+import { useViewportState } from '../mobile/viewport/manager'
 import { FullscreenEditor } from '../mobile/components/FullscreenEditor'
-import { MOBILE_TEXTAREA_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
+import { MOBILE_TEXTAREA_CLS, MOBILE_TEXTAREA_TIGHT_CLS, MobileAttachButton, MobileInputShell } from '../mobile/components/MobileInputShell'
 
 // 需求抽屉：从上到下是“需求是什么”（固定）→ 来回的记录（滚动，最新在下）→ 轮到你做的事（固定在底部）。
 // 验收时可以在同一个抽屉里连续处理同一项目的待验收：通过后自动滑到下一条，顶部左右按钮切换。
@@ -58,6 +59,8 @@ export function ReqView({ refId, top, banner, footer, peek, focus }: { refId: st
   const r = q.data
   // 手机全屏详情页（R-510）：标题、元信息、告警条随正文滚动，下面是「说明 / 证据 / 动态 / 提交」页签，正文占满剩余高度
   const page = usePageMode() && !peek && !focus
+  const vp = useViewportState()
+  const ultraTightPage = page && vp.visibleHeight <= 240
   const tabFor = (x?: Requirement): ReqTab => (x?.status === 'review' && (x.evidence?.length ?? 0) > 0 ? 'evidence' : 'brief')
   const [tab, setTab] = useState<ReqTab>(() => tabFor(r))
   const tabs = useRef<HTMLDivElement>(null)
@@ -223,7 +226,13 @@ export function ReqView({ refId, top, banner, footer, peek, focus }: { refId: st
               )}
             </div>
           </div>
-          <footer data-composer="" className="relative z-[1] shrink-0 border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.625rem,var(--mv-safe-b))]">
+          <footer
+            data-composer=""
+            className={cx(
+              'relative z-[1] shrink-0 border-t border-line bg-surface px-3',
+              ultraTightPage ? 'py-1.5' : 'pt-2.5 pb-[max(0.625rem,var(--mv-safe-b))]',
+            )}
+          >
             {customFooter ?? (
               <Composer
                 key={r.code}
@@ -552,6 +561,7 @@ function BriefBody({ r }: { r: Requirement }) {
 // 连续验收时盖印后滑到下一条。其它状态——可以随时给 Agent 留言（只送达，不改需求状态）。
 // row：手机详情页的一行输入区（R-510）——带回形针的圆角输入框和发送圆钮（有字才变朱砂）；指派、邀请评审挪到告警条和顶栏 ⋯
 function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requirement; pending: number; onJump: () => void; incoming?: File[]; onIncoming?: () => void; row?: boolean }) {
+  const vp = useViewportState()
   const { note } = useActions()
   const verdict = useReqVerdict()
   const own = useOwnership()(r)
@@ -569,8 +579,13 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
   const box = useRef<HTMLTextAreaElement>(null)
   const attachRef = useRef<(() => void) | null>(null)
   const [expanded, setExpanded] = useState(false)
-  const maxBoxH = useComposerMaxHeight({ hasAttachments: files.length > 0, hasActionRow: !row, compact: !!row })
   const canExpand = !reviewing && shouldOfferFullscreenEdit(text)
+  const maxBoxH = useComposerMaxHeight({
+    hasAttachments: files.length > 0,
+    hasActionRow: !row,
+    hasToolsBar: !!row && (canExpand || (dirty && dr.hint)),
+    compact: !!row,
+  })
   const pend = usePending(r.code)
   const clear = dr.drop
   const send = () =>
@@ -670,15 +685,17 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
       }
     />
   )
-  if (row)
+  if (row) {
+    const ultraTight = vp.visibleHeight <= 240
     return (
       <div onKeyDown={onKey}>
-        {pending > 0 && <div className="mb-2 px-1">{hint}</div>}
-        <AttachZone value={files} onChange={setFiles} compact hideTrigger stripAbove triggerRef={attachRef} incoming={incoming} onIncoming={onIncoming}>
+        {pending > 0 && !ultraTight && <div className="mb-2 px-1">{hint}</div>}
+        <AttachZone value={files} onChange={setFiles} compact tight={ultraTight} hideTrigger stripAbove triggerRef={attachRef} incoming={incoming} onIncoming={onIncoming}>
           <div className="flex items-end gap-1.5">
-            <MobileAttachButton onClick={() => attachRef.current?.()} />
+            <MobileAttachButton tight={ultraTight} onClick={() => attachRef.current?.()} />
             <MobileInputShell
-              hint={dr.hint ? <DraftHint h={dr} className="text-[11.5px]" /> : undefined}
+              tight={ultraTight}
+              hint={!ultraTight && dr.hint ? <DraftHint h={dr} className="text-[11.5px]" /> : undefined}
               canClear={dirty}
               onClear={() => {
                 dr.clear()
@@ -695,22 +712,23 @@ function Composer({ r, pending, onJump, incoming, onIncoming, row }: { r: Requir
                 value={text}
                 placeholder={t.reqs.notePlaceholderShort}
                 onChange={(e) => setText(e.target.value)}
-                className={MOBILE_TEXTAREA_CLS}
+                className={ultraTight ? MOBILE_TEXTAREA_TIGHT_CLS : MOBILE_TEXTAREA_CLS}
               />
             </MobileInputShell>
             <button
               onClick={() => void send()}
               disabled={!dirty || uploading || busy}
               aria-label={t.reqs.noteSend}
-              className={cx('press flex size-10 shrink-0 items-center justify-center rounded-full transition-colors', dirty && !uploading ? 'bg-seal text-seal-fg' : 'bg-surface-2 text-fg-3')}
+              className={cx('press flex shrink-0 items-center justify-center rounded-full transition-colors', ultraTight ? 'size-8' : 'size-10', dirty && !uploading ? 'bg-seal text-seal-fg' : 'bg-surface-2 text-fg-3')}
             >
-              {busy ? <Loader2 className="size-[18px] animate-spin" /> : <ArrowUp className="size-5" strokeWidth={2.2} />}
+              {busy ? <Loader2 className={cx(ultraTight ? 'size-4' : 'size-[18px]', 'animate-spin')} /> : <ArrowUp className={ultraTight ? 'size-4' : 'size-5'} strokeWidth={2.2} />}
             </button>
           </div>
         </AttachZone>
         {fullEditor}
       </div>
     )
+  }
   return (
     <div onKeyDown={onKey}>
       <AttachZone value={files} onChange={setFiles} compact incoming={incoming} onIncoming={onIncoming}>
@@ -998,6 +1016,8 @@ function PageOrDesk({ page, children }: { page: ReactNode; children: ReactNode }
 // PageTop：手机详情页的顶栏（R-510）——「‹」、编号 / 状态 / 优先级芯片（点按就地修改），右侧翻页 ‹ i / n › 和 ⋯。
 // ⋯ 里是项目、邀请评审、分享、删除；「指派」在告警条右端。下拉关闭改成返回（「‹」、浏览器返回、主屏应用里左缘右拖）。
 function PageTop({ x, pos, prev, next, onNav, onClose, more }: { x?: Requirement; pos: string; prev?: Requirement; next?: Requirement; onNav: (y: Requirement, d: Dir) => void; onClose: () => void; more: MenuItem[] }) {
+  const vp = useViewportState()
+  const ultraTight = vp.visibleHeight <= 240
   const projects = useProjects()
   const { updateReq } = useActions()
   const reviewers = useReviewerItems(x?.code ?? '', x?.project_id, x?.project_name)
@@ -1019,7 +1039,7 @@ function PageTop({ x, pos, prev, next, onNav, onClose, more }: { x?: Requirement
       ]
     : []
   return (
-    <div data-req-header="" className="flex h-12 shrink-0 items-center gap-1 border-b border-line bg-surface pr-1 pl-2">
+    <div data-req-header="" className={cx('flex shrink-0 items-center gap-1 border-b border-line bg-surface pr-1 pl-2', ultraTight ? 'h-10' : 'h-12')}>
       <PanelBack onClose={onClose} />
       {x && (
         <div className="flex min-w-0 items-center gap-1.5">

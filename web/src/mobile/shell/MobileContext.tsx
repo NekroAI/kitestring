@@ -15,7 +15,7 @@ export type MobileShellContextValue = {
   scrollOwned: boolean
   claimScrollOwner: () => () => void
   // 命令式更新底层视差与暗幕进度（0 = 完全揭开，1 = 完全盖住，null = 清除内联覆盖，零 React 渲染）
-  setBackdropProgress: (progress: number | null) => void
+  setBackdropProgress: (progress: number | null, animateMs?: number) => void
 }
 
 const DEFAULT_CTX: MobileShellContextValue = {
@@ -39,7 +39,7 @@ export function MobileShellProvider({
 }: {
   stackHost: HTMLElement | null
   contentEl: HTMLElement | null
-  setBackdropProgress?: (progress: number | null) => void
+  setBackdropProgress?: (progress: number | null, animateMs?: number) => void
   children: ReactNode
 }) {
   const [layers, setLayers] = useState<string[]>([])
