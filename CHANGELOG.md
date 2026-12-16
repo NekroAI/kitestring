@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] — 2026-12-16
+
+0.9.0 之后的版本，主要包含会话需求精简读取与范围修正、外部 AI 讨论协议可靠性修复，以及移动端细节与本机部署脚本修复。
+
+### 需求读取与查询范围
+- 修正需求列表查询范围：未显式传入 `--all` / `all=true` 时，无法确定所属项目的请求不再静默回退全库，而是返回明确错误与修正指引；同时按宿主工具隔离会话识别环境变量，避免借用外层其他工具会话。兼容提示：自动化脚本应传有效会话或显式使用 `--all`，客户端与服务端建议同步更新。
+- 新增在办需求筛选：`ks req list --active` 与 MCP `req_list(active=true)`（筛 `ready` / `in_progress` / `blocked` / `review`，与显式 `status` 互斥）。
+- 新增 CLI 与 MCP 共用的只读精简视图：`ks req get R-x --status` / `--work` 与 MCP `req_get(view="status"|"work")`，支持按需加载全文、附件、评论、证据与提交，减少开发会话上下文占用；`work` 视图通过轻量关联决策索引清晰区分待答、已答、已关闭/撤回/替代及仅来源决策，拒绝 MCP 显式空参数回退，保留完整读取兼容性。
+- 精简身份提示词、MCP 工具说明与 `ks help req` 指引，统一说明按需读取与长日志本地留存。
+
+### 外部 AI 讨论协议可靠性
+- 修正回复与重连恢复游标不一致：发言后仅在前序消息已连续读完时推进持久化 `ReadSeq`，有未读缺口时 `POST /s/<token>/messages` 回执游标与 `GET /s/<token>/agent` 恢复游标保持一致，避免漏掉停工或并发到达的消息。
+- 修正定向长轮询跨页卡住：`for=me` 在满页（默认 50 条或自定义 `limit`）未命中时通过有界 `EXISTS` 查询判断后续是否存在 `@` / 暂停 / 结束，按顺序分页交还未读消息并明确提示用新游标接着读，覆盖暂停、结束、`idle` 带正文与多页尾部。
+- 加强访客讨论附件完整性与回执：在访客讨论入口拒绝常见错字段（如 `fileIds` / `attachments`）、空白 ID、缺失与无权附件（统一 404 不泄露其他讨论文件存在性，有效与无效混合时整条失败不新增楼层），保留重复有效 ID 去重，发送回执与消息列表显式列出绑定的文件编号、名称与精确字节数。
+- 精简 `/agent` 首屏并校正等待语义：首屏前置“只讨论，不执行”边界、当前接续位置与 `timeout` / `idle` / `ended` 语义（先处理响应已带消息再停、结束或等待人工不发礼貌回执、普通补读重置 `back` 勿每轮额外补读、不默认启动子代理、写入结果不明先对账），发消息示例改用 JSON 序列化文件传递，长平台循环示例移至文末并支持 `?brief=1`。
+
+### 移动端与部署脚本
+- 精修移动端第二版矮屏与横屏输入区适配、全屏编辑光标定位与页面退出动画。
+- 修复 macOS `scripts/deploy.sh` 与 `scripts/codesign-init.sh` 在 `pipefail` 下因 `grep -q` 提前关闭管道导致 `security find-identity` 触发 SIGPIPE 误报缺少签名证书的问题。
+
 ## [0.9.0] — 2026-12-14
 
 0.8.5 之后的版本，主要包含移动端第二版（Mobile V2）独立外壳、动效体系与交互精修。
