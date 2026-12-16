@@ -141,7 +141,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	root.Handle("POST /s/{token}/files", http.HandlerFunc(h.handlePlainUpload))
 	root.Handle("GET /s/{token}/files/{id}", http.HandlerFunc(h.handlePlainFile))
 	root.Handle("GET /s/{token}/content/{code}", http.HandlerFunc(h.handlePlainContent))
-	root.Handle("/api/agent/", h.requireDevice(agentMux))
+	root.Handle("/api/agent/", h.requireDevice(mergeRepeatedStatusQuery(agentMux)))
 	root.Handle("/api/device/ws", h.requireDevice(http.HandlerFunc(h.serveDeviceWS)))
 	root.Handle("GET /api/device/ping", h.requireDevice(http.HandlerFunc(h.handleDevicePing)))
 	root.Handle("POST /api/device/context", h.requireDevice(http.HandlerFunc(h.handleDeviceContextSync)))
@@ -1873,10 +1873,22 @@ func (h *Hub) registerAgent(api huma.API) {
 				return nil, huma.Error400BadRequest(err.Error())
 			}
 			project := ""
-			if !in.All && in.SessionKey != "" {
-				if x, err := h.store.GetSession(ctx, in.SessionKey); err == nil {
-					project = x.ProjectID
+			if !in.All {
+				key := strings.TrimSpace(in.SessionKey)
+				if key == "" {
+					return nil, huma.Error400BadRequest("缺少 session_key，无法确定所属项目；请通过 --session <tool:id> 指定会话，或显式加 --all / all=true 查看全部项目")
 				}
+				x, serr := h.store.GetSession(ctx, key)
+				if serr != nil {
+					if errors.Is(serr, store.ErrNotFound) {
+						return nil, huma.Error404NotFound("会话 " + key + " 不存在或尚未上报，无法确定所属项目；请确认 --session 或稍后重试，跨项目请显式加 --all / all=true")
+					}
+					return nil, serr
+				}
+				if strings.TrimSpace(x.ProjectID) == "" {
+					return nil, huma.Error400BadRequest("会话 " + key + " 尚未归属项目，无法按项目列出需求；请在项目目录内启动会话，或显式加 --all / all=true 查看全部项目")
+				}
+				project = x.ProjectID
 			}
 			out := &reqsOut{}
 			out.Body.Requirements, err = h.store.ListRequirements(ctx, project, statuses)
@@ -2490,6 +2502,24 @@ func (h *Hub) registerAgent(api huma.API) {
 			}
 			return out, apiErr(err)
 		})
+}
+
+// mergeRepeatedStatusQuery 兼容 Huma 默认 explode=false 与旧客户端重复传 ?status=a&status=b 的两种写法，不改 OpenAPI 契约。
+func mergeRepeatedStatusQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/agent/requirements" {
+			if q := r.URL.Query(); len(q["status"]) > 1 {
+				q.Set("status", strings.Join(q["status"], ","))
+				r2 := r.Clone(r.Context())
+				u := *r.URL
+				u.RawQuery = q.Encode()
+				r2.URL = &u
+				next.ServeHTTP(w, r2)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func parseReqStatuses(raw []string) ([]string, error) {

@@ -126,34 +126,65 @@ func (t *tools) resolveCaller(ctx context.Context, req *mcp.CallToolRequest) (ke
 			return out.SessionKey, out.AgentID
 		}
 	}
-	if t.isAgyRequest(req) {
-		if cid := os.Getenv("ANTIGRAVITY_CONVERSATION_ID"); cid != "" {
+	switch t.clientTool(req) {
+	case protocol.ToolAgy:
+		if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" {
 			return protocol.SessionKey(protocol.ToolAgy, cid), ""
 		}
 		return "", ""
+	case protocol.ToolClaude:
+		if sid := strings.TrimSpace(os.Getenv("CLAUDE_CODE_SESSION_ID")); sid != "" {
+			return protocol.SessionKey(protocol.ToolClaude, sid), ""
+		}
+		return "", ""
+	case protocol.ToolCodex:
+		if tid := strings.TrimSpace(os.Getenv("CODEX_THREAD_ID")); tid != "" {
+			return protocol.SessionKey(protocol.ToolCodex, tid), ""
+		}
+		return "", ""
+	case protocol.ToolDSH:
+		return "", ""
 	}
-	if sid := os.Getenv("CLAUDE_CODE_SESSION_ID"); sid != "" {
+	if sid := strings.TrimSpace(os.Getenv("CLAUDE_CODE_SESSION_ID")); sid != "" {
 		return protocol.SessionKey(protocol.ToolClaude, sid), ""
 	}
-	if cid := os.Getenv("ANTIGRAVITY_CONVERSATION_ID"); cid != "" {
+	if cid := strings.TrimSpace(os.Getenv("ANTIGRAVITY_CONVERSATION_ID")); cid != "" {
 		return protocol.SessionKey(protocol.ToolAgy, cid), ""
 	}
 	return "", ""
 }
 
-func (t *tools) isAgyRequest(req *mcp.CallToolRequest) bool {
-	if t.client == protocol.ToolAgy {
-		return true
+func (t *tools) clientTool(req *mcp.CallToolRequest) string {
+	switch strings.ToLower(strings.TrimSpace(t.client)) {
+	case protocol.ToolAgy, "antigravity":
+		return protocol.ToolAgy
+	case protocol.ToolDSH:
+		return protocol.ToolDSH
+	case protocol.ToolCodex:
+		return protocol.ToolCodex
+	case protocol.ToolClaude:
+		return protocol.ToolClaude
 	}
 	if req != nil && req.Session != nil {
 		if p := req.Session.InitializeParams(); p != nil && p.ClientInfo != nil {
 			name := strings.ToLower(p.ClientInfo.Name)
-			if strings.Contains(name, "antigravity") || strings.Contains(name, "agy") {
-				return true
+			switch {
+			case strings.Contains(name, "antigravity"), strings.Contains(name, "agy"):
+				return protocol.ToolAgy
+			case strings.Contains(name, "dsh"):
+				return protocol.ToolDSH
+			case strings.Contains(name, "codex"):
+				return protocol.ToolCodex
+			case strings.Contains(name, "claude"):
+				return protocol.ToolClaude
 			}
 		}
 	}
-	return false
+	return ""
+}
+
+func (t *tools) isAgyRequest(req *mcp.CallToolRequest) bool {
+	return t.clientTool(req) == protocol.ToolAgy
 }
 
 // metaSessionKey 读调用方插件直接注入的完整会话键（如 dsh:session-xxx）。
@@ -212,7 +243,8 @@ const blocksShortGuide = "表达块（blocks）：[{type, id?, title?, ...}]，�
 
 type reqListIn struct {
 	All    bool     `json:"all,omitempty" jsonschema:"true 列出所有项目需求；默认当前项目"`
-	Status []string `json:"status,omitempty" jsonschema:"按状态过滤：draft ready in_progress blocked review done shelved"`
+	Active bool     `json:"active,omitempty" jsonschema:"true 仅列在办需求（ready/in_progress/blocked/review）；不可与 status 同时传"`
+	Status []string `json:"status,omitempty" jsonschema:"按状态过滤：draft ready in_progress blocked review done shelved；不可与 active 同时传"`
 }
 
 type refIn struct {
@@ -407,15 +439,24 @@ type linkIn struct {
 func (t *tools) register(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{Name: "req_list", Description: "列出需求（默认当前会话所在项目），返回编号、标题、状态、轮到谁、待决决策数。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in reqListIn) (*mcp.CallToolResult, any, error) {
+			if in.Active && len(in.Status) > 0 {
+				return nil, nil, fmt.Errorf("active 与 status 不能同时指定：查在办需求只传 active=true，按状态筛选只传 status")
+			}
+			k := t.sessionKey(ctx, req)
+			if !in.All && k == "" {
+				return nil, nil, fmt.Errorf("无法识别当前会话，不能确定所属项目；请确认当前会话已接入纸鸢，或显式传 all=true 查看全部项目")
+			}
 			q := url.Values{}
-			if k := t.sessionKey(ctx, req); k != "" {
+			if k != "" {
 				q.Set("session_key", k)
 			}
 			if in.All {
 				q.Set("all", "true")
 			}
-			for _, st := range in.Status {
-				q.Add("status", st)
+			if in.Active {
+				q.Set("status", strings.Join(ActiveReqStatuses, ","))
+			} else if listStatuses := CleanStatuses(in.Status); len(listStatuses) > 0 {
+				q.Set("status", strings.Join(listStatuses, ","))
 			}
 			var out reqListView
 			if err := t.c.Do(ctx, "GET", "/agent/requirements?"+q.Encode(), nil, &out); err != nil {

@@ -112,7 +112,7 @@ func resolveBodyText(fs *flag.FlagSet, bodyFlag string, posArgs []string) (text 
 
 // reqFlags 是 ks req 各子命令认的选项（--session 除外）。
 var reqFlags = map[string][]string{
-	"list":     {"all", "status", "json"},
+	"list":     {"all", "active", "status", "json"},
 	"get":      {},
 	"create":   {"title", "detail", "acceptance", "status", "from-decision", "priority", "image", "project", "why"},
 	"edit":     {"title", "detail", "acceptance", "priority", "type", "approval", "user-said", "reason", "from-decision"},
@@ -129,7 +129,7 @@ var reqFlags = map[string][]string{
 }
 
 var reqUsage = map[string]string{
-	"list":     "ks req list [--status draft,ready,in_progress,blocked,review,done,shelved] [--all] [--json] [--session tool:id]",
+	"list":     "ks req list [--active | --status draft,ready,in_progress,blocked,review,done,shelved] [--all] [--json] [--session tool:id]",
 	"get":      "ks req get <R-编号> [--session tool:id]",
 	"create":   "ks req create --title <标题> [--why 为什么记] [--detail ...] [--acceptance ...] [--priority P0-P3] [--project <项目>] [--image <图>]",
 	"edit":     "ks req edit <R-编号> [--title ...] [--detail ...] [--acceptance ...] [--priority P0-P3] [--type design|feature] [--reason <理由>] [--user-said <用户原话> | --approval D-x]",
@@ -429,6 +429,7 @@ func runReq(args []string) error {
 	}
 	session := fs.String("session", "", "会话键（tool:session_id），Claude 下可省略")
 	all := fs.Bool("all", false, "list：列出所有项目")
+	active := fs.Bool("active", false, "list：仅列在办需求（ready/in_progress/blocked/review），不可与 --status 同时使用")
 	title := fs.String("title", "", "create / edit：标题")
 	detail := fs.String("detail", "", "create / edit：细节")
 	acceptance := fs.String("acceptance", "", "create / edit：验收标准")
@@ -472,16 +473,32 @@ func runReq(args []string) error {
 			return err
 		}
 	}
-	key := cliSession(*session)
-	if key == "" && sub != "list" && sub != "get" {
-		// Codex 没有会话环境变量：改需求的命令按父进程认出当前会话，变动才记在它名下，
-		// 订阅提醒也才不会发回给它自己（R-249 P4）
+	var key string
+	if flagVisited(fs, "session") {
+		key = strings.TrimSpace(*session)
+	} else if sub == "list" {
 		key = currentSession("")
+	} else {
+		key = cliSession("")
+		if key == "" && sub != "get" {
+			// Codex 没有会话环境变量：改需求的命令按父进程认出当前会话，变动才记在它名下，
+			// 订阅提醒也才不会发回给它自己（R-249 P4）
+			key = currentSession("")
+		}
 	}
 	switch sub {
 	case "list":
 		if fs.NArg() > 0 {
 			return fmt.Errorf("ks req list 不接受位置参数 %q（按状态筛选请用 --status，如 --status ready,in_progress）", strings.Join(fs.Args(), " "))
+		}
+		if *active && (flagVisited(fs, "status") || len(statuses) > 0) {
+			return fmt.Errorf("--active 与 --status 不能同时使用：仅查在办需求只传 --active，自定义状态筛选只传 --status")
+		}
+		if !*all && key == "" {
+			if flagVisited(fs, "session") {
+				return fmt.Errorf("--session 不能为空：请传入有效的会话键（如 tool:id），查看全部项目请加 --all")
+			}
+			return fmt.Errorf("无法确定当前会话所属项目：请在已接入纸鸢的会话内运行，或用 --session <tool:id> 指定；查看全部项目请加 --all")
 		}
 		q := url.Values{}
 		if key != "" {
@@ -490,12 +507,10 @@ func runReq(args []string) error {
 		if *all {
 			q.Set("all", "true")
 		}
-		for _, item := range statuses {
-			for _, part := range strings.Split(strings.ReplaceAll(item, "，", ","), ",") {
-				if st := strings.TrimSpace(part); st != "" {
-					q.Add("status", st)
-				}
-			}
+		if *active {
+			q.Set("status", strings.Join(mcpserver.ActiveReqStatuses, ","))
+		} else if listStatuses := mcpserver.CleanStatuses(statuses); len(listStatuses) > 0 {
+			q.Set("status", strings.Join(listStatuses, ","))
 		}
 		if *asJSON {
 			return agentCall("GET", "/agent/requirements?"+q.Encode(), nil)

@@ -161,6 +161,22 @@ func (r reqView) shownComments() map[int]bool {
 
 var reqStatusZh = map[string]string{"draft": "草稿", "ready": "待开始", "in_progress": "进行中", "blocked": "受阻", "review": "待验收", "done": "已完成", "shelved": "已搁置"}
 
+// ActiveReqStatuses 是 --active / active=true 对应的在办需求状态集合，直接复用现有 status 筛选。
+var ActiveReqStatuses = []string{"ready", "in_progress", "blocked", "review"}
+
+// CleanStatuses 拆分逗号（含中文逗号）并去除空白，供 CLI 与 MCP 统一处理状态筛选。
+func CleanStatuses(raw []string) []string {
+	var out []string
+	for _, item := range raw {
+		for _, part := range strings.Split(strings.ReplaceAll(item, "，", ","), ",") {
+			if st := strings.TrimSpace(part); st != "" {
+				out = append(out, st)
+			}
+		}
+	}
+	return out
+}
+
 func zh(st string) string {
 	if s, ok := reqStatusZh[st]; ok {
 		return s

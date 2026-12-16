@@ -77,8 +77,7 @@ func TestReqList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ks req list --status --all 失败：%v", err)
 	}
-	wantStatuses := []string{"ready", "in_progress", "blocked"}
-	if !reflect.DeepEqual(gotQuery["status"], wantStatuses) || gotQuery.Get("all") != "true" {
+	if gotQuery.Get("status") != "ready,in_progress,blocked" || gotQuery.Get("all") != "true" {
 		t.Fatalf("查询参数不对：%v", gotQuery)
 	}
 	if !strings.Contains(outAll, "kitestring") || !strings.Contains(outAll, "other-proj") {
