@@ -55,10 +55,10 @@ const instructionsTmpl = `Kitestring（纸鸢）是用户的多 agent 驾驶舱�
 - 会话名（R-416）：ks role <身份> 时可加 --name <名字> --note <一句说明>（40 字以内）自报，别的会话按名字认你、team_tell 的 to 可填名字；不写用默认名「目录名-工具」，任务换了用 ks session name 改。
 - 不担任身份时也能直接用服务：要用户定的事用 decision_raise（或 ks decision raise），要第三方凭据用 secret_request（或 ks secret request）。各服务的用法用到时再看：ks help <服务>（ks help 列出全部）。`
 
-// Run 以 stdio 运行 MCP server。clientName 是调用方（支持 dsh / agy），影响呈现给模型的说明与会话关联。
-func Run(ctx context.Context, clientName string) error {
+// NewServer 构造并注册全部工具的 MCP server（供 Run 与端到端测试复用）。
+func NewServer(c *client.Client, clientName string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "kitestring", Version: version.Version}, &mcp.ServerOptions{Instructions: instructionsFor(clientName)})
-	t := &tools{c: client.New(20 * time.Second), client: clientName}
+	t := &tools{c: c, client: clientName}
 	t.register(s)
 	t.registerTeam(s)
 	t.registerReview(s)
@@ -66,7 +66,12 @@ func Run(ctx context.Context, clientName string) error {
 	t.registerAssets(s)
 	t.registerHooks(s)
 	t.registerDiscuss(s)
-	return s.Run(ctx, &mcp.StdioTransport{})
+	return s
+}
+
+// Run 以 stdio 运行 MCP server。clientName 是调用方（支持 dsh / agy），影响呈现给模型的说明与会话关联。
+func Run(ctx context.Context, clientName string) error {
+	return NewServer(client.New(20*time.Second), clientName).Run(ctx, &mcp.StdioTransport{})
 }
 
 type tools struct {
