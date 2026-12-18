@@ -35,6 +35,7 @@ type turnsBody struct {
 			Text     string `json:"text"`
 			Delivery *struct {
 				Status string `json:"status"`
+				Stage  string `json:"stage"`
 			} `json:"delivery"`
 		} `json:"inbox"`
 		Tools struct {
@@ -126,18 +127,19 @@ func TestSessionTurns(t *testing.T) {
 		}
 	}
 
-	// 网页发的话：待命时 woke；送进下一轮后标「网页」
+	// R-905：待命只说明可接收，发送时先排队，确认进入新一轮才显示处理中。
 	go func() { _ = c.Do(context.Background(), "GET", "/wait?session_key="+key+"&timeout=5s", nil, nil) }()
 	e.waitFor("挂起", func() bool { return e.session(key).Parked })
 	var sent struct {
 		ID       string `json:"id"`
 		Delivery struct {
 			Status string `json:"status"`
+			Stage  string `json:"stage"`
 		} `json:"delivery"`
 	}
 	e.call("POST", "/api/sessions/"+url.PathEscape(key)+"/reply", map[string]any{"comment": "合进 main"}, &sent)
-	if sent.ID == "" || sent.Delivery.Status != "woke" {
-		t.Fatalf("待命时发的话应为已叫醒：%+v", sent)
+	if sent.ID == "" || sent.Delivery.Status != "queued" || sent.Delivery.Stage != "saved" {
+		t.Fatalf("未收到投递回执前应为已保存待送：%+v", sent)
 	}
 	e.waitFor("消息送达", func() bool {
 		d, err := e.store.GetDecision(context.Background(), sent.ID)
@@ -146,7 +148,7 @@ func TestSessionTurns(t *testing.T) {
 	hook(t, "claude", map[string]any{"session_id": sid, "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": "<task-notification>ks wait 结束</task-notification>"})
 	e.waitFor("第二轮", func() bool { return len(turns("").Turns) == 2 })
 	t2 := turns("").Turns[1]
-	if t2.Source != "web" || len(t2.Inbox) != 1 || !t2.Inbox[0].Web || t2.Inbox[0].Text != "合进 main" || t2.Inbox[0].Delivery == nil || t2.Inbox[0].Delivery.Status != "woke" {
+	if t2.Source != "web" || len(t2.Inbox) != 1 || !t2.Inbox[0].Web || t2.Inbox[0].Text != "合进 main" || t2.Inbox[0].Delivery == nil || t2.Inbox[0].Delivery.Status != "woke" || t2.Inbox[0].Delivery.Stage != "processing" {
 		t.Fatalf("网页发的话应送进第二轮、标网页、它在处理：%+v", t2)
 	}
 	hook(t, "claude", map[string]any{"session_id": sid, "cwd": cwd, "hook_event_name": "Stop", "last_assistant_message": "好"})
