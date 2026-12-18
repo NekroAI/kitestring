@@ -2,7 +2,7 @@
 // R-712：在工作台放行草稿（答完放行决策）后，需求由「草稿」变「待开发」，ReqView 的 coverMove 由真变假，
 // 需求头部（Brief / PageHead）的 hideMovePending 随之由真变假。修前写成 `!hideMovePending && usePending(...)`，
 // 这一次渲染比上一次多调了一个 hook，React 报 #310（Rendered more hooks than during the previous render）整页白屏。
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -37,7 +37,16 @@ function wrap() {
   )
 }
 
-afterEach(cleanup)
+// R-905：会话链接会根据桌面断点选择导航方式，jsdom 没有 matchMedia。
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media, matches: true, addEventListener() {}, removeEventListener() {},
+  }))
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 describe('需求头部在放行草稿前后 hook 数量不变（R-712）', () => {
   it.each([
