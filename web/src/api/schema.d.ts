@@ -7353,6 +7353,8 @@ export interface components {
             auth_state: "logged_in" | "logged_out" | "unknown";
             /** Format: date-time */
             checked_at: string;
+            /** @description Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动 */
+            codex_no_daemon?: boolean;
             installed: boolean;
             min_version_ok: boolean;
             /** @enum {string} */

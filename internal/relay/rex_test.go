@@ -47,7 +47,7 @@ func TestBuildInteractiveArgv_ClaudeAndCodex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"/x/codex", "-C", "/w d", "-s", "read-only", "--", tricky}
+	want = []string{"/x/codex", "--no-daemon", "-C", "/w d", "-s", "read-only", "--", tricky}
 	if !slices.Equal(a, want) {
 		t.Fatalf("codex argv %q", a)
 	}
@@ -304,5 +304,32 @@ func TestRexInstallerRedirects(t *testing.T) {
 		if err == nil || (!strings.Contains(err.Error(), "只接受") && !strings.Contains(err.Error(), "官方域名")) {
 			t.Fatalf("redirect not checked: %v", err)
 		}
+	}
+}
+
+func TestCodexNoDaemonOnlyForRex(t *testing.T) {
+	for _, tc := range []struct {
+		help string
+		err  error
+		want bool
+	}{
+		{"  --no-daemon\r\n", nil, true},
+		{"  --no-daemon   Run without the shared server", nil, true},
+		{"  --no-daemon-extra", nil, false},
+		{"See --no-daemon", nil, false},
+		{"  --no-daemon", errors.New("failed"), false},
+	} {
+		r := &ToolProbeRunner{Run: func(_ context.Context, bin string, args ...string) ([]byte, string, error) {
+			if bin != "my-codex" || !slices.Equal(args, []string{"--help"}) {
+				t.Fatalf("unexpected probe: %q %v", bin, args)
+			}
+			return []byte(tc.help), "", tc.err
+		}}
+		if got := supportsCodexNoDaemon(context.Background(), r, "my-codex"); got != tc.want {
+			t.Fatalf("%q: got %t", tc.help, got)
+		}
+	}
+	if slices.Contains(buildCodexExecArgs("test", "dir", "", true), codexNoDaemonFlag) {
+		t.Fatal("exec must keep its own launch options")
 	}
 }

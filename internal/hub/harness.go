@@ -180,6 +180,9 @@ func evalHarness(dev store.Device, tool string, f harnessFacts) protocol.Harness
 	if st.NeedsRex && (time.Since(info.CheckedAt) > toolProbeStale || time.Since(dev.Rex.CheckedAt) > toolProbeStale) {
 		return block(protocol.BlockNotProbed, fmt.Sprintf("设备「%s」的检测结果已过期，请重新检测", dev.Name))
 	}
+	if st.NeedsRex && tool == protocol.ToolCodex && !info.CodexNoDaemon {
+		return block(protocol.BlockUnsupported, protocol.CodexRexUnavailable)
+	}
 	if f.requireQuota && tool == protocol.ToolAgy && f.quota != nil {
 		if low, group := agy5hLow(f.quota, f.model); low {
 			if group != "" {

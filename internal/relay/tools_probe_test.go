@@ -26,6 +26,8 @@ func TestProbeAllTools_AutoAndLoggedOutAndUnknown(t *testing.T) {
 				return []byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.92}]}]}}}`), "", nil
 			case strings.HasSuffix(bin, "/codex") && cmd == "--version":
 				return []byte("codex-cli 0.173.0\n"), "", nil
+			case strings.HasSuffix(bin, "/codex") && cmd == "--help":
+				return []byte("Options:\n      --no-daemon\n          Run without the shared background server\n"), "", nil
 			case strings.HasSuffix(bin, "/codex") && cmd == "login status":
 				return []byte("Logged in using ChatGPT\n"), "", nil
 			case strings.HasSuffix(bin, "/claude") && cmd == "--version":
@@ -48,7 +50,7 @@ func TestProbeAllTools_AutoAndLoggedOutAndUnknown(t *testing.T) {
 	if tools[0].Tool != protocol.ToolAgy || !tools[0].Installed || !tools[0].MinVersionOK || tools[0].AuthState != protocol.AuthLoggedIn {
 		t.Fatalf("unexpected agy info: %+v", tools[0])
 	}
-	if tools[1].Tool != protocol.ToolCodex || !tools[1].Installed || !tools[1].MinVersionOK || tools[1].AuthState != protocol.AuthLoggedIn || tools[1].AuthNote != "ChatGPT 账号" {
+	if !tools[1].CodexNoDaemon || tools[1].Tool != protocol.ToolCodex || !tools[1].Installed || !tools[1].MinVersionOK || tools[1].AuthState != protocol.AuthLoggedIn || tools[1].AuthNote != "ChatGPT 账号" {
 		t.Fatalf("unexpected codex info: %+v", tools[1])
 	}
 	if tools[2].Tool != protocol.ToolClaude || !tools[2].Installed || tools[2].AuthState != protocol.AuthLoggedIn || strings.Contains(tools[2].AuthNote, "@") {

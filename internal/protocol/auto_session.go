@@ -80,18 +80,21 @@ func ToolMinVersion(tool string) string {
 	return ""
 }
 
+const CodexRexUnavailable = "无法确认 Codex 支持 --no-daemon，请更新目标设备上的 Codex CLI 和纸鸢后重新检测"
+
 // DeviceToolInfo 是设备后台服务上报的单个 CLI 工具安装与登录态快照（R-627）。
 // 仅包含版本号、安装状态、登录状态与安全摘要，绝不包含账号邮箱、Token 或凭据原文。
 type DeviceToolInfo struct {
-	WrapperOnly  bool      `json:"wrapper_only,omitempty"` // Windows 未找到可直接启动的原生程序
-	Tool         string    `json:"tool" enum:"agy,codex,claude"`
-	Installed    bool      `json:"installed"`
-	Version      string    `json:"version,omitempty"`
-	MinVersionOK bool      `json:"min_version_ok"`
-	AuthState    string    `json:"auth_state" enum:"logged_in,logged_out,unknown"`
-	AuthSource   string    `json:"auth_source" enum:"auto,manual"`
-	AuthNote     string    `json:"auth_note,omitempty"`
-	CheckedAt    time.Time `json:"checked_at"`
+	CodexNoDaemon bool      `json:"codex_no_daemon,omitempty" doc:"Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动"`
+	WrapperOnly   bool      `json:"wrapper_only,omitempty"` // Windows 未找到可直接启动的原生程序
+	Tool          string    `json:"tool" enum:"agy,codex,claude"`
+	Installed     bool      `json:"installed"`
+	Version       string    `json:"version,omitempty"`
+	MinVersionOK  bool      `json:"min_version_ok"`
+	AuthState     string    `json:"auth_state" enum:"logged_in,logged_out,unknown"`
+	AuthSource    string    `json:"auth_source" enum:"auto,manual"`
+	AuthNote      string    `json:"auth_note,omitempty"`
+	CheckedAt     time.Time `json:"checked_at"`
 }
 
 // ToolUserConfig 是用户在「设置 → 设备」中为单个工具保存的配置（R-627）。

@@ -157,6 +157,22 @@ func ProbeInteractiveTool(ctx context.Context, tool, bin string) protocol.Device
 	return probeClaude(ctx, r, r.now())
 }
 
+// 以本机 CLI 公布的顶层选项为准，不凭版本号假定发行渠道支持该参数。
+func supportsCodexNoDaemon(ctx context.Context, r *ToolProbeRunner, bin string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, _, err := r.run(cctx, bin, "--help")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == codexNoDaemonFlag {
+			return true
+		}
+	}
+	return false
+}
+
 func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol.DeviceToolInfo {
 	info := protocol.DeviceToolInfo{
 		Tool:       protocol.ToolCodex,
@@ -176,6 +192,7 @@ func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol
 	} else {
 		r.logf("读不到 codex 版本：%v", verr)
 	}
+	info.CodexNoDaemon = supportsCodexNoDaemon(ctx, r, bin)
 	out, stderr, lerr := r.run(ctx, bin, "login", "status")
 	text := strings.TrimSpace(string(out))
 	low := strings.ToLower(text + " " + stderr)

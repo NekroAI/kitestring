@@ -268,6 +268,9 @@ func (d *Daemon) startRexSession(ctx context.Context, q protocol.StartSessionReq
 	if !d.rexFaked() {
 		// Hub 上一次快照与实际启动可能相隔很久。再检查本机的这个工具，不探测其他账号。
 		info := relay.ProbeInteractiveTool(ctx, tool, bin)
+		if tool == protocol.ToolCodex && !info.CodexNoDaemon {
+			return rexFail(q, tool, cwd, wtCreated, protocol.CodexRexUnavailable)
+		}
 		if !info.MinVersionOK || info.WrapperOnly || (info.AuthState != protocol.AuthLoggedIn && !(q.ManualLogin && info.AuthState == protocol.AuthUnknown)) {
 			return rexFail(q, tool, cwd, wtCreated, "本机工具版本或登录状态不满足开启条件，请重新检测")
 		}

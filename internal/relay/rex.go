@@ -430,6 +430,10 @@ func RexLabel(parts ...string) string {
 	return s
 }
 
+// Codex 的共享 app-server 复用已有进程，hook 继承不到 Rex 窗格和启动标识。
+// 只在纸鸢新开的交互终端里使用独立进程，不动用户的共享服务和 codex exec。
+const codexNoDaemonFlag = "--no-daemon"
+
 // InteractiveLaunch 描述在交互终端里启动官方 CLI 的参数。
 type InteractiveLaunch struct {
 	Tool      string
@@ -486,6 +490,7 @@ func BuildInteractiveArgv(l InteractiveLaunch) ([]string, error) {
 			argv = append(argv, "--permission-mode", pm)
 		}
 	case protocol.ToolCodex:
+		argv = append(argv, codexNoDaemonFlag)
 		if cwd := strings.TrimSpace(l.Cwd); cwd != "" {
 			argv = append(argv, "-C", cwd)
 		}

@@ -194,7 +194,7 @@ func TestRexLaunch_CodexLateBindAndGuards(t *testing.T) {
 		mu.Lock()
 		lidSeen = lid
 		mu.Unlock()
-		if !slices.Contains(argv, "-C") || slices.Contains(argv, "exec") {
+		if !slices.Contains(argv, "--no-daemon") || !slices.Contains(argv, "-C") || slices.Contains(argv, "exec") {
 			t.Errorf("codex must start interactively in cwd: %q", argv)
 		}
 	}

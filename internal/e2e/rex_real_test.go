@@ -59,13 +59,19 @@ KS=%q
 OUT=%q
 TOOL=%q
 SID=""
+STANDALONE=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --no-daemon) STANDALONE=yes; shift;;
     --session-id) SID="$2"; shift 2;;
     --) shift; break;;
     *) shift;;
   esac
 done
+# 共享 app-server 不继承本次启动的标识。忘传 --no-daemon 时不能假装关联成功。
+if [ "$TOOL" = codex ] && [ -z "$STANDALONE" ]; then
+  unset KS_LAUNCH_ID REX_BLOCK
+fi
 PROMPT="$1"
 [ -z "$SID" ] && SID="thread-$$"
 KEY="$TOOL:$SID"
@@ -90,14 +96,16 @@ sleep 300
 	d.SetProbeToolsForTest(func(ctx context.Context) ([]protocol.DeviceToolInfo, *protocol.AgyQuota) {
 		return []protocol.DeviceToolInfo{
 			{Tool: protocol.ToolAgy, Installed: false, AuthState: protocol.AuthUnknown, CheckedAt: now},
-			{Tool: protocol.ToolCodex, Installed: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: time.Now().UTC()},
+			{Tool: protocol.ToolCodex, Installed: true, CodexNoDaemon: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: time.Now().UTC()},
 			{Tool: protocol.ToolClaude, Installed: true, Version: "2.1.300", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: time.Now().UTC()},
 		}, nil
 	})
 	d.SetRexForTest(
 		func() (*ksrelay.RexCLI, error) { return &ksrelay.RexCLI{Bin: loc.Path, Server: endpoint}, nil },
 		func(tool string) (string, error) { return fakes[tool], nil },
-		func(ctx context.Context) protocol.RexInfo { return ksrelay.ProbeRex(ctx, &ksrelay.RexCLI{Bin: loc.Path, Server: endpoint}) },
+		func(ctx context.Context) protocol.RexInfo {
+			return ksrelay.ProbeRex(ctx, &ksrelay.RexCLI{Bin: loc.Path, Server: endpoint})
+		},
 		nil,
 	)
 	var devs struct {
@@ -121,6 +129,7 @@ sleep 300
 	for _, tool := range []string{protocol.ToolClaude, protocol.ToolCodex} {
 		var res struct {
 			Status     string `json:"status"`
+			Online     bool   `json:"online"`
 			Stage      string `json:"stage"`
 			Launch     string `json:"launch"`
 			SessionKey string `json:"session_key"`
@@ -129,7 +138,7 @@ sleep 300
 		}
 		e.call("POST", "/api/sessions/start", map[string]any{"tool": tool, "device": dev.Name, "cwd": ws, "task": prompt, "wait": true, "timeout_sec": 20}, &res)
 		t.Logf("%s 开启结果：%+v", tool, res)
-		if res.Status != "started" || res.Launch != protocol.LaunchRex || res.Stage != protocol.StageOnline || !strings.HasPrefix(res.SessionKey, tool+":") {
+		if res.Status != "started" || !res.Online || res.Launch != protocol.LaunchRex || res.Stage != protocol.StageOnline || !strings.HasPrefix(res.SessionKey, tool+":") {
 			t.Fatalf("%s 没有在 Rex 里开出并对上会话：%+v", tool, res)
 		}
 		s := e.session(res.SessionKey)

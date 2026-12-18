@@ -46,7 +46,7 @@ func newABCEnv(t *testing.T) *abcEnv {
 	e.h.handleDeviceMsg(e.ctx, x.dcA, protocol.Envelope{Type: protocol.MsgDeviceRex, DeviceRex: &protocol.RexInfo{State: protocol.RexNotInstalled, Installable: true, CheckedAt: now}})
 	e.h.handleDeviceMsg(e.ctx, x.dcB, protocol.Envelope{Type: protocol.MsgDeviceTools, DeviceTools: []protocol.DeviceToolInfo{
 		{Tool: protocol.ToolAgy, Installed: false, AuthState: protocol.AuthUnknown, CheckedAt: now},
-		{Tool: protocol.ToolCodex, Installed: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: now},
+		{Tool: protocol.ToolCodex, Installed: true, CodexNoDaemon: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: now},
 		{Tool: protocol.ToolClaude, Installed: true, Version: "2.1.300", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: now},
 	}})
 	e.h.handleDeviceMsg(e.ctx, x.dcB, protocol.Envelope{Type: protocol.MsgDeviceRex, DeviceRex: &protocol.RexInfo{State: protocol.RexReady, Version: "1.0.1", CheckedAt: now}})
@@ -145,7 +145,7 @@ func TestHarness_ABCDevicesIndependentAndConsistent(t *testing.T) {
 	// 重新检测后用户设置保留
 	now := time.Now().UTC()
 	x.h.handleDeviceMsg(x.ctx, x.dcB, protocol.Envelope{Type: protocol.MsgDeviceTools, DeviceTools: []protocol.DeviceToolInfo{
-		{Tool: protocol.ToolCodex, Installed: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: now},
+		{Tool: protocol.ToolCodex, Installed: true, CodexNoDaemon: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: now},
 		{Tool: protocol.ToolClaude, Installed: true, Version: "2.1.300", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: now},
 	}})
 	b = x.devices()["dev-b"]
@@ -159,7 +159,7 @@ func TestHarness_ABCDevicesIndependentAndConsistent(t *testing.T) {
 	// B 的 Codex 后来退出登录：旧的「已登录」手动标记不能掩盖
 	x.do(x.owner, "PATCH", "/api/devices/"+x.b.ID+"/tool-settings", map[string]any{"tool": "codex", "manual_auth": "logged_in"}, nil, http.StatusOK)
 	x.h.handleDeviceMsg(x.ctx, x.dcB, protocol.Envelope{Type: protocol.MsgDeviceTools, DeviceTools: []protocol.DeviceToolInfo{
-		{Tool: protocol.ToolCodex, Installed: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthLoggedOut, CheckedAt: now},
+		{Tool: protocol.ToolCodex, Installed: true, CodexNoDaemon: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthLoggedOut, CheckedAt: now},
 		{Tool: protocol.ToolClaude, Installed: true, Version: "2.1.300", MinVersionOK: true, AuthState: protocol.AuthLoggedIn, CheckedAt: now},
 	}})
 	h := harnessOf(x.devices()["dev-b"], protocol.ToolCodex)
@@ -168,7 +168,7 @@ func TestHarness_ABCDevicesIndependentAndConsistent(t *testing.T) {
 	}
 	// 检测结果未知时，明确的人工标记才放行
 	x.h.handleDeviceMsg(x.ctx, x.dcB, protocol.Envelope{Type: protocol.MsgDeviceTools, DeviceTools: []protocol.DeviceToolInfo{
-		{Tool: protocol.ToolCodex, Installed: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthUnknown, CheckedAt: now},
+		{Tool: protocol.ToolCodex, Installed: true, CodexNoDaemon: true, Version: "0.180.0", MinVersionOK: true, AuthState: protocol.AuthUnknown, CheckedAt: now},
 	}})
 	if h := harnessOf(x.devices()["dev-b"], protocol.ToolCodex); !h.Ready || h.AuthSource != protocol.AuthSourceManual {
 		t.Fatalf("manual mark should apply when probe unknown: %+v", h)
@@ -394,5 +394,25 @@ func TestRexRecommendOnlyClaudeOnTarget(t *testing.T) {
 	d, _, err := x.h.recommendDevs(x.ctx, me, devRecommend{Device: x.b.ID, Count: 1, Reason: "需要开发"})
 	if err != nil || d.StartMeta == nil || d.StartMeta.Tool != protocol.ToolClaude || d.StartMeta.Launch != protocol.LaunchRex {
 		t.Fatalf("recommend: %+v %v", d.StartMeta, err)
+	}
+}
+
+func TestRexCodexNeedsStandaloneCLI(t *testing.T) {
+	x := newABCEnv(t)
+	d := x.devices()["dev-b"]
+	f := x.h.factsFor(d)
+	info := findToolInfo(d, protocol.ToolCodex)
+	info.CodexNoDaemon = false
+	if s := evalHarness(d, protocol.ToolCodex, f); s.Ready || s.Block != protocol.BlockUnsupported || !strings.Contains(s.Reason, "--no-daemon") {
+		t.Fatalf("old CLI allowed or no guidance: %+v", s)
+	}
+	if s := evalHarness(d, protocol.ToolClaude, f); !s.Ready {
+		t.Fatalf("Claude affected: %+v", s)
+	}
+	tc := d.ToolConfig.Tools[protocol.ToolCodex]
+	tc.LaunchMode = protocol.LaunchExec
+	d.ToolConfig.Tools[protocol.ToolCodex] = tc
+	if s := evalHarness(d, protocol.ToolCodex, f); !s.Ready {
+		t.Fatalf("exec affected: %+v", s)
 	}
 }

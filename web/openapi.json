@@ -8029,6 +8029,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "codex_no_daemon": {
+            "description": "Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动",
+            "type": "boolean"
+          },
           "installed": {
             "type": "boolean"
           },
