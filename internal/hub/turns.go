@@ -434,6 +434,15 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			it.Text = sentBody(a.Text, a.Req)
 		}
 		if a.Kind == store.ActInbox {
+			// 未投递的网页消息只在最新页的 pending 展示，保留下线接任提示。
+			// 已投递但找不到对应轮次的消息才按发送时间插入历史。
+			if a.Web && a.DeliveredAt == nil && a.Status != store.DecClosed {
+				if before.IsZero() {
+					it.Delivery = h.webDeliveryFor(ctx, a, x, false, false)
+					out.Body.Pending = append(out.Body.Pending, it)
+				}
+				continue
+			}
 			t := placed[a.ID]
 			if t == nil && a.DeliveredAt != nil {
 				t = matchInboxTurn(turns, byID, a)

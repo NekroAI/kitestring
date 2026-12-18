@@ -183,6 +183,9 @@ func TestSessionTurns(t *testing.T) {
 	if len(b.Pending) != 1 || b.Pending[0].Text != "在吗" || b.Pending[0].Delivery.Command != "ks takeover pm" {
 		t.Fatalf("没送进任何一轮的网页消息应在 pending：%+v", b.Pending)
 	}
+	if len(b.Turns) != 2 || len(turns("?limit=1&before="+url.QueryEscape(p1.Before)).Pending) != 0 {
+		t.Fatal("未投递的网页消息不能重复出现在历史轮次或更早分页")
+	}
 }
 
 func contains(xs []string, x string) bool {
