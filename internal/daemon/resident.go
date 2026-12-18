@@ -130,6 +130,10 @@ func clearsPendingWaitOnPost(ev protocol.Event) bool {
 
 // stopGuard 返回拦下结束的理由；不需要拦时返回空串。对每个 hook 事件调用。
 func (d *Daemon) stopGuard(ev protocol.Event) string {
+	return d.stopGuardWithIdle(ev, false, false)
+}
+
+func (d *Daemon) stopGuardWithIdle(ev protocol.Event, fullyIdleKnown, fullyIdle bool) string {
 	key := protocol.SessionKey(ev.Tool, ev.SessionID)
 	if ev.Name == "UserPromptSubmit" || ev.Name == "SessionStart" || ev.Name == "SessionEnd" {
 		d.mu.Lock()
@@ -204,6 +208,10 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 		if text := d.takePendingWaitDelivery(key, waitDeliverGrace); text != "" {
 			return d.waitDeliveryStopReason(ev.Tool, key, text)
 		}
+	}
+	// R-904：托管 agy ACP 已登记并由 daemon 接手受控压缩申请时，允许本轮跳过一次常驻 Stop 待命检查，让主轮完全空闲收尾后再执行裸 /compact。
+	if d.consumeCompactStopExemption(ev, fullyIdleKnown, fullyIdle) {
+		return ""
 	}
 	// 锁定在线（R-421）：锁定期内无论轻接入、无身份还是常驻身份，统一走 waitGrace + maxStopBlocks（2 次）兜底保护，不拦子代理。
 	if _, locked := d.keepOnlineUntil(key, time.Now()); locked {
@@ -543,6 +551,7 @@ func (d *Daemon) stopNotice(ev protocol.Event) string {
 	if err := d.q.pushDeliveries(ds); err != nil {
 		d.log.Warn("记录停下提醒送达失败", "err", err)
 	}
+	d.handleCompactCancel(protocol.CompactCancelReq{SessionKey: key, Reason: "会话已收到停下提醒，停止意图优先，已取消压缩申请"})
 	d.wake()
 	return "[Kitestring] " + hit[len(hit)-1].Answer
 }

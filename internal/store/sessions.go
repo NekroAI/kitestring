@@ -127,6 +127,10 @@ type Session struct {
 	RemoteKillTerm    bool   `json:"remote_kill_terminal"`           // 所在设备是否支持同时关闭终端（macOS / Linux 为 true，Windows 为 false）
 	RemoteKillBgCount int    `json:"remote_kill_bg_count,omitempty"` // 会话开出、仍在跑的后台任务数（不含 ks wait，D-9947）
 	TerminalCount     int    `json:"terminal_count,omitempty"`       // 记录到的终端实例数（同一对话多终端打开时 > 1）
+	// 以下由 Hub 按设备运行态能力、宿主版本、授权与项目策略动态计算（不存库，R-904）。
+	SupportsAutoCompact bool                         `json:"supports_auto_compact,omitempty" doc:"当前会话是否支持按申请自动压缩上下文（R-904）"`
+	AutoCompactReason   string                       `json:"auto_compact_reason,omitempty" doc:"当前无法按申请自动压缩的原因（给人看，R-904）"`
+	Compact             *protocol.CompactRequestView `json:"compact,omitempty" doc:"最近一条按申请压缩上下文的状态与结果（R-904）"`
 }
 
 // KeepOnlineActive 表示会话在 now 时刻是否处于锁定在线状态（R-421）。

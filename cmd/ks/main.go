@@ -109,6 +109,8 @@ agent 调用：
                          结束会话（R-656 / R-687）：主调度、主助理可结束本项目任意会话，任意身份（含开发）均可加 --self 结束自己；
                          纸鸢开的会话待命或空闲时直接结束，运行中或自退场时默认本轮结束后由后台服务关闭，--force 立即中止；
                          终端里开的会话只送停下提醒（同工作台「停下」）；结束后纸鸢无法重新开启的会话（如 Claude Code）要加 --confirm
+  session compact [--focus 阶段结论] [--keep-file 相对路径] [--next-step 后续意图] [--json]
+                         按申请压缩当前会话上下文（R-904）：只能为自身申请；仅设备所有者明确开启、项目允许且已验证的托管 agy 1.6.0 ACP 会话受理并在本轮完全空闲后自动执行裸 /compact，其他情况返回手动建议
   session mute <会话名或会话键> --reason <理由> | --off
                          主调度、主助理暂停对这个会话的无进展提醒（R-679）：会话状态一变自动恢复；--off 取消暂停
   help [服务|主题]       不带参数打印本帮助与主题清单；带服务/主题名（decision / secret / asset / ask / wait / role / evidence / blocks / req / handoff / team / plan / away）打印对应按需手册

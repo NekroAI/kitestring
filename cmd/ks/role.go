@@ -111,6 +111,9 @@ func runSession(args []string) error {
 	if len(args) > 0 && args[0] == "stop" {
 		return runSessionStop(args[1:])
 	}
+	if len(args) > 0 && args[0] == "compact" {
+		return runSessionCompact(args[1:])
+	}
 	if len(args) > 0 && args[0] == "mute" {
 		return runSessionMute(args[1:])
 	}

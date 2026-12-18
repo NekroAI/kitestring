@@ -1693,6 +1693,101 @@
         ],
         "type": "object"
       },
+      "AgentCompactInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "description": "禁止使用：第一期由系统固定执行裸 /compact，不能自定义命令",
+            "type": "string"
+          },
+          "focus": {
+            "description": "阶段结论、关键约束、已排除方向（最多 300 字）",
+            "type": "string"
+          },
+          "force": {
+            "description": "禁止使用：第一期不支持强制压缩标志",
+            "type": "boolean"
+          },
+          "keep_files": {
+            "description": "工作区内的相对路径清单（最多 10 条，仅记录引用，不嵌入文件内容）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "next_step": {
+            "description": "后续意图简述（最多 300 字，不授予执行权限、不拼入压缩命令）",
+            "type": "string"
+          },
+          "session_key": {
+            "description": "调用方自身会话键（不能指定其他会话）",
+            "type": "string"
+          },
+          "target": {
+            "description": "禁止使用：session_compact 仅允许为当前会话自身申请",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key"
+        ],
+        "type": "object"
+      },
+      "AgentCompactOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "description": "压缩申请是否已持久化并由目标设备接手",
+            "type": "boolean"
+          },
+          "deduplicated": {
+            "description": "是否命中当前会话已有未完成申请的去重结果",
+            "type": "boolean"
+          },
+          "manual_suggestion": {
+            "description": "不可自动压缩时的手动压缩命令建议",
+            "type": "string"
+          },
+          "message": {
+            "description": "给会话的清晰说明与本轮收尾指引",
+            "type": "string"
+          },
+          "reason": {
+            "description": "不可用或拒绝原因",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "持久化压缩申请编号（未受理时为空）",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "requested",
+              "waiting_idle",
+              "running",
+              "confirmed",
+              "recovered",
+              "manual_only",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "supports_auto_compact": {
+            "description": "当前会话是否支持按申请自动压缩",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "accepted",
+          "supports_auto_compact",
+          "status",
+          "message"
+        ],
+        "type": "object"
+      },
       "AgentDecisionInBody": {
         "additionalProperties": false,
         "properties": {
@@ -6624,6 +6719,80 @@
         ],
         "type": "object"
       },
+      "CompactRequestView": {
+        "additionalProperties": false,
+        "properties": {
+          "apply_turn": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "base_checkpoint_step": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confirmed_checkpoint_step": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recovered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "",
+              "agent",
+              "manual",
+              "host"
+            ],
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "requested",
+              "waiting_idle",
+              "running",
+              "confirmed",
+              "recovered",
+              "failed",
+              "cancelled",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "status",
+          "base_checkpoint_step",
+          "confirmed_checkpoint_step",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "ContextRelayPolicy": {
         "additionalProperties": false,
         "properties": {
@@ -8078,6 +8247,15 @@
               "on",
               "off",
               "default"
+            ],
+            "type": "string"
+          },
+          "auto_compact": {
+            "description": "允许按申请压缩上下文（仅 agy 可选，默认关，与自动开启独立）：on / off；不传不改",
+            "enum": [
+              "",
+              "on",
+              "off"
             ],
             "type": "string"
           },
@@ -11203,6 +11381,18 @@
             ],
             "type": "string"
           },
+          "auto_compact_enabled": {
+            "description": "是否允许该设备上的托管 agy 会话按申请压缩上下文（默认关，R-904）",
+            "type": "boolean"
+          },
+          "auto_compact_reason": {
+            "description": "当前无法按申请压缩的原因（给人看，R-904）",
+            "type": "string"
+          },
+          "auto_compact_supported": {
+            "description": "该设备的工具版本与后台服务是否满足按申请压缩条件（R-904）",
+            "type": "boolean"
+          },
           "auto_enabled": {
             "type": "boolean"
           },
@@ -11300,7 +11490,9 @@
           "launch_modes",
           "launch_mode_set",
           "needs_rex",
-          "ready"
+          "ready",
+          "auto_compact_enabled",
+          "auto_compact_supported"
         ],
         "type": "object"
       },
@@ -15074,6 +15266,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "disable_auto_compact": {
+            "type": "boolean"
+          },
           "disable_auto_start": {
             "type": "boolean"
           },
@@ -15188,6 +15383,7 @@
           "wait_max_minutes",
           "disable_auto_start",
           "allow_direct_start",
+          "disable_auto_compact",
           "created_at",
           "need_devs",
           "need_reason",
@@ -15226,6 +15422,10 @@
             "maximum": 720,
             "minimum": 5,
             "type": "integer"
+          },
+          "disable_auto_compact": {
+            "description": "在本项目禁止按申请压缩上下文（单向收紧，R-904）",
+            "type": "boolean"
           },
           "disable_auto_start": {
             "description": "在本项目禁止自动开启会话（单向收紧，R-627）",
@@ -18862,6 +19062,10 @@
           "approval_inferred": {
             "type": "boolean"
           },
+          "auto_compact_reason": {
+            "description": "当前无法按申请自动压缩的原因（给人看，R-904）",
+            "type": "string"
+          },
           "auto_started": {
             "type": "boolean"
           },
@@ -18873,6 +19077,10 @@
           },
           "client": {
             "type": "string"
+          },
+          "compact": {
+            "$ref": "#/components/schemas/CompactRequestView",
+            "description": "最近一条按申请压缩上下文的状态与结果（R-904）"
           },
           "compactions": {
             "format": "int64",
@@ -19107,6 +19315,10 @@
           },
           "summary": {
             "type": "string"
+          },
+          "supports_auto_compact": {
+            "description": "当前会话是否支持按申请自动压缩上下文（R-904）",
+            "type": "boolean"
           },
           "tasks": {
             "items": {
@@ -22383,6 +22595,9 @@
       "ToolUserConfig": {
         "additionalProperties": false,
         "properties": {
+          "auto_compact_enabled": {
+            "type": "boolean"
+          },
           "auto_enabled": {
             "type": "boolean"
           },
@@ -28522,6 +28737,47 @@
           }
         },
         "summary": "上报取用命令的退出码",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/sessions/compact": {
+      "post": {
+        "operationId": "agent-compact-session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentCompactInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCompactOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "按申请压缩当前会话上下文（R-904 第一期）：仅对设备所有者明确开启、项目允许且已验证的托管 agy 1.6.0 ACP 会话受理",
         "tags": [
           "agent"
         ]
@@ -37034,6 +37290,47 @@
           }
         },
         "summary": "干净中止纸鸢开启会话的当前轮次并保留会话本身（R-639）",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/compact/cancel": {
+      "post": {
+        "operationId": "cancel-session-compact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkBodyBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "取消会话当前进行中的按申请上下文压缩（R-904，仅所有者可调用）",
         "tags": [
           "sessions"
         ]

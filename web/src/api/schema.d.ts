@@ -1014,6 +1014,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/sessions/compact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按申请压缩当前会话上下文（R-904 第一期）：仅对设备所有者明确开启、项目允许且已验证的托管 agy 1.6.0 ACP 会话受理 */
+        post: operations["agent-compact-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/sessions/devices": {
         parameters: {
             query?: never;
@@ -3622,6 +3639,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{key}/compact/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消会话当前进行中的按申请上下文压缩（R-904，仅所有者可调用） */
+        post: operations["cancel-session-compact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{key}/done": {
         parameters: {
             query?: never;
@@ -5068,6 +5102,40 @@ export interface components {
             /** @description 最近一次离开的时段报告；从没离开过时为空 */
             report?: components["schemas"]["AwayReport"];
             status: components["schemas"]["AwayStatus"];
+        };
+        AgentCompactInBody: {
+            /** @description 禁止使用：第一期由系统固定执行裸 /compact，不能自定义命令 */
+            command?: string;
+            /** @description 阶段结论、关键约束、已排除方向（最多 300 字） */
+            focus?: string;
+            /** @description 禁止使用：第一期不支持强制压缩标志 */
+            force?: boolean;
+            /** @description 工作区内的相对路径清单（最多 10 条，仅记录引用，不嵌入文件内容） */
+            keep_files?: string[] | null;
+            /** @description 后续意图简述（最多 300 字，不授予执行权限、不拼入压缩命令） */
+            next_step?: string;
+            /** @description 调用方自身会话键（不能指定其他会话） */
+            session_key: string;
+            /** @description 禁止使用：session_compact 仅允许为当前会话自身申请 */
+            target?: string;
+        };
+        AgentCompactOutBody: {
+            /** @description 压缩申请是否已持久化并由目标设备接手 */
+            accepted: boolean;
+            /** @description 是否命中当前会话已有未完成申请的去重结果 */
+            deduplicated?: boolean;
+            /** @description 不可自动压缩时的手动压缩命令建议 */
+            manual_suggestion?: string;
+            /** @description 给会话的清晰说明与本轮收尾指引 */
+            message: string;
+            /** @description 不可用或拒绝原因 */
+            reason?: string;
+            /** @description 持久化压缩申请编号（未受理时为空） */
+            request_id?: string;
+            /** @enum {string} */
+            status: "requested" | "waiting_idle" | "running" | "confirmed" | "recovered" | "manual_only" | "rejected";
+            /** @description 当前会话是否支持按申请自动压缩 */
+            supports_auto_compact: boolean;
         };
         AgentDecisionInBody: {
             /** @description 请用户批准：选项固定为“批准 / 拒绝”，两种都可以附言 */
@@ -6925,6 +6993,30 @@ export interface components {
             /** @description 能 / 不能立即送达的原因 */
             wake_why: string;
         };
+        CompactRequestView: {
+            /** Format: int64 */
+            apply_turn?: number;
+            /** Format: int64 */
+            base_checkpoint_step: number;
+            /** Format: date-time */
+            confirmed_at?: string;
+            /** Format: int64 */
+            confirmed_checkpoint_step: number;
+            /** Format: date-time */
+            created_at: string;
+            reason?: string;
+            /** Format: date-time */
+            recovered_at?: string;
+            request_id: string;
+            /** @enum {string} */
+            source?: "" | "agent" | "manual" | "host";
+            /** Format: date-time */
+            started_at?: string;
+            /** @enum {string} */
+            status: "requested" | "waiting_idle" | "running" | "confirmed" | "recovered" | "failed" | "cancelled" | "unknown";
+            /** Format: date-time */
+            updated_at: string;
+        };
         ContextRelayPolicy: {
             /**
              * Format: int64
@@ -7370,6 +7462,11 @@ export interface components {
              * @enum {string}
              */
             auto?: "" | "on" | "off" | "default";
+            /**
+             * @description 允许按申请压缩上下文（仅 agy 可选，默认关，与自动开启独立）：on / off；不传不改
+             * @enum {string}
+             */
+            auto_compact?: "" | "on" | "off";
             /**
              * @description 启动方式（仅 Codex 可选）；不传不改
              * @enum {string}
@@ -8550,6 +8647,12 @@ export interface components {
             auth_source: "auto" | "manual";
             /** @enum {string} */
             auth_state: "logged_in" | "logged_out" | "unknown";
+            /** @description 是否允许该设备上的托管 agy 会话按申请压缩上下文（默认关，R-904） */
+            auto_compact_enabled: boolean;
+            /** @description 当前无法按申请压缩的原因（给人看，R-904） */
+            auto_compact_reason?: string;
+            /** @description 该设备的工具版本与后台服务是否满足按申请压缩条件（R-904） */
+            auto_compact_supported: boolean;
             auto_enabled: boolean;
             /** @description 开关沿用工具默认值（没单独设过） */
             auto_is_default: boolean;
@@ -9851,6 +9954,7 @@ export interface components {
             dev_idle_enabled: boolean;
             /** Format: int64 */
             dev_idle_minutes: number;
+            disable_auto_compact: boolean;
             disable_auto_start: boolean;
             doc_root: string;
             hidden: boolean;
@@ -9908,6 +10012,8 @@ export interface components {
              * @description 开发会话待命超时的分钟数（5～720，默认 30）
              */
             dev_idle_minutes?: number;
+            /** @description 在本项目禁止按申请压缩上下文（单向收紧，R-904） */
+            disable_auto_compact?: boolean;
             /** @description 在本项目禁止自动开启会话（单向收紧，R-627） */
             disable_auto_start?: boolean;
             doc_root: string;
@@ -11183,10 +11289,14 @@ export interface components {
         Session: {
             activity: number[] | null;
             approval_inferred?: boolean;
+            /** @description 当前无法按申请自动压缩的原因（给人看，R-904） */
+            auto_compact_reason?: string;
             auto_started?: boolean;
             background: boolean;
             branch: string;
             client: string;
+            /** @description 最近一条按申请压缩上下文的状态与结果（R-904） */
+            compact?: components["schemas"]["CompactRequestView"];
             /** Format: int64 */
             compactions: number;
             /** Format: int64 */
@@ -11280,6 +11390,8 @@ export interface components {
             /** Format: int64 */
             subagents: number;
             summary: string;
+            /** @description 当前会话是否支持按申请自动压缩上下文（R-904） */
+            supports_auto_compact?: boolean;
             tasks: components["schemas"]["BgTask"][] | null;
             terminal?: string;
             /** Format: int64 */
@@ -12427,6 +12539,7 @@ export interface components {
             sub: number;
         };
         ToolUserConfig: {
+            auto_compact_enabled?: boolean;
             auto_enabled?: boolean;
             /** @enum {string} */
             launch_mode?: "" | "rex" | "exec";
@@ -15538,6 +15651,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-compact-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentCompactInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentCompactOutBody"];
                 };
             };
             /** @description Error */
@@ -21368,6 +21514,37 @@ export interface operations {
         };
     };
     "cancel-session-turn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "cancel-session-compact": {
         parameters: {
             query?: never;
             header?: never;

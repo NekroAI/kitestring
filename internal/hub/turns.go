@@ -337,9 +337,14 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			} else {
 				t.Items = append(t.Items, it)
 			}
-		case ev.Name == "SessionStart" && ev.Source == "compact":
+		case (ev.Name == "SessionStart" && ev.Source == "compact") || (ev.Name == "PreCompact" && ev.Tool == protocol.ToolAgy):
 			t := cur(ev.Time)
-			t.Items = append(t.Items, TurnItem{Act: store.Act{ID: ev.ID, Kind: ItemCompact, At: ev.Time}})
+			it := TurnItem{Act: store.Act{ID: ev.ID, Kind: ItemCompact, At: ev.Time}}
+			if t.End != nil {
+				t.After = append(t.After, it)
+			} else {
+				t.Items = append(t.Items, it)
+			}
 		case ev.Name == protocol.EventWait:
 			t := cur(ev.Time)
 			t.Waits = append(t.Waits, TurnWait{At: ev.Time, Until: ev.Until})

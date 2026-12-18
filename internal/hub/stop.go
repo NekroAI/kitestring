@@ -140,6 +140,7 @@ func (h *Hub) stopSessionBy(ctx context.Context, x store.Session, tellTeam bool,
 	if err != nil || !changed {
 		return "", err
 	}
+	h.cancelActiveCompactForSession(ctx, x.Key, "会话已收到停下提醒，停止意图优先，已取消压缩申请")
 	h.log.Info("会话被要求停下", "session", x.Key, "by", is.Session.Key, "reason", is.Reason)
 	ask := stopAsk(x.Role, x.ProjectName, len(liveAgents(x)))
 	if !is.byUser() {

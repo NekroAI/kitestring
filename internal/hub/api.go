@@ -111,7 +111,9 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerAutoSessionWeb(webAPI)     // 设备工具配置、目录映射与跨设备开新会话（R-627，绝不挂 guestAPI）
 	h.registerHarnessWeb(webAPI)         // 按项修改设备工具设置、安装 Rex（仅所有者）
 	h.registerManagedSessionWeb(webAPI)  // 纸鸢开启会话停止本轮控制（R-639，仅所有者可调）
+	h.registerSessionCompactWeb(webAPI)  // 取消按申请上下文压缩（R-904，仅所有者可调）
 	h.registerAutoSessionAgent(agentAPI) // CLI / 主调度 / 主助理开新会话（R-627）
+	h.registerSessionCompactAgent(agentAPI) // 会话自身按申请压缩上下文（R-904）
 	h.registerSessionStopAgent(agentAPI) // 主调度 / 主助理结束本项目的会话（R-656）
 	h.registerStallMuteAgent(agentAPI)   // 主调度 / 主助理暂停无进展提醒（R-679）
 	h.registerAlertsWeb(webAPI)          // 推进受阻告警（R-642）
@@ -216,7 +218,9 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerAutoSessionWeb(api)
 	h.registerHarnessWeb(api)
 	h.registerManagedSessionWeb(api)
+	h.registerSessionCompactWeb(api)
 	h.registerAutoSessionAgent(api)
+	h.registerSessionCompactAgent(api)
 	h.registerSessionStopAgent(api)
 	h.registerStallMuteAgent(api)
 	h.registerAlertsWeb(api)
@@ -515,6 +519,8 @@ type projectIn struct {
 		DisableAutoStart *bool `json:"disable_auto_start,omitempty" doc:"在本项目禁止自动开启会话（单向收紧，R-627）"`
 		// AllowDirectStart：允许本项目的主调度与主助理直接开启会话（R-627 / D-11072 #4），默认关
 		AllowDirectStart *bool `json:"allow_direct_start,omitempty" doc:"允许主调度与主助理直接开启会话（默认关，R-627）"`
+		// DisableAutoCompact：在本项目禁止按申请压缩上下文（R-904），只能单向收紧
+		DisableAutoCompact *bool `json:"disable_auto_compact,omitempty" doc:"在本项目禁止按申请压缩上下文（单向收紧，R-904）"`
 	}
 }
 
@@ -990,14 +996,17 @@ func (h *Hub) registerWeb(api huma.API) {
 			if in.Body.Pinned != nil {
 				pinned = *in.Body.Pinned
 			}
-			disableAutoStart, allowDirectStart := cur.DisableAutoStart, cur.AllowDirectStart
+			disableAutoStart, allowDirectStart, disableAutoCompact := cur.DisableAutoStart, cur.AllowDirectStart, cur.DisableAutoCompact
 			if in.Body.DisableAutoStart != nil {
 				disableAutoStart = *in.Body.DisableAutoStart
 			}
 			if in.Body.AllowDirectStart != nil {
 				allowDirectStart = *in.Body.AllowDirectStart
 			}
-			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, Pinned: pinned, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleAutoStop: devIdleAutoStop, DevIdleMinutes: idle, StallMinutes: stall, StuckIdleMinutes: stuckIdle, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax, DisableAutoStart: disableAutoStart, AllowDirectStart: allowDirectStart})
+			if in.Body.DisableAutoCompact != nil {
+				disableAutoCompact = *in.Body.DisableAutoCompact
+			}
+			err = h.store.UpdateProject(ctx, store.Project{ID: in.ID, Name: in.Body.Name, WorkspaceID: in.Body.WorkspaceID, DocRoot: in.Body.DocRoot, AutoDispatch: auto, Hidden: hidden, Pinned: pinned, AgentRelease: release, CommitOnAccept: commit, ModelPolicy: policy, WorkingStyle: workingStyle, DevIdleEnabled: devIdleEnabled, DevIdleAutoStop: devIdleAutoStop, DevIdleMinutes: idle, StallMinutes: stall, StuckIdleMinutes: stuckIdle, StartNudgeMinutes: nudge, IdleOfflineEnabled: idleOfflineEnabled, IdleOfflineMinutes: offline, WaitMaxMinutes: waitMax, DisableAutoStart: disableAutoStart, AllowDirectStart: allowDirectStart, DisableAutoCompact: disableAutoCompact})
 			if err != nil {
 				return nil, apiErr(err)
 			}
@@ -1019,6 +1028,9 @@ func (h *Hub) registerWeb(api huma.API) {
 			if now, err := h.store.GetProject(ctx, in.ID); err == nil {
 				if cur.DisableAutoStart != now.DisableAutoStart {
 					h.pushAllCodexQueueEligible(ctx)
+				}
+				if cur.DisableAutoCompact != now.DisableAutoCompact {
+					h.pushAllCompactEligible(ctx)
 				}
 				for _, text := range projectSettingsChanges(cur, now) {
 					h.onSettingsChanged(ctx, in.ID, text) // 用户改项目设置，订阅了 settings 的 主调度 / 主助理 被唤醒（R-171）

@@ -1191,9 +1191,16 @@ func (h *Hub) registerAutoSessionWeb(api huma.API) {
 		if in.Body.MaxConcurrent != 0 && (in.Body.MaxConcurrent < protocol.MinDeviceMaxConcurrent || in.Body.MaxConcurrent > protocol.MaxDeviceMaxConcurrent) {
 			return nil, huma.Error400BadRequest(fmt.Sprintf("同时运行上限需在 %d～%d 之间", protocol.MinDeviceMaxConcurrent, protocol.MaxDeviceMaxConcurrent))
 		}
+		for toolName, tc := range in.Body.Tools {
+			if tc.AutoCompactEnabled != nil && *tc.AutoCompactEnabled && toolName != protocol.ToolAgy {
+				return nil, huma.Error400BadRequest("第一期仅 Antigravity 支持按申请压缩上下文")
+			}
+		}
 		if err := h.store.SetDeviceToolConfig(ctx, d.ID, in.Body); err != nil {
 			return nil, apiErr(err)
 		}
+		h.pushCodexQueueEligible(ctx, d.ID)
+		h.pushCompactEligible(ctx, d.ID)
 		h.broker.publish("devices")
 		return ok(), nil
 	})

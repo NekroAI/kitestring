@@ -646,6 +646,49 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			}
 			return text(msg), nil, nil
 		})
+	mcp.AddTool(s, &mcp.Tool{Name: "session_compact", Description: "按申请压缩当前会话上下文（R-904，命令行 ks session compact）：只能为自身申请；仅设备所有者明确开启、项目允许且已验证的托管 agy 1.6.0 ACP 会话受理并在本轮完全空闲后自动执行独立裸 /compact，其他情况返回手动压缩建议。受理后请直接结束本轮，不要再挂 ks wait。"},
+		func(ctx context.Context, req *mcp.CallToolRequest, in sessionCompactIn) (*mcp.CallToolResult, any, error) {
+			key := t.sessionKey(ctx, req)
+			if key == "" {
+				return nil, nil, fmt.Errorf("无法识别当前会话")
+			}
+			body := map[string]any{"session_key": key}
+			if strings.TrimSpace(in.Focus) != "" {
+				body["focus"] = in.Focus
+			}
+			if len(in.KeepFiles) > 0 {
+				body["keep_files"] = in.KeepFiles
+			}
+			if strings.TrimSpace(in.NextStep) != "" {
+				body["next_step"] = in.NextStep
+			}
+			var out struct {
+				Accepted            bool   `json:"accepted"`
+				Deduplicated        bool   `json:"deduplicated"`
+				SupportsAutoCompact bool   `json:"supports_auto_compact"`
+				RequestID           string `json:"request_id"`
+				Status              string `json:"status"`
+				ManualSuggestion    string `json:"manual_suggestion"`
+				Reason              string `json:"reason"`
+				Message             string `json:"message"`
+			}
+			cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			if err := t.c.Do(cctx, "POST", "/agent/sessions/compact", body, &out); err != nil {
+				return nil, nil, err
+			}
+			var b strings.Builder
+			b.WriteString(out.Message)
+			if out.RequestID != "" {
+				fmt.Fprintf(&b, "\nrequest_id: %s\nstatus: %s", out.RequestID, out.Status)
+			} else if out.Status != "" {
+				fmt.Fprintf(&b, "\nstatus: %s", out.Status)
+			}
+			if out.ManualSuggestion != "" {
+				fmt.Fprintf(&b, "\nmanual_suggestion: %s", out.ManualSuggestion)
+			}
+			return text(b.String()), nil, nil
+		})
 	mcp.AddTool(s, &mcp.Tool{Name: "session_mute", Description: "主调度 / 主助理暂停对某个会话的无进展提醒（R-679，命令行 ks session mute）：写一句理由，会话状态一变自动恢复；off = true 取消暂停。能暂停本项目的会话，以及在处理本项目进行中需求的别的项目的会话。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in sessionMuteIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
@@ -743,6 +786,12 @@ func (t *tools) registerTeam(s *mcp.Server) {
 			}
 			return text(out.Message), nil, nil
 		})
+}
+
+type sessionCompactIn struct {
+	Focus     string   `json:"focus,omitempty" jsonschema:"阶段结论、关键约束、已排除方向（≤300 字）"`
+	KeepFiles []string `json:"keep_files,omitempty" jsonschema:"工作区相对路径列表（≤10 条，仅记录引用）"`
+	NextStep  string   `json:"next_step,omitempty" jsonschema:"后续意图简述（≤300 字，不授予执行权限）"`
 }
 
 type escalateIn struct {

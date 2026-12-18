@@ -238,6 +238,7 @@ func projectSettingsChanges(before, after store.Project) []string {
 	if after.DevIdleEnabled && before.DevIdleAutoStop != after.DevIdleAutoStop {
 		out = append(out, fmt.Sprintf("用户把项目 %s 的「超时后自动结束纸鸢开启的开发会话」从%s改为%s。", before.Name, onOff(before.DevIdleAutoStop), onOff(after.DevIdleAutoStop)))
 	}
+	flip(before.DisableAutoCompact, after.DisableAutoCompact, "「禁止在本项目按申请压缩上下文」（开启后只提供手动压缩建议）")
 	return out
 }
 

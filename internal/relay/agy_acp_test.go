@@ -79,17 +79,21 @@ func TestHelperACPServer(t *testing.T) {
 				switch msg.Method {
 				case "initialize":
 					logLine("initialize")
+					res := map[string]any{
+						"protocolVersion": 1,
+						"agentCapabilities": map[string]any{
+							"loadSession":         true,
+							"promptCapabilities":  map[string]any{"image": true},
+							"sessionCapabilities": map[string]any{"resume": map[string]any{}},
+						},
+					}
+					if ver := os.Getenv("KS_TEST_ACP_VERSION"); ver != "" {
+						res["agentInfo"] = map[string]any{"name": "agy", "version": ver}
+					}
 					send(map[string]any{
 						"jsonrpc": "2.0",
 						"id":      msg.ID,
-						"result": map[string]any{
-							"protocolVersion": 1,
-							"agentCapabilities": map[string]any{
-								"loadSession":         true,
-								"promptCapabilities":  map[string]any{"image": true},
-								"sessionCapabilities": map[string]any{"resume": map[string]any{}},
-							},
-						},
+						"result":  res,
 					})
 				case "session/new":
 					logLine("session/new")
@@ -113,6 +117,22 @@ func TestHelperACPServer(t *testing.T) {
 						"id":      msg.ID,
 						"result":  result,
 					})
+					if os.Getenv("KS_TEST_ACP_CMDS") == "1" {
+						send(map[string]any{
+							"jsonrpc": "2.0",
+							"method":  "session/update",
+							"params": map[string]any{
+								"sessionId": sid,
+								"update": map[string]any{
+									"sessionUpdate": "available_commands_update",
+									"availableCommands": []map[string]any{
+										{"name": "compact", "description": "Compact context"},
+										{"name": "help", "description": "Show help"},
+									},
+								},
+							},
+						})
+					}
 				case "session/set_model":
 					var p struct {
 						ModelID string `json:"modelId"`
@@ -127,10 +147,36 @@ func TestHelperACPServer(t *testing.T) {
 				case "session/resume":
 					mode = "default" // 模拟真实 agy acp 行为：resume 后重置为 default
 					logLine("session/resume")
+					if os.Getenv("KS_TEST_ACP_FAIL_RESUME") == "1" {
+						send(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      msg.ID,
+							"error":   map[string]any{"code": -32601, "message": "resume unsupported"},
+						})
+						continue
+					}
 					send(map[string]any{
 						"jsonrpc": "2.0",
 						"id":      msg.ID,
 						"result":  map[string]any{"sessionId": sid},
+					})
+				case "session/load":
+					mode = "default"
+					logLine("session/load")
+					res := map[string]any{"sessionId": sid}
+					if os.Getenv("KS_TEST_ACP_MODELS") == "1" {
+						res["models"] = map[string]any{
+							"currentModelId": "gemini-4-neon-high",
+							"availableModels": []map[string]any{
+								{"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+								{"modelId": "gemini-4-hydrogen-low", "name": "Gemini 4 Hydrogen (Low)"},
+							},
+						}
+					}
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      msg.ID,
+						"result":  res,
 					})
 				case "session/set_mode":
 					var p struct {
@@ -393,5 +439,74 @@ func TestReadCodexLogFrom_OffsetResume(t *testing.T) {
 	}
 	if off2 <= off1 || len(evs2) != 3 || evs2[1].Text != "all done" || evs2[2].Type != "turn.completed" {
 		t.Fatalf("unexpected part2 events: off1=%d off2=%d evs=%+v", off1, off2, evs2)
+	}
+}
+
+// R-904：验证 initialize agentInfo.version、available_commands_update（/compact）解析，
+// 以及 session/resume 失败回退到 session/load 时仍重新应用 mode 与 model。
+func TestACPClient_VersionCommandsAndLoadFallback(t *testing.T) {
+	ws := t.TempDir()
+	logPath := filepath.Join(ws, "acp-load.log")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	client, err := StartACP(ctx, StartACPOpts{
+		Cwd:             ws,
+		Mode:            protocol.SessionModeAcceptEdits,
+		Model:           "gemini-4-hydrogen-low",
+		ResumeSessionID: "acp-load-conv-1",
+		CmdFactory: fakeACPFactory(t,
+			"KS_TEST_ACP_SID=acp-load-conv-1",
+			"KS_TEST_ACP_VERSION=1.6.0",
+			"KS_TEST_ACP_CMDS=1",
+			"KS_TEST_ACP_MODELS=1",
+			"KS_TEST_ACP_FAIL_RESUME=1",
+			"KS_TEST_ACP_LOG="+logPath,
+		),
+	})
+	if err != nil {
+		t.Fatalf("StartACP load fallback failed: %v", err)
+	}
+	defer client.Close()
+
+	if client.AgentName() != "agy" || client.AgentVersion() != "1.6.0" {
+		t.Fatalf("unexpected agent info: name=%q version=%q", client.AgentName(), client.AgentVersion())
+	}
+	rawLog, _ := os.ReadFile(logPath)
+	sLog := string(rawLog)
+	if !strings.Contains(sLog, "session/load") || !strings.Contains(sLog, "set_mode=accept-edits") || !strings.Contains(sLog, "set_model=gemini-4-hydrogen-low") {
+		t.Fatalf("expected session/load + set_mode + set_model in log, got:\n%s", sLog)
+	}
+
+	// 新建会话场景下收到 available_commands_update 后，HasCompactCommand 变为 true。
+	cmdCh := make(chan ACPUpdateEvent, 2)
+	client2, err := StartACP(ctx, StartACPOpts{
+		Cwd:        ws,
+		Mode:       protocol.SessionModeAuto,
+		CmdFactory: fakeACPFactory(t, "KS_TEST_ACP_VERSION=1.6.0", "KS_TEST_ACP_CMDS=1"),
+		OnUpdate: func(ev ACPUpdateEvent) {
+			if ev.Kind == "available_commands_update" {
+				select {
+				case cmdCh <- ev:
+				default:
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartACP new failed: %v", err)
+	}
+	defer client2.Close()
+
+	select {
+	case ev := <-cmdCh:
+		if !ev.HasCompactCmd {
+			t.Fatalf("expected ev.HasCompactCmd=true, got %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for available_commands_update")
+	}
+	if has, seen, _ := client2.HasCompactCommand(); !seen || !has {
+		t.Fatalf("expected HasCompactCommand()=(true, true), got (%v, %v)", has, seen)
 	}
 }

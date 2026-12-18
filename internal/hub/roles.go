@@ -247,6 +247,7 @@ func (h *Hub) setRoleWithMeta(ctx context.Context, key, role, source, caller str
 	for dev := range devices {
 		h.pushRoles(ctx, dev)
 		h.pushCodexQueueEligible(ctx, dev)
+		h.pushCompactEligible(ctx, dev)
 	}
 	if role == roles.Dev {
 		h.devUp(ctx, key, x.Role != roles.Dev) // 新声明的开发报上线；够数时清除 need_devs 提醒并告诉 PM（R-116）

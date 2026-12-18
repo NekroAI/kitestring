@@ -31,16 +31,17 @@ const agyRoleNote = `【Antigravity（agy）环境提示】
 ` + protocol.AgySafetyRules
 
 type agyTurnState struct {
-	lastUserStep       int
-	lastCheckpointStep int
-	lastWakeStep       int
-	lastNumSteps       int
-	lastInstance       string
-	lastUserInput      string
-	inTurn             bool
-	firstUserSeen      bool
-	hasExplicitUser    bool
-	seeded             bool
+	lastUserStep          int
+	lastCheckpointStep    int
+	lastWakeStep          int
+	lastNumSteps          int
+	lastInstance          string
+	lastUserInput         string
+	inTurn                bool
+	firstUserSeen         bool
+	hasExplicitUser       bool
+	seeded                bool
+	needsCompactRedeliver bool
 }
 
 type agyFoldResult struct {
@@ -118,6 +119,7 @@ type agyStep struct {
 	StepIndex        int           `json:"step_index"`
 	Source           string        `json:"source"`
 	Type             string        `json:"type"`
+	Status           string        `json:"status"`
 	CreatedAt        string        `json:"created_at"`
 	Model            string        `json:"model"`
 	InputTokens      int           `json:"input_tokens"`
@@ -536,6 +538,10 @@ func agyReplyFromTail(data []byte) string {
 		if json.Unmarshal(line, &s) != nil {
 			continue
 		}
+		// 遇到 CHECKPOINT 或本轮 USER_INPUT 边界立即停止回溯，绝不跨边界抓取上一轮的模型回复（R-903 / R-904）。
+		if (s.Source == "SYSTEM" && s.Type == "CHECKPOINT") || s.Source == "USER_EXPLICIT" || s.Type == "USER_INPUT" {
+			return ""
+		}
 		if s.Source != "MODEL" || s.Type == "GENERIC" {
 			continue
 		}
@@ -547,18 +553,26 @@ func agyReplyFromTail(data []byte) string {
 }
 
 type agyMeta struct {
-	userStep       int
-	userPrompt     string
-	model          string
-	modelStep      int
-	checkpointStep int
-	wakeStep       int
-	wakeRaw        string
-	wakeTaskDesc   string
+	userStep         int
+	userPrompt       string
+	model            string
+	modelStep        int
+	checkpointStep   int
+	checkpointStatus string
+	checkpointAt     time.Time
+	maxStep          int
+	hasModelReply    bool
+	wakeStep         int
+	wakeRaw          string
+	wakeTaskDesc     string
+}
+
+func isConfirmedAgyCheckpoint(s agyStep) bool {
+	return s.Source == "SYSTEM" && s.Type == "CHECKPOINT" && strings.EqualFold(strings.TrimSpace(s.Status), "DONE")
 }
 
 func readAgyTranscriptMeta(path string) agyMeta {
-	meta := agyMeta{userStep: -1, modelStep: -1, checkpointStep: -1, wakeStep: -1}
+	meta := agyMeta{userStep: -1, modelStep: -1, checkpointStep: -1, maxStep: -1, wakeStep: -1}
 	if path == "" {
 		return meta
 	}
@@ -577,6 +591,9 @@ func readAgyTranscriptMeta(path string) agyMeta {
 		if json.Unmarshal(line, &s) != nil {
 			continue
 		}
+		if s.StepIndex > meta.maxStep {
+			meta.maxStep = s.StepIndex
+		}
 		if s.Type == "GENERIC" && s.Content != "" && strings.Contains(s.Content, "background task with task id:") {
 			for _, m := range agyBgStartRe.FindAllStringSubmatch(s.Content, -1) {
 				fullID := strings.TrimSpace(m[1])
@@ -585,6 +602,9 @@ func readAgyTranscriptMeta(path string) agyMeta {
 					taskDescs[fullID] = desc
 				}
 			}
+		}
+		if s.Source == "MODEL" && s.Type != "GENERIC" {
+			meta.hasModelReply = true
 		}
 		if meta.model == "" && s.Source == "MODEL" {
 			if meta.modelStep < 0 {
@@ -601,8 +621,14 @@ func readAgyTranscriptMeta(path string) agyMeta {
 			meta.userStep = s.StepIndex
 			meta.userPrompt = strings.TrimSpace(s.Content)
 		}
-		if meta.checkpointStep < 0 && s.Source == "SYSTEM" && s.Type == "CHECKPOINT" {
+		if meta.checkpointStep < 0 && isConfirmedAgyCheckpoint(s) {
 			meta.checkpointStep = s.StepIndex
+			meta.checkpointStatus = strings.TrimSpace(s.Status)
+			if s.CreatedAt != "" {
+				if ts, err := time.Parse(time.RFC3339Nano, s.CreatedAt); err == nil {
+					meta.checkpointAt = ts
+				}
+			}
 		}
 		if meta.wakeStep < 0 && s.Source == "SYSTEM" && s.Type == "SYSTEM_MESSAGE" && strings.Contains(s.Content, "[Message]") {
 			meta.wakeStep = s.StepIndex
@@ -618,6 +644,61 @@ func readAgyTranscriptMeta(path string) agyMeta {
 		}
 	}
 	return meta
+}
+
+// findConfirmedAgyCheckpoint 在指定 agy 对话记录中严格核验是否出现归属本次尝试的新 SYSTEM/CHECKPOINT/DONE 步骤（R-904）：
+// 要求 step_index 严格大于基线 baseCheckpointStep 与 baseMaxStep，且带时间戳时不早于 attemptStart - 2s。
+func findConfirmedAgyCheckpoint(path string, baseCheckpointStep, baseMaxStep int, attemptStart time.Time) (step int, at time.Time, ok bool) {
+	if path == "" {
+		return -1, time.Time{}, false
+	}
+	cands := []string{path}
+	base := filepath.Base(path)
+	if base == "transcript_full.jsonl" {
+		cands = append(cands, filepath.Join(filepath.Dir(path), "transcript.jsonl"))
+	} else if base == "transcript.jsonl" {
+		cands = append(cands, filepath.Join(filepath.Dir(path), "transcript_full.jsonl"))
+	}
+	minStep := baseCheckpointStep
+	if baseMaxStep > minStep {
+		minStep = baseMaxStep
+	}
+	for _, cand := range cands {
+		data := readTailBytes(cand, 256<<10)
+		if len(data) == 0 {
+			continue
+		}
+		lines := bytes.Split(data, []byte("\n"))
+		for i := len(lines) - 1; i >= 0; i-- {
+			line := bytes.TrimSpace(lines[i])
+			if len(line) == 0 {
+				continue
+			}
+			var s agyStep
+			if json.Unmarshal(line, &s) != nil {
+				continue
+			}
+			if !isConfirmedAgyCheckpoint(s) {
+				continue
+			}
+			if s.StepIndex <= minStep {
+				continue
+			}
+			var parsedAt time.Time
+			if s.CreatedAt != "" {
+				ts, err := time.Parse(time.RFC3339Nano, s.CreatedAt)
+				if err != nil {
+					continue
+				}
+				parsedAt = ts
+				if !attemptStart.IsZero() && parsedAt.Before(attemptStart.Add(-2*time.Second)) {
+					continue
+				}
+			}
+			return s.StepIndex, parsedAt, true
+		}
+	}
+	return -1, time.Time{}, false
 }
 
 func agyTranscriptMeta(path string) (latestUserStep int, latestUserPrompt, latestModel string) {
@@ -691,23 +772,25 @@ func (d *Daemon) foldAgyPreInvocationLocked(key, instance string, payload map[st
 
 	numSteps, hasNumSteps := firstInt(payload, "initialNumSteps", "initial_num_steps")
 	srcHint := firstNonEmptyString(payload, "source")
-	newCheckpoint := meta.checkpointStep >= 0 && meta.checkpointStep > st.lastCheckpointStep
-	if newCheckpoint {
-		st.lastCheckpointStep = meta.checkpointStep
-	}
 	checkSlash := explicitPrompt
 	if checkSlash == "" {
 		checkSlash = meta.userPrompt
 	}
-	// 跨终端切换（resume）时不同进程实例的 initialNumSteps 可能有微小偏差，不可据此误判压缩。
-	stepDropped := src != "resume" && hasNumSteps && st.lastNumSteps > 0 && numSteps > 0 && numSteps < st.lastNumSteps
-	isCompact := srcHint == "compact" ||
-		strings.HasPrefix(strings.TrimSpace(checkSlash), "/compact") ||
-		newCheckpoint ||
-		stepDropped
 	if hasNumSteps && numSteps > 0 {
 		st.lastNumSteps = numSteps
 	}
+
+	// 同实例且出现新的 SYSTEM/CHECKPOINT/DONE（step_index 递增）才计入压缩成功；
+	// 仅在 PreInvocation 看到 /compact 前缀或步数变化绝不作为压缩成功判据（R-903 / R-904）。
+	newCheckpoint := src != "resume" && meta.checkpointStep >= 0 && meta.checkpointStep > st.lastCheckpointStep
+	if newCheckpoint {
+		st.lastCheckpointStep = meta.checkpointStep
+		st.needsCompactRedeliver = false
+	} else if src == "resume" && meta.checkpointStep > st.lastCheckpointStep {
+		st.lastCheckpointStep = meta.checkpointStep
+	}
+	isCompactConfirmed := srcHint == "compact" || newCheckpoint
+	needRedeliverOnly := !isCompactConfirmed && src != "resume" && st.needsCompactRedeliver
 
 	newExplicitStep := meta.userStep >= 0 && meta.userStep > st.lastUserStep
 	newLastUI := lastUI != "" && lastUI != st.lastUserInput
@@ -728,7 +811,7 @@ func (d *Daemon) foldAgyPreInvocationLocked(key, instance string, payload map[st
 		return meta.userPrompt
 	}
 
-	if isCompact {
+	if isCompactConfirmed {
 		st.inTurn = true
 		st.firstUserSeen = true
 		if meta.userStep >= 0 {
@@ -747,6 +830,7 @@ func (d *Daemon) foldAgyPreInvocationLocked(key, instance string, payload map[st
 	if src == "resume" || srcHint == "resume" || strings.HasPrefix(strings.TrimSpace(checkSlash), "/resume") {
 		st.inTurn = true
 		st.firstUserSeen = true
+		st.needsCompactRedeliver = false
 		if meta.userStep >= 0 {
 			st.lastUserStep = meta.userStep
 		}
@@ -754,6 +838,21 @@ func (d *Daemon) foldAgyPreInvocationLocked(key, instance string, payload map[st
 			st.lastUserInput = lastUI
 		}
 		return agyFoldResult{event: "UserPromptSubmit", source: "resume", prompt: chooseUserPrompt()}
+	}
+
+	if needRedeliverOnly {
+		st.needsCompactRedeliver = false
+		st.inTurn = true
+		st.firstUserSeen = true
+		if meta.userStep >= 0 {
+			st.lastUserStep = meta.userStep
+		}
+		if lastUI != "" {
+			st.lastUserInput = lastUI
+		}
+		prompt := chooseUserPrompt()
+		// 压后恢复轮：不再重复发 PreCompact，但沿用 source="compact" 触发 rolePrompt + stateNote + 有效答复重投。
+		return agyFoldResult{event: "UserPromptSubmit", source: "compact", prompt: prompt, emitCompact: false}
 	}
 
 	// Turn 1 启动时 transcript 尚未落盘 USER_EXPLICIT（先用 lastUserInput 启动），
@@ -822,6 +921,39 @@ func (d *Daemon) finishAgyStopLocked(key, transcriptPath string) {
 			st.lastWakeStep = meta.wakeStep
 		}
 	}
+}
+
+// checkAgyStopCheckpointLocked 在 agy 顶层 Stop 时核对 transcript.jsonl 是否已落盘同实例新 SYSTEM/CHECKPOINT/DONE（R-903 / R-904）。
+// 若确认新增检查点则立即记账并标记 needsCompactRedeliver，消除裸 /compact 滞后 1 轮的问题，同时避免下一轮重复计数。
+func (d *Daemon) checkAgyStopCheckpointLocked(key, instance, transcriptPath string) (cpStep int, ok bool) {
+	if transcriptPath == "" {
+		return -1, false
+	}
+	d.ensureAgyMapsLocked()
+	st := d.agyTurns[key]
+	if st == nil {
+		st = &agyTurnState{lastUserStep: -1, lastCheckpointStep: -1, lastWakeStep: -1}
+		d.agyTurns[key] = st
+	}
+	if instance != "" && st.lastInstance != "" && st.lastInstance != instance {
+		return -1, false
+	}
+	meta := readAgyTranscriptMeta(transcriptPath)
+	if !st.seeded {
+		st.seeded = true
+		if meta.checkpointStep >= 0 && (meta.userStep > meta.checkpointStep || meta.modelStep > meta.checkpointStep) {
+			st.lastCheckpointStep = meta.checkpointStep
+		}
+	}
+	if meta.checkpointStep >= 0 && meta.checkpointStep > st.lastCheckpointStep {
+		st.lastCheckpointStep = meta.checkpointStep
+		st.needsCompactRedeliver = true
+		if meta.userStep >= 0 && meta.userStep > st.lastUserStep {
+			st.lastUserStep = meta.userStep
+		}
+		return meta.checkpointStep, true
+	}
+	return -1, false
 }
 
 func normalizeAgyMCPTool(name string) (string, bool) {

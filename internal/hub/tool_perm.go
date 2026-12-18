@@ -282,6 +282,7 @@ func (h *Hub) registerManagedSessionWeb(api huma.API) {
 			},
 		})
 		h.closePendingToolPermsForSession(ctx, x.Key, "用户已停止本轮")
+		h.cancelActiveCompactForSession(ctx, x.Key, "用户已中止当前轮次")
 		return ok(), nil
 	})
 }

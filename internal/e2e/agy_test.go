@@ -381,7 +381,7 @@ func TestAgyCrossAgentCollaborationLifecycle(t *testing.T) {
 	writeAgyTranscriptFile(t, appDir, cidPM, []string{
 		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-22T10:00:00Z","content":"<USER_REQUEST>\n协调 Claude Dev、Codex Rev 与 DSH Aide 完成登录改造\n</USER_REQUEST>"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-22T10:00:05Z","model":"gemini-4-carbon-high","input_tokens":200,"cache_read_tokens":1000,"cache_write_tokens":0,"output_tokens":45,"content":"已派工给 Claude Dev，并同步 Codex Rev 与 DSH Aide。"}`,
-		`{"step_index":2,"source":"SYSTEM","type":"CHECKPOINT","created_at":"2026-11-22T10:03:00Z","content":"# Resuming from a compaction"}`,
+		`{"step_index":2,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-11-22T10:03:00Z","content":"# Resuming from a compaction"}`,
 	})
 	compactOut := hookAgy(t, "PreInvocation", map[string]any{
 		"hookEventName":   "PreInvocation",

@@ -67,6 +67,8 @@ function missingHarness(d: Device, tool: AutoTool): HarnessStatus {
     auth_source: 'auto',
     auto_enabled: false,
     auto_is_default: true,
+    auto_compact_enabled: false,
+    auto_compact_supported: false,
     launch_mode: tool === 'agy' ? 'acp' : tool === 'codex' ? 'exec' : 'rex',
     launch_modes: [],
     launch_mode_set: false,
@@ -98,7 +100,7 @@ export function checkDeviceToolReady(d: Device, tool: string): DeviceToolReadine
 
 // 「设置 → Harness」默认只列装了这个工具、或为它单独设置过的设备
 export function toolShownByDefault(h: HarnessStatus): boolean {
-  return h.installed || !h.auto_is_default || !!h.manual_auth_state || h.launch_mode_set
+  return h.installed || !h.auto_is_default || !!h.auto_compact_enabled || !!h.manual_auth_state || h.launch_mode_set
 }
 
 // 登录标记可用的操作：「标为已登录」只在自动检测结果未知时有意义；「标为未登录」随时可收紧；有标记时可恢复自动检测。

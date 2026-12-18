@@ -72,6 +72,8 @@ function Notices({ s, now }: { s: Session; now: number }) {
   const c = s.state !== 'ended' ? ctxLoad(s) : null
   const decisions = useDecisions()
   const openAsk = useOpenAsk()
+  const { cancelSessionCompact } = useActions()
+  const [cancellingCompact, wrapCancelCompact] = useBusy()
   const endAndNew = useEndAndNewSession() // hook 都放在早 return 之前（R-712）：会话结束 / 恢复时 hook 数量不变
   const permDec = ds === 'waiting_approval' ? findPendingToolPerm(decisions.data ?? [], s.key) : undefined
   const rows: ReactNode[] = []
@@ -122,6 +124,57 @@ function Notices({ s, now }: { s: Session; now: number }) {
         {t.session.otherTerminalShort}
       </Notice>,
     )
+  // 按申请上下文压缩状态（R-904）：显示进行中状态、失败或结果未知；等待空闲 / 压缩中支持所有者取消。
+  if (s.compact && s.compact.status !== 'recovered') {
+    const req = s.compact
+    const st = req.status
+    const canCancel = st === 'requested' || st === 'waiting_idle' || st === 'running'
+    const tone: 'wait' | 'danger' | 'accent' = st === 'failed' || st === 'unknown' ? 'danger' : st === 'running' || st === 'confirmed' ? 'accent' : 'wait'
+    const label =
+      st === 'requested'
+        ? t.session.compactReq.requested
+        : st === 'waiting_idle'
+          ? t.session.compactReq.waiting_idle
+          : st === 'running'
+            ? t.session.compactReq.running
+            : st === 'confirmed'
+              ? t.session.compactReq.confirmed
+              : st === 'failed'
+                ? t.session.compactReq.failed(req.reason ?? '')
+                : st === 'cancelled'
+                  ? t.session.compactReq.cancelled(req.reason ?? '')
+                  : st === 'unknown'
+                    ? t.session.compactReq.unknown(req.reason ?? '')
+                    : ''
+    if (label) {
+      rows.push(
+        <Notice
+          key="compact-req"
+          tone={tone}
+          icon={st === 'failed' || st === 'unknown' ? <TriangleAlert className="size-3.5" /> : <RefreshCw className={cx('size-3.5', (st === 'running' || st === 'confirmed') && 'animate-spin')} />}
+          action={
+            canCancel ? (
+              <button
+                type="button"
+                disabled={cancellingCompact}
+                onClick={() =>
+                  void wrapCancelCompact(async () => {
+                    if (await cancelSessionCompact(s.key)) toast.success(t.session.compactCancelled)
+                  })
+                }
+                className="shrink-0 font-medium hover:underline disabled:opacity-50"
+                data-compact-cancel=""
+              >
+                {t.session.compactCancel}
+              </button>
+            ) : undefined
+          }
+        >
+          <span data-compact-status={st}>{label}</span>
+        </Notice>,
+      )
+    }
+  }
   // 无进展 / 上下文超限（R-665、R-679）：纸鸢已提醒；上下文超限时代替下面的「建议压缩」细条，只说一遍
   if (stuck === 'context')
     rows.push(
@@ -178,7 +231,12 @@ function Notices({ s, now }: { s: Session; now: number }) {
           </div>
         }
       >
-        {t.session.compactLine(wan(c.used))}
+        <div>{t.session.compactLine(wan(c.used))}</div>
+        {s.tool === 'agy' && (
+          <div className="mt-0.5 text-[11.5px] text-fg-3" data-auto-compact-cap={s.supports_auto_compact ? 'on' : 'manual'}>
+            {s.supports_auto_compact ? t.session.compactReq.supportedHint : t.session.compactReq.manualOnlyHint(s.auto_compact_reason ?? '')}
+          </div>
+        )}
       </Notice>,
     )
   }

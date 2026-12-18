@@ -385,6 +385,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	// R-627：项目级禁止自动开启（单向收紧）与允许主调度/主助理直接开启
 	{"projects", "disable_auto_start", "INTEGER NOT NULL DEFAULT 0"},
 	{"projects", "allow_direct_start", "INTEGER NOT NULL DEFAULT 0"},
+	// R-904：项目级禁止按申请自动压缩上下文（单向收紧，默认关）
+	{"projects", "disable_auto_compact", "INTEGER NOT NULL DEFAULT 0"},
 	// R-627：项目本机目录默认标记与用户确认标记
 	{"project_paths", "is_default", "INTEGER NOT NULL DEFAULT 0"},
 	{"project_paths", "confirmed", "INTEGER NOT NULL DEFAULT 0"},

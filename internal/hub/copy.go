@@ -417,6 +417,7 @@ func copyTexts() map[string]string {
 	silentCopyTexts(out)
 	reqStallCopyTexts(out)
 	codexWakeCopyTexts(out)
+	compactCopyTexts(out)
 	return out
 }
 
@@ -769,6 +770,73 @@ func codexWakeCopyTexts(out map[string]string) {
 		"codexWakeOfflineDeviceReason":     codexWakeOfflineDeviceReason,
 		"codexWakeBadUUIDReason":           codexWakeBadUUIDReason,
 		"codexWebUnmatchedDeliveredReason": codexWebUnmatchedDeliveredReason,
+	} {
+		out[k] = v
+	}
+}
+
+// ---------- 按申请压缩上下文文案（R-904，遵守 docs/copywriting.md） ----------
+
+const (
+	compactStatusRequested   = "已申请"
+	compactStatusWaitingIdle = "等待空闲"
+	compactStatusRunning     = "压缩中"
+	compactStatusConfirmed   = "已确认压缩"
+	compactStatusRecovered   = "已恢复"
+	compactStatusFailed      = "压缩失败"
+	compactStatusCancelled   = "已取消"
+	compactStatusUnknown     = "结果未知"
+
+	compactUnsupportedHostReason = "仅纸鸢托管的 Antigravity 会话支持按申请压缩上下文"
+	compactNotManagedReason      = "手动开启的会话不支持按申请压缩上下文，请在终端手动执行 /compact"
+	compactDeviceRevokedReason   = "设备已移除"
+	compactDeviceOfflineReason   = "设备当前离线"
+	compactOldDaemonReason       = "设备上的纸鸢版本较旧，更新后可使用"
+	compactNotInstalledReason    = "设备未安装 Antigravity"
+	compactDeviceDisabledReason  = "设备未开启「允许按申请压缩上下文」，可在「设置 → 设备」开启"
+	compactProjectDisabledReason = "当前项目已禁止按申请压缩上下文"
+	compactNoLiveACPReason       = "当前会话未由纸鸢后台服务托管连接，请手动执行 /compact"
+	compactNoCommandReason       = "当前会话未公布 compact 命令，请手动执行 /compact"
+	compactNoVerifyReason        = "未读取到会话记录，无法确认压缩结果，请手动执行 /compact"
+	compactNoReplyReason         = "会话尚未完成首轮回复，请完成一轮对话后再申请"
+	compactPausedDeliveryReason  = "正在压缩上下文，完成后按序送达"
+	compactACPReachableReason    = "后台连接可直接送达"
+)
+
+func compactLowVersionReason(ver string) string {
+	ver = strings.TrimSpace(ver)
+	if ver == "" {
+		return "未读到 Antigravity 版本，需更新至 " + protocol.AgyACPCompactMinVersion + " 及以上"
+	}
+	return "Antigravity 版本过低（当前 " + ver + "，需要 " + protocol.AgyACPCompactMinVersion + " 及以上）"
+}
+
+func compactCopyTexts(out map[string]string) {
+	for k, v := range map[string]string{
+		"compactStatusRequested":       compactStatusRequested,
+		"compactStatusWaitingIdle":     compactStatusWaitingIdle,
+		"compactStatusRunning":         compactStatusRunning,
+		"compactStatusConfirmed":       compactStatusConfirmed,
+		"compactStatusRecovered":       compactStatusRecovered,
+		"compactStatusFailed":          compactStatusFailed,
+		"compactStatusCancelled":       compactStatusCancelled,
+		"compactStatusUnknown":         compactStatusUnknown,
+		"compactUnsupportedHostReason": compactUnsupportedHostReason,
+		"compactNotManagedReason":      compactNotManagedReason,
+		"compactDeviceRevokedReason":   compactDeviceRevokedReason,
+		"compactDeviceOfflineReason":   compactDeviceOfflineReason,
+		"compactOldDaemonReason":       compactOldDaemonReason,
+		"compactNotInstalledReason":    compactNotInstalledReason,
+		"compactDeviceDisabledReason":  compactDeviceDisabledReason,
+		"compactProjectDisabledReason": compactProjectDisabledReason,
+		"compactNoLiveACPReason":       compactNoLiveACPReason,
+		"compactNoCommandReason":       compactNoCommandReason,
+		"compactNoVerifyReason":        compactNoVerifyReason,
+		"compactNoReplyReason":         compactNoReplyReason,
+		"compactPausedDeliveryReason":  compactPausedDeliveryReason,
+		"compactACPReachableReason":    compactACPReachableReason,
+		"compactLowVersionReason":      compactLowVersionReason("1.5.25"),
+		"compactLowVersionReasonEmpty": compactLowVersionReason(""),
 	} {
 		out[k] = v
 	}

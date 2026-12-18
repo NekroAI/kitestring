@@ -257,6 +257,13 @@ const (
 	MsgCodexQueueResult   = "codex_queue_result"   // daemon → hub：Codex 原生队列唤醒状态回报（queued / confirmed / failed / busy / skipped / expired）
 	MsgCodexQueueAck      = "codex_queue_ack"      // hub → daemon：Hub 已确认收到唤醒结果（Ack 为 wake_id）
 	MsgCodexQueueEligible = "codex_queue_eligible" // hub → daemon：本设备上当前获授权可走原生队列唤醒的 Rex Codex 会话全集（覆盖式）
+	MsgCompactCap         = "compact_cap"          // daemon → hub：本机托管 agy ACP 会话的压缩运行态能力快照（覆盖式，R-904）
+	MsgCompactEligible    = "compact_eligible"     // hub → daemon：本设备上当前获设备+项目授权允许按申请压缩的会话全集（覆盖式，R-904）
+	MsgCompactSession     = "compact_session"      // hub → daemon：下发受控裸 /compact 压缩申请（R-904）
+	MsgCompactAck         = "compact_ack"          // daemon → hub：对压缩申请的同步接手回执（含单轮待命豁免确认，R-904）
+	MsgCompactResult      = "compact_result"       // daemon → hub：压缩与恢复状态迁移及核验证据回报（R-904）
+	MsgCompactResultAck   = "compact_result_ack"   // hub → daemon：Hub 已持久化收到压缩结果（Ack 为 request_id:status，R-904）
+	MsgCompactCancel      = "compact_cancel"       // hub → daemon：取消当前压缩申请（用户取消 / 停下 / 撤销授权，R-904）
 )
 
 // EndLostGone 是设备重新连接后核对、失联会话的进程已不在时 daemon 补发的 SessionEnd.reason（R-674）。
@@ -362,6 +369,12 @@ type Envelope struct {
 	CodexQueueWake     *CodexQueueWakeReq    `json:"codex_queue_wake,omitempty"`     // Codex 原生队列唤醒请求（R-902）
 	CodexQueueResult   *CodexQueueWakeResult `json:"codex_queue_result,omitempty"`   // Codex 原生队列唤醒结果（R-902）
 	CodexQueueEligible map[string]bool       `json:"codex_queue_eligible,omitempty"` // 获授权走原生队列唤醒的 Rex Codex 会话键集合（R-902）
+	CompactCaps        []CompactCapability   `json:"compact_caps,omitempty"`         // 本机托管 agy ACP 会话的压缩能力快照（R-904）
+	CompactEligible    map[string]bool       `json:"compact_eligible,omitempty"`     // 获设备+项目授权允许按申请压缩的会话键集合（R-904）
+	CompactSession     *CompactSessionReq    `json:"compact_session,omitempty"`      // 受控压缩申请（R-904）
+	CompactAck         *CompactSessionAck    `json:"compact_ack,omitempty"`          // 压缩接手回执（R-904）
+	CompactResult      *CompactResult        `json:"compact_result,omitempty"`       // 压缩状态回报（R-904）
+	CompactCancel      *CompactCancelReq     `json:"compact_cancel,omitempty"`       // 取消压缩申请（R-904）
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`

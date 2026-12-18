@@ -326,6 +326,10 @@ type Hub struct {
 	codexWakeMu       sync.Mutex                                  // 串行化 Codex 原生队列唤醒状态读写与并发去重（R-902）
 	codexWakes        map[string]*codexWakeRec                    // 会话键 → 最近一次 Codex 队列唤醒记录（R-902）
 	codexWakesByID    map[string]*codexWakeRec                    // WakeID → Codex 队列唤醒记录（R-902）
+	compactMu         sync.Mutex                                  // 串行化托管 agy ACP 压缩能力快照与同步接手回执（R-904）
+	compactCaps       map[string]protocol.CompactCapability       // 会话键 → 设备实时上报的压缩运行态能力（R-904）
+	compactCapDev     map[string]string                           // 会话键 → 上报该能力快照的设备 ID（R-904）
+	compactAckWaiters map[string]chan protocol.CompactSessionAck  // request_id → 等待 daemon 接手回执通道（R-904）
 	rexWaiters        map[string][]chan struct{}                  // 等设备上报 Rex 情况的通道
 	rexInstallAt      map[string]time.Time                        // 设备最近一次发起 Rex 安装的时间（防重复点击）
 	startDedupe       map[string]time.Time                        // 相同开启请求的去重（处理中）
@@ -379,8 +383,11 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		onlineWaiters:   map[string][]chan store.Session{},
 		inflightStarts:  map[string]int{},
 		pendingLaunches: map[string]*pendingLaunch{},
-		codexWakes:      map[string]*codexWakeRec{},
-		codexWakesByID:  map[string]*codexWakeRec{},
+		codexWakes:        map[string]*codexWakeRec{},
+		codexWakesByID:    map[string]*codexWakeRec{},
+		compactCaps:       map[string]protocol.CompactCapability{},
+		compactCapDev:     map[string]string{},
+		compactAckWaiters: map[string]chan protocol.CompactSessionAck{},
 		rexWaiters:      map[string][]chan struct{}{},
 		rexInstallAt:    map[string]time.Time{},
 		startDedupe:     map[string]time.Time{},
@@ -722,6 +729,10 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	if ev.Name == "Stop" && ev.AgentID == "" && next.Tool == protocol.ToolCodex && next.State == store.StateWaitReply && h.codexQueueSessionEligible(ctx, next) {
 		next.State = store.StateIdle
 	}
+	// R-904：已登记受控压缩申请的托管 agy ACP 会话在本轮结束（单轮待命豁免）后进入空闲等待压缩，不标「待回复」也不发待回复推送。
+	if ev.Name == "Stop" && ev.AgentID == "" && next.Tool == protocol.ToolAgy && next.State == store.StateWaitReply && (h.hasActiveCompactRequest(ctx, next.Key) || h.managedAgyACPReachable(ctx, next)) {
+		next.State = store.StateIdle
+	}
 	h.keepAgyCLISuperseded(ctx, prev, &next, dev.ID, ev) // 已被同进程新会话换掉的 agy 命令行会话不被迟到事件拉回（R-597）
 	// ks wait --on 改订阅（R-164）；default 恢复按身份默认。先于“挂起”存下，看到待命时订阅已生效
 	setWaitOn := func() error {
@@ -850,6 +861,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	}
 	if next.State == store.StateEnded {
 		h.closePendingToolPermsForSession(ctx, key, "会话已结束")
+		h.cancelActiveCompactForSession(ctx, key, "会话已结束")
 	}
 	if next.Role == roles.Dev {
 		online := next.Presence() != "offline" || h.sessionQueueReachable(ctx, next, ev.Time)

@@ -1222,3 +1222,33 @@ CREATE TABLE IF NOT EXISTS stall_mutes (
 	state       TEXT NOT NULL DEFAULT '',
 	state_since TEXT NOT NULL DEFAULT ''
 );
+
+-- 按申请压缩上下文请求（R-904）：持久化每条 session_compact 申请的状态、绑定实例、轮次、检查点基线与确认结果。
+-- 每个会话实例同时最多一条活跃请求，按 request_id 幂等去重；不存对话正文或凭据。
+CREATE TABLE IF NOT EXISTS compact_requests (
+	request_id                TEXT PRIMARY KEY,
+	session_key               TEXT NOT NULL,
+	device_id                 TEXT NOT NULL DEFAULT '',
+	project_id                TEXT NOT NULL DEFAULT '',
+	instance                  TEXT NOT NULL DEFAULT '',
+	apply_turn                INTEGER NOT NULL DEFAULT 0,
+	status                    TEXT NOT NULL,
+	source                    TEXT NOT NULL DEFAULT 'agent',
+	focus                     TEXT NOT NULL DEFAULT '',
+	keep_files                TEXT NOT NULL DEFAULT '[]',
+	next_step                 TEXT NOT NULL DEFAULT '',
+	base_checkpoint_step      INTEGER NOT NULL DEFAULT -1,
+	base_max_step             INTEGER NOT NULL DEFAULT -1,
+	confirmed_checkpoint_step INTEGER NOT NULL DEFAULT -1,
+	exemption_armed           INTEGER NOT NULL DEFAULT 0,
+	compaction_counted        INTEGER NOT NULL DEFAULT 0,
+	reason                    TEXT NOT NULL DEFAULT '',
+	created_at                TEXT NOT NULL,
+	accepted_at               TEXT NOT NULL DEFAULT '',
+	started_at                TEXT NOT NULL DEFAULT '',
+	confirmed_at              TEXT NOT NULL DEFAULT '',
+	recovered_at              TEXT NOT NULL DEFAULT '',
+	updated_at                TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS compact_requests_session ON compact_requests(session_key, created_at);
+CREATE INDEX IF NOT EXISTS compact_requests_status ON compact_requests(status, updated_at);

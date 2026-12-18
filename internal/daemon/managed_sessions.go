@@ -34,12 +34,21 @@ type managedProc struct {
 	model      string
 	mode       string
 	readOnly   bool
+	instance   string // 托管 agy ACP 子进程实例标识（<pid>@<procStart>，R-904）
 	acp        *relay.ACPClient
 	inTurn     bool
 	turnDone   chan struct{}
 	// prompts：还没返回的 session/prompt 个数。一轮进行中网页再发消息时，agy 把新消息并进这一轮，
 	// 先发的那个 prompt 随即返回、会话仍在跑；最后一个返回才算这一轮结束（R-678）
 	prompts int
+	// R-904 受控按申请压缩运行态：compacting 为真时暂停普通消息并持久化排队；
+	// lastFullyIdle 记录宿主 Stop hook 最新上报的 fullyIdle；completedReplies 记录已完成模型回复轮次。
+	compacting       bool
+	compactReqID     string
+	compactCancel    context.CancelFunc
+	lastFullyIdle    *bool
+	lastFullyIdleAt  time.Time
+	completedReplies int
 	// denied：只读会话本轮被拒的命令或工具（R-731）。agy 遇到拒绝会直接结束本轮，
 	// 本轮结束时有拒绝就自动续发一条提示让它改用只读方式继续；autoContinues 是连续自动续发的次数，用户或主调度再发消息时清零
 	denied        []string
@@ -162,11 +171,15 @@ func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSession
 	if m := acp.Model(); m != "" {
 		model = m // 简写已对到完整模型 ID（R-731），记录和上报都用实际生效的
 	}
+	pid := acp.PID()
+	_, pstart, _, _ := procQuery(pid)
+	inst := acpInstanceID(pid, pstart)
 	mp.mu.Lock()
 	mp.sessionKey = key
 	mp.convID = sid
 	mp.acp = acp
 	mp.model = model
+	mp.instance = inst
 	mp.mu.Unlock()
 
 	d.mu.Lock()
@@ -176,9 +189,6 @@ func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSession
 	d.managed[key] = mp
 	delete(d.recoverKeys, key) // 本次运行重新开的，不归重启接回的那批（R-677）
 	d.mu.Unlock()
-
-	pid := acp.PID()
-	_, pstart, _, _ := procQuery(pid)
 	_ = d.q.managedUpsert(managedSessionRec{
 		SessionKey:   key,
 		Tool:         protocol.ToolAgy,
@@ -212,6 +222,7 @@ func (d *Daemon) startManagedAgyACP(ctx context.Context, q protocol.StartSession
 	})
 
 	// 首轮提示异步执行，避免阻塞 StartSession RPC 返回
+	d.reportCompactCaps()
 	go d.runManagedAgyTurn(mp, q.Prompt, nil, true)
 
 	return relay.StartSessionOut{
@@ -291,6 +302,7 @@ func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images [
 	}
 	mp.prompts++
 	mp.inTurn = true
+	mp.lastFullyIdle = nil
 	mp.mu.Unlock()
 
 	d.q.managedUpdateState(key, "running", false, false)
@@ -364,6 +376,27 @@ func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images [
 	// 其他结束方式（end_turn、max_tokens、refusal 等）：agy 通常自己发 Stop hook；
 	// 没发的（如工具被拒后模型直接结束本轮）由 daemon 补发（R-710）
 	d.fillManagedAgyStop(mp, stopBase, res.ReplyText)
+	if res.ReplyText != "" {
+		mp.mu.Lock()
+		mp.completedReplies++
+		mp.mu.Unlock()
+	} else {
+		tp := d.resolveManagedAgyTranscript(key, convID)
+		if tp != "" && readAgyTranscriptMeta(tp).hasModelReply {
+			mp.mu.Lock()
+			if mp.completedReplies == 0 {
+				mp.completedReplies = 1
+			}
+			mp.mu.Unlock()
+		}
+	}
+	d.reportCompactCaps()
+	d.maybeScheduleCompact(key)
+	if !d.isCompactRunning(key) {
+		if !d.drainCompactPausedPrompts(key, true) {
+			d.maybeWakeManagedAgyForDecisions(key)
+		}
+	}
 }
 
 func isMutatingTool(toolName, toolKind string) bool {
@@ -539,25 +572,51 @@ func (d *Daemon) onACPUpdate(mp *managedProc, ev relay.ACPUpdateEvent) {
 	mp.mu.Lock()
 	key := mp.sessionKey
 	mode := mp.mode
+	model := mp.model
 	mp.mu.Unlock()
 	if ev.Kind == "usage_update" && ev.ContextUsed > 0 && key != "" {
 		d.noteContext(protocol.SessionContext{
 			Key:   key,
 			Used:  ev.ContextUsed,
 			Max:   ev.ContextMax,
-			Model: mp.model,
+			Model: model,
 		})
 	}
 	if ev.Kind == "current_mode_update" && ev.ModeID != "" && ev.ModeID != mode {
 		mp.mu.Lock()
 		mp.mode = ev.ModeID
 		mp.mu.Unlock()
+		d.reportCompactCaps()
+	}
+	if ev.Kind == "config_option_update" {
+		changed := false
+		mp.mu.Lock()
+		if ev.ModeID != "" && ev.ModeID != mp.mode {
+			mp.mode = ev.ModeID
+			changed = true
+		}
+		if ev.ModelID != "" && ev.ModelID != mp.model {
+			mp.model = ev.ModelID
+			changed = true
+		}
+		newModel := mp.model
+		mp.mu.Unlock()
+		if changed {
+			if newModel != "" && key != "" {
+				d.q.managedUpdateModel(key, newModel)
+			}
+			d.reportCompactCaps()
+		}
+	}
+	if ev.Kind == "available_commands_update" && key != "" {
+		d.reportCompactCaps()
 	}
 }
 
 func (d *Daemon) onACPExit(mp *managedProc, err error) {
 	mp.mu.Lock()
 	key := mp.sessionKey
+	inst := mp.instance
 	mp.mu.Unlock()
 	if key == "" {
 		return
@@ -573,11 +632,21 @@ func (d *Daemon) onACPExit(mp *managedProc, err error) {
 	if d.isShuttingDown() {
 		return
 	}
+	if d.q != nil {
+		if rec, ok := d.q.compactActiveForSession(key); ok && rec.Instance == inst && rec.Status == protocol.CompactWaitingIdle {
+			d.finishCompactTerminal(rec, protocol.CompactCancelled, rec.Source, "托管 agy ACP 进程已退出，待执行的压缩申请已取消")
+		}
+	}
+	d.reportCompactCaps()
 	d.log.Info("托管 agy acp 进程已退出", "session", key, "err", err)
 }
 
 // handlePromptSession 收到网页发给纸鸢开启会话的后续消息/引导时，驱动 agy acp 下一轮或追加引导（R-639）。
+// 若会话正在执行或恢复受控压缩（R-904），则持久化暂缓，待压缩恢复后按序释放。
 func (d *Daemon) handlePromptSession(req protocol.PromptSessionReq) {
+	if d.pausePromptIfCompacting(req) {
+		return
+	}
 	d.mu.Lock()
 	mp := d.managed[req.SessionKey]
 	parked := d.waiting[req.SessionKey] > 0 || d.parkedWait[req.SessionKey] > 0
@@ -589,6 +658,22 @@ func (d *Daemon) handlePromptSession(req protocol.PromptSessionReq) {
 	if parked {
 		return
 	}
+	mp.mu.Lock()
+	acp := mp.acp
+	tool := mp.tool
+	compacting := mp.compacting
+	mp.mu.Unlock()
+	if compacting {
+		_ = d.q.compactPausedPush(req)
+		return
+	}
+	if tool != protocol.ToolAgy || acp == nil || !acp.Alive() {
+		return
+	}
+	d.dispatchManagedPrompt(mp, req)
+}
+
+func (d *Daemon) dispatchManagedPrompt(mp *managedProc, req protocol.PromptSessionReq) {
 	mp.mu.Lock()
 	acp := mp.acp
 	tool := mp.tool
@@ -619,6 +704,7 @@ func (d *Daemon) handlePromptSession(req protocol.PromptSessionReq) {
 	}
 
 	if req.DecisionID != "" {
+		d.noteRecentPromptDecID(req.SessionKey, req.DecisionID)
 		_ = d.q.pushDelivery(protocol.Delivery{
 			DecisionID: req.DecisionID,
 			SessionKey: req.SessionKey,
@@ -635,6 +721,7 @@ func (d *Daemon) handlePromptSession(req protocol.PromptSessionReq) {
 
 // handleCancelTurn 干净中止纸鸢开启会话的当前轮次并保留会话本身（R-639）。
 func (d *Daemon) handleCancelTurn(req protocol.CancelTurnReq) {
+	d.handleCompactCancel(protocol.CompactCancelReq{SessionKey: req.SessionKey, Reason: "用户已中止当前轮次"})
 	d.mu.Lock()
 	mp := d.managed[req.SessionKey]
 	var toCancel []*pendingPerm
@@ -817,12 +904,19 @@ func (d *Daemon) shutdownManagedSessions() {
 	for _, mp := range agyProcs {
 		mp.mu.Lock()
 		stillRunning := mp.inTurn
+		wasCompacting := mp.compacting
 		turnDone := mp.turnDone
 		acp := mp.acp
 		key := mp.sessionKey
 		mp.mu.Unlock()
 
-		if stillRunning {
+		if wasCompacting {
+			// 压缩执行期间重启：落盘 idle 避免重启后自动发 RestartResumePrompt 干扰压缩对账（R-904）。
+			if acp != nil && acp.Alive() {
+				_ = acp.Cancel()
+			}
+			d.q.managedUpdateState(key, "idle", false, false)
+		} else if stillRunning {
 			if acp != nil && acp.Alive() {
 				_ = acp.Cancel()
 			}
@@ -911,8 +1005,20 @@ func (d *Daemon) recoverAgySession(ctx context.Context, rec managedSessionRec) {
 		return
 	}
 
+	pid := acp.PID()
+	_, pstart, _, _ := procQuery(pid)
+	inst := acpInstanceID(pid, pstart)
+	tp := d.resolveManagedAgyTranscript(rec.SessionKey, rec.ConvID)
+	hasReply := tp != "" && readAgyTranscriptMeta(tp).hasModelReply
 	mp.mu.Lock()
 	mp.acp = acp
+	mp.instance = inst
+	if m := acp.Model(); m != "" {
+		mp.model = m
+	}
+	if hasReply {
+		mp.completedReplies = 1
+	}
 	mp.mu.Unlock()
 
 	d.mu.Lock()
@@ -921,6 +1027,7 @@ func (d *Daemon) recoverAgySession(ctx context.Context, rec managedSessionRec) {
 	}
 	d.managed[rec.SessionKey] = mp
 	d.mu.Unlock()
+	d.reportCompactCaps()
 
 	d.log.Info("重启后已接回 agy acp 会话", "session", rec.SessionKey, "prev_state", rec.State, "mode", mode)
 

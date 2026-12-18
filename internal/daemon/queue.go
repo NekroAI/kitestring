@@ -79,7 +79,42 @@ func openQueue(path string) (*queue, error) {
 			expires_at   TEXT NOT NULL,
 			acked        INTEGER NOT NULL DEFAULT 0
 		);
-		CREATE INDEX IF NOT EXISTS idx_codex_queue_wakes_session ON codex_queue_wakes(session_key, status);`)
+		CREATE INDEX IF NOT EXISTS idx_codex_queue_wakes_session ON codex_queue_wakes(session_key, status);
+		-- 托管 agy ACP 按申请压缩上下文持久化记录（R-904）：daemon 重启后可按 request_id / 实例 / 检查点基线对账，不重发不漏报。
+		CREATE TABLE IF NOT EXISTS compact_requests (
+			request_id                TEXT PRIMARY KEY,
+			session_key               TEXT NOT NULL,
+			instance                  TEXT NOT NULL DEFAULT '',
+			apply_turn                INTEGER NOT NULL DEFAULT 0,
+			status                    TEXT NOT NULL,
+			source                    TEXT NOT NULL DEFAULT 'agent',
+			focus                     TEXT NOT NULL DEFAULT '',
+			keep_files                TEXT NOT NULL DEFAULT '[]',
+			next_step                 TEXT NOT NULL DEFAULT '',
+			base_checkpoint_step      INTEGER NOT NULL DEFAULT -1,
+			base_max_step             INTEGER NOT NULL DEFAULT -1,
+			confirmed_checkpoint_step INTEGER NOT NULL DEFAULT -1,
+			exemption_armed           INTEGER NOT NULL DEFAULT 0,
+			exemption_consumed        INTEGER NOT NULL DEFAULT 0,
+			reason                    TEXT NOT NULL DEFAULT '',
+			created_at                TEXT NOT NULL,
+			started_at                TEXT NOT NULL DEFAULT '',
+			confirmed_at              TEXT NOT NULL DEFAULT '',
+			updated_at                TEXT NOT NULL,
+			wait_deadline             TEXT NOT NULL DEFAULT '',
+			acked_status              TEXT NOT NULL DEFAULT ''
+		);
+		CREATE INDEX IF NOT EXISTS idx_compact_requests_session ON compact_requests(session_key, status);
+		-- 压缩与恢复期间暂缓发送的普通网页消息持久化队列（R-904）：按到达顺序释放，重启不丢失。
+		CREATE TABLE IF NOT EXISTS compact_paused_prompts (
+			seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+			req_id      TEXT NOT NULL UNIQUE,
+			session_key TEXT NOT NULL,
+			decision_id TEXT NOT NULL DEFAULT '',
+			payload     TEXT NOT NULL,
+			created_at  TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_compact_paused_session ON compact_paused_prompts(session_key, seq);`)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -371,6 +406,14 @@ func (q *queue) managedUpdateCodexOffset(sessionKey string, offset int64, state 
 		offset, state, time.Now().UTC().Format(time.RFC3339Nano), sessionKey)
 }
 
+func (q *queue) managedUpdateModel(sessionKey, model string) {
+	if sessionKey == "" || model == "" {
+		return
+	}
+	_, _ = q.db.Exec(`UPDATE managed_sessions SET model = ?, updated_at = ? WHERE session_key = ?`,
+		model, time.Now().UTC().Format(time.RFC3339Nano), sessionKey)
+}
+
 func (q *queue) managedMarkEnded(sessionKey string) {
 	_, _ = q.db.Exec(`UPDATE managed_sessions SET state = 'ended', updated_at = ? WHERE session_key = ?`,
 		time.Now().UTC().Format(time.RFC3339Nano), sessionKey)
@@ -637,4 +680,245 @@ func (q *queue) codexQueueWakeAck(ids []string) {
 	for _, id := range ids {
 		_, _ = q.db.Exec(`UPDATE codex_queue_wakes SET acked = 1 WHERE wake_id = ? AND status <> 'running_cmd'`, id)
 	}
+}
+
+// compactReqRec 是 daemon.db 里持久化的单条受控压缩申请（R-904）。
+type compactReqRec struct {
+	RequestID               string
+	SessionKey              string
+	Instance                string
+	ApplyTurn               int
+	Status                  string
+	Source                  string
+	Focus                   string
+	KeepFiles               []string
+	NextStep                string
+	BaseCheckpointStep      int
+	BaseMaxStep             int
+	ConfirmedCheckpointStep int
+	ExemptionArmed          bool
+	ExemptionConsumed       bool
+	Reason                  string
+	CreatedAt               time.Time
+	StartedAt               time.Time
+	ConfirmedAt             time.Time
+	UpdatedAt               time.Time
+	WaitDeadline            time.Time
+	AckedStatus             string
+}
+
+const compactReqQueueCols = `request_id, session_key, instance, apply_turn, status, source, focus, keep_files, next_step,
+	base_checkpoint_step, base_max_step, confirmed_checkpoint_step, exemption_armed, exemption_consumed, reason,
+	created_at, started_at, confirmed_at, updated_at, wait_deadline, acked_status`
+
+func scanDaemonCompactReq(row interface{ Scan(...any) error }) (compactReqRec, error) {
+	var r compactReqRec
+	var keepJSON, created, started, confirmed, updated, waitDL string
+	var armed, consumed int
+	err := row.Scan(
+		&r.RequestID, &r.SessionKey, &r.Instance, &r.ApplyTurn, &r.Status, &r.Source, &r.Focus, &keepJSON, &r.NextStep,
+		&r.BaseCheckpointStep, &r.BaseMaxStep, &r.ConfirmedCheckpointStep, &armed, &consumed, &r.Reason,
+		&created, &started, &confirmed, &updated, &waitDL, &r.AckedStatus,
+	)
+	if err != nil {
+		return r, err
+	}
+	if keepJSON != "" && keepJSON != "[]" {
+		_ = json.Unmarshal([]byte(keepJSON), &r.KeepFiles)
+	}
+	r.ExemptionArmed = armed != 0
+	r.ExemptionConsumed = consumed != 0
+	r.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	if started != "" {
+		r.StartedAt, _ = time.Parse(time.RFC3339Nano, started)
+	}
+	if confirmed != "" {
+		r.ConfirmedAt, _ = time.Parse(time.RFC3339Nano, confirmed)
+	}
+	r.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+	if waitDL != "" {
+		r.WaitDeadline, _ = time.Parse(time.RFC3339Nano, waitDL)
+	}
+	return r, nil
+}
+
+func formatTimeOpt(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func (q *queue) compactUpsert(r compactReqRec) error {
+	keepJSON := "[]"
+	if len(r.KeepFiles) > 0 {
+		if b, err := json.Marshal(r.KeepFiles); err == nil {
+			keepJSON = string(b)
+		}
+	}
+	armed, consumed := 0, 0
+	if r.ExemptionArmed {
+		armed = 1
+	}
+	if r.ExemptionConsumed {
+		consumed = 1
+	}
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = time.Now().UTC()
+	}
+	if r.UpdatedAt.IsZero() {
+		r.UpdatedAt = time.Now().UTC()
+	}
+	_, err := q.db.Exec(`
+		INSERT INTO compact_requests(`+compactReqQueueCols+`)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(request_id) DO UPDATE SET
+			instance = excluded.instance,
+			status = excluded.status,
+			source = excluded.source,
+			base_checkpoint_step = excluded.base_checkpoint_step,
+			base_max_step = excluded.base_max_step,
+			confirmed_checkpoint_step = excluded.confirmed_checkpoint_step,
+			exemption_armed = excluded.exemption_armed,
+			exemption_consumed = excluded.exemption_consumed,
+			reason = excluded.reason,
+			started_at = excluded.started_at,
+			confirmed_at = excluded.confirmed_at,
+			updated_at = excluded.updated_at,
+			wait_deadline = excluded.wait_deadline,
+			acked_status = CASE WHEN compact_requests.status = excluded.status THEN compact_requests.acked_status ELSE excluded.acked_status END`,
+		r.RequestID, r.SessionKey, r.Instance, r.ApplyTurn, r.Status, r.Source, r.Focus, keepJSON, r.NextStep,
+		r.BaseCheckpointStep, r.BaseMaxStep, r.ConfirmedCheckpointStep, armed, consumed, r.Reason,
+		formatTimeOpt(r.CreatedAt), formatTimeOpt(r.StartedAt), formatTimeOpt(r.ConfirmedAt),
+		formatTimeOpt(r.UpdatedAt), formatTimeOpt(r.WaitDeadline), r.AckedStatus)
+	return err
+}
+
+func (q *queue) compactGet(requestID string) (compactReqRec, bool) {
+	r, err := scanDaemonCompactReq(q.db.QueryRow(`SELECT `+compactReqQueueCols+` FROM compact_requests WHERE request_id = ?`, requestID))
+	return r, err == nil
+}
+
+func (q *queue) compactActiveForSession(sessionKey string) (compactReqRec, bool) {
+	r, err := scanDaemonCompactReq(q.db.QueryRow(`
+		SELECT `+compactReqQueueCols+` FROM compact_requests
+		WHERE session_key = ? AND status IN ('waiting_idle', 'running', 'confirmed')
+		ORDER BY created_at DESC LIMIT 1`, sessionKey))
+	return r, err == nil
+}
+
+func (q *queue) compactListActive() []compactReqRec {
+	rows, err := q.db.Query(`
+		SELECT `+compactReqQueueCols+` FROM compact_requests
+		WHERE status IN ('waiting_idle', 'running', 'confirmed')
+		ORDER BY created_at ASC`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []compactReqRec
+	for rows.Next() {
+		if r, err := scanDaemonCompactReq(rows); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (q *queue) compactUnacked() []compactReqRec {
+	rows, err := q.db.Query(`
+		SELECT `+compactReqQueueCols+` FROM compact_requests
+		WHERE acked_status <> status
+		ORDER BY updated_at ASC`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []compactReqRec
+	for rows.Next() {
+		if r, err := scanDaemonCompactReq(rows); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (q *queue) compactMarkAcked(ackKeys []string) {
+	for _, k := range ackKeys {
+		reqID, st, ok := cutCompactAckKey(k)
+		if !ok {
+			continue
+		}
+		_, _ = q.db.Exec(`UPDATE compact_requests SET acked_status = ? WHERE request_id = ? AND status = ?`, st, reqID, st)
+	}
+	// 清理超过 7 天的已确认终态旧记录
+	_, _ = q.db.Exec(`DELETE FROM compact_requests WHERE acked_status = status AND status IN ('recovered', 'failed', 'cancelled', 'unknown') AND updated_at < ?`,
+		time.Now().Add(-7*24*time.Hour).UTC().Format(time.RFC3339Nano))
+}
+
+func cutCompactAckKey(k string) (reqID, status string, ok bool) {
+	i := len(k) - 1
+	for i >= 0 && k[i] != ':' {
+		i--
+	}
+	if i <= 0 || i+1 >= len(k) {
+		return "", "", false
+	}
+	return k[:i], k[i+1:], true
+}
+
+// compactPausedPromptRow 是暂停期间持久化保存的一条普通网页消息（R-904）。
+type compactPausedPromptRow struct {
+	Seq int64
+	Req protocol.PromptSessionReq
+}
+
+func (q *queue) compactPausedPush(req protocol.PromptSessionReq) error {
+	if req.ReqID == "" {
+		req.ReqID = protocol.NewID()
+	}
+	if req.DecisionID != "" {
+		var n int
+		_ = q.db.QueryRow(`SELECT COUNT(*) FROM compact_paused_prompts WHERE session_key = ? AND decision_id = ?`, req.SessionKey, req.DecisionID).Scan(&n)
+		if n > 0 {
+			return nil
+		}
+	}
+	b, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	_, err = q.db.Exec(`INSERT OR IGNORE INTO compact_paused_prompts(req_id, session_key, decision_id, payload, created_at) VALUES(?, ?, ?, ?, ?)`,
+		req.ReqID, req.SessionKey, req.DecisionID, string(b), time.Now().UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (q *queue) compactPausedList(sessionKey string) []compactPausedPromptRow {
+	rows, err := q.db.Query(`SELECT seq, payload FROM compact_paused_prompts WHERE session_key = ? ORDER BY seq ASC`, sessionKey)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []compactPausedPromptRow
+	for rows.Next() {
+		var seq int64
+		var raw string
+		if rows.Scan(&seq, &raw) == nil {
+			var req protocol.PromptSessionReq
+			if json.Unmarshal([]byte(raw), &req) == nil {
+				out = append(out, compactPausedPromptRow{Seq: seq, Req: req})
+			}
+		}
+	}
+	return out
+}
+
+func (q *queue) compactPausedDelete(seq int64) {
+	_, _ = q.db.Exec(`DELETE FROM compact_paused_prompts WHERE seq = ?`, seq)
+}
+
+func (q *queue) compactPausedCount(sessionKey string) int {
+	var n int
+	_ = q.db.QueryRow(`SELECT COUNT(*) FROM compact_paused_prompts WHERE session_key = ?`, sessionKey).Scan(&n)
+	return n
 }

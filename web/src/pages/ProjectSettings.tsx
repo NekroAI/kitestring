@@ -47,6 +47,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
   const [commitOnAccept, setCommitOnAccept] = useState(!!proj?.commit_on_accept)
   const [disableAutoStart, setDisableAutoStart] = useState(!!proj?.disable_auto_start)
   const [allowDirectStart, setAllowDirectStart] = useState(!!proj?.allow_direct_start)
+  const [disableAutoCompact, setDisableAutoCompact] = useState(!!proj?.disable_auto_compact)
   const [policy, setPolicy] = useState(proj?.model_policy || 'balanced')
   const [workingStyle, setWorkingStyle] = useState(proj?.working_style ?? '')
   const wsMax = 1500
@@ -78,6 +79,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
     setCommitOnAccept(!!proj.commit_on_accept)
     setDisableAutoStart(!!proj.disable_auto_start)
     setAllowDirectStart(!!proj.allow_direct_start)
+    setDisableAutoCompact(!!proj.disable_auto_compact)
     setPolicy(proj.model_policy || 'balanced')
     setWorkingStyle(proj.working_style ?? '')
     setDevIdleEnabled(proj.dev_idle_enabled ?? true)
@@ -120,7 +122,7 @@ function ProjectSettingsForm({ id }: { id: string }) {
       doc_root: g ? doc : (proj?.doc_root ?? p.docRoot),
       workspace_id: (g ? ws : (proj?.workspace_id ?? '')) || undefined,
       ...(g && { hidden }),
-      ...(card === 'collab' && { auto_dispatch: auto, agent_release: release, commit_on_accept: commitOnAccept, disable_auto_start: disableAutoStart, allow_direct_start: disableAutoStart ? false : allowDirectStart, model_policy: policy as 'economy' | 'balanced' | 'quality' }),
+      ...(card === 'collab' && { auto_dispatch: auto, agent_release: release, commit_on_accept: commitOnAccept, disable_auto_start: disableAutoStart, allow_direct_start: disableAutoStart ? false : allowDirectStart, disable_auto_compact: disableAutoCompact, model_policy: policy as 'economy' | 'balanced' | 'quality' }),
       ...(card === 'style' && { working_style: workingStyle.trim() }),
       ...(card === 'timers' && idleToggleRes.ok && { stall_minutes: stallMin, start_nudge_minutes: nudgeMin, ...idleToggleRes.patch }),
     })
@@ -193,6 +195,11 @@ function ProjectSettingsForm({ id }: { id: string }) {
           <div className={cx(disableAutoStart && 'pointer-events-none opacity-55')} aria-disabled={disableAutoStart || undefined}>
             <Checkbox checked={!disableAutoStart && allowDirectStart} onChange={setAllowDirectStart} hint={t.projects.allowDirectStartHint}>
               {t.projects.allowDirectStart}
+            </Checkbox>
+          </div>
+          <div data-project-auto-compact="">
+            <Checkbox checked={disableAutoCompact} onChange={setDisableAutoCompact} hint={t.projects.disableAutoCompactHint}>
+              {t.projects.disableAutoCompact}
             </Checkbox>
           </div>
         </div>

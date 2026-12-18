@@ -63,17 +63,20 @@ type ACPPermEvent struct {
 
 // ACPUpdateEvent 是 agy acp session/update 通知中的结构化摘要。
 type ACPUpdateEvent struct {
-	SessionID   string
-	Kind        string // tool_call | tool_call_update | usage_update | current_mode_update | agent_message_chunk
-	ToolCallID  string
-	ToolName    string
-	ToolKind    string
-	ToolStatus  string
-	ToolTitle   string
-	ModeID      string
-	ContextUsed int
-	ContextMax  int
-	TextChunk   string
+	SessionID     string
+	Kind          string // tool_call | tool_call_update | usage_update | current_mode_update | agent_message_chunk | available_commands_update | config_option_update
+	ToolCallID    string
+	ToolName      string
+	ToolKind      string
+	ToolStatus    string
+	ToolTitle     string
+	ModeID        string
+	ModelID       string
+	ContextUsed   int
+	ContextMax    int
+	TextChunk     string
+	Commands      []string
+	HasCompactCmd bool
 }
 
 // ACPPromptResult 是单轮 session/prompt 的完成结果。
@@ -112,9 +115,16 @@ type ACPClient struct {
 	sessionID string
 	mode      string
 	model     string // 实际生效的模型 ID（指定了模型且切换成功时），没指定为空
+	agentName string
+	agentVer  string
 	canImage  bool
 	canResume bool
 	canLoad   bool
+	// available_commands_update 快照（R-904）：保留命令清单与 compact 命令可用性，供设备端判定压缩能力。
+	commandsSeen      bool
+	hasCompactCmd     bool
+	availableCommands []string
+	commandsUpdatedAt time.Time
 
 	logf   func(format string, args ...any)
 	onPerm func(ev ACPPermEvent)
@@ -245,6 +255,10 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 		return cleanup(fmt.Errorf("agy acp initialize 失败：%w", err))
 	}
 	var initParsed struct {
+		AgentInfo struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"agentInfo"`
 		AgentCapabilities struct {
 			LoadSession        bool `json:"loadSession"`
 			PromptCapabilities struct {
@@ -257,6 +271,11 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 		} `json:"agentCapabilities"`
 	}
 	if json.Unmarshal(initRes, &initParsed) == nil {
+		c.agentName = strings.TrimSpace(initParsed.AgentInfo.Name)
+		c.agentVer = ParseAgyVersion(initParsed.AgentInfo.Version)
+		if c.agentVer == "" {
+			c.agentVer = strings.TrimSpace(initParsed.AgentInfo.Version)
+		}
 		c.canImage = initParsed.AgentCapabilities.PromptCapabilities.Image
 		c.canLoad = initParsed.AgentCapabilities.LoadSession || initParsed.AgentCapabilities.SessionCapabilities.Load != nil
 		c.canResume = initParsed.AgentCapabilities.SessionCapabilities.Resume != nil
@@ -278,9 +297,11 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 			if c.logf != nil {
 				c.logf("agy acp session/resume 失败，尝试 session/load：%v", rerr)
 			}
-			if _, lerr := c.call(initCtx, "session/load", resParams); lerr != nil {
+			loadRes, lerr := c.call(initCtx, "session/load", resParams)
+			if lerr != nil {
 				return cleanup(fmt.Errorf("agy acp 接回会话 %s 失败（resume: %v; load: %v）", rid, rerr, lerr))
 			}
+			sessModels = parseACPSessionModels(loadRes)
 		}
 		c.sessionID = rid
 	} else {
@@ -349,10 +370,27 @@ func StartACP(ctx context.Context, opts StartACPOpts) (*ACPClient, error) {
 }
 
 func (c *ACPClient) SessionID() string { return c.sessionID }
-func (c *ACPClient) Mode() string      { return c.mode }
+func (c *ACPClient) Mode() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mode
+}
 
 // Model 返回指定模型时实际生效的模型 ID；没指定或没切换成功时为空。
-func (c *ACPClient) Model() string  { return c.model }
+func (c *ACPClient) Model() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.model
+}
+func (c *ACPClient) AgentName() string    { return c.agentName }
+func (c *ACPClient) AgentVersion() string { return c.agentVer }
+
+// HasCompactCommand 返回最近一次 available_commands_update 是否声明了 compact 命令（R-904）。
+func (c *ACPClient) HasCompactCommand() (has bool, seen bool, updatedAt time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hasCompactCmd, c.commandsSeen, c.commandsUpdatedAt
+}
 func (c *ACPClient) ReadOnly() bool { return c.readOnly }
 func (c *ACPClient) Cwd() string    { return c.cwd }
 func (c *ACPClient) CanImage() bool { return c.canImage }
@@ -622,6 +660,24 @@ func (c *ACPClient) dispatchLine(raw []byte) {
 					c.mode = ev.ModeID
 					c.mu.Unlock()
 				}
+				if ev.Kind == "available_commands_update" {
+					c.mu.Lock()
+					c.commandsSeen = true
+					c.hasCompactCmd = ev.HasCompactCmd
+					c.availableCommands = append([]string(nil), ev.Commands...)
+					c.commandsUpdatedAt = time.Now().UTC()
+					c.mu.Unlock()
+				}
+				if ev.Kind == "config_option_update" {
+					c.mu.Lock()
+					if ev.ModeID != "" {
+						c.mode = ev.ModeID
+					}
+					if ev.ModelID != "" {
+						c.model = ev.ModelID
+					}
+					c.mu.Unlock()
+				}
 				if c.onUpd != nil {
 					c.onUpd(ev)
 				}
@@ -767,12 +823,20 @@ func parseACPUpdate(params json.RawMessage) (ACPUpdateEvent, bool) {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
+			AvailableCommands []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			} `json:"availableCommands"`
+			ConfigOptions []struct {
+				ID           string `json:"id"`
+				CurrentValue string `json:"currentValue"`
+			} `json:"configOptions"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(params, &p) != nil || p.Update.SessionUpdate == "" {
 		return ACPUpdateEvent{}, false
 	}
-	return ACPUpdateEvent{
+	ev := ACPUpdateEvent{
 		SessionID:   p.SessionID,
 		Kind:        p.Update.SessionUpdate,
 		ToolCallID:  p.Update.ToolCallID,
@@ -784,5 +848,33 @@ func parseACPUpdate(params json.RawMessage) (ACPUpdateEvent, bool) {
 		ContextUsed: p.Update.Used,
 		ContextMax:  p.Update.Size,
 		TextChunk:   p.Update.Content.Text,
-	}, true
+	}
+	if ev.Kind == "available_commands_update" {
+		ev.Commands = make([]string, 0, len(p.Update.AvailableCommands))
+		for _, cmd := range p.Update.AvailableCommands {
+			name := strings.TrimSpace(cmd.Name)
+			if name == "" {
+				continue
+			}
+			ev.Commands = append(ev.Commands, name)
+			if strings.EqualFold(name, "compact") {
+				ev.HasCompactCmd = true
+			}
+		}
+	}
+	if ev.Kind == "config_option_update" {
+		for _, opt := range p.Update.ConfigOptions {
+			switch strings.ToLower(strings.TrimSpace(opt.ID)) {
+			case "model":
+				if v := strings.TrimSpace(opt.CurrentValue); v != "" {
+					ev.ModelID = v
+				}
+			case "mode":
+				if v := strings.TrimSpace(opt.CurrentValue); v != "" {
+					ev.ModeID = v
+				}
+			}
+		}
+	}
+	return ev, true
 }

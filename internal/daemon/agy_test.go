@@ -115,11 +115,11 @@ func TestFoldAgyPreInvocationLifecycle(t *testing.T) {
 		t.Fatalf("step 4 expected SourceAuto wake, got %+v", f4)
 	}
 
-	// 5. CHECKPOINT 步骤（真实压缩标志）或 initialNumSteps 回落 -> compact + emitCompact
+	// 5. 同实例新增 SYSTEM/CHECKPOINT/DONE 步骤（真实压缩标志）-> compact + emitCompact
 	writeAgyTranscript(t, appDir, cid, []string{
 		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"第一步：查仓库"}`,
 		`{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"顺便加个测试"}`,
-		`{"step_index":7,"source":"SYSTEM","type":"CHECKPOINT","content":"# Resuming from a compaction"}`,
+		`{"step_index":7,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","content":"# Resuming from a compaction"}`,
 	})
 	f5 := d.foldAgyPreInvocationLocked(key, "100@t1", map[string]any{"initialNumSteps": float64(8)}, tp)
 	if f5.skip || f5.event != "UserPromptSubmit" || f5.source != "compact" || !f5.emitCompact {
@@ -378,7 +378,7 @@ func TestAgyTurn1DelayedFlushAndCompactionColdStart(t *testing.T) {
 	writeAgyTranscript(t, appDir, cid, []string{
 		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-23T10:00:01Z","content":"<USER_REQUEST>\n检查代码质量\n</USER_REQUEST>"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-23T10:00:05Z","model":"gemini-4-carbon-high","input_tokens":500,"cache_read_tokens":40000,"cache_write_tokens":0,"output_tokens":30,"content":"working"}`,
-		`{"step_index":2,"source":"SYSTEM","type":"CHECKPOINT","created_at":"2026-11-23T10:01:00Z","content":"# Resuming from a compaction"}`,
+		`{"step_index":2,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-11-23T10:01:00Z","content":"# Resuming from a compaction"}`,
 		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-23T10:01:05Z","model":"gemini-4-carbon-high","input_tokens":200,"cache_read_tokens":1000,"cache_write_tokens":22000,"output_tokens":40,"content":"resumed"}`,
 	})
 	ev3, ok3 := d.buildEvent(protocol.HookRequest{
@@ -843,10 +843,19 @@ func TestAgyMultiTerminalSwitchNoFalseCompact(t *testing.T) {
 	if f2.skip || f2.source != "resume" || f2.emitCompact {
 		t.Fatalf("multi-terminal switch should resume without PreCompact, got %+v", f2)
 	}
-	// 同一终端内步数大幅回落 -> 仍正常识别压缩
+	// 同一终端内仅步数回落但无 SYSTEM/CHECKPOINT/DONE -> 不误判压缩（R-904）
 	f3 := d.foldAgyPreInvocationLocked(key, "12350@1", map[string]any{"initialNumSteps": float64(120)}, tp)
-	if f3.skip || f3.source != "compact" || !f3.emitCompact {
-		t.Fatalf("same-instance step drop should still emit compact, got %+v", f3)
+	if f3.emitCompact || f3.source == "compact" {
+		t.Fatalf("step drop alone without SYSTEM/CHECKPOINT/DONE must NOT emit compact, got %+v", f3)
+	}
+	// 同一终端内写入可归属的新 SYSTEM/CHECKPOINT/DONE 且 step_index 递增 -> 确认压缩
+	writeAgyTranscriptFull(t, appDir, cid, []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"长会话"}`,
+		`{"step_index":1,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","content":"# Resuming from a compaction"}`,
+	})
+	f4 := d.foldAgyPreInvocationLocked(key, "12350@1", map[string]any{"initialNumSteps": float64(121)}, tp)
+	if f4.skip || f4.source != "compact" || !f4.emitCompact {
+		t.Fatalf("same-instance SYSTEM/CHECKPOINT/DONE should emit compact, got %+v", f4)
 	}
 }
 

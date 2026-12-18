@@ -77,26 +77,19 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
 	},
 	{
 		Name:    "handoff",
-		Aliases: []string{"交接", "arrange", "takeover", "工作方式", "working-style"},
-		Title:   "三栏交接、当前安排、申请改项目工作方式与开新会话",
-		Text: `交接、安排与开新会话（R-245 / R-627 / R-640）：
-- 三栏交接（handoff_write / ks handoff）：只写纸鸢里没有的三栏（合计 ≤300 字，超限照常保存并提示压缩）：
-  · doing：做到一半的事（需求编号、进度、分支/worktree）；
-  · agreements：口头约定；caveats：注意事项（坑、在跑进程、别碰的东西）；
-  · 需求状态、待验收、待答决策、放行队列、合入情况接任时纸鸢自动汇总，不必重复写；主调度有在跑子任务时交接会被拒，须先停派新活、等子任务交完再写。
-- 当前安排（arrange_add/list/revoke，CLI：ks arrange add <安排> [--until 2h|24h|3d|日期] [--reason 理由] / list / revoke N-x）：
-  · 只放临时安排（如「额度紧，做完这几条就停」「这次可以 push」），不写 --until 默认 24 小时到期，超过 24 小时必填 --reason / reason；接任和压缩后自动读到；
-  · 信息归属：长期规矩写「项目工作方式」（会话不能直接改；要新增、删改长期规矩时用 arrange_style / ks arrange style 提申请，不要请用户手贴）、排期写简报（brief_set）或计划（plan_create）、拍板内容看决策（decision_list）；
-  · 正文直接写安排内容，不重复写谁、何时说的（系统已自动记录创建人与时间）。
-- 申请改项目工作方式（arrange_style，CLI：ks arrange style --reason 理由 + --text 新全文 / --file 文件 / --add 条目 / --remove 条目 / --clear）：
-  · 长期规矩的增删改都走这个申请（--add / --remove 可写多次，按整行比较），生成批准类决策挂本项目，卡片显示改前改后对比；
-  · 用户批准后纸鸢写入本项目并通知订阅 settings 的会话，拒绝不改；批准前已被改动则作废，按新全文重提；同项目只留一条在等的申请。
-- 结束会话与开新会话：
-  · 上下文快满时，按需压缩上下文（/compact）或拆成「结束会话」与「开新会话」两个动作；
-  · 结束会话：工作台「停下」送停下提醒；主调度、主助理用 ks session stop <会话名或会话键> [--reason 理由] [--force] [--confirm]（MCP session_stop，R-656）结束本项目会话，任意身份（含开发）可加 --self（MCP self=true，R-687）自退场：托管会话待命或空闲时直接结束，运行中或自退场于本轮结束后由后台服务关闭，--force 立即中止；终端会话只送停下提醒；无法重开（如 Claude Code）加 --confirm；自退场后不再要求挂 ks wait。待命会话直接用它结束，不要发消息唤醒；
-  · 无进展提醒（R-679）：处理会话连续 30 秒没在做时纸鸢提醒需求所在项目的主调度、主助理（10 分钟再提醒，3 次后进用户「待处理」），按提醒里的会话情况决定唤醒、结束另开或改派；确实不必提醒时 ks session mute <会话> --reason <理由>（MCP session_mute）暂停，会话状态一变自动恢复；
-  · 开新会话：先用 ks session devices 看哪台设备能开哪个工具，再用 ks session start --role <身份> --tool <工具> --device <设备> [--task 任务] [--wait] 开启；开不了时按列出的设备明确指定，不要自己换工具；开出的会话上线后用 team_tell 派活；手动在终端启动或接任唯一身份用 ks takeover <身份> [--tool claude|codex|agy]；
-  · 唯一身份（主调度、主助理）新会话声明身份时自动读入最新交接并接任；开发等可多实例身份上线不自动接任，由主调度明确指派任务。`,
+		Aliases: []string{"交接", "arrange", "takeover", "工作方式", "working-style", "compact", "压缩"},
+		Title:   "三栏交接、当前安排、按申请压缩与开新会话",
+		Text: `交接、安排、压缩与开新会话（R-245 / R-627 / R-640 / R-904）：
+- 三栏交接（handoff_write / ks handoff）：只写三栏（合计 ≤300 字）：doing（进度/分支）、agreements（口头约定）、caveats（坑/在跑进程/别碰项）；需求与决策接任时自动汇总，PM 有活跃子任务时交接会被拒。
+- 当前安排（arrange_add/list/revoke，ks arrange add <安排> [--until 2h|24h|3d|日期] [--reason 理由] / list / revoke N-x）：
+  · 只放临时安排，不写 --until 默认 24 小时到期，超 24 小时必填 reason；接任和压缩后自动读到；正文不重复写谁、何时说的；
+  · 长期规矩写「项目工作方式」（用 arrange_style / ks arrange style 提申请，不要请用户手贴）、排期写简报/计划、拍板内容看决策。
+- 申请改项目工作方式（arrange_style，ks arrange style --reason 理由 + --text / --file / --add / --remove / --clear）：生成批准类决策挂本项目，卡片显示改前改后对比；用户批准后纸鸢写入本项目并通知订阅 settings 的会话，拒绝不改；同项目只留一条待批申请。
+- 压缩、结束会话与开新会话：
+  · 压缩上下文：已开启授权的托管 agy 1.6.0+ ACP 会话可在自然停顿处调 session_compact（ks session compact [--focus ...] [--keep-file ...] [--next-step ...]）为自身申请，受理后直接结束本轮、勿挂 ks wait；未授权、手开终端或其他工具返回手动 /compact 建议，原待命方式不变；
+  · 结束会话：工作台「停下」送停下提醒；PM/Aide 用 ks session stop <会话> [--reason 理由] [--force] [--confirm]（MCP session_stop）结束本项目会话，任意身份可加 --self（self=true）自退场：托管会话待命/空闲直接结束，运行中或自退场于本轮结束后关闭，--force 立即中止；终端会话只送停下提醒；无法重开（如 Claude Code）加 --confirm；自退场后勿挂 ks wait；
+  · 无进展提醒（R-679）：30s 无进展提醒 PM/Aide；不必提醒时用 ks session mute <会话> --reason <理由>（MCP session_mute），状态一变自动恢复；
+  · 开新会话：先 ks session devices 查可用设备，再用 ks session start --role <身份> --tool <工具> --device <设备> [--task 任务] [--wait] 开启（不自动换工具），上线后用 team_tell 派活；手动启动或接任唯一身份用 ks takeover <身份> [--tool claude|codex|agy]；唯一身份自动接任交接，Dev 等不自动接任。`,
 	},
 	{
 		Name:    "team",

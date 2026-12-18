@@ -110,6 +110,24 @@ export function ToolAutoSwitch({ d, tool }: { d: Device; tool: AutoTool }) {
   )
 }
 
+// 「允许按申请压缩上下文」开关（仅 agy，默认关闭，与自动开启独立，R-904）
+export function ToolAutoCompactSwitch({ d, tool }: { d: Device; tool: AutoTool }) {
+  const h = deviceHarness(d, tool)
+  const [busy, patch] = usePatchTool(d)
+  if (tool !== 'agy') return null
+  return (
+    <label className="flex shrink-0 items-center gap-2 text-xs text-fg-2" data-tool-auto-compact={tool}>
+      <span>{T().autoCompactLabel}</span>
+      <Switch
+        checked={!!h.auto_compact_enabled}
+        disabled={busy || d.revoked || deviceOldAuto(d)}
+        aria-label={`${d.name} ${toolLabel(tool)} ${T().autoCompactLabel}`}
+        onChange={(v) => void patch({ tool, auto_compact: v ? 'on' : 'off' })}
+      />
+    </label>
+  )
+}
+
 export function useProbe(d: Device) {
   const { probeDeviceTools } = useActions()
   const [probing, wrap] = useBusy()
@@ -309,6 +327,19 @@ export function DeviceToolRow({ d, tool, onGoRex }: { d: Device; tool: AutoTool;
       </div>
       {(!installedKnown || h.installed) && <AuthLine d={d} h={h} />}
       <LaunchModePicker d={d} h={h} />
+      {tool === 'agy' && (
+        <div className="space-y-1 border-t border-line/70 pt-2" data-device-auto-compact={d.id}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ToolAutoCompactSwitch d={d} tool={tool} />
+            {!h.auto_compact_supported && h.auto_compact_reason && (
+              <span className="text-xs text-wait" data-auto-compact-reason="">
+                {T().autoCompactUnsupported(h.auto_compact_reason)}
+              </span>
+            )}
+          </div>
+          <p className="text-xs leading-relaxed text-fg-3">{T().autoCompactHint}</p>
+        </div>
+      )}
       <NextStepLine d={d} h={h} onGoRex={onGoRex} />
     </div>
   )
@@ -523,8 +554,9 @@ export function HarnessDeviceList({ tool }: { tool: AutoTool }) {
                   <span className="truncate text-[13px] font-medium text-fg">{d.name}</span>
                   <HarnessBadge d={d} h={h} />
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap shrink-0 items-center gap-3">
                   <ToolAutoSwitch d={d} tool={tool} />
+                  {tool === 'agy' && <ToolAutoCompactSwitch d={d} tool={tool} />}
                   <Link to={deviceSettingsHref(d.id)} className="text-xs text-accent hover:underline" data-harness-device-open={d.id}>
                     {L.open}
                   </Link>

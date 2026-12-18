@@ -401,6 +401,10 @@ func cleanToolUserConfig(tool string, tc protocol.ToolUserConfig) protocol.ToolU
 			u.LaunchMode = tc.LaunchMode
 		}
 	}
+	if tool == protocol.ToolAgy && tc.AutoCompactEnabled != nil {
+		v := *tc.AutoCompactEnabled
+		u.AutoCompactEnabled = &v
+	}
 	return u
 }
 
@@ -410,6 +414,7 @@ type ToolConfigPatch struct {
 	Auto          string // on | off | default（恢复该工具默认）
 	ManualAuth    string // logged_in | logged_out | auto（恢复自动检测）
 	LaunchMode    string // rex | exec
+	AutoCompact   string // on | off（仅 agy，默认关，R-904）
 	MaxConcurrent int    // >0 时修改
 }
 
@@ -444,7 +449,7 @@ func (s *Store) PatchDeviceToolConfig(ctx context.Context, id string, p ToolConf
 		cur.MaxConcurrent = p.MaxConcurrent
 	}
 	tool := strings.ToLower(strings.TrimSpace(p.Tool))
-	if p.Auto != "" || p.ManualAuth != "" || p.LaunchMode != "" {
+	if p.Auto != "" || p.ManualAuth != "" || p.LaunchMode != "" || p.AutoCompact != "" {
 		if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude {
 			return protocol.DeviceToolConfig{}, ErrBadToolPatch
 		}
@@ -477,6 +482,21 @@ func (s *Store) PatchDeviceToolConfig(ctx context.Context, id string, p ToolConf
 			}
 			if tool == protocol.ToolCodex {
 				tc.LaunchMode = p.LaunchMode
+			}
+		}
+		if p.AutoCompact != "" {
+			if tool != protocol.ToolAgy {
+				return protocol.DeviceToolConfig{}, ErrBadToolPatch
+			}
+			switch p.AutoCompact {
+			case "on":
+				v := true
+				tc.AutoCompactEnabled = &v
+			case "off":
+				v := false
+				tc.AutoCompactEnabled = &v
+			default:
+				return protocol.DeviceToolConfig{}, ErrBadToolPatch
 			}
 		}
 		cur.Tools[tool] = tc

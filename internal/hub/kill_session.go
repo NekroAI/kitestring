@@ -104,6 +104,7 @@ func (h *Hub) enrichSessionsKillInfo(ctx context.Context, list []store.Session) 
 	for i := range list {
 		fillSessionKillInfo(&list[i], conns[list[i].DeviceID], shared, orphans[list[i].DeviceID])
 	}
+	h.enrichSessionsCompact(ctx, list)
 }
 
 // enrichSessionKillInfo 填充单个会话的远程结束能力字段（用于详情接口和 SSE 单条推送）。
@@ -114,6 +115,7 @@ func (h *Hub) enrichSessionKillInfo(ctx context.Context, x *store.Session) {
 	devOrphans := h.orphans[x.DeviceID].list
 	h.mu.Unlock()
 	fillSessionKillInfo(x, c, shared, devOrphans)
+	h.enrichSessionCompact(ctx, x)
 }
 
 func countSessionBgTasks(x store.Session, devOrphans []protocol.OrphanProc) int {
@@ -301,6 +303,7 @@ func (h *Hub) startGracefulKill(ctx context.Context, x store.Session, closeTermi
 // executeKillSession 经由设备 WS 通道发 MsgKillSession 并等待 daemon 核对后返回结果；
 // 进程已退出时立即把会话标为已结束（常驻身份同时记为已下线）。
 func (h *Hub) executeKillSession(ctx context.Context, x store.Session, force, closeTerminal, killBgTasks bool) (protocol.KillResult, error) {
+	h.cancelActiveCompactForSession(ctx, x.Key, "会话正在结束，已取消压缩申请")
 	targets := sessionKillTargets(x)
 	h.mu.Lock()
 	c := h.conns[x.DeviceID]

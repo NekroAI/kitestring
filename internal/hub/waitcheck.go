@@ -273,8 +273,13 @@ func (h *Hub) registerSessionReply(api huma.API) {
 			if isRexCodexSession(x) {
 				dl = h.webDeliveryFor(ctx, store.Act{ID: d.ID, Status: store.DecAnswered, Web: true}, x, false, false)
 			}
-			if h.forwardPromptToManagedSession(x, d, comment, files) && dl.Status == "queued" {
-				// 托管 agy 会话本轮进行中也立即送进去，不等这一轮结束（R-678）
+			compacting := h.isSessionCompacting(ctx, x.Key)
+			if compacting {
+				dl = &WebDelivery{Status: "queued", Reason: compactPausedDeliveryReason}
+			}
+			if h.forwardPromptToManagedSession(x, d, comment, files) && !compacting && dl.Status == "queued" {
+				// 托管 agy 会话本轮进行中也立即送进去，不等这一轮结束（R-678）；
+				// 若会话正在执行按申请上下文压缩，daemon 会先持久暂缓，绝不误标处理中（R-904）。
 				dl = &WebDelivery{Status: "woke", Reason: "已送达，处理中"}
 			}
 			h.sessionChanged(x.Key)

@@ -476,8 +476,14 @@ func (h *Hub) latestCodexWake(sessionKey, decisionID string) *codexWakeRec {
 
 // wakeAbilityFor 在纯记录判断 wakeAbilityAt 基础上补齐合格 Rex Codex 的原生队列唤醒能力与明确退路说明（R-902）。
 func (h *Hub) wakeAbilityFor(ctx context.Context, x store.Session, at time.Time) (now bool, why string) {
+	if h.isSessionCompacting(ctx, x.Key) {
+		return false, compactPausedDeliveryReason
+	}
 	now, why = wakeAbilityAt(x, at)
 	if !isRexCodexSession(x) {
+		if !now && x.Tool == protocol.ToolAgy && x.StoppedAt == nil && x.OfflineAt == nil && x.RetiredAt == nil && !sessionOffline(x) && x.AvailabilityAt(at) == store.AvailOnline && h.managedAgyACPReachable(ctx, x) {
+			return true, compactACPReachableReason
+		}
 		return now, why
 	}
 	// 已结束、失联、已下线、已停下、已交接、正在前台待命或等待授权/回答/运行中时，沿用原有精确原因；
@@ -535,6 +541,9 @@ func (h *Hub) webDeliveryFor(ctx context.Context, a store.Act, x store.Session, 
 	case sessionOffline(x):
 		return &WebDelivery{Status: "offline", Reason: offlineWhy(x) + "，会话恢复后才会收到"}
 	}
+	if h.isSessionCompacting(ctx, x.Key) {
+		return &WebDelivery{Status: "queued", Reason: compactPausedDeliveryReason}
+	}
 	if isRexCodexSession(x) {
 		// 保留运行中正常前台等待（ks wait）的立即送达表现
 		if x.Parked && !x.CodexWaitExpired(now) && x.AvailabilityAt(now) == store.AvailStandby {
@@ -581,9 +590,15 @@ func (h *Hub) webDeliveryFor(ctx context.Context, a store.Act, x store.Session, 
 	return &WebDelivery{Status: "queued", Reason: why}
 }
 
-// sessionQueueReachable 判断一个会话是否因合格 Rex Codex 而处于空闲可唤醒状态（用于常驻可达性与防误报无进展）。
+// sessionQueueReachable 判断一个会话是否因合格 Rex Codex 或在线托管 agy ACP 而处于空闲可唤醒状态（用于常驻可达性与防误报无进展）。
 func (h *Hub) sessionQueueReachable(ctx context.Context, x store.Session, now time.Time) bool {
-	if !isRexCodexSession(x) || x.StoppedAt != nil || x.OfflineAt != nil || x.RetiredAt != nil || sessionOffline(x) {
+	if x.StoppedAt != nil || x.OfflineAt != nil || x.RetiredAt != nil || sessionOffline(x) {
+		return false
+	}
+	if x.Tool == protocol.ToolAgy && h.managedAgyACPReachable(ctx, x) {
+		return true
+	}
+	if !isRexCodexSession(x) {
 		return false
 	}
 	if !h.codexQueueSessionEligible(ctx, x) {

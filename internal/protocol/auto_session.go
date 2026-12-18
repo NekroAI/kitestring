@@ -109,6 +109,9 @@ type ToolUserConfig struct {
 	ManualAuthState string `json:"manual_auth_state,omitempty" enum:",logged_in,logged_out"`
 	// LaunchMode：启动方式。Claude Code 只有 rex；Codex 为 rex 或 exec，留空沿用原有 exec（兼容旧配置）；agy 不用此项。
 	LaunchMode string `json:"launch_mode,omitempty" enum:",rex,exec"`
+	// AutoCompactEnabled：是否允许纸鸢在该设备上对已验证的托管 agy ACP 会话按申请压缩上下文（R-904）。
+	// 默认关闭（nil / false）；必须由设备所有者明确开启，不能沿用 AutoEnabled。
+	AutoCompactEnabled *bool `json:"auto_compact_enabled,omitempty"`
 }
 
 // DeviceToolConfig 是用户在「设置 → 设备」中为单台设备保存的工具开关与并发配置（R-627）。
@@ -131,6 +134,16 @@ func EffectiveToolAutoEnabled(tool string, cfg *DeviceToolConfig) bool {
 		}
 	}
 	return DefaultToolAutoEnabled(tool)
+}
+
+// EffectiveToolAutoCompactEnabled 计算某台设备上某种工具是否已由所有者明确开启「按申请压缩上下文」（R-904）。
+// 默认关闭，第一期仅支持 agy；绝不沿用 AutoEnabled。
+func EffectiveToolAutoCompactEnabled(tool string, cfg *DeviceToolConfig) bool {
+	if tool != ToolAgy || cfg == nil || cfg.Tools == nil {
+		return false
+	}
+	tc, ok := cfg.Tools[ToolAgy]
+	return ok && tc.AutoCompactEnabled != nil && *tc.AutoCompactEnabled
 }
 
 // LaunchModes 返回工具可选的启动方式；第一项为新配置推荐值。
@@ -496,7 +509,10 @@ type HarnessStatus struct {
 	LaunchModes     []string  `json:"launch_modes"`
 	LaunchModeSet   bool      `json:"launch_mode_set" doc:"用户为这台设备明确选过启动方式"`
 	NeedsRex        bool      `json:"needs_rex"`
-	Ready           bool      `json:"ready" doc:"现在能否由纸鸢在这台设备上开启此工具"`
-	Block           string    `json:"block,omitempty" doc:"不能开启的原因代码"`
-	Reason          string    `json:"reason,omitempty" doc:"不能开启的原因（给人看）"`
+	Ready                bool   `json:"ready" doc:"现在能否由纸鸢在这台设备上开启此工具"`
+	Block                string `json:"block,omitempty" doc:"不能开启的原因代码"`
+	Reason               string `json:"reason,omitempty" doc:"不能开启的原因（给人看）"`
+	AutoCompactEnabled   bool   `json:"auto_compact_enabled" doc:"是否允许该设备上的托管 agy 会话按申请压缩上下文（默认关，R-904）"`
+	AutoCompactSupported bool   `json:"auto_compact_supported" doc:"该设备的工具版本与后台服务是否满足按申请压缩条件（R-904）"`
+	AutoCompactReason    string `json:"auto_compact_reason,omitempty" doc:"当前无法按申请压缩的原因（给人看，R-904）"`
 }

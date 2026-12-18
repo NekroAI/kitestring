@@ -210,6 +210,7 @@ func (h *Hub) deviceHello(ctx context.Context, c *deviceConn) {
 	h.pushInstances(ctx, c.dev.ID)
 	h.pushRolePrompts(ctx, c)
 	h.pushCodexQueueEligible(ctx, c.dev.ID)
+	h.pushCompactEligible(ctx, c.dev.ID)
 }
 
 func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Envelope) {
@@ -222,6 +223,7 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 			h.log.Warn("更新设备信息失败", "err", err)
 		}
 		h.pushCodexQueueEligible(ctx, c.dev.ID)
+		h.pushCompactEligible(ctx, c.dev.ID)
 		h.dismissPush("", notify.EventDeviceLost, pushTagDeviceLost(c.dev.ID))
 		h.broker.publish("devices", "sessions")
 	case protocol.MsgAccel:
@@ -245,6 +247,7 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 				h.log.Warn("更新设备工具快照失败", "device", c.dev.Name, "err", err)
 			}
 			h.pushCodexQueueEligible(ctx, c.dev.ID)
+			h.pushCompactEligible(ctx, c.dev.ID)
 			h.notifyToolProbes(c.dev.ID, e.DeviceTools)
 			h.broker.publish("devices")
 		}
@@ -265,6 +268,20 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 			res := *e.CodexQueueResult
 			if h.handleCodexQueueResult(ctx, c.dev, res) {
 				c.send(protocol.Envelope{Type: protocol.MsgCodexQueueAck, Ack: []string{res.WakeID}})
+			}
+		}
+	case protocol.MsgCompactCap:
+		h.handleCompactCaps(c.dev, e.CompactCaps)
+		h.pushCompactEligible(ctx, c.dev.ID)
+	case protocol.MsgCompactAck:
+		if e.CompactAck != nil {
+			h.handleCompactAck(c.dev, *e.CompactAck)
+		}
+	case protocol.MsgCompactResult:
+		if e.CompactResult != nil {
+			res := *e.CompactResult
+			if h.handleCompactResult(ctx, c.dev, res) {
+				c.send(protocol.Envelope{Type: protocol.MsgCompactResultAck, Ack: []string{res.RequestID + ":" + res.Status}})
 			}
 		}
 	case protocol.MsgStartResult:
@@ -389,6 +406,7 @@ func (h *Hub) deviceGone(c *deviceConn) {
 	delete(h.conns, c.dev.ID)
 	h.log.Info("设备已断开", "device", c.dev.Name)
 	h.scheduleLostLocked(c.dev)
+	go h.clearCompactCapsForDevice(c.dev.ID)
 }
 
 // scheduleLostLocked 启动失联计时器，调用方须持有 h.mu。

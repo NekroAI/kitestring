@@ -124,6 +124,19 @@ type Daemon struct {
 	codexQueueRunFn           CodexQueueRunner                                                                  // 测试注入：codex queue 命令执行器（R-902）
 	codexQueueSupportOverride *bool                                                                             // 测试注入：覆写本机 codex queue 能力探测（R-902）
 	codexQueueTTL             time.Duration                                                                     // 测试注入：队列唤醒确认超时（默认 60s，R-902）
+	compactEligible           map[string]bool                                                                   // Hub 下发：获设备+项目授权允许按申请压缩的会话集合（R-904）
+	hasCompactEligible        bool                                                                              // 是否已收到过 Hub 下发的 MsgCompactEligible（R-904）
+	compactRunning            map[string]string                                                                 // 会话键 → 正在执行/恢复中的压缩请求编号（R-904）
+	compactCancelled          map[string]bool                                                                   // 请求编号 → 是否已收到取消意图（R-904）
+	compactStopHooks          map[string]string                                                                 // 会话键 → 受控裸压缩期间观察到的 Stop terminationReason（R-904）
+	compactRecoveryNote       map[string]string                                                                 // 会话键 → 压后首个新轮次附带的结构化焦点备注（R-904）
+	compactRecentPromptDec    map[string]map[string]time.Time                                                   // 会话键 → 刚通过 MsgPromptSession 直发的决策 ID（防重投重复，R-904）
+	compactWakeSent           map[string]time.Time                                                              // 决策 ID → 最近一次空闲 ACP 唤醒时间（去重，R-904）
+	compactWaitTimeout        time.Duration                                                                     // 测试注入：等待完全空闲超时（R-904）
+	compactExecTimeout        time.Duration                                                                     // 测试注入：执行裸 /compact 超时（R-904）
+	compactRecoverTimeout     time.Duration                                                                     // 测试注入：恢复阶段拉取实时状态超时（R-904）
+	compactConfirmGrace       time.Duration                                                                     // 测试注入：检查点落盘复核宽限期（R-904）
+	compactStateNoteFn        func(ctx context.Context, key, source string) (string, error)                     // 测试注入：压缩恢复读取 stateNote（R-904）
 	writeDirs                 map[string]string                                                                 // 规范化写代码目录 → 占用的会话键（R-627）
 	managed             map[string]*managedProc                                                           // 本机纸鸢托管会话进程表（agy acp / codex tailer，R-639）
 	pendingPerms        map[string]*pendingPerm                                                           // 待用户审批的 agy acp 授权请求（R-639）
@@ -300,9 +313,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.watchUsage(ctx)
 	go d.watchAssets(ctx)
 	go d.watchCodexQueueWakes(ctx)
+	go d.watchCompactRequests(ctx)
 	d.noteRecoverKeys(d.q.managedListActive()) // 先同步记下，接回协程开始前定时核对就认得出（R-677）
 	go func() {
 		d.recoverManagedSessions(ctx)
+		d.reconcileCompactOnStartup()
 		d.markRecovered()
 	}()
 
@@ -362,7 +377,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue, protocol.CapAgyCompact}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}
@@ -373,6 +388,8 @@ func (d *Daemon) session(ctx context.Context) error {
 	d.resendPendingPerms()
 	d.resendRexBinds()
 	d.resendCodexQueueResults()
+	d.reportCompactCaps()
+	d.resendCompactResults()
 	go d.checkManagedAfterRecover(cctx) // 接回的托管会话里 Hub 已记为结束的，收掉（R-677）
 	d.kickAssets()
 	d.usage.reset()
@@ -439,6 +456,7 @@ func (d *Daemon) session(ctx context.Context) error {
 		case <-flush.C:
 			d.resendRexBinds()
 			d.resendCodexQueueResults()
+			d.resendCompactResults()
 			inflight = false // 超时未收到回执则重发（Hub 幂等）
 		}
 	}
@@ -467,6 +485,20 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 			req := *e.CodexQueueWake
 			d.goWatch(func() { d.handleCodexQueueWake(req) })
 		}
+	case protocol.MsgCompactEligible:
+		d.handleCompactEligible(e.CompactEligible)
+	case protocol.MsgCompactSession:
+		if e.CompactSession != nil {
+			req := *e.CompactSession
+			d.goWatch(func() { d.handleCompactSession(req) })
+		}
+	case protocol.MsgCompactCancel:
+		if e.CompactCancel != nil {
+			req := *e.CompactCancel
+			d.goWatch(func() { d.handleCompactCancel(req) })
+		}
+	case protocol.MsgCompactResultAck:
+		d.ackCompactResults(e.Ack)
 	case protocol.MsgUsageAck:
 		d.usage.acked(e.Ack)
 	case protocol.MsgShellsAck:
@@ -488,7 +520,27 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 		d.decisions = e.Decisions
 		d.decisionsSeq++
 		d.toolCond.Broadcast() // 唤醒挂起等待的 ks wait
+		var stopKeys []string
+		wakeKeys := map[string]bool{}
+		for _, dec := range e.Decisions {
+			if dec.SessionKey == "" {
+				continue
+			}
+			if dec.Kind == "role" && dec.Question == protocol.StopQuestion {
+				stopKeys = append(stopKeys, dec.SessionKey)
+			}
+			if !dec.Delivered && !dec.Quiet && strings.HasPrefix(dec.SessionKey, protocol.ToolAgy+":") && d.managed[dec.SessionKey] != nil {
+				wakeKeys[dec.SessionKey] = true
+			}
+		}
 		d.mu.Unlock()
+		for _, k := range stopKeys {
+			d.handleCompactCancel(protocol.CompactCancelReq{SessionKey: k, Reason: "会话已收到停下提醒，停止意图优先，已取消压缩申请"})
+		}
+		for k := range wakeKeys {
+			key := k
+			d.goWatch(func() { d.maybeWakeManagedAgyForDecisions(key) })
+		}
 	case protocol.MsgSessions:
 		d.seedInstances(e.Sessions)
 		if d.queueLostCheck(e.Sessions) {
@@ -551,6 +603,7 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 		d.mu.Lock()
 		d.roles = e.Roles
 		d.mu.Unlock()
+		d.reportCompactCaps()
 	case protocol.MsgKeepOnline:
 		d.mu.Lock()
 		d.keepOnline = e.KeepOnline
@@ -692,6 +745,7 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 	if ok && ev.Tool == protocol.ToolAgy && ev.AgentID == "" && ev.Name == "UserPromptSubmit" {
 		// agy 的一个新回合（后台任务通知、ks wait 送来的消息都会在同一次托管 prompt 里开新回合）：补发去重的基准从这里重算（R-749）
 		d.agyRoundBegin(protocol.SessionKey(ev.Tool, ev.SessionID))
+		d.noteAgyTurnStarted(protocol.SessionKey(ev.Tool, ev.SessionID))
 	}
 	rawEvent := req.Event
 	if rawEvent == "" {
@@ -702,13 +756,15 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		if req.Tool == protocol.ToolAgy && agyHookAcceptsContext(rawEvent) {
 			cid := firstNonEmptyString(req.Payload, "conversation_id", "conversationId", "session_id", "sessionId")
 			if cid != "" {
+				key := protocol.SessionKey(protocol.ToolAgy, cid)
 				d.mu.Lock()
 				_, isSub := d.agySubs[cid]
 				_, isDeferred := d.agyDeferred[cid]
+				compacting := d.isCompactRunningLocked(key)
 				d.mu.Unlock()
 				rootCID := extractAgyRootConversationID(req.Payload, req.Env)
-				if !isSub && !isDeferred && (rootCID == "" || rootCID == cid) {
-					if rem := d.contextRelayReminder(protocol.SessionKey(protocol.ToolAgy, cid), protocol.ToolAgy); rem != "" {
+				if !isSub && !isDeferred && !compacting && (rootCID == "" || rootCID == cid) {
+					if rem := d.contextRelayReminder(key, protocol.ToolAgy); rem != "" {
 						w.Header().Set("Content-Type", "application/json")
 						_ = json.NewEncoder(w).Encode(protocol.HookResponse{Context: rem})
 						return
@@ -754,9 +810,10 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(protocol.HookResponse{Deny: deny})
 		return
 	}
+	fullyIdleVal, fullyIdleKnown := req.Payload["fullyIdle"].(bool)
 	block := d.stopNotice(ev) // 用户让它停下（R-291）：运行中的会话在这一轮结束时收到停下提醒
 	if block == "" {
-		block = d.stopGuard(ev)
+		block = d.stopGuardWithIdle(ev, fullyIdleKnown, fullyIdleVal)
 	}
 	if block != "" {
 		// 这一轮没有真正结束，不上报 Stop（否则网页会闪一下“等你回复”，还会推送通知）。
@@ -769,13 +826,17 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 	d.mergeHeldReply(&ev)
 	if ev.Name == "Stop" || ev.Name == "Interrupt" {
 		if ev.Tool == protocol.ToolAgy && ev.AgentID == "" {
+			key := protocol.SessionKey(ev.Tool, ev.SessionID)
 			d.mu.Lock()
 			tp := ""
-			if info := d.sessions[protocol.SessionKey(ev.Tool, ev.SessionID)]; info != nil {
+			if info := d.sessions[key]; info != nil {
 				tp = info.transcript
 			}
-			d.finishAgyStopLocked(protocol.SessionKey(ev.Tool, ev.SessionID), tp)
+			d.finishAgyStopLocked(key, tp)
 			d.mu.Unlock()
+			if ev.Name == "Stop" && fullyIdleKnown {
+				d.noteAgyFullyIdle(key, ev.Instance, fullyIdleVal)
+			}
 		}
 	}
 	if ev.Name == "Stop" {
@@ -946,6 +1007,12 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 			extraEvents = append(extraEvents, routedExtra...)
 		} else if name == "PreInvocation" {
 			d.mu.Lock()
+			compacting := d.isCompactRunningLocked(key)
+			if compacting {
+				d.mu.Unlock()
+				// 受控裸 /compact 执行期间的 PreInvocation 不生成普通用户轮次、不提前偷注待送达消息（R-904）。
+				return protocol.Event{}, false
+			}
 			fold := d.foldAgyPreInvocationLocked(key, ev.Instance, p, str(p, "transcript_path"))
 			d.mu.Unlock()
 			if fold.skip {
@@ -970,6 +1037,16 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 					})
 				}
 			}
+		} else if (name == "Stop" || name == "Interrupt") && ev.AgentID == "" {
+			d.mu.Lock()
+			compacting := d.isCompactRunningLocked(key)
+			if compacting {
+				d.noteCompactStopHookLocked(key, p)
+				d.mu.Unlock()
+				// 受控裸 /compact 自身的 Stop 不渲染成普通用户回合结束，也不覆盖上一轮回复（R-904）。
+				return protocol.Event{}, false
+			}
+			d.mu.Unlock()
 		}
 		if agySub == nil {
 			// 一轮进行中送进去的网页消息：agy 当场回答后，把这段回答单独上报，时间线上才看得到（R-678）
@@ -1255,6 +1332,21 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 			reply = latestReply(transcript)
 		}
 		ev.Reply = summary.Truncate(reply, protocol.ReplyMax)
+		// R-903 / R-904：agy 裸 /compact 在 Stop 时已落盘新 SYSTEM/CHECKPOINT/DONE，立即核验记账并标记压后重投，消除滞后 1 轮。
+		if req.Tool == protocol.ToolAgy && ev.AgentID == "" && transcript != "" {
+			d.mu.Lock()
+			_, confirmedCP := d.checkAgyStopCheckpointLocked(key, ev.Instance, transcript)
+			d.mu.Unlock()
+			if confirmedCP {
+				extraEvents = append(extraEvents, protocol.Event{
+					ID:        eventID(),
+					Time:      time.Now().UTC(),
+					Tool:      req.Tool,
+					Name:      "PreCompact",
+					SessionID: sid,
+				})
+			}
+		}
 	}
 	if name == "Stop" && cfg.SendLastReply {
 		last := str(p, "last_assistant_message")
@@ -1534,6 +1626,9 @@ func (d *Daemon) injectionFor(ev protocol.Event, matchedWakeID string) string {
 		if dec.SessionKey != key {
 			continue
 		}
+		if d.isRecentPromptDecID(key, dec.ID) {
+			continue // 刚刚经 ACP MsgPromptSession 直接作为本轮提示词发出的消息，不再作为历史摘要重复注入（R-904）
+		}
 		delivered := dec.Delivered || d.q.wasDelivered(dec.ID, key)
 		switch {
 		case !delivered:
@@ -1700,7 +1795,14 @@ func (d *Daemon) rolePrompt(ev protocol.Event) string {
 	body := d.customPrompts[role]
 	d.mu.Unlock()
 	p := roles.Compose(role, body)
+	compactFocus := ""
+	if ev.Tool == protocol.ToolAgy && ev.Source == "compact" {
+		compactFocus = d.takeCompactRecoveryNote(key)
+	}
 	if role == roles.Lite {
+		if compactFocus != "" {
+			return p + "\n" + compactFocus
+		}
 		return p // 轻接入（R-359）压缩后只补那几行短说明，不附纸鸢里的流程状态
 	}
 	if p != "" {
@@ -1714,6 +1816,11 @@ func (d *Daemon) rolePrompt(ev protocol.Event) string {
 		// 压缩后另附会话在纸鸢里的关键状态（R-224）：关联的需求、待答决策、在跑的子任务，补摘要漏掉的；
 		// 恢复和压缩都附项目的子任务模型策略（R-228），改了策略后新开的、恢复的会话拿到的是最新的
 		p += d.stateNote(key, ev.Source)
+		if compactFocus != "" {
+			p += "\n" + compactFocus
+		}
+	} else if compactFocus != "" {
+		p = d.stateNote(key, ev.Source) + "\n" + compactFocus
 	}
 	return p
 }

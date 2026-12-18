@@ -24,6 +24,8 @@ function mkH(tool: 'agy' | 'codex' | 'claude', patch: Partial<HarnessStatus> = {
     auth_source: 'auto',
     auto_enabled: true,
     auto_is_default: false,
+    auto_compact_enabled: false,
+    auto_compact_supported: tool === 'agy',
     launch_mode: tool === 'agy' ? 'acp' : tool === 'codex' ? 'exec' : 'rex',
     launch_modes: tool === 'codex' ? ['rex', 'exec'] : tool === 'agy' ? ['acp'] : ['rex'],
     launch_mode_set: false,
@@ -304,5 +306,75 @@ describe('新建会话：先选设备再选工具', () => {
     render(<NewSessionDrawer open onClose={() => {}} preset={{ device: 'N' }} />, { wrapper: Wrapper })
     expect(pressed('agy')).toBe('false')
     expect(screen.getByText(t.settings.newSession.pickTool)).toBeTruthy()
+  })
+})
+
+describe('按申请压缩上下文授权开关（R-904）', () => {
+  it('仅 Antigravity 显示独立开关且默认关闭；切换只发 auto_compact PATCH，不影响自动开启', async () => {
+    const dev = mkDevice({
+      harness: [
+        mkH('agy', { version: '1.6.0', auto_enabled: true, auto_compact_enabled: false, auto_compact_supported: true }),
+        mkH('codex'),
+        mkH('claude'),
+      ],
+    })
+    const after = mkDevice({
+      harness: [
+        mkH('agy', { version: '1.6.0', auto_enabled: true, auto_compact_enabled: true, auto_compact_supported: true }),
+        mkH('codex'),
+        mkH('claude'),
+      ],
+    })
+    const { Wrapper } = setup([dev])
+    const patchSpy = vi.spyOn(api, 'PATCH').mockResolvedValue(ok(after))
+
+    render(
+      <>
+        <DeviceToolRow d={dev} tool="agy" />
+        <DeviceToolRow d={dev} tool="codex" />
+        <DeviceToolRow d={dev} tool="claude" />
+      </>,
+      { wrapper: Wrapper },
+    )
+    expect(document.querySelector('[data-device-tool-row="codex"] [data-tool-auto-compact]')).toBeNull()
+    expect(document.querySelector('[data-device-tool-row="claude"] [data-tool-auto-compact]')).toBeNull()
+
+    const compactRow = document.querySelector('[data-device-tool-row="agy"] [data-tool-auto-compact="agy"]') as HTMLElement
+    expect(compactRow).toBeTruthy()
+    const sw = within(compactRow).getByRole('switch')
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+
+    await act(async () => {
+      fireEvent.click(sw)
+    })
+    expect(patchSpy).toHaveBeenCalledTimes(1)
+    const [, init] = patchSpy.mock.calls[0] as unknown as [string, { body: unknown }]
+    expect(init.body).toEqual({ tool: 'agy', auto_compact: 'on' })
+  })
+
+  it('版本不达标或不支持时显式展示不可用原因；Harness 列表仅为 agy 展示独立压缩开关', () => {
+    const dev = mkDevice({
+      harness: [
+        mkH('agy', { version: '1.5.28', auto_compact_enabled: false, auto_compact_supported: false, auto_compact_reason: '需要 Antigravity 1.6.0 及以上' }),
+        mkH('codex'),
+        mkH('claude'),
+      ],
+    })
+    const { Wrapper } = setup([dev])
+    render(
+      <>
+        <DeviceToolRow d={dev} tool="agy" />
+        <div data-testid="harness-agy">
+          <HarnessDeviceList tool="agy" />
+        </div>
+        <div data-testid="harness-codex">
+          <HarnessDeviceList tool="codex" />
+        </div>
+      </>,
+      { wrapper: Wrapper },
+    )
+    expect(document.querySelector('[data-auto-compact-reason]')?.textContent).toContain('需要 Antigravity 1.6.0 及以上')
+    expect(within(screen.getByTestId('harness-agy')).getAllByRole('switch').length).toBe(2)
+    expect(within(screen.getByTestId('harness-codex')).getAllByRole('switch').length).toBe(1)
   })
 })

@@ -38,6 +38,7 @@ type harnessFacts struct {
 	online       bool
 	autoSession  bool
 	rexLaunch    bool
+	agyCompact   bool
 	quota        *protocol.AgyQuota
 	requireQuota bool
 	model        string
@@ -53,6 +54,7 @@ func (h *Hub) factsFor(dev store.Device) harnessFacts {
 		f.online = true
 		f.autoSession = c.supportsAutoSession() || dev.SupportsAutoSession
 		f.rexLaunch = c.supportsRexLaunch()
+		f.agyCompact = c.supportsAgyCompact()
 	}
 	return f
 }
@@ -115,6 +117,7 @@ func evalHarness(dev store.Device, tool string, f harnessFacts) protocol.Harness
 	st.ManualAuthState = tc.ManualAuthState
 	st.LaunchModeSet = tool == protocol.ToolCodex && tc.LaunchMode != ""
 	st.NeedsRex = st.LaunchMode == protocol.LaunchRex
+	st.AutoCompactEnabled, st.AutoCompactSupported, st.AutoCompactReason = compactDeviceSupport(dev, tool, f)
 	info := findToolInfo(dev, tool)
 	if info != nil {
 		st.Probed = true
@@ -292,6 +295,7 @@ func (h *Hub) handleDeviceRex(ctx context.Context, dev store.Device, ri *protoco
 type deviceToolPatchBody struct {
 	Tool          string `json:"tool,omitempty" enum:",agy,codex,claude"`
 	Auto          string `json:"auto,omitempty" enum:",on,off,default" doc:"允许自动开启：on / off / default（恢复工具默认）；不传不改"`
+	AutoCompact   string `json:"auto_compact,omitempty" enum:",on,off" doc:"允许按申请压缩上下文（仅 agy 可选，默认关，与自动开启独立）：on / off；不传不改"`
 	ManualAuth    string `json:"manual_auth,omitempty" enum:",logged_in,logged_out,auto" doc:"手动登录标记：logged_in / logged_out / auto（恢复自动检测）；不传不改"`
 	LaunchMode    string `json:"launch_mode,omitempty" enum:",rex,exec" doc:"启动方式（仅 Codex 可选）；不传不改"`
 	MaxConcurrent int    `json:"max_concurrent,omitempty" doc:"设备同时运行上限；不传不改"`
@@ -324,8 +328,11 @@ func (h *Hub) registerHarnessWeb(api huma.API) {
 		if b.LaunchMode != "" && b.Tool != protocol.ToolCodex {
 			return nil, huma.Error400BadRequest("只有 Codex 可以选择启动方式")
 		}
+		if b.AutoCompact != "" && b.Tool != protocol.ToolAgy {
+			return nil, huma.Error400BadRequest("第一期仅 Antigravity 支持按申请压缩上下文")
+		}
 		if _, err := h.store.PatchDeviceToolConfig(ctx, d.ID, store.ToolConfigPatch{
-			Tool: b.Tool, Auto: b.Auto, ManualAuth: b.ManualAuth, LaunchMode: b.LaunchMode, MaxConcurrent: b.MaxConcurrent,
+			Tool: b.Tool, Auto: b.Auto, AutoCompact: b.AutoCompact, ManualAuth: b.ManualAuth, LaunchMode: b.LaunchMode, MaxConcurrent: b.MaxConcurrent,
 		}); err != nil {
 			if err == store.ErrBadToolPatch {
 				return nil, huma.Error400BadRequest(fmt.Sprintf("设置项取值不对（同时运行上限需在 %d～%d 之间）", protocol.MinDeviceMaxConcurrent, protocol.MaxDeviceMaxConcurrent))
@@ -333,6 +340,7 @@ func (h *Hub) registerHarnessWeb(api huma.API) {
 			return nil, apiErr(err)
 		}
 		h.pushCodexQueueEligible(ctx, d.ID)
+		h.pushCompactEligible(ctx, d.ID)
 		h.broker.publish("devices")
 		updated, err := h.store.GetDevice(ctx, d.ID)
 		if err != nil {
