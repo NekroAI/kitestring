@@ -44,6 +44,12 @@ func (c *deviceConn) supportsCodexQueue() bool {
 	return c.helloSeen && c.caps[protocol.CapCodexQueue]
 }
 
+func (c *deviceConn) supportsMessageClaim() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	return c.helloSeen && c.caps[protocol.CapMessageClaim]
+}
+
 func (h *Hub) restoreCodexWakes() {
 	raw, err := h.store.GetSetting(context.Background(), codexWakesKey)
 	if err != nil || raw == "" {
@@ -516,78 +522,133 @@ func (h *Hub) wakeAbilityFor(ctx context.Context, x store.Session, at time.Time)
 	return false, why
 }
 
-// webDeliveryFor 计算网页消息的送达状态（R-902）：
+// webDeliveryFor 计算网页消息的送达状态（R-902 / D-28368 / R-905）：
+//   - 绝不凭「当前可唤醒」把未投递（DecAnswered）的消息推导成「已送达（woke）」。
 //   - 合格 Rex Codex 入队（dispatching / queued）不算处理中，返回 status = queued；只有匹配新轮次并标记 delivered 后才算已送达/处理中。
 //   - 未匹配到任何轮次的已送达历史记录（如旧版 Stop 后 ks wait 假唤醒）绝不标成处理中。
 func (h *Hub) webDeliveryFor(ctx context.Context, a store.Act, x store.Session, turnOpen, standalone bool) *WebDelivery {
 	now := time.Now().UTC()
+	ver := a.Version
+	if ver <= 0 {
+		ver = 1
+	}
+	mk := func(status, stage, reason, cmd string) *WebDelivery {
+		dl := &WebDelivery{
+			Status:          status,
+			Stage:           stage,
+			Reason:          reason,
+			Command:         cmd,
+			Version:         ver,
+			ClientRequestID: a.ClientReqID,
+		}
+		h.fillQueueMutability(ctx, dl, a, x)
+		return dl
+	}
 	switch {
 	case a.Status == store.DecClosed:
-		return &WebDelivery{Status: "closed", Reason: "已关闭，不再送达"}
+		if a.WithdrawnAt != nil || a.DeliveryStage == "cancelled" {
+			return mk("closed", "cancelled", "已撤回，不再送达", "")
+		}
+		return mk("closed", "cancelled", "已关闭，不再送达", "")
 	case a.Status == store.DecDelivered && turnOpen && !standalone:
-		return &WebDelivery{Status: "woke", Reason: "已送达，处理中"}
+		return mk("woke", "processing", "已送达，处理中", "")
 	case a.Status == store.DecDelivered && standalone:
-		return &WebDelivery{Status: "delivered", Reason: codexWebUnmatchedDeliveredReason}
+		return mk("delivered", "claimed", codexWebUnmatchedDeliveredReason, "")
 	case a.Status == store.DecDelivered:
-		return &WebDelivery{Status: "delivered", Reason: "已送达"}
-	case x.OfflineAt != nil && x.StoppedAt != nil && !roles.Unique(x.Role):
-		return &WebDelivery{Status: "offline", Reason: "会话已停下，消息已排队，待下次激活或接班时送达"}
-	case x.OfflineAt != nil && roles.Unique(x.Role):
-		return &WebDelivery{Status: "offline", Reason: "会话已下线，消息已排队，新会话接任时转交", Command: takeoverCmd(x.Role)}
-	case x.OfflineAt != nil:
-		return &WebDelivery{Status: "offline", Reason: "会话已下线，消息已排队，待下次激活或接班时送达"}
+		return mk("delivered", "replied", "已送达", "")
+	case x.State == store.StateEnded:
+		return mk("offline", "cancelled", wsCapEndedReason, "")
 	case x.RetiredAt != nil:
-		return &WebDelivery{Status: "offline", Reason: "身份已由新会话接任，这个会话不会再收到"}
-	case sessionOffline(x):
-		return &WebDelivery{Status: "offline", Reason: offlineWhy(x) + "，会话恢复后才会收到"}
+		return mk("offline", "cancelled", wsCapRetiredReason, "")
+	case x.OfflineAt != nil && x.StoppedAt != nil && !roles.Unique(x.Role):
+		return mk("offline", "saved", "会话已停下，消息已保存，待下次激活或接班时送达", "")
+	case x.OfflineAt != nil && roles.Unique(x.Role):
+		return mk("offline", "saved", wsCapTakeoverReason, takeoverCmd(x.Role))
+	case x.OfflineAt != nil:
+		return mk("offline", "saved", "会话已下线，消息已保存，待下次激活或接班时送达", "")
+	case x.StoppedAt != nil:
+		_, why := wakeAbilityAt(x, now)
+		return mk("offline", "saved", why, "")
+	}
+	devConnOnline := true
+	if h != nil && x.DeviceID != "" {
+		devConnOnline, _ = h.deviceConnState(x.DeviceID)
+	}
+	if !devConnOnline || x.State == store.StateLost || sessionOffline(x) {
+		// 恢复与断连绝不倒退已确认送入/已领取的阶段（R-905 §10）
+		if a.DeliveryStage == "dispatched" {
+			return mk("offline", "dispatched", wsOfflineDispatchedReason, "")
+		}
+		if a.ClaimedAt != nil {
+			return mk("offline", "claimed", wsOfflineClaimedReason, "")
+		}
+		_, why := offlineDeviceDelivery(x, now)
+		return mk("offline", "saved", why, "")
 	}
 	if h.isSessionCompacting(ctx, x.Key) {
-		return &WebDelivery{Status: "queued", Reason: compactPausedDeliveryReason}
+		stage := "saved"
+		if a.DeliveryStage == "dispatched" {
+			stage = "dispatched"
+		} else if a.ClaimedAt != nil {
+			stage = "claimed"
+		}
+		return mk("queued", stage, compactPausedDeliveryReason, "")
+	}
+	if a.DeliveryStage == "dispatched" {
+		return mk("queued", "dispatched", "已送入会话，等待确认处理", "")
+	}
+	if a.ClaimedAt != nil {
+		return mk("queued", "claimed", "已领取，等待确认处理", "")
 	}
 	if isRexCodexSession(x) {
-		// 保留运行中正常前台等待（ks wait）的立即送达表现
-		if x.Parked && !x.CodexWaitExpired(now) && x.AvailabilityAt(now) == store.AvailStandby {
+		// 保留运行中正常前台等待（ks wait）提示，但在真正收到 delivered 回执前仍标待送达，不提前冒充已送达（D-28368）
+		if x.Parked && !x.WaitExpired(now) && x.AvailabilityAt(now) == store.AvailStandby {
 			_, why := wakeAbilityAt(x, now)
-			return &WebDelivery{Status: "woke", Reason: "已送达（" + why + "）"}
+			return mk("queued", "saved", "已保存待送（"+why+"）", "")
 		}
 		if ok, _, reason := h.codexQueueStaticCheck(ctx, x); !ok {
 			if reason != "" {
-				return &WebDelivery{Status: "queued", Reason: reason}
+				return mk("queued", "saved", reason, "")
 			}
 		} else {
 			switch {
 			case x.State == store.StateWaitApproval:
-				return &WebDelivery{Status: "queued", Reason: codexWakeApprovalReason}
+				return mk("queued", "saved", codexWakeApprovalReason, "")
 			case x.State == store.StateWaitReply && x.WaitKind == store.WaitQuestion:
-				return &WebDelivery{Status: "queued", Reason: "等待回答，本轮结束后送达"}
+				return mk("queued", "saved", "等待回答，本轮结束后送达", "")
 			case x.State == store.StateRunning || x.State == store.StateBackground:
-				return &WebDelivery{Status: "queued", Reason: "运行中，本轮结束后送达"}
+				return mk("queued", "saved", "运行中，本轮结束后送达", "")
 			}
 			if w := h.latestCodexWake(x.Key, a.ID); w != nil {
 				switch w.Status {
-				case protocol.CodexWakeDispatching, protocol.CodexWakeQueued:
+				case protocol.CodexWakeDispatching:
 					if w.activeAt(now) {
-						return &WebDelivery{Status: "queued", Reason: codexWakeQueuedReason}
+						return mk("queued", "saved", codexWakeQueuedReason, "")
 					}
-					return &WebDelivery{Status: "queued", Reason: codexWakeExpiredReason}
+					return mk("queued", "expired", codexWakeExpiredReason, "")
+				case protocol.CodexWakeQueued:
+					if w.activeAt(now) {
+						return mk("queued", "dispatched", codexWakeQueuedReason, "")
+					}
+					return mk("queued", "expired", codexWakeExpiredReason, "")
 				case protocol.CodexWakeExpired:
-					return &WebDelivery{Status: "queued", Reason: codexWakeExpiredReason}
+					return mk("queued", "expired", codexWakeExpiredReason, "")
 				case protocol.CodexWakeFailed:
 					if w.Reason != "" {
-						return &WebDelivery{Status: "queued", Reason: codexWakeFailedReason(w.Reason)}
+						return mk("queued", "failed", codexWakeFailedReason(w.Reason), "")
 					}
-					return &WebDelivery{Status: "queued", Reason: codexWakeFailedFallbackReason}
+					return mk("queued", "failed", codexWakeFailedFallbackReason, "")
 				}
 			}
 			// 可以唤醒但尚未收到确认：一律算 queued，不算处理中
-			return &WebDelivery{Status: "queued", Reason: codexWakeQueuedReason}
+			return mk("queued", "saved", codexWakeQueuedReason, "")
 		}
 	}
-	canNow, why := wakeAbilityAt(x, now)
+	canNow, why := h.wakeAbilityFor(ctx, x, now)
 	if canNow {
-		return &WebDelivery{Status: "woke", Reason: "已送达（" + why + "）"}
+		return mk("queued", "saved", "已保存待送（"+why+"）", "")
 	}
-	return &WebDelivery{Status: "queued", Reason: why}
+	return mk("queued", "saved", why, "")
 }
 
 // sessionQueueReachable 判断一个会话是否因合格 Rex Codex 或在线托管 agy ACP 而处于空闲可唤醒状态（用于常驻可达性与防误报无进展）。

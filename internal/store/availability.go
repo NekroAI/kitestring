@@ -44,9 +44,14 @@ func (x Session) AvailabilityAt(now time.Time) string {
 	return AvailOnline
 }
 
+// WaitExpired：会话待命记录还挂着，但已超过 ParkedUntil（D-28368 / R-905：覆盖所有工具）。
+func (x Session) WaitExpired(now time.Time) bool {
+	return (x.Parked || x.State == StateParked) && x.ParkedUntil != nil && !now.Before(*x.ParkedUntil)
+}
+
 // CodexWaitExpired：Codex 会话的前台 ks wait 记录还挂着，但已过了 ParkedUntil。
 func (x Session) CodexWaitExpired(now time.Time) bool {
-	return x.Tool == protocol.ToolCodex && x.Parked && x.ParkedUntil != nil && !now.Before(*x.ParkedUntil)
+	return x.Tool == protocol.ToolCodex && x.WaitExpired(now)
 }
 
 // Harness 是会话所用工具的显示名：Claude Code、配了启动命令的写启动命令（如 claude-x）、

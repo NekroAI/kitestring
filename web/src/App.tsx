@@ -5,6 +5,7 @@ import { t } from './i18n'
 import { useRoleLang } from './i18n/roles'
 import { sanitizeNotificationTarget } from './lib/recovery'
 import { clearLastSafeRoute } from './mobile/navigation/state'
+import { clearWorkspaceBrowserState } from './lib/workspace'
 import { Shell } from './app/Shell'
 import { ErrorState } from './ui/base'
 import { lazyNamed, RouteSuspense } from './ui/lazy'
@@ -56,9 +57,12 @@ export default function App() {
 
   const loggedIn = auth.data?.logged_in === true
 
-  // 确认未登录时清掉安全冷启动记忆，防止退出后重登跳回旧路径
+  // 确认未登录时清掉安全冷启动记忆与会话本地记忆，防止退出后重登或跨账号串数据（R-905 §3.4）
   useEffect(() => {
-    if (auth.data && !auth.data.logged_in) clearLastSafeRoute()
+    if (auth.data && !auth.data.logged_in) {
+      clearLastSafeRoute()
+      clearWorkspaceBrowserState()
+    }
   }, [auth.data])
 
   // 已登录工作期间若 auth 探测遇到短暂 5xx / 断网 / 超时：不卸载工作台，网络恢复或回前台后静默复核

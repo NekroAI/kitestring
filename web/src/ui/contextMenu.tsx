@@ -162,7 +162,8 @@ function useLongPress(onLong: () => void) {
 }
 
 // Ctx：包住一个元素，让它支持右键（桌面，浮动菜单）/ 长按（触屏，底部操作面板）。
-export function Ctx({ items, children, className }: { items: CtxItem[]; children: ReactNode; className?: string }) {
+// flat：连续列表行变体（R-905 §11），移除默认 rounded-2xl 与缩放，保持直角轮廓在普通/悬浮/选中/菜单打开态一致。
+export function Ctx({ items, children, className, flat }: { items: CtxItem[]; children: ReactNode; className?: string; flat?: boolean }) {
   const coarse = useMedia('(pointer: coarse)')
   const [open, setOpen] = useState(false)
   const press = useLongPress(() => !dragState.active && setOpen(true))
@@ -173,11 +174,19 @@ export function Ctx({ items, children, className }: { items: CtxItem[]; children
     return () => document.removeEventListener(DRAG_START, close)
   }, [])
   if (!items.length) return <>{children}</>
-  const target = cx('ctx-target rounded-2xl transition-[transform,box-shadow] duration-200', className)
+  const target = cx(
+    flat
+      ? 'ctx-target rounded-none transition-[background-color,box-shadow] duration-150'
+      : 'ctx-target rounded-2xl transition-[transform,box-shadow] duration-200',
+    className,
+  )
+  const openCls = flat
+    ? 'data-[state=open]:bg-accent-soft/55 data-[state=open]:ring-2 data-[state=open]:ring-inset data-[state=open]:ring-accent/45'
+    : 'data-[state=open]:scale-[0.985] data-[state=open]:ring-2 data-[state=open]:ring-accent/40'
   if (coarse)
     return (
       <>
-        <div {...press} data-state={open ? 'open' : 'closed'} className={cx(target, 'data-[state=open]:scale-[0.985] data-[state=open]:ring-2 data-[state=open]:ring-accent/40')}>
+        <div {...press} data-state={open ? 'open' : 'closed'} className={cx(target, openCls)}>
           {children}
         </div>
         <Sheet items={items} open={open} onClose={() => setOpen(false)} />
@@ -186,7 +195,7 @@ export function Ctx({ items, children, className }: { items: CtxItem[]; children
   return (
     <ContextMenu.Root onOpenChange={(o) => o && navigator.vibrate?.(8)}>
       <ContextMenu.Trigger asChild>
-        <div className={cx(target, 'data-[state=open]:scale-[0.985] data-[state=open]:ring-2 data-[state=open]:ring-accent/40')}>{children}</div>
+        <div className={cx(target, openCls)}>{children}</div>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content collisionPadding={8} className={contentCls}>

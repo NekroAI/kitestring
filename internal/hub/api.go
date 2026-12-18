@@ -117,6 +117,8 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerSessionStopAgent(agentAPI) // 主调度 / 主助理结束本项目的会话（R-656）
 	h.registerStallMuteAgent(agentAPI)   // 主调度 / 主助理暂停无进展提醒（R-679）
 	h.registerAlertsWeb(webAPI)          // 推进受阻告警（R-642）
+	h.registerWorkspaceWeb(webAPI)       // 统一会话工作区置顶、游标、安全队列变更（R-905，绝不挂 guestAPI）
+	h.registerWorkspaceAgent(agentAPI)   // 设备安全领取网页消息（R-905）
 
 	root := http.NewServeMux()
 	root.Handle("/api/auth/", publicMux)
@@ -224,6 +226,8 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerSessionStopAgent(api)
 	h.registerStallMuteAgent(api)
 	h.registerAlertsWeb(api)
+	h.registerWorkspaceWeb(api)
+	h.registerWorkspaceAgent(api)
 	h.registerRolePromptsWeb(api)
 	h.registerAgent(api)
 	h.registerAgentEdit(api)
@@ -755,6 +759,7 @@ func (h *Hub) registerWeb(api huma.API) {
 					list = filtered
 				}
 				h.enrichSessionsKillInfo(ctx, list)
+				h.enrichSessionsWorkspace(ctx, list)
 				out.Body.Sessions = list
 			}
 			out.Body.Devices, err = h.store.ListDevices(ctx)
@@ -770,6 +775,7 @@ func (h *Hub) registerWeb(api huma.API) {
 				return nil, apiErr(err)
 			}
 			h.enrichSessionKillInfo(ctx, &out.Body.Session)
+			h.enrichSessionWorkspace(ctx, &out.Body.Session)
 			if out.Body.Events, err = h.store.SessionEvents(ctx, in.Key, 50); err != nil {
 				return nil, err
 			}
@@ -799,6 +805,7 @@ func (h *Hub) registerWeb(api huma.API) {
 			out.Body.Session, err = h.store.GetSession(ctx, in.Key)
 			if err == nil {
 				h.enrichSessionKillInfo(ctx, &out.Body.Session)
+			h.enrichSessionWorkspace(ctx, &out.Body.Session)
 			}
 			out.Body.Events = []protocol.Event{}
 			return out, apiErr(err)

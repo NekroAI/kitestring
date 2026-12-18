@@ -136,6 +136,20 @@ type Decision struct {
 	// 身份下线通知（R-319）：AboutKey / AboutRole 是消息说的那个下线 / 交出身份的会话和身份；转送时据此注明「已由 X 接任」
 	AboutKey  string `json:"about_key,omitempty" doc:"团队消息（R-319）：消息说的是哪个会话下线 / 不再担任身份"`
 	AboutRole string `json:"about_role,omitempty" doc:"团队消息（R-319）：那个会话下线时的身份"`
+	// 统一会话工作区网页消息控制字段（R-905）：幂等键、乐观锁版本、引用预览、原子领取/撤回时间戳、送达阶段。
+	ClientReqID   string     `json:"client_request_id,omitempty"`
+	Version       int        `json:"version,omitempty"`
+	Quote         *QuoteRef  `json:"quote,omitempty"`
+	ClaimedAt     *time.Time `json:"claimed_at,omitempty"`
+	WithdrawnAt   *time.Time `json:"withdrawn_at,omitempty"`
+	DeliveryStage string     `json:"delivery_stage,omitempty"`
+}
+
+// QuoteRef 是网页引用回复的结构化预览（限制长度，仅含公开对话片段，不含内部记录或凭据，R-905）。
+type QuoteRef struct {
+	ID      string `json:"id"`
+	Role    string `json:"role,omitempty" enum:",user,assistant"`
+	Preview string `json:"preview"`
 }
 
 // snapDecision 给刚写入的记录补上会话标题快照（R-195）。
@@ -255,7 +269,8 @@ const decSelect = `SELECT x.id, x.seq, COALESCE(x.session_key, ''), COALESCE(x.o
 	x.question, x.context, x.blocks, x.points, x.summary, x.choices, x.options, x.option_files, x.approval, x.context_files, x.recommendation, x.short_title, x.kind, x.answer_files, x.status, x.answer, x.created_at, x.answered_at, x.delivered_at, x.delivered_turn,
 	COALESCE(x.plan_id, ''), COALESCE(pl.seq, 0), x.assigned_by, x.close_reason, x.replaced_by, x.closed_by,
 	x.risk, x.proxy_by, x.proxy_reason, x.proxy_risk, x.proxy_answer, x.proxy_at, x.overridden_at, x.from_decision, x.overturns, x.answer_reason,
-	x.request_kind, x.request_count, x.expires_at, x.timed_out, x.request_from, x.request_to, x.request_voided, x.by_title, x.from_role, x.from_agent, x.reply_to, x.verdict, x.rec_option, x.hard, x.fyi, x.broadcast_id, x.guest, x.prototypes, x.option_prototypes, x.about_key, x.about_role, x.point_notes, x.request_meta
+	x.request_kind, x.request_count, x.expires_at, x.timed_out, x.request_from, x.request_to, x.request_voided, x.by_title, x.from_role, x.from_agent, x.reply_to, x.verdict, x.rec_option, x.hard, x.fyi, x.broadcast_id, x.guest, x.prototypes, x.option_prototypes, x.about_key, x.about_role, x.point_notes, x.request_meta,
+	x.client_req_id, x.version, x.quote_json, x.claimed_at, x.withdrawn_at, x.delivery_stage
 	FROM decisions x
 	LEFT JOIN sessions s ON s.key = x.session_key
 	LEFT JOIN devices dv ON dv.id = s.device_id
@@ -268,12 +283,21 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 	var seq, rseq, pseq int
 	var options, optFiles, ctxFiles, created, files, bs, points, summary, choices, pointNotes string
 	var answered, delivered sql.NullString
-	var proxyAt, overAt, expires, guest, protos, optProtos, reqMeta string
+	var proxyAt, overAt, expires, guest, protos, optProtos, reqMeta, quoteJSON, claimedAt, withdrawnAt string
 	err := row.Scan(&d.ID, &seq, &d.SessionKey, &d.OriginSession, &d.SessionState, &d.DeviceName, &d.ProjectID, &d.ProjectName, &d.RequirementID, &rseq, &d.RequirementTitle,
 		&d.Question, &d.Context, &bs, &points, &summary, &choices, &options, &optFiles, &d.Approval, &ctxFiles, &d.Recommendation, &d.ShortTitle, &d.Kind, &files, &d.Status, &d.Answer, &created, &answered, &delivered, &d.DeliveredTurn,
 		&d.PlanID, &pseq, &d.AssignedBy, &d.CloseReason, &d.ReplacedBy, &d.ClosedBy,
 		&d.Risk, &d.ProxyBy, &d.ProxyReason, &d.ProxyRisk, &d.ProxyAnswer, &proxyAt, &overAt, &d.FromDecision, &d.Overturns, &d.AnswerReason,
-		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole, &pointNotes, &reqMeta)
+		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole, &pointNotes, &reqMeta,
+		&d.ClientReqID, &d.Version, &quoteJSON, &claimedAt, &withdrawnAt, &d.DeliveryStage)
+	if d.Version <= 0 {
+		d.Version = 1
+	}
+	if quoteJSON != "" {
+		d.Quote = blocks.Decode[QuoteRef](quoteJSON)
+	}
+	d.ClaimedAt = parseNullTS(sql.NullString{String: claimedAt, Valid: claimedAt != ""})
+	d.WithdrawnAt = parseNullTS(sql.NullString{String: withdrawnAt, Valid: withdrawnAt != ""})
 	if reqMeta != "" {
 		if d.RequestKind == RequestToolPermission {
 			d.PermMeta = blocks.Decode[ToolPermMeta](reqMeta)
@@ -346,8 +370,16 @@ func (s *Store) CreateDecision(ctx context.Context, d Decision) (Decision, error
 		n := now()
 		if d.Kind == KindFeedback || d.Kind == KindNote || d.Kind == KindAssign || d.Kind == KindPlan || d.Kind == KindQueue || d.Kind == KindRole || d.Kind == KindReviewTask || d.Kind == KindTell || d.Kind == KindAssetReview {
 			// 修改意见：用户写下即为答复，直接进入“已决策待接收”。
-			_, err := t.ExecContext(ctx, `INSERT INTO decisions(id, seq, session_key, origin_session, project_id, requirement_id, plan_id, question, context, options, recommendation, kind, status, answer, answer_files, answered_at, created_at, assigned_by, from_role, from_agent, reply_to, fyi, broadcast_id, about_key, about_role) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				id, seq, nullStr(d.SessionKey), nullStr(d.SessionKey), nullStr(d.ProjectID), nullStr(d.RequirementID), nullStr(d.PlanID), d.Question, d.Context, d.Kind, DecAnswered, d.Answer, filesJSON(d.AnswerFiles), n, n, d.AssignedBy, d.FromRole, d.FromAgent, d.ReplyTo, QuietKind(d.Kind) && d.FYI, d.BroadcastID, d.AboutKey, d.AboutRole)
+			stage := d.DeliveryStage
+			if stage == "" && d.Kind == KindNote {
+				stage = "saved"
+			}
+			ver := d.Version
+			if ver <= 0 {
+				ver = 1
+			}
+			_, err := t.ExecContext(ctx, `INSERT INTO decisions(id, seq, session_key, origin_session, project_id, requirement_id, plan_id, question, context, options, recommendation, kind, status, answer, answer_files, answered_at, created_at, assigned_by, from_role, from_agent, reply_to, fyi, broadcast_id, about_key, about_role, client_req_id, version, quote_json, delivery_stage) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				id, seq, nullStr(d.SessionKey), nullStr(d.SessionKey), nullStr(d.ProjectID), nullStr(d.RequirementID), nullStr(d.PlanID), d.Question, d.Context, d.Kind, DecAnswered, d.Answer, filesJSON(d.AnswerFiles), n, n, d.AssignedBy, d.FromRole, d.FromAgent, d.ReplyTo, QuietKind(d.Kind) && d.FYI, d.BroadcastID, d.AboutKey, d.AboutRole, d.ClientReqID, ver, blocks.Encode(d.Quote), stage)
 			if err != nil {
 				return err
 			}
@@ -674,10 +706,16 @@ func (s *Store) PendingRequests(ctx context.Context, projectID, kind string) ([]
 	return s.queryDecs(ctx, q+` ORDER BY x.seq`, args...)
 }
 
-// MarkDelivered 标记决策已注入（幂等）。
+// MarkDelivered 标记决策已注入（幂等；已撤回的消息绝不标记已送达）。
 func (s *Store) MarkDelivered(ctx context.Context, id, sessionKey, turn string, at time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE decisions SET status = ?, delivered_at = ?, delivered_turn = ? WHERE id = ? AND status = ? AND session_key = ?`,
-		DecDelivered, ts(at), turn, id, DecAnswered, sessionKey)
+	atTS := ts(at)
+	res, err := s.db.ExecContext(ctx, `UPDATE decisions
+		SET status = ?, delivered_at = ?, delivered_turn = ?,
+		    claimed_at = CASE WHEN claimed_at = '' THEN ? ELSE claimed_at END,
+		    delivery_stage = 'claimed',
+		    version = version + 1
+		WHERE id = ? AND status = ? AND session_key = ? AND withdrawn_at = ''`,
+		DecDelivered, atTS, turn, atTS, id, DecAnswered, sessionKey)
 	if err != nil {
 		return false, err
 	}

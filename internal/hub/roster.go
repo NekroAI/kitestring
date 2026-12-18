@@ -68,7 +68,10 @@ func wakeAbilityAt(x store.Session, at time.Time) (now bool, why string) {
 		case x.State == store.StateWaitReply:
 			return false, "等待回答，本轮结束后送达"
 		case x.Tool == protocol.ToolCodex:
-			return false, "运行中，本轮结束后送达（Codex 需在本轮再次待命，否则等用户下次发消息）"
+			if isRexCodexSession(x) {
+				return false, "运行中，本轮结束后送达"
+			}
+			return false, "运行中，本轮结束后送达（非 Rex 队列需在终端再次待命，否则等用户下次发消息）"
 		}
 		return false, "运行中，本轮结束后送达"
 	case store.AvailStandby:
@@ -83,7 +86,10 @@ func wakeAbilityAt(x store.Session, at time.Time) (now bool, why string) {
 		}
 		return true, "后台待命"
 	}
-	// 在线：一轮结束、没挂 ks wait
+	// 在线：一轮结束、没挂 ks wait（或待命已到期）
+	if x.WaitExpired(at) && x.Tool != protocol.ToolCodex {
+		return false, fmt.Sprintf("待命已到期（%s），未重新待命前等待下次对话时送达", x.ParkedUntil.Local().Format("15:04"))
+	}
 	switch x.Tool {
 	case protocol.ToolCodex:
 		if isManagedSession(x) {

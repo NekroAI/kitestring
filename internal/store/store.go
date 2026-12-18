@@ -71,6 +71,8 @@ func Open(path string) (*Store, error) {
 		// 换班指令防打断确认与超时兜底反查（R-438）
 		`CREATE INDEX IF NOT EXISTS relay_auths_confirm ON relay_auths(confirm_decision_id) WHERE confirm_decision_id != ''`,
 		`CREATE INDEX IF NOT EXISTS relay_auths_timeout ON relay_auths(timeout_decision_id) WHERE timeout_decision_id != ''`,
+		// 统一会话工作区网页消息客户端请求幂等去重（R-905）
+		`CREATE UNIQUE INDEX IF NOT EXISTS decisions_client_req ON decisions(session_key, client_req_id) WHERE client_req_id != ''`,
 	} {
 		if _, err := db.Exec(ix); err != nil {
 			db.Close()
@@ -410,6 +412,13 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "lost_state", "TEXT NOT NULL DEFAULT ''"},
 	{"sessions", "lost_detail", "TEXT NOT NULL DEFAULT ''"},
 	{"sessions", "lost_wait_kind", "TEXT NOT NULL DEFAULT ''"},
+	// R-905：统一会话工作区——网页消息请求幂等键、乐观锁版本、引用预览、原子领取与撤回时间戳、送达阶段
+	{"decisions", "client_req_id", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "version", "INTEGER NOT NULL DEFAULT 1"},
+	{"decisions", "quote_json", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "claimed_at", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "withdrawn_at", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "delivery_stage", "TEXT NOT NULL DEFAULT ''"},
 	// R-689：讨论连续 AI 发言上限（0 表示不限，默认 10）
 	{"discussions", "ai_pause_after", "INTEGER NOT NULL DEFAULT 10"},
 }

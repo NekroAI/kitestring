@@ -1,6 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LEGACY_KEY, readCollapsed, sidebarKey, tierOf, writeCollapsed } from './sidebar.ts'
+import {
+  LEGACY_KEY,
+  readCollapsed,
+  readSidebarCollapsed,
+  sidebarKey,
+  tierOf,
+  workspaceSidebarKey,
+  writeCollapsed,
+  writeSidebarCollapsed,
+} from './sidebar.ts'
 
 function mem(init: Record<string, string> = {}) {
   const m = new Map(Object.entries(init))
@@ -56,4 +65,23 @@ test('存储抛错时按默认、写入不报错', () => {
   assert.equal(readCollapsed('tablet', bad), true)
   assert.doesNotThrow(() => writeCollapsed('tablet', false, bad))
   assert.equal(readCollapsed('tablet', mem({ [sidebarKey('tablet')]: 'garbage' })), true)
+})
+
+test('会话工作区独立偏好：默认 68px 收窄，不继承旧键也不覆盖其他页面设置', () => {
+  const s = mem({ [LEGACY_KEY]: 'false', [sidebarKey('wide')]: 'false' })
+  // 即使默认页面设为宽栏展开，会话工作区初次仍默认收窄
+  assert.equal(readSidebarCollapsed('wide', 'workspace', s), true)
+  assert.equal(readSidebarCollapsed('tablet', 'workspace', s), true)
+  assert.equal(readSidebarCollapsed('wide', 'default', s), false)
+
+  // 手动在会话工作区切回 248px，只写工作区独立键
+  writeSidebarCollapsed('wide', 'workspace', false, s)
+  assert.equal(s.m.get(workspaceSidebarKey('wide')), 'false')
+  assert.equal(readSidebarCollapsed('wide', 'workspace', s), false)
+  assert.equal(readSidebarCollapsed('wide', 'default', s), false)
+
+  // 修改默认页面偏好为收窄，不影响会话工作区已保存的展开偏好
+  writeSidebarCollapsed('wide', 'default', true, s)
+  assert.equal(readSidebarCollapsed('wide', 'default', s), true)
+  assert.equal(readSidebarCollapsed('wide', 'workspace', s), false)
 })

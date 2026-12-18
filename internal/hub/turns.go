@@ -104,11 +104,16 @@ const (
 )
 
 // WebDelivery 是网页上发的一句话的送达状态。
-// woke 已唤醒，它在处理；queued 排到下一轮（它在跑 / 没挂 ks wait）；offline 已下线或已结束；delivered 已送进某一轮；closed 已关闭不再送。
+// woke 已送达且正在处理；queued 已保存待送或已提交唤醒等待确认；offline 已下线或已结束；delivered 已送进某一轮；closed 已关闭或已撤回。
 type WebDelivery struct {
-	Status  string `json:"status" enum:"woke,queued,offline,delivered,closed"`
-	Reason  string `json:"reason"`
-	Command string `json:"command,omitempty" doc:"已下线、要先接任时新会话接任的命令（ks takeover <身份>）"`
+	Status          string `json:"status" enum:"woke,queued,offline,delivered,closed"`
+	Stage           string `json:"stage,omitempty" enum:",saved,dispatched,claimed,processing,replied,failed,timeout,cancelled,expired"`
+	Reason          string `json:"reason"`
+	Command         string `json:"command,omitempty" doc:"已下线、要先接任时新会话接任的命令（ks takeover <身份>）"`
+	Version         int    `json:"version,omitempty"`
+	Mutable         bool   `json:"mutable,omitempty" doc:"是否仍由纸鸢控制、允许安全修改或撤回（R-905）"`
+	ReadonlyReason  string `json:"readonly_reason,omitempty" doc:"不可修改或撤回时的原因（R-905）"`
+	ClientRequestID string `json:"client_request_id,omitempty"`
 }
 
 // SessionObject 是对象索引里的一项：这个会话的纸鸢记录里出现过的需求 / 决策；或子任务、消息、简报的计数。
@@ -157,31 +162,54 @@ func actRefs(a store.Act) []string {
 	return out
 }
 
-// webDelivery 推出网页上发的一句话现在的送达状态（只从记录推，同团队消息的 deliveryOf）。
+// webDelivery 推出网页上发的一句话现在的送达状态（只从服务端明确记录推导，绝不凭可唤醒推导已送达，D-28368 / R-905）。
 func webDelivery(a store.Act, x store.Session, turnOpen bool) *WebDelivery {
+	ver := a.Version
+	if ver <= 0 {
+		ver = 1
+	}
+	base := func(status, stage, reason, cmd string) *WebDelivery {
+		return &WebDelivery{
+			Status:          status,
+			Stage:           stage,
+			Reason:          reason,
+			Command:         cmd,
+			Version:         ver,
+			ClientRequestID: a.ClientReqID,
+		}
+	}
 	switch {
 	case a.Status == store.DecClosed:
-		return &WebDelivery{Status: "closed", Reason: "已关闭，不再送达"}
+		if a.WithdrawnAt != nil || a.DeliveryStage == "cancelled" {
+			return base("closed", "cancelled", "已撤回，不再送达", "")
+		}
+		return base("closed", "cancelled", "已关闭，不再送达", "")
 	case a.Status == store.DecDelivered && turnOpen:
-		return &WebDelivery{Status: "woke", Reason: "已送达，处理中"}
+		return base("woke", "processing", "已送达，处理中", "")
 	case a.Status == store.DecDelivered:
-		return &WebDelivery{Status: "delivered", Reason: "已送达"}
+		return base("delivered", "replied", "已送达", "")
 	case x.OfflineAt != nil && x.StoppedAt != nil && !roles.Unique(x.Role):
-		return &WebDelivery{Status: "offline", Reason: "会话已停下，消息已排队，待下次激活或接班时送达"}
+		return base("offline", "saved", "会话已停下，消息已保存，待下次激活或接班时送达", "")
 	case x.OfflineAt != nil && roles.Unique(x.Role):
-		return &WebDelivery{Status: "offline", Reason: "会话已下线，消息已排队，新会话接任时转交", Command: takeoverCmd(x.Role)}
+		return base("offline", "saved", "会话已下线，消息已保存，新会话接任时转交", takeoverCmd(x.Role))
 	case x.OfflineAt != nil:
-		return &WebDelivery{Status: "offline", Reason: "会话已下线，消息已排队，待下次激活或接班时送达"}
+		return base("offline", "saved", "会话已下线，消息已保存，待下次激活或接班时送达", "")
 	case x.RetiredAt != nil:
-		return &WebDelivery{Status: "offline", Reason: "身份已由新会话接任，这个会话不会再收到"}
+		return base("offline", "cancelled", "身份已由新会话接任，这个会话不会再收到", "")
 	case sessionOffline(x):
-		return &WebDelivery{Status: "offline", Reason: offlineWhy(x) + "，会话恢复后才会收到"}
+		return base("offline", "saved", offlineWhy(x)+"，会话恢复后才会收到", "")
 	}
-	now, why := wakeAbility(x)
-	if now {
-		return &WebDelivery{Status: "woke", Reason: "已送达（" + why + "）"}
+	if a.DeliveryStage == "dispatched" {
+		return base("queued", "dispatched", "已送入会话，等待确认处理", "")
 	}
-	return &WebDelivery{Status: "queued", Reason: why}
+	if a.ClaimedAt != nil {
+		return base("queued", "claimed", "已领取，等待确认处理", "")
+	}
+	canNow, why := wakeAbility(x)
+	if canNow {
+		return base("queued", "saved", "已保存待送（"+why+"）", "")
+	}
+	return base("queued", "saved", why, "")
 }
 
 func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, limit int) (*turnsOut, error) {

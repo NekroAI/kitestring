@@ -1174,3 +1174,152 @@ nav.fixed {
 @media (prefers-reduced-motion: reduce) {
   .ks-live-dot, .ks-live-dot.ks-live-slow { animation: none; opacity: 0.8; }
 }
+
+/* 统一会话工作区阅读面排版（R-905 §9.1）：中文 15.5px / 行高 1.74 / 段间 12px，代码与表格各自横滚 */
+.ws-prose.md {
+  font-size: 15.5px;
+  line-height: 1.74;
+  color: var(--fg);
+}
+.ws-prose.md p,
+.ws-prose.md ul,
+.ws-prose.md ol,
+.ws-prose.md blockquote,
+.ws-prose.md .md-table {
+  margin: 12px 0;
+}
+.ws-prose.md > :first-child { margin-top: 0; }
+.ws-prose.md > :last-child { margin-bottom: 0; }
+.ws-prose.md h1,
+.ws-prose.md h2,
+.ws-prose.md h3 {
+  margin: 20px 0 8px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.ws-prose.md h1 { font-size: 1.2em; }
+.ws-prose.md h2 { font-size: 1.12em; }
+.ws-prose.md h3 { font-size: 1.04em; }
+.ws-prose.md li { margin: 4px 0; }
+.ws-prose.md blockquote {
+  border-left: 3px solid var(--line-strong);
+  padding: 2px 0 2px 12px;
+  color: var(--fg-2);
+}
+.ws-prose.md .md-table {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.ws-prose.md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.ws-prose.md th,
+.ws-prose.md td {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  padding: 7px 11px;
+}
+.ws-prose.md tr:last-child td { border-bottom: 0; }
+.ws-prose.md th:last-child,
+.ws-prose.md td:last-child { border-right: 0; }
+.ws-prose.md pre code { font-size: 13px; line-height: 1.58; }
+
+/* 表格与代码块横滚边界渐隐提示（R-905 PM 复核） */
+.ws-hscroll-fade-left,
+.ws-hscroll-fade-right {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 28px;
+}
+.ws-hscroll-fade-left {
+  left: 1px;
+  border-top-left-radius: 7px;
+  border-bottom-left-radius: 7px;
+  background: linear-gradient(to right, var(--surface), transparent);
+}
+.ws-hscroll-fade-right {
+  right: 1px;
+  border-top-right-radius: 7px;
+  border-bottom-right-radius: 7px;
+  background: linear-gradient(to left, var(--surface), transparent);
+}
+.ws-hscroll-fade-sunken.ws-hscroll-fade-left {
+  background: linear-gradient(to right, var(--sunken), transparent);
+}
+.ws-hscroll-fade-sunken.ws-hscroll-fade-right {
+  background: linear-gradient(to left, var(--sunken), transparent);
+}
+
+/* 第二轮交互精修动效与减少动态约束（R-905 §10）：短过渡解释状态变化，无常驻无意义旋转，减少动态偏好关闭非必要动画 */
+@keyframes ws-state-fade {
+  from { opacity: 0.4; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes ws-send-rotate {
+  to { transform: rotate(360deg); }
+}
+.ws-state-enter {
+  animation: ws-state-fade 140ms ease-out;
+}
+.ws-send-spin {
+  animation: ws-send-rotate 900ms linear infinite;
+}
+
+/* 会话工作区几何基准令牌（R-905 §11）：局部作用域，不影响其他页面 */
+.ws-scope {
+  --ws-space-1: 4px;
+  --ws-space-2: 8px;
+  --ws-space-3: 12px;
+  --ws-space-4: 16px;
+  --ws-space-6: 24px;
+  --ws-space-8: 32px;
+  --ws-r-row: 0px;
+  --ws-r-tag: 4px;
+  --ws-r-inline: 6px;
+  --ws-r-ctrl: 8px;
+  --ws-r-bubble: 12px;
+  --ws-r-composer: 14px;
+  --ws-r-menu: 12px;
+  --ws-r-panel: 16px;
+  --ws-h-row: 64px;
+  --ws-h-tag: 20px;
+  --ws-size-inline: 24px;
+  --ws-size-ctrl: 32px;
+  --ws-h-ctrl: 36px;
+  --ws-h-composer: 48px;
+  --ws-tap: 44px;
+  /* 过程摘要与时间线次级文字：比正文弱化两级但保留 >= 5.5:1 对比度 */
+  --ws-fg-quiet: #5c5548;
+}
+.dark .ws-scope {
+  --ws-fg-quiet: #b5b4ad;
+}
+.ws-scope .ref-chip {
+  border-radius: var(--ws-r-tag);
+}
+.ws-scope [data-ws-tag] {
+  border-radius: var(--ws-r-tag);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-state-enter,
+  .ws-send-spin {
+    animation: none !important;
+  }
+  [data-ws-conversation],
+  [data-ws-conversation] *,
+  [data-ws-list],
+  [data-ws-list] *,
+  [data-session-detail],
+  [data-session-detail] * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

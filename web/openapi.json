@@ -643,6 +643,35 @@
         ],
         "type": "object"
       },
+      "Agent-claim-decisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "session_key": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key"
+        ],
+        "type": "object"
+      },
+      "Agent-claim-decisionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "claimed": {
+            "type": "boolean"
+          },
+          "message": {
+            "$ref": "#/components/schemas/Decision"
+          }
+        },
+        "required": [
+          "claimed",
+          "message"
+        ],
+        "type": "object"
+      },
       "Agent-create-planRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6994,6 +7023,13 @@
               "null"
             ]
           },
+          "claimed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "client_request_id": {
+            "type": "string"
+          },
           "close_reason": {
             "type": "string"
           },
@@ -7025,6 +7061,9 @@
             "type": "string"
           },
           "delivered_turn": {
+            "type": "string"
+          },
+          "delivery_stage": {
             "type": "string"
           },
           "device_name": {
@@ -7198,6 +7237,9 @@
           "question": {
             "type": "string"
           },
+          "quote": {
+            "$ref": "#/components/schemas/QuoteRef"
+          },
           "rec_option": {
             "description": "推荐的是第几个选项（从 0 开始，-1 = 没有）：提问时明确给出，或推荐文字与某个选项完全相同（R-239）",
             "format": "int64",
@@ -7297,9 +7339,17 @@
             ],
             "type": "string"
           },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          },
           "voided": {
             "description": "改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动",
             "type": "boolean"
+          },
+          "withdrawn_at": {
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [
@@ -7505,6 +7555,13 @@
               "null"
             ]
           },
+          "claimed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "client_request_id": {
+            "type": "string"
+          },
           "close_reason": {
             "type": "string"
           },
@@ -7536,6 +7593,9 @@
             "type": "string"
           },
           "delivered_turn": {
+            "type": "string"
+          },
+          "delivery_stage": {
             "type": "string"
           },
           "device_name": {
@@ -7709,6 +7769,9 @@
           "question": {
             "type": "string"
           },
+          "quote": {
+            "$ref": "#/components/schemas/QuoteRef"
+          },
           "rec_option": {
             "description": "推荐的是第几个选项（从 0 开始，-1 = 没有）：提问时明确给出，或推荐文字与某个选项完全相同（R-239）",
             "format": "int64",
@@ -7808,9 +7871,17 @@
             ],
             "type": "string"
           },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          },
           "voided": {
             "description": "改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动",
             "type": "boolean"
+          },
+          "withdrawn_at": {
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [
@@ -9346,6 +9417,35 @@
         "required": [
           "at",
           "session"
+        ],
+        "type": "object"
+      },
+      "Edit-queued-messageRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "client_request_id": {
+            "type": "string"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expected_version"
         ],
         "type": "object"
       },
@@ -14420,6 +14520,18 @@
         ],
         "type": "object"
       },
+      "Pin-sessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "pinned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pinned"
+        ],
+        "type": "object"
+      },
       "PlaceInBody": {
         "additionalProperties": false,
         "properties": {
@@ -14931,6 +15043,30 @@
           "status",
           "since",
           "days"
+        ],
+        "type": "object"
+      },
+      "PrefOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "pinned": {
+            "type": "boolean"
+          },
+          "pinned_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "read_cursor_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "pinned"
         ],
         "type": "object"
       },
@@ -15709,6 +15845,68 @@
         ],
         "type": "object"
       },
+      "QueuedMsgOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/WebDelivery"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileRef"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "text",
+          "version",
+          "delivery"
+        ],
+        "type": "object"
+      },
+      "QuoteRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "",
+              "user",
+              "assistant"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "preview"
+        ],
+        "type": "object"
+      },
       "Read-discussionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -15721,6 +15919,16 @@
         "required": [
           "seq"
         ],
+        "type": "object"
+      },
+      "Read-sessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor_at": {
+            "description": "已读到的最新时刻（RFC3339Nano），不传默认当前时间",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "RecapInBody": {
@@ -16218,6 +16426,9 @@
       "Reply-sessionRequest": {
         "additionalProperties": false,
         "properties": {
+          "client_request_id": {
+            "type": "string"
+          },
           "comment": {
             "type": "string"
           },
@@ -16229,6 +16440,9 @@
               "array",
               "null"
             ]
+          },
+          "quote": {
+            "$ref": "#/components/schemas/QuoteRef"
           }
         },
         "type": "object"
@@ -16252,6 +16466,34 @@
           "id",
           "code",
           "delivery"
+        ],
+        "type": "object"
+      },
+      "ReplyStatusOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/WebDelivery"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "found"
         ],
         "type": "object"
       },
@@ -19097,6 +19339,9 @@
           "cwd": {
             "type": "string"
           },
+          "delivery_cap": {
+            "$ref": "#/components/schemas/SessionDeliveryCap"
+          },
           "device_id": {
             "type": "string"
           },
@@ -19144,6 +19389,22 @@
           },
           "last_active_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "last_interaction_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_preview": {
+            "type": "string"
+          },
+          "last_preview_kind": {
+            "enum": [
+              "",
+              "reply",
+              "user",
+              "ask"
+            ],
             "type": "string"
           },
           "last_prompt": {
@@ -19214,6 +19475,10 @@
             "type": "string"
           },
           "project_name": {
+            "type": "string"
+          },
+          "read_cursor_at": {
+            "format": "date-time",
             "type": "string"
           },
           "recent_tools": {
@@ -19363,12 +19628,23 @@
             "format": "int64",
             "type": "integer"
           },
+          "unread_count": {
+            "format": "int64",
+            "type": "integer"
+          },
           "wait_kind": {
             "enum": [
               "",
               "approval",
               "question"
             ],
+            "type": "string"
+          },
+          "workspace_pinned": {
+            "type": "boolean"
+          },
+          "workspace_pinned_at": {
+            "format": "date-time",
             "type": "string"
           },
           "worktree": {
@@ -19419,6 +19695,58 @@
           "requirements",
           "pending_decisions",
           "remote_kill_terminal"
+        ],
+        "type": "object"
+      },
+      "SessionDeliveryCap": {
+        "additionalProperties": false,
+        "properties": {
+          "can_cancel_turn": {
+            "type": "boolean"
+          },
+          "can_send": {
+            "type": "boolean"
+          },
+          "can_wake_now": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "acp_immediate",
+              "rex_queue",
+              "standby_wake",
+              "busy_queue",
+              "compact_paused",
+              "next_turn_only",
+              "offline_queue",
+              "readonly"
+            ],
+            "type": "string"
+          },
+          "queue_mutable": {
+            "type": "boolean"
+          },
+          "queue_readonly_reason": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "target_hint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "can_send",
+          "can_wake_now",
+          "can_cancel_turn",
+          "queue_mutable",
+          "label",
+          "reason"
         ],
         "type": "object"
       },
@@ -22767,6 +23095,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "client_request_id": {
+            "type": "string"
+          },
           "dec": {
             "type": "string"
           },
@@ -22786,6 +23117,15 @@
           "ended_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileRef"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "from": {
             "type": "string"
@@ -22815,6 +23155,9 @@
           "peer_role": {
             "type": "string"
           },
+          "quote": {
+            "$ref": "#/components/schemas/QuoteRef"
+          },
           "refs": {
             "description": "相关的需求 / 决策编号",
             "items": {
@@ -22840,11 +23183,19 @@
           "to": {
             "type": "string"
           },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          },
           "via": {
             "type": "string"
           },
           "web": {
             "type": "boolean"
+          },
+          "withdrawn_at": {
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [
@@ -24856,11 +25207,37 @@
       "WebDelivery": {
         "additionalProperties": false,
         "properties": {
+          "client_request_id": {
+            "type": "string"
+          },
           "command": {
             "description": "已下线、要先接任时新会话接任的命令（ks takeover \u003c身份\u003e）",
             "type": "string"
           },
+          "mutable": {
+            "description": "是否仍由纸鸢控制、允许安全修改或撤回（R-905）",
+            "type": "boolean"
+          },
+          "readonly_reason": {
+            "description": "不可修改或撤回时的原因（R-905）",
+            "type": "string"
+          },
           "reason": {
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "",
+              "saved",
+              "dispatched",
+              "claimed",
+              "processing",
+              "replied",
+              "failed",
+              "timeout",
+              "cancelled",
+              "expired"
+            ],
             "type": "string"
           },
           "status": {
@@ -24872,11 +25249,32 @@
               "closed"
             ],
             "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "status",
           "reason"
+        ],
+        "type": "object"
+      },
+      "Withdraw-queued-messageRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "client_request_id": {
+            "type": "string"
+          },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version"
         ],
         "type": "object"
       },
@@ -26351,6 +26749,57 @@
             "description": "Error"
           }
         },
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/decisions/{id}/claim": {
+      "post": {
+        "operationId": "agent-claim-decision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-claim-decisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent-claim-decisionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "设备在投递网页消息前原子领取（与网页编辑/撤回竞争，R-905）",
         "tags": [
           "agent"
         ]
@@ -37530,6 +37979,226 @@
         ]
       }
     },
+    "/api/sessions/{key}/messages/{id}": {
+      "patch": {
+        "operationId": "edit-queued-message",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Edit-queued-messageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedMsgOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "原子修改仍由纸鸢控制的待送网页消息，保持原排序（R-905）",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/messages/{id}/withdraw": {
+      "post": {
+        "operationId": "withdraw-queued-message",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Withdraw-queued-messageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedMsgOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "原子撤回仍由纸鸢控制的待送网页消息（R-905）",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/pin": {
+      "post": {
+        "operationId": "pin-session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pin-sessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrefOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "置顶或取消置顶会话（按登录主体与实例隔离，R-905）",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/read": {
+      "post": {
+        "operationId": "read-session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Read-sessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrefOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "单调推进会话已读游标（跨端永不倒退，R-905）",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
     "/api/sessions/{key}/replies": {
       "get": {
         "operationId": "session-replies",
@@ -37616,7 +38285,57 @@
             "description": "Error"
           }
         },
-        "summary": "给会话发一句话（送达方式同留言，挂着 ks wait 时立刻唤醒），返回送达状态",
+        "summary": "给会话发一句话（支持幂等请求标识与引用预览，按服务端能力校验，返回真实送达状态）",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/reply-status": {
+      "get": {
+        "operationId": "reply-session-status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "client_request_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplyStatusOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "按客户端请求标识查询原消息状态（网络超时后先查不重发，R-905）",
         "tags": [
           "sessions"
         ]

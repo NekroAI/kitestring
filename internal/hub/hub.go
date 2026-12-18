@@ -912,6 +912,7 @@ func (h *Hub) sessionChanged(key string) {
 					h.discuss.clearSessionKey(x.Key)
 				}
 				h.enrichSessionKillInfo(ctx, &x)
+				h.enrichSessionWorkspace(ctx, &x)
 				h.broker.publishSession(x)
 			} else {
 				h.broker.publish("sessions")
@@ -957,7 +958,11 @@ func (h *Hub) pushDecisions(ctx context.Context, deviceID string) {
 		if d.Status == store.DecAnswered && isCoalescableTell(d) && heldTell[d.SessionKey] {
 			continue
 		}
-		pd := protocol.Decision{ID: d.ID, Code: d.Code, SessionKey: d.SessionKey, Question: d.Question, Answer: proxyText(d), Delivered: d.Status == store.DecDelivered,
+		ansText := proxyText(d)
+		if d.Kind == store.KindNote && d.Quote != nil {
+			ansText = formatQuotedPrompt(ansText, d.Quote)
+		}
+		pd := protocol.Decision{ID: d.ID, Code: d.Code, SessionKey: d.SessionKey, Question: d.Question, Answer: ansText, Delivered: d.Status == store.DecDelivered,
 			Kind: d.Kind, ReqCode: d.RequirementCode, ReqTitle: d.RequirementTitle, Quiet: store.QuietKind(d.Kind) && d.FYI,
 			Replyable: d.Kind == store.KindTell && d.AssignedBy != ""}
 		if d.Kind == store.KindFeedback {

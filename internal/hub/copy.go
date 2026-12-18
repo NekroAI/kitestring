@@ -418,6 +418,7 @@ func copyTexts() map[string]string {
 	reqStallCopyTexts(out)
 	codexWakeCopyTexts(out)
 	compactCopyTexts(out)
+	workspaceCopyTexts(out)
 	return out
 }
 
@@ -746,7 +747,7 @@ const (
 	codexWakeUnauthorizedReason      = "设备未允许 Codex 自动开启，不自动唤醒，等待下次对话时送达"
 	codexWakeProjectBlockedReason    = "项目已禁止自动开启会话，不自动唤醒，等待下次对话时送达"
 	codexWakeApprovalReason          = "等待授权，完成确认后送达"
-	codexWakeOfflineDeviceReason     = "设备当前离线，上线后再送达"
+	codexWakeOfflineDeviceReason     = "设备离线，无法确认会话状态，消息仅暂存"
 	codexWakeBadUUIDReason           = "会话标识不可用于队列唤醒，等待下次对话时送达"
 	codexWebUnmatchedDeliveredReason = "已送达，未匹配到新一轮"
 )

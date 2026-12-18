@@ -311,6 +311,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/decisions/{id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设备在投递网页消息前原子领取（与网页编辑/撤回竞争，R-905） */
+        post: operations["agent-claim-decision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/decisions/{ref}": {
         parameters: {
             query?: never;
@@ -3724,6 +3741,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{key}/messages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 原子修改仍由纸鸢控制的待送网页消息，保持原排序（R-905） */
+        patch: operations["edit-queued-message"];
+        trace?: never;
+    };
+    "/api/sessions/{key}/messages/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 原子撤回仍由纸鸢控制的待送网页消息（R-905） */
+        post: operations["withdraw-queued-message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{key}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 置顶或取消置顶会话（按登录主体与实例隔离，R-905） */
+        post: operations["pin-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{key}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 单调推进会话已读游标（跨端永不倒退，R-905） */
+        post: operations["read-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{key}/replies": {
         parameters: {
             query?: never;
@@ -3750,8 +3835,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 给会话发一句话（送达方式同留言，挂着 ks wait 时立刻唤醒），返回送达状态 */
+        /** 给会话发一句话（支持幂等请求标识与引用预览，按服务端能力校验，返回真实送达状态） */
         post: operations["reply-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{key}/reply-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按客户端请求标识查询原消息状态（网络超时后先查不重发，R-905） */
+        get: operations["reply-session-status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4753,6 +4855,13 @@ export interface components {
             todo?: string[] | null;
             /** @description 一句结论（建议 40 字以内，上限 400 字） */
             verdict?: string;
+        };
+        "Agent-claim-decisionRequest": {
+            session_key: string;
+        };
+        "Agent-claim-decisionResponse": {
+            claimed: boolean;
+            message: components["schemas"]["Decision"];
         };
         "Agent-create-planRequest": {
             goal?: string;
@@ -7090,6 +7199,9 @@ export interface components {
             /** @description 写这条记录的会话当时的标题快照（R-195）：修改 / 放行 / 指派是 assigned_by，决策是提问的会话 */
             by_title?: string;
             choices?: number[] | null;
+            /** Format: date-time */
+            claimed_at?: string;
+            client_request_id?: string;
             close_reason?: string;
             /** @description 撤回人（R-671）：会话撤回时记当时的身份和标题，如「主调度「kitestring-claude」」；用户在网页上关闭时为空 */
             closed_by?: string;
@@ -7101,6 +7213,7 @@ export interface components {
             /** Format: date-time */
             delivered_at?: string;
             delivered_turn?: string;
+            delivery_stage?: string;
             device_name?: string;
             /** Format: date-time */
             expires_at?: string;
@@ -7142,6 +7255,7 @@ export interface components {
             proxy_reason?: string;
             proxy_risk?: string;
             question: string;
+            quote?: components["schemas"]["QuoteRef"];
             /**
              * Format: int64
              * @description 推荐的是第几个选项（从 0 开始，-1 = 没有）：提问时明确给出，或推荐文字与某个选项完全相同（R-239）
@@ -7177,8 +7291,12 @@ export interface components {
              * @enum {string}
              */
             verdict: "" | "approved" | "rejected";
+            /** Format: int64 */
+            version?: number;
             /** @description 改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动 */
             voided?: boolean;
+            /** Format: date-time */
+            withdrawn_at?: string;
         };
         DecisionChain: {
             code: string;
@@ -7230,6 +7348,9 @@ export interface components {
             /** @description 写这条记录的会话当时的标题快照（R-195）：修改 / 放行 / 指派是 assigned_by，决策是提问的会话 */
             by_title?: string;
             choices?: number[] | null;
+            /** Format: date-time */
+            claimed_at?: string;
+            client_request_id?: string;
             close_reason?: string;
             /** @description 撤回人（R-671）：会话撤回时记当时的身份和标题，如「主调度「kitestring-claude」」；用户在网页上关闭时为空 */
             closed_by?: string;
@@ -7241,6 +7362,7 @@ export interface components {
             /** Format: date-time */
             delivered_at?: string;
             delivered_turn?: string;
+            delivery_stage?: string;
             device_name?: string;
             /** Format: date-time */
             expires_at?: string;
@@ -7282,6 +7404,7 @@ export interface components {
             proxy_reason?: string;
             proxy_risk?: string;
             question: string;
+            quote?: components["schemas"]["QuoteRef"];
             /**
              * Format: int64
              * @description 推荐的是第几个选项（从 0 开始，-1 = 没有）：提问时明确给出，或推荐文字与某个选项完全相同（R-239）
@@ -7317,8 +7440,12 @@ export interface components {
              * @enum {string}
              */
             verdict: "" | "approved" | "rejected";
+            /** Format: int64 */
+            version?: number;
             /** @description 改状态申请（R-188）：批准前需求状态已被改动，申请自动作废；改项目工作方式申请（R-493）：批准前项目工作方式已被改动 */
             voided?: boolean;
+            /** Format: date-time */
+            withdrawn_at?: string;
         };
         DecisionsOutBody: {
             decisions: components["schemas"]["Decision"][] | null;
@@ -7911,6 +8038,13 @@ export interface components {
             session_title?: string;
             /** @description 会话写的为什么记（一句话）；没写时为空 */
             why?: string;
+        };
+        "Edit-queued-messageRequest": {
+            client_request_id?: string;
+            comment?: string;
+            /** Format: int64 */
+            expected_version: number;
+            files?: string[] | null;
         };
         EditInBody: {
             /** @description 新验收标准；进行中之后改要带 approval；不传表示不改 */
@@ -9688,6 +9822,9 @@ export interface components {
         "Pin-projectRequest": {
             pinned: boolean;
         };
+        "Pin-sessionRequest": {
+            pinned: boolean;
+        };
         PlaceInBody: {
             /** @description 附言（可选） */
             addend?: string;
@@ -9853,6 +9990,14 @@ export interface components {
              */
             since: string;
             status: string;
+        };
+        PrefOutBody: {
+            pinned: boolean;
+            /** Format: date-time */
+            pinned_at?: string;
+            /** Format: date-time */
+            read_cursor_at?: string;
+            session_key: string;
         };
         PriceQuartet: {
             /** Format: double */
@@ -10123,9 +10268,28 @@ export interface components {
             last_ok_at?: string;
             name: string;
         };
+        QueuedMsgOutBody: {
+            code: string;
+            delivery: components["schemas"]["WebDelivery"];
+            files?: components["schemas"]["FileRef"][] | null;
+            id: string;
+            text: string;
+            /** Format: int64 */
+            version: number;
+        };
+        QuoteRef: {
+            id: string;
+            preview: string;
+            /** @enum {string} */
+            role?: "" | "user" | "assistant";
+        };
         "Read-discussionRequest": {
             /** Format: int64 */
             seq: number;
+        };
+        "Read-sessionRequest": {
+            /** @description 已读到的最新时刻（RFC3339Nano），不传默认当前时间 */
+            cursor_at?: string;
         };
         RecapInBody: {
             /** Format: date-time */
@@ -10284,8 +10448,10 @@ export interface components {
             replies: components["schemas"]["TurnItem"][] | null;
         };
         "Reply-sessionRequest": {
+            client_request_id?: string;
             comment?: string;
             files?: string[] | null;
+            quote?: components["schemas"]["QuoteRef"];
         };
         ReplyOutBody: {
             /** @description 记录编号（D-x） */
@@ -10293,6 +10459,15 @@ export interface components {
             delivery: components["schemas"]["WebDelivery"];
             /** @description 这句话的记录 ID */
             id: string;
+        };
+        ReplyStatusOutBody: {
+            code?: string;
+            delivery?: components["schemas"]["WebDelivery"];
+            found: boolean;
+            id?: string;
+            text?: string;
+            /** Format: int64 */
+            version?: number;
         };
         ReqCommits: {
             code: string;
@@ -11304,6 +11479,7 @@ export interface components {
             /** Format: int64 */
             context_tokens: number;
             cwd: string;
+            delivery_cap?: components["schemas"]["SessionDeliveryCap"];
             device_id: string;
             device_name: string;
             digest_done: string;
@@ -11325,6 +11501,11 @@ export interface components {
             kill_close_terminal?: boolean;
             /** Format: date-time */
             last_active_at: string;
+            /** Format: date-time */
+            last_interaction_at?: string;
+            last_preview?: string;
+            /** @enum {string} */
+            last_preview_kind?: "" | "reply" | "user" | "ask";
             last_prompt: string;
             last_tool: string;
             /** Format: date-time */
@@ -11353,6 +11534,8 @@ export interface components {
             profile_dir?: string;
             project_id?: string;
             project_name?: string;
+            /** Format: date-time */
+            read_cursor_at?: string;
             recent_tools: components["schemas"]["ToolAct"][] | null;
             relay_exempt_by?: string;
             relay_exempt_reason?: string;
@@ -11404,9 +11587,26 @@ export interface components {
             turn_tools: number;
             /** Format: int64 */
             turns: number;
+            /** Format: int64 */
+            unread_count?: number;
             /** @enum {string} */
             wait_kind: "" | "approval" | "question";
+            workspace_pinned?: boolean;
+            /** Format: date-time */
+            workspace_pinned_at?: string;
             worktree: boolean;
+        };
+        SessionDeliveryCap: {
+            can_cancel_turn: boolean;
+            can_send: boolean;
+            can_wake_now: boolean;
+            label: string;
+            /** @enum {string} */
+            mode: "acp_immediate" | "rex_queue" | "standby_wake" | "busy_queue" | "compact_paused" | "next_turn_only" | "offline_queue" | "readonly";
+            queue_mutable: boolean;
+            queue_readonly_reason?: string;
+            reason: string;
+            target_hint?: string;
         };
         SessionDetailOutBody: {
             events: components["schemas"]["Event"][] | null;
@@ -12590,6 +12790,7 @@ export interface components {
             agent?: string;
             /** Format: date-time */
             at: string;
+            client_request_id?: string;
             dec?: string;
             dec_status?: string;
             dec_title?: string;
@@ -12598,6 +12799,7 @@ export interface components {
             delivery?: components["schemas"]["WebDelivery"];
             /** Format: date-time */
             ended_at?: string;
+            files?: components["schemas"]["FileRef"][] | null;
             from?: string;
             fyi?: boolean;
             id: string;
@@ -12608,6 +12810,7 @@ export interface components {
             note?: string;
             peer?: string;
             peer_role?: string;
+            quote?: components["schemas"]["QuoteRef"];
             /** @description 相关的需求 / 决策编号 */
             refs: string[] | null;
             req?: string;
@@ -12615,8 +12818,12 @@ export interface components {
             req_title?: string;
             text?: string;
             to?: string;
+            /** Format: int64 */
+            version?: number;
             via?: string;
             web?: boolean;
+            /** Format: date-time */
+            withdrawn_at?: string;
         };
         TurnNote: {
             /** Format: date-time */
@@ -13249,11 +13456,25 @@ export interface components {
             webhook: string;
         };
         WebDelivery: {
+            client_request_id?: string;
             /** @description 已下线、要先接任时新会话接任的命令（ks takeover <身份>） */
             command?: string;
+            /** @description 是否仍由纸鸢控制、允许安全修改或撤回（R-905） */
+            mutable?: boolean;
+            /** @description 不可修改或撤回时的原因（R-905） */
+            readonly_reason?: string;
             reason: string;
             /** @enum {string} */
+            stage?: "" | "saved" | "dispatched" | "claimed" | "processing" | "replied" | "failed" | "timeout" | "cancelled" | "expired";
+            /** @enum {string} */
             status: "woke" | "queued" | "offline" | "delivered" | "closed";
+            /** Format: int64 */
+            version?: number;
+        };
+        "Withdraw-queued-messageRequest": {
+            client_request_id?: string;
+            /** Format: int64 */
+            expected_version: number;
         };
         "Withdraw-releaseRequest": {
             /** @description 撤回原因，可不写 */
@@ -14049,6 +14270,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DecisionRaisedOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "agent-claim-decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-claim-decisionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent-claim-decisionResponse"];
                 };
             };
             /** @description Error */
@@ -21711,6 +21967,148 @@ export interface operations {
             };
         };
     };
+    "edit-queued-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Edit-queued-messageRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedMsgOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "withdraw-queued-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Withdraw-queued-messageRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueuedMsgOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "pin-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Pin-sessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrefOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "read-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Read-sessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrefOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "session-replies": {
         parameters: {
             query?: never;
@@ -21764,6 +22162,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReplyOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reply-session-status": {
+        parameters: {
+            query: {
+                client_request_id: string;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplyStatusOutBody"];
                 };
             };
             /** @description Error */

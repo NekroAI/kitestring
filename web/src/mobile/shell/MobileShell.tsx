@@ -167,8 +167,10 @@ function MobileShellFrame({
   const routeSwapRef = useRef<HTMLDivElement>(null)
   const prevRouteRef = useRef(loc.pathname)
 
-  // 讨论页是独立全屏对话页：隐藏一级顶栏与底栏，正文区域由讨论页自己占满外壳
-  const isDiscussRoute = sc.section === 'discuss'
+  // 讨论页与手机会话对话层均为全屏对话页：隐藏一级顶栏与底栏，正文区域占满可见视口（R-905 §2 / §9.2）
+  const isDiscussRoute =
+    sc.section === 'discuss' ||
+    (sc.section === 'comms' && !!new URLSearchParams(loc.search).get('thread') && new URLSearchParams(loc.search).get('view') !== 'team')
 
   // 一级入口切换时的克制衔接（轻微透明度过渡，不闪白、不过度横移、不阻塞点击）
   useLayoutEffect(() => {
@@ -210,7 +212,7 @@ function MobileShellFrame({
     const sk = scopeKey(sc.scope)
     const tab = tabOf(loc.pathname)
     const sp = new URLSearchParams(loc.search)
-    for (const k of ['s', 'r', 'plan', 'a', 'd', 'q', 'qp', 'bk', 'pe', 'new', 'newplan', 'chat', 'msg', 'relay', 'recap', 'pricing', 'ud', 'addr', 'ev']) {
+    for (const k of ['s', 'r', 'plan', 'a', 'd', 'q', 'qp', 'bk', 'pe', 'new', 'newplan', 'chat', 'msg', 'relay', 'recap', 'pricing', 'ud', 'addr', 'ev', 'detail', 'locate']) {
       sp.delete(k)
     }
     const clean = sp.toString() ? `${loc.pathname}?${sp.toString()}` : loc.pathname

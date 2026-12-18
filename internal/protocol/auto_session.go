@@ -18,6 +18,8 @@ const (
 	CapRexInstall = "rex_install"
 	// CapCodexQueue 表示 daemon 支持用官方 codex queue --thread <UUID> --message 唤醒本机 Rex 启动的交互式 Codex 会话。
 	CapCodexQueue = "codex_queue"
+	// CapMessageClaim 表示 daemon 在投递网页消息前会向 Hub 原子领取，支持安全修改与撤回（R-905）。
+	CapMessageClaim = "message_claim"
 
 	// 会话实际运行方式（随会话持久化；设备偏好只影响以后开启的会话）。
 	LaunchTerminal = "terminal" // 用户自己在终端里开的会话（只观察）

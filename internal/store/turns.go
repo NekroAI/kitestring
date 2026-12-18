@@ -167,6 +167,14 @@ type Act struct {
 	Status        string     `json:"-"`
 	Web           bool       `json:"web,omitempty"`
 	EndedAt       *time.Time `json:"ended_at,omitempty"`
+	// 统一会话工作区扩展字段（R-905）：网页消息附件、引用、幂等键、版本与送达阶段。
+	Files         []FileRef  `json:"files,omitempty"`
+	Quote         *QuoteRef  `json:"quote,omitempty"`
+	ClientReqID   string     `json:"client_request_id,omitempty"`
+	Version       int        `json:"version,omitempty"`
+	ClaimedAt     *time.Time `json:"-"`
+	WithdrawnAt   *time.Time `json:"withdrawn_at,omitempty"`
+	DeliveryStage string     `json:"-"`
 }
 
 // 记录的种类。
@@ -321,6 +329,15 @@ func (s *Store) SessionActs(ctx context.Context, key string) ([]Act, error) {
 				a.PeerRole = "user"
 			}
 			a.Web = d.Kind == KindNote && d.RequirementID == "" && d.Question == WebReplyQuestion
+			if a.Web {
+				a.Files = d.AnswerFiles
+				a.Quote = d.Quote
+				a.ClientReqID = d.ClientReqID
+				a.Version = d.Version
+				a.ClaimedAt = d.ClaimedAt
+				a.WithdrawnAt = d.WithdrawnAt
+				a.DeliveryStage = d.DeliveryStage
+			}
 			out = append(out, a)
 		}
 	}

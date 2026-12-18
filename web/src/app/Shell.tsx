@@ -1,4 +1,4 @@
-import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import { DropdownMenu } from 'radix-ui'
 import { RefIndexProvider } from '../ui/refmark'
@@ -9,7 +9,7 @@ import { useAuthStatus, useCommsPending, useLiveUpdates } from '../api/queries'
 import { useScopesPending } from '../api/workspaces'
 import { t } from '../i18n'
 import { cx, relTime, useMedia, useNow } from '../lib/util'
-import { readCollapsed, tierOf, WIDE_MIN, writeCollapsed, type SideTier } from '../lib/sidebar'
+import { readSidebarCollapsed, tierOf, WIDE_MIN, writeSidebarCollapsed, type SideContext, type SideTier } from '../lib/sidebar'
 import { useTheme, type ThemePref } from '../lib/theme'
 import { Tip } from '../ui/base'
 import { useWorkbench } from './inbox'
@@ -29,6 +29,7 @@ import { CommandProvider, modKey, useCommand, withKey } from './command'
 import { ScopeProvider, useScope } from './scope'
 import { Num, ScopePanel, ScopeTitle } from './scopeSwitch'
 import { countByProject, outsideCount } from '../lib/scope'
+import { parseCommsUrl, sessionUnreadCount, teamCommsHref } from '../lib/workspace'
 import { Card, Empty } from '../ui/base'
 import { globalNav, navCount, scopedNav, ShellCtx, type Counts } from './shellNav'
 import { SideChannels } from './discuss/side'
@@ -121,8 +122,8 @@ function ThemeToggle({ collapsed }: { collapsed: boolean }) {
 // 顶部是当前空间的题签（点开空间切换）与搜索，中间是当前空间内的导航（独立纵向滚动，窗口矮时不与底部重叠），
 // 底部固定区域是「— 全局 —」三格（凭据、设备、设置）紧贴最底一行（左主题切换、右收起按钮，断线时显示红色提示）。
 // 可折叠成图标栏（R-18）：⌘\ 或底部按钮切换，按宽度档记在本机（lib/sidebar.ts）；折叠后空间变成一枚「印」，全局三图标和主题按钮在收起按钮正上方。
-type SideProps = { counts: Counts; commsSearch: string; outside: number; connected: boolean; collapsed: boolean; onToggle: () => void }
-function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle }: SideProps) {
+type SideProps = { counts: Counts; commsSearch: string; outside: number; connected: boolean; collapsed: boolean; sideContext: SideContext; animate: boolean; onToggle: () => void }
+function Sidebar({ counts, outside, connected, collapsed, sideContext, animate, onToggle }: SideProps) {
   const sc = useScope()
   const { pathname, search } = useLocation()
   const tab = tabOf(search)
@@ -137,7 +138,15 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
       active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3 dark:[&_svg]:text-fg-2 dark:hover:[&_svg]:text-fg',
     )
   return (
-    <aside className={cx('side-paper fixed inset-y-0 left-0 z-30 hidden flex-col overflow-hidden transition-[width] duration-200 ease-out pc:flex', c ? 'w-[68px]' : 'w-[248px]')}>
+    <aside
+      data-sidebar-collapsed={collapsed ? '1' : '0'}
+      data-sidebar-context={sideContext}
+      className={cx(
+        'side-paper fixed inset-y-0 left-0 z-30 hidden flex-col overflow-hidden pc:flex',
+        animate && 'transition-[width] duration-200 ease-out',
+        c ? 'w-[68px]' : 'w-[248px]',
+      )}
+    >
       <div className={cx('flex shrink-0 flex-col px-3.5', c && 'items-center')}>
         <ScopeTitle collapsed={c} outside={outside} />
         {/* 搜索与命令（R-127）：⌘K 也能打开 */}
@@ -165,16 +174,38 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
       <nav data-sidebar-nav="" className={cx('flex min-h-0 flex-1 flex-col gap-px overflow-x-hidden overflow-y-auto px-3.5 pb-2', c && 'items-center')} aria-label={t.nav.scoped}>
         {scopedNav(sc).map((n) => {
           const k = navCount(n.page, counts)
-          const to = n.page === 'comms' ? sc.to('comms', commsSearch) : sc.to(n.page)
+          const to = sc.to(n.page)
           const active = sc.section === n.page
+          const isCommsWithUnsent = n.page === 'comms' && counts.unsent > 0
           return (
-            <Tip key={n.page} side="right" content={c ? (n.keys ? withKey(k.tip ? `${n.label} · ${k.tip}` : n.label, n.keys) : k.tip ? `${n.label} · ${k.tip}` : n.label) : (k.tip ?? null)}>
-              <Link to={to} viewTransition aria-label={k.tip ? `${n.label}${t.common.sep}${k.tip}` : n.label} aria-current={active ? 'page' : undefined} className={itemCls(active)}>
-                <n.icon />
-                {!c && <span className="flex-1">{n.label}</span>}
-                {c ? k.n > 0 && <span className={cx('absolute top-[7px] right-[7px] size-1.5 rounded-full ring-2 ring-sunken', k.tone === 'wait' ? 'bg-wait' : 'bg-reply')} /> : <Num n={k.n} tone={k.tone} />}
-              </Link>
-            </Tip>
+            <div key={n.page} className={cx('relative flex items-center', c ? 'w-10 justify-center' : 'w-full')}>
+              <Tip side="right" content={c ? (n.keys ? withKey(k.tip ? `${n.label} · ${k.tip}` : n.label, n.keys) : k.tip ? `${n.label} · ${k.tip}` : n.label) : (k.tip ?? null)}>
+                <Link to={to} viewTransition aria-label={k.tip ? `${n.label}${t.common.sep}${k.tip}` : n.label} aria-current={active ? 'page' : undefined} className={cx(itemCls(active), !c && isCommsWithUnsent && 'pr-8')}>
+                  <n.icon />
+                  {!c && <span className="flex-1">{n.label}</span>}
+                  {c ? (
+                    (k.n > 0 || isCommsWithUnsent) && (
+                      <span className={cx('absolute top-[7px] right-[7px] size-1.5 rounded-full ring-2 ring-sunken', k.n > 0 ? 'bg-reply' : 'bg-wait')} />
+                    )
+                  ) : (
+                    <Num n={k.n} tone={k.tone} />
+                  )}
+                </Link>
+              </Tip>
+              {/* 导航上的团队未送达异常徽标独立直达 view=team&unsent=1，不再劫持普通会话导航（R-905 §1） */}
+              {!c && isCommsWithUnsent && (
+                <Tip side="right" content={t.nav.commsTeamTip(counts.unsent)}>
+                  <Link
+                    to={teamCommsHref(sc.scope, { unsent: true })}
+                    data-nav-unsent-badge=""
+                    aria-label={t.nav.commsTeamTip(counts.unsent)}
+                    className="absolute right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-wait px-1 text-[11px] font-semibold text-bg tabular transition hover:opacity-90"
+                  >
+                    {counts.unsent > 99 ? '99+' : counts.unsent}
+                  </Link>
+                </Tip>
+              )}
+            </div>
           )
         })}
         {/* 进行中的讨论（R-556）：排在当前空间的菜单下面，细线隔开 */}
@@ -291,7 +322,9 @@ function ScopeMissing() {
   )
 }
 
-// 侧栏折叠（R-520）：768～1179 默认折叠、1180 以上默认展开；手动切换后按宽度档分别记住（lib/sidebar.ts）
+// 侧栏折叠（R-520 / R-905 §11.2）：
+// - 普通页面：768～1179 默认折叠、1180 以上默认展开；
+// - 会话工作区（/comms）：桌面初次默认 68px 图标模式，与普通页面偏好完全隔离，切路由不闪宽栏。
 const local = () => {
   try {
     return window.localStorage
@@ -299,16 +332,16 @@ const local = () => {
     return null
   }
 }
-function useSidebarCollapsed(): [boolean, (v: boolean) => void] {
+function useSidebarCollapsed(context: SideContext): [boolean, (v: boolean) => void] {
   const tier: SideTier = useMedia(`(min-width: ${WIDE_MIN}px)`) ? 'wide' : tierOf(0)
-  const [st, setSt] = useState(() => ({ tier, v: readCollapsed(tier, local()) }))
-  const v = st.tier === tier ? st.v : readCollapsed(tier, local())
+  const [st, setSt] = useState(() => ({ tier, context, v: readSidebarCollapsed(tier, context, local()) }))
+  const v = st.tier === tier && st.context === context ? st.v : readSidebarCollapsed(tier, context, local())
   const set = useCallback(
     (nv: boolean) => {
-      writeCollapsed(tier, nv, local())
-      setSt({ tier, v: nv })
+      writeSidebarCollapsed(tier, context, nv, local())
+      setSt({ tier, context, v: nv })
     },
-    [tier],
+    [tier, context],
   )
   return [v, set]
 }
@@ -323,7 +356,7 @@ export function Shell() {
 
 function ShellBody() {
   const sc = useScope()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const now = useNow()
   const connected = useLiveUpdates(true)
   const version = useAuthStatus().data?.version ?? ''
@@ -342,8 +375,9 @@ function ShellBody() {
   const pending = useCommsPending().data
   const pendIn = (pending?.projects ?? []).filter((p) => sc.inScope(p.project_id))
   const unsent = pendIn.reduce((n, p) => n + p.count, 0)
-  // 点「通讯」时有待送达就只看未送达（R-288）；通讯页按范围合并查看多个项目
-  const commsSearch = pendIn.length ? 'unsent=1' : ''
+  const unread = wb.sessions.filter((s) => sc.inScope(s.project_id)).reduce((n, s) => n + sessionUnreadCount(s), 0)
+  // 普通导航不再被未送达劫持（R-905 §1），团队异常徽标独立入口见 Sidebar
+  const commsSearch = ''
   // 待收的访客留言按所属项目过滤；待审素材取后端各范围汇总（R-510）
   const sp = useScopesPending().data
   const cur = sc.scope
@@ -353,7 +387,7 @@ function ShellBody() {
       : cur.kind === 'project'
         ? ((sp?.projects ?? []).find((x) => x.project_id === cur.id)?.assets_pending ?? 0)
         : ((sp?.spaces ?? []).find((x) => x.space_id === cur.id)?.assets_pending ?? 0)
-  const counts: Counts = { todo, unsent, guests: wb.guests.filter((g) => sc.inScope(g.project_id)).length, assets }
+  const counts: Counts = { todo, unread, unsent, guests: wb.guests.filter((g) => sc.inScope(g.project_id)).length, assets }
   useHistoryLog() // 手机全屏详情页的返回要知道上一条历史记录（R-510）
   useTabHistory() // 底部导航各格平级：切换不压栈，返回只在当前这一格里后退（R-532）
   const { session, req, plan, ask, dec, close } = usePanelParams()
@@ -371,9 +405,15 @@ function ShellBody() {
         ? `r:${dx.requirement_code}`
         : `d:${dx.code}`
       : null
-  const [collapsed, setCollapsed] = useSidebarCollapsed()
-  // 侧边栏宽度给其它固定定位的元素用（如工作台底部的批量操作条）
-  useEffect(() => document.documentElement.style.setProperty('--sidebar-w', collapsed ? '68px' : '248px'), [collapsed])
+  const sideContext: SideContext = sc.section === 'comms' ? 'workspace' : 'default'
+  const [collapsed, setCollapsed] = useSidebarCollapsed(sideContext)
+  const prevSideContextRef = useRef<SideContext>(sideContext)
+  const sidebarAnimate = prevSideContextRef.current === sideContext
+  useLayoutEffect(() => {
+    prevSideContextRef.current = sideContext
+  }, [sideContext])
+  // 侧边栏宽度给其它固定定位的元素用（如工作台底部的批量操作条）；使用 useLayoutEffect 同步更新避免闪动
+  useLayoutEffect(() => document.documentElement.style.setProperty('--sidebar-w', collapsed ? '68px' : '248px'), [collapsed])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
@@ -391,10 +431,11 @@ function ShellBody() {
     document.title = total ? `(${total}) ${t.app.fullName}` : t.app.fullName
   }, [total])
   const home = sc.section === ''
+  const isWorkspaceRoute = sc.section === 'comms' && parseCommsUrl(search).mode === 'workspace'
   const full = home || sc.section === 'assets' || sc.section === 'comms' || sc.section === 'link' || sc.section === 'discuss'
 
   const mobile = useMobileMode()
-  const info = useMemo(() => ({ counts, byProject, total, outside, connected, version }), [counts.todo, counts.unsent, counts.guests, counts.assets, byProject, total, outside, connected, version]) // eslint-disable-line react-hooks/exhaustive-deps
+  const info = useMemo(() => ({ counts, byProject, total, outside, connected, version }), [counts.todo, counts.unread, counts.unsent, counts.guests, counts.assets, byProject, total, outside, connected, version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeAsk = ask ?? planAsk ?? decAsk
   const activePlan = planAsk ? null : plan
@@ -437,10 +478,10 @@ function ShellBody() {
         ) : (
           <CommandProvider>
             <div data-desk-shell="" className="min-h-dvh">
-              <Sidebar counts={counts} commsSearch={commsSearch} outside={outside} connected={connected} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
-              <main className={cx('pb-chrome transition-[padding] duration-200 ease-out', full ? 'pc:pb-5' : 'pc:pb-10', collapsed ? 'pc:pl-[68px]' : 'pc:pl-[248px]')}>
-                <div className={cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'pc:pt-6' : 'pc:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]')}>
-                  {!home && <AwayBar now={now} />}
+              <Sidebar counts={counts} commsSearch={commsSearch} outside={outside} connected={connected} collapsed={collapsed} sideContext={sideContext} animate={sidebarAnimate} onToggle={() => setCollapsed(!collapsed)} />
+              <main className={cx(sidebarAnimate && 'transition-[padding] duration-200 ease-out', isWorkspaceRoute ? 'h-dvh overflow-hidden' : cx('pb-chrome', full ? 'pc:pb-5' : 'pc:pb-10'), collapsed ? 'pc:pl-[68px]' : 'pc:pl-[248px]')}>
+                <div className={cx(isWorkspaceRoute ? 'h-full w-full' : cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'pc:pt-6' : 'pc:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]'))}>
+                  {!home && !isWorkspaceRoute && <AwayBar now={now} />}
                   <Crash resetKey={pathname}>{sc.missing && sc.section !== null ? <ScopeMissing /> : <Outlet />}</Crash>
                 </div>
               </main>

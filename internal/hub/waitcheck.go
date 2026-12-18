@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -233,35 +234,52 @@ func (h *Hub) validateWaitOnHooks(ctx context.Context, sessionKey, waitOn string
 func (h *Hub) registerSessionReply(api huma.API) {
 	h.registerSessionTurns(api)
 	huma.Register(api, huma.Operation{OperationID: "reply-session", Method: http.MethodPost, Path: "/api/sessions/{key}/reply", Tags: []string{"sessions"},
-		Summary: "给会话发一句话（送达方式同留言，挂着 ks wait 时立刻唤醒），返回送达状态"},
+		Summary: "给会话发一句话（支持幂等请求标识与引用预览，按服务端能力校验，返回真实送达状态）"},
 		func(ctx context.Context, in *struct {
 			Key  string `path:"key"`
 			Body struct {
-				Comment string   `json:"comment,omitempty"`
-				Files   []string `json:"files,omitempty"`
+				Comment         string          `json:"comment,omitempty"`
+				Files           []string        `json:"files,omitempty"`
+				ClientRequestID string          `json:"client_request_id,omitempty"`
+				Quote           *store.QuoteRef `json:"quote,omitempty"`
 			}
 		}) (*replyOut, error) {
 			x, err := h.store.GetSession(ctx, in.Key)
 			if err != nil {
 				return nil, apiErr(err)
 			}
-			files, err := h.store.ResolveFiles(ctx, in.Body.Files)
+			// 写入时再次按服务端事实校验目标会话状态：已结束或已交接实例拒绝接收，绝不静默改投同名实例（R-905 §5）
+			if x.State == store.StateEnded {
+				return nil, huma.Error409Conflict(wsCapEndedReason)
+			}
+			if x.RetiredAt != nil {
+				return nil, huma.Error409Conflict(wsCapRetiredReason)
+			}
+			clientReqID := strings.TrimSpace(in.Body.ClientRequestID)
+			if clientReqID != "" {
+				if existing, ok, err := h.store.GetDecisionByClientReq(ctx, x.Key, clientReqID); err == nil && ok {
+					dl := h.webDeliveryFor(ctx, decisionToAct(existing), x, false, false)
+					out := &replyOut{}
+					out.Body.ID, out.Body.Code, out.Body.Delivery = existing.ID, existing.Code, *dl
+					return out, nil
+				}
+			}
+			files, err := h.store.VerifyUserFiles(ctx, in.Body.Files)
 			if err != nil {
-				return nil, err
+				if errors.Is(err, store.ErrFileForbidden) {
+					return nil, huma.Error403Forbidden(err.Error())
+				}
+				return nil, apiErr(err)
 			}
 			comment := strings.TrimSpace(in.Body.Comment)
 			if comment == "" && len(files) == 0 {
 				return nil, huma.Error400BadRequest("请写下回复或附上图片")
 			}
-			// 送达状态按发出这一刻的会话状态算（唤醒后会话马上变成在跑）；
-			// 纸鸢通过 Rex 启动的 Codex 走原生队列异步唤醒，入队不算处理中，需在 decisionsChanged 之后结合唤醒记录计算（R-902）。
-			var dl *WebDelivery
-			if !isRexCodexSession(x) {
-				dl = webDelivery(store.Act{Status: store.DecAnswered}, x, false)
-			}
+			quote := sanitizeQuote(in.Body.Quote)
 			d, err := h.store.CreateDecision(ctx, store.Decision{
 				Kind: store.KindNote, SessionKey: x.Key, ProjectID: x.ProjectID,
 				Question: store.WebReplyQuestion, Answer: comment, AnswerFiles: files,
+				ClientReqID: clientReqID, Version: 1, Quote: quote, DeliveryStage: "saved",
 			})
 			if err != nil {
 				return nil, apiErr(err)
@@ -270,18 +288,22 @@ func (h *Hub) registerSessionReply(api huma.API) {
 				return nil, err
 			}
 			h.decisionsChanged(ctx, d)
-			if isRexCodexSession(x) {
-				dl = h.webDeliveryFor(ctx, store.Act{ID: d.ID, Status: store.DecAnswered, Web: true}, x, false, false)
+			// 托管 agy ACP 同步送入宿主（或压缩期间交由 daemon 持久暂缓队列）前先原子锁定为 dispatched，
+			// 避免已交由宿主或 daemon 暂缓队列的消息被网页误撤回；压缩期间在 webDeliveryFor 中显式标为 queued + 压缩暂缓原因，绝不误标处理中（R-904 / R-905 §5）。
+			promptText := formatQuotedPrompt(comment, quote)
+			if isManagedSession(x) && x.Tool == protocol.ToolAgy {
+				devOnline, _ := h.deviceConnState(x.DeviceID)
+				if devOnline && x.OfflineAt == nil && x.StoppedAt == nil {
+					if locked, _ := h.store.MarkDecisionDispatched(ctx, d.ID, x.Key, time.Now().UTC()); locked {
+						if h.forwardPromptToManagedSession(x, d, promptText, files) {
+							if refreshed, gerr := h.store.GetDecision(ctx, d.ID); gerr == nil {
+								d = refreshed
+							}
+						}
+					}
+				}
 			}
-			compacting := h.isSessionCompacting(ctx, x.Key)
-			if compacting {
-				dl = &WebDelivery{Status: "queued", Reason: compactPausedDeliveryReason}
-			}
-			if h.forwardPromptToManagedSession(x, d, comment, files) && !compacting && dl.Status == "queued" {
-				// 托管 agy 会话本轮进行中也立即送进去，不等这一轮结束（R-678）；
-				// 若会话正在执行按申请上下文压缩，daemon 会先持久暂缓，绝不误标处理中（R-904）。
-				dl = &WebDelivery{Status: "woke", Reason: "已送达，处理中"}
-			}
+			dl := h.webDeliveryFor(ctx, decisionToAct(d), x, false, false)
 			h.sessionChanged(x.Key)
 			out := &replyOut{}
 			out.Body.ID, out.Body.Code, out.Body.Delivery = d.ID, d.Code, *dl

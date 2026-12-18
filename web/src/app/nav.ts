@@ -1,7 +1,10 @@
 import { createContext, useCallback, useContext, useEffect } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { closeMode, HistoryLog, PANEL_KEYS } from '../lib/detailNav'
+import { ALL, parseScope, sectionOf } from '../lib/scope'
+import { threadHref } from '../lib/workspace'
 import { useDesktop } from '../lib/util'
+import { useScope } from './scope'
 
 // 详情面板通过 URL 参数打开（?s=会话键、?r=需求编号、?plan=计划编号、?a=审批条目、?d=决策编号），任何页面都能打开、链接可分享。
 // 桌面是右侧抽屉；手机上是一层全屏页面（R-510），关掉时按 lib/detailNav.ts 的 closeMode 退回打开前的那条记录。
@@ -15,7 +18,8 @@ export function useHistoryLog() {
   useEffect(() => historyLog.record(histIdx(), { pathname, search }), [pathname, search])
 }
 
-export function useOpenSession() {
+// useOpenSessionDetail：就地查看会话详情（?s=<会话键> 抽屉 / 手机全屏详情，保留原页面状态与返回路径，R-905 §1）。
+export function useOpenSessionDetail() {
   const [, setParams] = useSearchParams()
   return useCallback(
     (key: string) =>
@@ -31,6 +35,49 @@ export function useOpenSession() {
       }),
     [setParams],
   )
+}
+
+// useThreadHref：生成规范的会话对话地址，支持原生 <a> / <Link> 的 Cmd/Ctrl+点击、中键和复制链接（R-905 §1）。
+export function useThreadHref() {
+  const sc = useScope()
+  const { pathname } = useLocation()
+  return useCallback(
+    (key: string, opts?: { projectId?: string | null; locate?: string; detail?: boolean }) => {
+      const cur = parseScope(pathname)
+      const baseScope = cur ? cur.scope : sc.scope ?? ALL
+      return threadHref(baseScope, key, { ...opts, members: sc.members })
+    },
+    [pathname, sc.scope, sc.members],
+  )
+}
+
+// useOpenThread：进入统一会话工作区的完整对话。
+// 外部页面进入使用 push；桌面工作区内连续切换会话使用 replace（保证返回一次回到来源页）；
+// 从详情抽屉（?s=）进入时用 replace 替换掉刚打开的抽屉记录，返回不会重复弹出已关闭的详情层（R-905 §1）。
+export function useOpenThread() {
+  const navigate = useNavigate()
+  const { pathname, search } = useLocation()
+  const desktop = useDesktop()
+  const makeHref = useThreadHref()
+  return useCallback(
+    (key: string, opts?: { projectId?: string | null; locate?: string; detail?: boolean; replace?: boolean; fromDetail?: boolean }) => {
+      const href = makeHref(key, opts)
+      const cur = parseScope(pathname)
+      const inComms = cur ? sectionOf(cur.rest) === 'comms' : false
+      const sp = new URLSearchParams(search)
+      const inWorkspace = inComms && sp.get('view') !== 'team'
+      const hadDetailParam = sp.has('s')
+      // 桌面工作区内连续换会话 replace；从详情抽屉点进入会话 replace（防止返回重弹刚关的详情）
+      const shouldReplace = opts?.replace ?? ((desktop && inWorkspace) || (!!opts?.fromDetail && hadDetailParam))
+      navigate(href, { replace: shouldReplace })
+    },
+    [navigate, makeHref, pathname, search, desktop],
+  )
+}
+
+// useOpenSession：主入口默认直达统一会话工作区的完整对话（兼容历史调用点；需就地看详情请显式调用 useOpenSessionDetail）。
+export function useOpenSession() {
+  return useOpenThread()
 }
 
 // 并排打开：某个抽屉把“点需求”接过去，在它左侧再展开一张纸（R-196 的引用预览），自己保持不动。

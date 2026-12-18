@@ -16,7 +16,9 @@ import { Linkify } from '../ui/refmark'
 import { laneStore, money, onLaneData, useLaneSnap, useWarmFlag } from './laneFeed'
 import { useToolFeed } from './liveFeed'
 import { useSessionMenu } from './menus'
-import { useOpenAsk, useOpenSession } from './nav'
+import { Link } from 'react-router'
+import { Info } from 'lucide-react'
+import { useOpenAsk, useOpenSessionDetail, useOpenThread, useThreadHref } from './nav'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
 import { bgCount, liveTasks, taskName, type BgTask } from './tasks'
 import { CtxBadge, IdleTag, KeepOnlineTag, OfflineTag, StuckTag } from './compact'
@@ -1055,7 +1057,10 @@ export type LaneProps = { s: Session; tone: Tone; now: number; mode: LaneMode; z
 
 export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, pend }: LaneProps) {
   useFeedTicks(s)
-  const open = useOpenSession()
+  const openThread = useOpenThread()
+  const openDetail = useOpenSessionDetail()
+  const makeHref = useThreadHref()
+  const href = makeHref(s.key, { projectId: s.project_id })
   const menu = useSessionMenu()
   const live = tone === 'run' || tone === 'bg'
   const quiet = tone === 'park' || tone === 'idle'
@@ -1139,20 +1144,44 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, p
     <motion.div initial={false} animate={height === undefined ? undefined : { height }} transition={still ? { duration: 0 } : spring()} className={cx(!phone && 'flex shrink-0')}>
       <Ctx items={menu(s)} className="flex min-h-0 w-full rounded-[14px]">
         <div
-          role="button"
-          tabIndex={0}
           data-lane={s.key}
-          onClick={() => open(s.key)}
-          onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(s.key)}
           data-spot-key={s.key}
           className={cx(
-            'grid w-full min-w-0 cursor-pointer overflow-hidden rounded-[14px] text-left transition-[background,box-shadow] duration-200',
+            'group/lane relative grid w-full min-w-0 overflow-hidden rounded-[14px] text-left transition-[background,box-shadow] duration-200',
             bar ? 'grid-rows-[minmax(0,1fr)_auto_auto]' : 'grid-rows-[minmax(0,1fr)_auto]',
             quiet ? 'bg-surface/55 ring-1 ring-line ring-inset hover:bg-surface' : 'bg-surface shadow-card hover:bg-hover/40',
             (tone === 'you' || bar) && 'ring-1 ring-reply/30 ring-inset',
           )}
         >
-          <div className={cx('grid min-h-0 min-w-0', cols[mode])}>
+          {/* 原生 <a> 铺底：支持 Cmd/Ctrl+点击、中键与复制链接，不嵌套交互控件，拖选文字不误触发跳转（R-905 §1） */}
+          <Link
+            to={href}
+            aria-label={`${t.menu.openThread}：${sessionTitle(s)}`}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+              if (window.getSelection()?.toString()) {
+                e.preventDefault()
+                return
+              }
+              e.preventDefault()
+              openThread(s.key, { projectId: s.project_id })
+            }}
+            className="absolute inset-0 z-0 rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:ring-inset"
+          />
+          {/* 悬浮 / 聚焦 / 触屏就地查看详情按钮（?s=），不离开工作台 */}
+          <button
+            type="button"
+            data-lane-detail={s.key}
+            aria-label={t.menu.openSession}
+            onClick={(e) => {
+              e.stopPropagation()
+              openDetail(s.key)
+            }}
+            className="absolute top-1.5 right-1.5 z-20 flex size-7 items-center justify-center rounded-lg bg-surface/90 text-fg-3 opacity-0 shadow-xs ring-1 ring-line transition group-focus-within/lane:opacity-100 group-hover/lane:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:size-9 pointer-coarse:opacity-100"
+          >
+            <Info className="size-3.5" />
+          </button>
+          <div className={cx('pointer-events-none relative z-10 grid min-h-0 min-w-0 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', cols[mode])}>
             {id}
             {!phone ? (
               <div className="relative min-h-0 min-w-0">
@@ -1169,7 +1198,7 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, p
             {phone && tone === 'you' && <div className="line-clamp-2 px-3.5 pb-2.5 text-[12.5px] text-reply"><Linkify text={youLine(s, you)} flow /></div>}
             {phone && quiet && words && <div className="line-clamp-2 px-3.5 pb-2.5 text-[12.5px] text-fg-3"><Linkify text={words} flow /></div>}
           </div>
-          <div className={cx('relative', tasks.length > 0 && 'pb-1.5')}>
+          <div className={cx('pointer-events-none relative z-10 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', tasks.length > 0 && 'pb-1.5')}>
             <AnimatePresence initial={false} mode="popLayout">
               {tasks.map((x, i) => (
                 <motion.div key={x.id} layout="position" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={still ? { duration: 0 } : spring()}>
@@ -1178,7 +1207,11 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, p
               ))}
             </AnimatePresence>
           </div>
-          {bar && <PendBar asks={pend} phone={phone} />}
+          {bar && (
+            <div className="relative z-10">
+              <PendBar asks={pend} phone={phone} />
+            </div>
+          )}
         </div>
       </Ctx>
     </motion.div>
@@ -1196,7 +1229,10 @@ export function endedLaneHeight(subs: number) {
 }
 
 export const EndedLane = memo(function EndedLane({ m, now, mode, zoom }: { m: SessionMeta; now: number; mode: LaneMode; zoom: Zoom }) {
-  const open = useOpenSession()
+  const openThread = useOpenThread()
+  const openDetail = useOpenSessionDetail()
+  const makeHref = useThreadHref()
+  const href = makeHref(m.k, { projectId: m.project_id })
   const ver = useLaneSnap(() => laneStore.version)
   const ax = makeAxis(zoom, laneWidth || 720, now)
   const agents = laneStore.agentsOf(m.k).filter((g) => inWindow(g, laneStore.lastActive(m.k, g.a), ax, now))
@@ -1216,16 +1252,38 @@ export const EndedLane = memo(function EndedLane({ m, now, mode, zoom }: { m: Se
   return (
     <div style={phone ? undefined : { height: endedLaneHeight(subs.length) }} className={cx(!phone && 'flex shrink-0')}>
       <div
-        role="button"
-        tabIndex={0}
         data-lane={m.k}
         data-ended-lane
         data-spot-key={m.k}
-        onClick={() => open(m.k)}
-        onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && open(m.k)}
-        className={cx('grid w-full min-w-0 cursor-pointer overflow-hidden rounded-[14px] bg-surface/40 text-left ring-1 ring-line ring-inset transition-colors duration-200 hover:bg-surface', subs.length ? 'grid-rows-[minmax(0,1fr)_auto]' : 'grid-rows-1')}
+        className={cx('group/lane relative grid w-full min-w-0 overflow-hidden rounded-[14px] bg-surface/40 text-left ring-1 ring-line ring-inset transition-colors duration-200 hover:bg-surface', subs.length ? 'grid-rows-[minmax(0,1fr)_auto]' : 'grid-rows-1')}
       >
-        <div className={cx('grid min-h-0 min-w-0', cols[mode])}>
+        <Link
+          to={href}
+          aria-label={`${t.menu.openThread}：${title}`}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+            if (window.getSelection()?.toString()) {
+              e.preventDefault()
+              return
+            }
+            e.preventDefault()
+            openThread(m.k, { projectId: m.project_id })
+          }}
+          className="absolute inset-0 z-0 rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:ring-inset"
+        />
+        <button
+          type="button"
+          data-lane-detail={m.k}
+          aria-label={t.menu.openSession}
+          onClick={(e) => {
+            e.stopPropagation()
+            openDetail(m.k)
+          }}
+          className="absolute top-1.5 right-1.5 z-20 flex size-7 items-center justify-center rounded-lg bg-surface/90 text-fg-3 opacity-0 shadow-xs ring-1 ring-line transition group-focus-within/lane:opacity-100 group-hover/lane:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:size-9 pointer-coarse:opacity-100"
+        >
+          <Info className="size-3.5" />
+        </button>
+        <div className={cx('pointer-events-none relative z-10 grid min-h-0 min-w-0 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', cols[mode])}>
           <div className="flex min-w-0 flex-col justify-center gap-0.5 px-3.5 py-1.5 opacity-80 dark:opacity-100">
             <div className="flex min-w-0 items-center gap-2">
               <ToolMark tool={m.tool} size="sm" />

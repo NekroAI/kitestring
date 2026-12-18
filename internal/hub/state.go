@@ -169,6 +169,14 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 		if x.State == store.StateWaitApproval && ev.Name != "PostToolUse" && ev.Name != "PostToolUseFailure" && !x.ApprovalInferred {
 			break
 		}
+		// D-28368 / R-905：Stop 之后迟到的 PostToolUse / PostToolUseFailure 只表示上一步工具收尾，
+		// 绝不把已结束本轮的会话（普通待回复 / 空闲 / 待命 / 后台运行）重新改回运行中；
+		// 保留运行中、等待授权与 AskUserQuestion（WaitKind == WaitQuestion）回答后继续运行的路径。
+		if (ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure") &&
+			x.State != store.StateRunning && x.State != store.StateWaitApproval &&
+			!(x.State == store.StateWaitReply && x.WaitKind == store.WaitQuestion) {
+			break
+		}
 		if x.State != store.StateEnded {
 			x.State, x.StateDetail = store.StateRunning, ""
 		}

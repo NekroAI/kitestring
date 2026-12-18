@@ -131,6 +131,28 @@ type Session struct {
 	SupportsAutoCompact bool                         `json:"supports_auto_compact,omitempty" doc:"当前会话是否支持按申请自动压缩上下文（R-904）"`
 	AutoCompactReason   string                       `json:"auto_compact_reason,omitempty" doc:"当前无法按申请自动压缩的原因（给人看，R-904）"`
 	Compact             *protocol.CompactRequestView `json:"compact,omitempty" doc:"最近一条按申请压缩上下文的状态与结果（R-904）"`
+	// 以下由 Hub 为统一会话工作区按批动态填充（不存 sessions 表，缺字段时前端保守降级，R-905）。
+	DeliveryCap       *SessionDeliveryCap `json:"delivery_cap,omitempty"`
+	WorkspacePinned   bool                `json:"workspace_pinned,omitempty"`
+	WorkspacePinnedAt *time.Time          `json:"workspace_pinned_at,omitempty"`
+	ReadCursorAt      *time.Time          `json:"read_cursor_at,omitempty"`
+	UnreadCount       int                 `json:"unread_count,omitempty"`
+	LastInteractionAt *time.Time          `json:"last_interaction_at,omitempty"`
+	LastPreview       string              `json:"last_preview,omitempty"`
+	LastPreviewKind   string              `json:"last_preview_kind,omitempty" enum:",reply,user,ask"`
+}
+
+// SessionDeliveryCap 描述会话此刻接收网页指令的真实能力与排队可编辑边界（R-905）。
+type SessionDeliveryCap struct {
+	Mode                string `json:"mode" enum:"acp_immediate,rex_queue,standby_wake,busy_queue,compact_paused,next_turn_only,offline_queue,readonly"`
+	CanSend             bool   `json:"can_send"`
+	CanWakeNow          bool   `json:"can_wake_now"`
+	CanCancelTurn       bool   `json:"can_cancel_turn"`
+	QueueMutable        bool   `json:"queue_mutable"`
+	QueueReadonlyReason string `json:"queue_readonly_reason,omitempty"`
+	Label               string `json:"label"`
+	Reason              string `json:"reason"`
+	TargetHint          string `json:"target_hint,omitempty"`
 }
 
 // KeepOnlineActive 表示会话在 now 时刻是否处于锁定在线状态（R-421）。

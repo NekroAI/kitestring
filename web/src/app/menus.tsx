@@ -1,4 +1,4 @@
-import { Lock, LockOpen, Palette, Send, Share2, Archive, ArchiveRestore, Check, CircleDot, ClipboardCopy, ExternalLink, Flag, ListTodo, PanelRight, Terminal, Trash2 } from 'lucide-react'
+import { Lock, LockOpen, MessageSquare, Palette, Pin, PinOff, Send, Share2, Archive, ArchiveRestore, Check, CircleDot, ClipboardCopy, ExternalLink, Flag, ListTodo, PanelRight, Terminal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { ReqFields, Requirement, Session } from '../api/client'
@@ -12,7 +12,7 @@ import { useActions } from './actions'
 import { useSessions } from '../api/queries'
 import { assignItems, useAssign } from './assign'
 import { openAssignPicker } from '../lib/assignPicker'
-import { useOpenReq, useOpenSession } from './nav'
+import { useOpenReq, useOpenSessionDetail, useOpenThread } from './nav'
 import { allStatuses, priorities, toFields, useSetStatus } from './requirements'
 import { ReqGlyph } from '../ui/refmark'
 import { sessionTitle } from './SessionCard'
@@ -25,12 +25,13 @@ import { ALL, scopedPath } from '../lib/scope'
 const copy = async (text: string) => (await copyText(text)) && toast.success(t.common.copied)
 
 
-// useSessionMenu：会话的右键 / 长按菜单。
+// useSessionMenu：会话的右键 / 长按菜单（进入会话 + 就地查看详情 + 置顶 + 管理动作，R-905 §1）。
 export function useSessionMenu() {
-  const open = useOpenSession()
+  const openThread = useOpenThread()
+  const openDetail = useOpenSessionDetail()
   const openReq = useOpenReq()
   const now = useNow()
-  const { markDone, keepOnline } = useActions()
+  const { markDone, keepOnline, pinSession } = useActions()
   const handoff = useRequestHandoff()
   const stop = useStopSession()
   const kill = useKillSession()
@@ -80,7 +81,16 @@ export function useSessionMenu() {
     }
     return [
       { type: 'label', label: sessionTitle(s) },
-      { label: t.menu.openSession, icon: <PanelRight />, onSelect: () => open(s.key) },
+      { label: t.menu.openThread, icon: <MessageSquare />, onSelect: () => openThread(s.key, { projectId: s.project_id }) },
+      { label: t.menu.openSession, icon: <PanelRight />, onSelect: () => openDetail(s.key) },
+      {
+        label: s.workspace_pinned ? t.menu.unpin : t.menu.pin,
+        icon: s.workspace_pinned ? <PinOff /> : <Pin />,
+        onSelect: async () => {
+          const next = !s.workspace_pinned
+          if (await pinSession(s.key, next)) toast.success(next ? t.ws.pinnedToast : t.ws.unpinnedToast)
+        },
+      },
       ...(canKeepOnline(s) ? [{ type: 'sub' as const, label: t.keepOnline.action, icon: <Lock />, items: keepOnlineItems() }] : []),
       ...(canDone
         ? [

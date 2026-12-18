@@ -406,12 +406,69 @@ export function RefChip({ code, size = 'inline', status, title, suffix, hint, tu
 
 // ---------- 文本里的编号 ----------
 
+// PlainRefLink：会话正文与时间线里的轻量编号链接（R-905 §11.2）：
+// 只把原始编号变为可聚焦链接，不扩写标题、不加文档图标或胶囊；悬停 / 聚焦预览标题与状态，点击或触屏直接查看。
+export function PlainRefLink({ code, onOpen }: { code: string; onOpen?: (code: string) => void }) {
+  const info = useRefInfo(code)
+  const open = useOpenRef()
+  const on = useLit(code)
+  const go = (e: React.SyntheticEvent) => activateRefEvent(e, onOpen ?? open, code)
+  const statusText = info
+    ? info.kind === 'req'
+      ? (t.reqStatus[info.status] ?? '')
+      : info.kind === 'dec'
+        ? (t.decision.status[info.status] ?? '')
+        : ''
+    : ''
+  const preview = info ? (
+    <div className="space-y-0.5 py-0.5">
+      <div className="flex items-center gap-1.5 text-[11px]">
+        <RefGlyph code={code} status={info.status} className="!size-3" />
+        <span className="font-mono font-semibold">{code}</span>
+        {statusText && <span className="opacity-75">{`${t.common.sep}${statusText}`}</span>}
+      </div>
+      {info.title && <div className="text-[12px] leading-snug font-medium">{info.title}</div>}
+      {info.project && <div className="text-[11px] opacity-70">{info.project}</div>}
+    </div>
+  ) : (
+    code
+  )
+  const linkEl = (
+    <span
+      data-ref={code}
+      data-ref-plain=""
+      role="link"
+      tabIndex={0}
+      aria-label={info?.title ? `${code} ${info.title}` : code}
+      onClick={go}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && go(e)}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'touch') setLit(code)
+      }}
+      onPointerLeave={() => setLit('')}
+      onFocus={() => setLit(code)}
+      onBlur={() => setLit('')}
+      className={cx(
+        'inline cursor-pointer rounded-[3px] font-mono text-[0.92em] font-medium text-accent underline decoration-accent/45 underline-offset-[3px] transition-colors hover:decoration-accent focus-visible:bg-accent-soft/60 focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none',
+        on && 'bg-accent-soft/45 decoration-accent',
+      )}
+    >
+      {code}
+    </span>
+  )
+  return <Tip content={preview}>{linkEl}</Tip>
+}
+
 // RefText：文本里认出的一个编号。索引里有这个对象（或超出最近 500 条决策窗口的早期 D-x，R-432）画成印记，否则原样输出（不误伤）。
-// 文本里的编号都是在引用别的对象，默认显示短标题（R-151）。
-export function RefText({ code, label = 'title', flow }: { code: string; label?: 'code' | 'title'; flow?: boolean }) {
+// 文本里的编号都是在引用别的对象，默认显示短标题（R-151）；variant="plain" 为会话正文轻量链接（R-905 §11.2）。
+export function RefText({ code, label = 'title', flow, variant = 'chip' }: { code: string; label?: 'code' | 'title'; flow?: boolean; variant?: 'chip' | 'plain' }) {
   const info = useRefInfo(code)
   const dead = useContext(DeadRefContext)
   const decWindow = useContext(DecWindowContext)
+  if (variant === 'plain') {
+    if (info || isHistoricalDecRef(code, decWindow)) return <PlainRefLink code={code} />
+    return <>{code}</>
+  }
   if (info) return <RefChip code={code} className="mx-0.5" label={label} flow={flow} />
   if (dead) return <DeadRef code={code} />
   if (isHistoricalDecRef(code, decWindow)) return <RefChip code={code} className="mx-0.5" label={label} flow={flow} />
@@ -425,11 +482,11 @@ export function DeadRef({ code }: { code: string }) {
 
 // Linkify：把一段纯文本里的 R-/P-/D- 编号换成印记。
 // flow：印记随句子一起折行（窄栏里多行截断的句子用，R-225）。
-export function Linkify({ text, label, flow, pattern = refPattern }: { text: string; label?: 'code' | 'title'; flow?: boolean; pattern?: RegExp }) {
+export function Linkify({ text, label, flow, pattern = refPattern, variant = 'chip' }: { text: string; label?: 'code' | 'title'; flow?: boolean; pattern?: RegExp; variant?: 'chip' | 'plain' }) {
   if (!text) return null
   const parts = text.split(pattern)
   if (parts.length === 1) return <>{text}</>
-  return <>{parts.map((p, i) => (i % 2 ? <RefText key={i} code={p} label={label} flow={flow} /> : p))}</>
+  return <>{parts.map((p, i) => (i % 2 ? <RefText key={i} code={p} label={label} flow={flow} variant={variant} /> : p))}</>
 }
 
 // RefLine：一句动态。窄栏放不下时先截句尾（阶段名、留言），对象的印记收窄标题但不被整个吞掉（R-231：

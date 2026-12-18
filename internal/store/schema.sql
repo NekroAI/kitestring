@@ -1252,3 +1252,15 @@ CREATE TABLE IF NOT EXISTS compact_requests (
 );
 CREATE INDEX IF NOT EXISTS compact_requests_session ON compact_requests(session_key, created_at);
 CREATE INDEX IF NOT EXISTS compact_requests_status ON compact_requests(status, updated_at);
+
+-- 统一会话工作区的用户偏好与跨端单调已读游标（R-905）：按登录主体 × 会话实例隔离，游标只前进不倒退。
+CREATE TABLE IF NOT EXISTS session_prefs (
+	principal      TEXT NOT NULL,
+	session_key    TEXT NOT NULL,
+	pinned         INTEGER NOT NULL DEFAULT 0,
+	pinned_at      TEXT NOT NULL DEFAULT '',
+	read_cursor_at TEXT NOT NULL DEFAULT '',
+	updated_at     TEXT NOT NULL,
+	PRIMARY KEY (principal, session_key)
+);
+CREATE INDEX IF NOT EXISTS session_prefs_principal ON session_prefs(principal, pinned, pinned_at);

@@ -162,16 +162,120 @@ export function useActions() {
       run(() => unwrap(api.POST('/api/requirements/{ref}/assign', { params: { path: { ref } }, body: { session_key: sessionKey, comment, ...(move ? { move_project: true } : {}) } })), ['requirements', 'decisions', 'sessions'], fail.assign(ref)),
     askReview: (ref: string, sessionKey: string, comment = '') =>
       run(() => unwrap(api.POST('/api/requirements/{ref}/reviewer', { params: { path: { ref } }, body: { session_key: sessionKey, comment } })), ['requirements', 'decisions'], fail.askReview(ref)),
-    // 在会话面板上给会话发一句话（R-117、R-239）：送达方式同留言，挂着 ks wait 时立刻唤醒
-    replySession: (key: string, comment: string, files: string[]) =>
+    // 在会话面板上给会话发一句话（R-117、R-239、R-905）：携带 client_request_id 与可选引用，返回服务端回执
+    replySession: (
+      key: string,
+      comment: string,
+      files: string[],
+      opts?: { clientRequestId?: string; quote?: { id: string; preview: string; role?: '' | 'user' | 'assistant' } },
+    ) =>
       send(
         async () => {
-          const r = await unwrap(api.POST('/api/sessions/{key}/reply', { params: { path: { key } }, body: { comment, files } }))
+          const r = await unwrap(
+            api.POST('/api/sessions/{key}/reply', {
+              params: { path: { key } },
+              body: {
+                comment,
+                files,
+                ...(opts?.clientRequestId ? { client_request_id: opts.clientRequestId } : {}),
+                ...(opts?.quote ? { quote: opts.quote } : {}),
+              },
+            }),
+          )
           void dismissNotifications([`session:${key}:waiting_approval`, `session:${key}:waiting_reply`])
           return r
         },
         ['sessions', 'decisions', 'session-turns'],
         fail.reply,
+      ),
+    // replySessionRaw：供统一会话工作区精确区分超时未知（先查 reply-status）与明确业务拒绝，不自动吞错
+    replySessionRaw: async (
+      key: string,
+      comment: string,
+      files: string[],
+      opts?: { clientRequestId?: string; quote?: { id: string; preview: string; role?: '' | 'user' | 'assistant' } },
+    ) => {
+      if (uploadsBusy()) {
+        toast(t.attach.wait)
+        return undefined
+      }
+      const r = await unwrap(
+        api.POST('/api/sessions/{key}/reply', {
+          params: { path: { key } },
+          body: {
+            comment,
+            files,
+            ...(opts?.clientRequestId ? { client_request_id: opts.clientRequestId } : {}),
+            ...(opts?.quote ? { quote: opts.quote } : {}),
+          },
+        }),
+      )
+      void dismissNotifications([`session:${key}:waiting_approval`, `session:${key}:waiting_reply`])
+      refresh('sessions', 'decisions', 'session-turns')
+      return r
+    },
+    queryReplyStatus: (key: string, clientRequestId: string) =>
+      run(
+        () =>
+          unwrap(
+            api.GET('/api/sessions/{key}/reply-status', {
+              params: { path: { key }, query: { client_request_id: clientRequestId } },
+            }),
+          ),
+        ['sessions', 'session-turns'],
+        fail.queryReplyStatus,
+      ),
+    pinSession: (key: string, pinned: boolean) =>
+      run(
+        () => unwrap(api.POST('/api/sessions/{key}/pin', { params: { path: { key } }, body: { pinned } })),
+        ['sessions'],
+        fail.pinSession,
+      ),
+    markSessionRead: async (key: string, cursorAt?: string) => {
+      try {
+        const r = await unwrap(
+          api.POST('/api/sessions/{key}/read', {
+            params: { path: { key } },
+            body: cursorAt ? { cursor_at: cursorAt } : {},
+          }),
+        )
+        refresh('sessions')
+        return r
+      } catch {
+        return undefined
+      }
+    },
+    editQueuedMessage: (
+      key: string,
+      id: string,
+      body: { comment?: string; files?: string[]; expected_version: number; client_request_id?: string },
+    ) =>
+      send(
+        () =>
+          unwrap(
+            api.PATCH('/api/sessions/{key}/messages/{id}', {
+              params: { path: { key, id } },
+              body,
+            }),
+          ),
+        ['sessions', 'decisions', 'session-turns'],
+        fail.editMessage,
+      ),
+    withdrawQueuedMessage: (
+      key: string,
+      id: string,
+      body: { expected_version: number; client_request_id?: string },
+    ) =>
+      run(
+        () =>
+          unwrap(
+            api.POST('/api/sessions/{key}/messages/{id}/withdraw', {
+              params: { path: { key, id } },
+              body,
+            }),
+          ),
+        ['sessions', 'decisions', 'session-turns'],
+        fail.withdrawMessage,
       ),
     cancelSessionTurn: (key: string) =>
       run(() => unwrap(api.POST('/api/sessions/{key}/cancel', { params: { path: { key } } })), ['sessions', 'decisions', 'session-turns'], fail.cancelTurn),

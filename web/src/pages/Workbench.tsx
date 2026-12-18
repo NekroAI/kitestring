@@ -30,7 +30,8 @@ import { Collapse, Item, List, useSettled } from '../ui/motion'
 import { SpotLinks, useSpotlight, type SpotTarget } from '../app/spotlight'
 import { useScope } from '../app/scope'
 import { useCommand } from '../app/command'
-import { useOpenSession, useParamPage } from '../app/nav'
+import { useOpenSessionDetail, useOpenThread, useParamPage, useThreadHref } from '../app/nav'
+import { readWorkbenchReturnState, saveWorkbenchReturnState } from '../lib/workspace'
 import { RoleBadge } from '../ui/marks'
 import { GroupCard, GroupHead, groupDivide, SegTabs } from '../ui/group'
 import { scopeKey, scopedPath } from '../lib/scope'
@@ -217,7 +218,9 @@ const sideFallback: Shape = [{ h: 150, card: true }, { h: 92, card: true }, { h:
 // 件数只写在分段控件上（原则 5），这里不再重复；「全部」进「运行中」页签看完整泳道。
 const runPreviewMax = 4
 function RunPreview({ rows, now, onAll }: { rows: LaneRow[]; now: number; onAll: () => void }) {
-  const open = useOpenSession()
+  const openThread = useOpenThread()
+  const openDetail = useOpenSessionDetail()
+  const makeHref = useThreadHref()
   const list = rows.filter((r) => r.tone === 'you' || r.tone === 'run' || r.tone === 'bg').slice(0, runPreviewMax)
   if (!list.length) return null
   return (
@@ -236,19 +239,38 @@ function RunPreview({ rows, now, onAll }: { rows: LaneRow[]; now: number; onAll:
         {list.map(({ s, tone, you }) => {
           const req = workReq(s)
           const line = tone === 'you' ? youLine(s, you) : sessionNow(s) || req?.title || s.summary || s.last_prompt || sessionTitle(s)
+          const href = makeHref(s.key, { projectId: s.project_id })
           return (
-            <button key={s.key} data-anchor-id={`run:${s.key}`} onClick={() => open(s.key)} className="press flex h-[60px] w-full min-w-0 items-center gap-3 bg-surface px-3.5 text-left active:scale-100">
-              <i className="desk-lamp mx-1 shrink-0" style={{ ['--lamp' as string]: lampColor[tone] }} />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className={cx('truncate text-[15px] leading-5', tone === 'you' ? 'text-reply' : 'text-fg')}>{line}</span>
-                <span className="flex min-w-0 items-center gap-1.5 text-meta leading-5 text-fg-3">
-                  <RoleBadge s={s} />
-                  <span className="min-w-0 truncate">{sessionTitle(s)}</span>
-                  {req && <span className="shrink-0 font-mono text-[12px]">{`${t.common.sep.trimStart()}${req.code}`}</span>}
+            <div key={s.key} data-anchor-id={`run:${s.key}`} className="relative flex h-[60px] w-full min-w-0 items-center bg-surface">
+              <Link
+                to={href}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+                  e.preventDefault()
+                  openThread(s.key, { projectId: s.project_id })
+                }}
+                className="press flex h-full min-w-0 flex-1 items-center gap-3 pr-2 pl-3.5 text-left active:scale-100"
+              >
+                <i className="desk-lamp mx-1 shrink-0" style={{ ['--lamp' as string]: lampColor[tone] }} />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className={cx('truncate text-[15px] leading-5', tone === 'you' ? 'text-reply' : 'text-fg')}>{line}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-meta leading-5 text-fg-3">
+                    <RoleBadge s={s} />
+                    <span className="min-w-0 truncate">{sessionTitle(s)}</span>
+                    {req && <span className="shrink-0 font-mono text-[12px]">{`${t.common.sep.trimStart()}${req.code}`}</span>}
+                  </span>
                 </span>
-              </span>
-              <span className="shrink-0 text-meta text-fg-3 tabular">{relTime(s.state_since || s.last_active_at, now)}</span>
-            </button>
+                <span className="shrink-0 text-meta text-fg-3 tabular">{relTime(s.state_since || s.last_active_at, now)}</span>
+              </Link>
+              <button
+                type="button"
+                aria-label={t.menu.openSession}
+                onClick={() => openDetail(s.key)}
+                className="flex size-11 shrink-0 items-center justify-center text-fg-3 hover:text-fg"
+              >
+                <ChevronRight className="size-4" />
+              </button>
+            </div>
           )
         })}
       </GroupCard>
@@ -271,9 +293,10 @@ export default function WorkbenchPage() {
   const [params] = useSearchParams()
   const openKey = params.get('a')
   const openSession = params.get('s')
-  const [showOlder, setShowOlder] = usePref('ks.home.ended', false)
-  const [tab, setTab] = usePref<Tab>('ks.home.tab', 'ask')
-  const [q, setQ] = useState('')
+  const savedWb = useMemo(() => readWorkbenchReturnState(sc.scope), [sc.scope])
+  const [showOlder, setShowOlder] = usePref('ks.home.ended', savedWb?.showOlder ?? false)
+  const [tab, setTab] = usePref<Tab>('ks.home.tab', (savedWb?.tab as Tab) || 'ask')
+  const [q, setQ] = useState(() => savedWb?.q ?? '')
   // 回顾面板接进网址（?recap=，R-510）：手机上是全屏页，浏览器返回键能关
   const [recapP, openRecap, closeRecap] = useParamPage('recap')
   const recap = !!recapP
@@ -392,6 +415,72 @@ export default function WorkbenchPage() {
   const [askBox, setAskBox] = useState<HTMLDivElement | null>(null)
   const [laneBox, setLaneBox] = useState<HTMLDivElement | null>(null)
   const [sideBox, setSideBox] = useState<HTMLElement | null>(null)
+  const wbRestoredRef = useRef<string | null>(null)
+
+  // 工作台返回状态保存与按稳定 ID 恢复（R-905 §1 / A）：
+  // 离开工作台前持续记录筛选、时间窗、展开态与首个可见泳道的锚点像素偏移，返回异步加载后自动恢复。
+  useEffect(() => {
+    const capture = () => {
+      let anchorKey: string | undefined
+      let anchorOffset: number | undefined
+      const scrollTop = laneBox?.scrollTop ?? 0
+      if (laneBox) {
+        const er = laneBox.getBoundingClientRect()
+        const nodes = laneBox.querySelectorAll<HTMLElement>('[data-lane]')
+        for (const node of nodes) {
+          const r = node.getBoundingClientRect()
+          if (r.bottom >= er.top + 4) {
+            anchorKey = node.dataset.lane
+            anchorOffset = Math.round(r.top - er.top)
+            break
+          }
+        }
+      }
+      saveWorkbenchReturnState(sc.scope, {
+        q,
+        zoom,
+        showOlder,
+        tab,
+        scrollTop,
+        anchorKey,
+        anchorOffset,
+        savedAt: Date.now(),
+      })
+    }
+    capture()
+    if (!laneBox) return
+    let timer: number | null = null
+    const onScroll = () => {
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(capture, 80)
+    }
+    laneBox.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      laneBox.removeEventListener('scroll', onScroll)
+      if (timer !== null) window.clearTimeout(timer)
+      capture()
+    }
+  }, [sc.scope, q, zoom, showOlder, tab, laneBox])
+
+  useEffect(() => {
+    const sk = scopeKey(sc.scope)
+    if (laneLoading || !laneBox || phone || wbRestoredRef.current === sk) return
+    wbRestoredRef.current = sk
+    const saved = readWorkbenchReturnState(sc.scope)
+    if (!saved) return
+    if (saved.anchorKey) {
+      const node = laneBox.querySelector<HTMLElement>(`[data-lane="${CSS.escape(saved.anchorKey)}"]`)
+      if (node && typeof saved.anchorOffset === 'number') {
+        const er = laneBox.getBoundingClientRect()
+        const nr = node.getBoundingClientRect()
+        laneBox.scrollTop = Math.max(0, laneBox.scrollTop + (nr.top - er.top) - saved.anchorOffset)
+        return
+      }
+    }
+    if (saved.scrollTop > 0) {
+      laneBox.scrollTop = saved.scrollTop
+    }
+  }, [sc.scope, laneLoading, laneBox, phone])
   const askShape = useShape(`ks.skel.ask.${phone ? 'p' : 'd'}`, askBox, !wb.loading && W > 0, askFallback)
   const laneShape = useShape(`ks.skel.lane.${lay}`, laneBox, !laneLoading && W > 0, laneFallback, !k)
   const sideShape = useShape('ks.skel.side', sideBox, !sideLoading && W > 0 && !phone, sideFallback)

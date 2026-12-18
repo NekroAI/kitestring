@@ -4,12 +4,16 @@
 // 存储读写都可能抛错（隐私模式、禁用站点数据），一律包 try/catch：读不到就按默认，写不进就只在内存里。
 
 export type SideTier = 'tablet' | 'wide'
+export type SideContext = 'default' | 'workspace'
 
 export const WIDE_MIN = 1180
 
 export const tierOf = (width: number): SideTier => (width >= WIDE_MIN ? 'wide' : 'tablet')
 
 export const sidebarKey = (tier: SideTier) => `ks.sidebar.collapsed.${tier}`
+
+// 会话工作区全局导航独立偏好（R-905 §11.2）：初次默认 68px 图标模式，读写与其他页面完全隔离。
+export const workspaceSidebarKey = (tier: SideTier) => `ks.sidebar.workspace.collapsed.${tier}`
 
 // R-520 之前只有一个键，那时只有 ≥ 1024 才有侧栏：旧值只沿用到宽屏档
 export const LEGACY_KEY = 'ks.sidebar.collapsed'
@@ -43,4 +47,29 @@ export function writeCollapsed(tier: SideTier, v: boolean, store: Store | null |
   } catch {
     /* 写不进就只在内存里 */
   }
+}
+
+export function readSidebarCollapsed(tier: SideTier, context: SideContext, store: Store | null | undefined): boolean {
+  if (context === 'workspace') {
+    try {
+      const v = parse(store?.getItem(workspaceSidebarKey(tier)) ?? null)
+      if (v !== null) return v
+    } catch {
+      /* 读不到按工作区默认收窄 */
+    }
+    return true
+  }
+  return readCollapsed(tier, store)
+}
+
+export function writeSidebarCollapsed(tier: SideTier, context: SideContext, v: boolean, store: Store | null | undefined) {
+  if (context === 'workspace') {
+    try {
+      store?.setItem(workspaceSidebarKey(tier), JSON.stringify(v))
+    } catch {
+      /* 写不进就只在内存里 */
+    }
+    return
+  }
+  writeCollapsed(tier, v, store)
 }
