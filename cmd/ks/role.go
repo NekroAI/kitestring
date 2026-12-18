@@ -120,13 +120,16 @@ func runSession(args []string) error {
 	if len(args) > 0 && args[0] == "devices" {
 		return runSessionDevices(args[1:])
 	}
+	if len(args) > 0 && args[0] == "backfill" {
+		return runSessionBackfill(args[1:])
+	}
 	fs := flag.NewFlagSet("session", flag.ContinueOnError)
 	session := fs.String("session", "", "会话键（tool:session_id）；默认自动识别当前对话")
 	note := fs.String("note", "", "一句说明（40 字以内）；写空字符串清除")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}
-	usage := fmt.Errorf("用法：ks session name <名字> [--note 一句说明]（名字 20 字以内、不含冒号、不和身份同名；本项目已有同名的会话时自动加后缀 -2）\n      ks session name --note <一句说明>（只改说明）\n      ks session devices（各设备上哪些工具现在能开、用什么方式）\n      ks session start [--role 身份] [--tool agy|codex|claude] [--device 设备] [--project 项目] [--cwd 目录] [--worktree] [--model 模型] [--mode 模式] [--task 任务说明] [--handoff H-x] [--wait] [--timeout 60] [--json]\n      ks session stop <会话名或会话键> [--reason 理由] [--force] [--confirm]（主调度、主助理；--self 可由任意身份结束自己）\n      ks session mute <会话名或会话键> --reason <理由> | --off（暂停无进展提醒，仅主调度、主助理）\n      ks session（看本会话现在的名字和说明）")
+	usage := fmt.Errorf("用法：ks session name <名字> [--note 一句说明]（名字 20 字以内、不含冒号、不和身份同名；本项目已有同名的会话时自动加后缀 -2）\n      ks session name --note <一句说明>（只改说明）\n      ks session devices（各设备上哪些工具现在能开、用什么方式）\n      ks session start [--role 身份] [--tool agy|codex|claude] [--device 设备] [--project 项目] [--cwd 目录] [--worktree] [--model 模型] [--mode 模式] [--task 任务说明] [--handoff H-x] [--wait] [--timeout 60] [--json]\n      ks session stop <会话名或会话键> [--reason 理由] [--force] [--confirm]（主调度、主助理；--self 可由任意身份结束自己）\n      ks session mute <会话名或会话键> --reason <理由> | --off（暂停无进展提醒，仅主调度、主助理）\n      ks session backfill --session <tool:id> [--transcript 路径] [--from RFC3339] [--to RFC3339] [--phases final,commentary] [--apply] [--db 路径] [--json]（默认预演，安全幂等回补历史缺失消息）\n      ks session（看本会话现在的名字和说明）")
 	if fs.NArg() > 0 && fs.Arg(0) != "name" {
 		return usage
 	}

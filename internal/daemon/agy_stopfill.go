@@ -145,7 +145,9 @@ func (d *Daemon) fillManagedAgyStop(mp *managedProc, base uint64, reply string) 
 		Reply:     reply,
 		LastReply: reply,
 	}
-	d.mergeHeldReply(&ev)
+	if d.liveMsgs != nil {
+		d.liveMsgs.scanKeyNow(key)
+	}
 	d.mu.Lock()
 	tp := ""
 	if info := d.sessions[key]; info != nil {

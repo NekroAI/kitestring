@@ -477,6 +477,7 @@ export function turnMatchesSearch(x: Turn, q: string): { matched: boolean; inInt
   const inMain =
     has(x.prompt) ||
     has(x.reply) ||
+    (x.messages ?? []).some((m) => has(m.text)) ||
     c.webInputs.some((m) => has(m.text) || has(m.quote?.preview)) ||
     (x.notes ?? []).some((n) => has(n.text)) ||
     c.urgentItems.some((it) => has(it.text) || has(it.req) || has(it.dec) || has(it.req_title) || has(it.dec_title))

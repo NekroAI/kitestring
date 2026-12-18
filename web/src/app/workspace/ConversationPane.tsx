@@ -43,6 +43,7 @@ import { t } from '../../i18n'
 import { modelShort } from '../../lib/model'
 import { findPendingToolPerm } from '../../lib/toolPerm'
 import { mergePages, promptKey, replyKey, toolLine } from '../../lib/turns'
+import { countVisibleTurnEntries, resolveTurnMessages, type ResolvedTurnMessage } from '../../lib/liveTurns'
 import { absTime, copyText, cx, shortDuration, useDesktop, useNow } from '../../lib/util'
 import {
   baseSessionName,
@@ -394,6 +395,160 @@ function DeliveryStatusPopover({
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  )
+}
+
+// ProgressMessageRow：公开进展（commentary）轻量单行摘要，多行或较长时可按需展开全文（R-909，保留 R-905 单行摘要与轻量交互）
+function ProgressMessageRow({ msg, highlight }: { msg: ResolvedTurnMessage; highlight?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const summary = oneLine(msg.text)
+  const expandable = msg.text.includes('\n') || msg.text.trim().length > 100
+  return (
+    <div
+      data-entry={msg.entryId}
+      data-ws-msg="commentary"
+      className={cx(
+        'text-[12.5px] leading-5 text-[var(--ws-fg-quiet)]',
+        highlight && '-mx-1.5 rounded-[8px] bg-lit/45 px-1.5 py-0.5 ring-1 ring-accent/50',
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        {expandable ? (
+          <button
+            type="button"
+            data-ws-progress-toggle=""
+            aria-expanded={open}
+            aria-label={open ? t.ws.foldProgress : t.ws.expandProgress}
+            onClick={() => setOpen((v) => !v)}
+            className="flex min-h-[24px] min-w-0 flex-1 items-center gap-1.5 rounded-[6px] py-0.5 pr-1 text-left transition-colors duration-100 hover:bg-hover/60 hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none max-sm:min-h-[36px]"
+          >
+            <ChevronRight aria-hidden className={cx('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-90')} />
+            <span className="min-w-0 flex-1 truncate">{summary}</span>
+          </button>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5">
+            <span aria-hidden className="ml-1 size-1.5 shrink-0 rounded-full bg-fg-3/60" />
+            <span className="min-w-0 flex-1 truncate">{summary}</span>
+          </div>
+        )}
+        {msg.at && (
+          <Tip content={absTime(msg.at)}>
+            <span className="shrink-0 font-mono text-[11.5px] tabular">{hm(msg.at)}</span>
+          </Tip>
+        )}
+      </div>
+      {open && expandable && (
+        <div className="mt-1 ml-5 border-l border-line pl-3 text-[13px] leading-relaxed text-fg-2">
+          <Md text={msg.text} className="ws-prose" richCode refVariant="plain" />
+        </div>
+      )}
+    </div>
+  )
+}
+
+// AssistantReplyBlock：单条正式答复全文块（支持同轮多条正式答复与无 Stop 实时展示，R-909）
+function AssistantReplyBlock({
+  turnId,
+  msg,
+  who,
+  desktop,
+  locateId,
+  showBriefNote,
+  onQuote,
+}: {
+  turnId: string
+  msg: ResolvedTurnMessage
+  who: string
+  desktop: boolean
+  locateId: string | null
+  showBriefNote: boolean
+  onQuote: (q: QuoteRef) => void
+}) {
+  const [replyCopied, copyReply] = useCopyFlash()
+  const [replyMenuOpen, setReplyMenuOpen] = useState(false)
+  const replyLongPress = useTouchLongPress(() => setReplyMenuOpen(true), !desktop && !!msg.text)
+  return (
+    <div
+      data-entry={msg.entryId}
+      data-ws-msg="assistant"
+      {...replyLongPress}
+      className={cx(
+        'group/reply space-y-2',
+        locateId === msg.entryId && 'rounded-[12px] ring-2 ring-accent/50 ring-offset-4 ring-offset-bg',
+      )}
+    >
+      <div className="flex items-center justify-between gap-2 text-[12.5px] text-fg-3">
+        <span className="font-semibold text-fg-2">{who}</span>
+        <div className="relative flex items-center gap-1">
+          <div
+            data-ws-reply-actions=""
+            className="pointer-events-none absolute top-1/2 right-full hidden -translate-y-1/2 items-center gap-0.5 pr-1.5 opacity-0 transition-opacity duration-120 group-focus-within/reply:pointer-events-auto group-focus-within/reply:opacity-100 group-hover/reply:pointer-events-auto group-hover/reply:opacity-100 sm:flex pointer-coarse:hidden"
+          >
+            <Tip content={replyCopied ? t.ws.copiedShort : t.ws.copyBody}>
+              <button
+                type="button"
+                aria-label={replyCopied ? t.ws.copiedShort : t.ws.copyBody}
+                data-copy-reply={turnId}
+                onClick={() => void copyReply(msg.text)}
+                className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
+              >
+                {replyCopied ? <Check className="size-3.5 text-run" /> : <Copy className="size-3.5" />}
+              </button>
+            </Tip>
+            <Tip content={t.ws.quoteAction}>
+              <button
+                type="button"
+                aria-label={t.ws.quoteAction}
+                data-quote-reply={turnId}
+                onClick={() => onQuote({ id: msg.entryId, role: 'assistant', preview: msg.text })}
+                className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
+              >
+                <Quote className="size-3.5" />
+              </button>
+            </Tip>
+          </div>
+          {msg.at && (
+            <Tip content={absTime(msg.at)}>
+              <span className="tabular max-sm:hidden pointer-coarse:hidden">{hm(msg.at)}</span>
+            </Tip>
+          )}
+          <div className="hidden max-sm:inline-flex pointer-coarse:inline-flex">
+            <Menu
+              open={replyMenuOpen}
+              onOpenChange={setReplyMenuOpen}
+              align="end"
+              width="min-w-[168px]"
+              trigger={
+                <button
+                  type="button"
+                  aria-label={msg.at ? `${hm(msg.at)}${t.common.sep}${t.ws.moreActions}` : t.ws.moreActions}
+                  data-ws-reply-more={turnId}
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-end rounded-[6px] px-1 text-[12px] text-fg-3 transition hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
+                >
+                  {msg.at ? <span className="tabular">{hm(msg.at)}</span> : <MoreHorizontal className="size-4" />}
+                </button>
+              }
+              items={[
+                {
+                  label: replyCopied ? t.ws.copiedShort : t.ws.copyBody,
+                  icon: replyCopied ? <Check className="size-4 text-run" /> : <Copy className="size-4" />,
+                  onSelect: () => void copyReply(msg.text),
+                },
+                {
+                  label: t.ws.quoteAction,
+                  icon: <Quote className="size-4" />,
+                  onSelect: () => onQuote({ id: msg.entryId, role: 'assistant', preview: msg.text }),
+                },
+              ]}
+            />
+          </div>
+        </div>
+      </div>
+      <Md text={msg.text} className="ws-prose" richCode refVariant="plain" />
+      {showBriefNote && (
+        <p className="text-[12px] text-fg-3">{t.turns.briefReply}</p>
+      )}
+    </div>
   )
 }
 
@@ -1264,8 +1419,6 @@ function WorkspaceTurn({
   onBeforeProcessToggle?: (turnId: string, nextOpen: boolean) => void
 }) {
   const desktop = useDesktop()
-  const [replyCopied, copyReply] = useCopyFlash()
-  const [replyMenuOpen, setReplyMenuOpen] = useState(false)
   const c = useMemo(() => classifyTurn(x), [x])
   const searchHit = useMemo(() => (searchQuery ? turnMatchesSearch(x, searchQuery) : null), [x, searchQuery])
   const locateInProcess = !!locateId && (c.internalInbox.some((i) => i.id === locateId) || c.internalActions.some((i) => i.id === locateId))
@@ -1310,6 +1463,7 @@ function WorkspaceTurn({
   const remainingProcessCount = Math.max(0, processEntries.length - visibleProcessEntries.length)
 
   const notes = x.notes ?? []
+  const resolvedMessages = useMemo(() => resolveTurnMessages(x), [x])
   const after = x.after ?? []
   const running = !x.standalone && last && !x.end && busy
   const toolNames = toolLine(x.tools?.names ?? null)
@@ -1322,7 +1476,6 @@ function WorkspaceTurn({
     .filter(Boolean)
     .join(t.common.sep)
   const processPanelId = `ws-process-panel-${x.id}`
-  const replyLongPress = useTouchLongPress(() => setReplyMenuOpen(true), !desktop && !!x.reply)
 
   const empty =
     !x.source &&
@@ -1330,7 +1483,7 @@ function WorkspaceTurn({
     c.internalTotal === 0 &&
     c.urgentItems.length === 0 &&
     c.toolCount === 0 &&
-    !x.reply &&
+    resolvedMessages.length === 0 &&
     notes.length === 0 &&
     after.length === 0 &&
     (x.after_tools?.n ?? 0) === 0
@@ -1548,96 +1701,33 @@ function WorkspaceTurn({
         </div>
       )}
 
-      {/* 5. Agent 正式回复（全文直接排版，正文编号轻量链接，桌面悬浮操作无位移，手机减省略号、点时间或长按开菜单） */}
-      {x.reply ? (
-        <div
-          data-entry={replyKey(x)}
-          data-ws-msg="assistant"
-          {...replyLongPress}
-          className={cx(
-            'group/reply space-y-2',
-            locateId === replyKey(x) && 'rounded-[12px] ring-2 ring-accent/50 ring-offset-4 ring-offset-bg',
-          )}
-        >
-          <div className="flex items-center justify-between gap-2 text-[12.5px] text-fg-3">
-            <span className="font-semibold text-fg-2">{who}</span>
-            <div className="relative flex items-center gap-1">
-              <div
-                data-ws-reply-actions=""
-                className="pointer-events-none absolute top-1/2 right-full hidden -translate-y-1/2 items-center gap-0.5 pr-1.5 opacity-0 transition-opacity duration-120 group-focus-within/reply:pointer-events-auto group-focus-within/reply:opacity-100 group-hover/reply:pointer-events-auto group-hover/reply:opacity-100 sm:flex pointer-coarse:hidden"
-              >
-                <Tip content={replyCopied ? t.ws.copiedShort : t.ws.copyBody}>
-                  <button
-                    type="button"
-                    aria-label={replyCopied ? t.ws.copiedShort : t.ws.copyBody}
-                    data-copy-reply={x.id}
-                    onClick={() => void copyReply(x.reply ?? '')}
-                    className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-                  >
-                    {replyCopied ? <Check className="size-3.5 text-run" /> : <Copy className="size-3.5" />}
-                  </button>
-                </Tip>
-                <Tip content={t.ws.quoteAction}>
-                  <button
-                    type="button"
-                    aria-label={t.ws.quoteAction}
-                    data-quote-reply={x.id}
-                    onClick={() => onQuote({ id: replyKey(x), role: 'assistant', preview: x.reply ?? '' })}
-                    className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-                  >
-                    <Quote className="size-3.5" />
-                  </button>
-                </Tip>
-              </div>
-              {/* 桌面纯时间显示；手机/触屏将时间作为 44×44 可点菜单入口，消除常驻省略号（R-905 §11.2） */}
-              {x.end && (
-                <Tip content={absTime(x.end)}>
-                  <span className="tabular max-sm:hidden pointer-coarse:hidden">{hm(x.end)}</span>
-                </Tip>
-              )}
-              <div className="hidden max-sm:inline-flex pointer-coarse:inline-flex">
-                <Menu
-                  open={replyMenuOpen}
-                  onOpenChange={setReplyMenuOpen}
-                  align="end"
-                  width="min-w-[168px]"
-                  trigger={
-                    <button
-                      type="button"
-                      aria-label={x.end ? `${hm(x.end)}${t.common.sep}${t.ws.moreActions}` : t.ws.moreActions}
-                      data-ws-reply-more={x.id}
-                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-end rounded-[6px] px-1 text-[12px] text-fg-3 transition hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-                    >
-                      {x.end ? <span className="tabular">{hm(x.end)}</span> : <MoreHorizontal className="size-4" />}
-                    </button>
-                  }
-                  items={[
-                    {
-                      label: replyCopied ? t.ws.copiedShort : t.ws.copyBody,
-                      icon: replyCopied ? <Check className="size-4 text-run" /> : <Copy className="size-4" />,
-                      onSelect: () => void copyReply(x.reply ?? ''),
-                    },
-                    {
-                      label: t.ws.quoteAction,
-                      icon: <Quote className="size-4" />,
-                      onSelect: () => onQuote({ id: replyKey(x), role: 'assistant', preview: x.reply ?? '' }),
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-          </div>
-          <Md text={x.reply} className="ws-prose" richCode refVariant="plain" />
-          {briefNote && x.reply_kind === 'brief' && (
-            <p className="text-[12px] text-fg-3">{t.turns.briefReply}</p>
+      {/* 5. Agent 公开进展与正式回复（支持同轮多条正式答复与无 Stop 实时展示，R-909） */}
+      {resolvedMessages.length > 0 && (
+        <div className="space-y-3" data-ws-messages={x.id}>
+          {resolvedMessages.map((m) =>
+            m.phase === 'commentary' ? (
+              <ProgressMessageRow key={m.key} msg={m} highlight={locateId === m.entryId} />
+            ) : (
+              <AssistantReplyBlock
+                key={m.key}
+                turnId={x.id}
+                msg={m}
+                who={who}
+                desktop={desktop}
+                locateId={locateId}
+                showBriefNote={!!briefNote && !!m.briefNote}
+                onQuote={onQuote}
+              />
+            ),
           )}
         </div>
-      ) : running && !hasLiveStrip ? (
+      )}
+      {running && !hasLiveStrip ? (
         <div className="flex items-center gap-2 py-1 text-[13px] text-run">
           <span className="ks-live-dot size-1.5 rounded-full bg-run" />
           <span>{t.turns.running}</span>
         </div>
-      ) : x.end ? (
+      ) : resolvedMessages.length === 0 && x.end ? (
         <div data-entry={replyKey(x)} className="text-[13px] text-fg-3">
           {t.turns.noReply}
         </div>
@@ -1889,8 +1979,11 @@ export function ConversationPane({
     return () => document.removeEventListener('visibilitychange', onVis)
   }, [maybeAdvanceRead])
 
-  // 首次加载或切回本会话：优先定位 locateId，其次恢复本地阅读位置，默认落到底部
-  const totalVisibleEntries = turns.length + pending.length + pendingOptimistic.length
+  // 首次加载或切回本会话：优先定位 locateId，其次恢复本地阅读位置，默认落到底部（含开放轮内多条实时消息计数，R-909）
+  const totalVisibleEntries = useMemo(
+    () => countVisibleTurnEntries(turns) + pending.length + pendingOptimistic.length,
+    [turns, pending.length, pendingOptimistic.length],
+  )
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el || turnsQ.isPending) return

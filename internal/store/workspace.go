@@ -224,6 +224,11 @@ func (s *Store) FillWorkspaceSummaries(ctx context.Context, principal string, li
 		return err
 	}
 	unreadReplies := make(map[string]int, len(list))
+	type seenReply struct {
+		at   time.Time
+		norm string
+	}
+	seenReplies := make(map[string][]seenReply, len(list))
 	for rows.Next() {
 		var sk, atStr, text string
 		if err := rows.Scan(&sk, &atStr, &text); err != nil {
@@ -236,6 +241,53 @@ func (s *Store) FillWorkspaceSummaries(ctx context.Context, principal string, li
 		}
 		t := parseTS(atStr)
 		bump(sk, t, text, "reply")
+		seenReplies[sk] = append(seenReplies[sk], seenReply{at: t, norm: normalizeReplyText(text)})
+		cut := baseline
+		if x.ReadCursorAt != nil && x.ReadCursorAt.After(cut) {
+			cut = *x.ReadCursorAt
+		}
+		if t.After(cut) {
+			unreadReplies[sk]++
+		}
+	}
+	rows.Close()
+
+	// 批量查 turn_messages（正式答复 phase='final'，R-909）：与 turn_replies 交叉去重，不计 commentary 公开进度以免扰动排序和未读口径
+	rows, err = s.db.QueryContext(ctx, `SELECT session_key, at, text FROM turn_messages WHERE phase = 'final' AND session_key IN `+ph+` ORDER BY at ASC, seq ASC`, args...)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var sk, atStr, text string
+		if err := rows.Scan(&sk, &atStr, &text); err != nil {
+			rows.Close()
+			return err
+		}
+		x := byKey[sk]
+		if x == nil {
+			continue
+		}
+		t := parseTS(atStr)
+		bump(sk, t, text, "reply")
+		norm := normalizeReplyText(text)
+		dup := false
+		for _, sr := range seenReplies[sk] {
+			if sr.norm != norm {
+				continue
+			}
+			diff := t.Sub(sr.at)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= 120*time.Second {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		seenReplies[sk] = append(seenReplies[sk], seenReply{at: t, norm: norm})
 		cut := baseline
 		if x.ReadCursorAt != nil && x.ReadCursorAt.After(cut) {
 			cut = *x.ReadCursorAt

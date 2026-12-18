@@ -425,34 +425,51 @@ func liteReason(tool string) string {
 	return "[Kitestring] 轻接入：结束本轮前" + how + "，挂一轮等发给你的答复和消息（你提的决策被答复、发给你的团队消息），然后结束本轮。到了会唤醒你继续；超时就结束本轮，不再续挂。"
 }
 
-// holdReply 留下被拦下的那次结束时的回复（R-109）。
-func (d *Daemon) holdReply(ev protocol.Event) {
-	if ev.Reply == "" {
+// emitBlockedStopReply 在 Stop 被常驻守卫或停下提醒拦下时立即持久化可见正文，绝不留在内存待吞（R-909）。
+//   - 先同步扫描本会话 transcript，优先用真实 source_id 与源时间上报；
+//   - 若无 transcript 或 transcript 中尚未出现相同正文，立即补发 stop_blocked 来源的 EventLiveMessage；
+//   - EventLiveMessage 不改变会话状态（不闪「等你回复」），且不受后续 UserPromptSubmit、ks wait 或重启影响。
+func (d *Daemon) emitBlockedStopReply(ev protocol.Event) {
+	if ev.AgentID != "" {
 		return
 	}
 	key := protocol.SessionKey(ev.Tool, ev.SessionID)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if prev := d.heldReply[key]; prev != "" {
-		ev.Reply = prev + "\n\n" + ev.Reply
+	if d.liveMsgs != nil {
+		d.liveMsgs.scanKeyNow(key)
 	}
-	d.heldReply[key] = summary.Truncate(ev.Reply, protocol.ReplyMax)
-}
-
-// mergeHeldReply 在这一轮真正结束时把留下的回复并到前面；你发新消息时丢弃（那一轮已经过去了）。
-func (d *Daemon) mergeHeldReply(ev *protocol.Event) {
-	if ev.Name != "Stop" && ev.Name != "UserPromptSubmit" {
+	reply := strings.TrimSpace(ev.Reply)
+	if reply == "" {
 		return
 	}
-	key := protocol.SessionKey(ev.Tool, ev.SessionID)
-	d.mu.Lock()
-	held := d.heldReply[key]
-	delete(d.heldReply, key)
-	d.mu.Unlock()
-	if held == "" || ev.Name != "Stop" {
+	if d.liveMsgs != nil && d.liveMsgs.hasRecentFinal(key, reply) {
 		return
 	}
-	ev.Reply = summary.Truncate(strings.TrimSpace(held+"\n\n"+ev.Reply), protocol.ReplyMax)
+	at := ev.Time.UTC()
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	liveEv := protocol.Event{
+		ID:        eventID(),
+		Time:      at,
+		Tool:      ev.Tool,
+		Name:      protocol.EventLiveMessage,
+		SessionID: ev.SessionID,
+		Cwd:       ev.Cwd,
+		Client:    ev.Client,
+		Model:     ev.Model,
+		TurnID:    ev.TurnID,
+		Instance:  ev.Instance,
+		Reply:     summary.Truncate(reply, protocol.ReplyMax),
+		MsgPhase:  protocol.MsgPhaseFinal,
+		MsgOrigin: protocol.MsgOriginStopBlocked,
+	}
+	if d.q != nil {
+		if err := d.q.pushEvent(liveEv); err != nil {
+			d.log.Warn("上报被拦 Stop 可见正文失败", "session", key, "err", err)
+			return
+		}
+		d.wake()
+	}
 }
 
 func residentReason(tool, role string) string {

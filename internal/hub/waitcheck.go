@@ -305,6 +305,7 @@ func (h *Hub) registerSessionReply(api huma.API) {
 			}
 			dl := h.webDeliveryFor(ctx, decisionToAct(d), x, false, false)
 			h.sessionChanged(x.Key)
+			h.broker.publishSessionMsg(SessionMsgPush{SessionKey: x.Key, Kind: "sync"})
 			out := &replyOut{}
 			out.Body.ID, out.Body.Code, out.Body.Delivery = d.ID, d.Code, *dl
 			return out, nil

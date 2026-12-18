@@ -680,6 +680,25 @@ CREATE TABLE IF NOT EXISTS turn_replies (
 );
 CREATE INDEX IF NOT EXISTS turn_replies_session ON turn_replies(session_key, at);
 
+-- 实时可见消息表（R-909）：独立存储公开进展（commentary）与正式答复（final），支持同轮多条答复、无 Stop、
+-- 渐进更新同条、乱序恢复与幂等回补；与 turn_replies 共存互不覆盖。
+CREATE TABLE IF NOT EXISTS turn_messages (
+	id           TEXT PRIMARY KEY,
+	session_key  TEXT NOT NULL,
+	source_id    TEXT NOT NULL DEFAULT '',
+	turn_id      TEXT NOT NULL DEFAULT '',
+	instance     TEXT NOT NULL DEFAULT '',
+	phase        TEXT NOT NULL DEFAULT 'final',
+	seq          INTEGER NOT NULL DEFAULT 0,
+	at           TEXT NOT NULL,
+	updated_at   TEXT NOT NULL,
+	text         TEXT NOT NULL,
+	origin       TEXT NOT NULL DEFAULT 'live',
+	content_hash TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS turn_messages_session ON turn_messages(session_key, at, seq);
+CREATE UNIQUE INDEX IF NOT EXISTS turn_messages_source ON turn_messages(session_key, source_id) WHERE source_id != '';
+
 -- 分享（R-281）：把计划、阶段、需求、会话挂到一个分享上，给熟人 / 团队成员免登录只读访问。
 -- 状态（生效中 / 已失效 / 已撤回）按 expires_at、revoked_at 推算；expires_at 为空表示永久。密码可选，所有链接共用（bcrypt）
 CREATE TABLE IF NOT EXISTS shares (

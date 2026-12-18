@@ -5,6 +5,7 @@ import type { Schemas } from '../api/client'
 import { t } from '../i18n'
 import { modelShort } from '../lib/model'
 import { groupWakes, promptKey, replyKey, toolLine, wakeCounts, wakeKind } from '../lib/turns'
+import { resolveTurnMessages } from '../lib/liveTurns'
 import { absTime, copyText, cx, formatAbs, shortDuration } from '../lib/util'
 import { Badge, Tip } from '../ui/base'
 import { RoleTag } from '../ui/marks'
@@ -363,7 +364,8 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
   const afterSub = x.after_tools.n > 0 || after.some((it) => it.kind !== 'stop_by' && it.kind !== 'ended')
   const running = !x.standalone && last && !x.end && busy
   const notes = x.notes ?? []
-  const empty = !x.source && !inbox.length && !items.length && !after.length && !x.tools.n && !x.after_tools.n && !x.reply && !notes.length
+  const resolvedMessages = resolveTurnMessages(x)
+  const empty = !x.source && !inbox.length && !items.length && !after.length && !x.tools.n && !x.after_tools.n && !resolvedMessages.length && !notes.length
   // 自动唤醒（R-287）：只有待命期间纸鸢送达的写「纸鸢送达」；后台任务通知、子任务回报等显示得轻
   const wk = wakeKind(x)
   const quiet = wk !== '' && wk !== 'kite' && !inbox.length
@@ -422,25 +424,35 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
           </Dim>
         </Rail>
       )}
-      {x.reply ? (
-        <Dim id={replyKey(x)} hit={hit} className="mt-1.5">
-          <div className="mb-1 flex items-center gap-1.5 text-[12px] text-fg-3">
-            <span className="font-medium text-fg-2">{name}</span>
-            {x.end && (
-              <>
-                <span>·</span>
-                <At at={x.end} />
-              </>
-            )}
-          </div>
-          <Reply text={x.reply} note={!!briefNote && x.reply_kind === 'brief'} quiet={quiet} />
-        </Dim>
-      ) : running ? (
+      {resolvedMessages.map((m) =>
+        m.phase === 'commentary' ? (
+          <Dim key={m.key} id={m.entryId} hit={hit} className="mt-1">
+            <div className="flex items-center justify-between gap-2 text-[12px] text-fg-3">
+              <span className="min-w-0 truncate">{oneLine(m.text)}</span>
+              {m.at && <At at={m.at} />}
+            </div>
+          </Dim>
+        ) : (
+          <Dim key={m.key} id={m.entryId} hit={hit} className="mt-1.5">
+            <div className="mb-1 flex items-center gap-1.5 text-[12px] text-fg-3">
+              <span className="font-medium text-fg-2">{name}</span>
+              {m.at && (
+                <>
+                  <span>·</span>
+                  <At at={m.at} />
+                </>
+              )}
+            </div>
+            <Reply text={m.text} note={!!briefNote && !!m.briefNote} quiet={quiet} />
+          </Dim>
+        ),
+      )}
+      {running ? (
         <p className="mt-1 flex items-center gap-1.5 text-[12.5px] text-run">
           <span className="size-1.5 animate-pulse rounded-full bg-run" />
           {t.turns.running}
         </p>
-      ) : x.end ? (
+      ) : !resolvedMessages.length && x.end ? (
         <Dim id={replyKey(x)} hit={hit}>
           <p className="mt-1 text-[12.5px] text-fg-3">{t.turns.noReply}</p>
         </Dim>

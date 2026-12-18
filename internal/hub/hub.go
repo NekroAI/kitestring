@@ -694,6 +694,12 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	if r := []rune(reply); len(r) > protocol.ReplyMax+1 { // 兼容不截断的设备
 		reply = string(r[:protocol.ReplyMax]) + "…"
 	}
+	if reply != "" {
+		reply = string(h.redactBytes([]byte(reply)))
+	}
+	if ev.LastReply != "" {
+		ev.LastReply = string(h.redactBytes([]byte(ev.LastReply)))
+	}
 	// 新提交（R-156）单独存进提交表，不写进事件记录
 	commits := ev.Commits
 	ev.Commits = nil
@@ -750,6 +756,51 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 			return err
 		}
 	}
+	if ev.Name == protocol.EventLiveMessage {
+		// 实时可见消息（R-909）：严格独立持久化并 0ms 直推前端，绝不改变会话状态、待命、唤醒、已读与审批语义。
+		if prev == nil {
+			if err := h.store.SaveSession(ctx, next); err != nil {
+				return err
+			}
+			h.ensureName(ctx, next)
+		}
+		if ev.AgentID == "" && strings.TrimSpace(reply) != "" {
+			saved, changed, err := h.store.UpsertTurnMessage(ctx, store.TurnMessage{
+				ID:         ev.ID,
+				SessionKey: key,
+				SourceID:   ev.MsgID,
+				TurnID:     ev.TurnID,
+				Instance:   ev.Instance,
+				Phase:      ev.MsgPhase,
+				Seq:        ev.MsgSeq,
+				At:         ev.Time,
+				UpdatedAt:  time.Now().UTC(),
+				Text:       reply,
+				Origin:     ev.MsgOrigin,
+			})
+			if err != nil {
+				return err
+			}
+			if saved.Phase == protocol.MsgPhaseFinal {
+				if err := h.store.SetLastReply(ctx, key, saved.Text, saved.At); err != nil {
+					return err
+				}
+			}
+			if changed {
+				tm := toHubTurnMessage(saved)
+				h.broker.publishSessionMsg(SessionMsgPush{
+					SessionKey: key,
+					Kind:       "message",
+					TurnID:     saved.TurnID,
+					Message:    &tm,
+				})
+				if saved.Phase == protocol.MsgPhaseFinal {
+					h.sessionChanged(key)
+				}
+			}
+		}
+		return nil
+	}
 	if err := h.store.SaveSession(ctx, next); err != nil {
 		return err
 	}
@@ -791,6 +842,75 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 				return err
 			}
 		}
+	}
+	// R-909：实时向前端 0ms 直推单会话增量（用户输入 / Stop 回复 / 可见工具 / 中途回答），不等待 sessionPushDelay 与整页补拉。
+	switch {
+	case ev.Name == "UserPromptSubmit" && ev.AgentID == "":
+		src := "terminal"
+		pText := ev.Prompt
+		if ev.Source == protocol.SourceAuto {
+			src, pText = "wake", ""
+		}
+		tid := ev.TurnID
+		if tid == "" {
+			tid = ev.ID
+		}
+		h.broker.publishSessionMsg(SessionMsgPush{
+			SessionKey: key,
+			Kind:       "prompt",
+			TurnID:     tid,
+			Prompt: &LivePromptPush{
+				ID:       ev.ID,
+				TurnID:   tid,
+				Source:   src,
+				Text:     pText,
+				Wake:     ev.Wake,
+				WakeNote: ev.WakeNote,
+				At:       ev.Time,
+			},
+		})
+	case ev.Name == "Stop" && ev.AgentID == "":
+		stopReply, stopKind := reply, "full"
+		if stopReply == "" && ev.LastReply != "" {
+			stopReply, stopKind = ev.LastReply, "brief"
+		}
+		if stopReply == "" {
+			stopKind = "none"
+		}
+		h.broker.publishSessionMsg(SessionMsgPush{
+			SessionKey: key,
+			Kind:       "stop",
+			TurnID:     ev.TurnID,
+			Stop: &LiveStopPush{
+				ID:        ev.ID,
+				TurnID:    ev.TurnID,
+				At:        ev.Time,
+				Reply:     stopReply,
+				ReplyKind: stopKind,
+			},
+		})
+	case ev.Name == "PreToolUse":
+		h.broker.publishSessionMsg(SessionMsgPush{
+			SessionKey: key,
+			Kind:       "tool",
+			TurnID:     ev.TurnID,
+			Tool: &ToolCall{
+				Name:  strings.TrimPrefix(ev.ToolName, "mcp__"),
+				Brief: ev.ToolBrief,
+				At:    ev.Time,
+				Sub:   ev.AgentID != "",
+			},
+		})
+	case ev.Name == protocol.EventMidReply && ev.AgentID == "" && strings.TrimSpace(ev.LastReply) != "":
+		h.broker.publishSessionMsg(SessionMsgPush{
+			SessionKey: key,
+			Kind:       "mid_reply",
+			TurnID:     ev.TurnID,
+			MidReply: &TurnNote{
+				At:   ev.Time,
+				Text: ev.LastReply,
+			},
+		})
 	}
 	if ev.Context > 0 { // 上下文占用（R-60）
 		if err := h.store.SetContext(ctx, key, ev.Context, ev.ContextMax); err != nil {

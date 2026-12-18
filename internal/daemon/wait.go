@@ -153,6 +153,10 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 		timeout = min(v, limit)
 	}
 	until := time.Now().Add(timeout).UTC()
+	// ks wait 进入待命前立即触发一次本会话 transcript 增量扫，确保前台待命前最后一条可见答复零等待上送（R-909）。
+	if d.liveMsgs != nil {
+		d.liveMsgs.scanKeyNow(key)
+	}
 
 	d.mu.Lock()
 	if d.hasActiveWaitLocked(key) {

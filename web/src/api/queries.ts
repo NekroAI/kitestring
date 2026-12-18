@@ -1,9 +1,10 @@
-import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { CatNames } from '../lib/assets'
 import { applyListDelta, cmpDecision, cmpRequirement, createDeltaSync, type DeltaSyncController } from '../lib/deltaSync'
 import { LiveLink, LiveRefused, POLL_WAIT, type LiveEvent } from '../lib/live'
 import { flushDelay } from '../lib/liveGate'
+import { applyLiveSessionMsg, type SessionMsgPush } from '../lib/liveTurns'
 import { classifyQueryWave, createWakeCoalescer } from '../lib/recovery'
 import { schedulePushSync } from '../lib/push'
 import { api, unwrap, type Plan, type Requirement, type Schemas, type Session } from './client'
@@ -55,6 +56,7 @@ type RawSessions = Awaited<ReturnType<typeof fetchSessions>>
 type RawSession = RawSessions['sessions'] extends (infer T)[] | null | undefined ? T : never
 const fetchSessions = () => unwrap(api.GET('/api/sessions'))
 const patches = new Map<string, { rev: number; session: RawSession }>()
+const lastLivePatchAt = new Map<string, number>()
 function upsert(list: RawSession[], s: RawSession): RawSession[] {
   const next = list.some((x) => x.key === s.key) ? list.map((x) => (x.key === s.key ? s : x)) : [s, ...list]
   return next.sort((a, b) => b.last_active_at.localeCompare(a.last_active_at))
@@ -73,16 +75,66 @@ function applySessionPatch(qc: QueryClient, rev: number, s: RawSession) {
     // 后台任务（R-179）或回收的泄露空壳（R-429）不进主列表，并清掉已缓存的增量补丁
     patches.delete(s.key)
     qc.setQueryData<RawSessions>(qk.sessions, (old) => (old ? { ...old, sessions: (old.sessions ?? []).filter((x) => x.key !== s.key) } : old))
-    void qc.invalidateQueries({ queryKey: qk.bgSessions })
-    void qc.invalidateQueries({ queryKey: qk.session(s.key), exact: true })
+    void qc.invalidateQueries({ queryKey: qk.bgSessions, refetchType: 'active' })
+    void qc.invalidateQueries({ queryKey: qk.session(s.key), exact: true, refetchType: 'active' })
     return
   }
   const cur = patches.get(s.key)
   if (cur && cur.rev >= rev) return // 同一会话只认更新的推送
+  const prev = cur?.session
   patches.set(s.key, { rev, session: s })
   qc.setQueryData<RawSessions>(qk.sessions, (old) => (old ? { ...old, sessions: upsert(old.sessions ?? [], s) } : old))
-  void qc.invalidateQueries({ queryKey: qk.session(s.key), exact: true }) // 打开着的会话详情补拉时间线
-  void qc.invalidateQueries({ queryKey: qk.turns(s.key) }) // 按轮的时间线（R-273）
+  void qc.invalidateQueries({ queryKey: qk.session(s.key), exact: true, refetchType: 'active' }) // 打开着的会话详情补拉元数据
+  // R-909：若刚通过 session_msg 0ms 原地合入且会话状态/轮数/待命未变，跳过重复整页 turns 补拉，避免高频全量反复刷新
+  const liveAt = lastLivePatchAt.get(s.key) ?? 0
+  const structurallySame = !!prev && prev.state === s.state && prev.parked === s.parked && prev.turns === s.turns && (prev.unread_count ?? 0) === (s.unread_count ?? 0)
+  if (!(liveAt > 0 && performance.now() - liveAt < 1500 && structurallySame)) {
+    void qc.invalidateQueries({ queryKey: qk.turns(s.key), refetchType: 'active' })
+  }
+}
+
+function oneLineLivePreview(s: string): string {
+  for (const raw of s.trim().split('\n')) {
+    const line = raw.replace(/^[#>\-*\s]+/, '').trim()
+    if (line) return line.length > 120 ? `${line.slice(0, 120)}…` : line
+  }
+  return ''
+}
+
+function applySessionMsgPush(qc: QueryClient, push: SessionMsgPush) {
+  if (!push.session_key) return
+  if (push.kind === 'sync') {
+    void qc.invalidateQueries({ queryKey: qk.turns(push.session_key), refetchType: 'active' })
+    return
+  }
+  let needsRefetch = false
+  qc.setQueryData<InfiniteData<TurnsPage>>(qk.turns(push.session_key), (old) => {
+    const res = applyLiveSessionMsg(old, push)
+    needsRefetch = res.needsRefetch
+    if (res.patched) lastLivePatchAt.set(push.session_key, performance.now())
+    return res.data
+  })
+  if (push.kind === 'message' && push.message?.phase === 'final' && push.message.text) {
+    const preview = oneLineLivePreview(push.message.text)
+    const at = push.message.at
+    qc.setQueryData<RawSessions>(qk.sessions, (old) => {
+      if (!old?.sessions) return old
+      const idx = old.sessions.findIndex((x) => x.key === push.session_key)
+      if (idx < 0) return old
+      const cur = old.sessions[idx]
+      const next = [...old.sessions]
+      next[idx] = {
+        ...cur,
+        last_preview: preview || cur.last_preview,
+        last_preview_kind: 'reply',
+        last_interaction_at: at && (!cur.last_interaction_at || at > cur.last_interaction_at) ? at : cur.last_interaction_at,
+      }
+      return { ...old, sessions: next }
+    })
+  }
+  if (needsRefetch) {
+    void qc.invalidateQueries({ queryKey: qk.turns(push.session_key), refetchType: 'active' })
+  }
 }
 
 // select 一律放在模块级（R-531）：写在调用处时每次渲染都是新函数，react-query 会对每个用到它的组件重新跑一遍 select
@@ -871,6 +923,11 @@ export function refreshTopics(qc: QueryClient, topics: string[]) {
     const id = key.join('\0')
     if (seen.has(id)) return
     seen.add(id)
+    // session-turns 仅刷新当前活跃会话视图，防止切换后后台会话反复全量补拉（R-909）
+    if (key[0] === 'session-turns') {
+      void qc.invalidateQueries({ queryKey: key, refetchType: 'active' })
+      return
+    }
     void qc.invalidateQueries({ queryKey: key })
   }
   for (const topic of topics) {
@@ -1002,6 +1059,14 @@ export function useLiveUpdates(enabled: boolean) {
 
     const handlers: Record<string, (data: string) => void> = {
       ping: (data) => syncClock(data),
+      session_msg: (data) => {
+        try {
+          const p = JSON.parse(data) as SessionMsgPush
+          applySessionMsgPush(qc, p)
+        } catch {
+          void qc.invalidateQueries({ queryKey: ['session-turns'], refetchType: 'active' })
+        }
+      },
       session: (data) => {
         try {
           const p = JSON.parse(data) as { rev: number; session: RawSession }

@@ -12764,6 +12764,8 @@ export interface components {
             items: components["schemas"]["TurnItem"][] | null;
             /** @description 一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序 */
             notes?: components["schemas"]["TurnNote"][] | null;
+            /** @description 本轮公开可见的助手消息列表（公开进展与正式答复），时间正序 */
+            messages?: components["schemas"]["TurnMessage"][] | null;
             /** @description 你在终端说的话（截断）；纸鸢送达的消息开启的一轮为空 */
             prompt?: string;
             prompt_id?: string;
@@ -12824,6 +12826,20 @@ export interface components {
             web?: boolean;
             /** Format: date-time */
             withdrawn_at?: string;
+        };
+        TurnMessage: {
+            /** Format: date-time */
+            at: string;
+            id: string;
+            origin?: string;
+            /** @enum {string} */
+            phase: "commentary" | "final";
+            seq?: number;
+            source_id?: string;
+            /** @description 消息正文（Markdown） */
+            text: string;
+            /** Format: date-time */
+            updated_at?: string;
         };
         TurnNote: {
             /** Format: date-time */

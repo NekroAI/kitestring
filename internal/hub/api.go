@@ -119,6 +119,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerAlertsWeb(webAPI)          // 推进受阻告警（R-642）
 	h.registerWorkspaceWeb(webAPI)       // 统一会话工作区置顶、游标、安全队列变更（R-905，绝不挂 guestAPI）
 	h.registerWorkspaceAgent(agentAPI)   // 设备安全领取网页消息（R-905）
+	h.registerBackfillAgent(agentAPI)    // 历史缺失可见消息检测、预演与幂等回补（R-909）
 
 	root := http.NewServeMux()
 	root.Handle("/api/auth/", publicMux)

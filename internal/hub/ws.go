@@ -371,16 +371,23 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		}
 	case protocol.MsgDelivered:
 		changed := false
+		changedKeys := map[string]bool{}
 		for _, d := range e.Delivered {
 			ok, err := h.store.MarkDelivered(ctx, d.DecisionID, d.SessionKey, d.TurnID, d.Time)
 			if err != nil {
 				h.log.Warn("标记决策已接收失败", "err", err)
 				continue
 			}
-			changed = changed || ok
+			if ok {
+				changed = true
+				changedKeys[d.SessionKey] = true
+			}
 		}
 		if changed {
 			h.broker.publish("decisions", "sessions")
+			for k := range changedKeys {
+				h.broker.publishSessionMsg(SessionMsgPush{SessionKey: k, Kind: "sync"})
+			}
 			h.pushDecisions(ctx, c.dev.ID)
 		}
 		// 回执放在新全集之后（R-413）：daemon 先收到「已送达」的全集再删本地回执，回执还在时收到的旧全集不会被当成重置

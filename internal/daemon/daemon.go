@@ -101,6 +101,7 @@ type Daemon struct {
 	orphanKick          chan struct{}
 	usage               *usageScanner                      // token 用量（R-206）
 	shells              *shellTracker                      // 后台命令（R-208）
+	liveMsgs            *liveMessageWatcher                // 授权会话实时可见消息增量采集（R-909）
 	liveCtx             map[string]protocol.SessionContext // 实时上下文估算值（R-426）
 	ctxRelayTier        map[string]int                     // 已提醒过的最高上下文档位（1/2/3，按级去重，R-426）
 	assetMu             sync.Mutex                         // 资源库推送（R-351）：同一时间只推一批
@@ -208,6 +209,10 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		q.close()
 		return nil, fmt.Errorf("打开后台命令记录失败：%w", err)
 	}
+	if d.liveMsgs, err = openLiveMessages(q.db, d.q.pushEvent, d.wake); err != nil {
+		q.close()
+		return nil, fmt.Errorf("打开实时消息监听失败：%w", err)
+	}
 	d.usage.onLine = d.shells.transcriptLine
 	d.usage.onContext = d.noteContext
 	d.proxy = &httputil.ReverseProxy{
@@ -242,6 +247,9 @@ func (d *Daemon) Close() error {
 		}
 		d.watchMu.Unlock()
 		d.watchWG.Wait()
+		if d.liveMsgs != nil {
+			d.liveMsgs.close()
+		}
 		if d.q != nil {
 			closeErr = d.q.close()
 		}
@@ -311,6 +319,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.watchInstances(ctx)
 	go d.watchTasks(ctx)
 	go d.watchUsage(ctx)
+	if d.liveMsgs != nil {
+		go d.liveMsgs.run(ctx)
+	}
 	go d.watchAssets(ctx)
 	go d.watchCodexQueueWakes(ctx)
 	go d.watchCompactRequests(ctx)
@@ -817,13 +828,15 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 	}
 	if block != "" {
 		// 这一轮没有真正结束，不上报 Stop（否则网页会闪一下“等你回复”，还会推送通知）。
-		// 被拦下时的回复往往就是这一轮的正文（报告、计划），先留着，并到真正结束时一起上送（R-109）
-		d.holdReply(ev)
+		// 被拦下时的正文不再仅留内存（否则新输入、ks wait 或重启会吞掉），立即作为可见消息持久化上报（R-909）。
+		d.emitBlockedStopReply(ev)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(protocol.HookResponse{Block: block})
 		return
 	}
-	d.mergeHeldReply(&ev)
+	if ev.Name == "Stop" && ev.AgentID == "" && d.liveMsgs != nil {
+		d.liveMsgs.scanKeyNow(protocol.SessionKey(ev.Tool, ev.SessionID))
+	}
 	if ev.Name == "Stop" || ev.Name == "Interrupt" {
 		if ev.Tool == protocol.ToolAgy && ev.AgentID == "" {
 			key := protocol.SessionKey(ev.Tool, ev.SessionID)
@@ -1283,6 +1296,9 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 		if d.usage != nil {
 			d.usage.track(key, transcript)
 		}
+		if d.liveMsgs != nil && ev.AgentID == "" && transcript != "" {
+			d.liveMsgs.track(key, req.Tool, transcript, ev.Instance, name)
+		}
 		return protocol.Event{}, false
 	}
 	if name == "Stop" {
@@ -1392,6 +1408,9 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 				d.usage.trackSubagentKind(key, ev.AgentID, usageCodex, tp)
 			}
 		}
+	}
+	if d.liveMsgs != nil && ev.AgentID == "" && transcript != "" {
+		d.liveMsgs.track(key, req.Tool, transcript, ev.Instance, name)
 	}
 	return ev, true
 }

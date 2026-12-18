@@ -32,8 +32,8 @@ type broker struct {
 	boot   string                 // 本次启动的标识，Hub 重启后 rev 从头计，靠它识别旧游标
 }
 
-// ringSize：长轮询能补发的最近消息条数。
-const ringSize = 256
+// ringSize：长轮询能补发的最近消息条数（R-909 增至 512，支撑高频实时消息流的弱网补齐）。
+const ringSize = 512
 
 // pollWaitMax：长轮询单次最长等待（秒）。外网反代链路实测 50 秒以内的请求不受影响。
 const pollWaitMax = 50
@@ -155,6 +155,50 @@ func (b *broker) publishSession(x store.Session) {
 			Rev     int64         `json:"rev"`
 			Session store.Session `json:"session"`
 		}{rev, x})
+		return string(data)
+	})
+}
+
+// LivePromptPush 是实时推送到前端的单条用户输入/唤醒片段（R-909）。
+type LivePromptPush struct {
+	ID       string    `json:"id"`
+	TurnID   string    `json:"turn_id,omitempty"`
+	Source   string    `json:"source"`
+	Text     string    `json:"text,omitempty"`
+	Wake     string    `json:"wake,omitempty"`
+	WakeNote string    `json:"wake_note,omitempty"`
+	At       time.Time `json:"at"`
+}
+
+// LiveStopPush 是实时推送到前端的单条轮次结束与最终回复片段（R-909）。
+type LiveStopPush struct {
+	ID        string    `json:"id"`
+	TurnID    string    `json:"turn_id,omitempty"`
+	At        time.Time `json:"at"`
+	Reply     string    `json:"reply,omitempty"`
+	ReplyKind string    `json:"reply_kind"`
+}
+
+// SessionMsgPush 是 0ms 直推到前端的单会话增量消息事件（SSE event: session_msg，R-909）。
+// 前端按 session_key 直接原地合并进当前会话 turns 缓存，无需等待 sessionPushDelay 与整页 HTTP 补拉。
+type SessionMsgPush struct {
+	Rev        int64           `json:"rev"`
+	SessionKey string          `json:"session_key"`
+	Kind       string          `json:"kind"` // message | prompt | stop | tool | mid_reply | sync
+	TurnID     string          `json:"turn_id,omitempty"`
+	Message    *TurnMessage    `json:"message,omitempty"`
+	Prompt     *LivePromptPush `json:"prompt,omitempty"`
+	Stop       *LiveStopPush   `json:"stop,omitempty"`
+	Tool       *ToolCall       `json:"tool,omitempty"`
+	MidReply   *TurnNote       `json:"mid_reply,omitempty"`
+}
+
+// publishSessionMsg 立即推送单会话实时消息/工具/输入增量（不经 300ms 合并延迟）。
+func (b *broker) publishSessionMsg(p SessionMsgPush) {
+	b.send("session_msg", func(rev int64) string {
+		cp := p
+		cp.Rev = rev
+		data, _ := json.Marshal(cp)
 		return string(data)
 	})
 }

@@ -108,7 +108,7 @@ type SessionText struct {
 	Text     string
 }
 
-// SessionTexts 返回会话主线程的提问与 Stop 回复（含兜底的摘要用回复），时间正序。
+// SessionTexts 返回会话主线程的提问、Stop 回复与实时正式答复（含兜底的摘要用回复），时间正序。
 func (s *Store) SessionTexts(ctx context.Context, key string) ([]SessionText, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id, e.name, e.time, COALESCE(json_extract(e.payload, '$.prompt'), ''), COALESCE(json_extract(e.payload, '$.source'), ''), COALESCE(r.text, json_extract(e.payload, '$.last_reply'), '')
 		FROM events e LEFT JOIN turn_replies r ON r.event_id = e.id
@@ -116,11 +116,11 @@ func (s *Store) SessionTexts(ctx context.Context, key string) ([]SessionText, er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []SessionText
 	for rows.Next() {
 		var id, name, at, prompt, source, reply string
 		if err := rows.Scan(&id, &name, &at, &prompt, &source, &reply); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		if name == "UserPromptSubmit" {
@@ -132,7 +132,25 @@ func (s *Store) SessionTexts(ctx context.Context, key string) ([]SessionText, er
 			out = append(out, SessionText{TurnTime: parseTS(at), EventID: id, Text: reply})
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	// 实时可见正式答复（含同轮多条答复与无 Stop 场景，R-909）同样参与对象索引
+	mrows, err := s.db.QueryContext(ctx, `SELECT id, at, text FROM turn_messages WHERE session_key = ? AND phase = 'final' ORDER BY at ASC, seq ASC`, key)
+	if err != nil {
+		return nil, err
+	}
+	defer mrows.Close()
+	for mrows.Next() {
+		var id, at, text string
+		if err := mrows.Scan(&id, &at, &text); err != nil {
+			return nil, err
+		}
+		out = append(out, SessionText{TurnTime: parseTS(at), EventID: "m:" + id, Text: text})
+	}
+	return out, mrows.Err()
 }
 
 // Act 是会话的一条纸鸢记录（R-273）：需求状态变化、证据、提决策、团队消息、留言、修改、放行、派子任务、简报、交接、收到的消息。

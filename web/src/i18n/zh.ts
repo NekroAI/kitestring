@@ -3990,6 +3990,9 @@ export const zh = {
     pendingLabel: '待处理',
     pinnedToast: '已置顶会话',
     unpinnedToast: '已取消置顶',
+    progressLabel: '进展',
+    expandProgress: '展开进展',
+    foldProgress: '收起进展',
     detail: {
       enterSession: '进入会话',
       teamLog: '查看团队记录',

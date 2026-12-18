@@ -74,9 +74,15 @@ type Event struct {
 	BgTasks   int    `json:"bg_tasks,omitempty"`   // Stop 时仍在运行的后台任务数（后台 shell / 子 Agent）
 	BgBrief   string `json:"bg_brief,omitempty"`   // 后台任务简述，截断
 	LastReply string `json:"last_reply,omitempty"` // 仅在 Hub 侧生成摘要时上送，截断
-	// Reply：Stop 时这一轮的最后一条回复（截到 ReplyMax 字），Hub 存为会话的“最后回复”，不写进事件记录（R-109）
-	Reply    string `json:"reply,omitempty"`
-	Git      *Git   `json:"git,omitempty"`
+	// Reply：Stop 时这一轮的最后一条回复（截到 ReplyMax 字），Hub 存为会话的“最后回复”，不写进事件记录（R-109）；
+	// 实时可见消息（EventLiveMessage，R-909）也复用此字段，同样不写进 events.payload。
+	Reply string `json:"reply,omitempty"`
+	// 实时可见消息元数据（R-909）：来源稳定 ID、公开阶段（commentary / final）、源顺序与来源途径。
+	MsgID     string `json:"msg_id,omitempty"`
+	MsgPhase  string `json:"msg_phase,omitempty"`
+	MsgSeq    int    `json:"msg_seq,omitempty"`
+	MsgOrigin string `json:"msg_origin,omitempty"`
+	Git       *Git   `json:"git,omitempty"`
 	Instance string `json:"instance,omitempty"` // 所属终端（agent 进程号 + 启动时间），区分同一对话在多个终端打开
 	// Tools：这个会话的 Kitestring 工具（MCP 进程）版本状态，daemon 发现变化时随下一条事件捎上（R-59）。
 	// "ok" 表示已是最新；其它非空值是过期工具的版本（"旧版" 表示太旧、没有上报版本）；空表示没有变化。
@@ -167,6 +173,58 @@ const EventMidReply = "KsMidReply"
 
 // MidReplyMax 是中途回答上送的字数上限（R-678）。
 const MidReplyMax = 4000
+
+// EventLiveMessage：会话公开可见消息实时同步事件（R-909）。
+// 仅承载用户可见的公开进展（commentary）与正式答复（final），绝不携带隐藏推理、系统/开发指令、hook 反馈或工具原文；
+// 落库进独立 turn_messages 表，不改会话状态、待命、唤醒、已读与审批语义。
+const EventLiveMessage = "KsMessage"
+
+const (
+	MsgPhaseCommentary = "commentary"
+	MsgPhaseFinal      = "final"
+
+	MsgOriginLive        = "live"
+	MsgOriginStopBlocked = "stop_blocked"
+	MsgOriginBackfill    = "backfill"
+)
+
+// BackfillMessage 是安全回补单条可见消息的结构化载荷（绝不上传完整 transcript，R-909）。
+type BackfillMessage struct {
+	SourceID    string    `json:"source_id"`
+	TurnID      string    `json:"turn_id,omitempty"`
+	Instance    string    `json:"instance,omitempty"`
+	Phase       string    `json:"phase" enum:"commentary,final"`
+	Seq         int       `json:"seq,omitempty"`
+	At          time.Time `json:"at"`
+	Text        string    `json:"text"`
+	ContentHash string    `json:"content_hash,omitempty"`
+}
+
+// BackfillItemResult 是回补预演或执行后每条候选消息的可核验结果（不回显敏感原文，R-909）。
+type BackfillItemResult struct {
+	SourceID    string    `json:"source_id"`
+	TurnID      string    `json:"turn_id,omitempty"`
+	Phase       string    `json:"phase"`
+	Seq         int       `json:"seq,omitempty"`
+	At          time.Time `json:"at"`
+	TextRunes   int       `json:"text_runes"`
+	ContentHash string    `json:"content_hash"`
+	Status      string    `json:"status" enum:"missing,inserted,exists_message,exists_reply"`
+}
+
+// BackfillResult 是历史缺失检测、预演与幂等回补的汇总结果（R-909）。
+type BackfillResult struct {
+	SessionKey      string               `json:"session_key"`
+	DryRun          bool                 `json:"dry_run"`
+	From            string               `json:"from,omitempty"`
+	To              string               `json:"to,omitempty"`
+	Phases          []string             `json:"phases,omitempty"`
+	ScannedTotal    int                  `json:"scanned_total"`
+	MissingCount    int                  `json:"missing_count"`
+	InsertedCount   int                  `json:"inserted_count"`
+	SkippedExisting int                  `json:"skipped_existing"`
+	Items           []BackfillItemResult `json:"items"`
+}
 
 // Decision 是下行到 daemon、等待注入的已决策项。
 type Decision struct {

@@ -48,8 +48,39 @@ type Turn struct {
 	Waits     []TurnWait `json:"waits,omitempty" doc:"这一轮里挂 ks wait 的记录"`
 	// Notes：一轮进行中对网页上发的话的当场回答（托管 agy 会话，R-678），时间正序
 	Notes []TurnNote `json:"notes,omitempty" doc:"一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序"`
+	// Messages：这一轮内有序去重的公开可见助手消息（公开进展 commentary 与正式答复 final，R-909），支持同轮多条答复与无 Stop 场景。
+	Messages []TurnMessage `json:"messages,omitempty" doc:"本轮公开可见的助手消息列表（公开进展与正式答复），时间正序"`
 	// Standalone：未匹配到实际会话轮次的独立网页消息（按实际时间插入时间线，不错挂到已结束轮或无关手工输入，R-902）。
 	Standalone bool `json:"standalone,omitempty" doc:"未匹配到实际会话轮次的独立网页消息"`
+}
+
+// TurnMessage 是一轮内的一条公开可见助手消息（R-909）。
+type TurnMessage struct {
+	ID        string     `json:"id"`
+	SourceID  string     `json:"source_id,omitempty"`
+	Phase     string     `json:"phase" enum:"commentary,final"`
+	Text      string     `json:"text" doc:"消息正文（Markdown）"`
+	At        time.Time  `json:"at"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	Seq       int        `json:"seq,omitempty"`
+	Origin    string     `json:"origin,omitempty"`
+}
+
+func toHubTurnMessage(m store.TurnMessage) TurnMessage {
+	tm := TurnMessage{
+		ID:       m.ID,
+		SourceID: m.SourceID,
+		Phase:    m.Phase,
+		Text:     m.Text,
+		At:       m.At,
+		Seq:      m.Seq,
+		Origin:   m.Origin,
+	}
+	if !m.UpdatedAt.IsZero() && !m.UpdatedAt.Equal(m.At) {
+		u := m.UpdatedAt
+		tm.UpdatedAt = &u
+	}
+	return tm
 }
 
 // TurnNote 是一轮进行中对某句网页消息的当场回答（R-678）。
@@ -247,6 +278,10 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		return nil, err
 	}
 	replies, err := h.store.TurnReplies(ctx, key, lo, before)
+	if err != nil {
+		return nil, err
+	}
+	liveMsgs, err := h.store.TurnMessages(ctx, key, lo, before)
 	if err != nil {
 		return nil, err
 	}
@@ -543,6 +578,7 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		}
 	}
 	attachMidReplies(turns, mids, slack)
+	turns = attachTurnMessages(turns, liveMsgs, slack)
 	if len(standalone) > 0 {
 		turns = append(turns, standalone...)
 		sort.SliceStable(turns, func(i, j int) bool { return turns[i].Start.Before(turns[j].Start) })
@@ -751,6 +787,57 @@ func attachMidReplies(turns []*Turn, mids []protocol.Event, slack time.Duration)
 	}
 }
 
+// attachTurnMessages 将实时持久化的公开可见助手消息精确归属到所属轮次（R-909）：
+//   - 当多个 UserPromptSubmit 共享同一 native turn_id（如 Codex 轮内插话）时，按「Start <= msg.At + slack 的最近一轮」精准区分，绝不把早条消息错挂到后一轮；
+//   - 同轮内按 (at, seq, id) 有序排列，支持同轮多条 final、无 Stop、跨轮和乱序补齐。
+func attachTurnMessages(turns []*Turn, msgs []store.TurnMessage, slack time.Duration) []*Turn {
+	if len(msgs) == 0 {
+		return turns
+	}
+	for _, m := range msgs {
+		var host *Turn
+		if m.TurnID != "" {
+			for _, t := range turns {
+				if t.Start.After(m.At.Add(slack)) {
+					break
+				}
+				if t.ID == m.TurnID {
+					host = t
+				}
+			}
+		}
+		if host == nil {
+			for _, t := range turns {
+				if t.Start.After(m.At.Add(slack)) {
+					break
+				}
+				host = t
+			}
+		}
+		if host == nil {
+			if len(turns) == 0 || turns[0].ID != "pre" {
+				turns = append([]*Turn{{ID: "pre", Start: m.At, ReplyKind: "none"}}, turns...)
+			}
+			host = turns[0]
+		}
+		host.Messages = append(host.Messages, toHubTurnMessage(m))
+	}
+	for _, t := range turns {
+		if len(t.Messages) > 1 {
+			sort.SliceStable(t.Messages, func(i, j int) bool {
+				if !t.Messages[i].At.Equal(t.Messages[j].At) {
+					return t.Messages[i].At.Before(t.Messages[j].At)
+				}
+				if t.Messages[i].Seq != t.Messages[j].Seq {
+					return t.Messages[i].Seq < t.Messages[j].Seq
+				}
+				return t.Messages[i].ID < t.Messages[j].ID
+			})
+		}
+	}
+	return turns
+}
+
 func sortItems(a []TurnItem) {
 	sort.SliceStable(a, func(i, j int) bool { return a[i].At.Before(a[j].At) })
 }
@@ -839,7 +926,9 @@ func sessionObjects(acts []store.Act, texts []store.SessionText) []SessionObject
 				continue
 			}
 			id := "r:" + t.EventID
-			if t.Prompt {
+			if strings.HasPrefix(t.EventID, "m:") {
+				id = t.EventID
+			} else if t.Prompt {
 				id = "p:" + t.EventID
 			}
 			if len(o.Items) == 0 || o.Items[len(o.Items)-1] != id {
@@ -917,6 +1006,7 @@ func (h *Hub) registerSessionTurns(api huma.API) {
 			}
 			return out, nil
 		})
+	h.registerBackfillOwner(api)
 }
 
 // RunTask 是一个在跑的子任务或后台命令（R-273 验收第 5 条：名字 · 模型 · 时长，不显示原始命令）。
