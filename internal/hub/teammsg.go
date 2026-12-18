@@ -73,8 +73,27 @@ func offlineWhy(x store.Session) string {
 	return why
 }
 
-// deliveryOf 推出消息 d 对收件会话 x（ok = 会话存在）现在的送达状态。
+// deliveryOf 推出消息 d 对收件会话 x（ok = 会话存在）现在的送达状态（纯记录版，供不带 Hub 的单测直接调用）。
 func deliveryOf(d store.Decision, x store.Session, ok bool, at time.Time) Delivery {
+	return deliveryOfWith(d, x, ok, at, wakeAbilityAt, nil, false)
+}
+
+// deliveryOf 结合 Hub 侧 Rex Codex 原生队列能力与唤醒状态，推出消息 d 对收件会话 x 的送达状态（R-902）。
+func (h *Hub) deliveryOf(ctx context.Context, d store.Decision, x store.Session, ok bool, at time.Time) Delivery {
+	if h == nil || !ok {
+		return deliveryOf(d, x, ok, at)
+	}
+	var wake *codexWakeRec
+	if isRexCodexSession(x) && d.Status == store.DecAnswered && !d.FYI {
+		wake = h.latestCodexWake(x.Key, d.ID)
+	}
+	queueReachable := h.sessionQueueReachable(ctx, x, at)
+	return deliveryOfWith(d, x, ok, at, func(s store.Session, t time.Time) (bool, string) {
+		return h.wakeAbilityFor(ctx, s, t)
+	}, wake, queueReachable)
+}
+
+func deliveryOfWith(d store.Decision, x store.Session, ok bool, at time.Time, wakeFn func(store.Session, time.Time) (bool, string), wake *codexWakeRec, queueReachable bool) Delivery {
 	out := Delivery{Code: d.Code, To: d.SessionKey}
 	if ok {
 		out.Title, out.Role, out.Tool = shownTitle(x), x.Role, x.Harness()
@@ -107,21 +126,45 @@ func deliveryOf(d store.Decision, x store.Session, ok bool, at time.Time) Delive
 	case sessionOffline(x):
 		out.Status, out.Reason = OfflineSt, offlineWhy(x)+"；会话恢复后才会收到"
 	default:
-		now, why := wakeAbilityAt(x, at)
+		now, why := wakeFn(x, at)
 		out.Status = PendingWakeSt
 		out.Held = d.FYI
-		switch {
-		case d.FYI && now:
-			out.Reason = "仅告知，不唤醒（会话" + why + "），下次唤醒或用户发消息时一并送达"
-		case d.FYI:
-			out.Reason = "仅告知，不唤醒：" + why
-		case now:
-			out.Reason = "立即送达（" + why + "）"
-		default:
-			out.Reason = why
+		if !d.FYI && isRexCodexSession(x) && x.AvailabilityAt(at) == store.AvailOnline {
+			// Rex Codex 走原生队列异步唤醒：入队不算已送达/处理中，展示明确队列状态（R-902）
+			switch {
+			case !now:
+				out.Reason = why
+			case wake != nil && (wake.Status == protocol.CodexWakeDispatching || wake.Status == protocol.CodexWakeQueued):
+				if wake.activeAt(at) {
+					out.Reason = codexWakeQueuedReason
+				} else {
+					out.Reason = codexWakeExpiredReason
+				}
+			case wake != nil && wake.Status == protocol.CodexWakeExpired:
+				out.Reason = codexWakeExpiredReason
+			case wake != nil && wake.Status == protocol.CodexWakeFailed:
+				if wake.Reason != "" {
+					out.Reason = codexWakeFailedReason(wake.Reason)
+				} else {
+					out.Reason = codexWakeFailedFallbackReason
+				}
+			default:
+				out.Reason = codexWakeQueuedReason
+			}
+		} else {
+			switch {
+			case d.FYI && now:
+				out.Reason = "仅告知，不唤醒（会话" + why + "），下次唤醒或用户发消息时一并送达"
+			case d.FYI:
+				out.Reason = "仅告知，不唤醒：" + why
+			case now:
+				out.Reason = "立即送达（" + why + "）"
+			default:
+				out.Reason = why
+			}
 		}
 	}
-	out.Stuck = out.Status == PendingWakeSt && stuckFor(d, x, ok, at)
+	out.Stuck = out.Status == PendingWakeSt && !queueReachable && stuckFor(d, x, ok, at)
 	out.StatusLabel = deliveryLabel[out.Status]
 	return out
 }
@@ -148,7 +191,7 @@ func (h *Hub) deliveries(ctx context.Context, list []store.Decision) []Delivery 
 	out := make([]Delivery, 0, len(list))
 	for _, d := range list {
 		x, err := h.store.GetSession(ctx, d.SessionKey)
-		out = append(out, deliveryOf(d, x, err == nil, at))
+		out = append(out, h.deliveryOf(ctx, d, x, err == nil, at))
 	}
 	return out
 }
@@ -303,7 +346,7 @@ func (h *Hub) registerAgentBroadcast(api huma.API) {
 				h.decisionsChanged(ctx, d)
 				sent = append(sent, d)
 				out.Body.Codes = append(out.Body.Codes, d.Code)
-				out.Body.Recipients = append(out.Body.Recipients, deliveryOf(d, x, true, at))
+				out.Body.Recipients = append(out.Body.Recipients, h.deliveryOf(ctx, d, x, true, at))
 			}
 			out.Body.Sent = len(sent)
 			kind := "要动手"

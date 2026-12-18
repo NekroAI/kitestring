@@ -1017,6 +1017,9 @@ func (h *Hub) registerWeb(api huma.API) {
 				}
 			}
 			if now, err := h.store.GetProject(ctx, in.ID); err == nil {
+				if cur.DisableAutoStart != now.DisableAutoStart {
+					h.pushAllCodexQueueEligible(ctx)
+				}
 				for _, text := range projectSettingsChanges(cur, now) {
 					h.onSettingsChanged(ctx, in.ID, text) // 用户改项目设置，订阅了 settings 的 主调度 / 主助理 被唤醒（R-171）
 				}
@@ -1410,6 +1413,13 @@ func (h *Hub) registerWeb(api huma.API) {
 			}
 			for id := range devices {
 				h.pushDecisions(ctx, id)
+			}
+			woke := map[string]bool{}
+			for _, d := range out.Body.Decisions {
+				if d.SessionKey != "" && d.Status == store.DecAnswered && !(store.QuietKind(d.Kind) && d.FYI) && !woke[d.SessionKey] {
+					woke[d.SessionKey] = true
+					h.maybeWakeCodexQueue(ctx, d.SessionKey)
+				}
 			}
 			if len(out.Body.Decisions) > 0 {
 				byProj := map[string][]string{}

@@ -48,7 +48,7 @@ func (h *Hub) registerStopWeb(api huma.API) {
 				return nil, err
 			}
 			out := &stopOut{}
-			out.Body.Stopped, out.Body.Message = []string{x.Key}, stopToast(x)
+			out.Body.Stopped, out.Body.Message = []string{x.Key}, h.stopToastFor(ctx, x)
 			return out, nil
 		})
 	huma.Register(api, huma.Operation{OperationID: "stop-project", Method: http.MethodPost, Path: "/api/projects/{id}/stop", Tags: []string{"projects"},
@@ -100,6 +100,13 @@ func stopToast(x store.Session) string {
 		return "已发出停下提醒，会话运行中，本轮结束时收到。"
 	}
 	return "已记为下线，停下提醒在下次发消息时送达。"
+}
+
+func (h *Hub) stopToastFor(ctx context.Context, x store.Session) string {
+	if x.AvailabilityAt(time.Now()) == store.AvailOnline && h.sessionQueueReachable(ctx, x, time.Now()) {
+		return "已发出停下提醒，已提交唤醒，等待会话开始新一轮。"
+	}
+	return stopToast(x)
 }
 
 // stopIssuer 是谁让会话停下（R-656）：零值为用户在工作台上点「停下」；主调度 / 主助理用 ks session stop 时记发起会话、身份和理由。
@@ -161,9 +168,10 @@ func (h *Hub) stopSessionBy(ctx context.Context, x store.Session, tellTeam bool,
 	if is.Inline {
 		_, _ = h.store.MarkDelivered(ctx, d.ID, x.Key, "inline", now)
 	}
-	// 既没在运行也没待命（本轮已结束、没挂 ks wait）：没有要停在稳妥点的这一轮，直接记为已下线；提醒在用户下次发消息时送达
+	// 既没在运行也没待命（本轮已结束、没挂 ks wait）：没有要停在稳妥点的这一轮，直接记为已下线；提醒在用户下次发消息时送达。
+	// 若是合格的 Rex Codex 空闲会话（且非 inline 结束自己），不直接标下线，让停下提醒通过原生队列唤醒会话写交接再下线（R-902）。
 	offlineNow := false
-	if x.AvailabilityAt(now) == store.AvailOnline {
+	if x.AvailabilityAt(now) == store.AvailOnline && (is.Inline || !h.sessionQueueReachable(ctx, x, now)) {
 		offlineNow, _ = h.store.SetOffline(ctx, x.Key, &now)
 	}
 	// R-244 / R-438 统一指令留痕：停下指令写入共用 relay_auths 记录，供通讯页与会话详情统一展示

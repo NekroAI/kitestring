@@ -332,6 +332,7 @@ func (h *Hub) registerHarnessWeb(api huma.API) {
 			}
 			return nil, apiErr(err)
 		}
+		h.pushCodexQueueEligible(ctx, d.ID)
 		h.broker.publish("devices")
 		updated, err := h.store.GetDevice(ctx, d.ID)
 		if err != nil {

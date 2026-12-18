@@ -67,6 +67,11 @@ func pmReachable(x store.Session, now time.Time) bool {
 	return false
 }
 
+// sessionReachable 在 pmReachable 基础上把合格的空闲 Rex Codex 会话视作可唤醒可达（R-902）。
+func (h *Hub) sessionReachable(ctx context.Context, x store.Session, now time.Time) bool {
+	return pmReachable(x, now) || h.sessionQueueReachable(ctx, x, now)
+}
+
 func (h *Hub) stuckWatch(ctx context.Context) {
 	t := time.NewTicker(stuckWatchEvery)
 	defer t.Stop()
@@ -229,7 +234,7 @@ func (h *Hub) stuckNotify(ctx context.Context, x store.Session, kind string, wai
 	pmIdle := false
 	if pmKey != "" && pmKey != x.Key {
 		if pm, err := h.store.GetSession(ctx, pmKey); err == nil {
-			reach = pmReachable(pm, now)
+			reach = h.sessionReachable(ctx, pm, now)
 			pmIdle = !reach
 		}
 	}

@@ -116,9 +116,15 @@ type Daemon struct {
 	startSessionFn      func(ctx context.Context, q protocol.StartSessionReq) protocol.StartSessionResult // 测试注入：跨设备开会话（R-627）
 	probeDirsFn         func(q protocol.ProbeDirsReq) protocol.ProbeDirsResult                            // 测试注入：跨设备目录扫描（R-627）
 	lastToolsProbe      time.Time                                                                         // 最近一次工具探测时间（10s 节流，R-627）
-	lastToolsSnap       []protocol.DeviceToolInfo                                                         // 最近一次工具探测结果缓存（R-627）
-	rex                 rexRuntime                                                                        // Rex 终端开启与安装的状态
-	writeDirs           map[string]string                                                                 // 规范化写代码目录 → 占用的会话键（R-627）
+	lastToolsSnap             []protocol.DeviceToolInfo                                                         // 最近一次工具探测结果缓存（R-627）
+	rex                       rexRuntime                                                                        // Rex 终端开启与安装的状态
+	codexWakeMu               sync.Mutex                                                                        // 串行化本机 Codex 原生队列唤醒前置校验与落盘（R-902）
+	codexQueueEligible        map[string]bool                                                                   // Hub 下发：本设备上获授权可走原生队列唤醒的 Rex Codex 会话集合（R-902）
+	sessionHookState          map[string]string                                                                 // 会话键 → 主线程实时 hook 状态（running/waiting_approval/waiting_answer/idle/ended，R-902）
+	codexQueueRunFn           CodexQueueRunner                                                                  // 测试注入：codex queue 命令执行器（R-902）
+	codexQueueSupportOverride *bool                                                                             // 测试注入：覆写本机 codex queue 能力探测（R-902）
+	codexQueueTTL             time.Duration                                                                     // 测试注入：队列唤醒确认超时（默认 60s，R-902）
+	writeDirs                 map[string]string                                                                 // 规范化写代码目录 → 占用的会话键（R-627）
 	managed             map[string]*managedProc                                                           // 本机纸鸢托管会话进程表（agy acp / codex tailer，R-639）
 	pendingPerms        map[string]*pendingPerm                                                           // 待用户审批的 agy acp 授权请求（R-639）
 	shuttingDown        bool                                                                              // daemon 正在优雅重启/退出（R-639）
@@ -131,6 +137,11 @@ type Daemon struct {
 	agyRoundBase        map[string]uint64                                                                 // 会话键 → agy 顶层最近一个回合开始（UserPromptSubmit）时的 Stop 计数：一次托管 prompt 里 agy 会跑多个回合，补发只看最后一个回合（R-749）
 	managedStopGrace    time.Duration                                                                     // 测试注入：prompt 返回后等 hook Stop 的宽限期（默认 1s，R-710）
 	managedStopMaxWait  time.Duration                                                                     // 测试注入：有在途 Stop hook 时最多等多久（默认 10s，R-710）
+	closeOnce           sync.Once
+	watchMu             sync.Mutex
+	closed              bool
+	closedCh            chan struct{}
+	watchWG             sync.WaitGroup
 }
 
 type toolUse struct {
@@ -166,7 +177,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hub_url 无效：%w", err)
 	}
-	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, lostPending: map[string]protocol.SessionInstance{}, recovered: make(chan struct{}), latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}, managed: map[string]*managedProc{}, pendingPerms: map[string]*pendingPerm{}}
+	d := &Daemon{cfg: cfg, hubParsed: hub, mainClient: newMainProbeClient(), saveConfigFn: SaveConfig, log: log, q: q, git: newGitCache(), commits: newCommitScan(), kick: make(chan struct{}, 1), accelKick: make(chan struct{}, 1), sessions: map[string]*sessionInfo{}, toolUses: map[string]toolUse{}, instances: map[string]string{}, dshInst: map[string]map[string]bool{}, seeded: map[string][]string{}, lostPending: map[string]protocol.SessionInstance{}, recovered: make(chan struct{}), latest: map[string]string{}, staleWarn: map[string]bool{}, waiting: map[string]int64{}, waitCtx: map[string]context.Context{}, parkedWait: map[string]int64{}, waitDelivering: map[string]int{}, pendingWaitDelivery: map[string]string{}, keepOnline: map[string]time.Time{}, stopBlocks: map[string]int{}, liteRound: map[string]string{}, heldReply: map[string]string{}, liveCtx: map[string]protocol.SessionContext{}, ctxRelayTier: map[string]int{}, tools: newToolsState(), tasks: newTaskState(), direct: make(chan protocol.Envelope, 8), orphanKick: make(chan struct{}, 1), assetKick: make(chan struct{}, 1), agyTurns: map[string]*agyTurnState{}, agySubs: map[string]*agySubInfo{}, agyPendingSubs: map[string][]*agySubInfo{}, agyDeferred: map[string]*agyDeferredSession{}, agyMCP: map[string][]*agyPendingMCP{}, codexQueueEligible: map[string]bool{}, sessionHookState: map[string]string{}, managed: map[string]*managedProc{}, pendingPerms: map[string]*pendingPerm{}, closedCh: make(chan struct{})}
 	d.toolCond = sync.NewCond(&d.mu)
 	d.accel = newAccelState()
 	d.accel.onDown = func(base, reason string) {
@@ -207,9 +218,49 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 	return d, nil
 }
 
+// Close 停止后台观察协程并关闭 daemon.db（幂等），避免进程退出或 Windows 测试清理时残留文件句柄。
+func (d *Daemon) Close() error {
+	var closeErr error
+	d.closeOnce.Do(func() {
+		d.watchMu.Lock()
+		d.closed = true
+		if d.closedCh != nil {
+			close(d.closedCh)
+		}
+		d.watchMu.Unlock()
+		d.watchWG.Wait()
+		if d.q != nil {
+			closeErr = d.q.close()
+		}
+	})
+	return closeErr
+}
+
+func (d *Daemon) isClosed() bool {
+	d.watchMu.Lock()
+	defer d.watchMu.Unlock()
+	return d.closed
+}
+
+// goWatch 在 daemon 尚未关闭时以 watchWG 跟踪启动后台协程，确保 Close() 在关库前等其退出。
+func (d *Daemon) goWatch(fn func()) bool {
+	d.watchMu.Lock()
+	if d.closed {
+		d.watchMu.Unlock()
+		return false
+	}
+	d.watchWG.Add(1)
+	d.watchMu.Unlock()
+	go func() {
+		defer d.watchWG.Done()
+		fn()
+	}()
+	return true
+}
+
 // Run 启动 daemon，阻塞直到 ctx 结束。
 func (d *Daemon) Run(ctx context.Context) error {
-	defer d.q.close()
+	defer d.Close()
 	sock := SocketPath()
 	if c, err := net.DialTimeout("unix", sock, 300*time.Millisecond); err == nil {
 		c.Close()
@@ -248,6 +299,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	go d.watchTasks(ctx)
 	go d.watchUsage(ctx)
 	go d.watchAssets(ctx)
+	go d.watchCodexQueueWakes(ctx)
 	d.noteRecoverKeys(d.q.managedListActive()) // 先同步记下，接回协程开始前定时核对就认得出（R-677）
 	go func() {
 		d.recoverManagedSessions(ctx)
@@ -310,7 +362,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}
@@ -320,6 +372,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	d.resendOrphans()
 	d.resendPendingPerms()
 	d.resendRexBinds()
+	d.resendCodexQueueResults()
 	go d.checkManagedAfterRecover(cctx) // 接回的托管会话里 Hub 已记为结束的，收掉（R-677）
 	d.kickAssets()
 	d.usage.reset()
@@ -385,6 +438,7 @@ func (d *Daemon) session(ctx context.Context) error {
 			}
 		case <-flush.C:
 			d.resendRexBinds()
+			d.resendCodexQueueResults()
 			inflight = false // 超时未收到回执则重发（Hub 幂等）
 		}
 	}
@@ -398,6 +452,21 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 		}
 	case protocol.MsgLaunchAck:
 		d.ackRexBinds(e.Ack)
+	case protocol.MsgCodexQueueAck:
+		d.ackCodexQueueResults(e.Ack)
+	case protocol.MsgCodexQueueEligible:
+		d.mu.Lock()
+		if e.CodexQueueEligible == nil {
+			d.codexQueueEligible = map[string]bool{}
+		} else {
+			d.codexQueueEligible = e.CodexQueueEligible
+		}
+		d.mu.Unlock()
+	case protocol.MsgCodexQueueWake:
+		if e.CodexQueueWake != nil {
+			req := *e.CodexQueueWake
+			d.goWatch(func() { d.handleCodexQueueWake(req) })
+		}
 	case protocol.MsgUsageAck:
 		d.usage.acked(e.Ack)
 	case protocol.MsgShellsAck:
@@ -611,6 +680,7 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 	ev, ok := d.buildEvent(req)
 	if ok {
 		d.noteRexLaunchHook(req, ev)
+		d.noteSessionHookState(ev)
 	}
 	stopPushed := false // agy 顶层 Stop/Interrupt 已上送 hub（被拦下继续的不算）
 	if ok && isAgyTopStopEvent(ev) {
@@ -709,6 +779,11 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if ev.Name == "Stop" {
+		if ev.Tool == protocol.ToolCodex && ev.AgentID == "" {
+			key := protocol.SessionKey(ev.Tool, ev.SessionID)
+			d.cancelCodexZombieWaitOnStop(key)
+			d.extendCodexQueueWakeOnStop(key)
+		}
 		// 常驻会话的 Stop 可能在宽限期里等了一会儿 ks wait 登记；这期间上报的 KsWait 时间更晚，
 		// Stop 若仍用收到时的时间，到了 Hub 会被当成乱序的旧事件丢掉，状态停在“运行中”（R-108）。
 		// ID 也要重取：上送队列按 ID（ULID，按生成时刻）排序，沿用收到时的 ID 会排在 KsWait 前面先发，
@@ -724,13 +799,18 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 			Model: ev.Model,
 		})
 	}
+	matchedWakeID, isWakeEcho := d.matchCodexQueueWake(&ev, str(req.Payload, "prompt"))
 	ev.Tools = d.toolsForEvent(protocol.SessionKey(ev.Tool, ev.SessionID))
 	if err := d.q.pushEvent(ev); err != nil {
 		d.log.Warn("事件入队失败", "err", err)
 	} else if isAgyTopStopEvent(ev) {
 		stopPushed = true
 	}
-	resp := protocol.HookResponse{Context: d.injection(ev)}
+	injectCtx := d.injectionFor(ev, matchedWakeID)
+	if isWakeEcho && injectCtx == "" {
+		injectCtx = codexQueueNoPendingNote
+	}
+	resp := protocol.HookResponse{Context: injectCtx}
 	if p := d.rolePrompt(ev); p != "" {
 		resp.Context = p + resp.Context
 	}
@@ -1429,6 +1509,13 @@ func claudeModel(path string) string {
 
 // injection 按 D15 计算本次 hook 需要注入的决策文本，并记录送达。
 func (d *Daemon) injection(ev protocol.Event) string {
+	return d.injectionFor(ev, "")
+}
+
+// injectionFor 在 injection 基础上支持 Codex 原生队列唤醒按匹配轮次限定注入（R-902）：
+// 当本会话存在未过期的 Codex 队列唤醒且本次 UserPromptSubmit 不是匹配的唤醒轮次（例如用户手动插话）时，
+// 暂不把待送达消息抢注进无关手工输入，留给即将出队的匹配唤醒轮次一次性注入。
+func (d *Daemon) injectionFor(ev protocol.Event, matchedWakeID string) string {
 	redeliver := (ev.Name == "SessionStart" || (ev.Tool == protocol.ToolAgy && ev.Name == "UserPromptSubmit")) && (ev.Source == "resume" || ev.Source == "compact")
 	if ev.Tool == protocol.ToolDSH && ev.Name == "PostCompact" {
 		redeliver = true // DSH 的压缩不走 SessionStart：压缩后同样重发仍然有效的答复（R-251）
@@ -1437,6 +1524,7 @@ func (d *Daemon) injection(ev protocol.Event) string {
 		return ""
 	}
 	key := protocol.SessionKey(ev.Tool, ev.SessionID)
+	deferToQueueWake := ev.Tool == protocol.ToolCodex && ev.Name == "UserPromptSubmit" && ev.TurnID != "ks-wait" && matchedWakeID == "" && d.hasActiveCodexQueueWake(key)
 	d.mu.Lock()
 	all := append([]protocol.Decision(nil), d.decisions...)
 	d.mu.Unlock()
@@ -1449,7 +1537,9 @@ func (d *Daemon) injection(ev protocol.Event) string {
 		delivered := dec.Delivered || d.q.wasDelivered(dec.ID, key)
 		switch {
 		case !delivered:
-			fresh = append(fresh, dec)
+			if !deferToQueueWake {
+				fresh = append(fresh, dec)
+			}
 		case redeliver:
 			again = append(again, dec)
 		}
@@ -1579,9 +1669,13 @@ func (d *Daemon) injection(ev protocol.Event) string {
 	text := summary.Truncate(b.String(), maxInjectChars)
 	if len(fresh) > 0 {
 		now := time.Now().UTC()
+		turnID := ev.TurnID
+		if turnID == "" && ev.Name == "UserPromptSubmit" {
+			turnID = ev.ID
+		}
 		ds := make([]protocol.Delivery, 0, len(fresh))
 		for _, dec := range fresh {
-			ds = append(ds, protocol.Delivery{DecisionID: dec.ID, SessionKey: key, TurnID: ev.TurnID, Time: now})
+			ds = append(ds, protocol.Delivery{DecisionID: dec.ID, SessionKey: key, TurnID: turnID, Time: now})
 		}
 		if err := d.q.pushDeliveries(ds); err != nil {
 			d.log.Warn("记录决策送达失败", "err", err)
@@ -1614,6 +1708,8 @@ func (d *Daemon) rolePrompt(ev protocol.Event) string {
 			p = dshRoleNote + p
 		} else if ev.Tool == protocol.ToolAgy {
 			p = agyRoleNote + "\n" + p
+		} else if ev.Tool == protocol.ToolCodex && d.isCodexQueueEligible(key) {
+			p = codexQueueRoleNote + p
 		}
 		// 压缩后另附会话在纸鸢里的关键状态（R-224）：关联的需求、待答决策、在跑的子任务，补摘要漏掉的；
 		// 恢复和压缩都附项目的子任务模型策略（R-228），改了策略后新开的、恢复的会话拿到的是最新的

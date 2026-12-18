@@ -242,7 +242,7 @@ func (h *Hub) handleAgentStopSession(ctx context.Context, in *agentStopIn) (*age
 		out.Body.Message = name + "空闲，已记为下线，停下提醒在下次发消息时送达。"
 	} else {
 		out.Body.Result = "stopping"
-		out.Body.Message = name + "：" + stopToast(x)
+		out.Body.Message = name + "：" + h.stopToastFor(ctx, x)
 	}
 	if b.Force {
 		out.Body.Message += "终端里开的会话只能送停下提醒，--force 对它不起作用。"

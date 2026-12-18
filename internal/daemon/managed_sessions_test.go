@@ -258,6 +258,10 @@ func makeTestDaemon(t *testing.T, home string) *Daemon {
 		t.Fatal(err)
 	}
 	d.SetManagedShutdownGrace(80*time.Millisecond, 200*time.Millisecond)
+	t.Cleanup(func() {
+		d.shutdownManagedSessions()
+		_ = d.Close()
+	})
 	return d
 }
 

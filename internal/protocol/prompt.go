@@ -32,6 +32,32 @@ const SourceRelay = "relay"
 // RelayWakePrefix 标记由纸鸢经 agy -r -p 唤醒空闲会话执行换班指令的提示词前缀（R-470）。
 const RelayWakePrefix = "[Kitestring 换班唤醒]"
 
+// CodexQueueWakePrefix 是经 codex queue --thread <UUID> --message 传入的无敏感信息关联标记前缀（R-902）。
+// 仅携带唤醒编号，绝不含消息正文、需求内容或凭据；实际消息由匹配的 UserPromptSubmit hook 注入一次。
+const CodexQueueWakePrefix = "[Kitestring 唤醒:"
+
+var codexQueueWakeRe = regexp.MustCompile(`^\[Kitestring 唤醒:([A-Za-z0-9_-]{8,64})\]`)
+
+// FormatCodexQueueWakeMessage 生成传给 codex queue --message 的无敏感信息关联唤醒文案（R-902）。
+func FormatCodexQueueWakeMessage(wakeID string) string {
+	return CodexQueueWakePrefix + strings.TrimSpace(wakeID) + "] 纸鸢有新消息待处理，请阅读本轮附带的上下文后继续。"
+}
+
+// ExtractCodexQueueWakeToken 从 UserPromptSubmit 的 prompt 中提取 Codex 原生队列唤醒关联标记。
+func ExtractCodexQueueWakeToken(p string) (string, bool) {
+	s := strings.TrimSpace(p)
+	if m := codexQueueWakeRe.FindStringSubmatch(s); m != nil {
+		return m[1], true
+	}
+	return "", false
+}
+
+// IsCodexQueueWakePrompt 判断一条 prompt 是否为纸鸢经 codex queue 写入的关联唤醒提示词（非用户亲手输入）。
+func IsCodexQueueWakePrompt(p string) bool {
+	_, ok := ExtractCodexQueueWakeToken(p)
+	return ok
+}
+
 // relaySpawnPromptRe 匹配 ks relay 自动拉起新会话时由 buildRelayTakeoverPrompt 生成的首轮接班 prompt。
 var relaySpawnPromptRe = regexp.MustCompile(`^你是「[^」]+」的(?:干净)?接班会话（定向交接单 H-\d+`)
 
@@ -79,6 +105,9 @@ var (
 // AutoKind 判断一条自动注入消息的来源，并取出一句说明（后台命令 / 监视 / 子任务的描述，截到 80 字）。
 // 不是自动注入的消息返回空。
 func AutoKind(p string) (kind, note string) {
+	if IsCodexQueueWakePrompt(p) {
+		return WakeKite, ""
+	}
 	if m := agySysMsgRe.FindStringSubmatch(p); m != nil {
 		sender := strings.TrimSpace(m[1])
 		body := strings.TrimSpace(m[2])
@@ -131,6 +160,9 @@ const SourceStandby = "standby"
 // CleanPrompt 把 UserPromptSubmit 的原始文本整理成用户可读的形式。
 // auto 为真表示这不是用户输入（如后台任务完成通知），不应当作“你最后说的话”。
 func CleanPrompt(p string) (text string, auto bool) {
+	if IsCodexQueueWakePrompt(p) {
+		return "", true
+	}
 	if autoPromptRe.MatchString(p) {
 		return "", true
 	}

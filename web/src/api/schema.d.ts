@@ -7355,6 +7355,8 @@ export interface components {
             checked_at: string;
             /** @description Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动 */
             codex_no_daemon?: boolean;
+            /** @description Codex CLI 支持 queue --thread --message 原生队列唤醒 */
+            codex_queue?: boolean;
             installed: boolean;
             min_version_ok: boolean;
             /** @enum {string} */
@@ -12459,6 +12461,8 @@ export interface components {
             reply_kind: "full" | "brief" | "none";
             /** @enum {string} */
             source: "" | "terminal" | "web" | "wake";
+            /** @description 未匹配到实际会话轮次的独立网页消息 */
+            standalone?: boolean;
             /** Format: date-time */
             start: string;
             tools: components["schemas"]["ToolSum"];

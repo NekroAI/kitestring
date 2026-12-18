@@ -44,12 +44,32 @@ func effectiveWaitOn(role, stored string) []string {
 
 var waitOnZh = map[string]string{protocol.OnDecision: "有人提决策", protocol.OnReview: "交验收", protocol.OnBlocked: "需求受阻", protocol.OnStage: "阶段交小结", protocol.OnSettings: "用户改项目设置", protocol.OnStatus: "用户改需求状态"}
 
+// waitSubscribers 列出可接收订阅事件的会话：对空闲 Rex Codex 候选额外校验当前授权、能力与设备在线状态（R-902）。
+func (h *Hub) waitSubscribers(ctx context.Context, projectID string) ([]store.Subscriber, error) {
+	subs, err := h.store.WaitSubscribers(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	out := make([]store.Subscriber, 0, len(subs))
+	for _, s := range subs {
+		if s.IdleRexCodex {
+			x, gerr := h.store.GetSession(ctx, s.Key)
+			if gerr != nil || !h.sessionQueueReachable(ctx, x, now) {
+				continue
+			}
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
 // broadcast 把事件 kind 告诉项目里订阅了它的在线会话；skip 里的会话（引起事件的、已经通知过的）不送。
 func (h *Hub) broadcast(ctx context.Context, kind, projectID, reqID, text string, skip ...string) {
 	if projectID == "" {
 		return
 	}
-	subs, err := h.store.WaitSubscribers(ctx, projectID)
+	subs, err := h.waitSubscribers(ctx, projectID)
 	if err != nil {
 		h.log.Warn("查事件订阅者失败", "err", err)
 		return
@@ -72,7 +92,7 @@ func (h *Hub) notifyAssigner(ctx context.Context, kind string, r store.Requireme
 	if to == "" || to == by {
 		return ""
 	}
-	if subs, err := h.store.WaitSubscribers(ctx, r.ProjectID); err == nil {
+	if subs, err := h.waitSubscribers(ctx, r.ProjectID); err == nil {
 		for _, s := range subs {
 			if s.Key == to && slices.Contains(effectiveWaitOn(s.Role, s.WaitOn), kind) {
 				return "" // 订阅了，broadcast 会送
@@ -264,7 +284,7 @@ func (h *Hub) onUserStatusChanged(ctx context.Context, before, after store.Requi
 	}
 	msg := fmt.Sprintf("你关联的需求有变化（status · %s）：%s 只是告知，不是指派；需要时自己查看，不必回复。", waitOnZh[protocol.OnStatus], text)
 	statusSubs := map[string]bool{} // 会被下面 broadcast 送到 status 的会话
-	if subs, err := h.store.WaitSubscribers(ctx, after.ProjectID); err == nil {
+	if subs, err := h.waitSubscribers(ctx, after.ProjectID); err == nil {
 		for _, s := range subs {
 			statusSubs[s.Key] = slices.Contains(effectiveWaitOn(s.Role, s.WaitOn), protocol.OnStatus)
 		}

@@ -195,15 +195,19 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 	case protocol.EventWait:
 		// Agent 用 ks wait 挂起：待命，你在 Kitestring 上一回应它就继续。
 		// Claude Code 在后台运行 ks wait，这一轮结束（Stop）才算待命；
-		// Codex 在前台运行，这一轮一直“在跑命令”，等待开始就是待命（R-74）。
+		// Codex 仅在当前轮次运行中前台执行 ks wait 才有效（Stop 后脱离回合的 ks wait 无法唤醒模型，R-902）；
 		// DSH 的等待由插件挂在回合之间：一轮正在跑时（目标模式下一轮已开始、12 小时超时续挂）
 		// 只记下“挂着”，不改成待命；这一轮结束的 Stop 会记成待命（R-251）。
+		if x.Tool == protocol.ToolCodex && prev != nil && prev.State != store.StateRunning && prev.State != store.StateParked {
+			break
+		}
 		x.Parked = true
 		x.ParkedUntil = ev.Until
 		if x.State != store.StateEnded && (x.State != store.StateRunning || x.Tool == protocol.ToolCodex) {
 			x.State, x.StateDetail = store.StateParked, ""
 		}
 	case protocol.EventWaitEnd:
+		wasCodexParked := x.Tool == protocol.ToolCodex && prev != nil && prev.State == store.StateParked && prev.Parked
 		x.Parked = false
 		x.ParkedUntil = nil
 		if x.Tool == protocol.ToolDSH {
@@ -211,6 +215,18 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 			// 只有送达才转运行中。Host 真退出时 daemon 按进程补发 SessionEnd（R-251）。
 			if x.State == store.StateParked && ev.Reason == "delivered" {
 				x.State = store.StateRunning
+			}
+			break
+		}
+		if x.Tool == protocol.ToolCodex {
+			// Codex 已 Stop 后退出的 ks wait 不能唤醒模型，绝不切回 running（R-902）；
+			// 仅保留运行中正常前台 ks wait 返回给当前回合的恢复。
+			if wasCodexParked {
+				if ev.Reason == "delivered" || (ev.Reason == "timeout" && roles.Resident(x.Role)) {
+					x.State = store.StateRunning
+				} else {
+					x.State, x.WaitKind = store.StateWaitReply, ""
+				}
 			}
 			break
 		}
@@ -227,6 +243,12 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 			x.Parked = true
 			x.State, x.StateDetail = store.StateParked, ""
 			break
+		}
+		if x.Tool == protocol.ToolCodex {
+			// Codex 的 ks wait 只能在前台阻塞当前回合；一旦收到 Stop 说明当前回合已结束，
+			// 不允许保留 Parked 假装待命（否则残留 ks wait 退出会制造假唤醒，R-902）。
+			x.Parked = false
+			x.ParkedUntil = nil
 		}
 		if x.Parked {
 			// 后台挂着的是 ks wait：不是“后台运行”也不是“等你回复”，而是待命。
@@ -250,6 +272,10 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 			x.Parked = true
 			x.State, x.StateDetail = store.StateParked, ""
 			break
+		}
+		if x.Tool == protocol.ToolCodex {
+			x.Parked = false
+			x.ParkedUntil = nil
 		}
 		x.State, x.StateDetail, x.WaitKind = store.StateWaitReply, "", ""
 	case "SessionEnd":
@@ -309,7 +335,7 @@ func isRealUserInput(ev protocol.Event) bool {
 		return false
 	}
 	p := strings.TrimSpace(ev.Prompt)
-	if protocol.IsRelaySpawnPrompt(p) || protocol.IsRelayWakePrompt(p) {
+	if protocol.IsRelaySpawnPrompt(p) || protocol.IsRelayWakePrompt(p) || protocol.IsCodexQueueWakePrompt(p) {
 		return false
 	}
 	if strings.HasPrefix(p, "/compact") || strings.HasPrefix(p, "/resume") {

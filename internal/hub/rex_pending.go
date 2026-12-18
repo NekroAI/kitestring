@@ -172,6 +172,8 @@ func (h *Hub) handleLaunchBound(ctx context.Context, dev store.Device, b protoco
 	h.launchMu.Unlock()
 	if !b.OK {
 		h.sendNotify(b.ProjectID, notify.Message{Event: notify.EventProgressBlocked, Tag: "rex-launch:" + b.LaunchID, Title: "Rex 里开出的会话没有上线", Body: "设备「" + dev.Name + "」的终端「" + b.Terminal + "」：" + b.Error, Group: "kitestring"}, projPath(b.ProjectID, ""))
+	} else {
+		h.pushCodexQueueEligible(ctx, dev.ID)
 	}
 	h.broker.publish("sessions", "devices")
 	return true

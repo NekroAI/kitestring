@@ -8033,6 +8033,10 @@
             "description": "Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动",
             "type": "boolean"
           },
+          "codex_queue": {
+            "description": "Codex CLI 支持 queue --thread --message 原生队列唤醒",
+            "type": "boolean"
+          },
           "installed": {
             "type": "boolean"
           },
@@ -22487,6 +22491,10 @@
               "wake"
             ],
             "type": "string"
+          },
+          "standalone": {
+            "description": "未匹配到实际会话轮次的独立网页消息",
+            "type": "boolean"
           },
           "start": {
             "format": "date-time",

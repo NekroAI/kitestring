@@ -52,6 +52,7 @@ type rexLaunch struct {
 	Created         time.Time `json:"created"`
 	Bound           bool      `json:"bound,omitempty"`
 	BlockID         string    `json:"block_id,omitempty"`
+	Instance        string    `json:"instance,omitempty"` // 绑定的 Agent 进程实例（pid@lstart），用于核对 Rex 终端内进程存活（R-902）
 	OriginalCwd     string    `json:"original_cwd,omitempty"`
 	WorktreeCreated bool      `json:"worktree_created,omitempty"`
 	Acked           bool      `json:"acked,omitempty"`     // Hub 已确认写入数据库
@@ -59,10 +60,26 @@ type rexLaunch struct {
 	watching        bool
 	isolate         bool
 	spawning        bool
-	started         chan struct{}     // 并发重放在创建结束前不能抢先回复失败
-	early           map[string]string // block ID → 会话 ID，等 Rex 的创建回包后核对
+	started         chan struct{}         // 并发重放在创建结束前不能抢先回复失败
+	early           map[string]earlyBind  // block ID → 会话 ID 与进程实例，等 Rex 的创建回包后核对
 	returned        bool
 	done            chan struct{}
+}
+
+type earlyBind struct {
+	sid  string
+	inst string
+}
+
+// keepAlive 避免运行超过 24 小时的已绑定 Rex 会话在重启或存盘时丢失绑定记录（R-902）。
+func (l *rexLaunch) keepAlive() bool {
+	if !l.Bound || l.SessionKey == "" {
+		return false
+	}
+	if l.Instance != "" {
+		return instanceAlive(l.Instance)
+	}
+	return time.Since(l.Created) <= 7*24*time.Hour
 }
 
 type rexStateDisk struct {
@@ -117,7 +134,7 @@ func (r *rexRuntime) loadLocked() {
 		r.state.Sessions = s.Sessions
 	}
 	for id, l := range s.Launches {
-		if l == nil || time.Since(l.Created) > rexLaunchKeep {
+		if l == nil || (time.Since(l.Created) > rexLaunchKeep && !l.keepAlive()) {
 			continue
 		}
 		l.returned = true // 重启前已返回过开启结果；之后对上就补发 MsgLaunchBound
@@ -131,7 +148,7 @@ func (r *rexRuntime) loadLocked() {
 
 func (r *rexRuntime) saveLocked() error {
 	for id, l := range r.state.Launches {
-		if time.Since(l.Created) > rexLaunchKeep {
+		if time.Since(l.Created) > rexLaunchKeep && !l.keepAlive() {
 			delete(r.state.Launches, id)
 		}
 	}
@@ -355,14 +372,14 @@ func (d *Daemon) startRexSession(ctx context.Context, q protocol.StartSessionReq
 	l.spawning = false
 	early := l.early[l.BlockID]
 	l.early = nil
-	if early != "" {
-		l.bindLocked(early)
+	if early.sid != "" {
+		l.bindLocked(early.sid, early.inst)
 	}
 	d.rex.saveLocked()
 	d.rex.mu.Unlock()
 	lock.Unlock()
-	if early != "" && !q.ReadOnly && q.Role != roles.Lite {
-		d.markWriteDirOccupied(cwd, protocol.SessionKey(tool, early))
+	if early.sid != "" && !q.ReadOnly && q.Role != roles.Lite {
+		d.markWriteDirOccupied(cwd, protocol.SessionKey(tool, early.sid))
 	}
 	timer := time.NewTimer(rexInitWait)
 	defer timer.Stop()

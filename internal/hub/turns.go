@@ -48,6 +48,8 @@ type Turn struct {
 	Waits     []TurnWait `json:"waits,omitempty" doc:"这一轮里挂 ks wait 的记录"`
 	// Notes：一轮进行中对网页上发的话的当场回答（托管 agy 会话，R-678），时间正序
 	Notes []TurnNote `json:"notes,omitempty" doc:"一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序"`
+	// Standalone：未匹配到实际会话轮次的独立网页消息（按实际时间插入时间线，不错挂到已结束轮或无关手工输入，R-902）。
+	Standalone bool `json:"standalone,omitempty" doc:"未匹配到实际会话轮次的独立网页消息"`
 }
 
 // TurnNote 是一轮进行中对某句网页消息的当场回答（R-678）。
@@ -202,12 +204,17 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		lo = starts[limit-1]
 		out.Body.Before = lo.UTC().Format(time.RFC3339Nano)
 	}
-	// 往前多取一段：这一页最早一轮是自动唤醒时，要看它前面的待命结束、子任务结束记录才知道是谁唤醒的
+	// 往前多取一段：判断最早一轮的唤醒来源及是否命中更早页的轮次；
+	// 翻页时往后多看 2 分钟：仅用于判断边界消息是否已匹配到更新一页的轮次，避免跨页重复展示（R-902）。
 	from := lo
 	if !from.IsZero() {
 		from = from.Add(-wakeLookback)
 	}
-	evs, err := h.store.EventsBetween(ctx, key, from, before)
+	evTo := before
+	if !evTo.IsZero() {
+		evTo = evTo.Add(2 * time.Minute)
+	}
+	evs, err := h.store.EventsBetween(ctx, key, from, evTo)
 	if err != nil {
 		return nil, err
 	}
@@ -223,8 +230,10 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		return nil, err
 	}
 
-	// 1. 事件 → 轮
+	// 1. 事件 → 轮（同时记录相邻页边界轮次，仅用于分页去重）
 	var turns []*Turn
+	var lookbackTurns []*Turn
+	var lookaheadTurns []*Turn
 	cur := func(at time.Time) *Turn {
 		if len(turns) == 0 {
 			turns = append(turns, &Turn{ID: "pre", Start: at, ReplyKind: "none"})
@@ -248,7 +257,40 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 	for _, ev := range evs {
 		sub := ev.AgentID != ""
 		if !lo.IsZero() && ev.Time.Before(lo) {
-			wk.see(ev) // 这一页之前的，只用来判断唤醒来源
+			if !sub {
+				switch ev.Name {
+				case "UserPromptSubmit":
+					t := &Turn{ID: ev.TurnID, Start: ev.Time, Source: "terminal", Prompt: ev.Prompt, PromptID: ev.ID, ReplyKind: "none"}
+					if t.ID == "" {
+						t.ID = ev.ID
+					}
+					if ev.Source == protocol.SourceAuto {
+						t.Source, t.Prompt = "wake", ""
+						t.Wake, t.WakeNote = wk.kind(ev)
+					}
+					lookbackTurns = append(lookbackTurns, t)
+				case "Stop":
+					if len(lookbackTurns) > 0 {
+						end := ev.Time
+						lookbackTurns[len(lookbackTurns)-1].End = &end
+					}
+				}
+			}
+			wk.see(ev) // 这一页之前的，只用来判断唤醒来源与边界归属
+			continue
+		}
+		if !before.IsZero() && !ev.Time.Before(before) {
+			if !sub && ev.Name == "UserPromptSubmit" {
+				t := &Turn{ID: ev.TurnID, Start: ev.Time, Source: "terminal", Prompt: ev.Prompt, PromptID: ev.ID, ReplyKind: "none"}
+				if t.ID == "" {
+					t.ID = ev.ID
+				}
+				if ev.Source == protocol.SourceAuto {
+					t.Source, t.Prompt = "wake", ""
+					t.Wake, t.WakeNote = wk.kind(ev)
+				}
+				lookaheadTurns = append(lookaheadTurns, t)
+			}
 			continue
 		}
 		switch {
@@ -315,9 +357,9 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 	inWindow := func(at time.Time) bool {
 		return (lo.IsZero() || !at.Before(lo)) && (before.IsZero() || at.Before(before))
 	}
-	find := func(at time.Time) *Turn {
+	findIn := func(list []*Turn, at time.Time) *Turn {
 		var t *Turn
-		for _, x := range turns {
+		for _, x := range list {
 			if x.Start.After(at) {
 				break
 			}
@@ -325,12 +367,64 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		}
 		return t
 	}
+	find := func(at time.Time) *Turn { return findIn(turns, at) }
 	const slack = 3 * time.Second
 	turns, placed := placeMidWeb(turns, acts, inWindow, slack)
-	byID := map[string]*Turn{}
-	for _, t := range turns {
-		byID[t.ID] = t
+	indexTurns := func(list []*Turn) map[string]*Turn {
+		m := make(map[string]*Turn, len(list))
+		for _, t := range list {
+			if t.ID != "" {
+				m[t.ID] = t
+			}
+		}
+		return m
 	}
+	byID := indexTurns(turns)
+	lookbackByID := indexTurns(lookbackTurns)
+	lookaheadByID := indexTurns(lookaheadTurns)
+	// matchInboxTurn 将一条已送达消息严格匹配到所属轮次（R-902）：
+	//  1. 有真实轮 ID 时按 ID 精确命中；
+	//  2. ks-wait 或无轮 ID 的向前窗口只认自动唤醒/网页轮，绝不错挂到无关手工终端输入；
+	//  3. 兜底只认送达时刻仍未结束的轮次（t.End == nil || !d.After(t.End.Add(slack))），绝不把 Stop 后的消息挂回已结束的旧轮。
+	matchInboxTurn := func(list []*Turn, idx map[string]*Turn, a store.Act) *Turn {
+		if a.DeliveredAt == nil {
+			return nil
+		}
+		if a.DeliveredTurn != "" && a.DeliveredTurn != "ks-wait" && a.DeliveredTurn != acpPromptTurn {
+			if bt, ok := idx[a.DeliveredTurn]; ok {
+				return bt
+			}
+			return nil
+		}
+		d := *a.DeliveredAt
+		// 经 ks wait 送达时，醒来的新轮次紧跟在送达之后；只匹配自动唤醒/网页轮，避免错挂到无关手工输入。
+		for _, lead := range []time.Duration{0, slack} {
+			for _, cand := range list {
+				if cand.Start.Before(d.Add(-lead)) || !cand.Start.Before(d.Add(2*time.Minute)) {
+					continue
+				}
+				if cand.Source == "wake" || cand.Source == "web" {
+					return cand
+				}
+				// 兼容早期未记 turn_id 的同步 hook 注入：仅当提问时间与送达时间几乎重合（±slack）且不是 ks-wait 时才匹配
+				if a.DeliveredTurn == "" && !cand.Start.After(d.Add(slack)) && !d.After(cand.Start.Add(slack)) {
+					return cand
+				}
+			}
+		}
+		// 兜底：Codex 运行中前台 ks wait 在同一开放轮内收到消息；已结束的旧轮（d > End + slack）绝不挂回。
+		if cand := findIn(list, d); cand != nil {
+			if cand.End == nil || !d.After(cand.End.Add(slack)) {
+				return cand
+			}
+		}
+		return nil
+	}
+	var lastRealTurn *Turn
+	if len(turns) > 0 {
+		lastRealTurn = turns[len(turns)-1]
+	}
+	var standalone []*Turn
 	for _, a := range acts {
 		it := TurnItem{Act: a, Refs: actRefs(a)}
 		if a.Kind == store.ActAgent {
@@ -340,43 +434,47 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			it.Text = sentBody(a.Text, a.Req)
 		}
 		if a.Kind == store.ActInbox {
-			// 收到的消息落在送达的那一轮：送达时记了轮 ID 的按 ID，经 ks wait 送达的落在送达之后开始的第一轮
 			t := placed[a.ID]
 			if t == nil && a.DeliveredAt != nil {
-				if bt, ok := byID[a.DeliveredTurn]; ok {
-					t = bt
-				} else {
-					d := *a.DeliveredAt
-					if !inWindow(d.Add(slack)) && !inWindow(d) {
-						continue
-					}
-					// 先找送达之后开始的那一轮（经 ks wait 送达，醒来的提问紧跟其后）；再放宽到送达前几秒（两边时钟有偏差）
-					for _, lead := range []time.Duration{0, slack} {
-						for _, x := range turns {
-							if !x.Start.Before(d.Add(-lead)) && x.Start.Before(d.Add(2*time.Minute)) {
-								t = x
-								break
-							}
-						}
-						if t != nil {
-							break
-						}
-					}
-					if t == nil {
-						t = find(d)
-					}
-				}
+				t = matchInboxTurn(turns, byID, a)
 			}
 			if t == nil {
-				// 还没送进任何一轮：网页上发的话放进 pending（只在最新一页），其余不显示
-				if a.Web && before.IsZero() {
-					it.Delivery = webDelivery(a, x, a.Status == store.DecDelivered)
-					out.Body.Pending = append(out.Body.Pending, it)
+				// 核对是否属于相邻页的轮次，避免翻页时重复产出独立条目
+				if a.DeliveredAt != nil {
+					if matchInboxTurn(lookaheadTurns, lookaheadByID, a) != nil || matchInboxTurn(lookbackTurns, lookbackByID, a) != nil {
+						continue
+					}
+					if a.DeliveredTurn != "" && a.DeliveredTurn != "ks-wait" && a.DeliveredTurn != acpPromptTurn && !inWindow(*a.DeliveredAt) {
+						continue
+					}
+					if a.DeliveredTurn == acpPromptTurn && !inWindow(*a.DeliveredAt) {
+						continue
+					}
+				}
+				// 还没匹配到任何轮次的网页消息：按实际时间作为独立网页节点插入时间线（分页按 [lo, before) 严格划分，不重不漏）
+				if a.Web {
+					msgAt := a.At
+					if msgAt.IsZero() && a.DeliveredAt != nil {
+						msgAt = *a.DeliveredAt
+					}
+					if !inWindow(msgAt) {
+						continue
+					}
+					it.Delivery = h.webDeliveryFor(ctx, a, x, false, true)
+					it.Label, it.Text = inboxText(a)
+					standalone = append(standalone, &Turn{
+						ID:         "web:" + a.ID,
+						Start:      msgAt,
+						Source:     "web",
+						Standalone: true,
+						Inbox:      []TurnItem{it},
+						ReplyKind:  "none",
+					})
 				}
 				continue
 			}
 			if a.Web {
-				it.Delivery = webDelivery(a, x, t.End == nil && t == turns[len(turns)-1])
+				it.Delivery = h.webDeliveryFor(ctx, a, x, t.End == nil && t == lastRealTurn, false)
 				if t.Source == "wake" {
 					t.Source = "web"
 				}
@@ -403,6 +501,10 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 		}
 	}
 	attachMidReplies(turns, mids, slack)
+	if len(standalone) > 0 {
+		turns = append(turns, standalone...)
+		sort.SliceStable(turns, func(i, j int) bool { return turns[i].Start.Before(turns[j].Start) })
+	}
 	for _, t := range turns {
 		sortItems(t.Items)
 		sortItems(t.After)
@@ -768,7 +870,7 @@ func (h *Hub) registerSessionTurns(api huma.API) {
 			out.Body.Replies = []TurnItem{}
 			for i := len(acts) - 1; i >= 0 && len(out.Body.Replies) < 20; i-- {
 				if a := acts[i]; a.Kind == store.ActInbox && a.Web {
-					out.Body.Replies = append(out.Body.Replies, TurnItem{Act: a, Refs: []string{}, Delivery: webDelivery(a, x, false)})
+					out.Body.Replies = append(out.Body.Replies, TurnItem{Act: a, Refs: []string{}, Delivery: h.webDeliveryFor(ctx, a, x, false, false)})
 				}
 			}
 			return out, nil

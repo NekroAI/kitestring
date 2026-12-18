@@ -275,7 +275,8 @@ func TestRexLaunch_StateSurvivesRestart(t *testing.T) {
 	if !res.OK {
 		t.Fatal(res.Error)
 	}
-	// daemon 重启：开启记录从磁盘恢复，迟到的回报仍能对上
+	// daemon 重启：先关闭旧进程句柄，开启记录从磁盘恢复，迟到的回报仍能对上
+	_ = d.Close()
 	d2 := makeTestDaemon(t, home)
 	d2.SetRexForTest(f.cli, nil, nil, nil)
 	postHook(t, d2, protocol.ToolCodex, "SessionStart", "late-1", ws, res.LaunchID)
@@ -344,6 +345,7 @@ func TestRexReplayAfterDaemonRestart(t *testing.T) {
 		if r := d.handleStartSession(q); !r.OK || r.Stage != protocol.StageTerminal {
 			t.Fatalf("unexpected result %+v", r)
 		}
+		_ = d.Close()
 	}
 	if f.count("new") != 1 || f.count("window") != 0 {
 		t.Fatal("duplicated across restart")

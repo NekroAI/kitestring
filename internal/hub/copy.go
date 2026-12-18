@@ -416,6 +416,7 @@ func copyTexts() map[string]string {
 	stuckCopyTexts(out)
 	silentCopyTexts(out)
 	reqStallCopyTexts(out)
+	codexWakeCopyTexts(out)
 	return out
 }
 
@@ -727,6 +728,47 @@ func hookCopyTexts(out map[string]string) {
 		"hookSecretName": hookSecretName("纸鸢", "官网反馈", "site-feedback"), "hookSecretName0": hookSecretName("", "官网反馈", "site-feedback"),
 		"hookSecretPurpose": hookSecretPurpose("官网反馈", "site-feedback"), "hookSecretCreated": hookSecretCreated("官网反馈", "site-feedback"),
 		"hookSecretRotated": hookSecretRotated, "hookSecretRevoked": hookSecretRevoked("官网反馈"),
+	} {
+		out[k] = v
+	}
+}
+
+// ---------- Codex 原生队列唤醒状态文案（R-902，遵守 docs/copywriting.md） ----------
+
+const (
+	codexWakeReadyReason             = "Codex 队列可唤醒"
+	codexWakeQueuedReason            = "已提交唤醒，等待会话开始新一轮"
+	codexWakeExpiredReason           = "等待新一轮超时，尚未确认开始，等待下次对话时送达"
+	codexWakeFailedFallbackReason    = "唤醒未成功，等待下次对话时送达"
+	codexWakeNoCapReason             = "设备暂不支持 Codex 队列唤醒，等待下次对话时送达"
+	codexWakeOldDaemonReason         = "设备上的纸鸢版本较旧，不支持 Codex 队列唤醒，等待下次对话时送达"
+	codexWakeUnauthorizedReason      = "设备未允许 Codex 自动开启，不自动唤醒，等待下次对话时送达"
+	codexWakeProjectBlockedReason    = "项目已禁止自动开启会话，不自动唤醒，等待下次对话时送达"
+	codexWakeApprovalReason          = "等待授权，完成确认后送达"
+	codexWakeOfflineDeviceReason     = "设备当前离线，上线后再送达"
+	codexWakeBadUUIDReason           = "会话标识不可用于队列唤醒，等待下次对话时送达"
+	codexWebUnmatchedDeliveredReason = "已送达，未匹配到新一轮"
+)
+
+func codexWakeFailedReason(reason string) string {
+	return "唤醒未成功：" + strings.TrimSpace(reason) + "，等待下次对话时送达"
+}
+
+func codexWakeCopyTexts(out map[string]string) {
+	for k, v := range map[string]string{
+		"codexWakeReadyReason":             codexWakeReadyReason,
+		"codexWakeQueuedReason":            codexWakeQueuedReason,
+		"codexWakeExpiredReason":           codexWakeExpiredReason,
+		"codexWakeFailedFallbackReason":    codexWakeFailedFallbackReason,
+		"codexWakeFailedReason":            codexWakeFailedReason("未找到会话"),
+		"codexWakeNoCapReason":             codexWakeNoCapReason,
+		"codexWakeOldDaemonReason":         codexWakeOldDaemonReason,
+		"codexWakeUnauthorizedReason":      codexWakeUnauthorizedReason,
+		"codexWakeProjectBlockedReason":    codexWakeProjectBlockedReason,
+		"codexWakeApprovalReason":          codexWakeApprovalReason,
+		"codexWakeOfflineDeviceReason":     codexWakeOfflineDeviceReason,
+		"codexWakeBadUUIDReason":           codexWakeBadUUIDReason,
+		"codexWebUnmatchedDeliveredReason": codexWebUnmatchedDeliveredReason,
 	} {
 		out[k] = v
 	}

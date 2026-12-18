@@ -230,11 +230,11 @@ func (h *Hub) noProgressSweep(ctx context.Context, now time.Time, live []store.S
 		rec := r.Stall
 		if !rec.Active() {
 			after := stallAfter
-			if stallWhyOf(rep, now) == store.StallParked {
-				after = stallParkedAfter // 待命：等远端作业或别人回复，放宽
+			if stallWhyOf(rep, now) == store.StallParked || h.sessionQueueReachable(ctx, rep, now) {
+				after = stallParkedAfter // 待命或合格的队列唤醒空闲：放宽到 10 分钟
 			}
 			if now.Sub(since) < after {
-				continue // 防抖：没在做还不到 15 秒（待命的不到 10 分钟）
+				continue // 防抖：没在做还不到 15 秒（待命 / 队列空闲的不到 10 分钟）
 			}
 			rec = &store.ReqStall{Since: since}
 		}
@@ -356,6 +356,9 @@ func (h *Hub) leadStopped(ctx context.Context, x store.Session, now time.Time) (
 	if !presenceOnline(x) || x.AvailabilityAt(now) != store.AvailOnline || len(x.Tasks) > 0 {
 		return false, time.Time{}
 	}
+	if h.sessionQueueReachable(ctx, x, now) {
+		return false, time.Time{}
+	}
 	since := x.StateSince
 	if x.CodexWaitExpired(now) && x.ParkedUntil.After(since) {
 		since = *x.ParkedUntil
@@ -376,7 +379,7 @@ func (h *Hub) leadReachable(ctx context.Context, projectID, role, skip string, n
 		return ""
 	}
 	x, err := h.store.GetSession(ctx, k)
-	if err != nil || !pmReachable(x, now) {
+	if err != nil || !h.sessionReachable(ctx, x, now) {
 		return ""
 	}
 	return k
@@ -699,6 +702,8 @@ func (h *Hub) stallAct(ctx context.Context, r store.Requirement, x store.Session
 		b.WriteString("会话已不在，无法唤醒：另开新会话接续（session_start，可带交接），或把需求改派给其他会话（req_assign）。")
 	case x.AvailabilityAt(time.Now()) == store.AvailStandby:
 		b.WriteString("会话在待命：能继续的发团队消息唤醒（team_tell" + crossFlag(cross, x) + "）。")
+	case h.sessionQueueReachable(ctx, x, time.Now()):
+		b.WriteString("会话空闲且支持 Codex 队列唤醒：能继续的发团队消息唤醒（team_tell" + crossFlag(cross, x) + "）。")
 	case isManagedSession(x):
 		b.WriteString("这是纸鸢开的会话，没有终端：能继续的发团队消息让会话继续（team_tell" + crossFlag(cross, x) + "）。")
 	default:
@@ -726,6 +731,9 @@ func crossFlag(cross bool, x store.Session) string {
 func (h *Hub) leadAct(ctx context.Context, x store.Session) string {
 	if isManagedSession(x) {
 		return "这是纸鸢开的会话：发团队消息让会话继续，或结束（session_stop）后另开新会话接任（session_start）。要暂停提醒运行 ks session mute " + x.Key + " --reason <理由>。"
+	}
+	if h.sessionQueueReachable(ctx, x, time.Now()) {
+		return "会话支持 Codex 队列唤醒：发团队消息可触发下一轮，或结束（session_stop）后另开新会话接任（session_start）。要暂停提醒运行 ks session mute " + x.Key + " --reason <理由>。"
 	}
 	return "终端里开的会话要用户回到终端让会话继续或待命；确认无法继续时结束（session_stop --confirm）后由用户开新会话接任。要暂停提醒运行 ks session mute " + x.Key + " --reason <理由>。"
 }

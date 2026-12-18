@@ -110,10 +110,13 @@ func (l *rexLaunch) resultLocked() protocol.StartSessionResult {
 	return res
 }
 
-func (l *rexLaunch) bindLocked(sid string) {
+func (l *rexLaunch) bindLocked(sid, inst string) {
 	l.Bound = true
 	l.CID = sid
 	l.SessionKey = protocol.SessionKey(l.Tool, sid)
+	if inst != "" {
+		l.Instance = inst
+	}
 	close(l.done)
 }
 
@@ -130,8 +133,10 @@ func (d *Daemon) watchRexIfNeededLocked(l *rexLaunch) {
 	if l.watching || l.Bound || l.TimedOut || !l.returned {
 		return
 	}
+	if !d.goWatch(func() { d.watchRexBind(l) }) {
+		return
+	}
 	l.watching = true
-	go d.watchRexBind(l)
 }
 
 func (d *Daemon) watchRexBind(l *rexLaunch) {
@@ -140,11 +145,13 @@ func (d *Daemon) watchRexBind(l *rexLaunch) {
 	select {
 	case <-l.done:
 		return
+	case <-d.closedCh:
+		return
 	case <-timer.C:
 	}
 	d.rex.mu.Lock()
 	defer d.rex.mu.Unlock()
-	if l.Bound || l.TimedOut {
+	if l.Bound || l.TimedOut || d.isClosed() {
 		return
 	}
 	l.TimedOut = true
@@ -154,24 +161,37 @@ func (d *Daemon) watchRexBind(l *rexLaunch) {
 
 func (d *Daemon) noteRexLaunchHook(req protocol.HookRequest, ev protocol.Event) {
 	lid := strings.TrimSpace(req.Env[relay.LaunchIDEnv])
-	if lid == "" || ev.AgentID != "" || ev.SessionID == "" || (ev.Name != "SessionStart" && ev.Name != "UserPromptSubmit") {
+	if lid == "" || ev.AgentID != "" || ev.SessionID == "" {
 		return
 	}
 	d.rex.mu.Lock()
 	d.rex.loadLocked()
 	l := d.rex.state.Launches[lid]
-	if l == nil || l.Bound || l.Tool != ev.Tool || time.Since(l.Created) > rexLaunchKeep || (l.ExpectSID != "" && ev.SessionID != l.ExpectSID) || !sameRexDir(l.Cwd, ev.Cwd) {
+	if l == nil || l.Tool != ev.Tool {
 		d.rex.mu.Unlock()
 		return
 	}
 	block := req.Env["REX_BLOCK"]
+	// 已绑定的 Rex 会话后续 hook 顺带补全/刷新实例标识（R-902，不改变绑定会话）。
+	if l.Bound {
+		if l.CID == ev.SessionID && ev.Instance != "" && l.Instance != ev.Instance && (l.BlockID == "" || l.BlockID == block) {
+			l.Instance = ev.Instance
+			_ = d.rex.saveLocked()
+		}
+		d.rex.mu.Unlock()
+		return
+	}
+	if (ev.Name != "SessionStart" && ev.Name != "UserPromptSubmit") || time.Since(l.Created) > rexLaunchKeep || (l.ExpectSID != "" && ev.SessionID != l.ExpectSID) || !sameRexDir(l.Cwd, ev.Cwd) {
+		d.rex.mu.Unlock()
+		return
+	}
 	if l.spawning {
 		// hook 可能先于 rex new 的 JSON 返回，不能在 hook 内等待外部命令。
 		if l.early == nil {
-			l.early = make(map[string]string)
+			l.early = make(map[string]earlyBind)
 		}
-		if block != "" && l.early[block] == "" {
-			l.early[block] = ev.SessionID
+		if block != "" && l.early[block].sid == "" {
+			l.early[block] = earlyBind{sid: ev.SessionID, inst: ev.Instance}
 		}
 		d.rex.mu.Unlock()
 		return
@@ -180,7 +200,7 @@ func (d *Daemon) noteRexLaunchHook(req protocol.HookRequest, ev protocol.Event) 
 		d.rex.mu.Unlock()
 		return
 	}
-	l.bindLocked(ev.SessionID)
+	l.bindLocked(ev.SessionID, ev.Instance)
 	d.rex.saveLocked()
 	b := l.messageLocked()
 	send := l.returned
@@ -191,6 +211,30 @@ func (d *Daemon) noteRexLaunchHook(req protocol.HookRequest, ev protocol.Event) 
 	if send {
 		d.sendDirect(b)
 	}
+}
+
+// rexBoundCodex 返回已准确绑定到当前 Rex 终端的 Codex 启动记录副本（R-902）。
+func (d *Daemon) rexBoundCodex(key string) (*rexLaunch, bool) {
+	if !strings.HasPrefix(key, protocol.ToolCodex+":") {
+		return nil, false
+	}
+	d.rex.mu.Lock()
+	defer d.rex.mu.Unlock()
+	d.rex.loadLocked()
+	var best *rexLaunch
+	for _, l := range d.rex.state.Launches {
+		if l == nil || !l.Bound || l.Tool != protocol.ToolCodex || l.SessionKey != key || !relay.IsStrictUUID(l.CID) {
+			continue
+		}
+		if best == nil || l.Created.After(best.Created) {
+			best = l
+		}
+	}
+	if best == nil {
+		return nil, false
+	}
+	cp := *best
+	return &cp, true
 }
 
 // direct 只是内存队列，只有 Hub 确认写入才停止重发。

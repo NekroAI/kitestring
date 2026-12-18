@@ -87,6 +87,15 @@
 - Codex 的代价：它没有后台任务，常驻等于“一轮永不结束”，每次等待结束（最长 30 分钟）都要带着当前上下文再调一次模型。实测 1 分钟一续，约 11 次累计输入 74 万 token（97% 命中缓存）；按 30 分钟一续，一天约 48 次。规模小的项目可以用 Codex 做开发会话；PM 推荐用 Claude Code（后台等待，等待期间不调模型）。
 - 没有身份的会话不受影响（e2e：`TestResidentStopGuard`）。
 
+### 7.1 Codex 0.177.3+ 原生队列唤醒补充（R-902）
+
+- **本地实测（2026-12-18）**：Codex `0.177.3` 以 `--no-daemon` 在 Rex 交互终端启动，首轮 `Stop` 后执行 `codex queue --thread <UUID> --message <TEXT>`（不带 `--resume`）可在原进程/窗格触发新一轮（3 次观测间隔 8.73s、9.85s、9.94s）。`codex queue` 返回的 queue ID 与 hook `UserPromptSubmit` 的 `turn_id` 不同，且队列 `<TEXT>` 会回显在 Codex TUI 与 hook `prompt` 中。
+- **实现规则**：
+  - 仅面向已授权设备上由纸鸢通过 Rex 启动、进程存活、准确绑定严格 UUID（拒绝按名称匹配，防同名串会话）且本机探测支持 `codex queue` 的交互式 Codex。
+  - 合格会话在 `Stop` 时放行进入 `idle`（不强制反复 `ks wait`），并取消 Stop 后的残留前台 `ks wait`；Hub 状态机在 Codex `Stop` 后不再把残留 `KsWaitEnd` 误判为 `running`，运行中正常前台 `ks wait` 仍保留。
+  - 入队参数只放无敏感正文的关联标记 `[Kitestring 唤醒:<wake_id>] ...`，持久化到 daemon 本地 SQLite（`codex_queue_wakes`）；严禁仅凭命令退出码、目录、时间或任意后续用户输入确认，必须在匹配的 `UserPromptSubmit`（校验 `wake_id + session_key + session_id`）原子确认、清理回显并由 hook 仅注入一次正文；等待确认窗口内如遇用户手动插话，保留待送消息给随后的队列唤醒轮次并随 `Stop` 续期，不重发、不抢注。
+  - 命令明确失败或超时后标记终态并放开兜底（下次用户对话时按常规 hook 注入），响应不确定时不自动重发；桌面端、手开 CLI、`codex exec` 保持原有兼容与显式退路，未纳入本路径自动唤醒。
+
 ## 8. 后台任务（R-162）
 
 hook 不会告诉我们后台 shell 什么时候结束，子代理也只有启停事件。纸鸢这样采集，只记类型、标签、开始时间与最近动作，不读命令输出与对话内容：

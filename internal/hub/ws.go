@@ -209,6 +209,7 @@ func (h *Hub) deviceHello(ctx context.Context, c *deviceConn) {
 	h.pushKeepOnline(ctx, c.dev.ID)
 	h.pushInstances(ctx, c.dev.ID)
 	h.pushRolePrompts(ctx, c)
+	h.pushCodexQueueEligible(ctx, c.dev.ID)
 }
 
 func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Envelope) {
@@ -220,6 +221,7 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		if err := h.store.SetDeviceOnline(ctx, c.dev.ID, true, e.Hello); err != nil {
 			h.log.Warn("更新设备信息失败", "err", err)
 		}
+		h.pushCodexQueueEligible(ctx, c.dev.ID)
 		h.dismissPush("", notify.EventDeviceLost, pushTagDeviceLost(c.dev.ID))
 		h.broker.publish("devices", "sessions")
 	case protocol.MsgAccel:
@@ -242,6 +244,7 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 			if err := h.store.SetDeviceToolsInfo(ctx, c.dev.ID, e.DeviceTools); err != nil {
 				h.log.Warn("更新设备工具快照失败", "device", c.dev.Name, "err", err)
 			}
+			h.pushCodexQueueEligible(ctx, c.dev.ID)
 			h.notifyToolProbes(c.dev.ID, e.DeviceTools)
 			h.broker.publish("devices")
 		}
@@ -253,7 +256,15 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		if e.LaunchBound != nil {
 			b := *e.LaunchBound
 			if b.ReqID == b.LaunchID && h.ownsRexStart(c.dev.ID, b.ReqID) && h.handleLaunchBound(ctx, c.dev, b) && b.OK {
+				h.pushCodexQueueEligible(ctx, c.dev.ID)
 				c.send(protocol.Envelope{Type: protocol.MsgLaunchAck, Ack: []string{b.LaunchID}})
+			}
+		}
+	case protocol.MsgCodexQueueResult:
+		if e.CodexQueueResult != nil {
+			res := *e.CodexQueueResult
+			if h.handleCodexQueueResult(ctx, c.dev, res) {
+				c.send(protocol.Envelope{Type: protocol.MsgCodexQueueAck, Ack: []string{res.WakeID}})
 			}
 		}
 	case protocol.MsgStartResult:

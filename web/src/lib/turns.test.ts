@@ -32,6 +32,15 @@ test('分页合并：时间正序，边界重复的轮只留一份', () => {
   assert.deepEqual(mergePages([p0, p1]).map((t) => t.id), ['t1', 't2', 't3', 't4'])
 })
 
+test('分页合并：旧轮次后的独立网页消息保持实际顺序且跨页不重不漏（R-902）', () => {
+  const p0 = { turns: [turn('web:m1', '2026-12-18T11:25:00Z'), turn('t2', '2026-12-18T11:26:00Z')] }
+  const p1 = { turns: [turn('t1', '2026-12-18T11:20:00Z'), turn('web:m1', '2026-12-18T11:25:00Z')] }
+  assert.deepEqual(
+    mergePages([p0, p1]).map((t) => t.id),
+    ['t1', 'web:m1', 't2'],
+  )
+})
+
 test('索引顺序：待你答的决策最前，计数项最后', () => {
   const objs = [
     { code: 'R-1', kind: 'req', items: [] },

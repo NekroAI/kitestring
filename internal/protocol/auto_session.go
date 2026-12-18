@@ -16,6 +16,8 @@ const (
 	CapRexLaunch = "rex_launch"
 	// CapRexInstall 表示 daemon 能执行固定的 Rex 官方安装 / 启动服务流程。
 	CapRexInstall = "rex_install"
+	// CapCodexQueue 表示 daemon 支持用官方 codex queue --thread <UUID> --message 唤醒本机 Rex 启动的交互式 Codex 会话。
+	CapCodexQueue = "codex_queue"
 
 	// 会话实际运行方式（随会话持久化；设备偏好只影响以后开启的会话）。
 	LaunchTerminal = "terminal" // 用户自己在终端里开的会话（只观察）
@@ -86,6 +88,7 @@ const CodexRexUnavailable = "无法确认 Codex 支持 --no-daemon，请更新�
 // 仅包含版本号、安装状态、登录状态与安全摘要，绝不包含账号邮箱、Token 或凭据原文。
 type DeviceToolInfo struct {
 	CodexNoDaemon bool      `json:"codex_no_daemon,omitempty" doc:"Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动"`
+	CodexQueue    bool      `json:"codex_queue,omitempty" doc:"Codex CLI 支持 queue --thread --message 原生队列唤醒"`
 	WrapperOnly   bool      `json:"wrapper_only,omitempty"` // Windows 未找到可直接启动的原生程序
 	Tool          string    `json:"tool" enum:"agy,codex,claude"`
 	Installed     bool      `json:"installed"`
@@ -421,6 +424,37 @@ type PromptSessionReq struct {
 type CancelTurnReq struct {
 	ReqID      string `json:"req_id"`
 	SessionKey string `json:"session_key"`
+}
+
+// Codex 原生队列唤醒状态取值（R-902）。入队（queued）不算处理中，只有匹配的新一轮事件（confirmed）才确认开始处理。
+const (
+	CodexWakeDispatching = "dispatching" // Hub 已下发，等待设备回执
+	CodexWakeQueued      = "queued"      // 已调用 codex queue 或结果不确定，等待匹配的 UserPromptSubmit 确认
+	CodexWakeConfirmed   = "confirmed"   // 已在匹配会话的 UserPromptSubmit 核对关联标记并注入
+	CodexWakeFailed      = "failed"      // 唤醒前置检查不通过或命令明确失败
+	CodexWakeBusy        = "busy"        // 会话正在运行或等待权限确认，未入队，本轮结束后再处理
+	CodexWakeSkipped     = "skipped"     // 无需队列唤醒（例如已有前台 ks wait 或已有进行中的队列唤醒）
+	CodexWakeExpired     = "expired"     // 入队后超时未收到匹配的 UserPromptSubmit
+)
+
+// CodexQueueWakeReq 是 Hub 下发给目标设备后台服务的 Codex 原生队列唤醒请求（R-902）。
+// 仅面向已授权设备上由纸鸢通过 Rex 启动、仍存活且准确绑定的交互式 Codex；严禁携带消息正文或凭据。
+type CodexQueueWakeReq struct {
+	WakeID      string   `json:"wake_id"`
+	SessionKey  string   `json:"session_key"`
+	SessionID   string   `json:"session_id"`
+	DecisionIDs []string `json:"decision_ids,omitempty"`
+}
+
+// CodexQueueWakeResult 是目标设备后台服务回报给 Hub 的 Codex 原生队列唤醒状态（R-902）。
+type CodexQueueWakeResult struct {
+	WakeID     string    `json:"wake_id"`
+	SessionKey string    `json:"session_key"`
+	Status     string    `json:"status" enum:"queued,confirmed,failed,busy,skipped,expired"`
+	QueueID    string    `json:"queue_id,omitempty"` // codex queue 返回的队列项 ID（仅诊断，不等同于 hook turn_id）
+	TurnID     string    `json:"turn_id,omitempty"`  // 确认时对应的新一轮 turn_id
+	Reason     string    `json:"reason,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 // 设备上某工具不能开启时的原因代码（界面据此给下一步操作，文案由 Reason 给出）。

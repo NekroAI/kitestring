@@ -296,9 +296,13 @@ function Reply({ text, note, quiet }: { text: string; note: boolean; quiet?: boo
 }
 
 // DeliveryLine：网页上发的话的送达状态。
-export function DeliveryLine({ d, busy, sending }: { d?: Delivery; busy: boolean; sending?: boolean }) {
+export function DeliveryLine({ d, busy, sending, standalone }: { d?: Delivery; busy: boolean; sending?: boolean; standalone?: boolean }) {
   if (sending) return <span className="text-[12px] text-fg-3">{t.turns.dl.sending}</span>
-  if (!d || d.status === 'delivered') return null
+  if (!d) return null
+  if (d.status === 'delivered') {
+    if (standalone && d.reason) return <span className="text-[12px] text-fg-3">{d.reason}</span>
+    return null
+  }
   if (d.status === 'woke')
     return (
       <span className="inline-flex items-center gap-1.5 text-[12px] text-run">
@@ -306,7 +310,7 @@ export function DeliveryLine({ d, busy, sending }: { d?: Delivery; busy: boolean
         {t.turns.dl.woke}
       </span>
     )
-  if (d.status === 'queued') return <span className="text-[12px] text-wait">{busy ? t.turns.dl.queuedBusy : d.reason}</span>
+  if (d.status === 'queued') return <span className="text-[12px] text-wait">{d.reason || (busy ? t.turns.dl.queuedBusy : '')}</span>
   if (d.status === 'closed') return <span className="text-[12px] text-fg-3">{t.turns.dl.closed}</span>
   if (!d.command) return <span className="text-[12px] text-danger">{d.reason}</span>
   const cmd = d.command
@@ -357,7 +361,7 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
   const after = x.after ?? []
   // 「子任务」只在有子任务活动时写；被让停下 / 被结束的记录（R-656）、会话结束（R-674）不是子任务做的
   const afterSub = x.after_tools.n > 0 || after.some((it) => it.kind !== 'stop_by' && it.kind !== 'ended')
-  const running = last && !x.end && busy
+  const running = !x.standalone && last && !x.end && busy
   const notes = x.notes ?? []
   const empty = !x.source && !inbox.length && !items.length && !after.length && !x.tools.n && !x.after_tools.n && !x.reply && !notes.length
   // 自动唤醒（R-287）：只有待命期间纸鸢送达的写「纸鸢送达」；后台任务通知、子任务回报等显示得轻
@@ -374,8 +378,8 @@ export function TurnView({ x, last, who: name, busy, models, hit, now, briefNote
       )}
       {web.map((m) => (
         <Dim key={m.id} id={m.id} hit={hit}>
-          <You text={m.text ?? ''} web at={m.delivered_at ?? m.at}>
-            <DeliveryLine d={m.delivery} busy={busy} />
+          <You text={m.text ?? ''} web at={x.standalone ? m.at : (m.delivered_at ?? m.at)}>
+            <DeliveryLine d={m.delivery} busy={busy} standalone={x.standalone} />
           </You>
         </Dim>
       ))}
@@ -531,12 +535,19 @@ export function WakeGroup({ turns, open: forced, children }: { turns: Turn[]; op
 // TurnList：按轮显示，连续的轻量自动唤醒收成一组（R-287）。
 export function TurnList({ turns, who, busy, models, hit, now, briefAt }: { turns: Turn[]; who: string; busy: boolean; models: Record<string, string>; hit: Hit; now: number; briefAt: number }) {
   const filtering = !hit('\u0000')
+  let lastRealIdx = -1
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (!turns[i].standalone) {
+      lastRealIdx = i
+      break
+    }
+  }
   return (
     <>
       {groupWakes(turns).map((r) => {
         if (r.turn) {
           const x = r.turn
-          return <TurnView key={`${x.id}@${x.start}`} x={x} last={r.i === turns.length - 1} who={who} busy={busy} models={models} hit={hit} now={now} briefNote={r.i === briefAt} />
+          return <TurnView key={`${x.id}@${x.start}`} x={x} last={r.i === lastRealIdx} who={who} busy={busy} models={models} hit={hit} now={now} briefNote={r.i === briefAt} />
         }
         const g = r.group
         const lit = filtering && g.some((x) => hit(promptKey(x)) || hit(replyKey(x)))

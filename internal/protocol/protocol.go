@@ -251,8 +251,12 @@ const (
 	MsgManagedEnded    = "managed_ended"     // hub → daemon：MsgManagedCheck 里 Hub 明确记为已结束的会话键，daemon 收掉进程并标记结束（R-677）
 	MsgDeviceRex       = "device_rex"        // daemon → hub：本机 Rex 终端准备情况快照（覆盖式）
 	MsgLaunchAck       = "launch_ack"        // Hub 已持久化 Rex 会话关联，Ack 为启动 ID
-	MsgLaunchBound     = "launch_bound"      // daemon → hub：Rex 里开出的终端已关联到真实会话（或确认失败）
-	MsgRexInstall      = "rex_install"       // hub → daemon：所有者确认后执行固定的 Rex 官方安装 / 启动服务流程
+	MsgLaunchBound        = "launch_bound"         // daemon → hub：Rex 里开出的终端已关联到真实会话（或确认失败）
+	MsgRexInstall         = "rex_install"          // hub → daemon：所有者确认后执行固定的 Rex 官方安装 / 启动服务流程
+	MsgCodexQueueWake     = "codex_queue_wake"     // hub → daemon：用 codex queue 为合格的 Rex Codex 会话触发下一轮（R-902）
+	MsgCodexQueueResult   = "codex_queue_result"   // daemon → hub：Codex 原生队列唤醒状态回报（queued / confirmed / failed / busy / skipped / expired）
+	MsgCodexQueueAck      = "codex_queue_ack"      // hub → daemon：Hub 已确认收到唤醒结果（Ack 为 wake_id）
+	MsgCodexQueueEligible = "codex_queue_eligible" // hub → daemon：本设备上当前获授权可走原生队列唤醒的 Rex Codex 会话全集（覆盖式）
 )
 
 // EndLostGone 是设备重新连接后核对、失联会话的进程已不在时 daemon 补发的 SessionEnd.reason（R-674）。
@@ -352,9 +356,12 @@ type Envelope struct {
 	PermReply       *PermReply          `json:"perm_reply,omitempty"`        // 授权请求答复（R-639）
 	PromptSession   *PromptSessionReq   `json:"prompt_session,omitempty"`    // 后续消息/引导（R-639）
 	CancelTurn      *CancelTurnReq      `json:"cancel_turn,omitempty"`       // 停止本轮（R-639）
-	DeviceRex       *RexInfo            `json:"device_rex,omitempty"`        // 本机 Rex 准备情况
-	LaunchBound     *LaunchBound        `json:"launch_bound,omitempty"`      // Rex 终端与真实会话的关联结果
-	RexInstall      *RexInstallReq      `json:"rex_install,omitempty"`       // Rex 安装请求
+	DeviceRex          *RexInfo              `json:"device_rex,omitempty"`           // 本机 Rex 准备情况
+	LaunchBound        *LaunchBound          `json:"launch_bound,omitempty"`         // Rex 终端与真实会话的关联结果
+	RexInstall         *RexInstallReq        `json:"rex_install,omitempty"`          // Rex 安装请求
+	CodexQueueWake     *CodexQueueWakeReq    `json:"codex_queue_wake,omitempty"`     // Codex 原生队列唤醒请求（R-902）
+	CodexQueueResult   *CodexQueueWakeResult `json:"codex_queue_result,omitempty"`   // Codex 原生队列唤醒结果（R-902）
+	CodexQueueEligible map[string]bool       `json:"codex_queue_eligible,omitempty"` // 获授权走原生队列唤醒的 Rex Codex 会话键集合（R-902）
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`

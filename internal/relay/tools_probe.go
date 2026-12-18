@@ -173,6 +173,28 @@ func supportsCodexNoDaemon(ctx context.Context, r *ToolProbeRunner, bin string) 
 	return false
 }
 
+// supportsCodexQueue 只读检查本机 codex CLI 是否提供 `codex queue --thread --message` 子命令（R-902）。
+// 不触碰登录态、凭据或远端接口。
+func supportsCodexQueue(ctx context.Context, r *ToolProbeRunner, bin string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, _, err := r.run(cctx, bin, "queue", "--help")
+	if err != nil {
+		return false
+	}
+	text := string(out)
+	return strings.Contains(text, "--thread") && strings.Contains(text, "--message")
+}
+
+// SupportsCodexQueue 检查指定 codex 可执行文件是否支持官方 queue --thread --message 子命令。
+func SupportsCodexQueue(ctx context.Context, bin string) bool {
+	if strings.TrimSpace(bin) == "" || interactiveWrapper(bin) {
+		return false
+	}
+	r := &ToolProbeRunner{}
+	return supportsCodexQueue(ctx, r, bin)
+}
+
 func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol.DeviceToolInfo {
 	info := protocol.DeviceToolInfo{
 		Tool:       protocol.ToolCodex,
@@ -193,6 +215,7 @@ func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol
 		r.logf("读不到 codex 版本：%v", verr)
 	}
 	info.CodexNoDaemon = supportsCodexNoDaemon(ctx, r, bin)
+	info.CodexQueue = supportsCodexQueue(ctx, r, bin)
 	out, stderr, lerr := r.run(ctx, bin, "login", "status")
 	text := strings.TrimSpace(string(out))
 	low := strings.ToLower(text + " " + stderr)

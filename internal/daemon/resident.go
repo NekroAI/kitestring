@@ -166,6 +166,14 @@ func (d *Daemon) stopGuard(ev protocol.Event) string {
 	if ev.Tool == protocol.ToolDSH || ev.AgentID != "" {
 		return ""
 	}
+	// 合格的 Rex Codex 会话由原生 codex queue 触发下一轮，一轮结束可正常空闲，不再强制反复挂 ks wait（R-902）。
+	if ev.Tool == protocol.ToolCodex && d.isCodexQueueEligible(key) {
+		d.mu.Lock()
+		delete(d.stopBlocks, key)
+		delete(d.discardedWait, key)
+		d.mu.Unlock()
+		return ""
+	}
 	// 若此刻已有一个新的 ks wait 正在正常挂起等待，直接放行进入待命并清掉旧秒退记录（R-431）。
 	d.mu.Lock()
 	if seq, parked := d.activeWaitLocked(key); parked {

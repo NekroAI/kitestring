@@ -671,20 +671,23 @@ func (s *Store) SetWaitOn(ctx context.Context, key, v string) error {
 
 // Subscriber 是可能订阅了项目事件的会话（R-164）。
 type Subscriber struct {
-	Key    string
-	Role   string
-	WaitOn string
+	Key          string
+	Role         string
+	WaitOn       string
+	IdleRexCodex bool // 空闲未挂 ks wait 的 Rex Codex 候选：须由 Hub 按当前授权与能力复核（R-902）
 }
 
-// WaitSubscribers 列出项目里在线（挂着 ks wait 或正在跑）、有身份或给过 --on 的会话，最近活跃的在前。
-// 一轮结束没挂 ks wait、已结束、失联、你标为已完成的不算：不在线时不给它攒消息。
+// WaitSubscribers 列出项目里在线（挂着 ks wait、正在跑，或可走 Codex 原生队列唤醒的空闲 Rex 会话）、有身份或给过 --on 的会话，最近活跃的在前。
+// 一轮结束没挂 ks wait（非合格 Rex Codex）、已结束、失联、你标为已完成的不算：不在线时不给它攒消息。
 // 被接任的、待命超时的开发也不算（R-229）：订阅事件直接不送（不是降为只告知），点名给它的消息照常走 tell。
 func (s *Store) WaitSubscribers(ctx context.Context, projectID string) ([]Subscriber, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, role, wait_on FROM sessions
+	rows, err := s.db.QueryContext(ctx, `SELECT key, role, wait_on,
+			CASE WHEN parked = 0 AND state = ? AND tool = 'codex' AND auto_started = 1 AND launch_mode = 'rex' THEN 1 ELSE 0 END AS idle_rex_codex
+		FROM sessions
 		WHERE project_id = ? AND (role <> '' OR wait_on <> '') AND done_at = '' AND state NOT IN (?, ?)
 			AND retired_at = '' AND idle_at = '' AND offline_at = ''
-			AND (parked = 1 OR state IN (?, ?, ?, ?))
-		ORDER BY last_active_at DESC`, projectID, StateEnded, StateLost, StateParked, StateRunning, StateBackground, StateWaitApproval)
+			AND (parked = 1 OR state IN (?, ?, ?, ?) OR (tool = 'codex' AND auto_started = 1 AND launch_mode = 'rex' AND state = ?))
+		ORDER BY last_active_at DESC`, StateIdle, projectID, StateEnded, StateLost, StateParked, StateRunning, StateBackground, StateWaitApproval, StateIdle)
 	if err != nil {
 		return nil, err
 	}
@@ -692,9 +695,11 @@ func (s *Store) WaitSubscribers(ctx context.Context, projectID string) ([]Subscr
 	out := []Subscriber{}
 	for rows.Next() {
 		var x Subscriber
-		if err := rows.Scan(&x.Key, &x.Role, &x.WaitOn); err != nil {
+		var idleRex int
+		if err := rows.Scan(&x.Key, &x.Role, &x.WaitOn, &idleRex); err != nil {
 			return nil, err
 		}
+		x.IdleRexCodex = idleRex == 1
 		out = append(out, x)
 	}
 	return out, rows.Err()

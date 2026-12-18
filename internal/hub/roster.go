@@ -329,7 +329,7 @@ func (h *Hub) toRosterEntry(x store.Session, me string, at time.Time, waiting in
 		e.Title = x.LastPrompt
 	}
 	e.StatusLabel = rosterLabel(x, e.Status)
-	e.WakeNow, e.WakeWhy = wakeAbilityAt(x, at)
+	e.WakeNow, e.WakeWhy = h.wakeAbilityFor(context.Background(), x, at)
 	for _, r := range x.Requirements {
 		if r.Status == store.ReqReady || r.Status == store.ReqInProgress || r.Status == store.ReqBlocked {
 			e.Open = append(e.Open, r)

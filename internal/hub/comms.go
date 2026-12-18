@@ -273,9 +273,9 @@ func (b *commsBuilder) session(ctx context.Context, key string) *store.Session {
 func (b *commsBuilder) delivery(ctx context.Context, d store.Decision) Delivery {
 	x := b.session(ctx, d.SessionKey)
 	if x == nil {
-		return deliveryOf(d, store.Session{}, false, b.at)
+		return b.h.deliveryOf(ctx, d, store.Session{}, false, b.at)
 	}
-	return deliveryOf(d, *x, true, b.at)
+	return b.h.deliveryOf(ctx, d, *x, true, b.at)
 }
 
 // prefetch 把这批消息涉及的会话（收件方、发件方）一次查回来放进缓存，不逐个查（R-382）。

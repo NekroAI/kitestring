@@ -485,6 +485,7 @@ func (h *Hub) planChanged(ctx context.Context, id string) (store.Plan, error) {
 	}
 	if s, err := h.store.GetSession(ctx, x.OwnerSession); err == nil {
 		h.pushDecisions(ctx, s.DeviceID)
+		h.maybeWakeCodexQueue(ctx, s.Key)
 	}
 	h.broker.publish("plans", "requirements", "decisions", "sessions")
 	return x, nil

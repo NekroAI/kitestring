@@ -253,8 +253,12 @@ func (h *Hub) registerSessionReply(api huma.API) {
 			if comment == "" && len(files) == 0 {
 				return nil, huma.Error400BadRequest("请写下回复或附上图片")
 			}
-			// 送达状态按发出这一刻的会话状态算（唤醒后会话马上变成在跑）
-			dl := webDelivery(store.Act{Status: store.DecAnswered}, x, false)
+			// 送达状态按发出这一刻的会话状态算（唤醒后会话马上变成在跑）；
+			// 纸鸢通过 Rex 启动的 Codex 走原生队列异步唤醒，入队不算处理中，需在 decisionsChanged 之后结合唤醒记录计算（R-902）。
+			var dl *WebDelivery
+			if !isRexCodexSession(x) {
+				dl = webDelivery(store.Act{Status: store.DecAnswered}, x, false)
+			}
 			d, err := h.store.CreateDecision(ctx, store.Decision{
 				Kind: store.KindNote, SessionKey: x.Key, ProjectID: x.ProjectID,
 				Question: store.WebReplyQuestion, Answer: comment, AnswerFiles: files,
@@ -266,6 +270,9 @@ func (h *Hub) registerSessionReply(api huma.API) {
 				return nil, err
 			}
 			h.decisionsChanged(ctx, d)
+			if isRexCodexSession(x) {
+				dl = h.webDeliveryFor(ctx, store.Act{ID: d.ID, Status: store.DecAnswered, Web: true}, x, false, false)
+			}
 			if h.forwardPromptToManagedSession(x, d, comment, files) && dl.Status == "queued" {
 				// 托管 agy 会话本轮进行中也立即送进去，不等这一轮结束（R-678）
 				dl = &WebDelivery{Status: "woke", Reason: "已送达，处理中"}

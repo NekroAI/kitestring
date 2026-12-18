@@ -175,6 +175,15 @@ func (h *Hub) review(ctx context.Context, items []reviewItem) (*reviewOut, error
 	for id := range devices {
 		h.pushDecisions(ctx, id)
 	}
+	woke := map[string]bool{}
+	for _, c := range changes {
+		for _, k := range c.told {
+			if k != "" && !woke[k] {
+				woke[k] = true
+				h.maybeWakeCodexQueue(ctx, k)
+			}
+		}
+	}
 	dismissByProj := map[string][]string{}
 	for _, c := range changes {
 		if c.before.Status == store.ReqReview && c.after.Status != store.ReqReview {
@@ -212,6 +221,7 @@ func (h *Hub) note(ctx context.Context, ref, comment string, fileIDs []string) (
 	}
 	if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
 		h.pushDecisions(ctx, x.DeviceID)
+		h.maybeWakeCodexQueue(ctx, x.Key)
 	}
 	// 订阅了这条需求的会话（R-249 P4）：收到这条留言的会话不重复送
 	ctx = withTold(ctx)
@@ -232,6 +242,7 @@ func (h *Hub) assign(ctx context.Context, ref, sessionKey, comment, by string) (
 	}
 	if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
 		h.pushDecisions(ctx, x.DeviceID)
+		h.maybeWakeCodexQueue(ctx, x.Key)
 	}
 	h.broker.publish("requirements", "decisions", "sessions")
 	return d, nil

@@ -61,7 +61,25 @@ func openQueue(path string) (*queue, error) {
 			restart_count INTEGER NOT NULL DEFAULT 0,
 			last_restart_at TEXT NOT NULL DEFAULT '',
 			updated_at TEXT NOT NULL
-		);`)
+		);
+		-- Codex 原生队列唤醒持久化记录（R-902）：daemon 重启后仍可按 wake_id + session_key 核对匹配的 UserPromptSubmit，
+		-- 防止重连重发、乱序覆盖或漏确认。绝不存消息正文或凭据。
+		CREATE TABLE IF NOT EXISTS codex_queue_wakes (
+			wake_id      TEXT PRIMARY KEY,
+			session_key  TEXT NOT NULL,
+			session_id   TEXT NOT NULL,
+			decision_ids TEXT NOT NULL DEFAULT '[]',
+			status       TEXT NOT NULL,
+			queue_id     TEXT NOT NULL DEFAULT '',
+			turn_id      TEXT NOT NULL DEFAULT '',
+			reason       TEXT NOT NULL DEFAULT '',
+			created_at   TEXT NOT NULL,
+			queued_at    TEXT NOT NULL DEFAULT '',
+			updated_at   TEXT NOT NULL,
+			expires_at   TEXT NOT NULL,
+			acked        INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE INDEX IF NOT EXISTS idx_codex_queue_wakes_session ON codex_queue_wakes(session_key, status);`)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -413,4 +431,210 @@ func (q *queue) managedGet(sessionKey string) (managedSessionRec, bool) {
 		r.UpdatedAt, _ = time.Parse(time.RFC3339Nano, upd)
 	}
 	return r, true
+}
+
+// codexQueueWakeRec 是 daemon.db 里持久化的单次 Codex 原生队列唤醒记录（R-902）。
+type codexQueueWakeRec struct {
+	WakeID      string
+	SessionKey  string
+	SessionID   string
+	DecisionIDs []string
+	Status      string // running_cmd | queued | confirmed | failed | busy | skipped | expired
+	QueueID     string
+	TurnID      string
+	Reason      string
+	CreatedAt   time.Time
+	QueuedAt    time.Time
+	UpdatedAt   time.Time
+	ExpiresAt   time.Time
+	Acked       bool
+}
+
+func scanCodexQueueWake(row interface{ Scan(...any) error }) (codexQueueWakeRec, error) {
+	var r codexQueueWakeRec
+	var decJSON, created, queued, updated, expires string
+	var acked int
+	err := row.Scan(&r.WakeID, &r.SessionKey, &r.SessionID, &decJSON, &r.Status, &r.QueueID, &r.TurnID, &r.Reason, &created, &queued, &updated, &expires, &acked)
+	if err != nil {
+		return r, err
+	}
+	_ = json.Unmarshal([]byte(decJSON), &r.DecisionIDs)
+	r.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	if queued != "" {
+		r.QueuedAt, _ = time.Parse(time.RFC3339Nano, queued)
+	}
+	r.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+	r.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expires)
+	r.Acked = acked != 0
+	return r, nil
+}
+
+const codexQueueWakeCols = `wake_id, session_key, session_id, decision_ids, status, queue_id, turn_id, reason, created_at, queued_at, updated_at, expires_at, acked`
+
+func (q *queue) codexQueueWakeGet(wakeID string) (codexQueueWakeRec, bool) {
+	r, err := scanCodexQueueWake(q.db.QueryRow(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE wake_id = ?`, wakeID))
+	return r, err == nil
+}
+
+func (q *queue) codexQueueWakeInsertIfAbsent(r codexQueueWakeRec) (inserted bool, err error) {
+	decJSON, _ := json.Marshal(r.DecisionIDs)
+	queued := ""
+	if !r.QueuedAt.IsZero() {
+		queued = r.QueuedAt.UTC().Format(time.RFC3339Nano)
+	}
+	acked := 0
+	if r.Acked {
+		acked = 1
+	}
+	res, err := q.db.Exec(`INSERT OR IGNORE INTO codex_queue_wakes(`+codexQueueWakeCols+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.WakeID, r.SessionKey, r.SessionID, string(decJSON), r.Status, r.QueueID, r.TurnID, r.Reason,
+		r.CreatedAt.UTC().Format(time.RFC3339Nano), queued, r.UpdatedAt.UTC().Format(time.RFC3339Nano), r.ExpiresAt.UTC().Format(time.RFC3339Nano), acked)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// codexQueueWakeActive 返回会话当前进行中（running_cmd 或 queued）且未过期的唤醒记录。
+func (q *queue) codexQueueWakeActive(sessionKey string, now time.Time) (codexQueueWakeRec, bool) {
+	rows, err := q.db.Query(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE session_key = ? AND status IN ('running_cmd', 'queued') ORDER BY created_at DESC`, sessionKey)
+	if err != nil {
+		return codexQueueWakeRec{}, false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		r, err := scanCodexQueueWake(rows)
+		if err != nil {
+			continue
+		}
+		if now.Before(r.ExpiresAt) {
+			return r, true
+		}
+	}
+	return codexQueueWakeRec{}, false
+}
+
+// codexQueueWakeSetQueued 在记录仍为 running_cmd 时写入 queued（已被 UserPromptSubmit 抢先确认的不覆盖）。
+func (q *queue) codexQueueWakeSetQueued(wakeID, queueID, reason string, now, expires time.Time) (bool, error) {
+	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'queued', queue_id = ?, reason = ?, queued_at = ?, updated_at = ?, expires_at = ?, acked = 0
+		WHERE wake_id = ? AND status = 'running_cmd'`,
+		queueID, reason, now.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano), expires.UTC().Format(time.RFC3339Nano), wakeID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// codexQueueWakeSetTerminal 在记录仍未确认时写入终态（failed / busy / skipped）。已 confirmed 永不回退。
+func (q *queue) codexQueueWakeSetTerminal(wakeID, status, reason string, now time.Time) (bool, error) {
+	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = ?, reason = ?, updated_at = ?, acked = 0
+		WHERE wake_id = ? AND status IN ('running_cmd', 'queued')`,
+		status, reason, now.UTC().Format(time.RFC3339Nano), wakeID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// codexQueueWakeConfirm 原子确认一次唤醒：只接受同一会话下尚未确认的记录（允许 running_cmd / queued，亦允许迟到的 expired 收口）。
+func (q *queue) codexQueueWakeConfirm(wakeID, sessionKey, turnID string, now time.Time) (bool, error) {
+	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'confirmed', turn_id = ?, reason = '', updated_at = ?, acked = 0
+		WHERE wake_id = ? AND session_key = ? AND status IN ('running_cmd', 'queued', 'expired')`,
+		turnID, now.UTC().Format(time.RFC3339Nano), wakeID, sessionKey)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// codexQueueWakeExtend 在用户插话轮次结束时顺延仍在等待出队的唤醒过期时间（不超过硬上限 maxAt）。
+func (q *queue) codexQueueWakeExtend(sessionKey string, newExpires, maxAt, now time.Time) {
+	rows, err := q.db.Query(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE session_key = ? AND status = 'queued'`, sessionKey)
+	if err != nil {
+		return
+	}
+	var list []codexQueueWakeRec
+	for rows.Next() {
+		if r, err := scanCodexQueueWake(rows); err == nil {
+			list = append(list, r)
+		}
+	}
+	rows.Close()
+	for _, r := range list {
+		capAt := r.CreatedAt.Add(30 * time.Minute)
+		if !maxAt.IsZero() && maxAt.Before(capAt) {
+			capAt = maxAt
+		}
+		exp := newExpires
+		if exp.After(capAt) {
+			exp = capAt
+		}
+		if exp.After(r.ExpiresAt) {
+			_, _ = q.db.Exec(`UPDATE codex_queue_wakes SET expires_at = ?, updated_at = ? WHERE wake_id = ? AND status = 'queued'`,
+				exp.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano), r.WakeID)
+		}
+	}
+}
+
+// codexQueueWakeExpireDue 找出并标记所有已过期的 queued 记录（不含正在跑其它轮次的会话，由调用方过滤）。
+func (q *queue) codexQueueWakeExpireDue(now time.Time, skipSession func(string) bool) []codexQueueWakeRec {
+	rows, err := q.db.Query(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE status IN ('running_cmd', 'queued')`)
+	if err != nil {
+		return nil
+	}
+	var due []codexQueueWakeRec
+	for rows.Next() {
+		r, err := scanCodexQueueWake(rows)
+		if err != nil {
+			continue
+		}
+		if !now.Before(r.ExpiresAt) && (skipSession == nil || !skipSession(r.SessionKey)) {
+			due = append(due, r)
+		}
+	}
+	rows.Close()
+	var expired []codexQueueWakeRec
+	for _, r := range due {
+		res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'expired', reason = '等待新一轮超时，尚未确认开始', updated_at = ?, acked = 0
+			WHERE wake_id = ? AND status IN ('running_cmd', 'queued')`,
+			now.UTC().Format(time.RFC3339Nano), r.WakeID)
+		if err == nil {
+			if n, _ := res.RowsAffected(); n > 0 {
+				r.Status = protocol.CodexWakeExpired
+				r.Reason = "等待新一轮超时，尚未确认开始"
+				r.UpdatedAt = now
+				r.Acked = false
+				expired = append(expired, r)
+			}
+		}
+	}
+	// 顺手清理超过 7 天的已确认/已过期旧记录
+	_, _ = q.db.Exec(`DELETE FROM codex_queue_wakes WHERE acked = 1 AND updated_at < ?`, now.Add(-7*24*time.Hour).UTC().Format(time.RFC3339Nano))
+	return expired
+}
+
+// codexQueueWakeUnacked 返回尚未收到 Hub 确认的唤醒结果，用于重连补传。
+func (q *queue) codexQueueWakeUnacked() []codexQueueWakeRec {
+	rows, err := q.db.Query(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE acked = 0 AND status <> 'running_cmd' ORDER BY updated_at`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []codexQueueWakeRec
+	for rows.Next() {
+		if r, err := scanCodexQueueWake(rows); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (q *queue) codexQueueWakeAck(ids []string) {
+	for _, id := range ids {
+		_, _ = q.db.Exec(`UPDATE codex_queue_wakes SET acked = 1 WHERE wake_id = ? AND status <> 'running_cmd'`, id)
+	}
 }

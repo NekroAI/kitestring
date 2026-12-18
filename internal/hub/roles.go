@@ -97,6 +97,11 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 			}
 			// 轻接入（R-359）只拿几行短说明：没有接手概览、子任务模型策略、验证说明这些流程内容
 			prompt := h.rolePromptFor(ctx, role) + notes + ov + handoff + offlineBacklogNote(backlog) + named
+			if role != "" {
+				if cur, gerr := h.store.GetSession(ctx, in.Body.SessionKey); gerr == nil && h.codexQueueSessionEligible(ctx, cur) {
+					prompt += codexQueueRolePrompt
+				}
+			}
 			if role == "" {
 				if cur, gerr := h.store.GetSession(ctx, in.Body.SessionKey); gerr == nil && cur.KillAfterStop && isManagedSession(cur) {
 					prompt = "[Kitestring] 已清除本会话的身份且当前无进行中需求：结束本轮后将由后台服务自动关闭本托管会话，不要再运行 ks wait。\n"
@@ -241,6 +246,7 @@ func (h *Hub) setRoleWithMeta(ctx context.Context, key, role, source, caller str
 	}
 	for dev := range devices {
 		h.pushRoles(ctx, dev)
+		h.pushCodexQueueEligible(ctx, dev)
 	}
 	if role == roles.Dev {
 		h.devUp(ctx, key, x.Role != roles.Dev) // 新声明的开发报上线；够数时清除 need_devs 提醒并告诉 PM（R-116）

@@ -150,6 +150,7 @@ func (h *Hub) dispatch(ctx context.Context, sessionKey string) {
 		_ = h.store.SetOffered(ctx, r.ID, x.Key)
 	}
 	h.pushDecisions(ctx, x.DeviceID)
+	h.maybeWakeCodexQueue(ctx, x.Key)
 	h.broker.publish("requirements", "decisions", "sessions")
 }
 

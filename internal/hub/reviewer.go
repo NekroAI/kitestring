@@ -70,6 +70,7 @@ func (h *Hub) askReview(ctx context.Context, ref, sessionKey, comment string, au
 		return d, apiErr(err)
 	}
 	h.pushDecisions(ctx, x.DeviceID)
+	h.maybeWakeCodexQueue(ctx, x.Key)
 	h.broker.publish("requirements", "decisions", "sessions")
 	return d, nil
 }

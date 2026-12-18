@@ -323,6 +323,9 @@ type Hub struct {
 	inflightStarts    map[string]int                              // 每台设备正在下发中的开会话计数（R-627 并发防穿透）
 	launchMu          sync.Mutex                                  // 串行化并发占位与会话入库的交接，不在等待设备时持锁
 	pendingLaunches   map[string]*pendingLaunch                   // Rex 终端已开出、真实会话还没回报的开启（短期占并发位）
+	codexWakeMu       sync.Mutex                                  // 串行化 Codex 原生队列唤醒状态读写与并发去重（R-902）
+	codexWakes        map[string]*codexWakeRec                    // 会话键 → 最近一次 Codex 队列唤醒记录（R-902）
+	codexWakesByID    map[string]*codexWakeRec                    // WakeID → Codex 队列唤醒记录（R-902）
 	rexWaiters        map[string][]chan struct{}                  // 等设备上报 Rex 情况的通道
 	rexInstallAt      map[string]time.Time                        // 设备最近一次发起 Rex 安装的时间（防重复点击）
 	startDedupe       map[string]time.Time                        // 相同开启请求的去重（处理中）
@@ -376,6 +379,8 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 		onlineWaiters:   map[string][]chan store.Session{},
 		inflightStarts:  map[string]int{},
 		pendingLaunches: map[string]*pendingLaunch{},
+		codexWakes:      map[string]*codexWakeRec{},
+		codexWakesByID:  map[string]*codexWakeRec{},
 		rexWaiters:      map[string][]chan struct{}{},
 		rexInstallAt:    map[string]time.Time{},
 		startDedupe:     map[string]time.Time{},
@@ -390,6 +395,7 @@ func New(st *store.Store, log *slog.Logger) *Hub {
 	}
 	if st != nil {
 		h.restoreRexStarts()
+		h.restoreCodexWakes()
 		st.OnRequestVoided = h.onStatusRequestVoided // 改状态申请因状态被改动而作废，送回申请方（R-188）
 		st.OnWaitSettled = h.onWaitSettled           // 等的需求完成 / 决策答复：受阻的需求自动解除（R-269）
 	}
@@ -712,6 +718,10 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		}
 	}
 	next := applyEvent(prev, dev.ID, projectID, ev)
+	// 合格的 Rex Codex 一轮结束（Stop）正常进入空闲，不标「待回复」也不发待回复推送（R-902）。
+	if ev.Name == "Stop" && ev.AgentID == "" && next.Tool == protocol.ToolCodex && next.State == store.StateWaitReply && h.codexQueueSessionEligible(ctx, next) {
+		next.State = store.StateIdle
+	}
 	h.keepAgyCLISuperseded(ctx, prev, &next, dev.ID, ev) // 已被同进程新会话换掉的 agy 命令行会话不被迟到事件拉回（R-597）
 	// ks wait --on 改订阅（R-164）；default 恢复按身份默认。先于“挂起”存下，看到待命时订阅已生效
 	setWaitOn := func() error {
@@ -814,6 +824,14 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	switch {
 	case next.Background:
 		// 后台任务不生成标题 / 摘要，不占模型额度（R-179）
+	case ev.Name == "UserPromptSubmit" && ev.Source == protocol.SourceAuto && ev.Wake == protocol.WakeKite:
+		h.clearIdle(ctx, key)
+		if next.DigestDone != "" {
+			_ = h.store.ClearDigest(ctx, key)
+		}
+		if next.ReplyAsk != "" {
+			_ = h.store.ClearReplyAsk(ctx, key)
+		}
 	case ev.Name == "UserPromptSubmit" && ev.Source != protocol.SourceAuto:
 		h.clearIdle(ctx, key) // 你在终端给它发了消息：待命超时的开发恢复正常（R-229）
 		if next.KillAfterStop {
@@ -834,11 +852,12 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		h.closePendingToolPermsForSession(ctx, key, "会话已结束")
 	}
 	if next.Role == roles.Dev {
-		online, wasOnline := next.Presence() != "offline", prev != nil && prev.Presence() != "offline"
+		online := next.Presence() != "offline" || h.sessionQueueReachable(ctx, next, ev.Time)
+		wasOnline := prev != nil && (prev.Presence() != "offline" || h.sessionQueueReachable(ctx, *prev, ev.Time))
 		switch {
 		case online && (!wasOnline || ev.Name == protocol.EventWait):
 			// 开发上线了：够数就清除“需要开发”的提醒（R-87）；这次在线第一次挂上 ks wait 时告诉 PM（R-116）
-			h.devUp(ctx, key, ev.Name == protocol.EventWait)
+			h.devUp(ctx, key, ev.Name == protocol.EventWait || (ev.Name == "Stop" && h.sessionQueueReachable(ctx, next, ev.Time)))
 		case !online && wasOnline:
 			h.devDown(key)
 		}
@@ -849,6 +868,10 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	// 一轮做完或挂起待命：把排给它的待开始需求整批送过去（R-66）
 	if (ev.Name == "Stop" || ev.Name == protocol.EventWait) && next.State != store.StateEnded {
 		h.dispatch(ctx, key)
+	}
+	// 合格的 Rex Codex 一轮结束进入空闲时，若运行期间积压了待送达且需唤醒的消息，触发一次队列唤醒（R-902）。
+	if (ev.Name == "Stop" || ev.Name == "Interrupt") && ev.AgentID == "" && next.Tool == protocol.ToolCodex && next.State != store.StateEnded {
+		h.maybeWakeCodexQueue(ctx, key)
 	}
 	return nil
 }
@@ -1134,6 +1157,9 @@ func (h *Hub) notifyDecision(ctx context.Context, d store.Decision, now bool) {
 	}
 	if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
 		h.pushDecisions(ctx, x.DeviceID)
+		if d.Status == store.DecAnswered && !(store.QuietKind(d.Kind) && d.FYI) {
+			h.maybeWakeCodexQueue(ctx, x.Key)
+		}
 	}
 }
 
@@ -1175,6 +1201,7 @@ func (h *Hub) deferTell(d store.Decision, delay time.Duration) {
 		h.clearIdle(ctx, sessionKey)
 		if x, err := h.store.GetSession(ctx, sessionKey); err == nil {
 			h.pushDecisions(ctx, x.DeviceID)
+			h.maybeWakeCodexQueue(ctx, sessionKey)
 		}
 	})
 }
@@ -1204,6 +1231,7 @@ func (h *Hub) deferAssetReview(d store.Decision) {
 		h.clearIdle(ctx, d.SessionKey)
 		if x, err := h.store.GetSession(ctx, d.SessionKey); err == nil {
 			h.pushDecisions(ctx, x.DeviceID)
+			h.maybeWakeCodexQueue(ctx, d.SessionKey)
 		}
 	})
 }
