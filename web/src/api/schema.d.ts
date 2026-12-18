@@ -3741,6 +3741,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{key}/messages/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 历史缺失可见消息检测、预演与幂等回补（不上传 transcript 全文，不覆盖现有正文） */
+        post: operations["session-backfill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{key}/messages/{id}": {
         parameters: {
             query?: never;
@@ -6538,6 +6555,61 @@ export interface components {
              */
             yours: number;
         };
+        BackfillInBody: {
+            /** @description 为真时仅检测缺失并预演，绝不写入数据库 */
+            dry_run: boolean;
+            /** @description 本次范围起点（可选，原样回显供核验） */
+            from?: string;
+            /** @description 本机严格过滤后的公开可见消息候选列表（绝不含完整 transcript、隐藏推理或 hook 指令） */
+            messages: components["schemas"]["BackfillMessage"][] | null;
+            /** @description 本次包含阶段（可选，原样回显） */
+            phases?: string[] | null;
+            /** @description 本次范围终点（可选，原样回显供核验） */
+            to?: string;
+        };
+        BackfillItemResult: {
+            /** Format: date-time */
+            at: string;
+            content_hash: string;
+            phase: string;
+            /** Format: int64 */
+            seq?: number;
+            source_id: string;
+            /** @enum {string} */
+            status: "missing" | "inserted" | "exists_message" | "exists_reply";
+            /** Format: int64 */
+            text_runes: number;
+            turn_id?: string;
+        };
+        BackfillMessage: {
+            /** Format: date-time */
+            at: string;
+            content_hash?: string;
+            instance?: string;
+            /** @enum {string} */
+            phase: "commentary" | "final";
+            /** Format: int64 */
+            seq?: number;
+            source_id: string;
+            text: string;
+            turn_id?: string;
+        };
+        BackfillResult: {
+            dry_run: boolean;
+            from?: string;
+            /** Format: int64 */
+            inserted_count: number;
+            items: components["schemas"]["BackfillItemResult"][] | null;
+            /** Format: int64 */
+            missing_count: number;
+            phases?: string[] | null;
+            /** Format: int64 */
+            scanned_total: number;
+            session_key: string;
+            /** Format: int64 */
+            skipped_existing: number;
+            to?: string;
+        };
         BarkConfig: {
             key: string;
             server: string;
@@ -8134,6 +8206,11 @@ export interface components {
             last_reply?: string;
             launcher?: string;
             model?: string;
+            msg_id?: string;
+            msg_origin?: string;
+            msg_phase?: string;
+            /** Format: int64 */
+            msg_seq?: number;
             name: string;
             notification_type?: string;
             permission_mode?: string;
@@ -12762,10 +12839,10 @@ export interface components {
             inbox: components["schemas"]["TurnItem"][] | null;
             /** @description 这一轮里纸鸢的动作，时间正序 */
             items: components["schemas"]["TurnItem"][] | null;
-            /** @description 一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序 */
-            notes?: components["schemas"]["TurnNote"][] | null;
             /** @description 本轮公开可见的助手消息列表（公开进展与正式答复），时间正序 */
             messages?: components["schemas"]["TurnMessage"][] | null;
+            /** @description 一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序 */
+            notes?: components["schemas"]["TurnNote"][] | null;
             /** @description 你在终端说的话（截断）；纸鸢送达的消息开启的一轮为空 */
             prompt?: string;
             prompt_id?: string;
@@ -12834,6 +12911,7 @@ export interface components {
             origin?: string;
             /** @enum {string} */
             phase: "commentary" | "final";
+            /** Format: int64 */
             seq?: number;
             source_id?: string;
             /** @description 消息正文（Markdown） */
@@ -21970,6 +22048,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KillSessionOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "session-backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackfillInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackfillResult"];
                 };
             };
             /** @description Error */

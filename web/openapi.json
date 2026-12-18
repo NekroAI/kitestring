@@ -5267,6 +5267,198 @@
         ],
         "type": "object"
       },
+      "BackfillInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "description": "为真时仅检测缺失并预演，绝不写入数据库",
+            "type": "boolean"
+          },
+          "from": {
+            "description": "本次范围起点（可选，原样回显供核验）",
+            "type": "string"
+          },
+          "messages": {
+            "description": "本机严格过滤后的公开可见消息候选列表（绝不含完整 transcript、隐藏推理或 hook 指令）",
+            "items": {
+              "$ref": "#/components/schemas/BackfillMessage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "phases": {
+            "description": "本次包含阶段（可选，原样回显）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "to": {
+            "description": "本次范围终点（可选，原样回显供核验）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dry_run",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "BackfillItemResult": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "missing",
+              "inserted",
+              "exists_message",
+              "exists_reply"
+            ],
+            "type": "string"
+          },
+          "text_runes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "phase",
+          "at",
+          "text_runes",
+          "content_hash",
+          "status"
+        ],
+        "type": "object"
+      },
+      "BackfillMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "commentary",
+              "final"
+            ],
+            "type": "string"
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "turn_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "phase",
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "BackfillResult": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string"
+          },
+          "inserted_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BackfillItemResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "missing_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "phases": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "scanned_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "skipped_existing": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_key",
+          "dry_run",
+          "scanned_total",
+          "missing_count",
+          "inserted_count",
+          "skipped_existing",
+          "items"
+        ],
+        "type": "object"
+      },
       "BarkConfig": {
         "additionalProperties": false,
         "properties": {
@@ -9636,6 +9828,19 @@
           },
           "model": {
             "type": "string"
+          },
+          "msg_id": {
+            "type": "string"
+          },
+          "msg_origin": {
+            "type": "string"
+          },
+          "msg_phase": {
+            "type": "string"
+          },
+          "msg_seq": {
+            "format": "int64",
+            "type": "integer"
           },
           "name": {
             "type": "string"
@@ -22994,6 +23199,16 @@
               "null"
             ]
           },
+          "messages": {
+            "description": "本轮公开可见的助手消息列表（公开进展与正式答复），时间正序",
+            "items": {
+              "$ref": "#/components/schemas/TurnMessage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "notes": {
             "description": "一轮进行中对网页上发的话的当场回答（托管 agy 会话），时间正序",
             "items": {
@@ -23202,6 +23417,50 @@
           "refs",
           "id",
           "kind",
+          "at"
+        ],
+        "type": "object"
+      },
+      "TurnMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "commentary",
+              "final"
+            ],
+            "type": "string"
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "text": {
+            "description": "消息正文（Markdown）",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "phase",
+          "text",
           "at"
         ],
         "type": "object"
@@ -37974,6 +38233,57 @@
           }
         },
         "summary": "远程结束会话进程（R-592）：支持收尾后结束或立即结束，并可选同时关闭终端与后台任务",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/messages/backfill": {
+      "post": {
+        "operationId": "session-backfill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackfillInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackfillResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "历史缺失可见消息检测、预演与幂等回补（不上传 transcript 全文，不覆盖现有正文）",
         "tags": [
           "sessions"
         ]
