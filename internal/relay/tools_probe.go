@@ -148,6 +148,15 @@ func probeAgy(ctx context.Context, r *ToolProbeRunner, now time.Time) (protocol.
 	return info, nil
 }
 
+// ProbeInteractiveTool 只检查即将启动的那个程序，防止拿其他路径的登录快照放行。
+func ProbeInteractiveTool(ctx context.Context, tool, bin string) protocol.DeviceToolInfo {
+	r := &ToolProbeRunner{LookPath: func(string) (string, error) { return bin, nil }}
+	if tool == protocol.ToolCodex {
+		return probeCodex(ctx, r, r.now())
+	}
+	return probeClaude(ctx, r, r.now())
+}
+
 func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol.DeviceToolInfo {
 	info := protocol.DeviceToolInfo{
 		Tool:       protocol.ToolCodex,
@@ -160,6 +169,7 @@ func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol
 		return info
 	}
 	info.Installed = true
+	info.WrapperOnly = interactiveWrapper(bin)
 	if v, verr := r.readVersion(ctx, bin); verr == nil {
 		info.Version = v
 		info.MinVersionOK = AgyVersionAtLeast(info.Version, CodexMinVersion)
@@ -169,7 +179,7 @@ func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol
 	out, stderr, lerr := r.run(ctx, bin, "login", "status")
 	text := strings.TrimSpace(string(out))
 	low := strings.ToLower(text + " " + stderr)
-	if lerr == nil && strings.Contains(low, "logged in") {
+	if lerr == nil && strings.Contains(low, "logged in") && !looksLoggedOut(low) {
 		info.AuthState = protocol.AuthLoggedIn
 		switch {
 		case strings.Contains(low, "chatgpt"):
@@ -199,18 +209,22 @@ func probeClaude(ctx context.Context, r *ToolProbeRunner, now time.Time) protoco
 		return info
 	}
 	info.Installed = true
-	if out, _, verr := r.run(ctx, bin, "--version"); verr == nil {
-		info.Version = ParseAgyVersion(string(out))
-		info.MinVersionOK = true // Claude Code 仅观察，不驱动
+	info.WrapperOnly = interactiveWrapper(bin)
+	if v, verr := r.readVersion(ctx, bin); verr == nil {
+		info.Version = v
+		// 在 Rex 终端里开启要用 --session-id 预先指定会话 ID
+		info.MinVersionOK = AgyVersionAtLeast(info.Version, protocol.ClaudeMinVersion)
+	} else {
+		r.logf("读不到 claude 版本：%v", verr)
 	}
 	out, stderr, aerr := r.run(ctx, bin, "auth", "status", "--json")
-	if aerr == nil && len(out) > 0 {
+	if len(out) > 0 {
 		var raw struct {
 			LoggedIn   *bool  `json:"loggedIn"`
 			AuthMethod string `json:"authMethod"`
 		}
 		if json.Unmarshal(out, &raw) == nil && raw.LoggedIn != nil {
-			if *raw.LoggedIn {
+			if *raw.LoggedIn && aerr == nil {
 				info.AuthState = protocol.AuthLoggedIn
 				if m := strings.TrimSpace(raw.AuthMethod); m != "" && !strings.Contains(m, "@") && len(m) <= 32 {
 					info.AuthNote = m

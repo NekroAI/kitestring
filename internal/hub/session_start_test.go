@@ -133,16 +133,16 @@ func TestR627_DeviceToolConfigAndDefaults(t *testing.T) {
 		t.Fatal("codex should default to disabled")
 	}
 	if protocol.EffectiveToolAutoEnabled(protocol.ToolClaude, d.ToolConfig) {
-		t.Fatal("claude should always be disabled")
+		t.Fatal("claude should default to disabled")
 	}
 
-	// 2. 禁止为 Claude Code 开启自动开启
+	// 2. Claude Code 可以按设备明确打开（D14 修订：走 Rex 交互终端）
 	tr := true
 	e.do(e.owner, "PUT", "/api/devices/"+e.dev.ID+"/tools", protocol.DeviceToolConfig{
 		Tools: map[string]protocol.ToolUserConfig{
 			protocol.ToolClaude: {AutoEnabled: &tr},
 		},
-	}, nil, http.StatusBadRequest)
+	}, nil, http.StatusOK)
 
 	// 3. 保存 Codex 开启 + 手动登录标记 + 同时运行上限 4
 	e.do(e.owner, "PUT", "/api/devices/"+e.dev.ID+"/tools", protocol.DeviceToolConfig{

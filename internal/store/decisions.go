@@ -225,6 +225,8 @@ type StartSessionMeta struct {
 	Count       int    `json:"count,omitempty"`
 	ActiveNow   int    `json:"active_now,omitempty"`
 	MaxLimit    int    `json:"max_limit,omitempty"`
+	// Launch 是发起时目标设备上该工具的运行方式（rex / exec / acp）；批准时若已改变，要求重新发起。
+	Launch string `json:"launch,omitempty"`
 }
 
 // VoidAnswer 是作废的改状态申请写进 answer 的文字；送给申请方的完整说明由 hub 拼。

@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
-import { api, errMsg, unwrap, type DeviceToolConfig, type NotifyConfig, type ReqFields } from '../api/client'
+import { api, errMsg, unwrap, type Device, type NotifyConfig, type ReqFields } from '../api/client'
+import { replaceDevice, type DeviceToolPatch } from '../lib/autoSession'
 import { qk, refreshTopics } from '../api/queries'
 import { t } from '../i18n'
 import { dismissNotifications, schedulePushSync } from '../lib/push'
@@ -25,6 +26,13 @@ export type PlanBody = {
 export function useActions() {
   const qc = useQueryClient()
   const refresh = useCallback((...keys: string[]) => refreshTopics(qc, keys), [qc])
+  const syncDevice = useCallback(
+    (dev: Device) => {
+      qc.setQueryData<{ devices?: Device[] | null }>(qk.devices, (old) => (old ? { ...old, devices: replaceDevice(old.devices, dev) } : old))
+      qc.setQueryData<{ devices?: Device[] | null }>(qk.sessions, (old) => (old ? { ...old, devices: replaceDevice(old.devices, dev) } : old))
+    },
+    [qc],
+  )
 
   // what：这件事的中文说法（「关闭 D-964」），失败提示写成「关闭 D-964 未成功：原因。未做改动，可重试。」（R-236）
   const run = useCallback(async <T,>(fn: () => Promise<T>, keys: string[], what?: string): Promise<T | undefined> => {
@@ -245,8 +253,27 @@ export function useActions() {
     revokeDevice: (id: string) => run(() => unwrap(api.POST('/api/devices/{id}/revoke', { params: { path: { id } } })), ['devices', 'sessions'], fail.revokeDevice),
 
     deleteDevice: (id: string) => run(() => unwrap(api.DELETE('/api/devices/{id}', { params: { path: { id } } })), ['devices', 'sessions'], fail.deleteDevice),
-    updateDeviceTools: (id: string, body: DeviceToolConfig) =>
-      run(() => unwrap(api.PUT('/api/devices/{id}/tools', { params: { path: { id } }, body })), ['devices'], fail.updateDeviceTools),
+    // 只改传入的字段（PATCH），返回的设备对象直接写回缓存：「设置 → 设备」和「设置 → Harness」读到同一份
+    patchDeviceTool: (id: string, body: DeviceToolPatch) =>
+      run(
+        async () => {
+          const dev = await unwrap(api.PATCH('/api/devices/{id}/tool-settings', { params: { path: { id } }, body }))
+          syncDevice(dev)
+          return dev
+        },
+        ['devices'],
+        fail.patchDeviceTool,
+      ),
+    rexDevice: (id: string, body: { action: 'install' | 'start_server'; persist: boolean }) =>
+      run(
+        async () => {
+          const dev = await unwrap(api.POST('/api/devices/{id}/rex', { params: { path: { id } }, body }))
+          syncDevice(dev)
+          return dev
+        },
+        ['devices'],
+        body.action === 'install' ? fail.installDeviceRex : fail.startDeviceRex,
+      ),
     probeDeviceTools: (id: string) =>
       run(() => unwrap(api.POST('/api/devices/{id}/probe-tools', { params: { path: { id } } })), ['devices'], fail.probeDeviceTools),
 

@@ -1,10 +1,11 @@
 // 会话无进展 / 上下文超限（R-665、R-679）：纸鸢托管的会话（纸鸢开的 agy / Codex）没有终端可回，提醒写纸鸢上能做的。
 import { zh } from '../i18n/zh.ts'
 
-export type StuckSessionLike = { tool: string; auto_started?: boolean }
+export type StuckSessionLike = { tool: string; auto_started?: boolean; launch_mode?: string }
 
-// isManagedSession：与后端 isManagedSession 一致。
-export const isManagedSession = (s: StuckSessionLike) => !!s.auto_started && (s.tool === 'agy' || s.tool === 'codex')
+// isManagedSession：与后端 isManagedSession 一致。Rex 终端里开的会话是原生终端会话，不托管；运行方式为空的旧记录按 acp / exec 处理。
+export const isManagedSession = (s: StuckSessionLike) =>
+  !!s.auto_started && (s.tool === 'agy' || s.tool === 'codex') && (s.launch_mode === undefined || s.launch_mode === '' || s.launch_mode === 'exec' || s.launch_mode === 'acp')
 
 // stuckIdleLine：主调度、主助理自己停下（R-679，原「长时间空闲」）时会话详情顶部的提醒条，按会话类型写能做的事。
 export function stuckIdleLine(s: StuckSessionLike, dur: string, at: string, t = zh): string {

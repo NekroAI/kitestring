@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpCircle, Bell, BellRing, CheckCircle2, ChevronDown, ChevronRight, Cpu, ExternalLink, FileText, FolderGit2, Globe, HardDrive, History, Info, KeyRound, LogOut, MessageSquareText, Monitor, MonitorSmartphone, Moon, Palette, Pencil, Plus, RefreshCw, RotateCcw, ScrollText, Send, Smartphone, Sparkles, Sun, SunMoon, Tag, Trash2, User, XCircle, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, errMsg, unwrap, type Schemas, type Device, type DeviceToolConfig, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
+import { api, errMsg, unwrap, type Schemas, type Device, type NotifyConfig, type SettingsView, type Workspace } from '../api/client'
 import { qk, useConnected, useDevices, useProjects, usePush, useSettings, useStreamBuffered } from '../api/queries'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { accelBoot, accelDownAt, useAccel } from '../lib/accel'
@@ -26,7 +26,8 @@ import { DISCUSS_NAME_MAX, nameProblem } from '../lib/discuss'
 import { HarnessSettings } from '../app/HarnessSettings'
 import { canMaskText, secretInputProps } from '../lib/secrets'
 import { fmtSize } from '../lib/files'
-import { AUTO_TOOLS, checkDeviceToolReady, deviceToolInfo, effectiveMaxConcurrent, effectiveToolAuthState, effectiveToolAutoEnabled, MAX_MAX_CONCURRENT, MIN_MAX_CONCURRENT, toolLabel, type AutoTool } from '../lib/autoSession'
+import { deviceHarness, effectiveMaxConcurrent, HARNESS_TOOL_ORDER, MAX_MAX_CONCURRENT, MIN_MAX_CONCURRENT, toolLabel } from '../lib/autoSession'
+import { blockText, deviceOldAuto, DeviceToolRow, harnessTone, ProbeButton, RexPanel, rexAnchorId, usePatchTool } from '../app/deviceHarness'
 
 type Tab = 'devices' | 'harness' | 'notify' | 'prompts' | 'ai' | 'appearance' | 'access' | 'storage' | 'account'
 const tabs: { id: Tab; icon: LucideIcon }[] = [
@@ -304,57 +305,57 @@ function DeviceRoutePanel({ d, globalAccelUrl, globalDeviceOn }: { d: Device; gl
   )
 }
 
-// 设备行下方的紧凑工具状态胶囊（R-627）
+// 设备行下方的紧凑工具状态胶囊（R-627）：读 Hub 算好的 harness，未安装的不列
 function DeviceToolPills({ d }: { d: Device }) {
   const T = t.settings.devices.tools
   if (d.revoked) return null
   const limit = effectiveMaxConcurrent(d.tool_config)
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-device-tool-pills={d.id}>
-      {AUTO_TOOLS.map((tool) => {
+      {HARNESS_TOOL_ORDER.map((tool) => {
+        const h = deviceHarness(d, tool)
         const label = toolLabel(tool)
-        if (tool === 'claude') {
-          return (
-            <Badge key={tool} tone="neutral">
-              {T.pillObserve(label)}
-            </Badge>
-          )
-        }
-        const st = checkDeviceToolReady(d, tool)
-        if (st.ready) {
+        if (h.ready) {
           return (
             <Badge key={tool} tone="run">
               {T.pillReady(label)}
             </Badge>
           )
         }
-        if (st.kind === 'off') {
+        if (h.block === 'not_installed' || (h.block === 'disabled' && !h.installed && h.probed)) return null
+        if (h.block === 'disabled') {
           return (
             <Badge key={tool} tone="neutral">
               {T.pillOff(label)}
             </Badge>
           )
         }
+        if (h.block === 'offline' || h.block === 'revoked') return null
         return (
-          <Badge key={tool} tone={st.kind === 'offline' || st.kind === 'old' ? 'neutral' : 'wait'}>
-            {T.pillWarn(label, st.reason)}
+          <Badge key={tool} tone={harnessTone(h)}>
+            {T.pillWarn(label, blockText(d, h))}
           </Badge>
         )
       })}
-      {d.active_auto_sessions > 0 && (
-        <Badge tone="accent">{T.concurrencyNow(d.active_auto_sessions, limit)}</Badge>
-      )}
+      {d.active_auto_sessions > 0 && <Badge tone="accent">{T.concurrencyNow(d.active_auto_sessions, limit)}</Badge>}
     </div>
   )
 }
 
-// 单台设备的工具配置、同时运行上限与线路设置面板（R-627 + R-554）
+function goRex(deviceId: string) {
+  const el = document.getElementById(rexAnchorId(deviceId))
+  if (!el) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el.classList.add('ring-2', 'ring-accent/50')
+  window.setTimeout(() => el.classList.remove('ring-2', 'ring-accent/50'), 1600)
+}
+
+// 单台设备的 Rex、工具、同时运行上限与线路设置面板（R-627 + R-554）
 function DeviceConfigPanel({ d, globalAccelUrl, globalDeviceOn }: { d: Device; globalAccelUrl: string; globalDeviceOn: boolean }) {
   const T = t.settings.devices.tools
-  const { updateDeviceTools, probeDeviceTools } = useActions()
-  const [busy, wrap] = useBusy()
-  const [probing, wrapProbe] = useBusy()
-  const oldAuto = (d.online || !!d.last_seen) && !d.supports_auto_session
+  const now = useNow()
+  const [busy, patch] = usePatchTool(d)
+  const oldAuto = deviceOldAuto(d)
   const limit = effectiveMaxConcurrent(d.tool_config)
   const [maxConc, setMaxConc] = useState(String(limit))
 
@@ -366,144 +367,45 @@ function DeviceConfigPanel({ d, globalAccelUrl, globalDeviceOn }: { d: Device; g
   const concValid = Number.isFinite(parsedConc) && parsedConc >= MIN_MAX_CONCURRENT && parsedConc <= MAX_MAX_CONCURRENT
   const concDirty = concValid && parsedConc !== limit
 
-  const buildConfig = (patchTool?: { tool: AutoTool; auto_enabled?: boolean; manual_auth_state?: '' | 'logged_in' | 'logged_out' }, nextConc?: number): DeviceToolConfig => {
-    const tools: NonNullable<DeviceToolConfig['tools']> = {}
-    for (const k of AUTO_TOOLS) {
-      const prev = d.tool_config?.tools?.[k]
-      if (prev) tools[k] = { ...prev }
-    }
-    if (patchTool) {
-      const cur = tools[patchTool.tool] ?? {}
-      tools[patchTool.tool] = {
-        ...cur,
-        ...(patchTool.auto_enabled !== undefined ? { auto_enabled: patchTool.auto_enabled } : {}),
-        ...(patchTool.manual_auth_state !== undefined ? { manual_auth_state: patchTool.manual_auth_state } : {}),
-      }
-    }
-    return {
-      tools,
-      max_concurrent: nextConc ?? limit,
-    }
+  const saveConcurrency = () => {
+    if (!concValid) return
+    void patch({ max_concurrent: parsedConc })
   }
 
-  const toggleAuto = (tool: AutoTool, checked: boolean) =>
-    wrap(async () => {
-      const ok = await updateDeviceTools(d.id, buildConfig({ tool, auto_enabled: checked }))
-      if (ok) toast.success(T.saved)
-    })
-
-  const setManualAuth = (tool: AutoTool, val: '' | 'logged_in' | 'logged_out') =>
-    wrap(async () => {
-      const ok = await updateDeviceTools(d.id, buildConfig({ tool, manual_auth_state: val }))
-      if (ok) toast.success(T.saved)
-    })
-
-  const saveConcurrency = () =>
-    wrap(async () => {
-      if (!concValid) return
-      const ok = await updateDeviceTools(d.id, buildConfig(undefined, parsedConc))
-      if (ok) toast.success(T.saved)
-    })
-
-  const probe = () =>
-    wrapProbe(async () => {
-      const res = await probeDeviceTools(d.id)
-      if (res) toast.success(T.probed)
-    })
+  const checkedAt = (d.harness ?? []).map((h) => h.checked_at ?? '').filter(Boolean).sort().pop() || d.rex?.checked_at
 
   return (
     <div className="border-t border-line bg-sunken/35 px-4 py-4 sm:pl-[64px]" data-device-config-panel={d.id}>
       <div className="space-y-4 divide-y divide-line">
-        {/* 区块一：可用工具与自动开启 */}
+        {/* 区块一：Rex 与工具 */}
         <div className="space-y-3" data-device-tools-panel={d.id}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-semibold text-fg-2">{T.title}</div>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<RefreshCw className={cx('size-3.5', probing && 'animate-spin')} />}
-              loading={probing}
-              disabled={!d.online || oldAuto}
-              onClick={probe}
-              data-device-probe-tools=""
-            >
-              {probing ? T.probing : T.probe}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-fg-2">{T.title}</span>
+              <Badge tone={d.online ? 'run' : 'neutral'}>{d.online ? t.device.online : t.device.offline}</Badge>
+              <span className="text-xs text-fg-3" data-device-checked-at="">
+                {checkedAt ? T.checkedAt(relTime(checkedAt, now)) : T.notChecked}
+              </span>
+            </div>
+            <ProbeButton d={d} />
           </div>
           {oldAuto && (
             <div className="rounded-lg border border-line bg-surface px-3 py-2 text-xs text-fg-2" data-device-tools-old="">
               {T.oldUnsupported}
             </div>
           )}
+          {!d.online && !oldAuto && (
+            <div className="rounded-lg border border-line bg-surface px-3 py-2 text-xs text-fg-2" data-device-tools-offline="">
+              {T.offlineNote}
+            </div>
+          )}
+          <RexPanel d={d} />
           <div className="space-y-2">
-            {AUTO_TOOLS.map((tool) => {
-              const info = deviceToolInfo(d, tool)
-              const auth = effectiveToolAuthState(tool, info, d.tool_config)
-              const manualVal = (d.tool_config?.tools?.[tool]?.manual_auth_state ?? '') as '' | 'logged_in' | 'logged_out'
-              const autoOn = effectiveToolAutoEnabled(tool, d.tool_config)
-              const isClaude = tool === 'claude'
-              const switchDisabled = busy || oldAuto || isClaude || (info ? !info.installed || !info.min_version_ok : false)
-              const authTone = auth.state === 'logged_in' ? 'run' : auth.state === 'logged_out' ? 'danger' : 'wait'
-              const authText = auth.state === 'logged_in' ? T.authLoggedIn : auth.state === 'logged_out' ? T.authLoggedOut : T.authUnknown
-
-              return (
-                <div key={tool} className="rounded-xl border border-line bg-surface px-3.5 py-2.5" data-device-tool-row={tool}>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[13px] font-medium text-fg">{toolLabel(tool)}</span>
-                        {info && !info.installed ? (
-                          <Badge tone="neutral">{T.notInstalled}</Badge>
-                        ) : info && info.version ? (
-                          <Badge tone={info.min_version_ok ? 'neutral' : 'danger'}>
-                            {info.min_version_ok ? info.version : T.lowVersion(info.version)}
-                          </Badge>
-                        ) : null}
-                        {(!info || info.installed) && (
-                          <Badge tone={authTone}>
-                            {authText}
-                            {auth.source === 'manual' ? ` · ${T.authManual}` : ''}
-                          </Badge>
-                        )}
-                        {info?.auth_note && info.auth_note !== authText && auth.source === 'auto' && <span className="text-xs text-fg-3">{info.auth_note}</span>}
-                      </div>
-                      {tool === 'codex' && <div className="mt-1 text-xs leading-relaxed text-fg-3">{T.codexNote}</div>}
-                      {isClaude && <div className="mt-1 text-xs leading-relaxed text-fg-3">{T.claudeNote}</div>}
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-                      {(!info || info.installed) && (
-                        <select
-                          aria-label={`${toolLabel(tool)} ${T.authManual}`}
-                          disabled={busy || oldAuto}
-                          value={manualVal}
-                          onChange={(e) => setManualAuth(tool, e.target.value as '' | 'logged_in' | 'logged_out')}
-                          className="h-7 rounded-md border border-line bg-surface px-2 text-xs text-fg-2 outline-none focus:border-accent disabled:opacity-50"
-                          data-device-tool-auth={tool}
-                        >
-                          <option value="">{T.authAutoOpt}</option>
-                          <option value="logged_in">{T.authLoggedInOpt}</option>
-                          <option value="logged_out">{T.authLoggedOutOpt}</option>
-                        </select>
-                      )}
-                      {isClaude ? (
-                        <Badge tone="neutral">{T.observeOnly}</Badge>
-                      ) : (
-                        <label className="flex items-center gap-2 text-xs text-fg-2">
-                          <span>{T.autoLabel}</span>
-                          <Switch
-                            checked={autoOn}
-                            disabled={switchDisabled}
-                            aria-label={`${toolLabel(tool)} ${T.autoLabel}`}
-                            onChange={(v) => toggleAuto(tool, v)}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
+            {HARNESS_TOOL_ORDER.map((tool) => (
+              <DeviceToolRow key={tool} d={d} tool={tool} onGoRex={() => goRex(d.id)} />
+            ))}
           </div>
+          <p className="text-xs leading-relaxed text-fg-3">{T.quotaNote}</p>
         </div>
 
         {/* 区块二：同时运行上限 */}
@@ -554,8 +456,17 @@ function Devices() {
   const confirm = useConfirm()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
-  const [expanded, setExpanded] = useState<string | null>(null)
+  const [params] = useSearchParams()
+  const deepDevice = params.get('device')
+  const [expanded, setExpanded] = useState<string | null>(deepDevice)
   const [busy, wrap] = useBusy()
+  // 从「设置 → Harness」等处带 ?device= 打开时展开并滚到这台设备
+  useEffect(() => {
+    if (!deepDevice) return
+    setExpanded(deepDevice)
+    const id = window.setTimeout(() => document.querySelector(`[data-device-row="${CSS.escape(deepDevice)}"]`)?.scrollIntoView({ block: 'start' }), 60)
+    return () => window.clearTimeout(id)
+  }, [deepDevice, q.isPending])
   // 接入指引：新建后带令牌弹出；没连上过的设备从列表再打开时不带令牌（令牌只显示一次）
   const [guide, setGuide] = useState<{ id: string; name: string; token: string | null } | null>(null)
 

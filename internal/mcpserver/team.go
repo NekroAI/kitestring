@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -78,7 +79,7 @@ type recommendIn struct {
 
 type sessionStartIn struct {
 	Role        string `json:"role,omitempty" jsonschema:"新会话身份（dev / reviewer / advisor / pm / aide / lite）"`
-	Tool        string `json:"tool,omitempty" jsonschema:"工具：agy（默认）或 codex；claude 仅观察不可自动开"`
+	Tool        string `json:"tool,omitempty" jsonschema:"工具：agy（默认）、codex 或 claude；能否开、用什么方式开取决于目标设备的设置，先用 session_devices 查"`
 	Device      string `json:"device,omitempty" jsonschema:"目标设备名称或 ID；不填时只选主调度所在设备，不可用则报错"`
 	Cwd         string `json:"cwd,omitempty" jsonschema:"可选：指定绝对路径；不填按项目在目标设备的已确认目录自动匹配"`
 	Worktree    bool   `json:"worktree,omitempty" jsonschema:"为写代码会话创建独立 git worktree（开发默认建议开启）"`
@@ -523,7 +524,31 @@ func (t *tools) registerTeam(s *mcp.Server) {
 				"role": in.Role, "tool": in.Tool, "model": in.Model, "device": in.Device,
 			})
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "session_start", Description: "主调度 / 主助理直接跨设备开启新会话（需项目开启「允许主调度与主助理直接开启会话」；不指定设备时只选主调度所在设备；超出单机并发上限自动转 30 分钟限时审批）。"},
+	mcp.AddTool(s, &mcp.Tool{Name: "session_devices", Description: "列出各设备上 agy、codex、claude 现在能不能开启、用什么方式（Rex 终端 / 后台 exec / 后台 ACP），以及不能开的原因。用 session_start 开会话前先看这里，再用 device 明确指定目标设备。"},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			key := t.sessionKey(ctx, req)
+			if key == "" {
+				return nil, nil, fmt.Errorf("无法识别当前会话")
+			}
+			var out struct {
+				Devices []struct {
+					Device string `json:"device"`
+					Online bool   `json:"online"`
+					Mine   bool   `json:"pm_device"`
+					Tools  []struct {
+						Tool   string `json:"tool"`
+						Ready  bool   `json:"ready"`
+						Launch string `json:"launch"`
+						Reason string `json:"reason"`
+					} `json:"tools"`
+				} `json:"devices"`
+			}
+			if err := t.c.Do(ctx, "POST", "/agent/sessions/devices", map[string]any{"session_key": key}, &out); err != nil {
+				return nil, nil, err
+			}
+			return text(formatSessionDevices(out.Devices)), nil, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "session_start", Description: "主调度 / 主助理直接跨设备开启新会话（需项目开启「允许主调度与主助理直接开启会话」；不指定设备时只选主调度所在设备，开不了会列出可选设备、不会自动换机；超出单机并发上限自动转 30 分钟限时审批）。在 Rex 终端里开出的会话和手开的终端会话一样，用 team_tell 派活、靠 ks wait 收消息。"},
 		func(ctx context.Context, req *mcp.CallToolRequest, in sessionStartIn) (*mcp.CallToolResult, any, error) {
 			key := t.sessionKey(ctx, req)
 			if key == "" {
@@ -558,10 +583,11 @@ func (t *tools) registerTeam(s *mcp.Server) {
 				Online       bool   `json:"online"`
 				DecisionCode string `json:"decision_code"`
 				Message      string `json:"message"`
+				Stage        string `json:"stage"`
 			}
-			timeout := 70 * time.Second
+			timeout := 110 * time.Second
 			if in.Wait && in.TimeoutSec > 0 {
-				timeout = time.Duration(in.TimeoutSec+20) * time.Second
+				timeout = time.Duration(in.TimeoutSec+110) * time.Second
 			}
 			cctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
@@ -722,4 +748,46 @@ func (t *tools) registerTeam(s *mcp.Server) {
 type escalateIn struct {
 	Decision string `json:"decision" jsonschema:"待答复的决策编号，如 D-183"`
 	Reason   string `json:"reason" jsonschema:"一句话：为什么要用户尽快看（必填）"`
+}
+
+// formatSessionDevices 把设备开启条件写成给 Agent 看的几行文字。
+func formatSessionDevices[T any](list []T) string {
+	b, _ := json.MarshalIndent(list, "", "  ")
+	var raw []struct {
+		Device string `json:"device"`
+		Online bool   `json:"online"`
+		Mine   bool   `json:"pm_device"`
+		Tools  []struct {
+			Tool   string `json:"tool"`
+			Ready  bool   `json:"ready"`
+			Launch string `json:"launch"`
+			Reason string `json:"reason"`
+		} `json:"tools"`
+	}
+	_ = json.Unmarshal(b, &raw)
+	if len(raw) == 0 {
+		return "没有接入的设备。"
+	}
+	launchName := map[string]string{"rex": "Rex 终端", "exec": "后台 exec", "acp": "后台 ACP"}
+	var sb strings.Builder
+	for _, d := range raw {
+		state := "在线"
+		if !d.Online {
+			state = "离线"
+		}
+		mark := ""
+		if d.Mine {
+			mark = "（主调度所在设备，不指定设备时默认开在这里）"
+		}
+		fmt.Fprintf(&sb, "设备「%s」%s%s\n", d.Device, state, mark)
+		for _, t := range d.Tools {
+			if t.Ready {
+				fmt.Fprintf(&sb, "  - %s：能开，%s\n", t.Tool, launchName[t.Launch])
+			} else {
+				fmt.Fprintf(&sb, "  - %s：不能开，%s\n", t.Tool, t.Reason)
+			}
+		}
+	}
+	sb.WriteString("开启时用 session_start 的 device 明确指定设备。")
+	return sb.String()
 }

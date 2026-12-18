@@ -137,7 +137,7 @@ func TestAgentStopSession(t *testing.T) {
 
 	// 4. 纸鸢无法重新开启的会话（Claude Code）：不带确认拒绝；带确认走工作台「停下」同一套
 	_, err = stop("claude:ss-pm", "claude:ss-plain", nil)
-	mustErr(err, "结束后纸鸢无法重新开启（Claude Code 会话只能在终端手动开启），需要确认")
+	mustErr(err, "结束后纸鸢无法重新开启（设备「test-device」未开启 Claude Code 自动开启），需要确认")
 	ev("ss-dev", "UserPromptSubmit", map[string]any{"prompt": "做 R-2", "prompt_id": "d1"})
 	e.waitFor("开发运行中", func() bool { return e.session("claude:ss-dev").State == store.StateRunning })
 	out, err = stop("claude:ss-pm", "claude:ss-dev", map[string]any{"confirm": true, "force": true, "reason": "R-2 改派"})

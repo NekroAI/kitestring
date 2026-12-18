@@ -245,9 +245,22 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 			h.notifyToolProbes(c.dev.ID, e.DeviceTools)
 			h.broker.publish("devices")
 		}
+	case protocol.MsgDeviceRex:
+		if e.DeviceRex != nil {
+			h.handleDeviceRex(ctx, c.dev, e.DeviceRex)
+		}
+	case protocol.MsgLaunchBound:
+		if e.LaunchBound != nil {
+			b := *e.LaunchBound
+			if b.ReqID == b.LaunchID && h.ownsRexStart(c.dev.ID, b.ReqID) && h.handleLaunchBound(ctx, c.dev, b) && b.OK {
+				c.send(protocol.Envelope{Type: protocol.MsgLaunchAck, Ack: []string{b.LaunchID}})
+			}
+		}
 	case protocol.MsgStartResult:
 		if e.StartResult != nil {
-			h.startDone(*e.StartResult)
+			if h.validStartSender(c.dev.ID, *e.StartResult) {
+				h.startDone(*e.StartResult)
+			}
 		}
 	case protocol.MsgProbeDirsResult:
 		if e.ProbeDirsResult != nil {

@@ -109,6 +109,7 @@ func (h *Hub) Handler(web http.Handler) http.Handler {
 	h.registerDiscussAgent(agentAPI)
 	h.registerDiscussGuest(guestAPI)
 	h.registerAutoSessionWeb(webAPI)     // 设备工具配置、目录映射与跨设备开新会话（R-627，绝不挂 guestAPI）
+	h.registerHarnessWeb(webAPI)         // 按项修改设备工具设置、安装 Rex（仅所有者）
 	h.registerManagedSessionWeb(webAPI)  // 纸鸢开启会话停止本轮控制（R-639，仅所有者可调）
 	h.registerAutoSessionAgent(agentAPI) // CLI / 主调度 / 主助理开新会话（R-627）
 	h.registerSessionStopAgent(agentAPI) // 主调度 / 主助理结束本项目的会话（R-656）
@@ -213,6 +214,7 @@ func (h *Hub) OpenAPI() *huma.OpenAPI {
 	h.registerPlans(api)
 	h.registerNeedWeb(api)
 	h.registerAutoSessionWeb(api)
+	h.registerHarnessWeb(api)
 	h.registerManagedSessionWeb(api)
 	h.registerAutoSessionAgent(api)
 	h.registerSessionStopAgent(api)

@@ -26,43 +26,43 @@ const (
 
 // Session 是一个 agent 实例会话。
 type Session struct {
-	Key         string     `json:"key"`
-	Tool        string     `json:"tool"`
-	SessionID   string     `json:"session_id"`
-	DeviceID       string     `json:"device_id"`
-	DeviceName     string     `json:"device_name"`
-	DeviceHostname string     `json:"-"` // 从 devices 表联查，供名册 / 工人池使用（R-430），不改变 /api/sessions 既有结构
-	DevicePlatform string     `json:"-"`
-	DeviceVersion  string     `json:"-"`
-	DeviceOnline   bool       `json:"-"`
-	ProjectID      string     `json:"project_id,omitempty"`
-	ProjectName string     `json:"project_name,omitempty"`
-	Client      string     `json:"client"`
-	Terminal    string     `json:"terminal,omitempty"` // 所属终端窗口名（tmux 会话:窗口名或终端应用名，R-644）
-	Profile     string     `json:"profile,omitempty"`     // Claude 配置显示名（R-240）；默认目录为空
-	ProfileDir  string     `json:"profile_dir,omitempty"` // CLAUDE_CONFIG_DIR 路径
-	Launcher    string     `json:"launcher,omitempty"`    // 用户配的启动命令，如 claude-x
-	Model       string     `json:"model"`
-	Cwd         string     `json:"cwd"`
-	Branch      string     `json:"branch"`
-	Dirty       int        `json:"dirty"`
-	State            string `json:"state"`
-	StateDetail      string `json:"state_detail"`
-	WaitKind         string `json:"wait_kind" enum:",approval,question"` // 在等你什么（R-239）：approval 等你授权，question 用提问工具在问你；由 hook 事件定，不看文字
-	ApprovalInferred bool   `json:"approval_inferred,omitempty"`         // 是否为根据主线程长时间无结果推测的等待确认（R-644）
-	LastPrompt  string     `json:"last_prompt"`
-	Summary     string     `json:"summary"`
-	StateSince  time.Time  `json:"state_since"` // 当前状态开始的时间
-	Turns       int        `json:"turns"`       // 用户提交过的轮数
-	TurnTools   int        `json:"turn_tools"`  // 本轮工具调用次数
-	LastTool    string     `json:"last_tool"`   // 最近一次工具动作简述
-	LastToolAt  *time.Time `json:"last_tool_at,omitempty"`
-	Subagents   int        `json:"subagents"` // 正在运行的子 agent 数
-	PermMode    string     `json:"permission_mode"`
-	Compactions int        `json:"compactions"`
-	Worktree    bool       `json:"worktree"`
-	Activity    []int      `json:"activity"` // 最近 60 分钟每 5 分钟的事件数，旧 → 新
-	Title       string     `json:"title"`    // 模型生成的会话标题：此刻在做什么，每轮可能变
+	Key              string     `json:"key"`
+	Tool             string     `json:"tool"`
+	SessionID        string     `json:"session_id"`
+	DeviceID         string     `json:"device_id"`
+	DeviceName       string     `json:"device_name"`
+	DeviceHostname   string     `json:"-"` // 从 devices 表联查，供名册 / 工人池使用（R-430），不改变 /api/sessions 既有结构
+	DevicePlatform   string     `json:"-"`
+	DeviceVersion    string     `json:"-"`
+	DeviceOnline     bool       `json:"-"`
+	ProjectID        string     `json:"project_id,omitempty"`
+	ProjectName      string     `json:"project_name,omitempty"`
+	Client           string     `json:"client"`
+	Terminal         string     `json:"terminal,omitempty"`    // 所属终端窗口名（tmux 会话:窗口名或终端应用名，R-644）
+	Profile          string     `json:"profile,omitempty"`     // Claude 配置显示名（R-240）；默认目录为空
+	ProfileDir       string     `json:"profile_dir,omitempty"` // CLAUDE_CONFIG_DIR 路径
+	Launcher         string     `json:"launcher,omitempty"`    // 用户配的启动命令，如 claude-x
+	Model            string     `json:"model"`
+	Cwd              string     `json:"cwd"`
+	Branch           string     `json:"branch"`
+	Dirty            int        `json:"dirty"`
+	State            string     `json:"state"`
+	StateDetail      string     `json:"state_detail"`
+	WaitKind         string     `json:"wait_kind" enum:",approval,question"` // 在等你什么（R-239）：approval 等你授权，question 用提问工具在问你；由 hook 事件定，不看文字
+	ApprovalInferred bool       `json:"approval_inferred,omitempty"`         // 是否为根据主线程长时间无结果推测的等待确认（R-644）
+	LastPrompt       string     `json:"last_prompt"`
+	Summary          string     `json:"summary"`
+	StateSince       time.Time  `json:"state_since"` // 当前状态开始的时间
+	Turns            int        `json:"turns"`       // 用户提交过的轮数
+	TurnTools        int        `json:"turn_tools"`  // 本轮工具调用次数
+	LastTool         string     `json:"last_tool"`   // 最近一次工具动作简述
+	LastToolAt       *time.Time `json:"last_tool_at,omitempty"`
+	Subagents        int        `json:"subagents"` // 正在运行的子 agent 数
+	PermMode         string     `json:"permission_mode"`
+	Compactions      int        `json:"compactions"`
+	Worktree         bool       `json:"worktree"`
+	Activity         []int      `json:"activity"` // 最近 60 分钟每 5 分钟的事件数，旧 → 新
+	Title            string     `json:"title"`    // 模型生成的会话标题：此刻在做什么，每轮可能变
 	// Name / Note：会话自报的名字和一句说明（R-416），和模型生成的 Title 分开存、不被覆盖；没自报时 Name 是接入项目时定下的默认名（目录名-工具）
 	Name       string `json:"name"`
 	Note       string `json:"note"`
@@ -114,7 +114,9 @@ type Session struct {
 	KillCloseTerminal bool `json:"kill_close_terminal,omitempty"`
 	KillBgTasks       bool `json:"kill_bg_tasks,omitempty"`
 	// AutoStarted：是否由纸鸢自动开启（R-627），用于统计单台设备同时开启的活跃会话数与界面轻标。
-	AutoStarted       bool `json:"auto_started,omitempty"`
+	AutoStarted bool `json:"auto_started,omitempty"`
+	// LaunchMode：会话实际运行方式（rex / exec / acp；手开或旧记录为空）。以创建时记录为准，设备偏好以后改了也不变。
+	LaunchMode string `json:"launch_mode,omitempty" enum:",terminal,rex,exec,acp" doc:"会话实际运行方式：rex 纸鸢在 Rex 终端里开启（原生终端会话，不托管进程）；exec / acp 纸鸢托管的后台进程；空为手开或旧记录"`
 	// StuckKind / StuckAt：会话卡住的提醒记录（R-665）：idle 长时间空闲（空闲且未待命超过项目设置的时长），context 上下文超限
 	// （上下文超过所用模型的上限）。纸鸢提醒时记下，会话恢复后清空；同一次卡住只提醒一次。
 	StuckKind string     `json:"stuck_kind,omitempty" enum:",idle,context,stalled,silent" doc:"会话卡住的类型（R-665、R-679、R-714）：idle 主调度 / 主助理无进展（既没在运行也没待命），context 上下文超限，stalled 进行中需求的处理会话无进展，silent 运行中却连续 20 分钟没有任何事件；未卡住为空"`
@@ -206,7 +208,7 @@ const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, 
 	s.client, s.terminal, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.approval_inferred, s.last_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
-	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started, s.stuck_kind, s.stuck_at
+	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started, s.launch_mode, s.stuck_kind, s.stuck_at
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
@@ -217,7 +219,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 		&x.Client, &x.Terminal, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.ApprovalInferred, &x.LastPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
-		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted, &x.StuckKind, &stuckAt)
+		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted, &x.LaunchMode, &x.StuckKind, &stuckAt)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
 		_ = json.Unmarshal([]byte(tasks), &x.Tasks)
@@ -1417,13 +1419,34 @@ func cleanPathForMatch(p string) string {
 
 // MarkSessionAutoStarted 标记会话为纸鸢自动开启（R-627）。若会话尚无记录则先写入初始占位行，确保并发计数立即可见。
 func (s *Store) MarkSessionAutoStarted(ctx context.Context, key, tool, sessionID, deviceID, projectID, cwd, role string) error {
+	return s.MarkSessionLaunched(ctx, key, tool, sessionID, deviceID, projectID, cwd, role, "")
+}
+
+// MarkSessionLaunched 同 MarkSessionAutoStarted，并记下实际运行方式（rex / exec / acp）。
+// 会话行可能已由 hook 先写入（事件先于开启结果到达），此时只补 auto_started 与运行方式，不覆盖已有状态。
+func (s *Store) MarkSessionLaunched(ctx context.Context, key, tool, sessionID, deviceID, projectID, cwd, role, launch string) error {
 	n := now()
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO sessions(key, tool, session_id, device_id, project_id, cwd, state, state_since, role, auto_started, started_at, last_active_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET auto_started = 1`,
-		key, tool, sessionID, deviceID, nullStr(projectID), cwd, StateRunning, n, role, n, n)
-	return err
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO sessions(key, tool, session_id, device_id, project_id, cwd, state, state_since, role, auto_started, launch_mode, started_at, last_active_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+		ON CONFLICT(key) DO UPDATE SET auto_started = 1,
+			launch_mode = CASE WHEN excluded.launch_mode != '' THEN excluded.launch_mode ELSE sessions.launch_mode END,
+			project_id = COALESCE(sessions.project_id, excluded.project_id)
+  WHERE excluded.launch_mode != 'rex' OR (
+   sessions.device_id=excluded.device_id AND sessions.tool=excluded.tool AND sessions.session_id=excluded.session_id
+   AND (sessions.project_id IS NULL OR excluded.project_id IS NULL OR sessions.project_id=excluded.project_id)
+   AND (sessions.auto_started=0 OR sessions.launch_mode='rex')
+  )`,
+		key, tool, sessionID, deviceID, nullStr(projectID), cwd, StateRunning, n, role, launch, n, n)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return errors.New("会话已属于其他设备、项目或启动方式")
+	}
+	return nil
 }
 
 // CountDeviceAutoSessions 返回指定设备上当前活跃的由纸鸢自动开启的会话数（R-627 / R-687）。

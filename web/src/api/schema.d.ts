@@ -1014,6 +1014,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/sessions/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出各设备上哪些工具现在能开启、用什么方式（主调度 / 主助理 / 本机 CLI） */
+        post: operations["agent-session-devices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/sessions/mute": {
         parameters: {
             query?: never;
@@ -2019,6 +2036,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/devices/{id}/rex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在在线设备上执行固定的 Rex 官方安装或启动服务流程（仅所有者；不会开启任何工具的自动开启） */
+        post: operations["install-device-rex"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/devices/{id}/route": {
         parameters: {
             query?: never;
@@ -2034,6 +2068,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{id}/tool-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 按项修改单台设备上单个工具的授权、登录标记、启动方式，或设备并发上限；只改传入的项 */
+        patch: operations["patch-device-tool"];
         trace?: never;
     };
     "/api/devices/{id}/tools": {
@@ -4836,6 +4887,12 @@ export interface components {
             /** @description 程序是按 PATH 找到的（命令里写的是裸程序名） */
             via_path?: boolean;
         };
+        "Agent-session-devicesRequest": {
+            session_key?: string;
+        };
+        "Agent-session-devicesResponse": {
+            devices: components["schemas"]["DeviceLaunchSummary"][] | null;
+        };
         "Agent-set-briefRequest": {
             /** @description 一句话结论（建议 40 字以内）：常驻条上只显示它（R-212）；不写时网页取正文第一句 */
             headline?: string;
@@ -7222,6 +7279,8 @@ export interface components {
             agy_quota?: components["schemas"]["AgyQuota"];
             /** Format: date-time */
             created_at: string;
+            /** @description 按工具汇总的安装、登录、授权、启动方式与当前能否开启（Hub 动态计算，两个设置入口共用） */
+            harness?: components["schemas"]["HarnessStatus"][] | null;
             hostname: string;
             id: string;
             /** Format: date-time */
@@ -7230,12 +7289,18 @@ export interface components {
             online: boolean;
             platform: string;
             revoked: boolean;
+            /** @description 设备最近一次上报的 Rex 准备情况；旧版设备或尚未上报时省略 */
+            rex?: components["schemas"]["RexInfo"];
             /** @description 单设备线路设置（R-554）：自定义主地址与加速地址覆盖 */
             route_config?: components["schemas"]["DeviceRouteConfig"];
             /** @description 设备上报的主地址当前值与未切换原因（R-554） */
             route_status?: components["schemas"]["DeviceRouteStatus"];
             /** @description 设备版本是否支持工具检测与跨设备自动开会话（R-627） */
             supports_auto_session: boolean;
+            /** @description 设备版本是否支持从网页一键安装 Rex */
+            supports_rex_install: boolean;
+            /** @description 设备版本是否支持在 Rex 终端里开启 Claude Code / Codex */
+            supports_rex_launch: boolean;
             /** @description 设备版本是否支持单设备线路设置（R-554） */
             supports_route: boolean;
             /** @description 单设备的工具自动开启开关、手动登录标记与同时运行上限（R-627） */
@@ -7254,6 +7319,13 @@ export interface components {
         DeviceCreatedBody: {
             device: components["schemas"]["Device"];
             token: string;
+        };
+        DeviceLaunchSummary: {
+            device: string;
+            online: boolean;
+            /** @description 本项目主调度所在设备（不指定设备时默认开在这里） */
+            pm_device?: boolean;
+            tools: components["schemas"]["ToolLaunchSummary"][] | null;
         };
         DeviceRouteConfig: {
             /** @enum {string} */
@@ -7286,6 +7358,31 @@ export interface components {
             /** @enum {string} */
             tool: "agy" | "codex" | "claude";
             version?: string;
+            wrapper_only?: boolean;
+        };
+        DeviceToolPatchBody: {
+            /**
+             * @description 允许自动开启：on / off / default（恢复工具默认）；不传不改
+             * @enum {string}
+             */
+            auto?: "" | "on" | "off" | "default";
+            /**
+             * @description 启动方式（仅 Codex 可选）；不传不改
+             * @enum {string}
+             */
+            launch_mode?: "" | "rex" | "exec";
+            /**
+             * @description 手动登录标记：logged_in / logged_out / auto（恢复自动检测）；不传不改
+             * @enum {string}
+             */
+            manual_auth?: "" | "logged_in" | "logged_out" | "auto";
+            /**
+             * Format: int64
+             * @description 设备同时运行上限；不传不改
+             */
+            max_concurrent?: number;
+            /** @enum {string} */
+            tool?: "" | "agy" | "codex" | "claude";
         };
         DevicesOutBody: {
             devices: components["schemas"]["Device"][] | null;
@@ -8442,6 +8539,42 @@ export interface components {
             session_key: string;
             /** @description 旧栏目：等用户的（纸鸢里已有，不必写） */
             waiting?: string;
+        };
+        HarnessStatus: {
+            auth_note?: string;
+            /** @enum {string} */
+            auth_source: "auto" | "manual";
+            /** @enum {string} */
+            auth_state: "logged_in" | "logged_out" | "unknown";
+            auto_enabled: boolean;
+            /** @description 开关沿用工具默认值（没单独设过） */
+            auto_is_default: boolean;
+            /** @description 不能开启的原因代码 */
+            block?: string;
+            /** Format: date-time */
+            checked_at?: string;
+            installed: boolean;
+            /** @enum {string} */
+            launch_mode: "rex" | "exec" | "acp";
+            /** @description 用户为这台设备明确选过启动方式 */
+            launch_mode_set: boolean;
+            launch_modes: string[] | null;
+            /** @enum {string} */
+            manual_auth_state?: "" | "logged_in" | "logged_out";
+            /** @description 保存过「已登录」标记，但检测到已退出登录，标记不生效 */
+            manual_ignored?: boolean;
+            min_version?: string;
+            needs_rex: boolean;
+            /** @description 是否有检测结果 */
+            probed: boolean;
+            /** @description 现在能否由纸鸢在这台设备上开启此工具 */
+            ready: boolean;
+            /** @description 不能开启的原因（给人看） */
+            reason?: string;
+            /** @enum {string} */
+            tool: "agy" | "codex" | "claude";
+            version?: string;
+            version_ok: boolean;
         };
         HookAttachmentPolicy: {
             /** @description 允许的文件类型（MIME 如 image/png、text/plain 或扩展名如 .log、.zip） */
@@ -10476,6 +10609,49 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        RexInfo: {
+            /** Format: date-time */
+            checked_at: string;
+            /** @description rex 是否在 PATH 里；不在 PATH 也能用，纸鸢按完整路径调用 */
+            in_path: boolean;
+            /** @description 最近一次安装 / 启动服务的进度与结果 */
+            install?: components["schemas"]["RexInstallState"];
+            /** @description 这台设备能否由纸鸢一键安装 Rex */
+            installable: boolean;
+            note?: string;
+            /** @description 服务已设为开机或登录后自动运行（读得到时） */
+            persistent?: boolean;
+            /** @description 如 darwin_arm64、linux_amd64、windows_amd64 */
+            platform?: string;
+            /**
+             * @description rex 命令在哪里找到：PATH、Rex App 内、纸鸢安装的位置或其他常见位置
+             * @enum {string}
+             */
+            source?: "" | "path" | "app" | "user" | "known";
+            /** @enum {string} */
+            state: "not_installed" | "server_stopped" | "unreachable" | "unsupported" | "ready" | "installing";
+            version?: string;
+        };
+        RexInstallBody: {
+            /** @enum {string} */
+            action: "install" | "start_server";
+            /** @description 设为登录或开机后自动运行（用户级，不需要管理员） */
+            persist?: boolean;
+        };
+        RexInstallState: {
+            action: string;
+            /** @description 需要在目标设备上手动完成时，适用于该设备的可复制命令 */
+            commands?: string[] | null;
+            /** @description 官方说明页 */
+            doc_url?: string;
+            message?: string;
+            /** @enum {string} */
+            phase: "queued" | "downloading" | "verifying" | "installing" | "starting" | "done" | "partial" | "failed";
+            req_id: string;
+            /** Format: date-time */
+            updated_at: string;
+            version?: string;
+        };
         RoleOutBody: {
             /** @description 因本次接任主调度 / 主助理被降为无身份的会话（R-229） */
             demoted: string[] | null;
@@ -11041,6 +11217,11 @@ export interface components {
             last_tool_at?: string;
             /** Format: date-time */
             last_user_input_at?: string;
+            /**
+             * @description 会话实际运行方式：rex 纸鸢在 Rex 终端里开启（原生终端会话，不托管进程）；exec / acp 纸鸢托管的后台进程；空为手开或旧记录
+             * @enum {string}
+             */
+            launch_mode?: "" | "terminal" | "rex" | "exec" | "acp";
             launcher?: string;
             model: string;
             name: string;
@@ -11905,6 +12086,7 @@ export interface components {
             device_name?: string;
             duration?: string;
             handoff_code?: string;
+            launch?: string;
             /** Format: int64 */
             max_limit?: number;
             mode?: string;
@@ -11922,6 +12104,11 @@ export interface components {
             decision_code?: string;
             device_id?: string;
             device_name?: string;
+            /**
+             * @description 实际运行方式
+             * @enum {string}
+             */
+            launch?: "" | "rex" | "exec" | "acp";
             message?: string;
             /** @description 只读身份（评审、顾问）传了计划模式以外的模式时的提示：仍按计划模式开启（R-709 / D-14212） */
             mode_notice?: string;
@@ -11932,10 +12119,17 @@ export interface components {
             /** @description 新会话键（tool:session_id） */
             session_key?: string;
             /**
+             * @description 进展：online 真实会话已回报；terminal_created Rex 终端已开出、会话还没回报；needs_user 终端在等人处理
+             * @enum {string}
+             */
+            stage?: "" | "accepted" | "terminal_created" | "online" | "needs_user" | "failed";
+            /**
              * @description started 已发起/已上线；pending_approval 超出设备并发上限已转限时审批
              * @enum {string}
              */
             status: "started" | "pending_approval";
+            /** @description Rex 里的会话 / 标签页名 */
+            terminal?: string;
             tool?: string;
             worktree_created?: boolean;
         };
@@ -12191,6 +12385,12 @@ export interface components {
             /** @description 子任务调用的 */
             sub?: boolean;
         };
+        ToolLaunchSummary: {
+            launch?: string;
+            ready: boolean;
+            reason?: string;
+            tool: string;
+        };
         ToolName: {
             /** Format: int64 */
             n: number;
@@ -12224,6 +12424,8 @@ export interface components {
         };
         ToolUserConfig: {
             auto_enabled?: boolean;
+            /** @enum {string} */
+            launch_mode?: "" | "rex" | "exec";
             /** @enum {string} */
             manual_auth_state?: "" | "logged_in" | "logged_out";
         };
@@ -15343,6 +15545,39 @@ export interface operations {
             };
         };
     };
+    "agent-session-devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Agent-session-devicesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent-session-devicesResponse"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "agent-stall-mute": {
         parameters: {
             query?: never;
@@ -17482,6 +17717,41 @@ export interface operations {
             };
         };
     };
+    "install-device-rex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RexInstallBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "update-device-route": {
         parameters: {
             query?: never;
@@ -17504,6 +17774,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkBodyBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "patch-device-tool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceToolPatchBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"];
                 };
             };
             /** @description Error */

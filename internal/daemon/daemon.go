@@ -36,11 +36,11 @@ const maxInjectChars = 4000
 
 // Daemon 是设备常驻进程。
 type Daemon struct {
-	cfg     Config
-	log     *slog.Logger
-	q       *queue
-	git     *gitCache
-	commits *commitScan // 新提交采集（R-156）
+	cfg       Config
+	log       *slog.Logger
+	q         *queue
+	git       *gitCache
+	commits   *commitScan // 新提交采集（R-156）
 	kick      chan struct{}
 	accelKick chan struct{}
 	proxy     *httputil.ReverseProxy
@@ -61,12 +61,12 @@ type Daemon struct {
 	saveConfigFn     func(Config) error // 默认 SaveConfig，测试可替换（R-554）
 	devCfg           protocol.DeviceConfig
 	hasDevCfg        bool // 已收到过 Hub 下发的 MsgConfig（R-561）
-	decisions    []protocol.Decision
-	decisionsSeq int64
-	sessions     map[string]*sessionInfo
-	toolUses  map[string]toolUse  // tool_use_id → 发起调用的会话（用于 MCP 调用识别会话）
-	toolCond  *sync.Cond          // 工具调用登记、决策下发时广播（MCP 识别会话、ks wait 都在等它）
-	seeded    map[string][]string // 终端实例 → Hub 记着的会话键（重启后据此继续盯进程，R-204）
+	decisions        []protocol.Decision
+	decisionsSeq     int64
+	sessions         map[string]*sessionInfo
+	toolUses         map[string]toolUse  // tool_use_id → 发起调用的会话（用于 MCP 调用识别会话）
+	toolCond         *sync.Cond          // 工具调用登记、决策下发时广播（MCP 识别会话、ks wait 都在等它）
+	seeded           map[string][]string // 终端实例 → Hub 记着的会话键（重启后据此继续盯进程，R-204）
 	// lostPending：Hub 标为失联、等本机核对的会话（R-674）；核对前 checkInstances 不替它们补发结束，免得原因写成另一种
 	lostPending map[string]protocol.SessionInstance
 	// recovered：重启后接回托管会话做完时关闭（R-674）；失联核对等它，免得把正在接回的托管会话当成已不在
@@ -74,62 +74,63 @@ type Daemon struct {
 	recoveredOnce sync.Once
 	// recoverKeys：本次启动要接回的托管会话（R-677）。接回做完前定时核对不替它们补发结束；连上 Hub 后请 Hub 核对其中已结束的收掉
 	recoverKeys map[string]bool
-	instances map[string]string   // 终端实例 → 会话键（ks wait 用来认出自己属于哪个会话）
+	instances   map[string]string // 终端实例 → 会话键（ks wait 用来认出自己属于哪个会话）
 	// dshInst：DSH Host 实例 → 它承载的全部会话（R-251）。一个 Host 同时开多个会话共用同一个“进程号@启动时间”，
 	// instances 一对一只记得最后一个；Host 崩溃时要按这里把每个会话都结束。只有 DSH 用，Claude / Codex 不走这里。
-	dshInst       map[string]map[string]bool
-	latest        map[string]string // 会话键 → 最新终端（R-70）：同一对话在多个终端打开时，只有它领活
-	staleWarn     map[string]bool   // 较早终端 → 是否已提醒过
+	dshInst             map[string]map[string]bool
+	latest              map[string]string          // 会话键 → 最新终端（R-70）：同一对话在多个终端打开时，只有它领活
+	staleWarn           map[string]bool            // 较早终端 → 是否已提醒过
 	waiting             map[string]int64           // 会话键 → 当前挂起等待的序号（同一会话只保留最新一个）
 	waitCtx             map[string]context.Context // 会话键 → 当前挂起等待长连接的请求上下文（用于判活，R-435）
 	discardedWait       map[string]bool            // 会话键 → 刚有一次输出被丢弃的 ks wait（R-666）：Stop 时提醒一次正确挂法
 	parkedWait          map[string]int64           // 会话键 → 已被 Stop 放行进入待命的等待序号（区分“已待命唤醒新轮”与“本轮内秒退”，R-431）
-	waitDelivering      map[string]int       // 会话键 → 正在执行未待命 ks wait 投递的并发计数（防止 Stop 在 delete(waiting) 与写入 pendingWaitDelivery 间误判，R-431）
-	pendingWaitDelivery map[string]string    // 会话键 → 本轮内 ks wait 刚送达但尚未被后续新轮次或 Stop 消费的正文（R-431）
-	roles               map[string]string    // 会话键 → 身份（Hub 下发，R-82）
-	keepOnline    map[string]time.Time // 会话键 → 锁定在线截止时间（Hub 下发，R-421）
-	customPrompts map[string]string    // 身份 → 用户改写后的提示词正文（Hub 下发，R-98）
-	stopBlocks    map[string]int    // 会话键 → 连续拦下结束的次数（R-83）；挂上 ks wait 或你发新消息时清零
-	liteRound     map[string]string // 轻接入会话这一轮的等待（R-359）：reminded 已提醒挂一轮 ks wait，timeout 这一轮已等到超时；你发新消息、等到答复时清除
-	heldReply     map[string]string // 会话键 → 被拦下的那次结束时的回复，并到这一轮真正结束时上送（R-109）
-	waitSeq       int64
-	tools         toolsState             // 各会话的 Kitestring 工具版本（R-59）
-	tasks         taskState              // 后台 shell 与子代理线索（R-162）
-	orph          orphanState            // 残留进程 / 已脱离的后台进程（R-209）
-	killSess      killSessionHooks       // 测试注入：远程结束会话进程与关闭终端（R-592）
-	direct        chan protocol.Envelope // 不落盘、连着 Hub 时直接发的消息（残留进程列表、停止结果）
-	orphanKick    chan struct{}
-	usage         *usageScanner // token 用量（R-206）
-	shells        *shellTracker // 后台命令（R-208）
-	liveCtx       map[string]protocol.SessionContext // 实时上下文估算值（R-426）
-	ctxRelayTier  map[string]int                     // 已提醒过的最高上下文档位（1/2/3，按级去重，R-426）
-	assetMu       sync.Mutex    // 资源库推送（R-351）：同一时间只推一批
-	assetKick     chan struct{}
-	agyTurns       map[string]*agyTurnState
-	agySubs        map[string]*agySubInfo
-	agyPendingSubs map[string][]*agySubInfo
-	agyDeferred    map[string]*agyDeferredSession
-	agyMCP         map[string][]*agyPendingMCP
-	agyMidAsks     map[string][]agyMidAsk // 托管 agy 会话一轮进行中收到、还没找到回答的网页消息（R-678）
-	fetchAgyQuota  func(ctx context.Context) (*protocol.AgyQuota, error)                // 测试注入：读取 Antigravity 额度（R-626）
-	probeToolsFn   func(ctx context.Context) ([]protocol.DeviceToolInfo, *protocol.AgyQuota) // 测试注入：工具探测（R-627）
-	startSessionFn func(ctx context.Context, q protocol.StartSessionReq) protocol.StartSessionResult // 测试注入：跨设备开会话（R-627）
-	probeDirsFn    func(q protocol.ProbeDirsReq) protocol.ProbeDirsResult                // 测试注入：跨设备目录扫描（R-627）
-	lastToolsProbe time.Time                                                             // 最近一次工具探测时间（10s 节流，R-627）
-	lastToolsSnap  []protocol.DeviceToolInfo                                             // 最近一次工具探测结果缓存（R-627）
-	writeDirs      map[string]string                                                     // 规范化写代码目录 → 占用的会话键（R-627）
-	managed        map[string]*managedProc                                               // 本机纸鸢托管会话进程表（agy acp / codex tailer，R-639）
-	pendingPerms   map[string]*pendingPerm                                               // 待用户审批的 agy acp 授权请求（R-639）
-	shuttingDown   bool                                                                  // daemon 正在优雅重启/退出（R-639）
-	acpStarter     func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error) // 测试注入：ACP 启动器（R-639）
-	shutdownGrace  time.Duration                                                         // 测试注入：关闭等待宽限期（默认 15s，R-639）
-	cancelFlush    time.Duration                                                         // 测试注入：取消刷盘等待（默认 2s，R-639）
-	procAliveFn    func(pid int, procStart string) bool                                  // 测试注入：进程存活检查（R-639）
-	agyStopSeq         map[string]uint64 // 会话键 → 已上送 hub 的 agy 顶层 Stop/Interrupt 计数（托管会话补发 Stop 去重，R-710）
-	agyStopInflight    map[string]int    // 会话键 → 进门还没处理完的 agy Stop hook 数（R-710）
-	agyRoundBase       map[string]uint64 // 会话键 → agy 顶层最近一个回合开始（UserPromptSubmit）时的 Stop 计数：一次托管 prompt 里 agy 会跑多个回合，补发只看最后一个回合（R-749）
-	managedStopGrace   time.Duration     // 测试注入：prompt 返回后等 hook Stop 的宽限期（默认 1s，R-710）
-	managedStopMaxWait time.Duration     // 测试注入：有在途 Stop hook 时最多等多久（默认 10s，R-710）
+	waitDelivering      map[string]int             // 会话键 → 正在执行未待命 ks wait 投递的并发计数（防止 Stop 在 delete(waiting) 与写入 pendingWaitDelivery 间误判，R-431）
+	pendingWaitDelivery map[string]string          // 会话键 → 本轮内 ks wait 刚送达但尚未被后续新轮次或 Stop 消费的正文（R-431）
+	roles               map[string]string          // 会话键 → 身份（Hub 下发，R-82）
+	keepOnline          map[string]time.Time       // 会话键 → 锁定在线截止时间（Hub 下发，R-421）
+	customPrompts       map[string]string          // 身份 → 用户改写后的提示词正文（Hub 下发，R-98）
+	stopBlocks          map[string]int             // 会话键 → 连续拦下结束的次数（R-83）；挂上 ks wait 或你发新消息时清零
+	liteRound           map[string]string          // 轻接入会话这一轮的等待（R-359）：reminded 已提醒挂一轮 ks wait，timeout 这一轮已等到超时；你发新消息、等到答复时清除
+	heldReply           map[string]string          // 会话键 → 被拦下的那次结束时的回复，并到这一轮真正结束时上送（R-109）
+	waitSeq             int64
+	tools               toolsState             // 各会话的 Kitestring 工具版本（R-59）
+	tasks               taskState              // 后台 shell 与子代理线索（R-162）
+	orph                orphanState            // 残留进程 / 已脱离的后台进程（R-209）
+	killSess            killSessionHooks       // 测试注入：远程结束会话进程与关闭终端（R-592）
+	direct              chan protocol.Envelope // 不落盘、连着 Hub 时直接发的消息（残留进程列表、停止结果）
+	orphanKick          chan struct{}
+	usage               *usageScanner                      // token 用量（R-206）
+	shells              *shellTracker                      // 后台命令（R-208）
+	liveCtx             map[string]protocol.SessionContext // 实时上下文估算值（R-426）
+	ctxRelayTier        map[string]int                     // 已提醒过的最高上下文档位（1/2/3，按级去重，R-426）
+	assetMu             sync.Mutex                         // 资源库推送（R-351）：同一时间只推一批
+	assetKick           chan struct{}
+	agyTurns            map[string]*agyTurnState
+	agySubs             map[string]*agySubInfo
+	agyPendingSubs      map[string][]*agySubInfo
+	agyDeferred         map[string]*agyDeferredSession
+	agyMCP              map[string][]*agyPendingMCP
+	agyMidAsks          map[string][]agyMidAsk                                                            // 托管 agy 会话一轮进行中收到、还没找到回答的网页消息（R-678）
+	fetchAgyQuota       func(ctx context.Context) (*protocol.AgyQuota, error)                             // 测试注入：读取 Antigravity 额度（R-626）
+	probeToolsFn        func(ctx context.Context) ([]protocol.DeviceToolInfo, *protocol.AgyQuota)         // 测试注入：工具探测（R-627）
+	startSessionFn      func(ctx context.Context, q protocol.StartSessionReq) protocol.StartSessionResult // 测试注入：跨设备开会话（R-627）
+	probeDirsFn         func(q protocol.ProbeDirsReq) protocol.ProbeDirsResult                            // 测试注入：跨设备目录扫描（R-627）
+	lastToolsProbe      time.Time                                                                         // 最近一次工具探测时间（10s 节流，R-627）
+	lastToolsSnap       []protocol.DeviceToolInfo                                                         // 最近一次工具探测结果缓存（R-627）
+	rex                 rexRuntime                                                                        // Rex 终端开启与安装的状态
+	writeDirs           map[string]string                                                                 // 规范化写代码目录 → 占用的会话键（R-627）
+	managed             map[string]*managedProc                                                           // 本机纸鸢托管会话进程表（agy acp / codex tailer，R-639）
+	pendingPerms        map[string]*pendingPerm                                                           // 待用户审批的 agy acp 授权请求（R-639）
+	shuttingDown        bool                                                                              // daemon 正在优雅重启/退出（R-639）
+	acpStarter          func(ctx context.Context, opts relay.StartACPOpts) (*relay.ACPClient, error)      // 测试注入：ACP 启动器（R-639）
+	shutdownGrace       time.Duration                                                                     // 测试注入：关闭等待宽限期（默认 15s，R-639）
+	cancelFlush         time.Duration                                                                     // 测试注入：取消刷盘等待（默认 2s，R-639）
+	procAliveFn         func(pid int, procStart string) bool                                              // 测试注入：进程存活检查（R-639）
+	agyStopSeq          map[string]uint64                                                                 // 会话键 → 已上送 hub 的 agy 顶层 Stop/Interrupt 计数（托管会话补发 Stop 去重，R-710）
+	agyStopInflight     map[string]int                                                                    // 会话键 → 进门还没处理完的 agy Stop hook 数（R-710）
+	agyRoundBase        map[string]uint64                                                                 // 会话键 → agy 顶层最近一个回合开始（UserPromptSubmit）时的 Stop 计数：一次托管 prompt 里 agy 会跑多个回合，补发只看最后一个回合（R-749）
+	managedStopGrace    time.Duration                                                                     // 测试注入：prompt 返回后等 hook Stop 的宽限期（默认 1s，R-710）
+	managedStopMaxWait  time.Duration                                                                     // 测试注入：有在途 Stop hook 时最多等多久（默认 10s，R-710）
 }
 
 type toolUse struct {
@@ -309,7 +310,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}
@@ -318,6 +319,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	d.log.Info("已连接 Hub", "hub", hubBase)
 	d.resendOrphans()
 	d.resendPendingPerms()
+	d.resendRexBinds()
 	go d.checkManagedAfterRecover(cctx) // 接回的托管会话里 Hub 已记为结束的，收掉（R-677）
 	d.kickAssets()
 	d.usage.reset()
@@ -382,6 +384,7 @@ func (d *Daemon) session(ctx context.Context) error {
 				return err
 			}
 		case <-flush.C:
+			d.resendRexBinds()
 			inflight = false // 超时未收到回执则重发（Hub 幂等）
 		}
 	}
@@ -393,6 +396,8 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 		if err := d.q.ack(e.Ack); err != nil {
 			d.log.Warn("清理已确认消息失败", "err", err)
 		}
+	case protocol.MsgLaunchAck:
+		d.ackRexBinds(e.Ack)
 	case protocol.MsgUsageAck:
 		d.usage.acked(e.Ack)
 	case protocol.MsgShellsAck:
@@ -449,6 +454,10 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 				res := d.handleStartSession(q)
 				d.sendDirect(protocol.Envelope{Type: protocol.MsgStartResult, StartResult: &res})
 			}(*e.StartSession)
+		}
+	case protocol.MsgRexInstall:
+		if e.RexInstall != nil {
+			go d.handleRexInstall(*e.RexInstall)
 		}
 	case protocol.MsgProbeDirs:
 		if e.ProbeDirs != nil {
@@ -600,6 +609,9 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ev, ok := d.buildEvent(req)
+	if ok {
+		d.noteRexLaunchHook(req, ev)
+	}
 	stopPushed := false // agy 顶层 Stop/Interrupt 已上送 hub（被拦下继续的不算）
 	if ok && isAgyTopStopEvent(ev) {
 		// 托管 agy 会话在 prompt 返回时据此判断本轮 hub 是否已收到 Stop，没收到才补发（R-710）
@@ -1377,6 +1389,8 @@ func friendlyTermProgram(raw string) string {
 		return "VS Code"
 	case "tmux":
 		return "tmux"
+	case "rex":
+		return "Rex"
 	default:
 		return raw
 	}
@@ -1494,7 +1508,7 @@ func (d *Daemon) injection(ev protocol.Event) string {
 		if len(assetReviews) > 1 { // 连着审多件时合并成这一条（R-391）
 			n = fmt.Sprintf(" %d 件", len(assetReviews))
 		}
-		b.WriteString("[Kitestring] 用户在资源库审核了以下"+n+"素材：返工的按意见修改，改好后在同一批次重新推送（ks asset push 或 asset_push），内容有变会记为新版本、回到待审；通过的不用再改。ks asset get A-x 可看版本和全部审核记录：\n")
+		b.WriteString("[Kitestring] 用户在资源库审核了以下" + n + "素材：返工的按意见修改，改好后在同一批次重新推送（ks asset push 或 asset_push），内容有变会记为新版本、回到待审；通过的不用再改。ks asset get A-x 可看版本和全部审核记录：\n")
 		for _, dec := range assetReviews {
 			d.writeItem(&b, dec)
 		}

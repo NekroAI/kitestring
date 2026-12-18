@@ -19,7 +19,8 @@ const Timeout = 1500 * time.Millisecond
 // reportedEnv 是 hook 唯一会上报的环境变量白名单（D13）：CLAUDE_CONFIG_DIR 与 ANTIGRAVITY_APP_DATA_DIR 只是目录路径（R-240），
 // ANTIGRAVITY_ROOT_CONVERSATION_ID 仅是父会话 ID（不含参数与正文，R-429），TMUX / TMUX_PANE 仅用于本机 daemon 查窗口名（R-644，不上报 Hub）。
 // ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL / ANTIGRAVITY_CSRF_TOKEN / ANTIGRAVITY_LS_ADDRESS 等凭证与网关地址不在其中，也不得加入。
-var reportedEnv = []string{"CLAUDE_CODE_ENTRYPOINT", "TERM_PROGRAM", "TMUX", "TMUX_PANE", "CLAUDE_CONFIG_DIR", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_APP_DATA_DIR", "ANTIGRAVITY_ROOT_CONVERSATION_ID"}
+// KS_LAUNCH_ID 是纸鸢在 Rex 终端里开会话时传入的短标识，仅供本机 daemon 把终端里的会话和开启请求对上，不能用于授权。REX_BLOCK 仅在本机交叉核对，不上报 Hub。
+var reportedEnv = []string{"CLAUDE_CODE_ENTRYPOINT", "TERM_PROGRAM", "TMUX", "TMUX_PANE", "CLAUDE_CONFIG_DIR", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_APP_DATA_DIR", "ANTIGRAVITY_ROOT_CONVERSATION_ID", "KS_LAUNCH_ID", "REX_BLOCK"}
 
 func collectEnv() map[string]string {
 	return collectEnvForPayload(nil)

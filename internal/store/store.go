@@ -390,6 +390,10 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"project_paths", "confirmed", "INTEGER NOT NULL DEFAULT 0"},
 	// R-627：标记由纸鸢自动开启的会话（用于设备并发计数）
 	{"sessions", "auto_started", "INTEGER NOT NULL DEFAULT 0"},
+	// 会话实际运行方式（terminal / rex / exec / acp）；空串为旧记录，按 tool 推断旧路径
+	{"sessions", "launch_mode", "TEXT NOT NULL DEFAULT ''"},
+	// 设备上报的 Rex 准备情况快照（JSON）
+	{"devices", "rex_info", "TEXT NOT NULL DEFAULT ''"},
 	// R-627：推荐开会话 / 超限并发审批的结构化元数据（JSON）
 	{"decisions", "request_meta", "TEXT NOT NULL DEFAULT ''"},
 	// R-644：终端窗口名与推测等待授权标记

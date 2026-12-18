@@ -100,13 +100,13 @@ type sessionStartParams struct {
 	AsJSON      bool
 }
 
-// runSessionStart 实现 ks session start [--role ...] [--tool agy|codex] [--device ...] [--task ...] [--wait]（R-627）。
+// runSessionStart 实现 ks session start [--role ...] [--tool agy|codex|claude] [--device ...] [--task ...] [--wait]（R-627）。
 func runSessionStart(args []string) error {
 	fs := flag.NewFlagSet("session start", flag.ContinueOnError)
 	session := fs.String("session", "", "调用方会话键（AI 会话自动识别，本机终端用户可省）")
 	project := fs.String("project", "", "项目名称、ID 或 git remote（不填按当前目录或会话所属项目解析）")
 	role := fs.String("role", "", "新会话身份（dev / reviewer / advisor / pm / aide / lite）")
-	tool := fs.String("tool", "agy", "工具：agy（默认）或 codex")
+	tool := fs.String("tool", "agy", "工具：agy（默认）、codex 或 claude（能否开、怎么开看目标设备设置，先用 ks session devices 查）")
 	device := fs.String("device", "", "目标设备名称或 ID（不填时只选主调度所在设备）")
 	cwd := fs.String("cwd", "", "工作目录绝对路径（不填按目标设备项目目录映射解析）")
 	worktree := fs.Bool("worktree", false, "为写代码会话创建独立工作目录")
@@ -183,7 +183,8 @@ func startSessionViaHub(p sessionStartParams) error {
 		body["timeout_sec"] = p.Timeout
 	}
 
-	httpTimeout := 65 * time.Second
+	// Hub 开启前可能先让设备重新检测（≤35 秒），再等设备开出会话（≤65 秒）
+	httpTimeout := 110 * time.Second
 	if p.Wait {
 		sec := p.Timeout
 		if sec <= 0 {
@@ -192,7 +193,7 @@ func startSessionViaHub(p sessionStartParams) error {
 		if sec > 180 {
 			sec = 180
 		}
-		httpTimeout = time.Duration(sec+55) * time.Second
+		httpTimeout = time.Duration(sec+110) * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), httpTimeout)
 	defer cancel()
@@ -342,4 +343,61 @@ func resolveRelaySession(flagVal string) string {
 		return protocol.SessionKey(protocol.ToolAgy, cid)
 	}
 	return ""
+}
+
+// runSessionDevices 实现 ks session devices：列出各设备上哪些工具现在能开、用什么方式、为什么不能开。
+func runSessionDevices(args []string) error {
+	fs := flag.NewFlagSet("session devices", flag.ContinueOnError)
+	session := fs.String("session", "", "调用方会话键（AI 会话自动识别，本机终端用户可省）")
+	asJSON := fs.Bool("json", false, "输出原始 JSON")
+	if err := parseAnywhere(fs, args); err != nil {
+		return err
+	}
+	body := map[string]any{}
+	if key := currentSession(*session); key != "" {
+		body["session_key"] = key
+	}
+	var out struct {
+		Devices []struct {
+			Device string `json:"device"`
+			Online bool   `json:"online"`
+			Mine   bool   `json:"pm_device"`
+			Tools  []struct {
+				Tool   string `json:"tool"`
+				Ready  bool   `json:"ready"`
+				Launch string `json:"launch"`
+				Reason string `json:"reason"`
+			} `json:"tools"`
+		} `json:"devices"`
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := client.New(20*time.Second).Do(ctx, "POST", "/agent/sessions/devices", body, &out); err != nil {
+		return err
+	}
+	if *asJSON {
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+		return nil
+	}
+	launchName := map[string]string{"rex": "Rex 终端", "exec": "后台 exec", "acp": "后台 ACP"}
+	for _, d := range out.Devices {
+		state := "在线"
+		if !d.Online {
+			state = "离线"
+		}
+		mark := ""
+		if d.Mine {
+			mark = "（主调度所在设备，不指定 --device 时默认开在这里）"
+		}
+		fmt.Printf("%s  %s%s\n", d.Device, state, mark)
+		for _, t := range d.Tools {
+			if t.Ready {
+				fmt.Printf("  %-7s 能开 · %s\n", t.Tool, launchName[t.Launch])
+			} else {
+				fmt.Printf("  %-7s 不能开 · %s\n", t.Tool, t.Reason)
+			}
+		}
+	}
+	return nil
 }

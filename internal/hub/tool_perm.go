@@ -265,8 +265,8 @@ func (h *Hub) registerManagedSessionWeb(api huma.API) {
 		if err != nil {
 			return nil, apiErr(err)
 		}
-		if !x.AutoStarted {
-			return nil, huma.Error400BadRequest("该会话不是由纸鸢开启的会话，请在原终端中中止当前轮次")
+		if !isManagedSession(x) {
+			return nil, huma.Error400BadRequest("这个会话在终端里运行，请在它的终端里中止当前轮次")
 		}
 		h.mu.Lock()
 		c := h.conns[x.DeviceID]
@@ -290,7 +290,8 @@ func (h *Hub) registerManagedSessionWeb(api huma.API) {
 // 返回是否由设备直接送进托管 agy 会话：空闲时开始新的一轮，本轮进行中时 agy 把它并进这一轮、做完当前这一步就处理（R-678）。
 // 托管 Codex 会话设备不处理，消息照常排队。
 func (h *Hub) forwardPromptToManagedSession(x store.Session, d store.Decision, text string, files []store.FileRef) bool {
-	if !x.AutoStarted || x.DeviceID == "" {
+	if !isManagedSession(x) || x.DeviceID == "" {
+		// Rex 终端里的会话和手开会话一样，消息走 hook / ks wait，不经后台服务直接驱动
 		return false
 	}
 	h.mu.Lock()

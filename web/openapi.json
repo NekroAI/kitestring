@@ -1174,6 +1174,33 @@
         ],
         "type": "object"
       },
+      "Agent-session-devicesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "session_key": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Agent-session-devicesResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceLaunchSummary"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "type": "object"
+      },
       "Agent-set-briefRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7760,6 +7787,16 @@
             "format": "date-time",
             "type": "string"
           },
+          "harness": {
+            "description": "按工具汇总的安装、登录、授权、启动方式与当前能否开启（Hub 动态计算，两个设置入口共用）",
+            "items": {
+              "$ref": "#/components/schemas/HarnessStatus"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "hostname": {
             "type": "string"
           },
@@ -7782,6 +7819,10 @@
           "revoked": {
             "type": "boolean"
           },
+          "rex": {
+            "$ref": "#/components/schemas/RexInfo",
+            "description": "设备最近一次上报的 Rex 准备情况；旧版设备或尚未上报时省略"
+          },
           "route_config": {
             "$ref": "#/components/schemas/DeviceRouteConfig",
             "description": "单设备线路设置（R-554）：自定义主地址与加速地址覆盖"
@@ -7792,6 +7833,14 @@
           },
           "supports_auto_session": {
             "description": "设备版本是否支持工具检测与跨设备自动开会话（R-627）",
+            "type": "boolean"
+          },
+          "supports_rex_install": {
+            "description": "设备版本是否支持从网页一键安装 Rex",
+            "type": "boolean"
+          },
+          "supports_rex_launch": {
+            "description": "设备版本是否支持在 Rex 终端里开启 Claude Code / Codex",
             "type": "boolean"
           },
           "supports_route": {
@@ -7827,6 +7876,8 @@
           "supports_route",
           "supports_auto_session",
           "active_auto_sessions",
+          "supports_rex_launch",
+          "supports_rex_install",
           "created_at"
         ],
         "type": "object"
@@ -7869,6 +7920,36 @@
         "required": [
           "device",
           "token"
+        ],
+        "type": "object"
+      },
+      "DeviceLaunchSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "pm_device": {
+            "description": "本项目主调度所在设备（不指定设备时默认开在这里）",
+            "type": "boolean"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolLaunchSummary"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "device",
+          "online",
+          "tools"
         ],
         "type": "object"
       },
@@ -7964,6 +8045,9 @@
           },
           "version": {
             "type": "string"
+          },
+          "wrapper_only": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -7974,6 +8058,55 @@
           "auth_source",
           "checked_at"
         ],
+        "type": "object"
+      },
+      "DeviceToolPatchBody": {
+        "additionalProperties": false,
+        "properties": {
+          "auto": {
+            "description": "允许自动开启：on / off / default（恢复工具默认）；不传不改",
+            "enum": [
+              "",
+              "on",
+              "off",
+              "default"
+            ],
+            "type": "string"
+          },
+          "launch_mode": {
+            "description": "启动方式（仅 Codex 可选）；不传不改",
+            "enum": [
+              "",
+              "rex",
+              "exec"
+            ],
+            "type": "string"
+          },
+          "manual_auth": {
+            "description": "手动登录标记：logged_in / logged_out / auto（恢复自动检测）；不传不改",
+            "enum": [
+              "",
+              "logged_in",
+              "logged_out",
+              "auto"
+            ],
+            "type": "string"
+          },
+          "max_concurrent": {
+            "description": "设备同时运行上限；不传不改",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tool": {
+            "enum": [
+              "",
+              "agy",
+              "codex",
+              "claude"
+            ],
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DevicesOutBody": {
@@ -11038,6 +11171,128 @@
         },
         "required": [
           "session_key"
+        ],
+        "type": "object"
+      },
+      "HarnessStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_note": {
+            "type": "string"
+          },
+          "auth_source": {
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "type": "string"
+          },
+          "auth_state": {
+            "enum": [
+              "logged_in",
+              "logged_out",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "auto_enabled": {
+            "type": "boolean"
+          },
+          "auto_is_default": {
+            "description": "开关沿用工具默认值（没单独设过）",
+            "type": "boolean"
+          },
+          "block": {
+            "description": "不能开启的原因代码",
+            "type": "string"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "launch_mode": {
+            "enum": [
+              "rex",
+              "exec",
+              "acp"
+            ],
+            "type": "string"
+          },
+          "launch_mode_set": {
+            "description": "用户为这台设备明确选过启动方式",
+            "type": "boolean"
+          },
+          "launch_modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "manual_auth_state": {
+            "enum": [
+              "",
+              "logged_in",
+              "logged_out"
+            ],
+            "type": "string"
+          },
+          "manual_ignored": {
+            "description": "保存过「已登录」标记，但检测到已退出登录，标记不生效",
+            "type": "boolean"
+          },
+          "min_version": {
+            "type": "string"
+          },
+          "needs_rex": {
+            "type": "boolean"
+          },
+          "probed": {
+            "description": "是否有检测结果",
+            "type": "boolean"
+          },
+          "ready": {
+            "description": "现在能否由纸鸢在这台设备上开启此工具",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "不能开启的原因（给人看）",
+            "type": "string"
+          },
+          "tool": {
+            "enum": [
+              "agy",
+              "codex",
+              "claude"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "version_ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tool",
+          "installed",
+          "version_ok",
+          "probed",
+          "auth_state",
+          "auth_source",
+          "auto_enabled",
+          "auto_is_default",
+          "launch_mode",
+          "launch_modes",
+          "launch_mode_set",
+          "needs_rex",
+          "ready"
         ],
         "type": "object"
       },
@@ -17021,6 +17276,145 @@
         ],
         "type": "object"
       },
+      "RexInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "in_path": {
+            "description": "rex 是否在 PATH 里；不在 PATH 也能用，纸鸢按完整路径调用",
+            "type": "boolean"
+          },
+          "install": {
+            "$ref": "#/components/schemas/RexInstallState",
+            "description": "最近一次安装 / 启动服务的进度与结果"
+          },
+          "installable": {
+            "description": "这台设备能否由纸鸢一键安装 Rex",
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          },
+          "persistent": {
+            "description": "服务已设为开机或登录后自动运行（读得到时）",
+            "type": "boolean"
+          },
+          "platform": {
+            "description": "如 darwin_arm64、linux_amd64、windows_amd64",
+            "type": "string"
+          },
+          "source": {
+            "description": "rex 命令在哪里找到：PATH、Rex App 内、纸鸢安装的位置或其他常见位置",
+            "enum": [
+              "",
+              "path",
+              "app",
+              "user",
+              "known"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_installed",
+              "server_stopped",
+              "unreachable",
+              "unsupported",
+              "ready",
+              "installing"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "in_path",
+          "installable",
+          "checked_at"
+        ],
+        "type": "object"
+      },
+      "RexInstallBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "install",
+              "start_server"
+            ],
+            "type": "string"
+          },
+          "persist": {
+            "description": "设为登录或开机后自动运行（用户级，不需要管理员）",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "RexInstallState": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "commands": {
+            "description": "需要在目标设备上手动完成时，适用于该设备的可复制命令",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "doc_url": {
+            "description": "官方说明页",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "queued",
+              "downloading",
+              "verifying",
+              "installing",
+              "starting",
+              "done",
+              "partial",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "req_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "req_id",
+          "action",
+          "phase",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "RoleOutBody": {
         "additionalProperties": false,
         "properties": {
@@ -18548,6 +18942,17 @@
           },
           "last_user_input_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "launch_mode": {
+            "description": "会话实际运行方式：rex 纸鸢在 Rex 终端里开启（原生终端会话，不托管进程）；exec / acp 纸鸢托管的后台进程；空为手开或旧记录",
+            "enum": [
+              "",
+              "terminal",
+              "rex",
+              "exec",
+              "acp"
+            ],
             "type": "string"
           },
           "launcher": {
@@ -20921,6 +21326,9 @@
           "handoff_code": {
             "type": "string"
           },
+          "launch": {
+            "type": "string"
+          },
           "max_limit": {
             "format": "int64",
             "type": "integer"
@@ -20968,6 +21376,16 @@
           "device_name": {
             "type": "string"
           },
+          "launch": {
+            "description": "实际运行方式",
+            "enum": [
+              "",
+              "rex",
+              "exec",
+              "acp"
+            ],
+            "type": "string"
+          },
           "message": {
             "type": "string"
           },
@@ -20993,12 +21411,28 @@
             "description": "新会话键（tool:session_id）",
             "type": "string"
           },
+          "stage": {
+            "description": "进展：online 真实会话已回报；terminal_created Rex 终端已开出、会话还没回报；needs_user 终端在等人处理",
+            "enum": [
+              "",
+              "accepted",
+              "terminal_created",
+              "online",
+              "needs_user",
+              "failed"
+            ],
+            "type": "string"
+          },
           "status": {
             "description": "started 已发起/已上线；pending_approval 超出设备并发上限已转限时审批",
             "enum": [
               "started",
               "pending_approval"
             ],
+            "type": "string"
+          },
+          "terminal": {
+            "description": "Rex 里的会话 / 标签页名",
             "type": "string"
           },
           "tool": {
@@ -21806,6 +22240,28 @@
         ],
         "type": "object"
       },
+      "ToolLaunchSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "launch": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "ready"
+        ],
+        "type": "object"
+      },
       "ToolName": {
         "additionalProperties": false,
         "properties": {
@@ -21921,6 +22377,14 @@
         "properties": {
           "auto_enabled": {
             "type": "boolean"
+          },
+          "launch_mode": {
+            "enum": [
+              "",
+              "rex",
+              "exec"
+            ],
+            "type": "string"
           },
           "manual_auth_state": {
             "enum": [
@@ -28051,6 +28515,47 @@
         ]
       }
     },
+    "/api/agent/sessions/devices": {
+      "post": {
+        "operationId": "agent-session-devices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agent-session-devicesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent-session-devicesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "列出各设备上哪些工具现在能开启、用什么方式（主调度 / 主助理 / 本机 CLI）",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/api/agent/sessions/mute": {
       "post": {
         "operationId": "agent-stall-mute",
@@ -31204,6 +31709,57 @@
         ]
       }
     },
+    "/api/devices/{id}/rex": {
+      "post": {
+        "operationId": "install-device-rex",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RexInstallBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Device"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "在在线设备上执行固定的 Rex 官方安装或启动服务流程（仅所有者；不会开启任何工具的自动开启）",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
     "/api/devices/{id}/route": {
       "put": {
         "operationId": "update-device-route",
@@ -31250,6 +31806,57 @@
           }
         },
         "summary": "配置单台设备的主地址与加速地址（R-554）",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/devices/{id}/tool-settings": {
+      "patch": {
+        "operationId": "patch-device-tool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceToolPatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Device"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "按项修改单台设备上单个工具的授权、登录标记、启动方式，或设备并发上限；只改传入的项",
         "tags": [
           "devices"
         ]

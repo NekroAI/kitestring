@@ -20,7 +20,7 @@ import (
 //   - 纸鸢开的托管会话（agy acp / codex exec）：待命或空闲时由后台服务直接关掉托管进程，不唤醒会话、不再调用模型；
 //     正在运行时默认走停下提醒，停在稳妥的点后由后台服务结束（复用 R-592「收尾后结束」）；force 立即中止；
 //   - 终端里开的会话：和工作台「停下」同一套（R-291），force 不起作用；
-//   - 结束后纸鸢按当前配置开不起来的会话（Claude Code 只观察、该设备这种工具没开自动开会话、项目禁止自动开会话……）必须带 confirm；
+//   - 结束后纸鸢按当前配置开不起来的会话（该设备这种工具没开自动开会话、项目禁止自动开会话……）必须带 confirm；
 //   - 结束自己：停下提醒随回执当场给出、记为已送达，本轮结束时 Stop 不再拦下；身份不再下发，不再要求挂 ks wait；
 //   - 谁、何时、理由记进指令记录（RA-x，通讯页与会话详情）和会话时间线。
 
@@ -48,16 +48,15 @@ type agentStopOut struct {
 }
 
 // isManagedSession：纸鸢开的托管会话（agy acp / codex exec，R-639）。
+// Rex 终端里开的会话计入自动开启并发，但是原生终端会话，不按托管进程停止本轮、强杀或回收；运行方式为空的旧记录按已知旧路径（acp / exec）处理。
 func isManagedSession(x store.Session) bool {
-	return x.AutoStarted && (x.Tool == protocol.ToolAgy || x.Tool == protocol.ToolCodex)
+	return x.AutoStarted && protocol.IsManagedLaunch(x.Tool, x.LaunchMode)
 }
 
 // reopenBlocker：按当前配置，纸鸢能否重新开启和 x 同样的会话；不能时返回原因（不看设备在线与额度，只看配置）。
 func (h *Hub) reopenBlocker(ctx context.Context, x store.Session) string {
 	switch x.Tool {
-	case protocol.ToolClaude:
-		return "Claude Code 会话只能在终端手动开启"
-	case protocol.ToolAgy, protocol.ToolCodex:
+	case protocol.ToolAgy, protocol.ToolCodex, protocol.ToolClaude:
 	default:
 		return toolDisplayName(x.Tool) + " 会话只能在终端手动开启"
 	}
@@ -78,6 +77,11 @@ func (h *Hub) reopenBlocker(ctx context.Context, x store.Session) string {
 	}
 	if !protocol.EffectiveToolAutoEnabled(x.Tool, dev.ToolConfig) {
 		return "设备「" + dev.Name + "」未开启 " + toolDisplayName(x.Tool) + " 自动开启"
+	}
+	if protocol.EffectiveLaunchMode(x.Tool, dev.ToolConfig) == protocol.LaunchRex {
+		if ok, reason := h.checkDeviceToolReady(dev, x.Tool, false, ""); !ok {
+			return reason
+		}
 	}
 	return ""
 }

@@ -11,6 +11,32 @@ const (
 	CapAutoSession = "auto_session"
 	// CapManagedACP 表示 daemon 支持 agy ACP 授权审批回传、多轮引导、停止本轮与重启接回（R-639）。
 	CapManagedACP = "managed_acp"
+	// CapRexLaunch 表示 daemon 会检测 Rex，并能在本机 Rex 交互终端里开启 Claude Code / Codex 会话。
+	// 没有这个能力的旧 daemon 会忽略 StartSessionReq.Launch，Hub 不能把 Rex 请求发给它（否则 Codex 会被悄悄当成 exec）。
+	CapRexLaunch = "rex_launch"
+	// CapRexInstall 表示 daemon 能执行固定的 Rex 官方安装 / 启动服务流程。
+	CapRexInstall = "rex_install"
+
+	// 会话实际运行方式（随会话持久化；设备偏好只影响以后开启的会话）。
+	LaunchTerminal = "terminal" // 用户自己在终端里开的会话（只观察）
+	LaunchRex      = "rex"      // 纸鸢在本机 Rex 交互终端里开启（原生终端会话，不托管进程）
+	LaunchExec     = "exec"     // codex exec 后台进程（纸鸢托管）
+	LaunchACP      = "acp"      // agy ACP 或其兼容的后台方式（纸鸢托管）
+
+	// 开启会话的进展阶段。
+	StageAccepted  = "accepted"         // 请求已受理
+	StageTerminal  = "terminal_created" // Rex 终端已创建，真实会话尚未回报
+	StageOnline    = "online"           // 真实会话已回报（hook 已到达）
+	StageNeedsUser = "needs_user"       // 终端在等人处理（首次信任、登录、权限确认等）
+	StageFailed    = "failed"
+
+	// Rex 准备情况。
+	RexNotInstalled = "not_installed" // 本机找不到 rex 命令
+	RexStopped      = "server_stopped"
+	RexUnreachable  = "unreachable" // 服务在但连不上 / 返回异常
+	RexUnsupported  = "unsupported" // 版本或平台不支持
+	RexReady        = "ready"
+	RexInstalling   = "installing"
 
 	// 工具登录状态取值。
 	AuthLoggedIn  = "logged_in"
@@ -35,8 +61,10 @@ const (
 
 // 自动开启会话要求的最低工具版本（R-627）；Hub 在「版本过低」提示里写明所需版本（R-731）。
 const (
-	AgyMinVersion   = "1.5.15" // agy -p headless 新建会话
-	CodexMinVersion = "0.1.0"  // codex exec --json 与 login status
+	AgyMinVersion    = "1.5.15" // agy -p headless 新建会话
+	CodexMinVersion  = "0.1.0"  // codex exec --json 与 login status
+	ClaudeMinVersion = "1.0.0"  // claude --session-id 与 auth status
+	RexMinVersion    = "1.0.0"  // rex new / window new --json
 )
 
 // ToolMinVersion 返回自动开启会话要求的最低版本；不需要版本判断的工具返回空。
@@ -46,6 +74,8 @@ func ToolMinVersion(tool string) string {
 		return AgyMinVersion
 	case ToolCodex:
 		return CodexMinVersion
+	case ToolClaude:
+		return ClaudeMinVersion
 	}
 	return ""
 }
@@ -53,6 +83,7 @@ func ToolMinVersion(tool string) string {
 // DeviceToolInfo 是设备后台服务上报的单个 CLI 工具安装与登录态快照（R-627）。
 // 仅包含版本号、安装状态、登录状态与安全摘要，绝不包含账号邮箱、Token 或凭据原文。
 type DeviceToolInfo struct {
+	WrapperOnly  bool      `json:"wrapper_only,omitempty"` // Windows 未找到可直接启动的原生程序
 	Tool         string    `json:"tool" enum:"agy,codex,claude"`
 	Installed    bool      `json:"installed"`
 	Version      string    `json:"version,omitempty"`
@@ -65,10 +96,13 @@ type DeviceToolInfo struct {
 
 // ToolUserConfig 是用户在「设置 → 设备」中为单个工具保存的配置（R-627）。
 type ToolUserConfig struct {
-	// AutoEnabled：是否允许纸鸢在该设备上自动开启/唤醒此工具会话；nil 表示沿用该工具默认策略（agy 默认开、Codex 默认关、Claude 始终关）。
+	// AutoEnabled：是否允许纸鸢在该设备上自动开启/唤醒此工具会话；nil 表示沿用该工具默认策略（agy 默认开、Codex 与 Claude Code 默认关）。
 	AutoEnabled *bool `json:"auto_enabled,omitempty"`
-	// ManualAuthState：当自动检测未知或用户手动覆盖时的登录标记（"" 沿用自动检测 | logged_in | logged_out）。
+	// ManualAuthState：手动登录标记（"" 沿用自动检测 | logged_in | logged_out）。
+	// logged_out 始终生效（只会收紧）；logged_in 只在自动检测结果为「未知」时生效，已检测到退出登录时不能被旧标记掩盖。
 	ManualAuthState string `json:"manual_auth_state,omitempty" enum:",logged_in,logged_out"`
+	// LaunchMode：启动方式。Claude Code 只有 rex；Codex 为 rex 或 exec，留空沿用原有 exec（兼容旧配置）；agy 不用此项。
+	LaunchMode string `json:"launch_mode,omitempty" enum:",rex,exec"`
 }
 
 // DeviceToolConfig 是用户在「设置 → 设备」中为单台设备保存的工具开关与并发配置（R-627）。
@@ -77,18 +111,14 @@ type DeviceToolConfig struct {
 	MaxConcurrent int                       `json:"max_concurrent,omitempty"`
 }
 
-// DefaultToolAutoEnabled 返回每种工具「允许纸鸢自动开会话」的默认开关（D-10705 / D-11072 #3）。
-// Antigravity 默认开，Codex 默认关，Claude Code 始终只观察（关）。
+// DefaultToolAutoEnabled 返回每种工具「允许纸鸢自动开会话」的默认开关（D-10705 / D-11072 #3 / D14）。
+// Antigravity 默认开，Codex 与 Claude Code 默认关，须用户在每台设备上明确打开。
 func DefaultToolAutoEnabled(tool string) bool {
 	return tool == ToolAgy
 }
 
 // EffectiveToolAutoEnabled 计算某台设备上某种工具的最终「允许自动开启」开关值。
-// Claude Code 永远返回 false（只观察）。
 func EffectiveToolAutoEnabled(tool string, cfg *DeviceToolConfig) bool {
-	if tool == ToolClaude {
-		return false
-	}
 	if cfg != nil && cfg.Tools != nil {
 		if tc, ok := cfg.Tools[tool]; ok && tc.AutoEnabled != nil {
 			return *tc.AutoEnabled
@@ -97,13 +127,62 @@ func EffectiveToolAutoEnabled(tool string, cfg *DeviceToolConfig) bool {
 	return DefaultToolAutoEnabled(tool)
 }
 
+// LaunchModes 返回工具可选的启动方式；第一项为新配置推荐值。
+func LaunchModes(tool string) []string {
+	switch tool {
+	case ToolClaude:
+		return []string{LaunchRex}
+	case ToolCodex:
+		return []string{LaunchRex, LaunchExec}
+	case ToolAgy:
+		return []string{LaunchACP}
+	}
+	return nil
+}
+
+// EffectiveLaunchMode 返回设备上某工具以后开启会话时使用的启动方式。
+// Codex 没有保存过启动方式时沿用原有 exec，不因为装了 Rex 或 Rex 故障而自动切换。
+func EffectiveLaunchMode(tool string, cfg *DeviceToolConfig) string {
+	switch tool {
+	case ToolClaude:
+		return LaunchRex
+	case ToolAgy:
+		return LaunchACP
+	case ToolCodex:
+		if cfg != nil && cfg.Tools != nil {
+			if tc, ok := cfg.Tools[tool]; ok && (tc.LaunchMode == LaunchRex || tc.LaunchMode == LaunchExec) {
+				return tc.LaunchMode
+			}
+		}
+		return LaunchExec
+	}
+	return ""
+}
+
+// IsManagedLaunch 判断按某运行方式开启的会话是否由纸鸢托管进程（可停止本轮、强制结束、空闲回收）。
+// 运行方式为空的历史记录只来自旧版的 agy ACP / codex exec，按原有托管处理；Rex 与手开终端都不托管。
+func IsManagedLaunch(tool, launch string) bool {
+	switch launch {
+	case LaunchExec, LaunchACP:
+		return tool == ToolAgy || tool == ToolCodex
+	case "":
+		return tool == ToolAgy || tool == ToolCodex
+	}
+	return false
+}
+
 // EffectiveToolAuthState 结合自动探测与手动标记计算最终登录状态及来源。
+// 手动「未登录」始终生效；手动「已登录」只在自动检测为未知时生效，已检测到的退出登录不会被旧标记掩盖。
 func EffectiveToolAuthState(info DeviceToolInfo, cfg *DeviceToolConfig) (state, source string) {
 	if cfg != nil && cfg.Tools != nil {
 		if tc, ok := cfg.Tools[info.Tool]; ok {
 			switch tc.ManualAuthState {
-			case AuthLoggedIn, AuthLoggedOut:
-				return tc.ManualAuthState, AuthSourceManual
+			case AuthLoggedOut:
+				return AuthLoggedOut, AuthSourceManual
+			case AuthLoggedIn:
+				if info.AuthState != AuthLoggedIn && info.AuthState != AuthLoggedOut {
+					return AuthLoggedIn, AuthSourceManual
+				}
 			}
 		}
 	}
@@ -140,6 +219,7 @@ type ProbeToolsReq struct {
 
 // StartSessionReq 是 Hub 下发给目标设备后台服务的开启新会话指令（R-627）。
 type StartSessionReq struct {
+	ManualLogin bool   `json:"manual_login,omitempty"` // 仅检测未知时允许使用人工登录标记
 	ReqID       string `json:"req_id"`
 	Tool        string `json:"tool"`
 	Role        string `json:"role,omitempty"`
@@ -154,6 +234,9 @@ type StartSessionReq struct {
 	Task        string `json:"task,omitempty"`
 	// ReadOnly 为真时（如评审 / 顾问）使用只读沙箱且不创建写代码 worktree。
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Launch 是要求的运行方式（rex / exec / acp）；留空按旧版行为（agy ACP、codex exec）。
+	// 只有声明了 CapRexLaunch 的 daemon 才会收到 rex，旧 daemon 不会把它当成 exec。
+	Launch string `json:"launch,omitempty"`
 }
 
 // StartSessionResult 是目标设备后台服务执行 StartSessionReq 后回传的结果（R-627）。
@@ -166,6 +249,81 @@ type StartSessionResult struct {
 	ActualCwd       string `json:"actual_cwd,omitempty"`
 	WorktreeCreated bool   `json:"worktree_created,omitempty"`
 	Error           string `json:"error,omitempty"`
+	// Launch 是实际运行方式；Stage 是返回时的进展（Rex 开出的会话可能只到 terminal_created，真实会话稍后经 MsgLaunchBound 回报）。
+	Launch   string `json:"launch,omitempty"`
+	Stage    string `json:"stage,omitempty"`
+	LaunchID string `json:"launch_id,omitempty"`
+	// Terminal 是 Rex 里的显示名（会话 / 标签页名），不含本机地址或 Rex 内部编号。
+	Terminal string `json:"terminal,omitempty"`
+}
+
+// LaunchBound 是 daemon 在 Rex 终端里的会话回报（或确认失败、超时）后发给 Hub 的关联结果。
+// 带上开启时的项目、身份与目录，Hub 重启丢了等待记录也能正确登记。
+type LaunchBound struct {
+	ReqID          string `json:"req_id"`
+	LaunchID       string `json:"launch_id"`
+	Tool           string `json:"tool"`
+	OK             bool   `json:"ok"`
+	Stage          string `json:"stage"`
+	SessionKey     string `json:"session_key,omitempty"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	ProjectID      string `json:"project_id,omitempty"`
+	Role           string `json:"role,omitempty"`
+	Cwd            string `json:"cwd,omitempty"`
+	Terminal       string `json:"terminal,omitempty"`
+	Error          string `json:"error,omitempty"`
+}
+
+// RexInfo 是设备上报的 Rex 准备情况：只有状态、版本与简短原因，不含本机路径、端点地址或环境。
+// 图形客户端是否连着不影响就绪判断。
+type RexInfo struct {
+	State       string           `json:"state" enum:"not_installed,server_stopped,unreachable,unsupported,ready,installing"`
+	Version     string           `json:"version,omitempty"`
+	Source      string           `json:"source,omitempty" enum:",path,app,user,known" doc:"rex 命令在哪里找到：PATH、Rex App 内、纸鸢安装的位置或其他常见位置"`
+	InPath      bool             `json:"in_path" doc:"rex 是否在 PATH 里；不在 PATH 也能用，纸鸢按完整路径调用"`
+	Platform    string           `json:"platform,omitempty" doc:"如 darwin_arm64、linux_amd64、windows_amd64"`
+	Installable bool             `json:"installable" doc:"这台设备能否由纸鸢一键安装 Rex"`
+	Persistent  bool             `json:"persistent,omitempty" doc:"服务已设为开机或登录后自动运行（读得到时）"`
+	Note        string           `json:"note,omitempty"`
+	CheckedAt   time.Time        `json:"checked_at"`
+	Install     *RexInstallState `json:"install,omitempty" doc:"最近一次安装 / 启动服务的进度与结果"`
+}
+
+// Rex 安装动作。客户端只能选其中一个，不能指定命令、下载源、参数或路径。
+const (
+	RexActionInstall     = "install"      // 下载官方稳定版、校验、装到当前用户目录，并按选择启动服务
+	RexActionStartServer = "start_server" // 已有 rex 命令，只启动服务（可选设为登录后自动运行）
+)
+
+// RexInstallReq 是 Hub 转给 daemon 的 Rex 安装请求（仅所有者确认后发起）。
+type RexInstallReq struct {
+	ReqID   string `json:"req_id"`
+	Action  string `json:"action" enum:"install,start_server"`
+	Persist bool   `json:"persist"` // 设为登录 / 开机后自动运行（用户级，不需要管理员）
+}
+
+// Rex 安装阶段。
+const (
+	RexPhaseQueued      = "queued"
+	RexPhaseDownloading = "downloading"
+	RexPhaseVerifying   = "verifying"
+	RexPhaseInstalling  = "installing"
+	RexPhaseStarting    = "starting"
+	RexPhaseDone        = "done"
+	RexPhasePartial     = "partial" // 程序装好了，但服务没起来或有一步要人工完成
+	RexPhaseFailed      = "failed"
+)
+
+// RexInstallState 是 Rex 安装进度与结果。
+type RexInstallState struct {
+	ReqID     string    `json:"req_id"`
+	Action    string    `json:"action"`
+	Phase     string    `json:"phase" enum:"queued,downloading,verifying,installing,starting,done,partial,failed"`
+	Version   string    `json:"version,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	Commands  []string  `json:"commands,omitempty" doc:"需要在目标设备上手动完成时，适用于该设备的可复制命令"`
+	DocURL    string    `json:"doc_url,omitempty" doc:"官方说明页"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ProbeDirsReq 是 Hub 请求目标设备只读检查路径并按 git remote 扫描候选目录的载荷（R-627）。
@@ -260,4 +418,48 @@ type PromptSessionReq struct {
 type CancelTurnReq struct {
 	ReqID      string `json:"req_id"`
 	SessionKey string `json:"session_key"`
+}
+
+// 设备上某工具不能开启时的原因代码（界面据此给下一步操作，文案由 Reason 给出）。
+const (
+	BlockNone           = ""
+	BlockUnsupported    = "unsupported_tool"
+	BlockRevoked        = "revoked"
+	BlockOffline        = "offline"
+	BlockOldDaemon      = "old_daemon"       // 设备上的纸鸢版本旧，需更新
+	BlockDisabled       = "disabled"         // 这台设备没允许自动开启此工具
+	BlockNotProbed      = "not_probed"       // 还没有可信的检测结果
+	BlockNotInstalled   = "not_installed"    // 没装此工具
+	BlockVersion        = "version"          // 版本过低或读不到
+	BlockLoggedOut      = "logged_out"       // 未登录
+	BlockAuthUnknown    = "auth_unknown"     // 登录状态未知
+	BlockRexMissing     = "rex_not_ready"    // 选了 Rex，但 Rex 没装好 / 没启动 / 连不上
+	BlockProjectBlocked = "project_disabled" // 项目禁止自动开启
+	BlockQuota          = "quota"            // 额度保护
+)
+
+// HarnessStatus 是 Hub 为一台设备上的一个工具汇总的状态：安装、登录、授权、启动方式与当前能否开启。
+// 「设置 → 设备」「设置 → Harness」与新建会话面板都读这一份，避免各自判断。
+type HarnessStatus struct {
+	Tool            string    `json:"tool" enum:"agy,codex,claude"`
+	Installed       bool      `json:"installed"`
+	Version         string    `json:"version,omitempty"`
+	MinVersion      string    `json:"min_version,omitempty"`
+	VersionOK       bool      `json:"version_ok"`
+	Probed          bool      `json:"probed" doc:"是否有检测结果"`
+	CheckedAt       time.Time `json:"checked_at,omitempty"`
+	AuthState       string    `json:"auth_state" enum:"logged_in,logged_out,unknown"`
+	AuthSource      string    `json:"auth_source" enum:"auto,manual"`
+	AuthNote        string    `json:"auth_note,omitempty"`
+	ManualAuthState string    `json:"manual_auth_state,omitempty" enum:",logged_in,logged_out"`
+	ManualIgnored   bool      `json:"manual_ignored,omitempty" doc:"保存过「已登录」标记，但检测到已退出登录，标记不生效"`
+	AutoEnabled     bool      `json:"auto_enabled"`
+	AutoIsDefault   bool      `json:"auto_is_default" doc:"开关沿用工具默认值（没单独设过）"`
+	LaunchMode      string    `json:"launch_mode" enum:"rex,exec,acp"`
+	LaunchModes     []string  `json:"launch_modes"`
+	LaunchModeSet   bool      `json:"launch_mode_set" doc:"用户为这台设备明确选过启动方式"`
+	NeedsRex        bool      `json:"needs_rex"`
+	Ready           bool      `json:"ready" doc:"现在能否由纸鸢在这台设备上开启此工具"`
+	Block           string    `json:"block,omitempty" doc:"不能开启的原因代码"`
+	Reason          string    `json:"reason,omitempty" doc:"不能开启的原因（给人看）"`
 }

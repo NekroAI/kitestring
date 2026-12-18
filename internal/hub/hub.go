@@ -71,7 +71,7 @@ func (h *Hub) SetHubPlatform(p string) {
 type Settings struct {
 	PublicURL string `json:"public_url"`
 	// AccelURL：加速地址（R-369），同一个 Hub 的另一条入口；空表示不用
-	AccelURL      string             `json:"accel_url,omitempty"`
+	AccelURL string `json:"accel_url,omitempty"`
 	// ShareURL：分享地址（R-622），给外人用的单独入口（分享链接、讨论邀请、访客 AI 接口、外部事件接收的默认地址）；空表示用对外地址
 	ShareURL string `json:"share_url,omitempty"`
 	// AccelOff：加速地址各链路的关闭开关（R-554）；零值表示全开
@@ -286,100 +286,110 @@ const settingsKey = "hub_settings"
 
 // Hub 是服务端核心。
 type Hub struct {
-	store    *store.Store
-	log      *slog.Logger
-	broker      *broker
-	logins      *loginLimiter
-	guests      *loginLimiter // 分享访问密码的错误次数（R-281），和网页登录分开计
-	hookLimiter *hookRateLimiter // 外部事件接收地址频率限制（R-507）
+	store          *store.Store
+	log            *slog.Logger
+	broker         *broker
+	logins         *loginLimiter
+	guests         *loginLimiter          // 分享访问密码的错误次数（R-281），和网页登录分开计
+	hookLimiter    *hookRateLimiter       // 外部事件接收地址频率限制（R-507）
 	shareHostCache atomic.Pointer[string] // 分享地址的主机（R-622），读一次缓存，保存设置时刷新
 	listenAddr     atomic.Pointer[string] // Hub 实际监听的地址（R-635），Start 时写入，供配置教程显示真实本机地址与端口
 	hubPlatform    atomic.Pointer[string] // 运行 Hub 的设备系统覆盖值（R-635，默认取 runtime.GOOS）
-	ai       aiGuard
-	filesDir string
-	files    filesState // 附件目录可用状态（R-353）
-	draftQ   draftPushQueue // 会话连记草稿的合并推送（R-668）
+	ai             aiGuard
+	filesDir       string
+	files          filesState     // 附件目录可用状态（R-353）
+	draftQ         draftPushQueue // 会话连记草稿的合并推送（R-668）
 
-	mu            sync.Mutex
-	conns         map[string]*deviceConn // deviceID → 连接
-	lostTmr       map[string]*time.Timer
-	notified      map[string]time.Time   // 通知去重键 → 上次发送时间
-	pushSent      map[string]time.Time   // 实际发过可见 Web Push 的条目标签 → 最近发送时间（R-647，避免给未推送过的条目发静默清除推）
-	pushDismissed []dismissedPushTag     // 近期已处理的推送条目标签（供 iOS 等随新推送顺带清旧通知，R-647）
-	kicks         map[string]*time.Timer // 会话 → 待送达的整批需求（攒几秒再送，R-66）与延迟合并定时器
+	mu                sync.Mutex
+	conns             map[string]*deviceConn // deviceID → 连接
+	lostTmr           map[string]*time.Timer
+	notified          map[string]time.Time   // 通知去重键 → 上次发送时间
+	pushSent          map[string]time.Time   // 实际发过可见 Web Push 的条目标签 → 最近发送时间（R-647，避免给未推送过的条目发静默清除推）
+	pushDismissed     []dismissedPushTag     // 近期已处理的推送条目标签（供 iOS 等随新推送顺带清旧通知，R-647）
+	kicks             map[string]*time.Timer // 会话 → 待送达的整批需求（攒几秒再送，R-66）与延迟合并定时器
 	tellHold          map[string]time.Time   // 会话 → 正在攒批的非 fyi 团队消息首条入窗时间（R-435）
 	tellDelayOverride *time.Duration         // 测试可覆盖的非 fyi 团队消息合并窗口（R-435）
 	dirty             map[string]bool        // 待推送最新数据的会话（R-56，300ms 内合并）
-	dirtyTmr    *time.Timer
-	orphans     map[string]deviceOrphans            // deviceID → daemon 上报的残留进程 / 已脱离进程（R-209，只在内存里，daemon 连上就重报）
-	stops       map[string]chan protocol.StopResult // 停止请求 → 等 daemon 回结果
-	kills       map[string]chan protocol.KillResult // 远程结束会话请求（R-592）→ 等 daemon 回结果
-	killTimers  map[string]*time.Timer              // 写完交接后等待本轮 Stop 的兜底结束定时器（R-592）
-	gits        map[string]chan protocol.GitResult  // 合入 / 部署查询（R-245）→ 等 daemon 回结果
-	starts         map[string]chan protocol.StartSessionResult // 跨设备开新会话请求（R-627）→ 等 daemon 回结果
-	dirProbes      map[string]chan protocol.ProbeDirsResult    // 跨设备目录扫描请求（R-627）→ 等 daemon 回结果
-	toolProbes     map[string][]chan []protocol.DeviceToolInfo // 触发工具重新探测的等待通道（R-627）
-	onlineWaiters  map[string][]chan store.Session             // 等待新会话上线的通道（R-627 --wait）
-	inflightStarts map[string]int                              // 每台设备正在下发中的开会话计数（R-627 并发防穿透）
-	agyQuota       map[string]*protocol.AgyQuota               // 设备 ID → 最近上报的 Antigravity 剩余额度（R-626，只在内存）
-	agyApproval      map[string]*agyApprovalEntry // 会话键 → 终端 agy 主线程未结调用追踪（R-644）
-	agyApprovalAfter time.Duration                // 测试可覆盖的推测等待确认阈值（R-644）
-	deploy      string                              // 正在运行的 ks 的构建提交（version.Commit；测试可改）
-	lanes       *laneState                          // 泳道时间线（R-205）
-	watchMerges map[string]*watchMerge              // 需求|会话 → 60 秒内可并入的只告知订阅提醒（R-249 P4，只在内存里）
-	accelKey    []byte                              // 加速地址签名链接的主密钥（R-369），首次用到时生成并存进设置
-	hubIDVal    string                              // Hub 实例唯一标识（R-554），首次用到时生成并存进设置
-	shareKey    []byte                              // 访客输对密码后的 cookie 签名密钥（R-281），首次用到时生成并存进设置
-	vault       *vault                              // 凭据主密钥与已知值脱敏器（R-295）
-	slowReq     atomic.Int64                        // 慢请求阈值（纳秒，R-374）；0 = 不记
-	pricingMu     sync.Mutex   // 模型价格同步互斥（R-422）
-	pricingURL    string       // 可在测试里覆盖的 models.dev 价格源地址
-	pricingClient *http.Client // 可在测试里覆盖的 HTTP 客户端
-	updateBase    string       // 检查更新的下载源（R-544；空 = $KS_UPDATE_BASE 或 GitHub，测试可改）
-	discuss       discussHub           // 访客讨论的等待通道（R-556）
-	sharedJoinMu  sync.Mutex           // 访客讨论共用邀请首次加入互斥，防止并发超人数上限（R-582）
-	stallSince    map[string]time.Time // 推进受阻告警宽限起点：dedup_key -> 首次观测时间（R-642）
-	stuckMu       sync.Mutex           // 会话卡住巡查（R-665）：定时巡查与上报上下文超限时的即时巡查不并发，免得重复提醒
-	projBusyAt    map[string]time.Time    // 无进展（R-679）：各项目最近一次有会话在干活的巡查时刻（项目停滞计时，只在内存）；stuckMu 保护
-	stagnant      map[string]*stagnantRec // 无进展（R-679）：停滞中的项目；stuckMu 保护
-	aideEnded     map[string]time.Time // 主助理会话正常结束记录：project_id -> 结束时间，供 3 分钟宽限巡查（R-643）
+	dirtyTmr          *time.Timer
+	orphans           map[string]deviceOrphans                    // deviceID → daemon 上报的残留进程 / 已脱离进程（R-209，只在内存里，daemon 连上就重报）
+	stops             map[string]chan protocol.StopResult         // 停止请求 → 等 daemon 回结果
+	kills             map[string]chan protocol.KillResult         // 远程结束会话请求（R-592）→ 等 daemon 回结果
+	killTimers        map[string]*time.Timer                      // 写完交接后等待本轮 Stop 的兜底结束定时器（R-592）
+	gits              map[string]chan protocol.GitResult          // 合入 / 部署查询（R-245）→ 等 daemon 回结果
+	starts            map[string]chan protocol.StartSessionResult // 跨设备开新会话请求（R-627）→ 等 daemon 回结果
+	dirProbes         map[string]chan protocol.ProbeDirsResult    // 跨设备目录扫描请求（R-627）→ 等 daemon 回结果
+	toolProbes        map[string][]chan []protocol.DeviceToolInfo // 触发工具重新探测的等待通道（R-627）
+	onlineWaiters     map[string][]chan store.Session             // 等待新会话上线的通道（R-627 --wait）
+	inflightStarts    map[string]int                              // 每台设备正在下发中的开会话计数（R-627 并发防穿透）
+	launchMu          sync.Mutex                                  // 串行化并发占位与会话入库的交接，不在等待设备时持锁
+	pendingLaunches   map[string]*pendingLaunch                   // Rex 终端已开出、真实会话还没回报的开启（短期占并发位）
+	rexWaiters        map[string][]chan struct{}                  // 等设备上报 Rex 情况的通道
+	rexInstallAt      map[string]time.Time                        // 设备最近一次发起 Rex 安装的时间（防重复点击）
+	startDedupe       map[string]time.Time                        // 相同开启请求的去重（处理中）
+	agyQuota          map[string]*protocol.AgyQuota               // 设备 ID → 最近上报的 Antigravity 剩余额度（R-626，只在内存）
+	agyApproval       map[string]*agyApprovalEntry                // 会话键 → 终端 agy 主线程未结调用追踪（R-644）
+	agyApprovalAfter  time.Duration                               // 测试可覆盖的推测等待确认阈值（R-644）
+	deploy            string                                      // 正在运行的 ks 的构建提交（version.Commit；测试可改）
+	lanes             *laneState                                  // 泳道时间线（R-205）
+	watchMerges       map[string]*watchMerge                      // 需求|会话 → 60 秒内可并入的只告知订阅提醒（R-249 P4，只在内存里）
+	accelKey          []byte                                      // 加速地址签名链接的主密钥（R-369），首次用到时生成并存进设置
+	hubIDVal          string                                      // Hub 实例唯一标识（R-554），首次用到时生成并存进设置
+	shareKey          []byte                                      // 访客输对密码后的 cookie 签名密钥（R-281），首次用到时生成并存进设置
+	vault             *vault                                      // 凭据主密钥与已知值脱敏器（R-295）
+	slowReq           atomic.Int64                                // 慢请求阈值（纳秒，R-374）；0 = 不记
+	pricingMu         sync.Mutex                                  // 模型价格同步互斥（R-422）
+	pricingURL        string                                      // 可在测试里覆盖的 models.dev 价格源地址
+	pricingClient     *http.Client                                // 可在测试里覆盖的 HTTP 客户端
+	updateBase        string                                      // 检查更新的下载源（R-544；空 = $KS_UPDATE_BASE 或 GitHub，测试可改）
+	discuss           discussHub                                  // 访客讨论的等待通道（R-556）
+	sharedJoinMu      sync.Mutex                                  // 访客讨论共用邀请首次加入互斥，防止并发超人数上限（R-582）
+	stallSince        map[string]time.Time                        // 推进受阻告警宽限起点：dedup_key -> 首次观测时间（R-642）
+	stuckMu           sync.Mutex                                  // 会话卡住巡查（R-665）：定时巡查与上报上下文超限时的即时巡查不并发，免得重复提醒
+	projBusyAt        map[string]time.Time                        // 无进展（R-679）：各项目最近一次有会话在干活的巡查时刻（项目停滞计时，只在内存）；stuckMu 保护
+	stagnant          map[string]*stagnantRec                     // 无进展（R-679）：停滞中的项目；stuckMu 保护
+	aideEnded         map[string]time.Time                        // 主助理会话正常结束记录：project_id -> 结束时间，供 3 分钟宽限巡查（R-643）
 }
 
 // New 创建 Hub。
 func New(st *store.Store, log *slog.Logger) *Hub {
 	h := &Hub{
-		store:       st,
-		log:         log,
-		broker:      newBroker(),
-		logins:      newLoginLimiter(),
-		guests:      newLoginLimiter(),
-		hookLimiter: newHookRateLimiter(),
-		conns:       map[string]*deviceConn{},
-		lostTmr:     map[string]*time.Timer{},
-		notified:    map[string]time.Time{},
-		kicks:       map[string]*time.Timer{},
-		tellHold:    map[string]time.Time{},
-		dirty:       map[string]bool{},
-		orphans:     map[string]deviceOrphans{},
-		stops:       map[string]chan protocol.StopResult{},
-		kills:       map[string]chan protocol.KillResult{},
-		killTimers:  map[string]*time.Timer{},
-		gits:        map[string]chan protocol.GitResult{},
-		starts:         map[string]chan protocol.StartSessionResult{},
-		dirProbes:      map[string]chan protocol.ProbeDirsResult{},
-		toolProbes:     map[string][]chan []protocol.DeviceToolInfo{},
-		onlineWaiters:  map[string][]chan store.Session{},
-		inflightStarts: map[string]int{},
-		agyQuota:       map[string]*protocol.AgyQuota{},
-		agyApproval:    map[string]*agyApprovalEntry{},
-		deploy:      version.Commit,
-		lanes:       newLaneState(),
-		watchMerges: map[string]*watchMerge{},
-		vault:       &vault{},
-		stallSince:  map[string]time.Time{},
-		aideEnded:   map[string]time.Time{},
+		store:           st,
+		log:             log,
+		broker:          newBroker(),
+		logins:          newLoginLimiter(),
+		guests:          newLoginLimiter(),
+		hookLimiter:     newHookRateLimiter(),
+		conns:           map[string]*deviceConn{},
+		lostTmr:         map[string]*time.Timer{},
+		notified:        map[string]time.Time{},
+		kicks:           map[string]*time.Timer{},
+		tellHold:        map[string]time.Time{},
+		dirty:           map[string]bool{},
+		orphans:         map[string]deviceOrphans{},
+		stops:           map[string]chan protocol.StopResult{},
+		kills:           map[string]chan protocol.KillResult{},
+		killTimers:      map[string]*time.Timer{},
+		gits:            map[string]chan protocol.GitResult{},
+		starts:          map[string]chan protocol.StartSessionResult{},
+		dirProbes:       map[string]chan protocol.ProbeDirsResult{},
+		toolProbes:      map[string][]chan []protocol.DeviceToolInfo{},
+		onlineWaiters:   map[string][]chan store.Session{},
+		inflightStarts:  map[string]int{},
+		pendingLaunches: map[string]*pendingLaunch{},
+		rexWaiters:      map[string][]chan struct{}{},
+		rexInstallAt:    map[string]time.Time{},
+		startDedupe:     map[string]time.Time{},
+		agyQuota:        map[string]*protocol.AgyQuota{},
+		agyApproval:     map[string]*agyApprovalEntry{},
+		deploy:          version.Commit,
+		lanes:           newLaneState(),
+		watchMerges:     map[string]*watchMerge{},
+		vault:           &vault{},
+		stallSince:      map[string]time.Time{},
+		aideEnded:       map[string]time.Time{},
 	}
 	if st != nil {
+		h.restoreRexStarts()
 		st.OnRequestVoided = h.onStatusRequestVoided // 改状态申请因状态被改动而作废，送回申请方（R-188）
 		st.OnWaitSettled = h.onWaitSettled           // 等的需求完成 / 决策答复：受阻的需求自动解除（R-269）
 	}
@@ -611,16 +621,16 @@ func (h *Hub) Start(ctx context.Context, addr string, web http.Handler) error {
 	h.backfillNames(ctx) // 没结束的会话补上默认名（R-416）
 	h.resumeRequestExpiry(ctx)
 	go h.laneMaintenance(ctx)
-	go h.reviewWatch(ctx)  // 提交评审 30 分钟没动静的，照常弹给用户（R-237）
-	go h.devIdleWatch(ctx) // 待命超时的开发会话：提示收尾，不再送订阅事件（R-229）
-	go h.startWatch(ctx)   // 指派送达后迟迟没开始处理：再提醒一次，仍没开始就进「待处理」（R-278）
-	go h.noOwnerWatch(ctx) // 进行中需求关联会话全部结束超过 30 分钟：提醒主调度 / 主助理，无主调度时进「待处理」（R-537）
-	go h.noticeWatch(ctx)  // 只告知的记录目标会话结束时直接关掉，不进待转交（R-265）
-	go h.awayLoop(ctx)     // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
-	go h.filesWatch(ctx)   // 附件目录：后台检查、不阻塞监听，不可用时定期重查并告警（R-367、R-642）
-	go h.stallWatch(ctx)   // 有待推进需求但无在线主调度 / 长时间未指派时告警并推送（R-642）
-	go h.stuckWatch(ctx)   // 会话长时间空闲 / 上下文超限：提醒主调度，主调度不在或叫不醒时进「待处理」并推送（R-665）
-	go h.pricingLoop(ctx)  // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
+	go h.reviewWatch(ctx)       // 提交评审 30 分钟没动静的，照常弹给用户（R-237）
+	go h.devIdleWatch(ctx)      // 待命超时的开发会话：提示收尾，不再送订阅事件（R-229）
+	go h.startWatch(ctx)        // 指派送达后迟迟没开始处理：再提醒一次，仍没开始就进「待处理」（R-278）
+	go h.noOwnerWatch(ctx)      // 进行中需求关联会话全部结束超过 30 分钟：提醒主调度 / 主助理，无主调度时进「待处理」（R-537）
+	go h.noticeWatch(ctx)       // 只告知的记录目标会话结束时直接关掉，不进待转交（R-265）
+	go h.awayLoop(ctx)          // 暂时离开：每分钟判断一次能处理的是否都处理完（R-210）
+	go h.filesWatch(ctx)        // 附件目录：后台检查、不阻塞监听，不可用时定期重查并告警（R-367、R-642）
+	go h.stallWatch(ctx)        // 有待推进需求但无在线主调度 / 长时间未指派时告警并推送（R-642）
+	go h.stuckWatch(ctx)        // 会话长时间空闲 / 上下文超限：提醒主调度，主调度不在或叫不醒时进「待处理」并推送（R-665）
+	go h.pricingLoop(ctx)       // 模型价格：后台每日静默同步 models.dev，不阻塞启动（R-422）
 	go h.hookRetentionLoop(ctx) // 外部事件与附件到期自动清理（R-507）
 	go h.discussEndLoop(ctx)    // 讨论绑定的分享到期、撤回后结束讨论并通知参与会话（R-556）
 	go h.agyApprovalWatch(ctx)  // 终端 agy 主线程长时无结果推测等待确认（R-644）
@@ -729,8 +739,8 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 			return err
 		}
 	}
-	h.ensureName(ctx, next)              // 会话第一次归到项目时定下默认名（R-416），之后不再变
-	defer h.sessionChanged(key)          // 存完工具版本、上下文占用等再推
+	h.ensureName(ctx, next)                      // 会话第一次归到项目时定下默认名（R-416），之后不再变
+	defer h.sessionChanged(key)                  // 存完工具版本、上下文占用等再推
 	h.endSupersededAgyCLI(ctx, dev.ID, next, ev) // agy 命令行同进程换了会话：收掉旧的（R-597）
 	if ev.Name == "SubagentStart" && ev.AgentID != "" && ev.AgentID != "*" {
 		if reclaimed, err := h.store.ReclaimLeakedSubagentSession(ctx, key, ev.Tool, ev.AgentID); err != nil {
@@ -749,7 +759,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		h.cancelKillTimer(key)
 		_ = h.store.SetKillAfterStop(ctx, key, false, false, false)
 	}
-	h.onSessionEnded(ctx, prev, next)    // 有身份的会话结束：只告知本项目其他在线会话（R-319）
+	h.onSessionEnded(ctx, prev, next) // 有身份的会话结束：只告知本项目其他在线会话（R-319）
 	if ev.Name == "Stop" && reply != "" {
 		if err := h.store.SetLastReply(ctx, key, reply, ev.Time); err != nil {
 			return err

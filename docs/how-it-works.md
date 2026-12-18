@@ -50,13 +50,14 @@ When an agent finishes a piece of work and needs your review or answer to contin
 | | Claude Code | Codex |
 |---|---|---|
 | How it runs | background task: the turn ends normally, and Claude Code wakes the session when `ks wait` exits | foreground command: Codex can't wake on background exit, so the turn stays open until the command ends |
-| Longest wait | 55 minutes, which is also the cap (the prompt cache is still warm on wake-up; a project setting can lower it, and a larger `--timeout` is clamped) | 30 minutes, which is also the default |
-| Usage cost | none while waiting | Codex polls the command output, costing a little each time (mostly cache reads), hence the 30-minute cap |
-| On timeout | ends quietly; continue in the conversation when you're back | tells the agent to wrap up — report progress and what it's waiting for, then end the turn; later answers arrive in the next conversation |
+| Limit per wait | 55 minutes by default, configurable from 5 to 720 minutes | 480 minutes by default, configurable from 5 to 1,440 minutes |
+| Usage | The wait command itself makes no model calls | Foreground waits can incur usage depending on the client and actual model calls |
+
+Set the global limit for each tool in **Settings → Harness**. The CLI clamps `--timeout` to this limit and, for resident sessions, to the remaining idle time.
 
 Waiting sessions show as "standing by" on the workbench, with how long they have waited and until when.
 
-Resident sessions (manager / aide / developer) re-wait after a timeout. Once they have idled in a row (nothing to act on, no message from you) longer than the project's "go offline after idling" setting (4 hours by default), the next wake-up tells them to write a handoff and go offline instead of waiting again; the board marks them "handed off, offline". Messages addressed to them keep queuing; when you're back, run `ks takeover <role>` in the project directory to start a new session, which receives the handoff, the takeover overview and the queued messages.
+Resident sessions (manager / aide / developer) re-wait after a timeout. Once they have idled in a row (nothing to act on, no message from you) longer than the tool's idle limit (4 hours by default), the next wake-up tells them to write a handoff and go offline instead of waiting again; the board marks them "handed off, offline". Messages addressed to them keep queuing; when you're back, run `ks takeover <role>` in the project directory to start a new session, which receives the handoff, the takeover overview and the queued messages.
 
 ## Agent tools
 
@@ -74,6 +75,14 @@ Resident sessions (manager / aide / developer) re-wait after a timeout. Once the
 
 The same operations are available on the command line (`ks req`, `ks plan`, `ks decision`, `ks wait`; see `ks --help`), which is handy when an agent's MCP connection is older than the installed `ks`.
 
+## Start a session on a specific device
+
+1. Open **Settings → Devices** and check the target machine. Installation, login and permission to start sessions are separate. **Settings → Harness** shows the same switches grouped by tool. A manual login mark cannot override a detected sign-out.
+2. For example, leave Antigravity on machine A using ACP. On machine B, sign in to Codex and choose the existing background exec mode or Rex. Installing Rex does not enable any tool or change its launch mode.
+3. On B's device card, install Rex or start its server and check readiness. Only the local CLI and server are needed. On Windows, sign in after reboot so the Kitestring daemon can run. Launching works without a graphical client. First-time login, workspace trust and permissions may still need your input.
+4. Choose B and confirm the project path on B. From the CLI, check `ks session devices` and run `ks session start --device B --tool codex --project <project> --role dev --task "<task>"`. Omitting the device selects the project manager's machine. Kitestring never switches machines silently.
+5. A terminal can open before the agent connects. Check login, hooks and permission prompts on the target before retrying. Changing a launch preference leaves existing sessions alone.
+
 ## Account safety
 
 The boundary follows each provider's own policy. What holds for all of them: Kitestring never modifies agent binaries, never reads, stores or forwards login credentials (`~/.claude`, `~/.codex`, `~/.gemini` or the keychain) and never proxies model traffic. AI summaries are optional and call only an OpenAI-compatible endpoint you configure separately, never a subscription.
@@ -81,14 +90,16 @@ The boundary follows each provider's own policy. What holds for all of them: Kit
 ### Claude Code
 
 - Only officially documented extension points: hooks, `additionalContext`, MCP and read-only access to local session files.
-- Nothing Kitestring does consumes your Claude subscription.
-- Observe-only: Kitestring never starts sessions, sends prompts from the web, or automates `--resume` / tmux keystrokes. To switch to a fresh session, stop the old session (writing a handoff) and start a new one manually (`ks takeover <role>`).
+- Auto-starting sessions is **off by default** per device in **Settings → Devices**. While off, Kitestring only observes, and nothing it does consumes your Claude subscription.
+- Once you enable it, the daemon on that device calls the local Rex and starts the session in an interactive terminal with the official startup syntax (`claude --session-id <id> -- "<first task>"`), consuming that device's account quota. No graphical client is needed; with Rex on any device you can watch, answer prompts, or take over.
+- Kitestring never types into the terminal: follow-up messages go only through hooks, MCP and `ks wait`; no `rex send`, tmux keystrokes, or `--resume` against a running session; permission prompts and workspace trust are never skipped. Rex terminals are native terminal sessions: Kitestring does not manage their processes or close their tabs.
+- While off, you can still stop the old session (writing a handoff) and start a new one manually (`ks takeover <role>`).
 
 ### Codex
 
-- Uses officially documented CLI automation (`codex exec`; documented support, not explicitly stated in provider terms).
+- Launch mode per device: a Rex interactive terminal (`codex -C <dir> -- "<first task>"`, treated like Claude Code as a native terminal session) or the existing `codex exec` (documented CLI automation, not explicitly stated in provider terms). Existing settings keep `exec`; Kitestring never switches automatically because Rex is installed or failing.
 - **Off by default** per device in **Settings → Devices**. While off, Kitestring only observes local session files and hooks without consuming quota.
-- When you enable it on a device, Kitestring can start new sessions on that device under your own subscription. Guests, shares, and discussions can never trigger session creation. The project PM and aide can end sessions in their own project with `ks session stop` (MCP `session_stop`): sessions Kitestring started are ended directly by the daemon when idle or on standby, without waking them; running ones get a stop notice first, or are aborted immediately with `--force`; terminal sessions only get the stop notice, same as **Stop** on the dashboard; sessions Kitestring cannot start again (such as Claude Code) require `--confirm`. Who ended which session, when, and why is recorded on the session timeline and in the directive records on the Comms page.
+- When you enable it on a device, Kitestring can start new sessions on that device under your own subscription. Guests, shares, and discussions can never trigger session creation. The project PM and aide can end sessions in their own project with `ks session stop` (MCP `session_stop`): background sessions managed by Kitestring are ended directly by the daemon when idle or on standby, without waking them; running ones get a stop notice first, or are aborted immediately with `--force`; Rex and manually opened terminal sessions only get the stop notice, same as **Stop** on the dashboard; sessions Kitestring cannot start again under the current settings (for example, the device has auto-start off) require `--confirm`. Who ended which session, when, and why is recorded on the session timeline and in the directive records on the Comms page.
 
 ### Antigravity
 

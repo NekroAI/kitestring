@@ -95,7 +95,7 @@ boxes：0～1 比例坐标（左上角原点，Playwright 用 boundingBox ÷ 截
   · 上下文快满时，按需压缩上下文（/compact）或拆成「结束会话」与「开新会话」两个动作；
   · 结束会话：工作台「停下」送停下提醒；主调度、主助理用 ks session stop <会话名或会话键> [--reason 理由] [--force] [--confirm]（MCP session_stop，R-656）结束本项目会话，任意身份（含开发）可加 --self（MCP self=true，R-687）自退场：托管会话待命或空闲时直接结束，运行中或自退场于本轮结束后由后台服务关闭，--force 立即中止；终端会话只送停下提醒；无法重开（如 Claude Code）加 --confirm；自退场后不再要求挂 ks wait。待命会话直接用它结束，不要发消息唤醒；
   · 无进展提醒（R-679）：处理会话连续 30 秒没在做时纸鸢提醒需求所在项目的主调度、主助理（10 分钟再提醒，3 次后进用户「待处理」），按提醒里的会话情况决定唤醒、结束另开或改派；确实不必提醒时 ks session mute <会话> --reason <理由>（MCP session_mute）暂停，会话状态一变自动恢复；
-  · 开新会话：支持后台开启的工具（agy / codex）用 ks session start --role <身份> [--tool agy|codex] [--device 设备] [--task 任务] [--wait] 直接开启；手动在终端启动或接任唯一身份用 ks takeover <身份> [--tool claude|codex|agy]；
+  · 开新会话：先用 ks session devices 看哪台设备能开哪个工具，再用 ks session start --role <身份> --tool <工具> --device <设备> [--task 任务] [--wait] 开启；开不了时按列出的设备明确指定，不要自己换工具；开出的会话上线后用 team_tell 派活；手动在终端启动或接任唯一身份用 ks takeover <身份> [--tool claude|codex|agy]；
   · 唯一身份（主调度、主助理）新会话声明身份时自动读入最新交接并接任；开发等可多实例身份上线不自动接任，由主调度明确指派任务。`,
 	},
 	{

@@ -47,6 +47,17 @@ func toolSearchDirs() []string {
 
 // FindTool 先按 PATH 找可执行文件，找不到再依次查 toolSearchDirs。
 func FindTool(name string) (string, error) {
+	if runtime.GOOS == "windows" && (name == "codex" || name == "claude") {
+		if p, err := exec.LookPath(name + ".exe"); err == nil {
+			return p, nil
+		}
+		for _, dir := range toolSearchDirs() {
+			p := filepath.Join(dir, name+".exe")
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p, nil
+			}
+		}
+	}
 	p, err := exec.LookPath(name)
 	if err == nil && p != "" {
 		return p, nil

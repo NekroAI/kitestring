@@ -1,8 +1,15 @@
-import type { Device, DeviceToolConfig, DeviceToolInfo, Session } from '../api/client'
+import type { Device, Schemas, Session, StartSessionResp } from '../api/client'
 
 export type AutoTool = 'agy' | 'codex' | 'claude'
+export type HarnessStatus = Schemas['HarnessStatus']
+export type RexInfo = Schemas['RexInfo']
+export type RexInstallState = Schemas['RexInstallState']
+export type DeviceToolPatch = Schemas['DeviceToolPatchBody']
 
+// 新建会话面板里工具的排列（Antigravity 在前，沿用原顺序）
 export const AUTO_TOOLS: readonly AutoTool[] = ['agy', 'codex', 'claude']
+// 「设置 → 设备」里三行工具的排列
+export const HARNESS_TOOL_ORDER: readonly AutoTool[] = ['claude', 'codex', 'agy']
 export const DEFAULT_MAX_CONCURRENT = 3
 export const MIN_MAX_CONCURRENT = 1
 export const MAX_MAX_CONCURRENT = 32
@@ -20,104 +27,211 @@ export function toolLabel(tool: string): string {
   }
 }
 
-export function defaultToolAutoEnabled(tool: string): boolean {
-  return tool.trim().toLowerCase() === 'agy'
+export function isAutoTool(tool: string): tool is AutoTool {
+  return tool === 'agy' || tool === 'codex' || tool === 'claude'
 }
 
-export function effectiveToolAutoEnabled(tool: string, cfg?: DeviceToolConfig | null): boolean {
-  const k = tool.trim().toLowerCase()
-  if (k === 'claude') return false
-  const user = cfg?.tools?.[k]
-  if (user && typeof user.auto_enabled === 'boolean') return user.auto_enabled
-  return defaultToolAutoEnabled(k)
-}
-
-export function effectiveToolAuthState(
-  tool: string,
-  info?: DeviceToolInfo | null,
-  cfg?: DeviceToolConfig | null,
-): { state: 'logged_in' | 'logged_out' | 'unknown'; source: 'auto' | 'manual' } {
-  const k = tool.trim().toLowerCase()
-  const manual = cfg?.tools?.[k]?.manual_auth_state
-  if (manual === 'logged_in' || manual === 'logged_out') {
-    return { state: manual, source: 'manual' }
-  }
-  if (info && (info.auth_state === 'logged_in' || info.auth_state === 'logged_out' || info.auth_state === 'unknown')) {
-    return { state: info.auth_state, source: info.auth_source || 'auto' }
-  }
-  return { state: 'unknown', source: 'auto' }
-}
-
-export function effectiveMaxConcurrent(cfg?: DeviceToolConfig | null): number {
+export function effectiveMaxConcurrent(cfg?: Device['tool_config'] | null): number {
   const v = cfg?.max_concurrent ?? 0
   if (!v || v < MIN_MAX_CONCURRENT) return DEFAULT_MAX_CONCURRENT
   if (v > MAX_MAX_CONCURRENT) return MAX_MAX_CONCURRENT
   return Math.round(v)
 }
 
-export function deviceToolInfo(d: Device, tool: string): DeviceToolInfo | undefined {
-  const k = tool.trim().toLowerCase()
-  return (d.tools ?? []).find((x) => x.tool === k)
-}
+// ---------- 工具状态：一律读 Hub 算好的 device.harness（两个设置入口与新建会话共用这一份） ----------
 
-export type ReadinessKind =
-  | 'ready'
-  | 'observe'
+export type BlockCode =
+  | 'unsupported_tool'
   | 'revoked'
   | 'offline'
-  | 'old'
-  | 'off'
+  | 'old_daemon'
+  | 'disabled'
+  | 'not_probed'
   | 'not_installed'
-  | 'low_version'
+  | 'version'
   | 'logged_out'
-  | 'unknown_auth'
+  | 'auth_unknown'
+  | 'rex_not_ready'
+  | 'project_disabled'
+  | 'quota'
+
+// Hub 没给出这个工具的状态时（老版本 Hub）的兜底：不可用、未检测。
+function missingHarness(d: Device, tool: AutoTool): HarnessStatus {
+  const offline = d.revoked ? 'revoked' : !d.online ? 'offline' : 'not_probed'
+  return {
+    tool,
+    installed: false,
+    version_ok: false,
+    probed: false,
+    auth_state: 'unknown',
+    auth_source: 'auto',
+    auto_enabled: false,
+    auto_is_default: true,
+    launch_mode: tool === 'agy' ? 'acp' : tool === 'codex' ? 'exec' : 'rex',
+    launch_modes: [],
+    launch_mode_set: false,
+    needs_rex: tool === 'claude',
+    ready: false,
+    block: offline,
+  }
+}
+
+export function deviceHarness(d: Device, tool: string): HarnessStatus {
+  const k = tool.trim().toLowerCase()
+  const hit = (d.harness ?? []).find((h) => h.tool === k)
+  if (hit) return hit
+  return missingHarness(d, (isAutoTool(k) ? k : 'agy') as AutoTool)
+}
 
 export type DeviceToolReadiness = {
   ready: boolean
-  kind: ReadinessKind
+  block: BlockCode | ''
+  // Hub 写的完整原因；界面上的短说法按 block 取 zh.ts（见 app/deviceHarness.tsx 的 blockText）
   reason: string
+  harness: HarnessStatus
 }
 
-// 与后端 internal/hub/session_start.go checkDeviceToolReady 保持同一口径。
 export function checkDeviceToolReady(d: Device, tool: string): DeviceToolReadiness {
-  const k = tool.trim().toLowerCase()
-  if (k === 'claude') {
-    return { ready: false, kind: 'observe', reason: '仅观察，不支持自动开启' }
+  const h = deviceHarness(d, tool)
+  return { ready: !!h.ready, block: h.ready ? '' : ((h.block || 'not_probed') as BlockCode), reason: h.reason ?? '', harness: h }
+}
+
+// 「设置 → Harness」默认只列装了这个工具、或为它单独设置过的设备
+export function toolShownByDefault(h: HarnessStatus): boolean {
+  return h.installed || !h.auto_is_default || !!h.manual_auth_state || h.launch_mode_set
+}
+
+// 登录标记可用的操作：「标为已登录」只在自动检测结果未知时有意义；「标为未登录」随时可收紧；有标记时可恢复自动检测。
+export function authActions(h: HarnessStatus): { markIn: boolean; markOut: boolean; restore: boolean } {
+  return {
+    markIn: h.auth_source === 'auto' && h.auth_state === 'unknown',
+    markOut: h.manual_auth_state !== 'logged_out',
+    restore: !!h.manual_auth_state,
   }
-  if (d.revoked) {
-    return { ready: false, kind: 'revoked', reason: '设备已移除' }
+}
+
+// 不能开启时给出的下一步
+export type NextStep = 'rex' | 'enable' | 'probe' | 'probe_mark' | 'none'
+
+export function nextStep(h: HarnessStatus): NextStep {
+  if (h.ready) return 'none'
+  switch (h.block) {
+    case 'rex_not_ready':
+      return 'rex'
+    case 'disabled':
+      return 'enable'
+    case 'auth_unknown':
+      return 'probe_mark'
+    case 'not_probed':
+    case 'not_installed':
+    case 'version':
+    case 'logged_out':
+      return 'probe'
+    default:
+      return 'none'
   }
-  if (!d.online) {
-    return { ready: false, kind: 'offline', reason: '设备当前离线' }
-  }
-  if (!d.supports_auto_session) {
-    return { ready: false, kind: 'old', reason: '设备版本较旧，更新后可用' }
-  }
-  if (!effectiveToolAutoEnabled(k, d.tool_config)) {
-    return { ready: false, kind: 'off', reason: '未开启自动开启' }
-  }
-  const info = deviceToolInfo(d, k)
-  if (info) {
-    if (!info.installed) {
-      return { ready: false, kind: 'not_installed', reason: `未安装 ${toolLabel(k)}` }
-    }
-    if (!info.min_version_ok) {
-      return { ready: false, kind: 'low_version', reason: `${toolLabel(k)} 版本过低` }
-    }
-    const auth = effectiveToolAuthState(k, info, d.tool_config)
-    if (auth.state === 'logged_out') {
-      return { ready: false, kind: 'logged_out', reason: '未登录' }
-    }
-    if (auth.state !== 'logged_in') {
-      return { ready: false, kind: 'unknown_auth', reason: '登录状态未知' }
-    }
-  } else {
-    const auth = effectiveToolAuthState(k, null, d.tool_config)
-    if (auth.state === 'logged_out') {
-      return { ready: false, kind: 'logged_out', reason: '未登录' }
-    }
-  }
-  return { ready: true, kind: 'ready', reason: '' }
+}
+
+// ---------- Rex ----------
+
+export type RexAction = 'install' | 'start_server'
+export type RexDisabled = '' | 'offline' | 'old' | 'not_installable' | 'busy'
+export type RexView = {
+  state: RexInfo['state'] | 'unknown'
+  ready: boolean
+  busy: boolean
+  action: RexAction | null
+  disabled: RexDisabled
+  install?: RexInstallState
+  result: 'done' | 'partial' | 'failed' | null
+  // 这台设备上有工具按 Rex 终端开启、且允许了自动开启
+  needed: boolean
+  windows: boolean
+}
+
+const BUSY_PHASES = new Set(['queued', 'downloading', 'verifying', 'installing', 'starting'])
+
+export function rexView(d: Device): RexView {
+  const rex = d.rex
+  const install = rex?.install
+  const busy = rex?.state === 'installing' || (!!install && BUSY_PHASES.has(install.phase))
+  const state: RexView['state'] = busy ? 'installing' : (rex?.state ?? 'unknown')
+  let action: RexAction | null = null
+  if (state === 'not_installed') action = 'install'
+  else if (state === 'server_stopped' || state === 'unreachable') action = 'start_server'
+  else if (state === 'installing' && install?.action === 'start_server') action = 'start_server'
+  else if (state === 'installing') action = 'install'
+  let disabled: RexDisabled = ''
+  if (busy) disabled = 'busy'
+  else if (!d.online) disabled = 'offline'
+  else if (!d.supports_rex_install) disabled = 'old'
+  else if (action === 'install' && rex && !rex.installable) disabled = 'not_installable'
+  const phase = install?.phase
+  const result = phase === 'done' || phase === 'partial' || phase === 'failed' ? phase : null
+  const plat = (rex?.platform || d.platform || '').toLowerCase()
+  const needed = (d.harness ?? []).some((h) => h.needs_rex && h.auto_enabled)
+  return { state, ready: state === 'ready', busy, action, disabled, install, result, needed, windows: plat.startsWith('windows') }
+}
+
+// ---------- 设备对象替换：PATCH / 安装返回新的设备后，两个设置入口读到的是同一份 ----------
+
+export function replaceDevice<T extends { id: string }>(list: readonly T[] | null | undefined, next: T): T[] | null | undefined {
+  if (!list) return list
+  let hit = false
+  const out = list.map((d) => {
+    if (d.id !== next.id) return d
+    hit = true
+    return next
+  })
+  return hit ? out : list.slice()
+}
+
+// ---------- 新建会话：设备与工具 ----------
+
+// 设备上默认选哪个工具：先挑能开启的，再挑装了的；都没有时不预选（不固定选中未安装的 Antigravity）。
+export function defaultToolFor(d: Device | undefined): AutoTool | '' {
+  if (!d) return ''
+  for (const tool of AUTO_TOOLS) if (deviceHarness(d, tool).ready) return tool
+  for (const tool of AUTO_TOOLS) if (deviceHarness(d, tool).installed) return tool
+  return ''
+}
+
+export type DrawerPick = { tool: AutoTool | ''; toolExplicit: boolean; cwd: string; model: string }
+
+// 切换设备：工具若是你明确选的就保留（不可用时界面写明原因），否则按新设备重新挑；
+// 目录和模型不带到另一台设备（绝对路径因设备而异）。
+export function onDeviceSwitch(prev: DrawerPick, next: Device | undefined): DrawerPick {
+  const tool = prev.toolExplicit && prev.tool ? prev.tool : defaultToolFor(next)
+  return { tool, toolExplicit: prev.toolExplicit && !!prev.tool, cwd: '', model: '' }
+}
+
+// 新建会话里设备按可用排在前面，同等时保持原顺序
+export function sortDevicesForTool(devices: readonly Device[], tool: AutoTool | ''): Device[] {
+  if (!tool) return devices.slice()
+  return devices
+    .map((d, i) => ({ d, i, r: deviceHarness(d, tool).ready ? 0 : 1 }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.d)
+}
+
+// 开启后的反馈
+export type StartFeedback =
+  | { kind: 'pending'; code: string }
+  | { kind: 'online'; device: string; sessionKey?: string }
+  | { kind: 'terminal'; device: string; terminal: string }
+  | { kind: 'needs_user'; device: string; terminal: string; message: string }
+  | { kind: 'failed'; device: string; message: string }
+  | { kind: 'accepted'; device: string; sessionKey?: string }
+
+export function startFeedback(res: StartSessionResp, fallbackDevice = ''): StartFeedback {
+  const device = res.device_name || fallbackDevice
+  if (res.status === 'pending_approval') return { kind: 'pending', code: res.decision_code || '' }
+  const stage = res.stage || (res.online ? 'online' : '')
+  if (stage === 'online' || res.online) return { kind: 'online', device, sessionKey: res.session_key }
+  if (stage === 'terminal_created') return { kind: 'terminal', device, terminal: res.terminal || '' }
+  if (stage === 'needs_user') return { kind: 'needs_user', device, terminal: res.terminal || '', message: res.message || '' }
+  if (stage === 'failed') return { kind: 'failed', device, message: res.message || '' }
+  return { kind: 'accepted', device, sessionKey: res.session_key }
 }
 
 // 按 D-11072 #2 解析默认目标设备：只选本项目主调度所在设备，不隐式漂移到其他设备。
@@ -162,7 +276,7 @@ export function pickQuickReviewerTarget(
   return null
 }
 
-// 生成手动开启步骤提示语（供 Claude Code、禁止自动开启的项目或开关关闭时使用）。
+// 生成手动开启步骤提示语（供禁止自动开启的项目、或设备上暂不能自动开启时使用）。
 export function manualJoinPhrase(role: string, projectName: string, task?: string): string {
   const proj = projectName || '本项目'
   const roleMap: Record<string, string> = {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { AlertTriangle, Check, ChevronDown, Copy, FolderOpen, Monitor, RefreshCw, Terminal } from 'lucide-react'
 import { toast } from 'sonner'
@@ -9,12 +9,18 @@ import { roleName } from '../i18n/roles'
 import {
   AUTO_TOOLS,
   checkDeviceToolReady,
+  deviceHarness,
   effectiveMaxConcurrent,
   manualStartCommand,
+  onDeviceSwitch,
   resolvePmDevice,
+  sortDevicesForTool,
+  startFeedback,
   toolLabel,
   type AutoTool,
 } from '../lib/autoSession'
+import type { Device } from '../api/client'
+import { blockText, deviceSettingsHref, launchText } from './deviceHarness'
 import { copyText, cx } from '../lib/util'
 import { Badge, Button, Checkbox, Field, Input, Segmented, Textarea } from '../ui/base'
 import { Panel } from '../ui/overlay'
@@ -42,7 +48,13 @@ const ROLE_OPTIONS = [
   { value: '', label: () => t.settings.newSession.roleNone },
 ] as const
 
-const MODE_OPTIONS = ['auto', 'accept_edits', 'plan', 'default'] as const
+type SessionMode = NonNullable<NewSessionPreset['mode']>
+function availableModes(tool: AutoTool | '', role: string): SessionMode[] {
+  if (role === 'reviewer' || role === 'advisor') return ['plan']
+  if (tool === 'codex') return ['', 'plan']
+  if (tool === 'claude') return ['', 'default', 'accept_edits', 'plan']
+  return ['auto', 'accept_edits', 'plan', 'default']
+}
 
 export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onClose: () => void; preset?: NewSessionPreset | null }) {
   const S = t.settings.newSession
@@ -62,7 +74,11 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
 
   const [projectId, setProjectId] = useState('')
   const [role, setRole] = useState('dev')
-  const [tool, setTool] = useState<AutoTool>('agy')
+  // '' 表示未选工具：没有可用工具时不预选（不固定选中未安装的 Antigravity）
+  // 你明确选过工具（explicit）后，切换设备时保留（不可用时写明原因）；否则按设备重新挑
+  const [pick, setPick] = useState<{ tool: AutoTool | ''; explicit: boolean }>({ tool: '', explicit: false })
+  const tool = pick.tool
+  const [order, setOrder] = useState<'device' | 'tool'>('device')
   // '' 表示自动选择（严格按 D-11072 #2 只选主调度所在设备）
   const [deviceId, setDeviceId] = useState('')
   const [cwd, setCwd] = useState('')
@@ -70,7 +86,9 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
   const [task, setTask] = useState('')
   const [moreOpen, setMoreOpen] = useState(false)
   const [model, setModel] = useState('')
-  const [mode, setMode] = useState<'' | 'auto' | 'accept_edits' | 'plan' | 'default'>('auto')
+  const [mode, setMode] = useState<SessionMode>('auto')
+  const modeOptions = availableModes(tool, role)
+  const effectiveMode = modeOptions.includes(mode) ? mode : modeOptions[0]
   const [worktree, setWorktree] = useState(true)
   const [handoffCode, setHandoffCode] = useState('')
   const [probeState, setProbeState] = useState<{
@@ -86,7 +104,8 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
     const initRole = preset?.role ?? 'dev'
     setProjectId(initProj)
     setRole(initRole)
-    setTool(preset?.tool ?? 'agy')
+    setPick({ tool: preset?.tool ?? '', explicit: !!preset?.tool })
+    setOrder(preset?.tool && !preset?.device ? 'tool' : 'device')
     setDeviceId(preset?.device ?? '')
     setCwd('')
     setEditingCwd(false)
@@ -118,7 +137,39 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
 
   const pmResolved = useMemo(() => resolvePmDevice(projectId || undefined, sessions, devices), [projectId, sessions, devices])
   const targetDevice = deviceId ? devices.find((d) => d.id === deviceId) : pmResolved.device
-  const targetReadiness = targetDevice ? checkDeviceToolReady(targetDevice, tool) : null
+  const targetReadiness = targetDevice && tool ? checkDeviceToolReady(targetDevice, tool) : null
+
+  // 切换设备：重新挑工具（明确选过的保留），模型和目录不带到另一台设备
+  const targetId = targetDevice?.id ?? ''
+  const previousTarget = useRef('')
+  useEffect(() => {
+    if (!open) {
+      previousTarget.current = ''
+      return
+    }
+    if (previousTarget.current && previousTarget.current !== targetId) {
+      setMode(availableModes(tool, role)[0])
+      setProbeState(null)
+    }
+    previousTarget.current = targetId
+    // 函数式更新：和打开面板时的初始化同一轮执行也读到最新的选择
+    setPick((p) => {
+      const next = onDeviceSwitch({ tool: p.tool, toolExplicit: p.explicit, cwd: '', model: '' }, targetDevice)
+      return { tool: next.tool, explicit: next.toolExplicit }
+    })
+    setModel('')
+    setCwd('')
+    setEditingCwd(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, targetId])
+
+  const pickTool = (v: AutoTool) => {
+    if (v !== tool) {
+      setModel('')
+      setMode(availableModes(v, role)[0])
+    }
+    setPick({ tool: v, explicit: true })
+  }
 
   const deviceKnownPaths = useMemo(() => {
     if (!targetDevice) return []
@@ -131,9 +182,15 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
 
   // 切换项目或设备时，若无已知目录且设备在线支持探测，自动探测一次候选目录（只读）。
   const probeKey = projectId && targetDevice ? `${projectId}:${targetDevice.id}` : ''
+  // 包括 A → B → A 和关掉重开。旧请求即使最后返回也不能回填目录。
+  const dirGeneration = useRef(0)
+  useEffect(() => {
+    dirGeneration.current++
+    return () => { dirGeneration.current++ }
+  }, [open, probeKey])
   useEffect(() => {
     if (!open || !probeKey || !projectId || !targetDevice) return
-    if (tool === 'claude' || project?.disable_auto_start) return
+    if (project?.disable_auto_start) return
     if (defaultKnownPath) {
       setCwd(defaultKnownPath.path)
       setEditingCwd(false)
@@ -142,10 +199,11 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
     setCwd('')
     if (!targetDevice.online || !targetDevice.supports_auto_session) return
     if (probeState?.key === probeKey) return
+    const generation = ++dirGeneration.current
     let cancelled = false
     void wrapProbe(async () => {
       const res = await probeProjectDir(projectId, targetDevice.id)
-      if (cancelled || !res) return
+      if (cancelled || !res || dirGeneration.current !== generation) return
       setProbeState({
         key: probeKey,
         matched: res.matched_path || undefined,
@@ -157,13 +215,15 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
     return () => {
       cancelled = true
     }
-  }, [open, probeKey, projectId, targetDevice, defaultKnownPath, tool, project?.disable_auto_start])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, probeKey, defaultKnownPath?.path, project?.disable_auto_start])
 
   const runProbe = () =>
     wrapProbe(async () => {
       if (!projectId || !targetDevice) return
+      const generation = ++dirGeneration.current
       const res = await probeProjectDir(projectId, targetDevice.id)
-      if (!res) return
+      if (!res || dirGeneration.current !== generation) return
       setProbeState({
         key: probeKey,
         matched: res.matched_path || undefined,
@@ -177,8 +237,9 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
     wrapSavePath(async () => {
       const p = dir.trim()
       if (!projectId || !targetDevice || !p) return
+      const generation = ++dirGeneration.current
       const ok = await saveProjectPath(projectId, { device_id: targetDevice.id, path: p, is_default: true })
-      if (ok) {
+      if (ok && generation === dirGeneration.current) {
         setCwd(p)
         setEditingCwd(false)
         setProbeState(null)
@@ -186,22 +247,26 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
       }
     })
 
-  const isManualOnly = tool === 'claude' || !!project?.disable_auto_start
+  const isManualOnly = !!project?.disable_auto_start
+  const targetHarness = targetDevice && tool ? deviceHarness(targetDevice, tool) : null
+  // 选定的组合不能自动开启时给出手动开启命令
+  const showManual = !!tool && (isManualOnly || (!!targetDevice && !targetReadiness?.ready))
   const effectiveCwd = cwd.trim() || defaultKnownPath?.path || ''
   const targetLimit = targetDevice ? effectiveMaxConcurrent(targetDevice.tool_config) : 3
   const overLimit = !!targetDevice && targetDevice.active_auto_sessions >= targetLimit
 
   const canSubmit =
     !isManualOnly &&
+    !!tool &&
     !!targetDevice &&
     !!targetReadiness?.ready &&
     (!!effectiveCwd || !!defaultKnownPath)
 
-  const manualCmd = manualStartCommand(tool, role, project?.name ?? '', task)
+  const manualCmd = tool ? manualStartCommand(tool, role, project?.name ?? '', task) : ''
 
   const submit = () =>
     wrap(async () => {
-      if (!canSubmit) return
+      if (!canSubmit || !tool) return
       const res = await startSession({
         project_id: projectId || undefined,
         role: role || undefined,
@@ -210,23 +275,156 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
         cwd: effectiveCwd || undefined,
         worktree,
         model: model.trim() || undefined,
-        mode: mode || undefined,
+        mode: effectiveMode || undefined,
         task: task.trim() || undefined,
         handoff_code: handoffCode.trim() || undefined,
         wait: false,
       })
       if (!res) return
-      if (res.status === 'pending_approval') {
-        toast(S.pendingToast(res.decision_code || ''))
-        onClose()
-        return
+      const fb = startFeedback(res, targetDevice?.name || '')
+      switch (fb.kind) {
+        case 'pending':
+          toast(S.pendingToast(fb.code))
+          break
+        case 'online':
+          toast.success(S.startedToast(fb.device))
+          break
+        case 'terminal':
+          toast.success(S.terminalToast(fb.device, fb.terminal), { duration: 8000 })
+          break
+        case 'needs_user':
+          toast.warning(S.needsUserToast(fb.device, fb.terminal, fb.message), { duration: 12000 })
+          break
+        case 'failed':
+          toast.error(S.failedToast(fb.device, fb.message), { duration: 12000 })
+          return
+        case 'accepted':
+          toast.success(S.acceptedToast(fb.device))
+          break
       }
-      toast.success(S.startedToast(res.device_name || targetDevice?.name || ''))
       onClose()
-      if (res.session_key) openSession(res.session_key)
+      if ((fb.kind === 'online' || fb.kind === 'accepted') && fb.sessionKey) openSession(fb.sessionKey)
     })
 
   const currentProbe = probeState?.key === probeKey ? probeState : null
+
+  // 工具：按目标设备标出能否自动开启，不能时仍可选（下方写明原因并给手动命令）
+  const toolField = (
+    <Field label={S.tool}>
+      <div className="space-y-1.5" data-new-session-tools="">
+        <Segmented<AutoTool>
+          value={tool as AutoTool}
+          onChange={pickTool}
+          options={AUTO_TOOLS.map((k) => {
+            const h = targetDevice ? deviceHarness(targetDevice, k) : null
+            return {
+              value: k,
+              tip: h && !h.ready ? blockText(targetDevice!, h) : undefined,
+              label: (
+                <span className="flex items-center gap-1.5" data-new-session-tool={k} data-ready={h ? String(h.ready) : undefined}>
+                  {h && <span className={cx('size-1.5 rounded-full', h.ready ? 'bg-run' : 'bg-fg-3/40')} />}
+                  {toolLabel(k)}
+                </span>
+              ),
+            }
+          })}
+        />
+        {!tool && <div className="text-xs text-fg-3">{S.pickTool}</div>}
+        {targetHarness && !isManualOnly && <div className="text-xs text-fg-3" data-new-session-launch={targetHarness.launch_mode}>{S.launchVia(launchText(targetHarness.launch_mode))}</div>}
+      </div>
+    </Field>
+  )
+
+  // 设备行的第二行：先选设备时列这台能自动开启的工具；先选工具时写这个工具能否开启
+  const deviceSub = (d: Device) => {
+    if (order === 'device' || !tool) {
+      const ready = AUTO_TOOLS.filter((k) => deviceHarness(d, k).ready).map(toolLabel)
+      if (ready.length) return { ok: true, text: S.deviceTools(ready.join('、')) }
+      if (!d.online) return { ok: false, text: t.device.offline }
+      return { ok: false, text: S.deviceNoTools }
+    }
+    const h = deviceHarness(d, tool)
+    return h.ready ? { ok: true, text: [d.platform, d.hostname].filter(Boolean).join(t.common.sep) } : { ok: false, text: blockText(d, h) }
+  }
+  const listDevices = order === 'tool' ? sortDevicesForTool(devices, tool) : devices
+
+  const deviceField = (
+    <Field
+      label={
+        <span className="flex items-center justify-between gap-2">
+          <span>{S.device}</span>
+          <Link to="/settings?tab=devices" onClick={onClose} className="text-xs font-normal text-accent hover:underline">
+            {S.goDeviceSettings}
+          </Link>
+        </span>
+      }
+    >
+      <div className="space-y-1.5" data-new-session-devices="">
+        {/* 自动选择（只选主调度所在设备，D-11072 #2） */}
+        {(() => {
+          const selected = deviceId === ''
+          const pmDev = pmResolved.device
+          const sub = pmDev ? deviceSub(pmDev) : null
+          return (
+            <button
+              type="button"
+              onClick={() => setDeviceId('')}
+              className={cx(
+                'flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition',
+                selected ? 'border-accent bg-accent-soft/50' : 'border-line bg-surface hover:border-line-strong',
+                !sub?.ok && 'opacity-75',
+              )}
+              data-new-session-device="auto"
+            >
+              <Monitor className="size-4 shrink-0 text-fg-3" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium text-fg">{pmDev ? S.autoDeviceHit(pmDev.name) : S.autoDevice}</span>
+                <span className={cx('block truncate text-xs', sub?.ok ? 'text-fg-3' : 'text-wait')}>{sub ? sub.text : pmResolved.reason}</span>
+              </span>
+              {sub?.ok && pmDev && (
+                <Badge tone="neutral">
+                  {pmDev.active_auto_sessions} / {effectiveMaxConcurrent(pmDev.tool_config)}
+                </Badge>
+              )}
+            </button>
+          )
+        })()}
+
+        {/* 具体设备：都能选，不能自动开启的灰显并写明原因 */}
+        {listDevices.map((d) => {
+          const sub = deviceSub(d)
+          const selected = deviceId === d.id
+          const limit = effectiveMaxConcurrent(d.tool_config)
+          return (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => setDeviceId(d.id)}
+              aria-pressed={selected}
+              className={cx(
+                'flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition hover:border-line-strong',
+                selected ? 'border-accent bg-accent-soft/50' : 'border-line bg-surface',
+                !sub.ok && !selected && 'bg-sunken/40 opacity-70',
+              )}
+              data-new-session-device={d.id}
+              data-ready={String(sub.ok)}
+            >
+              <span className={cx('size-2 shrink-0 rounded-full', d.online ? 'bg-run' : 'bg-fg-3/50')} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium text-fg">{d.name}</span>
+                <span className={cx('block truncate text-xs', sub.ok ? 'text-fg-3' : 'text-wait')}>{sub.text}</span>
+              </span>
+              {sub.ok && (
+                <Badge tone={d.active_auto_sessions >= limit ? 'wait' : 'neutral'}>
+                  {d.active_auto_sessions} / {limit}
+                </Badge>
+              )}
+            </button>
+          )
+        })}
+      </div>
+    </Field>
+  )
 
   return (
     <Panel open={open} onClose={onClose} title={S.title} wide>
@@ -269,14 +467,21 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
             </Field>
           </div>
 
-          {/* 工具 */}
-          <Field label={S.tool}>
-            <Segmented<AutoTool>
-              value={tool}
-              onChange={(v) => setTool(v)}
-              options={AUTO_TOOLS.map((k) => ({ value: k, label: toolLabel(k) }))}
-            />
-          </Field>
+          {/* 选择顺序：先选设备再选工具，或先选工具再看设备 */}
+          {!isManualOnly && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3" data-new-session-order={order}>
+              <span>{S.order}</span>
+              <Segmented<'device' | 'tool'>
+                size="sm"
+                value={order}
+                onChange={setOrder}
+                options={[
+                  { value: 'device', label: S.orderDevice },
+                  { value: 'tool', label: S.orderTool },
+                ]}
+              />
+            </div>
+          )}
 
           {project?.disable_auto_start && (
             <div className="flex items-start gap-2 rounded-xl border border-wait/30 bg-wait-soft/60 px-3 py-2.5 text-xs leading-relaxed text-fg-2" data-new-session-proj-disabled="">
@@ -285,99 +490,33 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
             </div>
           )}
 
-          {tool === 'codex' && !project?.disable_auto_start && (
-            <div className="rounded-xl border border-line bg-sunken/50 px-3 py-2 text-xs leading-relaxed text-fg-2">
-              {S.codexNotice}
+          {order === 'tool' || isManualOnly ? (
+            <>
+              {toolField}
+              {!isManualOnly && deviceField}
+            </>
+          ) : (
+            <>
+              {deviceField}
+              {toolField}
+            </>
+          )}
+
+          {/* 选定组合不能自动开启：写明原因 */}
+          {!isManualOnly && tool && targetDevice && targetHarness && !targetHarness.ready && (
+            <div className="flex items-start gap-2 rounded-xl border border-wait/30 bg-wait-soft/60 px-3 py-2.5 text-xs leading-relaxed text-fg-2" data-new-session-unavailable={targetHarness.block}>
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-wait" />
+              <span className="min-w-0 flex-1">
+                {S.toolUnavailable(toolLabel(tool), targetDevice.name, blockText(targetDevice, targetHarness))}
+                <Link to={deviceSettingsHref(targetDevice.id)} onClick={onClose} className="ml-1.5 text-accent hover:underline">
+                  {S.goDeviceSettings}
+                </Link>
+              </span>
             </div>
           )}
 
-          {/* 设备选择（仅自动开启模式需要） */}
-          {!isManualOnly && (
-            <Field
-              label={
-                <span className="flex items-center justify-between gap-2">
-                  <span>{S.device}</span>
-                  <Link to="/settings?tab=devices" onClick={onClose} className="text-xs font-normal text-accent hover:underline">
-                    {S.goDeviceSettings}
-                  </Link>
-                </span>
-              }
-            >
-              <div className="space-y-1.5" data-new-session-devices="">
-                {/* 自动选择（只选主调度所在设备，D-11072 #2） */}
-                {(() => {
-                  const selected = deviceId === ''
-                  const pmDev = pmResolved.device
-                  const pmReady = pmDev ? checkDeviceToolReady(pmDev, tool) : null
-                  const ok = !!pmReady?.ready
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => setDeviceId('')}
-                      className={cx(
-                        'flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition',
-                        selected ? 'border-accent bg-accent-soft/50' : 'border-line bg-surface hover:border-line-strong',
-                        !ok && 'opacity-75',
-                      )}
-                      data-new-session-device="auto"
-                    >
-                      <Monitor className="size-4 shrink-0 text-fg-3" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium text-fg">
-                          {pmDev ? S.autoDeviceHit(pmDev.name) : S.autoDevice}
-                        </span>
-                        {!ok && (
-                          <span className="block text-xs text-wait">
-                            {pmResolved.reason || pmReady?.reason}
-                          </span>
-                        )}
-                      </span>
-                      {ok && pmDev && (
-                        <Badge tone="run">
-                          {pmDev.active_auto_sessions} / {effectiveMaxConcurrent(pmDev.tool_config)}
-                        </Badge>
-                      )}
-                    </button>
-                  )
-                })()}
-
-                {/* 具体设备列表：可用可选，不可用灰显写明原因 */}
-                {devices.map((d) => {
-                  const st = checkDeviceToolReady(d, tool)
-                  const selected = deviceId === d.id
-                  const limit = effectiveMaxConcurrent(d.tool_config)
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      disabled={!st.ready}
-                      onClick={() => setDeviceId(d.id)}
-                      className={cx(
-                        'flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-sm transition',
-                        selected ? 'border-accent bg-accent-soft/50' : 'border-line bg-surface',
-                        st.ready ? 'hover:border-line-strong' : 'cursor-not-allowed bg-sunken/40 opacity-60',
-                      )}
-                      data-new-session-device={d.id}
-                    >
-                      <span className={cx('size-2 shrink-0 rounded-full', d.online ? 'bg-run' : 'bg-fg-3/50')} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium text-fg">{d.name}</span>
-                        <span className="block truncate text-xs text-fg-3">
-                          {st.ready ? [d.platform, d.hostname].filter(Boolean).join(t.common.sep) : st.reason}
-                        </span>
-                      </span>
-                      {st.ready ? (
-                        <Badge tone={d.active_auto_sessions >= limit ? 'wait' : 'neutral'}>
-                          {d.active_auto_sessions} / {limit}
-                        </Badge>
-                      ) : (
-                        <Badge tone="neutral">{st.reason}</Badge>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-            </Field>
+          {!isManualOnly && targetHarness?.ready && targetHarness.launch_mode === 'exec' && tool === 'codex' && (
+            <div className="rounded-xl border border-line bg-sunken/50 px-3 py-2 text-xs leading-relaxed text-fg-2">{S.codexNotice}</div>
           )}
 
           {/* 超限提醒 */}
@@ -482,7 +621,7 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
                   <div className="flex items-center gap-2">
                     <Input
                       value={cwd}
-                      onChange={(e) => setCwd(e.target.value)}
+                      onChange={(e) => { dirGeneration.current++; setCwd(e.target.value) }}
                       placeholder={S.cwdPlaceholder}
                       className="flex-1 font-mono text-xs"
                       data-new-session-cwd-input=""
@@ -509,8 +648,8 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
             />
           </Field>
 
-          {/* 手动开启命令卡片（Claude Code 或项目禁止自动开启） */}
-          {isManualOnly && (
+          {/* 手动开启命令卡片（项目禁止自动开启，或选定的组合暂不能自动开启） */}
+          {showManual && (
             <div className="space-y-2 rounded-xl border border-line bg-sunken/45 p-3.5" data-new-session-manual="">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-fg-2">
                 <Terminal className="size-3.5" />
@@ -546,13 +685,15 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
                     </Field>
                     <Field label={S.mode}>
                       <select
-                        value={mode}
+                        value={effectiveMode}
+                        disabled={modeOptions.length === 1}
+                        data-session-mode=""
                         onChange={(e) => setMode(e.target.value as '' | 'auto' | 'accept_edits' | 'plan' | 'default')}
                         className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-sm text-fg outline-none focus:border-accent"
                       >
-                        {MODE_OPTIONS.map((m) => (
+                        {modeOptions.map((m) => (
                           <option key={m} value={m}>
-                            {S.modes[m]}
+                            {m === '' ? S.toolDefault : S.modes[m]}
                           </option>
                         ))}
                       </select>

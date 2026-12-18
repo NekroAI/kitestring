@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"testing"
 	"time"
 
 	"github.com/NekroAI/kitestring/internal/protocol"
@@ -43,6 +44,7 @@ func (d *Daemon) probeAndReportTools(ctx context.Context, bypassThrottle bool) {
 		snap := append([]protocol.DeviceToolInfo(nil), d.lastToolsSnap...)
 		d.mu.Unlock()
 		d.sendDirect(protocol.Envelope{Type: protocol.MsgDeviceTools, DeviceTools: snap})
+		d.reportRex(ctx)
 		return
 	}
 	fn := d.probeToolsFn
@@ -52,6 +54,9 @@ func (d *Daemon) probeAndReportTools(ctx context.Context, bypassThrottle bool) {
 	var quota *protocol.AgyQuota
 	if fn != nil {
 		tools, quota = fn(ctx)
+	} else if testing.Testing() {
+		// 集成测试使用隔离的设备，禁止探测宿主机账号或订阅。
+		return
 	} else {
 		tools, quota = relay.ProbeAllTools(ctx, &relay.ToolProbeRunner{
 			Logf: func(format string, args ...any) { d.log.Warn(fmt.Sprintf(format, args...)) },
@@ -72,6 +77,8 @@ func (d *Daemon) probeAndReportTools(ctx context.Context, bypassThrottle bool) {
 	if quota != nil {
 		d.sendDirect(protocol.Envelope{Type: protocol.MsgAgyQuota, AgyQuota: quota})
 	}
+	// Rex 是整台设备共享的终端能力，与工具一起检测上报
+	d.reportRex(ctx)
 }
 
 // keepKnownToolVersions：工具仍装着、只是这次读不到版本（--version 偶发卡住或超时）时，沿用上次检测到的版本和登录态（R-731），

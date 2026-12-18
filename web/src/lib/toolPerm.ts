@@ -16,6 +16,7 @@ export type DecisionLike = {
 export type SessionLike = {
   key?: string
   auto_started?: boolean
+  launch_mode?: string
   state?: string
   done_at?: string | null
   retired_at?: string | null
@@ -39,6 +40,7 @@ export function shouldSuppressSessionPermit(displayState: string, decisions: rea
 // canCancelSessionTurn：只有纸鸢开启（auto_started）且当前正在执行本轮或等待授权/回答的活跃会话，才提供「停止本轮」。
 export function canCancelSessionTurn(s?: SessionLike | null): boolean {
   if (!s?.auto_started) return false
+  if (s.launch_mode === 'rex' || s.launch_mode === 'terminal') return false
   if (s.retired_at) return false
   return s.state === 'running' || s.state === 'waiting_approval' || s.state === 'waiting_answer' || s.state === 'background'
 }

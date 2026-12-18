@@ -84,10 +84,9 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 	}
 	tool := strings.ToLower(strings.TrimSpace(in.Tool))
 	if tool == "" {
-		// 未指定工具时，优先选目标设备上支持且就绪的自动开启工具（agy → codex），
-		// 避免 Claude Code 主调度推荐时误默认到「仅观察」工具；若目标设备无可用自动工具再回退调用方工具（D-11183）。
+		// 未指定工具时保留原有优先级，并允许选择只登录 Claude 的设备。
 		if !p.DisableAutoStart && targetDev.ID != "" {
-			for _, cand := range []string{protocol.ToolAgy, protocol.ToolCodex} {
+			for _, cand := range harnessTools {
 				if ok, _ := h.checkDeviceToolReady(targetDev, cand, false, ""); ok {
 					tool = cand
 					break
@@ -106,6 +105,16 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 	if canAuto {
 		canAuto, _ = h.checkDeviceToolReady(targetDev, tool, false, "")
 	}
+	if !canAuto && !p.DisableAutoStart && strings.TrimSpace(in.Tool) != "" && strings.TrimSpace(in.Device) == "" {
+		// 明确要求了工具、没指定设备，默认设备又开不了：列出能开的设备，请明确指定，不私下换机
+		if alt := h.readyDevicesFor(ctx, tool, targetDev.ID); len(alt) > 0 {
+			where := "主调度所在设备"
+			if targetDev.Name != "" {
+				where = "设备「" + targetDev.Name + "」"
+			}
+			return d, false, huma.Error400BadRequest(fmt.Sprintf("%s现在不能开启 %s。能开启的设备：%s。请用 device 明确指定目标设备后再推荐", where, toolDisplayName(tool), strings.Join(alt, "、")))
+		}
+	}
 	meta := &store.StartSessionMeta{
 		Role:       role,
 		Tool:       tool,
@@ -117,6 +126,9 @@ func (h *Hub) recommendDevs(ctx context.Context, me store.Session, in devRecomme
 		Reason:     strings.TrimSpace(in.Reason),
 		Duration:   strings.TrimSpace(in.Duration),
 		Count:      max(in.Count, 1),
+	}
+	if canAuto {
+		meta.Launch = protocol.EffectiveLaunchMode(tool, targetDev.ToolConfig)
 	}
 	if meta.DeviceName == "" && strings.TrimSpace(in.Device) != "" {
 		meta.DeviceName = strings.TrimSpace(in.Device)
@@ -224,7 +236,7 @@ func (h *Hub) onRequestAnswered(ctx context.Context, d store.Decision) {
 }
 
 // tryAutoStartRecommended 尝试在推荐开会话获批后直接由目标设备后台服务开启（R-627）。
-// 若目标工具不支持自动开启（如 Claude Code）或项目/设备关闭自动开启，返回 false 由调用方回退手动接入语。
+// 若目标设备上该工具现在开不了（未授权、未登录、Rex 未就绪等）或项目关闭自动开启，返回 false 由调用方回退手动接入语。
 func (h *Hub) tryAutoStartRecommended(ctx context.Context, d store.Decision) bool {
 	p, err := h.store.GetProject(ctx, d.ProjectID)
 	if err != nil || p.DisableAutoStart {
@@ -232,6 +244,10 @@ func (h *Hub) tryAutoStartRecommended(ctx context.Context, d store.Decision) boo
 	}
 	meta := store.StartSessionMeta{Role: roles.Dev, Tool: protocol.ToolAgy, Count: max(d.RequestCount, 1), Worktree: true}
 	if d.StartMeta != nil {
+		// 批准时不可把手动接入或旧版未注明启动方式的推荐自动升级为 Rex 派工。
+		if d.StartMeta.Launch == "" && (d.StartMeta.Tool == protocol.ToolClaude || d.StartMeta.Tool == protocol.ToolCodex) {
+			return false
+		}
 		meta = *d.StartMeta
 		if meta.Role == "" {
 			meta.Role = roles.Dev
@@ -286,6 +302,7 @@ func (h *Hub) tryAutoStartRecommended(ctx context.Context, d store.Decision) boo
 				Task:              meta.Work,
 				ByUser:            true,
 				BypassConcurrency: true,
+				ExpectLaunch:      meta.Launch,
 			})
 			if serr != nil {
 				errs = append(errs, serr.Error())
@@ -323,6 +340,7 @@ func (h *Hub) launchApprovedSession(d store.Decision, meta store.StartSessionMet
 		ByUser:            true,
 		CallerSessionKey:  d.SessionKey,
 		BypassConcurrency: true,
+		ExpectLaunch:      meta.Launch,
 	})
 	if err != nil {
 		h.log.Warn("超限审批通过后开启会话失败", "decision", d.Code, "err", err)

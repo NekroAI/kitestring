@@ -249,6 +249,10 @@ const (
 	MsgLostAlive       = "lost_alive"        // daemon → hub：Hub 标为失联的会话里，本机核对仍在的会话键（Sessions 里 Lost 的那些，R-674）
 	MsgManagedCheck    = "managed_check"     // daemon → hub：重启后接回的纸鸢托管会话键，请 Hub 回其中已记为结束的（R-677）
 	MsgManagedEnded    = "managed_ended"     // hub → daemon：MsgManagedCheck 里 Hub 明确记为已结束的会话键，daemon 收掉进程并标记结束（R-677）
+	MsgDeviceRex       = "device_rex"        // daemon → hub：本机 Rex 终端准备情况快照（覆盖式）
+	MsgLaunchAck       = "launch_ack"        // Hub 已持久化 Rex 会话关联，Ack 为启动 ID
+	MsgLaunchBound     = "launch_bound"      // daemon → hub：Rex 里开出的终端已关联到真实会话（或确认失败）
+	MsgRexInstall      = "rex_install"       // hub → daemon：所有者确认后执行固定的 Rex 官方安装 / 启动服务流程
 )
 
 // EndLostGone 是设备重新连接后核对、失联会话的进程已不在时 daemon 补发的 SessionEnd.reason（R-674）。
@@ -348,6 +352,9 @@ type Envelope struct {
 	PermReply       *PermReply          `json:"perm_reply,omitempty"`        // 授权请求答复（R-639）
 	PromptSession   *PromptSessionReq   `json:"prompt_session,omitempty"`    // 后续消息/引导（R-639）
 	CancelTurn      *CancelTurnReq      `json:"cancel_turn,omitempty"`       // 停止本轮（R-639）
+	DeviceRex       *RexInfo            `json:"device_rex,omitempty"`        // 本机 Rex 准备情况
+	LaunchBound     *LaunchBound        `json:"launch_bound,omitempty"`      // Rex 终端与真实会话的关联结果
+	RexInstall      *RexInstallReq      `json:"rex_install,omitempty"`       // Rex 安装请求
 	// token 用量（R-206）：Batch 是批次号，Hub 存好后用 MsgUsageAck 回这个号
 	Batch    string           `json:"batch,omitempty"`
 	Usage    []UsageMinute    `json:"usage,omitempty"`

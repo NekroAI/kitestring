@@ -2,14 +2,43 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Device, Session } from '../api/client.ts'
 import {
+  authActions,
   checkDeviceToolReady,
+  defaultToolFor,
+  deviceHarness,
   effectiveMaxConcurrent,
-  effectiveToolAuthState,
-  effectiveToolAutoEnabled,
   manualStartCommand,
+  nextStep,
+  onDeviceSwitch,
   pickQuickReviewerTarget,
+  replaceDevice,
   resolvePmDevice,
+  rexView,
+  sortDevicesForTool,
+  startFeedback,
+  toolShownByDefault,
+  type HarnessStatus,
 } from './autoSession.ts'
+
+function mkH(tool: 'agy' | 'codex' | 'claude', patch: Partial<HarnessStatus> = {}): HarnessStatus {
+  return {
+    tool,
+    installed: true,
+    version: '1.0.0',
+    version_ok: true,
+    probed: true,
+    auth_state: 'logged_in',
+    auth_source: 'auto',
+    auto_enabled: true,
+    auto_is_default: tool === 'agy',
+    launch_mode: tool === 'agy' ? 'acp' : tool === 'codex' ? 'exec' : 'rex',
+    launch_modes: tool === 'codex' ? ['rex', 'exec'] : tool === 'agy' ? ['acp'] : ['rex'],
+    launch_mode_set: false,
+    needs_rex: tool === 'claude',
+    ready: true,
+    ...patch,
+  }
+}
 
 function mkDevice(patch: Partial<Device> = {}): Device {
   return {
@@ -24,6 +53,9 @@ function mkDevice(patch: Partial<Device> = {}): Device {
     active_auto_sessions: 0,
     supports_route: true,
     supports_auto_session: true,
+    supports_rex_install: true,
+    supports_rex_launch: true,
+    harness: [mkH('agy'), mkH('codex'), mkH('claude')],
     tools: [
       {
         tool: 'agy',
@@ -57,54 +89,140 @@ function mkDevice(patch: Partial<Device> = {}): Device {
   }
 }
 
-test('默认开关与上限：agy 默认开、codex 默认关、claude 始终关、并发默认 3', () => {
-  assert.equal(effectiveToolAutoEnabled('agy', undefined), true)
-  assert.equal(effectiveToolAutoEnabled('codex', undefined), false)
-  assert.equal(effectiveToolAutoEnabled('claude', { tools: { claude: { auto_enabled: true } } }), false)
-  assert.equal(effectiveToolAutoEnabled('codex', { tools: { codex: { auto_enabled: true } } }), true)
+test('并发上限默认 3、范围 1～32', () => {
   assert.equal(effectiveMaxConcurrent(undefined), 3)
   assert.equal(effectiveMaxConcurrent({ max_concurrent: 0 }), 3)
   assert.equal(effectiveMaxConcurrent({ max_concurrent: -1 }), 3)
   assert.equal(effectiveMaxConcurrent({ max_concurrent: 1 }), 1)
-  assert.equal(effectiveMaxConcurrent({ max_concurrent: 16 }), 16)
   assert.equal(effectiveMaxConcurrent({ max_concurrent: 32 }), 32)
   assert.equal(effectiveMaxConcurrent({ max_concurrent: 40 }), 32)
 })
 
-test('登录状态结合手动覆盖计算', () => {
-  const d = mkDevice({
-    tools: [
-      {
-        tool: 'agy',
-        installed: true,
-        version: '1.5.25',
-        min_version_ok: true,
-        auth_state: 'unknown',
-        auth_source: 'auto',
-        checked_at: '2026-12-06T00:00:00Z',
-      },
-    ],
-  })
-  assert.deepEqual(effectiveToolAuthState('agy', d.tools?.[0], undefined), { state: 'unknown', source: 'auto' })
-  assert.equal(checkDeviceToolReady(d, 'agy').kind, 'unknown_auth')
-
-  const overridden = mkDevice({
-    ...d,
-    tool_config: { tools: { agy: { manual_auth_state: 'logged_in' } } },
-  })
-  assert.deepEqual(effectiveToolAuthState('agy', overridden.tools?.[0], overridden.tool_config), {
-    state: 'logged_in',
-    source: 'manual',
-  })
-  assert.equal(checkDeviceToolReady(overridden, 'agy').ready, true)
+test('能否开启只读 Hub 给的 harness：Claude 不再写死为仅观察', () => {
+  const d = mkDevice()
+  assert.equal(checkDeviceToolReady(d, 'claude').ready, true)
+  assert.equal(checkDeviceToolReady(d, 'agy').ready, true)
+  const blocked = mkDevice({ harness: [mkH('claude', { ready: false, block: 'rex_not_ready', reason: 'Hub 原文' })] })
+  const r = checkDeviceToolReady(blocked, 'claude')
+  assert.equal(r.ready, false)
+  assert.equal(r.block, 'rex_not_ready')
+  assert.equal(r.reason, 'Hub 原文')
+  // 不看 tools 快照自己推断：快照里装着、harness 说不可用，以 harness 为准
+  assert.equal(checkDeviceToolReady(mkDevice({ harness: [mkH('agy', { ready: false, block: 'disabled' })] }), 'agy').block, 'disabled')
 })
 
-test('checkDeviceToolReady 各类不可用原因准确区分', () => {
-  assert.equal(checkDeviceToolReady(mkDevice(), 'agy').ready, true)
-  assert.equal(checkDeviceToolReady(mkDevice(), 'codex').kind, 'off')
-  assert.equal(checkDeviceToolReady(mkDevice(), 'claude').kind, 'observe')
-  assert.equal(checkDeviceToolReady(mkDevice({ online: false }), 'agy').kind, 'offline')
-  assert.equal(checkDeviceToolReady(mkDevice({ supports_auto_session: false }), 'agy').kind, 'old')
+test('Hub 没给某工具的状态时兜底为不可用', () => {
+  assert.equal(deviceHarness(mkDevice({ harness: [] }), 'codex').ready, false)
+  assert.equal(deviceHarness(mkDevice({ harness: [] }), 'codex').block, 'not_probed')
+  assert.equal(deviceHarness(mkDevice({ harness: [], online: false }), 'codex').block, 'offline')
+})
+
+test('登录标记：已登录只在未知时可标；未登录随时可标；有标记可恢复', () => {
+  assert.deepEqual(authActions(mkH('agy', { auth_state: 'unknown' })), { markIn: true, markOut: true, restore: false })
+  assert.deepEqual(authActions(mkH('agy', { auth_state: 'logged_out' })), { markIn: false, markOut: true, restore: false })
+  assert.deepEqual(authActions(mkH('agy', { auth_state: 'logged_in', auth_source: 'manual', manual_auth_state: 'logged_in' })), {
+    markIn: false,
+    markOut: true,
+    restore: true,
+  })
+  assert.deepEqual(authActions(mkH('agy', { auth_state: 'logged_out', auth_source: 'manual', manual_auth_state: 'logged_out' })), {
+    markIn: false,
+    markOut: false,
+    restore: true,
+  })
+  // 保存过「已登录」、检测到已退出：不能再标已登录
+  assert.equal(authActions(mkH('codex', { auth_state: 'logged_out', manual_auth_state: 'logged_in', manual_ignored: true })).markIn, false)
+})
+
+test('下一步：Rex 未就绪跳到 Rex、未允许给开关、状态未知可检测或标记、离线不给', () => {
+  assert.equal(nextStep(mkH('claude', { ready: false, block: 'rex_not_ready' })), 'rex')
+  assert.equal(nextStep(mkH('codex', { ready: false, block: 'disabled' })), 'enable')
+  assert.equal(nextStep(mkH('codex', { ready: false, block: 'auth_unknown' })), 'probe_mark')
+  assert.equal(nextStep(mkH('codex', { ready: false, block: 'not_installed' })), 'probe')
+  assert.equal(nextStep(mkH('codex', { ready: false, block: 'offline' })), 'none')
+  assert.equal(nextStep(mkH('codex')), 'none')
+})
+
+test('Harness 页默认只列装了或设置过的设备', () => {
+  assert.equal(toolShownByDefault(mkH('claude', { installed: false, auto_is_default: true })), false)
+  assert.equal(toolShownByDefault(mkH('claude', { installed: true })), true)
+  assert.equal(toolShownByDefault(mkH('codex', { installed: false, auto_is_default: false })), true)
+  assert.equal(toolShownByDefault(mkH('codex', { installed: false, auto_is_default: true, manual_auth_state: 'logged_out' })), true)
+  assert.equal(toolShownByDefault(mkH('codex', { installed: false, auto_is_default: true, launch_mode_set: true })), true)
+})
+
+test('Rex：未安装给安装、服务未运行给启动、离线和旧版本不可点、安装中锁住', () => {
+  const rex = (patch: Record<string, unknown>) => ({ state: 'not_installed', checked_at: '2026-12-06T00:00:00Z', in_path: false, installable: true, ...patch }) as never
+  const base = { supports_rex_install: true, supports_rex_launch: true }
+  let v = rexView(mkDevice({ ...base, rex: rex({}) }))
+  assert.equal(v.action, 'install')
+  assert.equal(v.disabled, '')
+  v = rexView(mkDevice({ ...base, rex: rex({ state: 'server_stopped' }) }))
+  assert.equal(v.action, 'start_server')
+  v = rexView(mkDevice({ ...base, online: false, rex: rex({}) }))
+  assert.equal(v.disabled, 'offline')
+  v = rexView(mkDevice({ ...base, supports_rex_install: false, rex: rex({}) }))
+  assert.equal(v.disabled, 'old')
+  v = rexView(mkDevice({ ...base, rex: rex({ installable: false }) }))
+  assert.equal(v.disabled, 'not_installable')
+  v = rexView(mkDevice({ ...base, rex: rex({ install: { req_id: 'q1', action: 'install', phase: 'downloading', updated_at: '2026-12-06T00:00:00Z' } }) }))
+  assert.equal(v.busy, true)
+  assert.equal(v.state, 'installing')
+  assert.equal(v.disabled, 'busy')
+  v = rexView(mkDevice({ ...base, rex: rex({ install: { req_id: 'q1', action: 'install', phase: 'failed', updated_at: '2026-12-06T00:00:00Z', commands: ['x'] } }) }))
+  assert.equal(v.result, 'failed')
+  assert.equal(v.action, 'install')
+  assert.equal(v.busy, false)
+  v = rexView(mkDevice({ ...base, rex: rex({ state: 'ready', version: '1.2.0' }) }))
+  assert.equal(v.ready, true)
+  assert.equal(v.action, null)
+  assert.equal(rexView(mkDevice({ platform: 'windows/amd64' })).windows, true)
+})
+
+test('PATCH 返回的设备替换缓存里的同一台，其他设备不动', () => {
+  const a = mkDevice({ id: 'a' })
+  const b = mkDevice({ id: 'b' })
+  const b2 = mkDevice({ id: 'b', harness: [mkH('codex', { auto_enabled: false, ready: false, block: 'disabled' })] })
+  const out = replaceDevice([a, b], b2)!
+  assert.equal(out[0], a)
+  assert.equal(out[1], b2)
+  assert.equal(replaceDevice(undefined, b2), undefined)
+})
+
+test('新建会话：设备上默认挑能开启的工具，都不行时不预选未安装的 Antigravity', () => {
+  const onlyCodex = mkDevice({
+    harness: [mkH('agy', { installed: false, ready: false, block: 'not_installed' }), mkH('codex'), mkH('claude', { ready: false, block: 'rex_not_ready' })],
+  })
+  assert.equal(defaultToolFor(onlyCodex), 'codex')
+  const none = mkDevice({ harness: [mkH('agy', { installed: false, ready: false, block: 'not_installed' }), mkH('codex', { installed: false, ready: false }), mkH('claude', { installed: false, ready: false })] })
+  assert.equal(defaultToolFor(none), '')
+  assert.equal(defaultToolFor(undefined), '')
+})
+
+test('新建会话：切换设备重算工具、清掉目录和模型；明确选过的工具保留', () => {
+  const agyOnly = mkDevice({ id: 'A', harness: [mkH('agy'), mkH('codex', { installed: false, ready: false }), mkH('claude', { installed: false, ready: false })] })
+  const claudeBox = mkDevice({ id: 'B', harness: [mkH('agy', { installed: false, ready: false }), mkH('codex', { ready: false, block: 'disabled' }), mkH('claude')] })
+  const auto = onDeviceSwitch({ tool: 'agy', toolExplicit: false, cwd: '/Users/a/proj', model: 'gemini-x' }, claudeBox)
+  assert.deepEqual(auto, { tool: 'claude', toolExplicit: false, cwd: '', model: '' })
+  const kept = onDeviceSwitch({ tool: 'claude', toolExplicit: true, cwd: 'D:\\proj', model: 'opus' }, agyOnly)
+  assert.deepEqual(kept, { tool: 'claude', toolExplicit: true, cwd: '', model: '' })
+  assert.equal(checkDeviceToolReady(agyOnly, kept.tool).ready, false)
+  // 先选工具时可用设备排前面
+  assert.deepEqual(sortDevicesForTool([agyOnly, claudeBox], 'claude').map((d) => d.id), ['B', 'A'])
+})
+
+test('开启后的反馈按 stage 区分', () => {
+  assert.deepEqual(startFeedback({ status: 'pending_approval', decision_code: 'D-1' }), { kind: 'pending', code: 'D-1' })
+  assert.equal(startFeedback({ status: 'started', stage: 'online', session_key: 'k', device_name: 'B' }).kind, 'online')
+  assert.deepEqual(startFeedback({ status: 'started', stage: 'terminal_created', launch: 'rex', terminal: 'ks-dev', device_name: 'B' }), {
+    kind: 'terminal',
+    device: 'B',
+    terminal: 'ks-dev',
+  })
+  assert.equal(startFeedback({ status: 'started', stage: 'needs_user', terminal: 't', message: '等待信任目录' }).kind, 'needs_user')
+  assert.equal(startFeedback({ status: 'started', stage: 'failed', message: 'x' }).kind, 'failed')
+  assert.equal(startFeedback({ status: 'started', online: true }).kind, 'online')
+  assert.equal(startFeedback({ status: 'started' }, 'A').kind, 'accepted')
 })
 
 test('resolvePmDevice 严格只选项目主调度所在设备（D-11072 #2）', () => {
@@ -126,7 +244,7 @@ test('resolvePmDevice 严格只选项目主调度所在设备（D-11072 #2）', 
 
 test('pickQuickReviewerTarget 优先主调度设备，退回任意可用设备', () => {
   const d1 = mkDevice({ id: 'dev-1', name: 'nexus-mini', online: true })
-  const d2 = mkDevice({ id: 'dev-2', name: 'nexus-win', online: false })
+  const d2 = mkDevice({ id: 'dev-2', name: 'nexus-win', online: false, harness: [mkH('agy', { ready: false, block: 'offline' }), mkH('codex', { ready: false, block: 'offline' })] })
   const pmOnD2 = {
     key: 'claude:pm-1',
     role: 'pm',

@@ -33,6 +33,8 @@ import { cx, wan } from '../lib/util'
 import { Badge, Button, Card, ErrorState, Field, Input, Skeleton, Switch, Tip } from '../ui/base'
 import { ToolMark } from '../ui/marks'
 import { useBusy } from './actions'
+import { HarnessDeviceList } from './deviceHarness'
+import { isAutoTool } from '../lib/autoSession'
 
 export type SaveSettingsFn = (patch: Partial<SettingsView> & { summary_api_key?: string }, okMsg?: string | false) => Promise<boolean>
 
@@ -276,6 +278,9 @@ function HarnessCard({
           ))}
         </div>
       )}
+
+      {/* 关联设备：与「设置 → 设备」读同一份 harness、用同一个开关；DSH 是插件，不列 */}
+      {isAutoTool(spec.id) && <HarnessDeviceList tool={spec.id} />}
     </Card>
   )
 }

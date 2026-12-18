@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import type { Decision, Requirement, Session } from '../api/client'
 import { useDevices, useProjects, useRequirements, useSessions } from '../api/queries'
 import { AUTO_TOOLS, checkDeviceToolReady, resolvePmDevice, toolLabel } from '../lib/autoSession'
+import { blockText } from './deviceHarness'
 import { t } from '../i18n'
 import { absTime, cx, relTime, useNow } from '../lib/util'
 import { Badge, Button, Card, Input, Tip } from '../ui/base'
@@ -224,7 +225,7 @@ function RequestNote({
                       return (
                         <option key={dev.id} value={dev.id}>
                           {dev.name}
-                          {st.ready ? '' : `（${st.reason}）`}
+                          {st.ready ? '' : `（${blockText(dev, st.harness)}）`}
                         </option>
                       )
                     })}

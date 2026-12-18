@@ -40,8 +40,8 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 		res.ReqID = q.ReqID
 		return res
 	}
-	// 测试里禁止拉起真实会话（R-643）；注入了模拟 ACP 启动器的测试（R-639）走的是假进程，放行
-	if testing.Testing() && !fakeACP {
+	// 测试里禁止拉起真实会话（R-643）；注入了模拟 ACP 启动器的测试（R-639）或模拟 rex 的测试走的是假进程，放行
+	if testing.Testing() && !fakeACP && !(q.Launch == protocol.LaunchRex && d.rexFaked()) {
 		return protocol.StartSessionResult{
 			ReqID: q.ReqID,
 			OK:    false,
@@ -51,13 +51,15 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 	}
 
 	tool := strings.ToLower(strings.TrimSpace(q.Tool))
-	if tool == protocol.ToolClaude {
-		return protocol.StartSessionResult{
-			ReqID: q.ReqID,
-			OK:    false,
-			Tool:  tool,
-			Error: "Claude Code 仅支持观察与手动开启，不能自动开启会话",
-		}
+	launch := strings.TrimSpace(q.Launch)
+	switch {
+	case launch == protocol.LaunchRex && tool != protocol.ToolClaude && tool != protocol.ToolCodex:
+		return protocol.StartSessionResult{ReqID: q.ReqID, Tool: tool, Error: fmt.Sprintf("%s 不能在 Rex 终端里开启", tool)}
+	case tool == protocol.ToolClaude && launch != protocol.LaunchRex:
+		// Claude Code 只走 Rex 交互终端；不经 -p / resume 等方式在后台驱动
+		return protocol.StartSessionResult{ReqID: q.ReqID, Tool: tool, Error: "Claude Code 只能在 Rex 终端里开启"}
+	case launch != "" && launch != protocol.LaunchRex && launch != protocol.LaunchExec && launch != protocol.LaunchACP:
+		return protocol.StartSessionResult{ReqID: q.ReqID, Tool: tool, Error: fmt.Sprintf("不认识的运行方式 %q", launch)}
 	}
 
 	cwd := strings.TrimSpace(q.Cwd)
@@ -79,13 +81,22 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 	}
 
 	actualCwd := devicePath(cwd)
+	var pending *rexLaunch
+	if launch == protocol.LaunchRex {
+		var replay *protocol.StartSessionResult
+		pending, replay = d.reserveRex(q, actualCwd)
+		if replay != nil {
+			return *replay
+		}
+		defer d.finishReservation(pending)
+	}
 	wtCreated := false
 	wtPath := ""
 	// 同一目录同时只允许一个写代码的会话（D-11072 #8 / R-627 验收标准 6）：
 	// 若显式要求 worktree，或开发身份遇到当前目录已被本机另一个活跃写会话占用，则自动建独立 worktree。
 	// 轻接入等其他会话不自动建（R-744）：没加 --worktree 就开在项目目录本身。
 	if !q.ReadOnly {
-		needWT := d.needIsolatedWorktree(q, actualCwd)
+		needWT := d.needWorktreeExcept(q, actualCwd, pending)
 		if needWT {
 			createdWT, err := relay.CreateIsolatedWorktree(ctx, actualCwd, q.ProjectName, "")
 			if err != nil {
@@ -102,8 +113,16 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 		}
 	}
 
+	if launch == protocol.LaunchRex {
+		return d.startRexSession(ctx, q, tool, actualCwd, wtCreated, pending)
+	}
+
 	var out relay.StartSessionOut
 	var err error
+	actualLaunch := protocol.LaunchExec
+	if tool == protocol.ToolAgy {
+		actualLaunch = protocol.LaunchACP
+	}
 	if tool == protocol.ToolAgy && d.canUseAgyACP(ctx) {
 		out, err = d.startManagedAgyACP(ctx, q, actualCwd, wtPath)
 	} else {
@@ -149,6 +168,8 @@ func (d *Daemon) handleStartSession(q protocol.StartSessionReq) protocol.StartSe
 		ConversationID:  out.ConversationID,
 		ActualCwd:       actualCwd,
 		WorktreeCreated: wtCreated,
+		Launch:          actualLaunch,
+		Stage:           protocol.StageOnline,
 	}
 }
 
@@ -171,10 +192,20 @@ func (d *Daemon) sessionAlreadyActiveLocked(sessionKey string) bool {
 // 显式要求（--worktree）一定建；否则只有开发身份遇到目录被另一个写会话占用才自动建，
 // 轻接入等其他会话开在项目目录本身。
 func (d *Daemon) needIsolatedWorktree(q protocol.StartSessionReq, cwd string) bool {
+	return d.needWorktreeExcept(q, cwd, nil)
+}
+
+func (d *Daemon) needWorktreeExcept(q protocol.StartSessionReq, cwd string, own *rexLaunch) bool {
 	if q.Worktree {
 		return true
 	}
-	return q.Role == roles.Dev && d.isWriteDirOccupied(cwd)
+	if q.Role != roles.Dev {
+		return false
+	}
+	if own != nil && own.isolate {
+		return true
+	}
+	return (own == nil && d.pendingRexWriter(cwd)) || d.isWriteDirOccupied(cwd)
 }
 
 func (d *Daemon) isWriteDirOccupied(cwd string) bool {

@@ -30,18 +30,22 @@ type Device struct {
 	Tools               []protocol.DeviceToolInfo   `json:"tools,omitempty" doc:"设备最近一次上报的 CLI 工具安装与登录态快照（R-627）"`
 	ToolConfig          *protocol.DeviceToolConfig  `json:"tool_config,omitempty" doc:"单设备的工具自动开启开关、手动登录标记与同时运行上限（R-627）"`
 	ActiveAutoSessions  int                         `json:"active_auto_sessions" doc:"当前在该设备上由纸鸢开启且未结束的活跃会话数（R-627，Hub 动态填充）"`
+	SupportsRexLaunch   bool                        `json:"supports_rex_launch" doc:"设备版本是否支持在 Rex 终端里开启 Claude Code / Codex"`
+	SupportsRexInstall  bool                        `json:"supports_rex_install" doc:"设备版本是否支持从网页一键安装 Rex"`
+	Rex                 *protocol.RexInfo           `json:"rex,omitempty" doc:"设备最近一次上报的 Rex 准备情况；旧版设备或尚未上报时省略"`
+	Harness             []protocol.HarnessStatus    `json:"harness,omitempty" doc:"按工具汇总的安装、登录、授权、启动方式与当前能否开启（Hub 动态计算，两个设置入口共用）"`
 	AgyQuota            *protocol.AgyQuota          `json:"agy_quota,omitempty" doc:"设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略"`
 	CreatedAt           time.Time                   `json:"created_at"`
 }
 
-const deviceCols = `id, name, hostname, platform, version, revoked, online, last_seen, accel, route_config, route_status, capabilities, tools_info, tools_config, created_at`
+const deviceCols = `id, name, hostname, platform, version, revoked, online, last_seen, accel, route_config, route_status, capabilities, tools_info, tools_config, rex_info, created_at`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var lastSeen sql.NullString
-	var accelRaw, routeCfgRaw, routeStRaw, capsRaw, toolsInfoRaw, toolsCfgRaw string
+	var accelRaw, routeCfgRaw, routeStRaw, capsRaw, toolsInfoRaw, toolsCfgRaw, rexRaw string
 	var created string
-	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.Platform, &d.Version, &d.Revoked, &d.Online, &lastSeen, &accelRaw, &routeCfgRaw, &routeStRaw, &capsRaw, &toolsInfoRaw, &toolsCfgRaw, &created)
+	err := row.Scan(&d.ID, &d.Name, &d.Hostname, &d.Platform, &d.Version, &d.Revoked, &d.Online, &lastSeen, &accelRaw, &routeCfgRaw, &routeStRaw, &capsRaw, &toolsInfoRaw, &toolsCfgRaw, &rexRaw, &created)
 	d.LastSeen = parseNullTS(lastSeen)
 	d.CreatedAt = parseTS(created)
 	if accelRaw != "" {
@@ -70,6 +74,8 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 		if json.Unmarshal([]byte(capsRaw), &caps) == nil {
 			d.SupportsRoute = slices.Contains(caps, protocol.CapDeviceRoute)
 			d.SupportsAutoSession = slices.Contains(caps, protocol.CapAutoSession)
+			d.SupportsRexLaunch = slices.Contains(caps, protocol.CapRexLaunch)
+			d.SupportsRexInstall = slices.Contains(caps, protocol.CapRexInstall)
 		}
 	}
 	if toolsInfoRaw != "" {
@@ -82,6 +88,12 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 		var tc protocol.DeviceToolConfig
 		if json.Unmarshal([]byte(toolsCfgRaw), &tc) == nil {
 			d.ToolConfig = &tc
+		}
+	}
+	if rexRaw != "" {
+		var ri protocol.RexInfo
+		if json.Unmarshal([]byte(rexRaw), &ri) == nil && ri.State != "" {
+			d.Rex = &ri
 		}
 	}
 	return d, err
@@ -343,11 +355,22 @@ func (s *Store) SetDeviceToolsInfo(ctx context.Context, id string, tools []proto
 	return err
 }
 
-// SetDeviceToolConfig 保存单设备的工具开关、手动登录标记与同时运行上限（R-627）。
+// SetDeviceToolConfig 保存单设备的工具开关、手动登录标记、启动方式与同时运行上限（R-627），整份替换。
+// 网页设置改用 PatchDeviceToolConfig 按项合并，避免两个页面同时保存时互相覆盖；此函数留给旧接口。
 func (s *Store) SetDeviceToolConfig(ctx context.Context, id string, cfg protocol.DeviceToolConfig) error {
 	if _, err := s.GetDevice(ctx, id); err != nil {
 		return err
 	}
+	clean := cleanToolConfig(cfg)
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE devices SET tools_config = ? WHERE id = ?`, string(b), id)
+	return err
+}
+
+func cleanToolConfig(cfg protocol.DeviceToolConfig) protocol.DeviceToolConfig {
 	clean := protocol.DeviceToolConfig{
 		MaxConcurrent: protocol.EffectiveMaxConcurrent(&cfg),
 		Tools:         map[string]protocol.ToolUserConfig{},
@@ -357,24 +380,142 @@ func (s *Store) SetDeviceToolConfig(ctx context.Context, id string, cfg protocol
 		if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude {
 			continue
 		}
-		var u protocol.ToolUserConfig
-		if tool == protocol.ToolClaude {
-			f := false
-			u.AutoEnabled = &f
-		} else if tc.AutoEnabled != nil {
-			v := *tc.AutoEnabled
-			u.AutoEnabled = &v
+		clean.Tools[tool] = cleanToolUserConfig(tool, tc)
+	}
+	return clean
+}
+
+func cleanToolUserConfig(tool string, tc protocol.ToolUserConfig) protocol.ToolUserConfig {
+	var u protocol.ToolUserConfig
+	if tc.AutoEnabled != nil {
+		v := *tc.AutoEnabled
+		u.AutoEnabled = &v
+	}
+	switch strings.TrimSpace(tc.ManualAuthState) {
+	case protocol.AuthLoggedIn, protocol.AuthLoggedOut:
+		u.ManualAuthState = strings.TrimSpace(tc.ManualAuthState)
+	}
+	if tool == protocol.ToolCodex {
+		switch tc.LaunchMode {
+		case protocol.LaunchRex, protocol.LaunchExec:
+			u.LaunchMode = tc.LaunchMode
 		}
-		switch strings.TrimSpace(tc.ManualAuthState) {
+	}
+	return u
+}
+
+// ToolConfigPatch 是对单台设备单个工具（或设备并发上限）的按项修改；空字段表示不改。
+type ToolConfigPatch struct {
+	Tool          string
+	Auto          string // on | off | default（恢复该工具默认）
+	ManualAuth    string // logged_in | logged_out | auto（恢复自动检测）
+	LaunchMode    string // rex | exec
+	MaxConcurrent int    // >0 时修改
+}
+
+// ErrBadToolPatch 表示按项修改里有不认识的取值。
+var ErrBadToolPatch = errors.New("设置项取值不对")
+
+// PatchDeviceToolConfig 只改动指定设备、指定工具的指定项，其余工具、并发上限与其他设备保持不变（事务内读改写）。
+func (s *Store) PatchDeviceToolConfig(ctx context.Context, id string, p ToolConfigPatch) (protocol.DeviceToolConfig, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return protocol.DeviceToolConfig{}, err
+	}
+	defer tx.Rollback()
+	var raw string
+	if err := tx.QueryRowContext(ctx, `SELECT tools_config FROM devices WHERE id = ? AND deleted = 0`, id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return protocol.DeviceToolConfig{}, ErrNotFound
+		}
+		return protocol.DeviceToolConfig{}, err
+	}
+	var cur protocol.DeviceToolConfig
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &cur)
+	}
+	if cur.Tools == nil {
+		cur.Tools = map[string]protocol.ToolUserConfig{}
+	}
+	if p.MaxConcurrent != 0 {
+		if p.MaxConcurrent < protocol.MinDeviceMaxConcurrent || p.MaxConcurrent > protocol.MaxDeviceMaxConcurrent {
+			return protocol.DeviceToolConfig{}, ErrBadToolPatch
+		}
+		cur.MaxConcurrent = p.MaxConcurrent
+	}
+	tool := strings.ToLower(strings.TrimSpace(p.Tool))
+	if p.Auto != "" || p.ManualAuth != "" || p.LaunchMode != "" {
+		if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude {
+			return protocol.DeviceToolConfig{}, ErrBadToolPatch
+		}
+		tc := cur.Tools[tool]
+		switch p.Auto {
+		case "":
+		case "on":
+			v := true
+			tc.AutoEnabled = &v
+		case "off":
+			v := false
+			tc.AutoEnabled = &v
+		case "default":
+			tc.AutoEnabled = nil
+		default:
+			return protocol.DeviceToolConfig{}, ErrBadToolPatch
+		}
+		switch p.ManualAuth {
+		case "":
 		case protocol.AuthLoggedIn, protocol.AuthLoggedOut:
-			u.ManualAuthState = strings.TrimSpace(tc.ManualAuthState)
+			tc.ManualAuthState = p.ManualAuth
+		case "auto":
+			tc.ManualAuthState = ""
+		default:
+			return protocol.DeviceToolConfig{}, ErrBadToolPatch
 		}
-		clean.Tools[tool] = u
+		if p.LaunchMode != "" {
+			if !slices.Contains(protocol.LaunchModes(tool), p.LaunchMode) || tool == protocol.ToolAgy {
+				return protocol.DeviceToolConfig{}, ErrBadToolPatch
+			}
+			if tool == protocol.ToolCodex {
+				tc.LaunchMode = p.LaunchMode
+			}
+		}
+		cur.Tools[tool] = tc
+	}
+	clean := cleanToolConfig(cur)
+	if cur.MaxConcurrent == 0 {
+		clean.MaxConcurrent = 0 // 没设过就仍沿用默认，不把默认值写死
 	}
 	b, err := json.Marshal(clean)
 	if err != nil {
-		return err
+		return protocol.DeviceToolConfig{}, err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE devices SET tools_config = ? WHERE id = ?`, string(b), id)
+	if _, err := tx.ExecContext(ctx, `UPDATE devices SET tools_config = ? WHERE id = ?`, string(b), id); err != nil {
+		return protocol.DeviceToolConfig{}, err
+	}
+	return clean, tx.Commit()
+}
+
+// SetDeviceRex 更新设备上报的 Rex 准备情况（覆盖式）。只存状态、版本和简短原因。
+func (s *Store) SetDeviceRex(ctx context.Context, id string, ri *protocol.RexInfo) error {
+	raw := ""
+	if ri != nil {
+		clean := *ri
+		clean.Version = cleanDeviceMsg(clean.Version)
+		clean.Note = cleanDeviceMsg(clean.Note)
+		switch clean.State {
+		case protocol.RexNotInstalled, protocol.RexStopped, protocol.RexUnreachable, protocol.RexUnsupported, protocol.RexReady, protocol.RexInstalling:
+		default:
+			clean.State = protocol.RexUnreachable
+		}
+		if clean.Install != nil {
+			in := *clean.Install
+			in.Message = cleanDeviceMsg(in.Message)
+			clean.Install = &in
+		}
+		if b, err := json.Marshal(clean); err == nil {
+			raw = string(b)
+		}
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE devices SET rex_info = ?, last_seen = ? WHERE id = ?`, raw, now(), id)
 	return err
 }

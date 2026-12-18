@@ -2,9 +2,11 @@ package hub
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -55,22 +57,41 @@ type startSessionIn struct {
 	ByUser            bool   // 网页所有者或本机终端用户发起（非 AI 会话）
 	CallerSessionKey  string // AI 会话发起时的会话键
 	BypassConcurrency bool   // 仅超限审批通过或推荐审批通过后为 true
+	ExpectLaunch      string // 审批通过 / 重试时：发起时的运行方式；与当前设置不同则要求重新发起
+}
+
+// rexPendingTTL：Rex 终端开出后等真实会话回报、占并发位的最长时间（与 daemon 的等待一致，略长）。
+const rexPendingTTL = 11 * time.Minute
+
+// wireLaunch 是下发给 daemon 的运行方式：agy 不传（daemon 自己选 ACP 或兼容方式），其余按设置。
+func wireLaunch(tool, launch string) string {
+	if tool == protocol.ToolAgy {
+		return ""
+	}
+	return launch
+}
+
+func startDedupeKey(in startSessionIn, deviceID, tool, role string) string {
+	return strings.Join([]string{in.CallerSessionKey, fmt.Sprint(in.ByUser), deviceID, in.ProjectID, tool, role, strings.TrimSpace(in.Task), strings.TrimSpace(in.HandoffCode), strings.TrimSpace(in.Cwd)}, "\x00")
 }
 
 // StartSessionResp 是开新会话接口的统一返回体。
 type StartSessionResp struct {
-	Status          string `json:"status" enum:"started,pending_approval" doc:"started 已发起/已上线；pending_approval 超出设备并发上限已转限时审批"`
-	SessionKey      string `json:"session_key,omitempty" doc:"新会话键（tool:session_id）"`
-	Tool            string `json:"tool,omitempty"`
-	DeviceID        string `json:"device_id,omitempty"`
-	DeviceName      string `json:"device_name,omitempty"`
-	ActualCwd       string `json:"actual_cwd,omitempty"`
-	WorktreeCreated bool   `json:"worktree_created,omitempty"`
+	Status          string               `json:"status" enum:"started,pending_approval" doc:"started 已发起/已上线；pending_approval 超出设备并发上限已转限时审批"`
+	SessionKey      string               `json:"session_key,omitempty" doc:"新会话键（tool:session_id）"`
+	Tool            string               `json:"tool,omitempty"`
+	DeviceID        string               `json:"device_id,omitempty"`
+	DeviceName      string               `json:"device_name,omitempty"`
+	ActualCwd       string               `json:"actual_cwd,omitempty"`
+	WorktreeCreated bool                 `json:"worktree_created,omitempty"`
 	Online          bool                 `json:"online,omitempty" doc:"当 wait=true 且会话在超时前已上线时为 true"`
 	DecisionCode    string               `json:"decision_code,omitempty" doc:"超出并发上限时生成的限时审批编号 D-x"`
 	Message         string               `json:"message,omitempty"`
 	ModeNotice      string               `json:"mode_notice,omitempty" doc:"只读身份（评审、顾问）传了计划模式以外的模式时的提示：仍按计划模式开启（R-709 / D-14212）"`
 	Reclaimable     []ReclaimableSession `json:"reclaimable,omitempty" doc:"触碰单设备同时运行上限时附带的可回收托管会话清单（最多 5 条，R-687）"`
+	Stage           string               `json:"stage,omitempty" enum:",accepted,terminal_created,online,needs_user,failed" doc:"进展：online 真实会话已回报；terminal_created Rex 终端已开出、会话还没回报；needs_user 终端在等人处理"`
+	Launch          string               `json:"launch,omitempty" enum:",rex,exec,acp" doc:"实际运行方式"`
+	Terminal        string               `json:"terminal,omitempty" doc:"Rex 里的会话 / 标签页名"`
 }
 
 func (h *Hub) startDone(res protocol.StartSessionResult) {
@@ -165,15 +186,18 @@ func (h *Hub) removeOnlineWaiter(key string, target chan store.Session) {
 
 // fillDeviceAutoCounts 给设备列表填上当前活跃的由纸鸢开启的会话数（含正在拉起中的）。
 func (h *Hub) fillDeviceAutoCounts(ctx context.Context, devs []store.Device) {
+	h.launchMu.Lock()
 	counts, err := h.store.DeviceActiveAutoCounts(ctx)
 	if err != nil {
 		counts = map[string]int{}
 	}
 	h.mu.Lock()
 	for i := range devs {
-		devs[i].ActiveAutoSessions = counts[devs[i].ID] + h.inflightStarts[devs[i].ID]
+		devs[i].ActiveAutoSessions = counts[devs[i].ID] + h.inflightStarts[devs[i].ID] + h.pendingLaunchCountLocked(devs[i].ID)
 	}
 	h.mu.Unlock()
+	h.launchMu.Unlock()
+	h.fillHarness(devs)
 }
 
 // probeDeviceToolsWait 让设备立即重新检测已装工具，等到上报（或超时）后返回。
@@ -181,16 +205,39 @@ func (h *Hub) probeDeviceToolsWait(ctx context.Context, deviceID string, c *devi
 	ch := make(chan []protocol.DeviceToolInfo, 1)
 	h.mu.Lock()
 	h.toolProbes[deviceID] = append(h.toolProbes[deviceID], ch)
+	var rex chan struct{}
+	if c.supportsRexLaunch() {
+		rex = make(chan struct{}, 1)
+		h.rexWaiters[deviceID] = append(h.rexWaiters[deviceID], rex)
+	}
 	h.mu.Unlock()
 	c.send(protocol.Envelope{
 		Type:       protocol.MsgProbeTools,
 		ProbeTools: &protocol.ProbeToolsReq{ReqID: protocol.NewID()},
 	})
+	defer func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.toolProbes[deviceID] = slices.DeleteFunc(h.toolProbes[deviceID], func(v chan []protocol.DeviceToolInfo) bool { return v == ch })
+		if rex != nil {
+			h.rexWaiters[deviceID] = slices.DeleteFunc(h.rexWaiters[deviceID], func(v chan struct{}) bool { return v == rex })
+		}
+	}()
 	timer := time.NewTimer(probeRPCWait)
 	defer timer.Stop()
 	select {
 	case <-ch:
+		if rex != nil {
+			select {
+			case <-rex:
+			case <-timer.C:
+				return huma.Error504GatewayTimeout("等待设备检测 Rex 超时")
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 	case <-timer.C:
+		return huma.Error504GatewayTimeout("等待设备检测工具超时")
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -247,68 +294,12 @@ func toolVersionNotice(devName, tool, version string) string {
 	return fmt.Sprintf("设备「%s」上的 %s 版本过低（当前 %s）", devName, toolDisplayName(tool), version)
 }
 
-// checkDeviceToolReady 检查指定设备对指定工具是否可自动开启，不可用时返回面向用户与代理的清晰原因。
+// checkDeviceToolReady 检查指定设备对指定工具是否可自动开启，不可用时返回面向用户与代理的清晰原因（判断见 evalHarness）。
 func (h *Hub) checkDeviceToolReady(dev store.Device, tool string, requireQuota bool, model string) (bool, string) {
-	tool = strings.ToLower(strings.TrimSpace(tool))
-	if tool == protocol.ToolClaude {
-		return false, "Claude Code 仅支持观察与手动开启，不支持自动开启会话"
-	}
-	if tool != protocol.ToolAgy && tool != protocol.ToolCodex {
-		return false, fmt.Sprintf("不支持自动开启工具 %q", tool)
-	}
-	if dev.Revoked {
-		return false, fmt.Sprintf("设备「%s」已移除", dev.Name)
-	}
-	h.mu.Lock()
-	c := h.conns[dev.ID]
-	quota := h.agyQuota[dev.ID]
-	h.mu.Unlock()
-	if !dev.Online || c == nil {
-		return false, fmt.Sprintf("设备「%s」当前离线", dev.Name)
-	}
-	if !c.supportsAutoSession() && !dev.SupportsAutoSession {
-		return false, fmt.Sprintf("设备「%s」版本较旧，更新后可自动开启会话", dev.Name)
-	}
-	if !protocol.EffectiveToolAutoEnabled(tool, dev.ToolConfig) {
-		return false, fmt.Sprintf("设备「%s」未开启 %s 自动开启开关，请在「设置 → 设备」中开启", dev.Name, toolDisplayName(tool))
-	}
-	var found *protocol.DeviceToolInfo
-	for i := range dev.Tools {
-		if dev.Tools[i].Tool == tool {
-			found = &dev.Tools[i]
-			break
-		}
-	}
-	if found != nil {
-		if !found.Installed {
-			return false, fmt.Sprintf("设备「%s」未安装 %s", dev.Name, toolDisplayName(tool))
-		}
-		if !found.MinVersionOK {
-			return false, toolVersionNotice(dev.Name, tool, found.Version)
-		}
-		authState, _ := protocol.EffectiveToolAuthState(*found, dev.ToolConfig)
-		if authState != protocol.AuthLoggedIn {
-			if authState == protocol.AuthLoggedOut {
-				return false, fmt.Sprintf("设备「%s」上的 %s 未登录", dev.Name, toolDisplayName(tool))
-			}
-			return false, fmt.Sprintf("设备「%s」上的 %s 登录状态未知，请在「设置 → 设备」重新检测或手动标记", dev.Name, toolDisplayName(tool))
-		}
-	} else {
-		// 尚未完成首次上报时，检查是否已有手动标记
-		authState, _ := protocol.EffectiveToolAuthState(protocol.DeviceToolInfo{Tool: tool, AuthState: protocol.AuthUnknown}, dev.ToolConfig)
-		if authState == protocol.AuthLoggedOut {
-			return false, fmt.Sprintf("设备「%s」上的 %s 未登录", dev.Name, toolDisplayName(tool))
-		}
-	}
-	if requireQuota && tool == protocol.ToolAgy && quota != nil {
-		if low, group := agy5hLow(quota, model); low {
-			if group != "" {
-				return false, fmt.Sprintf("设备「%s」的 Antigravity「%s」5 小时剩余额度不足 10%%，已暂停自动开启", dev.Name, group)
-			}
-			return false, fmt.Sprintf("设备「%s」的 Antigravity 5 小时剩余额度不足 10%%，已暂停自动开启", dev.Name)
-		}
-	}
-	return true, ""
+	f := h.factsFor(dev)
+	f.requireQuota, f.model = requireQuota, model
+	st := evalHarness(dev, strings.ToLower(strings.TrimSpace(tool)), f)
+	return st.Ready, st.Reason
 }
 
 // agyModelKey 把模型 ID 或显示名归一成只含小写字母数字的串，
@@ -450,7 +441,7 @@ func (h *Hub) resolveTargetDevice(ctx context.Context, projectID, projectName, d
 }
 
 // buildAutoStartPrompt 组装自动开启新会话的首轮提示词（身份接任 / 交接认领 / 初始任务）。
-func buildAutoStartPrompt(role, projectName, handoffCode, task string, readOnly bool) string {
+func buildAutoStartPrompt(tool, role, projectName, handoffCode, task string, readOnly bool) string {
 	var parts []string
 	if hc := strings.TrimSpace(handoffCode); hc != "" {
 		parts = append(parts, fmt.Sprintf("请立即运行 `ks takeover --handoff %s` 接棒并读取完整交接上下文。", hc))
@@ -463,9 +454,9 @@ func buildAutoStartPrompt(role, projectName, handoffCode, task string, readOnly 
 	}
 	if readOnly {
 		// ks 命令在只读会话里照常放行（R-709 / D-14212），写明免得模型以为连 ks role 都不能跑；
-		// R-715 / D-14372 再放行一组只读命令，可用管道相连；读代码优先用 agy 自带工具，少走执行命令。
+		// R-715 / D-14372 再放行一组只读命令，可用管道相连；读代码优先用当前工具自带的阅读能力，少走执行命令。
 		// 带拼接、重定向的会被拒，所以写明不要这样连
-		parts = append(parts, "当前为只读模式，仅阅读代码与审查，不要修改仓库文件。读代码优先用 agy 自带的读文件和搜索工具。"+
+		parts = append(parts, "当前为只读模式，仅阅读代码与审查，不要修改仓库文件。读代码优先用 "+tool+" 自带的读文件和搜索工具。"+
 			"ks 命令（如 ks role、ks req）可以照常运行；也可以运行 grep、rg、cat、head、tail、ls、wc、find 和 git log、show、diff、status、blame 这些只读命令，"+
 			"命令之间只能用 | 相连，不要用 ;、&&、重定向、$( ) 等和别的命令连在一起，find 不要带 -exec、-delete；搜索内容里有 | 时用双引号括起来。")
 	}
@@ -517,11 +508,8 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 	if tool == "" {
 		tool = protocol.ToolAgy
 	}
-	if tool == protocol.ToolClaude {
-		return StartSessionResp{}, huma.Error400BadRequest("Claude Code 仅支持观察与手动开启，不支持自动开启会话")
-	}
-	if tool != protocol.ToolAgy && tool != protocol.ToolCodex {
-		return StartSessionResp{}, huma.Error400BadRequest(fmt.Sprintf("不支持自动开启工具 %q，可选 agy 或 codex", tool))
+	if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude {
+		return StartSessionResp{}, huma.Error400BadRequest(fmt.Sprintf("不支持自动开启工具 %q，可选 agy、codex 或 claude", tool))
 	}
 
 	role := strings.TrimSpace(in.Role)
@@ -553,9 +541,18 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		return StartSessionResp{}, huma.Error400BadRequest(err.Error())
 	}
 
-	dev = h.reprobeIfVersionUnread(ctx, dev, tool)
+	dev = h.reprobeIfStale(ctx, dev, tool)
 	if ok, reason := h.checkDeviceToolReady(dev, tool, !in.ByUser, in.Model); !ok {
+		// 不私下换机、换工具：列出现在能开的设备，请调用方明确指定
+		if alt := h.readyDevicesFor(ctx, tool, dev.ID); len(alt) > 0 {
+			reason += fmt.Sprintf("。现在能开启 %s 的设备：%s，需要时请明确指定设备", toolDisplayName(tool), strings.Join(alt, "、"))
+		}
 		return StartSessionResp{}, huma.Error400BadRequest(reason)
+	}
+	launch := protocol.EffectiveLaunchMode(tool, dev.ToolConfig)
+	if in.ExpectLaunch != "" && in.ExpectLaunch != launch {
+		// 审批 / 重试时运行方式已变：要求重新发起，不沿用旧批准
+		return StartSessionResp{}, huma.Error409Conflict(fmt.Sprintf("设备「%s」上 %s 的启动方式已从「%s」改为「%s」，请重新发起", dev.Name, toolDisplayName(tool), launchModeName(in.ExpectLaunch), launchModeName(launch)))
 	}
 
 	cwd := strings.TrimSpace(in.Cwd)
@@ -584,11 +581,25 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 
 	// 单台设备并发上限检查（D-11072 #8）：默认 3 个，超出提交 30 分钟限时审批。
 	limit := protocol.EffectiveMaxConcurrent(dev.ToolConfig)
-	activeDB, _ := h.store.CountDeviceAutoSessions(ctx, dev.ID)
+	h.launchMu.Lock()
+	activeDB, countErr := h.store.CountDeviceAutoSessions(ctx, dev.ID)
+	if countErr != nil {
+		h.launchMu.Unlock()
+		return StartSessionResp{}, apiErr(countErr)
+	}
+	dk := startDedupeKey(in, dev.ID, tool, role)
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(dk)))
+	for _, p := range h.pendingLaunches {
+		if p.Digest == hash && p.Result == nil && time.Now().Before(p.Until) {
+			h.launchMu.Unlock()
+			return StartSessionResp{}, huma.Error409Conflict("相同请求已发到设备，请先确认原终端的状态")
+		}
+	}
 	h.mu.Lock()
-	activeTotal := activeDB + h.inflightStarts[dev.ID]
+	activeTotal := activeDB + h.inflightStarts[dev.ID] + h.pendingLaunchCountLocked(dev.ID)
 	if !in.BypassConcurrency && activeTotal >= limit {
 		h.mu.Unlock()
+		h.launchMu.Unlock()
 		reclaimable := h.reclaimableSessionsForDevice(ctx, dev.ID, proj.ID, in.CallerSessionKey, time.Now())
 		d, derr := h.createConcurrencyApproval(ctx, proj, dev, in, tool, role, cwd, activeTotal, limit, reclaimable)
 		if derr != nil {
@@ -616,18 +627,48 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 	c := h.conns[dev.ID]
 	if c == nil {
 		h.mu.Unlock()
+		h.launchMu.Unlock()
 		return StartSessionResp{}, huma.Error400BadRequest(fmt.Sprintf("设备「%s」当前离线", dev.Name))
 	}
-	h.inflightStarts[dev.ID]++
+	if launch == protocol.LaunchRex && !c.supportsRexLaunch() {
+		// 旧 daemon 会忽略运行方式，绝不能把 Rex 请求发给它
+		h.mu.Unlock()
+		h.launchMu.Unlock()
+		return StartSessionResp{}, huma.Error400BadRequest(fmt.Sprintf("设备「%s」上的纸鸢版本较旧，不支持在 Rex 终端里开启，请更新", dev.Name))
+	}
+
+	if t, ok := h.startDedupe[dk]; ok && time.Since(t) < startRPCWait {
+		h.mu.Unlock()
+		h.launchMu.Unlock()
+		return StartSessionResp{}, huma.Error409Conflict("相同的开启请求正在处理，请勿重复提交")
+	}
+	h.startDedupe[dk] = time.Now()
+	if launch != protocol.LaunchRex {
+		h.inflightStarts[dev.ID]++
+	}
 	reqID := protocol.NewID()
 	resCh := make(chan protocol.StartSessionResult, 1)
 	h.starts[reqID] = resCh
 	h.mu.Unlock()
+	if launch == protocol.LaunchRex {
+		h.pendingLaunches[reqID] = &pendingLaunch{DeviceID: dev.ID, Until: time.Now().Add(rexPendingTTL), Digest: hash, Tool: tool, ProjectID: proj.ID, Role: role}
+		if err := h.saveRexStarts(ctx); err != nil {
+			delete(h.pendingLaunches, reqID)
+			h.launchMu.Unlock()
+			h.mu.Lock()
+			delete(h.starts, reqID)
+			delete(h.startDedupe, dk)
+			h.mu.Unlock()
+			return StartSessionResp{}, apiErr(err)
+		}
+	}
+	h.launchMu.Unlock()
 
 	defer func() {
 		h.mu.Lock()
+		delete(h.startDedupe, dk)
 		delete(h.starts, reqID)
-		if h.inflightStarts[dev.ID] > 0 {
+		if launch != protocol.LaunchRex && h.inflightStarts[dev.ID] > 0 {
 			h.inflightStarts[dev.ID]--
 		}
 		h.mu.Unlock()
@@ -638,7 +679,7 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 	if tool == protocol.ToolAgy {
 		mode = protocol.NormalizeAgyACPMode(mode, readOnly)
 	}
-	prompt := buildAutoStartPrompt(role, proj.Name, in.HandoffCode, in.Task, readOnly)
+	prompt := buildAutoStartPrompt(tool, role, proj.Name, in.HandoffCode, in.Task, readOnly)
 	c.send(protocol.Envelope{
 		Type: protocol.MsgStartSession,
 		StartSession: &protocol.StartSessionReq{
@@ -655,6 +696,8 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 			HandoffCode: strings.TrimSpace(in.HandoffCode),
 			Task:        strings.TrimSpace(in.Task),
 			ReadOnly:    readOnly,
+			Launch:      wireLaunch(tool, launch),
+			ManualLogin: dev.ToolConfig != nil && dev.ToolConfig.Tools[tool].ManualAuthState == protocol.AuthLoggedIn,
 		},
 	})
 
@@ -670,6 +713,9 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 	}
 
 	if !res.OK {
+		if launch == protocol.LaunchRex {
+			h.releaseRexStart(reqID)
+		}
 		msg := strings.TrimSpace(res.Error)
 		if msg == "" {
 			msg = "目标设备开启会话失败"
@@ -677,24 +723,70 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		return StartSessionResp{}, huma.Error400BadRequest(msg)
 	}
 
-	// 立即登记 auto_started=1，确保并发统计与界面立即可见
-	if res.SessionKey != "" {
-		actualCwd := res.ActualCwd
-		if actualCwd == "" {
-			actualCwd = cwd
+	actualLaunch := res.Launch
+	if actualLaunch == "" {
+		// 旧 daemon 不回运行方式：按旧路径（agy ACP / codex exec）登记
+		actualLaunch = wireLaunch(tool, launch)
+		if actualLaunch == "" {
+			actualLaunch = protocol.LaunchACP
 		}
-		_ = h.store.MarkSessionAutoStarted(ctx, res.SessionKey, tool, res.ConversationID, dev.ID, proj.ID, actualCwd, role)
+	}
+	stage := res.Stage
+	if stage == "" {
+		stage = protocol.StageOnline
+	}
+	actualCwd := res.ActualCwd
+	if actualCwd == "" {
+		actualCwd = cwd
+	}
+	sessionKey := res.SessionKey
+	if launch == protocol.LaunchRex {
+		if res.Tool != tool || actualLaunch != launch || res.LaunchID != reqID || res.Stage == "" {
+			return StartSessionResp{}, huma.Error502BadGateway("设备返回的 Rex 开启结果与请求不符")
+		}
+		if stage == protocol.StageOnline {
+			b := protocol.LaunchBound{LaunchID: reqID, ReqID: reqID, Tool: tool, OK: true, Stage: stage, SessionKey: sessionKey, ConversationID: res.ConversationID, ProjectID: proj.ID, Cwd: actualCwd, Role: role, Terminal: res.Terminal}
+			if !h.handleLaunchBound(ctx, dev, b) {
+				return StartSessionResp{}, huma.Error502BadGateway("登记 Rex 会话失败")
+			}
+			c.send(protocol.Envelope{Type: protocol.MsgLaunchAck, Ack: []string{reqID}})
+		} else {
+			var waitDur time.Duration
+			if in.Wait {
+				waitDur = defaultStartOnlineWait
+				if in.TimeoutSec > 0 {
+					waitDur = min(time.Duration(in.TimeoutSec)*time.Second, maxStartOnlineWait)
+				}
+			}
+			if b, ok := h.waitLaunchBound(ctx, reqID, waitDur); ok {
+				stage, sessionKey = b.Stage, b.SessionKey
+			}
+		}
+	} else if sessionKey != "" {
+		if err := h.store.MarkSessionLaunched(ctx, sessionKey, tool, res.ConversationID, dev.ID, proj.ID, actualCwd, role, actualLaunch); err != nil {
+			return StartSessionResp{}, apiErr(err)
+		}
 		h.broker.publish("sessions", "devices")
 	}
 
-	msg := fmt.Sprintf("已在设备「%s」开启 %s 会话 %s。", dev.Name, toolDisplayName(tool), res.SessionKey)
+	var msg string
+	switch {
+	case actualLaunch == protocol.LaunchRex && stage == protocol.StageOnline:
+		msg = fmt.Sprintf("已在设备「%s」的 Rex 终端「%s」开启 %s 会话 %s。", dev.Name, res.Terminal, toolDisplayName(tool), sessionKey)
+	case actualLaunch == protocol.LaunchRex && stage == protocol.StageNeedsUser:
+		msg = fmt.Sprintf("请在设备「%s」核对 Rex 终端「%s」和工具登录状态，暂勿重复开启。", dev.Name, res.Terminal)
+	case actualLaunch == protocol.LaunchRex:
+		msg = fmt.Sprintf("已在设备「%s」的 Rex 终端「%s」开出 %s，会话尚未接入纸鸢：可能需要确认信任工作区、登录或权限。可在 Rex 中查看这个终端。", dev.Name, res.Terminal, toolDisplayName(tool))
+	default:
+		msg = fmt.Sprintf("已在设备「%s」开启 %s 会话 %s。", dev.Name, toolDisplayName(tool), sessionKey)
+	}
 	modeNotice := readOnlyModeNotice(role, in.Mode)
 	if modeNotice != "" {
 		msg += "\n" + modeNotice
 	}
 
-	online := false
-	if in.Wait && res.SessionKey != "" {
+	online := actualLaunch == protocol.LaunchRex && stage == protocol.StageOnline
+	if actualLaunch != protocol.LaunchRex && in.Wait && sessionKey != "" {
 		waitDur := defaultStartOnlineWait
 		if in.TimeoutSec > 0 {
 			waitDur = time.Duration(in.TimeoutSec) * time.Second
@@ -702,12 +794,15 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 				waitDur = maxStartOnlineWait
 			}
 		}
-		online = h.waitForSessionOnline(ctx, res.SessionKey, role, waitDur)
+		online = h.waitForSessionOnline(ctx, sessionKey, role, waitDur)
 	}
 
 	return StartSessionResp{
 		Status:          "started",
-		SessionKey:      res.SessionKey,
+		Stage:           stage,
+		Launch:          actualLaunch,
+		Terminal:        res.Terminal,
+		SessionKey:      sessionKey,
 		Tool:            tool,
 		DeviceID:        dev.ID,
 		DeviceName:      dev.Name,
@@ -917,6 +1012,7 @@ func (h *Hub) createConcurrencyApproval(ctx context.Context, proj store.Project,
 		Count:       1,
 		ActiveNow:   active,
 		MaxLimit:    limit,
+		Launch:      protocol.EffectiveLaunchMode(tool, dev.ToolConfig),
 	}
 	roleLabel := "新会话"
 	if role != "" {
@@ -1091,9 +1187,6 @@ func (h *Hub) registerAutoSessionWeb(api huma.API) {
 		}
 		if d.Revoked {
 			return nil, huma.Error400BadRequest("设备已移除，无法修改工具配置")
-		}
-		if tc, ok := in.Body.Tools[protocol.ToolClaude]; ok && tc.AutoEnabled != nil && *tc.AutoEnabled {
-			return nil, huma.Error400BadRequest("Claude Code 仅支持观察，不能开启自动开启开关")
 		}
 		if in.Body.MaxConcurrent != 0 && (in.Body.MaxConcurrent < protocol.MinDeviceMaxConcurrent || in.Body.MaxConcurrent > protocol.MaxDeviceMaxConcurrent) {
 			return nil, huma.Error400BadRequest(fmt.Sprintf("同时运行上限需在 %d～%d 之间", protocol.MinDeviceMaxConcurrent, protocol.MaxDeviceMaxConcurrent))
@@ -1284,11 +1377,84 @@ func (h *Hub) registerAutoSessionWeb(api huma.API) {
 	})
 }
 
+// DeviceLaunchSummary 是给调度角色看的设备摘要：每个工具现在能不能开、用什么方式、为什么不能。
+type DeviceLaunchSummary struct {
+	Device string              `json:"device"`
+	Online bool                `json:"online"`
+	Mine   bool                `json:"pm_device,omitempty" doc:"本项目主调度所在设备（不指定设备时默认开在这里）"`
+	Tools  []ToolLaunchSummary `json:"tools"`
+}
+
+// ToolLaunchSummary 是单个工具在某设备上的开启条件摘要。
+type ToolLaunchSummary struct {
+	Tool   string `json:"tool"`
+	Ready  bool   `json:"ready"`
+	Launch string `json:"launch,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
 // registerAutoSessionAgent 注册设备认证的 CLI / 主调度 / 主助理开新会话接口（R-627）。
 // 严格校验权限：
 // - AI 会话调用（带 session_key）：仅限本项目主调度或主助理，且项目必须开启「允许主调度与主助理直接开启会话」（D-11072 #4）；
 // - 访客、分享、讨论、无权限身份一律拒绝。
 func (h *Hub) registerAutoSessionAgent(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "agent-session-devices",
+		Method:      http.MethodPost,
+		Path:        "/api/agent/sessions/devices",
+		Tags:        []string{"agent"},
+		Summary:     "列出各设备上哪些工具现在能开启、用什么方式（主调度 / 主助理 / 本机 CLI）",
+	}, func(ctx context.Context, in *struct {
+		Body struct {
+			SessionKey string `json:"session_key,omitempty"`
+		}
+	}) (*struct {
+		Body struct {
+			Devices []DeviceLaunchSummary `json:"devices"`
+		}
+	}, error) {
+		projectID := ""
+		if key := strings.TrimSpace(in.Body.SessionKey); key != "" {
+			me, err := h.store.GetSession(ctx, key)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			if me.Role != roles.PM && me.Role != roles.Aide {
+				return nil, huma.Error403Forbidden("只有项目的主调度或主助理可以查看开启条件")
+			}
+			projectID = me.ProjectID
+		}
+		pmDev := ""
+		if projectID != "" {
+			if d, err := h.resolveTargetDevice(ctx, projectID, "", ""); err == nil {
+				pmDev = d.ID
+			}
+		}
+		devs, err := h.store.ListDevices(ctx)
+		if err != nil {
+			return nil, apiErr(err)
+		}
+		out := &struct {
+			Body struct {
+				Devices []DeviceLaunchSummary `json:"devices"`
+			}
+		}{}
+		out.Body.Devices = []DeviceLaunchSummary{}
+		for _, d := range devs {
+			if d.Revoked {
+				continue
+			}
+			f := h.factsFor(d)
+			sum := DeviceLaunchSummary{Device: d.Name, Online: f.online, Mine: d.ID == pmDev}
+			for _, t := range harnessTools {
+				st := evalHarness(d, t, f)
+				sum.Tools = append(sum.Tools, ToolLaunchSummary{Tool: t, Ready: st.Ready, Launch: st.LaunchMode, Reason: st.Reason})
+			}
+			out.Body.Devices = append(out.Body.Devices, sum)
+		}
+		return out, nil
+	})
+
 	huma.Register(api, huma.Operation{
 		OperationID: "agent-start-session",
 		Method:      http.MethodPost,
