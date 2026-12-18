@@ -76,11 +76,32 @@ func TestLastReplySynced(t *testing.T) {
 	if out := hook(t, "claude", map[string]any{"session_id": "pm-r", "cwd": cwd, "hook_event_name": "Stop", "last_assistant_message": "## 清场报告\n全部完成"}); !strings.Contains(out, `"decision":"block"`) {
 		t.Fatalf("没挂 ks wait 应被拦：%s", out)
 	}
+	// R-909：报告必须在再次挂起前就能读到，不能等下一次 Stop 才拼接。
+	const report = "## 清场报告\n全部完成"
+	const standby = "已挂上 ks wait 待命。"
+	hasReport := func() bool {
+		var body struct {
+			Turns []struct {
+				Messages []store.TurnMessage `json:"messages"`
+			} `json:"turns"`
+		}
+		e.call("GET", "/api/sessions/claude:pm-r/turns", nil, &body)
+		count := 0
+		for _, turn := range body.Turns {
+			for _, msg := range turn.Messages {
+				if msg.Phase == protocol.MsgPhaseFinal && msg.Text == report {
+					count++
+				}
+			}
+		}
+		return count == 1
+	}
+	e.waitFor("未挂起时报告已独立可见", hasReport)
 	go func() { _ = c.Do(context.Background(), "GET", "/wait?session_key=claude:pm-r&timeout=3s", nil, nil) }()
 	e.waitFor("挂起登记", func() bool { return e.session("claude:pm-r").Parked })
 	hook(t, "claude", map[string]any{"session_id": "pm-r", "cwd": cwd, "hook_event_name": "Stop", "last_assistant_message": "已挂上 ks wait 待命。"})
-	e.waitFor("被拦下的报告并入最后回复", func() bool {
+	e.waitFor("最后回复更新为待命提示且原报告仍只出现一次", func() bool {
 		d := get("claude:pm-r")
-		return d.LastReply != nil && d.LastReply.Text == "## 清场报告\n全部完成\n\n已挂上 ks wait 待命。"
+		return d.LastReply != nil && d.LastReply.Text == standby && hasReport()
 	})
 }
