@@ -40,7 +40,7 @@ export function StatusPill({ state, since, now, compact, bg, inferred }: { state
     <span className={cx('inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors duration-500', s.pill)}>
       <StatusDot state={state} />
       {label}
-      {show && <span className="font-normal opacity-70 tabular">{shortDuration(since, now)}</span>}
+      {show && <span className="font-normal opacity-70 tabular dark:opacity-100">{shortDuration(since, now)}</span>}
     </span>
   )
   return show ? <Tip content={t.stateSince(label, duration(since, now), absTime(since))}>{pill}</Tip> : pill

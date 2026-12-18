@@ -359,7 +359,7 @@ export function RefChip({ code, size = 'inline', status, title, suffix, hint, tu
         <>
           <span className={cx('font-medium text-fg', !flow && 'min-w-0 truncate')}>{shortTitle(name)}</span>
           {flow && ' '}
-          <span className="shrink-0 font-mono text-[0.8em] whitespace-nowrap text-fg-3">{code}</span>
+          <span className="shrink-0 font-mono text-[0.8em] whitespace-nowrap text-fg-3 dark:text-[max(10.5px,0.8em)]">{code}</span>
         </>
       ) : (
         code

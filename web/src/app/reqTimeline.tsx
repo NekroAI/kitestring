@@ -52,7 +52,7 @@ function Node({ tone = dot.base, head, at, now, muted, children }: { tone?: stri
   return (
     <div className="relative pl-[22px]">
       <span aria-hidden className={cx('absolute top-[3px] left-0 size-[15px] rounded-full border-2 border-surface', tone)} />
-      <div className={cx('min-w-0', muted && 'opacity-55')}>
+      <div className={cx('min-w-0', muted && 'opacity-55 dark:opacity-85')}>
         {head && (
           <div className="flex items-baseline gap-2 text-[12.5px] leading-normal text-fg-3">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">{head}</div>

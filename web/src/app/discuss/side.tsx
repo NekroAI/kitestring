@@ -87,14 +87,14 @@ export function MoreChannels({ Head }: { Head: (p: { children: string }) => Reac
       <div className="mb-1 overflow-hidden rounded-card bg-surface shadow-sh1" data-more-discuss="">
         {list.map((d) => (
           <Link key={d.id} to={sc.to(`discuss/${d.id}`)} className="press group flex w-full items-center gap-3.5 pl-4 text-left">
-            <MessagesSquare className="size-[19px] shrink-0 text-fg-3" />
+            <MessagesSquare className="size-[19px] shrink-0 text-fg-3 dark:text-fg-2" />
             <span className="flex h-[62px] min-w-0 flex-1 items-center gap-2 border-t border-line pr-3.5 group-first:border-t-0">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[16px] text-fg">{d.title}</span>
                 <span className="block truncate text-[12.5px] text-fg-3">{[D.people(d.members.filter((m) => m.state === 'joined').length), d.share ? shareUntil(d.share.expires_at) : D.internalOnly].join(t.common.sep)}</span>
               </span>
               <Mark d={d} />
-              <ChevronRight className="size-4 shrink-0 text-fg-3/70" />
+              <ChevronRight className="size-4 shrink-0 text-fg-3/70 dark:text-fg-3" />
             </span>
           </Link>
         ))}

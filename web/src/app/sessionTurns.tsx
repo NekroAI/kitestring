@@ -481,7 +481,7 @@ export function PendingWeb({ x, busy, hit }: { x: TurnItem; busy: boolean; hit: 
 // KiteMark：纸鸢送达消息的小风筝。
 function KiteMark() {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden className="size-3.5 text-seal">
+    <svg viewBox="0 0 16 16" aria-hidden className="size-3.5 text-reply">
       <path d="M8 1.5l5 5-5 8-5-8z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
       <path d="M3 6.5h10M8 1.5v13" stroke="currentColor" strokeWidth="1" />
     </svg>

@@ -98,7 +98,7 @@ export function OwnBadge({ own, who, className }: { own: Own; who?: string; clas
     <span title={own.text} className={cx('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium', toneCls[own.tone], className)}>
       <Icon className="size-3 shrink-0" />
       <span className="shrink-0">{own.short}</span>
-      {who && <span className="min-w-0 truncate font-normal opacity-80">· {who}</span>}
+      {who && <span className="min-w-0 truncate font-normal opacity-80 dark:opacity-100">· {who}</span>}
     </span>
   )
 }

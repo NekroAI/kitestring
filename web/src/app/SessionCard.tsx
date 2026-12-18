@@ -175,7 +175,7 @@ export function ReqCount({ s }: { s: Session }) {
           trigger={
             <button onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-0.5 rounded-md border border-line bg-surface-2 px-1.5 text-[11px] leading-[18px] font-semibold text-fg-2 transition hover:border-accent pointer-coarse:py-0.5">
               {t.ref.more(rest.length)}
-              <ChevronDown className="size-3 opacity-70" />
+              <ChevronDown className="size-3 opacity-70 dark:opacity-100" />
             </button>
           }
           items={rest.map((r) => ({ label: r.title, hint: r.code, icon: <ReqGlyph status={r.status} />, onSelect: () => openReq(r.code) }))}

@@ -17,7 +17,7 @@ const MermaidView = lazy(() => import('./flow').then((m) => ({ default: m.Mermai
 // ---------- 判定图标与清单 ----------
 
 export function ResultIcon({ result, className }: { result?: string; className?: string }) {
-  const tone = result === 'pass' ? 'text-run' : result === 'fail' ? 'text-danger' : 'text-seal'
+  const tone = result === 'pass' ? 'text-run' : result === 'fail' ? 'text-danger' : 'text-reply'
   return (
     <svg viewBox="0 0 16 16" className={cx('size-4 shrink-0', tone, className)} aria-label={t.blocks.result[result ?? 'ask']}>
       <circle cx="8" cy="8" r="7" fill="currentColor" opacity=".16" />

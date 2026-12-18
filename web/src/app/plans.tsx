@@ -460,7 +460,7 @@ function OwnerMenu({ owner, projectId, onPick, sessions, className }: { owner?: 
         <button className={cx('flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-sm text-fg transition hover:bg-hover', className)}>
           {owner ? targetGroup(owner) === 'now' ? <Zap className="size-4 shrink-0 text-accent" /> : <StatusDot state={displayState(owner)} /> : <Send className="size-4 shrink-0 text-fg-3" />}
           <span className="min-w-0 flex-1 truncate">{owner ? targetLabel(owner) : t.plan.noOwner}</span>
-          <ChevronDown className="size-3 shrink-0 opacity-60" />
+          <ChevronDown className="size-3 shrink-0 opacity-60 dark:opacity-100" />
         </button>
       }
       items={[{ label: t.plan.noOwner, checked: !owner, onSelect: () => onPick('') }, { type: 'separator' }, ...targetItems(sessions.filter((s) => s.role !== 'advisor' && s.role !== 'reviewer' && s.role !== 'aide'), projectId, (s) => onPick(s.key), { checked: owner?.key })]}
@@ -847,7 +847,7 @@ export function PlanEditor({ open, onClose, plan, defaultProject, onCreated }: {
                 <button className={chip}>
                   <ProjGlyph />
                   <span className="truncate">{proj?.name ?? t.reqs.noProject}</span>
-                  <ChevronDown className="size-3 opacity-60" />
+                  <ChevronDown className="size-3 opacity-60 dark:opacity-100" />
                 </button>
               }
               items={[{ label: t.reqs.noProject, checked: !project, onSelect: () => setProject(undefined) }, ...(projects.data?.projects ?? []).filter((p) => !p.hidden || p.id === project).map((p) => ({ label: p.name, hint: p.remote, checked: p.id === project, onSelect: () => setProject(p.id) }))]}

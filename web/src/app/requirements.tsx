@@ -141,7 +141,7 @@ export function StatusMenu({ r, size = 'sm' }: { r: Requirement; size?: 'sm' | '
       trigger={
         <button onClick={(e) => e.stopPropagation()} className={cx('inline-flex shrink-0 items-center gap-1 rounded-md font-medium whitespace-nowrap transition hover:brightness-95', size === 'sm' ? 'px-1.5 py-0.5 text-xs' : 'px-2.5 py-1 text-sm', statusCls[r.status]?.pill)}>
           {t.reqStatus[r.status]}
-          <ChevronDown className="size-3 opacity-70" />
+          <ChevronDown className="size-3 opacity-70 dark:opacity-100" />
         </button>
       }
       items={statusItems(r, setStatus)}
@@ -420,7 +420,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
                 <button className={chip}>
                   <ReqGlyph status={f.status ?? 'ready'} />
                   {t.reqStatus[f.status ?? 'ready']}
-                  <ChevronDown className="size-3 opacity-60" />
+                  <ChevronDown className="size-3 opacity-60 dark:opacity-100" />
                 </button>
               }
               items={allStatuses.map((s) => ({ label: t.reqStatus[s], hint: t.reqStatusHint[s], checked: s === f.status, onSelect: () => setF({ ...f, status: s as ReqFields['status'] }) }))}
@@ -431,7 +431,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
                 <button className={chip}>
                   <PriorityDot p={f.priority ?? 'P2'} />
                   {t.priority[f.priority ?? 'P2']}
-                  <ChevronDown className="size-3 opacity-60" />
+                  <ChevronDown className="size-3 opacity-60 dark:opacity-100" />
                 </button>
               }
               items={priorities.map((p) => ({ label: t.priority[p], checked: p === f.priority, icon: <PriorityDot p={p} />, onSelect: () => setF({ ...f, priority: p as ReqFields['priority'] }) }))}
@@ -442,7 +442,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
                 <button data-pick-project={needPick ? '' : undefined} className={cx(chip, needPick && 'border-wait/60 bg-wait-soft text-wait hover:text-wait')}>
                   <ProjGlyph />
                   <span className="truncate">{proj?.name ?? (needPick ? t.scope.pickProject : t.reqs.noProject)}</span>
-                  <ChevronDown className="size-3 opacity-60" />
+                  <ChevronDown className="size-3 opacity-60 dark:opacity-100" />
                 </button>
               }
               items={projectItems}
@@ -471,7 +471,7 @@ export function NewReqModal({ open, onClose, defaultProject, defaultSession, onC
                   <span className="min-w-0 flex-1 truncate">{to ? targetLabel(to) : t.assign.nobody}</span>
                   {to?.role && <RoleTag role={to.role} presence={presence(to) || undefined} />}
                   {to && <span className={cx('shrink-0 text-xs', targetGroup(to) === 'now' ? 'text-accent' : 'text-fg-3')}>{t.assign.when[targetGroup(to)]}</span>}
-                  <ChevronDown className="size-3 shrink-0 opacity-60" />
+                  <ChevronDown className="size-3 shrink-0 opacity-60 dark:opacity-100" />
                 </button>
               }
               items={[{ label: t.assign.nobody, checked: !to, onSelect: () => setTarget(null) }, { type: 'separator' }, ...targetItems(all, f.project_id, (s) => setTarget(s.key), { checked: to?.key })]}

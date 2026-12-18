@@ -424,7 +424,7 @@ export function MobileTabBar({
                 aria-label={c.tip ? `${c.label}${t.common.sep}${c.tip}` : c.label}
                 className={cx(
                   'relative z-[1] flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-full text-[11px] font-medium transition-[color,transform] duration-(--dur-1) active:scale-95 group-data-[dragging]/tabs:active:scale-100',
-                  isLit ? 'text-seal dark:text-accent' : 'text-fg-3',
+                  isLit ? 'text-seal dark:text-accent' : 'text-fg-3 dark:[&_svg]:text-fg-2',
                 )}
               >
                 <span key={i === shown ? 'on' : 'off'} className={cx('relative flex items-center justify-center', i === shown && over === null && 'tab-pop')}>

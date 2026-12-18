@@ -276,7 +276,7 @@ export function EvidenceBody({ e, r }: { e: Evidence; r: Requirement }) {
           )}
           {!!p.todo?.length && (
             <div className="grid gap-1.5 rounded-[10px] bg-reply-soft px-3.5 py-3">
-              <b className="text-[13px] text-seal">{t.blocks.todo(p.todo.length)}</b>
+              <b className="text-[13px] text-reply">{t.blocks.todo(p.todo.length)}</b>
               {p.todo.map((x, k) => (
                 <span key={k} className="text-sm break-words text-fg">
                   <Linkify text={x} />
@@ -394,7 +394,7 @@ export function VoidedEvidence({ e, r }: { e: Evidence; r: Requirement }) {
         <span className="min-w-0 flex-1 truncate">{t.review.voidedRow(e.void_reason ?? '')}</span>
         <span className="shrink-0 text-xs text-fg-3 tabular">{relTime(e.created_at, now)}</span>
       </summary>
-      <div className="mt-2 space-y-2 opacity-80">
+      <div className="mt-2 space-y-2 opacity-80 dark:opacity-100">
         {e.voided_at && (
           <p className="flex flex-wrap items-center gap-1 text-xs text-fg-3">
             {e.voided_by && <Who actor="agent" session={e.voided_by} role={e.voided_role} />}

@@ -582,7 +582,7 @@ export function Seal({ k, show, act, scene, className }: { k?: string; show?: bo
   const e = usePending(k)
   const on = SHOW_STAMP && !reducedMotion() && (show ?? (!!e && e.act !== 'move' && e.phase !== 'wait'))
   const a = act ?? e?.act ?? 'pass'
-  const tone = a === 'back' ? 'border-fg-3/70 text-fg-3' : a === 'answer' ? 'border-accent text-accent' : 'border-seal text-seal'
+  const tone = a === 'back' ? 'border-fg-3/70 text-fg-3' : a === 'answer' ? 'border-accent text-accent' : 'border-reply text-reply'
   return (
     <AnimatePresence>
       {on && (

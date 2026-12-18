@@ -159,7 +159,7 @@ export function ScopeTitle({ collapsed, outside }: { collapsed: boolean; outside
         </span>
         <span className="flex items-center gap-1.5 font-display text-[22px] leading-[1.2] text-fg">
           <span className="min-w-0 truncate">{sc.name || '…'}</span>
-          <ChevronDown className={cx('mt-[3px] size-[15px] shrink-0 text-fg-3 transition-transform duration-(--dur-2) ease-ks', open && 'rotate-180')} />
+          <ChevronDown className={cx('mt-[3px] size-[15px] shrink-0 text-fg-3 transition-transform duration-(--dur-2) ease-ks dark:text-fg-2', open && 'rotate-180')} />
         </span>
         <span data-scope-meta="" className="mt-1.5 block text-xs leading-[1.45] break-words text-fg-3">
           {meta}
@@ -175,7 +175,7 @@ export function ScopeTitle({ collapsed, outside }: { collapsed: boolean; outside
         >
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-reply" />
           <span className="min-w-0 flex-1">{t.scope.outsideShort(outside)}</span>
-          <ChevronRight className="size-3.5 shrink-0 opacity-75" />
+          <ChevronRight className="size-3.5 shrink-0 opacity-75 dark:opacity-100" />
         </button>
       )}
     </div>
@@ -189,7 +189,7 @@ export function MobileScopeTrigger({ className }: { className?: string }) {
   return (
     <button onClick={() => openScopePanel()} aria-label={`${t.scope.switch}${t.common.sep}${name}`} aria-expanded={open} className={cx('press tap flex h-10 min-w-0 items-center gap-1.5 rounded-[10px] pr-1.5 pl-1 text-left', className)}>
       <span className="min-w-0 truncate font-display text-[19px] text-fg">{name || '…'}</span>
-      <ChevronDown className={cx('size-4 shrink-0 text-fg-3 transition-transform duration-(--dur-2) ease-ks', open && 'rotate-180')} />
+      <ChevronDown className={cx('size-4 shrink-0 text-fg-3 transition-transform duration-(--dur-2) ease-ks dark:text-fg-2', open && 'rotate-180')} />
     </button>
   )
 }
@@ -311,7 +311,7 @@ function SearchBox({ q, setQ, placeholder, big }: { q: string; setQ: (v: string)
 }
 
 const GroupLabel = ({ children, right }: { children: ReactNode; right?: ReactNode }) => (
-  <div className="flex h-[30px] items-center px-2.5 pt-2 text-[11px] tracking-[0.24em] text-fg-3/80">
+  <div className="flex h-[30px] items-center px-2.5 pt-2 text-[11px] tracking-[0.24em] text-fg-3/80 dark:text-fg-3">
     {children}
     {right != null && <span className="ml-auto tracking-normal tabular">{right}</span>}
   </div>
@@ -372,7 +372,7 @@ function ScopeRowBody({ to, name, sub, n, big, hidden, pin, highlight, onDone }:
             onClick={pin.toggle}
             aria-label={pin.on ? t.scope.unpin : t.scope.pin}
             aria-pressed={pin.on}
-            className={cx('mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-wash-2', pin.on ? 'text-accent' : 'text-fg-3/70', !big && !pin.on && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+            className={cx('mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md transition hover:bg-wash-2', pin.on ? 'text-accent' : 'text-fg-3/70 dark:text-fg-2', !big && !pin.on && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
           >
             <Pin className="size-3.5" />
           </button>

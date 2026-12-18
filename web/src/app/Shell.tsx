@@ -79,7 +79,7 @@ function ThemeToggle({ collapsed }: { collapsed: boolean }) {
             data-theme-toggle=""
             data-theme-pref={pref}
             aria-label={tip}
-            className={cx('flex size-[30px] items-center justify-center rounded-lg text-fg-3 transition hover:bg-wash-2 hover:text-fg', open && 'bg-wash-2 text-fg')}
+            className={cx('flex size-[30px] items-center justify-center rounded-lg text-fg-3 transition hover:bg-wash-2 hover:text-fg dark:text-fg-2 dark:hover:text-fg', open && 'bg-wash-2 text-fg dark:text-fg')}
           >
             <Icon className="size-4" />
           </button>
@@ -134,7 +134,7 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
     cx(
       'relative flex shrink-0 items-center rounded-[9px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--ring) [&_svg]:shrink-0',
       c ? 'h-[38px] w-10 justify-center [&_svg]:size-[18px]' : 'h-[35px] w-full gap-[11px] px-2.5 text-sm [&_svg]:size-4',
-      active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3',
+      active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3 dark:[&_svg]:text-fg-2 dark:hover:[&_svg]:text-fg',
     )
   return (
     <aside className={cx('side-paper fixed inset-y-0 left-0 z-30 hidden flex-col overflow-hidden transition-[width] duration-200 ease-out pc:flex', c ? 'w-[68px]' : 'w-[248px]')}>
@@ -150,11 +150,11 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
               c ? 'mt-2.5 mb-1.5 h-9 w-10 justify-center hover:bg-wash' : 'mt-3 mb-3.5 h-8 w-full gap-[9px] bg-wash px-2.5 hover:bg-wash-2',
             )}
           >
-            <Search className="size-4 shrink-0" />
+            <Search className="size-4 shrink-0 dark:text-fg-2" />
             {!c && (
               <>
                 <span className="flex-1 text-left">{t.cmd.open}</span>
-                <span className="text-[11px] tracking-[0.08em] text-fg-3/70">{modKey}K</span>
+                <span className="text-[11px] tracking-[0.08em] text-fg-3/70 dark:text-fg-3">{modKey}K</span>
               </>
             )}
           </button>
@@ -185,7 +185,7 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
       <div data-sidebar-bottom="" className={cx('flex shrink-0 flex-col px-3.5', c && 'items-center')}>
         {/* 全局：展开态细线标题下三格横排；折叠态三图标在分界线上方，与下方主题 / 展开按钮分隔 */}
         {!c && (
-          <div className="mx-0.5 mt-2 mb-2 flex shrink-0 items-center gap-2.5 text-[11px] tracking-[0.3em] text-fg-3/75 before:h-px before:flex-1 before:bg-linear-to-r before:from-transparent before:to-line-strong after:h-px after:flex-1 after:bg-linear-to-r after:from-line-strong after:to-transparent">
+          <div className="mx-0.5 mt-2 mb-2 flex shrink-0 items-center gap-2.5 text-[11px] tracking-[0.3em] text-fg-3/75 dark:text-fg-3 before:h-px before:flex-1 before:bg-linear-to-r before:from-transparent before:to-line-strong after:h-px after:flex-1 after:bg-linear-to-r after:from-line-strong after:to-transparent">
             {t.nav.global}
           </div>
         )}
@@ -202,7 +202,7 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
                   className={cx(
                     'relative flex items-center justify-center rounded-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-(--ring) [&_svg]:size-[18px]',
                     c ? 'h-[38px] w-10' : 'h-[58px] flex-col gap-1.5 text-[12.5px]',
-                    active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', c && bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3',
+                    active ? cx('bg-wash-2 font-semibold text-fg [&_svg]:text-fg', c && bar) : 'text-fg-2 hover:bg-wash hover:text-fg [&_svg]:text-fg-3 dark:[&_svg]:text-fg-2 dark:hover:[&_svg]:text-fg',
                   )}
                 >
                   <n.icon />
@@ -228,7 +228,7 @@ function Sidebar({ counts, commsSearch, outside, connected, collapsed, onToggle 
           )}
           {c && <ThemeToggle collapsed={true} />}
           <Tip side="right" content={withKey(c ? t.nav.expand : t.nav.collapse, 'mod \\')}>
-            <button onClick={onToggle} aria-label={c ? t.nav.expand : t.nav.collapse} className={cx('flex size-[30px] items-center justify-center rounded-lg text-fg-3 transition hover:bg-wash-2 hover:text-fg', !c && 'ml-auto')}>
+            <button onClick={onToggle} aria-label={c ? t.nav.expand : t.nav.collapse} className={cx('flex size-[30px] items-center justify-center rounded-lg text-fg-3 transition hover:bg-wash-2 hover:text-fg dark:text-fg-2 dark:hover:text-fg', !c && 'ml-auto')}>
               {c ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
             </button>
           </Tip>

@@ -489,8 +489,8 @@ function Index({ objs, sel, onPick }: { objs: Obj[]; sel: string | null; onPick:
           return (
             <span key={o.code} data-obj={o.code} className={cx('inline-flex max-w-[15rem] items-center gap-1 rounded-md', on && 'ring-2 ring-accent/40')}>
               {o.pending && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-reply px-1 text-[10.5px] leading-4 font-semibold text-seal-fg">
-                  <DecGlyph open className="size-2.5 text-seal-fg" />
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-reply px-1 text-[10.5px] leading-4 font-semibold text-seal-fg dark:bg-reply-soft dark:text-reply dark:ring-1 dark:ring-inset dark:ring-reply/35">
+                  <DecGlyph open className="size-2.5 text-seal-fg dark:text-reply" />
                   {t.turns.pendingMark}
                 </span>
               )}

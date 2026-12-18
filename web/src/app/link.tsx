@@ -387,7 +387,7 @@ const levelText = (r: { level?: string; level_gte?: boolean }) => {
 
 const isWake = (a: string) => a.startsWith('wake')
 const stampBase = 'inline-flex shrink-0 items-center gap-1 rounded-[5px] border font-medium whitespace-nowrap tracking-[0.02em]'
-const stampOn = (a: string) => (isWake(a) ? 'border-seal/45 bg-seal/[0.06] text-seal dark:bg-seal/[0.12]' : 'border-line-strong bg-sunken/70 text-fg-2')
+const stampOn = (a: string) => (isWake(a) ? 'border-seal/45 bg-seal/[0.06] text-reply dark:border-reply/40 dark:bg-reply-soft/60' : 'border-line-strong bg-sunken/70 text-fg-2')
 
 // Stamp：动作印章。浏览态只盖选中的；编辑态四个都摆出来，没选的是虚线空框，点一下盖上
 function Stamp({ a, on = true, size = 'sm', onClick }: { a: string; on?: boolean; size?: 'sm' | 'md'; onClick?: () => void }) {

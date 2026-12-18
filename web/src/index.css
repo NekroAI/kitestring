@@ -75,15 +75,15 @@
   --surface-hover: #29324a;
   --line: rgb(190 210 240 / 0.1);
   --line-strong: rgb(190 210 240 / 0.18);
-  --fg: #ece6d8;
-  --fg-2: #c2bbaa;
-  --fg-3: #9a9585;
+  --fg: #f0ede5;
+  --fg-2: #d2cfc5;
+  --fg-3: #b2b1aa;
   --accent: #8db3e2;
   --accent-hover: #a3c2ea;
   --accent-soft: #26364f;
   --accent-fg: #14202f;
-  --seal: #c8483a;
-  --seal-hover: #d65a4b;
+  --seal: #c24436;
+  --seal-hover: #b23b2e;
   --seal-fg: #fbf6ec;
   --ring: rgb(141 179 226 / 0.4);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.2);
@@ -101,7 +101,7 @@
   --reply-soft: #352a31;
   --danger: #f07a8a;
   --danger-soft: #43282f;
-  --idle: #a29c8c;
+  --idle: #b2b1aa;
   --idle-soft: #2e3446;
   --lit: rgb(141 179 226 / 0.2);
   --kind-model: #c0aef2;
@@ -510,7 +510,7 @@ textarea {
     --seal-line-slate: #7d9ad0;
     --seal-line-empty: rgb(190 210 240 / 0.32);
     background: #0d1018;
-    color: #ece6d8;
+    color: var(--fg);
   }
   .seal-frame-ring {
     border-radius: inherit;
@@ -1047,7 +1047,7 @@ nav.fixed {
 }
 .dark .doc-paper {
   --bg: #161b27; --bg-sunken: #12161f; --surface: #1a1f2b; --surface-2: #212736; --surface-3: #283043; --surface-hover: #242b3b;
-  --line: rgb(190 210 240 / 0.1); --line-strong: rgb(190 210 240 / 0.18); --fg: #ddd7c8; --fg-2: #b8b1a1; --fg-3: #8f8a7c;
+  --line: rgb(190 210 240 / 0.1); --line-strong: rgb(190 210 240 / 0.18); --fg: #e8e5dc; --fg-2: #cac7be; --fg-3: #aaa9a2;
   --accent: #8db3e2; --accent-soft: #26364f; --wait: #e8b54a; --wait-soft: #3a3428; --wash: rgb(200 215 240 / 0.045); --wash-2: rgb(200 215 240 / 0.08);
   --checker-a: #2b3141; --checker-b: #343b4d;
   color-scheme: dark;
@@ -1066,14 +1066,14 @@ nav.fixed {
 .doc-code .hljs-emphasis { font-style: italic; }
 .doc-code .hljs-strong { font-weight: 600; }
 /* 深色纸面上的一套：同样的色相，调亮、降饱和，和界面深色主题的状态色同一路 */
-.dark .doc-code .hljs-comment, .dark .doc-code .hljs-quote { color: #8b8778; }
+.dark .doc-code .hljs-comment, .dark .doc-code .hljs-quote { color: #a5a49c; }
 .dark .doc-code .hljs-keyword, .dark .doc-code .hljs-selector-tag, .dark .doc-code .hljs-literal, .dark .doc-code .hljs-doctag, .dark .doc-code .hljs-meta .hljs-keyword { color: #e8907c; }
 .dark .doc-code .hljs-string, .dark .doc-code .hljs-regexp, .dark .doc-code .hljs-addition, .dark .doc-code .hljs-meta .hljs-string { color: #8fcca7; }
 .dark .doc-code .hljs-number, .dark .doc-code .hljs-symbol, .dark .doc-code .hljs-bullet, .dark .doc-code .hljs-variable.constant_ { color: #e2b36a; }
 .dark .doc-code .hljs-title, .dark .doc-code .hljs-section, .dark .doc-code .hljs-title.function_, .dark .doc-code .hljs-selector-id, .dark .doc-code .hljs-selector-class { color: #8db3e2; }
 .dark .doc-code .hljs-type, .dark .doc-code .hljs-built_in, .dark .doc-code .hljs-title.class_, .dark .doc-code .hljs-params { color: #b9a2ea; }
 .dark .doc-code .hljs-attr, .dark .doc-code .hljs-attribute, .dark .doc-code .hljs-name, .dark .doc-code .hljs-tag, .dark .doc-code .hljs-property { color: #7cc4d6; }
-.dark .doc-code .hljs-meta, .dark .doc-code .hljs-link { color: #9a9585; }
+.dark .doc-code .hljs-meta, .dark .doc-code .hljs-link { color: #aaa9a2; }
 .dark .doc-code .hljs-deletion { color: #f08aa0; }
 
 /* 印记（R-96）：悬停或聚焦任一编号，同页所有同一对象一起亮起来。 */

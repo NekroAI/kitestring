@@ -412,7 +412,7 @@ export function Tile({ r, faded }: { r: Requirement; faded?: boolean }) {
         'group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border border-line bg-surface py-2 pr-2.5 pl-3.5 shadow-xs transition-[transform,box-shadow,opacity] duration-150 outline-none hover:-translate-y-px hover:shadow-card focus-visible:ring-2 focus-visible:ring-accent/50 active:cursor-grabbing',
         c.phone ? 'min-h-[76px]' : 'h-[76px]',
         r.status === 'review' && 'border-reply/40',
-        faded && 'opacity-70',
+        faded && 'opacity-70 dark:opacity-85',
         c.td?.dragging === r.code && 'opacity-40',
       )}
     >

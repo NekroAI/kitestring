@@ -311,12 +311,12 @@ export function decisionAsk(d: Decision, s?: Session): Ask {
 // ---------- 条目 ----------
 
 const kindTone: Record<AskKind, string> = {
-  review: 'text-seal',
+  review: 'text-reply',
   decide: 'text-wait',
   approve: 'text-wait',
   request: 'text-wait',
   plan: 'text-accent',
-  stage: 'text-seal',
+  stage: 'text-reply',
   orphan: 'text-fg-2',
   blocked: 'text-danger',
   waited: 'text-wait',
@@ -334,12 +334,12 @@ const kindTone: Record<AskKind, string> = {
 
 // 手机分组卡里每行左侧的色块图标（R-510）：验收用朱砂印章，决策用靛蓝问号……与 kindTone 同一套颜色
 const kindIcon: Record<AskKind, [typeof Stamp, string]> = {
-  review: [Stamp, 'bg-reply-soft text-seal'],
+  review: [Stamp, 'bg-reply-soft text-reply'],
   decide: [MessageCircleQuestionMark, 'bg-accent-soft text-accent'],
   approve: [Check, 'bg-wait-soft text-wait'],
   request: [Shuffle, 'bg-wait-soft text-wait'],
   plan: [MapIcon, 'bg-accent-soft text-accent'],
-  stage: [Flag, 'bg-reply-soft text-seal'],
+  stage: [Flag, 'bg-reply-soft text-reply'],
   orphan: [Inbox, 'bg-sunken text-fg-2'],
   blocked: [OctagonAlert, 'bg-danger-soft text-danger'],
   waited: [Hourglass, 'bg-wait-soft text-wait'],

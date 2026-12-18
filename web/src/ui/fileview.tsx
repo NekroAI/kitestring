@@ -123,7 +123,7 @@ function CodeView({ text, lang, numbered }: { text: string; lang: string; number
   return (
     <div data-pan-x="" className="doc-code min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-width:thin]">
       <div className="flex min-w-max font-mono text-[12.5px] leading-[1.65]">
-        <pre aria-hidden className="sticky left-0 shrink-0 border-r border-line bg-surface-2 py-3 pr-2.5 pl-3 text-right text-fg-3/70 select-none tabular">{gutter}</pre>
+        <pre aria-hidden className="sticky left-0 shrink-0 border-r border-line bg-surface-2 py-3 pr-2.5 pl-3 text-right text-fg-3/70 select-none tabular dark:text-fg-3">{gutter}</pre>
         <pre className="py-3 pr-6 pl-3 whitespace-pre text-fg select-text">{hl ?? (text || t.attach.empty)}</pre>
       </div>
     </div>

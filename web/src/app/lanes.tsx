@@ -715,7 +715,7 @@ export function StateTag({ s, tone, now }: { s: Session; tone: Tone; now: number
       <span className={cx('inline-flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-1.5 text-[11.5px] leading-4 whitespace-nowrap tabular', pill[tone])}>
         <Lamp tone={tone} k={s.key} />
         {word}
-        {el && <span className="opacity-75">{el}</span>}
+        {el && <span className="opacity-75 dark:opacity-100">{el}</span>}
       </span>
     </Tip>
   )
@@ -963,7 +963,7 @@ function ShellLane({ row, now, mode, last }: { row: SubRow; now: number; mode: L
   )
   return (
     <div data-shell={x.ref} data-shell-status={x.status} data-shell-hot={x.hot || undefined} className={cx('grid h-6 items-center text-fg-3', cols[mode], mode === 'phone' && 'h-auto py-0.5')}>
-      <div className={cx('flex min-w-0 items-center gap-1.5 pr-3 pl-6 text-[11.5px]', ended && x.status !== 'failed' && 'opacity-75')}>
+      <div className={cx('flex min-w-0 items-center gap-1.5 pr-3 pl-6 text-[11.5px]', ended && x.status !== 'failed' && 'opacity-75 dark:opacity-100')}>
         <span aria-hidden className="relative h-6 w-2.5 shrink-0">
           <span className={cx('absolute top-0 left-0 border-l border-line-strong', last ? 'h-1/2' : 'h-full')} />
           <span className="absolute top-1/2 left-0 w-full border-t border-line-strong" />
@@ -997,7 +997,7 @@ function SubLane({ row, k, now, mode, last }: { row: SubRow; k: string; now: num
   const spec = { k, agents: row.agents, sub: true, faded: ended }
   return (
     <div className={cx('grid h-6 items-center text-fg-3', cols[mode], mode === 'phone' && 'h-auto py-0.5')}>
-      <div className={cx('flex min-w-0 items-center gap-1.5 pr-3 pl-6 text-[11.5px]', ended && 'opacity-70')}>
+      <div className={cx('flex min-w-0 items-center gap-1.5 pr-3 pl-6 text-[11.5px]', ended && 'opacity-70 dark:opacity-100')}>
         {/* 树状缩进：竖线接上一行，横线指向这一行 */}
         <span aria-hidden className="relative h-6 w-2.5 shrink-0">
           <span className={cx('absolute top-0 left-0 border-l border-line-strong', last ? 'h-1/2' : 'h-full')} />
@@ -1007,10 +1007,10 @@ function SubLane({ row, k, now, mode, last }: { row: SubRow; k: string; now: num
           // 后台命令行：和 shell 泳道的「服务」「其他」同一个标签，写「命令」，不换行（R-327）
           <span className="min-w-[3.8em] shrink-0 rounded border border-line bg-surface-2 px-1 text-center text-[10.5px] leading-[15px] whitespace-nowrap text-fg-2">{t.desk.tl.sh.command}</span>
         ) : (
-          kind && <span className="w-9 shrink-0 text-[10.5px] whitespace-nowrap opacity-80">{kind}</span>
+          kind && <span className="w-9 shrink-0 text-[10.5px] whitespace-nowrap opacity-80 dark:opacity-100">{kind}</span>
         )}
         <Tip truncated={!row.guess} content={row.guess ? `${t.session.taskUnnamed}${t.common.sep}${row.label}` : row.label}>
-          <span data-shell-count={count ? row.kind : undefined} className={cx('min-w-0 flex-1 truncate', (row.guess || row.kind === 'more' || row.kind === 'shmore') && 'italic opacity-80')}>
+          <span data-shell-count={count ? row.kind : undefined} className={cx('min-w-0 flex-1 truncate', (row.guess || row.kind === 'more' || row.kind === 'shmore') && 'italic opacity-80 dark:opacity-100')}>
             {row.label}
           </span>
         </Tip>
@@ -1226,7 +1226,7 @@ export const EndedLane = memo(function EndedLane({ m, now, mode, zoom }: { m: Se
         className={cx('grid w-full min-w-0 cursor-pointer overflow-hidden rounded-[14px] bg-surface/40 text-left ring-1 ring-line ring-inset transition-colors duration-200 hover:bg-surface', subs.length ? 'grid-rows-[minmax(0,1fr)_auto]' : 'grid-rows-1')}
       >
         <div className={cx('grid min-h-0 min-w-0', cols[mode])}>
-          <div className="flex min-w-0 flex-col justify-center gap-0.5 px-3.5 py-1.5 opacity-80">
+          <div className="flex min-w-0 flex-col justify-center gap-0.5 px-3.5 py-1.5 opacity-80 dark:opacity-100">
             <div className="flex min-w-0 items-center gap-2">
               <ToolMark tool={m.tool} size="sm" />
               <span className="truncate text-[13.5px] font-semibold text-fg-2">{title}</span>

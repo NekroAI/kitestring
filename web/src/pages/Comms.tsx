@@ -110,7 +110,7 @@ function Row({
       className={cx(
         'flex h-[58px] min-w-0 cursor-pointer flex-col justify-center gap-1 overflow-hidden border-b border-line/70 px-3 text-left transition-colors outline-none last:border-b-0 focus-visible:bg-hover/70 sm:px-4',
         selected ? 'bg-accent-soft/75 shadow-[inset_2px_0_0_var(--accent)]' : 'hover:bg-hover/55',
-        dim && !selected && 'opacity-60',
+        dim && !selected && 'opacity-60 dark:opacity-85',
       )}
     >
       <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[12px]">

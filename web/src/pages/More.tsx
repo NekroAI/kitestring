@@ -16,18 +16,18 @@ import { MoreChannels } from '../app/discuss/side'
 function Row({ to, icon, label, value }: { to: string; icon: ReactNode; label: string; value?: ReactNode }) {
   return (
     <Link to={to} className="press group flex w-full items-center gap-3.5 pl-4 text-left">
-      <span className="flex shrink-0 text-fg-3 [&_svg]:size-[19px]">{icon}</span>
+      <span className="flex shrink-0 text-fg-3 dark:text-fg-2 [&_svg]:size-[19px]">{icon}</span>
       {/* 分隔线从图标右侧开始：画在每行文字区的上沿，第一行不画 */}
       <span className="flex h-[54px] min-w-0 flex-1 items-center gap-2 border-t border-line pr-3.5 group-first:border-t-0">
         <span className="min-w-0 flex-1 truncate text-[16px] text-fg">{label}</span>
         {value}
-        <ChevronRight className="size-4 shrink-0 text-fg-3/70" />
+        <ChevronRight className="size-4 shrink-0 text-fg-3/70 dark:text-fg-3" />
       </span>
     </Link>
   )
 }
 
-const Head = ({ children }: { children: ReactNode }) => <h2 className="mx-1 mt-6 mb-2.5 text-[11.5px] font-normal tracking-[0.28em] text-fg-3/80 first:mt-1">{children}</h2>
+const Head = ({ children }: { children: ReactNode }) => <h2 className="mx-1 mt-6 mb-2.5 text-[11.5px] font-normal tracking-[0.28em] text-fg-3/80 first:mt-1 dark:text-fg-3">{children}</h2>
 
 export default function MorePage() {
   const sc = useScope()
@@ -60,7 +60,7 @@ export default function MorePage() {
               key={n.key}
               to={n.to}
               aria-current={active ? 'page' : undefined}
-              className={cx('press relative flex h-[92px] flex-col items-center gap-2 rounded-card bg-surface pt-5 text-[14px] shadow-sh1 [&_svg]:size-[21px]', active ? 'font-semibold text-fg' : 'text-fg-2 [&_svg]:text-fg-3')}
+              className={cx('press relative flex h-[92px] flex-col items-center gap-2 rounded-card bg-surface pt-5 text-[14px] shadow-sh1 [&_svg]:size-[21px]', active ? 'font-semibold text-fg' : 'text-fg-2 [&_svg]:text-fg-3 dark:[&_svg]:text-fg-2')}
             >
               <n.icon />
               {n.label}

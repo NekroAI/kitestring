@@ -338,7 +338,7 @@ export function KeepOnlineTag({ s, now }: { s: Session; now: number }) {
       >
         <Lock className="size-3 shrink-0" />
         <span className="shrink-0 @max-[10rem]:hidden">{t.keepOnline.mark}</span>
-        <span className="truncate opacity-85 @max-[13rem]:hidden">{t.keepOnline.until(until)}</span>
+        <span className="truncate opacity-85 @max-[13rem]:hidden dark:opacity-100">{t.keepOnline.until(until)}</span>
       </span>
     </Tip>
   )

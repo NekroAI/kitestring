@@ -417,7 +417,7 @@ export function Brief({ r, compact, focus, hideMovePending }: { r: Requirement; 
             <button className={chip}>
               <PriorityDot p={r.priority} />
               {t.priority[r.priority]}
-              <ChevronDown className="size-3 opacity-70" />
+              <ChevronDown className="size-3 opacity-70 dark:opacity-100" />
             </button>
           }
           items={priorities.map((p) => ({ label: t.priority[p], checked: p === r.priority, icon: <PriorityDot p={p} />, onSelect: () => save({ priority: p as ReqFields['priority'] }) }))}
@@ -428,7 +428,7 @@ export function Brief({ r, compact, focus, hideMovePending }: { r: Requirement; 
             <button className={chip}>
               <ProjGlyph />
               <span className="truncate">{r.project_name || t.reqs.noProject}</span>
-              <ChevronDown className="size-3 shrink-0 opacity-70" />
+              <ChevronDown className="size-3 shrink-0 opacity-70 dark:opacity-100" />
             </button>
           }
           items={[

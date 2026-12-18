@@ -451,7 +451,7 @@ export function Stream({ msgs, members, me, viewer, paused, active, unreadFrom, 
       flush()
       out.push(
         <div key="unread" data-unread-line="">
-          <Center className="text-seal before:to-seal/40 after:to-seal/40">{D.unreadLine(unreadAfter(msgs, unreadFrom, me))}</Center>
+          <Center className="text-reply before:to-reply/40 after:to-reply/40">{D.unreadLine(unreadAfter(msgs, unreadFrom, me))}</Center>
         </div>,
       )
     }
