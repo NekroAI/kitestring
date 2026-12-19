@@ -39,6 +39,7 @@ import {
   type SessionDisambig,
   type WebDelivery,
 } from '../../lib/workspace'
+import { canMessage } from '../messageBox'
 import { clearQueuedEdit, useSessionQueuedEdits } from '../../lib/queuedEditStore'
 import { selectWorkspaceStatus } from '../../lib/workspaceStatus'
 import {
@@ -48,6 +49,7 @@ import {
   searchConversationBlocks,
 } from '../../lib/workspaceView'
 import { ErrorState, Skeleton, Tip } from '../../ui/base'
+import { useMobileShell } from '../../mobile/shell/MobileContext'
 import { MdScrollAnchorContext } from '../../ui/markdown'
 import { RoleBadge, StatusDot } from '../../ui/marks'
 import { Menu, type MenuItem } from '../../ui/overlay'
@@ -211,6 +213,8 @@ function ConversationPaneReady({
   decisions: Schemas['Decision'][]
 }) {
   const desktop = useDesktop()
+  const mobileShell = useMobileShell()
+  const useFloatingDock = !mobileShell.active
   const openAsk = useOpenAsk()
   const openThread = useOpenThread()
   const openNewReq = useParamPage('new')[1]
@@ -329,17 +333,20 @@ function ConversationPaneReady({
   const listInnerRef = useRef<HTMLDivElement>(null)
   const topSentinelRef = useRef<HTMLDivElement>(null)
   const bottomSentinelRef = useRef<HTMLDivElement>(null)
-  const fillComposerRef = useRef<((text: string) => void) | null>(null)
+  const fillComposerRef = useRef<((text: string) => boolean) | null>(null)
   const scrollIntentRef = useRef<ScrollIntent>('following')
   const anchorRef = useRef<{ entry?: string; proc?: string; el?: HTMLElement | null; top: number } | null>(null)
   const preSearchAnchorRef = useRef<{ entry?: string; proc?: string; offsetTop?: number; scrollTop: number; intent: ScrollIntent } | null>(null)
   const anchorTimerRef = useRef<number | null>(null)
   const prevPagesRef = useRef(0)
   const prevScrollHRef = useRef(0)
+  const prevClientHRef = useRef(0)
   const prevScrollTopRef = useRef(0)
+  const [rightPeekFits, setRightPeekFits] = useState(false)
   const programmaticScrollBottomRef = useRef(false)
   const prevVisibleIdsRef = useRef<string[]>([])
   const prevOptimisticIdsRef = useRef<Set<string>>(new Set())
+  const seenOptimisticReqIdsRef = useRef<Set<string>>(new Set())
   const restoredRef = useRef(false)
   const lastReadSentRef = useRef<string>('')
   const readInFlightRef = useRef(false)
@@ -471,16 +478,16 @@ function ConversationPaneReady({
     if (er.height === 0 && sr.top === 0) {
       return el.scrollHeight - el.scrollTop - el.clientHeight < 44
     }
-    const visibleBottom = er.bottom - Math.max(0, dockHeight)
-    return sr.top <= visibleBottom + 16 && sr.bottom >= er.top
-  }, [dockHeight])
+    const visibleBottom = er.bottom - (useFloatingDock ? Math.max(0, dockHeight) : 0)
+    return sr.top <= visibleBottom + 12 && sr.bottom >= er.top
+  }, [dockHeight, useFloatingDock])
 
   const maybeAdvanceRead = useCallback(() => {
     if (!explicitOpen || isObscured || readInFlightRef.current || !turnsReadyForRead) return
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
     if (!isTailVisibleInViewport()) return
 
-    // A3：当元信息抢先于已加载正文时，绝不越过已加载的真实内容推进游标；无可靠已加载记录时等待权威快照（0 次 /read）
+    // A3 / V3 #03：严禁越过实际已加载可见正文推进游标（取消正向 2s 容差），避免尚未加载到的 1 秒后新回复被提前消未读
     const metaLatest = effectiveInteractionTime(s)
     const loadedLatest = projection.lastLoadedAt
     if ((s.unread_count ?? 0) > 0 && (!loadedLatest || projection.blocks.length === 0)) return
@@ -490,8 +497,7 @@ function ConversationPaneReady({
       const metaMs = Date.parse(metaLatest)
       const loadedMs = Date.parse(loadedLatest)
       if (Number.isFinite(metaMs) && Number.isFinite(loadedMs)) {
-        // 已加载内容若滞后于元信息，只推进到实际已渲染可见的最新记录时间
-        cursor = metaMs > loadedMs + 2000 ? loadedLatest : metaLatest
+        cursor = metaMs > loadedMs ? loadedLatest : metaLatest
       }
     }
     if (!cursor) return
@@ -575,15 +581,31 @@ function ConversationPaneReady({
       }
       prevPagesRef.current = pages.length
       prevScrollHRef.current = el.scrollHeight
+      prevClientHRef.current = el.clientHeight
       prevScrollTopRef.current = el.scrollTop
       prevVisibleIdsRef.current = curIds
       prevOptimisticIdsRef.current = curOptIds
+      for (const o of optimisticList) seenOptimisticReqIdsRef.current.add(o.clientRequestId)
       return
     }
 
+    // V3 #05：用 clientRequestId 串联乐观行、HTTP 回执、服务端 pending 与 turn.inbox，任意先后顺序同一发送最多计 1 次
     const replacedServerIds = new Set<string>()
     for (const o of optimisticList) {
+      seenOptimisticReqIdsRef.current.add(o.clientRequestId)
       if (o.serverId) replacedServerIds.add(o.serverId)
+    }
+    for (const p of pending) {
+      if (p.client_request_id && seenOptimisticReqIdsRef.current.has(p.client_request_id)) {
+        replacedServerIds.add(p.id)
+      }
+    }
+    for (const tr of turns) {
+      for (const m of tr.inbox ?? []) {
+        if (m.client_request_id && seenOptimisticReqIdsRef.current.has(m.client_request_id)) {
+          replacedServerIds.add(m.id)
+        }
+      }
     }
 
     if (pages.length > prevPagesRef.current && prevPagesRef.current > 0) {
@@ -616,27 +638,45 @@ function ConversationPaneReady({
 
     prevPagesRef.current = pages.length
     prevScrollHRef.current = el.scrollHeight
+    prevClientHRef.current = el.clientHeight
     prevScrollTopRef.current = el.scrollTop
     prevVisibleIdsRef.current = curIds
     prevOptimisticIdsRef.current = curOptIds
   })
 
-  // 容器尺寸变化（详情开合、软键盘升降、图片加载、过程/代码展开）：仅 following 贴底，reading/locating 严格守锚并同步离底提示（#13 / B8）
+  // 容器尺寸变化（详情开合、视口缩放、软键盘升降、图片加载、过程/代码展开）：
+  // V3 #06：同时追踪 scrollHeight 与 clientHeight 变化，视口单独缩小时保持贴底或及时弹出「回到最新」；
+  // V3 #12：实测右侧真实可用留白宽度决定是否开启超宽悬停速览，杜绝 1680px 含侧栏右缘裁切。
   useEffect(() => {
     const el = scrollRef.current
     const inner = listInnerRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
+    const syncPeek = () => {
+      if (!inner) return
+      const gutter = (el.clientWidth - inner.clientWidth) / 2
+      setRightPeekFits((prev) => {
+        const next = gutter >= 328
+        return prev === next ? prev : next
+      })
+    }
+    syncPeek()
     const sync = () => {
+      syncPeek()
       const nextH = el.scrollHeight
-      if (Math.abs(nextH - prevScrollHRef.current) < 2) return
+      const nextClientH = el.clientHeight
+      const hChanged = Math.abs(nextH - prevScrollHRef.current) >= 2
+      const cChanged = Math.abs(nextClientH - prevClientHRef.current) >= 2
+      if (!hChanged && !cChanged) return
       if (scrollIntentRef.current === 'following') {
         el.scrollTop = nextH
         setAwayFromBottom(false)
+        maybeAdvanceRead()
       } else {
         restoreAnchor(el)
         syncBottomDistance(el)
       }
       prevScrollHRef.current = nextH
+      prevClientHRef.current = nextClientH
     }
     const ro = new ResizeObserver(sync)
     ro.observe(el)
@@ -645,7 +685,7 @@ function ConversationPaneReady({
       ro.disconnect()
       if (anchorTimerRef.current !== null) window.clearTimeout(anchorTimerRef.current)
     }
-  }, [restoreAnchor, syncBottomDistance])
+  }, [restoreAnchor, syncBottomDistance, maybeAdvanceRead])
 
   // 顶部滚近时自动加载更早历史
   const loadOlder = useCallback(() => void turnsQ.fetchNextPage(), [turnsQ])
@@ -839,10 +879,35 @@ function ConversationPaneReady({
               : container.querySelector<HTMLElement>(`[data-entry="${CSS.escape(hit.entryId)}"]`)
           if (node) {
             const er = container.getBoundingClientRect()
-            const tr = node.getBoundingClientRect()
-            const visibleH = Math.max(120, container.clientHeight - dockHeight)
-            const desiredTop = Math.round(Math.min(Math.max(56, visibleH * 0.32), visibleH - 56))
-            const targetTop = Math.max(0, container.scrollTop + tr.top - er.top - desiredTop)
+            let targetRect = node.getBoundingClientRect()
+            // V3 #08：当命中位于展开的长代码块或长正文深处时，精确定位到首个匹配文本节点的真实屏幕位置
+            const kw = searchQ.trim().toLowerCase()
+            if (hit.targetType === 'entry' && kw && typeof document.createTreeWalker === 'function') {
+              const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+              let curNode: Node | null = walker.nextNode()
+              while (curNode) {
+                const txt = curNode.textContent ?? ''
+                const idx = txt.toLowerCase().indexOf(kw)
+                if (idx >= 0) {
+                  try {
+                    const range = document.createRange()
+                    range.setStart(curNode, idx)
+                    range.setEnd(curNode, Math.min(txt.length, idx + kw.length))
+                    const rr = range.getBoundingClientRect()
+                    if (rr.height > 0 || rr.width > 0) {
+                      targetRect = rr
+                      break
+                    }
+                  } catch {
+                    // 忽略异常节点范围
+                  }
+                }
+                curNode = walker.nextNode()
+              }
+            }
+            const visibleH = Math.max(120, container.clientHeight - (useFloatingDock ? dockHeight : 0))
+            const desiredTop = Math.round(Math.min(Math.max(56, visibleH * 0.35), visibleH - 56))
+            const targetTop = Math.max(0, container.scrollTop + targetRect.top - er.top - desiredTop)
             container.scrollTo({ top: targetTop, behavior: 'auto' })
             anchorRef.current = {
               el: node,
@@ -855,7 +920,7 @@ function ConversationPaneReady({
         })
       })
     },
-    [searchHits, returnScrollTop, dockHeight, syncBottomDistance],
+    [searchHits, searchQ, returnScrollTop, dockHeight, useFloatingDock, syncBottomDistance],
   )
 
   const handleClearTempProcess = useCallback((anchorKey: string) => {
@@ -995,6 +1060,7 @@ function ConversationPaneReady({
         <span data-ws-live-step="tool" className="inline-flex min-w-0 items-center gap-1.5">
           <span aria-hidden className="ws-work-ring size-1.5 shrink-0 rounded-full bg-run" />
           <ToolCategoryIcon category={liveToolParsed.category} className="!size-3.5 text-run" />
+          <span className="shrink-0 text-[11px] text-fg-3">最近</span>
           <span className="min-w-0 overflow-hidden">
             <span
               key={liveToolParsed.text}
@@ -1070,14 +1136,14 @@ function ConversationPaneReady({
             <div className="flex min-w-0 flex-1 flex-col justify-center">
               <div className="flex min-w-0 items-center gap-1.5">
                 <Tip content={subMeta || titleText}>
-                  <h2 data-ws-title="" className="min-w-0 truncate font-display text-[15.5px] leading-[1.25] font-semibold text-fg">
+                  <h2 data-ws-title="" className="min-w-[4.5em] flex-1 truncate font-display text-[15.5px] leading-[1.25] font-semibold text-fg sm:flex-initial">
                     {titleText}
                   </h2>
                 </Tip>
                 {headerUniqueBadge && (
                   <span
                     data-ws-instance-tag=""
-                    className="shrink-0 rounded-[5px] bg-wash-2 px-1.5 py-px font-mono text-[11.5px] leading-4 font-semibold text-fg-2 tabular"
+                    className="max-w-[7rem] shrink-0 truncate rounded-[5px] bg-wash-2 px-1.5 py-px font-mono text-[11.5px] leading-4 font-semibold text-fg-2 tabular"
                   >
                     {headerUniqueBadge}
                   </span>
@@ -1516,7 +1582,7 @@ function ConversationPaneReady({
           >
             <div
               ref={listInnerRef}
-              style={{ paddingBottom: dockHeight > 0 ? dockHeight + 36 : 148 }}
+              style={{ paddingBottom: useFloatingDock ? (dockHeight > 0 ? dockHeight + 36 : 148) : 20 }}
               className="mx-auto w-full max-w-[780px] px-4 pt-5 sm:px-6 xl:max-w-[840px] 2xl:max-w-[920px]"
             >
               <div ref={topSentinelRef} className="pb-4 text-center text-[12px] text-fg-3">
@@ -1611,7 +1677,7 @@ function ConversationPaneReady({
                           activeRowId={activeHit?.rowId ?? locateActiveRowId}
                           tempExpandedProcesses={tempExpandedProcesses}
                           tempExpandEarly={tempExpandedEarly.has(block.key)}
-                          allowRightPeek={!detailOpen}
+                          allowRightPeek={!detailOpen && rightPeekFits}
                           onClearTempProcess={handleClearTempProcess}
                           onQuote={(q) => setQuote(sanitizeClientQuote(q))}
                           onLockAnchor={lockAnchor}
@@ -1629,7 +1695,7 @@ function ConversationPaneReady({
                             activeRowId={activeHit?.rowId ?? locateActiveRowId}
                             tempExpanded={tempExpandedProcesses.has(block.anchorKey)}
                             highlighted={highlightId === block.anchorKey}
-                            allowRightPeek={!detailOpen}
+                            allowRightPeek={!detailOpen && rightPeekFits}
                             onClearTempExpand={handleClearTempProcess}
                             onLockAnchor={lockAnchor}
                           />
@@ -1668,7 +1734,7 @@ function ConversationPaneReady({
           </div>
         </MdScrollAnchorContext.Provider>
 
-        {/* 悬浮式输入舱：无分块硬切，底部柔和渐隐衬底 + 上方悬浮回底胶囊与孤儿编辑草稿恢复卡 */}
+        {/* 桌面/平板为悬浮式输入舱，手机端改为常规 flex 底栏以彻底消除底部遮挡与 iOS 软键盘光标错位 */}
         <WorkspaceComposer
           s={s}
           who={who}
@@ -1685,53 +1751,58 @@ function ConversationPaneReady({
           successorTitle={successorTitle}
           headerReserve={headerHeight}
           liveStatusSlot={liveStatusSlot}
-          floating
+          floating={useFloatingDock}
           onHeightChange={setDockHeight}
           fillTextRef={fillComposerRef}
-          floatingAbove={
-            orphanedDrafts.length > 0 || awayFromBottom || unseenCount > 0 || returnScrollTop !== null ? (
+          dockAbove={
+            orphanedDrafts.length > 0 ? (
               <>
-                {(awayFromBottom || unseenCount > 0 || returnScrollTop !== null) && (
-                  <div className="pointer-events-none flex justify-center gap-2">
-                    {returnScrollTop !== null && (
-                      <WsButton
-                        size="md"
-                        variant="secondary"
-                        onClick={handleReturnOrigin}
-                        className="pointer-events-auto"
-                        faceClassName="rounded-full shadow-md"
-                        icon={<RotateCcw className="!size-3.5 text-accent" />}
-                      >
-                        {t.ws.returnOrigin}
-                      </WsButton>
-                    )}
-                    {(awayFromBottom || unseenCount > 0) && (
-                      <WsButton
-                        size="md"
-                        variant="secondary"
-                        data-ws-new-msg-pill=""
-                        data-ws-scroll-latest=""
-                        onClick={scrollToBottom}
-                        className="pointer-events-auto"
-                        faceClassName="rounded-full border-line-strong/85 bg-[var(--ws-raised,var(--surface))] shadow-sh2 hover:bg-hover"
-                        icon={<ArrowDown className="!size-3.5 text-reply" />}
-                      >
-                        {unseenCount > 0 ? t.ws.newMsgJump(unseenCount) : t.ws.scrollToLatest}
-                      </WsButton>
-                    )}
-                  </div>
-                )}
-                {orphanedDrafts.map((draft) => (
-                  <div key={draft.messageId} className="pointer-events-auto">
+                {orphanedDrafts.map((draft) => {
+                  const canMove = s.delivery_cap ? s.delivery_cap.can_send : canMessage(s)
+                  return (
                     <OrphanedEditDraftCard
+                      key={draft.messageId}
                       draft={draft}
                       delivered={deliveredInboxIdSet.has(draft.messageId)}
-                      onMoveToComposer={(txt) => fillComposerRef.current?.(txt)}
+                      canMoveToComposer={canMove}
+                      onMoveToComposer={(txt) => Boolean(fillComposerRef.current?.(txt))}
                       onDiscard={() => clearQueuedEdit(sessionKey, draft.messageId)}
                     />
-                  </div>
-                ))}
+                  )
+                })}
               </>
+            ) : undefined
+          }
+          floatingAbove={
+            awayFromBottom || unseenCount > 0 || returnScrollTop !== null ? (
+              <div className="pointer-events-none flex justify-center gap-2">
+                {returnScrollTop !== null && (
+                  <WsButton
+                    size="md"
+                    variant="secondary"
+                    onClick={handleReturnOrigin}
+                    className="pointer-events-auto"
+                    faceClassName="rounded-full shadow-md"
+                    icon={<RotateCcw className="!size-3.5 text-accent" />}
+                  >
+                    {t.ws.returnOrigin}
+                  </WsButton>
+                )}
+                {(awayFromBottom || unseenCount > 0) && (
+                  <WsButton
+                    size="md"
+                    variant="secondary"
+                    data-ws-new-msg-pill=""
+                    data-ws-scroll-latest=""
+                    onClick={scrollToBottom}
+                    className="pointer-events-auto"
+                    faceClassName="rounded-full border-line-strong/85 bg-[var(--ws-raised,var(--surface))] shadow-sh2 hover:bg-hover"
+                    icon={<ArrowDown className="!size-3.5 text-reply" />}
+                  >
+                    {unseenCount > 0 ? t.ws.newMsgJump(unseenCount) : t.ws.scrollToLatest}
+                  </WsButton>
+                )}
+              </div>
             ) : undefined
           }
         />

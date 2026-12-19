@@ -129,23 +129,37 @@ export function resolveTurnMessages(x: Turn): ResolvedTurnMessage[] {
   return out
 }
 
-// resolveTurnNotes：统一历史（internal/hub/turns.go attachMidReplies）与增量 SSE 对 note 与 Stop 的去重口径（#18 / B3）：
-// 仅当本轮 Stop reply 正文与 note 完全一致时合并去重，绝不用子串包含误吞较早独立短答（如「好」被「目前还没准备好」误删）。
+// resolveTurnNotes：统一历史（internal/hub/turns.go attachMidReplies）与增量 SSE 对 note 与 Stop 的去重口径（#18 / B3 / V3 #10）：
+// 仅当无明确独立回复对象（或确为临近 Stop 15 秒内的同一收尾回复）且正文完全一致时才合并去重，
+// 绝不因短答偶然同文（如较早回答 q1 的「好」与很久之后 Stop 的「好」）误删独立回答。
 export function resolveTurnNotes(x: Turn, resolved?: readonly ResolvedTurnMessage[]): { note: TurnNote; index: number; entryId: string }[] {
   const notes = x.notes ?? []
   if (!notes.length) return []
   const tKey = turnCompositeKey(x)
   const stopReplyNorm = normText(x.reply)
+  const endMs = parseMs(x.end)
+  const inbox = x.inbox ?? []
+  const lastWebInboxId = (() => {
+    for (let i = inbox.length - 1; i >= 0; i--) {
+      if (inbox[i]?.web && inbox[i]?.id) return inbox[i].id
+    }
+    return ''
+  })()
   const msgs = resolved ?? resolveTurnMessages(x)
   const finalMsgs = msgs.filter((m) => m.phase === 'final')
   const out: { note: TurnNote; index: number; entryId: string }[] = []
   notes.forEach((note, idx) => {
     const nt = normText(note.text)
     if (!nt) return
-    // B3：与后端 attachMidReplies 严格对齐，仅全文完全一致时去重，禁用 includes 子串判重
-    if (stopReplyNorm && stopReplyNorm === nt) return
-    // 若无独立 to 关联且与某条 final 同文且同秒双路落盘，避免重复；有明确 note.to 的独立回应宁可保留
     const noteMs = parseMs(note.at)
+    // V3 #10：有明确 note.to 时，只有当它指向本轮最后一条网页消息且与 Stop 时间间隔 <= 2 分钟（或未记录 end）才视为同一次收尾去重
+    if (stopReplyNorm && stopReplyNorm === nt) {
+      if (!note.to) return
+      const isLastTarget = !lastWebInboxId || note.to === lastWebInboxId
+      const closeToStop = endMs <= 0 || noteMs <= 0 || Math.abs(endMs - noteMs) <= 120_000
+      if (isLastTarget && closeToStop) return
+    }
+    // 若无独立 to 关联且与某条 final 同文且同秒双路落盘，避免重复；有明确 note.to 的独立回应宁可保留
     const dupSameEvent =
       !note.to &&
       finalMsgs.some(

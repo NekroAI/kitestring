@@ -217,12 +217,17 @@ function RichPre({ children }: { children?: ReactNode }) {
   const lines = raw ? raw.split('\n').length : 0
   const isLong = lines > 26
   const [expanded, setExpanded] = useState(false)
+  // V3 #08：搜索命中临时展开允许被用户显式点击「收起」覆盖，切词后恢复自动展开
+  const [searchOverride, setSearchOverride] = useState<{ kw: string; expanded: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
   const blockRef = useRef<HTMLDivElement>(null)
   const onBeforeToggle = useContext(MdScrollAnchorContext)
   const searchKw = useContext(MdSearchHighlightContext)
   const searchReveals = isLong && !!searchKw && raw.toLowerCase().includes(searchKw.toLowerCase())
-  const effectiveExpanded = expanded || searchReveals
+  const effectiveExpanded =
+    searchOverride && searchOverride.kw === searchKw
+      ? searchOverride.expanded
+      : expanded || searchReveals
   const hs = useHScrollState()
   const overflow = hs.left || hs.right
   const copy = async () => {
@@ -233,7 +238,9 @@ function RichPre({ children }: { children?: ReactNode }) {
   }
   const toggleExpand = () => {
     onBeforeToggle?.(blockRef.current)
-    setExpanded((v) => !v)
+    const next = !effectiveExpanded
+    setExpanded(next)
+    setSearchOverride(searchKw ? { kw: searchKw, expanded: next } : null)
   }
   return (
     <div

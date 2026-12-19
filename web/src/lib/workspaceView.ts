@@ -413,8 +413,7 @@ export function projectConversation(
     const empty = timeline.length === 0 && afterSegments.length === 0
     if (empty) return
 
-    noteLoadedTs(turn.start)
-    noteLoadedTs(turn.end)
+    // V3 #03：不再用非可见的 turn.start / turn.end 推高 lastLoadedAt，仅统计实际渲染的可见对话条目时间
 
     // B2：每一轮的助手输出与上一轮明确切组（Stop、独立 wake、跨轮绝不混进同一组或串联运行态）
     if (idx > 0) {
@@ -609,7 +608,7 @@ export function projectConversation(
   })
 
   for (const p of pending) {
-    noteLoadedTs(p.at)
+    // pending 是未送达排队消息，不推进已读上限（V3 #03），避免掩盖同时到达但尚未加载的新回复
     userSegments.push({ kind: 'break' })
     raw.push({
       kind: 'user',
@@ -744,63 +743,66 @@ export function projectConversation(
   }
   flushAssistant()
 
-  // 3. 合并相邻纯工具块：长任务在无用户发言、无助手正文、无边界卡与日期分隔时，
-  // 把被静默回合或 after_tools 切散的连续工具调用合并为单个连贯过程胶囊，避免出现满屏碎工具块。
+  // 3. 合并相邻纯工具块：仅合并同属连续静默工具执行的相邻块（V3 #09）：
+  // - 严禁把上一轮 Stop 后的轮间工具（after_process / isAfter）与下一轮或下一次 wake 的工具合并；
+  // - 严禁跨超长间隔（> 5 分钟）合并不同阶段的任务调用。
+  const MAX_CONTINUOUS_TOOL_GAP_MS = 5 * 60 * 1000
+  const turnMetaByKey = new Map<string, { hasWake: boolean; isEnded: boolean }>()
+  for (const tr of turns) {
+    turnMetaByKey.set(turnCompositeKey(tr), {
+      hasWake: !!tr.wake,
+      isEnded: !!tr.end,
+    })
+  }
   const mergedBlocks: ConversationBlock[] = []
   const isPureProcessGroup = (
     b: ConversationBlock | undefined,
   ): b is Extract<ConversationBlock, { kind: 'assistant_group' }> =>
     !!b && b.kind === 'assistant_group' && b.items.length > 0 && b.items.every((it) => it.kind === 'process')
 
+  const canCoalescePureProcessGroups = (
+    prev: Extract<ConversationBlock, { kind: 'assistant_group' }>,
+    blk: Extract<ConversationBlock, { kind: 'assistant_group' }>,
+  ): boolean => {
+    const prevLast = prev.items[prev.items.length - 1]
+    const nextFirst = blk.items[0]
+    if (!prevLast || prevLast.kind !== 'process' || !nextFirst || nextFirst.kind !== 'process') return false
+    if (prevLast.isAfter || nextFirst.isAfter || prevLast.block.isAfter || nextFirst.block.isAfter) return false
+    const nextMeta = turnMetaByKey.get(nextFirst.turnKey)
+    if (nextMeta?.hasWake && prevLast.turnKey !== nextFirst.turnKey) return false
+    const prevEndMs = Date.parse(prevLast.block.endAt || prevLast.block.at || prev.endAt || prev.at || '')
+    const nextStartMs = Date.parse(nextFirst.block.at || blk.at || '')
+    if (
+      prevLast.turnKey !== nextFirst.turnKey &&
+      Number.isFinite(prevEndMs) &&
+      Number.isFinite(nextStartMs) &&
+      nextStartMs - prevEndMs > MAX_CONTINUOUS_TOOL_GAP_MS
+    ) {
+      return false
+    }
+    return true
+  }
+
   for (const blk of blocks) {
     const prev = mergedBlocks[mergedBlocks.length - 1]
-    if (isPureProcessGroup(prev)) {
-      if (blk.kind === 'assistant_group' && blk.items[0]?.kind === 'process') {
-        const nextGroup = finalizeAssistantGroup(
-          [...prev.items, ...blk.items],
-          prev.isRunning || blk.isRunning,
-          prev.isOpenTurn || blk.isOpenTurn,
-        )
-        mergedBlocks[mergedBlocks.length - 1] = nextGroup
-        continue
-      }
-      if (blk.kind === 'after_process') {
-        const lastProc = prev.items[prev.items.length - 1] as Extract<AssistantGroupItem, { kind: 'process' }>
-        const nextItems: AssistantGroupItem[] = [
-          ...prev.items.slice(0, -1),
-          { ...lastProc, block: mergeProcessBlocks(lastProc.block, blk.block) },
-        ]
-        mergedBlocks[mergedBlocks.length - 1] = finalizeAssistantGroup(nextItems, prev.isRunning, prev.isOpenTurn)
-        continue
-      }
+    if (isPureProcessGroup(prev) && blk.kind === 'assistant_group' && canCoalescePureProcessGroups(prev, blk)) {
+      const nextGroup = finalizeAssistantGroup(
+        [...prev.items, ...blk.items],
+        prev.isRunning || blk.isRunning,
+        prev.isOpenTurn || blk.isOpenTurn,
+      )
+      mergedBlocks[mergedBlocks.length - 1] = nextGroup
+      continue
     }
-    if (prev?.kind === 'after_process') {
-      if (blk.kind === 'after_process') {
-        const merged = mergeProcessBlocks(prev.block, blk.block)
-        mergedBlocks[mergedBlocks.length - 1] = {
-          ...prev,
-          at: merged.at,
-          endAt: merged.endAt,
-          block: merged,
-        }
-        continue
+    if (prev?.kind === 'after_process' && blk.kind === 'after_process' && prev.turnKey === blk.turnKey) {
+      const merged = mergeProcessBlocks(prev.block, blk.block)
+      mergedBlocks[mergedBlocks.length - 1] = {
+        ...prev,
+        at: merged.at,
+        endAt: merged.endAt,
+        block: merged,
       }
-      if (blk.kind === 'assistant_group' && blk.items[0]?.kind === 'process') {
-        const leadItem: AssistantGroupItem = {
-          kind: 'process',
-          key: prev.key,
-          anchorKey: prev.anchorKey,
-          block: prev.block,
-          turnId: prev.turnId,
-          turnKey: prev.turnKey,
-        }
-        mergedBlocks[mergedBlocks.length - 1] = finalizeAssistantGroup(
-          [leadItem, ...blk.items],
-          blk.isRunning,
-          blk.isOpenTurn,
-        )
-        continue
-      }
+      continue
     }
     mergedBlocks.push(blk)
   }

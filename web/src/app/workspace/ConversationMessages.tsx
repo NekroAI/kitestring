@@ -25,6 +25,7 @@ import type { Schemas } from '../../api/client'
 import { t } from '../../i18n'
 import {
   clearQueuedEdit,
+  commitQueuedEditSave,
   startQueuedEdit,
   updateQueuedEditText,
   useQueuedEditDraft,
@@ -844,8 +845,10 @@ export function QueuedMessageItem({
   const submitWithVersion = (expectedVersion: number) =>
     void wrapSave(async () => {
       if (!editSnap) return
+      const submittedRevision = editSnap.revision
+      const submittedFiles = [...editSnap.originalFiles]
       const next = draftText.trim()
-      if (!next && editSnap.originalFiles.length === 0) return
+      if (!next && submittedFiles.length === 0) return
       setConflictErr(null)
       const res = await editQueuedMessage(sessionKey, item.id, {
         comment: next,
@@ -853,7 +856,11 @@ export function QueuedMessageItem({
         client_request_id: makeClientRequestId(),
       })
       if (res) {
-        closeEdit()
+        const nextVersion = res.delivery?.version ?? expectedVersion + 1
+        // V3 #01：只确认本次提交对应的本地修订号；若保存期间用户又输入了新文字，保留新草稿并推进 baseVersion
+        commitQueuedEditSave(sessionKey, item.id, submittedRevision, nextVersion, next, submittedFiles)
+        setConflictErr(null)
+        setCopyFailed(false)
         onAfterMutate()
       } else {
         setConflictErr(t.ws.editConflictTitle)
@@ -1001,8 +1008,9 @@ export function QueuedMessageItem({
 
         <textarea
           value={draftText}
-          readOnly={claimedWhileEditing}
+          readOnly={claimedWhileEditing || saving}
           onChange={(e) => {
+            if (saving || claimedWhileEditing) return
             setCopyFailed(false)
             updateQueuedEditText(sessionKey, item.id, e.target.value)
           }}
@@ -1098,12 +1106,14 @@ export function QueuedMessageItem({
 export function OrphanedEditDraftCard({
   draft,
   delivered,
+  canMoveToComposer = true,
   onMoveToComposer,
   onDiscard,
 }: {
   draft: QueuedEditDraft
   delivered: boolean
-  onMoveToComposer: (text: string) => void
+  canMoveToComposer?: boolean
+  onMoveToComposer: (text: string) => boolean | void
   onDiscard: () => void
 }) {
   const [copied, doCopy] = useCopyFlash()
@@ -1153,14 +1163,14 @@ export function OrphanedEditDraftCard({
             {copied ? t.ws.copiedShort : t.ws.copyDraft}
           </WsButton>
         )}
-        {draft.draftText.trim() && (
+        {draft.draftText.trim() && canMoveToComposer && (
           <WsButton
             size="compact"
             variant="secondary"
             data-orphaned-move-input=""
             onClick={() => {
-              onMoveToComposer(draft.draftText)
-              onDiscard()
+              const moved = onMoveToComposer(draft.draftText)
+              if (moved !== false) onDiscard()
             }}
           >
             {t.ws.moveToInput}
@@ -1388,7 +1398,7 @@ function AssistantTimestampPopover({
           sideOffset={6}
           collisionPadding={10}
           data-ws-group-time-popover=""
-          className="z-50 w-[min(320px,calc(100vw-24px))] rounded-[12px] border border-line-strong/80 bg-[var(--ws-raised,var(--surface))] p-3 text-[12px] leading-relaxed text-fg shadow-lg outline-none"
+          className="z-50 max-h-[min(360px,var(--radix-popover-content-available-height))] w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-[12px] border border-line-strong/80 bg-[var(--ws-raised,var(--surface))] p-3 text-[12px] leading-relaxed text-fg shadow-lg outline-none"
         >
           <div className="font-mono text-[12px] text-fg tabular">{groupFullTs}</div>
           {items.length > 1 && (

@@ -440,16 +440,19 @@ export type SessionDisambig = {
   contextLabel: string
 }
 
-// buildShortestUniqueDifferentiator：为一组互异字符串生成简短、直观且两两不同的唯一后缀标签（A5）。
+// buildShortestUniqueDifferentiator：为一组互异字符串生成简短、直观且两两不同的唯一差异标签（A5 / V3 #07）。
 // 例如 ["研发机房节点-上海-01", "研发机房节点-上海-02"] → ["上海-01", "上海-02"]；
-// ["Mac-mini", "Mac-Pro"] → ["Mac-mini", "Mac-Pro"]。
+// ["北京生产机房核心节点服务器", "上海生产机房核心节点服务器"] → ["北京", "上海"]；
+// 若差异本身仍过长（超过预算），由调用方退回校验过的唯一实例短码（#xxxx），绝不把会话标题挤成零宽。
 export function buildShortestUniqueDifferentiator(values: readonly string[]): string[] {
   if (values.length <= 1) return [...values]
   const trimmed = values.map((v) => v.trim())
-  if (trimmed.every((v) => v.length > 0 && v.length <= 10) && new Set(trimmed).size === trimmed.length) {
+  const MAX_COMPACT = 10
+  if (trimmed.every((v) => v.length > 0 && v.length <= MAX_COMPACT) && new Set(trimmed).size === trimmed.length) {
     return trimmed
   }
 
+  // 1. 计算公共前缀（LCP）与公共后缀（LCS）
   let lcp = trimmed[0].length
   for (let i = 1; i < trimmed.length; i++) {
     const a = trimmed[0]
@@ -459,16 +462,47 @@ export function buildShortestUniqueDifferentiator(values: readonly string[]): st
     while (j < lim && a[j] === b[j]) j++
     lcp = j
   }
+  let lcs = trimmed[0].length - lcp
+  for (let i = 1; i < trimmed.length; i++) {
+    const a = trimmed[0]
+    const b = trimmed[i]
+    let j = 0
+    const lim = Math.min(lcs, b.length - lcp)
+    while (j < lim && a[a.length - 1 - j] === b[b.length - 1 - j]) j++
+    lcs = j
+  }
 
   const seps = new Set(['-', '_', '/', ' ', ':', '·'])
-  const collectCandidates = (startIdx: number): string[] =>
+  const collectCandidates = (startIdx: number, trimSuffix = 0): string[] =>
     trimmed.map((v) => {
-      let s = v.slice(Math.max(0, startIdx)).replace(/^[-_/\s:·]+/, '')
-      if (!s) s = v.slice(-8)
+      const endIdx = trimSuffix > 0 ? Math.max(startIdx, v.length - trimSuffix) : v.length
+      let s = v.slice(Math.max(0, startIdx), endIdx).replace(/^[-_/\s:·]+|[-_/\s:·]+$/g, '')
+      if (!s) s = v.slice(0, Math.min(8, v.length))
       return s
     })
 
-  // 优先从公共前缀前的分隔符起截；若末段仅为纯数字（如 01/02）则优先向前多保留一层语义段（如「上海-01 / 上海-02」）
+  // 2. 优先尝试“去共同后缀”提取开头差异（覆盖“北京生产机房… / 上海生产机房…”场景）
+  if (lcs >= 2) {
+    const headDiff = collectCandidates(0, lcs)
+    if (
+      headDiff.every((c) => c.length >= 1 && c.length <= MAX_COMPACT) &&
+      new Set(headDiff).size === headDiff.length
+    ) {
+      return headDiff
+    }
+    // 若同时存在共同前缀与共同后缀，提取中段差异
+    if (lcp >= 1) {
+      const midDiff = collectCandidates(lcp, lcs)
+      if (
+        midDiff.every((c) => c.length >= 1 && c.length <= MAX_COMPACT) &&
+        new Set(midDiff).size === midDiff.length
+      ) {
+        return midDiff
+      }
+    }
+  }
+
+  // 3. 优先从公共前缀前的分隔符起截；若末段仅为纯数字（如 01/02）则优先向前多保留一层语义段（如「上海-01 / 上海-02」）
   const sepPositions: number[] = []
   for (let i = lcp - 1; i >= 0; i--) {
     if (seps.has(trimmed[0][i])) sepPositions.push(i + 1)
@@ -478,7 +512,7 @@ export function buildShortestUniqueDifferentiator(values: readonly string[]): st
   for (const pos of sepPositions) {
     const cands = collectCandidates(pos)
     const maxLen = Math.max(...cands.map((c) => c.length))
-    if (cands.every((c) => c.length >= 2) && maxLen <= 14 && new Set(cands).size === cands.length) {
+    if (cands.every((c) => c.length >= 2) && maxLen <= MAX_COMPACT && new Set(cands).size === cands.length) {
       if (cands.every((c) => /^\d+$/.test(c))) {
         if (!numericFallback) numericFallback = cands
         continue
@@ -488,18 +522,18 @@ export function buildShortestUniqueDifferentiator(values: readonly string[]): st
   }
   if (numericFallback) return numericFallback
 
-  // 回退：从公共前缀处略向左退 2 字符截取，确保两两互异
+  // 4. 尝试有界前缀截取或从公共前缀处略向左退截取（上限 MAX_COMPACT）
+  const headPrefix = trimmed.map((v) => v.slice(0, MAX_COMPACT))
+  if (headPrefix.every((c) => c.length > 0) && new Set(headPrefix).size === headPrefix.length) {
+    return headPrefix
+  }
+
   const backStart = Math.max(0, lcp - 2)
-  const fallback = collectCandidates(backStart).map((c) => (c.length > 14 ? c.slice(-14) : c))
+  const fallback = collectCandidates(backStart).map((c) => (c.length > MAX_COMPACT ? c.slice(-MAX_COMPACT) : c))
   if (fallback.every((c) => c.length > 0) && new Set(fallback).size === fallback.length) {
     return fallback
   }
 
-  const maxSrc = Math.max(4, ...trimmed.map((v) => v.length))
-  for (let len = 4; len <= maxSrc; len++) {
-    const cands = trimmed.map((v) => v.slice(-len))
-    if (new Set(cands).size === cands.length) return cands
-  }
   return trimmed
 }
 
@@ -631,16 +665,19 @@ function disambiguateGroup(group: readonly Session[]): Map<string, SessionDisamb
     }
   }
 
-  // 兜底核验：保证同组所有 uniqueBadge 非空且两两互异
+  // 兜底核验：保证同组所有 uniqueBadge 非空、两两互异，且不超过紧凑宽度预算（超宽时退回唯一实例短码 #xxxx，V3 #07）
   const badgeCount = new Map<string, number>()
   for (const v of out.values()) {
     badgeCount.set(v.uniqueBadge, (badgeCount.get(v.uniqueBadge) ?? 0) + 1)
   }
-  if ([...badgeCount.values()].some((n) => n > 1)) {
+  const hasCollisionOrOverlong = [...out.values()].some(
+    (v) => !v.uniqueBadge || (badgeCount.get(v.uniqueBadge) ?? 0) > 1 || v.uniqueBadge.length > 10,
+  )
+  if (hasCollisionOrOverlong) {
     const fallbackTags = buildUniqueInstanceTags(group)
     for (const s of group) {
       const cur = out.get(s.key)!
-      if ((badgeCount.get(cur.uniqueBadge) ?? 0) > 1 || !cur.uniqueBadge) {
+      if ((badgeCount.get(cur.uniqueBadge) ?? 0) > 1 || !cur.uniqueBadge || cur.uniqueBadge.length > 10) {
         const tag = fallbackTags.get(s.key) ?? `#${normalizedInstanceSource(s).slice(-4)}`
         out.set(s.key, { ...cur, instanceTag: cur.instanceTag || tag, uniqueBadge: tag })
       }

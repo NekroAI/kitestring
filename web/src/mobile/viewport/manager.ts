@@ -160,6 +160,29 @@ export function installViewportManager(root: HTMLElement = document.documentElem
   let graceEditing = false
   let pendingEditUntil = 0
   let pendingEditTimer = 0
+  let caretSyncTimer = 0
+  let composing = false
+
+  // iOS Safari 软键盘高度变动（弹起/切中英文/收起候选栏）导致 fixed 容器重排后，WebKit 原生光标层可能滞留在旧坐标。
+  // 避开 IME 合成期，在视口几何稳定后做一次零失焦、零净位移的轻量重排提示，迫使浏览器重新对齐光标位置。
+  const scheduleCaretResync = () => {
+    if (caretSyncTimer) window.clearTimeout(caretSyncTimer)
+    caretSyncTimer = window.setTimeout(() => {
+      caretSyncTimer = 0
+      if (composing) return
+      const el = activeEditable()
+      if (!el) return
+      const prevPad = el.style.paddingRight
+      el.style.paddingRight = prevPad ? prevPad : '0.01px'
+      void el.offsetHeight
+      el.style.paddingRight = prevPad
+      if (el instanceof HTMLTextAreaElement && el.scrollHeight > el.clientHeight) {
+        const st = el.scrollTop
+        el.scrollTop = st + 1
+        el.scrollTop = st
+      }
+    }, 120)
+  }
 
   const isEditableTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false
@@ -176,7 +199,9 @@ export function installViewportManager(root: HTMLElement = document.documentElem
   }
 
   const apply = (geom: ViewportGeometry, editing: boolean, layoutW: number, stableH: number) => {
-    if (!sameGeometry(lastGeom, geom)) {
+    const geomChanged = !sameGeometry(lastGeom, geom)
+    const sizeOrPosChanged = !!lastGeom && (lastGeom.height !== geom.height || lastGeom.top !== geom.top)
+    if (geomChanged) {
       lastGeom = geom
       root.style.setProperty('--mv-top', `${geom.top}px`)
       root.style.setProperty('--mv-left', `${geom.left}px`)
@@ -206,6 +231,7 @@ export function installViewportManager(root: HTMLElement = document.documentElem
     const bucket = Math.round(rawH / 24) * 24
     // 矮视口（<= 420px，如横屏软键盘 195px / 小屏软键盘 310px）保留 4px 精度，避免向下取整或向上取整把输入区顶出屏外
     const visibleHeight = rawH <= 420 ? Math.floor(rawH / 4) * 4 : bucket
+    if (sizeOrPosChanged && editing) scheduleCaretResync()
     setState({
       keyboardMode: geom.keyboardMode,
       editing,
@@ -292,6 +318,13 @@ export function installViewportManager(root: HTMLElement = document.documentElem
     if (document.visibilityState === 'visible') schedule()
   }
 
+  const onCompositionStart = () => {
+    composing = true
+  }
+  const onCompositionEnd = () => {
+    composing = false
+  }
+
   const vv = window.visualViewport
   vv?.addEventListener('resize', schedule)
   vv?.addEventListener('scroll', schedule)
@@ -303,6 +336,8 @@ export function installViewportManager(root: HTMLElement = document.documentElem
   document.addEventListener('touchstart', onPointerEditIntent, { passive: true, capture: true })
   document.addEventListener('focusin', onFocusIn)
   document.addEventListener('focusout', onFocusOut)
+  document.addEventListener('compositionstart', onCompositionStart, true)
+  document.addEventListener('compositionend', onCompositionEnd, true)
 
   // 立即同步写入首帧几何，避免挂载首帧闪动
   measureAndApply()
@@ -311,6 +346,7 @@ export function installViewportManager(root: HTMLElement = document.documentElem
     if (rafId) cancelAnimationFrame(rafId)
     if (blurGraceTimer) window.clearTimeout(blurGraceTimer)
     if (pendingEditTimer) window.clearTimeout(pendingEditTimer)
+    if (caretSyncTimer) window.clearTimeout(caretSyncTimer)
     cancelPendingReveal?.()
     vv?.removeEventListener('resize', schedule)
     vv?.removeEventListener('scroll', schedule)
@@ -322,6 +358,8 @@ export function installViewportManager(root: HTMLElement = document.documentElem
     document.removeEventListener('touchstart', onPointerEditIntent, true)
     document.removeEventListener('focusin', onFocusIn)
     document.removeEventListener('focusout', onFocusOut)
+    document.removeEventListener('compositionstart', onCompositionStart, true)
+    document.removeEventListener('compositionend', onCompositionEnd, true)
     delete root.dataset.keyboard
     for (const k of ['--mv-top', '--mv-left', '--mv-width', '--mv-height', '--mv-kb-inset', '--viewport-top', '--viewport-height', '--keyboard-inset']) {
       root.style.removeProperty(k)

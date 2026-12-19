@@ -97,7 +97,8 @@ function SessionRowItem({
   const preview = formatSessionPreview(s.last_preview || s.digest_done || s.last_prompt || s.summary)
   const statusFallback = status.isDeviceOffline ? t.ws.deviceOffline : (t.turns.st[ds] ?? t.state[ds] ?? ds)
   const ended = isEndedOrArchived(s)
-  const isActivelyWorking = status.listBadge === 'running'
+  // V3 状态分配：未选中的运行会话展示实时动态便于全局巡检；已选中的当前会话右侧正文底栏已有实时动态，侧栏归还给最后一句消息预览
+  const isActivelyWorking = !active && status.listBadge === 'running'
   const liveTool = useMemo(
     () => (isActivelyWorking && status.liveActivity?.kind === 'tool' ? parseLiveToolText(status.liveActivity.tool) : null),
     [isActivelyWorking, status.liveActivity],
@@ -213,7 +214,7 @@ function SessionRowItem({
                 {uniqueBadge && (
                   <span
                     data-ws-instance-tag=""
-                    className="shrink-0 rounded-[4px] bg-wash-2 px-1 py-px font-mono text-[10.5px] leading-[14px] font-semibold text-fg-2 tabular"
+                    className="max-w-[6.5rem] shrink-0 truncate rounded-[4px] bg-wash-2 px-1 py-px font-mono text-[10.5px] leading-[14px] font-semibold text-fg-2 tabular"
                   >
                     {uniqueBadge}
                   </span>

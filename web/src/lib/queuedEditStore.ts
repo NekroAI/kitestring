@@ -12,6 +12,7 @@ export type QueuedEditDraft = {
   originalText: string
   originalFiles: Schemas['FileRef'][]
   draftText: string
+  revision: number
   updatedAt: number
 }
 
@@ -59,6 +60,7 @@ function hydrateOnce() {
           originalText: typeof item.originalText === 'string' ? item.originalText : '',
           originalFiles: Array.isArray(item.originalFiles) ? item.originalFiles : [],
           draftText: item.draftText,
+          revision: typeof item.revision === 'number' && item.revision > 0 ? item.revision : 1,
           updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
         })
       }
@@ -92,12 +94,13 @@ function subscribe(fn: () => void) {
   }
 }
 
-export function startQueuedEdit(draft: Omit<QueuedEditDraft, 'updatedAt'>): void {
+export function startQueuedEdit(draft: Omit<QueuedEditDraft, 'updatedAt' | 'revision'>): void {
   hydrateOnce()
   draftsMap = new Map(draftsMap)
   draftsMap.set(draftKey(draft.sessionKey, draft.messageId), {
     ...draft,
     originalFiles: [...draft.originalFiles],
+    revision: 1,
     updatedAt: Date.now(),
   })
   emit()
@@ -109,8 +112,39 @@ export function updateQueuedEditText(sessionKey: string, messageId: string, draf
   const cur = draftsMap.get(k)
   if (!cur || cur.draftText === draftText) return
   draftsMap = new Map(draftsMap)
-  draftsMap.set(k, { ...cur, draftText, updatedAt: Date.now() })
+  draftsMap.set(k, { ...cur, draftText, revision: cur.revision + 1, updatedAt: Date.now() })
   emit()
+}
+
+// 01 (P0)：仅当当前草稿修订号与提交快照一致时才清空；若保存期间用户又输入了新内容，保留新草稿并推进 baseVersion。
+export function commitQueuedEditSave(
+  sessionKey: string,
+  messageId: string,
+  submittedRevision: number,
+  nextBaseVersion: number,
+  savedText: string,
+  savedFiles: readonly Schemas['FileRef'][],
+): boolean {
+  hydrateOnce()
+  const k = draftKey(sessionKey, messageId)
+  const cur = draftsMap.get(k)
+  if (!cur) return true
+  if (cur.revision === submittedRevision) {
+    draftsMap = new Map(draftsMap)
+    draftsMap.delete(k)
+    emit()
+    return true
+  }
+  draftsMap = new Map(draftsMap)
+  draftsMap.set(k, {
+    ...cur,
+    baseVersion: nextBaseVersion,
+    originalText: savedText,
+    originalFiles: [...savedFiles],
+    updatedAt: Date.now(),
+  })
+  emit()
+  return false
 }
 
 export function clearQueuedEdit(sessionKey: string, messageId: string): void {

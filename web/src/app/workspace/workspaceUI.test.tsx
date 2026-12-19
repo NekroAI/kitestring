@@ -11,7 +11,7 @@ import { t } from '../../i18n'
 import type { HarnessStatus } from '../../lib/autoSession'
 import type { Turn } from '../../lib/liveTurns'
 import { ALL } from '../../lib/scope'
-import { resetQueuedEditStoreForTest } from '../../lib/queuedEditStore'
+import { resetQueuedEditStoreForTest, startQueuedEdit } from '../../lib/queuedEditStore'
 import type { OptimisticSend, TurnItem } from '../../lib/workspace'
 import { TipProvider } from '../../ui/base'
 import { Md } from '../../ui/markdown'
@@ -1083,9 +1083,74 @@ describe('会话工作区 Bug #01–#32 组件级回归', () => {
     // 3. 折叠的历史区标出未读数，解释左导红标来源
     expect(document.querySelector('[data-ws-history-unread]')?.textContent).toContain('7')
 
-    // 4. 悬浮输入舱带 data-floating-composer="1"，在 iPad 触屏上屏蔽旧顶边分界阴影；工作中会话展示语义动态步骤
+    // 4. 悬浮输入舱带 data-floating-composer="1"，在 iPad 触屏上屏蔽旧顶边分界阴影；未选中工作中会话展示语义动态步骤
     expect(document.querySelector('[data-composer]')?.getAttribute('data-floating-composer')).toBe('1')
     const workingRow = document.querySelector(`[data-ws-row="${workingSess.key}"]`)!
     expect(workingRow.querySelector('[data-ws-row-working]')?.textContent).toContain('写入 StarChart.tsx')
+  })
+
+  it('V3 #04 / #11：只读会话隐藏孤儿恢复卡「填入输入框」且延迟投递输入非空时明确显示「排队 / 待送」', () => {
+    const readOnlySess = mkSession({
+      key: 'claude:readonly-v3',
+      state: 'ended',
+      delivery_cap: { mode: 'readonly', can_send: false, can_wake_now: false, can_cancel_turn: false, queue_mutable: false, label: '已结束', reason: '会话已结束' },
+    })
+    startQueuedEdit({
+      sessionKey: readOnlySess.key,
+      messageId: 'm-orphan-ro',
+      baseVersion: 1,
+      originalText: '旧',
+      originalFiles: [],
+      draftText: '尚未发出的重要草稿',
+    })
+    const { Wrapper: RoWrap } = setupApp({ session: readOnlySess, turns: [] })
+    const { unmount } = render(
+      <ConversationPane
+        sessionKey={readOnlySess.key}
+        listSession={readOnlySess}
+        explicitOpen
+        detailOpen={false}
+        onToggleDetail={() => {}}
+        optimisticList={[]}
+        onOptimisticSend={() => {}}
+        onSendConfirmed={() => {}}
+        onSendUnknown={() => {}}
+        onSendFailed={() => {}}
+        onDiscardOptimistic={() => {}}
+      />,
+      { wrapper: RoWrap },
+    )
+    expect(document.querySelector('[data-ws-dock-above] [data-ws-orphaned-draft="m-orphan-ro"]')).toBeTruthy()
+    expect(document.querySelector('[data-orphaned-move-input]')).toBeNull()
+    unmount()
+
+    // #11：未待命（next_turn_only）输入非空时发送按钮显式显示「待送」，而非仅靠悬停提示的裸箭头
+    const idleSess = mkSession({
+      key: 'claude:idle-v3',
+      state: 'waiting_reply',
+      delivery_cap: { mode: 'next_turn_only', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '暂存待送', reason: '会话未待命，将在下轮开始时送达' },
+    })
+    const { Wrapper: IdleWrap } = setupApp({ session: idleSess, turns: [] })
+    render(
+      <ConversationPane
+        sessionKey={idleSess.key}
+        listSession={idleSess}
+        explicitOpen
+        detailOpen={false}
+        onToggleDetail={() => {}}
+        optimisticList={[]}
+        onOptimisticSend={() => {}}
+        onSendConfirmed={() => {}}
+        onSendUnknown={() => {}}
+        onSendFailed={() => {}}
+        onDiscardOptimistic={() => {}}
+      />,
+      { wrapper: IdleWrap },
+    )
+    const ta = document.querySelector('[data-ws-input]') as HTMLTextAreaElement
+    fireEvent.change(ta, { target: { value: '请继续处理' } })
+    const sendBtn = document.querySelector('[data-ws-send]') as HTMLButtonElement
+    expect(sendBtn.getAttribute('data-ws-send-mode')).toBe('save')
+    expect(sendBtn.textContent).toContain('待送')
   })
 })

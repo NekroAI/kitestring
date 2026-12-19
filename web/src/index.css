@@ -216,10 +216,10 @@ html[data-keyboard] {
   --mv-safe-b: 0px;
 }
 @media (pointer: coarse) {
-  [data-composer]:not([data-floating-composer]) {
+  [data-composer]:not([data-floating-composer]):not([data-ws-bottom-dock]) {
     box-shadow: 0 -8px 16px -14px rgb(40 30 10 / 0.25);
   }
-  .dark [data-composer]:not([data-floating-composer]) {
+  .dark [data-composer]:not([data-floating-composer]):not([data-ws-bottom-dock]) {
     box-shadow: 0 -8px 18px -12px rgb(0 0 0 / 0.5);
   }
 }
@@ -1392,6 +1392,15 @@ nav.fixed {
 }
 .ws-composer-shell:focus-within {
   box-shadow: var(--ws-raised-focus);
+}
+/* 触屏设备（iPhone / iPad Safari）关闭输入舱 backdrop-filter，消除 WebKit 软键盘高度变化时 textarea 光标与 GPU 合成层错位 */
+@media (pointer: coarse) {
+  .ws-composer-shell,
+  .dark .ws-composer-shell {
+    background: var(--ws-raised);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /* 用户气泡柔和材质 */

@@ -12,6 +12,14 @@ import {
   type Turn,
   type TurnsPage,
 } from './liveTurns.ts'
+import {
+  clearQueuedEdit,
+  commitQueuedEditSave,
+  getQueuedEditDraft,
+  resetQueuedEditStoreForTest,
+  startQueuedEdit,
+  updateQueuedEditText,
+} from './queuedEditStore.ts'
 import { extractPathTail, formatToolCapsuleSummary, parseLiveToolText, presentToolCall } from './toolPresentation.ts'
 import {
   applySessionPreviewUpdate,
@@ -901,5 +909,122 @@ describe('会话工作区 Bug #04-#28 纯逻辑全量回归', () => {
     assert.equal(r2.data?.pages[0].turns?.[0].tools.n, 2)
     assert.equal(r2.data?.pages[0].turns?.[0].tools.sub, 1)
     assert.equal(r2.data?.pages[0].turns?.[0].tools.list.length, 2)
+  })
+
+  it('V3 #01 / #03 / #07 / #09 / #10：修订号保存保草稿、无 pending 推高游标、长后缀短标、不跨 after_tools/wake 合并、保留独立同文 note', () => {
+    // #01：保存 A 期间用户继续键入 B，旧提交回报只推进 baseVersion 绝不清空 B
+    resetQueuedEditStoreForTest()
+    startQueuedEdit({
+      sessionKey: 'claude:s1',
+      messageId: 'm-q1',
+      baseVersion: 1,
+      originalText: '原文',
+      originalFiles: [],
+      draftText: '草稿 A',
+    })
+    const submittedRev = getQueuedEditDraft('claude:s1', 'm-q1')!.revision
+    updateQueuedEditText('claude:s1', 'm-q1', '草稿 B（保存期间追加）')
+    const cleared = commitQueuedEditSave('claude:s1', 'm-q1', submittedRev, 2, '草稿 A', [])
+    assert.equal(cleared, false)
+    const kept = getQueuedEditDraft('claude:s1', 'm-q1')
+    assert.equal(kept?.draftText, '草稿 B（保存期间追加）')
+    assert.equal(kept?.baseVersion, 2)
+    const cleared2 = commitQueuedEditSave('claude:s1', 'm-q1', kept!.revision, 3, kept!.draftText, [])
+    assert.equal(cleared2, true)
+    assert.equal(getQueuedEditDraft('claude:s1', 'm-q1'), undefined)
+    clearQueuedEdit('claude:s1', 'm-q1')
+
+    // #07：长共享后缀设备名提取紧凑开头差异，极长无短差异时退回短码 #xxxx
+    const shortHead = buildShortestUniqueDifferentiator([
+      '北京生产机房核心节点服务器',
+      '上海生产机房核心节点服务器',
+    ])
+    assert.deepEqual(shortHead, ['北京', '上海'])
+    const overlong = disambiguateSessionIdentities([
+      { key: 'claude:aaaa1111', session_id: 'aaaa1111', title: '开发一号', device_name: '超长设备名称没有任何共同前后缀甲一二三四五六七' } as Session,
+      { key: 'claude:bbbb2222', session_id: 'bbbb2222', title: '开发一号', device_name: '另外一台完全不相同的长名字设备乙八九十十一十二' } as Session,
+    ])
+    assert.ok((overlong.get('claude:aaaa1111')?.uniqueBadge.length ?? 99) <= 10)
+    assert.ok((overlong.get('claude:bbbb2222')?.uniqueBadge.length ?? 99) <= 10)
+    assert.notEqual(overlong.get('claude:aaaa1111')?.uniqueBadge, overlong.get('claude:bbbb2222')?.uniqueBadge)
+
+    // #03 & #09：pending 不推高 lastLoadedAt；Stop 后的 after_tools 绝不与 83 分钟后的 wake 工具合并
+    const tAfter: Turn = {
+      id: 't-prev',
+      start: '2026-12-19T08:00:00Z',
+      end: '2026-12-19T08:02:00Z',
+      source: 'terminal',
+      prompt: '第一轮',
+      prompt_id: 'p1',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      reply: '第一轮完成',
+      reply_id: 'r1',
+      reply_kind: 'final',
+      after: [],
+      after_tools: {
+        n: 1,
+        sub: 1,
+        names: [{ name: 'Read', n: 1 }],
+        list: [{ name: 'Read', brief: 'sub.go', at: '2026-12-19T08:03:00Z', sub: true }],
+      },
+      messages: [{ id: 'm1', source_id: 's1', phase: 'final', seq: 1, text: '第一轮完成', at: '2026-12-19T08:01:50Z' }],
+    }
+    const tWake: Turn = {
+      id: 't-wake',
+      start: '2026-12-19T09:26:00Z',
+      source: 'wake',
+      wake: 'timer',
+      prompt: '',
+      inbox: [],
+      items: [],
+      tools: {
+        n: 1,
+        sub: 0,
+        names: [{ name: 'Bash', n: 1 }],
+        list: [{ name: 'Bash', brief: 'go test', at: '2026-12-19T09:26:10Z' }],
+      },
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      messages: [],
+    }
+    const proj = projectConversation(
+      [tAfter, tWake],
+      [{ id: 'pend-1', kind: 'inbox', web: true, text: '排队消息', at: '2026-12-19T10:00:00Z', refs: [] }],
+      [],
+      {
+        sessionKey: 'claude:v3-check',
+        isActivelyRunning: false,
+        isSessionEnded: false,
+        now: Date.parse('2026-12-19T10:05:00Z'),
+      },
+    )
+    assert.equal(proj.lastLoadedAt, '2026-12-19T09:26:10Z')
+    const afterBlocks = proj.blocks.filter((b) => b.kind === 'after_process')
+    assert.equal(afterBlocks.length, 1, 'Stop 后的 after_tools 必须保持独立，不得与后续 wake 工具合并')
+
+    // #10：早期 note 明确回复 q1 且正文为「好」，很久之后 Stop 也是「好」，独立 note 不得被误删
+    const tNote: Turn = {
+      id: 't-note',
+      start: '2026-12-19T08:00:00Z',
+      end: '2026-12-19T08:10:00Z',
+      source: 'terminal',
+      prompt: '主问题',
+      prompt_id: 'p1',
+      inbox: [{ id: 'q1', kind: 'inbox', web: true, text: '先确认一下', at: '2026-12-19T08:01:00Z', refs: [] }],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      reply: '好',
+      reply_id: 'r-stop',
+      reply_kind: 'final',
+      notes: [{ at: '2026-12-19T08:01:05Z', text: '好', to: 'q1' }],
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+    }
+    const notesKept = resolveTurnNotes(tNote)
+    assert.equal(notesKept.length, 1)
+    assert.equal(notesKept[0].note.text, '好')
   })
 })

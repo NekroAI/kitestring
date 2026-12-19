@@ -696,12 +696,12 @@ export const ToolCapsuleBlock = memo(function ToolCapsuleBlock({
         </button>
       </Tip>
 
-      {/* 超宽屏（>= 1680px）且详情栏未占右侧时，悬停折叠过程胶囊自动在右侧留白悬浮出步骤速览，不撑动正文高度 */}
+      {/* V3 #12：仅当实测右侧留白充足（allowRightPeek 由容器实际留白宽度决定，绝不在 1680px 含侧栏时右边缘裁切）才渲染悬停步骤速览 */}
       {showRightPeek && (
         <aside
           aria-hidden
           data-ws-right-peek=""
-          className="pointer-events-none absolute top-0 left-[calc(100%+20px)] z-20 hidden w-[300px] translate-x-1 rounded-[12px] border border-line/85 bg-[var(--ws-raised,var(--surface))]/96 p-3 text-[12px] leading-[17px] opacity-0 shadow-sh2 backdrop-blur-md transition-[opacity,transform] duration-150 min-[1680px]:block group-hover/proc:translate-x-0 group-hover/proc:opacity-100 group-focus-within/proc:translate-x-0 group-focus-within/proc:opacity-100 dark:border-line-strong/60"
+          className="pointer-events-none absolute top-0 left-[calc(100%+20px)] z-20 block w-[300px] translate-x-1 rounded-[12px] border border-line/85 bg-[var(--ws-raised,var(--surface))]/96 p-3 text-[12px] leading-[17px] opacity-0 shadow-sh2 backdrop-blur-md transition-[opacity,transform] duration-150 group-hover/proc:translate-x-0 group-hover/proc:opacity-100 group-focus-within/proc:translate-x-0 group-focus-within/proc:opacity-100 dark:border-line-strong/60"
         >
           <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px] text-fg-3">
             <span className="truncate font-medium text-fg-2">{capsule.breakdown || capsule.headline}</span>

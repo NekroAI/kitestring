@@ -776,10 +776,24 @@ func attachMidReplies(turns []*Turn, mids []protocol.Event, slack time.Duration)
 		if host == nil {
 			continue
 		}
-		// 回答完这一轮就结束了：仅当本轮最终回复与该段当场回答正文完全一致时合并去重，
-		// 绝不用子串包含误吞较早的独立短答（例如 Stop 含「好」字时误删独立短答「好」）。
+		// 回答完这一轮就结束了：仅当无独立回复目标，或确为本轮末条网页消息在 Stop 2 分钟内的收尾回复且全文一致时合并去重，
+		// 绝不用子串包含或跨长时间短答同文（如早先回答 q1 的「好」与很久之后 Stop 的「好」）误删独立回答（V3 #10）。
 		if txt := strings.TrimSpace(ev.LastReply); txt != "" && strings.TrimSpace(host.Reply) == txt {
-			continue
+			if to == "" {
+				continue
+			}
+			lastWebID := ""
+			for i := len(host.Inbox) - 1; i >= 0; i-- {
+				if host.Inbox[i].Web && host.Inbox[i].ID != "" {
+					lastWebID = host.Inbox[i].ID
+					break
+				}
+			}
+			isLastTarget := lastWebID == "" || to == lastWebID
+			closeToStop := host.End == nil || (host.End.Sub(ev.Time) <= 2*time.Minute && ev.Time.Sub(*host.End) <= 2*time.Minute)
+			if isLastTarget && closeToStop {
+				continue
+			}
 		}
 		host.Notes = append(host.Notes, TurnNote{At: ev.Time, Text: ev.LastReply, To: to})
 	}

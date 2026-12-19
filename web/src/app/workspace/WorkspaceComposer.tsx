@@ -136,6 +136,7 @@ export function WorkspaceComposer({
   headerReserve,
   tight,
   liveStatusSlot,
+  dockAbove,
   floatingAbove,
   floating = false,
   onHeightChange,
@@ -159,14 +160,16 @@ export function WorkspaceComposer({
   headerReserve?: number
   tight?: boolean
   liveStatusSlot?: ReactNode
-  /** 置于输入舱正上方的悬浮辅助层（如「回到最新」胶囊、孤儿草稿恢复卡）。 */
+  /** V3 #02：持久占位附着面板（如孤儿草稿恢复卡），计入 dockRef 实测高度，确保正文留白与已读可见区绝不被遮挡。 */
+  dockAbove?: ReactNode
+  /** 置于输入舱正上方的瞬态悬浮浮标（如「回到最新」胶囊），不计入 dockRef 避免高度回环抖动。 */
   floatingAbove?: ReactNode
   /** 是否采用 Codex / nexus-ai 悬浮底栏模式（带底部渐隐衬底，无硬切分界线）。 */
   floating?: boolean
   /** 悬浮模式下将整个底栏实测高度回传给滚动区预留 padding-bottom。 */
   onHeightChange?: (height: number) => void
-  /** A1：允许外部将未保存的队列草稿安全填入当前会话输入框（绝不静默发送）。 */
-  fillTextRef?: MutableRefObject<((incoming: string) => void) | null>
+  /** A1 / V3 #04：允许外部将未保存的队列草稿安全填入当前会话输入框，仅当输入框真实可用并接收成功时返回 true。 */
+  fillTextRef?: MutableRefObject<((incoming: string) => boolean) | null>
 }) {
   const desktop = useDesktop()
   const { replySessionRaw, cancelSessionTurn } = useActions()
@@ -184,27 +187,40 @@ export function WorkspaceComposer({
     sessionKeyRef.current = s.key
   }, [s.key])
 
-  // A1：暴露「填入输入框」能力，不覆盖已有草稿（有内容时换行拼接）并聚焦输入框
+  const cap = s.delivery_cap
+  const canSend = cap ? cap.can_send : canMessage(s)
+
+  // A1 / V3 #04：仅当当前会话可输入且输入框真实挂载时才接受移交并返回 true，只读态拒绝移交绝不销毁恢复卡
   useEffect(() => {
     if (!fillTextRef) return
+    if (!canSend) {
+      fillTextRef.current = null
+      return
+    }
     fillTextRef.current = (incoming: string) => {
       const clean = incoming.trim()
-      if (!clean) return
+      if (!clean || !boxRef.current) return false
       const cur = dr.value.text
       const next = cur.trim() ? `${cur}\n${clean}` : clean
       dr.set({ text: next })
       window.requestAnimationFrame(() => boxRef.current?.focus())
+      return true
     }
     return () => {
       fillTextRef.current = null
     }
-  }, [fillTextRef, dr])
+  }, [fillTextRef, dr, canSend])
 
   // 悬浮模式只实测输入舱本体高度（刻意排除上方悬浮的「回到最新」胶囊，避免胶囊显隐 ↔ paddingBottom 形成死循环上下抖动），
-  // 并设 2px 死区过滤实时耗时数字切换引发的亚像素微颤。
+  // 并设 2px 死区过滤实时耗时数字切换引发的亚像素微颤；手机端流式底栏无需额外底部留白。
   const lastReportedDockHRef = useRef(-1)
   useEffect(() => {
     if (!onHeightChange) return
+    if (!floating) {
+      lastReportedDockHRef.current = 0
+      onHeightChange(0)
+      return
+    }
     const el = dockRef.current
     if (!el) return
     const report = () => {
@@ -226,10 +242,8 @@ export function WorkspaceComposer({
       lastReportedDockHRef.current = -1
       onHeightChange(0)
     }
-  }, [onHeightChange])
+  }, [floating, onHeightChange])
 
-  const cap = s.delivery_cap
-  const canSend = cap ? cap.can_send : canMessage(s)
   const canCancel = cap ? cap.can_cancel_turn : canCancelSessionTurn(s)
   const cleanQuote = sanitizeClientQuote(quote)
   const hasContent = (text.trim().length > 0 || files.length > 0) && canSend
@@ -337,13 +351,17 @@ export function WorkspaceComposer({
         tight ? 'pb-[max(0.5rem,var(--mv-safe-b))]' : 'pb-[max(0.75rem,var(--mv-safe-b))] sm:pb-4',
       )
     : cx(
-        'relative z-[1] shrink-0 bg-[var(--ws-canvas-solid,var(--ws-canvas))]',
-        tight ? 'px-3 pt-1 pb-[max(0.5rem,var(--mv-safe-b))]' : 'px-4 pt-1.5 pb-[max(0.75rem,var(--mv-safe-b))] sm:px-6 sm:pt-2 sm:pb-4',
+        'relative z-20 shrink-0 bg-[var(--ws-canvas-solid,var(--ws-canvas))]',
+        tight ? 'px-3 pt-1.5 pb-[max(0.5rem,var(--mv-safe-b))]' : 'px-3 pt-1.5 pb-[max(0.75rem,var(--mv-safe-b))] sm:px-6 sm:pt-2 sm:pb-4',
       )
 
   const colWrapCls = floating
     ? cx('mx-auto w-full max-w-[780px] xl:max-w-[840px] 2xl:max-w-[920px]', tight ? 'px-3' : 'px-3 sm:px-6')
     : 'mx-auto w-full max-w-[780px] xl:max-w-[840px] 2xl:max-w-[920px]'
+
+  const floatingAboveCls = floating
+    ? cx('pointer-events-none relative z-10 mb-2.5 flex flex-col gap-2', colWrapCls)
+    : 'pointer-events-none absolute inset-x-0 bottom-full z-10 flex flex-col gap-2 px-3 pb-2'
 
   if (!canSend) {
     return (
@@ -353,20 +371,24 @@ export function WorkspaceComposer({
         data-ws-bottom-dock={floating ? 'floating' : 'flow'}
         className={dockShellCls}
       >
-        {floatingAbove && (
-          <div className={cx('pointer-events-none relative z-10 mb-2.5 flex flex-col gap-2', colWrapCls)}>
-            {floatingAbove}
-          </div>
-        )}
+        {floatingAbove && <div className={floatingAboveCls}>{floatingAbove}</div>}
         <div ref={dockRef} className="relative w-full">
           {floating && (
             <div
               aria-hidden
               data-ws-bottom-scrim=""
-              className="ws-bottom-scrim pointer-events-none absolute inset-x-0 -top-12 -bottom-4"
+              className="ws-bottom-scrim pointer-events-none absolute inset-x-0 -top-12 bottom-[calc(-1*max(1rem,var(--mv-safe-b)))]"
             />
           )}
           <div className={cx('relative', colWrapCls)}>
+            {dockAbove && (
+              <div
+                data-ws-dock-above=""
+                className="pointer-events-auto mb-2 max-h-[min(36vh,240px)] space-y-2 overflow-y-auto overscroll-contain"
+              >
+                {dockAbove}
+              </div>
+            )}
             <div className="ws-composer-shell pointer-events-auto relative flex flex-wrap items-center justify-between gap-2 rounded-[16px] px-4 py-3 text-[13px] text-fg-2">
               <span>
                 {s.retired_at
@@ -404,23 +426,27 @@ export function WorkspaceComposer({
       data-delivery-reason={capReason}
       className={dockShellCls}
     >
-      {floatingAbove && (
-        <div className={cx('pointer-events-none relative z-10 mb-2.5 flex flex-col gap-2', colWrapCls)}>
-          {floatingAbove}
-        </div>
-      )}
+      {floatingAbove && <div className={floatingAboveCls}>{floatingAbove}</div>}
 
       <div ref={dockRef} className="relative w-full">
-        {/* 悬浮式输入舱渐隐衬底：全宽多段平滑过渡，托住实时动态胶囊与输入舱，避免背后滚动文字与实时条重叠 */}
+        {/* 悬浮式输入舱渐隐衬底：底部一直延伸过安全区（--mv-safe-b），绝不在底部横条上方提前截断露出异色带 */}
         {floating && (
           <div
             aria-hidden
             data-ws-bottom-scrim=""
-            className="ws-bottom-scrim pointer-events-none absolute inset-x-0 -top-16 -bottom-4"
+            className="ws-bottom-scrim pointer-events-none absolute inset-x-0 -top-16 bottom-[calc(-1*max(1rem,var(--mv-safe-b)))]"
           />
         )}
 
         <div className={cx('pointer-events-auto relative', colWrapCls)}>
+          {dockAbove && (
+            <div
+              data-ws-dock-above=""
+              className="mb-2 max-h-[min(36vh,240px)] space-y-2 overflow-y-auto overscroll-contain"
+            >
+              {dockAbove}
+            </div>
+          )}
           <AttachZone value={files} onChange={onFilesChange} compact tight={tight} hideTrigger stripAbove triggerRef={attachTriggerRef}>
             {hasStatusStrip && (
               <div
@@ -559,24 +585,46 @@ export function WorkspaceComposer({
                     </>
                   )}
 
-                  <Tip content={sendActionTip}>
-                    <span className="inline-flex shrink-0">
-                      <WsIconButton
-                        alwaysTouchHit
-                        size="ctrl"
-                        variant={hasContent && !uploading ? 'primary' : 'muted'}
-                        aria-label={sendActionLabel}
-                        disabled={!hasContent || uploading}
-                        onClick={() => void handleSend()}
-                        data-ws-send=""
-                        data-ws-send-mode={sendActionKind}
-                        data-ws-send-active={hasContent && !uploading ? '1' : '0'}
-                        faceClassName="rounded-full"
-                      >
-                        <ArrowUp />
-                      </WsIconButton>
-                    </span>
-                  </Tip>
+                  {/* V3 #11：即时发送保持简洁朱红箭头；当输入非空且处于排队/待送延迟投递模式时，在按钮旁给出克制可见的短语义胶囊，避免手机端误判为已立即执行 */}
+                  {hasContent && !uploading && sendActionKind !== 'send' ? (
+                    <Tip content={sendActionTip}>
+                      <span className="inline-flex shrink-0">
+                        <WsButton
+                          size="compact"
+                          variant="primary"
+                          aria-label={sendActionLabel}
+                          onClick={() => void handleSend()}
+                          data-ws-send=""
+                          data-ws-send-mode={sendActionKind}
+                          data-ws-send-active="1"
+                          className="max-sm:min-h-[44px] pointer-coarse:min-h-[44px]"
+                          faceClassName="rounded-full px-3 gap-1"
+                          icon={<ArrowUp className="!size-3.5" />}
+                        >
+                          <span>{sendActionKind === 'queue' ? '排队' : '待送'}</span>
+                        </WsButton>
+                      </span>
+                    </Tip>
+                  ) : (
+                    <Tip content={sendActionTip}>
+                      <span className="inline-flex shrink-0">
+                        <WsIconButton
+                          alwaysTouchHit
+                          size="ctrl"
+                          variant={hasContent && !uploading ? 'primary' : 'muted'}
+                          aria-label={sendActionLabel}
+                          disabled={!hasContent || uploading}
+                          onClick={() => void handleSend()}
+                          data-ws-send=""
+                          data-ws-send-mode={sendActionKind}
+                          data-ws-send-active={hasContent && !uploading ? '1' : '0'}
+                          faceClassName="rounded-full"
+                        >
+                          <ArrowUp />
+                        </WsIconButton>
+                      </span>
+                    </Tip>
+                  )}
                 </div>
               </div>
             </div>
