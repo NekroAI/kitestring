@@ -163,13 +163,13 @@ func (h *Hub) uniqueName(ctx context.Context, projectID, key, base string) strin
 	return name
 }
 
-// ensureName：会话归到项目、还没有名字时定下默认名（只定一次，之后不再变）。
+// ensureName：会话归到项目、还没有名字时定下默认名（只定一次，之后不再变，且保持 name_custom = 0）。
 func (h *Hub) ensureName(ctx context.Context, x store.Session) {
 	if x.Name != "" || x.ProjectID == "" || x.Background {
 		return
 	}
 	name := h.uniqueName(ctx, x.ProjectID, x.Key, defaultName(x))
-	if err := h.store.SetSessionName(ctx, x.Key, &name, nil); err != nil {
+	if err := h.store.SetDefaultSessionName(ctx, x.Key, name); err != nil {
 		h.log.Warn("记录默认会话名失败", "err", err)
 	}
 }
@@ -228,6 +228,30 @@ func (h *Hub) setName(ctx context.Context, key string, name, note *string) (stri
 		return *name, suffixed, nil
 	}
 	return x.Name, false, nil
+}
+
+// resetCustomName 恢复默认寻址代号并清除自定义名标记（网页「恢复自动标题」用），保留 --to 路由兼容。
+func (h *Hub) resetCustomName(ctx context.Context, key string, note *string) (string, error) {
+	x, err := h.store.GetSession(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	if note != nil {
+		n, err := cleanNote(*note)
+		if err != nil {
+			return "", err
+		}
+		note = &n
+	}
+	handle := ""
+	if x.ProjectID != "" && !x.Background {
+		handle = h.uniqueName(ctx, x.ProjectID, key, defaultName(x))
+	}
+	if err := h.store.ResetSessionCustomName(ctx, key, handle, note); err != nil {
+		return "", err
+	}
+	h.sessionChanged(key)
+	return handle, nil
 }
 
 // byName 在项目 projectID 没结束的会话里按名字找（不分大小写），不含 except。

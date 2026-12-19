@@ -15,6 +15,7 @@ import {
   LockOpen,
   MessageSquare,
   MonitorDot,
+  Pencil,
   Pin,
   PinOff,
   RefreshCw,
@@ -37,11 +38,12 @@ import { ALL, scopedPath } from '../lib/scope'
 import { stalledLine, stuckIdleLine } from '../lib/stuck'
 import { canCancelSessionTurn, findPendingToolPerm } from '../lib/toolPerm'
 import { absTime, copyText, cx, deadlineTime, duration, shortDuration, shortPath, useNow, wan } from '../lib/util'
-import { teamCommsHref, titleContainsRole } from '../lib/workspace'
+import { dedupeCapReason, sessionHandle, teamCommsHref, titleContainsRole } from '../lib/workspace'
 import { Badge, Blank, ErrorState, Skeleton, Tip } from '../ui/base'
 import { displayState, isRetiredQuiet, RoleBadge, StatusDot } from '../ui/marks'
 import { Linkify, RefChip } from '../ui/refmark'
-import { WsButton, WsIconButton, WsToolBox } from './workspace/wsControls'
+import { SessionProjectAvatar } from './workspace/SessionAvatar'
+import { WsButton, WsIconButton } from './workspace/wsControls'
 import { useActions, useBusy } from './actions'
 import { CtxRing, ctxLoad } from './assign'
 import {
@@ -73,6 +75,7 @@ import { useOpenAsk, useOpenThread, useParamPage } from './nav'
 import { useScope } from './scope'
 import { ProjectMark } from './scopeJump'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
+import { openSessionRename } from './SessionRenameDialog'
 import { hm } from './sessionTurns'
 
 // 统一会话详情组件（R-905 §6 / §9.2）：
@@ -106,16 +109,18 @@ export function sessionStateLine(s: Session, hs: Handoff[], now: number): { dot:
 
 function NoticeRow({ icon, tone, children, action }: { icon: ReactNode; tone: 'wait' | 'danger' | 'accent' | 'reply'; children: ReactNode; action?: ReactNode }) {
   const cls = {
-    wait: 'bg-wait-soft/75 text-wait',
-    danger: 'bg-danger-soft/75 text-danger',
-    accent: 'bg-accent-soft/75 text-accent',
-    reply: 'bg-reply-soft/75 text-reply',
+    wait: 'bg-wait-soft/75 text-wait border border-wait/20',
+    danger: 'bg-danger-soft/75 text-danger border border-danger/25',
+    accent: 'bg-accent-soft/75 text-accent border border-accent/20',
+    reply: 'bg-reply-soft/75 text-reply border border-reply/20',
   }[tone]
   return (
-    <div className={cx('flex items-start gap-2 rounded-lg px-2.5 py-2 text-[12.5px] leading-relaxed', cls)}>
-      <span className="mt-[2px] shrink-0">{icon}</span>
-      <div className="min-w-0 flex-1 text-fg-2">{children}</div>
-      {action}
+    <div className={cx('rounded-[10px] px-3 py-2.5 text-[12.5px] leading-relaxed', cls)}>
+      <div className="flex items-start gap-2">
+        <span className="mt-[2px] shrink-0">{icon}</span>
+        <div className="min-w-0 flex-1 text-fg-2">{children}</div>
+      </div>
+      {action && <div className="mt-2 flex flex-wrap items-center gap-2 pl-5.5">{action}</div>}
     </div>
   )
 }
@@ -134,14 +139,23 @@ function KV({ label, children, mono }: { label: string; children: ReactNode; mon
 }
 
 function ActivityBars({ activity }: { activity: readonly number[] }) {
-  const vals = activity.slice(-24)
+  const vals = activity.slice(-16)
   const max = Math.max(...vals, 0)
   if (max <= 0) return null
   return (
-    <div className="mt-2 flex h-7 items-end gap-[3px]" aria-hidden>
+    <div className="mt-2.5 flex h-7 items-end gap-[3px]" aria-hidden data-detail-activity-bars="">
       {vals.map((v, i) => {
-        const pct = v > 0 ? Math.max(18, Math.round((v / max) * 100)) : 8
-        return <span key={i} style={{ height: `${pct}%` }} className={cx('flex-1 rounded-[2px]', v > 0 ? 'bg-accent/70' : 'bg-line/70')} />
+        const pct = v > 0 ? Math.max(20, Math.round((v / max) * 100)) : 10
+        return (
+          <span
+            key={i}
+            style={{ height: `${pct}%` }}
+            className={cx(
+              'flex-1 rounded-[2px]',
+              v > 0 ? 'bg-accent/85 dark:bg-accent/90' : 'bg-line-strong/45 dark:bg-white/12',
+            )}
+          />
+        )
       })}
     </div>
   )
@@ -393,21 +407,25 @@ export function SessionDetailBody({
           tone="danger"
           icon={<CtxRing c={ctx} />}
           action={
-            <div className="flex shrink-0 items-center gap-2">
+            <>
               <button
                 type="button"
                 onClick={async () => (await copyText(cmd)) && toast.success(t.session.compactCopied)}
-                className="font-medium text-danger hover:underline"
+                className="inline-flex h-7 items-center rounded-[7px] border border-danger/30 bg-surface/75 px-2.5 text-[12px] font-medium text-danger transition hover:bg-danger-soft"
               >
                 {t.session.compactCopy}
               </button>
-              <button type="button" onClick={() => endAndNew(s)} className="font-medium text-danger hover:underline">
+              <button
+                type="button"
+                onClick={() => endAndNew(s)}
+                className="inline-flex h-7 items-center rounded-[7px] border border-danger/30 bg-surface/75 px-2.5 text-[12px] font-medium text-danger transition hover:bg-danger-soft"
+              >
                 {t.session.endAndNew}
               </button>
-            </div>
+            </>
           }
         >
-          <div>{t.session.compactLine(wan(ctx.used))}</div>
+          <div className="font-medium text-fg">{t.session.compactLine(wan(ctx.used))}</div>
           {s.tool === 'agy' && (
             <div className="mt-0.5 text-[11.5px] text-fg-3" data-auto-compact-cap={s.supports_auto_compact ? 'on' : 'manual'}>
               {s.supports_auto_compact ? t.session.compactReq.supportedHint : t.session.compactReq.manualOnlyHint(s.auto_compact_reason ?? '')}
@@ -434,7 +452,7 @@ export function SessionDetailBody({
               <ArrowLeft />
             </WsIconButton>
           )}
-          <WsToolBox tool={s.tool} size="ctrl" />
+          <SessionProjectAvatar s={s} size="sm" ringSurface="canvas" />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <h2 className="min-w-0 truncate font-display text-[16px] font-semibold text-fg">{sessionTitle(s)}</h2>
@@ -449,6 +467,16 @@ export function SessionDetailBody({
               {st.detail && <span className="truncate">{st.detail}</span>}
             </div>
           </div>
+          <Tip content={t.menu.renameSession}>
+            <WsIconButton
+              size="ctrl"
+              variant="ghost"
+              aria-label={t.menu.renameSession}
+              onClick={() => openSessionRename(s)}
+            >
+              <Pencil />
+            </WsIconButton>
+          </Tip>
           <Tip content={s.workspace_pinned ? t.menu.unpin : t.menu.pin}>
             <WsIconButton
               size="ctrl"
@@ -529,165 +557,179 @@ export function SessionDetailBody({
           </div>
         )}
 
-        {/* 1. 概览 */}
-        <section className="pb-3.5">
-          <SectionTitle className="mb-1.5">{t.ws.detail.secOverview}</SectionTitle>
-          <dl className="divide-y divide-line/60">
-            <KV label={t.nav.projects}>
-              {s.project_id ? <ProjectMark projectId={s.project_id} projectName={s.project_name} /> : <Blank />}
-            </KV>
-            <KV label={t.session.device}>{s.device_name}</KV>
-            <KV label={t.ws.detail.launchMode}>{toolLine}</KV>
-            <KV label={t.session.model} mono>
-              {s.model ? modelShort(s.model) : ''}
-            </KV>
-            {(s.note || sessionNow(s)) && (
-              <KV label={t.turns.working}>
-                <span className="text-fg-2">{[s.note, sessionNow(s)].filter(Boolean).join(t.common.sep)}</span>
-              </KV>
-            )}
-            {locked && (
-              <KV label={t.keepOnline.action}>
-                <span className="inline-flex items-center gap-1 font-medium text-accent tabular">
-                  <Lock className="size-3.5 shrink-0" />
-                  {t.keepOnline.tagUntil(deadlineTime(s.keep_online_until, now))}
-                </span>
-              </KV>
-            )}
-          </dl>
-          {s.summary && (
-            <div className="mt-2 rounded-lg bg-sunken/60 px-2.5 py-2 text-[12.5px] leading-relaxed text-fg-2">
-              <span className="mr-1.5 inline-block rounded border border-line px-1 text-[10.5px] text-fg-3">{t.turns.guess}</span>
-              <Linkify text={s.summary} variant="plain" />
-            </div>
-          )}
-        </section>
-
-        {/* 2. 消息可达性与队列边界 */}
-        {cap && (
-          <section className="border-t border-line py-3.5">
-            <SectionTitle className="mb-2">{t.ws.detail.secDelivery}</SectionTitle>
-            <div className="space-y-1.5 text-[13px]">
-              <div className="flex items-center gap-2">
-                <span
-                  className={cx(
-                    'size-2 shrink-0 rounded-full',
-                    cap.mode === 'readonly'
-                      ? 'bg-idle'
-                      : cap.can_wake_now
-                        ? 'bg-run'
-                        : cap.mode === 'offline_queue'
-                          ? 'bg-danger'
-                          : 'bg-wait',
-                  )}
-                />
-                <span className="font-medium text-fg">{cap.label}</span>
-              </div>
-              {cap.reason && <p className="text-[12.5px] leading-relaxed text-fg-2">{cap.reason}</p>}
-              <div className="text-[12px] text-fg-3">
-                {cap.queue_mutable ? t.ws.detail.queueMutableYes : cap.queue_readonly_reason || t.ws.detail.queueMutableNo}
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* 3. 上下文与用量 */}
-        <section className="border-t border-line py-3.5">
-          <SectionTitle className="mb-2">{t.ws.detail.secContext}</SectionTitle>
-          <div className="flex items-center gap-2.5 text-[13px]">
-            {ctx ? (
-              <>
-                <CtxRing c={ctx} />
-                <span className="font-medium text-fg tabular">{ctx.label}</span>
-              </>
-            ) : s.context_tokens > 0 && s.context_max <= 0 ? (
-              <span className="text-fg-2 tabular">
-                {wan(s.context_tokens)} / <Blank /> <span className="ml-1 text-[12px] text-fg-3">{t.ws.detail.unknownMax}</span>
-              </span>
-            ) : (
-              <Blank />
-            )}
-            {s.turns > 0 && <span className="ml-auto text-[12px] text-fg-3 tabular">{t.session.turns(s.turns)}</span>}
-          </div>
-          <ActivityBars activity={s.activity} />
-          {s.tool === 'agy' && s.state !== 'ended' && (
-            <div
-              className="mt-2 text-[12px] leading-relaxed text-fg-3"
-              data-detail-auto-compact={s.supports_auto_compact ? 'on' : 'manual'}
-            >
-              {s.supports_auto_compact ? t.session.compactReq.supportedHint : t.session.compactReq.manualOnlyHint(s.auto_compact_reason ?? '')}
-            </div>
-          )}
-        </section>
-
-        {/* 4. 关联事项与后台任务 */}
-        <section className="border-t border-line py-3.5">
-          <SectionTitle className="mb-2">{t.ws.detail.secObjects}</SectionTitle>
-          {pendingDecisions.length > 0 && (
-            <div className="mb-2.5 space-y-1.5">
-              {pendingDecisions.map((d) => (
-                <div key={d.id} className="flex items-center gap-2 rounded-lg bg-reply-soft/75 px-2.5 py-2 text-[12.5px]">
-                  <span className="font-mono font-semibold text-reply">{d.code}</span>
-                  <span className="min-w-0 flex-1 truncate text-fg">{d.short_title || d.question}</span>
-                  <button
-                    type="button"
-                    onClick={() => openAsk(`d:${d.code}`)}
-                    className="inline-flex shrink-0 items-center font-medium text-reply hover:underline max-sm:min-h-[44px] max-sm:px-2 pointer-coarse:min-h-[44px] pointer-coarse:px-2"
-                  >
-                    {t.ws.detail.openApproval}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {activeReqs.length > 0 ? (
-            <div className="space-y-1.5">
-              {activeReqs.map((r) => (
-                <div key={r.id} className="flex items-center gap-1.5">
-                  <span className="min-w-0 flex-1">
-                    <RefChip code={r.code} title={r.title} status={r.status} label="title" className="max-w-full" />
+        {/* 1. 当前工作与关联事项（高优先级置顶，减少冗余分隔线，U6） */}
+        {(() => {
+          const workingText = [s.note, sessionNow(s)].filter(Boolean).join(t.common.sep)
+          const hasWork =
+            !!workingText ||
+            !!s.summary ||
+            locked ||
+            pendingDecisions.length > 0 ||
+            activeReqs.length > 0 ||
+            bgTasks.length > 0
+          return (
+            <section className="mb-4 space-y-2.5" data-detail-sec="work">
+              <SectionTitle>{t.ws.detail.secWork}</SectionTitle>
+              {workingText && (
+                <p className="text-[13.5px] leading-relaxed font-medium text-fg">{workingText}</p>
+              )}
+              {s.summary && (
+                <div className="rounded-[10px] border border-line/70 bg-sunken/55 px-3 py-2 text-[12.5px] leading-relaxed text-fg-2 dark:border-line-strong/45 dark:bg-surface-2/65">
+                  <span className="mr-1.5 inline-block rounded-[4px] border border-line-strong/70 px-1 py-0.5 text-[10.5px] leading-none text-fg-3">
+                    {t.turns.guess}
                   </span>
-                  <Tip content={t.turns.unlink(r.code)}>
-                    <WsIconButton size="inline" variant="ghost" aria-label={t.turns.unlink(r.code)} onClick={() => void linkReq(r.code, s.key, true)}>
-                      <Unlink />
-                    </WsIconButton>
-                  </Tip>
+                  <Linkify text={s.summary} variant="plain" />
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-[12.5px] text-fg-3">{t.ws.detail.noReq}</p>
-          )}
-          {bgTasks.length > 0 && (
-            <div className="mt-2.5 space-y-1 border-t border-line/60 pt-2">
-              {bgTasks.map((tk) => (
-                <div key={tk.id} className="flex items-center gap-1.5 text-[12px] text-fg-2">
-                  <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-run" />
-                  <span className="shrink-0 text-fg-3">{t.ws.bgActivity}</span>
-                  <span className="min-w-0 flex-1 truncate">{tk.label || tk.kind}</span>
-                  <span className="shrink-0 text-fg-3 tabular">{shortDuration(tk.started_at, now)}</span>
+              )}
+              {locked && (
+                <div className="inline-flex items-center gap-1.5 rounded-[8px] bg-accent-soft/75 px-2.5 py-1 text-[12px] font-medium text-accent tabular">
+                  <Lock className="size-3.5 shrink-0" />
+                  <span>{t.keepOnline.tagUntil(deadlineTime(s.keep_online_until, now))}</span>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+              )}
+              {pendingDecisions.length > 0 && (
+                <div className="space-y-1.5">
+                  {pendingDecisions.map((d) => (
+                    <div key={d.id} className="flex items-center gap-2 rounded-[10px] bg-reply-soft/80 px-3 py-2 text-[12.5px]">
+                      <span className="font-mono font-semibold text-reply">{d.code}</span>
+                      <span className="min-w-0 flex-1 truncate text-fg">{d.short_title || d.question}</span>
+                      <button
+                        type="button"
+                        onClick={() => openAsk(`d:${d.code}`)}
+                        className="inline-flex shrink-0 items-center font-medium text-reply hover:underline max-sm:min-h-[44px] max-sm:px-2 pointer-coarse:min-h-[44px] pointer-coarse:px-2"
+                      >
+                        {t.ws.detail.openApproval}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {activeReqs.length > 0 && (
+                <div className="space-y-1.5">
+                  {activeReqs.map((r) => (
+                    <div key={r.id} className="flex items-center gap-1.5">
+                      <span className="min-w-0 flex-1">
+                        <RefChip code={r.code} title={r.title} status={r.status} label="title" className="max-w-full" />
+                      </span>
+                      <Tip content={t.turns.unlink(r.code)}>
+                        <WsIconButton size="inline" variant="ghost" aria-label={t.turns.unlink(r.code)} onClick={() => void linkReq(r.code, s.key, true)}>
+                          <Unlink />
+                        </WsIconButton>
+                      </Tip>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {bgTasks.length > 0 && (
+                <div className="space-y-1 pt-0.5">
+                  {bgTasks.map((tk) => (
+                    <div key={tk.id} className="flex items-center gap-1.5 text-[12px] text-fg-2">
+                      <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-run" />
+                      <span className="shrink-0 text-fg-3">{t.ws.bgActivity}</span>
+                      <span className="min-w-0 flex-1 truncate">{tk.label || tk.kind}</span>
+                      <span className="shrink-0 text-fg-3 tabular">{shortDuration(tk.started_at, now)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!hasWork && <p className="text-[12.5px] text-fg-3">{t.ws.detail.noReq}</p>}
+            </section>
+          )
+        })()}
 
-        {/* 5. 常用操作 */}
-        <section className="border-t border-line py-3.5">
+        {/* 2. 消息可达性与上下文余量（合并重复文案、明确空态、卡片式成组替代密集分隔线，U6） */}
+        <div className="mb-4 space-y-2.5">
+          {cap && (() => {
+            const extraReason = dedupeCapReason(cap.label, cap.reason, st.label)
+            return (
+              <section
+                data-detail-sec="delivery"
+                className="rounded-[10px] border border-line/80 bg-surface-2/55 p-3 dark:border-line-strong/45 dark:bg-surface-2/60"
+              >
+                <SectionTitle className="mb-2">{t.ws.detail.secDelivery}</SectionTitle>
+                <div className="space-y-1.5 text-[13px]">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={cx(
+                        'size-2 shrink-0 rounded-full',
+                        cap.mode === 'readonly'
+                          ? 'bg-idle'
+                          : cap.can_wake_now
+                            ? 'bg-run'
+                            : cap.mode === 'offline_queue'
+                              ? 'bg-danger'
+                              : 'bg-wait',
+                      )}
+                    />
+                    <span className="font-medium text-fg">{cap.label}</span>
+                  </div>
+                  {extraReason && (
+                    <p data-detail-cap-reason="" className="text-[12.5px] leading-relaxed text-fg-2">
+                      {extraReason}
+                    </p>
+                  )}
+                  {cap.can_send && (
+                    <div className="text-[12px] leading-relaxed text-fg-3">
+                      {cap.queue_mutable ? t.ws.detail.queueMutableYes : cap.queue_readonly_reason || t.ws.detail.queueMutableNo}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )
+          })()}
+
+          <section
+            data-detail-sec="context"
+            className="rounded-[10px] border border-line/80 bg-surface-2/55 p-3 dark:border-line-strong/45 dark:bg-surface-2/60"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <SectionTitle>{t.ws.detail.secContext}</SectionTitle>
+              {s.turns > 0 && <span className="text-[12px] text-fg-3 tabular">{t.session.turns(s.turns)}</span>}
+            </div>
+            <div className="flex items-center gap-2.5 text-[13px]">
+              {ctx ? (
+                <>
+                  <CtxRing c={ctx} />
+                  <span className="font-medium text-fg tabular">{ctx.label}</span>
+                </>
+              ) : s.context_tokens > 0 && s.context_max <= 0 ? (
+                <span className="text-fg-2 tabular">
+                  {wan(s.context_tokens)} <span className="text-[12px] text-fg-3">{t.ws.detail.unknownMax}</span>
+                </span>
+              ) : (
+                <span data-detail-no-context="" className="text-[12.5px] text-fg-3">
+                  {t.ws.detail.noContext}
+                </span>
+              )}
+            </div>
+            <ActivityBars activity={s.activity} />
+            {s.tool === 'agy' && s.state !== 'ended' && (
+              <div
+                className="mt-2 text-[12px] leading-relaxed text-fg-3"
+                data-detail-auto-compact={s.supports_auto_compact ? 'on' : 'manual'}
+              >
+                {s.supports_auto_compact ? t.session.compactReq.supportedHint : t.session.compactReq.manualOnlyHint(s.auto_compact_reason ?? '')}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* 3. 常用操作（分层：主要动作 vs 次要动作，不与停止/结束等生命周期动作混排，U6） */}
+        <section className="mb-4" data-detail-sec="actions">
           <SectionTitle className="mb-2">{t.ws.detail.secActions}</SectionTitle>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <WsButton size="md" variant="secondary" icon={<ListChecks />} onClick={() => openNewReq(`s:${s.key}`)}>
+              {t.turns.giveNew}
+            </WsButton>
             {!showEnterSession && (
-              <WsButton size="md" variant="soft" icon={<ArrowLeftRight />} onClick={() => navigate(teamCommsHref(teamScope, { session: s.key }))}>
+              <WsButton size="md" variant="ghost" icon={<ArrowLeftRight />} onClick={() => navigate(teamCommsHref(teamScope, { session: s.key }))}>
                 {t.ws.detail.teamLog}
               </WsButton>
             )}
-            <WsButton size="md" variant="soft" icon={<ListChecks />} onClick={() => openNewReq(`s:${s.key}`)}>
-              {t.turns.giveNew}
-            </WsButton>
             {canKeepOnline(s) && !locked && (
               <WsButton
                 size="md"
-                variant="soft"
+                variant="ghost"
                 icon={<Lock />}
                 onClick={async () => {
                   const h = KEEP_ONLINE_PRESETS[0] ?? 2
@@ -713,62 +755,70 @@ export function SessionDetailBody({
                 {t.keepOnline.clear}
               </WsButton>
             )}
-            {s.state !== 'ended' && (
-              <WsButton
-                size="md"
-                variant="soft"
-                icon={s.done_at ? <ArchiveRestore /> : <Archive />}
-                onClick={async () => {
-                  if (s.done_at) {
-                    await markDone(s.key, false)
-                  } else if (await markDone(s.key, true)) {
-                    toast.success(t.menu.markedDone)
-                  }
-                }}
-              >
-                {s.done_at ? t.menu.undoDone : busy ? t.menu.markStopped : t.menu.markDone}
-              </WsButton>
-            )}
           </div>
         </section>
 
-        {/* 6. 停止与结束（与排查项分组隔离，写清后果，二次确认写明对象与设备） */}
-        {(canCancel || canHandoff(s) || canStop(s) || canShowKill(s)) && (
-          <section className="border-t border-line py-3.5">
+        {/* 4. 停止、交接与结束（清晰隔离危险/状态变更动作并写明后果，U6） */}
+        {(canCancel || canHandoff(s) || canStop(s) || canShowKill(s) || s.state !== 'ended') && (
+          <section
+            data-detail-sec="danger"
+            className="mb-4 rounded-[10px] border border-line/85 bg-sunken/40 p-3 dark:border-line-strong/45 dark:bg-surface-2/40"
+          >
             <SectionTitle className="mb-2">{t.ws.detail.secDanger}</SectionTitle>
-            <div className="space-y-2">
+            <div className="divide-y divide-line/60">
               {canCancel && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] text-fg-2">{t.session.cancelTurnHint}</span>
-                  <WsButton size="md" variant="soft" loading={cancelling} icon={<Square className="!size-3 fill-current" />} onClick={handleCancelTurn}>
+                <div className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-fg-2">{t.session.cancelTurnHint}</span>
+                  <WsButton size="compact" variant="secondary" loading={cancelling} icon={<Square className="!size-3 fill-current" />} onClick={handleCancelTurn}>
                     {t.ws.stopTurn}
                   </WsButton>
                 </div>
               )}
               {canHandoff(s) && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] text-fg-2">{t.menu.handoffHint}</span>
-                  <WsButton size="md" variant="soft" icon={<HandoffIcon className="size-4" />} onClick={() => void requestHandoff(s)}>
+                <div className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-fg-2">{t.menu.handoffHint}</span>
+                  <WsButton size="compact" variant="secondary" icon={<HandoffIcon className="size-3.5" />} onClick={() => void requestHandoff(s)}>
                     {t.handoff.action}
                   </WsButton>
                 </div>
               )}
               {canStop(s) && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] text-fg-2">{t.ws.detail.stopConsequence}</span>
-                  <WsButton size="md" variant="soft" icon={<StopIcon className="size-4" />} onClick={() => void stopSession(s, sessionTitle(s))}>
+                <div className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-fg-2">{t.ws.detail.stopConsequence}</span>
+                  <WsButton size="compact" variant="secondary" icon={<StopIcon className="size-3.5" />} onClick={() => void stopSession(s, sessionTitle(s))}>
                     {t.stop.action}
                   </WsButton>
                 </div>
               )}
-              {canShowKill(s) && (
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[12.5px] text-fg-3">{killReason || t.ws.detail.killConsequence}</span>
+              {s.state !== 'ended' && (
+                <div className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-fg-3">
+                    {s.done_at ? t.menu.markDoneHint : busy ? t.menu.markStoppedHint : t.menu.markDoneHint}
+                  </span>
                   <WsButton
-                    size="md"
+                    size="compact"
+                    variant="secondary"
+                    icon={s.done_at ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
+                    onClick={async () => {
+                      if (s.done_at) {
+                        await markDone(s.key, false)
+                      } else if (await markDone(s.key, true)) {
+                        toast.success(t.menu.markedDone)
+                      }
+                    }}
+                  >
+                    {s.done_at ? t.menu.undoDone : busy ? t.menu.markStopped : t.menu.markDone}
+                  </WsButton>
+                </div>
+              )}
+              {canShowKill(s) && (
+                <div className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                  <span className="min-w-0 flex-1 text-[12px] leading-relaxed text-fg-3">{killReason || t.ws.detail.killConsequence}</span>
+                  <WsButton
+                    size="compact"
                     variant="danger"
                     disabled={!!killReason}
-                    icon={<KillIcon className="size-4" />}
+                    icon={<KillIcon className="size-3.5" />}
                     onClick={() => !killReason && killSession(s)}
                   >
                     {t.kill.action}
@@ -779,20 +829,39 @@ export function SessionDetailBody({
           </section>
         )}
 
-        {/* 7. 诊断与低频信息（渐进展开） */}
-        <section className="border-t border-line pt-3">
+        {/* 5. 运行环境与低频诊断（默认折叠为单行摘要，展开看设备/启动方式/模型/目录/恢复命令，U6） */}
+        <section className="border-t border-line/80 pt-3" data-detail-sec="diagnostics">
           <button
             type="button"
             onClick={() => setDiagOpen((v) => !v)}
             aria-expanded={diagOpen}
-            className="flex w-full items-center gap-1.5 py-1 text-left text-[12.5px] font-medium text-fg-2 hover:text-fg max-sm:min-h-[44px]"
+            data-detail-diag-toggle=""
+            className="flex w-full items-start gap-1.5 py-1 text-left transition-colors hover:text-fg max-sm:min-h-[44px]"
           >
-            {diagOpen ? <ChevronDown className="size-3.5 text-fg-3" /> : <ChevronRight className="size-3.5 text-fg-3" />}
-            <span>{diagOpen ? t.ws.detail.hideDiagnostics : t.ws.detail.showDiagnostics}</span>
+            {diagOpen ? <ChevronDown className="mt-0.5 size-3.5 shrink-0 text-fg-3" /> : <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-fg-3" />}
+            <span className="min-w-0 flex-1">
+              <span className="block text-[12.5px] font-medium text-fg-2">
+                {diagOpen ? t.ws.detail.hideDiagnostics : t.ws.detail.showDiagnostics}
+              </span>
+              {!diagOpen && (
+                <span className="mt-0.5 block truncate text-[11.5px] text-fg-3">
+                  {[s.project_name, s.device_name, toolLine, s.model && modelShort(s.model)].filter(Boolean).join(t.common.sep)}
+                </span>
+              )}
+            </span>
           </button>
           {diagOpen && (
             <div className="mt-2 space-y-3">
               <dl className="divide-y divide-line/60">
+                <KV label={t.nav.projects}>
+                  {s.project_id ? <ProjectMark projectId={s.project_id} projectName={s.project_name} /> : <Blank />}
+                </KV>
+                {sessionHandle(s) && <KV label={t.ws.detail.handle} mono>{sessionHandle(s)}</KV>}
+                <KV label={t.session.device}>{s.device_name}</KV>
+                <KV label={t.ws.detail.launchMode}>{toolLine}</KV>
+                <KV label={t.session.model} mono>
+                  {s.model ? modelShort(s.model) : ''}
+                </KV>
                 <KV label={t.session.cwd} mono>
                   <span title={s.cwd}>{shortPath(s.cwd, 52)}</span>
                 </KV>

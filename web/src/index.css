@@ -216,10 +216,10 @@ html[data-keyboard] {
   --mv-safe-b: 0px;
 }
 @media (pointer: coarse) {
-  [data-composer] {
+  [data-composer]:not([data-floating-composer]) {
     box-shadow: 0 -8px 16px -14px rgb(40 30 10 / 0.25);
   }
-  .dark [data-composer] {
+  .dark [data-composer]:not([data-floating-composer]) {
     box-shadow: 0 -8px 18px -12px rgb(0 0 0 / 0.5);
   }
 }
@@ -1175,59 +1175,107 @@ nav.fixed {
   .ks-live-dot, .ks-live-dot.ks-live-slow { animation: none; opacity: 0.8; }
 }
 
-/* 统一会话工作区阅读面排版（R-905 §9.1）：中文 15.5px / 行高 1.74 / 段间 12px，代码与表格各自横滚 */
+/* 统一会话工作区阅读面排版（R-905 §9.1 / Chat AI 精修）：中文 15.5px / 行高 1.72 / 段间 10px，代码与表格各自横滚 */
 .ws-prose.md {
   font-size: 15.5px;
-  line-height: 1.74;
+  line-height: 1.72;
   color: var(--fg);
+}
+/* 公开进展沿用同一套 Markdown 树，仅降一级对比度与微收行高，展开前后字号零跳变（#08） */
+.ws-prose-commentary.md {
+  font-size: 14.5px;
+  line-height: 1.64;
+  color: var(--fg-2);
 }
 .ws-prose.md p,
 .ws-prose.md ul,
 .ws-prose.md ol,
 .ws-prose.md blockquote,
 .ws-prose.md .md-table {
-  margin: 12px 0;
+  margin: 10px 0;
+}
+.ws-prose-commentary.md p,
+.ws-prose-commentary.md ul,
+.ws-prose-commentary.md ol,
+.ws-prose-commentary.md blockquote,
+.ws-prose-commentary.md .md-table {
+  margin: 6px 0;
 }
 .ws-prose.md > :first-child { margin-top: 0; }
 .ws-prose.md > :last-child { margin-bottom: 0; }
 .ws-prose.md h1,
 .ws-prose.md h2,
 .ws-prose.md h3 {
-  margin: 20px 0 8px;
+  margin: 18px 0 6px;
   font-weight: 600;
   letter-spacing: -0.005em;
 }
 .ws-prose.md h1 { font-size: 1.2em; }
 .ws-prose.md h2 { font-size: 1.12em; }
 .ws-prose.md h3 { font-size: 1.04em; }
-.ws-prose.md li { margin: 4px 0; }
+.ws-prose.md li { margin: 3px 0; }
 .ws-prose.md blockquote {
-  border-left: 3px solid var(--line-strong);
+  border-left: 2px solid var(--line-strong);
   padding: 2px 0 2px 12px;
   color: var(--fg-2);
+}
+.ws-prose.md code {
+  background: var(--ws-pill, var(--bg-sunken));
+  border-radius: 5px;
+  padding: 0.08em 0.36em;
+  font-size: 0.86em;
+}
+.ws-prose.md pre code {
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.58;
 }
 .ws-prose.md .md-table {
   max-width: 100%;
   overflow-x: auto;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--line);
+  background: var(--ws-raised, var(--surface));
 }
 .ws-prose.md table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13.5px;
+  line-height: 1.55;
 }
 .ws-prose.md th,
 .ws-prose.md td {
   border: 0;
   border-bottom: 1px solid var(--line);
-  border-right: 1px solid var(--line);
-  padding: 7px 11px;
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+.ws-prose.md th {
+  background: color-mix(in srgb, var(--wash) 80%, transparent);
+  font-weight: 600;
+  color: var(--fg-2);
+  white-space: nowrap;
 }
 .ws-prose.md tr:last-child td { border-bottom: 0; }
-.ws-prose.md th:last-child,
-.ws-prose.md td:last-child { border-right: 0; }
-.ws-prose.md pre code { font-size: 13px; line-height: 1.58; }
+.ws-prose.md tbody tr:hover td {
+  background: var(--wash);
+}
+/* 覆盖旧全局 `.md td:not(:last-child) { white-space: nowrap }`，允许中间长描述列自然折行，消除 4 列以上表格爆宽与错位行高 */
+.ws-prose.md td {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.ws-prose.md td:first-child {
+  min-width: 4.5em;
+  max-width: 15em;
+}
+.ws-prose.md td:last-child {
+  white-space: normal;
+  min-width: 7em;
+}
 
 /* 表格与代码块横滚边界渐隐提示（R-905 PM 复核） */
 .ws-hscroll-fade-left,
@@ -1239,21 +1287,21 @@ nav.fixed {
 }
 .ws-hscroll-fade-left {
   left: 1px;
-  border-top-left-radius: 7px;
-  border-bottom-left-radius: 7px;
-  background: linear-gradient(to right, var(--surface), transparent);
+  border-top-left-radius: 9px;
+  border-bottom-left-radius: 9px;
+  background: linear-gradient(to right, var(--ws-raised, var(--surface)), transparent);
 }
 .ws-hscroll-fade-right {
   right: 1px;
-  border-top-right-radius: 7px;
-  border-bottom-right-radius: 7px;
-  background: linear-gradient(to left, var(--surface), transparent);
+  border-top-right-radius: 9px;
+  border-bottom-right-radius: 9px;
+  background: linear-gradient(to left, var(--ws-raised, var(--surface)), transparent);
 }
 .ws-hscroll-fade-sunken.ws-hscroll-fade-left {
-  background: linear-gradient(to right, var(--sunken), transparent);
+  background: linear-gradient(to right, var(--ws-code, var(--bg-sunken)), transparent);
 }
 .ws-hscroll-fade-sunken.ws-hscroll-fade-right {
-  background: linear-gradient(to left, var(--sunken), transparent);
+  background: linear-gradient(to left, var(--ws-code, var(--bg-sunken)), transparent);
 }
 
 /* 第二轮交互精修动效与减少动态约束（R-905 §10）：短过渡解释状态变化，无常驻无意义旋转，减少动态偏好关闭非必要动画 */
@@ -1264,14 +1312,111 @@ nav.fixed {
 @keyframes ws-send-rotate {
   to { transform: rotate(360deg); }
 }
+@keyframes ws-ticker-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes ws-work-ring {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--run) 55%, transparent);
+  }
+  55% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--run) 0%, transparent);
+  }
+}
 .ws-state-enter {
   animation: ws-state-fade 140ms ease-out;
 }
 .ws-send-spin {
   animation: ws-send-rotate 900ms linear infinite;
 }
+.ws-ticker-in {
+  animation: ws-ticker-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ws-work-ring {
+  animation: ws-work-ring 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
 
-/* 会话工作区几何基准令牌（R-905 §11）：局部作用域，不影响其他页面 */
+/* 工具胶囊平滑展开容器（grid-template-rows，收起时延迟卸载避免长任务 DOM 驻留） */
+.ws-tool-detail {
+  display: grid;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    margin-top 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ws-tool-detail[data-open='false'] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: 0;
+  pointer-events: none;
+}
+.ws-tool-detail[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 6px;
+}
+.ws-tool-detail-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 悬浮输入舱底部柔和渐隐衬底（多段平滑衰减，从实时条上方开始柔化，彻底消除文字重叠与分块硬切） */
+.ws-bottom-scrim {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--ws-canvas-solid) 32%, transparent) 18%,
+    color-mix(in srgb, var(--ws-canvas-solid) 76%, transparent) 38%,
+    color-mix(in srgb, var(--ws-canvas-solid) 95%, transparent) 56%,
+    var(--ws-canvas-solid) 72%
+  );
+}
+
+/* 输入舱浮起表面与柔和焦点环（96%+ 实底消除背后正文透字残影，保留细腻玻璃微光） */
+.ws-composer-shell {
+  background: color-mix(in srgb, var(--ws-raised) 97%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--ws-raised-shadow);
+  transition: box-shadow 160ms ease, background-color 160ms ease;
+}
+.dark .ws-composer-shell {
+  background: color-mix(in srgb, var(--ws-raised) 96%, transparent);
+}
+.ws-composer-shell:focus-within {
+  box-shadow: var(--ws-raised-focus);
+}
+
+/* 用户气泡柔和材质 */
+.ws-user-bubble {
+  background: var(--ws-user-bubble);
+  box-shadow: inset 0 0 0 1px var(--ws-user-bubble-edge);
+}
+.dark .ws-user-bubble {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), inset 0 0 0 1px var(--ws-user-bubble-edge);
+}
+
+/* 轻量中性工具胶囊（压低移动端与暗色视觉重量，保留清晰层级） */
+.ws-tool-capsule {
+  background: var(--ws-pill);
+  box-shadow: inset 0 0 0 1px var(--ws-pill-edge);
+}
+.ws-tool-capsule:hover {
+  background: var(--ws-pill-hover);
+}
+.ws-tool-capsule[data-open='true'] {
+  background: var(--ws-pill-hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, var(--ws-pill-edge));
+}
+
+/* 会话工作区局部表面三层明度与几何令牌：浅色暖纸 / 暗色黛蓝三层（侧栏沉 → 画布开阔 → 输入舱/卡片浮起） */
 .ws-scope {
   --ws-space-1: 4px;
   --ws-space-2: 8px;
@@ -1283,8 +1428,8 @@ nav.fixed {
   --ws-r-tag: 4px;
   --ws-r-inline: 6px;
   --ws-r-ctrl: 8px;
-  --ws-r-bubble: 12px;
-  --ws-r-composer: 14px;
+  --ws-r-bubble: 16px;
+  --ws-r-composer: 18px;
   --ws-r-menu: 12px;
   --ws-r-panel: 16px;
   --ws-h-row: 64px;
@@ -1294,11 +1439,36 @@ nav.fixed {
   --ws-h-ctrl: 36px;
   --ws-h-composer: 48px;
   --ws-tap: 44px;
-  /* 过程摘要与时间线次级文字：比正文弱化两级但保留 >= 5.5:1 对比度 */
+  --ws-sidebar-solid: #f1ece1;
+  --ws-canvas-solid: #faf7f0;
+  --ws-sidebar: rgb(241 236 225 / 0.80);
+  --ws-canvas: rgb(250 247 240 / 0.88);
+  --ws-raised: #fefcf7;
+  --ws-raised-shadow: 0 0 0 1px rgb(70 50 18 / 0.09), 0 2px 6px -2px rgb(70 50 18 / 0.07), 0 10px 24px -14px rgb(70 50 18 / 0.16);
+  --ws-raised-focus: 0 0 0 1.5px color-mix(in srgb, var(--seal) 42%, var(--accent)), 0 6px 20px -10px rgb(181 56 42 / 0.18);
+  --ws-user-bubble: #e7eef6;
+  --ws-user-bubble-edge: rgb(47 93 140 / 0.1);
+  --ws-pill: #f2ede2;
+  --ws-pill-hover: #e9e1d2;
+  --ws-pill-edge: rgb(70 50 18 / 0.07);
+  --ws-code: #f2ede2;
   --ws-fg-quiet: #5c5548;
 }
 .dark .ws-scope {
-  --ws-fg-quiet: #b5b4ad;
+  --ws-sidebar-solid: #121723;
+  --ws-canvas-solid: #181e2d;
+  --ws-sidebar: rgb(18 23 35 / 0.84);
+  --ws-canvas: rgb(24 30 45 / 0.90);
+  --ws-raised: #222a3e;
+  --ws-raised-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0 0 1px rgb(190 210 240 / 0.13), 0 12px 30px -12px rgb(0 0 0 / 0.56);
+  --ws-raised-focus: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 0 0 1.5px color-mix(in srgb, var(--seal) 48%, var(--accent)), 0 14px 32px -12px rgb(0 0 0 / 0.62);
+  --ws-user-bubble: #24344e;
+  --ws-user-bubble-edge: rgb(141 179 226 / 0.15);
+  --ws-pill: rgb(34 42 62 / 0.68);
+  --ws-pill-hover: rgb(42 52 76 / 0.85);
+  --ws-pill-edge: rgb(190 210 240 / 0.08);
+  --ws-code: #141926;
+  --ws-fg-quiet: #a9b2c3;
 }
 .ws-scope .ref-chip {
   border-radius: var(--ws-r-tag);
@@ -1309,7 +1479,9 @@ nav.fixed {
 
 @media (prefers-reduced-motion: reduce) {
   .ws-state-enter,
-  .ws-send-spin {
+  .ws-send-spin,
+  .ws-ticker-in,
+  .ws-work-ring {
     animation: none !important;
   }
   [data-ws-conversation],

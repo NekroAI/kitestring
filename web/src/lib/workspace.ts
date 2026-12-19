@@ -208,13 +208,220 @@ export function splitAndSortWorkspaceSessions(list: readonly Session[]): {
   return { pinned, recent, history }
 }
 
-// sessionDisplayName：会话基础称呼（名字优先，其次标题、项目名、目录末段）。
-export function baseSessionName(s: Pick<Session, 'name' | 'title' | 'project_name' | 'cwd' | 'key'>): string {
-  if (s.name?.trim()) return s.name.trim()
+// stripMarkdownToPlain：把预览或提示词里的 Markdown 标记剥成干净纯文本（含被服务端截断的未闭合链接 / 粗体 / 行内代码）。
+export function stripMarkdownToPlain(raw?: string | null): string {
+  if (!raw) return ''
+  let text = raw.replace(/\r\n/g, '\n')
+  // 移除围栏代码标记行与前置系统标签行
+  text = text
+    .split('\n')
+    .map((line) => line.replace(/^\s*```[\w#+.-]*\s*$/, '').replace(/^\s*(?:#{1,6}\s+|>\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+\.\s+)/, ''))
+    .join(' ')
+  // 图片 ![alt](url) → alt，链接 [label](url) 或截断链接 [label](file:///... → label
+  text = text.replace(/!\[([^\]]*)\]\([^)]*(?:\)|$)/g, '$1')
+  text = text.replace(/\[([^\]]+)\]\([^)]*(?:\)|$)/g, '$1')
+  // 行内代码（含尾部被截断的单反引号）
+  text = text.replace(/`([^`]*)`?/g, '$1')
+  // 粗体 / 删除线（含被截断的开头 ** / ~~）
+  text = text.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*\*/g, '')
+  text = text.replace(/~~([^~]+)~~/g, '$1').replace(/~~/g, '')
+  text = text.replace(/(^|[\s(（【「])\*([^*\n]+)\*(?=[\s.,;:!?。，；：！？)）】」]|$)/g, '$1$2')
+  text = text.replace(/(^|\s)__([^_\n]+)__(?=\s|$)/g, '$1$2')
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+// formatSessionPreview：侧栏 / 工作台单行预览文本清洗，杜绝原始 Markdown 语法外露。
+export function formatSessionPreview(raw?: string | null): string {
+  return stripMarkdownToPlain(raw)
+}
+
+const SLASH_CMD_RE = /^\/(?:goal|plan|boost|grill-me|teamwork|learn|compact|browser|schedule|swarm|help|review|fix|commit)\b\s*/i
+const TRIVIAL_PROMPT_RE = /^(?:ok|okay|yes|no|y|n|1|2|继续|好的|好|行|嗯|收到|是的|是|否|可以|明白|了解|done|continue|go|lgtm)[。.!！?？]*$/i
+
+// derivePromptTitle：零模型成本从用户首条真实指令提炼短任务标题（剥离斜杠命令、绝对路径前缀与 Markdown 标记）。
+export function derivePromptTitle(raw?: string | null, maxChars = 24): string {
+  if (!raw) return ''
+  const lines = raw.replace(/\r\n/g, '\n').split('\n')
+  let candidate = ''
+  for (const rawLine of lines) {
+    let line = rawLine.trim()
+    if (!line || line.startsWith('```') || line.startsWith('<') || line.startsWith('[Kitestring]') || /^[-*_]{3,}$/.test(line)) {
+      continue
+    }
+    line = line.replace(SLASH_CMD_RE, '').trim()
+    line = stripMarkdownToPlain(line)
+    if (!line) continue
+    candidate = line
+    break
+  }
+  if (!candidate) return ''
+
+  // 把长本地绝对路径或 file:// 路径缩短为末尾文件/目录名，避免标题全被 /Users/... 占满
+  candidate = candidate
+    .replace(/file:\/\/\/[^\s"'`<>()（）]+/g, (m) => {
+      const clean = m.replace(/^file:\/\//, '').replace(/#.*$/, '').replace(/\/+$/, '')
+      return clean.split('/').pop() || ''
+    })
+    .replace(/(?:\/[A-Za-z0-9._-]+){2,}(?:\/[A-Za-z0-9._-]+)*/g, (m) => {
+      const clean = m.replace(/\/+$/, '')
+      return clean.split('/').pop() || clean
+    })
+    .replace(/[A-Za-z]:\\(?:[^\\\s"'`<>()（）]+\\)+[^\\\s"'`<>()（）]*/g, (m) => {
+      const clean = m.replace(/\\+$/, '')
+      return clean.split('\\').pop() || clean
+    })
+    .replace(/https?:\/\/[^\s)）]+/g, (m) => {
+      try {
+        return new URL(m).hostname.replace(/^www\./, '')
+      } catch {
+        return ''
+      }
+    })
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  // 去掉开头的「请在 xxx 仓库」「在 xxx 仓库」等冗余定位前缀（仅当后面仍有实质内容时）
+  const strippedLoc = candidate.replace(/^(?:请)?在\s+\S+\s+(?:仓库|项目|目录)(?:中|里)?(?:完成|做|修复|排查|实现)?\s*/u, '').trim()
+  if (strippedLoc.length >= 6) candidate = strippedLoc
+
+  // 截断到首句或合适长度；若超出长度且前半句在逗号处已完整（>= 8 字），优先停在逗号前避免截出残词
+  const firstSentence = candidate.split(/[。！？\n]|；(?=\S)/u)[0]?.trim() || candidate
+  let picked = firstSentence.length >= 6 ? firstSentence : candidate
+  if ([...picked].length > maxChars) {
+    const beforeComma = picked.split(/[，,](?=\S)/u)[0]?.trim() || ''
+    if ([...beforeComma].length >= 8 && [...beforeComma].length <= maxChars) {
+      picked = beforeComma
+    }
+  }
+  const cleaned = picked.replace(/[，,：:、\s]+$/u, '').trim()
+  const runes = [...cleaned]
+  if (runes.length <= maxChars) return cleaned
+  return `${runes.slice(0, maxChars).join('').replace(/[，,：:、\s]+$/u, '')}…`
+}
+
+// isAutoDefaultSessionName：判断 s.name 是否属于后端自动填入的「目录/项目名-工具(-序号)」默认寻址代号。
+export function isAutoDefaultSessionName(
+  s: Pick<Session, 'name' | 'name_custom' | 'cwd' | 'project_name' | 'tool'>,
+): boolean {
+  if (s.name_custom) return false
+  const name = s.name?.trim()
+  const tool = s.tool?.trim()
+  if (!name || !tool) return false
+  const trimmed = name.replace(/-\d+$/, '')
+  const lowerTrimmed = trimmed.toLowerCase()
+  const lowerTool = tool.toLowerCase()
+  if (lowerTrimmed === lowerTool) return true
+  const sanitizeBase = (raw: string) =>
+    [
+      ...raw
+        .trim()
+        .replace(/[:：]/g, '-')
+        .split(/\s+/)
+        .filter(Boolean)
+        .join('-'),
+    ]
+      .slice(0, 24)
+      .join('')
+  const cleanCwd = (s.cwd ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
+  const cwdBase = cleanCwd ? cleanCwd.split('/').pop() ?? '' : ''
+  const cands = [sanitizeBase(cwdBase === '.' ? '' : cwdBase), sanitizeBase(s.project_name ?? '')].filter(Boolean)
+  return cands.some((c) => lowerTrimmed === `${c}-${tool}`.toLowerCase())
+}
+
+// baseSessionName：会话人类可读主标题（显式自定义名 > 模型任务标题 > 一句话说明 > 关联需求 > 首条真实指令 > 摘要 > 干净兜底）。
+// 系统自动生成的「项目-工具」寻址代号不再压死真实任务标题，同时保留给团队 --to 寻址兼容。
+export function baseSessionName(
+  s: Partial<
+    Pick<
+      Session,
+      | 'name'
+      | 'name_custom'
+      | 'title'
+      | 'note'
+      | 'first_prompt'
+      | 'last_prompt'
+      | 'summary'
+      | 'digest_done'
+      | 'requirements'
+      | 'project_name'
+      | 'cwd'
+      | 'tool'
+      | 'key'
+    >
+  >,
+): string {
+  const rawName = s.name?.trim() || ''
+  const autoName =
+    rawName !== '' &&
+    isAutoDefaultSessionName({
+      name: rawName,
+      name_custom: s.name_custom,
+      cwd: s.cwd ?? '',
+      project_name: s.project_name,
+      tool: s.tool ?? '',
+    })
+
+  // 1. 人工或代理显式指定的自定义名永远最高优先级
+  if (rawName && !autoName) return rawName
+
+  // 2. 模型生成的中文任务标题
   if (s.title?.trim()) return s.title.trim()
+
+  // 3. 显式说明（note）
+  if (s.note?.trim()) return stripMarkdownToPlain(s.note)
+
+  // 4. 关联的活动需求（优先未完成需求）
+  const reqs = s.requirements ?? []
+  const activeReq = reqs.find((r) => r.status !== 'done' && r.status !== 'shelved') ?? reqs[0]
+  if (activeReq?.title?.trim()) {
+    return activeReq.code ? `${activeReq.code} ${activeReq.title.trim()}` : activeReq.title.trim()
+  }
+
+  // 5. 首条真实用户提问提炼的任务短标题（不随末句「继续 / 好的」漂移）
+  const fromFirst = derivePromptTitle(s.first_prompt)
+  if (fromFirst && !TRIVIAL_PROMPT_RE.test(fromFirst)) return fromFirst
+
+  // 6. 进展摘要 / 本轮要点
+  const fromSummary = derivePromptTitle(s.summary || s.digest_done)
+  if (fromSummary) return fromSummary
+
+  // 7. 最近提问（排除纯「继续 / ok」类短词）
+  const fromLast = derivePromptTitle(s.last_prompt)
+  if (fromLast && !TRIVIAL_PROMPT_RE.test(fromLast)) return fromLast
+  if (fromFirst) return fromFirst
+  if (fromLast) return fromLast
+
+  // 8. 空会话干净兜底（优先项目名或目录末段，不再默认展示 project-harness 拼接词）
   if (s.project_name?.trim()) return s.project_name.trim()
-  const tail = s.cwd ? s.cwd.replace(/\/+$/, '').split('/').pop() : ''
-  return tail || s.key
+  const tail = s.cwd ? s.cwd.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() : ''
+  return tail || rawName || s.key || ''
+}
+
+// sessionHandle：返回会话的寻址代号（如 kitestring-codex-2），仅当与主标题不同时用于详情/提示露出。
+export function sessionHandle(
+  s: Partial<
+    Pick<
+      Session,
+      | 'name'
+      | 'name_custom'
+      | 'title'
+      | 'note'
+      | 'first_prompt'
+      | 'last_prompt'
+      | 'summary'
+      | 'digest_done'
+      | 'requirements'
+      | 'project_name'
+      | 'cwd'
+      | 'tool'
+      | 'key'
+    >
+  >,
+): string {
+  const rawName = s.name?.trim() || ''
+  if (!rawName) return ''
+  const shown = baseSessionName(s)
+  return rawName !== shown ? rawName : ''
 }
 
 export function titleContainsRole(title: string, roleLabel: string): boolean {
@@ -222,37 +429,299 @@ export function titleContainsRole(title: string, roleLabel: string): boolean {
   return !!r && title.includes(r)
 }
 
-// disambiguateSessionNames：当不同会话重名时补齐设备或工具后缀，防止同项目/跨项目同名会话误认与误投（R-905 §3.1 / §9.2）。
-export function disambiguateSessionNames(list: readonly Session[]): Map<string, string> {
-  const counts = new Map<string, Session[]>()
-  for (const s of list) {
-    const base = baseSessionName(s)
-    const arr = counts.get(base)
-    if (arr) arr.push(s)
-    else counts.set(base, [s])
+export type SessionDisambig = {
+  /** 完整可读消歧文案（instanceTag 与 contextLabel 用 · 连接），保持对外兼容。 */
+  label: string
+  /** 无碰撞的最短唯一实例短码（如 #a1b2、末四位碰撞自动扩位为 #2abcd），仅同设备/项目/工具仍碰撞时非空（#23）。 */
+  instanceTag: string
+  /** A5：所有重名会话组保证非空且两两不同的短区分标识（优先最小唯一设备/项目后缀或 #短码），顶栏/侧栏/输入区均 shrink-0 永不截断。 */
+  uniqueBadge: string
+  /** 可按宽度优雅截断的辅助区分上下文（设备 / 项目 / 工具）。 */
+  contextLabel: string
+}
+
+// buildShortestUniqueDifferentiator：为一组互异字符串生成简短、直观且两两不同的唯一后缀标签（A5）。
+// 例如 ["研发机房节点-上海-01", "研发机房节点-上海-02"] → ["上海-01", "上海-02"]；
+// ["Mac-mini", "Mac-Pro"] → ["Mac-mini", "Mac-Pro"]。
+export function buildShortestUniqueDifferentiator(values: readonly string[]): string[] {
+  if (values.length <= 1) return [...values]
+  const trimmed = values.map((v) => v.trim())
+  if (trimmed.every((v) => v.length > 0 && v.length <= 10) && new Set(trimmed).size === trimmed.length) {
+    return trimmed
   }
+
+  let lcp = trimmed[0].length
+  for (let i = 1; i < trimmed.length; i++) {
+    const a = trimmed[0]
+    const b = trimmed[i]
+    let j = 0
+    const lim = Math.min(lcp, b.length)
+    while (j < lim && a[j] === b[j]) j++
+    lcp = j
+  }
+
+  const seps = new Set(['-', '_', '/', ' ', ':', '·'])
+  const collectCandidates = (startIdx: number): string[] =>
+    trimmed.map((v) => {
+      let s = v.slice(Math.max(0, startIdx)).replace(/^[-_/\s:·]+/, '')
+      if (!s) s = v.slice(-8)
+      return s
+    })
+
+  // 优先从公共前缀前的分隔符起截；若末段仅为纯数字（如 01/02）则优先向前多保留一层语义段（如「上海-01 / 上海-02」）
+  const sepPositions: number[] = []
+  for (let i = lcp - 1; i >= 0; i--) {
+    if (seps.has(trimmed[0][i])) sepPositions.push(i + 1)
+  }
+
+  let numericFallback: string[] | null = null
+  for (const pos of sepPositions) {
+    const cands = collectCandidates(pos)
+    const maxLen = Math.max(...cands.map((c) => c.length))
+    if (cands.every((c) => c.length >= 2) && maxLen <= 14 && new Set(cands).size === cands.length) {
+      if (cands.every((c) => /^\d+$/.test(c))) {
+        if (!numericFallback) numericFallback = cands
+        continue
+      }
+      return cands
+    }
+  }
+  if (numericFallback) return numericFallback
+
+  // 回退：从公共前缀处略向左退 2 字符截取，确保两两互异
+  const backStart = Math.max(0, lcp - 2)
+  const fallback = collectCandidates(backStart).map((c) => (c.length > 14 ? c.slice(-14) : c))
+  if (fallback.every((c) => c.length > 0) && new Set(fallback).size === fallback.length) {
+    return fallback
+  }
+
+  const maxSrc = Math.max(4, ...trimmed.map((v) => v.length))
+  for (let len = 4; len <= maxSrc; len++) {
+    const cands = trimmed.map((v) => v.slice(-len))
+    if (new Set(cands).size === cands.length) return cands
+  }
+  return trimmed
+}
+
+function normalizedInstanceSource(s: Pick<Session, 'session_id' | 'key'>, useKey = false): string {
+  if (useKey) {
+    const clean = (s.key || '').replace(/[^a-zA-Z0-9]/g, '')
+    return clean || s.key || ''
+  }
+  const raw = (s.session_id || s.key || '').replace(/^[^:]+:/, '')
+  const clean = raw.replace(/[^a-zA-Z0-9]/g, '')
+  return clean || raw || s.key || ''
+}
+
+// buildUniqueInstanceTags：为同一重名分组生成无碰撞的最短唯一实例短码（默认 4 位，碰撞自动扩位，仍撞则退回含 tool 前缀的 key）。
+export function buildUniqueInstanceTags(colliding: readonly Pick<Session, 'session_id' | 'key'>[]): Map<string, string> {
   const out = new Map<string, string>()
-  for (const [, group] of counts) {
-    if (group.length === 1) {
-      out.set(group[0].key, '')
-      continue
+  if (!colliding.length) return out
+
+  const trySources = (useKey: boolean): boolean => {
+    const sources = colliding.map((s) => ({ key: s.key, src: normalizedInstanceSource(s, useKey) }))
+    const maxLen = Math.max(4, ...sources.map((x) => x.src.length))
+    for (let len = 4; len <= maxLen; len++) {
+      const seen = new Set<string>()
+      let ok = true
+      for (const { src } of sources) {
+        const tag = src.slice(-len)
+        if (seen.has(tag)) {
+          ok = false
+          break
+        }
+        seen.add(tag)
+      }
+      if (ok) {
+        for (const { key, src } of sources) {
+          out.set(key, `#${src.slice(-len)}`)
+        }
+        return true
+      }
     }
-    const devCounts = new Map<string, number>()
-    for (const s of group) {
-      const k = s.device_name || ''
-      devCounts.set(k, (devCounts.get(k) ?? 0) + 1)
+    return false
+  }
+
+  if (trySources(false) || trySources(true)) return out
+  for (const s of colliding) {
+    out.set(s.key, `#${s.key}`)
+  }
+  return out
+}
+
+function disambiguateGroup(group: readonly Session[]): Map<string, SessionDisambig> {
+  const out = new Map<string, SessionDisambig>()
+  if (group.length <= 1) {
+    if (group.length === 1) out.set(group[0].key, { label: '', instanceTag: '', uniqueBadge: '', contextLabel: '' })
+    return out
+  }
+
+  const devCounts = new Map<string, number>()
+  const projCounts = new Map<string, number>()
+  const devProjCounts = new Map<string, number>()
+  const devProjToolCounts = new Map<string, number>()
+  for (const s of group) {
+    const dev = s.device_name || ''
+    const proj = s.project_name || ''
+    const tool = s.tool || ''
+    devCounts.set(dev, (devCounts.get(dev) ?? 0) + 1)
+    projCounts.set(proj, (projCounts.get(proj) ?? 0) + 1)
+    const dp = `${dev}\0${proj}`
+    devProjCounts.set(dp, (devProjCounts.get(dp) ?? 0) + 1)
+    const dpt = `${dp}\0${tool}`
+    devProjToolCounts.set(dpt, (devProjToolCounts.get(dpt) ?? 0) + 1)
+  }
+  const multiDev = devCounts.size > 1
+  const multiProj = projCounts.size > 1
+  const toolSet = new Set(group.map((s) => s.tool || ''))
+  const multiTool = toolSet.size > 1
+  const baseLabels = new Map<string, string>()
+  const byBaseLabel = new Map<string, Session[]>()
+
+  for (const s of group) {
+    const dev = s.device_name || ''
+    const proj = s.project_name || ''
+    const tool = s.tool || ''
+    const dp = `${dev}\0${proj}`
+    const dpt = `${dp}\0${tool}`
+    let label = ''
+    if (dev && (devCounts.get(dev) ?? 0) === 1) {
+      label = dev
+    } else if (proj && (projCounts.get(proj) ?? 0) === 1 && !multiDev) {
+      label = proj
+    } else if (proj && (devProjCounts.get(dp) ?? 0) === 1) {
+      // 设备放前面，优先让设备差异不被长项目名挤出屏幕（A5）
+      label = [multiDev ? dev : '', multiProj ? proj : ''].filter(Boolean).join(' · ') || dev || proj
+    } else if ((devProjToolCounts.get(dpt) ?? 0) === 1) {
+      label = [multiDev ? dev : '', multiProj ? proj : '', multiTool ? tool : ''].filter(Boolean).join(' · ') || tool || dev
+    } else {
+      label = [multiDev ? dev : '', multiProj ? proj : '', multiTool ? tool : ''].filter(Boolean).join(' · ')
     }
+    baseLabels.set(s.key, label)
+    const bucket = byBaseLabel.get(label)
+    if (bucket) bucket.push(s)
+    else byBaseLabel.set(label, [s])
+  }
+
+  const uniqueSingles: Session[] = []
+  for (const [base, bucket] of byBaseLabel) {
+    if (bucket.length === 1 && base) uniqueSingles.push(bucket[0])
+  }
+  const singleBadges = new Map<string, string>()
+  if (uniqueSingles.length > 0) {
+    const rawBases = uniqueSingles.map((s) => baseLabels.get(s.key) || '')
+    const shortList = buildShortestUniqueDifferentiator(rawBases)
+    uniqueSingles.forEach((s, idx) => {
+      singleBadges.set(s.key, shortList[idx] || rawBases[idx])
+    })
+  }
+
+  for (const [base, bucket] of byBaseLabel) {
+    if (bucket.length > 1 || !base) {
+      const tags = buildUniqueInstanceTags(bucket)
+      for (const s of bucket) {
+        const instanceTag = tags.get(s.key) ?? `#${normalizedInstanceSource(s).slice(-4)}`
+        const label = base ? `${instanceTag} · ${base}` : instanceTag
+        out.set(s.key, { label, instanceTag, uniqueBadge: instanceTag, contextLabel: base })
+      }
+    } else {
+      const s = bucket[0]
+      const uniqueBadge = singleBadges.get(s.key) || base
+      out.set(s.key, { label: base, instanceTag: '', uniqueBadge, contextLabel: base })
+    }
+  }
+
+  // 兜底核验：保证同组所有 uniqueBadge 非空且两两互异
+  const badgeCount = new Map<string, number>()
+  for (const v of out.values()) {
+    badgeCount.set(v.uniqueBadge, (badgeCount.get(v.uniqueBadge) ?? 0) + 1)
+  }
+  if ([...badgeCount.values()].some((n) => n > 1)) {
+    const fallbackTags = buildUniqueInstanceTags(group)
     for (const s of group) {
-      const dev = s.device_name || ''
-      if (dev && (devCounts.get(dev) ?? 0) === 1) {
-        out.set(s.key, dev)
-      } else {
-        const parts = [dev, s.tool].filter(Boolean)
-        out.set(s.key, parts.join(' · ') || s.key.slice(-6))
+      const cur = out.get(s.key)!
+      if ((badgeCount.get(cur.uniqueBadge) ?? 0) > 1 || !cur.uniqueBadge) {
+        const tag = fallbackTags.get(s.key) ?? `#${normalizedInstanceSource(s).slice(-4)}`
+        out.set(s.key, { ...cur, instanceTag: cur.instanceTag || tag, uniqueBadge: tag })
       }
     }
   }
+
   return out
+}
+
+// disambiguateSessionIdentities：按授权范围全量列表生成结构化消歧信息（#23）：
+// - 活跃会话仅在活跃会话之间消歧，避免折叠历史中的无关归档会话污染活跃标签；
+// - 历史归档会话按全量集合消歧，打开历史时仍可与同名活跃/历史实例明确区分；
+// - 同项目/设备/工具仍重名时生成无碰撞最短唯一实例短码（末四位碰撞自动扩位）。
+export function disambiguateSessionIdentities(list: readonly Session[]): Map<string, SessionDisambig> {
+  const active: Session[] = []
+  const history: Session[] = []
+  for (const s of list) {
+    if (isEndedOrArchived(s)) history.push(s)
+    else active.push(s)
+  }
+
+  const out = new Map<string, SessionDisambig>()
+
+  const activeByName = new Map<string, Session[]>()
+  for (const s of active) {
+    const base = baseSessionName(s)
+    const arr = activeByName.get(base)
+    if (arr) arr.push(s)
+    else activeByName.set(base, [s])
+  }
+  for (const [, group] of activeByName) {
+    for (const [k, v] of disambiguateGroup(group)) out.set(k, v)
+  }
+
+  if (history.length > 0) {
+    const allByName = new Map<string, Session[]>()
+    for (const s of list) {
+      const base = baseSessionName(s)
+      const arr = allByName.get(base)
+      if (arr) arr.push(s)
+      else allByName.set(base, [s])
+    }
+    for (const [, group] of allByName) {
+      const resolved = disambiguateGroup(group)
+      for (const s of group) {
+        if (isEndedOrArchived(s)) {
+          out.set(s.key, resolved.get(s.key) ?? { label: '', instanceTag: '', uniqueBadge: '', contextLabel: '' })
+        }
+      }
+    }
+  }
+
+  return out
+}
+
+// disambiguateSessionNames：兼容包装，返回每个会话的完整可读消歧文案。
+export function disambiguateSessionNames(list: readonly Session[]): Map<string, string> {
+  const detailed = disambiguateSessionIdentities(list)
+  const out = new Map<string, string>()
+  for (const [k, v] of detailed) out.set(k, v.label)
+  return out
+}
+
+// dedupeCapReason：过滤与 cap.label 完全重复或仅加状态词前缀的可达性说明，避免详情区连续重复两行相同文案（U6）。
+const TRIVIAL_STATE_PREFIXES = new Set(['运行中', '待命', '空闲', '已结束', '已下线', '已停下', '已交接', '后台运行'])
+export function dedupeCapReason(label?: string | null, reason?: string | null, stateLabel?: string | null): string {
+  const r = (reason ?? '').trim()
+  const l = (label ?? '').trim()
+  if (!r) return ''
+  if (!l) return r
+  const norm = (v: string) => v.replace(/[，。；、,.\s]+/g, '')
+  const nr = norm(r)
+  const nl = norm(l)
+  if (!nr || nr === nl) return ''
+  if (r.endsWith(l)) {
+    const prefix = r.slice(0, r.length - l.length).replace(/[，。；、,.\s]+$/g, '').trim()
+    if (!prefix || prefix === (stateLabel ?? '').trim() || TRIVIAL_STATE_PREFIXES.has(prefix)) {
+      return ''
+    }
+  }
+  return r
 }
 
 export function sessionHasDirectPending(s: Pick<Session, 'state' | 'wait_kind' | 'pending_decisions'>): boolean {
@@ -288,8 +757,11 @@ export function matchesWorkspaceFilter(s: Session, f: WorkspaceFilter, roleLabel
   const kw = f.q.trim().toLowerCase()
   if (!kw) return true
   const hay = [
+    baseSessionName(s),
     s.name,
     s.title,
+    s.note,
+    s.first_prompt,
     s.project_name,
     s.role,
     roleLabel,
@@ -486,12 +958,18 @@ export function turnMatchesSearch(x: Turn, q: string): { matched: boolean; inInt
     c.internalInbox.some((it) => has(it.text) || has(it.req) || has(it.dec) || has(it.peer)) ||
     c.internalActions.some((it) => has(it.text) || has(it.req) || has(it.dec) || has(it.peer))
 
-  const inTools = (x.tools?.list ?? []).some((c) => has(c.name) || has(c.brief))
+  const inAfter = (x.after ?? []).some(
+    (it) => has(it.text) || has(it.req) || has(it.dec) || has(it.req_title) || has(it.dec_title) || has(it.peer),
+  )
 
-  return { matched: inMain || inInternal || inTools, inInternal, inTools }
+  const inTools =
+    (x.tools?.list ?? []).some((c) => has(c.name) || has(c.brief)) ||
+    (x.after_tools?.list ?? []).some((c) => has(c.name) || has(c.brief))
+
+  return { matched: inMain || inInternal || inAfter || inTools, inInternal: inInternal || inAfter, inTools }
 }
 
-// ---------- 乐观发送对齐（严格按 client_request_id，绝不按文本去重） ----------
+// ---------- 乐观发送对齐（严格按 client_request_id / serverId，绝不按文本去重，#04/#05） ----------
 
 export type OptimisticSend = {
   clientRequestId: string
@@ -500,8 +978,46 @@ export type OptimisticSend = {
   files: Schemas['FileRef'][]
   quote?: QuoteRef
   at: string
-  state: 'sending' | 'unknown' | 'failed'
+  state: 'sending' | 'confirmed' | 'unknown' | 'failed'
+  serverId?: string
+  delivery?: WebDelivery
   error?: string
+}
+
+export function isTimeoutOrNetworkError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : ''
+  return (
+    err instanceof DOMException ||
+    (err instanceof TypeError && /fetch|network|load failed/i.test(msg)) ||
+    /timeout|abort|timed out|network|超时|网络/i.test(msg)
+  )
+}
+
+export function findMatchedOptimisticIds(
+  optimistic: readonly OptimisticSend[],
+  serverTurns: readonly Turn[],
+  serverPending: readonly TurnItem[],
+): string[] {
+  if (!optimistic.length) return []
+  const confirmedReqIds = new Set<string>()
+  const confirmedIds = new Set<string>()
+  for (const p of serverPending) {
+    if (p.id) confirmedIds.add(p.id)
+    if (p.client_request_id) confirmedReqIds.add(p.client_request_id)
+  }
+  for (const turn of serverTurns) {
+    for (const m of turn.inbox ?? []) {
+      if (m.id) confirmedIds.add(m.id)
+      if (m.client_request_id) confirmedReqIds.add(m.client_request_id)
+    }
+  }
+  const matched: string[] = []
+  for (const o of optimistic) {
+    if (confirmedReqIds.has(o.clientRequestId) || (o.serverId && confirmedIds.has(o.serverId))) {
+      matched.push(o.clientRequestId)
+    }
+  }
+  return matched
 }
 
 export function reconcileOptimisticSends(
@@ -510,16 +1026,80 @@ export function reconcileOptimisticSends(
   serverPending: readonly TurnItem[],
 ): OptimisticSend[] {
   if (!optimistic.length) return []
-  const confirmedReqIds = new Set<string>()
-  for (const p of serverPending) {
-    if (p.client_request_id) confirmedReqIds.add(p.client_request_id)
-  }
-  for (const turn of serverTurns) {
-    for (const m of turn.inbox ?? []) {
-      if (m.client_request_id) confirmedReqIds.add(m.client_request_id)
+  const matched = new Set(findMatchedOptimisticIds(optimistic, serverTurns, serverPending))
+  return optimistic.filter((o) => !matched.has(o.clientRequestId))
+}
+
+// applySessionPreviewUpdate：按解析后的时间戳原子联动更新侧栏预览与最近互动时间，
+// 防止乱序补到的较旧 final 用旧正文覆盖新时间（#22）。
+export function applySessionPreviewUpdate<
+  T extends { last_preview?: string; last_preview_kind?: string; last_interaction_at?: string; last_active_at?: string },
+>(cur: T, preview: string, atIso?: string): T {
+  const cleanPreview = preview.trim()
+  if (!cleanPreview) return cur
+  const nextMs = atIso ? Date.parse(atIso) : Number.NaN
+  const curRef = cur.last_interaction_at || cur.last_active_at || ''
+  const curMs = curRef ? Date.parse(curRef) : Number.NaN
+
+  if (Number.isFinite(curMs)) {
+    if (!Number.isFinite(nextMs) || nextMs < curMs) {
+      return cur
     }
   }
-  return optimistic.filter((o) => !confirmedReqIds.has(o.clientRequestId))
+
+  return {
+    ...cur,
+    last_preview: cleanPreview,
+    last_preview_kind: 'reply',
+    last_interaction_at: Number.isFinite(nextMs) ? atIso : cur.last_interaction_at,
+  }
+}
+
+// ---------- 会话日期分隔与带时区完整时间（#25） ----------
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+export function localDateKey(iso?: string | null): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return ''
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
+}
+
+export function localClockHM(iso?: string | null): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return ''
+  const d = new Date(ms)
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+export function formatDateDividerLabel(iso: string, now: number = Date.now()): string {
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return ''
+  const d = new Date(ms)
+  const cur = new Date(now)
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const diffDays = Math.round((startOf(cur) - startOf(d)) / 86_400_000)
+  if (diffDays === 0) return '今天'
+  if (diffDays === 1) return '昨天'
+  const md = `${d.getMonth() + 1} 月 ${d.getDate()} 日`
+  return d.getFullYear() === cur.getFullYear() ? md : `${d.getFullYear()} 年 ${md}`
+}
+
+export function formatFullTimestampWithZone(iso?: string | null): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return ''
+  const d = new Date(ms)
+  const offsetMin = -d.getTimezoneOffset()
+  const sign = offsetMin >= 0 ? '+' : '-'
+  const absMin = Math.abs(offsetMin)
+  const oh = pad2(Math.floor(absMin / 60))
+  const om = pad2(absMin % 60)
+  const tz = om === '00' ? `GMT${sign}${Number(oh)}` : `GMT${sign}${oh}:${om}`
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())} (${tz})`
 }
 
 // sanitizeClientQuote：引用回复清洗（截断至 280 字，过滤内部提示与凭据命令，R-905 §4）。
@@ -690,6 +1270,9 @@ export function resolveDeliveryVisual(
   if (optimistic === 'failed') {
     return { icon: 'failed', stageKey: 'failed', tone: 'danger', actionable: true }
   }
+  if (optimistic === 'confirmed' && !d) {
+    return { icon: 'clock', stageKey: 'saved', tone: 'wait', actionable: false }
+  }
   if (!d) {
     return web
       ? { icon: 'double_check', stageKey: 'replied', tone: 'muted', actionable: false }
@@ -741,15 +1324,22 @@ export function isDeviceOfflineCap(
   return s.state === 'lost' || s.delivery_cap?.mode === 'offline_queue'
 }
 
-// composerShowsCapNotice：常态立即送达（acp_immediate / rex_queue / standby_wake）不占输入区额外行；
-// 仅在改变投递预期时（设备离线、未待命、运行中排队、压缩暂缓、只读）展示清晰提示（R-905 §10）。
+// composerShowsCapNotice：常态立即送达、运行中排队、未待命待送与压缩中（顶栏已有横幅）一律不在输入区上方常驻提示条，
+// 消除每个会话上方冗余的「留到终端下一轮」文案；仅在异常阻塞态（只读、设备离线或会话下线/停下待接任）展示简明说明。
 export function composerShowsCapNotice(cap?: DeliveryCap | null): boolean {
   if (!cap) return false
   if (!cap.can_send) return true
-  if (cap.can_wake_now && (cap.mode === 'acp_immediate' || cap.mode === 'rex_queue' || cap.mode === 'standby_wake')) {
-    return false
-  }
-  return true
+  return cap.mode === 'offline_queue'
+}
+
+export type ComposerSendActionKind = 'send' | 'queue' | 'save'
+
+// resolveComposerSendAction：按 delivery_cap 决定发送按钮的无障碍名称与提示，替代输入框上方常驻提示条。
+export function resolveComposerSendAction(cap?: DeliveryCap | null): ComposerSendActionKind {
+  if (!cap) return 'send'
+  if (cap.mode === 'busy_queue') return 'queue'
+  if (cap.mode === 'next_turn_only' || cap.mode === 'offline_queue' || cap.mode === 'compact_paused') return 'save'
+  return 'send'
 }
 
 // formatRealTurnDuration：仅在真实起止时间有效且 >= 1 秒时输出英文单位短格式（如 38s、12m、1h 5m），

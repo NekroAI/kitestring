@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -51,10 +52,145 @@ func normalizeReplyText(s string) string {
 }
 
 // UpsertTurnMessage 幂等写入或渐进更新一条实时可见消息（R-909）。
-//   - 有 source_id 时按 (session_key, source_id) 去重或渐进更新同条；
-//   - 若早前因 Stop 被拦以 stop_blocked 落盘且无 source_id，同会话近时段内容一致时原地挂接 source_id，不重复生成第二条；
-//   - 返回最终落盘的记录与是否发生了新增/内容变更。
+//   - 有 source_id 时按 (session_key, source_id) 去重或渐进更新同条，不同真实 source_id 的同文独立消息绝不互相吞并；
+//   - 若早前因 Stop 被拦以 stop_blocked 落盘且无 source_id，仅在与同轮无来源记录确认归属同一条时原地挂接 source_id；
+//   - 返回最终落盘的记录与是否发生了新增/正文变化/阶段升级（commentary -> final）。
 func (s *Store) UpsertTurnMessage(ctx context.Context, m TurnMessage) (TurnMessage, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return TurnMessage{}, false, err
+	}
+	defer tx.Rollback()
+	saved, changed, err := upsertTurnMessageTx(ctx, tx, m)
+	if err != nil {
+		return TurnMessage{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return TurnMessage{}, false, err
+	}
+	return saved, changed, nil
+}
+
+// IngestLiveMessageEvent 在同一事务内原子落盘实时可见消息事件（events）、正文（turn_messages）与最后回复摘要（sessions.last_reply）。
+//   - 正文写入失败时整体回滚，不会留下“有事件无正文”的残缺记录；
+//   - 若历史库中已存在仅有 events 无 turn_messages 的残缺记录，重传相同事件 ID 时仍会幂等补齐 turn_messages 与摘要；
+//   - 绝不改动会话的运行、待命或审批状态。
+func (s *Store) IngestLiveMessageEvent(ctx context.Context, deviceID string, ev protocol.Event, msg *TurnMessage) (eventInserted bool, saved TurnMessage, msgChanged bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, TurnMessage{}, false, err
+	}
+	defer tx.Rollback()
+
+	payload, _ := json.Marshal(ev)
+	res, err := tx.ExecContext(ctx, `INSERT INTO events(id, device_id, session_key, name, time, payload) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+		ev.ID, deviceID, protocol.SessionKey(ev.Tool, ev.SessionID), ev.Name, ts(ev.Time), string(payload))
+	if err != nil {
+		return false, TurnMessage{}, false, err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		eventInserted = true
+	}
+
+	if msg != nil && strings.TrimSpace(msg.Text) != "" {
+		saved, msgChanged, err = upsertTurnMessageTx(ctx, tx, *msg)
+		if err != nil {
+			return false, TurnMessage{}, false, err
+		}
+		if saved.Phase == protocol.MsgPhaseFinal {
+			var curAt string
+			qerr := tx.QueryRowContext(ctx, `SELECT last_reply_at FROM sessions WHERE key = ?`, saved.SessionKey).Scan(&curAt)
+			if qerr == nil {
+				if curAt == "" || !parseTS(curAt).After(saved.At) {
+					if _, err := tx.ExecContext(ctx, `UPDATE sessions SET last_reply = ?, last_reply_at = ?, reply_ask = ? WHERE key = ?`,
+						saved.Text, ts(saved.At), AskTail(saved.Text), saved.SessionKey); err != nil {
+						return false, TurnMessage{}, false, err
+					}
+				}
+			} else if !errors.Is(qerr, sql.ErrNoRows) {
+				return false, TurnMessage{}, false, qerr
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, TurnMessage{}, false, err
+	}
+	return eventInserted, saved, msgChanged, nil
+}
+
+// HasTurnReply 检查指定 Stop 事件是否已有对应 turn_replies 记录（供 Stop 事件重试补录使用）。
+func (s *Store) HasTurnReply(ctx context.Context, eventID string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM turn_replies WHERE event_id = ?`, eventID).Scan(&n)
+	return n > 0, err
+}
+
+func mergeExistingTurnMessageTx(ctx context.Context, tx *sql.Tx, existing, m TurnMessage) (TurnMessage, bool, error) {
+	// 回补绝不覆盖现有正文
+	if m.Origin == protocol.MsgOriginBackfill {
+		return existing, false, nil
+	}
+	prevPhase := existing.Phase
+	nextPhase := existing.Phase
+	if existing.Phase != protocol.MsgPhaseFinal && m.Phase == protocol.MsgPhaseFinal {
+		nextPhase = protocol.MsgPhaseFinal
+	}
+	nextSourceID := existing.SourceID
+	if nextSourceID == "" && m.SourceID != "" {
+		nextSourceID = m.SourceID
+	}
+	nextTurnID := existing.TurnID
+	if nextTurnID == "" && m.TurnID != "" {
+		nextTurnID = m.TurnID
+	}
+	nextInst := existing.Instance
+	if nextInst == "" && m.Instance != "" {
+		nextInst = m.Instance
+	}
+	nextSeq := existing.Seq
+	if nextSeq == 0 && m.Seq > 0 {
+		nextSeq = m.Seq
+	}
+	// 只在文本有实质增长/变化或阶段升级时更新，防止旧乱序片段覆盖更完整正文
+	nextText := existing.Text
+	textChanged := false
+	if m.Text != existing.Text && (len(m.Text) >= len(existing.Text) || strings.HasPrefix(m.Text, existing.Text)) {
+		nextText = m.Text
+		textChanged = true
+	}
+	phaseUpgraded := nextPhase != prevPhase
+	if !textChanged && !phaseUpgraded && nextSourceID == existing.SourceID && nextTurnID == existing.TurnID && nextInst == existing.Instance && nextSeq == existing.Seq {
+		return existing, false, nil
+	}
+	nextHash := MessageContentHash(nextPhase, nextText)
+	upd := m.UpdatedAt
+	if upd.Before(existing.UpdatedAt) {
+		upd = existing.UpdatedAt
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE turn_messages SET source_id = ?, turn_id = ?, instance = ?, phase = ?, seq = ?, updated_at = ?, text = ?, content_hash = ? WHERE id = ?`,
+		nextSourceID, nextTurnID, nextInst, nextPhase, nextSeq, ts(upd), nextText, nextHash, existing.ID)
+	if err != nil {
+		return TurnMessage{}, false, err
+	}
+	existing.SourceID, existing.TurnID, existing.Instance, existing.Phase, existing.Seq, existing.UpdatedAt, existing.Text, existing.ContentHash =
+		nextSourceID, nextTurnID, nextInst, nextPhase, nextSeq, upd, nextText, nextHash
+	return existing, textChanged || phaseUpgraded, nil
+}
+
+func scanTurnMessageRow(row interface{ Scan(...any) error }) (TurnMessage, error) {
+	var m TurnMessage
+	var atStr, updStr string
+	err := row.Scan(&m.ID, &m.SessionKey, &m.SourceID, &m.TurnID, &m.Instance, &m.Phase, &m.Seq, &atStr, &updStr, &m.Text, &m.Origin, &m.ContentHash)
+	if err != nil {
+		return TurnMessage{}, err
+	}
+	m.At = parseTS(atStr)
+	m.UpdatedAt = parseTS(updStr)
+	return m, nil
+}
+
+func upsertTurnMessageTx(ctx context.Context, tx *sql.Tx, m TurnMessage) (TurnMessage, bool, error) {
 	m.Text = strings.TrimSpace(m.Text)
 	if m.SessionKey == "" || m.Text == "" {
 		return TurnMessage{}, false, nil
@@ -80,122 +216,133 @@ func (s *Store) UpsertTurnMessage(ctx context.Context, m TurnMessage) (TurnMessa
 		m.ContentHash = MessageContentHash(m.Phase, m.Text)
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	const selectCols = `SELECT id, session_key, source_id, turn_id, instance, phase, seq, at, updated_at, text, origin, content_hash FROM turn_messages`
+
+	// 1. 若按主键 ID 已落盘（例如无 source_id 的 stop_blocked 重传），直接原地幂等处理
+	if existing, err := scanTurnMessageRow(tx.QueryRowContext(ctx, selectCols+` WHERE id = ?`, m.ID)); err == nil {
+		return mergeExistingTurnMessageTx(ctx, tx, existing, m)
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return TurnMessage{}, false, err
 	}
-	defer tx.Rollback()
 
-	// 1. 若带 source_id，优先按 (session_key, source_id) 查找已有条目
+	// 2. 若带真实 source_id，优先按 (session_key, source_id) 查找已有条目
 	if m.SourceID != "" {
-		var existing TurnMessage
-		var atStr, updStr string
-		err := tx.QueryRowContext(ctx, `SELECT id, session_key, source_id, turn_id, instance, phase, seq, at, updated_at, text, origin, content_hash
-			FROM turn_messages WHERE session_key = ? AND source_id = ?`, m.SessionKey, m.SourceID).
-			Scan(&existing.ID, &existing.SessionKey, &existing.SourceID, &existing.TurnID, &existing.Instance, &existing.Phase, &existing.Seq, &atStr, &updStr, &existing.Text, &existing.Origin, &existing.ContentHash)
-		if err == nil {
-			existing.At = parseTS(atStr)
-			existing.UpdatedAt = parseTS(updStr)
-			// 回补绝不覆盖现有正文
-			if m.Origin == protocol.MsgOriginBackfill {
-				return existing, false, tx.Commit()
-			}
-			// 渐进更新或阶段升级（commentary -> final）
-			nextPhase := existing.Phase
-			if existing.Phase != protocol.MsgPhaseFinal && m.Phase == protocol.MsgPhaseFinal {
-				nextPhase = protocol.MsgPhaseFinal
-			}
-			nextTurnID := existing.TurnID
-			if nextTurnID == "" && m.TurnID != "" {
-				nextTurnID = m.TurnID
-			}
-			nextInst := existing.Instance
-			if nextInst == "" && m.Instance != "" {
-				nextInst = m.Instance
-			}
-			nextSeq := existing.Seq
-			if nextSeq == 0 && m.Seq > 0 {
-				nextSeq = m.Seq
-			}
-			// 只在文本有实质增长/变化或阶段升级时更新，防止旧乱序片段覆盖更完整正文
-			nextText := existing.Text
-			textChanged := false
-			if m.Text != existing.Text && (len(m.Text) >= len(existing.Text) || strings.HasPrefix(m.Text, existing.Text)) {
-				nextText = m.Text
-				textChanged = true
-			}
-			if !textChanged && nextPhase == existing.Phase && nextTurnID == existing.TurnID && nextInst == existing.Instance && nextSeq == existing.Seq {
-				return existing, false, tx.Commit()
-			}
-			nextHash := MessageContentHash(nextPhase, nextText)
-			upd := m.UpdatedAt
-			if upd.Before(existing.UpdatedAt) {
-				upd = existing.UpdatedAt
-			}
-			_, err = tx.ExecContext(ctx, `UPDATE turn_messages SET turn_id = ?, instance = ?, phase = ?, seq = ?, updated_at = ?, text = ?, content_hash = ? WHERE id = ?`,
-				nextTurnID, nextInst, nextPhase, nextSeq, ts(upd), nextText, nextHash, existing.ID)
-			if err != nil {
-				return TurnMessage{}, false, err
-			}
-			existing.TurnID, existing.Instance, existing.Phase, existing.Seq, existing.UpdatedAt, existing.Text, existing.ContentHash =
-				nextTurnID, nextInst, nextPhase, nextSeq, upd, nextText, nextHash
-			return existing, textChanged || nextPhase != existing.Phase, tx.Commit()
+		if existing, err := scanTurnMessageRow(tx.QueryRowContext(ctx, selectCols+` WHERE session_key = ? AND source_id = ?`, m.SessionKey, m.SourceID)); err == nil {
+			return mergeExistingTurnMessageTx(ctx, tx, existing, m)
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return TurnMessage{}, false, err
 		}
 	}
 
-	// 2. 近时段内容去重：避免 stop_blocked（无 source_id）与 transcript live（有 source_id）或重复 stop_blocked 落成两条
-	winFrom := ts(m.At.Add(-60 * time.Second))
-	winTo := ts(m.At.Add(60 * time.Second))
-	var match TurnMessage
-	var atStr, updStr string
-	err = tx.QueryRowContext(ctx, `SELECT id, session_key, source_id, turn_id, instance, phase, seq, at, updated_at, text, origin, content_hash
-		FROM turn_messages
-		WHERE session_key = ? AND content_hash = ? AND at >= ? AND at <= ?
-		ORDER BY at ASC LIMIT 1`, m.SessionKey, m.ContentHash, winFrom, winTo).
-		Scan(&match.ID, &match.SessionKey, &match.SourceID, &match.TurnID, &match.Instance, &match.Phase, &match.Seq, &atStr, &updStr, &match.Text, &match.Origin, &match.ContentHash)
-	if err == nil {
-		match.At = parseTS(atStr)
-		match.UpdatedAt = parseTS(updStr)
-		// 若已有行缺 source_id（例如先由 stop_blocked 写入），且新到的 live 带有真实 source_id，就地补全元信息不新增行
-		if match.SourceID == "" && m.SourceID != "" && m.Origin != protocol.MsgOriginBackfill {
-			nextAt := match.At
-			if !m.At.IsZero() && m.At.Before(nextAt) {
-				nextAt = m.At
+	// 3. 跨通道多路对账（仅针对无 source_id 的 stop_blocked 与带 source_id 的 live 之间的配对，绝不合并不同真实 source_id 的独立回复）：
+	//    同时用最近一次主线程 UserPromptSubmit 边界截断窗口，防止上一轮的同文回复与新一轮的 stop_blocked 误合并。
+	winStart := m.At.Add(-60 * time.Second)
+	var latestPromptStr string
+	if err := tx.QueryRowContext(ctx, `SELECT time FROM events
+		WHERE session_key = ? AND name = 'UserPromptSubmit' AND COALESCE(json_extract(payload, '$.agent_id'), '') = '' AND time <= ?
+		ORDER BY time DESC LIMIT 1`, m.SessionKey, ts(m.At.Add(3*time.Second))).Scan(&latestPromptStr); err == nil && latestPromptStr != "" {
+		if pt := parseTS(latestPromptStr); !pt.IsZero() {
+			if bound := pt.Add(-3 * time.Second); bound.After(winStart) {
+				winStart = bound
 			}
-			nextTurnID := match.TurnID
-			if nextTurnID == "" {
-				nextTurnID = m.TurnID
-			}
-			nextInst := match.Instance
-			if nextInst == "" {
-				nextInst = m.Instance
-			}
-			nextSeq := match.Seq
-			if nextSeq == 0 {
-				nextSeq = m.Seq
-			}
-			_, err = tx.ExecContext(ctx, `UPDATE turn_messages SET source_id = ?, turn_id = ?, instance = ?, seq = ?, at = ? WHERE id = ?`,
-				m.SourceID, nextTurnID, nextInst, nextSeq, ts(nextAt), match.ID)
-			if err != nil {
-				return TurnMessage{}, false, err
-			}
-			match.SourceID, match.TurnID, match.Instance, match.Seq, match.At = m.SourceID, nextTurnID, nextInst, nextSeq, nextAt
 		}
-		return match, false, tx.Commit()
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return TurnMessage{}, false, err
+	}
+	winFrom := ts(winStart)
+	winTo := ts(m.At.Add(60 * time.Second))
+
+	if m.SourceID != "" {
+		// 新到记录带真实 source_id：只尝试认领早前落盘但缺 source_id 的 stop_blocked 行，绝不吞并其他不同 source_id 的真实消息
+		rows, err := tx.QueryContext(ctx, selectCols+`
+			WHERE session_key = ? AND source_id = '' AND content_hash = ? AND at >= ? AND at <= ?
+			ORDER BY at DESC`, m.SessionKey, m.ContentHash, winFrom, winTo)
+		if err != nil {
+			return TurnMessage{}, false, err
+		}
+		var match *TurnMessage
+		for rows.Next() {
+			cand, serr := scanTurnMessageRow(rows)
+			if serr != nil {
+				rows.Close()
+				return TurnMessage{}, false, serr
+			}
+			if m.TurnID != "" && cand.TurnID != "" && m.TurnID != cand.TurnID {
+				continue
+			}
+			cp := cand
+			match = &cp
+			break
+		}
+		if rerr := rows.Err(); rerr != nil {
+			rows.Close()
+			return TurnMessage{}, false, rerr
+		}
+		rows.Close()
+		if match != nil {
+			if m.Origin != protocol.MsgOriginBackfill {
+				nextAt := match.At
+				if !m.At.IsZero() && m.At.Before(nextAt) {
+					nextAt = m.At
+				}
+				nextTurnID := match.TurnID
+				if nextTurnID == "" {
+					nextTurnID = m.TurnID
+				}
+				nextInst := match.Instance
+				if nextInst == "" {
+					nextInst = m.Instance
+				}
+				nextSeq := match.Seq
+				if nextSeq == 0 {
+					nextSeq = m.Seq
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE turn_messages SET source_id = ?, turn_id = ?, instance = ?, seq = ?, at = ? WHERE id = ?`,
+					m.SourceID, nextTurnID, nextInst, nextSeq, ts(nextAt), match.ID); err != nil {
+					return TurnMessage{}, false, err
+				}
+				match.SourceID, match.TurnID, match.Instance, match.Seq, match.At = m.SourceID, nextTurnID, nextInst, nextSeq, nextAt
+			}
+			return *match, false, nil
+		}
+	} else {
+		// 新到记录无 source_id（例如 stop_blocked）：仅在同轮（最近 UserPromptSubmit 之后且 turn_id 兼容）存在同文记录时去重
+		rows, err := tx.QueryContext(ctx, selectCols+`
+			WHERE session_key = ? AND content_hash = ? AND at >= ? AND at <= ?
+			ORDER BY at DESC`, m.SessionKey, m.ContentHash, winFrom, winTo)
+		if err != nil {
+			return TurnMessage{}, false, err
+		}
+		var match *TurnMessage
+		for rows.Next() {
+			cand, serr := scanTurnMessageRow(rows)
+			if serr != nil {
+				rows.Close()
+				return TurnMessage{}, false, serr
+			}
+			if m.TurnID != "" && cand.TurnID != "" && m.TurnID != cand.TurnID {
+				continue
+			}
+			cp := cand
+			match = &cp
+			break
+		}
+		if rerr := rows.Err(); rerr != nil {
+			rows.Close()
+			return TurnMessage{}, false, rerr
+		}
+		rows.Close()
+		if match != nil {
+			return *match, false, nil
+		}
 	}
 
-	// 3. 插入新行
-	_, err = tx.ExecContext(ctx, `INSERT INTO turn_messages(id, session_key, source_id, turn_id, instance, phase, seq, at, updated_at, text, origin, content_hash)
+	// 4. 插入新行
+	_, err := tx.ExecContext(ctx, `INSERT INTO turn_messages(id, session_key, source_id, turn_id, instance, phase, seq, at, updated_at, text, origin, content_hash)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.SessionKey, m.SourceID, m.TurnID, m.Instance, m.Phase, m.Seq, ts(m.At), ts(m.UpdatedAt), m.Text, m.Origin, m.ContentHash)
 	if err != nil {
 		return TurnMessage{}, false, err
 	}
-	return m, true, tx.Commit()
+	return m, true, nil
 }
 
 // TurnMessages 返回会话在 [from, to) 内的可见助手消息（时间正序、同时间按 seq/id 稳定排序）。
@@ -242,11 +389,14 @@ func (s *Store) BackfillTurnMessages(ctx context.Context, key string, candidates
 		return res, err
 	}
 	bySourceID := make(map[string]bool, len(existingMsgs))
-	type existingHashEntry struct {
-		hash string
-		at   time.Time
+	type existingMsgEntry struct {
+		sourceID string
+		turnID   string
+		hash     string
+		at       time.Time
+		used     bool
 	}
-	msgHashes := make([]existingHashEntry, 0, len(existingMsgs))
+	msgEntries := make([]existingMsgEntry, 0, len(existingMsgs))
 	for _, em := range existingMsgs {
 		if em.SourceID != "" {
 			bySourceID[em.SourceID] = true
@@ -255,25 +405,27 @@ func (s *Store) BackfillTurnMessages(ctx context.Context, key string, candidates
 		if h == "" {
 			h = MessageContentHash(em.Phase, em.Text)
 		}
-		msgHashes = append(msgHashes, existingHashEntry{hash: h, at: em.At})
+		msgEntries = append(msgEntries, existingMsgEntry{sourceID: em.SourceID, turnID: em.TurnID, hash: h, at: em.At})
 	}
 
 	type existingReply struct {
-		at   time.Time
-		norm string
+		turnID string
+		at     time.Time
+		norm   string
+		used   bool
 	}
 	var existingReplies []existingReply
-	rows, err := s.db.QueryContext(ctx, `SELECT at, text FROM turn_replies WHERE session_key = ? ORDER BY at ASC`, key)
+	rows, err := s.db.QueryContext(ctx, `SELECT turn_id, at, text FROM turn_replies WHERE session_key = ? ORDER BY at ASC`, key)
 	if err != nil {
 		return res, err
 	}
 	for rows.Next() {
-		var atStr, txt string
-		if err := rows.Scan(&atStr, &txt); err != nil {
+		var turnID, atStr, txt string
+		if err := rows.Scan(&turnID, &atStr, &txt); err != nil {
 			rows.Close()
 			return res, err
 		}
-		existingReplies = append(existingReplies, existingReply{at: parseTS(atStr), norm: normalizeReplyText(txt)})
+		existingReplies = append(existingReplies, existingReply{turnID: turnID, at: parseTS(atStr), norm: normalizeReplyText(txt)})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -281,25 +433,69 @@ func (s *Store) BackfillTurnMessages(ctx context.Context, key string, candidates
 	}
 
 	const matchWindow = 120 * time.Second
-	hasExistingMsg := func(sourceID, hash string, at time.Time) bool {
+	// 先把已落盘的 turn_messages(final) 与 turn_replies 做 1-对-1 预配对，避免老轮次的 Stop 回复去吞掉后续轮次的同文缺失消息
+	for _, em := range existingMsgs {
+		if em.Phase != protocol.MsgPhaseFinal {
+			continue
+		}
+		norm := normalizeReplyText(em.Text)
+		bestIdx := -1
+		var bestDiff time.Duration
+		for i := range existingReplies {
+			if existingReplies[i].used || existingReplies[i].norm != norm {
+				continue
+			}
+			if em.TurnID != "" && existingReplies[i].turnID != "" && em.TurnID != existingReplies[i].turnID {
+				continue
+			}
+			diff := em.At.Sub(existingReplies[i].at)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= matchWindow && (bestIdx < 0 || diff < bestDiff) {
+				bestIdx = i
+				bestDiff = diff
+			}
+		}
+		if bestIdx >= 0 {
+			existingReplies[bestIdx].used = true
+		}
+	}
+
+	hasExistingMsg := func(sourceID, turnID, hash string, at time.Time) bool {
 		if sourceID != "" && bySourceID[sourceID] {
 			return true
 		}
-		for _, eh := range msgHashes {
-			if eh.hash != hash {
+		// 仅允许匹配无 source_id 的历史残缺行（如 stop_blocked）；不同真实 source_id 的独立消息绝不互相吞并
+		bestIdx := -1
+		var bestDiff time.Duration
+		for i := range msgEntries {
+			eh := &msgEntries[i]
+			if eh.used || eh.hash != hash {
+				continue
+			}
+			if sourceID != "" && eh.sourceID != "" {
+				continue
+			}
+			if turnID != "" && eh.turnID != "" && turnID != eh.turnID {
 				continue
 			}
 			diff := at.Sub(eh.at)
 			if diff < 0 {
 				diff = -diff
 			}
-			if diff <= matchWindow {
-				return true
+			if diff <= matchWindow && (bestIdx < 0 || diff < bestDiff) {
+				bestIdx = i
+				bestDiff = diff
 			}
+		}
+		if bestIdx >= 0 {
+			msgEntries[bestIdx].used = true
+			return true
 		}
 		return false
 	}
-	hasExistingReply := func(phase, text string, at time.Time) bool {
+	hasExistingReply := func(phase, turnID, text string, at time.Time) bool {
 		if phase != protocol.MsgPhaseFinal {
 			return false
 		}
@@ -307,22 +503,33 @@ func (s *Store) BackfillTurnMessages(ctx context.Context, key string, candidates
 		if norm == "" {
 			return false
 		}
-		for _, er := range existingReplies {
-			if er.norm != norm {
+		bestIdx := -1
+		var bestDiff time.Duration
+		for i := range existingReplies {
+			er := &existingReplies[i]
+			if er.used || er.norm != norm {
+				continue
+			}
+			if turnID != "" && er.turnID != "" && turnID != er.turnID {
 				continue
 			}
 			diff := at.Sub(er.at)
 			if diff < 0 {
 				diff = -diff
 			}
-			if diff <= matchWindow {
-				return true
+			if diff <= matchWindow && (bestIdx < 0 || diff < bestDiff) {
+				bestIdx = i
+				bestDiff = diff
 			}
+		}
+		if bestIdx >= 0 {
+			existingReplies[bestIdx].used = true
+			return true
 		}
 		return false
 	}
 
-	// 同批候选内部也按 source_id 与 (hash, at) 去重，防止输入重复
+	// 同批候选内部按 source_id 去重；不同真实 source_id 的同文候选全部保留
 	batchSourceSeen := map[string]bool{}
 	var toInsert []TurnMessage
 	var itemIndices []int
@@ -357,10 +564,10 @@ func (s *Store) BackfillTurnMessages(ctx context.Context, key string, candidates
 		case c.SourceID != "" && batchSourceSeen[c.SourceID]:
 			item.Status = "exists_message"
 			res.SkippedExisting++
-		case hasExistingMsg(c.SourceID, hash, at):
+		case hasExistingMsg(c.SourceID, c.TurnID, hash, at):
 			item.Status = "exists_message"
 			res.SkippedExisting++
-		case hasExistingReply(phase, txt, at):
+		case hasExistingReply(phase, c.TurnID, txt, at):
 			item.Status = "exists_reply"
 			res.SkippedExisting++
 		default:
@@ -368,8 +575,9 @@ func (s *Store) BackfillTurnMessages(ctx context.Context, key string, candidates
 			res.MissingCount++
 			if c.SourceID != "" {
 				batchSourceSeen[c.SourceID] = true
+			} else {
+				msgEntries = append(msgEntries, existingMsgEntry{turnID: c.TurnID, hash: hash, at: at})
 			}
-			msgHashes = append(msgHashes, existingHashEntry{hash: hash, at: at})
 			toInsert = append(toInsert, TurnMessage{
 				ID:          protocol.NewID(),
 				SessionKey:  key,

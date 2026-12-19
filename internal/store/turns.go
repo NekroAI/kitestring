@@ -193,6 +193,7 @@ type Act struct {
 	ClaimedAt     *time.Time `json:"-"`
 	WithdrawnAt   *time.Time `json:"withdrawn_at,omitempty"`
 	DeliveryStage string     `json:"-"`
+	LegacySentAt  *time.Time `json:"-"`
 }
 
 // 记录的种类。
@@ -355,6 +356,7 @@ func (s *Store) SessionActs(ctx context.Context, key string) ([]Act, error) {
 				a.ClaimedAt = d.ClaimedAt
 				a.WithdrawnAt = d.WithdrawnAt
 				a.DeliveryStage = d.DeliveryStage
+				a.LegacySentAt = d.LegacySentAt
 			}
 			out = append(out, a)
 		}

@@ -19,30 +19,36 @@ import type { Scope } from '../../lib/scope'
 import { cx, formatAbsDate, useNow, usePref } from '../../lib/util'
 import {
   baseSessionName,
-  disambiguateSessionNames,
+  disambiguateSessionIdentities,
   effectiveInteractionTime,
   EMPTY_WORKSPACE_FILTER,
+  formatSessionPreview,
   groupSessionsByProject,
-  isDeviceOfflineCap,
+  isEndedOrArchived,
   matchesWorkspaceFilter,
   sessionHasDirectPending,
   sessionUnreadCount,
   splitAndSortWorkspaceSessions,
   teamCommsHref,
   threadHref,
+  type SessionDisambig,
   type WorkspaceFilter,
 } from '../../lib/workspace'
+import { selectWorkspaceStatus } from '../../lib/workspaceStatus'
+import { parseLiveToolText } from '../../lib/toolPresentation'
 import { Input, Tip } from '../../ui/base'
 import { Ctx } from '../../ui/contextMenu'
-import { displayState, StatusDot } from '../../ui/marks'
-import { Menu } from '../../ui/overlay'
+import { StatusDot } from '../../ui/marks'
+import { Menu, SelectField } from '../../ui/overlay'
 import { useSessionMenu } from '../menus'
-import { WsButton, WsIconButton, WsToolBox } from './wsControls'
+import { SessionProjectAvatar } from './SessionAvatar'
+import { ToolCategoryIcon } from './ToolCapsuleBlock'
+import { WsButton, WsIconButton } from './wsControls'
 
-// 统一会话工作区左栏列表（R-905 §2 / §3 / §9.1 / §9.2）：
-// - 置顶在前、最近在后，置顶不在最近重复出现；支持按项目分组；历史默认收起可展开；
-// - 行高约 68px，预留右侧更多按钮位置避免悬停位移；支持原生 <Link>（Cmd/Ctrl+点击、中键、复制链接）与右键菜单；
-// - 未读与直接待办用不同形态清晰区分，长标题不挤掉未读数和时间；底部提供团队记录与未送达异常入口。
+// 统一会话工作区左栏列表：
+// - 侧栏采用沉静底色（--ws-sidebar）与对话画布（--ws-canvas）形成清晰层差；
+// - 统一有/无 role 头像审美体系（同一暖纸/黛蓝印记底板 + 文楷首字 + 角落轻工具徽标与严格优先级状态点）；
+// - 唯一实例短码（#xxxx）独立 shrink-0 保宽永不截断（#23），离线角标严格高于运行态（#24）。
 
 function shortListTime(iso: string, now: number): string {
   if (!iso) return ''
@@ -51,9 +57,10 @@ function shortListTime(iso: string, now: number): string {
   const d = new Date(ms)
   const cur = new Date(now)
   if (d.toDateString() === cur.toDateString()) {
-    return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
-  return formatAbsDate(ms)
+  return formatAbsDate(ms, now)
 }
 
 const TOOL_OPTS = ['agy', 'codex', 'claude', 'dsh'] as const
@@ -64,7 +71,7 @@ function SessionRowItem({
   s,
   href,
   active,
-  multi,
+  showProjectTag,
   disambig,
   now,
   onSelect,
@@ -73,8 +80,8 @@ function SessionRowItem({
   s: Session
   href: string
   active: boolean
-  multi: boolean
-  disambig: string
+  showProjectTag: boolean
+  disambig?: SessionDisambig
   now: number
   onSelect: (key: string) => void
   onOpenDetail: (key: string) => void
@@ -84,13 +91,25 @@ function SessionRowItem({
   const title = baseSessionName(s)
   const pending = sessionHasDirectPending(s)
   const unread = sessionUnreadCount(s)
-  const ds = displayState(s)
-  const isRunning = ds === 'running' || ds === 'background'
-  const isParked = ds === 'parked'
-  const isOfflineDev = isDeviceOfflineCap(s) || ds === 'lost' || ds === 'offline'
+  const status = selectWorkspaceStatus(s)
+  const ds = status.displayState
   const when = shortListTime(effectiveInteractionTime(s), now)
-  const preview = (s.last_preview || s.digest_done || s.last_prompt || s.summary || '').trim().replace(/\s+/g, ' ')
-  const statusFallback = isOfflineDev && isDeviceOfflineCap(s) ? t.ws.deviceOffline : (t.turns.st[ds] ?? t.state[ds] ?? ds)
+  const preview = formatSessionPreview(s.last_preview || s.digest_done || s.last_prompt || s.summary)
+  const statusFallback = status.isDeviceOffline ? t.ws.deviceOffline : (t.turns.st[ds] ?? t.state[ds] ?? ds)
+  const ended = isEndedOrArchived(s)
+  const isActivelyWorking = status.listBadge === 'running'
+  const liveTool = useMemo(
+    () => (isActivelyWorking && status.liveActivity?.kind === 'tool' ? parseLiveToolText(status.liveActivity.tool) : null),
+    [isActivelyWorking, status.liveActivity],
+  )
+
+  const uniqueBadge = disambig?.uniqueBadge || disambig?.instanceTag || ''
+  const contextLabel = disambig?.contextLabel || ''
+  // A5：把真正区分设备的 contextLabel 放在共同项目名之前，并用 shrink-0 uniqueBadge 保底永不截断
+  const redundantContext = !!uniqueBadge && uniqueBadge === contextLabel
+  const secondaryContext = redundantContext ? '' : contextLabel
+  const projNote = showProjectTag && s.project_name && !contextLabel.includes(s.project_name) ? s.project_name : ''
+  const showMetaRow = !!uniqueBadge || !!secondaryContext || !!projNote
 
   return (
     <Ctx items={items} flat className="block">
@@ -98,68 +117,82 @@ function SessionRowItem({
         data-ws-row={s.key}
         data-active={active ? '1' : undefined}
         className={cx(
-          'group/row relative rounded-none transition-colors duration-100',
+          'group/row relative mx-1.5 my-0.5 rounded-[10px] transition-colors duration-100',
           active
-            ? "bg-accent-soft/85 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:rounded-none before:bg-accent before:content-['']"
-            : 'hover:bg-hover/65',
+            ? "bg-[var(--ws-raised,var(--surface))] shadow-xs ring-1 ring-seal/25 before:absolute before:top-2.5 before:bottom-2.5 before:left-0 before:w-[3px] before:rounded-r-[3px] before:bg-seal before:content-[''] dark:ring-seal/35"
+            : 'hover:bg-wash',
         )}
       >
         <Link
           to={href}
           aria-current={active ? 'true' : undefined}
           onClick={(e) => {
-            // 保留浏览器原生 Cmd/Ctrl+点击、Shift+点击、中键新开标签页行为（R-905 §1）
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
             e.preventDefault()
             onSelect(s.key)
           }}
-          className="flex min-h-[64px] w-full min-w-0 items-center gap-3 rounded-none py-2 pr-10 pl-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:ring-inset max-sm:pr-12"
+          className="flex min-h-[62px] w-full min-w-0 items-center gap-3 rounded-[10px] px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:ring-inset max-sm:pr-11 pointer-coarse:pr-11"
         >
-          <WsToolBox
-            tool={s.tool}
-            size="ctrl"
-            badge={
-              isRunning ? (
-                <span aria-hidden data-ws-badge="running" className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-run ring-2 ring-surface" />
-              ) : isParked ? (
-                <span aria-hidden data-ws-badge="parked" className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-accent ring-2 ring-surface" />
-              ) : isOfflineDev ? (
-                <span aria-hidden data-ws-badge="offline" className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-wait ring-2 ring-surface" />
-              ) : null
-            }
-          />
+          <SessionProjectAvatar s={s} size="md" badge={status.listBadge} ringSurface="sidebar" dimmed={ended} />
 
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            {/* 第一行：标题 + 消歧 + 时间（时间永不被挤掉） */}
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            {/* 第一行：会话语义标题完整优先 + 置顶朱砂印 + 右对齐时间（桌面悬停平滑让位给更多按钮，不再永久截出右边空栏） */}
             <div className="flex min-w-0 items-baseline gap-1.5">
-              <span className={cx('min-w-0 flex-1 truncate text-[14px] leading-5', active || unread > 0 || pending ? 'font-semibold text-fg' : 'font-medium text-fg')}>
+              <span className={cx('min-w-0 flex-1 truncate font-display text-[14.5px] leading-5', active || unread > 0 || pending ? 'font-semibold text-fg' : 'font-medium text-fg')}>
                 {title}
-                {disambig && (
-                  <span className={cx('ml-1 text-[12px] font-normal', active ? 'text-fg-2' : 'text-fg-3')}>({disambig})</span>
-                )}
               </span>
-              {s.workspace_pinned && <Pin aria-hidden className="size-3 shrink-0 text-accent" />}
-              <span className={cx('shrink-0 text-[11.5px] tabular', active ? 'text-fg-2' : 'text-fg-3')}>{when}</span>
+              {s.workspace_pinned && <Pin aria-hidden className="size-3 shrink-0 text-reply" />}
+              <span
+                className={cx(
+                  'shrink-0 text-[11.5px] tabular transition-opacity duration-100 sm:group-focus-within/row:opacity-0 sm:group-hover/row:opacity-0 pointer-coarse:opacity-100',
+                  active ? 'text-fg-2' : 'text-fg-3',
+                )}
+              >
+                {when}
+              </span>
             </div>
 
-            {/* 第二行让给消息摘要；未分组跨项目时仅保留项目前缀，分组内不重复项目名（R-905 §10） */}
+            {/* 第二行：工作中展示有生机的动态步骤；其余展示清洗后的纯文本预览 + 待处理 / 未读朱砂角标 */}
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className={cx('min-w-0 flex-1 truncate text-[12.5px] leading-[18px]', active ? 'text-fg-2' : 'text-fg-3')}>
-                {multi && s.project_name && <span className={cx('font-medium', active ? 'text-fg' : 'text-fg-2')}>{s.project_name}</span>}
-                {multi && s.project_name && preview && <span className="mx-1 opacity-70">·</span>}
-                {preview || (
-                  <span className="inline-flex items-center gap-1">
-                    <StatusDot state={ds} />
-                    {statusFallback}
+              {isActivelyWorking ? (
+                <span
+                  data-ws-row-working=""
+                  className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[12.5px] leading-[18px] text-run"
+                >
+                  {liveTool ? (
+                    <ToolCategoryIcon category={liveTool.category} className="!size-3 shrink-0 text-run" />
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-[2px]" aria-hidden>
+                      <span className="ks-live-dot size-1 rounded-full bg-run" />
+                      <span className="ks-live-dot size-1 rounded-full bg-run [animation-delay:180ms]" />
+                      <span className="ks-live-dot size-1 rounded-full bg-run [animation-delay:360ms]" />
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1 overflow-hidden">
+                    <span
+                      key={liveTool ? liveTool.text : 'working'}
+                      className="ws-ticker-in block truncate font-medium"
+                    >
+                      {liveTool ? liveTool.text : t.turns.running}
+                    </span>
                   </span>
-                )}
-              </span>
+                </span>
+              ) : (
+                <span className={cx('min-w-0 flex-1 truncate text-[12.5px] leading-[18px]', active ? 'text-fg-2' : 'text-fg-3')}>
+                  {preview || (
+                    <span className="inline-flex items-center gap-1">
+                      <StatusDot state={status.isDeviceOffline ? 'lost' : ds} />
+                      {statusFallback}
+                    </span>
+                  )}
+                </span>
+              )}
 
               {pending && (
                 <span
                   data-ws-tag=""
                   aria-label={t.ws.pendingLabel}
-                  className="inline-flex h-5 shrink-0 items-center rounded-[4px] bg-reply px-1.5 text-[11px] leading-[18px] font-semibold text-seal-fg dark:bg-reply-soft dark:text-reply dark:ring-1 dark:ring-inset dark:ring-reply/35"
+                  className="inline-flex h-5 shrink-0 items-center rounded-[5px] bg-reply px-1.5 text-[11px] leading-[18px] font-semibold text-seal-fg dark:bg-reply-soft dark:text-reply dark:ring-1 dark:ring-inset dark:ring-reply/35"
                 >
                   {t.ws.pendingLabel}
                 </span>
@@ -167,18 +200,42 @@ function SessionRowItem({
               {!pending && unread > 0 && (
                 <span
                   aria-label={t.ws.unreadLabel(unread)}
-                  className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-accent-fg tabular"
+                  className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-seal px-1.5 text-[11px] font-semibold text-seal-fg tabular"
                 >
                   {unread > 99 ? '99+' : unread}
                 </span>
               )}
             </div>
+
+            {/* 第三行：唯一区分短标（#短码或最小设备后缀）独立 shrink-0 置前永不截断（#23 / A5），后跟辅助设备/项目上下文 */}
+            {showMetaRow && (
+              <div className="flex min-w-0 items-center gap-1.5 text-[11px] leading-[16px] text-fg-3">
+                {uniqueBadge && (
+                  <span
+                    data-ws-instance-tag=""
+                    className="shrink-0 rounded-[4px] bg-wash-2 px-1 py-px font-mono text-[10.5px] leading-[14px] font-semibold text-fg-2 tabular"
+                  >
+                    {uniqueBadge}
+                  </span>
+                )}
+                {(secondaryContext || projNote) && (
+                  <span className="min-w-0 flex-1 truncate">
+                    {secondaryContext && (
+                      <span data-ws-disambig="" className={cx(active ? 'font-medium text-fg-2' : 'text-fg-3')}>
+                        {secondaryContext}
+                      </span>
+                    )}
+                    {secondaryContext && projNote ? ' · ' : ''}
+                    {projNote}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </Link>
 
-        {/* 预留右侧位置：悬停或聚焦不引起文字位移，触屏常显；可见 32/8 与 44×44 触控分离（R-905 §11.1） */}
         <div
-          className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 transition-opacity duration-100 group-focus-within/row:opacity-100 group-hover/row:opacity-100 max-sm:right-0.5 pointer-coarse:right-0.5 pointer-coarse:opacity-100"
+          className="pointer-events-none absolute top-1.5 right-1.5 opacity-0 transition-opacity duration-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 max-sm:pointer-events-auto max-sm:top-1/2 max-sm:right-0.5 max-sm:-translate-y-1/2 max-sm:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:top-1/2 pointer-coarse:right-0.5 pointer-coarse:-translate-y-1/2 pointer-coarse:opacity-100"
           onClick={(e) => e.stopPropagation()}
         >
           <Menu
@@ -186,10 +243,11 @@ function SessionRowItem({
             width="min-w-[200px]"
             trigger={
               <WsIconButton
-                size="ctrl"
+                size="inline"
                 variant="ghost"
                 aria-label={t.turns.menu}
                 data-ws-row-more={s.key}
+                faceClassName="bg-[var(--ws-raised,var(--surface))]/90 shadow-xs"
               >
                 <MoreHorizontal />
               </WsIconButton>
@@ -242,7 +300,9 @@ export function SessionListPane({
   const listRef = useRef<HTMLDivElement>(null)
 
   const multi = scope.kind !== 'project'
-  const disambig = useMemo(() => disambiguateSessionNames(sessions), [sessions])
+  const hasMultiProjects = useMemo(() => new Set(sessions.map((s) => s.project_id || '')).size > 1, [sessions])
+  // #23：基于当前授权范围全量会话计算消歧，搜索过滤时不跳名，且活跃会话不受折叠历史归档污染
+  const disambig = useMemo(() => disambiguateSessionIdentities(sessions), [sessions])
 
   const activeFilterCount =
     Number(!!filter.device) + Number(!!filter.tool) + Number(!!filter.role) + Number(!!filter.status)
@@ -264,8 +324,8 @@ export function SessionListPane({
   const recentGroups = useMemo(() => (grouped && multi ? groupSessionsByProject(recent) : null), [grouped, multi, recent])
   const liveDevices = useMemo(() => devices.filter((d) => !d.revoked), [devices])
 
-  // 当筛选明确选了「已结束」或搜索关键词只命中历史会话时自动展开历史区
   const showHistory = historyOpen || filter.status === 'ended' || (!!filter.q.trim() && pinned.length === 0 && recent.length === 0 && history.length > 0)
+  const historyUnread = useMemo(() => history.reduce((n, s) => n + sessionUnreadCount(s), 0), [history])
 
   const renderRow = (s: Session) => (
     <SessionRowItem
@@ -273,25 +333,21 @@ export function SessionListPane({
       s={s}
       href={threadHref(scope, s.key, { projectId: s.project_id, members })}
       active={s.key === activeKey}
-      multi={multi && !grouped}
-      disambig={disambig.get(s.key) ?? ''}
+      showProjectTag={multi && !grouped && hasMultiProjects}
+      disambig={disambig.get(s.key)}
       now={now}
       onSelect={onSelect}
       onOpenDetail={onOpenDetail}
     />
   )
 
-  const selectCls =
-    'h-9 min-w-0 rounded-[8px] border border-line bg-surface px-2.5 text-[12.5px] text-fg-2 outline-none focus:border-accent'
-
   return (
     <aside
       data-ws-list=""
       aria-label={t.ws.title}
-      className={cx('flex min-h-0 flex-col bg-surface', !mobile && 'border-r border-line', className)}
+      className={cx('flex min-h-0 flex-col bg-[var(--ws-sidebar,var(--surface))]', !mobile && 'border-r border-line/80', className)}
     >
-      {/* 顶栏（52px 与对话顶栏平齐）：标题 + 按项目分组 + 新建会话 */}
-      <div className="flex h-[52px] shrink-0 items-center gap-1 border-b border-line px-3.5 max-sm:gap-0 max-sm:pr-2">
+      <div className="flex h-[56px] shrink-0 items-center gap-1 border-b border-line/75 px-3.5 max-sm:gap-0 max-sm:pr-2">
         <h1 className="min-w-0 flex-1 truncate font-display text-[17px] font-bold tracking-wide text-fg">{t.ws.title}</h1>
         {multi && (
           <Tip content={grouped ? t.ws.flatList : t.ws.groupByProject}>
@@ -310,7 +366,7 @@ export function SessionListPane({
         <Tip content={t.ws.newSession}>
           <WsIconButton
             size="ctrl"
-            variant="soft"
+            variant="primary"
             aria-label={t.ws.newSession}
             onClick={onNewSession}
             data-ws-new-session=""
@@ -320,9 +376,8 @@ export function SessionListPane({
         </Tip>
       </div>
 
-      {/* 空间提示条：显式项目/工作空间范围下可一键切到全部授权项目 */}
       {scope.kind !== 'all' && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line/70 bg-surface-2/60 px-3.5 py-1.5 text-[12px] text-fg-2">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line/60 bg-wash px-3.5 py-1.5 text-[12px] text-fg-2">
           <span className="min-w-0 truncate">{scopeName ? t.ws.scopeNotice(scopeName) : ''}</span>
           <button
             type="button"
@@ -335,9 +390,8 @@ export function SessionListPane({
         </div>
       )}
 
-      {/* 搜索与筛选（高 36 / 圆角 8 对齐，触控热区分离无重叠，R-905 §11.1） */}
-      <div className="shrink-0 border-b border-line/80 px-3 py-2">
-        <div className="flex items-center gap-2 max-sm:gap-1">
+      <div className="shrink-0 border-b border-line/70 px-3 py-2">
+        <div className="flex items-center gap-1.5 max-sm:gap-1">
           <label className="relative flex min-w-0 flex-1 items-center max-sm:min-h-[44px] pointer-coarse:min-h-[44px]">
             <Search aria-hidden className="pointer-events-none absolute left-2.5 size-4 text-fg-3" />
             <Input
@@ -345,7 +399,7 @@ export function SessionListPane({
               onChange={(e) => setFilter((f) => ({ ...f, q: e.target.value }))}
               placeholder={t.ws.searchPlaceholder}
               aria-label={t.ws.searchPlaceholder}
-              className="!h-9 rounded-[8px] pr-8 pl-9 text-[13px] shadow-none"
+              className="!h-9 rounded-[10px] border-line/80 bg-[var(--ws-raised,var(--surface))] pr-8 pl-9 text-[13px] shadow-none"
               data-ws-search=""
             />
             {filter.q && (
@@ -377,58 +431,50 @@ export function SessionListPane({
 
         {filtersOpen && (
           <div className="mt-2 grid grid-cols-2 gap-1.5" data-ws-filters="">
-            <select
+            <SelectField
               aria-label={t.ws.filterDevice}
+              variant="raised"
               value={filter.device}
-              onChange={(e) => setFilter((f) => ({ ...f, device: e.target.value }))}
-              className={selectCls}
-            >
-              <option value="">{`${t.ws.filterDevice}：${t.ws.filterAny}`}</option>
-              {liveDevices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-            <select
+              onChange={(v) => setFilter((f) => ({ ...f, device: v }))}
+              options={[
+                { value: '', label: t.ws.filterAny, triggerLabel: `${t.ws.filterDevice}：${t.ws.filterAny}` },
+                ...liveDevices.map((d) => ({ value: d.id, label: d.name })),
+              ]}
+              className="w-full text-[12.5px]"
+            />
+            <SelectField
               aria-label={t.ws.filterTool}
+              variant="raised"
               value={filter.tool}
-              onChange={(e) => setFilter((f) => ({ ...f, tool: e.target.value }))}
-              className={selectCls}
-            >
-              <option value="">{`${t.ws.filterTool}：${t.ws.filterAny}`}</option>
-              {TOOL_OPTS.map((k) => (
-                <option key={k} value={k}>
-                  {t.tool[k] ?? k}
-                </option>
-              ))}
-            </select>
-            <select
+              onChange={(v) => setFilter((f) => ({ ...f, tool: v }))}
+              options={[
+                { value: '', label: t.ws.filterAny, triggerLabel: `${t.ws.filterTool}：${t.ws.filterAny}` },
+                ...TOOL_OPTS.map((k) => ({ value: k, label: t.tool[k] ?? k })),
+              ]}
+              className="w-full text-[12.5px]"
+            />
+            <SelectField
               aria-label={t.ws.filterRole}
+              variant="raised"
               value={filter.role}
-              onChange={(e) => setFilter((f) => ({ ...f, role: e.target.value }))}
-              className={selectCls}
-            >
-              <option value="">{`${t.ws.filterRole}：${t.ws.filterAny}`}</option>
-              {ROLE_OPTS.map((r) => (
-                <option key={r} value={r}>
-                  {r === 'none' ? t.comms.noRole : (t.role[r] ?? r)}
-                </option>
-              ))}
-            </select>
-            <select
+              onChange={(v) => setFilter((f) => ({ ...f, role: v }))}
+              options={[
+                { value: '', label: t.ws.filterAny, triggerLabel: `${t.ws.filterRole}：${t.ws.filterAny}` },
+                ...ROLE_OPTS.map((r) => ({ value: r, label: r === 'none' ? t.comms.noRole : (t.role[r] ?? r) })),
+              ]}
+              className="w-full text-[12.5px]"
+            />
+            <SelectField
               aria-label={t.ws.filterStatus}
+              variant="raised"
               value={filter.status}
-              onChange={(e) => setFilter((f) => ({ ...f, status: e.target.value }))}
-              className={selectCls}
-            >
-              <option value="">{`${t.ws.filterStatus}：${t.ws.filterAny}`}</option>
-              {STATUS_OPTS.map((st) => (
-                <option key={st} value={st}>
-                  {t.ws.statusFilter[st]}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setFilter((f) => ({ ...f, status: v }))}
+              options={[
+                { value: '', label: t.ws.filterAny, triggerLabel: `${t.ws.filterStatus}：${t.ws.filterAny}` },
+                ...STATUS_OPTS.map((st) => ({ value: st, label: t.ws.statusFilter[st] })),
+              ]}
+              className="w-full text-[12.5px]"
+            />
             {hasAnyFilter && (
               <button
                 type="button"
@@ -442,7 +488,6 @@ export function SessionListPane({
         )}
       </div>
 
-      {/* 列表滚动体（移动端由外层 MobileShell 唯一主滚区统一滚动，杜绝双层纵向滚动） */}
       <div ref={listRef} className={cx('min-h-0 flex-1', !mobile && 'desk-scroll overflow-y-auto overscroll-contain')}>
         {pinned.length === 0 && recent.length === 0 && history.length === 0 ? (
           <div className="px-4 py-10 text-center">
@@ -464,33 +509,33 @@ export function SessionListPane({
           <div className="py-1.5">
             {pinned.length > 0 && (
               <section aria-label={t.ws.secPinned} data-ws-sec="pinned">
-                <div className="px-3.5 pt-1.5 pb-1 text-[11.5px] font-semibold tracking-[0.04em] text-fg-3">
+                <div className="px-3.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-[0.04em] text-fg-3">
                   {t.ws.secPinned}
                 </div>
-                <div className="divide-y divide-line/50">{pinned.map(renderRow)}</div>
+                <div>{pinned.map(renderRow)}</div>
               </section>
             )}
 
             {recent.length > 0 && (
-              <section aria-label={t.ws.secRecent} data-ws-sec="recent" className={cx(pinned.length > 0 && 'mt-2 border-t border-line/70 pt-1')}>
-                <div className="px-3.5 pt-1.5 pb-1 text-[11.5px] font-semibold tracking-[0.04em] text-fg-3">
+              <section aria-label={t.ws.secRecent} data-ws-sec="recent" className={cx(pinned.length > 0 && 'mt-2 border-t border-line/60 pt-1')}>
+                <div className="px-3.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-[0.04em] text-fg-3">
                   {t.ws.secRecent}
                 </div>
                 {recentGroups ? (
                   recentGroups.map((g) => (
                     <div key={g.projectId} className="mb-1.5">
                       <div className="px-3.5 py-1 text-[12px] font-medium text-fg-2">{g.projectName || t.session.noProject}</div>
-                      <div className="divide-y divide-line/50">{g.items.map(renderRow)}</div>
+                      <div>{g.items.map(renderRow)}</div>
                     </div>
                   ))
                 ) : (
-                  <div className="divide-y divide-line/50">{recent.map(renderRow)}</div>
+                  <div>{recent.map(renderRow)}</div>
                 )}
               </section>
             )}
 
             {history.length > 0 && (
-              <section aria-label={t.ws.secHistory} data-ws-sec="history" className="mt-2 border-t border-line/70 pt-1">
+              <section aria-label={t.ws.secHistory} data-ws-sec="history" className="mt-2 border-t border-line/60 pt-1">
                 <button
                   type="button"
                   onClick={() => setHistoryOpen((v) => !v)}
@@ -499,28 +544,35 @@ export function SessionListPane({
                   className="flex w-full items-center gap-1.5 px-3.5 py-2 text-left text-[12px] font-medium text-fg-3 transition hover:text-fg-2 max-sm:min-h-[44px]"
                 >
                   {showHistory ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                  <span>{t.ws.historyCount(history.length)}</span>
+                  <span className="flex-1 truncate">{t.ws.historyCount(history.length)}</span>
+                  {!showHistory && historyUnread > 0 && (
+                    <span
+                      data-ws-history-unread=""
+                      className="shrink-0 rounded-full bg-reply-soft px-1.5 py-px text-[11px] font-semibold text-reply tabular"
+                    >
+                      {t.ws.historyUnread(historyUnread)}
+                    </span>
+                  )}
                 </button>
-                {showHistory && <div className="divide-y divide-line/50 opacity-85 dark:opacity-100">{history.map(renderRow)}</div>}
+                {showHistory && <div className="opacity-85 dark:opacity-95">{history.map(renderRow)}</div>}
               </section>
             )}
           </div>
         )}
       </div>
 
-      {/* 底部次级入口：团队记录与异常直达（移动端吸附于悬浮底栏之上，永不被底栏遮挡） */}
       <div
         className={cx(
-          'flex shrink-0 items-center justify-between gap-2 border-t border-line px-3 py-2',
+          'flex shrink-0 items-center justify-between gap-2 border-t border-line/75 px-3 py-2',
           mobile
-            ? 'sticky bottom-[calc(76px+var(--mv-safe-b))] z-10 bg-surface/95 backdrop-blur-sm'
-            : 'bg-surface-2/40',
+            ? 'sticky bottom-[calc(76px+var(--mv-safe-b))] z-10 bg-[var(--ws-sidebar,var(--surface))]/95 backdrop-blur-sm'
+            : 'bg-wash/60',
         )}
       >
         <Link
           to={teamCommsHref(scope)}
           data-ws-team-link=""
-          className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[13px] font-medium text-fg-2 transition hover:bg-hover hover:text-fg max-sm:min-h-[44px]"
+          className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[13px] font-medium text-fg-2 transition hover:bg-wash-2 hover:text-fg max-sm:min-h-[44px]"
         >
           <ArrowLeftRight className="size-4 text-fg-3" />
           <span>{t.ws.teamRecords}</span>
@@ -533,7 +585,7 @@ export function SessionListPane({
           >
             <span
               data-ws-tag=""
-              className="inline-flex h-5 items-center rounded-[4px] bg-wait-soft px-1.5 text-[11.5px] font-semibold text-wait tabular transition hover:opacity-90"
+              className="inline-flex h-5 items-center rounded-[5px] bg-wait-soft px-1.5 text-[11.5px] font-semibold text-wait tabular transition hover:opacity-90"
             >
               {t.nav.commsTeamTip(unsentCount)}
             </span>

@@ -158,6 +158,15 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 		d.liveMsgs.scanKeyNow(key)
 	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		d.mu.Lock()
+		d.toolCond.Broadcast()
+		d.mu.Unlock()
+	}()
+
 	d.mu.Lock()
 	if d.hasActiveWaitLocked(key) {
 		// 兜底（R-435 / D-5913）：同对话已有存活的长连接等待时，绝不踢掉旧等待；
@@ -180,96 +189,135 @@ func (d *Daemon) handleWait(w http.ResponseWriter, r *http.Request) {
 	delete(d.stopBlocks, key)          // 已按要求挂上，不再算连续拦下
 	delete(d.parkedWait, key)          // 新的一次等待，尚未经 Stop 放行进入待命
 	delete(d.pendingWaitDelivery, key) // 发起了新的 ks wait，上一次 ks wait 的待补送正文已过时（R-474）
+	d.mu.Unlock()
+
 	reason := ""
-	wasParked := false
+	deliveredText := ""
+	reportedWait := false
+	everParked := false
 	delivering := false
-	if d.hasFreshLocked(key) {
-		// 连上时已有待送达内容：直接走 delivered，不把 waiting[key] 暴露为“挂着待命”，
-		// 避免并发到达的 Stop hook 误判为已挂上而放行（R-431）。
-		delete(d.waiting, key)
-		delete(d.waitCtx, key)
-		d.incWaitDeliveringLocked(key)
-		delivering = true
-		reason = "delivered"
-		d.toolCond.Broadcast() // 让同一会话较早的等待退出（reason="replaced"）
-		d.reportWait(tool, sid, protocol.EventWait, "", &until, waitOn(q.Get("on")))
-		d.mu.Unlock()
-	} else {
-		if d.waiting == nil {
-			d.waiting = map[string]int64{}
+	defer func() {
+		if delivering {
+			d.finishWaitDelivery(key, tool, "")
 		}
-		if d.waitCtx == nil {
-			d.waitCtx = map[string]context.Context{}
-		}
-		d.waiting[key] = my
-		d.waitCtx[key] = r.Context()
-		d.toolCond.Broadcast() // 让同一会话较早的已断等待退出
-		// 在锁里入队：Stop 的宽限期（stopGuard）一看到挂上就放行并重新打时间戳、取新 ID，
-		// 这样 KsWait 一定先入队、时间更早，Hub 不会把它当成乱序的旧事件丢掉（R-108）。
-		d.reportWait(tool, sid, protocol.EventWait, "", &until, waitOn(q.Get("on")))
-		d.mu.Unlock()
+	}()
 
-		ctx, cancel := context.WithTimeout(r.Context(), timeout)
-		defer cancel()
-		go func() {
-			<-ctx.Done()
-			d.mu.Lock()
-			d.toolCond.Broadcast()
-			d.mu.Unlock()
-		}()
-
+	for {
 		d.mu.Lock()
-		for reason == "" {
-			switch {
-			case d.waiting[key] != my:
-				reason = "replaced"
-			case d.hasFreshLocked(key):
-				reason = "delivered"
-			case r.Context().Err() != nil:
-				reason = "canceled"
-			case ctx.Err() != nil:
-				reason = "timeout"
-			default:
-				d.toolCond.Wait()
-			}
-		}
-		wasParked = d.parkedWait[key] == my
-		if wasParked {
-			delete(d.parkedWait, key)
-		}
-		if d.waiting[key] == my {
+		wasParked := everParked
+		if d.hasFreshLocked(key) {
+			// 已有待送达内容：直接尝试领取并投递，不把 waiting[key] 暴露为“挂着待命”，
+			// 避免并发到达的 Stop hook 误判为已挂上而放行（R-431）。
 			delete(d.waiting, key)
 			delete(d.waitCtx, key)
-		}
-		if reason == "delivered" && !wasParked {
-			d.incWaitDeliveringLocked(key)
-			delivering = true
-		}
-		d.mu.Unlock()
-	}
-	if delivering {
-		defer func() {
-			if delivering {
-				d.finishWaitDelivery(key, tool, "")
+			if !wasParked {
+				d.incWaitDeliveringLocked(key)
+				delivering = true
 			}
-		}()
+			d.toolCond.Broadcast() // 让同一会话较早的等待退出（reason="replaced"）
+			if !reportedWait {
+				d.reportWait(tool, sid, protocol.EventWait, "", &until, waitOn(q.Get("on")))
+				reportedWait = true
+			}
+			d.mu.Unlock()
+		} else {
+			if d.waiting == nil {
+				d.waiting = map[string]int64{}
+			}
+			if d.waitCtx == nil {
+				d.waitCtx = map[string]context.Context{}
+			}
+			d.waiting[key] = my
+			d.waitCtx[key] = r.Context()
+			if everParked {
+				d.markWaitParkedLocked(key, my)
+			}
+			d.toolCond.Broadcast() // 让同一会话较早的已断等待退出
+			if !reportedWait {
+				// 在锁里入队：Stop 的宽限期（stopGuard）一看到挂上就放行并重新打时间戳、取新 ID，
+				// 这样 KsWait 一定先入队、时间更早，Hub 不会把它当成乱序的旧事件丢掉（R-108）。
+				d.reportWait(tool, sid, protocol.EventWait, "", &until, waitOn(q.Get("on")))
+				reportedWait = true
+			}
+			waitReason := ""
+			for waitReason == "" {
+				switch {
+				case d.waiting[key] != my:
+					waitReason = "replaced"
+				case d.hasFreshLocked(key):
+					waitReason = "delivered"
+				case r.Context().Err() != nil:
+					waitReason = "canceled"
+				case ctx.Err() != nil:
+					waitReason = "timeout"
+				default:
+					d.toolCond.Wait()
+				}
+			}
+			if d.parkedWait[key] == my {
+				wasParked = true
+				everParked = true
+				delete(d.parkedWait, key)
+			}
+			if d.waiting[key] == my {
+				delete(d.waiting, key)
+				delete(d.waitCtx, key)
+			}
+			if waitReason != "delivered" {
+				reason = waitReason
+				d.mu.Unlock()
+				break
+			}
+			if !wasParked {
+				d.incWaitDeliveringLocked(key)
+				delivering = true
+			}
+			d.mu.Unlock()
+		}
+
+		// 在锁外执行投递（含向 Hub 原子领取）；若目标消息恰好被撤回或短暂领取失败导致无正文可送，
+		// 绝不把空的 "delivered" 返回给 Agent，而是释放投递标记后回到等待。
+		text := d.injection(protocol.Event{Name: "UserPromptSubmit", Tool: tool, SessionID: sid, TurnID: "ks-wait", Instance: inst})
+		if text != "" {
+			deliveredText = text
+			reason = "delivered"
+			if delivering {
+				delivering = false
+				d.finishWaitDelivery(key, tool, deliveredText)
+			}
+			break
+		}
+		if delivering {
+			delivering = false
+			d.finishWaitDelivery(key, tool, "")
+		}
+		if r.Context().Err() != nil {
+			reason = "canceled"
+			break
+		}
+		if ctx.Err() != nil {
+			reason = "timeout"
+			break
+		}
+		d.mu.Lock()
+		stillFresh := d.hasFreshLocked(key)
+		d.mu.Unlock()
+		if stillFresh {
+			select {
+			case <-ctx.Done():
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
 	}
 
 	d.liteEndWait(key, reason)
 	d.mu.Lock()
 	lite := d.roles[key] == roles.Lite
 	d.mu.Unlock()
-	res := WaitResult{Reason: reason, Session: key, Timeout: timeout.String(), Resident: d.resident(key), Lite: lite}
+	res := WaitResult{Reason: reason, Session: key, Timeout: timeout.String(), Resident: d.resident(key), Lite: lite, Text: deliveredText}
 	if reason == "timeout" {
 		if until, locked := d.keepOnlineUntil(key, time.Now()); locked {
 			res.KeepOnlineUntil = until.UTC().Format(time.RFC3339)
-		}
-	}
-	if reason == "delivered" {
-		res.Text = d.injection(protocol.Event{Name: "UserPromptSubmit", Tool: tool, SessionID: sid, TurnID: "ks-wait"})
-		if delivering {
-			delivering = false
-			d.finishWaitDelivery(key, tool, res.Text)
 		}
 	}
 	if reason != "replaced" {
@@ -291,12 +339,26 @@ func waitOn(v string) string {
 }
 
 // hasFreshLocked：该会话是否有还没送达、会唤醒 ks wait 的答复 / 修改意见 / 留言。静默消息（Quiet，R-198）不算，
-// 它留到下一轮或别的消息唤醒时一并注入。调用方持有 d.mu。
+// 它留到下一轮或别的消息唤醒时一并注入。需要 Hub 原子领取的网页消息在断线期间不唤醒；压缩中及暂缓队列中的消息不提前唤醒。调用方持有 d.mu。
 func (d *Daemon) hasFreshLocked(key string) bool {
+	if d.isCompactRunningLocked(key) {
+		return false
+	}
+	var paused map[string]bool
+	if d.q != nil {
+		paused = d.q.compactPausedDecisionIDs(key)
+	}
 	for _, dec := range d.decisions {
-		if dec.SessionKey == key && !dec.Delivered && !dec.Quiet && !d.q.wasDelivered(dec.ID, key) {
-			return true
+		if dec.SessionKey != key || dec.Delivered || dec.Quiet || d.q.wasDelivered(dec.ID, key) {
+			continue
 		}
+		if paused[dec.ID] {
+			continue
+		}
+		if needsHubClaim(dec) && !d.connected && d.claimDecisionFn == nil {
+			continue
+		}
+		return true
 	}
 	return false
 }

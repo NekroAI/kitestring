@@ -1,4 +1,4 @@
-import { Lock, LockOpen, MessageSquare, Palette, Pin, PinOff, Send, Share2, Archive, ArchiveRestore, Check, CircleDot, ClipboardCopy, ExternalLink, Flag, ListTodo, PanelRight, Terminal, Trash2 } from 'lucide-react'
+import { Lock, LockOpen, MessageSquare, Palette, Pencil, Pin, PinOff, Send, Share2, Archive, ArchiveRestore, Check, CircleDot, ClipboardCopy, ExternalLink, Flag, ListTodo, PanelRight, Terminal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNavigate } from 'react-router'
 import type { ReqFields, Requirement, Session } from '../api/client'
@@ -16,6 +16,7 @@ import { useOpenReq, useOpenSessionDetail, useOpenThread } from './nav'
 import { allStatuses, priorities, toFields, useSetStatus } from './requirements'
 import { ReqGlyph } from '../ui/refmark'
 import { sessionTitle } from './SessionCard'
+import { openSessionRename } from './SessionRenameDialog'
 import { canHandoff, canKeepOnline, canStop, HandoffIcon, KEEP_ONLINE_PRESETS, keepOnlineActive, StopIcon, useRequestHandoff, useStopSession } from './compact'
 import { KillIcon, useKillSession } from './killSession'
 import { canShowKill, killDisabledReason } from '../lib/killSession'
@@ -83,6 +84,7 @@ export function useSessionMenu() {
       { type: 'label', label: sessionTitle(s) },
       { label: t.menu.openThread, icon: <MessageSquare />, onSelect: () => openThread(s.key, { projectId: s.project_id }) },
       { label: t.menu.openSession, icon: <PanelRight />, onSelect: () => openDetail(s.key) },
+      { label: t.menu.renameSession, icon: <Pencil />, onSelect: () => openSessionRename(s) },
       {
         label: s.workspace_pinned ? t.menu.unpin : t.menu.pin,
         icon: s.workspace_pinned ? <PinOff /> : <Pin />,

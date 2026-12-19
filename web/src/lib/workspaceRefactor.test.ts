@@ -1,0 +1,905 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { InfiniteData } from '@tanstack/react-query'
+import type { Session } from '../api/client.ts'
+import {
+  applyLiveSessionMsg,
+  buildTurnTimeline,
+  countVisibleTurnEntries,
+  resolveTurnMessages,
+  resolveTurnNotes,
+  turnCompositeKey,
+  type Turn,
+  type TurnsPage,
+} from './liveTurns.ts'
+import { extractPathTail, formatToolCapsuleSummary, parseLiveToolText, presentToolCall } from './toolPresentation.ts'
+import {
+  applySessionPreviewUpdate,
+  buildShortestUniqueDifferentiator,
+  buildUniqueInstanceTags,
+  composerShowsCapNotice,
+  disambiguateSessionIdentities,
+  findMatchedOptimisticIds,
+  formatDateDividerLabel,
+  formatFullTimestampWithZone,
+  isTimeoutOrNetworkError,
+  localClockHM,
+  reconcileOptimisticSends,
+  resolveComposerSendAction,
+  resolveDeliveryVisual,
+  turnMatchesSearch,
+  type OptimisticSend,
+} from './workspace.ts'
+import { selectWorkspaceStatus } from './workspaceStatus.ts'
+import {
+  computeAppendedNewEntries,
+  findLocateTarget,
+  projectConversation,
+  searchConversationBlocks,
+} from './workspaceView.ts'
+
+function mkSession(over: Partial<Session> & { key: string }): Session {
+  return {
+    activity: [],
+    background: false,
+    branch: 'main',
+    client: '',
+    compactions: 0,
+    context_max: 200000,
+    context_tokens: 40000,
+    cwd: '/demo/repo',
+    device_id: 'dev-1',
+    device_name: 'mac-mini',
+    digest_done: '',
+    dirty: 0,
+    last_active_at: '2026-12-19T10:00:00Z',
+    last_prompt: '',
+    last_tool: '',
+    model: 'claude-opus-4-6',
+    name: '开发一号',
+    note: '',
+    other_terminal: false,
+    parked: false,
+    pending_decisions: 0,
+    permission_mode: 'default',
+    project_id: 'proj-1',
+    project_name: '纸鸢',
+    recent_tools: [],
+    remote_kill_terminal: false,
+    requirements: [],
+    role: 'dev',
+    session_id: over.key,
+    started_at: '2026-12-19T09:00:00Z',
+    state: 'idle',
+    state_detail: '',
+    state_since: '2026-12-19T10:00:00Z',
+    subagents: 0,
+    summary: '',
+    tasks: [],
+    ticks: [],
+    title: '开发一号',
+    tool: 'claude',
+    tools_stale: '',
+    turn_tools: 0,
+    turns: 1,
+    wait_kind: '',
+    worktree: false,
+    ...over,
+  }
+}
+
+function mkBasePage(turns: Turn[] = []): InfiniteData<TurnsPage> {
+  return {
+    pageParams: [''],
+    pages: [{ turns, more: false, objects: [], pending: [], agent_models: {}, running: [] }],
+  }
+}
+
+describe('会话工作区 Bug #04-#28 纯逻辑全量回归', () => {
+  it('#14：完整工具明细恢复真实交错时序（Q → Read → 进展 → Bash → 答复），仅就地合并相邻工具', () => {
+    const turn: Turn = {
+      id: 't-interleave',
+      start: '2026-12-19T07:00:00Z',
+      end: '2026-12-19T07:05:00Z',
+      source: 'terminal',
+      prompt: '检查投递顺序',
+      prompt_id: 'p1',
+      inbox: [],
+      items: [],
+      tools: {
+        n: 4,
+        sub: 0,
+        names: [{ name: 'Read', n: 2 }, { name: 'Bash', n: 2 }],
+        list: [
+          { name: 'Read', brief: 'web/src/lib/workspace.ts', at: '2026-12-19T07:00:10Z' },
+          { name: 'Read', brief: 'web/src/lib/liveTurns.ts', at: '2026-12-19T07:00:20Z' },
+          { name: 'Bash', brief: 'pnpm test', at: '2026-12-19T07:02:10Z' },
+          { name: 'Bash', brief: 'go test ./internal/hub', at: '2026-12-19T07:02:20Z' },
+        ],
+      },
+      messages: [
+        { id: 'c1', source_id: 'sc1', phase: 'commentary', seq: 1, text: '先看源码确认逻辑。', at: '2026-12-19T07:00:05Z' },
+        { id: 'c2', source_id: 'sc2', phase: 'commentary', seq: 2, text: '源码已定位，接下来跑测试。', at: '2026-12-19T07:01:00Z' },
+        { id: 'f1', source_id: 'sf1', phase: 'final', seq: 3, text: '已确认，两次请求均已入队。', at: '2026-12-19T07:03:00Z' },
+      ],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+
+    const tl = buildTurnTimeline(turn)
+    assert.deepEqual(
+      tl.map((e) => {
+        if (e.kind === 'terminal_prompt') return `Q:${e.text}`
+        if (e.kind === 'process') return `PROC:${e.toolCount}`
+        if (e.kind === 'message') return `${e.msg.phase}:${e.msg.text}`
+        return e.kind
+      }),
+      [
+        'Q:检查投递顺序',
+        'commentary:先看源码确认逻辑。',
+        'PROC:2',
+        'commentary:源码已定位，接下来跑测试。',
+        'PROC:2',
+        'final:已确认，两次请求均已入队。',
+      ],
+    )
+  })
+
+  it('评审验收集 1：12 次交错工具 + 3 段进展 + 3 句连续短答 + 追问 + 待答卡分组与边界正确', () => {
+    const toolsList = Array.from({ length: 12 }, (_, i) => ({
+      name: i < 4 ? 'Read' : i < 8 ? 'Grep' : 'Bash',
+      brief: i < 4 ? `src/file_${i}.ts` : i < 8 ? `pattern_${i}` : `cmd_${i}`,
+      at: new Date(Date.parse('2026-12-19T07:00:10Z') + (i < 4 ? i * 5000 : i < 8 ? 60000 + i * 5000 : 120000 + i * 5000)).toISOString(),
+    }))
+    const turn: Turn = {
+      id: 't-complex',
+      start: '2026-12-19T07:00:00Z',
+      end: '2026-12-19T07:10:00Z',
+      source: 'terminal',
+      prompt: '排查并修复问题',
+      prompt_id: 'p-c1',
+      inbox: [
+        {
+          id: 'w-follow',
+          kind: 'inbox',
+          web: true,
+          text: '顺便把离线恢复也看看',
+          at: '2026-12-19T07:06:00Z',
+          delivered_at: '2026-12-19T07:06:02Z',
+          refs: [],
+        },
+      ],
+      items: [
+        {
+          id: 'dec-42',
+          kind: 'raise',
+          at: '2026-12-19T07:07:00Z',
+          dec: 'D-42',
+          dec_status: 'pending',
+          dec_title: '是否切流到新逻辑',
+          refs: ['D-42'],
+        },
+      ],
+      tools: { n: 12, sub: 0, names: [{ name: 'Read', n: 4 }, { name: 'Grep', n: 4 }, { name: 'Bash', n: 4 }], list: toolsList },
+      messages: [
+        { id: 'c1', source_id: 'c1', phase: 'commentary', seq: 1, text: '阶段进展一', at: '2026-12-19T07:00:05Z' },
+        { id: 'c2', source_id: 'c2', phase: 'commentary', seq: 2, text: '阶段进展二', at: '2026-12-19T07:01:05Z' },
+        { id: 'c3', source_id: 'c3', phase: 'commentary', seq: 3, text: '阶段进展三', at: '2026-12-19T07:02:05Z' },
+        { id: 'f1', source_id: 'f1', phase: 'final', seq: 4, text: '已确认。', at: '2026-12-19T07:04:00Z' },
+        { id: 'f2', source_id: 'f2', phase: 'final', seq: 5, text: '继续。', at: '2026-12-19T07:04:10Z' },
+        { id: 'f3', source_id: 'f3', phase: 'final', seq: 6, text: '完成。', at: '2026-12-19T07:04:20Z' },
+        { id: 'f4', source_id: 'f4', phase: 'final', seq: 7, text: '离线恢复已核对。', at: '2026-12-19T07:08:00Z' },
+      ],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+
+    const proj = projectConversation([turn], [], [], { isActivelyRunning: false, now: Date.parse('2026-12-19T08:00:00Z') })
+    const kinds = proj.blocks.map((b) => b.kind)
+    // 日期分隔 → 用户提问 → 助手组1(3进展+3段工具+3短答合并为1组) → 追问气泡 → 待答决策边界卡 → 助手组2(离线回复)
+    assert.deepEqual(kinds, ['date_divider', 'user_msg', 'assistant_group', 'user_msg', 'boundary_card', 'assistant_group'])
+
+    const ag1 = proj.blocks[2]
+    assert.equal(ag1.kind, 'assistant_group')
+    if (ag1.kind === 'assistant_group') {
+      assert.deepEqual(ag1.finalEntryIds, ['m:f1', 'm:f2', 'm:f3'])
+      // 结束后 3 段进展，自动收起较早 2 段，保留最后 1 段与全部 3 条 final
+      assert.equal(ag1.earlyCommentaryKeys.length, 2)
+    }
+  })
+
+  it('#15：同毫秒 seq=1 final 与 seq=2 commentary 保持助手内部源顺序', () => {
+    const turn: Turn = {
+      id: 't-seq',
+      start: '2026-12-19T07:00:00Z',
+      source: 'terminal',
+      prompt: 'hi',
+      prompt_id: 'p1',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      messages: [
+        { id: 'm-b', source_id: 'sb', phase: 'commentary', seq: 2, text: '补充说明', at: '2026-12-19T07:00:05.000Z' },
+        { id: 'm-a', source_id: 'sa', phase: 'final', seq: 1, text: '先给结论', at: '2026-12-19T07:00:05.000Z' },
+      ],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+    const tl = buildTurnTimeline(turn).filter((e) => e.kind === 'message')
+    assert.deepEqual(
+      tl.map((e) => (e.kind === 'message' ? [e.msg.phase, e.msg.text] : [])),
+      [
+        ['final', '先给结论'],
+        ['commentary', '补充说明'],
+      ],
+    )
+  })
+
+  it('#16 & #17 & #18：note 独立 entryId 解耦 note.to；复合轮次键防碰撞；note 与 Stop 去重不误吞同文短答', () => {
+    const t1a: Turn = {
+      id: 't1',
+      start: '2026-12-19T07:00:00Z',
+      end: '2026-12-19T07:01:00Z',
+      source: 'web',
+      inbox: [{ id: 'web1', kind: 'inbox', web: true, text: '请确认', at: '2026-12-19T07:00:00Z', refs: [] }],
+      items: [],
+      tools: { n: 1, sub: 0, names: [{ name: 'Read', n: 1 }], list: [{ name: 'Read', brief: 'a.ts', at: '2026-12-19T07:00:10Z' }] },
+      notes: [
+        { at: '2026-12-19T07:00:20Z', text: '收到，马上处理', to: 'web1' },
+        { at: '2026-12-19T07:00:59Z', text: '全部完成', to: 'web1' },
+      ],
+      reply: '全部完成',
+      reply_id: 'ev-stop-1',
+      reply_kind: 'full',
+      messages: [],
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+    }
+    const t1b: Turn = {
+      ...t1a,
+      start: '2026-12-19T07:10:00Z',
+      end: '2026-12-19T07:11:00Z',
+      inbox: [],
+      notes: [],
+      reply: undefined,
+      reply_id: undefined,
+      reply_kind: 'none',
+      messages: [
+        { id: 'm1', source_id: 's1', phase: 'final', seq: 1, text: '收到', at: '2026-12-19T07:10:10Z' },
+        { id: 'm2', source_id: 's2', phase: 'final', seq: 2, text: '收到', at: '2026-12-19T07:10:30Z' },
+      ],
+    }
+
+    assert.notEqual(turnCompositeKey(t1a), turnCompositeKey(t1b))
+
+    const tlA = buildTurnTimeline(t1a)
+    const noteEntry = tlA.find((e) => e.kind === 'note')
+    assert.ok(noteEntry && noteEntry.kind === 'note')
+    // #16: note entryId 不等于 web1，replyTo 单独表达关联
+    assert.notEqual(noteEntry.entryId, 'web1')
+    assert.equal(noteEntry.replyTo, 'web1')
+    // #18: 与 Stop 同文的 note「全部完成」不重复展示
+    const allTextsA = tlA
+      .filter((e) => e.kind === 'note' || e.kind === 'message')
+      .map((e) => (e.kind === 'note' ? e.note.text : e.kind === 'message' ? e.msg.text : ''))
+    assert.deepEqual(allTextsA, ['收到，马上处理', '全部完成'])
+
+    // #17: 两个同 id 不同 start 的轮次拥有独立过程 anchorKey
+    const procA = tlA.find((e) => e.kind === 'process')
+    const procB = buildTurnTimeline(t1b).find((e) => e.kind === 'process')
+    assert.ok(procA && procA.kind === 'process' && procB && procB.kind === 'process')
+    assert.notEqual(procA.anchorKey, procB.anchorKey)
+
+    // #18: 两条真实同文短答「收到」都保留
+    assert.equal(resolveTurnMessages(t1b).length, 2)
+  })
+
+  it('#19 & #28：渲染并索引 after 与 after_tools', () => {
+    const turn: Turn = {
+      id: 't-after',
+      start: '2026-12-19T07:00:00Z',
+      end: '2026-12-19T07:01:00Z',
+      source: 'terminal',
+      prompt: '启动后台检查',
+      prompt_id: 'p1',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      reply: '已派出子任务',
+      reply_id: 'r1',
+      reply_kind: 'full',
+      messages: [],
+      after: [{ id: 'af-1', kind: 'comment', at: '2026-12-19T07:02:00Z', text: '子任务留下的关键结论', refs: [] }],
+      after_tools: {
+        n: 2,
+        sub: 2,
+        names: [{ name: 'Bash', n: 2 }],
+        list: [
+          { name: 'Bash', brief: 'go test -race ./internal/daemon', at: '2026-12-19T07:02:10Z', sub: true },
+          { name: 'Bash', brief: 'pnpm run build', at: '2026-12-19T07:02:20Z', sub: true },
+        ],
+      },
+      notes: [],
+    }
+
+    assert.equal(turnMatchesSearch(turn, '关键结论').matched, true)
+    assert.equal(turnMatchesSearch(turn, '-race').matched, true)
+
+    const proj = projectConversation([turn], [], [], { isActivelyRunning: false })
+    const afterHits = searchConversationBlocks(proj.blocks, '关键结论')
+    assert.equal(afterHits.length, 1)
+    assert.equal(afterHits[0].entryId, 'af-1')
+
+    const afterToolHits = searchConversationBlocks(proj.blocks, '-race')
+    assert.equal(afterToolHits.length, 1)
+    assert.equal(afterToolHits[0].targetType, 'process_row')
+    assert.ok(afterToolHits[0].processKey?.endsWith(':after'))
+    assert.ok(afterToolHits[0].rowId)
+  })
+
+  it('#20：SSE 增量主代理提问不埋入工具计数（同时覆盖新 item 推送与旧 tool 推送兜底）', () => {
+    const base = mkBasePage([
+      {
+        id: 't1',
+        start: '2026-12-19T07:00:00Z',
+        source: 'terminal',
+        prompt: '开始',
+        prompt_id: 'p1',
+        inbox: [],
+        items: [],
+        tools: { n: 0, sub: 0, names: [], list: [] },
+        reply_kind: 'none',
+        after: [],
+        after_tools: { n: 0, sub: 0, names: [], list: [] },
+        messages: [],
+      },
+    ])
+
+    // 新协议 kind: 'item'
+    const res1 = applyLiveSessionMsg(base, {
+      rev: 1,
+      session_key: 'claude:s1',
+      kind: 'item',
+      turn_id: 't1',
+      item: { id: 'ev-ask-1', kind: 'ask', at: '2026-12-19T07:00:10Z', text: '是否继续？', via: 'AskUserQuestion', refs: [] },
+    })
+    assert.equal(res1.patched, true)
+    assert.equal(res1.needsRefetch, false)
+    assert.equal(res1.data?.pages[0].turns?.[0].tools.n, 0)
+    assert.equal(res1.data?.pages[0].turns?.[0].items?.length, 1)
+
+    // 旧协议兜底 kind: 'tool' + !sub + AskUserQuestion
+    const res2 = applyLiveSessionMsg(base, {
+      rev: 2,
+      session_key: 'claude:s1',
+      kind: 'tool',
+      turn_id: 't1',
+      tool: { name: 'AskUserQuestion', brief: '选哪个方案？', at: '2026-12-19T07:00:10Z', sub: false },
+    })
+    assert.equal(res2.needsRefetch, true)
+    assert.equal(res2.data?.pages[0].turns?.[0].tools.n, 0)
+    assert.equal(res2.data?.pages[0].turns?.[0].items?.[0]?.kind, 'ask')
+  })
+
+  it('#21：空 wake 轮不虚计 1，且可见条目 ID 增量精确区分历史前插、乐观替换与真实新增', () => {
+    const emptyWake: Turn = {
+      id: 'w1',
+      start: '2026-12-19T07:00:00Z',
+      source: 'wake',
+      wake: 'bg',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      messages: [],
+    }
+    assert.equal(countVisibleTurnEntries([emptyWake]), 0)
+    const withInput: Turn = {
+      ...emptyWake,
+      inbox: [{ id: 'web-1', kind: 'inbox', web: true, text: 'hello', at: '2026-12-19T07:00:05Z', refs: [] }],
+    }
+    assert.equal(countVisibleTurnEntries([withInput]), 1)
+
+    // 历史前插 old-1, old-2 -> 尾部新增为 0
+    assert.equal(computeAppendedNewEntries(['m:1', 'm:2'], ['old-1', 'old-2', 'm:1', 'm:2']), 0)
+    // 尾部真实新增 m:3 -> 1
+    assert.equal(computeAppendedNewEntries(['m:1', 'm:2'], ['m:1', 'm:2', 'm:3']), 1)
+    // 乐观消息替换为服务端同 ID -> 0
+    assert.equal(computeAppendedNewEntries(['m:1', 'opt:req-1'], ['m:1', 'srv-1'], new Set(['srv-1'])), 0)
+  })
+
+  it('#22：侧栏预览与最近互动时间按解析后时间戳原子更新，拒绝较旧乱序 final 覆盖', () => {
+    const cur = {
+      last_preview: '最新答复',
+      last_preview_kind: 'reply',
+      last_interaction_at: '2026-12-19T10:05:00Z',
+      last_active_at: '2026-12-19T10:05:00Z',
+    }
+    // 较旧的乱序 final 到达：预览与时间均保持不变
+    const older = applySessionPreviewUpdate(cur, '旧答复', '2026-12-19T10:02:00Z')
+    assert.equal(older, cur)
+    assert.equal(older.last_preview, '最新答复')
+    assert.equal(older.last_interaction_at, '2026-12-19T10:05:00Z')
+
+    // 更新的 final 到达（含时区格式差异）：解析后时间戳更新则原子联动
+    const newer = applySessionPreviewUpdate(cur, '更新后的答复', '2026-12-19T18:06:00+08:00')
+    assert.equal(newer.last_preview, '更新后的答复')
+    assert.equal(newer.last_interaction_at, '2026-12-19T18:06:00+08:00')
+  })
+
+  it('#23：末四位碰撞自动扩位生成唯一实例短码，且折叠历史不污染活跃会话标签', () => {
+    const s1 = mkSession({ key: 'claude:sess-12abcd', session_id: 'sess-12abcd', name: '开发一号' })
+    const s2 = mkSession({ key: 'claude:sess-13abcd', session_id: 'sess-13abcd', name: '开发一号' })
+    const tags = buildUniqueInstanceTags([s1, s2])
+    assert.equal(tags.get(s1.key), '#2abcd')
+    assert.equal(tags.get(s2.key), '#3abcd')
+
+    // 活跃会话唯一，历史中有同名已结束会话 -> 活跃会话不被污染，历史会话获得消歧
+    const live = mkSession({ key: 'claude:live-1111', session_id: 'live-1111', name: '主调度', state: 'parked' })
+    const archived = mkSession({ key: 'claude:old-2222', session_id: 'old-2222', name: '主调度', state: 'ended' })
+    const idMap = disambiguateSessionIdentities([live, archived])
+    assert.equal(idMap.get(live.key)?.label, '')
+    assert.equal(idMap.get(live.key)?.instanceTag, '')
+    assert.ok(idMap.get(archived.key)?.instanceTag)
+  })
+
+  it('#24：统一状态派生优先级——等待授权/等待回答/离线/压缩不亮旧 last_tool，列表离线高于运行', () => {
+    const base = mkSession({
+      key: 'claude:s1',
+      last_tool: 'Bash',
+      last_tool_at: '2026-12-19T10:00:00Z',
+    })
+
+    const approval = selectWorkspaceStatus({ ...base, state: 'waiting_approval', wait_kind: 'approval' }, { hasOpenTurn: true })
+    assert.equal(approval.liveActivity, null)
+    assert.equal(approval.isWaitingApproval, true)
+    assert.equal(approval.listBadge, 'waiting')
+
+    const answer = selectWorkspaceStatus({ ...base, state: 'waiting_reply', wait_kind: 'question' }, { hasOpenTurn: true })
+    assert.equal(answer.liveActivity, null)
+    assert.equal(answer.isWaitingAnswer, true)
+
+    const offline = selectWorkspaceStatus(
+      {
+        ...base,
+        state: 'running',
+        delivery_cap: { mode: 'offline_queue', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '设备离线', reason: '' },
+      },
+      { hasOpenTurn: true },
+    )
+    assert.equal(offline.liveActivity, null)
+    assert.equal(offline.listBadge, 'offline')
+
+    const compacting = selectWorkspaceStatus(
+      { ...base, state: 'running', compact: { request_id: 'c1', status: 'running' } as Session['compact'] },
+      { hasOpenTurn: true },
+    )
+    assert.equal(compacting.liveActivity, null)
+    assert.equal(compacting.listBadge, 'compacting')
+
+    const trulyRunning = selectWorkspaceStatus({ ...base, state: 'running' }, { hasOpenTurn: true })
+    assert.deepEqual(trulyRunning.liveActivity, {
+      kind: 'tool',
+      tool: 'Bash',
+      since: '2026-12-19T10:00:00Z',
+      toolAt: '2026-12-19T10:00:00Z',
+    })
+    assert.equal(trulyRunning.listBadge, 'running')
+  })
+
+  it('#04/#05/#10/#25：断网识别、原地确认去重、路径尾部优先、截断工具如实披露与带时区完整时间', () => {
+    assert.equal(isTimeoutOrNetworkError(new TypeError('Failed to fetch')), true)
+    assert.equal(isTimeoutOrNetworkError(new Error('业务校验失败')), false)
+
+    const opt: OptimisticSend = {
+      clientRequestId: 'req-1',
+      sessionKey: 's1',
+      text: '已发送',
+      files: [],
+      at: '2026-12-19T10:00:00Z',
+      state: 'confirmed',
+      serverId: 'dec-99',
+      delivery: { status: 'queued', stage: 'saved', reason: '已保存待送', version: 1, mutable: true },
+    }
+    assert.equal(resolveDeliveryVisual(opt.delivery, opt.state, true).icon, 'clock')
+    // 快照未包含时继续保留，快照包含 serverId 后自动去重
+    assert.equal(reconcileOptimisticSends([opt], [], []).length, 1)
+    assert.equal(
+      reconcileOptimisticSends([opt], [], [{ id: 'dec-99', kind: 'inbox', web: true, at: opt.at, text: opt.text, refs: [] }]).length,
+      0,
+    )
+
+    // #10 路径尾部提取与截断披露
+    assert.deepEqual(extractPathTail('web/src/app/workspace/ConversationPane.tsx'), {
+      dir: 'web/src/app/workspace/',
+      base: 'ConversationPane.tsx',
+      full: 'web/src/app/workspace/ConversationPane.tsx',
+    })
+    const presented = presentToolCall({ name: 'Read', brief: 'web/src/app/workspace/ConversationPane.tsx', at: '2026-12-19T10:00:00Z' })
+    assert.equal(presented.verb, '读取')
+    assert.equal(presented.primaryObject, 'ConversationPane.tsx')
+
+    const truncSum = formatToolCapsuleSummary({
+      tools: Array.from({ length: 200 }, (_, i) => ({ name: 'Read', brief: `f${i}.ts`, at: '2026-12-19T10:00:00Z' })),
+      toolCount: 237,
+      internalTotal: 0,
+      truncated: true,
+    })
+    assert.equal(truncSum.headline, '本轮共 237 步')
+    assert.equal(truncSum.meta, '已记录 200 条明细')
+    assert.equal(truncSum.headline.includes('f199.ts'), false)
+
+    // 语义解析：write_file / update_steps / parseLiveToolText 均输出自然中文动作与分类图标
+    const upd = presentToolCall({ name: 'update_steps', brief: '', at: '2026-12-19T10:00:00Z' })
+    assert.equal(upd.verb, '更新任务清单')
+    assert.equal(upd.category, 'plan')
+    assert.equal(upd.recognized, true)
+    const live = parseLiveToolText('write_file · CommandPaletteModal.tsx')
+    assert.equal(live?.text, '写入 CommandPaletteModal.tsx')
+    assert.equal(live?.category, 'write')
+
+    // 连续静默纯工具回合合并为单个过程胶囊（3 + 2 + 4 = 9 步），不堆叠碎块
+    const mkToolTurn = (id: string, start: string, end: string, count: number, toolName: string, brief: string): Turn => ({
+      id,
+      start,
+      end,
+      source: 'wake',
+      standalone: true,
+      inbox: [],
+      items: [],
+      tools: {
+        n: count,
+        sub: 0,
+        names: [{ name: toolName, n: count }],
+        list: Array.from({ length: count }, (_, i) => ({ name: toolName, brief: `${brief}-${i}`, at: start })),
+      },
+      messages: [],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    })
+    const mergedProj = projectConversation(
+      [
+        mkToolTurn('t-p1', '2026-12-19T10:28:00Z', '2026-12-19T10:28:50Z', 3, 'read_file', 'main_test.go'),
+        mkToolTurn('t-p2', '2026-12-19T10:29:00Z', '2026-12-19T10:29:30Z', 2, 'edit_file', 'atlas_next.go'),
+        mkToolTurn('t-p3', '2026-12-19T10:29:40Z', '', 4, 'write_file', 'CommandPaletteModal.tsx'),
+      ],
+      [],
+      [],
+      { sessionKey: 'agy:merge-tools', now: Date.parse('2026-12-19T10:31:00Z') },
+    )
+    const ags = mergedProj.blocks.filter((b) => b.kind === 'assistant_group')
+    assert.equal(ags.length, 1)
+    assert.equal(ags[0].items.length, 1)
+    assert.equal(ags[0].items[0].kind, 'process')
+    if (ags[0].items[0].kind === 'process') {
+      assert.equal(ags[0].items[0].block.toolCount, 9)
+    }
+
+    // #25 完整带时区时间与日期分隔
+    const full = formatFullTimestampWithZone('2025-11-05T06:08:09Z')
+    assert.match(full, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(GMT[+-]\d+/)
+    assert.match(localClockHM('2025-11-05T06:08:09Z'), /^\d{2}:\d{2}$/)
+    assert.equal(formatDateDividerLabel('2026-12-19T06:00:00Z', Date.parse('2026-12-19T08:00:00Z')), '今天')
+    assert.equal(formatDateDividerLabel('2026-12-18T06:00:00Z', Date.parse('2026-12-19T08:00:00Z')), '昨天')
+
+    // #29 findLocateTarget 支持跨过程定位与早期进展展开标记
+    const locProj = projectConversation(
+      [
+        {
+          id: 't-loc',
+          start: '2026-12-19T07:00:00Z',
+          end: '2026-12-19T07:05:00Z',
+          source: 'terminal',
+          prompt: 'Q',
+          prompt_id: 'p1',
+          inbox: [],
+          items: [{ id: 'act-hidden', kind: 'comment', at: '2026-12-19T07:00:10Z', text: '隐藏在过程里的留言', refs: [] }],
+          tools: { n: 0, sub: 0, names: [], list: [] },
+          messages: [
+            { id: 'c1', source_id: 'c1', phase: 'commentary', seq: 1, text: '早进展1', at: '2026-12-19T07:01:00Z' },
+            { id: 'c2', source_id: 'c2', phase: 'commentary', seq: 2, text: '早进展2', at: '2026-12-19T07:02:00Z' },
+            { id: 'c3', source_id: 'c3', phase: 'commentary', seq: 3, text: '最近进展3', at: '2026-12-19T07:03:00Z' },
+          ],
+          reply_kind: 'none',
+          after: [],
+          after_tools: { n: 0, sub: 0, names: [], list: [] },
+          notes: [],
+        },
+      ],
+      [],
+      [],
+      { isActivelyRunning: false },
+    )
+    const locProc = findLocateTarget(locProj.blocks, 'act-hidden')
+    assert.ok(locProc?.processKey)
+    const locEarly = findLocateTarget(locProj.blocks, 'm:c1')
+    assert.ok(locEarly?.earlyCommentaryGroupKey)
+  })
+
+  it('V2 A4 / A5：已接管确认消息精准回收；跨设备同名长前缀生成唯一短区分标识', () => {
+    const opt1: OptimisticSend = {
+      clientRequestId: 'creq-a4-1',
+      sessionKey: 'claude:s1',
+      text: 'v1',
+      files: [],
+      at: '2026-12-19T09:00:00Z',
+      state: 'confirmed',
+      serverId: 'srv-a4-1',
+    }
+    const opt2: OptimisticSend = {
+      clientRequestId: 'creq-a4-2',
+      sessionKey: 'claude:s1',
+      text: 'still-pending',
+      files: [],
+      at: '2026-12-19T09:01:00Z',
+      state: 'sending',
+    }
+    const matched = findMatchedOptimisticIds(
+      [opt1, opt2],
+      [],
+      [{ id: 'srv-a4-1', kind: 'inbox', web: true, at: opt1.at, text: 'v2', refs: [] }],
+    )
+    assert.deepEqual(matched, ['creq-a4-1'])
+
+    assert.deepEqual(
+      buildShortestUniqueDifferentiator(['研发机房节点-上海-01', '研发机房节点-上海-02']),
+      ['上海-01', '上海-02'],
+    )
+    const d1 = mkSession({
+      key: 'claude:sh-1',
+      session_id: 'sh-1',
+      name: '开发一号',
+      device_name: '研发机房节点-上海-01',
+      project_name: '纸鸢工作区国际化与体验优化',
+    })
+    const d2 = mkSession({
+      key: 'claude:sh-2',
+      session_id: 'sh-2',
+      name: '开发一号',
+      device_name: '研发机房节点-上海-02',
+      project_name: '纸鸢工作区国际化与体验优化',
+    })
+    const dis = disambiguateSessionIdentities([d1, d2])
+    assert.equal(dis.get(d1.key)?.uniqueBadge, '上海-01')
+    assert.equal(dis.get(d2.key)?.uniqueBadge, '上海-02')
+    assert.notEqual(dis.get(d1.key)?.uniqueBadge, dis.get(d2.key)?.uniqueBadge)
+
+    assert.equal(composerShowsCapNotice({ mode: 'next_turn_only', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '未待命', reason: '' }), false)
+    assert.equal(composerShowsCapNotice({ mode: 'busy_queue', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '本轮结束后送达', reason: '' }), false)
+    assert.equal(resolveComposerSendAction({ mode: 'busy_queue', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '', reason: '' }), 'queue')
+    assert.equal(resolveComposerSendAction({ mode: 'next_turn_only', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '', reason: '' }), 'save')
+    assert.equal(resolveComposerSendAction({ mode: 'standby_wake', can_send: true, can_wake_now: true, can_cancel_turn: false, queue_mutable: true, label: '', reason: '' }), 'send')
+  })
+
+  it('V2 B1 / B2 / B3 / B4：等待授权不折叠进展、结束后进展与工具一起折；跨轮必切组；note 禁用子串误删；after 与 after_tools 按时间归并', () => {
+    const openTurn: Turn = {
+      id: 't-open-b1',
+      start: '2026-12-19T08:00:00Z',
+      source: 'terminal',
+      prompt: '检查写入',
+      prompt_id: 'p-b1',
+      inbox: [],
+      items: [],
+      tools: {
+        n: 4,
+        sub: 0,
+        names: [{ name: 'Read', n: 4 }],
+        list: [
+          { name: 'Read', brief: 'a.ts', at: '2026-12-19T08:00:10Z' },
+          { name: 'Read', brief: 'b.ts', at: '2026-12-19T08:00:11Z' },
+          { name: 'Read', brief: 'c.ts', at: '2026-12-19T08:00:30Z' },
+          { name: 'Read', brief: 'd.ts', at: '2026-12-19T08:00:50Z' },
+        ],
+      },
+      messages: [
+        { id: 'c1', source_id: 'c1', phase: 'commentary', seq: 1, text: '第一段说明', at: '2026-12-19T08:00:05Z' },
+        { id: 'c2', source_id: 'c2', phase: 'commentary', seq: 2, text: '第二段说明', at: '2026-12-19T08:00:20Z' },
+        { id: 'c3', source_id: 'c3', phase: 'commentary', seq: 3, text: '第三段说明', at: '2026-12-19T08:00:40Z' },
+      ],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+    const waitingProj = projectConversation([openTurn], [], [], { isActivelyRunning: false, isSessionEnded: false })
+    const waitingGroup = waitingProj.blocks.find((b) => b.kind === 'assistant_group')
+    assert.ok(waitingGroup && waitingGroup.kind === 'assistant_group')
+    assert.equal(waitingGroup.isOpenTurn, true)
+    assert.equal(waitingGroup.earlyFoldKeys.length, 0)
+
+    const endedTurn: Turn = { ...openTurn, end: '2026-12-19T08:01:00Z' }
+    const endedProj = projectConversation([endedTurn], [], [], { isActivelyRunning: false, isSessionEnded: false })
+    const endedGroup = endedProj.blocks.find((b) => b.kind === 'assistant_group')
+    assert.ok(endedGroup && endedGroup.kind === 'assistant_group')
+    assert.equal(endedGroup.earlyCommentaryCount, 2)
+    assert.equal(endedGroup.earlyToolCount, 3)
+    assert.ok(endedGroup.earlyFoldKeys.length >= 4)
+
+    const tDone: Turn = {
+      id: 't-done',
+      start: '2026-12-19T08:00:00Z',
+      end: '2026-12-19T08:01:00Z',
+      source: 'terminal',
+      prompt: '任务一',
+      prompt_id: 'p1',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      messages: [{ id: 'm-1', source_id: 'm-1', phase: 'final', seq: 1, text: '任务一完成', at: '2026-12-19T08:01:00Z' }],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+    const tWake: Turn = {
+      id: 't-wake',
+      start: '2026-12-19T09:24:00Z',
+      source: 'wake',
+      wake: 'bg',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      messages: [{ id: 'm-2', source_id: 'm-2', phase: 'final', seq: 1, text: '后台唤醒结果', at: '2026-12-19T09:24:10Z' }],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+    const splitProj = projectConversation([tDone, tWake], [], [], { isActivelyRunning: true })
+    const agBlocks = splitProj.blocks.filter((b) => b.kind === 'assistant_group')
+    assert.equal(agBlocks.length, 2)
+    assert.equal(agBlocks[0].kind === 'assistant_group' && agBlocks[0].isRunning, false)
+    assert.equal(agBlocks[1].kind === 'assistant_group' && agBlocks[1].isRunning, true)
+
+    const subTurn: Turn = {
+      id: 't-sub',
+      start: '2026-12-19T08:00:00Z',
+      end: '2026-12-19T08:02:00Z',
+      source: 'web',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      reply: '目前还没准备好，稍后继续。',
+      reply_id: 'r-sub',
+      reply_kind: 'full',
+      messages: [],
+      notes: [
+        { at: '2026-12-19T08:00:10Z', text: '好', to: 'w1' },
+        { at: '2026-12-19T08:01:59Z', text: '目前还没准备好，稍后继续。', to: 'w2' },
+      ],
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+    }
+    const keptNotes = resolveTurnNotes(subTurn)
+    assert.equal(keptNotes.length, 1)
+    assert.equal(keptNotes[0].note.text, '好')
+
+    const afterTurn: Turn = {
+      id: 't-b4',
+      start: '2026-12-19T08:00:00Z',
+      end: '2026-12-19T08:01:00Z',
+      source: 'terminal',
+      prompt: '结束',
+      prompt_id: 'p-b4',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      messages: [{ id: 'm-b4', source_id: 'm-b4', phase: 'final', seq: 1, text: '答复完毕', at: '2026-12-19T08:01:00Z' }],
+      reply_kind: 'none',
+      after: [{ id: 'af-99', kind: 'comment', at: '2026-12-19T08:02:39Z', text: '99 秒处留言', refs: [] }],
+      after_tools: {
+        n: 2,
+        sub: 2,
+        names: [{ name: 'Bash', n: 2 }],
+        list: [
+          { name: 'Bash', brief: 'step1', at: '2026-12-19T08:01:11Z', sub: true },
+          { name: 'Bash', brief: 'step2', at: '2026-12-19T08:01:25Z', sub: true },
+        ],
+      },
+      notes: [],
+    }
+    const b4Proj = projectConversation([afterTurn], [], [], { isActivelyRunning: false })
+    const b4Kinds = b4Proj.blocks.filter((b) => b.kind !== 'date_divider').map((b) => b.kind)
+    assert.deepEqual(b4Kinds, ['user_msg', 'assistant_group', 'after_process', 'boundary_card'])
+    const ap = b4Proj.blocks.find((b) => b.kind === 'after_process')
+    assert.ok(ap && ap.kind === 'after_process')
+    assert.equal(ap.endAt, '2026-12-19T08:01:25Z')
+  })
+
+  it('V2 B5 / B6 / B7 / B9 / B10：队尾待送不吞新回复计数、过程内 26/27 条逐行命中、Stop 替换别名可定位、旧工具不假报、主/子同刻调用不合并', () => {
+    assert.equal(computeAppendedNewEntries(['a', 'q1'], ['a', 'm:new', 'q1']), 1)
+    assert.equal(computeAppendedNewEntries(['a', 'q1'], ['old-0', 'a', 'm:new', 'q1']), 1)
+    assert.equal(computeAppendedNewEntries(['a', 'q1'], ['old-0', 'a', 'q1']), 0)
+
+    const tools27 = Array.from({ length: 27 }, (_, i) => ({
+      name: 'Read',
+      brief: i >= 25 ? `目标-file-${i + 1}.ts` : `normal-${i + 1}.ts`,
+      at: `2026-12-19T08:00:${String(i).padStart(2, '0')}Z`,
+    }))
+    const b6Turn: Turn = {
+      id: 't-b6',
+      start: '2026-12-19T08:00:00Z',
+      end: '2026-12-19T08:01:00Z',
+      source: 'terminal',
+      prompt: '查文件',
+      prompt_id: 'p-b6',
+      inbox: [],
+      items: [],
+      tools: { n: 27, sub: 0, names: [{ name: 'Read', n: 27 }], list: tools27 },
+      messages: [{ id: 'm-b6', source_id: 'm-b6', phase: 'final', seq: 1, text: '完成', at: '2026-12-19T08:01:00Z' }],
+      reply: '完成',
+      reply_id: 'r-stop',
+      reply_kind: 'full',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+    const b6Proj = projectConversation([b6Turn], [], [], { isActivelyRunning: false })
+    const hits = searchConversationBlocks(b6Proj.blocks, '目标')
+    assert.equal(hits.length, 2)
+    assert.equal(hits[0].rowIndex, 25)
+    assert.equal(hits[1].rowIndex, 26)
+    assert.notEqual(hits[0].rowId, hits[1].rowId)
+
+    const aliasLoc = findLocateTarget(b6Proj.blocks, 'r:r-stop')
+    assert.ok(aliasLoc)
+    assert.equal(aliasLoc.entryId, 'm:m-b6')
+
+    const staleToolSess = mkSession({
+      state: 'running',
+      last_tool: '上轮旧命令',
+      last_tool_at: '2026-12-16T08:00:00Z',
+      state_since: '2026-12-19T09:00:00Z',
+    })
+    const b9St = selectWorkspaceStatus(staleToolSess, {
+      hasOpenTurn: true,
+      activeTurnStart: '2026-12-19T09:00:00Z',
+    })
+    assert.equal(b9St.liveActivity?.kind, 'turn')
+    assert.equal(b9St.liveActivity?.since, '2026-12-19T09:00:00Z')
+
+    const base = mkBasePage([
+      {
+        id: 't-b10',
+        start: '2026-12-19T08:00:00Z',
+        source: 'terminal',
+        prompt: '开始',
+        prompt_id: 'p-b10',
+        inbox: [],
+        items: [],
+        tools: { n: 0, sub: 0, names: [], list: [] },
+        reply_kind: 'none',
+        after: [],
+        after_tools: { n: 0, sub: 0, names: [], list: [] },
+        messages: [],
+      },
+    ])
+    const r1 = applyLiveSessionMsg(base, {
+      rev: 1,
+      session_key: 'claude:s1',
+      kind: 'tool',
+      turn_id: 't-b10',
+      tool: { name: 'Read', brief: 'same.ts', at: '2026-12-19T08:00:05Z', sub: false },
+    })
+    const r2 = applyLiveSessionMsg(r1.data, {
+      rev: 2,
+      session_key: 'claude:s1',
+      kind: 'tool',
+      turn_id: 't-b10',
+      tool: { name: 'Read', brief: 'same.ts', at: '2026-12-19T08:00:05Z', sub: true },
+    })
+    assert.equal(r2.data?.pages[0].turns?.[0].tools.n, 2)
+    assert.equal(r2.data?.pages[0].turns?.[0].tools.sub, 1)
+    assert.equal(r2.data?.pages[0].turns?.[0].tools.list.length, 2)
+  })
+})

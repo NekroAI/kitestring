@@ -112,6 +112,9 @@ func bindRexCodexForTest(t *testing.T, d *Daemon, f *fakeRexHost, ws, sid, inst 
 
 func TestCodexQueue_EligibleStopAllowedAndRoleNoteAndSingleInjection(t *testing.T) {
 	d, f, ws := setupRexDaemon(t)
+	d.SetClaimDecisionForTest(func(_ context.Context, dec protocol.Decision, _, _, _ string) (protocol.Decision, bool, string, error) {
+		return dec, true, "claimed", nil
+	})
 	d.procAliveFn = func(int, string) bool { return true }
 	sid := "01a28738-1636-7892-ac81-e8e40814c937"
 	key := bindRexCodexForTest(t, d, f, ws, sid, "4242@Fri Dec 18 11:00:00 2026")
@@ -231,6 +234,9 @@ func TestCodexQueue_EligibleStopAllowedAndRoleNoteAndSingleInjection(t *testing.
 
 func TestCodexQueue_UserInterjectionAndCrossSessionSpoofAndOutOfOrder(t *testing.T) {
 	d, f, ws := setupRexDaemon(t)
+	d.SetClaimDecisionForTest(func(_ context.Context, dec protocol.Decision, _, _, _ string) (protocol.Decision, bool, string, error) {
+		return dec, true, "claimed", nil
+	})
 	d.procAliveFn = func(int, string) bool { return true }
 	sidA := "11111111-1111-4111-8111-111111111111"
 	sidB := "22222222-2222-4222-8222-222222222222"
@@ -434,8 +440,14 @@ func TestCodexQueue_FailUncertainExpiryRestartAndGuards(t *testing.T) {
 		t.Fatalf("restart confirm failed: %+v", rConf)
 	}
 
-	// Ack stops replay for w-restart (while unacked earlier results remain replayable until acked).
-	d2.handleHubMsg(protocol.Envelope{Type: protocol.MsgCodexQueueAck, Ack: []string{"w-restart", "w-fail", "w-uncertain"}})
+	// Delayed legacy ACK matching the earlier queued send must NOT mark confirmed as acked (S7).
+	d2.handleHubMsg(protocol.Envelope{Type: protocol.MsgCodexQueueAck, Ack: []string{"w-restart"}})
+	if unacked := d2.q.codexQueueWakeUnacked(); len(unacked) == 0 {
+		t.Fatal("stale bare ack for queued must not suppress pending confirmed result")
+	}
+
+	// Status-qualified Ack stops replay for w-restart (while unacked earlier results remain replayable until acked).
+	d2.handleHubMsg(protocol.Envelope{Type: protocol.MsgCodexQueueAck, Ack: []string{"w-restart:confirmed", "w-fail:failed", "w-uncertain:expired"}})
 	d2.resendCodexQueueResults()
 	if extra := drainCodexQueueResults(d2, 50*time.Millisecond); len(extra) != 0 {
 		t.Fatalf("unexpected resend after ack: %+v", extra)

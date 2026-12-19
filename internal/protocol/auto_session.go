@@ -18,6 +18,8 @@ const (
 	CapRexInstall = "rex_install"
 	// CapCodexQueue 表示 daemon 支持用官方 codex queue --thread <UUID> --message 唤醒本机 Rex 启动的交互式 Codex 会话。
 	CapCodexQueue = "codex_queue"
+	// CapCodexQueueStatusAck 表示 daemon 支持按 wake_id:status 精确确认 Codex 队列唤醒状态，防止迟到的 queued 回执误确认 confirmed。
+	CapCodexQueueStatusAck = "codex_queue_ack_status"
 	// CapMessageClaim 表示 daemon 在投递网页消息前会向 Hub 原子领取，支持安全修改与撤回（R-905）。
 	CapMessageClaim = "message_claim"
 

@@ -31,7 +31,7 @@ import { SpotLinks, useSpotlight, type SpotTarget } from '../app/spotlight'
 import { useScope } from '../app/scope'
 import { useCommand } from '../app/command'
 import { useOpenSessionDetail, useOpenThread, useParamPage, useThreadHref } from '../app/nav'
-import { readWorkbenchReturnState, saveWorkbenchReturnState } from '../lib/workspace'
+import { formatSessionPreview, readWorkbenchReturnState, saveWorkbenchReturnState } from '../lib/workspace'
 import { RoleBadge } from '../ui/marks'
 import { GroupCard, GroupHead, groupDivide, SegTabs } from '../ui/group'
 import { scopeKey, scopedPath } from '../lib/scope'
@@ -47,7 +47,12 @@ import { useScrollAnchor } from '../mobile/scroll/useScrollAnchor'
 // 宽 ≥ 1180 三栏；960～1180 三栏但右栏窄；640～960 右栏收成顶部计划胶囊、需求进展接在「待处理」下面；更窄（手机）分「要你处理 / 在跑 / 风向」页签，整页纵向滚动。
 // 三栏宽度只由容器宽度决定，不随内容变（R-211）；加载时各栏按上次的样子画骨架（ui/shape.tsx），加载完不跳。
 
-const match = (s: Session | undefined, k: string) => !k || (!!s && [sessionTitle(s), s.project_name, s.branch, s.cwd, s.last_prompt, s.summary, s.device_name, s.model].some((v) => v?.toLowerCase().includes(k)))
+const match = (s: Session | undefined, k: string) =>
+  !k ||
+  (!!s &&
+    [sessionTitle(s), s.name, s.first_prompt, s.project_name, s.branch, s.cwd, s.last_prompt, s.summary, s.device_name, s.model].some((v) =>
+      v?.toLowerCase().includes(k),
+    ))
 
 // 分组键是项目 ID 时才有项目页（没有识别出项目的会话按目录分组）
 // 项目页去掉后（R-510），分组标题点进该项目的范围
@@ -238,7 +243,10 @@ function RunPreview({ rows, now, onAll }: { rows: LaneRow[]; now: number; onAll:
       <GroupCard className="mt-1.5" inset={44}>
         {list.map(({ s, tone, you }) => {
           const req = workReq(s)
-          const line = tone === 'you' ? youLine(s, you) : sessionNow(s) || req?.title || s.summary || s.last_prompt || sessionTitle(s)
+          const line =
+            tone === 'you'
+              ? youLine(s, you)
+              : sessionNow(s) || req?.title || formatSessionPreview(s.summary || s.last_prompt) || sessionTitle(s)
           const href = makeHref(s.key, { projectId: s.project_id })
           return (
             <div key={s.key} data-anchor-id={`run:${s.key}`} className="relative flex h-[60px] w-full min-w-0 items-center bg-surface">

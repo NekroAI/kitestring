@@ -33,6 +33,7 @@ import { parseCommsUrl, sessionUnreadCount, teamCommsHref } from '../lib/workspa
 import { Card, Empty } from '../ui/base'
 import { globalNav, navCount, scopedNav, ShellCtx, type Counts } from './shellNav'
 import { SideChannels } from './discuss/side'
+import { SessionRenameHost } from './SessionRenameDialog'
 
 // 重型会话与审批面板按需分包：首屏冷启动不解析这些模块；首次打开后保留挂载，桌面退出动效不受影响。
 const SessionPanel = lazyNamed(() => import('./SessionPanel'), (m) => m.SessionPanel, { fallback: null })
@@ -448,6 +449,7 @@ function ShellBody() {
   const overlays = (
     <>
       <ScopePanel byProject={byProject} total={total} />
+      <SessionRenameHost />
       <ReqPanel refId={req} onClose={close} />
       <PlanPanel code={activePlan} onClose={close} />
       <Suspense fallback={null}>

@@ -6,7 +6,7 @@ import { t } from '../i18n'
 import { ALL, scopedPath } from '../lib/scope'
 import { useDesktop } from '../lib/util'
 import {
-  disambiguateSessionNames,
+  disambiguateSessionIdentities,
   normalizeCommsSearch,
   parseCommsUrl,
   readLastThread,
@@ -14,6 +14,7 @@ import {
   splitAndSortWorkspaceSessions,
   threadHref,
   type OptimisticSend,
+  type WebDelivery,
 } from '../lib/workspace'
 import { useCommand } from '../app/command'
 import { useOpenSessionDetail } from '../app/nav'
@@ -98,7 +99,7 @@ function SessionWorkspace({
     [pendingQ.data, sc],
   )
 
-  const disambig = useMemo(() => disambiguateSessionNames(scopedSessions), [scopedSessions])
+  const disambig = useMemo(() => disambiguateSessionIdentities(scopedSessions), [scopedSessions])
   const sorted = useMemo(() => splitAndSortWorkspaceSessions(scopedSessions), [scopedSessions])
   const scopedByKey = useMemo(() => new Map(scopedSessions.map((s) => [s.key, s])), [scopedSessions])
   const allByKey = useMemo(() => new Map(allSessions.map((s) => [s.key, s])), [allSessions])
@@ -139,30 +140,61 @@ function SessionWorkspace({
     }
   }, [threadParam, scopedByKey, sc.scope])
 
-  // 桌面详情栏开关（与 URL ?detail=1 同步，移动端使用 push 以便系统返回先关详情再回列表）
+  // 桌面详情栏开关与 URL ?detail=1 双向同步；移动端内部打开时回退历史栈，深链进入关闭时 replace，杜绝回退循环（#31）
+  const openedDetailInAppRef = useRef(false)
+  const openedThreadFromListRef = useRef(false)
   const [desktopDetailOpen, setDesktopDetailOpen] = useState(detailParam)
   useEffect(() => {
-    if (detailParam) setDesktopDetailOpen(true)
+    setDesktopDetailOpen(detailParam)
   }, [detailParam])
   const detailOpen = isSingleCol ? detailParam : desktopDetailOpen
 
   const setDetailOpen = useCallback(
     (next: boolean) => {
       if (isSingleCol) {
-        setParams(
-          (p) => {
-            const n = new URLSearchParams(p)
-            if (next) n.set('detail', '1')
-            else n.delete('detail')
-            return n
-          },
-          { replace: !next && !detailParam },
-        )
+        if (next) {
+          if (!detailParam) {
+            openedDetailInAppRef.current = true
+            setParams(
+              (p) => {
+                const n = new URLSearchParams(p)
+                n.set('detail', '1')
+                return n
+              },
+              { replace: false },
+            )
+          }
+          return
+        }
+        if (detailParam) {
+          if (openedDetailInAppRef.current) {
+            openedDetailInAppRef.current = false
+            navigate(-1)
+            return
+          }
+          setParams(
+            (p) => {
+              const n = new URLSearchParams(p)
+              n.delete('detail')
+              return n
+            },
+            { replace: true },
+          )
+        }
         return
       }
       setDesktopDetailOpen(next)
+      setParams(
+        (p) => {
+          const n = new URLSearchParams(p)
+          if (next) n.set('detail', '1')
+          else n.delete('detail')
+          return n
+        },
+        { replace: true },
+      )
     },
-    [isSingleCol, setParams, detailParam],
+    [isSingleCol, setParams, detailParam, navigate],
   )
 
   // Esc 关闭浮层详情并将焦点还给详情按钮（R-905 §9.3）
@@ -184,20 +216,42 @@ function SessionWorkspace({
   const [optimisticBySession, setOptimisticBySession] = useState<Record<string, OptimisticSend[]>>({})
 
   const handleOptimisticSend = useCallback((entry: OptimisticSend) => {
-    setOptimisticBySession((prev) => ({
-      ...prev,
-      [entry.sessionKey]: [...(prev[entry.sessionKey] ?? []), entry],
-    }))
-  }, [])
-
-  const handleSendConfirmed = useCallback((sessionKey: string, clientRequestId: string) => {
     setOptimisticBySession((prev) => {
-      const list = prev[sessionKey]
-      if (!list) return prev
-      const next = list.filter((x) => x.clientRequestId !== clientRequestId)
-      return { ...prev, [sessionKey]: next }
+      const list = prev[entry.sessionKey] ?? []
+      const existIdx = list.findIndex((x) => x.clientRequestId === entry.clientRequestId)
+      if (existIdx >= 0) {
+        const next = [...list]
+        next[existIdx] = entry
+        return { ...prev, [entry.sessionKey]: next }
+      }
+      return { ...prev, [entry.sessionKey]: [...list, entry] }
     })
   }, [])
+
+  // #05：POST 成功后用服务端返回的 ID 与 delivery 原地确认，待下一次快照接管再由 reconcileOptimisticSends 去重，消除气泡闪失空档
+  const handleSendConfirmed = useCallback(
+    (sessionKey: string, clientRequestId: string, ack?: { id?: string; delivery?: WebDelivery }) => {
+      setOptimisticBySession((prev) => {
+        const list = prev[sessionKey]
+        if (!list) return prev
+        return {
+          ...prev,
+          [sessionKey]: list.map((x) =>
+            x.clientRequestId === clientRequestId
+              ? {
+                  ...x,
+                  state: 'confirmed',
+                  serverId: ack?.id ?? x.serverId,
+                  delivery: ack?.delivery ?? x.delivery,
+                  error: undefined,
+                }
+              : x,
+          ),
+        }
+      })
+    },
+    [],
+  )
 
   const handleSendUnknown = useCallback((sessionKey: string, clientRequestId: string) => {
     setOptimisticBySession((prev) => {
@@ -229,9 +283,42 @@ function SessionWorkspace({
     })
   }, [])
 
-  // 切换会话：桌面工作区内使用 replace（返回一次回到原来源页），手机从列表进会话使用 push（返回先回列表）
+  // A4：服务端权威列表（turns/pending）首次匹配到已确认记录后，立即从父级存储永久回收，绝不在换页或切回时复活旧 v1
+  const handleReclaimOptimistic = useCallback((sessionKey: string, clientRequestIds: readonly string[]) => {
+    if (!clientRequestIds.length) return
+    const drop = new Set(clientRequestIds)
+    setOptimisticBySession((prev) => {
+      const list = prev[sessionKey]
+      if (!list || !list.some((x) => drop.has(x.clientRequestId))) return prev
+      const next = list.filter((x) => !drop.has(x.clientRequestId))
+      if (next.length === 0) {
+        const copy = { ...prev }
+        delete copy[sessionKey]
+        return copy
+      }
+      return { ...prev, [sessionKey]: next }
+    })
+  }, [])
+
+  // B7：关闭未找到定位提示条时清理 URL 中的 ?locate=，避免状态复位后重复触发定位横幅
+  const handleClearLocate = useCallback(() => {
+    if (!locateParam) return
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p)
+        n.delete('locate')
+        return n
+      },
+      { replace: true },
+    )
+  }, [locateParam, setParams])
+
+  // 切换会话：桌面工作区内使用 replace（返回一次回到原来源页），手机从列表进会话使用 push 并记录来源（#31）
   const handleSelectSession = useCallback(
     (key: string) => {
+      if (isSingleCol && !threadParam) {
+        openedThreadFromListRef.current = true
+      }
       const target = scopedByKey.get(key)
       const href = threadHref(sc.scope, key, { projectId: target?.project_id, members: sc.members })
       navigate(href, { replace: !isSingleCol && !!threadParam })
@@ -244,12 +331,17 @@ function SessionWorkspace({
       setDetailOpen(false)
       return
     }
+    if (isSingleCol && openedThreadFromListRef.current) {
+      openedThreadFromListRef.current = false
+      navigate(-1)
+      return
+    }
     const n = new URLSearchParams(params)
     n.delete('thread')
     n.delete('locate')
     n.delete('detail')
-    setParams(n, { replace: false })
-  }, [detailParam, setDetailOpen, params, setParams])
+    setParams(n, { replace: true })
+  }, [detailParam, setDetailOpen, isSingleCol, navigate, params, setParams])
 
   const handleNewSession = () => {
     openNewSession(sc.projectId ? { projectId: sc.projectId } : undefined)
@@ -331,6 +423,7 @@ function SessionWorkspace({
         listSession={inScopeSession}
         disambig={disambig.get(activeKey)}
         explicitOpen={explicitOpen}
+        isObscured={isSingleCol && detailOpen}
         locateId={locateParam}
         detailOpen={detailOpen}
         onToggleDetail={() => setDetailOpen(!detailOpen)}
@@ -342,6 +435,8 @@ function SessionWorkspace({
         onSendUnknown={handleSendUnknown}
         onSendFailed={handleSendFailed}
         onDiscardOptimistic={handleDiscardOptimistic}
+        onReclaimOptimistic={handleReclaimOptimistic}
+        onClearLocate={handleClearLocate}
       />
     )
   })()

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 import { Crash, CrashClose } from './crash'
 import { Dialog as RDialog, DropdownMenu } from 'radix-ui'
 import { AnimatePresence, motion, useMotionValue, useTransform, type AnimationPlaybackControls, type MotionValue } from 'motion/react'
-import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { cx, useDesktop } from '../lib/util'
 import { asideFitsSideBySide, asideSideWidth, dragNextWidth, panelDragBounds, panelKindOf, panelWidthStorageKey, parseSavedWidth, resolvePanelWidth, type PanelKind } from '../lib/panelWidth'
 import { t } from '../i18n'
@@ -914,6 +914,151 @@ export function Menu({ trigger, items, align = 'end', width, open, onOpenChange 
           className={cx(contentCls, 'max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))]', width ?? 'min-w-[200px]')}
         >
           <MenuItems items={items} />
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
+// ---------- 统一单选下拉选择器 ----------
+// 取代浏览器原生 <select>（原生控件在各平台/暗色模式下箭头易错位、弹出菜单割裂）：
+// 复用与 Menu 一致的 Radix DropdownMenu、.menu-pop 动效、纸面/黛蓝皮肤、朱红勾选与键盘导航。
+export type SelectOption<T extends string = string> = {
+  value: T
+  label: ReactNode
+  triggerLabel?: ReactNode
+  hint?: ReactNode
+  icon?: ReactNode
+  trailing?: ReactNode
+  disabled?: boolean
+}
+
+export function SelectField<T extends string = string>({
+  value,
+  onChange,
+  options,
+  placeholder,
+  disabled,
+  size = 'md',
+  variant = 'default',
+  align = 'start',
+  menuWidth,
+  className,
+  'aria-label': ariaLabel,
+  id,
+  ...rest
+}: {
+  value: T
+  onChange: (value: T) => void
+  options: readonly SelectOption<T>[]
+  placeholder?: ReactNode
+  disabled?: boolean
+  size?: 'xs' | 'sm' | 'md'
+  variant?: 'default' | 'raised' | 'glass'
+  align?: 'start' | 'end' | 'center'
+  menuWidth?: string
+  className?: string
+  'aria-label'?: string
+  id?: string
+} & Record<`data-${string}`, string | boolean | undefined>) {
+  const current = options.find((o) => o.value === value)
+  const isGlass = variant === 'glass'
+  const sizeCls =
+    size === 'xs'
+      ? 'h-7 gap-1.5 rounded-lg px-2 text-xs'
+      : size === 'sm'
+        ? 'h-8 gap-2 rounded-lg px-2.5 text-[12.5px]'
+        : 'h-9 gap-2 rounded-lg px-2.5 text-sm'
+  const variantCls =
+    variant === 'glass'
+      ? 'border-white/15 bg-white/5 text-[#f3eee6] hover:bg-white/12 focus-visible:border-white/35 data-[state=open]:bg-white/15'
+      : variant === 'raised'
+        ? 'border-line bg-[var(--ws-raised,var(--surface))] text-fg-2 hover:border-line-strong hover:text-fg focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-[var(--ring)] data-[state=open]:border-accent'
+        : 'border-line bg-surface text-fg shadow-2xs hover:border-line-strong focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-[var(--ring)] data-[state=open]:border-accent data-[state=open]:ring-3 data-[state=open]:ring-[var(--ring)]'
+
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild disabled={disabled}>
+        <button
+          id={id}
+          type="button"
+          disabled={disabled}
+          aria-label={ariaLabel}
+          data-select-field=""
+          data-value={value}
+          data-options={options.map((o) => o.value).join(',')}
+          {...rest}
+          className={cx(
+            'group/select inline-flex min-w-0 items-center justify-between border text-left transition-colors outline-none disabled:cursor-not-allowed disabled:opacity-55',
+            sizeCls,
+            variantCls,
+            className,
+          )}
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+            {current?.icon && <span className="flex size-3.5 shrink-0 items-center justify-center text-fg-3 [&_svg]:size-3.5">{current.icon}</span>}
+            <span className={cx('min-w-0 flex-1 truncate', !current && 'text-fg-3')}>
+              {current ? (current.triggerLabel ?? current.label) : (placeholder ?? '')}
+            </span>
+          </span>
+          <ChevronDown
+            aria-hidden
+            className={cx(
+              'shrink-0 transition-transform duration-150 group-data-[state=open]/select:rotate-180',
+              size === 'xs' ? 'size-3' : 'size-3.5',
+              isGlass ? 'text-[#f3eee6]/70' : 'text-fg-3',
+            )}
+          />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align={align}
+          sideOffset={5}
+          collisionPadding={8}
+          className={cx(
+            'menu-pop overflow-y-auto rounded-xl border p-1 shadow-pop',
+            isGlass
+              ? 'z-[90] border-white/15 bg-[#26221d] text-[#f3eee6]'
+              : 'z-[85] border-line bg-surface text-fg',
+            'max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))]',
+            menuWidth ?? 'min-w-[max(150px,var(--radix-dropdown-menu-trigger-width))] max-w-[min(340px,calc(100vw-16px))]',
+          )}
+        >
+          {options.map((opt) => {
+            const selected = opt.value === value
+            return (
+              <DropdownMenu.Item
+                key={opt.value}
+                disabled={opt.disabled}
+                onSelect={() => {
+                  if (opt.value !== value) onChange(opt.value)
+                }}
+                className={cx(
+                  'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] outline-none select-none data-[disabled]:opacity-40 pointer-coarse:py-2.5',
+                  isGlass
+                    ? cx('text-[#f3eee6] data-[highlighted]:bg-white/10', selected && 'bg-white/12 font-medium')
+                    : cx('text-fg data-[highlighted]:bg-hover', selected && 'bg-accent-soft/50 font-medium'),
+                )}
+              >
+                {opt.icon && (
+                  <span className={cx('flex size-4 shrink-0 items-center justify-center [&_svg]:size-4', isGlass ? 'text-[#f3eee6]/65' : 'text-fg-3')}>
+                    {opt.icon}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{opt.label}</span>
+                  {opt.hint && (
+                    <span className={cx('block truncate text-[11.5px] font-normal', isGlass ? 'text-[#f3eee6]/60' : 'text-fg-3')}>
+                      {opt.hint}
+                    </span>
+                  )}
+                </span>
+                {opt.trailing && <span className="flex shrink-0 items-center gap-1.5">{opt.trailing}</span>}
+                {selected && <Check className={cx('size-3.5 shrink-0', isGlass ? 'text-[#efe7d8]' : 'text-accent')} />}
+              </DropdownMenu.Item>
+            )
+          })}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

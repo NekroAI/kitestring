@@ -10,7 +10,7 @@ import { copyText, cx, relTime, useNow } from '../lib/util'
 import { scopedPath } from '../lib/scope'
 import { Badge, Button, Card, CardSkeleton, Checkbox, Empty, Field, Input, Segmented, Switch, Textarea } from '../ui/base'
 import { buildIdleTogglePatch } from '../lib/projectSettings'
-import { Menu, useConfirm } from '../ui/overlay'
+import { Menu, SelectField, useConfirm } from '../ui/overlay'
 import { useActions, useBusy } from '../app/actions'
 import { useScope } from '../app/scope'
 
@@ -532,23 +532,21 @@ function ProjectPathsCard({ projectId }: { projectId: string }) {
             </Button>
           </div>
           <div className="grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]">
-            <select
+            <SelectField
               aria-label={P.device}
               value={selectedDevId}
-              onChange={(e) => {
-                setNewDev(e.target.value)
+              onChange={(v) => {
+                setNewDev(v)
                 setProbeRes(null)
               }}
-              className="h-9 rounded-lg border border-line bg-surface px-2.5 text-sm text-fg outline-none focus:border-accent"
+              options={activeDevices.map((d) => ({
+                value: d.id,
+                label: d.name,
+                hint: d.online ? undefined : t.device.offline,
+              }))}
+              className="w-full"
               data-project-path-device=""
-            >
-              {activeDevices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                  {d.online ? '' : `（${t.device.offline}）`}
-                </option>
-              ))}
-            </select>
+            />
             <Input
               value={newPath}
               onChange={(e) => setNewPath(e.target.value)}

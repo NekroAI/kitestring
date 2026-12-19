@@ -20,6 +20,7 @@ import { Link } from 'react-router'
 import { Info } from 'lucide-react'
 import { useOpenAsk, useOpenSessionDetail, useOpenThread, useThreadHref } from './nav'
 import { sessionNow, sessionTitle, splitTool } from './SessionCard'
+import { derivePromptTitle, formatSessionPreview } from '../lib/workspace'
 import { bgCount, liveTasks, taskName, type BgTask } from './tasks'
 import { CtxBadge, IdleTag, KeepOnlineTag, OfflineTag, StuckTag } from './compact'
 import { reducedMotion } from './verdict'
@@ -1076,20 +1077,25 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, p
   // 此刻在做什么（R-416）：会话有名字时，模型标题退到第二行；手上有需求、在跑时那里已有更具体的内容
   const nowLine = sessionNow(s) ? t.session.now(sessionNow(s)) : ''
 
+  const displayTitle = sessionTitle(s)
+  const noteExtra = s.note && s.note.trim() !== displayTitle ? s.note.trim() : ''
+  const showReqSub = !!req && displayTitle !== `${req.code} ${req.title.trim()}` && displayTitle !== req.title.trim()
+  const liveLine = live ? formatSessionPreview(s.summary || s.last_prompt) : nowLine
+
   // 左：标题 + 身份；状态标 + 手上的需求；窄处再加一行（当前动作 / 在问什么 / 最后一句话）
   const id = (
     <div className={cx('@container flex min-w-0 flex-col justify-center gap-1 px-3.5', quiet ? 'py-2' : 'py-2.5')}>
       <div className="flex min-w-0 items-center gap-2">
         <ToolMark tool={s.tool} size="sm" />
-        <span className={cx('max-w-[70%] shrink-0 truncate font-semibold', quiet ? 'text-[14px] text-fg-2' : 'text-[15px] text-fg')}>{sessionTitle(s)}</span>
+        <span className={cx('max-w-[70%] shrink-0 truncate font-semibold', quiet ? 'text-[14px] text-fg-2' : 'text-[15px] text-fg')}>{displayTitle}</span>
         <FailDot k={s.key} zoom={zoom} now={now} />
         <RoleBadge s={s} />
         <ProfileBadge s={s} />
         <CtxBadge s={s} />
         {/* 自报的说明（R-416）：名字、身份之后，放不下时截断 */}
-        {s.note && (
-          <Tip truncated content={s.note}>
-            <span className="min-w-0 truncate text-[12px] text-fg-3">{s.note}</span>
+        {noteExtra && (
+          <Tip truncated content={noteExtra}>
+            <span className="min-w-0 truncate text-[12px] text-fg-3">{noteExtra}</span>
           </Tip>
         )}
       </div>
@@ -1100,15 +1106,15 @@ export const Lane = memo(function Lane({ s, tone, now, mode, zoom, still, you, p
         <IdleTag s={s} />
         <OfflineTag s={s} />
         {!live && <WarmChip k={s.key} now={now} />}
-        <Tip truncated content={req ? `${req.code} ${req.title}` : live ? s.summary || s.last_prompt : nowLine}>
+        <Tip truncated content={showReqSub ? `${req.code} ${req.title}` : liveLine}>
           <span className="min-w-0 truncate text-[12px] text-fg-2">
-            {req ? (
+            {showReqSub ? (
               <>
                 <span className="mr-1 font-mono text-[11.5px] text-fg-3">{req.code}</span>
                 {req.title}
               </>
             ) : (
-              <span className="text-fg-3">{live ? s.summary || s.last_prompt : nowLine}</span>
+              <span className="text-fg-3">{liveLine}</span>
             )}
           </span>
         </Tip>
@@ -1246,7 +1252,7 @@ export const EndedLane = memo(function EndedLane({ m, now, mode, zoom }: { m: Se
     ? { id: 'shagg', kind: 'shagg', label: t.desk.tl.sh.count(shs.length, shs.filter((x) => x.status === 'failed').length), guess: false, agents: [], ended: 1, start: shs[0].start }
     : null
   const subs = [sub, shRow].filter((x): x is SubRow => !!x)
-  const title = m.title || m.project_name || pathBase(m.cwd) || t.session.noProject
+  const title = derivePromptTitle(m.title, 26) || m.project_name || pathBase(m.cwd) || t.session.noProject
   const when = m.ended_at ? t.desk.tl.endedSession(agoText(m.ended_at, now)) : t.desk.lane.quiet(duration(m.last_active_at, now))
   const phone = mode === 'phone'
   return (

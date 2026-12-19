@@ -23,6 +23,13 @@ const (
 	restartLoopMax              = 2
 )
 
+type managedInFlight struct {
+	id        uint64
+	decID     string
+	pausedSeq int64
+	accepted  bool
+}
+
 type managedProc struct {
 	mu         sync.Mutex
 	sessionKey string
@@ -42,13 +49,17 @@ type managedProc struct {
 	// 先发的那个 prompt 随即返回、会话仍在跑；最后一个返回才算这一轮结束（R-678）
 	prompts int
 	// R-904 受控按申请压缩运行态：compacting 为真时暂停普通消息并持久化排队；
-	// lastFullyIdle 记录宿主 Stop hook 最新上报的 fullyIdle；completedReplies 记录已完成模型回复轮次。
-	compacting       bool
-	compactReqID     string
-	compactCancel    context.CancelFunc
-	lastFullyIdle    *bool
-	lastFullyIdleAt  time.Time
-	completedReplies int
+	// lastFullyIdle 记录宿主 Stop hook 最新上报的 fullyIdle；completedReplies 记录已完成模型回复轮次；
+	// drainingPausedSeq / inFlight 用于保证压缩恢复后的 FIFO 严格串行释放，且仅在 ACP 实际接受后再删除队列并记送达（S6）。
+	compacting        bool
+	compactReqID      string
+	compactCancel     context.CancelFunc
+	lastFullyIdle     *bool
+	lastFullyIdleAt   time.Time
+	completedReplies  int
+	drainingPausedSeq int64
+	inFlightSeq       uint64
+	inFlight          []managedInFlight
 	// denied：只读会话本轮被拒的命令或工具（R-731）。agy 遇到拒绝会直接结束本轮，
 	// 本轮结束时有拒绝就自动续发一条提示让它改用只读方式继续；autoContinues 是连续自动续发的次数，用户或主调度再发消息时清零
 	denied        []string
@@ -270,17 +281,132 @@ func readOnlyContinuePrompt(denied []string) string {
 		"继续完成上面的任务。确实需要写文件或执行的部分，在结论里写明，不要尝试执行。"
 }
 
+func (d *Daemon) commitManagedPromptAccepted(key, decID string, pausedSeq int64) {
+	if pausedSeq > 0 && d.q != nil {
+		d.q.compactPausedDelete(pausedSeq)
+	}
+	if decID != "" {
+		d.noteRecentPromptDecID(key, decID)
+		if d.q != nil {
+			_ = d.q.pushDelivery(protocol.Delivery{
+				DecisionID: decID,
+				SessionKey: key,
+				TurnID:     "acp-prompt",
+				Time:       time.Now(),
+			})
+			d.wake()
+		}
+	}
+}
+
+// confirmOldestManagedPromptAccepted 在 agy 收到 UserPromptSubmit hook 时将最早一条未确认的 ACP prompt 标为已接受，
+// 立即删除其暂缓队列项并写入送达回执（在随后的 injectionFor 之前完成，避免重复注入或抢消费下一条）。
+func (d *Daemon) confirmOldestManagedPromptAccepted(key string) {
+	d.mu.Lock()
+	mp := d.managed[key]
+	d.mu.Unlock()
+	if mp == nil {
+		return
+	}
+	var decID string
+	var pausedSeq int64
+	var commit bool
+	mp.mu.Lock()
+	for i := range mp.inFlight {
+		if !mp.inFlight[i].accepted {
+			mp.inFlight[i].accepted = true
+			decID = mp.inFlight[i].decID
+			pausedSeq = mp.inFlight[i].pausedSeq
+			commit = true
+			break
+		}
+	}
+	mp.mu.Unlock()
+	if commit {
+		d.commitManagedPromptAccepted(key, decID, pausedSeq)
+	}
+}
+
+func (d *Daemon) confirmManagedInFlightByID(mp *managedProc, key string, flightID uint64) {
+	if flightID == 0 {
+		return
+	}
+	var decID string
+	var pausedSeq int64
+	var commit bool
+	mp.mu.Lock()
+	for i := range mp.inFlight {
+		if mp.inFlight[i].id == flightID && !mp.inFlight[i].accepted {
+			mp.inFlight[i].accepted = true
+			decID = mp.inFlight[i].decID
+			pausedSeq = mp.inFlight[i].pausedSeq
+			commit = true
+			break
+		}
+	}
+	mp.mu.Unlock()
+	if commit {
+		d.commitManagedPromptAccepted(key, decID, pausedSeq)
+	}
+}
+
+// finishManagedInFlight 在 acp.Prompt 返回后收口本次 prompt 跟踪项：
+//   - acceptIfPending=true（Prompt 成功返回）：若尚未由 hook 确认，立即补确认并记送达、删队头；
+//   - acceptIfPending=false（Prompt 报错失败且未被接受）：保留暂缓队列项且不记送达，并撤销 recentPrompt 标记以便重试。
+func (d *Daemon) finishManagedInFlight(mp *managedProc, key string, flightID uint64, acceptIfPending bool) {
+	if flightID == 0 {
+		return
+	}
+	var entry managedInFlight
+	found := false
+	mp.mu.Lock()
+	for i, it := range mp.inFlight {
+		if it.id == flightID {
+			entry = it
+			found = true
+			mp.inFlight = append(mp.inFlight[:i], mp.inFlight[i+1:]...)
+			break
+		}
+	}
+	mp.mu.Unlock()
+	if !found || entry.accepted {
+		return
+	}
+	if acceptIfPending {
+		d.commitManagedPromptAccepted(key, entry.decID, entry.pausedSeq)
+		return
+	}
+	if entry.decID != "" {
+		d.clearRecentPromptDecID(key, entry.decID)
+	}
+}
+
 // runManagedAgyTurn 在一个托管 agy acp 会话上执行一轮 session/prompt，并维护持久化状态。
 // 这是用户、主调度或接回时发起的一轮：清零只读会话的自动续发计数（R-731）。
 func (d *Daemon) runManagedAgyTurn(mp *managedProc, prompt string, images []relay.ACPImage, isInit bool) {
+	d.runManagedAgyTurnWithMeta(mp, prompt, images, isInit, "", 0)
+}
+
+func (d *Daemon) runManagedAgyTurnWithMeta(mp *managedProc, prompt string, images []relay.ACPImage, isInit bool, decID string, pausedSeq int64) {
 	mp.mu.Lock()
 	mp.autoContinues = 0
 	mp.mu.Unlock()
-	d.runManagedAgyTurnInner(mp, prompt, images, isInit)
+	d.runManagedAgyTurnInner(mp, prompt, images, isInit, decID, pausedSeq)
 }
 
-func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images []relay.ACPImage, isInit bool) {
+func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images []relay.ACPImage, isInit bool, decID string, pausedSeq int64) {
+	clearDraining := func() {
+		if pausedSeq == 0 {
+			return
+		}
+		mp.mu.Lock()
+		if mp.drainingPausedSeq == pausedSeq {
+			mp.drainingPausedSeq = 0
+		}
+		mp.mu.Unlock()
+	}
 	if d.isShuttingDown() {
+		clearDraining()
 		return
 	}
 	mp.mu.Lock()
@@ -290,6 +416,9 @@ func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images [
 	cwd := mp.cwd
 	mode := mp.mode
 	if acp == nil || !acp.Alive() {
+		if pausedSeq > 0 && mp.drainingPausedSeq == pausedSeq {
+			mp.drainingPausedSeq = 0
+		}
 		mp.mu.Unlock()
 		return
 	}
@@ -303,12 +432,39 @@ func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images [
 	mp.prompts++
 	mp.inTurn = true
 	mp.lastFullyIdle = nil
+	var flightID uint64
+	if decID != "" || pausedSeq > 0 {
+		mp.inFlightSeq++
+		flightID = mp.inFlightSeq
+		mp.inFlight = append(mp.inFlight, managedInFlight{
+			id:        flightID,
+			decID:     decID,
+			pausedSeq: pausedSeq,
+		})
+	}
 	mp.mu.Unlock()
+
+	if decID != "" {
+		// 预先登记为当前在途直发消息，防止 ACP 触发的本轮 UserPromptSubmit hook 把同一条消息再当作历史/待收消息重复注入；
+		// 若 ACP 未接受即报错，将在 finishManagedInFlight 中清除该标记并保留暂缓队列项。
+		d.noteRecentPromptDecID(key, decID)
+	}
 
 	d.q.managedUpdateState(key, "running", false, false)
 	stopBase, _ := d.agyStopState(key) // 本轮开始时已上送的 Stop 计数，返回时据此判断要不要补发（R-710）
 
-	res, err := acp.Prompt(context.Background(), prompt, images)
+	var onSent func()
+	if pausedSeq == 0 && flightID != 0 {
+		// 非压缩暂缓的直发/插话消息：写入存活 ACP 通道成功后即可记送达；若管道写入失败则绝不记送达。
+		// 压缩暂缓队列消息（pausedSeq > 0）必须等宿主 hook 或 ACP 正常返回后再删队头并记送达，避免失败丢消息（S6）。
+		onSent = func() {
+			d.confirmManagedInFlightByID(mp, key, flightID)
+		}
+	}
+	res, err := acp.PromptWithOnSent(context.Background(), prompt, images, onSent)
+
+	// 在释放 turnDone 与启动下一条 drain 前完成本次 prompt 的接受确认或失败回退。
+	d.finishManagedInFlight(mp, key, flightID, err == nil)
 
 	mp.mu.Lock()
 	mp.prompts--
@@ -320,6 +476,9 @@ func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images [
 			close(done)
 			mp.turnDone = nil
 		}
+	}
+	if pausedSeq > 0 && mp.drainingPausedSeq == pausedSeq {
+		mp.drainingPausedSeq = 0
 	}
 	mp.mu.Unlock()
 
@@ -350,7 +509,7 @@ func (d *Daemon) runManagedAgyTurnInner(mp *managedProc, prompt string, images [
 			if isInit {
 				d.q.managedUpdateState(key, "running", true, false)
 			}
-			go d.runManagedAgyTurnInner(mp, next, nil, false)
+			go d.runManagedAgyTurnInner(mp, next, nil, false, "", 0)
 			return
 		}
 	}
@@ -642,7 +801,7 @@ func (d *Daemon) onACPExit(mp *managedProc, err error) {
 }
 
 // handlePromptSession 收到网页发给纸鸢开启会话的后续消息/引导时，驱动 agy acp 下一轮或追加引导（R-639）。
-// 若会话正在执行或恢复受控压缩（R-904），则持久化暂缓，待压缩恢复后按序释放。
+// 若会话正在执行或恢复受控压缩（R-904），或暂缓队列仍有未完成消息，则按 FIFO 持久化入队，绝不插队越过更早的消息（S6）。
 func (d *Daemon) handlePromptSession(req protocol.PromptSessionReq) {
 	if d.pausePromptIfCompacting(req) {
 		return
@@ -662,24 +821,35 @@ func (d *Daemon) handlePromptSession(req protocol.PromptSessionReq) {
 	acp := mp.acp
 	tool := mp.tool
 	compacting := mp.compacting
+	draining := mp.drainingPausedSeq != 0
 	mp.mu.Unlock()
-	if compacting {
+	if compacting || draining || (d.q != nil && d.q.compactPausedCount(req.SessionKey) > 0) {
 		_ = d.q.compactPausedPush(req)
+		if !compacting && !draining {
+			d.drainCompactPausedPrompts(req.SessionKey, true)
+		}
 		return
 	}
 	if tool != protocol.ToolAgy || acp == nil || !acp.Alive() {
 		return
 	}
-	d.dispatchManagedPrompt(mp, req)
+	d.dispatchManagedPrompt(mp, req, 0)
 }
 
-func (d *Daemon) dispatchManagedPrompt(mp *managedProc, req protocol.PromptSessionReq) {
+func (d *Daemon) dispatchManagedPrompt(mp *managedProc, req protocol.PromptSessionReq, pausedSeq int64) {
 	mp.mu.Lock()
 	acp := mp.acp
 	tool := mp.tool
 	busy := mp.inTurn
 	mp.mu.Unlock()
 	if tool != protocol.ToolAgy || acp == nil || !acp.Alive() {
+		if pausedSeq > 0 {
+			mp.mu.Lock()
+			if mp.drainingPausedSeq == pausedSeq {
+				mp.drainingPausedSeq = 0
+			}
+			mp.mu.Unlock()
+		}
 		return
 	}
 	if busy {
@@ -703,20 +873,7 @@ func (d *Daemon) dispatchManagedPrompt(mp *managedProc, req protocol.PromptSessi
 		imgs = append(imgs, relay.ACPImage{Path: localPath})
 	}
 
-	if req.DecisionID != "" {
-		d.noteRecentPromptDecID(req.SessionKey, req.DecisionID)
-		_ = d.q.pushDelivery(protocol.Delivery{
-			DecisionID: req.DecisionID,
-			SessionKey: req.SessionKey,
-			TurnID:     "acp-prompt",
-			Time:       time.Now(),
-		})
-		select {
-		case d.kick <- struct{}{}:
-		default:
-		}
-	}
-	go d.runManagedAgyTurn(mp, req.Text, imgs, false)
+	go d.runManagedAgyTurnWithMeta(mp, req.Text, imgs, false, req.DecisionID, pausedSeq)
 }
 
 // handleCancelTurn 干净中止纸鸢开启会话的当前轮次并保留会话本身（R-639）。

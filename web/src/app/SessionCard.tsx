@@ -19,6 +19,7 @@ import {
 import type { Session } from '../api/client'
 import { t } from '../i18n'
 import { duration, shortClock, shortPath, useNow } from '../lib/util'
+import { baseSessionName } from '../lib/workspace'
 import { Tip } from '../ui/base'
 import { Menu } from '../ui/overlay'
 import { displayState } from '../ui/marks'
@@ -63,14 +64,15 @@ export function sessionExtras(s: Session): string {
     .join(t.common.sep)
 }
 
-// sessionTitle：称呼会话的名字（R-416）：自报 / 默认的名字优先，没有时用模型生成的标题。
+// sessionTitle：称呼会话的人类可读标题（工作台与会话工作区统一口径：显式自定义名 > 模型任务标题 > 说明 > 关联需求 > 首条真实提问 > 摘要 > 项目名）。
 export function sessionTitle(s: Session): string {
-  return s.name || s.title || s.project_name || shortPath(s.cwd, 28) || t.session.noProject
+  return baseSessionName(s) || shortPath(s.cwd, 28) || t.session.noProject
 }
 
-// sessionNow：此刻在做什么（模型生成的标题，R-416）；会话有名字时才单独显示，没有名字时标题已经作名字用。
+// sessionNow：此刻在做什么（模型生成的标题）；仅当不同于主标题时才单独副行展示，避免重复。
 export function sessionNow(s: Session): string {
-  return s.name && s.title && s.title !== s.name ? s.title : ''
+  const title = s.title?.trim() ?? ''
+  return title && title !== sessionTitle(s) ? title : ''
 }
 
 // 等你处理时的提示块：在问你 / 请你确认计划 / 请求执行 / 回复要点。

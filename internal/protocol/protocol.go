@@ -161,6 +161,9 @@ const EventTasks = "KsTasks"
 // ReplyMax 是随 Stop 上送的最后回复的字数上限（R-109）。
 const ReplyMax = 20000
 
+// PromptMax 是 UserPromptSubmit 上送的用户消息字数上限：足够容纳多段完整指令，避免对话中用户消息在 200 字处被硬截断。
+const PromptMax = 8000
+
 // ks wait 挂起等待：daemon 在等待开始 / 结束时上报的合成事件。
 const (
 	EventWait    = "KsWait"
@@ -240,8 +243,10 @@ type Decision struct {
 	ReqTitle   string    `json:"req_title,omitempty"`
 	Files      []File    `json:"files,omitempty"`     // 答复 / 意见的附件（图片、录屏或任意文件）
 	Quiet      bool      `json:"quiet,omitempty"`     // 不唤醒 ks wait（R-198）：照旧注入，下一轮开始或因别的消息唤醒时一并带上
-	Advice     string    `json:"advice,omitempty"`    // kind=feedback：退回时主助理的验收建议（一句话，已标明出处；不是用户原话，R-242）
-	Replyable  bool      `json:"replyable,omitempty"` // 会话发来的团队消息（R-191）：送达时写上怎么回复，回复自动送回发消息的一方
+	Advice        string    `json:"advice,omitempty"`         // kind=feedback：退回时主助理的验收建议（一句话，已标明出处；不是用户原话，R-242）
+	Replyable     bool      `json:"replyable,omitempty"`      // 会话发来的团队消息（R-191）：送达时写上怎么回复，回复自动送回发消息的一方
+	Version       int       `json:"version,omitempty"`        // 排队网页消息版本（R-905）
+	ClaimRequired bool      `json:"claim_required,omitempty"` // 投递前必须先向 Hub 原子领取最新正文、引用和附件（R-905）
 }
 
 // StopQuestion 是停下提醒（R-291）的标题：kind = role。会话运行中时，daemon 在它这一轮结束（Stop）时拦下结束并送达这条提醒。

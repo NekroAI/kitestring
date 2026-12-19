@@ -1,4 +1,18 @@
-import { useCallback, useEffect, useRef, useState, isValidElement, type ReactNode } from 'react'
+import {
+  createContext,
+  isValidElement,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type AnchorHTMLAttributes,
+  type ImgHTMLAttributes,
+  type ReactNode,
+  type TableHTMLAttributes,
+} from 'react'
 import { Check, ChevronRight, Copy } from 'lucide-react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -6,6 +20,10 @@ import { copyText, cx } from '../lib/util'
 import { headingSlug } from '../lib/assets'
 import { t } from '../i18n'
 import { refPattern, RefText } from './refmark'
+
+// 会话阅读区注入的锚点锁定回调（#13）：展开/收起长代码块前锁定块起点，避免 ResizeObserver 把视口强拉回底部。
+export const MdScrollAnchorContext = createContext<((el: HTMLElement | null) => void) | null>(null)
+const MdSearchHighlightContext = createContext<string>('')
 
 // rehypeRefs：把正文里的 R-/P-/D- 编号换成 <ref-chip> 节点，渲染成印记（R-96）。代码、链接里的不动。
 type HNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HNode[] }
@@ -155,36 +173,56 @@ function ScrollableTable(props: React.TableHTMLAttributes<HTMLTableElement>) {
   const hs = useHScrollState()
   const overflow = hs.left || hs.right
   return (
-    <div className="ws-hscroll-wrap relative my-3" data-hscroll-overflow={overflow ? '1' : undefined}>
-      <div
-        ref={hs.ref}
-        onScroll={hs.onScroll}
-        className="md-table !my-0"
-      >
-        <table {...props} />
-      </div>
-      {hs.left && <span aria-hidden className="ws-hscroll-fade-left pointer-events-none" />}
-      {hs.right && <span aria-hidden className="ws-hscroll-fade-right pointer-events-none" />}
+    <div className="ws-hscroll-wrap my-3" data-hscroll-overflow={overflow ? '1' : undefined}>
+      {/* 横滚提示移到表格外上方，绝不盖住单元格正文 */}
       {hs.right && (
-        <span
-          aria-hidden
-          data-hscroll-hint=""
-          className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-0.5 rounded-full border border-line bg-surface/92 px-2 py-0.5 text-[11px] font-medium text-fg-2 shadow-xs"
-        >
-          <span>{t.ws.hScrollHint}</span>
-          <ChevronRight className="size-3" />
-        </span>
+        <div className="mb-1 flex justify-end">
+          <span
+            aria-hidden
+            data-hscroll-hint=""
+            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-fg-3"
+          >
+            <span>{t.ws.hScrollHint}</span>
+            <ChevronRight className="size-3" />
+          </span>
+        </div>
       )}
+      <div className="relative">
+        <div
+          ref={hs.ref}
+          onScroll={hs.onScroll}
+          className="md-table !my-0"
+        >
+          <table {...props} />
+        </div>
+        {hs.left && <span aria-hidden className="ws-hscroll-fade-left pointer-events-none" />}
+        {hs.right && <span aria-hidden className="ws-hscroll-fade-right pointer-events-none" />}
+      </div>
     </div>
   )
 }
 
+function extractCodeLang(node: ReactNode): string {
+  if (isValidElement<{ className?: string; children?: ReactNode }>(node)) {
+    const cls = node.props.className ?? ''
+    const m = cls.match(/language-([\w#+.-]+)/)
+    if (m) return m[1]
+  }
+  return ''
+}
+
 function RichPre({ children }: { children?: ReactNode }) {
   const raw = extractCodeText(children).replace(/\n$/, '')
+  const lang = extractCodeLang(children)
   const lines = raw ? raw.split('\n').length : 0
   const isLong = lines > 26
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
+  const blockRef = useRef<HTMLDivElement>(null)
+  const onBeforeToggle = useContext(MdScrollAnchorContext)
+  const searchKw = useContext(MdSearchHighlightContext)
+  const searchReveals = isLong && !!searchKw && raw.toLowerCase().includes(searchKw.toLowerCase())
+  const effectiveExpanded = expanded || searchReveals
   const hs = useHScrollState()
   const overflow = hs.left || hs.right
   const copy = async () => {
@@ -193,16 +231,24 @@ function RichPre({ children }: { children?: ReactNode }) {
       window.setTimeout(() => setCopied(false), 1600)
     }
   }
+  const toggleExpand = () => {
+    onBeforeToggle?.(blockRef.current)
+    setExpanded((v) => !v)
+  }
   return (
     <div
-      className="ws-code-block group/code relative my-3 overflow-hidden rounded-[10px] border border-line bg-sunken/85"
+      ref={blockRef}
+      data-ws-code-block=""
+      data-expanded={effectiveExpanded ? '1' : '0'}
+      className="ws-code-block group/code relative my-3 overflow-hidden rounded-[12px] border border-line/85 bg-sunken/85 dark:border-line dark:bg-[var(--ws-code,var(--bg-sunken))]"
       data-hscroll-overflow={overflow ? '1' : undefined}
     >
       <div className="flex items-center justify-between gap-2 border-b border-line/70 px-3 py-1 text-[11.5px] text-fg-3">
-        <div className="flex items-center gap-2">
-          <span className="tabular">{lines > 0 ? `${lines} 行` : ''}</span>
+        <div className="flex min-w-0 items-center gap-2">
+          {lang && <span className="truncate font-mono text-[11px] font-medium text-fg-2">{lang}</span>}
+          {lines > 0 && <span className="shrink-0 tabular">{`${lines} 行`}</span>}
           {hs.right && (
-            <span data-hscroll-hint="" className="inline-flex items-center gap-0.5 text-[11px] text-fg-2">
+            <span data-hscroll-hint="" className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-fg-2">
               <span>{t.ws.hScrollHint}</span>
               <ChevronRight className="size-3" />
             </span>
@@ -211,14 +257,14 @@ function RichPre({ children }: { children?: ReactNode }) {
         <button
           type="button"
           onClick={() => void copy()}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-fg-2 transition hover:bg-hover hover:text-fg max-sm:min-h-[44px] max-sm:px-2.5"
+          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] text-fg-2 transition hover:bg-hover hover:text-fg max-sm:min-h-[44px] max-sm:min-w-[44px] max-sm:justify-center max-sm:px-2.5 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] pointer-coarse:justify-center"
         >
           {copied ? <Check className="size-3 text-run" /> : <Copy className="size-3" />}
           <span>{copied ? t.common.copied : t.common.copy}</span>
         </button>
       </div>
       <div className="relative">
-        <div ref={hs.ref} onScroll={hs.onScroll} className={cx('overflow-x-auto', isLong && !expanded && 'max-h-[340px] overflow-y-hidden')}>
+        <div ref={hs.ref} onScroll={hs.onScroll} className={cx('overflow-x-auto', isLong && !effectiveExpanded && 'max-h-[340px] overflow-y-hidden')}>
           <pre className="!m-0 !rounded-none !bg-transparent !px-3.5 !py-2.5 !overflow-visible">
             {children}
           </pre>
@@ -227,13 +273,15 @@ function RichPre({ children }: { children?: ReactNode }) {
         {hs.right && <span aria-hidden className="ws-hscroll-fade-right ws-hscroll-fade-sunken pointer-events-none" />}
       </div>
       {isLong && (
-        <div className="border-t border-line/70 bg-sunken/90 px-3 py-1.5 text-center">
+        <div className="border-t border-line/70 bg-sunken/90 px-3 py-1 text-center dark:bg-[var(--ws-code,var(--bg-sunken))]">
           <button
             type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="text-[12px] font-medium text-accent hover:underline max-sm:min-h-[44px]"
+            data-ws-code-toggle=""
+            aria-expanded={effectiveExpanded}
+            onClick={toggleExpand}
+            className="inline-flex min-h-[28px] items-center justify-center rounded-[6px] px-3 text-[12px] font-medium text-accent transition hover:bg-hover/60 hover:underline max-sm:min-h-[44px] max-sm:min-w-[44px] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
           >
-            {expanded ? t.turns.fold : t.turns.expand}
+            {effectiveExpanded ? t.turns.fold : t.turns.expand}
           </button>
         </div>
       )}
@@ -241,37 +289,108 @@ function RichPre({ children }: { children?: ReactNode }) {
   )
 }
 
+// 模块级稳定的自定义渲染组件，避免父级刷新或时钟跳动重建函数导致代码块折叠态 / 表格横滚位置丢失（#07）。
+const REMARK_PLUGINS = [remarkGfm, remarkBreaks]
+const REHYPE_PLUGINS = [rehypeRefs]
+
+function MdAnchor({ node: _n, ...p }: AnchorHTMLAttributes<HTMLAnchorElement> & { node?: unknown }) {
+  return <a {...p} target="_blank" rel="noopener noreferrer" />
+}
+
+function MdImg({ src, alt }: ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }) {
+  return typeof src === 'string' && src ? (
+    <a href={src} target="_blank" rel="noopener noreferrer">
+      {alt || src}
+    </a>
+  ) : (
+    <span>{alt}</span>
+  )
+}
+
+function MdTable({ node: _n, ...p }: TableHTMLAttributes<HTMLTableElement> & { node?: unknown }) {
+  return <ScrollableTable {...p} />
+}
+
+function MdPre({ children }: { children?: ReactNode }) {
+  return <RichPre>{children}</RichPre>
+}
+
+function MdRefChip({ code }: { code: string }) {
+  return <RefText code={code} variant="chip" />
+}
+
+function MdRefPlain({ code }: { code: string }) {
+  return <RefText code={code} variant="plain" />
+}
+
+const STATIC_COMPONENTS_CHIP: Components = {
+  ...({ 'ref-chip': MdRefChip } as Components),
+  a: MdAnchor,
+  img: MdImg,
+  table: MdTable,
+}
+const STATIC_COMPONENTS_PLAIN: Components = {
+  ...({ 'ref-chip': MdRefPlain } as Components),
+  a: MdAnchor,
+  img: MdImg,
+  table: MdTable,
+}
+const STATIC_COMPONENTS_CHIP_RICH: Components = {
+  ...STATIC_COMPONENTS_CHIP,
+  pre: MdPre,
+}
+const STATIC_COMPONENTS_PLAIN_RICH: Components = {
+  ...STATIC_COMPONENTS_PLAIN,
+  pre: MdPre,
+}
+
 // Md：显示 Agent 写的 Markdown（R-109）。用 react-markdown 渲染成 React 元素，不用 innerHTML；
 // 原始 HTML 一律丢弃（skipHtml），链接走默认的安全地址过滤，图片不加载外链、只显示成链接。
 // doc：资源库文档的正文（R-586），见 MdDoc。richCode：会话阅读区启用代码复制与长代码独立折叠（R-905 §4）。
 // refVariant：plain 时仅把原始编号变为轻量链接，不扩写标题与胶囊（R-905 §11.2）。
-export function Md({ text, className, doc, richCode, refVariant = 'chip' }: { text: string; className?: string; doc?: MdDoc; richCode?: boolean; refVariant?: 'chip' | 'plain' }) {
+export const Md = memo(function Md({
+  text,
+  className,
+  doc,
+  richCode,
+  refVariant = 'chip',
+  searchHighlight,
+}: {
+  text: string
+  className?: string
+  doc?: MdDoc
+  richCode?: boolean
+  refVariant?: 'chip' | 'plain'
+  searchHighlight?: string
+}) {
+  const components = useMemo<Components>(() => {
+    const base =
+      refVariant === 'plain'
+        ? richCode
+          ? STATIC_COMPONENTS_PLAIN_RICH
+          : STATIC_COMPONENTS_PLAIN
+        : richCode
+          ? STATIC_COMPONENTS_CHIP_RICH
+          : STATIC_COMPONENTS_CHIP
+    return doc ? { ...base, ...docComponents(doc) } : base
+  }, [doc, richCode, refVariant])
+
+  const kw = searchHighlight?.trim() || ''
+
   return (
-    <div className={cx('md', className)}>
-      <Markdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
-        rehypePlugins={[rehypeRefs]}
-        skipHtml
-        components={{
-          ...({ 'ref-chip': ({ code }: { code: string }) => <RefText code={code} variant={refVariant} /> } as Components),
-          a: ({ node: _n, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" />,
-          img: ({ src, alt }) =>
-            typeof src === 'string' && src ? (
-              <a href={src} target="_blank" rel="noopener noreferrer">
-                {alt || src}
-              </a>
-            ) : (
-              <span>{alt}</span>
-            ),
-          table: ({ node: _n, ...p }) => <ScrollableTable {...p} />,
-          ...(richCode ? { pre: ({ children }) => <RichPre>{children}</RichPre> } : {}),
-          ...(doc ? docComponents(doc) : {}),
-        }}
-      >
-        {text}
-      </Markdown>
-    </div>
+    <MdSearchHighlightContext.Provider value={kw}>
+      <div className={cx('md', className)}>
+        <Markdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS}
+          skipHtml
+          components={components}
+        >
+          {text}
+        </Markdown>
+      </div>
+    </MdSearchHighlightContext.Provider>
   )
-}
+})
 
 export { plainText } from '../lib/fold'

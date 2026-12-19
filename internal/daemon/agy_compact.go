@@ -207,7 +207,7 @@ func (d *Daemon) noteAgyFullyIdle(key, instance string, fullyIdle bool) {
 	}
 }
 
-// noteAgyTurnStarted 清除上一轮的 fullyIdle 快照，避免新一轮进行中误沿用旧的空闲标记。
+// noteAgyTurnStarted 清除上一轮的 fullyIdle 快照，并确认最早一条在途 ACP prompt 已获宿主接受。
 func (d *Daemon) noteAgyTurnStarted(key string) {
 	d.mu.Lock()
 	mp := d.managed[key]
@@ -217,6 +217,7 @@ func (d *Daemon) noteAgyTurnStarted(key string) {
 		mp.mu.Unlock()
 	}
 	d.mu.Unlock()
+	d.confirmOldestManagedPromptAccepted(key)
 }
 
 // noteCompactStopHookLocked 记录受控裸 /compact 执行期间到达的 Stop hook 辅助信号。
@@ -1180,6 +1181,17 @@ func (d *Daemon) noteRecentPromptDecID(key, decID string) {
 	d.compactRecentPromptDec[key][decID] = now
 }
 
+func (d *Daemon) clearRecentPromptDecID(key, decID string) {
+	if key == "" || decID == "" {
+		return
+	}
+	d.mu.Lock()
+	if m := d.compactRecentPromptDec[key]; m != nil {
+		delete(m, decID)
+	}
+	d.mu.Unlock()
+}
+
 func (d *Daemon) isRecentPromptDecID(key, decID string) bool {
 	if key == "" || decID == "" {
 		return false
@@ -1203,7 +1215,8 @@ func (d *Daemon) isRecentPromptDecID(key, decID string) bool {
 
 // drainCompactPausedPrompts 按持久化 FIFO 顺序释放暂停期间积压的普通网页消息，并按 decision_id 去重。
 // requireIdle=true 时（例如压缩超时进入 unknown）只有在确认宿主非忙碌时才放行，绝不强行并入未知轮次。
-// 返回是否至少投递了一条消息。
+// 严格串行：通过 mp.drainingPausedSeq 锁定队头，仅在 ACP/hook 实际接受后再删队头并记送达（失败时队头保留可重试，S6）。
+// 返回是否已派发或正在派发队头消息。
 func (d *Daemon) drainCompactPausedPrompts(key string, requireIdle bool) bool {
 	if d.q == nil || d.isShuttingDown() {
 		return false
@@ -1219,29 +1232,36 @@ func (d *Daemon) drainCompactPausedPrompts(key string, requireIdle bool) bool {
 	if mp == nil || parked {
 		return false
 	}
-	mp.mu.Lock()
-	acp := mp.acp
-	compacting := mp.compacting
-	busy := mp.inTurn || mp.prompts > 0
-	mp.mu.Unlock()
-	if compacting || acp == nil || !acp.Alive() {
-		return false
-	}
-	if requireIdle && busy {
-		return false
-	}
 
-	// 串行顺序释放：先释放队头第一条，其余留在队列里等本轮结束后继续按 FIFO 顺序释放，保证消息严格有序不互踩。
-	for _, row := range rows {
+	// 先过滤掉明确已送达的冗余项，定位真正的队头
+	var head *compactPausedPromptRow
+	for i := range rows {
+		row := rows[i]
 		if row.Req.DecisionID != "" && d.q.wasDelivered(row.Req.DecisionID, key) {
 			d.q.compactPausedDelete(row.Seq)
 			continue
 		}
-		d.q.compactPausedDelete(row.Seq)
-		d.dispatchManagedPrompt(mp, row.Req)
-		return true
+		head = &row
+		break
 	}
-	return false
+	if head == nil {
+		return false
+	}
+
+	mp.mu.Lock()
+	acp := mp.acp
+	compacting := mp.compacting
+	busy := mp.inTurn || mp.prompts > 0
+	alreadyDraining := mp.drainingPausedSeq != 0
+	if compacting || alreadyDraining || acp == nil || !acp.Alive() || (requireIdle && busy) {
+		mp.mu.Unlock()
+		return alreadyDraining
+	}
+	mp.drainingPausedSeq = head.Seq
+	mp.mu.Unlock()
+
+	d.dispatchManagedPrompt(mp, head.Req, head.Seq)
+	return true
 }
 
 // maybeWakeManagedAgyForDecisions 当托管 agy ACP 会话空闲、未挂 ks wait、未压缩且有未送达的非静默非网页消息时，
@@ -1361,6 +1381,20 @@ func (d *Daemon) reconcileCompactOnStartup() {
 			d.goWatch(func() { d.runCompactRecovery(nil, rec) })
 		case protocol.CompactConfirmed:
 			d.goWatch(func() { d.runCompactRecovery(nil, rec) })
+		}
+	}
+	// 重启前压缩已恢复完毕但暂缓队列中仍有未释放消息的托管会话，启动后立即按 FIFO 续排。
+	d.mu.Lock()
+	managedKeys := make([]string, 0, len(d.managed))
+	for k, mp := range d.managed {
+		if mp != nil && mp.tool == protocol.ToolAgy {
+			managedKeys = append(managedKeys, k)
+		}
+	}
+	d.mu.Unlock()
+	for _, k := range managedKeys {
+		if !d.isCompactRunning(k) && d.q.compactPausedCount(k) > 0 {
+			d.drainCompactPausedPrompts(k, true)
 		}
 	}
 }

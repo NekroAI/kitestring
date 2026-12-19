@@ -8,7 +8,7 @@ import { blockText } from './deviceHarness'
 import { t } from '../i18n'
 import { absTime, cx, relTime, useNow } from '../lib/util'
 import { Badge, Button, Card, Input, Tip } from '../ui/base'
-import { Menu, useConfirm } from '../ui/overlay'
+import { Menu, SelectField, useConfirm } from '../ui/overlay'
 import { RoleTag, StatusDot, ToolMark } from '../ui/marks'
 import { ProxyNote } from './grant'
 import { HoldNote } from './morning'
@@ -192,45 +192,42 @@ function RequestNote({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {editable ? (
               <>
-                <label className="flex items-center gap-1.5 text-fg-2">
+                <div className="flex items-center gap-1.5 text-fg-2">
                   <span>{R.toolLabel}</span>
-                  <select
+                  <SelectField
+                    size="xs"
                     aria-label={R.toolLabel}
                     value={curTool}
-                    onChange={(e) => onStartTool(e.target.value)}
-                    className="h-7 rounded-md border border-line bg-surface px-2 text-xs text-fg outline-none focus:border-accent"
+                    onChange={onStartTool}
+                    options={AUTO_TOOLS.map((k) => ({ value: k, label: toolLabel(k) }))}
                     data-request-tool-select=""
-                  >
-                    {AUTO_TOOLS.map((k) => (
-                      <option key={k} value={k}>
-                        {toolLabel(k)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex items-center gap-1.5 text-fg-2">
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 text-fg-2">
                   <span>{R.deviceLabel}</span>
-                  <select
+                  <SelectField
+                    size="xs"
                     aria-label={R.deviceLabel}
                     value={curDevRef}
-                    onChange={(e) => onStartDevice(e.target.value)}
-                    className="h-7 max-w-[14rem] rounded-md border border-line bg-surface px-2 text-xs text-fg outline-none focus:border-accent"
+                    onChange={onStartDevice}
+                    className="max-w-[14rem]"
+                    options={[
+                      {
+                        value: '',
+                        label: pmResolved.device ? `${R.followPm}（${pmResolved.device.name}）` : R.followPm,
+                      },
+                      ...devices.map((dev) => {
+                        const st = checkDeviceToolReady(dev, curTool)
+                        return {
+                          value: dev.id,
+                          label: dev.name,
+                          hint: st.ready ? undefined : blockText(dev, st.harness),
+                        }
+                      }),
+                    ]}
                     data-request-device-select=""
-                  >
-                    <option value="">
-                      {pmResolved.device ? `${R.followPm}（${pmResolved.device.name}）` : R.followPm}
-                    </option>
-                    {devices.map((dev) => {
-                      const st = checkDeviceToolReady(dev, curTool)
-                      return (
-                        <option key={dev.id} value={dev.id}>
-                          {dev.name}
-                          {st.ready ? '' : `（${blockText(dev, st.harness)}）`}
-                        </option>
-                      )
-                    })}
-                  </select>
-                </label>
+                  />
+                </div>
               </>
             ) : (
               <>

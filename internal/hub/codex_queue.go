@@ -50,6 +50,12 @@ func (c *deviceConn) supportsMessageClaim() bool {
 	return c.helloSeen && c.caps[protocol.CapMessageClaim]
 }
 
+func (c *deviceConn) supportsCodexQueueStatusAck() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	return c.helloSeen && c.caps[protocol.CapCodexQueueStatusAck]
+}
+
 func (h *Hub) restoreCodexWakes() {
 	raw, err := h.store.GetSetting(context.Background(), codexWakesKey)
 	if err != nil || raw == "" {
@@ -104,6 +110,10 @@ func isRexCodexSession(x store.Session) bool {
 // codexQueueStaticCheck 检查会话在配置、能力与生命周期层面是否合格走原生队列唤醒（不看本轮是否忙碌）。
 // 返回 ok、原因代码与给界面看的中文说明。
 func (h *Hub) codexQueueStaticCheck(ctx context.Context, x store.Session) (ok bool, code, reason string) {
+	return h.codexQueueStaticCheckWithBatch(ctx, x, nil)
+}
+
+func (h *Hub) codexQueueStaticCheckWithBatch(ctx context.Context, x store.Session, batch *deliveryCapBatch) (ok bool, code, reason string) {
 	if !isRexCodexSession(x) {
 		return false, "not_rex", ""
 	}
@@ -125,7 +135,17 @@ func (h *Hub) codexQueueStaticCheck(ctx context.Context, x store.Session) (ok bo
 	if h == nil || h.store == nil || x.DeviceID == "" {
 		return false, "offline", codexWakeOfflineDeviceReason
 	}
-	dev, err := h.store.GetDevice(ctx, x.DeviceID)
+	var dev store.Device
+	var err error
+	if batch != nil && batch.devicesLoaded {
+		var okDev bool
+		dev, okDev = batch.devices[x.DeviceID]
+		if !okDev {
+			err = store.ErrNotFound
+		}
+	} else {
+		dev, err = h.store.GetDevice(ctx, x.DeviceID)
+	}
 	if err != nil || dev.Revoked {
 		return false, "revoked", codexWakeUnauthorizedReason
 	}
@@ -146,7 +166,11 @@ func (h *Hub) codexQueueStaticCheck(ctx context.Context, x store.Session) (ok bo
 		return false, "unauthorized", codexWakeUnauthorizedReason
 	}
 	if x.ProjectID != "" {
-		if proj, err := h.store.GetProject(ctx, x.ProjectID); err == nil && proj.DisableAutoStart {
+		if batch != nil && batch.projectsLoaded {
+			if proj, okProj := batch.projects[x.ProjectID]; okProj && proj.DisableAutoStart {
+				return false, "project_disabled", codexWakeProjectBlockedReason
+			}
+		} else if proj, err := h.store.GetProject(ctx, x.ProjectID); err == nil && proj.DisableAutoStart {
 			return false, "project_disabled", codexWakeProjectBlockedReason
 		}
 	}
@@ -482,7 +506,11 @@ func (h *Hub) latestCodexWake(sessionKey, decisionID string) *codexWakeRec {
 
 // wakeAbilityFor 在纯记录判断 wakeAbilityAt 基础上补齐合格 Rex Codex 的原生队列唤醒能力与明确退路说明（R-902）。
 func (h *Hub) wakeAbilityFor(ctx context.Context, x store.Session, at time.Time) (now bool, why string) {
-	if h.isSessionCompacting(ctx, x.Key) {
+	return h.wakeAbilityForWithBatch(ctx, x, at, nil)
+}
+
+func (h *Hub) wakeAbilityForWithBatch(ctx context.Context, x store.Session, at time.Time, batch *deliveryCapBatch) (now bool, why string) {
+	if h.isSessionCompactingWithBatch(ctx, x.Key, batch) {
 		return false, compactPausedDeliveryReason
 	}
 	now, why = wakeAbilityAt(x, at)
@@ -505,14 +533,14 @@ func (h *Hub) wakeAbilityFor(ctx context.Context, x store.Session, at time.Time)
 		if x.State == store.StateWaitReply && x.WaitKind == store.WaitQuestion {
 			return false, "等待回答，本轮结束后送达"
 		}
-		if h.codexQueueSessionEligible(ctx, x) {
+		if ok, _, _ := h.codexQueueStaticCheckWithBatch(ctx, x, batch); ok {
 			return false, "运行中，本轮结束后送达"
 		}
 		return false, why
 	case store.AvailStandby:
 		return now, why
 	}
-	ok, _, reason := h.codexQueueStaticCheck(ctx, x)
+	ok, _, reason := h.codexQueueStaticCheckWithBatch(ctx, x, batch)
 	if ok {
 		return true, codexWakeReadyReason
 	}

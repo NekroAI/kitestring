@@ -570,7 +570,15 @@ func (s *Store) Lanes(ctx context.Context, from, to time.Time, hourly bool) (Lan
 	if err := arows.Err(); err != nil {
 		return out, err
 	}
-	qrows, err := s.db.QueryContext(ctx, `SELECT s.key, s.title, s.role, s.tool, COALESCE(s.project_id, ''), COALESCE(p.name, ''), s.cwd, s.background, s.last_active_at, s.ended_at
+	qrows, err := s.db.QueryContext(ctx, `SELECT s.key,
+		CASE
+			WHEN s.name_custom = 1 AND s.name <> '' THEN s.name
+			WHEN s.title <> '' THEN s.title
+			WHEN s.note <> '' THEN s.note
+			WHEN s.first_prompt <> '' THEN substr(s.first_prompt, 1, 200)
+			ELSE substr(s.last_prompt, 1, 200)
+		END,
+		s.role, s.tool, COALESCE(s.project_id, ''), COALESCE(p.name, ''), s.cwd, s.background, s.last_active_at, s.ended_at
 		FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
 		WHERE s.key IN (SELECT session_key FROM lane_hours WHERE minute >= ? AND minute < ? UNION SELECT session_key FROM lane_token_hours WHERE minute >= ? AND minute < ?
 			UNION SELECT session_key FROM lane_shells WHERE start_ms < ? AND (end_ms >= ? OR (end_ms IS NULL AND status = 'running')))`,

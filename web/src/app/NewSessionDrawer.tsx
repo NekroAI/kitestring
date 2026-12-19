@@ -14,7 +14,6 @@ import {
   manualStartCommand,
   onDeviceSwitch,
   resolvePmDevice,
-  sortDevicesForTool,
   startFeedback,
   toolLabel,
   type AutoTool,
@@ -23,7 +22,7 @@ import type { Device } from '../api/client'
 import { blockText, deviceSettingsHref, launchText } from './deviceHarness'
 import { copyText, cx } from '../lib/util'
 import { Badge, Button, Checkbox, Field, Input, Segmented, Textarea } from '../ui/base'
-import { Panel } from '../ui/overlay'
+import { Panel, SelectField } from '../ui/overlay'
 import { useActions, useBusy } from './actions'
 import { useOpenSession } from './nav'
 import { useScope } from './scope'
@@ -78,13 +77,13 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
   // 你明确选过工具（explicit）后，切换设备时保留（不可用时写明原因）；否则按设备重新挑
   const [pick, setPick] = useState<{ tool: AutoTool | ''; explicit: boolean }>({ tool: '', explicit: false })
   const tool = pick.tool
-  const [order, setOrder] = useState<'device' | 'tool'>('device')
   // '' 表示自动选择（严格按 D-11072 #2 只选主调度所在设备）
   const [deviceId, setDeviceId] = useState('')
   const [cwd, setCwd] = useState('')
   const [editingCwd, setEditingCwd] = useState(false)
   const [task, setTask] = useState('')
   const [moreOpen, setMoreOpen] = useState(false)
+  const [targetExpanded, setTargetExpanded] = useState(false)
   const [model, setModel] = useState('')
   const [mode, setMode] = useState<SessionMode>('auto')
   const modeOptions = availableModes(tool, role)
@@ -105,7 +104,6 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
     setProjectId(initProj)
     setRole(initRole)
     setPick({ tool: preset?.tool ?? '', explicit: !!preset?.tool })
-    setOrder(preset?.tool && !preset?.device ? 'tool' : 'device')
     setDeviceId(preset?.device ?? '')
     setCwd('')
     setEditingCwd(false)
@@ -116,6 +114,7 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
     setHandoffCode(preset?.handoffCode ?? '')
     setProbeState(null)
     setMoreOpen(!!preset?.handoffCode || !!preset?.mode)
+    setTargetExpanded(false)
   }, [open, preset, sc.projectId, projects])
 
   const onRoleChange = (next: string) => {
@@ -335,18 +334,13 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
     </Field>
   )
 
-  // 设备行的第二行：先选设备时列这台能自动开启的工具；先选工具时写这个工具能否开启
+  // 设备行的第二行：列这台设备能自动开启的工具或不可用原因
   const deviceSub = (d: Device) => {
-    if (order === 'device' || !tool) {
-      const ready = AUTO_TOOLS.filter((k) => deviceHarness(d, k).ready).map(toolLabel)
-      if (ready.length) return { ok: true, text: S.deviceTools(ready.join('、')) }
-      if (!d.online) return { ok: false, text: t.device.offline }
-      return { ok: false, text: S.deviceNoTools }
-    }
-    const h = deviceHarness(d, tool)
-    return h.ready ? { ok: true, text: [d.platform, d.hostname].filter(Boolean).join(t.common.sep) } : { ok: false, text: blockText(d, h) }
+    const ready = AUTO_TOOLS.filter((k) => deviceHarness(d, k).ready).map(toolLabel)
+    if (ready.length) return { ok: true, text: S.deviceTools(ready.join('、')) }
+    if (!d.online) return { ok: false, text: t.device.offline }
+    return { ok: false, text: S.deviceNoTools }
   }
-  const listDevices = order === 'tool' ? sortDevicesForTool(devices, tool) : devices
 
   const deviceField = (
     <Field
@@ -391,7 +385,7 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
         })()}
 
         {/* 具体设备：都能选，不能自动开启的灰显并写明原因 */}
-        {listDevices.map((d) => {
+        {devices.map((d) => {
           const sub = deviceSub(d)
           const selected = deviceId === d.id
           const limit = effectiveMaxConcurrent(d.tool_config)
@@ -426,6 +420,11 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
     </Field>
   )
 
+  const singleDevice = devices.length <= 1
+  const singleDevInfo = targetDevice ? deviceSub(targetDevice) : null
+  const singleNeedsExplicit = singleDevice && devices.length === 1 && !targetDevice
+  const showSingleDevicePicker = targetExpanded || singleNeedsExplicit
+
   return (
     <Panel open={open} onClose={onClose} title={S.title} wide>
       <div className="flex min-h-0 flex-1 flex-col" data-new-session-drawer="">
@@ -433,55 +432,44 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
           {/* 项目与身份 */}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={S.project}>
-              <select
+              <SelectField
+                aria-label={S.project}
                 value={projectId}
-                onChange={(e) => {
-                  setProjectId(e.target.value)
+                onChange={(v) => {
+                  setProjectId(v)
                   setCwd('')
                   setProbeState(null)
                 }}
-                className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-sm text-fg outline-none focus:border-accent"
+                options={[
+                  { value: '', label: S.noProject },
+                  ...projects.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+                className="w-full"
                 data-new-session-project=""
-              >
-                <option value="">{S.noProject}</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
             <Field label={S.role}>
-              <select
+              <SelectField
+                aria-label={S.role}
                 value={role}
-                onChange={(e) => onRoleChange(e.target.value)}
-                className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-sm text-fg outline-none focus:border-accent"
+                onChange={onRoleChange}
+                options={ROLE_OPTIONS.map((r) => ({ value: r.value, label: r.label() }))}
+                className="w-full"
                 data-new-session-role=""
-              >
-                {ROLE_OPTIONS.map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {r.label()}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
           </div>
 
-          {/* 选择顺序：先选设备再选工具，或先选工具再看设备 */}
-          {!isManualOnly && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3" data-new-session-order={order}>
-              <span>{S.order}</span>
-              <Segmented<'device' | 'tool'>
-                size="sm"
-                value={order}
-                onChange={setOrder}
-                options={[
-                  { value: 'device', label: S.orderDevice },
-                  { value: 'tool', label: S.orderTool },
-                ]}
-              />
-            </div>
-          )}
+          {/* 任务说明置前：让用户尽早填写要做的事（U7） */}
+          <Field label={S.task}>
+            <Textarea
+              value={task}
+              onChange={(e) => setTask(e.target.value)}
+              placeholder={S.taskPlaceholder}
+              minRows={2}
+              data-new-session-task=""
+            />
+          </Field>
 
           {project?.disable_auto_start && (
             <div className="flex items-start gap-2 rounded-xl border border-wait/30 bg-wait-soft/60 px-3 py-2.5 text-xs leading-relaxed text-fg-2" data-new-session-proj-disabled="">
@@ -490,11 +478,64 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
             </div>
           )}
 
-          {order === 'tool' || isManualOnly ? (
-            <>
+          {/* 单设备精简路径：合并重复的「自动选择」与唯一设备卡片，隐藏无意义的选择顺序，仍可一键展开修改（U7） */}
+          {isManualOnly ? (
+            toolField
+          ) : singleDevice ? (
+            <div className="space-y-3" data-new-session-single-device="">
+              <div className="rounded-xl border border-line bg-surface-2/50 px-3 py-2.5">
+                <div className="flex items-center gap-2.5 text-sm">
+                  {targetDevice ? (
+                    <span className={cx('size-2 shrink-0 rounded-full', targetDevice.online ? 'bg-run' : 'bg-fg-3/50')} />
+                  ) : (
+                    <Monitor className="size-4 shrink-0 text-fg-3" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-fg">
+                      {targetDevice
+                        ? deviceId === ''
+                          ? S.singleDeviceAuto(targetDevice.name)
+                          : targetDevice.name
+                        : S.autoDevice}
+                    </div>
+                    <div className={cx('truncate text-xs', singleDevInfo?.ok ? 'text-fg-3' : 'text-wait')}>
+                      {singleDevInfo ? singleDevInfo.text : pmResolved.reason}
+                    </div>
+                  </div>
+                  {targetDevice && singleDevInfo?.ok && (
+                    <Badge tone={overLimit ? 'wait' : 'neutral'}>
+                      {targetDevice.active_auto_sessions} / {targetLimit}
+                    </Badge>
+                  )}
+                  {devices.length > 0 ? (
+                    singleNeedsExplicit ? (
+                      <span
+                        data-new-session-pick-device-hint=""
+                        className="inline-flex shrink-0 items-center rounded-md bg-wait-soft px-2 py-0.5 text-xs font-medium text-wait"
+                      >
+                        请选择设备
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-new-session-toggle-device=""
+                        aria-expanded={showSingleDevicePicker}
+                        onClick={() => setTargetExpanded((v) => !v)}
+                        className="inline-flex shrink-0 items-center text-xs font-medium text-accent hover:underline max-sm:min-h-[44px] max-sm:px-1.5"
+                      >
+                        {showSingleDevicePicker ? S.foldTarget : S.changeTarget}
+                      </button>
+                    )
+                  ) : (
+                    <Link to="/settings?tab=devices" onClick={onClose} className="shrink-0 text-xs font-medium text-accent hover:underline">
+                      {S.goDeviceSettings}
+                    </Link>
+                  )}
+                </div>
+                {showSingleDevicePicker && <div className="mt-3 border-t border-line/70 pt-3">{deviceField}</div>}
+              </div>
               {toolField}
-              {!isManualOnly && deviceField}
-            </>
+            </div>
           ) : (
             <>
               {deviceField}
@@ -637,17 +678,6 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
             </div>
           )}
 
-          {/* 任务说明 */}
-          <Field label={S.task}>
-            <Textarea
-              value={task}
-              onChange={(e) => setTask(e.target.value)}
-              placeholder={S.taskPlaceholder}
-              minRows={3}
-              data-new-session-task=""
-            />
-          </Field>
-
           {/* 手动开启命令卡片（项目禁止自动开启，或选定的组合暂不能自动开启） */}
           {showManual && (
             <div className="space-y-2 rounded-xl border border-line bg-sunken/45 p-3.5" data-new-session-manual="">
@@ -684,19 +714,18 @@ export function NewSessionDrawer({ open, onClose, preset }: { open: boolean; onC
                       <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder={S.modelPlaceholder} className="font-mono text-xs" />
                     </Field>
                     <Field label={S.mode}>
-                      <select
+                      <SelectField<SessionMode>
+                        aria-label={S.mode}
                         value={effectiveMode}
                         disabled={modeOptions.length === 1}
                         data-session-mode=""
-                        onChange={(e) => setMode(e.target.value as '' | 'auto' | 'accept_edits' | 'plan' | 'default')}
-                        className="h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-sm text-fg outline-none focus:border-accent"
-                      >
-                        {modeOptions.map((m) => (
-                          <option key={m} value={m}>
-                            {m === '' ? S.toolDefault : S.modes[m]}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(v) => setMode(v)}
+                        options={modeOptions.map((m) => ({
+                          value: m,
+                          label: m === '' ? S.toolDefault : S.modes[m],
+                        }))}
+                        className="w-full"
+                      />
                     </Field>
                   </div>
                   <Field label={S.handoff}>

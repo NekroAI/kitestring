@@ -109,6 +109,9 @@ func applyEvent(prev *store.Session, deviceID, projectID string, ev protocol.Eve
 		x.DoneAt = nil // 你又给它发了消息，不再算已完成
 		if ev.Prompt != "" {
 			x.LastPrompt = ev.Prompt
+			if x.FirstPrompt == "" && !isBg && isRealUserInput(ev) && !strings.HasPrefix(strings.TrimSpace(ev.Prompt), "<") {
+				x.FirstPrompt = ev.Prompt
+			}
 		}
 	case "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact":
 		if x.Tool == protocol.ToolDSH && ev.AgentID == "" && (ev.Name == "PreToolUse" || ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure") {

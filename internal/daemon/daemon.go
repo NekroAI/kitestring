@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -120,6 +121,9 @@ type Daemon struct {
 	lastToolsSnap             []protocol.DeviceToolInfo                                                         // 最近一次工具探测结果缓存（R-627）
 	rex                       rexRuntime                                                                        // Rex 终端开启与安装的状态
 	codexWakeMu               sync.Mutex                                                                        // 串行化本机 Codex 原生队列唤醒前置校验与落盘（R-902）
+	claimMu                   sync.Mutex                                                                        // 串行化向 Hub 原子领取网页消息，避免并发重复领取
+	claimDecisionFn           func(ctx context.Context, dec protocol.Decision, key, inst, claimToken string) (protocol.Decision, bool, string, error)
+	codexWakeSent             map[string][]string                                                               // 旧协议兼容：按 FIFO 记录本次 WS 连接已发出的 Codex 队列唤醒状态
 	codexQueueEligible        map[string]bool                                                                   // Hub 下发：本设备上获授权可走原生队列唤醒的 Rex Codex 会话集合（R-902）
 	sessionHookState          map[string]string                                                                 // 会话键 → 主线程实时 hook 状态（running/waiting_approval/waiting_answer/idle/ended，R-902）
 	codexQueueRunFn           CodexQueueRunner                                                                  // 测试注入：codex queue 命令执行器（R-902）
@@ -209,7 +213,7 @@ func New(cfg Config, log *slog.Logger) (*Daemon, error) {
 		q.close()
 		return nil, fmt.Errorf("打开后台命令记录失败：%w", err)
 	}
-	if d.liveMsgs, err = openLiveMessages(q.db, d.q.pushEvent, d.wake); err != nil {
+	if d.liveMsgs, err = openLiveMessages(q.db, nil, d.wake); err != nil {
 		q.close()
 		return nil, fmt.Errorf("打开实时消息监听失败：%w", err)
 	}
@@ -358,10 +362,29 @@ func (d *Daemon) Run(ctx context.Context) error {
 	return nil
 }
 
+// SetClaimDecisionForTest 注入测试用领取钩子（在无真实 Hub 的单测中模拟原子领取）。
+func (d *Daemon) SetClaimDecisionForTest(fn func(ctx context.Context, dec protocol.Decision, key, inst, claimToken string) (protocol.Decision, bool, string, error)) {
+	d.mu.Lock()
+	d.claimDecisionFn = fn
+	d.mu.Unlock()
+}
+
 func (d *Daemon) setConnected(v bool) {
 	d.mu.Lock()
 	d.connected = v
+	if !v {
+		d.codexWakeSent = nil
+	} else if d.toolCond != nil {
+		d.toolCond.Broadcast()
+	}
 	d.mu.Unlock()
+}
+
+func (d *Daemon) isConnected() bool {
+	d.mu.Lock()
+	v := d.connected
+	d.mu.Unlock()
+	return v
 }
 
 // session 维持一次 WebSocket 连接，直到出错。
@@ -388,7 +411,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue, protocol.CapAgyCompact}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue, protocol.CapAgyCompact, protocol.CapMessageClaim, protocol.CapCodexQueueStatusAck}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}
@@ -515,17 +538,22 @@ func (d *Daemon) handleHubMsg(e protocol.Envelope) {
 	case protocol.MsgShellsAck:
 		d.shells.acked(e.Ack)
 	case protocol.MsgDecisions:
+		keepClaims := make(map[string]bool, len(e.Decisions))
 		for _, dec := range e.Decisions {
 			for _, f := range dec.Files {
 				go d.fetchAttachment(f)
 			}
 			if !dec.Delivered {
+				keepClaims[dec.ID] = true
 				// Hub 认为待接收：若本机已有注入记录但 Hub 未收到回执，保留记录；
 				// 若 Hub 已收到过回执又重新置为待接收（改答 / 重发），则清除记录以便再次注入。
 				if d.q.wasDelivered(dec.ID, dec.SessionKey) && !d.deliveryPending(dec.ID) {
 					d.q.forgetDelivered(dec.ID)
 				}
 			}
+		}
+		if d.q != nil {
+			d.q.pendingClaimsPrune(keepClaims)
 		}
 		d.mu.Lock()
 		d.decisions = e.Decisions
@@ -712,6 +740,7 @@ func (d *Daemon) wake() {
 }
 
 func (d *Daemon) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	qSize := d.q.size()
 	d.mu.Lock()
 	publicURL := strings.TrimSuffix(strings.TrimSpace(d.devCfg.PublicURL), "/")
 	hasDevCfg := d.hasDevCfg
@@ -719,7 +748,7 @@ func (d *Daemon) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"connected":     d.connected,
 		"hub":           normHubURL(d.cfg.HubURL),
 		"public_url":    publicURL,
-		"queue":         d.q.size(),
+		"queue":         qSize,
 		"decisions":     len(d.decisions),
 		"decisions_seq": d.decisionsSeq,
 		"version":       version.Version,
@@ -752,6 +781,9 @@ func (d *Daemon) handleHook(w http.ResponseWriter, r *http.Request) {
 		stopKey := protocol.SessionKey(ev.Tool, ev.SessionID)
 		d.agyStopBegin(stopKey)
 		defer func() { d.agyStopEnd(stopKey, stopPushed) }()
+	}
+	if ok && ev.AgentID == "" && ev.Name == "UserPromptSubmit" && d.liveMsgs != nil {
+		d.liveMsgs.noteTurnStart(protocol.SessionKey(ev.Tool, ev.SessionID))
 	}
 	if ok && ev.Tool == protocol.ToolAgy && ev.AgentID == "" && ev.Name == "UserPromptSubmit" {
 		// agy 的一个新回合（后台任务通知、ks wait 送来的消息都会在同一次托管 prompt 里开新回合）：补发去重的基准从这里重算（R-749）
@@ -1082,7 +1114,7 @@ func (d *Daemon) buildEvent(req protocol.HookRequest) (protocol.Event, bool) {
 	if name == "UserPromptSubmit" {
 		raw := str(p, "prompt")
 		text, auto := protocol.CleanPrompt(raw)
-		ev.Prompt = summary.Truncate(text, 200)
+		ev.Prompt = summary.Truncate(text, protocol.PromptMax)
 		if strings.TrimSpace(text) == RestartResumePrompt {
 			ev.Source = protocol.SourceAuto
 			ev.Wake = protocol.WakeKite
@@ -1618,6 +1650,137 @@ func claudeModel(path string) string {
 	return ""
 }
 
+// needsHubClaim 判断一条待投递决策在注入前是否必须向 Hub 原子领取（可编辑/撤回的网页会话回复）。
+// 断线时绝不直接从旧缓存注入，确保已撤回正文不会离线执行、编辑后仅投递最新版。
+func needsHubClaim(dec protocol.Decision) bool {
+	if dec.Delivered {
+		return false
+	}
+	return dec.ClaimRequired || (dec.Kind == "note" && dec.ReqCode == "")
+}
+
+func (d *Daemon) pruneDecisionLocal(id string) {
+	if id == "" {
+		return
+	}
+	d.mu.Lock()
+	kept := d.decisions[:0]
+	for _, dec := range d.decisions {
+		if dec.ID == id && !dec.Delivered {
+			continue
+		}
+		kept = append(kept, dec)
+	}
+	d.decisions = kept
+	if d.toolCond != nil {
+		d.toolCond.Broadcast()
+	}
+	d.mu.Unlock()
+}
+
+func (d *Daemon) claimDecision(dec protocol.Decision, key, inst string) (protocol.Decision, bool, string, error) {
+	d.claimMu.Lock()
+	defer d.claimMu.Unlock()
+
+	d.mu.Lock()
+	fn := d.claimDecisionFn
+	connected := d.connected
+	if inst == "" {
+		inst = d.latest[key]
+	}
+	d.mu.Unlock()
+
+	if fn == nil && !connected {
+		return dec, false, "offline", nil
+	}
+	claimToken, err := d.q.pendingClaimGetOrCreate(dec.ID, key)
+	if err != nil {
+		return dec, false, "local_error", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if fn != nil {
+		updated, claimed, reason, ferr := fn(ctx, dec, key, inst, claimToken)
+		if ferr != nil {
+			return dec, false, reason, ferr
+		}
+		if !claimed {
+			if reason != "offline" && reason != "network_error" && reason != "stale_instance" {
+				d.q.pendingClaimDelete(dec.ID, key)
+				d.pruneDecisionLocal(dec.ID)
+			}
+			return dec, false, reason, nil
+		}
+		return updated, true, reason, nil
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"session_key": key,
+		"instance":    inst,
+		"claim_token": claimToken,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.currentHubURL()+"/api/agent/decisions/"+url.PathEscape(dec.ID)+"/claim", bytes.NewReader(body))
+	if err != nil {
+		return dec, false, "network_error", err
+	}
+	req.Header.Set("Authorization", "Bearer "+d.cfg.Token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		// 响应丢失或网络错误：保留 pending_claims 中的同一 claim_token 以便重连/重启后幂等续领
+		return dec, false, "network_error", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 500 {
+		return dec, false, "network_error", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusConflict {
+		d.q.pendingClaimDelete(dec.ID, key)
+		d.pruneDecisionLocal(dec.ID)
+		return dec, false, "rejected", nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return dec, false, "network_error", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	var out struct {
+		Claimed         bool   `json:"claimed"`
+		Status          string `json:"status"`
+		Reason          string `json:"reason"`
+		FormattedAnswer string `json:"formatted_answer"`
+		Message         *struct {
+			Text    string          `json:"text"`
+			Files   []protocol.File `json:"files"`
+			Version int             `json:"version"`
+		} `json:"message"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return dec, false, "network_error", err
+	}
+	if !out.Claimed {
+		if out.Reason != "stale_instance" {
+			d.q.pendingClaimDelete(dec.ID, key)
+			d.pruneDecisionLocal(dec.ID)
+		}
+		return dec, false, out.Reason, nil
+	}
+	updated := dec
+	if out.FormattedAnswer != "" {
+		updated.Answer = out.FormattedAnswer
+	} else if out.Message != nil && out.Message.Text != "" {
+		updated.Answer = out.Message.Text
+	}
+	if out.Message != nil {
+		updated.Files = out.Message.Files
+		if out.Message.Version > 0 {
+			updated.Version = out.Message.Version
+		}
+	}
+	return updated, true, "claimed", nil
+}
+
 // injection 按 D15 计算本次 hook 需要注入的决策文本，并记录送达。
 func (d *Daemon) injection(ev protocol.Event) string {
 	return d.injectionFor(ev, "")
@@ -1636,11 +1799,16 @@ func (d *Daemon) injectionFor(ev protocol.Event, matchedWakeID string) string {
 	}
 	key := protocol.SessionKey(ev.Tool, ev.SessionID)
 	deferToQueueWake := ev.Tool == protocol.ToolCodex && ev.Name == "UserPromptSubmit" && ev.TurnID != "ks-wait" && matchedWakeID == "" && d.hasActiveCodexQueueWake(key)
+	compacting := d.isCompactRunning(key)
+	var pausedIDs map[string]bool
+	if d.q != nil {
+		pausedIDs = d.q.compactPausedDecisionIDs(key)
+	}
 	d.mu.Lock()
 	all := append([]protocol.Decision(nil), d.decisions...)
 	d.mu.Unlock()
 
-	var fresh, again []protocol.Decision
+	var freshCandidates, again []protocol.Decision
 	for _, dec := range all {
 		if dec.SessionKey != key {
 			continue
@@ -1651,12 +1819,31 @@ func (d *Daemon) injectionFor(ev protocol.Event, matchedWakeID string) string {
 		delivered := dec.Delivered || d.q.wasDelivered(dec.ID, key)
 		switch {
 		case !delivered:
+			if compacting || pausedIDs[dec.ID] {
+				continue // 压缩期间及暂缓队列内的消息归属压缩恢复 FIFO 通道，不得被通用注入提前消费（S6）
+			}
 			if !deferToQueueWake {
-				fresh = append(fresh, dec)
+				freshCandidates = append(freshCandidates, dec)
 			}
 		case redeliver:
 			again = append(again, dec)
 		}
+	}
+	var fresh []protocol.Decision
+	for _, dec := range freshCandidates {
+		if needsHubClaim(dec) {
+			claimed, ok, _, err := d.claimDecision(dec, key, ev.Instance)
+			if err != nil {
+				d.log.Warn("投递前向 Hub 领取消息失败，本次暂不注入", "decision", dec.ID, "session", key, "err", err)
+				continue
+			}
+			if !ok {
+				continue
+			}
+			fresh = append(fresh, claimed)
+			continue
+		}
+		fresh = append(fresh, dec)
 	}
 	if len(fresh) == 0 && len(again) == 0 {
 		return ""

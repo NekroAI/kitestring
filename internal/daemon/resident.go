@@ -441,7 +441,7 @@ func (d *Daemon) emitBlockedStopReply(ev protocol.Event) {
 	if reply == "" {
 		return
 	}
-	if d.liveMsgs != nil && d.liveMsgs.hasRecentFinal(key, reply) {
+	if d.liveMsgs != nil && d.liveMsgs.consumeRecentFinal(key, reply) {
 		return
 	}
 	at := ev.Time.UTC()

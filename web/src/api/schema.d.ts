@@ -320,7 +320,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 设备在投递网页消息前原子领取（与网页编辑/撤回竞争，R-905） */
+        /** 设备在投递网页消息前原子领取（核对设备与会话实例归属，与网页编辑/撤回竞争，返回最新正文、引用和附件，R-905） */
         post: operations["agent-claim-decision"];
         delete?: never;
         options?: never;
@@ -3792,6 +3792,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{key}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在网页端重命名会话或恢复自动标题（与团队 --to 寻址名兼容） */
+        post: operations["rename-session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{key}/pin": {
         parameters: {
             query?: never;
@@ -4874,11 +4891,23 @@ export interface components {
             verdict?: string;
         };
         "Agent-claim-decisionRequest": {
+            /** @description 本次领取的幂等令牌（响应丢失或重启后安全重领） */
+            claim_token?: string;
+            /**
+             * Format: int64
+             * @description 可选：要求匹配指定版本；0 表示原子领取最新版本
+             */
+            expected_version?: number;
+            /** @description 发起投递的终端/进程实例标识 */
+            instance?: string;
             session_key: string;
         };
         "Agent-claim-decisionResponse": {
             claimed: boolean;
+            formatted_answer?: string;
             message: components["schemas"]["Decision"];
+            reason?: string;
+            status?: string;
         };
         "Agent-create-planRequest": {
             goal?: string;
@@ -10510,6 +10539,21 @@ export interface components {
             /** @description 新名称 */
             name: string;
         };
+        "Rename-sessionRequest": {
+            /** @description 自定义会话名（1-20 字，不含冒号，不和身份同名） */
+            name?: string;
+            /** @description 一句话说明（40 字以内，空字符串清除） */
+            note?: string;
+            /** @description 恢复自动标题（清除自定义名标记，恢复默认寻址代号） */
+            reset?: boolean;
+        };
+        "Rename-sessionResponse": {
+            name: string;
+            name_custom: boolean;
+            note: string;
+            session_key: string;
+            suffixed: boolean;
+        };
         "Replace-secret-valuesRequest": {
             /** @description 环境变量名 → 是否不敏感（R-318）；没写的保持原样 */
             plain?: {
@@ -11566,6 +11610,7 @@ export interface components {
             done_at?: string;
             /** Format: date-time */
             ended_at?: string;
+            first_prompt?: string;
             /** Format: date-time */
             idle_at?: string;
             /** Format: date-time */
@@ -11597,6 +11642,7 @@ export interface components {
             launcher?: string;
             model: string;
             name: string;
+            name_custom?: boolean;
             note: string;
             /** Format: date-time */
             offline_at?: string;
@@ -22155,6 +22201,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueuedMsgOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "rename-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Rename-sessionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rename-sessionResponse"];
                 };
             };
             /** @description Error */

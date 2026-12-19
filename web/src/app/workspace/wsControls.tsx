@@ -17,7 +17,7 @@ const ICON_FACE_VARIANT: Record<IconBtnVariant, string> = {
   ghost: 'text-fg-3 group-hover/wsbtn:bg-wash-2 group-hover/wsbtn:text-fg dark:text-fg-2 dark:group-hover/wsbtn:text-fg',
   soft: 'bg-accent-soft text-accent group-hover/wsbtn:brightness-95 dark:group-hover/wsbtn:brightness-110',
   active: 'bg-accent-soft text-accent',
-  primary: 'bg-seal text-seal-fg group-hover/wsbtn:bg-seal-hover',
+  primary: 'bg-seal text-seal-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_4px_12px_-6px_var(--seal)] group-hover/wsbtn:bg-seal-hover',
   muted: 'bg-sunken text-fg-3 border border-line/70 dark:bg-surface-3 dark:text-fg-3',
   danger: 'text-fg-3 group-hover/wsbtn:bg-danger-soft/80 group-hover/wsbtn:text-danger',
   outline: 'border border-line bg-surface text-fg-2 group-hover/wsbtn:border-line-strong group-hover/wsbtn:bg-hover group-hover/wsbtn:text-fg',
@@ -79,7 +79,7 @@ type BtnVariant = 'primary' | 'secondary' | 'soft' | 'ghost' | 'danger' | 'activ
 type BtnSize = 'md' | 'compact'
 
 const BTN_FACE_VARIANT: Record<BtnVariant, string> = {
-  primary: 'bg-seal text-seal-fg group-hover/wsbtn:bg-seal-hover',
+  primary: 'bg-seal text-seal-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_4px_12px_-6px_var(--seal)] group-hover/wsbtn:bg-seal-hover',
   secondary: 'border border-line bg-surface text-fg group-hover/wsbtn:border-line-strong group-hover/wsbtn:bg-hover',
   soft: 'bg-accent-soft text-accent group-hover/wsbtn:brightness-95 dark:group-hover/wsbtn:brightness-110',
   active: 'bg-accent-soft font-medium text-accent',

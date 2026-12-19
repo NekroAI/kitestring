@@ -3,12 +3,17 @@ import assert from 'node:assert/strict'
 import type { Session } from '../api/client.ts'
 import { ALL } from './scope.ts'
 import {
+  baseSessionName,
   buildTurnProcessEntries,
   classifyTurn,
   composerShowsCapNotice,
   computeUserGroupMap,
+  dedupeCapReason,
+  derivePromptTitle,
   disambiguateSessionNames,
   formatRealTurnDuration,
+  formatSessionPreview,
+  isAutoDefaultSessionName,
   isDeviceOfflineCap,
   isUserMessageMergeable,
   matchesWorkspaceFilter,
@@ -17,7 +22,9 @@ import {
   reconcileOptimisticSends,
   resolveDeliveryVisual,
   sanitizeClientQuote,
+  sessionHandle,
   splitAndSortWorkspaceSessions,
+  stripMarkdownToPlain,
   teamCommsHref,
   threadHref,
   titleContainsRole,
@@ -132,6 +139,26 @@ test('同名会话按设备或工具消歧与条件筛选', () => {
   const s = makeSession({ key: 'codex:rex-1', name: '后端开发', device_id: 'dev-linux', device_name: 'linux-box', tool: 'codex', role: 'dev', state: 'running' })
   assert.equal(matchesWorkspaceFilter(s, { q: 'linux', device: 'dev-linux', tool: 'codex', role: 'dev', status: 'running' }), true)
   assert.equal(matchesWorkspaceFilter(s, { q: '', device: 'dev-mac', tool: '', role: '', status: '' }), false)
+
+  // U3: 同设备不同项目同名 -> 按项目名消歧
+  const p1 = makeSession({ key: 'claude:p1', name: '开发一号', device_name: 'studio-mac', project_name: 'kitestring-demo', tool: 'claude' })
+  const p2 = makeSession({ key: 'claude:p2', name: '开发一号', device_name: 'studio-mac', project_name: 'nebula-demo', tool: 'claude' })
+  const pMap = disambiguateSessionNames([p1, p2])
+  assert.equal(pMap.get('claude:p1'), 'kitestring-demo')
+  assert.equal(pMap.get('claude:p2'), 'nebula-demo')
+
+  // U3: 同设备同项目同工具同名 -> 补实例短标识保证可区分
+  const i1 = makeSession({ key: 'claude:sess-a1b2', session_id: 'sess-a1b2', name: '开发一号', device_name: 'studio-mac', project_name: 'kitestring-demo', tool: 'claude' })
+  const i2 = makeSession({ key: 'claude:sess-c3d4', session_id: 'sess-c3d4', name: '开发一号', device_name: 'studio-mac', project_name: 'kitestring-demo', tool: 'claude' })
+  const iMap = disambiguateSessionNames([i1, i2])
+  assert.notEqual(iMap.get('claude:sess-a1b2'), iMap.get('claude:sess-c3d4'))
+  assert.ok(iMap.get('claude:sess-a1b2')?.includes('#a1b2'))
+  assert.ok(iMap.get('claude:sess-c3d4')?.includes('#c3d4'))
+
+  // U6: 可达性重复说明去重
+  assert.equal(dedupeCapReason('本轮结束后送达', '运行中，本轮结束后送达', '运行中'), '')
+  assert.equal(dedupeCapReason('本轮结束后送达', '本轮结束后送达', '运行中'), '')
+  assert.equal(dedupeCapReason('设备离线，消息仅暂存', '设备离线，无法确认会话是否仍在待命，消息仅暂存', '运行中'), '设备离线，无法确认会话是否仍在待命，消息仅暂存')
 })
 
 test('轮次内部动态与工具折叠，绝不折叠待答复决策，支持正文与折叠内容搜索', () => {
@@ -208,8 +235,9 @@ test('第 10 节状态图标映射：发送中旋转、排队静态琥珀时钟�
 test('第 10 节输入区提示策略、设备离线判定与真实耗时格式化', () => {
   assert.equal(composerShowsCapNotice({ mode: 'acp_immediate', can_send: true, can_wake_now: true, can_cancel_turn: false, queue_mutable: false, label: '可直接发送', reason: '' }), false)
   assert.equal(composerShowsCapNotice({ mode: 'rex_queue', can_send: true, can_wake_now: true, can_cancel_turn: false, queue_mutable: true, label: '可唤醒新一轮', reason: '' }), false)
+  assert.equal(composerShowsCapNotice({ mode: 'busy_queue', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '本轮结束后送达', reason: '' }), false)
+  assert.equal(composerShowsCapNotice({ mode: 'next_turn_only', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '未待命', reason: '' }), false)
   assert.equal(composerShowsCapNotice({ mode: 'offline_queue', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '设备离线，消息仅暂存', reason: '' }), true)
-  assert.equal(composerShowsCapNotice({ mode: 'next_turn_only', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '未待命，留到终端下一轮', reason: '' }), true)
   assert.equal(isDeviceOfflineCap({ state: 'waiting_reply', delivery_cap: { mode: 'offline_queue', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '', reason: '' } }), true)
   assert.equal(isDeviceOfflineCap({ state: 'waiting_reply', offline_at: '2026-12-18T10:00:00Z', delivery_cap: { mode: 'offline_queue', can_send: true, can_wake_now: false, can_cancel_turn: false, queue_mutable: true, label: '', reason: '' } }), false)
   assert.equal(formatRealTurnDuration('2026-12-18T10:00:00Z', '2026-12-18T10:00:00Z'), '')
@@ -336,5 +364,85 @@ test('R-905 §11.2 连续用户消息分组：同源 5 分钟内合并仅末尾�
       delivery: { id: 'off', status: 'offline', stage: 'saved', mutable: false },
     }),
     false,
+  )
+})
+
+test('stripMarkdownToPlain 与 formatSessionPreview 彻底清除原始链接、粗体与截断反引号', () => {
+  assert.equal(
+    formatSessionPreview('已依据 [review-v2.md](file:///Users/miose/.codex/visualizations/review'),
+    '已依据 review-v2.md',
+  )
+  assert.equal(
+    formatSessionPreview('这轮重构有明显进步。**桌面端排版'),
+    '这轮重构有明显进步。桌面端排版',
+  )
+  assert.equal(
+    formatSessionPreview('对，上一轮我只盯着 `.atlas-nav'),
+    '对，上一轮我只盯着 .atlas-nav',
+  )
+  assert.equal(
+    stripMarkdownToPlain('## 标题\n- [x] 完成 `R-909` [查看](https://example.com) 与 **回归**'),
+    '标题 完成 R-909 查看 与 回归',
+  )
+})
+
+test('会话语义标题优先展示任务内容，不被自动生成的 项目-工具 寻址代号压死', () => {
+  // 1. 系统自动生成的 kitestring-agy / kitestring-codex-2 被识别为自动句柄
+  const autoAgy = makeSession({
+    key: 'agy:1',
+    tool: 'agy',
+    cwd: '/Users/miose/Projects/kitestring',
+    project_name: 'kitestring',
+    name: 'kitestring-agy',
+    name_custom: false,
+    title: '',
+    first_prompt: '/goal 请在 /Users/miose/Projects/kitestring 仓库完成会话工作区重构与回归。',
+    last_prompt: '继续',
+  })
+  assert.equal(isAutoDefaultSessionName(autoAgy), true)
+  assert.equal(baseSessionName(autoAgy), '会话工作区重构与回归')
+  assert.equal(sessionHandle(autoAgy), 'kitestring-agy')
+
+  // 2. 带 -2 序号的默认名同样降级，优先模型标题 > note > 关联需求 > 首条提问
+  const withModelTitle = makeSession({
+    key: 'codex:2',
+    tool: 'codex',
+    cwd: '/Users/miose/Projects/kitestring',
+    project_name: 'kitestring',
+    name: 'kitestring-codex-2',
+    title: '排查 PDF 缩放偏移',
+    first_prompt: '请排查缩放偏移问题',
+  })
+  assert.equal(baseSessionName(withModelTitle), '排查 PDF 缩放偏移')
+
+  const withReq = makeSession({
+    key: 'agy:3',
+    tool: 'agy',
+    cwd: '/Users/miose/Projects/kitestring',
+    project_name: 'kitestring',
+    name: 'kitestring-agy-2',
+    title: '',
+    requirements: [{ id: 'r1', code: 'R-905', title: '统一会话工作区', status: 'in_progress' }],
+  })
+  assert.equal(baseSessionName(withReq), 'R-905 统一会话工作区')
+
+  // 3. 人工/代理显式自定义名永远最高优先级（即使形似连字符英文）
+  const custom = makeSession({
+    key: 'agy:4',
+    tool: 'agy',
+    cwd: '/Users/miose/Projects/kitestring',
+    project_name: 'kitestring',
+    name: '前端精修专员',
+    name_custom: true,
+    title: '模型标题不应覆盖自定义名',
+  })
+  assert.equal(isAutoDefaultSessionName(custom), false)
+  assert.equal(baseSessionName(custom), '前端精修专员')
+  assert.equal(sessionHandle(custom), '')
+
+  // 4. derivePromptTitle 缩短文件路径、忽略斜杠命令并优先在逗号处整句收尾
+  assert.equal(
+    derivePromptTitle('/Users/miose/.codex/review-v2.md 根据报告进一步整改，不要降级'),
+    'review-v2.md 根据报告进一步整改',
   )
 })

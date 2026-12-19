@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
-import { AppWindow, ChevronDown, Download, ExternalLink, X } from 'lucide-react'
+import { AppWindow, Download, ExternalLink, X } from 'lucide-react'
 import type { Prototype } from '../api/client'
 import { t } from '../i18n'
 import { fmtSize } from '../lib/files'
 import { defaultWidth, frameLayout, pct, PROTO_WIDTHS, type ProtoWidth } from '../lib/proto'
 import { absTime, cx } from '../lib/util'
 import { ThumbImg } from './attach'
+import { SelectField } from './overlay'
 import { accel } from '../lib/accel'
 
 // 可交互原型（R-197）：证据、决策里的原型卡片，点开全屏查看。
@@ -175,20 +176,18 @@ function ViewerBody({ p, onClose }: { p: Prototype; onClose: () => void }) {
       >
         <Dialog.Title className="min-w-0 flex-1 truncate text-[15px] font-semibold sm:flex-none">{p.title}</Dialog.Title>
         {versions.length > 1 ? (
-          <label className="relative shrink-0">
-            <select
-              value={cur.id}
-              onChange={(e) => setVid(e.target.value)}
-              className="h-8 max-w-[8.5rem] appearance-none truncate rounded-lg border border-white/15 bg-white/5 pr-7 pl-2.5 sm:max-w-none text-[13px] text-[#f3eee6] tabular outline-none hover:bg-white/12"
-            >
-              {versions.map((v) => (
-                <option key={v.id} value={v.id} className="text-black">
-                  {t.proto.version(v.version)} · {absTime(v.created_at)}
-                </option>
-              ))}
-            </select>
-            <ChevronDown aria-hidden className="pointer-events-none absolute top-2 right-2 size-4 opacity-70" />
-          </label>
+          <SelectField
+            size="sm"
+            variant="glass"
+            aria-label={t.proto.version(cur.version)}
+            value={cur.id}
+            onChange={setVid}
+            className="max-w-[9.5rem] shrink-0 text-[13px] tabular sm:max-w-none"
+            options={versions.map((v) => ({
+              value: v.id,
+              label: `${t.proto.version(v.version)} · ${absTime(v.created_at)}`,
+            }))}
+          />
         ) : (
           <span className="shrink-0 text-[13px] text-white/60 tabular">{t.proto.version(cur.version)}</span>
         )}

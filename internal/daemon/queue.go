@@ -27,6 +27,14 @@ func openQueue(path string) (*queue, error) {
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL);
 		CREATE TABLE IF NOT EXISTS delivered (decision_id TEXT NOT NULL, session_key TEXT NOT NULL, time TEXT NOT NULL, PRIMARY KEY (decision_id, session_key));
+		-- 待送网页消息的在途领取幂等令牌（R-905）：发起 Claim 前落盘，响应丢失或进程重启后凭同一 token 安全重领，写入 delivered 时同事务删除。
+		CREATE TABLE IF NOT EXISTS pending_claims (
+			decision_id TEXT NOT NULL,
+			session_key TEXT NOT NULL,
+			claim_token TEXT NOT NULL,
+			created_at  TEXT NOT NULL,
+			PRIMARY KEY (decision_id, session_key)
+		);
 		CREATE TABLE IF NOT EXISTS agent_calls (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_key TEXT NOT NULL, typ TEXT NOT NULL, descr TEXT NOT NULL, at TEXT NOT NULL);
 		-- 会话开出来的后台进程（R-209）：pid + 启动时间认一个进程；agent 是开它的 Agent 进程（“进程号@启动时间”，启动时间不知道时只有进程号）；
 		-- source：shell = 扫进程表时在会话的后台 shell 下面看到的，env = 命令环境里的 CLAUDE_PID 认出来的。
@@ -77,7 +85,8 @@ func openQueue(path string) (*queue, error) {
 			queued_at    TEXT NOT NULL DEFAULT '',
 			updated_at   TEXT NOT NULL,
 			expires_at   TEXT NOT NULL,
-			acked        INTEGER NOT NULL DEFAULT 0
+			acked        INTEGER NOT NULL DEFAULT 0,
+			acked_status TEXT NOT NULL DEFAULT ''
 		);
 		CREATE INDEX IF NOT EXISTS idx_codex_queue_wakes_session ON codex_queue_wakes(session_key, status);
 		-- 托管 agy ACP 按申请压缩上下文持久化记录（R-904）：daemon 重启后可按 request_id / 实例 / 检查点基线对账，不重发不漏报。
@@ -118,6 +127,15 @@ func openQueue(path string) (*queue, error) {
 	if err != nil {
 		db.Close()
 		return nil, err
+	}
+	// 兼容旧 daemon.db：为 codex_queue_wakes 补 acked_status 列并回填已确认记录，防止迟到旧 ACK 误确认新状态。
+	var hasAckedStatus int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('codex_queue_wakes') WHERE name = 'acked_status'`).Scan(&hasAckedStatus); err == nil && hasAckedStatus == 0 {
+		if _, err := db.Exec(`ALTER TABLE codex_queue_wakes ADD COLUMN acked_status TEXT NOT NULL DEFAULT ''`); err != nil {
+			db.Close()
+			return nil, err
+		}
+		_, _ = db.Exec(`UPDATE codex_queue_wakes SET acked_status = status WHERE acked = 1 AND acked_status = ''`)
 	}
 	return &queue{db: db}, nil
 }
@@ -163,6 +181,11 @@ func (q *queue) pushDeliveries(ds []protocol.Delivery) error {
 		return err
 	}
 	defer delStmt.Close()
+	claimStmt, err := tx.Prepare(`DELETE FROM pending_claims WHERE decision_id = ? AND session_key = ?`)
+	if err != nil {
+		return err
+	}
+	defer claimStmt.Close()
 	for _, d := range ds {
 		b, _ := json.Marshal(d)
 		if _, err := outStmt.Exec("delivered:"+d.DecisionID, string(b)); err != nil {
@@ -171,8 +194,57 @@ func (q *queue) pushDeliveries(ds []protocol.Delivery) error {
 		if _, err := delStmt.Exec(d.DecisionID, d.SessionKey, d.Time.Format("2006-01-02T15:04:05.999999999Z07:00")); err != nil {
 			return err
 		}
+		if _, err := claimStmt.Exec(d.DecisionID, d.SessionKey); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+// pendingClaimGetOrCreate 为一次网页消息领取返回持久化幂等令牌；若已有未清理的在途令牌则复用，确保响应丢失或重启后能安全重领。
+func (q *queue) pendingClaimGetOrCreate(decisionID, sessionKey string) (string, error) {
+	var tok string
+	err := q.db.QueryRow(`SELECT claim_token FROM pending_claims WHERE decision_id = ? AND session_key = ?`, decisionID, sessionKey).Scan(&tok)
+	if err == nil && tok != "" {
+		return tok, nil
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return "", err
+	}
+	tok = protocol.NewID()
+	_, err = q.db.Exec(`INSERT OR IGNORE INTO pending_claims(decision_id, session_key, claim_token, created_at) VALUES(?, ?, ?, ?)`,
+		decisionID, sessionKey, tok, time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return "", err
+	}
+	err = q.db.QueryRow(`SELECT claim_token FROM pending_claims WHERE decision_id = ? AND session_key = ?`, decisionID, sessionKey).Scan(&tok)
+	return tok, err
+}
+
+func (q *queue) pendingClaimDelete(decisionID, sessionKey string) {
+	_, _ = q.db.Exec(`DELETE FROM pending_claims WHERE decision_id = ? AND session_key = ?`, decisionID, sessionKey)
+}
+
+// pendingClaimsPrune 清理已被 Hub 移除（撤回/关闭）或已确认送达的在途领取令牌。
+func (q *queue) pendingClaimsPrune(keepPending map[string]bool) {
+	rows, err := q.db.Query(`SELECT decision_id, session_key FROM pending_claims`)
+	if err != nil {
+		return
+	}
+	type pair struct{ id, key string }
+	var drop []pair
+	for rows.Next() {
+		var p pair
+		if rows.Scan(&p.id, &p.key) == nil {
+			if !keepPending[p.id] {
+				drop = append(drop, p)
+			}
+		}
+	}
+	rows.Close()
+	for _, p := range drop {
+		_, _ = q.db.Exec(`DELETE FROM pending_claims WHERE decision_id = ? AND session_key = ?`, p.id, p.key)
+	}
 }
 
 // pending 返回待发送的一批消息（按 ID 排序；事件 ID 为 ULID，天然按时间排序）。
@@ -491,15 +563,16 @@ type codexQueueWakeRec struct {
 	UpdatedAt   time.Time
 	ExpiresAt   time.Time
 	Acked       bool
+	AckedStatus string
 }
 
-func scanCodexQueueWake(row interface{ Scan(...any) error }) (codexQueueWakeRec, error) {
+func scanCodexQueueWakeRaw(row interface{ Scan(...any) error }) (codexQueueWakeRec, string, error) {
 	var r codexQueueWakeRec
 	var decJSON, created, queued, updated, expires string
 	var acked int
-	err := row.Scan(&r.WakeID, &r.SessionKey, &r.SessionID, &decJSON, &r.Status, &r.QueueID, &r.TurnID, &r.Reason, &created, &queued, &updated, &expires, &acked)
+	err := row.Scan(&r.WakeID, &r.SessionKey, &r.SessionID, &decJSON, &r.Status, &r.QueueID, &r.TurnID, &r.Reason, &created, &queued, &updated, &expires, &acked, &r.AckedStatus)
 	if err != nil {
-		return r, err
+		return r, "", err
 	}
 	_ = json.Unmarshal([]byte(decJSON), &r.DecisionIDs)
 	r.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
@@ -509,10 +582,15 @@ func scanCodexQueueWake(row interface{ Scan(...any) error }) (codexQueueWakeRec,
 	r.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
 	r.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expires)
 	r.Acked = acked != 0
-	return r, nil
+	return r, expires, nil
 }
 
-const codexQueueWakeCols = `wake_id, session_key, session_id, decision_ids, status, queue_id, turn_id, reason, created_at, queued_at, updated_at, expires_at, acked`
+func scanCodexQueueWake(row interface{ Scan(...any) error }) (codexQueueWakeRec, error) {
+	r, _, err := scanCodexQueueWakeRaw(row)
+	return r, err
+}
+
+const codexQueueWakeCols = `wake_id, session_key, session_id, decision_ids, status, queue_id, turn_id, reason, created_at, queued_at, updated_at, expires_at, acked, acked_status`
 
 func (q *queue) codexQueueWakeGet(wakeID string) (codexQueueWakeRec, bool) {
 	r, err := scanCodexQueueWake(q.db.QueryRow(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE wake_id = ?`, wakeID))
@@ -526,12 +604,16 @@ func (q *queue) codexQueueWakeInsertIfAbsent(r codexQueueWakeRec) (inserted bool
 		queued = r.QueuedAt.UTC().Format(time.RFC3339Nano)
 	}
 	acked := 0
+	ackedStatus := r.AckedStatus
 	if r.Acked {
 		acked = 1
+		if ackedStatus == "" {
+			ackedStatus = r.Status
+		}
 	}
-	res, err := q.db.Exec(`INSERT OR IGNORE INTO codex_queue_wakes(`+codexQueueWakeCols+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := q.db.Exec(`INSERT OR IGNORE INTO codex_queue_wakes(`+codexQueueWakeCols+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.WakeID, r.SessionKey, r.SessionID, string(decJSON), r.Status, r.QueueID, r.TurnID, r.Reason,
-		r.CreatedAt.UTC().Format(time.RFC3339Nano), queued, r.UpdatedAt.UTC().Format(time.RFC3339Nano), r.ExpiresAt.UTC().Format(time.RFC3339Nano), acked)
+		r.CreatedAt.UTC().Format(time.RFC3339Nano), queued, r.UpdatedAt.UTC().Format(time.RFC3339Nano), r.ExpiresAt.UTC().Format(time.RFC3339Nano), acked, ackedStatus)
 	if err != nil {
 		return false, err
 	}
@@ -560,7 +642,7 @@ func (q *queue) codexQueueWakeActive(sessionKey string, now time.Time) (codexQue
 
 // codexQueueWakeSetQueued 在记录仍为 running_cmd 时写入 queued（已被 UserPromptSubmit 抢先确认的不覆盖）。
 func (q *queue) codexQueueWakeSetQueued(wakeID, queueID, reason string, now, expires time.Time) (bool, error) {
-	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'queued', queue_id = ?, reason = ?, queued_at = ?, updated_at = ?, expires_at = ?, acked = 0
+	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'queued', queue_id = ?, reason = ?, queued_at = ?, updated_at = ?, expires_at = ?, acked = 0, acked_status = ''
 		WHERE wake_id = ? AND status = 'running_cmd'`,
 		queueID, reason, now.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano), expires.UTC().Format(time.RFC3339Nano), wakeID)
 	if err != nil {
@@ -572,7 +654,7 @@ func (q *queue) codexQueueWakeSetQueued(wakeID, queueID, reason string, now, exp
 
 // codexQueueWakeSetTerminal 在记录仍未确认时写入终态（failed / busy / skipped）。已 confirmed 永不回退。
 func (q *queue) codexQueueWakeSetTerminal(wakeID, status, reason string, now time.Time) (bool, error) {
-	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = ?, reason = ?, updated_at = ?, acked = 0
+	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = ?, reason = ?, updated_at = ?, acked = 0, acked_status = ''
 		WHERE wake_id = ? AND status IN ('running_cmd', 'queued')`,
 		status, reason, now.UTC().Format(time.RFC3339Nano), wakeID)
 	if err != nil {
@@ -584,7 +666,7 @@ func (q *queue) codexQueueWakeSetTerminal(wakeID, status, reason string, now tim
 
 // codexQueueWakeConfirm 原子确认一次唤醒：只接受同一会话下尚未确认的记录（允许 running_cmd / queued，亦允许迟到的 expired 收口）。
 func (q *queue) codexQueueWakeConfirm(wakeID, sessionKey, turnID string, now time.Time) (bool, error) {
-	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'confirmed', turn_id = ?, reason = '', updated_at = ?, acked = 0
+	res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'confirmed', turn_id = ?, reason = '', updated_at = ?, acked = 0, acked_status = ''
 		WHERE wake_id = ? AND session_key = ? AND status IN ('running_cmd', 'queued', 'expired')`,
 		turnID, now.UTC().Format(time.RFC3339Nano), wakeID, sessionKey)
 	if err != nil {
@@ -623,46 +705,58 @@ func (q *queue) codexQueueWakeExtend(sessionKey string, newExpires, maxAt, now t
 	}
 }
 
-// codexQueueWakeExpireDue 找出并标记所有已过期的 queued 记录（不含正在跑其它轮次的会话，由调用方过滤）。
+// codexQueueWakeExpireDue 找出并标记所有已过期的 queued/running_cmd 记录（不含正在跑其它轮次的会话，由调用方过滤）。
+// 先读出候选并立即关闭 rows 释放唯一 SQLite 连接，再调用 skipSession，避免与持有 d.mu 的 DB 读写形成反向锁死锁；
+// 条件更新同时核对当前状态与原 expires_at，防止误过期在检查期间已被顺延或已确认的记录。
 func (q *queue) codexQueueWakeExpireDue(now time.Time, skipSession func(string) bool) []codexQueueWakeRec {
 	rows, err := q.db.Query(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE status IN ('running_cmd', 'queued')`)
 	if err != nil {
 		return nil
 	}
-	var due []codexQueueWakeRec
+	type candidate struct {
+		rec        codexQueueWakeRec
+		expiresRaw string
+	}
+	var cands []candidate
 	for rows.Next() {
-		r, err := scanCodexQueueWake(rows)
+		r, expiresRaw, err := scanCodexQueueWakeRaw(rows)
 		if err != nil {
 			continue
 		}
-		if !now.Before(r.ExpiresAt) && (skipSession == nil || !skipSession(r.SessionKey)) {
-			due = append(due, r)
+		if !now.Before(r.ExpiresAt) {
+			cands = append(cands, candidate{rec: r, expiresRaw: expiresRaw})
 		}
 	}
 	rows.Close()
+
 	var expired []codexQueueWakeRec
-	for _, r := range due {
-		res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'expired', reason = '等待新一轮超时，尚未确认开始', updated_at = ?, acked = 0
-			WHERE wake_id = ? AND status IN ('running_cmd', 'queued')`,
-			now.UTC().Format(time.RFC3339Nano), r.WakeID)
+	for _, c := range cands {
+		if skipSession != nil && skipSession(c.rec.SessionKey) {
+			continue
+		}
+		res, err := q.db.Exec(`UPDATE codex_queue_wakes SET status = 'expired', reason = '等待新一轮超时，尚未确认开始', updated_at = ?, acked = 0, acked_status = ''
+			WHERE wake_id = ? AND status = ? AND expires_at = ?`,
+			now.UTC().Format(time.RFC3339Nano), c.rec.WakeID, c.rec.Status, c.expiresRaw)
 		if err == nil {
 			if n, _ := res.RowsAffected(); n > 0 {
+				r := c.rec
 				r.Status = protocol.CodexWakeExpired
 				r.Reason = "等待新一轮超时，尚未确认开始"
 				r.UpdatedAt = now
 				r.Acked = false
+				r.AckedStatus = ""
 				expired = append(expired, r)
 			}
 		}
 	}
 	// 顺手清理超过 7 天的已确认/已过期旧记录
-	_, _ = q.db.Exec(`DELETE FROM codex_queue_wakes WHERE acked = 1 AND updated_at < ?`, now.Add(-7*24*time.Hour).UTC().Format(time.RFC3339Nano))
+	_, _ = q.db.Exec(`DELETE FROM codex_queue_wakes WHERE acked = 1 AND acked_status = status AND updated_at < ?`, now.Add(-7*24*time.Hour).UTC().Format(time.RFC3339Nano))
 	return expired
 }
 
-// codexQueueWakeUnacked 返回尚未收到 Hub 确认的唤醒结果，用于重连补传。
+// codexQueueWakeUnacked 返回尚未收到 Hub 对当前状态确认的唤醒结果，用于重连补传。
 func (q *queue) codexQueueWakeUnacked() []codexQueueWakeRec {
-	rows, err := q.db.Query(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE acked = 0 AND status <> 'running_cmd' ORDER BY updated_at`)
+	rows, err := q.db.Query(`SELECT `+codexQueueWakeCols+` FROM codex_queue_wakes WHERE (acked = 0 OR acked_status <> status) AND status <> 'running_cmd' ORDER BY updated_at`)
 	if err != nil {
 		return nil
 	}
@@ -676,9 +770,25 @@ func (q *queue) codexQueueWakeUnacked() []codexQueueWakeRec {
 	return out
 }
 
+// codexQueueWakeAck 按 wake_id:status 精确确认当前状态；对不含状态的旧协议回执，仅通过 resolveLegacyStatus 匹配已发送状态，
+// 防止迟到的 queued 回执把已推进到 confirmed 的记录错误标为已确认。
 func (q *queue) codexQueueWakeAck(ids []string) {
-	for _, id := range ids {
-		_, _ = q.db.Exec(`UPDATE codex_queue_wakes SET acked = 1 WHERE wake_id = ? AND status <> 'running_cmd'`, id)
+	q.codexQueueWakeAckWithResolver(ids, nil)
+}
+
+func (q *queue) codexQueueWakeAckWithResolver(ids []string, resolveLegacyStatus func(wakeID string) (string, bool)) {
+	for _, raw := range ids {
+		if wakeID, st, ok := cutCompactAckKey(raw); ok {
+			_, _ = q.db.Exec(`UPDATE codex_queue_wakes SET acked = 1, acked_status = ? WHERE wake_id = ? AND status = ? AND status <> 'running_cmd'`,
+				st, wakeID, st)
+			continue
+		}
+		if resolveLegacyStatus != nil {
+			if st, ok := resolveLegacyStatus(raw); ok && st != "" && st != "running_cmd" {
+				_, _ = q.db.Exec(`UPDATE codex_queue_wakes SET acked = 1, acked_status = ? WHERE wake_id = ? AND status = ? AND status <> 'running_cmd'`,
+					st, raw, st)
+			}
+		}
 	}
 }
 
@@ -921,4 +1031,32 @@ func (q *queue) compactPausedCount(sessionKey string) int {
 	var n int
 	_ = q.db.QueryRow(`SELECT COUNT(*) FROM compact_paused_prompts WHERE session_key = ?`, sessionKey).Scan(&n)
 	return n
+}
+
+func (q *queue) compactPausedDecisionIDs(sessionKey string) map[string]bool {
+	rows, err := q.db.Query(`SELECT decision_id FROM compact_paused_prompts WHERE session_key = ? AND decision_id <> ''`, sessionKey)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out map[string]bool
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && id != "" {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func (q *queue) compactPausedHasDecision(sessionKey, decisionID string) bool {
+	if sessionKey == "" || decisionID == "" {
+		return false
+	}
+	var n int
+	_ = q.db.QueryRow(`SELECT COUNT(*) FROM compact_paused_prompts WHERE session_key = ? AND decision_id = ?`, sessionKey, decisionID).Scan(&n)
+	return n > 0
 }

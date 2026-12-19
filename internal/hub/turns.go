@@ -312,9 +312,6 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			sum.List = append(sum.List, ToolCall{Name: strings.TrimPrefix(ev.ToolName, "mcp__"), Brief: ev.ToolBrief, At: ev.Time, Sub: sub})
 		}
 	}
-	asks := func(tool string) bool {
-		return tool == "AskUserQuestion" || tool == "request_user_input" || tool == "ExitPlanMode"
-	}
 	var wk wakeTrack
 	var mids []protocol.Event // 一轮进行中对网页消息的当场回答，等网页消息放好再挂上（R-678）
 	for _, ev := range evs {
@@ -374,7 +371,7 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			turns = append(turns, t)
 		case ev.Name == "PreToolUse":
 			t := cur(ev.Time)
-			if asks(ev.ToolName) && !sub {
+			if asksUser(ev.ToolName) && !sub {
 				t.Items = append(t.Items, TurnItem{Act: store.Act{ID: ev.ID, Kind: ItemAsk, At: ev.Time, Text: ev.ToolBrief, Via: ev.ToolName}, Refs: textRefs(ev.ToolBrief)})
 				continue
 			}
@@ -779,8 +776,9 @@ func attachMidReplies(turns []*Turn, mids []protocol.Event, slack time.Duration)
 		if host == nil {
 			continue
 		}
-		// 回答完这一轮就结束了：这段回答就是这一轮的回复，不再重复显示
-		if txt := strings.TrimSpace(ev.LastReply); host.Reply != "" && strings.Contains(host.Reply, txt) {
+		// 回答完这一轮就结束了：仅当本轮最终回复与该段当场回答正文完全一致时合并去重，
+		// 绝不用子串包含误吞较早的独立短答（例如 Stop 含「好」字时误删独立短答「好」）。
+		if txt := strings.TrimSpace(ev.LastReply); txt != "" && strings.TrimSpace(host.Reply) == txt {
 			continue
 		}
 		host.Notes = append(host.Notes, TurnNote{At: ev.Time, Text: ev.LastReply, To: to})

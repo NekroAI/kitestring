@@ -380,7 +380,7 @@ func TestWorkspaceOfflineAndDeliveryConsistency(t *testing.T) {
 	defer st.Close()
 	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := context.Background()
-	now := time.Date(2026, 12, 18, 17, 20, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 
 	offD, err := st.CreateDevice(ctx, "dev-off-1", "tok-off-1")
 	if err != nil {
@@ -483,5 +483,111 @@ func TestWorkspaceOfflineAndDeliveryConsistency(t *testing.T) {
 	dlClaimOffline := h.webDeliveryFor(ctx, claimedAct, offlineCases[0].sess, false, false)
 	if dlClaimOffline.Stage != "claimed" || dlClaimOffline.Mutable {
 		t.Fatalf("claimed stage must not downgrade to saved when device goes offline: %+v", dlClaimOffline)
+	}
+}
+
+func TestSessionCustomNameFirstPromptAndWebRename(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "rename.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(h.Handler(nil))
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	reqJSON := func(method, path string, body any) (int, []byte) {
+		t.Helper()
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, srv.URL+path, r)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out
+	}
+	if code, body := reqJSON(http.MethodPost, "/api/auth/setup", map[string]string{"password": "secret123"}); code != http.StatusOK {
+		t.Fatalf("auth setup failed: %d %s", code, body)
+	}
+
+	dev, err := st.CreateDevice(ctx, "dev-name", HashToken("tok-name"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projID, err := st.ResolveProject(ctx, dev.ID, "/tmp/kitestring", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 首条真实提问记入 first_prompt，后续轮次覆盖 last_prompt 但不覆盖 first_prompt
+	t0 := time.Now().UTC().Add(-10 * time.Minute)
+	s0 := applyEvent(nil, dev.ID, projID, protocol.Event{
+		ID: "e1", Time: t0, Tool: protocol.ToolAgy, SessionID: "s-rename",
+		Name: "UserPromptSubmit", Prompt: "/goal 重构纸鸢会话工作区表格与主题色", Cwd: "/tmp/kitestring",
+	})
+	if err := st.SaveSession(ctx, s0); err != nil {
+		t.Fatal(err)
+	}
+	h.ensureName(ctx, s0)
+
+	s1 := applyEvent(&s0, dev.ID, projID, protocol.Event{
+		ID: "e2", Time: t0.Add(2 * time.Minute), Tool: protocol.ToolAgy, SessionID: "s-rename",
+		Name: "UserPromptSubmit", Prompt: "继续", Cwd: "/tmp/kitestring",
+	})
+	if err := st.SaveSession(ctx, s1); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.GetSession(ctx, s0.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "kitestring-agy" || got.NameCustom {
+		t.Fatalf("ensureName should set auto handle kitestring-agy with name_custom=false, got name=%q custom=%v", got.Name, got.NameCustom)
+	}
+	if got.FirstPrompt != "/goal 重构纸鸢会话工作区表格与主题色" || got.LastPrompt != "继续" {
+		t.Fatalf("first_prompt should persist across turns: first=%q last=%q", got.FirstPrompt, got.LastPrompt)
+	}
+
+	// 2. 网页端重命名：设置自定义名且 name_custom=true，并保留冲突建议与校验
+	if code, body := reqJSON(http.MethodPost, "/api/sessions/"+url.PathEscape(s0.Key)+"/name", map[string]any{"name": "工作区视觉重构"}); code != http.StatusOK {
+		t.Fatalf("web rename failed: %d %s", code, body)
+	}
+	got, _ = st.GetSession(ctx, s0.Key)
+	if got.Name != "工作区视觉重构" || !got.NameCustom {
+		t.Fatalf("expected custom name after web rename, got name=%q custom=%v", got.Name, got.NameCustom)
+	}
+
+	// 3. 网页端「恢复自动标题」：重置 name_custom=false 并恢复默认寻址代号
+	if code, body := reqJSON(http.MethodPost, "/api/sessions/"+url.PathEscape(s0.Key)+"/name", map[string]any{"reset": true}); code != http.StatusOK {
+		t.Fatalf("web reset name failed: %d %s", code, body)
+	}
+	got, _ = st.GetSession(ctx, s0.Key)
+	if got.Name != "kitestring-agy" || got.NameCustom {
+		t.Fatalf("expected reset to restore kitestring-agy with name_custom=false, got name=%q custom=%v", got.Name, got.NameCustom)
+	}
+
+	// 4. 超过 200 字的长用户消息完整入库不被硬截断（PromptMax = 8000）
+	longPrompt := strings.Repeat("这是一段较长的用户需求说明用于验证不被硬截断。", 18) // > 360 字
+	if err := h.ingest(ctx, dev, protocol.Event{
+		ID: "ev-long-prompt", Time: t0.Add(4 * time.Minute), Tool: protocol.ToolAgy, SessionID: "s-rename",
+		Name: "UserPromptSubmit", Prompt: longPrompt, Cwd: "/tmp/kitestring",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = st.GetSession(ctx, s0.Key)
+	if got.LastPrompt != longPrompt {
+		t.Fatalf("long prompt truncated unexpectedly: got len=%d want len=%d", len([]rune(got.LastPrompt)), len([]rune(longPrompt)))
 	}
 }

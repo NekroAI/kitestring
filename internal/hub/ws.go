@@ -21,13 +21,14 @@ type deviceConn struct {
 	out       chan protocol.Envelope
 	done      <-chan struct{}
 	cancel    context.CancelFunc
-	pushMu    sync.Mutex // 决策全集「查库 → 下发」串行（R-413）
-	helloMu   sync.Mutex
-	helloSeen bool
-	caps      map[string]bool
+	pushMu        sync.Mutex // 决策全集「查库 → 下发」串行（R-413）
+	helloMu       sync.Mutex
+	helloSeen     bool
+	awaitingHello bool
+	caps          map[string]bool
 }
 
-func (c *deviceConn) setCaps(caps []string) {
+func (c *deviceConn) setCaps(caps []string) bool {
 	m := make(map[string]bool, len(caps))
 	for _, cap := range caps {
 		if cap != "" {
@@ -35,9 +36,28 @@ func (c *deviceConn) setCaps(caps []string) {
 		}
 	}
 	c.helloMu.Lock()
+	wasAwaiting := c.awaitingHello && !c.helloSeen
 	c.helloSeen = true
+	c.awaitingHello = false
 	c.caps = m
 	c.helloMu.Unlock()
+	return wasAwaiting
+}
+
+func (c *deviceConn) isAwaitingHello() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	return c.awaitingHello && !c.helloSeen
+}
+
+func (c *deviceConn) clearAwaitingHello() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	if !c.awaitingHello || c.helloSeen {
+		return false
+	}
+	c.awaitingHello = false
+	return true
 }
 
 // supportsWakeSession 判断该连接上的 daemon 是否支持 MsgWakeSession（R-470）：
@@ -101,7 +121,16 @@ func (h *Hub) serveDeviceWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	c := &deviceConn{dev: dev, out: make(chan protocol.Envelope, 64), done: ctx.Done(), cancel: cancel}
+	c := &deviceConn{dev: dev, out: make(chan protocol.Envelope, 64), done: ctx.Done(), cancel: cancel, awaitingHello: true}
+	helloFallback := time.AfterFunc(time.Second, func() {
+		if !c.clearAwaitingHello() {
+			return
+		}
+		fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer fcancel()
+		h.pushDecisions(fctx, c.dev.ID)
+	})
+	defer helloFallback.Stop()
 	h.mu.Lock()
 	if old := h.conns[dev.ID]; old != nil {
 		old.cancel() // 同一设备的新连接顶替旧连接
@@ -204,7 +233,9 @@ func (h *Hub) deviceHello(ctx context.Context, c *deviceConn) {
 		cfg := h.deviceConfigFor(ctx, s, dev)
 		c.send(protocol.Envelope{Type: protocol.MsgConfig, Config: &cfg})
 	}
-	h.pushDecisions(ctx, c.dev.ID)
+	if !c.isAwaitingHello() {
+		h.pushDecisions(ctx, c.dev.ID)
+	}
 	h.pushRoles(ctx, c.dev.ID)
 	h.pushKeepOnline(ctx, c.dev.ID)
 	h.pushInstances(ctx, c.dev.ID)
@@ -216,11 +247,17 @@ func (h *Hub) deviceHello(ctx context.Context, c *deviceConn) {
 func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Envelope) {
 	switch e.Type {
 	case protocol.MsgHello:
+		var wasAwaiting bool
 		if e.Hello != nil {
-			c.setCaps(e.Hello.Capabilities)
+			wasAwaiting = c.setCaps(e.Hello.Capabilities)
+		} else {
+			wasAwaiting = c.setCaps(nil)
 		}
 		if err := h.store.SetDeviceOnline(ctx, c.dev.ID, true, e.Hello); err != nil {
 			h.log.Warn("更新设备信息失败", "err", err)
+		}
+		if wasAwaiting {
+			h.pushDecisions(ctx, c.dev.ID)
 		}
 		h.pushCodexQueueEligible(ctx, c.dev.ID)
 		h.pushCompactEligible(ctx, c.dev.ID)
@@ -267,7 +304,11 @@ func (h *Hub) handleDeviceMsg(ctx context.Context, c *deviceConn, e protocol.Env
 		if e.CodexQueueResult != nil {
 			res := *e.CodexQueueResult
 			if h.handleCodexQueueResult(ctx, c.dev, res) {
-				c.send(protocol.Envelope{Type: protocol.MsgCodexQueueAck, Ack: []string{res.WakeID}})
+				ackKey := res.WakeID
+				if c.supportsCodexQueueStatusAck() && res.Status != "" {
+					ackKey = res.WakeID + ":" + res.Status
+				}
+				c.send(protocol.Envelope{Type: protocol.MsgCodexQueueAck, Ack: []string{ackKey}})
 			}
 		}
 	case protocol.MsgCompactCap:

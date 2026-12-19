@@ -646,6 +646,19 @@
       "Agent-claim-decisionRequest": {
         "additionalProperties": false,
         "properties": {
+          "claim_token": {
+            "description": "本次领取的幂等令牌（响应丢失或重启后安全重领）",
+            "type": "string"
+          },
+          "expected_version": {
+            "description": "可选：要求匹配指定版本；0 表示原子领取最新版本",
+            "format": "int64",
+            "type": "integer"
+          },
+          "instance": {
+            "description": "发起投递的终端/进程实例标识",
+            "type": "string"
+          },
           "session_key": {
             "minLength": 1,
             "type": "string"
@@ -662,8 +675,17 @@
           "claimed": {
             "type": "boolean"
           },
+          "formatted_answer": {
+            "type": "string"
+          },
           "message": {
             "$ref": "#/components/schemas/Decision"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
           }
         },
         "required": [
@@ -16586,6 +16608,52 @@
         ],
         "type": "object"
       },
+      "Rename-sessionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "自定义会话名（1-20 字，不含冒号，不和身份同名）",
+            "type": "string"
+          },
+          "note": {
+            "description": "一句话说明（40 字以内，空字符串清除）",
+            "type": "string"
+          },
+          "reset": {
+            "description": "恢复自动标题（清除自定义名标记，恢复默认寻址代号）",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "Rename-sessionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "name_custom": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          },
+          "session_key": {
+            "type": "string"
+          },
+          "suffixed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_key",
+          "name",
+          "name_custom",
+          "note",
+          "suffixed"
+        ],
+        "type": "object"
+      },
       "Replace-secret-valuesRequest": {
         "additionalProperties": false,
         "properties": {
@@ -19568,6 +19636,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "first_prompt": {
+            "type": "string"
+          },
           "idle_at": {
             "format": "date-time",
             "type": "string"
@@ -19645,6 +19716,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "name_custom": {
+            "type": "boolean"
           },
           "note": {
             "type": "string"
@@ -27058,7 +27132,7 @@
             "description": "Error"
           }
         },
-        "summary": "设备在投递网页消息前原子领取（与网页编辑/撤回竞争，R-905）",
+        "summary": "设备在投递网页消息前原子领取（核对设备与会话实例归属，与网页编辑/撤回竞争，返回最新正文、引用和附件，R-905）",
         "tags": [
           "agent"
         ]
@@ -38402,6 +38476,57 @@
           }
         },
         "summary": "原子撤回仍由纸鸢控制的待送网页消息（R-905）",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{key}/name": {
+      "post": {
+        "operationId": "rename-session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rename-sessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rename-sessionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "在网页端重命名会话或恢复自动标题（与团队 --to 寻址名兼容）",
         "tags": [
           "sessions"
         ]

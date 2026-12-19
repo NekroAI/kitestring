@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useScope } from '../app/scope'
-import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, ChevronRight, CircleDollarSign } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronRight, CircleDollarSign } from 'lucide-react'
 import { type Schemas } from '../api/client'
 import {
   useUsage,
@@ -31,6 +31,7 @@ import {
 } from '../lib/usage'
 import { cx } from '../lib/util'
 import { Badge, Blank, Button, Card, Empty, ErrorState, OrBlank, Segmented, Skeleton, Tip } from '../ui/base'
+import { SelectField } from '../ui/overlay'
 import { ModelPricingDrawer, TokenMixStrip, ToolMark, UsageDetailDrawer, displayUsageRole } from '../app/UsageDrawers'
 import { useOpenSession, useParamPage } from '../app/nav'
 import { UsageQuotaSection } from '../app/UsageQuota'
@@ -43,32 +44,6 @@ const RANGES: UsageRange[] = ['today', '7d', '30d', '90d', 'month', 'all', 'cust
 const SCOPES: UsageScope[] = ['all', 'main', 'subagent']
 const DIMS: UsageDim[] = ['device', 'harness', 'device_harness', 'model', 'project', 'req', 'role', 'session']
 const SESSION_PAGE_SIZE = 30
-
-function SelectBox({
-  value,
-  onChange,
-  label,
-  children,
-}: {
-  value: string
-  onChange: (v: string) => void
-  label: string
-  children: React.ReactNode
-}) {
-  return (
-    <div className="relative inline-flex max-w-full items-center">
-      <select
-        aria-label={label}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-8 max-w-[190px] appearance-none truncate rounded-lg border border-line bg-surface pr-7 pl-2.5 text-[12.5px] text-fg shadow-xs transition-colors hover:border-line-strong focus:border-accent focus:ring-3 focus:ring-[var(--ring)] focus:outline-none"
-      >
-        {children}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-2 size-3.5 text-fg-3" />
-    </div>
-  )
-}
 
 // ---------- 中部左栏：消耗趋势堆叠柱图 ----------
 
@@ -791,21 +766,14 @@ function DimensionTable({
           <div className="flex items-center justify-between gap-2 border-b border-line bg-sunken/35 px-3.5 py-2 text-xs">
             <div className="flex items-center gap-1.5">
               <span className="text-fg-3">{U.dim.sortBy}</span>
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label={U.dim.sortBy}
-                  value={sortKey}
-                  onChange={(e) => onSort(e.target.value as UsageSortKey)}
-                  className="h-7 appearance-none rounded-lg border border-line bg-surface pr-6 pl-2 text-xs font-medium text-fg focus:border-accent focus:outline-none"
-                >
-                  {sortOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-1.5 size-3 text-fg-3" />
-              </div>
+              <SelectField<UsageSortKey>
+                size="xs"
+                aria-label={U.dim.sortBy}
+                value={sortKey}
+                onChange={onSort}
+                options={sortOptions}
+                className="font-medium"
+              />
             </div>
             <button
               type="button"
@@ -1154,38 +1122,50 @@ export default function UsagePage() {
             />
           </div>
         )}
-        <SelectBox value={deviceId} onChange={setDeviceId} label={U.allDevices}>
-          <option value="">{U.allDevices}</option>
-          {(d?.facets.devices ?? []).map((dev) => (
-            <option key={dev.id} value={dev.id}>
-              {dev.name}
-            </option>
-          ))}
-        </SelectBox>
-        <SelectBox value={harness} onChange={setHarness} label={U.allHarnesses}>
-          <option value="">{U.allHarnesses}</option>
-          {(d?.facets.harnesses ?? []).map((h) => (
-            <option key={h.key} value={h.key}>
-              {h.label}
-            </option>
-          ))}
-        </SelectBox>
-        <SelectBox value={model} onChange={setModel} label={U.allModels}>
-          <option value="">{U.allModels}</option>
-          {(d?.facets.models ?? []).map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </SelectBox>
-        <SelectBox value={role} onChange={setRole} label={U.allRoles}>
-          <option value="">{U.allRoles}</option>
-          {(d?.facets.roles ?? []).map((rl) => (
-            <option key={rl.key} value={rl.key}>
-              {displayUsageRole(rl.key, rl.label)}
-            </option>
-          ))}
-        </SelectBox>
+        <SelectField
+          size="sm"
+          aria-label={U.allDevices}
+          value={deviceId}
+          onChange={setDeviceId}
+          className="max-w-[190px]"
+          options={[
+            { value: '', label: U.allDevices },
+            ...(d?.facets.devices ?? []).map((dev) => ({ value: dev.id, label: dev.name })),
+          ]}
+        />
+        <SelectField
+          size="sm"
+          aria-label={U.allHarnesses}
+          value={harness}
+          onChange={setHarness}
+          className="max-w-[190px]"
+          options={[
+            { value: '', label: U.allHarnesses },
+            ...(d?.facets.harnesses ?? []).map((h) => ({ value: h.key, label: h.label })),
+          ]}
+        />
+        <SelectField
+          size="sm"
+          aria-label={U.allModels}
+          value={model}
+          onChange={setModel}
+          className="max-w-[190px]"
+          options={[
+            { value: '', label: U.allModels },
+            ...(d?.facets.models ?? []).map((m) => ({ value: m, label: m })),
+          ]}
+        />
+        <SelectField
+          size="sm"
+          aria-label={U.allRoles}
+          value={role}
+          onChange={setRole}
+          className="max-w-[190px]"
+          options={[
+            { value: '', label: U.allRoles },
+            ...(d?.facets.roles ?? []).map((rl) => ({ value: rl.key, label: displayUsageRole(rl.key, rl.label) })),
+          ]}
+        />
         <Segmented<UsageScope>
           size="sm"
           value={scope}

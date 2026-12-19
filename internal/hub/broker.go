@@ -184,13 +184,14 @@ type LiveStopPush struct {
 type SessionMsgPush struct {
 	Rev        int64           `json:"rev"`
 	SessionKey string          `json:"session_key"`
-	Kind       string          `json:"kind"` // message | prompt | stop | tool | mid_reply | sync
+	Kind       string          `json:"kind"` // message | prompt | stop | tool | mid_reply | item | sync
 	TurnID     string          `json:"turn_id,omitempty"`
 	Message    *TurnMessage    `json:"message,omitempty"`
 	Prompt     *LivePromptPush `json:"prompt,omitempty"`
 	Stop       *LiveStopPush   `json:"stop,omitempty"`
 	Tool       *ToolCall       `json:"tool,omitempty"`
 	MidReply   *TurnNote       `json:"mid_reply,omitempty"`
+	Item       *TurnItem       `json:"item,omitempty"`
 }
 
 // publishSessionMsg 立即推送单会话实时消息/工具/输入增量（不经 300ms 合并延迟）。

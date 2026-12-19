@@ -55,7 +55,7 @@ func (d *Daemon) takeAgyMidRepliesLocked(key, sid, transcriptPath string, now ti
 				Tool:      protocol.ToolAgy,
 				Name:      protocol.EventMidReply,
 				SessionID: sid,
-				Prompt:    summary.Truncate(a.text, 200),
+				Prompt:    summary.Truncate(a.text, protocol.PromptMax),
 				LastReply: summary.Truncate(reply, protocol.MidReplyMax),
 			})
 			continue

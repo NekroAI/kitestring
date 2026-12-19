@@ -73,6 +73,10 @@ func Open(path string) (*Store, error) {
 		`CREATE INDEX IF NOT EXISTS relay_auths_timeout ON relay_auths(timeout_decision_id) WHERE timeout_decision_id != ''`,
 		// 统一会话工作区网页消息客户端请求幂等去重（R-905）
 		`CREATE UNIQUE INDEX IF NOT EXISTS decisions_client_req ON decisions(session_key, client_req_id) WHERE client_req_id != ''`,
+		// S10：工作区摘要与未读统计按会话+阶段/类型+时间范围直接定位，避免扫描整表长正文
+		`CREATE INDEX IF NOT EXISTS turn_messages_session_phase ON turn_messages(session_key, phase, at, seq)`,
+		`CREATE INDEX IF NOT EXISTS decisions_session_kind_created ON decisions(session_key, kind, created_at) WHERE withdrawn_at = ''`,
+		`CREATE INDEX IF NOT EXISTS decisions_session_pending ON decisions(session_key, kind, status, created_at) WHERE status = 'pending'`,
 	} {
 		if _, err := db.Exec(ix); err != nil {
 			db.Close()
@@ -419,21 +423,30 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"decisions", "claimed_at", "TEXT NOT NULL DEFAULT ''"},
 	{"decisions", "withdrawn_at", "TEXT NOT NULL DEFAULT ''"},
 	{"decisions", "delivery_stage", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "legacy_sent_at", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "claimed_device", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "claimed_instance", "TEXT NOT NULL DEFAULT ''"},
+	{"decisions", "claim_token", "TEXT NOT NULL DEFAULT ''"},
 	// R-689：讨论连续 AI 发言上限（0 表示不限，默认 10）
 	{"discussions", "ai_pause_after", "INTEGER NOT NULL DEFAULT 10"},
+	// 区分人工/代理显式命名与系统自动生成的「目录-工具」寻址代号，并记下首条真实用户提问供可读标题派生
+	{"sessions", "name_custom", "INTEGER NOT NULL DEFAULT 0"},
+	{"sessions", "first_prompt", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // columnFills：列刚补上时执行一次的回填（R-239），之后不再跑——老数据从文字里推一次，新数据由写入方明确给出。
 var columnFills = map[string]func(*sql.DB) error{
-	"sessions.wait_kind":        fillWaitKind,
-	"decisions.verdict":         fillVerdict,
-	"decisions.rec_option":      fillRecOption,
-	"decisions.fyi":             fillTellFYI,
-	"secrets.seq":               fillSecretSeq,
-	"lane_tokens.device_id":     fillUsageDeviceID("lane_tokens"),
+	"sessions.wait_kind":         fillWaitKind,
+	"decisions.verdict":          fillVerdict,
+	"decisions.rec_option":       fillRecOption,
+	"decisions.fyi":              fillTellFYI,
+	"secrets.seq":                fillSecretSeq,
+	"lane_tokens.device_id":      fillUsageDeviceID("lane_tokens"),
 	"lane_token_hours.device_id": fillUsageDeviceID("lane_token_hours"),
-	"lane_colds.device_id":      fillUsageDeviceID("lane_colds"),
-	"projects.color":            fillProjectColor,
+	"lane_colds.device_id":       fillUsageDeviceID("lane_colds"),
+	"projects.color":             fillProjectColor,
+	"sessions.name_custom":       fillSessionNameCustom,
+	"sessions.first_prompt":      fillSessionFirstPrompt,
 }
 
 // fillProjectColor：颜色列刚补上时，给纸鸢自己的项目（名为 kitestring）配上朱砂（R-535）；

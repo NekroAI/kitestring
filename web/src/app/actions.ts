@@ -231,6 +231,12 @@ export function useActions() {
         ['sessions'],
         fail.pinSession,
       ),
+    renameSession: (key: string, body: { name?: string; note?: string; reset?: boolean }) =>
+      run(
+        () => unwrap(api.POST('/api/sessions/{key}/name', { params: { path: { key } }, body })),
+        ['sessions'],
+        fail.renameSession,
+      ),
     markSessionRead: async (key: string, cursorAt?: string) => {
       try {
         const r = await unwrap(

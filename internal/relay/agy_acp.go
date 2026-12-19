@@ -416,6 +416,10 @@ func (c *ACPClient) Alive() bool {
 
 // Prompt 向当前 ACP 会话发送一轮消息（支持文本 + 图片内容块），阻塞到该轮完成或 ctx 取消。
 func (c *ACPClient) Prompt(ctx context.Context, text string, images []ACPImage) (ACPPromptResult, error) {
+	return c.PromptWithOnSent(ctx, text, images, nil)
+}
+
+func (c *ACPClient) PromptWithOnSent(ctx context.Context, text string, images []ACPImage, onSent func()) (ACPPromptResult, error) {
 	blocks := make([]map[string]any, 0, 1+len(images))
 	var fallbackPaths []string
 	for _, img := range images {
@@ -444,10 +448,10 @@ func (c *ACPClient) Prompt(ctx context.Context, text string, images []ACPImage) 
 	c.replyBuf.Reset()
 	c.replyMu.Unlock()
 
-	raw, err := c.call(ctx, "session/prompt", map[string]any{
+	raw, err := c.callWithOnSent(ctx, "session/prompt", map[string]any{
 		"sessionId": c.sessionID,
 		"prompt":    blocks,
-	})
+	}, onSent)
 	if err != nil {
 		return ACPPromptResult{}, err
 	}
@@ -523,6 +527,10 @@ func (c *ACPClient) Close() error {
 }
 
 func (c *ACPClient) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	return c.callWithOnSent(ctx, method, params, nil)
+}
+
+func (c *ACPClient) callWithOnSent(ctx context.Context, method string, params any, onSent func()) (json.RawMessage, error) {
 	id := c.nextID.Add(1)
 	ch := make(chan rpcResponse, 1)
 	c.mu.Lock()
@@ -546,6 +554,9 @@ func (c *ACPClient) call(ctx context.Context, method string, params any) (json.R
 		"params":  params,
 	}); err != nil {
 		return nil, err
+	}
+	if onSent != nil {
+		onSent()
 	}
 
 	select {

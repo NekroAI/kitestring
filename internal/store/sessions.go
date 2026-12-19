@@ -51,6 +51,7 @@ type Session struct {
 	WaitKind         string     `json:"wait_kind" enum:",approval,question"` // 在等你什么（R-239）：approval 等你授权，question 用提问工具在问你；由 hook 事件定，不看文字
 	ApprovalInferred bool       `json:"approval_inferred,omitempty"`         // 是否为根据主线程长时间无结果推测的等待确认（R-644）
 	LastPrompt       string     `json:"last_prompt"`
+	FirstPrompt      string     `json:"first_prompt,omitempty"`
 	Summary          string     `json:"summary"`
 	StateSince       time.Time  `json:"state_since"` // 当前状态开始的时间
 	Turns            int        `json:"turns"`       // 用户提交过的轮数
@@ -65,6 +66,7 @@ type Session struct {
 	Title            string     `json:"title"`    // 模型生成的会话标题：此刻在做什么，每轮可能变
 	// Name / Note：会话自报的名字和一句说明（R-416），和模型生成的 Title 分开存、不被覆盖；没自报时 Name 是接入项目时定下的默认名（目录名-工具）
 	Name       string `json:"name"`
+	NameCustom bool   `json:"name_custom,omitempty"`
 	Note       string `json:"note"`
 	DigestDone string `json:"digest_done"` // 等你回复时：这一轮做了什么（模型摘要）
 	// ReplyAsk：最后一条回复像在问你时它的最后一段（R-117）。只给 ks wait 提醒会话「请提决策」用，不给网页（R-239：待处理只认明确记录）
@@ -231,9 +233,9 @@ type RequirementRef struct {
 }
 
 const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, d.hostname, d.platform, d.version, d.online, COALESCE(s.project_id, ''), COALESCE(p.name, ''),
-	s.client, s.terminal, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.approval_inferred, s.last_prompt, s.summary,
+	s.client, s.terminal, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.approval_inferred, s.last_prompt, s.first_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
-	s.title, s.name, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
+	s.title, s.name, s.name_custom, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
 	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started, s.launch_mode, s.stuck_kind, s.stuck_at
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
@@ -242,9 +244,9 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var started, active, since, toolAt, doneAt, parkedUntil, tasks, retired, idle, idleWait, offline, stopped, stuckAt string
 	var ended, keepOnlineUntil, relayExemptUntil, lastUserInputAt sql.NullString
 	err := row.Scan(&x.Key, &x.Tool, &x.SessionID, &x.DeviceID, &x.DeviceName, &x.DeviceHostname, &x.DevicePlatform, &x.DeviceVersion, &x.DeviceOnline, &x.ProjectID, &x.ProjectName,
-		&x.Client, &x.Terminal, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.ApprovalInferred, &x.LastPrompt, &x.Summary,
+		&x.Client, &x.Terminal, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.ApprovalInferred, &x.LastPrompt, &x.FirstPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
-		&x.Title, &x.Name, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
+		&x.Title, &x.Name, &x.NameCustom, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
 		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted, &x.LaunchMode, &x.StuckKind, &stuckAt)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
@@ -586,19 +588,21 @@ func (s *Store) SaveSession(ctx context.Context, x Session) error {
 	if x.LastUserInputAt != nil && !x.LastUserInputAt.IsZero() {
 		lastUserInput = ts(*x.LastUserInputAt)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(key, tool, session_id, device_id, project_id, client, terminal, profile, profile_dir, launcher, model, cwd, branch, dirty, state, state_detail, wait_kind, approval_inferred, last_prompt, summary,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(key, tool, session_id, device_id, project_id, client, terminal, profile, profile_dir, launcher, model, cwd, branch, dirty, state, state_detail, wait_kind, approval_inferred, last_prompt, first_prompt, summary,
 			state_since, turns, turn_tools, last_tool, last_tool_at, subagents, perm_mode, compactions, worktree, instance, prev_instance, done_at, parked, parked_until, tasks, background, started_at, last_active_at, ended_at, last_user_input_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(key) DO UPDATE SET device_id = excluded.device_id, project_id = excluded.project_id, client = excluded.client, terminal = excluded.terminal, profile = excluded.profile, profile_dir = excluded.profile_dir, launcher = excluded.launcher, model = excluded.model,
 			cwd = excluded.cwd, branch = excluded.branch, dirty = excluded.dirty, state = excluded.state, state_detail = excluded.state_detail, wait_kind = excluded.wait_kind, approval_inferred = excluded.approval_inferred,
-			last_prompt = excluded.last_prompt, summary = excluded.summary, state_since = excluded.state_since, turns = excluded.turns,
+			last_prompt = excluded.last_prompt,
+			first_prompt = CASE WHEN sessions.first_prompt <> '' THEN sessions.first_prompt ELSE excluded.first_prompt END,
+			summary = excluded.summary, state_since = excluded.state_since, turns = excluded.turns,
 			turn_tools = excluded.turn_tools, last_tool = excluded.last_tool, last_tool_at = excluded.last_tool_at, subagents = excluded.subagents,
 			perm_mode = excluded.perm_mode, compactions = excluded.compactions, worktree = excluded.worktree,
 			instance = excluded.instance, prev_instance = excluded.prev_instance, done_at = excluded.done_at, parked = excluded.parked, parked_until = excluded.parked_until, tasks = excluded.tasks, background = excluded.background,
 			last_active_at = excluded.last_active_at, ended_at = excluded.ended_at,
 			last_user_input_at = COALESCE(excluded.last_user_input_at, sessions.last_user_input_at)`,
 		x.Key, x.Tool, x.SessionID, x.DeviceID, nullStr(x.ProjectID), x.Client, x.Terminal, x.Profile, x.ProfileDir, x.Launcher, x.Model, x.Cwd, x.Branch, x.Dirty, x.State, x.StateDetail, x.WaitKind, x.ApprovalInferred,
-		x.LastPrompt, x.Summary, since, x.Turns, x.TurnTools, x.LastTool, toolAt, x.Subagents, x.PermMode, x.Compactions, x.Worktree,
+		x.LastPrompt, x.FirstPrompt, x.Summary, since, x.Turns, x.TurnTools, x.LastTool, toolAt, x.Subagents, x.PermMode, x.Compactions, x.Worktree,
 		x.Instance, x.PrevInstance, doneAt, x.Parked, parkedUntil, tasks, x.Background, ts(x.StartedAt), ts(x.LastActiveAt), ended, lastUserInput)
 	return err
 }
@@ -637,17 +641,192 @@ func (s *Store) SetSessionAI(ctx context.Context, key string, a SessionAI) error
 	return err
 }
 
-// SetSessionName 记下会话自报的名字和说明（R-416）；nil 表示不改。
+// SetSessionName 记下会话显式自报或用户手动设置的名字和说明（R-416）；nil 表示不改。写入名字时同时记 name_custom = 1。
 func (s *Store) SetSessionName(ctx context.Context, key string, name, note *string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET
 		name = CASE WHEN ? THEN ? ELSE name END,
+		name_custom = CASE WHEN ? THEN 1 ELSE name_custom END,
 		note = CASE WHEN ? THEN ? ELSE note END
-		WHERE key = ?`, name != nil, deref(name), note != nil, deref(note), key)
+		WHERE key = ?`, name != nil, deref(name), name != nil, note != nil, deref(note), key)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// SetDefaultSessionName 为尚未命名的会话写入自动生成的默认寻址代号（如 目录名-工具），保持 name_custom = 0。
+func (s *Store) SetDefaultSessionName(ctx context.Context, key, name string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET name = ?, name_custom = 0 WHERE key = ? AND name = ''`, name, key)
+	return err
+}
+
+// ResetSessionCustomName 清除用户的显式自定义名标记并恢复默认寻址代号（保留团队 --to 路由兼容）。
+func (s *Store) ResetSessionCustomName(ctx context.Context, key, defaultHandle string, note *string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET
+		name = ?,
+		name_custom = 0,
+		note = CASE WHEN ? THEN ? ELSE note END
+		WHERE key = ?`, defaultHandle, note != nil, deref(note), key)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// isAutoGeneratedName 判断旧版会话的 name 是否符合系统自动生成的「目录/项目名-工具(-序号)」模式。
+func isAutoGeneratedName(name, cwd, projectName, tool string) bool {
+	name = strings.TrimSpace(name)
+	tool = strings.TrimSpace(tool)
+	if name == "" || tool == "" {
+		return false
+	}
+	// 去掉末尾 -2 / -3 序号
+	trimmed := name
+	if idx := strings.LastIndexByte(trimmed, '-'); idx > 0 {
+		suf := trimmed[idx+1:]
+		allDigits := len(suf) > 0
+		for i := 0; i < len(suf); i++ {
+			if suf[i] < '0' || suf[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			trimmed = trimmed[:idx]
+		}
+	}
+	lowerTrimmed := strings.ToLower(trimmed)
+	lowerTool := strings.ToLower(tool)
+	if lowerTrimmed == lowerTool {
+		return true
+	}
+	sanitizeBase := func(raw string) string {
+		s := strings.Join(strings.Fields(strings.NewReplacer(":", "-", "：", "-").Replace(strings.TrimSpace(raw))), "-")
+		if r := []rune(s); len(r) > 24 {
+			s = string(r[:24])
+		}
+		return s
+	}
+	cleanCwd := strings.TrimRight(strings.ReplaceAll(cwd, `\`, "/"), "/")
+	cwdBase := ""
+	if cleanCwd != "" {
+		if i := strings.LastIndexByte(cleanCwd, '/'); i >= 0 {
+			cwdBase = cleanCwd[i+1:]
+		} else {
+			cwdBase = cleanCwd
+		}
+		if cwdBase == "." {
+			cwdBase = ""
+		}
+	}
+	for _, cand := range []string{sanitizeBase(cwdBase), sanitizeBase(projectName)} {
+		if cand == "" {
+			continue
+		}
+		if lowerTrimmed == strings.ToLower(cand+"-"+tool) {
+			return true
+		}
+	}
+	return false
+}
+
+// fillSessionNameCustom 列刚补上时回填一次：非自动「目录-工具」格式的既有名字标为 name_custom = 1。
+func fillSessionNameCustom(db *sql.DB) error {
+	rows, err := db.Query(`SELECT s.key, s.name, s.cwd, COALESCE(p.name, ''), s.tool FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.name <> ''`)
+	if err != nil {
+		return err
+	}
+	var customKeys []string
+	for rows.Next() {
+		var key, name, cwd, proj, tool string
+		if err := rows.Scan(&key, &name, &cwd, &proj, &tool); err != nil {
+			rows.Close()
+			return err
+		}
+		if !isAutoGeneratedName(name, cwd, proj, tool) {
+			customKeys = append(customKeys, key)
+		}
+	}
+	rows.Close()
+	for _, k := range customKeys {
+		if _, err := db.Exec(`UPDATE sessions SET name_custom = 1 WHERE key = ?`, k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fillSessionFirstPrompt 列刚补上时回填一次：取每个会话最早一条真实用户提问写入 first_prompt，无事件时兜底 last_prompt。
+func fillSessionFirstPrompt(db *sql.DB) error {
+	rows, err := db.Query(`SELECT key, last_prompt FROM sessions WHERE first_prompt = ''`)
+	if err != nil {
+		return err
+	}
+	type sessItem struct{ key, lastPrompt string }
+	var items []sessItem
+	for rows.Next() {
+		var it sessItem
+		if err := rows.Scan(&it.key, &it.lastPrompt); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, it)
+	}
+	rows.Close()
+
+	for _, it := range items {
+		evRows, err := db.Query(`SELECT COALESCE(json_extract(payload, '$.prompt'), ''), COALESCE(json_extract(payload, '$.source'), '')
+			FROM events
+			WHERE session_key = ? AND name = 'UserPromptSubmit' AND COALESCE(json_extract(payload, '$.agent_id'), '') = ''
+			ORDER BY time ASC LIMIT 20`, it.key)
+		if err != nil {
+			return err
+		}
+		chosen := ""
+		fallback := ""
+		for evRows.Next() {
+			var p, src string
+			if err := evRows.Scan(&p, &src); err != nil {
+				evRows.Close()
+				return err
+			}
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+			if fallback == "" && !strings.HasPrefix(p, "<") {
+				fallback = p
+			}
+			if src == "auto" || src == "compact" || src == "resume" || src == "relay" {
+				continue
+			}
+			if strings.HasPrefix(p, "<") || strings.HasPrefix(p, "[Kitestring]") {
+				continue
+			}
+			chosen = p
+			break
+		}
+		evRows.Close()
+		if chosen == "" {
+			chosen = fallback
+		}
+		if chosen == "" {
+			lp := strings.TrimSpace(it.lastPrompt)
+			if lp != "" && !strings.HasPrefix(lp, "<") {
+				chosen = lp
+			}
+		}
+		if chosen != "" {
+			if _, err := db.Exec(`UPDATE sessions SET first_prompt = ? WHERE key = ? AND first_prompt = ''`, chosen, it.key); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

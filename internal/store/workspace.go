@@ -201,8 +201,8 @@ func (s *Store) FillWorkspaceSummaries(ctx context.Context, principal string, li
 		}
 	}
 
-	// 读取 sessions.last_reply / last_reply_at 兜底
-	rows, err = s.db.QueryContext(ctx, `SELECT key, last_reply, last_reply_at FROM sessions WHERE key IN `+ph, args...)
+	// 读取 sessions.last_reply / last_reply_at 兜底（仅截断预览长度，不读 20KB 整段正文）
+	rows, err = s.db.QueryContext(ctx, `SELECT key, substr(ltrim(last_reply, char(9, 10, 13, 32)), 1, 512), last_reply_at FROM sessions WHERE key IN `+ph, args...)
 	if err != nil {
 		return err
 	}
@@ -218,120 +218,274 @@ func (s *Store) FillWorkspaceSummaries(ctx context.Context, principal string, li
 	}
 	rows.Close()
 
-	// 批量查 turn_replies（正式答复）
-	rows, err = s.db.QueryContext(ctx, `SELECT session_key, at, text FROM turn_replies WHERE session_key IN `+ph+` ORDER BY at ASC`, args...)
-	if err != nil {
-		return err
+	// 2a. 按会话分别取最新 1 条预览（相关子查询 ORDER BY ... DESC LIMIT 1 命中覆盖索引直达尾条 O(log N)，只读 512 字符预览）。
+	type cutEntry struct {
+		key    string
+		cut    time.Time
+		cutTS  string
+		pairTS string
 	}
+	cuts := make([]cutEntry, 0, len(list))
+	cutByKey := make(map[string]time.Time, len(list))
+	for _, x := range list {
+		cut := baseline
+		if x.ReadCursorAt != nil && x.ReadCursorAt.After(cut) {
+			cut = *x.ReadCursorAt
+		}
+		cutByKey[x.Key] = cut
+		cuts = append(cuts, cutEntry{
+			key:    x.Key,
+			cut:    cut,
+			cutTS:  ts(cut),
+			pairTS: ts(cut.Add(-120 * time.Second)),
+		})
+	}
+
 	unreadReplies := make(map[string]int, len(list))
-	type seenReply struct {
-		at   time.Time
-		norm string
-	}
-	seenReplies := make(map[string][]seenReply, len(list))
-	for rows.Next() {
-		var sk, atStr, text string
-		if err := rows.Scan(&sk, &atStr, &text); err != nil {
-			rows.Close()
+	hasReplyRows := make(map[string]bool, len(list))
+	const cutChunkSize = 200
+	for start := 0; start < len(cuts); start += cutChunkSize {
+		chunk := cuts[start:min(start+cutChunkSize, len(cuts))]
+		keyVals := make([]string, len(chunk))
+		keyArgs := make([]any, 0, len(chunk))
+		cutVals := make([]string, len(chunk))
+		cutArgs := make([]any, 0, len(chunk)*2)
+		for i, c := range chunk {
+			keyVals[i] = "(?)"
+			keyArgs = append(keyArgs, c.key)
+			cutVals[i] = "(?, ?)"
+			cutArgs = append(cutArgs, c.key, c.cutTS)
+		}
+		keysCTE := `WITH keys(sk) AS (VALUES ` + strings.Join(keyVals, ",") + `) `
+		cutsCTE := `WITH cuts(sk, cut_at) AS (VALUES ` + strings.Join(cutVals, ",") + `) `
+
+		rows, err = s.db.QueryContext(ctx, keysCTE+`SELECT r.session_key, r.at, substr(ltrim(r.text, char(9, 10, 13, 32)), 1, 512)
+			FROM keys k
+			JOIN turn_replies r ON r.rowid = (
+				SELECT rowid FROM turn_replies WHERE session_key = k.sk ORDER BY at DESC LIMIT 1
+			)`, keyArgs...)
+		if err != nil {
 			return err
 		}
-		x := byKey[sk]
-		if x == nil {
-			continue
+		for rows.Next() {
+			var sk, atStr, preview string
+			if err := rows.Scan(&sk, &atStr, &preview); err != nil {
+				rows.Close()
+				return err
+			}
+			if atStr != "" {
+				hasReplyRows[sk] = true
+				bump(sk, parseTS(atStr), preview, "reply")
+			}
 		}
-		t := parseTS(atStr)
-		bump(sk, t, text, "reply")
-		seenReplies[sk] = append(seenReplies[sk], seenReply{at: t, norm: normalizeReplyText(text)})
-		cut := baseline
-		if x.ReadCursorAt != nil && x.ReadCursorAt.After(cut) {
-			cut = *x.ReadCursorAt
-		}
-		if t.After(cut) {
-			unreadReplies[sk]++
-		}
-	}
-	rows.Close()
+		rows.Close()
 
-	// 批量查 turn_messages（正式答复 phase='final'，R-909）：与 turn_replies 交叉去重，不计 commentary 公开进度以免扰动排序和未读口径
-	rows, err = s.db.QueryContext(ctx, `SELECT session_key, at, text FROM turn_messages WHERE phase = 'final' AND session_key IN `+ph+` ORDER BY at ASC, seq ASC`, args...)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var sk, atStr, text string
-		if err := rows.Scan(&sk, &atStr, &text); err != nil {
-			rows.Close()
+		rows, err = s.db.QueryContext(ctx, keysCTE+`SELECT m.session_key, m.at, substr(ltrim(m.text, char(9, 10, 13, 32)), 1, 512)
+			FROM keys k
+			JOIN turn_messages m ON m.rowid = (
+				SELECT rowid FROM turn_messages WHERE session_key = k.sk AND phase = 'final' ORDER BY at DESC, seq DESC LIMIT 1
+			)`, keyArgs...)
+		if err != nil {
 			return err
 		}
-		x := byKey[sk]
-		if x == nil {
-			continue
-		}
-		t := parseTS(atStr)
-		bump(sk, t, text, "reply")
-		norm := normalizeReplyText(text)
-		dup := false
-		for _, sr := range seenReplies[sk] {
-			if sr.norm != norm {
-				continue
+		for rows.Next() {
+			var sk, atStr, preview string
+			if err := rows.Scan(&sk, &atStr, &preview); err != nil {
+				rows.Close()
+				return err
 			}
-			diff := t.Sub(sr.at)
-			if diff < 0 {
-				diff = -diff
-			}
-			if diff <= 120*time.Second {
-				dup = true
-				break
+			if atStr != "" {
+				hasReplyRows[sk] = true
+				bump(sk, parseTS(atStr), preview, "reply")
 			}
 		}
-		if dup {
-			continue
+		rows.Close()
+
+		noteArgs := append(append([]any{}, keyArgs...), KindNote, WebReplyQuestion)
+		rows, err = s.db.QueryContext(ctx, keysCTE+`SELECT d.session_key, d.created_at, substr(ltrim(d.answer, char(9, 10, 13, 32)), 1, 512)
+			FROM keys k
+			JOIN decisions d ON d.rowid = (
+				SELECT rowid FROM decisions
+				WHERE session_key = k.sk AND kind = ? AND question = ? AND withdrawn_at = ''
+				ORDER BY created_at DESC LIMIT 1
+			)`, noteArgs...)
+		if err != nil {
+			return err
 		}
-		seenReplies[sk] = append(seenReplies[sk], seenReply{at: t, norm: norm})
-		cut := baseline
-		if x.ReadCursorAt != nil && x.ReadCursorAt.After(cut) {
-			cut = *x.ReadCursorAt
+		for rows.Next() {
+			var sk, createdAt, preview string
+			if err := rows.Scan(&sk, &createdAt, &preview); err != nil {
+				rows.Close()
+				return err
+			}
+			if createdAt != "" {
+				bump(sk, parseTS(createdAt), preview, "user")
+			}
 		}
-		if t.After(cut) {
+		rows.Close()
+
+		// 2b. 未读正式答复统计：先只查每个会话严格晚于各自 read_cursor/baseline 的增量行（不读历史正文），
+		// 仅当存在未配对的 unread turn_replies 且落在 cursor+120s 内时，才回查该会话 [cursor-120s, cursor] 的已读 turn_messages 去重。
+		type replyRec struct {
+			turnID  string
+			at      time.Time
+			norm    string
+			matched bool
+		}
+		stopReplies := make(map[string][]replyRec)
+		stopByNorm := make(map[string]map[string][]int)
+
+		rows, err = s.db.QueryContext(ctx, cutsCTE+`SELECT r.session_key, r.turn_id, r.at, r.text
+			FROM turn_replies r JOIN cuts c ON r.session_key = c.sk
+			WHERE r.at > c.cut_at
+			ORDER BY r.session_key, r.at ASC`, cutArgs...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var sk, turnID, atStr, text string
+			if err := rows.Scan(&sk, &turnID, &atStr, &text); err != nil {
+				rows.Close()
+				return err
+			}
+			norm := normalizeReplyText(text)
+			idx := len(stopReplies[sk])
+			stopReplies[sk] = append(stopReplies[sk], replyRec{turnID: turnID, at: parseTS(atStr), norm: norm})
+			m := stopByNorm[sk]
+			if m == nil {
+				m = map[string][]int{}
+				stopByNorm[sk] = m
+			}
+			m[norm] = append(m[norm], idx)
+		}
+		rows.Close()
+
+		pairStopReply := func(sk, turnID, text string, t time.Time) {
+			buckets := stopByNorm[sk]
+			if len(buckets) == 0 {
+				return
+			}
+			norm := normalizeReplyText(text)
+			idxs := buckets[norm]
+			if len(idxs) == 0 {
+				return
+			}
+			srList := stopReplies[sk]
+			bestIdx := -1
+			var bestDiff time.Duration
+			for _, i := range idxs {
+				if srList[i].matched {
+					continue
+				}
+				if turnID != "" && srList[i].turnID != "" && turnID != srList[i].turnID {
+					continue
+				}
+				diff := t.Sub(srList[i].at)
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff <= 120*time.Second && (bestIdx < 0 || diff < bestDiff) {
+					bestIdx = i
+					bestDiff = diff
+				}
+			}
+			if bestIdx >= 0 {
+				srList[bestIdx].matched = true
+			}
+		}
+
+		rows, err = s.db.QueryContext(ctx, cutsCTE+`SELECT m.session_key, m.turn_id, m.at, m.text
+			FROM turn_messages m JOIN cuts c ON m.session_key = c.sk
+			WHERE m.phase = 'final' AND m.at > c.cut_at
+			ORDER BY m.session_key, m.at ASC, m.seq ASC`, cutArgs...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var sk, turnID, atStr, text string
+			if err := rows.Scan(&sk, &turnID, &atStr, &text); err != nil {
+				rows.Close()
+				return err
+			}
+			t := parseTS(atStr)
+			if len(stopByNorm[sk]) > 0 {
+				pairStopReply(sk, turnID, text, t)
+			}
 			unreadReplies[sk]++
 		}
-	}
-	rows.Close()
+		rows.Close()
 
-	// 批量查网页用户发言（kind = 'note' 且未撤回）与待用户处理决策（status = 'pending'）
-	decArgs := append([]any{KindNote, WebReplyQuestion, KindDecision, DecPending}, args...)
-	rows, err = s.db.QueryContext(ctx, `SELECT session_key, kind, status, question, answer, created_at, withdrawn_at
+		// 极少数边界：若某会话仍有未配对的 unread turn_reply 落在 (cut, cut+120s] 内，
+		// 补查该会话 [cut-120s, cut] 区间内的已读 turn_messages，避免把刚读过的 live 消息因晚到的 Stop 重复计未读。
+		var boundaryVals []string
+		var boundaryArgs []any
+		for sk, srList := range stopReplies {
+			cut := cutByKey[sk]
+			winEnd := cut.Add(120 * time.Second)
+			needBoundary := false
+			for _, sr := range srList {
+				if !sr.matched && !sr.at.After(winEnd) {
+					needBoundary = true
+					break
+				}
+			}
+			if needBoundary {
+				boundaryVals = append(boundaryVals, "(?, ?, ?)")
+				boundaryArgs = append(boundaryArgs, sk, ts(cut.Add(-120*time.Second)), ts(cut))
+			}
+		}
+		if len(boundaryVals) > 0 {
+			rows, err = s.db.QueryContext(ctx, `WITH b(sk, lo, hi) AS (VALUES `+strings.Join(boundaryVals, ",")+`)
+				SELECT m.session_key, m.turn_id, m.at, m.text
+				FROM turn_messages m JOIN b ON m.session_key = b.sk
+				WHERE m.phase = 'final' AND m.at >= b.lo AND m.at <= b.hi
+				ORDER BY m.session_key, m.at ASC, m.seq ASC`, boundaryArgs...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var sk, turnID, atStr, text string
+				if err := rows.Scan(&sk, &turnID, &atStr, &text); err != nil {
+					rows.Close()
+					return err
+				}
+				pairStopReply(sk, turnID, text, parseTS(atStr))
+			}
+			rows.Close()
+		}
+
+		for sk, srList := range stopReplies {
+			for _, sr := range srList {
+				if !sr.matched {
+					unreadReplies[sk]++
+				}
+			}
+		}
+	}
+
+	// 2c. 待用户处理决策（status='pending' 数量天然极小，一次索引查询同时得预览与未读数）
+	askArgs := append([]any{KindDecision, DecPending}, args...)
+	rows, err = s.db.QueryContext(ctx, `SELECT session_key, created_at, substr(ltrim(question, char(9, 10, 13, 32)), 1, 512)
 		FROM decisions
-		WHERE ((kind = ? AND question = ? AND withdrawn_at = '') OR (kind = ? AND status = ?))
-		  AND session_key IN `+ph+`
-		ORDER BY created_at ASC`, decArgs...)
+		WHERE kind = ? AND status = ? AND session_key IN `+ph+`
+		ORDER BY created_at ASC`, askArgs...)
 	if err != nil {
 		return err
 	}
 	unreadAsks := make(map[string]int, len(list))
 	for rows.Next() {
-		var sk, kind, status, question, answer, createdAt, withdrawnAt string
-		if err := rows.Scan(&sk, &kind, &status, &question, &answer, &createdAt, &withdrawnAt); err != nil {
+		var sk, createdAt, preview string
+		if err := rows.Scan(&sk, &createdAt, &preview); err != nil {
 			rows.Close()
 			return err
 		}
-		x := byKey[sk]
-		if x == nil {
+		if byKey[sk] == nil {
 			continue
 		}
 		t := parseTS(createdAt)
-		if kind == KindDecision && status == DecPending {
-			bump(sk, t, question, "ask")
-			cut := baseline
-			if x.ReadCursorAt != nil && x.ReadCursorAt.After(cut) {
-				cut = *x.ReadCursorAt
-			}
-			if t.After(cut) {
-				unreadAsks[sk]++
-			}
-		} else if kind == KindNote && withdrawnAt == "" {
-			// 用户自己发的消息参与有效互动排序，但绝不计入未读（R-905 §3.4）
-			bump(sk, t, answer, "user")
+		bump(sk, t, preview, "ask")
+		if t.After(cutByKey[sk]) {
+			unreadAsks[sk]++
 		}
 	}
 	rows.Close()
@@ -350,8 +504,8 @@ func (s *Store) FillWorkspaceSummaries(ctx context.Context, principal string, li
 			}
 		}
 		x.UnreadCount = unreadReplies[x.Key] + unreadAsks[x.Key]
-		// 若 sessions.last_reply_at 比所有 turn_replies 新且无 turn_replies 记录，按 last_reply_at 补 1 条未读（兼容早于 turn_replies 或纯事件写入的回复）
-		if unreadReplies[x.Key] == 0 && x.LastPreviewKind == "reply" && x.LastInteractionAt != nil {
+		// 若无 turn_replies / turn_messages 记录（兼容早于两表的旧会话或纯 sessions.last_reply_at 写入），按 last_reply_at 补 1 条未读
+		if !hasReplyRows[x.Key] && unreadReplies[x.Key] == 0 && x.LastPreviewKind == "reply" && x.LastInteractionAt != nil {
 			cut := baseline
 			if x.ReadCursorAt != nil && x.ReadCursorAt.After(cut) {
 				cut = *x.ReadCursorAt
@@ -362,6 +516,23 @@ func (s *Store) FillWorkspaceSummaries(ctx context.Context, principal string, li
 		}
 	}
 	return nil
+}
+
+// CompactingSessionKeys 一次性返回当前处于压缩执行或确认恢复阶段的会话集合（S10 批量能力计算）。
+func (s *Store) CompactingSessionKeys(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT session_key FROM compact_requests WHERE status IN ('running', 'confirmed')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var sk string
+		if rows.Scan(&sk) == nil && sk != "" {
+			out[sk] = true
+		}
+	}
+	return out, rows.Err()
 }
 
 func wsInClause(xs []string) (string, []any) {
@@ -431,35 +602,176 @@ func (s *Store) VerifyUserFiles(ctx context.Context, ids []string) ([]FileRef, e
 	return out, nil
 }
 
-// ClaimDecision 原子领取一条待送消息：领取先赢后，后续并发编辑或撤回必被拒绝；若撤回先赢，则返回 false 且不得再投递（R-905 §5）。
-func (s *Store) ClaimDecision(ctx context.Context, id, sessionKey string, at time.Time) (bool, Decision, error) {
+// ClaimDecisionOpts 描述设备原子领取待送网页消息的参数（按会话实例、设备归属、幂等令牌与可选版本竞争）。
+type ClaimDecisionOpts struct {
+	ID              string
+	SessionKey      string
+	DeviceID        string
+	Instance        string
+	ClaimToken      string
+	ExpectedVersion int
+	At              time.Time
+}
+
+// ClaimDecisionResult 是原子领取的结果。
+type ClaimDecisionResult struct {
+	Claimed bool
+	Reason  string
+	Message Decision
+}
+
+// MarkDecisionLegacySent 在向不支持 CapMessageClaim 的旧端下发 MsgDecisions 快照前原子标记。
+// 标记成功后，即便设备随后断线，Hub 也不再允许编辑或撤回该条消息（避免旧端断线缓存继续注入已撤回正文）。
+// 若消息在竞争中已被撤回或关闭，返回 ok=false，调用方不得再将其下发给旧端。
+func (s *Store) MarkDecisionLegacySent(ctx context.Context, id string, at time.Time) (bool, Decision, error) {
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE decisions
-		SET claimed_at = ?, delivery_stage = 'claimed', version = version + 1
-		WHERE id = ? AND session_key = ? AND status = ? AND claimed_at = '' AND withdrawn_at = ''`,
-		ts(at.UTC()), id, sessionKey, DecAnswered)
+		SET legacy_sent_at = CASE WHEN legacy_sent_at = '' THEN ? ELSE legacy_sent_at END
+		WHERE id = ? AND status = ? AND withdrawn_at = ''`,
+		ts(at.UTC()), id, DecAnswered)
 	if err != nil {
 		return false, Decision{}, err
 	}
 	n, _ := res.RowsAffected()
-	d, gerr := s.GetDecision(ctx, id)
-	if gerr != nil {
-		return n > 0, Decision{}, gerr
+	if n == 0 {
+		return false, Decision{}, nil
 	}
-	return n > 0, d, nil
+	d, err := s.GetDecision(ctx, id)
+	if err != nil {
+		return false, Decision{}, err
+	}
+	if d.Status != DecAnswered || d.WithdrawnAt != nil {
+		return false, Decision{}, nil
+	}
+	return true, d, nil
+}
+
+// ClaimDecision 原子领取一条待送消息：领取先赢后，后续并发编辑或撤回必被拒绝；若撤回先赢，则返回 false 且不得再投递（R-905 §5）。
+func (s *Store) ClaimDecision(ctx context.Context, id, sessionKey string, at time.Time) (bool, Decision, error) {
+	res, err := s.ClaimDecisionWithMeta(ctx, ClaimDecisionOpts{
+		ID:         id,
+		SessionKey: sessionKey,
+		At:         at,
+	})
+	return res.Claimed, res.Message, err
+}
+
+// ClaimDecisionWithMeta 按消息 ID、会话实例、设备归属、幂等令牌与可选版本原子领取待送消息：
+//   - 未领取且未撤回：原子置 claimed_at / claimed_device / claimed_instance / claim_token 并递增版本，返回最新正文、引用和附件；
+//   - 已由同一设备持相同 claim_token 领取（请求成功但响应丢失、或领取后进程重启重连）：幂等返回已领取的最新记录，避免永久锁死；
+//   - 已由 Hub 标记 dispatched（如托管 agy ACP 转发）但同设备经 ks wait 接手且尚无 claim_token：绑定本次 claim_token 后放行；
+//   - 已撤回、已送达、跨会话或被其他令牌领取：返回 Claimed=false 及原因。
+func (s *Store) ClaimDecisionWithMeta(ctx context.Context, opts ClaimDecisionOpts) (ClaimDecisionResult, error) {
+	at := opts.At
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	var out ClaimDecisionResult
+	err := s.tx(ctx, func(t *sql.Tx) error {
+		var sessionKey, status, claimedAt, withdrawnAt, stage, claimedDev, claimedInst, claimTok string
+		var version int
+		err := t.QueryRowContext(ctx, `SELECT COALESCE(session_key, ''), status, version, claimed_at, withdrawn_at, delivery_stage, claimed_device, claimed_instance, claim_token
+			FROM decisions WHERE id = ?`, opts.ID).
+			Scan(&sessionKey, &status, &version, &claimedAt, &withdrawnAt, &stage, &claimedDev, &claimedInst, &claimTok)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if version <= 0 {
+			version = 1
+		}
+		if sessionKey != opts.SessionKey {
+			out.Reason = "session_mismatch"
+			return nil
+		}
+		if status == DecClosed || withdrawnAt != "" {
+			out.Reason = "withdrawn"
+			return nil
+		}
+		if status == DecDelivered {
+			out.Reason = "delivered"
+			return nil
+		}
+		if status != DecAnswered {
+			out.Reason = "not_answered"
+			return nil
+		}
+		// 1. 首次原子领取
+		if claimedAt == "" {
+			if opts.ExpectedVersion > 0 && version != opts.ExpectedVersion {
+				out.Reason = "version_mismatch"
+				return nil
+			}
+			res, err := t.ExecContext(ctx, `UPDATE decisions
+				SET claimed_at = ?, claimed_device = ?, claimed_instance = ?, claim_token = ?, delivery_stage = 'claimed', version = version + 1
+				WHERE id = ? AND session_key = ? AND status = ? AND claimed_at = '' AND withdrawn_at = ''`,
+				ts(at.UTC()), opts.DeviceID, opts.Instance, opts.ClaimToken, opts.ID, opts.SessionKey, DecAnswered)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				out.Claimed = true
+			} else {
+				out.Reason = "already_claimed"
+			}
+			return nil
+		}
+		// 2. 相同幂等令牌的响应丢失 / 重启恢复重领
+		if opts.ClaimToken != "" && claimTok == opts.ClaimToken {
+			if (claimedDev == "" || opts.DeviceID == "" || claimedDev == opts.DeviceID) &&
+				(claimedInst == "" || opts.Instance == "" || claimedInst == opts.Instance) {
+				out.Claimed = true
+				return nil
+			}
+			out.Reason = "already_claimed"
+			return nil
+		}
+		// 3. Hub 刚标记 dispatched 给同设备（例如托管 agy 实际处于 ks wait 待命），允许同设备接手并绑定 claim_token
+		if stage == "dispatched" && claimTok == "" && (claimedDev == "" || opts.DeviceID == "" || claimedDev == opts.DeviceID) {
+			res, err := t.ExecContext(ctx, `UPDATE decisions
+				SET claimed_device = ?, claimed_instance = ?, claim_token = ?, delivery_stage = 'claimed'
+				WHERE id = ? AND session_key = ? AND status = ? AND delivery_stage = 'dispatched' AND claim_token = '' AND withdrawn_at = ''`,
+				opts.DeviceID, opts.Instance, opts.ClaimToken, opts.ID, opts.SessionKey, DecAnswered)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				out.Claimed = true
+				return nil
+			}
+		}
+		out.Reason = "already_claimed"
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	d, gerr := s.GetDecision(ctx, opts.ID)
+	if gerr != nil {
+		return out, gerr
+	}
+	out.Message = d
+	return out, nil
 }
 
 // MarkDecisionDispatched 在消息直接转交宿主（如托管 agy ACP）前原子锁定，防止转交后被网页编辑或撤回（R-905 §5）。
 func (s *Store) MarkDecisionDispatched(ctx context.Context, id, sessionKey string, at time.Time) (bool, error) {
+	return s.MarkDecisionDispatchedForDevice(ctx, id, sessionKey, "", at)
+}
+
+// MarkDecisionDispatchedForDevice 同 MarkDecisionDispatched，同时记录目标设备归属，供同设备待命兜底接手时校验。
+func (s *Store) MarkDecisionDispatchedForDevice(ctx context.Context, id, sessionKey, deviceID string, at time.Time) (bool, error) {
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE decisions
-		SET claimed_at = ?, delivery_stage = 'dispatched', version = version + 1
+		SET claimed_at = ?, claimed_device = ?, delivery_stage = 'dispatched', version = version + 1
 		WHERE id = ? AND session_key = ? AND status = ? AND claimed_at = '' AND withdrawn_at = ''`,
-		ts(at.UTC()), id, sessionKey, DecAnswered)
+		ts(at.UTC()), deviceID, id, sessionKey, DecAnswered)
 	if err != nil {
 		return false, err
 	}
@@ -472,7 +784,7 @@ func (s *Store) UpdateQueuedWebReply(ctx context.Context, sessionKey, id string,
 	res, err := s.db.ExecContext(ctx, `UPDATE decisions
 		SET answer = ?, answer_files = ?, version = version + 1
 		WHERE id = ? AND session_key = ? AND kind = ? AND question = ? AND requirement_id IS NULL
-		  AND status = ? AND claimed_at = '' AND withdrawn_at = '' AND version = ?`,
+		  AND status = ? AND claimed_at = '' AND withdrawn_at = '' AND legacy_sent_at = '' AND version = ?`,
 		comment, filesJSON(files), id, sessionKey, KindNote, WebReplyQuestion, DecAnswered, expectedVer)
 	if err != nil {
 		return Decision{}, err
@@ -494,7 +806,7 @@ func (s *Store) WithdrawQueuedWebReply(ctx context.Context, sessionKey, id strin
 	res, err := s.db.ExecContext(ctx, `UPDATE decisions
 		SET status = ?, withdrawn_at = ?, close_reason = '用户撤回', delivery_stage = 'cancelled', version = version + 1
 		WHERE id = ? AND session_key = ? AND kind = ? AND question = ? AND requirement_id IS NULL
-		  AND status = ? AND claimed_at = '' AND withdrawn_at = '' AND version = ?`,
+		  AND status = ? AND claimed_at = '' AND withdrawn_at = '' AND legacy_sent_at = '' AND version = ?`,
 		DecClosed, nTS, id, sessionKey, KindNote, WebReplyQuestion, DecAnswered, expectedVer)
 	if err != nil {
 		return Decision{}, err

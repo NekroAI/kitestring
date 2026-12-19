@@ -137,12 +137,16 @@ type Decision struct {
 	AboutKey  string `json:"about_key,omitempty" doc:"团队消息（R-319）：消息说的是哪个会话下线 / 不再担任身份"`
 	AboutRole string `json:"about_role,omitempty" doc:"团队消息（R-319）：那个会话下线时的身份"`
 	// 统一会话工作区网页消息控制字段（R-905）：幂等键、乐观锁版本、引用预览、原子领取/撤回时间戳、送达阶段。
-	ClientReqID   string     `json:"client_request_id,omitempty"`
-	Version       int        `json:"version,omitempty"`
-	Quote         *QuoteRef  `json:"quote,omitempty"`
-	ClaimedAt     *time.Time `json:"claimed_at,omitempty"`
-	WithdrawnAt   *time.Time `json:"withdrawn_at,omitempty"`
-	DeliveryStage string     `json:"delivery_stage,omitempty"`
+	ClientReqID     string     `json:"client_request_id,omitempty"`
+	Version         int        `json:"version,omitempty"`
+	Quote           *QuoteRef  `json:"quote,omitempty"`
+	ClaimedAt       *time.Time `json:"claimed_at,omitempty"`
+	WithdrawnAt     *time.Time `json:"withdrawn_at,omitempty"`
+	DeliveryStage   string     `json:"delivery_stage,omitempty"`
+	LegacySentAt    *time.Time `json:"-"`
+	ClaimedDevice   string     `json:"-"`
+	ClaimedInstance string     `json:"-"`
+	ClaimToken      string     `json:"-"`
 }
 
 // QuoteRef 是网页引用回复的结构化预览（限制长度，仅含公开对话片段，不含内部记录或凭据，R-905）。
@@ -270,7 +274,8 @@ const decSelect = `SELECT x.id, x.seq, COALESCE(x.session_key, ''), COALESCE(x.o
 	COALESCE(x.plan_id, ''), COALESCE(pl.seq, 0), x.assigned_by, x.close_reason, x.replaced_by, x.closed_by,
 	x.risk, x.proxy_by, x.proxy_reason, x.proxy_risk, x.proxy_answer, x.proxy_at, x.overridden_at, x.from_decision, x.overturns, x.answer_reason,
 	x.request_kind, x.request_count, x.expires_at, x.timed_out, x.request_from, x.request_to, x.request_voided, x.by_title, x.from_role, x.from_agent, x.reply_to, x.verdict, x.rec_option, x.hard, x.fyi, x.broadcast_id, x.guest, x.prototypes, x.option_prototypes, x.about_key, x.about_role, x.point_notes, x.request_meta,
-	x.client_req_id, x.version, x.quote_json, x.claimed_at, x.withdrawn_at, x.delivery_stage
+	x.client_req_id, x.version, x.quote_json, x.claimed_at, x.withdrawn_at, x.delivery_stage,
+	x.legacy_sent_at, x.claimed_device, x.claimed_instance, x.claim_token
 	FROM decisions x
 	LEFT JOIN sessions s ON s.key = x.session_key
 	LEFT JOIN devices dv ON dv.id = s.device_id
@@ -283,13 +288,14 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 	var seq, rseq, pseq int
 	var options, optFiles, ctxFiles, created, files, bs, points, summary, choices, pointNotes string
 	var answered, delivered sql.NullString
-	var proxyAt, overAt, expires, guest, protos, optProtos, reqMeta, quoteJSON, claimedAt, withdrawnAt string
+	var proxyAt, overAt, expires, guest, protos, optProtos, reqMeta, quoteJSON, claimedAt, withdrawnAt, legacySentAt string
 	err := row.Scan(&d.ID, &seq, &d.SessionKey, &d.OriginSession, &d.SessionState, &d.DeviceName, &d.ProjectID, &d.ProjectName, &d.RequirementID, &rseq, &d.RequirementTitle,
 		&d.Question, &d.Context, &bs, &points, &summary, &choices, &options, &optFiles, &d.Approval, &ctxFiles, &d.Recommendation, &d.ShortTitle, &d.Kind, &files, &d.Status, &d.Answer, &created, &answered, &delivered, &d.DeliveredTurn,
 		&d.PlanID, &pseq, &d.AssignedBy, &d.CloseReason, &d.ReplacedBy, &d.ClosedBy,
 		&d.Risk, &d.ProxyBy, &d.ProxyReason, &d.ProxyRisk, &d.ProxyAnswer, &proxyAt, &overAt, &d.FromDecision, &d.Overturns, &d.AnswerReason,
 		&d.RequestKind, &d.RequestCount, &expires, &d.TimedOut, &d.RequestFrom, &d.RequestTo, &d.Voided, &d.ByTitle, &d.FromRole, &d.FromAgent, &d.ReplyTo, &d.Verdict, &d.RecOption, &d.Hard, &d.FYI, &d.BroadcastID, &guest, &protos, &optProtos, &d.AboutKey, &d.AboutRole, &pointNotes, &reqMeta,
-		&d.ClientReqID, &d.Version, &quoteJSON, &claimedAt, &withdrawnAt, &d.DeliveryStage)
+		&d.ClientReqID, &d.Version, &quoteJSON, &claimedAt, &withdrawnAt, &d.DeliveryStage,
+		&legacySentAt, &d.ClaimedDevice, &d.ClaimedInstance, &d.ClaimToken)
 	if d.Version <= 0 {
 		d.Version = 1
 	}
@@ -298,6 +304,7 @@ func scanDec(row interface{ Scan(...any) error }) (Decision, error) {
 	}
 	d.ClaimedAt = parseNullTS(sql.NullString{String: claimedAt, Valid: claimedAt != ""})
 	d.WithdrawnAt = parseNullTS(sql.NullString{String: withdrawnAt, Valid: withdrawnAt != ""})
+	d.LegacySentAt = parseNullTS(sql.NullString{String: legacySentAt, Valid: legacySentAt != ""})
 	if reqMeta != "" {
 		if d.RequestKind == RequestToolPermission {
 			d.PermMeta = blocks.Decode[ToolPermMeta](reqMeta)
@@ -733,7 +740,11 @@ func (s *Store) ReassignDecision(ctx context.Context, ref, sessionKey string) (D
 	if status == DecDelivered {
 		status = DecAnswered // 转交后需要重新注入
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE decisions SET session_key = ?, status = ? WHERE id = ?`, sessionKey, status, d.ID)
+	if status == DecAnswered {
+		_, err = s.db.ExecContext(ctx, `UPDATE decisions SET session_key = ?, status = ?, delivery_stage = 'queued', claimed_at = '', claimed_device = '', claimed_instance = '', claim_token = '', legacy_sent_at = '', version = version + 1 WHERE id = ?`, sessionKey, status, d.ID)
+	} else {
+		_, err = s.db.ExecContext(ctx, `UPDATE decisions SET session_key = ?, status = ? WHERE id = ?`, sessionKey, status, d.ID)
+	}
 	if err != nil {
 		return d, err
 	}
@@ -749,7 +760,7 @@ func (s *Store) ResendDecision(ctx context.Context, ref string) (Decision, error
 	if d.Status != DecDelivered {
 		return d, fmt.Errorf("%s 尚未接收，无需重发", d.Code)
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE decisions SET status = ? WHERE id = ?`, DecAnswered, d.ID)
+	_, err = s.db.ExecContext(ctx, `UPDATE decisions SET status = ?, delivery_stage = 'queued', claimed_at = '', claimed_device = '', claimed_instance = '', claim_token = '', legacy_sent_at = '', version = version + 1 WHERE id = ?`, DecAnswered, d.ID)
 	if err != nil {
 		return d, err
 	}

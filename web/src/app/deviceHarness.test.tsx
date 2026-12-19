@@ -266,16 +266,18 @@ describe('新建会话：先选设备再选工具', () => {
     expect(document.querySelector('[data-new-session-manual]')).toBeTruthy()
   })
 
-  it('切换设备不会将自动接受编辑带到另一台，Codex 只展示支持的模式', async () => {
+  it('切换设备不会将自动接受编辑带到另一台，Codex 只展示支持的模式；多设备也不再显示无意义的「选择顺序」切换', async () => {
     const C = mkDevice({ id: 'C', name: 'box-c', harness: [mkH('codex')] })
     const { Wrapper } = setup([A, B, C])
     render(<NewSessionDrawer open onClose={() => {}} preset={{ device: 'A', mode: 'accept_edits' }} />, { wrapper: Wrapper })
-    const mode = () => document.querySelector<HTMLSelectElement>('[data-session-mode]')!
-    expect(mode().value).toBe('accept_edits')
+    expect(document.querySelector('[data-new-session-order]')).toBeNull()
+    const mode = () => document.querySelector<HTMLButtonElement>('[data-session-mode]')!
+    expect(mode().tagName).toBe('BUTTON')
+    expect(mode().getAttribute('data-value')).toBe('accept_edits')
     fireEvent.click(document.querySelector('[data-new-session-device="B"]')!)
-    expect(mode().value).toBe('')
+    expect(mode().getAttribute('data-value')).toBe('')
     fireEvent.click(document.querySelector('[data-new-session-device="C"]')!)
-    expect(Array.from(mode().options, (o) => o.value)).toEqual(['', 'plan'])
+    expect((mode().getAttribute('data-options') ?? '').split(',')).toEqual(['', 'plan'])
   })
 
   it('A 手动扫描返回较晚时，不能把 A 的路径填到 B', async () => {

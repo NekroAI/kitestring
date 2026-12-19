@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errMsg, unwrap, type Schemas } from '../api/client'
 import { qk, useTokenPrices, useUsageDrilldown, type UsageDrilldownDim, type UsageQueryParams } from '../api/queries'
@@ -10,7 +10,7 @@ import { TOKEN_KIND_COLORS, fmtApproxMoney, fmtHitPct, fmtInt, fmtTokens, hitBad
 import { BLANK, cx, relTime, useNow } from '../lib/util'
 import { Badge, Button, ErrorState, Input, OrBlank, Skeleton, Tip } from '../ui/base'
 import { AgyGlyph, ClaudeGlyph, CodexGlyph, DshGlyph } from '../ui/brand'
-import { Panel } from '../ui/overlay'
+import { Panel, SelectField } from '../ui/overlay'
 import { useOpenSession } from './nav'
 import { noAutofill } from '../lib/autofill'
 
@@ -541,23 +541,18 @@ export function ModelPricingDrawer({ open, onClose }: { open: boolean; onClose: 
               )}
             </div>
             <div className="flex items-center gap-2">
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label={P.currencyLabel}
-                  value={currency}
-                  disabled={saving}
-                  onChange={(e) => void handleCurrencyChange(e.target.value)}
-                  className="h-8 appearance-none rounded-lg border border-line bg-surface pr-7 pl-2.5 text-xs font-medium text-fg shadow-xs hover:border-line-strong focus:border-accent focus:outline-none"
-                >
-                  {CURRENCIES.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                  {!CURRENCIES.some((c) => c.value === currency) && <option value={currency}>{currency}</option>}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2 size-3.5 text-fg-3" />
-              </div>
+              <SelectField
+                size="sm"
+                aria-label={P.currencyLabel}
+                value={currency}
+                disabled={saving}
+                onChange={(v) => void handleCurrencyChange(v)}
+                className="font-medium"
+                options={[
+                  ...CURRENCIES,
+                  ...(!CURRENCIES.some((c) => c.value === currency) ? [{ value: currency, label: currency }] : []),
+                ]}
+              />
               <Button
                 size="sm"
                 variant="secondary"

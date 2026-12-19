@@ -679,9 +679,12 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		return fmt.Errorf("事件缺少必要字段")
 	}
 	if ev.Name == "UserPromptSubmit" {
-		// 兼容旧版 daemon：Hub 侧再整理一次。
+		// 兼容旧版 daemon：Hub 侧再整理一次，并按 PromptMax 封顶（脱敏在读取响应时动态进行，保留凭据 plain 切换语义）。
 		raw := ev.Prompt
 		text, auto := protocol.CleanPrompt(raw)
+		if r := []rune(text); len(r) > protocol.PromptMax+1 {
+			text = string(r[:protocol.PromptMax]) + "…"
+		}
 		ev.Prompt = text
 		if auto {
 			ev.Source = protocol.SourceAuto
@@ -703,11 +706,86 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	// 新提交（R-156）单独存进提交表，不写进事件记录
 	commits := ev.Commits
 	ev.Commits = nil
+	key := protocol.SessionKey(ev.Tool, ev.SessionID)
+	if ev.Name == protocol.EventLiveMessage {
+		// 实时可见消息（R-909）：以正文与事件同一事务可靠落盘作为 ACK 前提，同时覆盖历史残缺（有事件无正文）重传恢复；
+		// 绝不改动已有会话的运行、待命、唤醒或审批状态。
+		var prev *store.Session
+		if cur, err := h.store.GetSession(ctx, key); err == nil {
+			prev = &cur
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if prev == nil {
+			projectID := ""
+			if ev.Cwd != "" {
+				var err error
+				if projectID, err = h.store.ResolveProject(ctx, dev.ID, ev.Cwd, ev.Git); err != nil {
+					return err
+				}
+			}
+			next := applyEvent(nil, dev.ID, projectID, ev)
+			if err := h.store.SaveSession(ctx, next); err != nil {
+				return err
+			}
+			h.ensureName(ctx, next)
+		}
+		var msg *store.TurnMessage
+		if ev.AgentID == "" && strings.TrimSpace(reply) != "" {
+			msg = &store.TurnMessage{
+				ID:         ev.ID,
+				SessionKey: key,
+				SourceID:   ev.MsgID,
+				TurnID:     ev.TurnID,
+				Instance:   ev.Instance,
+				Phase:      ev.MsgPhase,
+				Seq:        ev.MsgSeq,
+				At:         ev.Time,
+				UpdatedAt:  time.Now().UTC(),
+				Text:       reply,
+				Origin:     ev.MsgOrigin,
+			}
+		}
+		evInserted, saved, changed, err := h.store.IngestLiveMessageEvent(ctx, dev.ID, ev, msg)
+		if err != nil {
+			return err
+		}
+		if evInserted {
+			h.laneEvent(ctx, key, ev)
+		}
+		if changed {
+			tm := toHubTurnMessage(saved)
+			h.broker.publishSessionMsg(SessionMsgPush{
+				SessionKey: key,
+				Kind:       "message",
+				TurnID:     saved.TurnID,
+				Message:    &tm,
+			})
+			if saved.Phase == protocol.MsgPhaseFinal {
+				h.sessionChanged(key)
+			}
+		}
+		return nil
+	}
 	inserted, err := h.store.InsertEvent(ctx, dev.ID, ev)
-	if err != nil || !inserted {
+	if err != nil {
 		return err
 	}
-	key := protocol.SessionKey(ev.Tool, ev.SessionID)
+	if !inserted {
+		// 覆盖 Stop 事件此前先写 events 后写 turn_replies 失败的重传恢复
+		if ev.Name == "Stop" && ev.AgentID == "" && reply != "" {
+			if has, herr := h.store.HasTurnReply(ctx, ev.ID); herr == nil && !has {
+				if err := h.store.SetLastReply(ctx, key, reply, ev.Time); err != nil {
+					return err
+				}
+				if err := h.store.SaveTurnReply(ctx, ev.ID, key, ev.TurnID, reply, ev.Time); err != nil {
+					return err
+				}
+				h.sessionChanged(key)
+			}
+		}
+		return nil
+	}
 	h.laneEvent(ctx, key, ev) // 泳道时间线（R-205）：只更新这一分钟
 	var prev *store.Session
 	if cur, err := h.store.GetSession(ctx, key); err == nil {
@@ -755,51 +833,6 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 		if err := setWaitOn(); err != nil {
 			return err
 		}
-	}
-	if ev.Name == protocol.EventLiveMessage {
-		// 实时可见消息（R-909）：严格独立持久化并 0ms 直推前端，绝不改变会话状态、待命、唤醒、已读与审批语义。
-		if prev == nil {
-			if err := h.store.SaveSession(ctx, next); err != nil {
-				return err
-			}
-			h.ensureName(ctx, next)
-		}
-		if ev.AgentID == "" && strings.TrimSpace(reply) != "" {
-			saved, changed, err := h.store.UpsertTurnMessage(ctx, store.TurnMessage{
-				ID:         ev.ID,
-				SessionKey: key,
-				SourceID:   ev.MsgID,
-				TurnID:     ev.TurnID,
-				Instance:   ev.Instance,
-				Phase:      ev.MsgPhase,
-				Seq:        ev.MsgSeq,
-				At:         ev.Time,
-				UpdatedAt:  time.Now().UTC(),
-				Text:       reply,
-				Origin:     ev.MsgOrigin,
-			})
-			if err != nil {
-				return err
-			}
-			if saved.Phase == protocol.MsgPhaseFinal {
-				if err := h.store.SetLastReply(ctx, key, saved.Text, saved.At); err != nil {
-					return err
-				}
-			}
-			if changed {
-				tm := toHubTurnMessage(saved)
-				h.broker.publishSessionMsg(SessionMsgPush{
-					SessionKey: key,
-					Kind:       "message",
-					TurnID:     saved.TurnID,
-					Message:    &tm,
-				})
-				if saved.Phase == protocol.MsgPhaseFinal {
-					h.sessionChanged(key)
-				}
-			}
-		}
-		return nil
 	}
 	if err := h.store.SaveSession(ctx, next); err != nil {
 		return err
@@ -890,6 +923,24 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 			},
 		})
 	case ev.Name == "PreToolUse":
+		if ev.AgentID == "" && asksUser(ev.ToolName) {
+			h.broker.publishSessionMsg(SessionMsgPush{
+				SessionKey: key,
+				Kind:       "item",
+				TurnID:     ev.TurnID,
+				Item: &TurnItem{
+					Act: store.Act{
+						ID:   ev.ID,
+						Kind: ItemAsk,
+						At:   ev.Time,
+						Text: ev.ToolBrief,
+						Via:  ev.ToolName,
+					},
+					Refs: textRefs(ev.ToolBrief),
+				},
+			})
+			break
+		}
 		h.broker.publishSessionMsg(SessionMsgPush{
 			SessionKey: key,
 			Kind:       "tool",
@@ -1049,12 +1100,14 @@ func (h *Hub) pushDecisions(ctx context.Context, deviceID string) {
 	h.mu.Lock()
 	c := h.conns[deviceID]
 	h.mu.Unlock()
-	if c == nil {
+	if c == nil || c.isAwaitingHello() {
 		return
 	}
 	c.pushMu.Lock()
 	defer c.pushMu.Unlock()
-	list, err := h.store.DecisionsForDevice(ctx, deviceID, time.Now().Add(-redeliverWindow))
+	claimCap := c.supportsMessageClaim()
+	now := time.Now().UTC()
+	list, err := h.store.DecisionsForDevice(ctx, deviceID, now.Add(-redeliverWindow))
 	if err != nil {
 		h.log.Warn("查询待注入决策失败", "err", err)
 		return
@@ -1078,13 +1131,28 @@ func (h *Hub) pushDecisions(ctx context.Context, deviceID string) {
 		if d.Status == store.DecAnswered && isCoalescableTell(d) && heldTell[d.SessionKey] {
 			continue
 		}
+		isPendingWebReply := d.Status == store.DecAnswered && d.Kind == store.KindNote && d.Question == store.WebReplyQuestion && d.RequirementID == ""
+		if isPendingWebReply && !claimCap {
+			// 向不支持 CapMessageClaim 的旧端下发快照前原子锁定 legacy_sent_at，确保旧端拿到缓存后即便断线 Hub 也保守只读；
+			// 若此时并发撤回已胜出，直接跳过绝不下发旧正文。
+			ok, latest, err := h.store.MarkDecisionLegacySent(ctx, d.ID, now)
+			if err != nil {
+				h.log.Warn("标记旧端已下发缓存失败", "decision", d.ID, "err", err)
+				continue
+			}
+			if !ok {
+				continue
+			}
+			d = latest
+		}
 		ansText := proxyText(d)
 		if d.Kind == store.KindNote && d.Quote != nil {
 			ansText = formatQuotedPrompt(ansText, d.Quote)
 		}
 		pd := protocol.Decision{ID: d.ID, Code: d.Code, SessionKey: d.SessionKey, Question: d.Question, Answer: ansText, Delivered: d.Status == store.DecDelivered,
 			Kind: d.Kind, ReqCode: d.RequirementCode, ReqTitle: d.RequirementTitle, Quiet: store.QuietKind(d.Kind) && d.FYI,
-			Replyable: d.Kind == store.KindTell && d.AssignedBy != ""}
+			Replyable: d.Kind == store.KindTell && d.AssignedBy != "",
+			Version: d.Version, ClaimRequired: isPendingWebReply && claimCap}
 		if d.Kind == store.KindFeedback {
 			pd.Advice = summary.Truncate(strings.Join(strings.Fields(d.Context), " "), maxFeedbackAdviceChars)
 		}

@@ -30,9 +30,9 @@ const (
 	wsCapStandbyLabel        = "可唤醒会话"
 	wsCapBusyLabel           = "本轮结束后送达"
 	wsCapCompactPausedLabel    = "压缩中，暂缓送达"
-	wsCapNextTurnLabel         = "未待命，留到终端下一轮"
-	wsCapWaitExpiredLabel      = "待命已到期，留到终端下一轮"
-	wsCapCodexNextTurnLabel    = "留到终端下一轮"
+	wsCapNextTurnLabel         = "未待命"
+	wsCapWaitExpiredLabel      = "待命已到期"
+	wsCapCodexNextTurnLabel    = "未待命"
 	wsCapOfflineDeviceLabel    = "设备离线，消息仅暂存"
 	wsCapTakeoverLabel         = "已下线，待新会话接任"
 	wsCapTakeoverReason        = "会话已下线，消息已保存，新会话接任时转交"
@@ -137,8 +137,64 @@ func (h *Hub) deviceConnState(deviceID string) (online bool, claimCap bool) {
 	return true, c.supportsMessageClaim()
 }
 
+// deliveryCapBatch 为批量会话能力计算预加载的只读快照，避免按会话逐条查库产生 N+1 查询（S10）。
+type deliveryCapBatch struct {
+	compactingLoaded bool
+	compacting       map[string]bool
+	devicesLoaded    bool
+	devices          map[string]store.Device
+	projectsLoaded   bool
+	projects         map[string]store.Project
+}
+
+func (h *Hub) newDeliveryCapBatch(ctx context.Context, list []store.Session) *deliveryCapBatch {
+	if h == nil || h.store == nil || len(list) == 0 {
+		return nil
+	}
+	b := &deliveryCapBatch{}
+	if keys, err := h.store.CompactingSessionKeys(ctx); err == nil {
+		b.compacting = keys
+		b.compactingLoaded = true
+	}
+	needRexMeta := false
+	for _, x := range list {
+		if isRexCodexSession(x) && x.State != store.StateEnded && x.State != store.StateLost && x.OfflineAt == nil && x.StoppedAt == nil && x.RetiredAt == nil {
+			needRexMeta = true
+			break
+		}
+	}
+	if needRexMeta {
+		if devs, err := h.store.ListDevices(ctx); err == nil {
+			b.devices = make(map[string]store.Device, len(devs))
+			for _, d := range devs {
+				b.devices[d.ID] = d
+			}
+			b.devicesLoaded = true
+		}
+		if projs, err := h.store.ListProjects(ctx); err == nil {
+			b.projects = make(map[string]store.Project, len(projs))
+			for _, p := range projs {
+				b.projects[p.ID] = p
+			}
+			b.projectsLoaded = true
+		}
+	}
+	return b
+}
+
+func (h *Hub) isSessionCompactingWithBatch(ctx context.Context, sessionKey string, batch *deliveryCapBatch) bool {
+	if batch != nil && batch.compactingLoaded {
+		return batch.compacting[sessionKey]
+	}
+	return h.isSessionCompacting(ctx, sessionKey)
+}
+
 // deliveryCapFor 计算会话此刻真实可达性、能否停止本轮以及排队消息能否安全变更（R-905 §5）。
 func (h *Hub) deliveryCapFor(ctx context.Context, x store.Session, now time.Time) *store.SessionDeliveryCap {
+	return h.deliveryCapForWithBatch(ctx, x, now, nil)
+}
+
+func (h *Hub) deliveryCapForWithBatch(ctx context.Context, x store.Session, now time.Time, batch *deliveryCapBatch) *store.SessionDeliveryCap {
 	targetHint := sessionTargetHint(x)
 	devConnOnline, claimCap := h.deviceConnState(x.DeviceID)
 	canCancel := isManagedSession(x) && x.Tool == protocol.ToolAgy && devConnOnline &&
@@ -209,7 +265,7 @@ func (h *Hub) deliveryCapFor(ctx context.Context, x store.Session, now time.Time
 	}
 
 	// 按申请压缩上下文进行中（R-904 / R-905 §5）：普通网页消息暂缓排队，完成后按序送达；压缩期间改由专用取消压缩动作处理
-	if h.isSessionCompacting(ctx, x.Key) {
+	if h.isSessionCompactingWithBatch(ctx, x.Key, batch) {
 		qm, qr := queueMutableFor(false)
 		if isManagedSession(x) && x.Tool == protocol.ToolAgy {
 			qm, qr = false, wsQueueClaimedReason
@@ -251,10 +307,10 @@ func (h *Hub) deliveryCapFor(ctx context.Context, x store.Session, now time.Time
 				Label: wsCapStandbyLabel, Reason: why, TargetHint: targetHint,
 			}
 		}
-		ok, _, staticReason := h.codexQueueStaticCheck(ctx, x)
+		ok, _, staticReason := h.codexQueueStaticCheckWithBatch(ctx, x, batch)
 		if ok {
 			if avail == store.AvailBusy {
-				_, why := h.wakeAbilityFor(ctx, x, now)
+				_, why := h.wakeAbilityForWithBatch(ctx, x, now, batch)
 				qm, qr := queueMutableFor(false)
 				return &store.SessionDeliveryCap{
 					Mode: "busy_queue", CanSend: true, CanWakeNow: false, CanCancelTurn: false,
@@ -287,7 +343,7 @@ func (h *Hub) deliveryCapFor(ctx context.Context, x store.Session, now time.Time
 			Label: wsCapWaitExpiredLabel, Reason: "待命已到期，未重新待命前等待下次对话时送达", TargetHint: targetHint,
 		}
 	}
-	canNow, why := h.wakeAbilityFor(ctx, x, now)
+	canNow, why := h.wakeAbilityForWithBatch(ctx, x, now, batch)
 	if canNow {
 		qm, qr := queueMutableFor(false)
 		return &store.SessionDeliveryCap{
@@ -352,6 +408,11 @@ func (h *Hub) fillQueueMutability(_ context.Context, dl *WebDelivery, a store.Ac
 		dl.ReadonlyReason = wsQueueClaimedReason
 		return
 	}
+	if a.LegacySentAt != nil {
+		dl.Mutable = false
+		dl.ReadonlyReason = wsQueueLegacyReason
+		return
+	}
 	if x.State == store.StateEnded {
 		dl.Mutable = false
 		dl.ReadonlyReason = wsCapEndedReason
@@ -362,11 +423,10 @@ func (h *Hub) fillQueueMutability(_ context.Context, dl *WebDelivery, a store.Ac
 		dl.ReadonlyReason = wsCapRetiredReason
 		return
 	}
-	// 会话离线、已停下、或设备离线时消息仍留在 Hub，未交由旧端，可安全修改/撤回；
-	// 在线设备必须具备 CapMessageClaim 才允许修改/撤回。
+	// 仅在可证明消息仍由 Hub 独占控制时允许修改或撤回：
+	// - 未曾下发给旧端（LegacySentAt == nil）且设备离线、会话已停下（不会下发给旧端）、或在线设备已声明 CapMessageClaim。
 	devOnline, claimCap := h.deviceConnState(x.DeviceID)
-	heldOnHub := !devOnline || x.OfflineAt != nil || x.StoppedAt != nil || sessionOffline(x)
-	if heldOnHub || claimCap {
+	if !devOnline || x.StoppedAt != nil || claimCap {
 		dl.Mutable = true
 		dl.ReadonlyReason = ""
 		return
@@ -382,9 +442,10 @@ func (h *Hub) enrichSessionsWorkspace(ctx context.Context, list []store.Session)
 	}
 	ptrs := make([]*store.Session, len(list))
 	now := time.Now().UTC()
+	batch := h.newDeliveryCapBatch(ctx, list)
 	for i := range list {
 		ptrs[i] = &list[i]
-		list[i].DeliveryCap = h.deliveryCapFor(ctx, list[i], now)
+		list[i].DeliveryCap = h.deliveryCapForWithBatch(ctx, list[i], now, batch)
 	}
 	if err := h.store.FillWorkspaceSummaries(ctx, webPrincipal(ctx), ptrs); err != nil {
 		h.log.Warn("填充工作区会话摘要失败", "err", err)
@@ -504,6 +565,59 @@ func (h *Hub) registerWorkspaceWeb(api huma.API) {
 			out.Body.Pinned = pref.Pinned
 			out.Body.PinnedAt = pref.PinnedAt
 			out.Body.ReadCursorAt = pref.ReadCursorAt
+			return out, nil
+		})
+
+	huma.Register(api, huma.Operation{OperationID: "rename-session", Method: http.MethodPost, Path: "/api/sessions/{key}/name", Tags: []string{"sessions"},
+		Summary: "在网页端重命名会话或恢复自动标题（与团队 --to 寻址名兼容）"},
+		func(ctx context.Context, in *struct {
+			Key  string `path:"key"`
+			Body struct {
+				Name  *string `json:"name,omitempty" doc:"自定义会话名（1-20 字，不含冒号，不和身份同名）"`
+				Note  *string `json:"note,omitempty" doc:"一句话说明（40 字以内，空字符串清除）"`
+				Reset bool    `json:"reset,omitempty" doc:"恢复自动标题（清除自定义名标记，恢复默认寻址代号）"`
+			}
+		}) (*struct {
+			Body struct {
+				SessionKey string `json:"session_key"`
+				Name       string `json:"name"`
+				NameCustom bool   `json:"name_custom"`
+				Note       string `json:"note"`
+				Suffixed   bool   `json:"suffixed"`
+			}
+		}, error) {
+			if !in.Body.Reset && in.Body.Name == nil && in.Body.Note == nil {
+				return nil, huma.Error400BadRequest("请填写会话名称或选择恢复自动标题")
+			}
+			suffixed := false
+			if in.Body.Reset {
+				if _, err := h.resetCustomName(ctx, in.Key, in.Body.Note); err != nil {
+					return nil, apiErr(err)
+				}
+			} else {
+				var err error
+				if _, suffixed, err = h.setName(ctx, in.Key, in.Body.Name, in.Body.Note); err != nil {
+					return nil, apiErr(err)
+				}
+			}
+			x, err := h.store.GetSession(ctx, in.Key)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			out := &struct {
+				Body struct {
+					SessionKey string `json:"session_key"`
+					Name       string `json:"name"`
+					NameCustom bool   `json:"name_custom"`
+					Note       string `json:"note"`
+					Suffixed   bool   `json:"suffixed"`
+				}
+			}{}
+			out.Body.SessionKey = x.Key
+			out.Body.Name = x.Name
+			out.Body.NameCustom = x.NameCustom
+			out.Body.Note = x.Note
+			out.Body.Suffixed = suffixed
 			return out, nil
 		})
 
@@ -678,34 +792,87 @@ func (h *Hub) registerWorkspaceWeb(api huma.API) {
 
 func (h *Hub) registerWorkspaceAgent(api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "agent-claim-decision", Method: http.MethodPost, Path: "/api/agent/decisions/{id}/claim", Tags: []string{"agent"},
-		Summary: "设备在投递网页消息前原子领取（与网页编辑/撤回竞争，R-905）"},
+		Summary: "设备在投递网页消息前原子领取（核对设备与会话实例归属，与网页编辑/撤回竞争，返回最新正文、引用和附件，R-905）"},
 		func(ctx context.Context, in *struct {
 			ID   string `path:"id"`
 			Body struct {
-				SessionKey string `json:"session_key" minLength:"1"`
+				SessionKey      string `json:"session_key" minLength:"1"`
+				Instance        string `json:"instance,omitempty" doc:"发起投递的终端/进程实例标识"`
+				ClaimToken      string `json:"claim_token,omitempty" doc:"本次领取的幂等令牌（响应丢失或重启后安全重领）"`
+				ExpectedVersion int    `json:"expected_version,omitempty" doc:"可选：要求匹配指定版本；0 表示原子领取最新版本"`
 			}
 		}) (*struct {
 			Body struct {
-				Claimed bool           `json:"claimed"`
-				Message store.Decision `json:"message"`
+				Claimed         bool           `json:"claimed"`
+				Status          string         `json:"status,omitempty"`
+				Reason          string         `json:"reason,omitempty"`
+				FormattedAnswer string         `json:"formatted_answer,omitempty"`
+				Message         store.Decision `json:"message"`
 			}
 		}, error) {
-			claimed, d, err := h.store.ClaimDecision(ctx, in.ID, in.Body.SessionKey, time.Now().UTC())
+			dev, ok := deviceFrom(ctx)
+			if !ok {
+				return nil, huma.Error401Unauthorized("缺少设备身份")
+			}
+			x, err := h.store.GetSession(ctx, in.Body.SessionKey)
 			if err != nil {
 				return nil, apiErr(err)
 			}
-			if claimed {
-				h.broker.publish("decisions", "sessions")
-				h.sessionChanged(in.Body.SessionKey)
+			if x.DeviceID != dev.ID {
+				return nil, huma.Error403Forbidden("无权领取其他设备上的会话消息")
 			}
 			out := &struct {
 				Body struct {
-					Claimed bool           `json:"claimed"`
-					Message store.Decision `json:"message"`
+					Claimed         bool           `json:"claimed"`
+					Status          string         `json:"status,omitempty"`
+					Reason          string         `json:"reason,omitempty"`
+					FormattedAnswer string         `json:"formatted_answer,omitempty"`
+					Message         store.Decision `json:"message"`
 				}
 			}{}
-			out.Body.Claimed = claimed
-			out.Body.Message = d
+			if x.RetiredAt != nil || x.State == store.StateEnded {
+				out.Body.Claimed = false
+				out.Body.Reason = "session_unavailable"
+				if d, gerr := h.store.GetDecision(ctx, in.ID); gerr == nil {
+					out.Body.Status = d.Status
+					out.Body.Message = d
+				}
+				return out, nil
+			}
+			if in.Body.Instance != "" && x.PrevInstance != "" && in.Body.Instance == x.PrevInstance && in.Body.Instance != x.Instance {
+				out.Body.Claimed = false
+				out.Body.Reason = "stale_instance"
+				if d, gerr := h.store.GetDecision(ctx, in.ID); gerr == nil {
+					out.Body.Status = d.Status
+					out.Body.Message = d
+				}
+				return out, nil
+			}
+			res, err := h.store.ClaimDecisionWithMeta(ctx, store.ClaimDecisionOpts{
+				ID:              in.ID,
+				SessionKey:      in.Body.SessionKey,
+				DeviceID:        dev.ID,
+				Instance:        in.Body.Instance,
+				ClaimToken:      strings.TrimSpace(in.Body.ClaimToken),
+				ExpectedVersion: in.Body.ExpectedVersion,
+				At:              time.Now().UTC(),
+			})
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			if res.Claimed {
+				h.broker.publish("decisions", "sessions")
+				h.sessionChanged(in.Body.SessionKey)
+				ansText := proxyText(res.Message)
+				if res.Message.Kind == store.KindNote && res.Message.Quote != nil {
+					ansText = formatQuotedPrompt(ansText, res.Message.Quote)
+				}
+				out.Body.FormattedAnswer = ansText
+			}
+			out.Body.Claimed = res.Claimed
+			out.Body.Status = res.Message.Status
+			out.Body.Reason = res.Reason
+			out.Body.Message = res.Message
 			return out, nil
 		})
 }
@@ -727,6 +894,7 @@ func decisionToAct(d store.Decision) store.Act {
 		ClaimedAt:     d.ClaimedAt,
 		WithdrawnAt:   d.WithdrawnAt,
 		DeliveryStage: d.DeliveryStage,
+		LegacySentAt:  d.LegacySentAt,
 	}
 }
 

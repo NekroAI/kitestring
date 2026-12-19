@@ -5,6 +5,7 @@ import { applyListDelta, cmpDecision, cmpRequirement, createDeltaSync, type Delt
 import { LiveLink, LiveRefused, POLL_WAIT, type LiveEvent } from '../lib/live'
 import { flushDelay } from '../lib/liveGate'
 import { applyLiveSessionMsg, type SessionMsgPush } from '../lib/liveTurns'
+import { applySessionPreviewUpdate } from '../lib/workspace'
 import { classifyQueryWave, createWakeCoalescer } from '../lib/recovery'
 import { schedulePushSync } from '../lib/push'
 import { api, unwrap, type Plan, type Requirement, type Schemas, type Session } from './client'
@@ -122,13 +123,10 @@ function applySessionMsgPush(qc: QueryClient, push: SessionMsgPush) {
       const idx = old.sessions.findIndex((x) => x.key === push.session_key)
       if (idx < 0) return old
       const cur = old.sessions[idx]
+      const updated = applySessionPreviewUpdate(cur, preview, at)
+      if (updated === cur) return old
       const next = [...old.sessions]
-      next[idx] = {
-        ...cur,
-        last_preview: preview || cur.last_preview,
-        last_preview_kind: 'reply',
-        last_interaction_at: at && (!cur.last_interaction_at || at > cur.last_interaction_at) ? at : cur.last_interaction_at,
-      }
+      next[idx] = updated
       return { ...old, sessions: next }
     })
   }

@@ -8,7 +8,7 @@ import { roleName } from '../i18n/roles'
 import { arrangeNeedsReason } from '../lib/arrange'
 import { formatAbs } from '../lib/util'
 import { Button, Segmented, Textarea, Tip } from '../ui/base'
-import { Modal } from '../ui/overlay'
+import { Modal, SelectField } from '../ui/overlay'
 import { Linkify } from '../ui/refmark'
 import { useActions } from './actions'
 import { DraftField, useDraft } from './draft'
@@ -80,17 +80,13 @@ export function AddArrange({ open, onClose, sessions }: { open: boolean; onClose
         {projects.length > 1 && (
           <section className="space-y-1.5">
             <h4 className="text-[13px] font-medium text-fg-2">{t.arrange.project}</h4>
-            <select
+            <SelectField
+              aria-label={t.arrange.project}
               value={project}
-              onChange={(e) => setPid(e.target.value)}
-              className="block h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-sm text-fg shadow-xs hover:border-line-strong focus:border-accent focus:outline-none"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              onChange={setPid}
+              options={projects.map((p) => ({ value: p.id, label: p.name }))}
+              className="w-full"
+            />
           </section>
         )}
         <section className="space-y-1.5">

@@ -2,7 +2,6 @@
 // 时长、用量、费用），以及主会话按身份 × 模型汇总（含 agy 主线）。数据来自 /api/usage 的 subagents，跟随页面筛选；
 // 没有记录的格子显示淡色「-」，不推测。
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
 import { type Schemas } from '../api/client'
 import { t } from '../i18n'
 import {
@@ -18,6 +17,7 @@ import {
 import { cx, durationMs } from '../lib/util'
 import { toolLabel } from '../lib/autoSession'
 import { Badge, Blank, Button, Card, Tip } from '../ui/base'
+import { SelectField } from '../ui/overlay'
 import { ToolMark, displayUsageRole } from './UsageDrawers'
 import { useOpenSession } from './nav'
 
@@ -28,22 +28,6 @@ const SORTS: SubagentSortKey[] = ['cost', 'total', 'duration']
 type Row = Schemas['UsageSubagentRow']
 type Group = Schemas['UsageSubagentGroup']
 type MainRow = Schemas['UsageMainModelRow']
-
-function Select({ value, onChange, label, children }: { value: string; onChange: (v: string) => void; label: string; children: React.ReactNode }) {
-  return (
-    <div className="relative inline-flex max-w-full items-center">
-      <select
-        aria-label={label}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-7 max-w-[180px] appearance-none truncate rounded-lg border border-line bg-surface pr-6 pl-2 text-xs text-fg shadow-xs focus:border-accent focus:outline-none"
-      >
-        {children}
-      </select>
-      <ChevronDown className="pointer-events-none absolute right-1.5 size-3 text-fg-3" />
-    </div>
-  )
-}
 
 function Cost({ cost, priced, hasUnpriced, currency }: { cost?: number | null; priced: boolean; hasUnpriced: boolean; currency: string }) {
   const U = t.usage
@@ -224,36 +208,44 @@ function ItemsTable({ items, total, currency, resetKey }: { items: Row[]; total:
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken/35 px-3.5 py-2">
-        <Select value={role} onChange={setRole} label={U.allRoles}>
-          <option value="">{U.allRoles}</option>
-          {roles.map(([k, label]) => (
-            <option key={k} value={k}>
-              {label}
-            </option>
-          ))}
-        </Select>
-        <Select value={model} onChange={setModel} label={U.allModels}>
-          <option value="">{U.allModels}</option>
-          {models.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </Select>
-        <Select value={pick} onChange={(v) => setPick(v as SubagentPickFilter)} label={S.sourceLabel}>
-          {SOURCES.map((p) => (
-            <option key={p} value={p}>
-              {S.source[p]}
-            </option>
-          ))}
-        </Select>
-        <Select value={sort} onChange={(v) => setSort(v as SubagentSortKey)} label={S.sortLabel}>
-          {SORTS.map((k) => (
-            <option key={k} value={k}>
-              {S.sort[k]}
-            </option>
-          ))}
-        </Select>
+        <SelectField
+          size="xs"
+          aria-label={U.allRoles}
+          value={role}
+          onChange={setRole}
+          className="max-w-[180px]"
+          options={[
+            { value: '', label: U.allRoles },
+            ...roles.map(([k, label]) => ({ value: k, label })),
+          ]}
+        />
+        <SelectField
+          size="xs"
+          aria-label={U.allModels}
+          value={model}
+          onChange={setModel}
+          className="max-w-[180px]"
+          options={[
+            { value: '', label: U.allModels },
+            ...models.map((m) => ({ value: m, label: m })),
+          ]}
+        />
+        <SelectField<SubagentPickFilter>
+          size="xs"
+          aria-label={S.sourceLabel}
+          value={pick}
+          onChange={setPick}
+          className="max-w-[180px]"
+          options={SOURCES.map((p) => ({ value: p, label: S.source[p] }))}
+        />
+        <SelectField<SubagentSortKey>
+          size="xs"
+          aria-label={S.sortLabel}
+          value={sort}
+          onChange={setSort}
+          className="max-w-[180px]"
+          options={SORTS.map((k) => ({ value: k, label: S.sort[k] }))}
+        />
         <span className="ml-auto text-[11.5px] text-fg-3 tabular">{S.shown(shown.length, rows.length)}</span>
       </div>
 

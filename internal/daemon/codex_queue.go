@@ -209,9 +209,60 @@ func (r codexQueueWakeRec) toResult() protocol.CodexQueueWakeResult {
 	}
 }
 
+func (d *Daemon) recordCodexWakeSent(wakeID, status string) {
+	if wakeID == "" || status == "" || status == "running_cmd" {
+		return
+	}
+	d.mu.Lock()
+	if d.codexWakeSent == nil {
+		d.codexWakeSent = map[string][]string{}
+	}
+	q := append(d.codexWakeSent[wakeID], status)
+	if len(q) > 16 {
+		q = q[len(q)-16:]
+	}
+	d.codexWakeSent[wakeID] = q
+	d.mu.Unlock()
+}
+
+func (d *Daemon) popCodexWakeSentStatus(wakeID string) (string, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	q := d.codexWakeSent[wakeID]
+	if len(q) == 0 {
+		return "", false
+	}
+	st := q[0]
+	if len(q) == 1 {
+		delete(d.codexWakeSent, wakeID)
+	} else {
+		d.codexWakeSent[wakeID] = q[1:]
+	}
+	return st, true
+}
+
+func (d *Daemon) clearCodexWakeSentMatch(wakeID, status string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	q := d.codexWakeSent[wakeID]
+	for i, s := range q {
+		if s == status {
+			q = append(q[:i], q[i+1:]...)
+			if len(q) == 0 {
+				delete(d.codexWakeSent, wakeID)
+			} else {
+				d.codexWakeSent[wakeID] = q
+			}
+			return
+		}
+	}
+}
+
 func (d *Daemon) sendCodexQueueResult(res protocol.CodexQueueWakeResult) {
 	cp := res
-	d.sendDirect(protocol.Envelope{Type: protocol.MsgCodexQueueResult, CodexQueueResult: &cp})
+	if d.sendDirect(protocol.Envelope{Type: protocol.MsgCodexQueueResult, CodexQueueResult: &cp}) {
+		d.recordCodexWakeSent(cp.WakeID, cp.Status)
+	}
 }
 
 // handleCodexQueueWake 处理 Hub 下发的 Codex 原生队列唤醒请求（R-902）。
@@ -459,7 +510,12 @@ func (d *Daemon) ackCodexQueueResults(ids []string) {
 	if len(ids) == 0 {
 		return
 	}
-	d.q.codexQueueWakeAck(ids)
+	for _, raw := range ids {
+		if wakeID, st, ok := cutCompactAckKey(raw); ok {
+			d.clearCodexWakeSentMatch(wakeID, st)
+		}
+	}
+	d.q.codexQueueWakeAckWithResolver(ids, d.popCodexWakeSentStatus)
 }
 
 func (d *Daemon) resendCodexQueueResults() {

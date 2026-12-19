@@ -1,39 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Popover } from 'radix-ui'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowLeft,
-  ArrowRightLeft,
-  Ban,
-  Check,
-  CheckCheck,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
-  CircleAlert,
   Clock,
-  Copy,
-  FileText,
-  GitBranch,
   HelpCircle,
-  Inbox,
-  Layers,
-  ListChecks,
   Loader2,
-  MessageSquare,
   MoreHorizontal,
   PanelRight,
-  Pencil,
-  Quote,
-  RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
-  Trash2,
   TriangleAlert,
-  Undo2,
   WifiOff,
-  Wrench,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -42,1726 +22,174 @@ import { useDecisions, useSessionDetail, useSessionTurns } from '../../api/queri
 import { t } from '../../i18n'
 import { modelShort } from '../../lib/model'
 import { findPendingToolPerm } from '../../lib/toolPerm'
-import { mergePages, promptKey, replyKey, toolLine } from '../../lib/turns'
-import { countVisibleTurnEntries, resolveTurnMessages, type ResolvedTurnMessage } from '../../lib/liveTurns'
-import { absTime, copyText, cx, shortDuration, useDesktop, useNow } from '../../lib/util'
+import { mergePages } from '../../lib/turns'
+import { cx, shortDuration, useDesktop, useNow } from '../../lib/util'
 import {
   baseSessionName,
-  buildTurnProcessEntries,
-  classifyTurn,
-  computeUserGroupMap,
   effectiveInteractionTime,
-  formatRealTurnDuration,
-  isDeviceOfflineCap,
-  makeClientRequestId,
+  findMatchedOptimisticIds,
+  isTimeoutOrNetworkError,
   readThreadScroll,
   reconcileOptimisticSends,
-  resolveDeliveryVisual,
   sanitizeClientQuote,
   saveThreadScroll,
   titleContainsRole,
-  turnMatchesSearch,
-  type DeliveryIconKind,
   type OptimisticSend,
   type QuoteRef,
-  type Turn,
-  type TurnItem,
-  type UserGroupMeta,
-  type UserGroupPos,
-  type UserGroupSegment,
+  type SessionDisambig,
   type WebDelivery,
 } from '../../lib/workspace'
-import { Thumbs } from '../../ui/attach'
-import { ErrorState, Input, Skeleton, Tip } from '../../ui/base'
-import { Md } from '../../ui/markdown'
-import { displayState, RoleBadge, StatusDot } from '../../ui/marks'
-import { Menu, useConfirm, type MenuItem } from '../../ui/overlay'
-import { DecGlyph, Linkify, PlainRefLink, RefChip } from '../../ui/refmark'
+import { clearQueuedEdit, useSessionQueuedEdits } from '../../lib/queuedEditStore'
+import { selectWorkspaceStatus } from '../../lib/workspaceStatus'
+import {
+  computeAppendedNewEntries,
+  findLocateTarget,
+  projectConversation,
+  searchConversationBlocks,
+} from '../../lib/workspaceView'
+import { ErrorState, Skeleton, Tip } from '../../ui/base'
+import { MdScrollAnchorContext } from '../../ui/markdown'
+import { RoleBadge, StatusDot } from '../../ui/marks'
+import { Menu, type MenuItem } from '../../ui/overlay'
+import { RefChip } from '../../ui/refmark'
 import { useActions, useBusy } from '../actions'
-import { CtxRing, ctxLoad } from '../assign'
 import { type CommsRelay } from '../CommsDrawer'
 import { type Handoff } from '../compact'
 import { useSessionMenu } from '../menus'
 import { useOpenAsk, useOpenThread, useParamPage } from '../nav'
 import { sessionStateLine } from '../SessionDetail'
-import { hm, ItemNode } from '../sessionTurns'
+import {
+  AssistantGroupBlock,
+  BoundaryEventCard,
+  DateDivider,
+  OptimisticMessageRow,
+  OrphanedEditDraftCard,
+  QueuedMessageItem,
+  UserMessageBubble,
+} from './ConversationMessages'
+import { parseLiveToolText } from '../../lib/toolPresentation'
+import { ToolCapsuleBlock, ToolCategoryIcon } from './ToolCapsuleBlock'
+import { SessionProjectAvatar } from './SessionAvatar'
 import { WorkspaceComposer } from './WorkspaceComposer'
-import { WsButton, WsIconButton, WsToolBox } from './wsControls'
+import { WsButton, WsIconButton } from './wsControls'
 
-// 统一会话工作区对话阅读区（R-905 §2 / §4 / §5 / §9.1–9.3）：
-// - 严格绑定当前 sessionKey：切换 A→B→A 绝不在 B 标题下闪现 A 的内容；
-// - 正式答复全文直接排版在阅读面上（.ws-prose），无 360px 截断、无圆角套卡；
-// - 内部动态与工具调用合为单一整行可点过程条，展开后按实际时间稳定混排，待审批/待答复/受阻/交接绝不折叠；
-// - 锚点恢复误差 <= 4px，向上翻看历史来新消息时显示计数与一键回到底部；
-// - 排队网页消息支持原子编辑与撤回、超时状态查询（绝不盲目重发）、已读游标仅在页面可见且主动打开读到底时推进。
+// 统一会话工作区对话阅读区（全面重构版）：
+// - #01：外层加载/错误壳与已就绪正文组件 ConversationPaneReady（按 key={sessionKey} 控生命周期）完全拆分，零 Hook 顺序错误；
+// - #04/#05：统一重试控制器沿用原 clientRequestId，断网入 unknown，POST 成功原地确认待快照接管去重；
+// - #07/#13：时钟 useNow() 下沉至耗时叶节点，任意手动展开前统一锁锚（<= 4px）；
+// - #21/#23/#24：可见条目 ID 增量计数、无碰撞 shrink-0 实例短码、单一状态派生优先级；
+// - #27/#28/#29/#30：统一搜索关闭与临时展开分离、条目级索引与首按 Enter 跳 1/N、有界向前翻页定位、严格可见视口已读推进。
 
 type RunTask = Schemas['RunTask']
+type ScrollIntent = 'following' | 'reading' | 'locating'
 
-const oneLine = (s: string) => {
-  const line = s.trim().split('\n')[0] ?? ''
-  return line.length > 180 ? `${line.slice(0, 180)}…` : line
+const MAX_LOCATE_PAGES = 6
+
+// 仅在实时耗时叶节点订阅 5s 时钟，杜绝整窗重渲染导致展开的代码块收起或表格横滚重置（#07）
+function LiveElapsed({ iso }: { iso: string }) {
+  const now = useNow()
+  return <span className="shrink-0 text-fg-3 tabular">{shortDuration(iso, now)}</span>
 }
 
-function useCopyFlash() {
-  const [copied, setCopied] = useState(false)
-  const timerRef = useRef<number | null>(null)
-  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current) }, [])
-  const copy = useCallback(async (text: string) => {
-    if (!(await copyText(text))) return
-    setCopied(true)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null
-      setCopied(false)
-    }, 1500)
-  }, [])
-  return [copied, copy] as const
-}
-
-// 触屏长按手势：仅在手指静止 >= 480ms 且未选中任何文字时打开更多菜单，绝不干扰拖动选字与滚动（R-905 §10）
-function useTouchLongPress(onTrigger: () => void, enabled: boolean) {
-  const timerRef = useRef<number | null>(null)
-  const originRef = useRef<{ x: number; y: number } | null>(null)
-  const clear = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    originRef.current = null
-  }, [])
-  useEffect(() => clear, [clear])
-  if (!enabled) return {}
-  return {
-    onTouchStart: (e: React.TouchEvent) => {
-      if (e.touches.length !== 1) return
-      const pt = e.touches[0]
-      originRef.current = { x: pt.clientX, y: pt.clientY }
-      clear()
-      originRef.current = { x: pt.clientX, y: pt.clientY }
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null
-        if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) return
-        onTrigger()
-      }, 480)
-    },
-    onTouchMove: (e: React.TouchEvent) => {
-      if (!originRef.current || e.touches.length !== 1) {
-        clear()
-        return
-      }
-      const pt = e.touches[0]
-      if (Math.hypot(pt.clientX - originRef.current.x, pt.clientY - originRef.current.y) > 8) {
-        clear()
-      }
-    },
-    onTouchEnd: clear,
-    onTouchCancel: clear,
-  }
-}
-
-function DeliveryIconGlyph({ icon, tone, stageKey }: { icon: DeliveryIconKind; tone: 'muted' | 'wait' | 'run' | 'danger'; stageKey: string }) {
-  const toneCls =
-    tone === 'danger'
-      ? 'text-danger'
-      : tone === 'wait'
-        ? 'text-wait'
-        : tone === 'run'
-          ? 'text-run'
-          : 'text-fg-3'
-  const animKey = `${icon}:${stageKey}`
-  switch (icon) {
-    case 'spinner':
-      return <Loader2 key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-send-spin', toneCls)} />
-    case 'clock':
-      return <Clock key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
-    case 'check':
-      return <Check key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
-    case 'double_check':
-    case 'terminal':
-      return <CheckCheck key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
-    case 'unknown':
-      return <HelpCircle key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
-    case 'failed':
-      return <CircleAlert key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
-    case 'expired':
-      return <TriangleAlert key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
-    case 'cancelled':
-      return <Ban key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
-  }
-}
-
-type PopoverQuickAction = {
-  label: string
-  icon: ReactNode
-  onSelect: () => void
-  danger?: boolean
-  disabled?: boolean
-}
-
-function DeliveryStatusPopover({
-  at,
-  web,
-  delivery,
-  optimisticState,
-  optimisticError,
-  mutable,
-  open,
-  onOpenChange,
-  compact,
-  quickActions,
-}: {
-  at: string
-  web?: boolean
-  delivery?: WebDelivery
-  optimisticState?: OptimisticSend['state']
-  optimisticError?: string
-  mutable?: boolean
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  compact?: boolean
-  quickActions?: PopoverQuickAction[]
-}) {
-  const vis = resolveDeliveryVisual(delivery, optimisticState, web)
-  const [cmdCopied, copyCmd] = useCopyFlash()
-  const closeOnBlurRef = useRef(false)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
-
-  const statusLabel =
-    delivery?.status === 'offline' && vis.stageKey === 'saved'
-      ? t.ws.offlineSavedStage
-      : (t.ws.stage[vis.stageKey] ?? t.ws.stage.replied)
-  const sourceLabel = web ? t.turns.fromWeb : t.turns.fromTerminal
-  const abs = (() => {
-    const ms = Date.parse(at)
-    if (!Number.isFinite(ms)) return absTime(at)
-    const d = new Date(ms)
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-  })()
-  const reasonText =
-    optimisticState === 'unknown'
-      ? t.ws.timeoutHint
-      : optimisticState === 'failed'
-        ? (optimisticError || t.ws.stage.failed)
-        : (delivery?.reason || '')
-  const recoveryText = delivery?.command
-    ? t.ws.takeoverHint
-    : mutable
-      ? t.ws.mutableHint
-      : delivery?.readonly_reason && delivery.status !== 'delivered' && delivery.status !== 'closed'
-        ? delivery.readonly_reason
-        : ''
-
-  const ariaSummary = [hm(at), statusLabel, sourceLabel, abs, reasonText, recoveryText].filter(Boolean).join(' · ')
-
-  return (
-    <Popover.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) closeOnBlurRef.current = false
-        onOpenChange(next)
-      }}
-    >
-      <Popover.Trigger asChild>
-        {compact ? (
-          <button
-            ref={triggerRef}
-            type="button"
-            data-ws-status-btn="compact"
-            data-delivery-icon={vis.icon}
-            data-delivery-stage={vis.stageKey}
-            aria-label={ariaSummary}
-            title={ariaSummary}
-            className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-          >
-            <Clock aria-hidden className="size-3.5" />
-          </button>
-        ) : (
-          <button
-            ref={triggerRef}
-            type="button"
-            data-ws-status-btn=""
-            data-delivery-icon={vis.icon}
-            data-delivery-stage={vis.stageKey}
-            aria-label={ariaSummary}
-            title={ariaSummary}
-            onFocus={(e) => {
-              // 键盘聚焦直接展示状态详情弹层但不抢焦点，按下 Tab 可平滑移走（R-905 §10）
-              if (e.currentTarget.matches(':focus-visible') && !open) {
-                closeOnBlurRef.current = true
-                onOpenChange(true)
-              }
-            }}
-            onBlur={(e) => {
-              if (!closeOnBlurRef.current) return
-              const next = e.relatedTarget as Node | null
-              if (next && contentRef.current?.contains(next)) return
-              closeOnBlurRef.current = false
-              onOpenChange(false)
-            }}
-            className="group/st inline-flex h-6 items-center justify-end bg-transparent p-0 text-[12px] leading-4 text-fg-3 outline-none max-sm:h-auto max-sm:min-h-[44px] max-sm:min-w-[44px] max-sm:items-start max-sm:pt-1 pointer-coarse:h-auto pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] pointer-coarse:items-start pointer-coarse:pt-1"
-          >
-            <span
-              data-ws-face=""
-              className="inline-flex h-6 items-center gap-1 rounded-[6px] px-1 transition-colors duration-100 group-hover/st:bg-hover/80 group-hover/st:text-fg-2 group-focus-visible/st:ring-2 group-focus-visible/st:ring-(--ring) max-sm:h-5 pointer-coarse:h-5"
-            >
-              <span className="tabular">{hm(at)}</span>
-              <DeliveryIconGlyph icon={vis.icon} tone={vis.tone} stageKey={vis.stageKey} />
-            </span>
-          </button>
-        )}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          ref={contentRef}
-          side="top"
-          align="end"
-          sideOffset={6}
-          collisionPadding={10}
-          onOpenAutoFocus={(e) => {
-            if (closeOnBlurRef.current) e.preventDefault()
-          }}
-          onPointerDownOutside={() => {
-            closeOnBlurRef.current = false
-          }}
-          data-ws-status-popover=""
-          className="z-50 w-[min(320px,calc(100vw-24px))] rounded-[12px] border border-line-strong bg-surface p-3 text-[12.5px] leading-relaxed text-fg shadow-lg outline-none"
-        >
-          <div className="mb-2 flex items-center gap-1.5 border-b border-line/70 pb-1.5 text-[12px] font-semibold text-fg">
-            <DeliveryIconGlyph icon={vis.icon} tone={vis.tone} stageKey={vis.stageKey} />
-            <span>{statusLabel}</span>
-          </div>
-          <dl className="space-y-1.5 text-[12px]">
-            <div className="grid grid-cols-[56px_minmax(0,1fr)] gap-2">
-              <dt className="text-fg-3">{t.ws.timeField}</dt>
-              <dd className="text-fg tabular">{abs}</dd>
-            </div>
-            <div className="grid grid-cols-[56px_minmax(0,1fr)] gap-2">
-              <dt className="text-fg-3">{t.ws.sourceField}</dt>
-              <dd className="text-fg">{sourceLabel}</dd>
-            </div>
-            {reasonText && (
-              <div className="grid grid-cols-[56px_minmax(0,1fr)] gap-2">
-                <dt className="text-fg-3">{t.ws.reasonField}</dt>
-                <dd data-ws-status-reason="" className="break-words text-fg-2">
-                  {reasonText}
-                </dd>
-              </div>
-            )}
-            {recoveryText && (
-              <div className="grid grid-cols-[56px_minmax(0,1fr)] gap-2">
-                <dt className="text-fg-3">{t.ws.recoveryField}</dt>
-                <dd className="space-y-1.5 break-words text-fg-2">
-                  <span>{recoveryText}</span>
-                  {delivery?.command && (
-                    <div className="flex items-center gap-1.5 rounded-[8px] border border-line bg-surface-2 px-2 py-1 text-[11.5px]">
-                      <code className="min-w-0 flex-1 truncate font-mono text-fg">{delivery.command}</code>
-                      <button
-                        type="button"
-                        onClick={() => void copyCmd(delivery.command!)}
-                        className="shrink-0 font-medium text-accent hover:underline"
-                      >
-                        {cmdCopied ? t.ws.copiedShort : t.turns.copy}
-                      </button>
-                    </div>
-                  )}
-                </dd>
-              </div>
-            )}
-          </dl>
-          {quickActions && quickActions.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-2">
-              {quickActions.map((act, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  disabled={act.disabled}
-                  onClick={() => {
-                    onOpenChange(false)
-                    act.onSelect()
-                  }}
-                  className={cx(
-                    'inline-flex h-8 items-center gap-1 rounded-[8px] border border-line px-2 text-[12px] font-medium transition hover:bg-hover disabled:opacity-45 max-sm:min-h-[36px]',
-                    act.danger ? 'text-danger hover:border-danger/40 hover:bg-danger-soft/70' : 'text-fg-2 hover:text-fg',
-                  )}
-                >
-                  {act.icon}
-                  <span>{act.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  )
-}
-
-// ProgressMessageRow：公开进展（commentary）轻量单行摘要，多行或较长时可按需展开全文（R-909，保留 R-905 单行摘要与轻量交互）
-function ProgressMessageRow({ msg, highlight }: { msg: ResolvedTurnMessage; highlight?: boolean }) {
-  const [open, setOpen] = useState(false)
-  const summary = oneLine(msg.text)
-  const expandable = msg.text.includes('\n') || msg.text.trim().length > 100
-  return (
-    <div
-      data-entry={msg.entryId}
-      data-ws-msg="commentary"
-      className={cx(
-        'text-[12.5px] leading-5 text-[var(--ws-fg-quiet)]',
-        highlight && '-mx-1.5 rounded-[8px] bg-lit/45 px-1.5 py-0.5 ring-1 ring-accent/50',
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        {expandable ? (
-          <button
-            type="button"
-            data-ws-progress-toggle=""
-            aria-expanded={open}
-            aria-label={open ? t.ws.foldProgress : t.ws.expandProgress}
-            onClick={() => setOpen((v) => !v)}
-            className="flex min-h-[24px] min-w-0 flex-1 items-center gap-1.5 rounded-[6px] py-0.5 pr-1 text-left transition-colors duration-100 hover:bg-hover/60 hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none max-sm:min-h-[36px]"
-          >
-            <ChevronRight aria-hidden className={cx('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-90')} />
-            <span className="min-w-0 flex-1 truncate">{summary}</span>
-          </button>
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5">
-            <span aria-hidden className="ml-1 size-1.5 shrink-0 rounded-full bg-fg-3/60" />
-            <span className="min-w-0 flex-1 truncate">{summary}</span>
-          </div>
-        )}
-        {msg.at && (
-          <Tip content={absTime(msg.at)}>
-            <span className="shrink-0 font-mono text-[11.5px] tabular">{hm(msg.at)}</span>
-          </Tip>
-        )}
-      </div>
-      {open && expandable && (
-        <div className="mt-1 ml-5 border-l border-line pl-3 text-[13px] leading-relaxed text-fg-2">
-          <Md text={msg.text} className="ws-prose" richCode refVariant="plain" />
-        </div>
-      )}
-    </div>
-  )
-}
-
-// AssistantReplyBlock：单条正式答复全文块（支持同轮多条正式答复与无 Stop 实时展示，R-909）
-function AssistantReplyBlock({
-  turnId,
-  msg,
-  who,
-  desktop,
-  locateId,
-  showBriefNote,
-  onQuote,
-}: {
-  turnId: string
-  msg: ResolvedTurnMessage
-  who: string
-  desktop: boolean
-  locateId: string | null
-  showBriefNote: boolean
-  onQuote: (q: QuoteRef) => void
-}) {
-  const [replyCopied, copyReply] = useCopyFlash()
-  const [replyMenuOpen, setReplyMenuOpen] = useState(false)
-  const replyLongPress = useTouchLongPress(() => setReplyMenuOpen(true), !desktop && !!msg.text)
-  return (
-    <div
-      data-entry={msg.entryId}
-      data-ws-msg="assistant"
-      {...replyLongPress}
-      className={cx(
-        'group/reply space-y-2',
-        locateId === msg.entryId && 'rounded-[12px] ring-2 ring-accent/50 ring-offset-4 ring-offset-bg',
-      )}
-    >
-      <div className="flex items-center justify-between gap-2 text-[12.5px] text-fg-3">
-        <span className="font-semibold text-fg-2">{who}</span>
-        <div className="relative flex items-center gap-1">
-          <div
-            data-ws-reply-actions=""
-            className="pointer-events-none absolute top-1/2 right-full hidden -translate-y-1/2 items-center gap-0.5 pr-1.5 opacity-0 transition-opacity duration-120 group-focus-within/reply:pointer-events-auto group-focus-within/reply:opacity-100 group-hover/reply:pointer-events-auto group-hover/reply:opacity-100 sm:flex pointer-coarse:hidden"
-          >
-            <Tip content={replyCopied ? t.ws.copiedShort : t.ws.copyBody}>
-              <button
-                type="button"
-                aria-label={replyCopied ? t.ws.copiedShort : t.ws.copyBody}
-                data-copy-reply={turnId}
-                onClick={() => void copyReply(msg.text)}
-                className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-              >
-                {replyCopied ? <Check className="size-3.5 text-run" /> : <Copy className="size-3.5" />}
-              </button>
-            </Tip>
-            <Tip content={t.ws.quoteAction}>
-              <button
-                type="button"
-                aria-label={t.ws.quoteAction}
-                data-quote-reply={turnId}
-                onClick={() => onQuote({ id: msg.entryId, role: 'assistant', preview: msg.text })}
-                className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-              >
-                <Quote className="size-3.5" />
-              </button>
-            </Tip>
-          </div>
-          {msg.at && (
-            <Tip content={absTime(msg.at)}>
-              <span className="tabular max-sm:hidden pointer-coarse:hidden">{hm(msg.at)}</span>
-            </Tip>
-          )}
-          <div className="hidden max-sm:inline-flex pointer-coarse:inline-flex">
-            <Menu
-              open={replyMenuOpen}
-              onOpenChange={setReplyMenuOpen}
-              align="end"
-              width="min-w-[168px]"
-              trigger={
-                <button
-                  type="button"
-                  aria-label={msg.at ? `${hm(msg.at)}${t.common.sep}${t.ws.moreActions}` : t.ws.moreActions}
-                  data-ws-reply-more={turnId}
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-end rounded-[6px] px-1 text-[12px] text-fg-3 transition hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-                >
-                  {msg.at ? <span className="tabular">{hm(msg.at)}</span> : <MoreHorizontal className="size-4" />}
-                </button>
-              }
-              items={[
-                {
-                  label: replyCopied ? t.ws.copiedShort : t.ws.copyBody,
-                  icon: replyCopied ? <Check className="size-4 text-run" /> : <Copy className="size-4" />,
-                  onSelect: () => void copyReply(msg.text),
-                },
-                {
-                  label: t.ws.quoteAction,
-                  icon: <Quote className="size-4" />,
-                  onSelect: () => onQuote({ id: msg.entryId, role: 'assistant', preview: msg.text }),
-                },
-              ]}
-            />
-          </div>
-        </div>
-      </div>
-      <Md text={msg.text} className="ws-prose" richCode refVariant="plain" />
-      {showBriefNote && (
-        <p className="text-[12px] text-fg-3">{t.turns.briefReply}</p>
-      )}
-    </div>
-  )
-}
-
-const TIMELINE_TRUNCATE_LEN = 96
-
-function TimelineRowFrame({
-  icon,
-  at,
-  entryAttr,
-  kind,
-  highlight,
-  children,
-}: {
-  icon: ReactNode
-  at?: string
-  entryAttr?: string
-  kind: 'tool' | 'inbox' | 'action'
-  highlight?: boolean
-  children: ReactNode
-}) {
-  return (
-    <div
-      data-entry={entryAttr}
-      data-ws-process-item={kind}
-      data-ws-process-at={at ?? ''}
-      className={cx(
-        'grid grid-cols-[18px_minmax(0,1fr)_auto] items-start gap-x-2.5 py-0.5 text-[12px] leading-[18px] text-[var(--ws-fg-quiet)]',
-        highlight && '-mx-1.5 rounded-[6px] bg-lit/50 px-1.5 ring-1 ring-accent/50',
-      )}
-    >
-      <span className="relative z-[1] mt-[1px] flex size-[18px] items-center justify-center bg-bg text-[var(--ws-fg-quiet)]">
-        {icon}
-      </span>
-      <div className="min-w-0 break-words">{children}</div>
-      {at ? (
-        <Tip content={absTime(at)}>
-          <span className="shrink-0 font-mono text-[11.5px] text-[var(--ws-fg-quiet)] tabular">{hm(at)}</span>
-        </Tip>
-      ) : (
-        <span />
-      )}
-    </div>
-  )
-}
-
-function TimelineToolRow({ call }: { call: Schemas['ToolCall'] }) {
-  const [expanded, setExpanded] = useState(false)
-  const rawBrief = (call.brief || '').trim()
-  const isLong = rawBrief.length > TIMELINE_TRUNCATE_LEN || rawBrief.includes('\n')
-  return (
-    <TimelineRowFrame icon={<Wrench aria-hidden className="size-3.5" />} at={call.at} kind="tool">
-      <div className={cx('flex min-w-0 items-baseline gap-2', expanded && 'flex-wrap')}>
-        <span className={cx('shrink-0 font-medium', call.sub ? 'text-[var(--ws-fg-quiet)]' : 'text-fg-2')}>{call.name}</span>
-        <span
-          className={cx(
-            'min-w-0 font-mono text-[12px] text-[var(--ws-fg-quiet)]',
-            expanded ? 'w-full whitespace-pre-wrap break-all' : 'flex-1 truncate',
-          )}
-          title={!expanded ? rawBrief : undefined}
-        >
-          {rawBrief || t.turns.noBrief}
-        </span>
-        {isLong && (
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="shrink-0 text-[11.5px] font-medium text-accent hover:underline"
-          >
-            {expanded ? t.turns.fold : t.turns.expand}
-          </button>
-        )}
-      </div>
-    </TimelineRowFrame>
-  )
-}
-
-function TimelineInboxRow({ x, at, highlight }: { x: TurnItem; at?: string; highlight?: boolean }) {
-  const [expanded, setExpanded] = useState(false)
-  const role = x.peer_role && x.peer_role !== 'user' && t.role[x.peer_role] ? t.role[x.peer_role] : ''
-  const sender = x.peer_role === 'user' ? t.turns.user : role || x.peer || t.turns.kite
-  const displayAt = at ?? x.delivered_at ?? x.at
-  const refCode = x.via === 'decision' ? x.dec : x.req
-  const rawText = (x.text ?? '').trim()
-  const isLong = rawText.length > TIMELINE_TRUNCATE_LEN || rawText.includes('\n')
-  const shownText = expanded ? rawText : oneLine(rawText)
-  const showRefPrefix = !!refCode && !shownText.includes(refCode)
-  return (
-    <TimelineRowFrame
-      icon={<Inbox aria-hidden className="size-3.5 text-accent" />}
-      at={displayAt}
-      entryAttr={x.id}
-      kind="inbox"
-      highlight={highlight}
-    >
-      <div className={cx('min-w-0', !expanded && 'line-clamp-2')}>
-        <span className="mr-1.5 font-medium text-fg-2">{sender}</span>
-        {showRefPrefix && (
-          <span className="mr-1.5">
-            <PlainRefLink code={refCode} />
-          </span>
-        )}
-        {shownText && (
-          <span className={expanded ? 'whitespace-pre-wrap' : undefined}>
-            <Linkify text={shownText} variant="plain" />
-          </span>
-        )}
-        {isLong && (
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="ml-1.5 font-medium text-accent hover:underline"
-          >
-            {expanded ? t.turns.fold : t.turns.expand}
-          </button>
-        )}
-      </div>
-    </TimelineRowFrame>
-  )
-}
-
-function TimelineActionRow({
-  x,
-  at,
-  models,
-  now,
-  highlight,
-}: {
-  x: TurnItem
-  at?: string
-  models: Record<string, string>
-  now: number
-  highlight?: boolean
-}) {
-  const [expanded, setExpanded] = useState(false)
-  const rawText = (x.text ?? '').trim()
-  const isLong = rawText.length > TIMELINE_TRUNCATE_LEN || rawText.includes('\n')
-  const shownText = expanded ? rawText : oneLine(rawText)
-  const peerLabel = x.peer_role === 'user' ? t.turns.user : (x.peer_role && t.role[x.peer_role]) || x.peer || t.turns.kite
-
-  const { icon, summary } = (() => {
-    switch (x.kind) {
-      case 'status': {
-        const fromL = x.from ? (t.reqStatus[x.from] ?? x.from) : ''
-        const toL = x.to ? (t.reqStatus[x.to] ?? x.to) : ''
-        const verb = x.via === 'link' ? t.turns.startReq : x.to === 'review' ? t.turns.review : t.turns.status
-        return {
-          icon: <ArrowRightLeft aria-hidden className="size-3.5" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{verb}</span>
-              {x.req && <span className="mr-1"><PlainRefLink code={x.req} /></span>}
-              {x.from !== x.to && toL && <span>{fromL ? `${fromL} → ${toL}` : toL}</span>}
-            </>
-          ),
-        }
-      }
-      case 'evidence':
-        return {
-          icon: <ListChecks aria-hidden className="size-3.5 text-reply" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{t.turns.evidence}</span>
-              {x.req && <span className="mr-1"><PlainRefLink code={x.req} /></span>}
-              {x.note === 'voided' && <span className="mr-1">{t.turns.voided}</span>}
-              {shownText && <Linkify text={shownText} variant="plain" />}
-            </>
-          ),
-        }
-      case 'raise':
-        return {
-          icon: <DecGlyph open={x.dec_status === 'pending'} className="size-3.5" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{t.turns.raise}</span>
-              {x.dec && <span className="mr-1"><PlainRefLink code={x.dec} /></span>}
-              {x.req && <span className="mr-1"><PlainRefLink code={x.req} /></span>}
-              {x.note && <span>{t.turns.withdrawn}</span>}
-            </>
-          ),
-        }
-      case 'tell_out':
-        return {
-          icon: <MessageSquare aria-hidden className="size-3.5" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{x.agent ? t.turns.subTellTo(peerLabel) : t.turns.tellTo(peerLabel)}</span>
-              {x.req && !shownText.includes(x.req) && <span className="mr-1"><PlainRefLink code={x.req} /></span>}
-              {shownText && <Linkify text={shownText} variant="plain" />}
-            </>
-          ),
-        }
-      case 'comment':
-        return {
-          icon: <MessageSquare aria-hidden className="size-3.5" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{t.turns.comment}</span>
-              {x.req && <span className="mr-1"><PlainRefLink code={x.req} /></span>}
-              {shownText && <Linkify text={shownText} variant="plain" />}
-            </>
-          ),
-        }
-      case 'edit':
-        return {
-          icon: <FileText aria-hidden className="size-3.5" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{t.turns.edit}</span>
-              {x.req && <PlainRefLink code={x.req} />}
-            </>
-          ),
-        }
-      case 'release':
-        return {
-          icon: <FileText aria-hidden className="size-3.5" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{t.turns.release}</span>
-              {x.req && <span className="mr-1"><PlainRefLink code={x.req} /></span>}
-              {shownText && <Linkify text={shownText} variant="plain" />}
-            </>
-          ),
-        }
-      case 'agent': {
-        const m = x.model || (x.agent ? models?.[x.agent] : '')
-        const dur = x.ended_at ? shortDuration(x.at, Date.parse(x.ended_at)) : `${t.turns.agentRunning} ${shortDuration(x.at, now)}`
-        return {
-          icon: <GitBranch aria-hidden className="size-3.5 text-accent" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{t.turns.agent}</span>
-              <span className="mr-1">{x.text || x.note || t.session.taskUnnamed}</span>
-              <span className="opacity-80">{[m && modelShort(m), dur].filter(Boolean).join(t.common.sep)}</span>
-            </>
-          ),
-        }
-      }
-      case 'brief':
-        return {
-          icon: <FileText aria-hidden className="size-3.5" />,
-          summary: (
-            <>
-              <span className="mr-1 font-medium text-fg-2">{t.turns.brief}</span>
-              {shownText && <span>{shownText}</span>}
-            </>
-          ),
-        }
-      case 'compact':
-        return {
-          icon: <Layers aria-hidden className="size-3.5" />,
-          summary: <span>{t.turns.compact}</span>,
-        }
-      default:
-        return {
-          icon: <FileText aria-hidden className="size-3.5" />,
-          summary: (
-            <>
-              {x.req && <span className="mr-1"><PlainRefLink code={x.req} /></span>}
-              {x.dec && <span className="mr-1"><PlainRefLink code={x.dec} /></span>}
-              {shownText && <Linkify text={shownText} variant="plain" />}
-            </>
-          ),
-        }
-    }
-  })()
-
-  return (
-    <TimelineRowFrame icon={icon} at={at ?? x.at} entryAttr={x.id} kind="action" highlight={highlight}>
-      <div className={cx('min-w-0', !expanded && 'line-clamp-2')}>
-        {summary}
-        {isLong && (
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="ml-1.5 font-medium text-accent hover:underline"
-          >
-            {expanded ? t.turns.fold : t.turns.expand}
-          </button>
-        )}
-      </div>
-    </TimelineRowFrame>
-  )
-}
-
-function UserBubble({
-  entryId,
-  text,
-  web,
-  at,
-  files,
-  quote,
-  delivery,
-  optimisticState,
-  optimisticError,
-  highlight,
-  groupPos = 'single',
-  showMeta = true,
-  tightTop = false,
-  onQuote,
-  onEdit,
-  onWithdraw,
-  withdrawing,
-  actionableRow,
-}: {
-  entryId: string
-  text: string
-  web?: boolean
-  at: string
-  files?: Schemas['FileRef'][] | null
-  quote?: QuoteRef | null
-  delivery?: WebDelivery
-  optimisticState?: OptimisticSend['state']
-  optimisticError?: string
-  highlight?: boolean
-  groupPos?: UserGroupPos
-  showMeta?: boolean
-  tightTop?: boolean
-  onQuote?: () => void
-  onEdit?: () => void
-  onWithdraw?: () => void
-  withdrawing?: boolean
-  actionableRow?: ReactNode
-}) {
-  const [copied, doCopy] = useCopyFlash()
-  const [cmdCopied, doCopyCmd] = useCopyFlash()
-  const [statusOpen, setStatusOpen] = useState(false)
-  const [touchMenuOpen, setTouchMenuOpen] = useState(false)
-  const desktop = useDesktop()
-
-  const mutable = !!onEdit || !!onWithdraw
-  const hasDesktopActions = !!text || !!onQuote || mutable || !showMeta
-  const longPressHandlers = useTouchLongPress(() => setTouchMenuOpen(true), !desktop)
-
-  const quickActions: PopoverQuickAction[] = []
-  if (text) {
-    quickActions.push({
-      label: copied ? t.ws.copiedShort : t.common.copy,
-      icon: copied ? <Check className="size-3.5 text-run" /> : <Copy className="size-3.5" />,
-      onSelect: () => void doCopy(text),
-    })
-  }
-  if (onQuote && text) {
-    quickActions.push({
-      label: t.ws.quoteAction,
-      icon: <Quote className="size-3.5" />,
-      onSelect: onQuote,
-    })
-  }
-  if (onEdit) {
-    quickActions.push({
-      label: t.ws.editQueued,
-      icon: <Pencil className="size-3.5" />,
-      onSelect: onEdit,
-    })
-  }
-  if (onWithdraw) {
-    quickActions.push({
-      label: t.ws.withdrawQueued,
-      icon: <Undo2 className="size-3.5" />,
-      danger: true,
-      disabled: withdrawing,
-      onSelect: onWithdraw,
-    })
-  }
-
-  const touchItems: MenuItem[] = quickActions.map((act) => ({
-    label: act.label,
-    icon: act.icon,
-    danger: act.danger,
-    disabled: act.disabled,
-    onSelect: act.onSelect,
-  }))
-  if (touchItems.length) touchItems.push({ type: 'separator' })
-  touchItems.push({
-    label: t.ws.viewStatusDetail,
-    icon: <Clock className="size-4" />,
-    onSelect: () => setStatusOpen(true),
-  })
-
-  // 仅在需要用户采取行动时额外显示短文案与动作（失败、未知、超时或需新会话接任命令，R-905 §10）
-  const extraActionRow =
-    actionableRow ??
-    (delivery?.command ? (
-      <div
-        data-ws-actionable="takeover"
-        className="flex max-w-full flex-wrap items-center justify-end gap-1.5 rounded-[8px] border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-fg-2"
-      >
-        <span>{t.ws.takeoverHint}</span>
-        <code className="max-w-[200px] truncate font-mono text-fg">{delivery.command}</code>
-        <button
-          type="button"
-          onClick={() => void doCopyCmd(delivery.command!)}
-          className="shrink-0 font-medium text-accent hover:underline max-sm:min-h-[44px] max-sm:px-2"
-        >
-          {cmdCopied ? t.ws.copiedShort : t.turns.copy}
-        </button>
-      </div>
-    ) : delivery?.stage === 'failed' ? (
-      <div
-        data-ws-actionable="failed"
-        className="flex items-center justify-end gap-1.5 rounded-[8px] bg-danger-soft/80 px-2.5 py-1 text-[12px] text-danger"
-      >
-        <CircleAlert className="size-3.5 shrink-0" />
-        <span>{delivery.reason || t.ws.stage.failed}</span>
-      </div>
-    ) : delivery?.stage === 'expired' ? (
-      <div
-        data-ws-actionable="expired"
-        className="flex items-center justify-end gap-1.5 rounded-[8px] bg-wait-soft/80 px-2.5 py-1 text-[12px] text-wait"
-      >
-        <TriangleAlert className="size-3.5 shrink-0" />
-        <span>{t.ws.expiredShort}</span>
-      </div>
-    ) : null)
-
-  const desktopActionButtons = (
-    <>
-      {text && (
-        <Tip content={copied ? t.ws.copiedShort : t.common.copy}>
-          <button
-            type="button"
-            aria-label={copied ? t.ws.copiedShort : t.common.copy}
-            onClick={() => void doCopy(text)}
-            className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-          >
-            {copied ? <Check className="size-3.5 text-run" /> : <Copy className="size-3.5" />}
-          </button>
-        </Tip>
-      )}
-      {onQuote && text && (
-        <Tip content={t.ws.quoteAction}>
-          <button
-            type="button"
-            aria-label={t.ws.quoteAction}
-            onClick={onQuote}
-            className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-          >
-            <Quote className="size-3.5" />
-          </button>
-        </Tip>
-      )}
-      {onEdit && (
-        <Tip content={t.ws.editQueued}>
-          <button
-            type="button"
-            aria-label={t.ws.editQueued}
-            data-queued-edit={entryId}
-            onClick={onEdit}
-            className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
-          >
-            <Pencil className="size-3.5" />
-          </button>
-        </Tip>
-      )}
-      {onWithdraw && (
-        <Tip content={t.ws.withdrawQueued}>
-          <button
-            type="button"
-            aria-label={t.ws.withdrawQueued}
-            data-queued-withdraw={entryId}
-            disabled={withdrawing}
-            onClick={onWithdraw}
-            className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-danger-soft/70 hover:text-danger focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none disabled:opacity-50"
-          >
-            <Undo2 className="size-3.5" />
-          </button>
-        </Tip>
-      )}
-    </>
-  )
-
-  return (
-    <div
-      data-entry={entryId}
-      data-ws-msg="user"
-      data-ws-group-pos={groupPos}
-      className={cx(
-        'group/msg flex flex-col items-end',
-        showMeta ? 'gap-1 max-sm:gap-0 pointer-coarse:gap-0' : 'gap-0',
-        tightTop && 'mt-1',
-        highlight && 'rounded-[12px] ring-2 ring-accent/50 ring-offset-4 ring-offset-bg',
-      )}
-    >
-      <div className="relative flex max-w-[75%] items-center justify-end max-sm:max-w-[88%]">
-        {/* 连续消息非末条：单条精确时间与行内操作悬浮/聚焦在气泡左侧，绝不占位（R-905 §11.2） */}
-        {!showMeta && hasDesktopActions && (
-          <div
-            data-ws-msg-actions=""
-            className="pointer-events-none absolute top-1/2 right-full hidden -translate-y-1/2 items-center gap-0.5 pr-1.5 opacity-0 transition-opacity duration-120 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 sm:flex pointer-coarse:hidden"
-          >
-            {desktopActionButtons}
-            <DeliveryStatusPopover
-              at={at}
-              web={web}
-              delivery={delivery}
-              optimisticState={optimisticState}
-              optimisticError={optimisticError}
-              mutable={mutable}
-              open={statusOpen}
-              onOpenChange={setStatusOpen}
-              compact
-              quickActions={quickActions}
-            />
-          </div>
-        )}
-
-        <div
-          data-ws-bubble=""
-          {...longPressHandlers}
-          onClick={(e) => {
-            if (desktop) return
-            const target = e.target as HTMLElement | null
-            if (target?.closest('a,button,[role="link"],img')) return
-            if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) return
-            setTouchMenuOpen(true)
-          }}
-          className={cx(
-            'w-fit max-w-full rounded-[12px] bg-accent-soft/85 px-3 py-2 text-[15px] leading-[1.68] break-words text-fg',
-            delivery?.status === 'closed' && 'opacity-60 line-through decoration-fg-3/60',
-          )}
-        >
-          {quote?.preview && (
-            <div className="mb-1.5 border-l-2 border-accent/55 pl-2.5 text-[12.5px] leading-relaxed text-fg-2">
-              <div className="text-[11px] font-medium text-fg-3">{t.ws.quoteLabel}</div>
-              <div className="line-clamp-3">{quote.preview}</div>
-            </div>
-          )}
-          {text && (
-            <div className="whitespace-pre-wrap">
-              <Linkify text={text} variant="plain" />
-            </div>
-          )}
-          {files && files.length > 0 && (
-            <div className="mt-1.5">
-              <Thumbs files={files} size="sm" />
-            </div>
-          )}
-        </div>
-
-        {/* 移动端操作菜单：减少常驻省略号，点击或长按气泡即开，键盘/读屏仍可聚焦触发（R-905 §11.2） */}
-        <div className="hidden max-sm:block pointer-coarse:block">
-          <Menu
-            open={touchMenuOpen}
-            onOpenChange={setTouchMenuOpen}
-            align="end"
-            width="min-w-[184px]"
-            trigger={
-              <button
-                type="button"
-                aria-label={`${t.ws.moreActions} · ${hm(at)}`}
-                data-ws-msg-more={entryId}
-                className="sr-only focus:not-sr-only focus:ml-1 focus:inline-flex focus:size-8 focus:items-center focus:justify-center focus:rounded-[8px] focus:bg-surface focus:text-fg focus:ring-2 focus:ring-(--ring) focus:outline-none"
-              >
-                <MoreHorizontal className="size-4" />
-              </button>
-            }
-            items={touchItems}
-          />
-        </div>
-      </div>
-
-      {/* 组尾消息时间与状态（气泡与时间视觉间隔约 4px）；桌面悬浮/聚焦操作绝对定位在左侧绝不偏移（R-905 §10 / §11.2） */}
-      {showMeta && (
-        <div data-ws-msg-meta="" className="relative flex items-center justify-end gap-0.5 text-[12px] leading-4 text-fg-3">
-          {hasDesktopActions && (
-            <div
-              data-ws-msg-actions=""
-              className="pointer-events-none absolute top-1/2 right-full hidden -translate-y-1/2 items-center gap-0.5 pr-1.5 opacity-0 transition-opacity duration-120 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 sm:flex pointer-coarse:hidden"
-            >
-              {desktopActionButtons}
-            </div>
-          )}
-
-          <DeliveryStatusPopover
-            at={at}
-            web={web}
-            delivery={delivery}
-            optimisticState={optimisticState}
-            optimisticError={optimisticError}
-            mutable={mutable}
-            open={statusOpen}
-            onOpenChange={setStatusOpen}
-            quickActions={quickActions}
-          />
-        </div>
-      )}
-
-      {/* 移动端查看连续组非末条单条精确时间的隐藏挂载状态弹层 */}
-      {!showMeta && !desktop && statusOpen && (
-        <div className="flex justify-end">
-          <DeliveryStatusPopover
-            at={at}
-            web={web}
-            delivery={delivery}
-            optimisticState={optimisticState}
-            optimisticError={optimisticError}
-            mutable={mutable}
-            open={statusOpen}
-            onOpenChange={setStatusOpen}
-            quickActions={quickActions}
-          />
-        </div>
-      )}
-
-      {extraActionRow}
-    </div>
-  )
-}
-
-function QueuedMessageItem({
-  sessionKey,
-  item,
-  onQuote,
-  onAfterMutate,
-}: {
+export type ConversationPaneProps = {
   sessionKey: string
-  item: TurnItem
-  onQuote: (q: QuoteRef) => void
-  onAfterMutate: () => void
-}) {
-  const { editQueuedMessage, withdrawQueuedMessage } = useActions()
-  const confirm = useConfirm()
-  const [editing, setEditing] = useState(false)
-  const [draftText, setDraftText] = useState(item.text ?? '')
-  const [saving, wrapSave] = useBusy()
-  const [withdrawing, wrapWithdraw] = useBusy()
+  listSession?: Session
+  disambig?: SessionDisambig | string
+  explicitOpen: boolean
+  isObscured?: boolean
+  locateId?: string | null
+  detailOpen: boolean
+  onToggleDetail: () => void
+  onBackMobile?: () => void
+  showMobileBack?: boolean
+  optimisticList: readonly OptimisticSend[]
+  onOptimisticSend: (entry: OptimisticSend) => void
+  onSendConfirmed: (sessionKey: string, clientRequestId: string, ack?: { id?: string; delivery?: WebDelivery }) => void
+  onSendUnknown: (sessionKey: string, clientRequestId: string) => void
+  onSendFailed: (sessionKey: string, clientRequestId: string, error: string) => void
+  onDiscardOptimistic: (sessionKey: string, clientRequestId: string) => void
+  /** A4：权威快照接管已确认消息后从父级存储永久回收，防止滑出窗口后旧 v1 复活。 */
+  onReclaimOptimistic?: (sessionKey: string, clientRequestIds: readonly string[]) => void
+  /** B7：关闭定位未找到横幅时同步清理 URL ?locate= 参数。 */
+  onClearLocate?: () => void
+}
 
-  const dl = item.delivery
-  const mutable = !!dl?.mutable && dl.status !== 'closed' && dl.status !== 'delivered'
-  const version = dl?.version ?? item.version ?? 1
-
-  const startEdit = () => {
-    setDraftText(item.text ?? '')
-    setEditing(true)
+function normalizeDisambig(d?: SessionDisambig | string): SessionDisambig {
+  if (!d) return { label: '', instanceTag: '', uniqueBadge: '', contextLabel: '' }
+  if (typeof d === 'string') {
+    const m = d.match(/^(#[a-zA-Z0-9]+)(?:\s*·\s*(.*))?$/)
+    if (m) return { label: d, instanceTag: m[1], uniqueBadge: m[1], contextLabel: m[2] ?? '' }
+    return { label: d, instanceTag: '', uniqueBadge: d, contextLabel: d }
   }
-
-  const saveEdit = () =>
-    void wrapSave(async () => {
-      const next = draftText.trim()
-      if (!next && !(item.files?.length)) return
-      const res = await editQueuedMessage(sessionKey, item.id, {
-        comment: next,
-        expected_version: version,
-        client_request_id: makeClientRequestId(),
-      })
-      if (res) {
-        setEditing(false)
-        onAfterMutate()
-      }
-    })
-
-  const doWithdraw = async () => {
-    const ok = await confirm({
-      title: t.ws.withdrawConfirmTitle,
-      description: t.ws.withdrawConfirmDesc,
-      confirmText: t.ws.withdrawQueued,
-      danger: true,
-    })
-    if (!ok) return
-    await wrapWithdraw(async () => {
-      const res = await withdrawQueuedMessage(sessionKey, item.id, {
-        expected_version: version,
-        client_request_id: makeClientRequestId(),
-      })
-      if (res) {
-        onAfterMutate()
-      }
-    })
+  return {
+    ...d,
+    uniqueBadge: d.uniqueBadge || d.instanceTag || d.label,
   }
+}
 
-  if (editing) {
+// #01：外层加载与错误壳——所有 Hook 顺序恒定，未就绪或错误时绝不挂载内层对话正文，杜绝 React #310 / #300 崩溃
+export function ConversationPane(props: ConversationPaneProps) {
+  const { sessionKey, listSession } = props
+  const detailQ = useSessionDetail(sessionKey)
+  const turnsQ = useSessionTurns(sessionKey)
+  const decisionsQ = useDecisions()
+
+  const s: Session | undefined =
+    detailQ.data?.session?.key === sessionKey
+      ? detailQ.data.session
+      : listSession?.key === sessionKey
+        ? listSession
+        : undefined
+
+  if (detailQ.isError && !s) {
     return (
-      <div data-entry={item.id} data-queued-editing={item.id} className="ml-auto w-full max-w-[75%] rounded-[12px] border border-accent/60 bg-surface p-3 max-sm:max-w-[92%]">
-        <textarea
-          value={draftText}
-          onChange={(e) => setDraftText(e.target.value)}
-          rows={3}
-          className="w-full resize-y rounded-[8px] border border-line bg-bg/40 px-3 py-2 text-[14.5px] leading-relaxed text-fg focus:border-accent focus:outline-none"
-        />
-        <div className="mt-2 flex items-center justify-end gap-2">
-          <WsButton size="md" variant="ghost" onClick={() => setEditing(false)}>
-            {t.ws.editCancel}
-          </WsButton>
-          <WsButton size="md" variant="primary" loading={saving} disabled={!draftText.trim()} onClick={saveEdit}>
-            {t.ws.editSave}
-          </WsButton>
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center bg-[var(--ws-canvas,var(--bg))] p-6">
+        <ErrorState error={detailQ.error} onRetry={() => detailQ.refetch()} />
+      </div>
+    )
+  }
+
+  if (!s) {
+    return (
+      <div data-ws-loading={sessionKey} className="flex min-h-0 flex-1 flex-col bg-[var(--ws-canvas,var(--bg))]">
+        <div className="h-[56px] shrink-0 border-b border-line/75 bg-[var(--ws-canvas,var(--bg))] px-5 py-3">
+          <Skeleton className="h-5 w-48" />
+        </div>
+        <div className="mx-auto w-full max-w-[760px] flex-1 space-y-4 px-6 py-6">
+          <Skeleton className="ml-auto h-10 w-44 rounded-[16px]" />
+          <Skeleton className="h-28 w-full rounded-[12px]" />
+          <Skeleton className="h-20 w-5/6 rounded-[12px]" />
         </div>
       </div>
     )
   }
 
+  const handoffs = (detailQ.data?.session?.key === sessionKey ? detailQ.data.handoffs : []) as Handoff[]
+  const relays = (detailQ.data?.session?.key === sessionKey ? detailQ.data.relays : []) as CommsRelay[]
+
   return (
-    <UserBubble
-      entryId={item.id}
-      text={item.text ?? ''}
-      web
-      at={item.at}
-      files={item.files}
-      quote={item.quote}
-      delivery={dl}
-      onQuote={() => onQuote({ id: item.id, role: 'user', preview: item.text ?? '' })}
-      onEdit={mutable ? startEdit : undefined}
-      onWithdraw={mutable ? () => void doWithdraw() : undefined}
-      withdrawing={withdrawing}
+    <ConversationPaneReady
+      key={sessionKey}
+      {...props}
+      s={s}
+      handoffs={handoffs}
+      relays={relays}
+      turnsQ={turnsQ}
+      decisions={decisionsQ.data ?? []}
     />
   )
 }
 
-function OptimisticRow({
-  entry,
-  onCheckStatus,
-  onRetry,
-  onDiscard,
-}: {
-  entry: OptimisticSend
-  onCheckStatus: (e: OptimisticSend) => Promise<void>
-  onRetry: (e: OptimisticSend) => Promise<void>
-  onDiscard: (clientRequestId: string) => void
-}) {
-  const [checking, setChecking] = useState(false)
-  const actionableRow =
-    entry.state === 'unknown' ? (
-      <div
-        data-ws-actionable="unknown"
-        className="flex flex-wrap items-center justify-end gap-2 rounded-[8px] bg-wait-soft/80 px-2.5 py-1.5 text-[12px] text-wait"
-      >
-        <span>{t.ws.timeoutHint}</span>
-        <WsButton
-          size="md"
-          variant="soft"
-          loading={checking}
-          icon={<RefreshCw className="!size-3.5" />}
-          onClick={async () => {
-            setChecking(true)
-            try {
-              await onCheckStatus(entry)
-            } finally {
-              setChecking(false)
-            }
-          }}
-        >
-          {t.ws.checkStatus}
-        </WsButton>
-        <button
-          type="button"
-          onClick={() => onDiscard(entry.clientRequestId)}
-          className="text-fg-3 hover:text-fg max-sm:min-h-[44px] max-sm:px-2"
-        >
-          {t.ws.discardFailed}
-        </button>
-      </div>
-    ) : entry.state === 'failed' ? (
-      <div
-        data-ws-actionable="failed"
-        className="flex flex-wrap items-center justify-end gap-2 rounded-[8px] bg-danger-soft/80 px-2.5 py-1.5 text-[12px] text-danger"
-      >
-        <span>{entry.error || t.ws.stage.failed}</span>
-        <WsButton
-          size="md"
-          variant="soft"
-          icon={<RotateCcw className="!size-3.5" />}
-          onClick={() => void onRetry(entry)}
-        >
-          {t.ws.retrySend}
-        </WsButton>
-        <button
-          type="button"
-          aria-label={t.ws.discardFailed}
-          onClick={() => onDiscard(entry.clientRequestId)}
-          className="inline-flex items-center gap-0.5 text-fg-3 hover:text-fg max-sm:min-h-[44px] max-sm:px-2"
-        >
-          <Trash2 className="size-3.5" />
-          {t.ws.discardFailed}
-        </button>
-      </div>
-    ) : null
-
-  return (
-    <UserBubble
-      entryId={`opt:${entry.clientRequestId}`}
-      text={entry.text}
-      web
-      at={entry.at}
-      files={entry.files}
-      quote={entry.quote}
-      optimisticState={entry.state}
-      optimisticError={entry.error}
-      actionableRow={actionableRow}
-    />
-  )
-}
-
-function PendingDecisionCard({
-  entryId,
-  decCode,
-  question,
-  onOpen,
-}: {
-  entryId: string
-  decCode: string
-  question: string
-  onOpen: () => void
-}) {
-  return (
-    <div
-      data-entry={entryId}
-      data-ws-pending-decision={decCode}
-      className="flex flex-col gap-2.5 rounded-[12px] border border-reply/30 bg-reply-soft/70 px-3.5 py-3 sm:flex-row sm:items-center sm:gap-3"
-    >
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-center gap-1.5 text-[12px]">
-          <DecGlyph open className="size-3.5 shrink-0 text-reply" />
-          <span className="font-semibold text-reply">{t.turns.pendingMark}</span>
-          <span className="font-mono text-fg-3">{decCode}</span>
-        </div>
-        <div className="line-clamp-3 text-[14px] leading-snug font-medium break-words text-fg">
-          {question}
-        </div>
-      </div>
-      <WsButton
-        size="md"
-        variant="primary"
-        onClick={onOpen}
-        className="shrink-0 self-end max-sm:w-full sm:self-center"
-      >
-        {t.ws.detail.openApproval}
-      </WsButton>
-    </div>
-  )
-}
-
-const TIMELINE_INITIAL = 12
-const TIMELINE_STEP = 20
-
-function WorkspaceTurn({
-  x,
-  who,
-  last,
-  busy,
-  hasLiveStrip,
-  models,
-  now,
-  briefNote,
-  searchQuery,
-  locateId,
-  decisionsByCode,
-  userGroupMap,
-  tightTop,
-  onQuote,
-  onOpenAsk,
-  onBeforeProcessToggle,
-}: {
-  x: Turn
-  who: string
-  last: boolean
-  busy: boolean
-  hasLiveStrip: boolean
-  models: Record<string, string>
-  now: number
-  briefNote: boolean
-  searchQuery: string
-  locateId: string | null
-  decisionsByCode: ReadonlyMap<string, string>
-  userGroupMap: ReadonlyMap<string, UserGroupMeta>
-  tightTop?: boolean
-  onQuote: (q: QuoteRef) => void
-  onOpenAsk: (askKey: string) => void
-  onBeforeProcessToggle?: (turnId: string, nextOpen: boolean) => void
-}) {
-  const desktop = useDesktop()
-  const c = useMemo(() => classifyTurn(x), [x])
-  const searchHit = useMemo(() => (searchQuery ? turnMatchesSearch(x, searchQuery) : null), [x, searchQuery])
-  const locateInProcess = !!locateId && (c.internalInbox.some((i) => i.id === locateId) || c.internalActions.some((i) => i.id === locateId))
-
-  const [processOpen, setProcessOpen] = useState(false)
-  const [timelineLimit, setTimelineLimit] = useState(TIMELINE_INITIAL)
-  const showProcess = processOpen || !!searchHit?.inInternal || !!searchHit?.inTools || locateInProcess
-  const processEntries = useMemo(() => (showProcess ? buildTurnProcessEntries(x, c) : []), [showProcess, x, c])
-
-  // 搜索或定位命中深层条目时自动扩展分段，绝不遗漏任何记录（R-905 §11.2）
-  const effectiveTimelineLimit = useMemo(() => {
-    if (!showProcess || processEntries.length <= timelineLimit) return timelineLimit
-    let need = timelineLimit
-    if (locateId) {
-      const idx = processEntries.findIndex((e) => e.kind !== 'tool' && e.item.id === locateId)
-      if (idx >= need) need = idx + 1
-    }
-    const kw = searchQuery.trim().toLowerCase()
-    if (kw) {
-      for (let i = processEntries.length - 1; i >= need; i--) {
-        const e = processEntries[i]
-        const hit =
-          e.kind === 'tool'
-            ? (e.tool.name || '').toLowerCase().includes(kw) || (e.tool.brief || '').toLowerCase().includes(kw)
-            : (e.item.text || '').toLowerCase().includes(kw) ||
-              (e.item.req || '').toLowerCase().includes(kw) ||
-              (e.item.dec || '').toLowerCase().includes(kw) ||
-              (e.item.peer || '').toLowerCase().includes(kw)
-        if (hit) {
-          need = i + 1
-          break
-        }
-      }
-    }
-    return need
-  }, [showProcess, processEntries, timelineLimit, locateId, searchQuery])
-
-  const visibleProcessEntries = useMemo(
-    () => processEntries.slice(0, effectiveTimelineLimit),
-    [processEntries, effectiveTimelineLimit],
-  )
-  const remainingProcessCount = Math.max(0, processEntries.length - visibleProcessEntries.length)
-
-  const notes = x.notes ?? []
-  const resolvedMessages = useMemo(() => resolveTurnMessages(x), [x])
-  const after = x.after ?? []
-  const running = !x.standalone && last && !x.end && busy
-  const toolNames = toolLine(x.tools?.names ?? null)
-  const realDuration = useMemo(() => (x.end ? formatRealTurnDuration(x.start, x.end) : ''), [x.start, x.end])
-  const processAriaLabel = [
-    c.toolCount > 0 ? t.ws.toolsGroup(c.toolCount) : '',
-    c.internalTotal > 0 ? t.ws.internalGroup(c.internalTotal) : '',
-    realDuration,
-  ]
-    .filter(Boolean)
-    .join(t.common.sep)
-  const processPanelId = `ws-process-panel-${x.id}`
-
-  const empty =
-    !x.source &&
-    c.webInputs.length === 0 &&
-    c.internalTotal === 0 &&
-    c.urgentItems.length === 0 &&
-    c.toolCount === 0 &&
-    resolvedMessages.length === 0 &&
-    notes.length === 0 &&
-    after.length === 0 &&
-    (x.after_tools?.n ?? 0) === 0
-  if (empty) return null
-
-  const hasTerminalPrompt = x.source === 'terminal' && !!x.prompt
-  const hasUserInputs = hasTerminalPrompt || c.webInputs.length > 0
-
-  return (
-    <article
-      data-ws-turn={x.id}
-      className={cx(
-        'space-y-3',
-        tightTop ? 'mt-1' : 'mt-6 first:mt-0',
-        searchHit?.matched && '-mx-2 rounded-[12px] bg-lit/35 p-2',
-      )}
-    >
-      {/* 1. 用户输入（终端 / 网页）：连续同源消息收紧间距并按组只在末尾显示普通时间（R-905 §11.2） */}
-      {hasUserInputs && (
-        <div className="flex flex-col">
-          {hasTerminalPrompt && (() => {
-            const eid = promptKey(x)
-            const gm = userGroupMap.get(eid)
-            return (
-              <UserBubble
-                entryId={eid}
-                text={x.prompt ?? ''}
-                at={x.start}
-                highlight={locateId === eid}
-                groupPos={gm?.pos ?? 'single'}
-                showMeta={gm?.showMeta ?? true}
-                tightTop={false}
-                onQuote={() => onQuote({ id: eid, role: 'user', preview: x.prompt ?? '' })}
-              />
-            )
-          })()}
-          {c.webInputs.map((m, mIdx) => {
-            const gm = userGroupMap.get(m.id)
-            const firstInTurn = !hasTerminalPrompt && mIdx === 0
-            return (
-              <div key={m.id} className={cx(!firstInTurn && (gm?.tightTop ? 'mt-1' : 'mt-3'))}>
-                <UserBubble
-                  entryId={m.id}
-                  text={m.text ?? ''}
-                  web
-                  at={x.standalone ? m.at : (m.delivered_at ?? m.at)}
-                  files={m.files}
-                  quote={m.quote}
-                  delivery={m.delivery}
-                  highlight={locateId === m.id}
-                  groupPos={gm?.pos ?? 'single'}
-                  showMeta={gm?.showMeta ?? true}
-                  tightTop={false}
-                  onQuote={() => onQuote({ id: m.id, role: 'user', preview: m.text ?? '' })}
-                />
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {/* 2. 托管会话本轮进行中对网页消息的即时回应 */}
-      {notes.map((n, i) => (
-        <div key={`n-${i}`} data-entry={n.to || `${replyKey(x)}:n${i}`} className="group/reply space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[12.5px] text-fg-3">
-            <span className="font-semibold text-fg-2">{who}</span>
-            <span className="tabular">{hm(n.at)}</span>
-          </div>
-          <Md text={n.text} className="ws-prose" richCode refVariant="plain" />
-        </div>
-      ))}
-
-      {/* 3. 单一整合过程条 + 展开无外卡细竖线时间线（R-905 §10 / §11.2） */}
-      {(c.internalTotal > 0 || c.toolCount > 0) && (
-        <div className="space-y-1" data-ws-process={x.id}>
-          <Tip content={processAriaLabel}>
-            <button
-              type="button"
-              data-ws-process-bar=""
-              data-ws-fold="process"
-              aria-label={processAriaLabel}
-              aria-expanded={showProcess}
-              aria-controls={processPanelId}
-              onClick={() => {
-                onBeforeProcessToggle?.(x.id, !showProcess)
-                setProcessOpen((v) => !v)
-              }}
-              className="flex min-h-[28px] w-full flex-nowrap items-center gap-x-3 rounded-[6px] py-1 pr-2 pl-0.5 text-left text-[12px] leading-4 whitespace-nowrap text-[var(--ws-fg-quiet)] transition-colors duration-100 hover:bg-hover/70 hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none max-sm:min-h-[44px] max-sm:gap-x-2.5 pointer-coarse:min-h-[44px]"
-            >
-              <ChevronRight
-                data-ws-process-chevron=""
-                aria-hidden
-                className={cx('size-3.5 shrink-0 transition-transform duration-150', showProcess && 'rotate-90')}
-              />
-              {c.toolCount > 0 && (
-                <span data-ws-process-count="tools" className="inline-flex shrink-0 items-center gap-1">
-                  <Wrench aria-hidden className="size-3.5 shrink-0" />
-                  <span className="font-mono font-medium tabular">{c.toolCount}</span>
-                </span>
-              )}
-              {c.internalTotal > 0 && (
-                <span data-ws-process-count="internal" className="inline-flex shrink-0 items-center gap-1">
-                  <RefreshCw aria-hidden className="size-3.5 shrink-0" />
-                  <span className="font-mono font-medium tabular">{c.internalTotal}</span>
-                </span>
-              )}
-              {realDuration && (
-                <span
-                  data-ws-turn-duration=""
-                  className="inline-flex shrink-0 items-center gap-1 font-mono tabular"
-                >
-                  <Clock aria-hidden className="size-3.5 shrink-0" />
-                  <span>{realDuration}</span>
-                </span>
-              )}
-            </button>
-          </Tip>
-
-          {showProcess && (
-            <div
-              id={processPanelId}
-              data-ws-fold-panel="process"
-              data-ws-process-timeline=""
-              className="relative pl-0.5 pt-1 pb-0.5"
-            >
-              {visibleProcessEntries.length > 0 ? (
-                <>
-                  <div className="relative space-y-1 before:pointer-events-none before:absolute before:top-2.5 before:bottom-2.5 before:left-[8.5px] before:w-px before:bg-line-strong/75">
-                    {visibleProcessEntries.map((entry) => {
-                      if (entry.kind === 'tool') {
-                        return <TimelineToolRow key={entry.id} call={entry.tool} />
-                      }
-                      if (entry.kind === 'inbox') {
-                        return (
-                          <TimelineInboxRow
-                            key={entry.id}
-                            x={entry.item}
-                            at={entry.at}
-                            highlight={locateId === entry.item.id}
-                          />
-                        )
-                      }
-                      return (
-                        <TimelineActionRow
-                          key={entry.id}
-                          x={entry.item}
-                          at={entry.at}
-                          models={models}
-                          now={now}
-                          highlight={locateId === entry.item.id}
-                        />
-                      )
-                    })}
-                  </div>
-                  {remainingProcessCount > 0 && (
-                    <div className="flex flex-wrap items-center gap-3 pt-1.5 pl-[28px] text-[12px]">
-                      <button
-                        type="button"
-                        data-ws-timeline-more=""
-                        onClick={() => {
-                          onBeforeProcessToggle?.(x.id, true)
-                          setTimelineLimit((n) => n + TIMELINE_STEP)
-                        }}
-                        className="inline-flex items-center gap-1 font-medium text-accent hover:underline focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none max-sm:min-h-[44px] pointer-coarse:min-h-[44px]"
-                      >
-                        <span>{t.ws.timelineMore}</span>
-                        <span className="font-normal text-[var(--ws-fg-quiet)]">{`（${t.ws.timelineRemaining(remainingProcessCount)}）`}</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-ws-timeline-all=""
-                        onClick={() => {
-                          onBeforeProcessToggle?.(x.id, true)
-                          setTimelineLimit(processEntries.length)
-                        }}
-                        className="text-[var(--ws-fg-quiet)] hover:text-fg hover:underline focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none max-sm:min-h-[44px] pointer-coarse:min-h-[44px]"
-                      >
-                        {t.ws.timelineShowAll}
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="py-0.5 pl-[28px] text-[12px] text-[var(--ws-fg-quiet)]">
-                  {toolNames.join(t.common.sep) || processAriaLabel}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 4. 审批、待答复决策、受阻与交接等绝不折叠的关键条目 */}
-      {c.urgentItems.length > 0 && (
-        <div className="space-y-1.5" data-ws-urgent={x.id}>
-          {c.urgentItems.map((it) => {
-            if (it.kind === 'raise' && it.dec && it.dec_status === 'pending' && !it.note) {
-              const question = decisionsByCode.get(it.dec) || it.dec_title || it.text || it.dec
-              return (
-                <PendingDecisionCard
-                  key={it.id}
-                  entryId={it.id}
-                  decCode={it.dec}
-                  question={question}
-                  onOpen={() => onOpenAsk(`d:${it.dec}`)}
-                />
-              )
-            }
-            return (
-              <div key={it.id} data-entry={it.id} className="rounded-[8px] border border-line/70 bg-surface-2/50 px-3 py-1.5">
-                <ItemNode x={it} models={models} now={now} />
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {/* 5. Agent 公开进展与正式回复（支持同轮多条正式答复与无 Stop 实时展示，R-909） */}
-      {resolvedMessages.length > 0 && (
-        <div className="space-y-3" data-ws-messages={x.id}>
-          {resolvedMessages.map((m) =>
-            m.phase === 'commentary' ? (
-              <ProgressMessageRow key={m.key} msg={m} highlight={locateId === m.entryId} />
-            ) : (
-              <AssistantReplyBlock
-                key={m.key}
-                turnId={x.id}
-                msg={m}
-                who={who}
-                desktop={desktop}
-                locateId={locateId}
-                showBriefNote={!!briefNote && !!m.briefNote}
-                onQuote={onQuote}
-              />
-            ),
-          )}
-        </div>
-      )}
-      {running && !hasLiveStrip ? (
-        <div className="flex items-center gap-2 py-1 text-[13px] text-run">
-          <span className="ks-live-dot size-1.5 rounded-full bg-run" />
-          <span>{t.turns.running}</span>
-        </div>
-      ) : resolvedMessages.length === 0 && x.end ? (
-        <div data-entry={replyKey(x)} className="text-[13px] text-fg-3">
-          {t.turns.noReply}
-        </div>
-      ) : null}
-
-      {/* 6. 轮间子任务与系统记录（待答复决策同样直接给出处理待办入口） */}
-      {(after.length > 0 || (x.after_tools?.n ?? 0) > 0) && (
-        <div className="space-y-1.5">
-          {after.map((it) =>
-            it.kind === 'raise' && it.dec && it.dec_status === 'pending' && !it.note ? (
-              <PendingDecisionCard
-                key={it.id}
-                entryId={it.id}
-                decCode={it.dec}
-                question={decisionsByCode.get(it.dec) || it.dec_title || it.text || it.dec}
-                onOpen={() => onOpenAsk(`d:${it.dec}`)}
-              />
-            ) : (
-              <div key={it.id} data-entry={it.id} className="rounded-[8px] border border-line/60 bg-sunken/45 px-3 py-1.5 text-[12.5px]">
-                <ItemNode x={it} models={models} now={now} />
-              </div>
-            ),
-          )}
-        </div>
-      )}
-    </article>
-  )
-}
-
-export function ConversationPane({
+function ConversationPaneReady({
   sessionKey,
-  listSession,
-  disambig,
+  s,
+  handoffs,
+  relays,
+  turnsQ,
+  decisions,
+  disambig: rawDisambig,
   explicitOpen,
+  isObscured = false,
   locateId,
   detailOpen,
   onToggleDetail,
@@ -1773,24 +201,15 @@ export function ConversationPane({
   onSendUnknown,
   onSendFailed,
   onDiscardOptimistic,
-}: {
-  sessionKey: string
-  listSession?: Session
-  disambig?: string
-  explicitOpen: boolean
-  locateId?: string | null
-  detailOpen: boolean
-  onToggleDetail: () => void
-  onBackMobile?: () => void
-  showMobileBack?: boolean
-  optimisticList: readonly OptimisticSend[]
-  onOptimisticSend: (entry: OptimisticSend) => void
-  onSendConfirmed: (sessionKey: string, clientRequestId: string) => void
-  onSendUnknown: (sessionKey: string, clientRequestId: string) => void
-  onSendFailed: (sessionKey: string, clientRequestId: string, error: string) => void
-  onDiscardOptimistic: (sessionKey: string, clientRequestId: string) => void
+  onReclaimOptimistic,
+  onClearLocate,
+}: ConversationPaneProps & {
+  s: Session
+  handoffs: Handoff[]
+  relays: CommsRelay[]
+  turnsQ: ReturnType<typeof useSessionTurns>
+  decisions: Schemas['Decision'][]
 }) {
-  const now = useNow()
   const desktop = useDesktop()
   const openAsk = useOpenAsk()
   const openThread = useOpenThread()
@@ -1799,80 +218,140 @@ export function ConversationPane({
   const { markSessionRead, queryReplyStatus, replySessionRaw, cancelSessionCompact } = useActions()
   const [cancellingCompact, wrapCancelCompact] = useBusy()
 
-  const detailQ = useSessionDetail(sessionKey)
-  const turnsQ = useSessionTurns(sessionKey)
-  const decisionsQ = useDecisions()
+  const disambig = useMemo(() => normalizeDisambig(rawDisambig), [rawDisambig])
 
   const decisionsByCode = useMemo(() => {
     const map = new Map<string, string>()
-    for (const d of decisionsQ.data ?? []) {
+    for (const d of decisions) {
       if (d.code) map.set(d.code, (d.question || d.short_title || '').trim())
     }
     return map
-  }, [decisionsQ.data])
+  }, [decisions])
 
-  // 严格保证 session 对象归属当前 sessionKey，防止慢请求或切换瞬间串实例（R-905 §9.3）
-  const s: Session | undefined =
-    detailQ.data?.session?.key === sessionKey
-      ? detailQ.data.session
-      : listSession?.key === sessionKey
-        ? listSession
-        : undefined
-  const handoffs = (detailQ.data?.session?.key === sessionKey ? detailQ.data.handoffs : []) as Handoff[]
-  const relays = (detailQ.data?.session?.key === sessionKey ? detailQ.data.relays : []) as CommsRelay[]
-
-  // 仅当 turns 查询当前不是为旧会话占位数据时使用 pages，否则展示本会话同尺寸骨架
   const pages = useMemo(() => (turnsQ.isPending ? [] : (turnsQ.data?.pages ?? [])), [turnsQ.isPending, turnsQ.data])
   const turns = useMemo(() => mergePages(pages), [pages])
   const pending = useMemo(() => pages[0]?.pending ?? [], [pages])
-  const runningTasks = useMemo<RunTask[]>(() => (s && displayState(s) === 'done' ? [] : (pages[0]?.running ?? [])), [s, pages])
   const models = pages[0]?.agent_models ?? {}
-  const briefAt = useMemo(() => turns.findIndex((x) => !!x.reply && x.reply_kind === 'brief'), [turns])
+
+  // A4：服务端权威 turns / pending 一旦匹配到已确认记录，立刻从父级存储永久回收，避免滑出缓存窗后旧 v1 复活
+  const matchedOptimisticIds = useMemo(
+    () => findMatchedOptimisticIds(optimisticList, turns, pending),
+    [optimisticList, turns, pending],
+  )
+  useEffect(() => {
+    if (matchedOptimisticIds.length > 0 && onReclaimOptimistic) {
+      onReclaimOptimistic(sessionKey, matchedOptimisticIds)
+    }
+  }, [matchedOptimisticIds, onReclaimOptimistic, sessionKey])
+
   const pendingOptimistic = useMemo(
     () => reconcileOptimisticSends(optimisticList, turns, pending),
     [optimisticList, turns, pending],
   )
 
+  // A1：行外持久化队列编辑草稿——若正在编辑的待送消息已移出 pending（送达进入 turn.inbox 或被撤回），保留独立恢复卡
+  const sessionQueuedEdits = useSessionQueuedEdits(sessionKey)
+  const pendingIdSet = useMemo(() => new Set(pending.map((p) => p.id)), [pending])
+  const deliveredInboxIdSet = useMemo(() => {
+    const ids = new Set<string>()
+    for (const turn of turns) {
+      for (const m of turn.inbox ?? []) {
+        if (m.id) ids.add(m.id)
+      }
+    }
+    return ids
+  }, [turns])
+  const orphanedDrafts = useMemo(
+    () => sessionQueuedEdits.filter((d) => !pendingIdSet.has(d.messageId)),
+    [sessionQueuedEdits, pendingIdSet],
+  )
+
+  // 先粗判最后一个真实开放轮，再经统一状态选择器派生 5 类事实（#24 / B9）
+  const lastOpenTurn = useMemo(() => {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (!turns[i].standalone) return !turns[i].end ? turns[i] : undefined
+    }
+    return undefined
+  }, [turns])
+
+  const statusFacts = useMemo(
+    () =>
+      selectWorkspaceStatus(s, {
+        hasOpenTurn: !!lastOpenTurn,
+        activeTurnStart: lastOpenTurn?.start,
+      }),
+    [s, lastOpenTurn],
+  )
+
+  const runningTasks = useMemo<RunTask[]>(
+    () => (statusFacts.displayState === 'done' || statusFacts.isEnded ? [] : (pages[0]?.running ?? [])),
+    [statusFacts.displayState, statusFacts.isEnded, pages],
+  )
+  const bgTasks = useMemo(
+    () => (statusFacts.isActivelyRunning ? runningTasks.filter((tk) => tk.kind === 'shell' || tk.kind === 'agent') : []),
+    [statusFacts.isActivelyRunning, runningTasks],
+  )
+
+  const projection = useMemo(
+    () =>
+      projectConversation(turns, pending, pendingOptimistic, {
+        isActivelyRunning: statusFacts.isActivelyRunning,
+        isSessionEnded: statusFacts.isEnded,
+      }),
+    [turns, pending, pendingOptimistic, statusFacts.isActivelyRunning, statusFacts.isEnded],
+  )
+
+  // 会话内瞬态状态（因 key={sessionKey} 挂载即隔离，切会话零污染）
   const [quote, setQuote] = useState<QuoteRef | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQ, setSearchQ] = useState('')
-  const [hitIndex, setHitIndex] = useState(0)
+  const [hitIndex, setHitIndex] = useState(-1)
+  const [tempExpandedProcesses, setTempExpandedProcesses] = useState<Set<string>>(() => new Set())
+  const [tempExpandedEarly, setTempExpandedEarly] = useState<Set<string>>(() => new Set())
   const [unseenCount, setUnseenCount] = useState(0)
+  const [awayFromBottom, setAwayFromBottom] = useState(false)
   const [returnScrollTop, setReturnScrollTop] = useState<number | null>(null)
   const [headerEl, setHeaderEl] = useState<HTMLDivElement | null>(null)
   const [headerHeight, setHeaderHeight] = useState<number | undefined>(undefined)
+  const [dockHeight, setDockHeight] = useState<number>(0)
+
+  // locateId 状态机（#29 / B7）
+  const [locateState, setLocateState] = useState<'idle' | 'searching' | 'found' | 'not_found'>('idle')
+  const [locateActiveId, setLocateActiveId] = useState<string | null>(null)
+  const [locateActiveRowId, setLocateActiveRowId] = useState<string | null>(null)
+  const [locateBudget, setLocateBudget] = useState(MAX_LOCATE_PAGES)
+  const locateFetchedRef = useRef(0)
+  const locateCancelledRef = useRef(false)
+  const lastLocateKeyRef = useRef<string>('')
+  const dismissedLocateKeyRef = useRef<string>('')
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const listInnerRef = useRef<HTMLDivElement>(null)
   const topSentinelRef = useRef<HTMLDivElement>(null)
-  const atBottomRef = useRef(true)
-  const anchorRef = useRef<{ entry: string; top: number } | null>(null)
+  const bottomSentinelRef = useRef<HTMLDivElement>(null)
+  const fillComposerRef = useRef<((text: string) => void) | null>(null)
+  const scrollIntentRef = useRef<ScrollIntent>('following')
+  const anchorRef = useRef<{ entry?: string; proc?: string; el?: HTMLElement | null; top: number } | null>(null)
+  const preSearchAnchorRef = useRef<{ entry?: string; proc?: string; offsetTop?: number; scrollTop: number; intent: ScrollIntent } | null>(null)
   const anchorTimerRef = useRef<number | null>(null)
   const prevPagesRef = useRef(0)
   const prevScrollHRef = useRef(0)
-  const lastClientHRef = useRef(0)
-  const prevItemCountRef = useRef(0)
-  const restoredForKeyRef = useRef<string | null>(null)
+  const prevScrollTopRef = useRef(0)
+  const programmaticScrollBottomRef = useRef(false)
+  const prevVisibleIdsRef = useRef<string[]>([])
+  const prevOptimisticIdsRef = useRef<Set<string>>(new Set())
+  const restoredRef = useRef(false)
   const lastReadSentRef = useRef<string>('')
+  const readInFlightRef = useRef(false)
 
-  // 切换会话时重置会话内瞬态，防止引用/搜索/计数串到新会话
-  useEffect(() => {
-    setQuote(null)
-    setSearchOpen(false)
-    setSearchQ('')
-    setHitIndex(0)
-    setUnseenCount(0)
-    setReturnScrollTop(null)
-    prevPagesRef.current = 0
-    prevScrollHRef.current = 0
-    prevItemCountRef.current = 0
-    restoredForKeyRef.current = null
-    atBottomRef.current = true
-    anchorRef.current = null
-    lastReadSentRef.current = ''
-  }, [sessionKey])
+  // B8：统一重算离底距离，不仅依赖 scroll 事件，在展开过程/进展/代码块或容器尺寸变化后也立即刷新「回到最新」
+  const syncBottomDistance = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+    setAwayFromBottom(dist > 64)
+  }, [])
 
-  // 测量移动端顶栏高度给输入区动态高度使用
+  // 测量移动端顶栏高度
   useLayoutEffect(() => {
     if (!headerEl || desktop) {
       setHeaderHeight(undefined)
@@ -1889,87 +368,162 @@ export function ConversationPane({
     return () => ro.disconnect()
   }, [headerEl, desktop])
 
-  // 二分法捕获当前可视顶部消息节点与精确像素偏移（<= 4px 锚点保持，R-905 §4 / K）
-  const captureAnchor = useCallback((el: HTMLDivElement) => {
-    const nodes = el.querySelectorAll<HTMLElement>('[data-entry]:not([data-entry=""])')
-    const len = nodes.length
-    if (!len) {
-      anchorRef.current = null
-      return
-    }
-    const er = el.getBoundingClientRect()
-    const cutoff = er.top + 8
-    let lo = 0
-    let hi = len - 1
-    let found: { entry: string; top: number } | null = null
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1
-      const node = nodes[mid]
-      const r = node.getBoundingClientRect()
-      if (r.bottom >= cutoff) {
-        const entry = node.dataset.entry || ''
-        if (entry) found = { entry, top: r.top - er.top }
-        hi = mid - 1
-      } else {
-        lo = mid + 1
+  // 二分法捕获当前可视顶部消息节点与精确像素偏移（<= 4px 锚点保持）
+  const captureAnchor = useCallback(
+    (el: HTMLDivElement) => {
+      const nodes = el.querySelectorAll<HTMLElement>('[data-entry]:not([data-entry=""]), [data-ws-process]:not([data-ws-process=""])')
+      const len = nodes.length
+      if (!len) {
+        anchorRef.current = null
+        return
       }
-    }
-    if (found) {
-      anchorRef.current = found
-      saveThreadScroll(sessionKey, {
-        atBottom: false,
-        entryId: found.entry,
-        offsetTop: found.top,
-        scrollTop: el.scrollTop,
-        savedAt: Date.now(),
-      })
-    }
-  }, [sessionKey])
+      const er = el.getBoundingClientRect()
+      const cutoff = er.top + 8
+      let lo = 0
+      let hi = len - 1
+      let found: { entry?: string; proc?: string; el: HTMLElement; top: number } | null = null
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1
+        const node = nodes[mid]
+        const r = node.getBoundingClientRect()
+        if (r.bottom >= cutoff) {
+          const entry = node.dataset.entry || ''
+          const proc = node.dataset.wsProcess || ''
+          if (entry || proc) found = { entry: entry || undefined, proc: proc || undefined, el: node, top: r.top - er.top }
+          hi = mid - 1
+        } else {
+          lo = mid + 1
+        }
+      }
+      if (found) {
+        anchorRef.current = found
+        if (found.entry) {
+          saveThreadScroll(sessionKey, {
+            atBottom: false,
+            entryId: found.entry,
+            offsetTop: found.top,
+            scrollTop: el.scrollTop,
+            savedAt: Date.now(),
+          })
+        }
+      }
+    },
+    [sessionKey],
+  )
 
   const restoreAnchor = useCallback((el: HTMLDivElement) => {
     const a = anchorRef.current
     if (!a) return
-    const node = a.entry.startsWith('proc:')
-      ? el.querySelector<HTMLElement>(`[data-ws-process="${CSS.escape(a.entry.slice(5))}"]`)
-      : el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(a.entry)}"]`)
+    let node: HTMLElement | null = a.el && el.contains(a.el) ? a.el : null
+    if (!node && a.proc) {
+      node = el.querySelector<HTMLElement>(`[data-ws-process="${CSS.escape(a.proc)}"]`)
+    }
+    if (!node && a.entry) {
+      node = el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(a.entry)}"]`)
+    }
     if (!node) return
     const er = el.getBoundingClientRect()
     const delta = node.getBoundingClientRect().top - er.top - a.top
-    if (Math.abs(delta) > 0.5) {
+    // 2px 死区：避免静止状态下浏览器亚像素取整反复微调 scrollTop 引发轻微上下抖动
+    if (Math.abs(delta) >= 2) {
       el.scrollTop = Math.max(0, el.scrollTop + delta)
     }
-    if (a.entry.startsWith('proc:') && el.scrollHeight - el.scrollTop - el.clientHeight < 44) {
-      atBottomRef.current = true
-      anchorRef.current = null
-    }
   }, [])
 
-  // 展开/收起过程条时锁住该按钮在视口中的相对位置，防止被贴底逻辑顶出视口或引起阅读跳动（R-905 §9.1 / §10）
-  const handleBeforeProcessToggle = useCallback((turnId: string, _nextOpen: boolean) => {
+  // #13 / B8：所有手动展开（过程胶囊、工具明细、内部消息、较早进展、长代码块）统一先锁起点、退出贴底，并在下一帧刷新离底距离
+  const lockAnchor = useCallback((targetEl: HTMLElement | null) => {
     const el = scrollRef.current
-    if (!el) return
-    const bar = el.querySelector<HTMLElement>(`[data-ws-process="${CSS.escape(turnId)}"]`)
-    if (!bar) return
+    if (!el || !targetEl) return
     const er = el.getBoundingClientRect()
-    const br = bar.getBoundingClientRect()
-    if (br.bottom >= er.top && br.top <= er.bottom) {
-      atBottomRef.current = false
-      anchorRef.current = { entry: `proc:${turnId}`, top: br.top - er.top }
+    const tr = targetEl.getBoundingClientRect()
+    const entry = targetEl.dataset.entry || targetEl.closest<HTMLElement>('[data-entry]')?.dataset.entry || undefined
+    const proc = targetEl.dataset.wsProcess || targetEl.closest<HTMLElement>('[data-ws-process]')?.dataset.wsProcess || undefined
+    scrollIntentRef.current = 'reading'
+    anchorRef.current = {
+      el: targetEl,
+      entry,
+      proc,
+      top: tr.top - er.top,
     }
-  }, [])
+    window.requestAnimationFrame(() => {
+      if (scrollRef.current === el) {
+        restoreAnchor(el)
+        syncBottomDistance(el)
+      }
+    })
+  }, [restoreAnchor, syncBottomDistance])
 
-  // 推进已读游标：仅在页面可见、用户主动打开该会话、且已读到底部时调用服务端单调推进（R-905 §3.4）
+  // #30 / A3：严格已读守门——必须满足：显式打开 + 正文加载成功且非错误/加载态 + 已覆盖可见内容 + 无详情遮挡 + 页面可见 + 真实尾项进入悬浮底栏上方视口
+  const turnsReadyForRead =
+    turnsQ.isSuccess &&
+    !turnsQ.isPending &&
+    !turnsQ.isError &&
+    !turnsQ.isFetching &&
+    (projection.blocks.length > 0 || (s.unread_count ?? 0) === 0)
+
+  const isTailVisibleInViewport = useCallback((): boolean => {
+    const el = scrollRef.current
+    const sentinel = bottomSentinelRef.current
+    if (!el || !sentinel) return false
+    const er = el.getBoundingClientRect()
+    const sr = sentinel.getBoundingClientRect()
+    // jsdom 下高度/坐标为 0 时退回 scrollTop 距离判定
+    if (er.height === 0 && sr.top === 0) {
+      return el.scrollHeight - el.scrollTop - el.clientHeight < 44
+    }
+    const visibleBottom = er.bottom - Math.max(0, dockHeight)
+    return sr.top <= visibleBottom + 16 && sr.bottom >= er.top
+  }, [dockHeight])
+
   const maybeAdvanceRead = useCallback(() => {
-    if (!explicitOpen || !s || !atBottomRef.current) return
+    if (!explicitOpen || isObscured || readInFlightRef.current || !turnsReadyForRead) return
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
-    const latest = effectiveInteractionTime(s) || new Date().toISOString()
-    const needRead = (s.unread_count ?? 0) > 0 || (s.read_cursor_at ? latest > s.read_cursor_at : true)
+    if (!isTailVisibleInViewport()) return
+
+    // A3：当元信息抢先于已加载正文时，绝不越过已加载的真实内容推进游标；无可靠已加载记录时等待权威快照（0 次 /read）
+    const metaLatest = effectiveInteractionTime(s)
+    const loadedLatest = projection.lastLoadedAt
+    if ((s.unread_count ?? 0) > 0 && (!loadedLatest || projection.blocks.length === 0)) return
+
+    let cursor = loadedLatest || metaLatest
+    if (metaLatest && loadedLatest) {
+      const metaMs = Date.parse(metaLatest)
+      const loadedMs = Date.parse(loadedLatest)
+      if (Number.isFinite(metaMs) && Number.isFinite(loadedMs)) {
+        // 已加载内容若滞后于元信息，只推进到实际已渲染可见的最新记录时间
+        cursor = metaMs > loadedMs + 2000 ? loadedLatest : metaLatest
+      }
+    }
+    if (!cursor) return
+
+    const needRead = (s.unread_count ?? 0) > 0 || (s.read_cursor_at ? cursor > s.read_cursor_at : true)
     if (!needRead) return
-    const token = `${s.key}@${latest}`
+    const token = `${s.key}@${cursor}`
     if (lastReadSentRef.current === token) return
     lastReadSentRef.current = token
-    void markSessionRead(s.key, latest)
-  }, [explicitOpen, s, markSessionRead])
+    readInFlightRef.current = true
+    void markSessionRead(s.key, cursor).then(
+      (res) => {
+        readInFlightRef.current = false
+        if (!res) {
+          if (lastReadSentRef.current === token) lastReadSentRef.current = ''
+        }
+      },
+      () => {
+        readInFlightRef.current = false
+        if (lastReadSentRef.current === token) lastReadSentRef.current = ''
+      },
+    )
+  }, [
+    explicitOpen,
+    isObscured,
+    turnsReadyForRead,
+    isTailVisibleInViewport,
+    s,
+    projection.lastLoadedAt,
+    projection.blocks.length,
+    markSessionRead,
+  ])
 
   useEffect(() => {
     const onVis = () => {
@@ -1979,99 +533,110 @@ export function ConversationPane({
     return () => document.removeEventListener('visibilitychange', onVis)
   }, [maybeAdvanceRead])
 
-  // 首次加载或切回本会话：优先定位 locateId，其次恢复本地阅读位置，默认落到底部（含开放轮内多条实时消息计数，R-909）
-  const totalVisibleEntries = useMemo(
-    () => countVisibleTurnEntries(turns) + pending.length + pendingOptimistic.length,
-    [turns, pending.length, pendingOptimistic.length],
-  )
+  // 详情遮挡解除后重新检查末条可见性
+  useEffect(() => {
+    if (!isObscured) maybeAdvanceRead()
+  }, [isObscured, maybeAdvanceRead])
+
+  // 滚动容器同步：首次恢复位置 / 加载历史保锚 / 新消息增量计数（按可见条目 ID，#21）
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el || turnsQ.isPending) return
 
-    if (restoredForKeyRef.current !== sessionKey) {
-      restoredForKeyRef.current = sessionKey
-      if (locateId) {
-        const target = el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(locateId)}"]`)
-        if (target) {
-          const er = el.getBoundingClientRect()
-          const tr = target.getBoundingClientRect()
-          el.scrollTop = Math.max(0, el.scrollTop + tr.top - er.top - Math.round(el.clientHeight * 0.25))
-          atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-          captureAnchor(el)
-        } else {
-          el.scrollTop = el.scrollHeight
-          atBottomRef.current = true
-        }
-      } else {
+    const curIds = projection.visibleEntryIds
+    const curOptIds = new Set(pendingOptimistic.map((o) => o.serverId || `opt:${o.clientRequestId}`))
+
+    if (!restoredRef.current) {
+      restoredRef.current = true
+      if (!locateId) {
         const saved = readThreadScroll(sessionKey)
         if (saved && !saved.atBottom) {
-          atBottomRef.current = false
+          scrollIntentRef.current = 'reading'
           if (saved.entryId) {
             const node = el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(saved.entryId)}"]`)
             if (node && typeof saved.offsetTop === 'number') {
               const er = el.getBoundingClientRect()
               const nr = node.getBoundingClientRect()
               el.scrollTop = Math.max(0, el.scrollTop + (nr.top - er.top) - saved.offsetTop)
-              anchorRef.current = { entry: saved.entryId, top: saved.offsetTop }
+              anchorRef.current = { entry: saved.entryId, el: node, top: saved.offsetTop }
             } else {
               el.scrollTop = saved.scrollTop
             }
           } else {
             el.scrollTop = saved.scrollTop
           }
+          setAwayFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 64)
         } else {
           el.scrollTop = el.scrollHeight
-          atBottomRef.current = true
+          scrollIntentRef.current = 'following'
+          setAwayFromBottom(false)
           maybeAdvanceRead()
         }
       }
       prevPagesRef.current = pages.length
       prevScrollHRef.current = el.scrollHeight
-      lastClientHRef.current = el.clientHeight
-      prevItemCountRef.current = totalVisibleEntries
+      prevScrollTopRef.current = el.scrollTop
+      prevVisibleIdsRef.current = curIds
+      prevOptimisticIdsRef.current = curOptIds
       return
     }
 
-    // 加载更早一页：精确维持当前阅读锚点
+    const replacedServerIds = new Set<string>()
+    for (const o of optimisticList) {
+      if (o.serverId) replacedServerIds.add(o.serverId)
+    }
+
     if (pages.length > prevPagesRef.current && prevPagesRef.current > 0) {
+      // 加载更早一页：精确维持当前阅读锚点
       if (anchorRef.current) restoreAnchor(el)
       else el.scrollTop += el.scrollHeight - prevScrollHRef.current
-    } else if (totalVisibleEntries > prevItemCountRef.current) {
-      const added = totalVisibleEntries - prevItemCountRef.current
-      if (atBottomRef.current) {
+    } else {
+      const added = computeAppendedNewEntries(prevVisibleIdsRef.current, curIds, replacedServerIds)
+      if (added > 0) {
+        if (scrollIntentRef.current === 'following') {
+          el.scrollTop = el.scrollHeight
+          setAwayFromBottom(false)
+          maybeAdvanceRead()
+        } else {
+          restoreAnchor(el)
+          setUnseenCount((n) => n + added)
+        }
+      } else if (scrollIntentRef.current === 'following' && Math.abs(el.scrollHeight - prevScrollHRef.current) >= 2) {
         el.scrollTop = el.scrollHeight
         maybeAdvanceRead()
-      } else {
-        // 正在翻看历史时来新消息：保持原阅读锚点不动，增加新消息计数提示（R-905 §4 / K）
+      } else if (scrollIntentRef.current !== 'following' && Math.abs(el.scrollHeight - prevScrollHRef.current) >= 2) {
         restoreAnchor(el)
-        setUnseenCount((n) => n + added)
+        syncBottomDistance(el)
       }
-    } else if (atBottomRef.current && el.scrollHeight !== prevScrollHRef.current) {
-      el.scrollTop = el.scrollHeight
-      maybeAdvanceRead()
-    } else if (!atBottomRef.current && el.scrollHeight !== prevScrollHRef.current) {
-      restoreAnchor(el)
+    }
+
+    if (scrollIntentRef.current !== 'following' && Math.abs(el.scrollHeight - prevScrollHRef.current) >= 2) {
+      syncBottomDistance(el)
     }
 
     prevPagesRef.current = pages.length
     prevScrollHRef.current = el.scrollHeight
-    lastClientHRef.current = el.clientHeight
-    prevItemCountRef.current = totalVisibleEntries
+    prevScrollTopRef.current = el.scrollTop
+    prevVisibleIdsRef.current = curIds
+    prevOptimisticIdsRef.current = curOptIds
   })
 
-  // 容器尺寸变化（详情展开/收起、软键盘升降、图片加载、过程块展开）：底部贴底，读历史时按锚点纠偏
+  // 容器尺寸变化（详情开合、软键盘升降、图片加载、过程/代码展开）：仅 following 贴底，reading/locating 严格守锚并同步离底提示（#13 / B8）
   useEffect(() => {
     const el = scrollRef.current
     const inner = listInnerRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const sync = () => {
-      if (atBottomRef.current) {
-        el.scrollTop = el.scrollHeight
+      const nextH = el.scrollHeight
+      if (Math.abs(nextH - prevScrollHRef.current) < 2) return
+      if (scrollIntentRef.current === 'following') {
+        el.scrollTop = nextH
+        setAwayFromBottom(false)
       } else {
         restoreAnchor(el)
+        syncBottomDistance(el)
       }
-      lastClientHRef.current = el.clientHeight
-      prevScrollHRef.current = el.scrollHeight
+      prevScrollHRef.current = nextH
     }
     const ro = new ResizeObserver(sync)
     ro.observe(el)
@@ -2080,7 +645,7 @@ export function ConversationPane({
       ro.disconnect()
       if (anchorTimerRef.current !== null) window.clearTimeout(anchorTimerRef.current)
     }
-  }, [restoreAnchor])
+  }, [restoreAnchor, syncBottomDistance])
 
   // 顶部滚近时自动加载更早历史
   const loadOlder = useCallback(() => void turnsQ.fetchNextPage(), [turnsQ])
@@ -2100,55 +665,241 @@ export function ConversationPane({
     return () => io.disconnect()
   }, [turnsQ.hasNextPage, turnsQ.isFetchingNextPage, loadOlder, captureAnchor])
 
-  // 会话内已加载记录搜索
-  const matchedTurnIds = useMemo(() => {
-    const q = searchQ.trim()
-    if (!q) return []
-    return turns.filter((x) => turnMatchesSearch(x, q).matched).map((x) => x.id)
-  }, [turns, searchQ])
+  // #29 / B7：响应同会话 locateId 变化与有界向前翻页定位，关闭未找到横幅后不再重复触发
+  useEffect(() => {
+    const target = (locateId ?? '').trim()
+    const composite = `${sessionKey}::${target}`
+    if (!target) {
+      setLocateState('idle')
+      setLocateActiveId(null)
+      setLocateActiveRowId(null)
+      lastLocateKeyRef.current = ''
+      dismissedLocateKeyRef.current = ''
+      return
+    }
+    if (lastLocateKeyRef.current !== composite) {
+      lastLocateKeyRef.current = composite
+      dismissedLocateKeyRef.current = ''
+      locateFetchedRef.current = 0
+      locateCancelledRef.current = false
+      setLocateBudget(MAX_LOCATE_PAGES)
+      setLocateState('searching')
+      setLocateActiveId(null)
+      setLocateActiveRowId(null)
+    }
+  }, [sessionKey, locateId])
+
+  useEffect(() => {
+    const target = (locateId ?? '').trim()
+    const composite = `${sessionKey}::${target}`
+    if (!target || turnsQ.isPending || locateCancelledRef.current) return
+    if (dismissedLocateKeyRef.current === composite) return
+    if (locateState === 'found' && locateActiveId) return
+
+    const found = findLocateTarget(projection.blocks, target)
+    if (found) {
+      setLocateState('found')
+      setLocateActiveId(found.entryId)
+      setLocateActiveRowId(found.rowId ?? null)
+      if (found.processKey) {
+        setTempExpandedProcesses((prev) => new Set(prev).add(found.processKey!))
+      }
+      if (found.earlyCommentaryGroupKey) {
+        setTempExpandedEarly((prev) => new Set(prev).add(found.earlyCommentaryGroupKey!))
+      }
+      scrollIntentRef.current = 'locating'
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const el = scrollRef.current
+          if (!el) return
+          const node =
+            (found.rowId ? el.querySelector<HTMLElement>(`[data-ws-row-id="${CSS.escape(found.rowId)}"]`) : null) ??
+            el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(found.entryId)}"]`) ??
+            el.querySelector<HTMLElement>(`[data-ws-process="${CSS.escape(found.entryId)}"]`)
+          if (node) {
+            const er = el.getBoundingClientRect()
+            const nr = node.getBoundingClientRect()
+            const targetOffset = Math.round(Math.max(72, (el.clientHeight - dockHeight) * 0.28))
+            el.scrollTop = Math.max(0, el.scrollTop + nr.top - er.top - targetOffset)
+            anchorRef.current = { el: node, entry: found.entryId, proc: found.processKey, top: targetOffset }
+            syncBottomDistance(el)
+          }
+        })
+      })
+      return
+    }
+
+    if (turnsQ.hasNextPage && locateFetchedRef.current < locateBudget) {
+      setLocateState('searching')
+      if (!turnsQ.isFetchingNextPage) {
+        locateFetchedRef.current += 1
+        void turnsQ.fetchNextPage()
+      }
+      return
+    }
+
+    setLocateState('not_found')
+  }, [
+    sessionKey,
+    locateId,
+    locateState,
+    locateActiveId,
+    locateBudget,
+    turnsQ,
+    projection.blocks,
+    dockHeight,
+    syncBottomDistance,
+  ])
+
+  // #27 / #28 / B6：统一逐行搜索索引、首次 Enter 跳 1/N、关闭清词并按条目锚点恢复原位
+  const searchHits = useMemo(() => searchConversationBlocks(projection.blocks, searchQ), [projection.blocks, searchQ])
+  const activeHit = hitIndex >= 0 && hitIndex < searchHits.length ? searchHits[hitIndex] : null
+
+  const openSearch = useCallback(() => {
+    const el = scrollRef.current
+    if (el && !searchOpen) {
+      captureAnchor(el)
+      const a = anchorRef.current
+      preSearchAnchorRef.current = {
+        entry: a?.entry,
+        proc: a?.proc,
+        offsetTop: a?.top,
+        scrollTop: el.scrollTop,
+        intent: scrollIntentRef.current,
+      }
+    }
+    setSearchOpen(true)
+  }, [searchOpen, captureAnchor])
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false)
+    setSearchQ('')
+    setHitIndex(-1)
+    setTempExpandedProcesses(new Set())
+    setTempExpandedEarly(new Set())
+    setReturnScrollTop(null)
+    const saved = preSearchAnchorRef.current
+    preSearchAnchorRef.current = null
+    const el = scrollRef.current
+    if (saved && el) {
+      scrollIntentRef.current = saved.intent
+      window.requestAnimationFrame(() => {
+        if (scrollRef.current !== el) return
+        if (saved.intent === 'following') {
+          el.scrollTop = el.scrollHeight
+          setAwayFromBottom(false)
+          return
+        }
+        let restored = false
+        if ((saved.entry || saved.proc) && typeof saved.offsetTop === 'number') {
+          const node =
+            (saved.entry ? el.querySelector<HTMLElement>(`[data-entry="${CSS.escape(saved.entry)}"]`) : null) ??
+            (saved.proc ? el.querySelector<HTMLElement>(`[data-ws-process="${CSS.escape(saved.proc)}"]`) : null)
+          if (node) {
+            const er = el.getBoundingClientRect()
+            const nr = node.getBoundingClientRect()
+            el.scrollTop = Math.max(0, el.scrollTop + (nr.top - er.top) - saved.offsetTop)
+            restored = true
+          }
+        }
+        if (!restored) el.scrollTop = saved.scrollTop
+        syncBottomDistance(el)
+      })
+    }
+  }, [syncBottomDistance])
+
+  const toggleSearch = useCallback(() => {
+    if (searchOpen) closeSearch()
+    else openSearch()
+  }, [searchOpen, closeSearch, openSearch])
 
   const jumpToMatch = useCallback(
-    (idx: number) => {
+    (rawIdx: number) => {
       const el = scrollRef.current
-      if (!el || !matchedTurnIds.length) return
-      const clamped = ((idx % matchedTurnIds.length) + matchedTurnIds.length) % matchedTurnIds.length
+      if (!el || !searchHits.length) return
+      const clamped = ((rawIdx % searchHits.length) + searchHits.length) % searchHits.length
+      const hit = searchHits[clamped]
       setHitIndex(clamped)
       if (returnScrollTop === null) setReturnScrollTop(el.scrollTop)
-      const turnEl = el.querySelector<HTMLElement>(`[data-ws-turn="${CSS.escape(matchedTurnIds[clamped])}"]`)
-      if (turnEl) {
-        const er = el.getBoundingClientRect()
-        const tr = turnEl.getBoundingClientRect()
-        el.scrollTo({ top: Math.max(0, el.scrollTop + tr.top - er.top - 64), behavior: 'smooth' })
-        atBottomRef.current = false
-      }
+
+      // 仅临时展开当前命中的折叠块（含早期进展与过程内超 12 条行），绝不覆盖用户手动收起态（#27 / B6）
+      setTempExpandedProcesses(hit.processKey ? new Set([hit.processKey]) : new Set())
+      setTempExpandedEarly(hit.earlyCommentaryGroupKey ? new Set([hit.earlyCommentaryGroupKey]) : new Set())
+      scrollIntentRef.current = 'locating'
+
+      // 等两帧让折叠过程/代码/较早进展完成展开与布局，再精准滚到命中行（而非组头）
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const container = scrollRef.current
+          if (!container) return
+          const node =
+            hit.targetType === 'process_row' && hit.rowId
+              ? container.querySelector<HTMLElement>(`[data-ws-row-id="${CSS.escape(hit.rowId)}"]`) ??
+                (hit.processKey ? container.querySelector<HTMLElement>(`[data-ws-process="${CSS.escape(hit.processKey)}"]`) : null)
+              : container.querySelector<HTMLElement>(`[data-entry="${CSS.escape(hit.entryId)}"]`)
+          if (node) {
+            const er = container.getBoundingClientRect()
+            const tr = node.getBoundingClientRect()
+            const visibleH = Math.max(120, container.clientHeight - dockHeight)
+            const desiredTop = Math.round(Math.min(Math.max(56, visibleH * 0.32), visibleH - 56))
+            const targetTop = Math.max(0, container.scrollTop + tr.top - er.top - desiredTop)
+            container.scrollTo({ top: targetTop, behavior: 'auto' })
+            anchorRef.current = {
+              el: node,
+              entry: hit.targetType === 'entry' ? hit.entryId : undefined,
+              proc: hit.processKey,
+              top: desiredTop,
+            }
+            syncBottomDistance(container)
+          }
+        })
+      })
     },
-    [matchedTurnIds, returnScrollTop],
+    [searchHits, returnScrollTop, dockHeight, syncBottomDistance],
   )
+
+  const handleClearTempProcess = useCallback((anchorKey: string) => {
+    setTempExpandedProcesses((prev) => {
+      if (!prev.has(anchorKey)) return prev
+      const next = new Set(prev)
+      next.delete(anchorKey)
+      return next
+    })
+  }, [])
 
   const scrollToBottom = () => {
     const el = scrollRef.current
     if (!el) return
-    atBottomRef.current = true
+    scrollIntentRef.current = 'following'
+    programmaticScrollBottomRef.current = true
     anchorRef.current = null
     setUnseenCount(0)
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     saveThreadScroll(sessionKey, { atBottom: true, scrollTop: el.scrollHeight, savedAt: Date.now() })
-    maybeAdvanceRead()
+    // #30：不在此处乐观标已读，仅在已实际贴底且末条进入视口时推进
+    window.requestAnimationFrame(() => {
+      if (scrollIntentRef.current === 'following' && isTailVisibleInViewport()) {
+        programmaticScrollBottomRef.current = false
+        setAwayFromBottom(false)
+        maybeAdvanceRead()
+      }
+    })
   }
 
   const handleReturnOrigin = () => {
     const el = scrollRef.current
     if (!el || returnScrollTop === null) return
+    scrollIntentRef.current = 'reading'
     el.scrollTo({ top: returnScrollTop, behavior: 'smooth' })
     setReturnScrollTop(null)
   }
 
-  // 超时后先查原请求状态，命中则并入服务端记录，未命中才提示重新发送
+  // #04 / #05：统一状态查询与重试控制器——重放同一意图严格沿用原 clientRequestId，断网同样入 unknown
   const handleCheckOptimisticStatus = async (entry: OptimisticSend) => {
     const res = await queryReplyStatus(entry.sessionKey, entry.clientRequestId)
     if (!res) return
     if (res.found) {
-      onSendConfirmed(entry.sessionKey, entry.clientRequestId)
+      onSendConfirmed(entry.sessionKey, entry.clientRequestId, { id: res.id, delivery: res.delivery })
       void turnsQ.refetch()
       toast.success(t.ws.stage[res.delivery?.stage || 'saved'] || t.ws.stage.saved)
     } else {
@@ -2157,146 +908,144 @@ export function ConversationPane({
   }
 
   const handleRetryOptimistic = async (entry: OptimisticSend) => {
-    const newReqId = makeClientRequestId()
-    onDiscardOptimistic(entry.sessionKey, entry.clientRequestId)
-    onOptimisticSend({ ...entry, clientRequestId: newReqId, at: new Date().toISOString(), state: 'sending', error: undefined })
+    // #04：严禁丢弃并换新 ID！沿用原 clientRequestId 原地重试，确保后端幂等去重
+    const sameReqId = entry.clientRequestId
+    onOptimisticSend({
+      ...entry,
+      clientRequestId: sameReqId,
+      state: 'sending',
+      error: undefined,
+    })
     try {
       const res = await replySessionRaw(
         entry.sessionKey,
         entry.text,
         entry.files.map((f) => f.id),
-        { clientRequestId: newReqId, quote: entry.quote },
+        { clientRequestId: sameReqId, quote: entry.quote },
       )
-      if (res) onSendConfirmed(entry.sessionKey, newReqId)
-      else onSendFailed(entry.sessionKey, newReqId, t.attach.wait)
+      if (res) {
+        onSendConfirmed(entry.sessionKey, sameReqId, { id: res.id, delivery: res.delivery })
+      } else {
+        onSendFailed(entry.sessionKey, sameReqId, t.attach.wait)
+      }
     } catch (err) {
-      onSendFailed(entry.sessionKey, newReqId, err instanceof Error ? err.message : t.common.requestFailed)
+      if (isTimeoutOrNetworkError(err)) {
+        onSendUnknown(entry.sessionKey, sameReqId)
+      } else {
+        onSendFailed(entry.sessionKey, sameReqId, err instanceof Error ? err.message : t.common.requestFailed)
+      }
     }
   }
 
-  if (detailQ.isError && !s) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
-        <ErrorState error={detailQ.error} onRetry={() => detailQ.refetch()} />
-      </div>
-    )
-  }
-
-  if (!s) {
-    return (
-      <div data-ws-loading={sessionKey} className="flex min-h-0 flex-1 flex-col bg-bg/40">
-        <div className="h-[52px] shrink-0 border-b border-line bg-surface px-5 py-3">
-          <Skeleton className="h-5 w-48" />
-        </div>
-        <div className="mx-auto w-full max-w-[760px] flex-1 space-y-4 px-6 py-6">
-          <Skeleton className="ml-auto h-10 w-44 rounded-[12px]" />
-          <Skeleton className="h-28 w-full" />
-          <Skeleton className="h-20 w-5/6" />
-        </div>
-      </div>
-    )
-  }
-
-  const st = sessionStateLine(s, handoffs, now)
-  const ds = displayState(s)
-  const busy = ds === 'running' || ds === 'background' || ds === 'waiting_approval' || ds === 'waiting_answer'
+  // 顶栏与状态展示派生（基于单一 statusFacts，#23 / #24）
+  const st = sessionStateLine(s, handoffs, Date.now())
   const titleText = baseSessionName(s)
   const roleLabel = s.role ? (t.role[s.role] ?? '') : ''
   const showRoleBadge = !!roleLabel && !titleContainsRole(titleText, roleLabel)
-  const deviceOffline = isDeviceOfflineCap(s)
+  const deviceOffline = statusFacts.isDeviceOffline
   const compactReq = s.compact && s.compact.status !== 'recovered' ? s.compact : undefined
-  const compactRunning = compactReq?.status === 'running' || compactReq?.status === 'confirmed'
-  const who = roleLabel || titleText
+  const compactRunning = statusFacts.isCompacting
+  const who = titleText || roleLabel
   const activeReqs = (s.requirements ?? []).filter((r) => r.status === 'in_progress' || r.status === 'review' || r.status === 'blocked')
   const primaryReq = activeReqs[0]
-  const ctx = s.state !== 'ended' ? ctxLoad(s) : null
-  const permDec = ds === 'waiting_approval' ? findPendingToolPerm(decisionsQ.data ?? [], s.key) : undefined
+  const permDec = statusFacts.isWaitingApproval ? findPendingToolPerm(decisions, s.key) : undefined
   const outRelay = relays.find((r) => r.from.key === s.key && (r.status === 'completed' || r.status === 'pending'))
   const successorKey = outRelay?.to?.key || ''
   const successorTitle = outRelay?.to_title || outRelay?.to?.title || outRelay?.to_short_id || ''
-  const subMeta = [s.project_name, s.device_name, t.tool[s.tool] ?? s.tool, s.model && modelShort(s.model)]
+  const toolDisplay = t.tool[s.tool] ?? s.tool
+  const subMeta = [s.project_name, s.device_name, toolDisplay, s.model && modelShort(s.model)]
     .filter(Boolean)
     .join(t.common.sep)
-  const menuItems = buildMenu(s)
-  const liveTool = busy && s.last_tool ? s.last_tool : ''
-  const bgTasks = runningTasks.filter((tk) => tk.kind === 'shell' || tk.kind === 'agent')
 
-  // 顶栏单一首要状态：设备离线优先，其次压缩中，其余取会话状态；项目/设备/模型按需通过悬停或详情查看（R-905 §10）
+  // #23 / A5：所有重名目标在标题行固定展示 shrink-0 的 uniqueBadge（#短码 或 最小唯一设备后缀），
+  // 第二行把真正区分设备的 contextLabel 放在共同项目名之前，避免长项目名把设备尾号挤出屏幕。
+  const headerUniqueBadge = disambig.uniqueBadge
+  const headerSubLineParts = [
+    disambig.contextLabel && disambig.contextLabel !== headerUniqueBadge ? disambig.contextLabel : '',
+    s.project_name && (!disambig.contextLabel || !disambig.contextLabel.includes(s.project_name)) ? s.project_name : '',
+    !disambig.contextLabel.includes(s.tool) && !disambig.contextLabel.includes(toolDisplay) ? toolDisplay : '',
+  ].filter(Boolean)
+
+  const menuItems = buildMenu(s)
+  const showLiveStrip = !!statusFacts.liveActivity || bgTasks.length > 0
+
   const headerStatusKey = deviceOffline ? 'device_offline' : compactRunning ? 'compacting' : st.dot
   const headerStatusLabel = deviceOffline ? t.ws.deviceOffline : compactRunning ? t.ws.compactingTag : st.label
   const headerStatusTip = [subMeta, deviceOffline && s.delivery_cap?.reason ? s.delivery_cap.reason : st.detail]
     .filter(Boolean)
     .join('\n')
+  const isUrgentHeaderStatus =
+    deviceOffline || compactRunning || statusFacts.isWaitingApproval || statusFacts.isWaitingAnswer || statusFacts.isLost
+  // 顶栏始终保持与右栏详情一致的运行状态（不再因底部有动态条就把顶栏状态藏掉）
+  const showHeaderStatusText = true
 
-  let lastRealIdx = -1
-  for (let i = turns.length - 1; i >= 0; i--) {
-    if (!turns[i].standalone) {
-      lastRealIdx = i
-      break
-    }
-  }
-  const activeOpenTurn = lastRealIdx >= 0 && !turns[lastRealIdx].end && busy ? turns[lastRealIdx] : undefined
-  const showLiveStrip = !!liveTool || !!activeOpenTurn || bgTasks.length > 0
+  const liveToolParsed = useMemo(
+    () => (statusFacts.liveActivity?.kind === 'tool' ? parseLiveToolText(statusFacts.liveActivity.tool) : null),
+    [statusFacts.liveActivity],
+  )
 
-  // 计算连续同源普通用户消息分组（默认 5 分钟内、无其他内容穿插，待送/失败/附件不合并，R-905 §11.2）
-  const { userGroupMap, turnTightTop } = useMemo(() => {
-    const segments: UserGroupSegment[] = []
-    const firstKeyByTurn = new Map<string, string>()
-    turns.forEach((turn, idx) => {
-      const cls = classifyTurn(turn)
-      const tHasPrompt = turn.source === 'terminal' && !!turn.prompt
-      if (tHasPrompt) {
-        const eid = promptKey(turn)
-        firstKeyByTurn.set(turn.id, eid)
-        segments.push({ kind: 'user', entry: { key: eid, source: 'terminal', at: turn.start } })
-      }
-      cls.webInputs.forEach((m) => {
-        if (!firstKeyByTurn.has(turn.id)) firstKeyByTurn.set(turn.id, m.id)
-        segments.push({
-          kind: 'user',
-          entry: {
-            key: m.id,
-            source: 'web',
-            at: turn.standalone ? m.at : (m.delivered_at ?? m.at),
-            delivery: m.delivery,
-            hasFiles: (m.files?.length ?? 0) > 0,
-          },
-        })
-      })
-      const turnRunning = !turn.standalone && idx === lastRealIdx && !turn.end && busy
-      const hasAfterUser =
-        (turn.notes?.length ?? 0) > 0 ||
-        cls.internalTotal > 0 ||
-        cls.toolCount > 0 ||
-        cls.urgentItems.length > 0 ||
-        !!turn.reply ||
-        (turn.after?.length ?? 0) > 0 ||
-        (turn.after_tools?.n ?? 0) > 0 ||
-        turnRunning ||
-        !!turn.end
-      if (hasAfterUser) {
-        segments.push({ kind: 'break' })
-      }
-    })
-    const map = computeUserGroupMap(segments)
-    const tightSet = new Set<string>()
-    for (const [tid, firstKey] of firstKeyByTurn) {
-      if (map.get(firstKey)?.tightTop) tightSet.add(tid)
-    }
-    return { userGroupMap: map, turnTightTop: tightSet }
-  }, [turns, lastRealIdx, busy])
+  // #24：仅当 statusFacts.liveActivity 非空（真正运行中且无等待授权/等待回答/离线/压缩阻塞）时呈现可信运行态；
+  // 用语义中文动作 + 真实分类图标 + 纵向滑入过渡呈现，告别「最近调用 write_file · …」和生硬切换。
+  const liveStatusSlot = showLiveStrip ? (
+    <div
+      data-ws-live-pill=""
+      className="inline-flex max-w-full items-center gap-2 rounded-full border border-line/80 bg-[var(--ws-raised,var(--surface))]/96 px-3 py-1 shadow-xs backdrop-blur-md dark:border-line-strong/55"
+    >
+      {statusFacts.liveActivity?.kind === 'tool' && liveToolParsed ? (
+        <span data-ws-live-step="tool" className="inline-flex min-w-0 items-center gap-1.5">
+          <span aria-hidden className="ws-work-ring size-1.5 shrink-0 rounded-full bg-run" />
+          <ToolCategoryIcon category={liveToolParsed.category} className="!size-3.5 text-run" />
+          <span className="min-w-0 overflow-hidden">
+            <span
+              key={liveToolParsed.text}
+              title={liveToolParsed.fullBrief || liveToolParsed.text}
+              className="ws-ticker-in block truncate text-[12px] font-medium text-fg"
+            >
+              {liveToolParsed.text}
+            </span>
+          </span>
+          {statusFacts.liveActivity.since && <LiveElapsed iso={statusFacts.liveActivity.since} />}
+        </span>
+      ) : statusFacts.liveActivity?.kind === 'turn' ? (
+        <span data-ws-live-step="turn" className="inline-flex min-w-0 items-center gap-1.5">
+          <span aria-hidden className="ws-work-ring size-1.5 shrink-0 rounded-full bg-run" />
+          <span className="shrink-0 text-[12px] font-medium text-run">{t.turns.running}</span>
+          <span className="inline-flex items-center gap-[2px]" aria-hidden>
+            <span className="ks-live-dot size-1 rounded-full bg-run/80" />
+            <span className="ks-live-dot size-1 rounded-full bg-run/80 [animation-delay:180ms]" />
+            <span className="ks-live-dot size-1 rounded-full bg-run/80 [animation-delay:360ms]" />
+          </span>
+          {statusFacts.liveActivity.since && <LiveElapsed iso={statusFacts.liveActivity.since} />}
+        </span>
+      ) : null}
+      {bgTasks.length > 0 && (
+        <span className="inline-flex min-w-0 items-center gap-1.5 border-l border-line/70 pl-2 text-[11.5px] text-fg-3">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />
+          <span className="shrink-0">{`${t.ws.bgActivity} ${bgTasks.length}`}</span>
+          <span className="truncate">
+            {bgTasks[0].name ||
+              (bgTasks[0].kind === 'shell'
+                ? (t.desk.tl.sh.kind[bgTasks[0].type || ''] ?? t.desk.tl.sh.command)
+                : (bgTasks[0].type || t.desk.tl.subAgg(bgTasks.length)))}
+          </span>
+        </span>
+      )}
+    </div>
+  ) : undefined
+
+  const highlightId = activeHit?.entryId ?? locateActiveId
 
   return (
     <section
       data-ws-conversation={s.key}
       aria-label={baseSessionName(s)}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg/45"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ws-canvas,var(--bg))]"
     >
-      {/* 常态单行顶栏（52px）：单层工具图标、可辨认对象、单一首要状态、右侧 32/8 统一控件与 44×44 触控分离（R-905 §10 / §11.1） */}
+      {/* 顶栏（56px）：会话名 + 独立 shrink-0 实例短码永不截断（#23）+ 非重复状态（#24） */}
       <div ref={setHeaderEl} className="shrink-0">
         <header
           data-ws-header=""
-          className="flex h-[52px] items-center gap-2 border-b border-line bg-surface/95 px-2 sm:px-5"
+          className="flex min-h-[56px] items-center gap-2 border-b border-line/75 bg-[var(--ws-canvas-solid,var(--surface))]/92 px-2 py-1.5 backdrop-blur-xs sm:px-5"
         >
           {showMobileBack && onBackMobile && (
             <WsIconButton
@@ -2310,52 +1059,106 @@ export function ConversationPane({
             </WsIconButton>
           )}
 
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <WsToolBox tool={s.tool} size="inline" />
-            <Tip content={subMeta || titleText}>
-              <h2 className="min-w-0 truncate font-display text-[15.5px] leading-snug font-semibold text-fg">
-                {titleText}
-                {disambig && <span className="ml-1 font-sans text-[12px] font-normal text-fg-3">({disambig})</span>}
-              </h2>
-            </Tip>
-            {showRoleBadge && (
-              <span className="hidden shrink-0 md:inline-flex">
-                <RoleBadge s={s} />
-              </span>
-            )}
-            <Tip content={headerStatusTip || headerStatusLabel}>
-              <span
-                data-ws-primary-status={headerStatusKey}
-                data-ws-device-offline={deviceOffline ? '' : undefined}
-                className={cx(
-                  'inline-flex shrink-0 items-center gap-1 text-[12px] font-medium',
-                  deviceOffline ? 'text-danger' : compactRunning ? 'text-accent' : 'text-fg-2',
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+            <SessionProjectAvatar
+              s={s}
+              size="sm"
+              badge={statusFacts.listBadge}
+              ringSurface="canvas"
+              className="max-[380px]:hidden"
+            />
+            <div className="flex min-w-0 flex-1 flex-col justify-center">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Tip content={subMeta || titleText}>
+                  <h2 data-ws-title="" className="min-w-0 truncate font-display text-[15.5px] leading-[1.25] font-semibold text-fg">
+                    {titleText}
+                  </h2>
+                </Tip>
+                {headerUniqueBadge && (
+                  <span
+                    data-ws-instance-tag=""
+                    className="shrink-0 rounded-[5px] bg-wash-2 px-1.5 py-px font-mono text-[11.5px] leading-4 font-semibold text-fg-2 tabular"
+                  >
+                    {headerUniqueBadge}
+                  </span>
                 )}
-              >
-                <span aria-hidden className="text-fg-3/50">·</span>
-                {deviceOffline ? (
-                  <WifiOff aria-hidden className="size-3.5 shrink-0" />
+                {showRoleBadge && (
+                  <span className="hidden shrink-0 md:inline-flex">
+                    <RoleBadge s={s} />
+                  </span>
+                )}
+                {showHeaderStatusText ? (
+                  <Tip content={headerStatusTip || headerStatusLabel}>
+                    <span
+                      data-ws-primary-status={headerStatusKey}
+                      data-ws-device-offline={deviceOffline ? '' : undefined}
+                      className={cx(
+                        'hidden shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] leading-4 font-medium sm:inline-flex',
+                        deviceOffline
+                          ? 'bg-danger-soft/75 text-danger'
+                          : compactRunning
+                            ? 'bg-accent-soft/75 text-accent'
+                            : isUrgentHeaderStatus
+                              ? 'bg-wait-soft/80 text-wait'
+                              : st.dot === 'running'
+                                ? 'bg-run-soft/70 text-run'
+                                : 'bg-wash-2/75 text-fg-2',
+                      )}
+                    >
+                      {deviceOffline ? (
+                        <WifiOff aria-hidden className="size-3 shrink-0" />
+                      ) : (
+                        <StatusDot state={compactRunning ? 'running' : st.dot} />
+                      )}
+                      <span>{headerStatusLabel}</span>
+                    </span>
+                  </Tip>
                 ) : (
-                  <StatusDot state={compactRunning ? 'running' : st.dot} />
+                  <span className="sr-only" data-ws-primary-status={headerStatusKey}>
+                    {headerStatusLabel}
+                  </span>
                 )}
-                <span>{headerStatusLabel}</span>
-              </span>
-            </Tip>
+              </div>
+
+              {(headerSubLineParts.length > 0 || showHeaderStatusText) && (
+                <div
+                  data-ws-header-sub=""
+                  className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] leading-[1.3] text-fg-3"
+                >
+                  {showHeaderStatusText && (
+                    <span
+                      className={cx(
+                        'inline-flex shrink-0 items-center gap-1 font-medium sm:hidden',
+                        deviceOffline ? 'text-danger' : compactRunning ? 'text-accent' : isUrgentHeaderStatus ? 'text-wait' : 'text-fg-2',
+                      )}
+                    >
+                      {deviceOffline ? (
+                        <WifiOff aria-hidden className="size-3.5 shrink-0" />
+                      ) : (
+                        <StatusDot state={compactRunning ? 'running' : st.dot} />
+                      )}
+                      <span>{headerStatusLabel}</span>
+                      {headerSubLineParts.length > 0 && <span aria-hidden className="text-fg-3/50">·</span>}
+                    </span>
+                  )}
+                  <span className="min-w-0 truncate">
+                    {headerSubLineParts.map((part, i) => (
+                      <span key={i}>
+                        {i > 0 && <span aria-hidden className="mx-1 opacity-55">·</span>}
+                        <span>{part}</span>
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* 右侧：最多一个当前需求标签（高 20 / 圆角 4）+ 上下文进度环 + 统一 32/8 图标操作 */}
           <div className="flex shrink-0 items-center gap-0 sm:gap-1">
             {primaryReq && (
               <span className="hidden max-w-[14rem] lg:inline-flex">
                 <RefChip code={primaryReq.code} title={primaryReq.title} status={primaryReq.status} label="code" className="!h-5 !rounded-[4px]" />
               </span>
-            )}
-            {ctx && (
-              <Tip content={ctx.label}>
-                <span className="hidden items-center px-1 sm:inline-flex">
-                  <CtxRing c={ctx} />
-                </span>
-              </Tip>
             )}
             <Tip content={t.ws.inThreadSearchBtn}>
               <WsIconButton
@@ -2363,7 +1166,7 @@ export function ConversationPane({
                 variant={searchOpen ? 'active' : 'ghost'}
                 aria-label={t.ws.inThreadSearchBtn}
                 aria-pressed={searchOpen}
-                onClick={() => setSearchOpen((v) => !v)}
+                onClick={toggleSearch}
                 className="max-sm:hidden"
                 data-ws-inthread-search-toggle=""
               >
@@ -2399,7 +1202,7 @@ export function ConversationPane({
                       {
                         label: t.ws.inThreadSearchBtn,
                         icon: <Search className="size-4" />,
-                        onSelect: () => setSearchOpen((v) => !v),
+                        onSelect: toggleSearch,
                       } as MenuItem,
                       { type: 'separator' as const },
                     ]
@@ -2410,9 +1213,12 @@ export function ConversationPane({
           </div>
         </header>
 
-        {/* 仅在需要立刻处理的问题时常驻紧凑提示条（常态不占位） */}
-        {ds === 'waiting_approval' && (
-          <div className="flex items-center gap-2 border-b border-wait/25 bg-wait-soft/75 px-4 py-1.5 text-[12.5px] text-fg-2 sm:px-5">
+        {/* 并存的阻塞/异常提示条（等待授权 / 等待回答 / 设备离线 / 压缩态各自独立不互相吞噬，#24） */}
+        {statusFacts.isWaitingApproval && (
+          <div
+            data-ws-blocker="waiting_approval"
+            className="flex items-center gap-2 border-b border-wait/25 bg-wait-soft/75 px-4 py-1.5 text-[12.5px] text-fg-2 sm:px-5"
+          >
             <ShieldAlert className="size-3.5 shrink-0 text-wait" />
             <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg">{s.state_detail}</span>
             {permDec ? (
@@ -2424,13 +1230,15 @@ export function ConversationPane({
             )}
           </div>
         )}
-        {ds === 'waiting_answer' && (
-          <div className="flex items-center gap-2 border-b border-reply/25 bg-reply-soft/75 px-4 py-1.5 text-[12.5px] text-fg-2 sm:px-5">
+        {statusFacts.isWaitingAnswer && (
+          <div
+            data-ws-blocker="waiting_answer"
+            className="flex items-center gap-2 border-b border-reply/25 bg-reply-soft/75 px-4 py-1.5 text-[12.5px] text-fg-2 sm:px-5"
+          >
             <HelpCircle className="size-3.5 shrink-0 text-reply" />
             <span className="min-w-0 flex-1 truncate text-fg">{s.state_detail || t.session.asking}</span>
           </div>
         )}
-        {/* 按申请压缩上下文状态条（R-904 / R-905 §5）：压缩进行中、失败或结果未知常驻可见，支持所有者取消 */}
         {compactReq && (() => {
           const cst = compactReq.status
           const canCancelCompact = cst === 'requested' || cst === 'waiting_idle' || cst === 'running'
@@ -2494,256 +1302,440 @@ export function ConversationPane({
           )
         })()}
 
-        {/* 会话内搜索条（高 36 / 圆角 8 与列表搜索保持一致，R-905 §11.1） */}
-        {searchOpen && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2/85 px-4 py-2 text-[12.5px] sm:px-5" data-ws-inthread-search="">
-            <label className="relative flex min-w-[180px] flex-1 items-center max-sm:min-h-[44px] pointer-coarse:min-h-[44px]">
-              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-3" />
-              <Input
-                autoFocus
-                value={searchQ}
-                onChange={(e) => {
-                  setSearchQ(e.target.value)
-                  setHitIndex(0)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && matchedTurnIds.length) {
-                    e.preventDefault()
-                    jumpToMatch(e.shiftKey ? hitIndex - 1 : hitIndex + 1)
-                  } else if (e.key === 'Escape') {
-                    setSearchOpen(false)
-                    setSearchQ('')
-                  }
-                }}
-                placeholder={t.ws.inThreadSearchPlaceholder}
-                className="!h-9 rounded-[8px] pl-9 text-[13px] shadow-none"
-              />
-            </label>
-            {searchQ.trim() ? (
-              matchedTurnIds.length > 0 ? (
-                <div className="flex items-center gap-0.5">
-                  <span className="mr-1 text-fg-2 tabular">{t.ws.inThreadSearchCount(hitIndex + 1, matchedTurnIds.length)}</span>
-                  <WsIconButton size="ctrl" variant="ghost" aria-label={t.ask.prev} onClick={() => jumpToMatch(hitIndex - 1)}>
-                    <ChevronUp />
-                  </WsIconButton>
-                  <WsIconButton size="ctrl" variant="ghost" aria-label={t.ask.next} onClick={() => jumpToMatch(hitIndex + 1)}>
-                    <ChevronDown />
-                  </WsIconButton>
-                </div>
-              ) : (
-                <span className="text-fg-3">{t.ws.inThreadSearchEmpty}</span>
-              )
-            ) : (
-              <span className="text-fg-3">{t.ws.inThreadSearchScope}</span>
-            )}
+        {/* #29：locateId 查找中 / 未找到反馈条 */}
+        {locateState === 'searching' && (
+          <div
+            data-ws-locate-banner="searching"
+            className="flex items-center gap-2 border-b border-line/75 bg-wash px-4 py-1.5 text-[12.5px] text-fg-2 sm:px-5"
+          >
+            <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" />
+            <span className="min-w-0 flex-1 truncate">{t.ws.locatingTarget}</span>
+            <button
+              type="button"
+              onClick={() => {
+                locateCancelledRef.current = true
+                setLocateState('not_found')
+              }}
+              className="shrink-0 font-medium text-accent hover:underline max-sm:min-h-[44px] max-sm:px-2"
+            >
+              {t.ws.stopLocating}
+            </button>
+          </div>
+        )}
+        {locateState === 'not_found' && (
+          <div
+            data-ws-locate-banner="not_found"
+            className="flex flex-wrap items-center gap-2 border-b border-wait/30 bg-wait-soft/65 px-4 py-1.5 text-[12.5px] text-fg-2 sm:px-5"
+          >
+            <TriangleAlert className="size-3.5 shrink-0 text-wait" />
+            <span className="min-w-0 flex-1">{t.ws.locateNotFound}</span>
             {turnsQ.hasNextPage && (
-              <button type="button" onClick={loadOlder} className="font-medium text-accent hover:underline max-sm:min-h-[44px] max-sm:px-2">
-                {t.turns.loadOlder}
+              <button
+                type="button"
+                data-ws-locate-continue=""
+                onClick={() => {
+                  locateCancelledRef.current = false
+                  setLocateBudget((b) => b + MAX_LOCATE_PAGES)
+                  setLocateState('searching')
+                }}
+                className="shrink-0 font-medium text-accent hover:underline max-sm:min-h-[44px] max-sm:px-2"
+              >
+                {t.ws.locateKeepSearching}
               </button>
             )}
-            <WsIconButton size="ctrl" variant="ghost" aria-label={t.common.close} onClick={() => { setSearchOpen(false); setSearchQ('') }}>
+            <button
+              type="button"
+              data-ws-locate-dismiss=""
+              onClick={() => {
+                const target = (locateId ?? '').trim()
+                if (target) dismissedLocateKeyRef.current = `${sessionKey}::${target}`
+                locateCancelledRef.current = true
+                setLocateState('idle')
+                setLocateActiveId(null)
+                setLocateActiveRowId(null)
+                onClearLocate?.()
+              }}
+              className="shrink-0 text-fg-3 hover:text-fg max-sm:min-h-[44px] max-sm:px-2"
+            >
+              {t.common.close}
+            </button>
+          </div>
+        )}
+
+      </div>
+
+      {/* 主消息滚动区 + 悬浮紧凑搜索舱 + 悬浮输入舱（共享同一无硬切对话画布） */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* #27 / #28：精致悬浮右上角搜索舱（去除整行冗余说明文字，紧致高效） */}
+        {searchOpen && (
+          <div
+            data-ws-inthread-search=""
+            className="pointer-events-auto absolute top-2.5 right-3 z-30 flex w-[min(340px,calc(100%-1.5rem))] items-center gap-1 rounded-[12px] border border-line-strong/80 bg-[var(--ws-raised,var(--surface))]/96 px-2.5 py-1 text-[12.5px] shadow-sh2 backdrop-blur-md sm:right-5 dark:border-line-strong/65"
+          >
+            <Search aria-hidden className="size-3.5 shrink-0 text-fg-3" />
+            <input
+              autoFocus
+              value={searchQ}
+              onChange={(e) => {
+                setSearchQ(e.target.value)
+                setHitIndex(-1)
+                setTempExpandedProcesses(new Set())
+                setTempExpandedEarly(new Set())
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchHits.length) {
+                  e.preventDefault()
+                  if (hitIndex < 0) {
+                    jumpToMatch(e.shiftKey ? searchHits.length - 1 : 0)
+                  } else {
+                    jumpToMatch(e.shiftKey ? hitIndex - 1 : hitIndex + 1)
+                  }
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  closeSearch()
+                }
+              }}
+              placeholder={t.ws.inThreadSearchPlaceholder}
+              aria-label={t.ws.inThreadSearchPlaceholder}
+              data-ws-inthread-search-input=""
+              className="h-7 min-w-0 flex-1 bg-transparent px-1 text-[13px] text-fg placeholder:text-fg-3/85 focus:outline-none max-sm:h-9 max-sm:text-[16px]"
+            />
+            {searchQ.trim() && (
+              searchHits.length > 0 ? (
+                <span data-ws-search-count="" className="shrink-0 px-1 text-[11.5px] text-fg-3 tabular">
+                  {hitIndex < 0
+                    ? t.ws.inThreadSearchMatchedCount(searchHits.length)
+                    : t.ws.inThreadSearchCount(hitIndex + 1, searchHits.length)}
+                </span>
+              ) : (
+                <span className="inline-flex shrink-0 items-center gap-1.5 px-1 text-[11.5px] text-fg-3">
+                  <span>{t.ws.inThreadSearchEmpty}</span>
+                  {turnsQ.hasNextPage && (
+                    <button
+                      type="button"
+                      onClick={loadOlder}
+                      className="font-medium text-accent hover:underline"
+                    >
+                      {t.turns.loadOlder}
+                    </button>
+                  )}
+                </span>
+              )
+            )}
+            {searchHits.length > 0 && (
+              <div className="flex shrink-0 items-center">
+                <WsIconButton
+                  size="inline"
+                  variant="ghost"
+                  aria-label={t.ask.prev}
+                  onClick={() => jumpToMatch(hitIndex < 0 ? searchHits.length - 1 : hitIndex - 1)}
+                >
+                  <ChevronUp />
+                </WsIconButton>
+                <WsIconButton
+                  size="inline"
+                  variant="ghost"
+                  aria-label={t.ask.next}
+                  onClick={() => jumpToMatch(hitIndex < 0 ? 0 : hitIndex + 1)}
+                >
+                  <ChevronDown />
+                </WsIconButton>
+              </div>
+            )}
+            <WsIconButton
+              size="inline"
+              variant="ghost"
+              aria-label={t.common.close}
+              data-ws-inthread-search-close=""
+              onClick={closeSearch}
+            >
               <X />
             </WsIconButton>
           </div>
         )}
-      </div>
-
-      {/* 主消息滚动区（桌面常态 >= 75% 工作区高度，唯一纵向滚动容器） */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <div
-          ref={scrollRef}
-          data-ws-timeline=""
-          onScroll={(e) => {
-            const el = e.currentTarget
-            const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 44
-            atBottomRef.current = nearBottom
-            if (nearBottom) {
-              setUnseenCount(0)
-              anchorRef.current = null
-              if (anchorTimerRef.current !== null) {
-                window.clearTimeout(anchorTimerRef.current)
-                anchorTimerRef.current = null
+        <MdScrollAnchorContext.Provider value={lockAnchor}>
+          <div
+            ref={scrollRef}
+            data-ws-timeline=""
+            onWheel={(e) => {
+              if (e.deltaY < 0) {
+                programmaticScrollBottomRef.current = false
+                if (scrollIntentRef.current === 'following') {
+                  scrollIntentRef.current = 'reading'
+                }
               }
-              saveThreadScroll(sessionKey, { atBottom: true, scrollTop: el.scrollTop, savedAt: Date.now() })
-              maybeAdvanceRead()
-            } else {
-              if (anchorTimerRef.current !== null) window.clearTimeout(anchorTimerRef.current)
-              anchorTimerRef.current = window.setTimeout(() => {
-                anchorTimerRef.current = null
-                if (!atBottomRef.current && scrollRef.current === el) captureAnchor(el)
-              }, 120)
-            }
-          }}
-          className="desk-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
-        >
-          <div ref={listInnerRef} className="mx-auto w-full max-w-[760px] px-4 py-5 sm:px-6">
-            <div ref={topSentinelRef} className="pb-4 text-center text-[12px] text-fg-3">
-              {turnsQ.hasNextPage ? (
-                turnsQ.isFetchingNextPage ? (
-                  t.turns.loading
-                ) : (
-                  <button type="button" onClick={loadOlder} className="hover:text-fg-2 hover:underline">
-                    {t.turns.loadOlder}
-                  </button>
-                )
-              ) : turns.length > 0 ? (
-                t.turns.start
-              ) : null}
+            }}
+            onTouchStart={() => {
+              programmaticScrollBottomRef.current = false
+              if (scrollIntentRef.current === 'following') {
+                const el = scrollRef.current
+                if (el && el.scrollHeight - el.scrollTop - el.clientHeight > 64) {
+                  scrollIntentRef.current = 'reading'
+                }
+              }
+            }}
+            onScroll={(e) => {
+              const el = e.currentTarget
+              const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+              const movingUp = el.scrollTop < prevScrollTopRef.current - 2
+              prevScrollTopRef.current = el.scrollTop
+
+              if (movingUp && distFromBottom > 44) {
+                programmaticScrollBottomRef.current = false
+                scrollIntentRef.current = 'reading'
+              }
+
+              const nearBottom = distFromBottom < 44
+              setAwayFromBottom(distFromBottom > 64)
+
+              if (nearBottom) {
+                programmaticScrollBottomRef.current = false
+                scrollIntentRef.current = 'following'
+                setUnseenCount(0)
+                anchorRef.current = null
+                if (anchorTimerRef.current !== null) {
+                  window.clearTimeout(anchorTimerRef.current)
+                  anchorTimerRef.current = null
+                }
+                saveThreadScroll(sessionKey, { atBottom: true, scrollTop: el.scrollTop, savedAt: Date.now() })
+                maybeAdvanceRead()
+              } else {
+                if (scrollIntentRef.current === 'following' && !programmaticScrollBottomRef.current) {
+                  scrollIntentRef.current = 'reading'
+                }
+                if (anchorTimerRef.current !== null) window.clearTimeout(anchorTimerRef.current)
+                anchorTimerRef.current = window.setTimeout(() => {
+                  anchorTimerRef.current = null
+                  if (scrollIntentRef.current !== 'following' && scrollRef.current === el) {
+                    captureAnchor(el)
+                  }
+                }, 120)
+              }
+            }}
+            className="desk-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+          >
+            <div
+              ref={listInnerRef}
+              style={{ paddingBottom: dockHeight > 0 ? dockHeight + 36 : 148 }}
+              className="mx-auto w-full max-w-[780px] px-4 pt-5 sm:px-6 xl:max-w-[840px] 2xl:max-w-[920px]"
+            >
+              <div ref={topSentinelRef} className="pb-4 text-center text-[12px] text-fg-3">
+                {turnsQ.hasNextPage ? (
+                  turnsQ.isFetchingNextPage ? (
+                    t.turns.loading
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={loadOlder}
+                      className="inline-flex items-center justify-center hover:text-fg-2 hover:underline max-sm:min-h-[44px] max-sm:min-w-[44px] max-sm:px-3 pointer-coarse:min-h-[44px]"
+                    >
+                      {t.turns.loadOlder}
+                    </button>
+                  )
+                ) : turns.length > 0 ? (
+                  t.turns.start
+                ) : null}
+              </div>
+
+              {turnsQ.isError ? (
+                <ErrorState error={turnsQ.error} onRetry={() => turnsQ.refetch()} />
+              ) : turnsQ.isPending ? (
+                <div className="space-y-4">
+                  <Skeleton className="ml-auto h-10 w-44 rounded-[16px]" />
+                  <Skeleton className="h-28 w-full rounded-[12px]" />
+                  <Skeleton className="h-20 w-5/6 rounded-[12px]" />
+                </div>
+              ) : projection.blocks.length === 0 ? (
+                <div className="py-16 text-center text-[14px] text-fg-3">{t.turns.noTurns}</div>
+              ) : (
+                <div>
+                  {projection.blocks.map((block) => {
+                    if (block.kind === 'date_divider') {
+                      return <DateDivider key={block.key} label={block.label} dateKey={block.dateKey} />
+                    }
+                    if (block.kind === 'user_msg') {
+                      if (block.pendingItem) {
+                        return (
+                          <QueuedMessageItem
+                            key={block.key}
+                            sessionKey={s.key}
+                            item={block.pendingItem}
+                            highlight={highlightId === block.entryId}
+                            onQuote={(q) => setQuote(sanitizeClientQuote(q))}
+                            onMoveToComposer={(txt) => fillComposerRef.current?.(txt)}
+                            onAfterMutate={() => void turnsQ.refetch()}
+                          />
+                        )
+                      }
+                      if (block.optimistic) {
+                        return (
+                          <OptimisticMessageRow
+                            key={block.key}
+                            entry={block.optimistic}
+                            onCheckStatus={handleCheckOptimisticStatus}
+                            onRetry={handleRetryOptimistic}
+                            onDiscard={(id) => onDiscardOptimistic(s.key, id)}
+                          />
+                        )
+                      }
+                      return (
+                        <UserMessageBubble
+                          key={block.key}
+                          entryId={block.entryId}
+                          turnId={block.turnId}
+                          text={block.text}
+                          web={block.source === 'web'}
+                          at={block.at}
+                          deliveredAt={block.deliveredAt}
+                          files={block.files}
+                          quote={block.quote}
+                          delivery={block.delivery}
+                          highlight={highlightId === block.entryId}
+                          groupPos={block.groupPos}
+                          showMeta={block.showMeta}
+                          tightTop={block.tightTop}
+                          onQuote={() => setQuote(sanitizeClientQuote({ id: block.entryId, role: 'user', preview: block.text }))}
+                        />
+                      )
+                    }
+                    if (block.kind === 'assistant_group') {
+                      return (
+                        <AssistantGroupBlock
+                          key={block.key}
+                          group={block}
+                          who={who}
+                          models={models}
+                          searchQuery={searchQ}
+                          locateId={locateActiveId}
+                          activeHitEntryId={activeHit?.entryId ?? null}
+                          activeRowId={activeHit?.rowId ?? locateActiveRowId}
+                          tempExpandedProcesses={tempExpandedProcesses}
+                          tempExpandEarly={tempExpandedEarly.has(block.key)}
+                          allowRightPeek={!detailOpen}
+                          onClearTempProcess={handleClearTempProcess}
+                          onQuote={(q) => setQuote(sanitizeClientQuote(q))}
+                          onLockAnchor={lockAnchor}
+                        />
+                      )
+                    }
+                    if (block.kind === 'after_process') {
+                      return (
+                        <div key={block.key} data-ws-turn={block.turnId} className="mt-3">
+                          <ToolCapsuleBlock
+                            block={block.block}
+                            models={models}
+                            searchQuery={searchQ}
+                            locateId={locateActiveId}
+                            activeRowId={activeHit?.rowId ?? locateActiveRowId}
+                            tempExpanded={tempExpandedProcesses.has(block.anchorKey)}
+                            highlighted={highlightId === block.anchorKey}
+                            allowRightPeek={!detailOpen}
+                            onClearTempExpand={handleClearTempProcess}
+                            onLockAnchor={lockAnchor}
+                          />
+                        </div>
+                      )
+                    }
+                    if (block.kind === 'boundary_card') {
+                      return (
+                        <BoundaryEventCard
+                          key={block.key}
+                          block={block}
+                          models={models}
+                          decisionsByCode={decisionsByCode}
+                          highlight={highlightId === block.entryId}
+                          onOpenAsk={openAsk}
+                        />
+                      )
+                    }
+                    // no_reply
+                    return (
+                      <div key={block.key} data-ws-turn={block.turnId} className="mt-3">
+                        <div data-entry={block.entryId} className="text-[13px] text-fg-3">
+                          {t.turns.noReply}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* A3 / #30：仅在 turns 正文加载成功且非错误/骨架态时挂载末尾哨兵，杜绝冷加载提前推进已读 */}
+              {turnsReadyForRead && (
+                <div ref={bottomSentinelRef} data-ws-bottom-sentinel="" className="h-px w-full" aria-hidden />
+              )}
             </div>
+          </div>
+        </MdScrollAnchorContext.Provider>
 
-            {turnsQ.isError ? (
-              <ErrorState error={turnsQ.error} onRetry={() => turnsQ.refetch()} />
-            ) : turnsQ.isPending ? (
-              <div className="space-y-4">
-                <Skeleton className="ml-auto h-10 w-44 rounded-[12px]" />
-                <Skeleton className="h-28 w-full" />
-                <Skeleton className="h-20 w-5/6" />
-              </div>
-            ) : turns.length === 0 && pending.length === 0 && pendingOptimistic.length === 0 ? (
-              <div className="py-16 text-center text-[14px] text-fg-3">{t.turns.noTurns}</div>
-            ) : (
-              <div>
-                {turns.map((turn, idx) => (
-                  <WorkspaceTurn
-                    key={`${turn.id}@${turn.start}`}
-                    x={turn}
-                    who={who}
-                    last={idx === lastRealIdx}
-                    busy={busy}
-                    hasLiveStrip={showLiveStrip}
-                    models={models}
-                    now={now}
-                    briefNote={idx === briefAt}
-                    searchQuery={searchQ}
-                    locateId={locateId ?? null}
-                    decisionsByCode={decisionsByCode}
-                    userGroupMap={userGroupMap}
-                    tightTop={idx > 0 && turnTightTop.has(turn.id)}
-                    onQuote={(q) => setQuote(sanitizeClientQuote(q))}
-                    onOpenAsk={openAsk}
-                    onBeforeProcessToggle={handleBeforeProcessToggle}
-                  />
+        {/* 悬浮式输入舱：无分块硬切，底部柔和渐隐衬底 + 上方悬浮回底胶囊与孤儿编辑草稿恢复卡 */}
+        <WorkspaceComposer
+          s={s}
+          who={who}
+          instanceTag={disambig.instanceTag}
+          targetBadge={disambig.uniqueBadge}
+          quote={quote}
+          onClearQuote={() => setQuote(null)}
+          onNewReq={() => openNewReq(`s:${s.key}`)}
+          onOptimisticSend={onOptimisticSend}
+          onSendConfirmed={onSendConfirmed}
+          onSendUnknown={onSendUnknown}
+          onSendFailed={onSendFailed}
+          onOpenSuccessor={successorKey ? () => openThread(successorKey, { projectId: s.project_id }) : undefined}
+          successorTitle={successorTitle}
+          headerReserve={headerHeight}
+          liveStatusSlot={liveStatusSlot}
+          floating
+          onHeightChange={setDockHeight}
+          fillTextRef={fillComposerRef}
+          floatingAbove={
+            orphanedDrafts.length > 0 || awayFromBottom || unseenCount > 0 || returnScrollTop !== null ? (
+              <>
+                {(awayFromBottom || unseenCount > 0 || returnScrollTop !== null) && (
+                  <div className="pointer-events-none flex justify-center gap-2">
+                    {returnScrollTop !== null && (
+                      <WsButton
+                        size="md"
+                        variant="secondary"
+                        onClick={handleReturnOrigin}
+                        className="pointer-events-auto"
+                        faceClassName="rounded-full shadow-md"
+                        icon={<RotateCcw className="!size-3.5 text-accent" />}
+                      >
+                        {t.ws.returnOrigin}
+                      </WsButton>
+                    )}
+                    {(awayFromBottom || unseenCount > 0) && (
+                      <WsButton
+                        size="md"
+                        variant="secondary"
+                        data-ws-new-msg-pill=""
+                        data-ws-scroll-latest=""
+                        onClick={scrollToBottom}
+                        className="pointer-events-auto"
+                        faceClassName="rounded-full border-line-strong/85 bg-[var(--ws-raised,var(--surface))] shadow-sh2 hover:bg-hover"
+                        icon={<ArrowDown className="!size-3.5 text-reply" />}
+                      >
+                        {unseenCount > 0 ? t.ws.newMsgJump(unseenCount) : t.ws.scrollToLatest}
+                      </WsButton>
+                    )}
+                  </div>
+                )}
+                {orphanedDrafts.map((draft) => (
+                  <div key={draft.messageId} className="pointer-events-auto">
+                    <OrphanedEditDraftCard
+                      draft={draft}
+                      delivered={deliveredInboxIdSet.has(draft.messageId)}
+                      onMoveToComposer={(txt) => fillComposerRef.current?.(txt)}
+                      onDiscard={() => clearQueuedEdit(sessionKey, draft.messageId)}
+                    />
+                  </div>
                 ))}
-
-                {/* 服务端未送入具体轮次的排队网页消息（待送绝不合并，支持安全原子编辑与撤回） */}
-                {pending.length > 0 && (
-                  <div className="mt-4 space-y-3" data-ws-pending-queue="">
-                    {pending.map((p) => (
-                      <QueuedMessageItem
-                        key={p.id}
-                        sessionKey={s.key}
-                        item={p}
-                        onQuote={(q) => setQuote(sanitizeClientQuote(q))}
-                        onAfterMutate={() => void turnsQ.refetch()}
-                      />
-                    ))}
-                  </div>
-                )}
-
-                {/* 客户端刚刚提交、等待回执或超时状态未知的临时消息行（绝不合并） */}
-                {pendingOptimistic.length > 0 && (
-                  <div className="mt-4 space-y-3" data-ws-optimistic="">
-                    {pendingOptimistic.map((entry) => (
-                      <OptimisticRow
-                        key={entry.clientRequestId}
-                        entry={entry}
-                        onCheckStatus={handleCheckOptimisticStatus}
-                        onRetry={handleRetryOptimistic}
-                        onDiscard={(id) => onDiscardOptimistic(s.key, id)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* 向上阅读历史时的新消息跳转与回到原位置浮标（高 36 / 圆角 8，靠近底部不抢焦点） */}
-        {(unseenCount > 0 || returnScrollTop !== null) && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center gap-2 px-4">
-            {returnScrollTop !== null && (
-              <WsButton
-                size="md"
-                variant="secondary"
-                onClick={handleReturnOrigin}
-                className="pointer-events-auto"
-                faceClassName="shadow-md"
-                icon={<RotateCcw className="!size-3.5 text-accent" />}
-              >
-                {t.ws.returnOrigin}
-              </WsButton>
-            )}
-            {unseenCount > 0 && (
-              <WsButton
-                size="md"
-                variant="secondary"
-                data-ws-new-msg-pill=""
-                onClick={scrollToBottom}
-                className="pointer-events-auto"
-                faceClassName="border-accent/40 text-accent shadow-md hover:bg-accent-soft"
-                icon={<ArrowDown className="!size-3.5" />}
-              >
-                {t.ws.newMsgJump(unseenCount)}
-              </WsButton>
-            )}
-          </div>
-        )}
+              </>
+            ) : undefined
+          }
+        />
       </div>
-
-      {/* 单一真实运行进展条（运行时只呈现一个真实当前步骤，不编造进度，后台任务独立标注，R-905 §10） */}
-      {showLiveStrip && (
-        <div
-          data-ws-live-strip=""
-          className="shrink-0 border-t border-line/70 bg-surface/80 px-4 py-1.5 sm:px-6"
-          aria-live="off"
-        >
-          <div className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-fg-2">
-            {liveTool ? (
-              <span data-ws-live-step="tool" className="inline-flex min-w-0 items-center gap-1.5">
-                <span aria-hidden className="ks-live-dot size-1.5 shrink-0 rounded-full bg-run" />
-                <span className="shrink-0 font-medium text-run">{t.ws.currentStep}</span>
-                <span className="min-w-0 truncate font-mono text-fg">{liveTool}</span>
-                {s.last_tool_at && <span className="shrink-0 text-fg-3 tabular">{shortDuration(s.last_tool_at, now)}</span>}
-              </span>
-            ) : activeOpenTurn ? (
-              <span data-ws-live-step="turn" className="inline-flex min-w-0 items-center gap-1.5">
-                <span aria-hidden className="ks-live-dot size-1.5 shrink-0 rounded-full bg-run" />
-                <span className="shrink-0 font-medium text-run">{t.turns.running}</span>
-                {activeOpenTurn.start && <span className="shrink-0 text-fg-3 tabular">{shortDuration(activeOpenTurn.start, now)}</span>}
-              </span>
-            ) : null}
-            {bgTasks.length > 0 && (
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-fg-3">
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />
-                <span>{`${t.ws.bgActivity} ${bgTasks.length}`}</span>
-                <span className="truncate">
-                  {bgTasks[0].name ||
-                    (bgTasks[0].kind === 'shell'
-                      ? (t.desk.tl.sh.kind[bgTasks[0].type || ''] ?? t.desk.tl.sh.command)
-                      : (bgTasks[0].type || t.desk.tl.subAgg(bgTasks.length)))}
-                </span>
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 底部输入区 */}
-      <WorkspaceComposer
-        s={s}
-        who={who}
-        quote={quote}
-        onClearQuote={() => setQuote(null)}
-        onNewReq={() => openNewReq(`s:${s.key}`)}
-        onOptimisticSend={onOptimisticSend}
-        onSendConfirmed={onSendConfirmed}
-        onSendUnknown={onSendUnknown}
-        onSendFailed={onSendFailed}
-        onOpenSuccessor={successorKey ? () => openThread(successorKey, { projectId: s.project_id }) : undefined}
-        successorTitle={successorTitle}
-        headerReserve={headerHeight}
-      />
     </section>
   )
 }

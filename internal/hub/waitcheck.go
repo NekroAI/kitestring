@@ -287,21 +287,29 @@ func (h *Hub) registerSessionReply(api huma.API) {
 			if err := h.store.ClearReplyAsk(ctx, x.Key); err != nil {
 				return nil, err
 			}
-			h.decisionsChanged(ctx, d)
 			// 托管 agy ACP 同步送入宿主（或压缩期间交由 daemon 持久暂缓队列）前先原子锁定为 dispatched，
-			// 避免已交由宿主或 daemon 暂缓队列的消息被网页误撤回；压缩期间在 webDeliveryFor 中显式标为 queued + 压缩暂缓原因，绝不误标处理中（R-904 / R-905 §5）。
+			// 必须在 decisionsChanged 下发 MsgDecisions 之前锁定，避免同轮 hook 抢先读取或网页误撤回；
+			// 若会话正挂着未过期 ks wait，则交给 ks wait 经安全领取路径投递，避免重复送达或卡死（R-904 / R-905 §5）。
 			promptText := formatQuotedPrompt(comment, quote)
+			forwardManaged := false
 			if isManagedSession(x) && x.Tool == protocol.ToolAgy {
 				devOnline, _ := h.deviceConnState(x.DeviceID)
-				if devOnline && x.OfflineAt == nil && x.StoppedAt == nil {
-					if locked, _ := h.store.MarkDecisionDispatched(ctx, d.ID, x.Key, time.Now().UTC()); locked {
-						if h.forwardPromptToManagedSession(x, d, promptText, files) {
-							if refreshed, gerr := h.store.GetDecision(ctx, d.ID); gerr == nil {
-								d = refreshed
-							}
+				nowUTC := time.Now().UTC()
+				if devOnline && x.OfflineAt == nil && x.StoppedAt == nil && !(x.Parked && !x.WaitExpired(nowUTC)) {
+					if locked, _ := h.store.MarkDecisionDispatchedForDevice(ctx, d.ID, x.Key, x.DeviceID, nowUTC); locked {
+						forwardManaged = true
+						if refreshed, gerr := h.store.GetDecision(ctx, d.ID); gerr == nil {
+							d = refreshed
 						}
 					}
 				}
+			}
+			h.decisionsChanged(ctx, d)
+			if forwardManaged {
+				h.forwardPromptToManagedSession(x, d, promptText, files)
+			}
+			if refreshed, gerr := h.store.GetDecision(ctx, d.ID); gerr == nil {
+				d = refreshed
 			}
 			dl := h.webDeliveryFor(ctx, decisionToAct(d), x, false, false)
 			h.sessionChanged(x.Key)

@@ -55,6 +55,7 @@ type liveFileState struct {
 }
 
 type liveFile struct {
+	scanMu   sync.Mutex
 	path     string
 	key      string
 	tool     string
@@ -64,6 +65,24 @@ type liveFile struct {
 	size     int64
 	activeAt time.Time
 	state    liveFileState
+}
+
+func cloneLiveFileState(st liveFileState) liveFileState {
+	cp := liveFileState{
+		Verified:      st.Verified,
+		Rejected:      st.Rejected,
+		CurrentTurnID: st.CurrentTurnID,
+		Seq:           st.Seq,
+		Seen:          make(map[string]liveSeenRec, len(st.Seen)),
+		ClaudeText:    make(map[string]string, len(st.ClaudeText)),
+	}
+	for k, v := range st.Seen {
+		cp.Seen[k] = v
+	}
+	for k, v := range st.ClaudeText {
+		cp.ClaudeText[k] = v
+	}
+	return cp
 }
 
 type liveParsedMsg struct {
@@ -353,29 +372,58 @@ func (w *liveMessageWatcher) noteRecentFinalLocked(key, text string, now time.Ti
 	w.recentFinal[key] = kept
 }
 
-// hasRecentFinal 检查该会话近期是否已通过 transcript 实时发出过相同正文（避免 Stop 被拦路径重复生成无 source_id 记录）。
-func (w *liveMessageWatcher) hasRecentFinal(key, text string) bool {
+// consumeRecentFinal 消费该会话近期通过 transcript 实时发出的一条相同正文记录（按条匹配而非 2 分钟内全量吞掉，避免后续独立相同回复被误抑制）。
+func (w *liveMessageWatcher) consumeRecentFinal(key, text string) bool {
 	if w == nil || key == "" || strings.TrimSpace(text) == "" {
 		return false
 	}
 	h := liveContentHash(protocol.MsgPhaseFinal, text)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	cut := w.now().Add(-2 * time.Minute)
-	for _, it := range w.recentFinal[key] {
-		if it.hash == h && it.at.After(cut) {
-			return true
-		}
+	list := w.recentFinal[key]
+	if len(list) == 0 {
+		return false
 	}
-	return false
+	cut := w.now().Add(-2 * time.Minute)
+	matched := false
+	kept := make([]recentFinalEntry, 0, len(list))
+	for _, it := range list {
+		if !it.at.After(cut) {
+			continue
+		}
+		if !matched && it.hash == h {
+			matched = true
+			continue
+		}
+		kept = append(kept, it)
+	}
+	if len(kept) == 0 {
+		delete(w.recentFinal, key)
+	} else {
+		w.recentFinal[key] = kept
+	}
+	return matched
 }
 
-func (w *liveMessageWatcher) persistLocked(f *liveFile) {
-	if w.db == nil {
+// noteTurnStart 在新用户轮次开始时清空上一轮的 recentFinal 缓存，防止跨轮相同正文被错误去重。
+func (w *liveMessageWatcher) noteTurnStart(key string) {
+	if w == nil || key == "" {
 		return
 	}
-	st, _ := json.Marshal(f.state)
-	_, _ = w.db.Exec(`INSERT INTO live_transcripts(path, session_key, tool, instance, offset, state, updated_at)
+	w.mu.Lock()
+	delete(w.recentFinal, key)
+	w.mu.Unlock()
+}
+
+func (w *liveMessageWatcher) persistLocked(f *liveFile) error {
+	if w.db == nil {
+		return nil
+	}
+	st, err := json.Marshal(f.state)
+	if err != nil {
+		return err
+	}
+	_, err = w.db.Exec(`INSERT INTO live_transcripts(path, session_key, tool, instance, offset, state, updated_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(path) DO UPDATE SET
 			session_key = excluded.session_key,
@@ -385,9 +433,78 @@ func (w *liveMessageWatcher) persistLocked(f *liveFile) {
 			state = excluded.state,
 			updated_at = excluded.updated_at`,
 		f.path, f.key, f.tool, f.instance, f.offset, string(st), w.now().Unix())
+	return err
+}
+
+func (w *liveMessageWatcher) commitScanWithOutbox(path, key, tool, inst string, offset int64, st liveFileState, pending []protocol.Event, now time.Time) error {
+	if w.db == nil {
+		return nil
+	}
+	stJSON, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	tx, err := w.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, ev := range pending {
+		b, err := json.Marshal(ev)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO outbox(id, kind, payload) VALUES(?, 'event', ?)`, ev.ID, string(b)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO live_transcripts(path, session_key, tool, instance, offset, state, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET
+			session_key = excluded.session_key,
+			tool = excluded.tool,
+			instance = excluded.instance,
+			offset = excluded.offset,
+			state = excluded.state,
+			updated_at = excluded.updated_at`,
+		path, key, tool, inst, offset, string(stJSON), now.Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// readBoundedLine 用有界内存读取一行 JSONL：
+//   - 完整行（以 '\n' 结尾）且长度 <= maxLen：返回行内容、消费字节数、complete=true、oversized=false；
+//   - 完整行但超过 maxLen：丢弃超长内容以 O(1) 内存消费到 '\n'，返回 complete=true、oversized=true，使调用方推进偏移而不阻塞后续采集；
+//   - 遇到 EOF 且无结尾 '\n'（半行未写完）：返回 complete=false，调用方保留原偏移等待续写。
+func readBoundedLine(r *bufio.Reader, maxLen int) (line []byte, total int64, complete bool, oversized bool, err error) {
+	var buf []byte
+	for {
+		frag, rerr := r.ReadSlice('\n')
+		total += int64(len(frag))
+		if len(frag) > 0 && !oversized {
+			if len(buf)+len(frag) <= maxLen {
+				buf = append(buf, frag...)
+			} else {
+				oversized = true
+				buf = nil
+			}
+		}
+		if rerr == nil {
+			return buf, total, true, oversized, nil
+		}
+		if errors.Is(rerr, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(rerr, io.EOF) {
+			return buf, total, false, oversized, io.EOF
+		}
+		return nil, total, false, oversized, rerr
+	}
 }
 
 // scanPath 增量扫描单个授权 transcript 文件，返回新发出的事件数。
+// 按单文件串行化，保证采集进度、去重状态与事件入队一致提交；任一步失败时不推进偏移或去重状态以便重试。
 func (w *liveMessageWatcher) scanPath(path string) int {
 	w.mu.Lock()
 	f := w.files[path]
@@ -395,13 +512,25 @@ func (w *liveMessageWatcher) scanPath(path string) int {
 		w.mu.Unlock()
 		return 0
 	}
-	offset := f.offset
-	prevSize := f.size
-	tool := f.tool
-	sid := f.sid
-	key := f.key
-	inst := f.instance
-	verified := f.state.Verified
+	w.mu.Unlock()
+
+	f.scanMu.Lock()
+	defer f.scanMu.Unlock()
+
+	w.mu.Lock()
+	cur := w.files[path]
+	if cur != f || cur.state.Rejected {
+		w.mu.Unlock()
+		return 0
+	}
+	offset := cur.offset
+	prevSize := cur.size
+	tool := cur.tool
+	sid := cur.sid
+	key := cur.key
+	inst := cur.instance
+	verified := cur.state.Verified
+	baseState := cloneLiveFileState(cur.state)
 	w.mu.Unlock()
 
 	st, err := os.Stat(path)
@@ -419,6 +548,7 @@ func (w *liveMessageWatcher) scanPath(path string) int {
 	// 文件被截断/轮转时重置偏移（Seen 集合仍防止重复发出）
 	if size < offset {
 		offset = 0
+		baseState.CurrentTurnID = ""
 	}
 
 	// Codex 首次读取前严格核验 session_meta.id 与登记会话一致，防止串会话
@@ -429,13 +559,15 @@ func (w *liveMessageWatcher) scanPath(path string) int {
 		}
 		if decided {
 			w.mu.Lock()
-			if cur := w.files[path]; cur != nil {
+			if c := w.files[path]; c == f {
 				if ok {
-					cur.state.Verified = true
+					c.state.Verified = true
+					baseState.Verified = true
 				} else {
-					cur.state.Rejected = true
+					c.state.Rejected = true
+					baseState.Rejected = true
 				}
-				w.persistLocked(cur)
+				_ = w.persistLocked(c)
 			}
 			w.mu.Unlock()
 			if !ok {
@@ -455,61 +587,134 @@ func (w *liveMessageWatcher) scanPath(path string) int {
 	if _, err := fh.Seek(offset, io.SeekStart); err != nil {
 		return 0
 	}
-	limit := min(size-offset, int64(liveMsgChunk))
-	if limit <= 0 {
-		return 0
-	}
-	buf := make([]byte, limit)
-	n, err := io.ReadFull(fh, buf)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return 0
-	}
-	buf = buf[:n]
-	// 只消费到最后一个完整换行，未写完的半行留到下次再读
-	lastNL := bytes.LastIndexByte(buf, '\n')
-	if lastNL < 0 {
-		return 0
-	}
-	chunk := buf[:lastNL+1]
-	newOffset := offset + int64(len(chunk))
 
-	w.mu.Lock()
-	cur := w.files[path]
-	if cur == nil || cur.state.Rejected {
+	r := bufio.NewReaderSize(fh, 64<<10)
+	now := w.now()
+
+	if w.emit == nil {
+		// 生产模式：在同一 SQLite 事务内原子提交 outbox 事件与 live_transcripts 偏移/去重状态。
+		workState := cloneLiveFileState(baseState)
+		workOffset := offset
+		var pending []protocol.Event
+		var recentFinals []string
+		for {
+			lineStart := workOffset
+			rawLine, nBytes, complete, oversized, rerr := readBoundedLine(r, liveMsgChunk)
+			if rerr != nil && !errors.Is(rerr, io.EOF) {
+				break
+			}
+			if !complete {
+				// 尾行尚未以 '\n' 结束：保留偏移等待续写，绝不丢弃或提前跳过。
+				break
+			}
+			workOffset += nBytes
+			if !oversized {
+				line := bytes.TrimSpace(rawLine)
+				if len(line) > 0 && line[0] == '{' {
+					if msg, ok := parseVisibleTranscriptLine(tool, line, lineStart, &workState); ok {
+						if ev, emitOK := prepareEventForState(&workState, key, tool, sid, inst, msg, now); emitOK {
+							pending = append(pending, ev)
+							if ev.MsgPhase == protocol.MsgPhaseFinal {
+								recentFinals = append(recentFinals, ev.Reply)
+							}
+						}
+					}
+				}
+			}
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+		}
+		if workOffset == offset && len(pending) == 0 && size == prevSize {
+			return 0
+		}
+		pruneLiveSeenLocked(&workState)
+		if err := w.commitScanWithOutbox(path, key, tool, inst, workOffset, workState, pending, now); err != nil {
+			// 持久化失败：内存状态与偏移均不推进，等待下次重试。
+			return 0
+		}
+		w.mu.Lock()
+		if c := w.files[path]; c == f && !c.state.Rejected {
+			c.offset = workOffset
+			c.size = size
+			c.activeAt = now
+			c.state = workState
+			for _, txt := range recentFinals {
+				w.noteRecentFinalLocked(key, txt, now)
+			}
+		}
 		w.mu.Unlock()
-		return 0
+		if len(pending) > 0 && w.wake != nil {
+			w.wake()
+		}
+		return len(pending)
 	}
-	var pending []protocol.Event
-	lineStart := offset
-	for _, rawLine := range bytes.Split(chunk[:len(chunk)-1], []byte("\n")) {
-		lineLen := int64(len(rawLine)) + 1
-		line := bytes.TrimSpace(rawLine)
-		if len(line) > 0 && line[0] == '{' {
-			if msg, ok := parseVisibleTranscriptLine(tool, line, lineStart, &cur.state); ok {
-				if ev, emitOK := w.prepareEventLocked(cur, key, tool, sid, inst, msg); emitOK {
-					pending = append(pending, ev)
+
+	// 自定义 emit 回调模式（单元测试等）：逐条先 emit，仅在成功后再推进状态与偏移；失败立即中止以便重试。
+	committedState := cloneLiveFileState(baseState)
+	committedOffset := offset
+	var recentFinals []string
+	emitted := 0
+	failed := false
+	for {
+		lineStart := committedOffset
+		rawLine, nBytes, complete, oversized, rerr := readBoundedLine(r, liveMsgChunk)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			break
+		}
+		if !complete {
+			break
+		}
+		candState := cloneLiveFileState(committedState)
+		var ev protocol.Event
+		emitOK := false
+		if !oversized {
+			line := bytes.TrimSpace(rawLine)
+			if len(line) > 0 && line[0] == '{' {
+				if msg, ok := parseVisibleTranscriptLine(tool, line, lineStart, &candState); ok {
+					ev, emitOK = prepareEventForState(&candState, key, tool, sid, inst, msg, now)
 				}
 			}
 		}
-		lineStart += lineLen
-	}
-	cur.offset = newOffset
-	cur.size = size
-	cur.activeAt = w.now()
-	pruneLiveSeenLocked(&cur.state)
-	w.persistLocked(cur)
-	w.mu.Unlock()
-
-	if len(pending) == 0 {
-		return 0
-	}
-	emitted := 0
-	for _, ev := range pending {
-		if w.emit != nil {
-			if err := w.emit(ev); err == nil {
-				emitted++
+		if emitOK {
+			if err := w.emit(ev); err != nil {
+				failed = true
+				break
+			}
+			emitted++
+			if ev.MsgPhase == protocol.MsgPhaseFinal {
+				recentFinals = append(recentFinals, ev.Reply)
 			}
 		}
+		committedState = candState
+		committedOffset += nBytes
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+	}
+
+	if committedOffset != offset || (!failed && size != prevSize) {
+		pruneLiveSeenLocked(&committedState)
+		finalSize := size
+		if failed {
+			finalSize = -1
+		}
+		if w.db != nil {
+			if err := w.commitScanWithOutbox(path, key, tool, inst, committedOffset, committedState, nil, now); err != nil {
+				return emitted
+			}
+		}
+		w.mu.Lock()
+		if c := w.files[path]; c == f && !c.state.Rejected {
+			c.offset = committedOffset
+			c.size = finalSize
+			c.activeAt = now
+			c.state = committedState
+			for _, txt := range recentFinals {
+				w.noteRecentFinalLocked(key, txt, now)
+			}
+		}
+		w.mu.Unlock()
 	}
 	if emitted > 0 && w.wake != nil {
 		w.wake()
@@ -517,7 +722,7 @@ func (w *liveMessageWatcher) scanPath(path string) int {
 	return emitted
 }
 
-func (w *liveMessageWatcher) prepareEventLocked(f *liveFile, key, tool, sid, inst string, msg liveParsedMsg) (protocol.Event, bool) {
+func prepareEventForState(st *liveFileState, key, tool, sid, inst string, msg liveParsedMsg, now time.Time) (protocol.Event, bool) {
 	txt := strings.TrimSpace(msg.Text)
 	if txt == "" {
 		return protocol.Event{}, false
@@ -528,11 +733,11 @@ func (w *liveMessageWatcher) prepareEventLocked(f *liveFile, key, tool, sid, ins
 		phase = protocol.MsgPhaseFinal
 	}
 	hash := liveContentHash(phase, txt)
-	if f.state.Seen == nil {
-		f.state.Seen = map[string]liveSeenRec{}
+	if st.Seen == nil {
+		st.Seen = map[string]liveSeenRec{}
 	}
 	seq := 0
-	if prev, ok := f.state.Seen[msg.SourceID]; ok {
+	if prev, ok := st.Seen[msg.SourceID]; ok {
 		// 相同内容与阶段不重复发出；若同条文本增长或由 commentary 升为 final，保持原 seq 原地渐进更新
 		if prev.Hash == hash && prev.Phase == phase {
 			return protocol.Event{}, false
@@ -545,10 +750,10 @@ func (w *liveMessageWatcher) prepareEventLocked(f *liveFile, key, tool, sid, ins
 		}
 		seq = prev.Seq
 	} else {
-		f.state.Seq++
-		seq = f.state.Seq
+		st.Seq++
+		seq = st.Seq
 	}
-	f.state.Seen[msg.SourceID] = liveSeenRec{
+	st.Seen[msg.SourceID] = liveSeenRec{
 		Phase:   phase,
 		Hash:    hash,
 		TextLen: len(txt),
@@ -556,10 +761,7 @@ func (w *liveMessageWatcher) prepareEventLocked(f *liveFile, key, tool, sid, ins
 	}
 	at := msg.At.UTC()
 	if at.IsZero() {
-		at = w.now().UTC()
-	}
-	if phase == protocol.MsgPhaseFinal {
-		w.noteRecentFinalLocked(key, txt, w.now())
+		at = now.UTC()
 	}
 	return protocol.Event{
 		ID:        eventID(),
@@ -923,57 +1125,59 @@ func ExtractBackfillMessages(tool, expectedSID, path string, from, to time.Time,
 		Seen:       map[string]liveSeenRec{},
 		ClaudeText: map[string]string{},
 	}
-	r := bufio.NewReaderSize(fh, 256<<10)
+	r := bufio.NewReaderSize(fh, 64<<10)
 	var offset int64
 	bySource := map[string]int{}
 	var out []protocol.BackfillMessage
 	seq := 0
 	for {
-		rawLine, readErr := r.ReadBytes('\n')
-		if len(rawLine) > 0 {
-			line := bytes.TrimSpace(rawLine)
-			if len(line) > 0 && line[0] == '{' {
-				if msg, ok := parseVisibleTranscriptLine(tool, line, offset, &state); ok {
-					txt := summary.Truncate(strings.TrimSpace(msg.Text), protocol.ReplyMax)
-					if txt != "" {
-						phase := msg.Phase
-						if phase != protocol.MsgPhaseCommentary {
-							phase = protocol.MsgPhaseFinal
-						}
-						if len(phases) == 0 || phases[phase] {
-							inFrom := from.IsZero() || (!msg.At.IsZero() && !msg.At.Before(from))
-							inTo := to.IsZero() || (!msg.At.IsZero() && !msg.At.After(to))
-							if inFrom && inTo {
-								hash := liveContentHash(phase, txt)
-								if idx, exists := bySource[msg.SourceID]; exists {
-									// 同 source_id（如 item_completed 与紧随其后的 response_item）去重，仅当正文更完整或阶段升级时更新
-									if len(txt) > len(out[idx].Text) || (out[idx].Phase != protocol.MsgPhaseFinal && phase == protocol.MsgPhaseFinal) {
-										out[idx].Text = txt
-										out[idx].Phase = phase
-										out[idx].ContentHash = hash
+		rawLine, nBytes, _, oversized, readErr := readBoundedLine(r, liveMsgChunk)
+		if nBytes > 0 {
+			if !oversized && len(rawLine) > 0 {
+				line := bytes.TrimSpace(rawLine)
+				if len(line) > 0 && line[0] == '{' {
+					if msg, ok := parseVisibleTranscriptLine(tool, line, offset, &state); ok {
+						txt := summary.Truncate(strings.TrimSpace(msg.Text), protocol.ReplyMax)
+						if txt != "" {
+							phase := msg.Phase
+							if phase != protocol.MsgPhaseCommentary {
+								phase = protocol.MsgPhaseFinal
+							}
+							if len(phases) == 0 || phases[phase] {
+								inFrom := from.IsZero() || (!msg.At.IsZero() && !msg.At.Before(from))
+								inTo := to.IsZero() || (!msg.At.IsZero() && !msg.At.After(to))
+								if inFrom && inTo {
+									hash := liveContentHash(phase, txt)
+									if idx, exists := bySource[msg.SourceID]; exists {
+										// 同 source_id（如 item_completed 与紧随其后的 response_item）去重，仅当正文更完整或阶段升级时更新
+										if len(txt) > len(out[idx].Text) || (out[idx].Phase != protocol.MsgPhaseFinal && phase == protocol.MsgPhaseFinal) {
+											out[idx].Text = txt
+											out[idx].Phase = phase
+											out[idx].ContentHash = hash
+										}
+										if out[idx].TurnID == "" && msg.TurnID != "" {
+											out[idx].TurnID = msg.TurnID
+										}
+									} else {
+										seq++
+										bySource[msg.SourceID] = len(out)
+										out = append(out, protocol.BackfillMessage{
+											SourceID:    msg.SourceID,
+											TurnID:      msg.TurnID,
+											Phase:       phase,
+											Seq:         seq,
+											At:          msg.At.UTC(),
+											Text:        txt,
+											ContentHash: hash,
+										})
 									}
-									if out[idx].TurnID == "" && msg.TurnID != "" {
-										out[idx].TurnID = msg.TurnID
-									}
-								} else {
-									seq++
-									bySource[msg.SourceID] = len(out)
-									out = append(out, protocol.BackfillMessage{
-										SourceID:    msg.SourceID,
-										TurnID:      msg.TurnID,
-										Phase:       phase,
-										Seq:         seq,
-										At:          msg.At.UTC(),
-										Text:        txt,
-										ContentHash: hash,
-									})
 								}
 							}
 						}
 					}
 				}
 			}
-			offset += int64(len(rawLine))
+			offset += nBytes
 		}
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
