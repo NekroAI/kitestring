@@ -337,7 +337,7 @@ func (s *Store) SetDeviceToolsInfo(ctx context.Context, id string, tools []proto
 	clean := make([]protocol.DeviceToolInfo, 0, len(tools))
 	for _, t := range tools {
 		tool := strings.ToLower(strings.TrimSpace(t.Tool))
-		if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude {
+		if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude && tool != protocol.ToolDSH {
 			continue
 		}
 		t.Tool = tool
