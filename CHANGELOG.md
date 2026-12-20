@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.10.3] — 2026-12-21
+
+0.10.2 之后的版本，打通 DeepSeek Harness（DSH）在 Windows / macOS / Linux 上的跨平台一键接入与网页端新用户配置指引。
+
+### DeepSeek Harness（DSH）跨平台与 Windows 支持
+- `ks daemon` 在 Windows 下自动启动仅限本机 `127.0.0.1` 的私有令牌 HTTP 通道（`$KS_HOME/daemon.http.json`，仅当前用户 ACL 可读），解决 Node.js 在 Windows 上无法连接 `AF_UNIX` `daemon.sock` 的限制；全平台新增 `GET /instance?pid=` 接口供宿主插件获取同格式进程存活标识。
+- `dsh-plugin` 适配 Windows 回环通道（daemon 重启换端口与令牌时自动重读恢复）、`ks.exe` 查找与 `windowsHide: true`（桌面版不闪黑窗），并直接内嵌进 `ks` 二进制（`dsh-plugin/embed.go`），新设备无需再 `git clone` 源码。
+- 新增 `ks install dsh` / `ks uninstall dsh` / `--dsh-profile` 与 `ks install --status` DSH 区块：跨平台自动定位 `dsh`（含 DeepSeek Harness 桌面版内置 CLI）及已初始化的 `desktop` / `web` 配置，自动释放内嵌插件并备份幂等更新 `cordis.patch.yml`；升级 `ks` 后 `ks daemon` 启动自动刷新托管插件副本，并只读探测上报本机 DSH 状态（`dsh_bridge`）。
+
+### 网页端 DSH 新用户接入指引
+- 接入设备指引弹窗支持 Windows / macOS / Linux 三端勾选 DSH，命令精简为单行 `ks install dsh`；已连接设备的配置面板同样保留「接入指引」重开入口。
+- 「设置 → 设备」新增 DSH 插件状态与一键展开配置步骤，「设置 → Harness → DSH」新增各设备接入状态总览与 3 步快速配置指引，打开纸鸢即可直接看懂怎么配。
+
 ## [0.10.2] — 2026-12-20
 
 0.10.1 之后的版本，新增 Codex Rex 会话默认完整访问开关与自动压缩上下文阈值配置，并修复 v0.10.1 复评发现的 5 项会话工作区可靠性问题。
