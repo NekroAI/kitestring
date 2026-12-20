@@ -124,6 +124,7 @@ function mkDevice(patch: Partial<Device> = {}): Device {
     supports_rex_install: true,
     supports_rex_launch: true,
     supports_codex_rex_opts: true,
+    supports_dsh_bridge: true,
     harness: [mkHarness('agy'), mkHarness('codex'), mkHarness('claude')],
     rex: { state: 'ready', version: '1.2.0', checked_at: '2026-12-06T00:00:00Z', in_path: true, installable: true },
     ...patch,

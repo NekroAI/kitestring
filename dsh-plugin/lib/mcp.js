@@ -36,7 +36,7 @@ export class McpClient {
 
   async start() {
     if (this.child) throw new Error('MCP 客户端已经启动')
-    const child = this.spawnFn(this.command, this.args, { cwd: this.cwd, env: this.env, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = this.spawnFn(this.command, this.args, { cwd: this.cwd, env: this.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.child = child
 
     const exited = new Promise((resolve) => {

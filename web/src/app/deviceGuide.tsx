@@ -1,4 +1,4 @@
-// 接入设备的指引弹窗（R-268）：新建设备后弹出，未连上过的设备也能从设备列表再打开。
+// 接入设备的指引弹窗（R-268）：新建设备后弹出，未连上过或已连上的设备都能从设备页再打开。
 // 只靠这一页就能把一台新设备从零接上：安装、登录、接入工具并起后台服务、核对。
 import { useState, type ReactNode } from 'react'
 import { CheckCircle2, Copy, ExternalLink, Loader2, TriangleAlert } from 'lucide-react'
@@ -6,7 +6,24 @@ import { toast } from 'sonner'
 import { t } from '../i18n'
 import { useDevices } from '../api/queries'
 import { copyText, cx } from '../lib/util'
-import { DEFAULT_TOOLS, DOCS_URL, DSH_VERSION, LINGER_CMD, NOHUP_CMD, STATUS_CMD, defaultPlatform, dshCmd, dshSupported, installCmd, isLoopback, logHint, loginCmd, toolsCmd, type Platform, type Tool } from '../lib/deviceGuide'
+import {
+  DEFAULT_TOOLS,
+  DOCS_URL,
+  LINGER_CMD,
+  NOHUP_CMD,
+  STATUS_CMD,
+  defaultPlatform,
+  devicePlatformOf,
+  dshCmd,
+  dshSupported,
+  installCmd,
+  isLoopback,
+  logHint,
+  loginCmd,
+  toolsCmd,
+  type Platform,
+  type Tool,
+} from '../lib/deviceGuide'
 import { Button, Segmented, Tip } from '../ui/base'
 import { Modal } from '../ui/overlay'
 
@@ -54,11 +71,25 @@ function Step({ n, title, children }: { n: number; title: ReactNode; children: R
 
 const toolLabel: Record<Tool, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', dsh: 'DSH' }
 
-export function DeviceGuide({ open, deviceId, name, token, onClose }: { open: boolean; deviceId: string; name: string; token: string | null; onClose: () => void }) {
+export function DeviceGuide({
+  open,
+  deviceId,
+  name,
+  token,
+  initialPlatform,
+  onClose,
+}: {
+  open: boolean
+  deviceId: string
+  name: string
+  token: string | null
+  initialPlatform?: Platform | null
+  onClose: () => void
+}) {
   const G = t.settings.devices.g
-  const [platform, setPlatform] = useState<Platform>(() => defaultPlatform(navigator.userAgent))
-  const [tools, setTools] = useState<Tool[]>(() => [...DEFAULT_TOOLS])
   const dev = useDevices().data?.find((d) => d.id === deviceId)
+  const [platform, setPlatform] = useState<Platform>(() => initialPlatform ?? devicePlatformOf(dev?.platform) ?? defaultPlatform(navigator.userAgent))
+  const [tools, setTools] = useState<Tool[]>(() => [...DEFAULT_TOOLS])
   const hub = window.location.origin
   const loop = isLoopback(window.location.hostname) ? window.location.hostname : ''
   const toggle = (x: Tool) => setTools((cur) => (cur.includes(x) ? cur.filter((y) => y !== x) : [...cur, x]))
@@ -156,7 +187,7 @@ export function DeviceGuide({ open, deviceId, name, token, onClose }: { open: bo
 
         {dsh && (
           <Step n={++n} title={G.dsh}>
-            <Note>{G.dshNeed(DSH_VERSION)}</Note>
+            <Note>{G.dshNeed}</Note>
             <CommandBlock cmd={dshCmd()} />
             <Note>{G.dshAfter}</Note>
           </Step>

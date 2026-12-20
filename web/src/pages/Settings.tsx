@@ -20,6 +20,7 @@ import { Modal, useConfirm } from '../ui/overlay'
 import { SettingsFrame, type SettingsCat } from '../ui/settingsFrame'
 import { useActions, useBusy } from '../app/actions'
 import { DeviceGuide } from '../app/deviceGuide'
+import { DeviceDshRow } from '../app/dshGuide'
 import { PublicGuide, ShareGuide } from '../app/shareGuide'
 import { discussOps, useOwnerName } from '../api/discuss'
 import { DISCUSS_NAME_MAX, nameProblem } from '../lib/discuss'
@@ -351,7 +352,17 @@ function goRex(deviceId: string) {
 }
 
 // 单台设备的 Rex、工具、同时运行上限与线路设置面板（R-627 + R-554）
-function DeviceConfigPanel({ d, globalAccelUrl, globalDeviceOn }: { d: Device; globalAccelUrl: string; globalDeviceOn: boolean }) {
+function DeviceConfigPanel({
+  d,
+  globalAccelUrl,
+  globalDeviceOn,
+  onOpenGuide,
+}: {
+  d: Device
+  globalAccelUrl: string
+  globalDeviceOn: boolean
+  onOpenGuide: () => void
+}) {
   const T = t.settings.devices.tools
   const now = useNow()
   const [busy, patch] = usePatchTool(d)
@@ -387,7 +398,12 @@ function DeviceConfigPanel({ d, globalAccelUrl, globalDeviceOn }: { d: Device; g
                 {checkedAt ? T.checkedAt(relTime(checkedAt, now)) : T.notChecked}
               </span>
             </div>
-            <ProbeButton d={d} />
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="ghost" className="text-fg-2" data-device-open-guide={d.id} onClick={onOpenGuide}>
+                {t.settings.devices.guide}
+              </Button>
+              <ProbeButton d={d} />
+            </div>
           </div>
           {oldAuto && (
             <div className="rounded-lg border border-line bg-surface px-3 py-2 text-xs text-fg-2" data-device-tools-old="">
@@ -404,6 +420,7 @@ function DeviceConfigPanel({ d, globalAccelUrl, globalDeviceOn }: { d: Device; g
             {HARNESS_TOOL_ORDER.map((tool) => (
               <DeviceToolRow key={tool} d={d} tool={tool} onGoRex={() => goRex(d.id)} />
             ))}
+            <DeviceDshRow d={d} />
           </div>
           <p className="text-xs leading-relaxed text-fg-3">{T.quotaNote}</p>
         </div>
@@ -562,7 +579,14 @@ function Devices() {
                     </Button>
                   )}
                 </Row>
-                {open && <DeviceConfigPanel d={d} globalAccelUrl={globalAccelUrl} globalDeviceOn={accelDeviceOn} />}
+                {open && (
+                  <DeviceConfigPanel
+                    d={d}
+                    globalAccelUrl={globalAccelUrl}
+                    globalDeviceOn={accelDeviceOn}
+                    onOpenGuide={() => setGuide({ id: d.id, name: d.name, token: null })}
+                  />
+                )}
               </div>
             )
           })

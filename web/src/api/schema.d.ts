@@ -7619,6 +7619,8 @@ export interface components {
             supports_auto_session: boolean;
             /** @description 设备版本是否支持 Codex Rex 默认完整访问与自动压缩阈值配置 */
             supports_codex_rex_opts: boolean;
+            /** @description 设备版本是否支持 ks install dsh、DSH 状态检测与 Windows 本机回环通道 */
+            supports_dsh_bridge: boolean;
             /** @description 设备版本是否支持从网页一键安装 Rex */
             supports_rex_install: boolean;
             /** @description 设备版本是否支持在 Rex 终端里开启 Claude Code / Codex */
@@ -7683,10 +7685,14 @@ export interface components {
             codex_no_daemon?: boolean;
             /** @description Codex CLI 支持 queue --thread --message 原生队列唤醒 */
             codex_queue?: boolean;
+            /** @description 已接入纸鸢插件的 DSH 配置 */
+            dsh_connected_profiles?: string[] | null;
+            /** @description 本机已初始化的 DSH 配置（如 desktop、web） */
+            dsh_profiles?: string[] | null;
             installed: boolean;
             min_version_ok: boolean;
             /** @enum {string} */
-            tool: "agy" | "codex" | "claude";
+            tool: "agy" | "codex" | "claude" | "dsh";
             version?: string;
             wrapper_only?: boolean;
         };

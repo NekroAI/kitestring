@@ -163,9 +163,7 @@ ks install --autostart=false    # register only; start it with schtasks /run /tn
 
 Logs are in `~\.kitestring\logs\daemon.log` (`hub.log` for the Hub). `ks uninstall` removes the tasks and the config it wrote.
 
-**4. Claude Code and Codex**: Claude Code on Windows runs hooks with Git Bash or PowerShell; `ks install` writes them so `ks.exe` is started directly, which works with either. For Codex, trust the `ks hook codex` entries in `/hooks` as on other systems.
-
-The DSH plugin does not support Windows yet.
+**4. Claude Code, Codex, Antigravity, and DSH**: Claude Code on Windows runs hooks with Git Bash or PowerShell; `ks install` writes them so `ks.exe` is started directly, which works with either. For Codex, trust the `ks hook codex` entries in `/hooks` as on other systems. DeepSeek Harness (DSH) desktop and web profiles are supported on Windows too: launch DeepSeek Harness once to initialize its profile, run `ks install dsh`, and restart the desktop app (`ks daemon` serves a loopback-only HTTP bridge with a per-user bearer token file `$KS_HOME/daemon.http.json` for Node.js plugins on Windows).
 
 ## Multiple Claude configs
 
@@ -189,36 +187,27 @@ What is shared and what is separate: the Hub, the session list, requirement and 
 
 ## DeepSeek Harness (DSH)
 
-DSH sessions can join the board through the Host plugin in this repository (`dsh-plugin/`). It uses DSH's own session events and `agent.followup()` / `steer()`, so no `ks wait` process is involved: the plugin keeps a `/wait` request open between turns and wakes the same agent when you answer in Kitestring (a running turn receives the message at its next step).
+DSH sessions join the board through the bundled Host plugin (`dsh-plugin/`), supported on macOS, Linux, and Windows (`desktop` and `web` profiles). It uses DSH's own session events and `agent.followup()` / `steer()`, so no `ks wait` process is involved: the plugin keeps a `/wait` request open between turns and wakes the same agent when you answer in Kitestring (a running turn receives the message at its next step).
 
-Requires DSH 0.2.1-rc.4, a running `ks daemon` on the same machine, `pnpm` (used by `dsh plugin add`), and a profile initialized by running `dsh --profile web` once.
+**Quick setup on any machine (macOS / Linux / Windows)**:
 
-On a new machine (with `ks` from the install script) the plugin isn't in the release archive. Fetch the source at the same version as your `ks`, copy the plugin to `~/.kitestring/dsh-plugin` and enable it:
-
-```sh
-v=$(ks version | awk '{print $2}')
-git clone --depth 1 --branch "v$v" https://github.com/NekroAI/kitestring.git ~/.kitestring/src
-mkdir -p ~/.kitestring/dsh-plugin && cp -R ~/.kitestring/src/dsh-plugin/. ~/.kitestring/dsh-plugin/
-sed -i.bak '/^\[\]$/d' ~/.dsh/profiles/web/cordis.patch.yml
-bash ~/.kitestring/src/scripts/install-dsh-plugin.sh --profile web
-```
-
-The `sed` line removes the empty `[]` a new profile starts with: the 0.2.0 script appends after it and DSH then fails to parse the file. Later versions handle it themselves, so the line is redundant but harmless.
-
-After upgrading `ks`, delete `~/.kitestring/src` and repeat with the new version.
-
-On the Hub machine, from a source checkout:
+1. Ensure `ks` is installed and `ks status` reports `"connected": true`, and open DeepSeek Harness Desktop once (or run `dsh --profile web` once) so its profile directory is initialized.
+2. Run a single command (the plugin is embedded inside the `ks` binary — no source checkout needed):
 
 ```sh
-scripts/deploy.sh                           # also places a stable plugin copy in $KS_HOME/dsh-plugin
-scripts/install-dsh-plugin.sh --profile web # links that copy and enables it in the profile
+ks install dsh                         # extracts the bundled plugin to $KS_HOME/dsh-plugin and links all initialized desktop / web profiles
+ks install dsh --dsh-profile desktop   # target a specific profile only
+ks install --status                    # check DSH plugin status across profiles
+ks uninstall dsh                       # remove the plugin and patch entries
 ```
 
-The running Host links the copy under `$KS_HOME`, so it only changes when you deploy (and rolls back with a failed deploy); edits in the checkout are not hot-loaded into it. Use `--dev` to link the checkout while developing the plugin itself.
+3. Restart DeepSeek Harness Desktop for changes to take effect (`web` profile reloads automatically within a few seconds). When `ks` is upgraded via `ks update` or `scripts/deploy.sh`, `ks daemon` refreshes the managed `$KS_HOME/dsh-plugin` copy automatically on startup.
 
-The web profile reloads profile patches by itself; otherwise restart `dsh --profile web`. Sessions then appear with the DSH mark. `ks role …` works inside DSH shells (the plugin injects `DSH_KITESTRING_SESSION`, the root session, which also holds inside subagents and when DSH was started from a Claude Code terminal); do not run `ks wait` there — the daemon answers it immediately and explains that the plugin owns standby.
+For plugin development, `scripts/install-dsh-plugin.sh --profile web --dev` still symlinks the repo's `dsh-plugin/` directory directly (symlinks are never overwritten by `ks install dsh` or upgrades).
 
-The plugin reports token usage and context size (the session ring), and ends every session it hosted when the Host process disappears. It has been verified against the `web` profile; the desktop profile and Windows were not tested. Creating or resuming DSH sessions from Kitestring, and two-way native approval, are not implemented yet.
+Sessions then appear with the DSH mark. `ks role …` works inside DSH shells (the plugin injects `DSH_KITESTRING_SESSION`, the root session, which also holds inside subagents and when DSH was started from a Claude Code terminal); do not run `ks wait` there — the daemon answers it immediately and explains that the plugin owns standby. On Windows, `ks daemon` also serves a loopback-only `127.0.0.1` HTTP bridge protected by a per-user bearer token file (`$KS_HOME/daemon.http.json`) because Node.js on Windows cannot connect to Go `AF_UNIX` `daemon.sock` files; the plugin reloads it automatically whenever the daemon restarts.
+
+The plugin reports token usage and context size (the session ring), and ends every session it hosted when the Host process disappears. Creating or resuming DSH sessions from Kitestring, and two-way native approval, are not implemented yet.
 
 ## Handoff
 

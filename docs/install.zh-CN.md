@@ -163,9 +163,7 @@ ks install --autostart=false    # 只注册，不随登录启动；需要时 sch
 
 日志在 `~\.kitestring\logs\daemon.log`（Hub 是 `hub.log`）。`ks uninstall` 删掉任务和写入的配置。
 
-**4. 接入 Claude Code 和 Codex**：Windows 上的 Claude Code 用 Git Bash 或 PowerShell 跑 hook，`ks install` 写成直接启动 `ks.exe` 的形式，两种都能用。Codex 同样要在 `/hooks` 里把 `ks hook codex` 开头的各条设为信任。
-
-DSH 插件暂不支持 Windows。
+**4. 接入 Claude Code、Codex、Antigravity 与 DSH**：Windows 上的 Claude Code 用 Git Bash 或 PowerShell 跑 hook，`ks install` 写成直接启动 `ks.exe` 的形式，两种都能用。Codex 同样要在 `/hooks` 里把 `ks hook codex` 开头的各条设为信任。DeepSeek Harness（DSH）桌面版和网页版同样支持 Windows：打开一次 DSH 完成初始化后运行 `ks install dsh`，重启桌面版即可生效（纸鸢通过仅限本机 `127.0.0.1` 的私有令牌通道与 DSH 插件通信）。
 
 ## 多个 Claude 配置
 
@@ -189,36 +187,27 @@ ks uninstall --claude-dir ~/.claude-x                      # 只移除这一个�
 
 ## DeepSeek Harness（DSH）
 
-DSH 会话也能上墙：用本仓库里的 Host 插件（`dsh-plugin/`）。它走 DSH 自己的会话事件和 `agent.followup()` / `steer()`，不需要 `ks wait` 进程——插件在两轮之间挂着一个 `/wait`，你在纸鸢上答复时唤醒同一个 agent（正在跑的一轮在下一步就收到）。
+DSH 会话也能上墙：通过纸鸢内置的 Host 插件（`dsh-plugin/`）接入，支持 macOS、Linux 与 Windows（桌面版 `desktop` 与网页版 `web` 均适用）。它走 DSH 自己的会话事件和 `agent.followup()` / `steer()`，不需要 `ks wait` 进程——插件在两轮之间挂着一个 `/wait`，你在纸鸢上答复时唤醒同一个 agent（正在跑的一轮在下一步就收到）。
 
-要求 DSH 0.2.1-rc.4、同机运行的 `ks daemon`、`pnpm`（`dsh plugin add` 用它），并且运行过一次 `dsh --profile web`（初始化 profile）。
+**新设备快速接入（macOS / Linux / Windows 通用）**：
 
-新设备（用安装脚本装的 `ks`）：插件不在发布包里。取与本机 `ks` 同版本的源码，放到 `~/.kitestring/dsh-plugin` 再启用：
-
-```sh
-v=$(ks version | awk '{print $2}')
-git clone --depth 1 --branch "v$v" https://github.com/NekroAI/kitestring.git ~/.kitestring/src
-mkdir -p ~/.kitestring/dsh-plugin && cp -R ~/.kitestring/src/dsh-plugin/. ~/.kitestring/dsh-plugin/
-sed -i.bak '/^\[\]$/d' ~/.dsh/profiles/web/cordis.patch.yml
-bash ~/.kitestring/src/scripts/install-dsh-plugin.sh --profile web
-```
-
-`sed` 那行去掉新 profile 里的空数组 `[]`：0.2.0 的启用脚本会把记录接在它后面，DSH 启动时报 YAML 解析错误。之后的版本脚本自己处理，这行多余但无害。
-
-升级 `ks` 后先删掉 `~/.kitestring/src`，再按新版本做一遍。
-
-Hub 所在机器（从源码目录部署）：
+1. 确保本机已装好 `ks` 且 `ks status` 已连接；先打开一次 DeepSeek Harness 桌面版（或运行一次 `dsh --profile web`）完成配置初始化。
+2. 在设备终端运行一条命令（插件已内嵌在 `ks` 二进制中，无需拉取源码）：
 
 ```sh
-scripts/deploy.sh                           # 部署时顺带把插件放到 $KS_HOME/dsh-plugin（稳定副本）
-scripts/install-dsh-plugin.sh --profile web # 链接这份副本，并在 profile 里启用
+ks install dsh                         # 自动释放同版本插件到 $KS_HOME/dsh-plugin，并接入全部已初始化的 desktop / web 配置
+ks install dsh --dsh-profile desktop   # 仅接入指定配置
+ks install --status                    # 检查各配置的接入状态
+ks uninstall dsh                       # 移除本机 DSH 插件与配置项
 ```
 
-在用的 Host 链接的是 `$KS_HOME` 下的副本，只随部署更新、部署失败时一起回滚；仓库里改代码不会被热加载进去。开发插件本身时加 `--dev` 直接链接仓库。
+3. 桌面版重启 DeepSeek Harness 后生效；网页版（`web`）几秒内自动热重载生效。升级 `ks` 后，`ks daemon` 重启会自动刷新托管的 `$KS_HOME/dsh-plugin` 副本，无需重新执行 `git clone`。
 
-web profile 会自己热重载 profile patch；没有热重载时重启 `dsh --profile web`。之后会话会带 DSH 标记出现在工作台上。DSH 的 shell 里能正常使用 `ks role …`（插件注入根会话键 `DSH_KITESTRING_SESSION`，子代理里、从 Claude Code 终端启动的 DSH 里也认对）；不要在那里运行 `ks wait`——daemon 会立即返回并说明待命由插件负责。
+开发调试插件源码时，仍可用 `scripts/install-dsh-plugin.sh --profile web --dev` 直接软链接仓库工作区的 `dsh-plugin/`（软链接不会被 `ks install dsh` 或升级覆盖）。
 
-插件会报 token 用量和上下文大小（会话圆环），Host 进程消失时会结束它承载的所有会话。目前只在 `web` profile 上验证过；桌面版和 Windows 没有验证。从纸鸢创建/恢复 DSH 会话、原生审批双向同步还没有做。
+接入后会话会带 DSH 标记出现在工作台上。DSH 的 shell 里能正常使用 `ks role …`（插件注入根会话键 `DSH_KITESTRING_SESSION`，子代理里、从 Claude Code 终端启动的 DSH 里也认对）；不要在那里运行 `ks wait`——daemon 会立即返回并说明待命由插件负责。Windows 上 `ks daemon` 会额外在 `127.0.0.1` 随机端口起带私有令牌的本机回环通道（`$KS_HOME/daemon.http.json`，仅当前用户可读）供 DSH 插件连接，重启 daemon 后插件自动重读恢复。
+
+插件会报 token 用量和上下文大小（会话圆环），Host 进程消失时会结束它承载的所有会话。从纸鸢创建/恢复 DSH 会话、原生审批双向同步还没有做。
 
 ## 会话交接
 

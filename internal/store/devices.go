@@ -33,7 +33,8 @@ type Device struct {
 	SupportsRexLaunch    bool                        `json:"supports_rex_launch" doc:"设备版本是否支持在 Rex 终端里开启 Claude Code / Codex"`
 	SupportsRexInstall   bool                        `json:"supports_rex_install" doc:"设备版本是否支持从网页一键安装 Rex"`
 	SupportsCodexRexOpts bool                        `json:"supports_codex_rex_opts" doc:"设备版本是否支持 Codex Rex 默认完整访问与自动压缩阈值配置"`
-	Rex                 *protocol.RexInfo           `json:"rex,omitempty" doc:"设备最近一次上报的 Rex 准备情况；旧版设备或尚未上报时省略"`
+	SupportsDSHBridge    bool                        `json:"supports_dsh_bridge" doc:"设备版本是否支持 ks install dsh、DSH 状态检测与 Windows 本机回环通道"`
+	Rex                  *protocol.RexInfo           `json:"rex,omitempty" doc:"设备最近一次上报的 Rex 准备情况；旧版设备或尚未上报时省略"`
 	Harness             []protocol.HarnessStatus    `json:"harness,omitempty" doc:"按工具汇总的安装、登录、授权、启动方式与当前能否开启（Hub 动态计算，两个设置入口共用）"`
 	AgyQuota            *protocol.AgyQuota          `json:"agy_quota,omitempty" doc:"设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略"`
 	CreatedAt           time.Time                   `json:"created_at"`
@@ -78,6 +79,7 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 			d.SupportsRexLaunch = slices.Contains(caps, protocol.CapRexLaunch)
 			d.SupportsRexInstall = slices.Contains(caps, protocol.CapRexInstall)
 			d.SupportsCodexRexOpts = slices.Contains(caps, protocol.CapCodexRexLaunchOpts)
+			d.SupportsDSHBridge = slices.Contains(caps, protocol.CapDSHBridge)
 		}
 	}
 	if toolsInfoRaw != "" {

@@ -21,23 +21,26 @@
 
 ## 安装
 
-前提：本机 `ks daemon` 在运行（`ks status` 返回 connected），`ks` 是包含 DSH 支持的版本（`ks mcp --client dsh` 能启动）。
+前提：本机 `ks daemon` 在运行（`ks status` 返回 connected），且至少打开过一次 DeepSeek Harness 桌面版（或运行过一次 `dsh --profile web`）完成配置初始化。插件已内嵌在 `ks` 二进制中，macOS / Linux / Windows 统一用一条命令接入：
 
 ```bash
-scripts/deploy.sh                          # 部署纸鸢时把插件放到 $KS_HOME/dsh-plugin（稳定副本）
-scripts/install-dsh-plugin.sh --profile web # 链接这份副本，并在 profile 的 cordis.patch.yml 里启用
+ks install dsh                         # 释放同版本插件到 $KS_HOME/dsh-plugin 并接入全部已初始化的 desktop / web 配置
+ks install dsh --dsh-profile desktop   # 仅接入指定配置
+ks install --status                    # 检查各配置接入状态
+ks uninstall dsh                       # 移除本机插件与配置项
 ```
 
-在用的 Host 链接的是 `$KS_HOME/dsh-plugin`（默认 `~/.kitestring/dsh-plugin`），只随 `scripts/deploy.sh` 更新，部署失败时随程序一起回滚；仓库工作区里改代码不会被热加载进去。开发插件本身时用 `--dev` 直接链接仓库的 `dsh-plugin/`。
+升级 `ks`（`ks update` 或 `scripts/deploy.sh`）后，`ks daemon` 启动时会自动刷新托管的 `$KS_HOME/dsh-plugin` 副本。开发插件本身时，仍可用 `scripts/install-dsh-plugin.sh --profile web --dev` 直接软链接仓库的 `dsh-plugin/`（不会被自动覆盖）。
 
-web profile 开着 HMR，保存 patch 后几秒内生效；没有 HMR 时重启 `dsh --profile web`。桌面版是另一份 profile，把 `--profile web` 换成桌面 profile 的名字。`--dry-run` 只打印要做的事，不改任何文件。
+桌面版重启 DeepSeek Harness 后生效；web profile 开着 HMR 时几秒内自动生效（没有 HMR 时重启 `dsh --profile web`）。
 
 ## 配置
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `socketPath` | `$KS_HOME/daemon.sock`，否则 `~/.kitestring/daemon.sock` | 本机 daemon |
-| `ksBin` | `~/.local/bin/ks`，没有就用 `ks` | 启动 `ks mcp` 的可执行文件 |
+| `socketPath` | macOS / Linux：`$KS_HOME/daemon.sock` | Unix socket 路径 |
+| `httpBridgePath` | Windows：`$KS_HOME/daemon.http.json` | Windows 本机回环 HTTP 通道描述文件（带私有 Bearer 令牌，daemon 重启时自动重读恢复） |
+| `ksBin` | `~/.local/bin/ks`（Windows 为 `ks.exe`），没有就用 `ks` / `ks.exe` | 启动 `ks mcp` 的可执行文件 |
 | `standby` | `true` | 空闲时挂 `/wait` 并唤醒；关掉只上报事件和工具，一轮结束显示“等你回复” |
 | `usage` | `true` | 是否上报 token 用量与上下文占用 |
 | `events` | `true` | 是否上报会话事件（关掉后工具仍可用） |

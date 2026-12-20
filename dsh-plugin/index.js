@@ -12,7 +12,7 @@ import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { DaemonClient, defaultSocketPath, ksHome } from './lib/daemon.js'
+import { DaemonClient, defaultHttpBridgePath, defaultSocketPath, ksHome } from './lib/daemon.js'
 import { McpClient } from './lib/mcp.js'
 import { normalizeToolSchema } from './lib/schema.js'
 
@@ -59,17 +59,19 @@ const RETRY_MS = 15_000
 const RECONCILE_MS = 60_000
 
 // 本地 ks 通常装在 ~/.local/bin；Host 从桌面启动时 PATH 里不一定有它。
-function pickKsBin(configured) {
+export function pickKsBin(configured, platform = process.platform, homedir = os.homedir(), exists = existsSync) {
   if (configured) return configured
-  const local = path.join(os.homedir(), '.local', 'bin', 'ks')
-  if (existsSync(local)) return local
-  return 'ks'
+  const binName = platform === 'win32' ? 'ks.exe' : 'ks'
+  const local = path.join(homedir, '.local', 'bin', binName)
+  if (exists(local)) return local
+  return binName
 }
 
 // hostInstance 返回 "<pid>@<启动时间>"，格式和 daemon 的 instanceAlive 一致。
 // 这样 Host 崩掉时 daemon 能在一个心跳周期内补发 SessionEnd，而不是让会话一直挂着“待命”。
-// 取不到启动时间就不报：宁可退化成旧行为，也不要被误判成“进程已消失”。
+// Windows 等缺少 ps 的平台返回空串，后续由 ensureInstance 向本机 daemon 的 /instance 接口获取。
 function hostInstance() {
+  if (process.platform === 'win32') return ''
   try {
     const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim()
     if (out) return `${process.pid}@${out.replace(/\s+/g, ' ')}`
@@ -165,7 +167,8 @@ export function apply(ctx, config = {}) {
 export function createPlugin(ctx, config = {}, deps = {}) {
   const logger = ctx.logger
   const opts = {
-    socketPath: config.socketPath || defaultSocketPath(),
+    socketPath: config.socketPath || '',
+    httpBridgePath: config.httpBridgePath || defaultHttpBridgePath(),
     ksBin: pickKsBin(config.ksBin),
     standby: config.standby !== false,
     events: config.events !== false,
@@ -176,8 +179,16 @@ export function createPlugin(ctx, config = {}, deps = {}) {
   }
   const timing = { retryMs: RETRY_MS, reconcileMs: RECONCILE_MS, waitTimeoutMs: WAIT_TIMEOUT_MS, ...(deps.timing ?? {}) }
   // Host 进程身份：崩溃后 daemon 能据此补发 SessionEnd，两个 Host 开同一会话时也靠它分先后。
-  const instance = deps.instance !== undefined ? deps.instance : hostInstance()
-  const daemon = deps.daemon ?? new DaemonClient({ socketPath: opts.socketPath, logger })
+  let instance = deps.instance !== undefined ? deps.instance : hostInstance()
+  let instancePromise = null
+  const daemon =
+    deps.daemon ??
+    new DaemonClient({
+      ...(opts.socketPath ? { socketPath: opts.socketPath } : {}),
+      httpBridgePath: opts.httpBridgePath,
+      logger,
+    })
+  const endpointDesc = daemon.useHttpBridge?.() ? opts.httpBridgePath : opts.socketPath || defaultSocketPath()
   const makeMcp = deps.makeMcp ?? ((options) => new McpClient(options))
   const sessions = new Map()
   let mcp = null
@@ -208,9 +219,27 @@ export function createPlugin(ctx, config = {}, deps = {}) {
     else if (level !== 'debug' && !deps.quiet) console.log(`[kitestring] ${message}`)
   }
 
-  log('info', `apply socket=${opts.socketPath} ks=${opts.ksBin} standby=${opts.standby} events=${opts.events}`)
+  log('info', `apply endpoint=${endpointDesc} ks=${opts.ksBin} standby=${opts.standby} events=${opts.events}`)
 
   const clientKind = clientKindOf(ctx)
+
+  // 无 ps 平台（如 Windows）通过本机 daemon 的 /instance 查询同格式实例标识；失败时保持空串，下次再试。
+  async function ensureInstance() {
+    if (instance || deps.instance !== undefined || typeof daemon.instance !== 'function') return instance
+    if (!instancePromise) {
+      instancePromise = daemon
+        .instance(process.pid)
+        .then((val) => {
+          if (val) instance = val
+          return instance
+        })
+        .catch(() => '')
+        .finally(() => {
+          instancePromise = null
+        })
+    }
+    return instancePromise
+  }
 
   function sessionInfo(agent) {
     const header = agent.session?.header ?? {}
@@ -361,9 +390,9 @@ export function createPlugin(ctx, config = {}, deps = {}) {
     attach(agent, source)
   })
 
-  ctx.on('agent/status', ({ agent, status }) => {
-    if (!opts.standby) return
-    const st = sessions.get(String(agent.session?.id))
+  ctx.on('agent/status', ({ agent, status } = {}) => {
+    if (!opts.standby || !agent?.session) return
+    const st = sessions.get(String(agent.session.id))
     if (!st || st.disposed) return
     // 只在还没有等待、也没被别的 Host 接走时补挂；一轮结束时 onTurnEnd 会主动挂。
     if (status === 'idle' && !st.waitAbort && !st.yielded) void startWait(st)
@@ -602,6 +631,7 @@ export function createPlugin(ctx, config = {}, deps = {}) {
       // 否则刚接入的空闲会话会被稍后到的 SessionStart 盖回“空闲”。
       await st.ready
       await st.stopPromise
+      await ensureInstance()
       if (stopped || st.disposed) return
       gen = ++st.waitGen
       ac = new AbortController()
@@ -812,7 +842,8 @@ export function createPlugin(ctx, config = {}, deps = {}) {
       connectAttempts = 0
       await syncTools(client)
       const st = await daemon.status().catch(() => null)
-      if (!st) log('warn', `daemon 未响应（${opts.socketPath}），事件和待命会在它启动后自动恢复`)
+      if (!st) log('warn', `daemon 未响应（${endpointDesc}），事件和待命会在它启动后自动恢复`)
+      else void ensureInstance()
     } catch (error) {
       log('warn', `连接 ks mcp 失败：${error.message}`)
       if (mcp === client) {

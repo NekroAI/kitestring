@@ -104,6 +104,41 @@ func status(o Options, home string) error {
 		}
 		fmt.Fprintln(o.Out)
 	}
+	if dshDetected(home) {
+		dst := inspectDSH(home, dshGOOS)
+		mark := func(ok bool) string {
+			if ok {
+				return "✓"
+			}
+			return "✗"
+		}
+		title := dst.PluginDir
+		if dst.Version != "" {
+			title = dst.Version + " · " + dst.PluginDir
+		}
+		fmt.Fprintf(o.Out, "\n[DeepSeek Harness（%s）]\n", title)
+		if dst.CLIBin != "" {
+			fmt.Fprintf(o.Out, "  ✓ dsh 程序：%s\n", dst.CLIBin)
+		} else {
+			fmt.Fprintln(o.Out, "  ✗ dsh 程序：未找到")
+		}
+		if dst.PluginReady {
+			if dst.PluginLink {
+				fmt.Fprintf(o.Out, "  ✓ 插件副本：%s（开发软链接）\n", dst.PluginDir)
+			} else {
+				fmt.Fprintf(o.Out, "  ✓ 插件副本：%s\n", dst.PluginDir)
+			}
+		} else {
+			fmt.Fprintf(o.Out, "  ✗ 插件副本：未释放（运行 ks install dsh）\n")
+		}
+		if len(dst.Profiles) == 0 {
+			fmt.Fprintln(o.Out, "  ✗ 配置目录：未找到已初始化的配置（先打开一次 DeepSeek Harness 或运行 dsh --profile web）")
+		}
+		for _, p := range dst.Profiles {
+			ok := dst.PluginReady && p.DepLinked && p.PatchOn
+			fmt.Fprintf(o.Out, "  %s 配置 %s：插件包 %s，cordis.patch.yml %s\n", mark(ok), p.Name, mark(p.DepLinked), mark(p.PatchOn))
+		}
+	}
 	return nil
 }
 

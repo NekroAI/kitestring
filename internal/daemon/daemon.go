@@ -20,11 +20,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/NekroAI/kitestring/internal/install"
 	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/relay"
 	"github.com/NekroAI/kitestring/internal/roles"
@@ -300,6 +302,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hook", d.handleHook)
 	mux.HandleFunc("GET /status", d.handleStatus)
+	mux.HandleFunc("GET /instance", d.handleInstance)
 	mux.HandleFunc("GET /session", d.handleSessionLookup)
 	mux.HandleFunc("GET /wait", d.handleWait)
 	mux.HandleFunc("GET /wait/check", d.handleWaitCheck)
@@ -319,6 +322,22 @@ func (d *Daemon) Run(ctx context.Context) error {
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
+	if !testing.Testing() {
+		if updated, rerr := install.RefreshDSHPluginIfInstalled(); rerr != nil {
+			d.log.Warn("刷新本机 DSH 插件副本失败", "err", rerr)
+		} else if updated {
+			d.log.Info("已同步更新本机 DSH 插件副本")
+		}
+	}
+	if shouldStartHTTPBridge() {
+		bridgePath := HTTPBridgePath()
+		if _, info, cleanup, berr := startHTTPBridge(mux, bridgePath); berr != nil {
+			d.log.Warn("启动本机回环 HTTP 通道失败（不影响 daemon.sock）", "err", berr)
+		} else {
+			defer cleanup()
+			d.log.Info("本机回环 HTTP 通道已启动", "url", info.URL, "file", bridgePath)
+		}
+	}
 	d.log.Info("daemon 已启动", "socket", sock, "hub", d.currentHubURL())
 	go d.watchInstances(ctx)
 	go d.watchTasks(ctx)
@@ -411,7 +430,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue, protocol.CapAgyCompact, protocol.CapMessageClaim, protocol.CapCodexQueueStatusAck, protocol.CapCodexRexLaunchOpts}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue, protocol.CapAgyCompact, protocol.CapMessageClaim, protocol.CapCodexQueueStatusAck, protocol.CapCodexRexLaunchOpts, protocol.CapDSHBridge}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}

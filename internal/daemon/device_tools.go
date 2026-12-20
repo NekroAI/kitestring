@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NekroAI/kitestring/internal/install"
 	"github.com/NekroAI/kitestring/internal/protocol"
 	"github.com/NekroAI/kitestring/internal/relay"
 )
@@ -61,6 +62,7 @@ func (d *Daemon) probeAndReportTools(ctx context.Context, bypassThrottle bool) {
 		tools, quota = relay.ProbeAllTools(ctx, &relay.ToolProbeRunner{
 			Logf: func(format string, args ...any) { d.log.Warn(fmt.Sprintf(format, args...)) },
 		})
+		tools = append(tools, install.ProbeDSH(time.Now().UTC()))
 	}
 
 	d.mu.Lock()

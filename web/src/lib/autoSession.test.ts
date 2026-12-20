@@ -62,6 +62,7 @@ function mkDevice(patch: Partial<Device> = {}): Device {
     supports_rex_install: true,
     supports_rex_launch: true,
     supports_codex_rex_opts: true,
+    supports_dsh_bridge: true,
     harness: [mkH('agy'), mkH('codex'), mkH('claude')],
     tools: [
       {

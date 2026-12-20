@@ -1,9 +1,9 @@
 // 「接入设备」指引里的命令（R-268）：按平台和勾选的工具拼出能直接复制的完整命令。
-// 以 scripts/install.sh 与 internal/install 的实际行为为准，改那边时同步这里。
+// 以 scripts/install.sh、scripts/install.ps1 与 internal/install 的实际行为为准，改那边时同步这里。
 
 export type Platform = 'mac' | 'linux' | 'windows'
 export type Tool = 'claude' | 'codex' | 'agy' | 'dsh'
-// 打开接入指引默认全选所有 Harness，用户手动取消才不装（R-552）；当前平台不支持的（如 Windows 上的 DSH）由 dshSupported 过滤。
+// 打开接入指引默认全选所有 Harness，用户手动取消才不装（R-552）；macOS / Linux / Windows 全部支持 DSH。
 export const DEFAULT_TOOLS: readonly Tool[] = ['claude', 'codex', 'agy', 'dsh']
 
 export const INSTALL_URL = 'https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh'
@@ -26,8 +26,8 @@ export function loginCmd(hub: string, token: string | null): string {
   return `ks login --hub ${hub} --token ${token || TOKEN_PLACEHOLDER}`
 }
 
-// ks install 不带目标时接入全部设备端工具（Claude Code / Codex / Antigravity）并注册 daemon 服务；
-// 指定工具名或开关时只处理所选目标，免得没装 claude 时 MCP 注册报错。DSH 不走 ks install。
+// ks install 不带目标时接入全部设备端工具（Claude Code / Codex / Antigravity，以及已安装的 DSH）并注册 daemon 服务；
+// 指定工具名或开关时只处理所选目标，免得没装 claude 时 MCP 注册报错。
 export function toolsCmd(tools: readonly Tool[]): string {
   const wanted = (['claude', 'codex', 'agy'] as const).filter((t) => tools.includes(t))
   if (wanted.length === 3) return 'ks install'
@@ -40,19 +40,15 @@ export const LINGER_CMD = 'sudo loginctl enable-linger "$USER"'
 // 没有 systemd（Docker 容器等）时手动起 daemon。
 export const NOHUP_CMD = 'nohup ks daemon >> ~/.kitestring/daemon.log 2>&1 &'
 
-// DSH 插件不在发布包里：按本机 ks 的版本取同一标签的源码，放到 ~/.kitestring/dsh-plugin 再启用。
-// 新建的 DSH profile 里 cordis.patch.yml 是一行 []，0.2.0 的启用脚本会把记录接在它后面写坏文件，
-// 所以先删掉这一行（修好的脚本已自己处理，这行之后多余但无害；sed -i.bak 在 macOS 和 Linux 上写法一致）。
-export function dshCmd(): string {
-  return [
-    `v=$(ks version | awk '{print $2}')`,
-    'git clone --depth 1 --branch "v$v" https://github.com/NekroAI/kitestring.git ~/.kitestring/src',
-    'mkdir -p ~/.kitestring/dsh-plugin && cp -R ~/.kitestring/src/dsh-plugin/. ~/.kitestring/dsh-plugin/',
-    "sed -i.bak '/^\\[\\]$/d' ~/.dsh/profiles/web/cordis.patch.yml",
-    'bash ~/.kitestring/src/scripts/install-dsh-plugin.sh --profile web',
-  ].join('\n')
+// DSH 插件已内嵌在 ks 二进制中：macOS / Linux / Windows 统一执行一条命令即可释放插件并写入已初始化的 profile。
+export function dshCmd(profile?: string): string {
+  const p = profile?.trim()
+  return p ? `ks install dsh --dsh-profile ${p}` : 'ks install dsh'
 }
 
+export const DSH_UPDATE_CMD = 'ks update'
+export const DSH_STATUS_CMD = 'ks install --status'
+export const DSH_UNINSTALL_CMD = 'ks uninstall dsh'
 export const STATUS_CMD = 'ks status'
 
 export function logHint(p: Platform): string {
@@ -71,5 +67,13 @@ export function defaultPlatform(ua: string): Platform {
   return /Mac|iPhone|iPad/i.test(ua) ? 'mac' : 'linux'
 }
 
-// DSH 插件的接入命令依赖 bash 和 git 源码目录，目前只给 macOS / Linux。
-export const dshSupported = (p: Platform): boolean => p !== 'windows'
+export function devicePlatformOf(raw?: string | null): Platform | null {
+  const s = (raw ?? '').toLowerCase()
+  if (s.startsWith('windows')) return 'windows'
+  if (s.startsWith('darwin') || s.startsWith('mac')) return 'mac'
+  if (s.startsWith('linux')) return 'linux'
+  return null
+}
+
+// macOS、Linux、Windows 均已支持通过 ks install dsh 接入 DSH 插件。
+export const dshSupported = (_p: Platform): boolean => true

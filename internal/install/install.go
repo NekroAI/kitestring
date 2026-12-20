@@ -41,12 +41,15 @@ const (
 
 // Options 控制安装范围。
 type Options struct {
-	KS     string // ks 可执行文件绝对路径
-	Claude bool
-	Codex  bool
-	Agy    bool // 接入 Google Antigravity（agy）
-	Daemon bool // 注册 daemon 常驻服务
-	Hub    bool // 注册 hub 常驻服务
+	KS          string // ks 可执行文件绝对路径
+	Claude      bool
+	Codex       bool
+	Agy         bool // 接入 Google Antigravity（agy）
+	DSH         bool // 接入 DeepSeek Harness（DSH）Host 插件
+	DSHExplicit bool // 是否显式要求接入/移除 DSH（显式时缺少 DSH 会报错；隐式仅在检测到 DSH 时执行）
+	DSHProfiles []string
+	Daemon      bool // 注册 daemon 常驻服务
+	Hub         bool // 注册 hub 常驻服务
 	// NoAutostart：Windows 上注册服务但不随登录启动（任务计划程序不加登录触发器）
 	NoAutostart bool
 	// ClaudeDirs 是命令行指定的 Claude 配置目录（R-240）；安装时并入本机记录，卸载时只处理这些（为空则处理全部）
@@ -101,6 +104,9 @@ func Run(o Options, uninstall bool) error {
 	}
 	if o.Agy {
 		step("Antigravity（agy）", func() error { return agyInstall(o, home, uninstall) })
+	}
+	if o.DSH {
+		step("DeepSeek Harness（DSH）", func() error { return dshInstall(o, home, uninstall) })
 	}
 	if o.Daemon {
 		step("daemon 服务", func() error { return service(o, home, "daemon", []string{o.KS, "daemon"}, uninstall) })

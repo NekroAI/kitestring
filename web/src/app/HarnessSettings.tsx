@@ -34,6 +34,7 @@ import { Badge, Button, Card, ErrorState, Field, Input, Skeleton, Switch, Tip } 
 import { ToolMark } from '../ui/marks'
 import { useBusy } from './actions'
 import { HarnessDeviceList } from './deviceHarness'
+import { DshHarnessSection } from './dshGuide'
 import { isAutoTool } from '../lib/autoSession'
 
 export type SaveSettingsFn = (patch: Partial<SettingsView> & { summary_api_key?: string }, okMsg?: string | false) => Promise<boolean>
@@ -279,8 +280,8 @@ function HarnessCard({
         </div>
       )}
 
-      {/* 关联设备：与「设置 → 设备」读同一份 harness、用同一个开关；DSH 是插件，不列 */}
-      {isAutoTool(spec.id) && <HarnessDeviceList tool={spec.id} />}
+      {/* 关联设备：自动开启类工具列设备开关；DSH 为插件接入，展示各设备状态与 3 步快速指引 */}
+      {isAutoTool(spec.id) ? <HarnessDeviceList tool={spec.id} /> : spec.id === 'dsh' && <DshHarnessSection />}
     </Card>
   )
 }

@@ -38,6 +38,8 @@ func runInstall(args []string, uninstall bool) error {
 	claude := fs.Bool("claude", true, "接入 Claude Code（指定目标时仅处理所选目标）")
 	codex := fs.Bool("codex", true, "接入 Codex（指定目标时仅处理所选目标）")
 	agy := fs.Bool("agy", true, "接入 Google Antigravity / agy（指定目标时仅处理所选目标）")
+	dsh := fs.Bool("dsh", true, "接入 DeepSeek Harness / DSH 插件（未显式指定时仅在检测到 DSH 后自动处理）")
+	dshProfile := fs.String("dsh-profile", "", "指定要接入或移除的 DSH 配置名（如 desktop、web；多个用逗号分隔；留空处理全部已初始化配置）")
 	daemonSvc := fs.Bool("daemon", true, "注册 daemon 常驻服务（指定目标时仅处理所选目标）")
 	hubSvc := fs.Bool("hub", false, "注册 hub 常驻服务（Hub 所在设备使用）")
 	hubAddr := fs.String("hub-addr", "0.0.0.0:7310", "hub 服务监听地址")
@@ -59,33 +61,45 @@ func runInstall(args []string, uninstall bool) error {
 			posTargets["codex"] = true
 		case "agy", "antigravity":
 			posTargets["agy"] = true
+		case "dsh":
+			posTargets["dsh"] = true
 		case "daemon":
 			posTargets["daemon"] = true
 		case "hub":
 			posTargets["hub"] = true
 		case "status":
 			if uninstall {
-				return fmt.Errorf("不支持的接入目标：%s（可选：claude、codex、agy、daemon、hub）", arg)
+				return fmt.Errorf("不支持的接入目标：%s（可选：claude、codex、agy、dsh、daemon、hub）", arg)
 			}
 			*status = true
 		default:
-			return fmt.Errorf("不支持的接入目标：%s（可选：claude、codex、agy、daemon、hub、status）", arg)
+			return fmt.Errorf("不支持的接入目标：%s（可选：claude、codex、agy、dsh、daemon、hub、status）", arg)
 		}
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
-	// 约定：直接 ks install / uninstall 处理全部设备端目标（Claude / Codex / Antigravity / daemon）；
-	// 只要显式指定了目标名（如 ks install agy）或显式开启了某个目标开关（如 ks install --agy / --hub），
+	// 约定：直接 ks install / uninstall 处理全部设备端目标（Claude / Codex / Antigravity / DSH / daemon）；
+	// 只要显式指定了目标名（如 ks install dsh）或显式开启了某个目标开关（如 ks install --dsh / --hub），
 	// 就只处理被选中的目标，不动其他组件。
+	var dshProfiles []string
+	if strings.TrimSpace(*dshProfile) != "" {
+		for _, part := range strings.Split(*dshProfile, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				dshProfiles = append(dshProfiles, p)
+			}
+		}
+	}
+	dshExplicit := posTargets["dsh"] || (set["dsh"] && *dsh) || len(dshProfiles) > 0
 	explicitSelect := len(posTargets) > 0 ||
 		(set["claude"] && *claude) ||
 		(set["codex"] && *codex) ||
 		(set["agy"] && *agy) ||
+		dshExplicit ||
 		(set["daemon"] && *daemonSvc) ||
 		(set["hub"] && *hubSvc)
 
-	var runClaude, runCodex, runAgy, runDaemon, runHub bool
+	var runClaude, runCodex, runAgy, runDSH, runDaemon, runHub bool
 	if explicitSelect {
 		pick := func(name string, flagVal bool) bool {
 			if set[name] {
@@ -96,12 +110,14 @@ func runInstall(args []string, uninstall bool) error {
 		runClaude = pick("claude", *claude)
 		runCodex = pick("codex", *codex)
 		runAgy = pick("agy", *agy)
+		runDSH = dshExplicit && (!set["dsh"] || *dsh)
 		runDaemon = pick("daemon", *daemonSvc)
 		runHub = pick("hub", *hubSvc)
 	} else {
 		runClaude = *claude
 		runCodex = *codex
 		runAgy = *agy
+		runDSH = *dsh
 		runDaemon = *daemonSvc
 		runHub = *hubSvc
 		// 卸载时指定了 --claude-dir 就只处理这些 Claude 目录：其他组件除非显式开启，否则不碰
@@ -111,6 +127,9 @@ func runInstall(args []string, uninstall bool) error {
 			}
 			if !set["agy"] {
 				runAgy = false
+			}
+			if !set["dsh"] {
+				runDSH = false
 			}
 			if !set["daemon"] {
 				runDaemon = false
@@ -142,6 +161,9 @@ func runInstall(args []string, uninstall bool) error {
 		Claude:             runClaude,
 		Codex:              runCodex,
 		Agy:                runAgy,
+		DSH:                runDSH,
+		DSHExplicit:        dshExplicit,
+		DSHProfiles:        dshProfiles,
 		Daemon:             runDaemon,
 		Hub:                runHub,
 		HubAddr:            *hubAddr,

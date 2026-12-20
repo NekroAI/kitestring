@@ -24,6 +24,8 @@ const (
 	CapMessageClaim = "message_claim"
 	// CapCodexRexLaunchOpts 表示 daemon 在 Rex 终端开启 Codex 会话时支持默认完整访问与自动压缩阈值启动参数。
 	CapCodexRexLaunchOpts = "codex_rex_launch_opts"
+	// CapDSHBridge 表示 daemon 支持 DSH 状态探测、/instance 查询以及 Windows 本机回环 HTTP 通道。
+	CapDSHBridge = "dsh_bridge"
 
 	// 会话实际运行方式（随会话持久化；设备偏好只影响以后开启的会话）。
 	LaunchTerminal = "terminal" // 用户自己在终端里开的会话（只观察）
@@ -100,9 +102,11 @@ type DeviceToolInfo struct {
 	CodexNoDaemon    bool      `json:"codex_no_daemon,omitempty" doc:"Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动"`
 	CodexQueue       bool      `json:"codex_queue,omitempty" doc:"Codex CLI 支持 queue --thread --message 原生队列唤醒"`
 	CodexFullAccess  bool      `json:"codex_full_access,omitempty" doc:"Codex CLI 支持 -a never 与 -s danger-full-access 完整访问参数"`
-	CodexAutoCompact bool      `json:"codex_auto_compact,omitempty" doc:"Codex CLI 支持通过 -c 传入 model_auto_compact_token_limit"`
-	WrapperOnly      bool      `json:"wrapper_only,omitempty"` // Windows 未找到可直接启动的原生程序
-	Tool          string    `json:"tool" enum:"agy,codex,claude"`
+	CodexAutoCompact     bool      `json:"codex_auto_compact,omitempty" doc:"Codex CLI 支持通过 -c 传入 model_auto_compact_token_limit"`
+	WrapperOnly          bool      `json:"wrapper_only,omitempty"` // Windows 未找到可直接启动的原生程序
+	DSHProfiles          []string  `json:"dsh_profiles,omitempty" doc:"本机已初始化的 DSH 配置（如 desktop、web）"`
+	DSHConnectedProfiles []string  `json:"dsh_connected_profiles,omitempty" doc:"已接入纸鸢插件的 DSH 配置"`
+	Tool                 string    `json:"tool" enum:"agy,codex,claude,dsh"`
 	Installed     bool      `json:"installed"`
 	Version       string    `json:"version,omitempty"`
 	MinVersionOK  bool      `json:"min_version_ok"`

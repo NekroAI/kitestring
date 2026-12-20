@@ -8293,6 +8293,10 @@
             "description": "设备版本是否支持 Codex Rex 默认完整访问与自动压缩阈值配置",
             "type": "boolean"
           },
+          "supports_dsh_bridge": {
+            "description": "设备版本是否支持 ks install dsh、DSH 状态检测与 Windows 本机回环通道",
+            "type": "boolean"
+          },
           "supports_rex_install": {
             "description": "设备版本是否支持从网页一键安装 Rex",
             "type": "boolean"
@@ -8337,6 +8341,7 @@
           "supports_rex_launch",
           "supports_rex_install",
           "supports_codex_rex_opts",
+          "supports_dsh_bridge",
           "created_at"
         ],
         "type": "object"
@@ -8504,6 +8509,26 @@
             "description": "Codex CLI 支持 queue --thread --message 原生队列唤醒",
             "type": "boolean"
           },
+          "dsh_connected_profiles": {
+            "description": "已接入纸鸢插件的 DSH 配置",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "dsh_profiles": {
+            "description": "本机已初始化的 DSH 配置（如 desktop、web）",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "installed": {
             "type": "boolean"
           },
@@ -8514,7 +8539,8 @@
             "enum": [
               "agy",
               "codex",
-              "claude"
+              "claude",
+              "dsh"
             ],
             "type": "string"
           },
