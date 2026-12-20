@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { ArrowUp, ClipboardList, Maximize2, Paperclip, Plus, Quote, Square, WifiOff, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Session } from '../../api/client'
@@ -211,12 +211,16 @@ export function WorkspaceComposer({
     }
   }, [fillTextRef, dr, canSend])
 
-  // 悬浮模式只实测输入舱本体高度（刻意排除上方悬浮的「回到最新」胶囊，避免胶囊显隐 ↔ paddingBottom 形成死循环上下抖动），
+  // 悬浮模式只实测输入舱本体到容器底边的真实占高（含底部安全区/pb-4，刻意排除上方悬浮的「回到最新」胶囊，避免胶囊显隐 ↔ paddingBottom 形成死循环上下抖动），
   // 并设 2px 死区过滤实时耗时数字切换引发的亚像素微颤；手机端流式底栏无需额外底部留白。
   const lastReportedDockHRef = useRef(-1)
-  useEffect(() => {
+  const hasDockAbove = Boolean(dockAbove)
+  const reportDockHeightRef = useRef<() => void>(() => {})
+
+  useLayoutEffect(() => {
     if (!onHeightChange) return
     if (!floating) {
+      reportDockHeightRef.current = () => {}
       lastReportedDockHRef.current = 0
       onHeightChange(0)
       return
@@ -224,14 +228,18 @@ export function WorkspaceComposer({
     const el = dockRef.current
     if (!el) return
     const report = () => {
-      const h = Math.round(el.getBoundingClientRect().height)
+      const dr = el.getBoundingClientRect()
+      const sr = el.parentElement?.getBoundingClientRect()
+      const h = Math.round(sr && sr.bottom > dr.top && dr.height > 0 ? sr.bottom - dr.top : dr.height)
       if (lastReportedDockHRef.current >= 0 && Math.abs(h - lastReportedDockHRef.current) < 2) return
       lastReportedDockHRef.current = h
       onHeightChange(h)
     }
+    reportDockHeightRef.current = report
     report()
     if (typeof ResizeObserver === 'undefined')
       return () => {
+        reportDockHeightRef.current = () => {}
         lastReportedDockHRef.current = -1
         onHeightChange(0)
       }
@@ -239,10 +247,16 @@ export function WorkspaceComposer({
     ro.observe(el)
     return () => {
       ro.disconnect()
+      reportDockHeightRef.current = () => {}
       lastReportedDockHRef.current = -1
       onHeightChange(0)
     }
-  }, [floating, onHeightChange])
+  }, [floating, onHeightChange, canSend])
+
+  // 草稿恢复卡等附着面板显隐变化时立即同步重测一次，无需等待下一帧 ResizeObserver 回调
+  useLayoutEffect(() => {
+    if (floating) reportDockHeightRef.current()
+  }, [floating, hasDockAbove])
 
   const canCancel = cap ? cap.can_cancel_turn : canCancelSessionTurn(s)
   const cleanQuote = sanitizeClientQuote(quote)
@@ -372,7 +386,7 @@ export function WorkspaceComposer({
         className={dockShellCls}
       >
         {floatingAbove && <div className={floatingAboveCls}>{floatingAbove}</div>}
-        <div ref={dockRef} className="relative w-full">
+        <div ref={dockRef} data-ws-dock-body="" className="relative w-full">
           {floating && (
             <div
               aria-hidden
@@ -428,7 +442,7 @@ export function WorkspaceComposer({
     >
       {floatingAbove && <div className={floatingAboveCls}>{floatingAbove}</div>}
 
-      <div ref={dockRef} className="relative w-full">
+      <div ref={dockRef} data-ws-dock-body="" className="relative w-full">
         {/* 悬浮式输入舱渐隐衬底：底部一直延伸过安全区（--mv-safe-b），绝不在底部横条上方提前截断露出异色带 */}
         {floating && (
           <div

@@ -1153,4 +1153,283 @@ describe('会话工作区 Bug #01–#32 组件级回归', () => {
     expect(sendBtn.getAttribute('data-ws-send-mode')).toBe('save')
     expect(sendBtn.textContent).toContain('待送')
   })
+
+  it('v0.10.1 复评 P0-01：保存 A 后切换会话、取消并重新编辑 B，迟到的旧 PATCH A 回执绝不清除 B', async () => {
+    const sA = mkSession({ key: 'claude:p001-a', title: '会话 A' })
+    const sB = mkSession({ key: 'claude:p001-b', title: '会话 B' })
+    const qItem: TurnItem = {
+      id: 'q-race',
+      kind: 'inbox',
+      web: true,
+      at: '2026-12-19T08:00:00Z',
+      text: '原始排队消息',
+      version: 1,
+      files: [],
+      delivery: { status: 'queued', stage: 'saved', version: 1, mutable: true, reason: '已保存待送' },
+      refs: [],
+    }
+    const { qc, Wrapper } = setupApp({ session: sA, turns: [] })
+    qc.setQueryData(qk.session(sB.key), { session: sB, handoffs: [], relays: [] })
+    qc.setQueryData(qk.turns(sA.key), {
+      pageParams: [''],
+      pages: [{ turns: [], pending: [qItem], agent_models: {}, running: [] }],
+    })
+    qc.setQueryData(qk.turns(sB.key), {
+      pageParams: [''],
+      pages: [{ turns: [], pending: [], agent_models: {}, running: [] }],
+    })
+
+    let resolvePatchA!: (val: unknown) => void
+    const patchSpy = vi.spyOn(api, 'PATCH').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePatchA = resolve
+        }) as never,
+    )
+
+    const commonProps = {
+      explicitOpen: true,
+      detailOpen: false,
+      onToggleDetail: () => {},
+      optimisticList: [] as OptimisticSend[],
+      onOptimisticSend: () => {},
+      onSendConfirmed: () => {},
+      onSendUnknown: () => {},
+      onSendFailed: () => {},
+      onDiscardOptimistic: () => {},
+    }
+
+    const { rerender } = render(<ConversationPane {...commonProps} sessionKey={sA.key} listSession={sA} />, {
+      wrapper: Wrapper,
+    })
+
+    // 1. 打开编辑并输入草稿 A，点击保存发出 PATCH A（悬空未返回）
+    fireEvent.click(document.querySelector('[data-queued-edit="q-race"]') as HTMLButtonElement)
+    fireEvent.change(document.querySelector('[data-queued-edit-textarea]') as HTMLTextAreaElement, {
+      target: { value: '草稿 A' },
+    })
+    fireEvent.click(document.querySelector('[data-queued-edit-save]') as HTMLButtonElement)
+    expect(patchSpy).toHaveBeenCalledTimes(1)
+
+    // 2. 切去会话 B 再切回会话 A，点击取消并重新编辑 B（revision 与 A 同样为 2）
+    rerender(<ConversationPane {...commonProps} sessionKey={sB.key} listSession={sB} />)
+    rerender(<ConversationPane {...commonProps} sessionKey={sA.key} listSession={sA} />)
+    fireEvent.click(screen.getByRole('button', { name: t.ws.editCancel }))
+    expect(document.querySelector('[data-queued-editing="q-race"]')).toBeNull()
+
+    fireEvent.click(document.querySelector('[data-queued-edit="q-race"]') as HTMLButtonElement)
+    fireEvent.change(document.querySelector('[data-queued-edit-textarea]') as HTMLTextAreaElement, {
+      target: { value: '草稿 B（新编辑）' },
+    })
+    const editIdB = document.querySelector('[data-queued-editing="q-race"]')?.getAttribute('data-edit-id')
+    expect(editIdB).toBeTruthy()
+
+    // 3. 旧 PATCH A 此时成功返回 -> B 的编辑器与内容必须完好无损
+    resolvePatchA({
+      data: {
+        id: 'q-race',
+        text: '草稿 A',
+        version: 2,
+        delivery: { status: 'queued', stage: 'saved', version: 2, mutable: true, reason: '已保存待送' },
+      },
+    })
+    await waitFor(() => {
+      const ta = document.querySelector('[data-queued-edit-textarea]') as HTMLTextAreaElement | null
+      expect(ta?.value).toBe('草稿 B（新编辑）')
+    })
+    expect(document.querySelector('[data-queued-editing="q-race"]')?.getAttribute('data-edit-id')).toBe(editIdB)
+    expect(document.querySelector('[data-queued-editing="q-race"]')?.getAttribute('data-edit-base-version')).toBe('1')
+    patchSpy.mockRestore()
+  })
+
+  it('v0.10.1 复评 P0-02 & P0-03：悬浮草稿卡遮挡瞬间绝不发 /read，解除遮挡后按安全游标 T（非工具 T+3s / 元信息 T+1s）标读', async () => {
+    const postSpy = vi.spyOn(api, 'POST').mockResolvedValue({ data: {} } as never)
+    const sess = mkSession({
+      key: 'claude:p002-003',
+      unread_count: 1,
+      last_interaction_at: '2026-12-19T10:00:01Z', // T+1s（有未加载新回复）
+      read_cursor_at: '2026-12-19T09:59:00Z',
+    })
+    // 预置一个孤儿编辑草稿，挂载即渲染草稿恢复卡
+    startQueuedEdit({
+      sessionKey: sess.key,
+      messageId: 'q-orphan-p002',
+      baseVersion: 1,
+      originalText: '旧消息',
+      originalFiles: [],
+      draftText: '草稿恢复卡内容',
+    })
+
+    const turnWithLateTool: Turn = {
+      id: 't-p002',
+      start: '2026-12-19T10:00:00Z',
+      source: 'terminal',
+      prompt: '检查',
+      prompt_id: 'p-1',
+      inbox: [],
+      items: [],
+      tools: {
+        n: 1,
+        sub: 0,
+        names: [{ name: 'Bash', n: 1 }],
+        list: [{ name: 'Bash', brief: 'go test', at: '2026-12-19T10:00:03Z' }], // T+3s 工具
+      },
+      messages: [
+        { id: 'm-T', source_id: 'm-T', phase: 'final', seq: 1, text: '正式答复 T', at: '2026-12-19T10:00:00Z' }, // T 正文
+      ],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+
+    // 模拟真实 DOM 布局：初始帧 dockBody 高度已展开（top=420）盖住底部回复（sentinel top=560），即使 dockHeight 尚未同步
+    let occluded = true
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-ws-timeline')) {
+        return { top: 56, bottom: 700, left: 0, right: 900, width: 900, height: 644, x: 0, y: 56, toJSON() {} } as DOMRect
+      }
+      if (this.hasAttribute('data-ws-dock-body') || this.hasAttribute('data-ws-dock-above')) {
+        return { top: 420, bottom: 684, left: 60, right: 840, width: 780, height: 264, x: 60, y: 420, toJSON() {} } as DOMRect
+      }
+      if (this.hasAttribute('data-ws-bottom-sentinel')) {
+        const y = occluded ? 560 : 380
+        return { top: y, bottom: y + 1, left: 60, right: 840, width: 780, height: 1, x: 60, y, toJSON() {} } as DOMRect
+      }
+      if (this.getAttribute('data-entry') === 'm:m-T') {
+        const top = occluded ? 500 : 320
+        return { top, bottom: top + 56, left: 60, right: 840, width: 780, height: 56, x: 60, y: top, toJSON() {} } as DOMRect
+      }
+      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} } as DOMRect
+    })
+
+    const { qc, Wrapper } = setupApp({ session: sess, turns: [turnWithLateTool] })
+    const { rerender } = render(
+      <ConversationPane
+        sessionKey={sess.key}
+        listSession={sess}
+        explicitOpen
+        detailOpen={false}
+        onToggleDetail={() => {}}
+        optimisticList={[]}
+        onOptimisticSend={() => {}}
+        onSendConfirmed={() => {}}
+        onSendUnknown={() => {}}
+        onSendFailed={() => {}}
+        onDiscardOptimistic={() => {}}
+      />,
+      { wrapper: Wrapper },
+    )
+
+    // 1. 被草稿恢复卡真实 DOM 遮挡时，绝不发送 /read
+    expect(document.querySelector('[data-ws-orphaned-draft="q-orphan-p002"]')).toBeTruthy()
+    expect(postSpy).not.toHaveBeenCalled()
+
+    // 2. 模拟滚动留白生效后回复露到恢复卡上方（occluded=false）触发滚动 -> 仅推进至正文时间 T，绝不推进至 T+1s 或 T+3s
+    occluded = false
+    const timeline = document.querySelector('[data-ws-timeline]') as HTMLDivElement
+    fireEvent.scroll(timeline)
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(1))
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/sessions/{key}/read',
+      expect.objectContaining({
+        params: { path: { key: sess.key } },
+        body: { cursor_at: '2026-12-19T10:00:00Z' },
+      }),
+    )
+
+    // 3. 若 read_cursor_at 已在 T，面对 T+1s 元信息与 T+3s 工具也不重复发越界 /read
+    postSpy.mockClear()
+    const alreadyAtT = { ...sess, read_cursor_at: '2026-12-19T10:00:00Z' }
+    qc.setQueryData(qk.session(sess.key), { session: alreadyAtT, handoffs: [], relays: [] })
+    rerender(
+      <ConversationPane
+        sessionKey={sess.key}
+        listSession={alreadyAtT}
+        explicitOpen
+        detailOpen={false}
+        onToggleDetail={() => {}}
+        optimisticList={[]}
+        onOptimisticSend={() => {}}
+        onSendConfirmed={() => {}}
+        onSendUnknown={() => {}}
+        onSendFailed={() => {}}
+        onDiscardOptimistic={() => {}}
+      />,
+    )
+    fireEvent.scroll(timeline)
+    expect(postSpy).not.toHaveBeenCalled()
+    rectSpy.mockRestore()
+    postSpy.mockRestore()
+  })
+
+  it('v0.10.1 复评 P1-08：搜索长代码末行 -> 手动收起 -> 关闭搜索 -> 重新搜索同词，代码块必须重新展开', async () => {
+    const code48 =
+      '```ts\n' +
+      Array.from({ length: 47 }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n') +
+      '\nconst FINAL_SENTINEL_TOKEN = 48\n```'
+    const sess = mkSession({ key: 'claude:p108' })
+    const turn: Turn = {
+      id: 't-p108',
+      start: '2026-12-19T10:00:00Z',
+      end: '2026-12-19T10:01:00Z',
+      source: 'terminal',
+      prompt: '看长代码',
+      prompt_id: 'p-108',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      messages: [{ id: 'm-code', source_id: 'm-code', phase: 'final', seq: 1, text: code48, at: '2026-12-19T10:00:10Z' }],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+    const { Wrapper } = setupApp({ session: sess, turns: [turn] })
+    render(
+      <ConversationPane
+        sessionKey={sess.key}
+        listSession={sess}
+        explicitOpen
+        detailOpen={false}
+        onToggleDetail={() => {}}
+        optimisticList={[]}
+        onOptimisticSend={() => {}}
+        onSendConfirmed={() => {}}
+        onSendUnknown={() => {}}
+        onSendFailed={() => {}}
+        onDiscardOptimistic={() => {}}
+      />,
+      { wrapper: Wrapper },
+    )
+
+    const codeBlock = () => document.querySelector('[data-ws-code-block]') as HTMLElement
+    const codeToggle = () => document.querySelector('[data-ws-code-toggle]') as HTMLButtonElement
+    expect(codeBlock().getAttribute('data-expanded')).toBe('0')
+
+    // 1. 打开搜索，输入长代码末行关键词并按 Enter -> 自动展开
+    fireEvent.click(document.querySelector('[data-ws-inthread-search-toggle]') as HTMLButtonElement)
+    fireEvent.change(document.querySelector('[data-ws-inthread-search-input]') as HTMLInputElement, {
+      target: { value: 'FINAL_SENTINEL_TOKEN' },
+    })
+    fireEvent.keyDown(document.querySelector('[data-ws-inthread-search-input]') as HTMLInputElement, { key: 'Enter' })
+    expect(codeBlock().getAttribute('data-expanded')).toBe('1')
+
+    // 2. 手动收起长代码块
+    fireEvent.click(codeToggle())
+    expect(codeBlock().getAttribute('data-expanded')).toBe('0')
+
+    // 3. 关闭搜索
+    fireEvent.click(document.querySelector('[data-ws-inthread-search-close]') as HTMLButtonElement)
+    expect(document.querySelector('[data-ws-inthread-search]')).toBeNull()
+    expect(codeBlock().getAttribute('data-expanded')).toBe('0')
+
+    // 4. 重新打开搜索并搜索同一关键词 -> 必须重新展开
+    fireEvent.click(document.querySelector('[data-ws-inthread-search-toggle]') as HTMLButtonElement)
+    fireEvent.change(document.querySelector('[data-ws-inthread-search-input]') as HTMLInputElement, {
+      target: { value: 'FINAL_SENTINEL_TOKEN' },
+    })
+    fireEvent.keyDown(document.querySelector('[data-ws-inthread-search-input]') as HTMLInputElement, { key: 'Enter' })
+    expect(codeBlock().getAttribute('data-expanded')).toBe('1')
+  })
 })

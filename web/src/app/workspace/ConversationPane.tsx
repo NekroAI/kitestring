@@ -43,6 +43,7 @@ import { canMessage } from '../messageBox'
 import { clearQueuedEdit, useSessionQueuedEdits } from '../../lib/queuedEditStore'
 import { selectWorkspaceStatus } from '../../lib/workspaceStatus'
 import {
+  compareIsoTimestamps,
   computeAppendedNewEntries,
   findLocateTarget,
   projectConversation,
@@ -309,6 +310,7 @@ function ConversationPaneReady({
   const [quote, setQuote] = useState<QuoteRef | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQ, setSearchQ] = useState('')
+  const [searchEpoch, setSearchEpoch] = useState(0)
   const [hitIndex, setHitIndex] = useState(-1)
   const [tempExpandedProcesses, setTempExpandedProcesses] = useState<Set<string>>(() => new Set())
   const [tempExpandedEarly, setTempExpandedEarly] = useState<Set<string>>(() => new Set())
@@ -329,6 +331,7 @@ function ConversationPaneReady({
   const lastLocateKeyRef = useRef<string>('')
   const dismissedLocateKeyRef = useRef<string>('')
 
+  const scrollWrapRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const listInnerRef = useRef<HTMLDivElement>(null)
   const topSentinelRef = useRef<HTMLDivElement>(null)
@@ -460,7 +463,7 @@ function ConversationPaneReady({
     })
   }, [restoreAnchor, syncBottomDistance])
 
-  // #30 / A3：严格已读守门——必须满足：显式打开 + 正文加载成功且非错误/加载态 + 已覆盖可见内容 + 无详情遮挡 + 页面可见 + 真实尾项进入悬浮底栏上方视口
+  // #30 / A3 / P0-02：严格已读守门——必须满足：显式打开 + 正文加载成功且非错误/加载态 + 已覆盖可见内容 + 无详情遮挡 + 页面可见 + 真实尾项露出在真实未遮挡视口内
   const turnsReadyForRead =
     turnsQ.isSuccess &&
     !turnsQ.isPending &&
@@ -468,42 +471,82 @@ function ConversationPaneReady({
     !turnsQ.isFetching &&
     (projection.blocks.length > 0 || (s.unread_count ?? 0) === 0)
 
+  // P0-02：直接读取真实 DOM 布局矩形计算悬浮底栏/草稿恢复卡的遮挡边界，绝不依赖可能滞后一帧的 dockHeight 状态
+  const computeVisibleViewportBounds = useCallback((): { top: number; bottom: number; hasLayout: boolean } | null => {
+    const el = scrollRef.current
+    if (!el) return null
+    const er = el.getBoundingClientRect()
+    if (er.height <= 0) {
+      return { top: er.top, bottom: er.bottom, hasLayout: false }
+    }
+    let visibleBottom = er.bottom
+    if (useFloatingDock) {
+      const scope = scrollWrapRef.current
+      const occluders = scope?.querySelectorAll<HTMLElement>('[data-ws-dock-body], [data-ws-dock-above]')
+      let foundDockRect = false
+      if (occluders) {
+        for (const occ of occluders) {
+          const r = occ.getBoundingClientRect()
+          if (r.height > 0 && r.width > 0) {
+            foundDockRect = true
+            visibleBottom = Math.min(visibleBottom, r.top)
+          }
+        }
+      }
+      if (!foundDockRect && dockHeight > 0) {
+        visibleBottom = Math.min(visibleBottom, er.bottom - dockHeight)
+      }
+    }
+    return { top: er.top, bottom: visibleBottom, hasLayout: true }
+  }, [dockHeight, useFloatingDock])
+
   const isTailVisibleInViewport = useCallback((): boolean => {
     const el = scrollRef.current
     const sentinel = bottomSentinelRef.current
     if (!el || !sentinel) return false
-    const er = el.getBoundingClientRect()
+    const bounds = computeVisibleViewportBounds()
+    if (!bounds) return false
     const sr = sentinel.getBoundingClientRect()
-    // jsdom 下高度/坐标为 0 时退回 scrollTop 距离判定
-    if (er.height === 0 && sr.top === 0) {
+    // jsdom 无真实布局（高度和坐标全为 0）时退回 scrollTop 距离判定
+    if (!bounds.hasLayout && sr.top === 0) {
       return el.scrollHeight - el.scrollTop - el.clientHeight < 44
     }
-    const visibleBottom = er.bottom - (useFloatingDock ? Math.max(0, dockHeight) : 0)
-    return sr.top <= visibleBottom + 12 && sr.bottom >= er.top
-  }, [dockHeight, useFloatingDock])
+    // 悬浮底栏/恢复卡已盖满滚动视口时，绝不标已读
+    if (bounds.bottom <= bounds.top + 8) return false
+    // 末尾哨兵必须位于真实遮挡区上方（仅留 2px 亚像素容差）
+    if (sr.top > bounds.bottom + 2 || sr.bottom < bounds.top) return false
+    // 同时校验最后一条渲染节点（正文或过程块）确实已在未遮挡视口内露出主体
+    const tailNodes = el.querySelectorAll<HTMLElement>('[data-entry]:not([data-entry=""]), [data-ws-process]:not([data-ws-process=""])')
+    const lastNode = tailNodes.length > 0 ? tailNodes[tailNodes.length - 1] : null
+    if (lastNode) {
+      const lr = lastNode.getBoundingClientRect()
+      if (lr.height > 0) {
+        if (lr.bottom > bounds.bottom + 2) return false
+        const visibleOverlap = Math.min(lr.bottom, bounds.bottom) - Math.max(lr.top, bounds.top)
+        if (visibleOverlap < Math.min(lr.height, 16)) return false
+      }
+    }
+    return true
+  }, [computeVisibleViewportBounds])
 
   const maybeAdvanceRead = useCallback(() => {
     if (!explicitOpen || isObscured || readInFlightRef.current || !turnsReadyForRead) return
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
     if (!isTailVisibleInViewport()) return
 
-    // A3 / V3 #03：严禁越过实际已加载可见正文推进游标（取消正向 2s 容差），避免尚未加载到的 1 秒后新回复被提前消未读
-    const metaLatest = effectiveInteractionTime(s)
+    // A3 / V3 #03 / P0-03：仅以符合服务端未读语义的已加载正式答复/待处理决策时间作为安全已读上限，
+    // 绝不因普通工具、内部过程或未加载正文时的元信息回退提前推进 cursor_at。
     const loadedLatest = projection.lastLoadedAt
-    if ((s.unread_count ?? 0) > 0 && (!loadedLatest || projection.blocks.length === 0)) return
+    if (!loadedLatest || projection.blocks.length === 0) return
 
-    let cursor = loadedLatest || metaLatest
-    if (metaLatest && loadedLatest) {
-      const metaMs = Date.parse(metaLatest)
-      const loadedMs = Date.parse(loadedLatest)
-      if (Number.isFinite(metaMs) && Number.isFinite(loadedMs)) {
-        cursor = metaMs > loadedMs ? loadedLatest : metaLatest
-      }
+    const metaLatest = effectiveInteractionTime(s)
+    let cursor = loadedLatest
+    if (metaLatest && compareIsoTimestamps(metaLatest, loadedLatest) < 0) {
+      cursor = metaLatest
     }
     if (!cursor) return
 
-    const needRead = (s.unread_count ?? 0) > 0 || (s.read_cursor_at ? cursor > s.read_cursor_at : true)
-    if (!needRead) return
+    if (s.read_cursor_at && compareIsoTimestamps(cursor, s.read_cursor_at) <= 0) return
     const token = `${s.key}@${cursor}`
     if (lastReadSentRef.current === token) return
     lastReadSentRef.current = token
@@ -539,10 +582,10 @@ function ConversationPaneReady({
     return () => document.removeEventListener('visibilitychange', onVis)
   }, [maybeAdvanceRead])
 
-  // 详情遮挡解除后重新检查末条可见性
+  // 详情遮挡解除、悬浮底栏高度更新（含恢复卡出现/收起）或会话元信息补齐后重新校验真实可见性
   useEffect(() => {
     if (!isObscured) maybeAdvanceRead()
-  }, [isObscured, maybeAdvanceRead])
+  }, [isObscured, dockHeight, maybeAdvanceRead])
 
   // 滚动容器同步：首次恢复位置 / 加载历史保锚 / 新消息增量计数（按可见条目 ID，#21）
   useLayoutEffect(() => {
@@ -808,12 +851,14 @@ function ConversationPaneReady({
         intent: scrollIntentRef.current,
       }
     }
+    setSearchEpoch((n) => n + 1)
     setSearchOpen(true)
   }, [searchOpen, captureAnchor])
 
   const closeSearch = useCallback(() => {
     setSearchOpen(false)
     setSearchQ('')
+    setSearchEpoch((n) => n + 1)
     setHitIndex(-1)
     setTempExpandedProcesses(new Set())
     setTempExpandedEarly(new Set())
@@ -860,6 +905,8 @@ function ConversationPaneReady({
       const clamped = ((rawIdx % searchHits.length) + searchHits.length) % searchHits.length
       const hit = searchHits[clamped]
       setHitIndex(clamped)
+      // P1-08：每次显式搜索跳转推进搜索生命周期，确保先前手动收起的代码块重新展开
+      setSearchEpoch((n) => n + 1)
       if (returnScrollTop === null) setReturnScrollTop(el.scrollTop)
 
       // 仅临时展开当前命中的折叠块（含早期进展与过程内超 12 条行），绝不覆盖用户手动收起态（#27 / B6）
@@ -867,7 +914,69 @@ function ConversationPaneReady({
       setTempExpandedEarly(hit.earlyCommentaryGroupKey ? new Set([hit.earlyCommentaryGroupKey]) : new Set())
       scrollIntentRef.current = 'locating'
 
-      // 等两帧让折叠过程/代码/较早进展完成展开与布局，再精准滚到命中行（而非组头）
+      const findMatchTextRect = (
+        root: HTMLElement,
+        kwLower: string,
+      ): { rect: DOMRect; hScroller: HTMLElement | null } | null => {
+        if (!kwLower || typeof document.createTreeWalker !== 'function') return null
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        const textNodes: { node: Text; start: number; end: number }[] = []
+        let combinedLower = ''
+        let cur: Node | null = walker.nextNode()
+        while (cur) {
+          const textNode = cur as Text
+          const parentEl = textNode.parentElement
+          if (parentEl && !parentEl.closest('[data-ws-code-chrome]')) {
+            const txt = textNode.textContent ?? ''
+            if (txt) {
+              const idx = txt.toLowerCase().indexOf(kwLower)
+              if (idx >= 0) {
+                try {
+                  const range = document.createRange()
+                  range.setStart(textNode, idx)
+                  range.setEnd(textNode, Math.min(txt.length, idx + kwLower.length))
+                  const rr = range.getBoundingClientRect()
+                  if (rr.height > 0 || rr.width > 0) {
+                    return { rect: rr, hScroller: parentEl.closest<HTMLElement>('[data-ws-hscroll]') }
+                  }
+                } catch {
+                  // 忽略异常节点范围
+                }
+              }
+              const start = combinedLower.length
+              combinedLower += txt.toLowerCase()
+              textNodes.push({ node: textNode, start, end: combinedLower.length })
+            }
+          }
+          cur = walker.nextNode()
+        }
+        // 跨节点匹配（如含行内强调或编号印记拆分文本节点）
+        const crossIdx = combinedLower.indexOf(kwLower)
+        if (crossIdx >= 0) {
+          const crossEnd = crossIdx + kwLower.length
+          const startSeg = textNodes.find((s) => crossIdx >= s.start && crossIdx < s.end)
+          const endSeg = textNodes.find((s) => crossEnd > s.start && crossEnd <= s.end)
+          if (startSeg && endSeg) {
+            try {
+              const range = document.createRange()
+              range.setStart(startSeg.node, crossIdx - startSeg.start)
+              range.setEnd(endSeg.node, crossEnd - endSeg.start)
+              const rr = range.getBoundingClientRect()
+              if (rr.height > 0 || rr.width > 0) {
+                return {
+                  rect: rr,
+                  hScroller: startSeg.node.parentElement?.closest<HTMLElement>('[data-ws-hscroll]') ?? null,
+                }
+              }
+            } catch {
+              // 忽略异常范围
+            }
+          }
+        }
+        return null
+      }
+
+      // 等两帧让折叠过程/代码/较早进展完成展开与布局，再精准滚到实际匹配文字
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
           const container = scrollRef.current
@@ -880,47 +989,45 @@ function ConversationPaneReady({
           if (node) {
             const er = container.getBoundingClientRect()
             let targetRect = node.getBoundingClientRect()
-            // V3 #08：当命中位于展开的长代码块或长正文深处时，精确定位到首个匹配文本节点的真实屏幕位置
+            let hScroller: HTMLElement | null = null
+            // V3 #08 / P1-08：精确定位到正文/展开长代码块内首个实际匹配文字节点（跳过代码块工具栏/收起按钮）
             const kw = searchQ.trim().toLowerCase()
-            if (hit.targetType === 'entry' && kw && typeof document.createTreeWalker === 'function') {
-              const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
-              let curNode: Node | null = walker.nextNode()
-              while (curNode) {
-                const txt = curNode.textContent ?? ''
-                const idx = txt.toLowerCase().indexOf(kw)
-                if (idx >= 0) {
-                  try {
-                    const range = document.createRange()
-                    range.setStart(curNode, idx)
-                    range.setEnd(curNode, Math.min(txt.length, idx + kw.length))
-                    const rr = range.getBoundingClientRect()
-                    if (rr.height > 0 || rr.width > 0) {
-                      targetRect = rr
-                      break
-                    }
-                  } catch {
-                    // 忽略异常节点范围
-                  }
-                }
-                curNode = walker.nextNode()
+            if (hit.targetType === 'entry' && kw) {
+              const matched = findMatchTextRect(node, kw)
+              if (matched) {
+                targetRect = matched.rect
+                hScroller = matched.hScroller
               }
             }
-            const visibleH = Math.max(120, container.clientHeight - (useFloatingDock ? dockHeight : 0))
+            if (hScroller && hScroller.scrollWidth > hScroller.clientWidth) {
+              const hr = hScroller.getBoundingClientRect()
+              if (targetRect.left < hr.left + 16 || targetRect.right > hr.right - 16) {
+                const desiredLeft = Math.max(0, hScroller.scrollLeft + (targetRect.left - hr.left) - 40)
+                hScroller.scrollLeft = desiredLeft
+              }
+            }
+            const bounds = computeVisibleViewportBounds()
+            const visibleH =
+              bounds && bounds.hasLayout
+                ? Math.max(120, bounds.bottom - bounds.top)
+                : Math.max(120, container.clientHeight - (useFloatingDock ? dockHeight : 0))
             const desiredTop = Math.round(Math.min(Math.max(56, visibleH * 0.35), visibleH - 56))
             const targetTop = Math.max(0, container.scrollTop + targetRect.top - er.top - desiredTop)
             container.scrollTo({ top: targetTop, behavior: 'auto' })
+            // 记录滚动后 node 的真实相对偏移（而非 targetRect 的 desiredTop），避免下一次 ResizeObserver 把视口拉回块顶
+            const postNodeTop = node.getBoundingClientRect().top - er.top
             anchorRef.current = {
               el: node,
               entry: hit.targetType === 'entry' ? hit.entryId : undefined,
               proc: hit.processKey,
-              top: desiredTop,
+              top: postNodeTop,
             }
             syncBottomDistance(container)
           }
         })
       })
     },
-    [searchHits, searchQ, returnScrollTop, dockHeight, useFloatingDock, syncBottomDistance],
+    [searchHits, searchQ, returnScrollTop, dockHeight, useFloatingDock, computeVisibleViewportBounds, syncBottomDistance],
   )
 
   const handleClearTempProcess = useCallback((anchorKey: string) => {
@@ -1431,7 +1538,7 @@ function ConversationPaneReady({
       </div>
 
       {/* 主消息滚动区 + 悬浮紧凑搜索舱 + 悬浮输入舱（共享同一无硬切对话画布） */}
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={scrollWrapRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* #27 / #28：精致悬浮右上角搜索舱（去除整行冗余说明文字，紧致高效） */}
         {searchOpen && (
           <div
@@ -1444,6 +1551,7 @@ function ConversationPaneReady({
               value={searchQ}
               onChange={(e) => {
                 setSearchQ(e.target.value)
+                setSearchEpoch((n) => n + 1)
                 setHitIndex(-1)
                 setTempExpandedProcesses(new Set())
                 setTempExpandedEarly(new Set())
@@ -1672,6 +1780,7 @@ function ConversationPaneReady({
                           who={who}
                           models={models}
                           searchQuery={searchQ}
+                          searchSessionKey={searchEpoch}
                           locateId={locateActiveId}
                           activeHitEntryId={activeHit?.entryId ?? null}
                           activeRowId={activeHit?.rowId ?? locateActiveRowId}

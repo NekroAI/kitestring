@@ -574,8 +574,8 @@ func (h *Hub) sessionTurns(ctx context.Context, key string, before time.Time, li
 			t.Items = append(t.Items, it)
 		}
 	}
-	attachMidReplies(turns, mids, slack)
 	turns = attachTurnMessages(turns, liveMsgs, slack)
+	attachMidReplies(turns, mids, slack)
 	if len(standalone) > 0 {
 		turns = append(turns, standalone...)
 		sort.SliceStable(turns, func(i, j int) bool { return turns[i].Start.Before(turns[j].Start) })
@@ -751,19 +751,97 @@ func splitTurn(t *Turn, at time.Time, id string) *Turn {
 	return n
 }
 
+func normReplyText(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
+// shouldDedupeMidReplyWithStop 统一历史（turns.go）与实时（liveTurns.ts）对 mid_reply 与 Stop 的去重语义（V3 #10 / P1-10）：
+// 仅在有明确因果归属且未出现后续新消息/新回答时才把与 Stop 完全同文的末尾 note 合并去重，绝不仅凭文本相等误删独立短答。
+func shouldDedupeMidReplyWithStop(host *Turn, note TurnNote, isLastNote bool) bool {
+	if !isLastNote {
+		return false
+	}
+	nt := normReplyText(note.Text)
+	stopNorm := normReplyText(host.Reply)
+	if nt == "" || stopNorm == "" || nt != stopNorm {
+		return false
+	}
+	// 若该 note 之后已有不同正文的 final 正式消息，说明 note 不是轮尾收尾回复
+	if !note.At.IsZero() {
+		for _, m := range host.Messages {
+			if m.Phase != "final" {
+				continue
+			}
+			mt := normReplyText(m.Text)
+			if mt != "" && mt != nt && m.At.After(note.At) {
+				return false
+			}
+		}
+	}
+	var lastWeb *TurnItem
+	for i := len(host.Inbox) - 1; i >= 0; i-- {
+		if host.Inbox[i].Web && host.Inbox[i].ID != "" {
+			lastWeb = &host.Inbox[i]
+			break
+		}
+	}
+	if note.To != "" {
+		isLastTarget := lastWeb == nil || note.To == lastWeb.ID
+		closeToStop := host.End == nil || note.At.IsZero() || (host.End.Sub(note.At) <= 2*time.Minute && note.At.Sub(*host.End) <= 2*time.Minute)
+		return isLastTarget && closeToStop
+	}
+	// 无 note.to 缺少显式目标归属：禁止仅凭文本相等删除，必须具备有效时间、无更新网页消息且紧邻 Stop（<= 15s）
+	if host.End == nil || note.At.IsZero() {
+		return false
+	}
+	if lastWeb != nil {
+		webAt := lastWeb.At
+		if lastWeb.DeliveredAt != nil && !lastWeb.DeliveredAt.IsZero() {
+			webAt = *lastWeb.DeliveredAt
+		}
+		if !webAt.IsZero() && webAt.After(note.At) {
+			return false
+		}
+	}
+	diff := host.End.Sub(note.At)
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff <= 15*time.Second
+}
+
 // attachMidReplies 把当场回答挂到它回答的那句网页消息所在的轮：回答之前最近送达的那句；找不到时挂在回答时正在进行的轮。
 func attachMidReplies(turns []*Turn, mids []protocol.Event, slack time.Duration) {
+	if len(mids) == 0 {
+		return
+	}
+	perHost := make(map[*Turn][]TurnNote)
+	var hostOrder []*Turn
 	for _, ev := range mids {
-		var host *Turn
-		var to string
-		var best time.Time
+		if normReplyText(ev.LastReply) == "" {
+			continue
+		}
+		wantPrompt := normReplyText(ev.Prompt)
+		var host, matchHost *Turn
+		var to, matchTo string
+		var best, matchBest time.Time
 		for _, t := range turns {
 			for _, it := range t.Inbox {
-				if !it.Web || it.DeliveredAt == nil || it.DeliveredAt.After(ev.Time.Add(slack)) || it.DeliveredAt.Before(best) {
+				if !it.Web || it.DeliveredAt == nil || it.DeliveredAt.After(ev.Time.Add(slack)) {
 					continue
 				}
-				host, to, best = t, it.ID, *it.DeliveredAt
+				if host == nil || it.DeliveredAt.After(best) {
+					host, to, best = t, it.ID, *it.DeliveredAt
+				}
+				if wantPrompt != "" && normReplyText(it.Text) == wantPrompt {
+					if matchHost == nil || it.DeliveredAt.After(matchBest) {
+						matchHost, matchTo, matchBest = t, it.ID, *it.DeliveredAt
+					}
+				}
 			}
+		}
+		if matchHost != nil {
+			host, to = matchHost, matchTo
 		}
 		if host == nil {
 			for _, t := range turns {
@@ -776,26 +854,20 @@ func attachMidReplies(turns []*Turn, mids []protocol.Event, slack time.Duration)
 		if host == nil {
 			continue
 		}
-		// 回答完这一轮就结束了：仅当无独立回复目标，或确为本轮末条网页消息在 Stop 2 分钟内的收尾回复且全文一致时合并去重，
-		// 绝不用子串包含或跨长时间短答同文（如早先回答 q1 的「好」与很久之后 Stop 的「好」）误删独立回答（V3 #10）。
-		if txt := strings.TrimSpace(ev.LastReply); txt != "" && strings.TrimSpace(host.Reply) == txt {
-			if to == "" {
-				continue
-			}
-			lastWebID := ""
-			for i := len(host.Inbox) - 1; i >= 0; i-- {
-				if host.Inbox[i].Web && host.Inbox[i].ID != "" {
-					lastWebID = host.Inbox[i].ID
-					break
-				}
-			}
-			isLastTarget := lastWebID == "" || to == lastWebID
-			closeToStop := host.End == nil || (host.End.Sub(ev.Time) <= 2*time.Minute && ev.Time.Sub(*host.End) <= 2*time.Minute)
-			if isLastTarget && closeToStop {
-				continue
-			}
+		if _, seen := perHost[host]; !seen {
+			hostOrder = append(hostOrder, host)
 		}
-		host.Notes = append(host.Notes, TurnNote{At: ev.Time, Text: ev.LastReply, To: to})
+		perHost[host] = append(perHost[host], TurnNote{At: ev.Time, Text: ev.LastReply, To: to})
+	}
+	for _, host := range hostOrder {
+		cands := perHost[host]
+		sort.SliceStable(cands, func(i, j int) bool { return cands[i].At.Before(cands[j].At) })
+		for idx, note := range cands {
+			if shouldDedupeMidReplyWithStop(host, note, idx == len(cands)-1) {
+				continue
+			}
+			host.Notes = append(host.Notes, note)
+		}
 	}
 }
 

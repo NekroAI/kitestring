@@ -129,9 +129,10 @@ export function resolveTurnMessages(x: Turn): ResolvedTurnMessage[] {
   return out
 }
 
-// resolveTurnNotes：统一历史（internal/hub/turns.go attachMidReplies）与增量 SSE 对 note 与 Stop 的去重口径（#18 / B3 / V3 #10）：
-// 仅当无明确独立回复对象（或确为临近 Stop 15 秒内的同一收尾回复）且正文完全一致时才合并去重，
-// 绝不因短答偶然同文（如较早回答 q1 的「好」与很久之后 Stop 的「好」）误删独立回答。
+// resolveTurnNotes：统一历史（internal/hub/turns.go shouldDedupeMidReplyWithStop）与增量 SSE 对 note 与 Stop 的去重口径（#18 / B3 / V3 #10 / P1-10）：
+// - 仅当 note 是本轮最后一条非空 note、与 Stop 正文完全一致、且之后无正文不同的 final 消息时才考虑去重；
+// - 有明确 note.to 时：须指向本轮最后一条网页消息且与 Stop 时间间隔 <= 2 分钟（或未记录 end）；
+// - 无 note.to 时：绝不仅凭文本相等删除，须同时具备有效时间戳、无晚于该回复的新网页消息且紧邻 Stop（<= 15 秒）才合并去重。
 export function resolveTurnNotes(x: Turn, resolved?: readonly ResolvedTurnMessage[]): { note: TurnNote; index: number; entryId: string }[] {
   const notes = x.notes ?? []
   if (!notes.length) return []
@@ -139,30 +140,46 @@ export function resolveTurnNotes(x: Turn, resolved?: readonly ResolvedTurnMessag
   const stopReplyNorm = normText(x.reply)
   const endMs = parseMs(x.end)
   const inbox = x.inbox ?? []
-  const lastWebInboxId = (() => {
+  const lastWebInbox = (() => {
     for (let i = inbox.length - 1; i >= 0; i--) {
-      if (inbox[i]?.web && inbox[i]?.id) return inbox[i].id
+      if (inbox[i]?.web && inbox[i]?.id) return inbox[i]
     }
-    return ''
+    return undefined
   })()
   const msgs = resolved ?? resolveTurnMessages(x)
-  const finalMsgs = msgs.filter((m) => m.phase === 'final')
+  const realFinalMsgs = msgs.filter((m) => m.phase === 'final' && !m.syntheticReply)
+  let lastNonEmptyIdx = -1
+  for (let i = notes.length - 1; i >= 0; i--) {
+    if (normText(notes[i]?.text)) {
+      lastNonEmptyIdx = i
+      break
+    }
+  }
   const out: { note: TurnNote; index: number; entryId: string }[] = []
   notes.forEach((note, idx) => {
     const nt = normText(note.text)
     if (!nt) return
     const noteMs = parseMs(note.at)
-    // V3 #10：有明确 note.to 时，只有当它指向本轮最后一条网页消息且与 Stop 时间间隔 <= 2 分钟（或未记录 end）才视为同一次收尾去重
-    if (stopReplyNorm && stopReplyNorm === nt) {
-      if (!note.to) return
-      const isLastTarget = !lastWebInboxId || note.to === lastWebInboxId
-      const closeToStop = endMs <= 0 || noteMs <= 0 || Math.abs(endMs - noteMs) <= 120_000
-      if (isLastTarget && closeToStop) return
+    const isLastNote = idx === lastNonEmptyIdx
+    if (isLastNote && stopReplyNorm && stopReplyNorm === nt) {
+      const hasLaterDifferentFinal =
+        noteMs > 0 && realFinalMsgs.some((fm) => normText(fm.text) !== nt && parseMs(fm.at) > noteMs)
+      if (!hasLaterDifferentFinal) {
+        if (note.to) {
+          const isLastTarget = !lastWebInbox || note.to === lastWebInbox.id
+          const closeToStop = endMs <= 0 || noteMs <= 0 || Math.abs(endMs - noteMs) <= 120_000
+          if (isLastTarget && closeToStop) return
+        } else if (endMs > 0 && noteMs > 0) {
+          const lastWebMs = lastWebInbox ? parseMs(lastWebInbox.delivered_at || lastWebInbox.at) : 0
+          const hasNewerWeb = lastWebMs > 0 && lastWebMs > noteMs
+          if (!hasNewerWeb && Math.abs(endMs - noteMs) <= 15_000) return
+        }
+      }
     }
-    // 若无独立 to 关联且与某条 final 同文且同秒双路落盘，避免重复；有明确 note.to 的独立回应宁可保留
+    // 若无独立 to 关联且与某条真实 final 同文且同秒双路落盘，避免重复；有明确 note.to 的独立回应宁可保留
     const dupSameEvent =
       !note.to &&
-      finalMsgs.some(
+      realFinalMsgs.some(
         (fm) => normText(fm.text) === nt && noteMs > 0 && Math.abs(parseMs(fm.at) - noteMs) <= 1000,
       )
     if (dupSameEvent) return
@@ -840,12 +857,23 @@ export function applyLiveSessionMsg(
     case 'mid_reply': {
       const mr = push.mid_reply
       if (!mr || !mr.text?.trim()) return { data: old, patched: false, needsRefetch: false }
-      const idx = findHostTurnIndex(turns, mr.at, push.turn_id)
+      let idx = mr.to
+        ? turns.findIndex((t) => (t.inbox ?? []).some((it) => it.web && it.id === mr.to))
+        : -1
+      if (idx < 0) {
+        idx = findHostTurnIndex(turns, mr.at, push.turn_id)
+      }
       if (idx < 0) return { data: old, patched: false, needsRefetch: true }
       const target = turns[idx]
       const notes = [...(target.notes ?? [])]
-      if (!notes.some((n) => n.at === mr.at && normText(n.text) === normText(mr.text))) {
+      const existIdx = notes.findIndex((n) => n.at === mr.at && normText(n.text) === normText(mr.text))
+      if (existIdx >= 0) {
+        if (!notes[existIdx].to && mr.to) {
+          notes[existIdx] = { ...notes[existIdx], to: mr.to }
+        }
+      } else {
         notes.push(mr)
+        notes.sort((a, b) => parseMs(a.at) - parseMs(b.at))
       }
       turns[idx] = { ...target, notes }
       return commit(turns)

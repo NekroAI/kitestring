@@ -23,7 +23,9 @@ import { refPattern, RefText } from './refmark'
 
 // 会话阅读区注入的锚点锁定回调（#13）：展开/收起长代码块前锁定块起点，避免 ResizeObserver 把视口强拉回底部。
 export const MdScrollAnchorContext = createContext<((el: HTMLElement | null) => void) | null>(null)
-const MdSearchHighlightContext = createContext<string>('')
+type MdSearchState = { kw: string; sessionKey: string }
+const EMPTY_SEARCH_STATE: MdSearchState = { kw: '', sessionKey: '' }
+const MdSearchHighlightContext = createContext<MdSearchState>(EMPTY_SEARCH_STATE)
 
 // rehypeRefs：把正文里的 R-/P-/D- 编号换成 <ref-chip> 节点，渲染成印记（R-96）。代码、链接里的不动。
 type HNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HNode[] }
@@ -190,6 +192,7 @@ function ScrollableTable(props: React.TableHTMLAttributes<HTMLTableElement>) {
       <div className="relative">
         <div
           ref={hs.ref}
+          data-ws-hscroll=""
           onScroll={hs.onScroll}
           className="md-table !my-0"
         >
@@ -217,15 +220,22 @@ function RichPre({ children }: { children?: ReactNode }) {
   const lines = raw ? raw.split('\n').length : 0
   const isLong = lines > 26
   const [expanded, setExpanded] = useState(false)
-  // V3 #08：搜索命中临时展开允许被用户显式点击「收起」覆盖，切词后恢复自动展开
-  const [searchOverride, setSearchOverride] = useState<{ kw: string; expanded: boolean } | null>(null)
+  // V3 #08 / P1-08：搜索命中临时展开允许被用户显式点击「收起」覆盖，
+  // 但仅绑定当前搜索生命周期（sessionKey + kw）；关闭搜索、清空词或发起新一轮搜索时自动失效并恢复展开。
+  const [searchOverride, setSearchOverride] = useState<{ token: string; expanded: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
   const blockRef = useRef<HTMLDivElement>(null)
   const onBeforeToggle = useContext(MdScrollAnchorContext)
-  const searchKw = useContext(MdSearchHighlightContext)
+  const { kw: searchKw, sessionKey: searchSessionKey } = useContext(MdSearchHighlightContext)
+  const searchToken = searchKw ? `${searchSessionKey}\0${searchKw}` : ''
+  useEffect(() => {
+    if (!searchToken) {
+      setSearchOverride(null)
+    }
+  }, [searchToken])
   const searchReveals = isLong && !!searchKw && raw.toLowerCase().includes(searchKw.toLowerCase())
   const effectiveExpanded =
-    searchOverride && searchOverride.kw === searchKw
+    searchOverride && searchToken && searchOverride.token === searchToken
       ? searchOverride.expanded
       : expanded || searchReveals
   const hs = useHScrollState()
@@ -240,7 +250,7 @@ function RichPre({ children }: { children?: ReactNode }) {
     onBeforeToggle?.(blockRef.current)
     const next = !effectiveExpanded
     setExpanded(next)
-    setSearchOverride(searchKw ? { kw: searchKw, expanded: next } : null)
+    setSearchOverride(searchToken ? { token: searchToken, expanded: next } : null)
   }
   return (
     <div
@@ -250,7 +260,7 @@ function RichPre({ children }: { children?: ReactNode }) {
       className="ws-code-block group/code relative my-3 overflow-hidden rounded-[12px] border border-line/85 bg-sunken/85 dark:border-line dark:bg-[var(--ws-code,var(--bg-sunken))]"
       data-hscroll-overflow={overflow ? '1' : undefined}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-line/70 px-3 py-1 text-[11.5px] text-fg-3">
+      <div data-ws-code-chrome="" className="flex items-center justify-between gap-2 border-b border-line/70 px-3 py-1 text-[11.5px] text-fg-3">
         <div className="flex min-w-0 items-center gap-2">
           {lang && <span className="truncate font-mono text-[11px] font-medium text-fg-2">{lang}</span>}
           {lines > 0 && <span className="shrink-0 tabular">{`${lines} 行`}</span>}
@@ -271,7 +281,7 @@ function RichPre({ children }: { children?: ReactNode }) {
         </button>
       </div>
       <div className="relative">
-        <div ref={hs.ref} onScroll={hs.onScroll} className={cx('overflow-x-auto', isLong && !effectiveExpanded && 'max-h-[340px] overflow-y-hidden')}>
+        <div ref={hs.ref} data-ws-hscroll="" onScroll={hs.onScroll} className={cx('overflow-x-auto', isLong && !effectiveExpanded && 'max-h-[340px] overflow-y-hidden')}>
           <pre className="!m-0 !rounded-none !bg-transparent !px-3.5 !py-2.5 !overflow-visible">
             {children}
           </pre>
@@ -280,7 +290,7 @@ function RichPre({ children }: { children?: ReactNode }) {
         {hs.right && <span aria-hidden className="ws-hscroll-fade-right ws-hscroll-fade-sunken pointer-events-none" />}
       </div>
       {isLong && (
-        <div className="border-t border-line/70 bg-sunken/90 px-3 py-1 text-center dark:bg-[var(--ws-code,var(--bg-sunken))]">
+        <div data-ws-code-chrome="" className="border-t border-line/70 bg-sunken/90 px-3 py-1 text-center dark:bg-[var(--ws-code,var(--bg-sunken))]">
           <button
             type="button"
             data-ws-code-toggle=""
@@ -362,6 +372,7 @@ export const Md = memo(function Md({
   richCode,
   refVariant = 'chip',
   searchHighlight,
+  searchSessionKey,
 }: {
   text: string
   className?: string
@@ -369,6 +380,7 @@ export const Md = memo(function Md({
   richCode?: boolean
   refVariant?: 'chip' | 'plain'
   searchHighlight?: string
+  searchSessionKey?: string | number
 }) {
   const components = useMemo<Components>(() => {
     const base =
@@ -383,9 +395,13 @@ export const Md = memo(function Md({
   }, [doc, richCode, refVariant])
 
   const kw = searchHighlight?.trim() || ''
+  const searchCtx = useMemo<MdSearchState>(
+    () => (kw ? { kw, sessionKey: searchSessionKey !== undefined ? String(searchSessionKey) : '' } : EMPTY_SEARCH_STATE),
+    [kw, searchSessionKey],
+  )
 
   return (
-    <MdSearchHighlightContext.Provider value={kw}>
+    <MdSearchHighlightContext.Provider value={searchCtx}>
       <div className={cx('md', className)}>
         <Markdown
           remarkPlugins={REMARK_PLUGINS}

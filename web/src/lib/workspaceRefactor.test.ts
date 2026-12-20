@@ -914,7 +914,7 @@ describe('会话工作区 Bug #04-#28 纯逻辑全量回归', () => {
   it('V3 #01 / #03 / #07 / #09 / #10：修订号保存保草稿、无 pending 推高游标、长后缀短标、不跨 after_tools/wake 合并、保留独立同文 note', () => {
     // #01：保存 A 期间用户继续键入 B，旧提交回报只推进 baseVersion 绝不清空 B
     resetQueuedEditStoreForTest()
-    startQueuedEdit({
+    const draft1 = startQueuedEdit({
       sessionKey: 'claude:s1',
       messageId: 'm-q1',
       baseVersion: 1,
@@ -922,14 +922,15 @@ describe('会话工作区 Bug #04-#28 纯逻辑全量回归', () => {
       originalFiles: [],
       draftText: '草稿 A',
     })
-    const submittedRev = getQueuedEditDraft('claude:s1', 'm-q1')!.revision
+    const submittedEditId = draft1.editId
+    const submittedRev = draft1.revision
     updateQueuedEditText('claude:s1', 'm-q1', '草稿 B（保存期间追加）')
-    const cleared = commitQueuedEditSave('claude:s1', 'm-q1', submittedRev, 2, '草稿 A', [])
+    const cleared = commitQueuedEditSave('claude:s1', 'm-q1', submittedEditId, submittedRev, 2, '草稿 A', [])
     assert.equal(cleared, false)
     const kept = getQueuedEditDraft('claude:s1', 'm-q1')
     assert.equal(kept?.draftText, '草稿 B（保存期间追加）')
     assert.equal(kept?.baseVersion, 2)
-    const cleared2 = commitQueuedEditSave('claude:s1', 'm-q1', kept!.revision, 3, kept!.draftText, [])
+    const cleared2 = commitQueuedEditSave('claude:s1', 'm-q1', kept!.editId, kept!.revision, 3, kept!.draftText, [])
     assert.equal(cleared2, true)
     assert.equal(getQueuedEditDraft('claude:s1', 'm-q1'), undefined)
     clearQueuedEdit('claude:s1', 'm-q1')
@@ -1001,7 +1002,7 @@ describe('会话工作区 Bug #04-#28 纯逻辑全量回归', () => {
         now: Date.parse('2026-12-19T10:05:00Z'),
       },
     )
-    assert.equal(proj.lastLoadedAt, '2026-12-19T09:26:10Z')
+    assert.equal(proj.lastLoadedAt, '2026-12-19T08:02:00Z')
     const afterBlocks = proj.blocks.filter((b) => b.kind === 'after_process')
     assert.equal(afterBlocks.length, 1, 'Stop 后的 after_tools 必须保持独立，不得与后续 wake 工具合并')
 
@@ -1026,5 +1027,196 @@ describe('会话工作区 Bug #04-#28 纯逻辑全量回归', () => {
     const notesKept = resolveTurnNotes(tNote)
     assert.equal(notesKept.length, 1)
     assert.equal(notesKept[0].note.text, '好')
+  })
+
+  it('v0.10.1 复评 P0-01 / P0-03 / P1-10：独立编辑生命周期 ID、严格服务端未读语义游标、统一 mid_reply 实时与历史去重', () => {
+    // P0-01：保存 A -> 取消 -> 重新编辑 B（revision 同样为 2），旧 PATCH A 回执绝不得清除或污染 B
+    resetQueuedEditStoreForTest()
+    const editA = startQueuedEdit({
+      sessionKey: 'claude:p001',
+      messageId: 'm-1',
+      baseVersion: 1,
+      originalText: '原文',
+      originalFiles: [],
+      draftText: '原文',
+    })
+    updateQueuedEditText('claude:p001', 'm-1', '草稿 A')
+    const snapA = getQueuedEditDraft('claude:p001', 'm-1')!
+    assert.equal(snapA.revision, 2)
+
+    // 取消并重新进入编辑 B（新 editId，但 revision 经一次输入后同样是 2）
+    clearQueuedEdit('claude:p001', 'm-1')
+    const editB = startQueuedEdit({
+      sessionKey: 'claude:p001',
+      messageId: 'm-1',
+      baseVersion: 1,
+      originalText: '原文',
+      originalFiles: [],
+      draftText: '原文',
+    })
+    assert.notEqual(editB.editId, editA.editId)
+    updateQueuedEditText('claude:p001', 'm-1', '草稿 B')
+    const snapB = getQueuedEditDraft('claude:p001', 'm-1')!
+    assert.equal(snapB.revision, 2)
+
+    // 旧 PATCH A 回执迟到 -> 既不清空 B，也不改写 B 的 baseVersion / originalText
+    const staleResult = commitQueuedEditSave('claude:p001', 'm-1', snapA.editId, snapA.revision, 2, '草稿 A', [])
+    assert.equal(staleResult, false)
+    const afterStale = getQueuedEditDraft('claude:p001', 'm-1')!
+    assert.equal(afterStale.editId, snapB.editId)
+    assert.equal(afterStale.draftText, '草稿 B')
+    assert.equal(afterStale.baseVersion, 1)
+    assert.equal(afterStale.originalText, '原文')
+
+    // 只有 B 自己的回执才清空 B
+    const commitB = commitQueuedEditSave('claude:p001', 'm-1', snapB.editId, snapB.revision, 3, '草稿 B', [])
+    assert.equal(commitB, true)
+    assert.equal(getQueuedEditDraft('claude:p001', 'm-1'), undefined)
+
+    // P0-03：正文 T、工具/内部过程/commentary/prompt 在 T+3s 时，lastLoadedAt 必须停留在 T，绝不推进至 T+3s
+    const tP003: Turn = {
+      id: 't-p003',
+      start: '2026-12-19T10:00:00Z',
+      source: 'terminal',
+      prompt: '查状态',
+      prompt_id: 'p-p003',
+      inbox: [
+        { id: 'in-int', kind: 'inbox', web: false, text: '团队内部消息', at: '2026-12-19T10:00:02Z', refs: [] },
+        { id: 'in-web', kind: 'inbox', web: true, text: '网页追问', at: '2026-12-19T10:00:03Z', delivered_at: '2026-12-19T10:00:03Z', refs: [] },
+      ],
+      items: [
+        { id: 'ask-tool', kind: 'ask', at: '2026-12-19T10:00:03Z', text: 'PreToolUse 提问', via: 'AskUserQuestion', refs: [] },
+        { id: 'st-int', kind: 'status', to: 'review', at: '2026-12-19T10:00:03Z', refs: [] },
+      ],
+      tools: {
+        n: 1,
+        sub: 0,
+        names: [{ name: 'Bash', n: 1 }],
+        list: [{ name: 'Bash', brief: 'go test', at: '2026-12-19T10:00:03Z' }],
+      },
+      messages: [
+        { id: 'm-final-T', source_id: 's-final-T', phase: 'final', seq: 1, text: '正式回复 T', at: '2026-12-19T10:00:00Z' },
+        { id: 'm-comm-T3', source_id: 's-comm-T3', phase: 'commentary', seq: 2, text: '中间进展 T+3s', at: '2026-12-19T10:00:03Z' },
+      ],
+      notes: [{ at: '2026-12-19T10:00:03Z', text: '中途短答', to: 'in-web' }],
+      reply_kind: 'none',
+      after: [{ id: 'af-comment', kind: 'comment', at: '2026-12-19T10:00:04Z', text: '轮后评论', refs: [] }],
+      after_tools: {
+        n: 1,
+        sub: 1,
+        names: [{ name: 'Read', n: 1 }],
+        list: [{ name: 'Read', brief: 'x.go', at: '2026-12-19T10:00:04Z', sub: true }],
+      },
+    }
+    const projT = projectConversation([tP003], [], [], { isActivelyRunning: true })
+    assert.equal(projT.lastLoadedAt, '2026-12-19T10:00:00Z')
+
+    // 待处理决策（kind='raise' 且 dec_status='pending'）属于服务端未读语义，计入 lastLoadedAt
+    const tWithPendingDec: Turn = {
+      ...tP003,
+      items: [
+        ...tP003.items,
+        { id: 'dec-1', kind: 'raise', dec: 'D-9', dec_status: 'pending', dec_title: '是否合并', at: '2026-12-19T10:00:02Z', refs: [] },
+      ],
+    }
+    const projDec = projectConversation([tWithPendingDec], [], [], { isActivelyRunning: true })
+    assert.equal(projDec.lastLoadedAt, '2026-12-19T10:00:02Z')
+
+    // 仅有 prompt 与工具、无任何正式答复与待处理决策时，lastLoadedAt 为空，绝不伪造安全游标
+    const tOnlyTools: Turn = {
+      id: 't-tools-only',
+      start: '2026-12-19T10:00:00Z',
+      source: 'terminal',
+      prompt: '跑测试',
+      prompt_id: 'p-only',
+      inbox: [],
+      items: [],
+      tools: { n: 1, sub: 0, names: [{ name: 'Bash', n: 1 }], list: [{ name: 'Bash', brief: 'pnpm test', at: '2026-12-19T10:00:03Z' }] },
+      messages: [],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+    assert.equal(projectConversation([tOnlyTools], [], [], { isActivelyRunning: true }).lastLoadedAt, '')
+
+    // P1-10：无 note.to 的早期独立短答遇到同文 Stop 绝不仅凭文本相等删除
+    const noToFarStop: Turn = {
+      id: 't-p110-1',
+      start: '2026-12-19T08:00:00Z',
+      end: '2026-12-19T08:02:00Z',
+      source: 'terminal',
+      prompt: '主任务',
+      inbox: [],
+      items: [],
+      tools: { n: 0, sub: 0, names: [], list: [] },
+      reply: '好',
+      reply_id: 'r-1',
+      reply_kind: 'full',
+      messages: [],
+      notes: [{ at: '2026-12-19T08:00:30Z', text: '好' }],
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+    }
+    assert.equal(resolveTurnNotes(noToFarStop).length, 1, '无 to 且距 Stop 90s 的独立短答不得被误删')
+
+    // 无 note.to 但后方来了更新的网页消息，即使距 Stop <= 15s 也不得误删
+    const noToNewerWeb: Turn = {
+      ...noToFarStop,
+      end: '2026-12-19T08:00:40Z',
+      inbox: [{ id: 'q2', kind: 'inbox', web: true, text: '补充一句', at: '2026-12-19T08:00:35Z', delivered_at: '2026-12-19T08:00:35Z', refs: [] }],
+    }
+    assert.equal(resolveTurnNotes(noToNewerWeb).length, 1, '无 to 但之后有新网页消息时不得被误删')
+
+    // 同一轮两条 note，前一条与 Stop 同文但非末尾 note，不得被误删
+    const nonLastNote: Turn = {
+      ...noToFarStop,
+      end: '2026-12-19T08:00:38Z',
+      notes: [
+        { at: '2026-12-19T08:00:30Z', text: '好', to: 'q1' },
+        { at: '2026-12-19T08:00:34Z', text: '正在检查', to: 'q1' },
+      ],
+    }
+    assert.equal(resolveTurnNotes(nonLastNote).length, 2, '非末尾 note 不得与 Stop 误合并')
+
+    // SSE 实时推送带 to 的 mid_reply 后遇到新网页消息与同文 Stop，保留独立短答
+    const liveBase = mkBasePage([
+      {
+        id: 't-live-mid',
+        start: '2026-12-19T08:00:00Z',
+        source: 'terminal',
+        prompt: '开始',
+        inbox: [
+          { id: 'q1', kind: 'inbox', web: true, text: '先确认', at: '2026-12-19T08:00:10Z', delivered_at: '2026-12-19T08:00:10Z', refs: [] },
+          { id: 'q2', kind: 'inbox', web: true, text: '继续吗', at: '2026-12-19T08:00:25Z', delivered_at: '2026-12-19T08:00:25Z', refs: [] },
+        ],
+        items: [],
+        tools: { n: 0, sub: 0, names: [], list: [] },
+        messages: [],
+        notes: [],
+        reply_kind: 'none',
+        after: [],
+        after_tools: { n: 0, sub: 0, names: [], list: [] },
+      },
+    ])
+    const afterMid = applyLiveSessionMsg(liveBase, {
+      rev: 1,
+      session_key: 'claude:s1',
+      kind: 'mid_reply',
+      turn_id: 't-live-mid',
+      mid_reply: { at: '2026-12-19T08:00:12Z', text: '好', to: 'q1' },
+    })
+    const afterStop = applyLiveSessionMsg(afterMid.data, {
+      rev: 2,
+      session_key: 'claude:s1',
+      kind: 'stop',
+      turn_id: 't-live-mid',
+      stop: { id: 'st-1', turn_id: 't-live-mid', at: '2026-12-19T08:00:30Z', reply: '好', reply_kind: 'full' },
+    })
+    const liveTurn = afterStop.data!.pages[0].turns![0]
+    const liveNotes = resolveTurnNotes(liveTurn)
+    assert.equal(liveNotes.length, 1)
+    assert.equal(liveNotes[0].note.to, 'q1')
+    assert.equal(liveNotes[0].note.text, '好')
   })
 })

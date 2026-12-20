@@ -26,6 +26,7 @@ import { t } from '../../i18n'
 import {
   clearQueuedEdit,
   commitQueuedEditSave,
+  getQueuedEditDraft,
   startQueuedEdit,
   updateQueuedEditText,
   useQueuedEditDraft,
@@ -814,7 +815,8 @@ export function QueuedMessageItem({
   const draftText = editSnap?.draftText ?? ''
   const [conflictErr, setConflictErr] = useState<string | null>(null)
   const [copyFailed, setCopyFailed] = useState(false)
-  const [saving, wrapSave] = useBusy()
+  const [savingEditId, setSavingEditId] = useState<string | null>(null)
+  const saving = savingEditId !== null && savingEditId === editSnap?.editId
   const [withdrawing, wrapWithdraw] = useBusy()
 
   const dl = item.delivery
@@ -842,31 +844,50 @@ export function QueuedMessageItem({
     setCopyFailed(false)
   }
 
-  const submitWithVersion = (expectedVersion: number) =>
-    void wrapSave(async () => {
-      if (!editSnap) return
-      const submittedRevision = editSnap.revision
-      const submittedFiles = [...editSnap.originalFiles]
-      const next = draftText.trim()
-      if (!next && submittedFiles.length === 0) return
-      setConflictErr(null)
-      const res = await editQueuedMessage(sessionKey, item.id, {
-        comment: next,
-        expected_version: expectedVersion,
-        client_request_id: makeClientRequestId(),
-      })
-      if (res) {
-        const nextVersion = res.delivery?.version ?? expectedVersion + 1
-        // V3 #01：只确认本次提交对应的本地修订号；若保存期间用户又输入了新文字，保留新草稿并推进 baseVersion
-        commitQueuedEditSave(sessionKey, item.id, submittedRevision, nextVersion, next, submittedFiles)
-        setConflictErr(null)
-        setCopyFailed(false)
-        onAfterMutate()
-      } else {
-        setConflictErr(t.ws.editConflictTitle)
-        onAfterMutate()
+  const submitWithVersion = (expectedVersion: number) => {
+    if (!editSnap || savingEditId === editSnap.editId) return
+    const submittedEditId = editSnap.editId
+    const submittedRevision = editSnap.revision
+    const submittedFiles = [...editSnap.originalFiles]
+    const next = draftText.trim()
+    if (!next && submittedFiles.length === 0) return
+    setConflictErr(null)
+    setSavingEditId(submittedEditId)
+    void (async () => {
+      try {
+        const res = await editQueuedMessage(sessionKey, item.id, {
+          comment: next,
+          expected_version: expectedVersion,
+          client_request_id: makeClientRequestId(),
+        })
+        if (res) {
+          const nextVersion = res.delivery?.version ?? expectedVersion + 1
+          // V3 #01 / P0-01：按独立编辑生命周期 ID 与修订号确认保存，旧回执绝不清除或修改新草稿
+          commitQueuedEditSave(
+            sessionKey,
+            item.id,
+            submittedEditId,
+            submittedRevision,
+            nextVersion,
+            next,
+            submittedFiles,
+          )
+          if (getQueuedEditDraft(sessionKey, item.id)?.editId === submittedEditId) {
+            setConflictErr(null)
+            setCopyFailed(false)
+          }
+          onAfterMutate()
+        } else {
+          if (getQueuedEditDraft(sessionKey, item.id)?.editId === submittedEditId) {
+            setConflictErr(t.ws.editConflictTitle)
+          }
+          onAfterMutate()
+        }
+      } finally {
+        setSavingEditId((cur) => (cur === submittedEditId ? null : cur))
       }
-    })
+    })()
+  }
 
   const doWithdraw = async () => {
     const ok = await confirm({
@@ -917,6 +938,7 @@ export function QueuedMessageItem({
       <div
         data-entry={item.id}
         data-queued-editing={item.id}
+        data-edit-id={editSnap.editId}
         data-edit-base-version={editSnap.baseVersion}
         data-edit-live-version={liveVersion}
         className="ws-composer-shell mt-4 ml-auto w-full max-w-[78%] rounded-[16px] p-3.5 max-sm:max-w-[94%]"
@@ -1424,6 +1446,7 @@ export const AssistantGroupBlock = memo(function AssistantGroupBlock({
   who,
   models,
   searchQuery,
+  searchSessionKey,
   locateId,
   activeHitEntryId,
   activeRowId,
@@ -1438,6 +1461,7 @@ export const AssistantGroupBlock = memo(function AssistantGroupBlock({
   who: string
   models: Record<string, string>
   searchQuery: string
+  searchSessionKey?: string | number
   locateId: string | null
   activeHitEntryId: string | null
   activeRowId?: string | null
@@ -1572,6 +1596,7 @@ export const AssistantGroupBlock = memo(function AssistantGroupBlock({
                   richCode
                   refVariant="plain"
                   searchHighlight={isHit ? searchQuery : undefined}
+                  searchSessionKey={isHit ? searchSessionKey : undefined}
                 />
               </div>
             )
@@ -1618,6 +1643,7 @@ export const AssistantGroupBlock = memo(function AssistantGroupBlock({
                   richCode
                   refVariant="plain"
                   searchHighlight={isHit ? searchQuery : undefined}
+                  searchSessionKey={isHit ? searchSessionKey : undefined}
                 />
               </div>
             )
@@ -1641,6 +1667,7 @@ export const AssistantGroupBlock = memo(function AssistantGroupBlock({
                 richCode
                 refVariant="plain"
                 searchHighlight={isHit ? searchQuery : undefined}
+                searchSessionKey={isHit ? searchSessionKey : undefined}
               />
               {item.showBriefNote && (
                 <p className="mt-1 text-[12px] text-fg-3">{t.turns.briefReply}</p>

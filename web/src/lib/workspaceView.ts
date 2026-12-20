@@ -152,11 +152,34 @@ export type ConversationBlock =
 export type ConversationProjection = {
   blocks: ConversationBlock[]
   visibleEntryIds: string[]
-  /** A3：当前已加载正文覆盖到的最新时间戳（空字符串表示尚未加载到任何有效时间戳记录）。 */
+  /** A3 / P0-03：按服务端未读统计语义（formal final / Stop reply / pending decision）已加载正文覆盖到的安全已读游标时间；普通工具与内部过程绝不推进此游标。 */
   lastLoadedAt: string
   /** 最后一个活跃运行中轮次信息（若未阻塞且在运行）。 */
   activeOpenTurn?: Turn
   lastRealIdx: number
+}
+
+// 精确比较两个 RFC3339 / RFC3339Nano 时间戳（避免字符串比较把 "10:00:00Z" 判大于 "10:00:00.5Z"，同时保留纳秒序）
+export function compareIsoTimestamps(a?: string | null, b?: string | null): number {
+  if (!a && !b) return 0
+  if (!a) return -1
+  if (!b) return 1
+  const aMs = Date.parse(a)
+  const bMs = Date.parse(b)
+  if (!Number.isFinite(aMs) || !Number.isFinite(bMs)) return a.localeCompare(b)
+  if (aMs !== bMs) return aMs < bMs ? -1 : 1
+  const subNs = (iso: string): string => {
+    const m = iso.match(/\.(\d+)/)
+    return (m?.[1] ?? '').padEnd(9, '0').slice(0, 9)
+  }
+  const aNs = subNs(a)
+  const bNs = subNs(b)
+  return aNs < bNs ? -1 : aNs > bNs ? 1 : 0
+}
+
+// 按服务端 internal/store/workspace.go 未读统计语义，仅待处理决策（kind='raise' 且 dec_status='pending'）计入未读
+function isServerUnreadPendingDecision(item: TurnItem): boolean {
+  return item.kind === 'raise' && item.dec_status === 'pending' && !item.note
 }
 
 export type ProjectConversationOptions = {
@@ -386,14 +409,13 @@ export function projectConversation(
   // 1. 展开所有轮次、排队消息、乐观发送为线性原始流
   const raw: RawItem[] = []
   const userSegments: UserGroupSegment[] = []
-  let maxLoadedMs = -1
   let lastLoadedAt = ''
 
   const noteLoadedTs = (iso?: string | null) => {
     if (!iso) return
     const ms = Date.parse(iso)
-    if (Number.isFinite(ms) && ms > maxLoadedMs) {
-      maxLoadedMs = ms
+    if (!Number.isFinite(ms)) return
+    if (!lastLoadedAt || compareIsoTimestamps(iso, lastLoadedAt) > 0) {
       lastLoadedAt = iso
     }
   }
@@ -413,7 +435,11 @@ export function projectConversation(
     const empty = timeline.length === 0 && afterSegments.length === 0
     if (empty) return
 
-    // V3 #03：不再用非可见的 turn.start / turn.end 推高 lastLoadedAt，仅统计实际渲染的可见对话条目时间
+    // V3 #03 / P0-03：严格按服务端未读语义（turn_messages(final) / turn_replies / pending decisions）计算安全已读游标，
+    // 绝不用 turn.start、空 turn.end、普通工具、after_tools、commentary 或内部过程推高 lastLoadedAt。
+    if (turn.reply?.trim() && turn.end) {
+      noteLoadedTs(turn.end)
+    }
 
     // B2：每一轮的助手输出与上一轮明确切组（Stop、独立 wake、跨轮绝不混进同一组或串联运行态）
     if (idx > 0) {
@@ -422,7 +448,6 @@ export function projectConversation(
 
     for (const entry of timeline) {
       if (entry.kind === 'terminal_prompt') {
-        noteLoadedTs(entry.at)
         raw.push({
           kind: 'user',
           key: `u:${tKey}:${entry.entryId}`,
@@ -438,7 +463,6 @@ export function projectConversation(
       }
       if (entry.kind === 'web_input') {
         const m = entry.item
-        noteLoadedTs(entry.deliveredAt || entry.at)
         raw.push({
           kind: 'user',
           key: `u:${tKey}:${m.id}`,
@@ -466,7 +490,9 @@ export function projectConversation(
         continue
       }
       if (entry.kind === 'urgent') {
-        noteLoadedTs(entry.item.at)
+        if (isServerUnreadPendingDecision(entry.item)) {
+          noteLoadedTs(entry.item.at)
+        }
         userSegments.push({ kind: 'break' })
         raw.push({
           kind: 'boundary',
@@ -480,7 +506,6 @@ export function projectConversation(
         continue
       }
       if (entry.kind === 'process') {
-        noteLoadedTs(entry.endAt || entry.at)
         userSegments.push({ kind: 'break' })
         raw.push({
           kind: 'assistant_item',
@@ -499,7 +524,6 @@ export function projectConversation(
         continue
       }
       if (entry.kind === 'note') {
-        noteLoadedTs(entry.note.at)
         userSegments.push({ kind: 'break' })
         raw.push({
           kind: 'assistant_item',
@@ -519,7 +543,9 @@ export function projectConversation(
         continue
       }
       // entry.kind === 'message'
-      noteLoadedTs(entry.msg.at)
+      if (entry.msg.phase === 'final') {
+        noteLoadedTs(entry.msg.at)
+      }
       userSegments.push({ kind: 'break' })
       if (entry.msg.phase === 'commentary') {
         raw.push({
@@ -576,7 +602,9 @@ export function projectConversation(
     for (const seg of afterSegments) {
       userSegments.push({ kind: 'break' })
       if (seg.kind === 'after_item') {
-        noteLoadedTs(seg.at)
+        if (isServerUnreadPendingDecision(seg.item)) {
+          noteLoadedTs(seg.item.at || seg.at)
+        }
         raw.push({
           kind: 'boundary',
           key: `after:${tKey}:${seg.item.id}`,
@@ -588,7 +616,6 @@ export function projectConversation(
           isAfter: true,
         })
       } else {
-        noteLoadedTs(seg.block.endAt || seg.at)
         raw.push({
           kind: 'after_process',
           key: seg.block.key,

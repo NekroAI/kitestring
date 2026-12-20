@@ -953,6 +953,10 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 			},
 		})
 	case ev.Name == protocol.EventMidReply && ev.AgentID == "" && strings.TrimSpace(ev.LastReply) != "":
+		to := ""
+		if id, err := h.store.ResolveMidReplyTarget(ctx, key, ev.Prompt, ev.Time, 3*time.Second); err == nil {
+			to = id
+		}
 		h.broker.publishSessionMsg(SessionMsgPush{
 			SessionKey: key,
 			Kind:       "mid_reply",
@@ -960,6 +964,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 			MidReply: &TurnNote{
 				At:   ev.Time,
 				Text: ev.LastReply,
+				To:   to,
 			},
 		})
 	}

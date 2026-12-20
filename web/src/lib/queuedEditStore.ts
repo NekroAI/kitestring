@@ -6,6 +6,8 @@ import type { Schemas } from '../api/client.ts'
 // 编辑器不会因行组件卸载而丢失用户未保存的草稿，始终保留明确的恢复/复制/填入输入框入口。
 
 export type QueuedEditDraft = {
+  /** P0-01：每次进入编辑态生成的独立生命周期 ID，隔离旧 PATCH 回执与重新打开的新草稿。 */
+  editId: string
   sessionKey: string
   messageId: string
   baseVersion: number
@@ -21,8 +23,18 @@ const EMPTY_LIST: readonly QueuedEditDraft[] = []
 
 let draftsMap = new Map<string, QueuedEditDraft>()
 let hydrated = false
+let editIdSeq = 0
 const sessionCache = new Map<string, readonly QueuedEditDraft[]>()
 const listeners = new Set<() => void>()
+
+function createEditId(): string {
+  editIdSeq += 1
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10)
+  return `qe-${Date.now().toString(36)}-${editIdSeq}-${rand}`
+}
 
 function draftKey(sessionKey: string, messageId: string): string {
   return `${sessionKey}\0${messageId}`
@@ -54,6 +66,7 @@ function hydrateOnce() {
         typeof item.draftText === 'string'
       ) {
         draftsMap.set(draftKey(item.sessionKey, item.messageId), {
+          editId: typeof item.editId === 'string' && item.editId.trim() ? item.editId : createEditId(),
           sessionKey: item.sessionKey,
           messageId: item.messageId,
           baseVersion: typeof item.baseVersion === 'number' ? item.baseVersion : 1,
@@ -94,16 +107,19 @@ function subscribe(fn: () => void) {
   }
 }
 
-export function startQueuedEdit(draft: Omit<QueuedEditDraft, 'updatedAt' | 'revision'>): void {
+export function startQueuedEdit(draft: Omit<QueuedEditDraft, 'editId' | 'updatedAt' | 'revision'>): QueuedEditDraft {
   hydrateOnce()
-  draftsMap = new Map(draftsMap)
-  draftsMap.set(draftKey(draft.sessionKey, draft.messageId), {
+  const next: QueuedEditDraft = {
     ...draft,
+    editId: createEditId(),
     originalFiles: [...draft.originalFiles],
     revision: 1,
     updatedAt: Date.now(),
-  })
+  }
+  draftsMap = new Map(draftsMap)
+  draftsMap.set(draftKey(draft.sessionKey, draft.messageId), next)
   emit()
+  return next
 }
 
 export function updateQueuedEditText(sessionKey: string, messageId: string, draftText: string): void {
@@ -116,10 +132,13 @@ export function updateQueuedEditText(sessionKey: string, messageId: string, draf
   emit()
 }
 
-// 01 (P0)：仅当当前草稿修订号与提交快照一致时才清空；若保存期间用户又输入了新内容，保留新草稿并推进 baseVersion。
+// 01 (P0) / P0-01：同时校验独立编辑生命周期 ID（editId）与修订号（revision）：
+// - editId 不一致说明已取消并重新打开新草稿，旧 PATCH 回执完全忽略，绝不清除或修改新草稿；
+// - 同一 editId 内仅当 revision 一致才清空；若保存期间继续输入，保留新草稿并单调推进 baseVersion。
 export function commitQueuedEditSave(
   sessionKey: string,
   messageId: string,
+  submittedEditId: string,
   submittedRevision: number,
   nextBaseVersion: number,
   savedText: string,
@@ -129,11 +148,17 @@ export function commitQueuedEditSave(
   const k = draftKey(sessionKey, messageId)
   const cur = draftsMap.get(k)
   if (!cur) return true
+  if (!submittedEditId || cur.editId !== submittedEditId) {
+    return false
+  }
   if (cur.revision === submittedRevision) {
     draftsMap = new Map(draftsMap)
     draftsMap.delete(k)
     emit()
     return true
+  }
+  if (nextBaseVersion < cur.baseVersion) {
+    return false
   }
   draftsMap = new Map(draftsMap)
   draftsMap.set(k, {

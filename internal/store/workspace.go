@@ -821,3 +821,56 @@ func (s *Store) WithdrawQueuedWebReply(ctx context.Context, sessionKey, id strin
 	}
 	return d, nil
 }
+
+// ResolveMidReplyTarget 找到一条中途回答（EventMidReply）对应的已送达网页消息 ID（P1-10），
+// 与 internal/hub/turns.go 的 attachMidReplies 口径保持一致：
+// 仅匹配同一会话、未撤回且已送达（delivered_at <= at + slack）的网页消息；
+// 若 prompt 非空则优先匹配正文一致且最近送达的那条，否则取最近送达的一条。
+func (s *Store) ResolveMidReplyTarget(ctx context.Context, sessionKey, prompt string, at time.Time, slack time.Duration) (string, error) {
+	if sessionKey == "" {
+		return "", nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, answer, delivered_at FROM decisions
+		WHERE session_key = ? AND kind = ? AND COALESCE(requirement_id, '') = '' AND question = ?
+			AND withdrawn_at = '' AND delivered_at IS NOT NULL AND delivered_at <> ''
+		ORDER BY seq DESC LIMIT 100`,
+		sessionKey, KindNote, WebReplyQuestion)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+
+	cutoff := at.Add(slack)
+	wantPrompt := strings.TrimSpace(strings.ReplaceAll(prompt, "\r\n", "\n"))
+	var bestID string
+	var bestAt time.Time
+	var matchID string
+	var matchAt time.Time
+
+	for rows.Next() {
+		var id, ans, delivStr string
+		if err := rows.Scan(&id, &ans, &delivStr); err != nil {
+			return "", err
+		}
+		dt := parseTS(delivStr)
+		if dt.IsZero() || dt.After(cutoff) {
+			continue
+		}
+		if bestID == "" || dt.After(bestAt) {
+			bestID, bestAt = id, dt
+		}
+		if wantPrompt != "" {
+			normAns := strings.TrimSpace(strings.ReplaceAll(ans, "\r\n", "\n"))
+			if normAns == wantPrompt && (matchID == "" || dt.After(matchAt)) {
+				matchID, matchAt = id, dt
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if matchID != "" {
+		return matchID, nil
+	}
+	return bestID, nil
+}
