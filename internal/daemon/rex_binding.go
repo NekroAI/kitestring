@@ -75,8 +75,9 @@ func (d *Daemon) reserveRex(q protocol.StartSessionReq, cwd string) (*rexLaunch,
 		}
 		return nil, &res
 	}
+	fullAccess := q.Tool == protocol.ToolCodex && q.CodexFullAccess && !q.ReadOnly && !strings.EqualFold(strings.TrimSpace(q.Mode), protocol.SessionModePlan)
 	l := &rexLaunch{LaunchID: q.ReqID, ReqID: q.ReqID, Tool: q.Tool, ProjectID: q.ProjectID, Role: q.Role,
-		Cwd: cwd, OriginalCwd: cwd, ReadOnly: q.ReadOnly, Created: time.Now(), done: make(chan struct{}), spawning: true, started: make(chan struct{}),
+		Cwd: cwd, OriginalCwd: cwd, ReadOnly: q.ReadOnly, FullAccess: fullAccess, Created: time.Now(), done: make(chan struct{}), spawning: true, started: make(chan struct{}),
 		isolate: r.pendingWriterLocked(cwd)}
 	if q.Tool == protocol.ToolClaude {
 		l.ExpectSID = newUUID()
@@ -99,7 +100,7 @@ func (d *Daemon) finishReservation(l *rexLaunch) {
 }
 
 func (l *rexLaunch) resultLocked() protocol.StartSessionResult {
-	res := protocol.StartSessionResult{ReqID: l.ReqID, OK: true, Tool: l.Tool, ActualCwd: l.Cwd, WorktreeCreated: l.WorktreeCreated, Launch: protocol.LaunchRex, LaunchID: l.LaunchID, Terminal: l.Terminal, Stage: protocol.StageTerminal}
+	res := protocol.StartSessionResult{ReqID: l.ReqID, OK: true, Tool: l.Tool, ActualCwd: l.Cwd, WorktreeCreated: l.WorktreeCreated, Launch: protocol.LaunchRex, LaunchID: l.LaunchID, Terminal: l.Terminal, FullAccess: l.FullAccess, Stage: protocol.StageTerminal}
 	if l.Bound {
 		res.Stage, res.SessionKey, res.ConversationID = protocol.StageOnline, l.SessionKey, l.CID
 	} else if l.TimedOut {
@@ -121,7 +122,7 @@ func (l *rexLaunch) bindLocked(sid, inst string) {
 }
 
 func (l *rexLaunch) messageLocked() protocol.Envelope {
-	b := &protocol.LaunchBound{ReqID: l.ReqID, LaunchID: l.LaunchID, Tool: l.Tool, OK: l.Bound, Stage: protocol.StageOnline, SessionKey: l.SessionKey, ConversationID: l.CID, ProjectID: l.ProjectID, Role: l.Role, Cwd: l.Cwd, Terminal: l.Terminal}
+	b := &protocol.LaunchBound{ReqID: l.ReqID, LaunchID: l.LaunchID, Tool: l.Tool, OK: l.Bound, Stage: protocol.StageOnline, SessionKey: l.SessionKey, ConversationID: l.CID, ProjectID: l.ProjectID, Role: l.Role, Cwd: l.Cwd, Terminal: l.Terminal, FullAccess: l.FullAccess}
 	if !l.Bound {
 		b.Stage = protocol.StageNeedsUser
 		b.Error = "终端已开出，会话尚未连接。请在目标设备检查工作区信任、登录、权限和纸鸢 hooks"
@@ -235,6 +236,26 @@ func (d *Daemon) rexBoundCodex(key string) (*rexLaunch, bool) {
 	}
 	cp := *best
 	return &cp, true
+}
+
+// isRexCodexFullAccess 判断该会话是否为本机以完整访问权限启动的 Rex Codex 会话。
+func (d *Daemon) isRexCodexFullAccess(key string) bool {
+	if !strings.HasPrefix(key, protocol.ToolCodex+":") {
+		return false
+	}
+	d.rex.mu.Lock()
+	defer d.rex.mu.Unlock()
+	d.rex.loadLocked()
+	var best *rexLaunch
+	for _, l := range d.rex.state.Launches {
+		if l == nil || !l.Bound || l.Tool != protocol.ToolCodex || l.SessionKey != key {
+			continue
+		}
+		if best == nil || l.Created.After(best.Created) {
+			best = l
+		}
+	}
+	return best != nil && best.FullAccess
 }
 
 // direct 只是内存队列，只有 Hub 确认写入才停止重发。

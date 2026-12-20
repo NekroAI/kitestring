@@ -16,14 +16,15 @@ import (
 const rexStartsKey = "pending_rex_starts_v1"
 
 type pendingLaunch struct {
-	DeviceID  string
-	Until     time.Time
-	Digest    string
-	Tool      string
-	ProjectID string
-	Role      string
-	Result    *protocol.LaunchBound
-	changed   chan struct{}
+	DeviceID   string
+	Until      time.Time
+	Digest     string
+	Tool       string
+	ProjectID  string
+	Role       string
+	FullAccess bool
+	Result     *protocol.LaunchBound
+	changed    chan struct{}
 }
 
 func (h *Hub) restoreRexStarts() {
@@ -155,6 +156,11 @@ func (h *Hub) handleLaunchBound(ctx context.Context, dev store.Device, b protoco
 			h.launchMu.Unlock()
 			h.log.Warn("登记 Rex 会话失败", "err", err)
 			return false
+		}
+		if b.FullAccess || (p != nil && p.FullAccess) {
+			if err := h.store.SetSessionFullAccess(ctx, b.SessionKey, true); err != nil {
+				h.log.Warn("记录会话完整访问标记失败", "session", b.SessionKey, "err", err)
+			}
 		}
 	}
 	if p == nil {

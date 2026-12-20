@@ -43,6 +43,7 @@ type rexLaunch struct {
 	Role            string    `json:"role,omitempty"`
 	Cwd             string    `json:"cwd"`
 	ReadOnly        bool      `json:"read_only,omitempty"`
+	FullAccess      bool      `json:"full_access,omitempty"`
 	ExpectSID       string    `json:"expect_sid,omitempty"`
 	Terminal        string    `json:"terminal,omitempty"`
 	RexSession      string    `json:"rex_session,omitempty"`
@@ -282,18 +283,38 @@ func (d *Daemon) startRexSession(ctx context.Context, q protocol.StartSessionReq
 	if err != nil {
 		return rexFail(q, tool, cwd, wtCreated, fmt.Sprintf("本机找不到 %s 命令", tool))
 	}
+	effectiveFullAccess := tool == protocol.ToolCodex && q.CodexFullAccess && !q.ReadOnly && !strings.EqualFold(strings.TrimSpace(q.Mode), protocol.SessionModePlan)
+	codexCompactLimit := 0
+	if tool == protocol.ToolCodex {
+		codexCompactLimit = q.CodexAutoCompactTokenLimit
+	}
 	if !d.rexFaked() {
 		// Hub 上一次快照与实际启动可能相隔很久。再检查本机的这个工具，不探测其他账号。
 		info := relay.ProbeInteractiveTool(ctx, tool, bin)
 		if tool == protocol.ToolCodex && !info.CodexNoDaemon {
 			return rexFail(q, tool, cwd, wtCreated, protocol.CodexRexUnavailable)
 		}
+		if effectiveFullAccess && !info.CodexFullAccess {
+			return rexFail(q, tool, cwd, wtCreated, "本机 Codex 版本不支持完整访问参数，请更新 Codex 后重新检测")
+		}
+		if codexCompactLimit > 0 && !info.CodexAutoCompact {
+			return rexFail(q, tool, cwd, wtCreated, "本机 Codex 版本不支持传入自动压缩阈值，请更新 Codex 后重新检测")
+		}
 		if !info.MinVersionOK || info.WrapperOnly || (info.AuthState != protocol.AuthLoggedIn && !(q.ManualLogin && info.AuthState == protocol.AuthUnknown)) {
 			return rexFail(q, tool, cwd, wtCreated, "本机工具版本或登录状态不满足开启条件，请重新检测")
 		}
 	}
 	argv, err := relay.BuildInteractiveArgv(relay.InteractiveLaunch{
-		Tool: tool, Bin: bin, SessionID: l.ExpectSID, Cwd: cwd, Model: q.Model, Mode: q.Mode, ReadOnly: q.ReadOnly, Prompt: q.Prompt,
+		Tool:                       tool,
+		Bin:                        bin,
+		SessionID:                  l.ExpectSID,
+		Cwd:                        cwd,
+		Model:                      q.Model,
+		Mode:                       q.Mode,
+		ReadOnly:                   q.ReadOnly,
+		CodexFullAccess:            effectiveFullAccess,
+		CodexAutoCompactTokenLimit: codexCompactLimit,
+		Prompt:                     q.Prompt,
 	})
 	if err != nil {
 		return rexFail(q, tool, cwd, wtCreated, err.Error())

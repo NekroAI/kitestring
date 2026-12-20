@@ -436,14 +436,16 @@ const codexNoDaemonFlag = "--no-daemon"
 
 // InteractiveLaunch 描述在交互终端里启动官方 CLI 的参数。
 type InteractiveLaunch struct {
-	Tool      string
-	Bin       string
-	SessionID string // Claude Code：用 --session-id 预先指定会话 ID
-	Cwd       string
-	Model     string
-	Mode      string
-	ReadOnly  bool
-	Prompt    string
+	Tool                       string
+	Bin                        string
+	SessionID                  string // Claude Code：用 --session-id 预先指定会话 ID
+	Cwd                        string
+	Model                      string
+	Mode                       string
+	ReadOnly                   bool
+	CodexFullAccess            bool // 仅设备所有者开启默认完整访问且非只读 Codex Rex 会话时生效
+	CodexAutoCompactTokenLimit int  // >0 时通过 Codex 原生 -c model_auto_compact_token_limit=<N> 传入
+	Prompt                     string
 }
 
 // claudePermissionMode 把会话执行模式规整为 claude --permission-mode 的取值；
@@ -464,7 +466,7 @@ func claudePermissionMode(mode string, readOnly bool) string {
 }
 
 // BuildInteractiveArgv 组装官方交互式启动语法：首条指令作为启动参数（不是送键），放在 -- 之后，
-// 前导连字符、引号、换行都按原样传入；不传任何跳过权限确认或工作区信任的参数。
+// 前导连字符、引号、换行都按原样传入；默认不传跳过权限确认参数，仅在设备所有者开启默认完整访问且非只读的 Codex Rex 会话中传入 -a never -s danger-full-access。
 func BuildInteractiveArgv(l InteractiveLaunch) ([]string, error) {
 	if strings.TrimSpace(l.Bin) == "" {
 		return nil, errors.New("缺少可执行文件")
@@ -497,9 +499,17 @@ func BuildInteractiveArgv(l InteractiveLaunch) ([]string, error) {
 		if m := strings.TrimSpace(l.Model); m != "" {
 			argv = append(argv, "-m", m)
 		}
+		if l.CodexAutoCompactTokenLimit > 0 {
+			if err := protocol.ValidateCodexAutoCompactTokenLimit(l.CodexAutoCompactTokenLimit); err != nil {
+				return nil, err
+			}
+			argv = append(argv, "-c", fmt.Sprintf("model_auto_compact_token_limit=%d", l.CodexAutoCompactTokenLimit))
+		}
 		if l.ReadOnly || strings.EqualFold(strings.TrimSpace(l.Mode), protocol.SessionModePlan) {
-			// 只读身份用 Codex 自带的只读沙箱保证不改文件
+			// 只读身份和计划模式强制使用 Codex 自带的只读沙箱，绝不因完整访问开关放宽权限
 			argv = append(argv, "-s", "read-only")
+		} else if l.CodexFullAccess {
+			argv = append(argv, "-a", "never", "-s", "danger-full-access")
 		}
 	default:
 		return nil, fmt.Errorf("不支持在 Rex 终端里开启 %q", l.Tool)

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -33,12 +34,19 @@ func (c *deviceConn) supportsRexInstall() bool {
 	return c.helloSeen && c.caps[protocol.CapRexInstall]
 }
 
+func (c *deviceConn) supportsCodexRexLaunchOpts() bool {
+	c.helloMu.Lock()
+	defer c.helloMu.Unlock()
+	return c.helloSeen && c.caps[protocol.CapCodexRexLaunchOpts]
+}
+
 // harnessFacts 是判断时需要的连接信息（从当前连接读，离线时为零值）。
 type harnessFacts struct {
 	online       bool
 	autoSession  bool
 	rexLaunch    bool
 	agyCompact   bool
+	codexRexOpts bool
 	quota        *protocol.AgyQuota
 	requireQuota bool
 	model        string
@@ -55,8 +63,53 @@ func (h *Hub) factsFor(dev store.Device) harnessFacts {
 		f.autoSession = c.supportsAutoSession() || dev.SupportsAutoSession
 		f.rexLaunch = c.supportsRexLaunch()
 		f.agyCompact = c.supportsAgyCompact()
+		f.codexRexOpts = c.supportsCodexRexLaunchOpts()
 	}
 	return f
+}
+
+func codexRexOptsSupport(dev store.Device, tool string, f harnessFacts) (fullAccess, fullSupported bool, fullReason string, compactLimit int, compactSupported bool, compactReason string) {
+	if tool != protocol.ToolCodex {
+		return false, false, "", 0, false, ""
+	}
+	fullAccess = protocol.EffectiveCodexFullAccess(dev.ToolConfig)
+	compactLimit = protocol.EffectiveCodexAutoCompactTokenLimit(dev.ToolConfig)
+	if dev.Revoked {
+		return fullAccess, false, "设备已移除", compactLimit, false, "设备已移除"
+	}
+	if !f.online {
+		const msg = "设备当前离线，上线后核对支持情况"
+		return fullAccess, false, msg, compactLimit, false, msg
+	}
+	if !f.codexRexOpts {
+		const msg = "设备上的后台服务版本较旧，更新后可用"
+		return fullAccess, false, msg, compactLimit, false, msg
+	}
+	info := findToolInfo(dev, protocol.ToolCodex)
+	if info == nil {
+		const msg = "尚未检测设备上的 Codex，请先重新检测"
+		return fullAccess, false, msg, compactLimit, false, msg
+	}
+	if !info.Installed {
+		return fullAccess, false, "设备未安装 Codex", compactLimit, false, "设备未安装 Codex"
+	}
+	if info.WrapperOnly {
+		const msg = "设备上的 Codex 需要安装原生 .exe 程序"
+		return fullAccess, false, msg, compactLimit, false, msg
+	}
+	if !info.CodexNoDaemon {
+		const msg = "设备上的 Codex 不支持在 Rex 终端中单独启动，请更新后重新检测"
+		return fullAccess, false, msg, compactLimit, false, msg
+	}
+	fullSupported = info.CodexFullAccess
+	if !fullSupported {
+		fullReason = "设备上的 Codex 版本不支持完整访问参数，请更新后重新检测"
+	}
+	compactSupported = info.CodexAutoCompact
+	if !compactSupported {
+		compactReason = "设备上的 Codex 版本不支持传入自动压缩阈值，请更新后重新检测"
+	}
+	return fullAccess, fullSupported, fullReason, compactLimit, compactSupported, compactReason
 }
 
 func findToolInfo(dev store.Device, tool string) *protocol.DeviceToolInfo {
@@ -118,6 +171,7 @@ func evalHarness(dev store.Device, tool string, f harnessFacts) protocol.Harness
 	st.LaunchModeSet = tool == protocol.ToolCodex && tc.LaunchMode != ""
 	st.NeedsRex = st.LaunchMode == protocol.LaunchRex
 	st.AutoCompactEnabled, st.AutoCompactSupported, st.AutoCompactReason = compactDeviceSupport(dev, tool, f)
+	st.CodexFullAccess, st.CodexFullAccessSupported, st.CodexFullAccessReason, st.CodexAutoCompactTokenLimit, st.CodexAutoCompactSupported, st.CodexAutoCompactReason = codexRexOptsSupport(dev, tool, f)
 	info := findToolInfo(dev, tool)
 	if info != nil {
 		st.Probed = true
@@ -293,12 +347,14 @@ func (h *Hub) handleDeviceRex(ctx context.Context, dev store.Device, ri *protoco
 // —— 网页接口：按项修改设备工具设置、安装 Rex ——
 
 type deviceToolPatchBody struct {
-	Tool          string `json:"tool,omitempty" enum:",agy,codex,claude"`
-	Auto          string `json:"auto,omitempty" enum:",on,off,default" doc:"允许自动开启：on / off / default（恢复工具默认）；不传不改"`
-	AutoCompact   string `json:"auto_compact,omitempty" enum:",on,off" doc:"允许按申请压缩上下文（仅 agy 可选，默认关，与自动开启独立）：on / off；不传不改"`
-	ManualAuth    string `json:"manual_auth,omitempty" enum:",logged_in,logged_out,auto" doc:"手动登录标记：logged_in / logged_out / auto（恢复自动检测）；不传不改"`
-	LaunchMode    string `json:"launch_mode,omitempty" enum:",rex,exec" doc:"启动方式（仅 Codex 可选）；不传不改"`
-	MaxConcurrent int    `json:"max_concurrent,omitempty" doc:"设备同时运行上限；不传不改"`
+	Tool                       string  `json:"tool,omitempty" enum:",agy,codex,claude"`
+	Auto                       string  `json:"auto,omitempty" enum:",on,off,default" doc:"允许自动开启：on / off / default（恢复工具默认）；不传不改"`
+	AutoCompact                string  `json:"auto_compact,omitempty" enum:",on,off" doc:"允许按申请压缩上下文（仅 agy 可选，默认关，与自动开启独立）：on / off；不传不改"`
+	ManualAuth                 string  `json:"manual_auth,omitempty" enum:",logged_in,logged_out,auto" doc:"手动登录标记：logged_in / logged_out / auto（恢复自动检测）；不传不改"`
+	LaunchMode                 string  `json:"launch_mode,omitempty" enum:",rex,exec" doc:"启动方式（仅 Codex 可选）；不传不改"`
+	CodexFullAccess            string  `json:"codex_full_access,omitempty" enum:",on,off" doc:"Codex Rex 可写会话默认完整访问（仅 Codex 可选，默认关）：on / off；不传不改"`
+	CodexAutoCompactTokenLimit *string `json:"codex_auto_compact_token_limit,omitempty" doc:"Codex 自动压缩上下文阈值（仅 Codex 可选，支持 250k、250000 等；传空字符串清空并沿用本机默认；不传不改）"`
+	MaxConcurrent              int     `json:"max_concurrent,omitempty" doc:"设备同时运行上限；不传不改"`
 }
 
 type rexInstallBody struct {
@@ -331,9 +387,25 @@ func (h *Hub) registerHarnessWeb(api huma.API) {
 		if b.AutoCompact != "" && b.Tool != protocol.ToolAgy {
 			return nil, huma.Error400BadRequest("第一期仅 Antigravity 支持按申请压缩上下文")
 		}
+		if b.CodexFullAccess != "" && b.Tool != protocol.ToolCodex {
+			return nil, huma.Error400BadRequest("只有 Codex 可以设置默认完整访问")
+		}
+		if b.CodexAutoCompactTokenLimit != nil && b.Tool != protocol.ToolCodex {
+			return nil, huma.Error400BadRequest("只有 Codex 可以设置自动压缩阈值")
+		}
 		if _, err := h.store.PatchDeviceToolConfig(ctx, d.ID, store.ToolConfigPatch{
-			Tool: b.Tool, Auto: b.Auto, AutoCompact: b.AutoCompact, ManualAuth: b.ManualAuth, LaunchMode: b.LaunchMode, MaxConcurrent: b.MaxConcurrent,
+			Tool:                       b.Tool,
+			Auto:                       b.Auto,
+			AutoCompact:                b.AutoCompact,
+			ManualAuth:                 b.ManualAuth,
+			LaunchMode:                 b.LaunchMode,
+			CodexFullAccess:            b.CodexFullAccess,
+			CodexAutoCompactTokenLimit: b.CodexAutoCompactTokenLimit,
+			MaxConcurrent:              b.MaxConcurrent,
 		}); err != nil {
+			if errors.Is(err, protocol.ErrBadCodexAutoCompactLimit) {
+				return nil, huma.Error400BadRequest(err.Error())
+			}
 			if err == store.ErrBadToolPatch {
 				return nil, huma.Error400BadRequest(fmt.Sprintf("设置项取值不对（同时运行上限需在 %d～%d 之间）", protocol.MinDeviceMaxConcurrent, protocol.MaxDeviceMaxConcurrent))
 			}

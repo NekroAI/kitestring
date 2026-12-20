@@ -7617,6 +7617,8 @@ export interface components {
             route_status?: components["schemas"]["DeviceRouteStatus"];
             /** @description 设备版本是否支持工具检测与跨设备自动开会话（R-627） */
             supports_auto_session: boolean;
+            /** @description 设备版本是否支持 Codex Rex 默认完整访问与自动压缩阈值配置 */
+            supports_codex_rex_opts: boolean;
             /** @description 设备版本是否支持从网页一键安装 Rex */
             supports_rex_install: boolean;
             /** @description 设备版本是否支持在 Rex 终端里开启 Claude Code / Codex */
@@ -7673,6 +7675,10 @@ export interface components {
             auth_state: "logged_in" | "logged_out" | "unknown";
             /** Format: date-time */
             checked_at: string;
+            /** @description Codex CLI 支持通过 -c 传入 model_auto_compact_token_limit */
+            codex_auto_compact?: boolean;
+            /** @description Codex CLI 支持 -a never 与 -s danger-full-access 完整访问参数 */
+            codex_full_access?: boolean;
             /** @description Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动 */
             codex_no_daemon?: boolean;
             /** @description Codex CLI 支持 queue --thread --message 原生队列唤醒 */
@@ -7695,6 +7701,13 @@ export interface components {
              * @enum {string}
              */
             auto_compact?: "" | "on" | "off";
+            /** @description Codex 自动压缩上下文阈值（仅 Codex 可选，支持 250k、250000 等；传空字符串清空并沿用本机默认；不传不改） */
+            codex_auto_compact_token_limit?: string;
+            /**
+             * @description Codex Rex 可写会话默认完整访问（仅 Codex 可选，默认关）：on / off；不传不改
+             * @enum {string}
+             */
+            codex_full_access?: "" | "on" | "off";
             /**
              * @description 启动方式（仅 Codex 可选）；不传不改
              * @enum {string}
@@ -8900,6 +8913,21 @@ export interface components {
             block?: string;
             /** Format: date-time */
             checked_at?: string;
+            /** @description 当前无法传入自动压缩阈值的原因（给人看） */
+            codex_auto_compact_reason?: string;
+            /** @description 该设备的后台服务与 Codex CLI 是否支持传入自动压缩阈值 */
+            codex_auto_compact_supported: boolean;
+            /**
+             * Format: int64
+             * @description 该设备上经 Rex 新开的 Codex 会话自动压缩阈值（token 数；0 表示沿用本机默认）
+             */
+            codex_auto_compact_token_limit?: number;
+            /** @description 该设备上经 Rex 新开的可写 Codex 会话是否默认使用完整访问权限（默认关） */
+            codex_full_access: boolean;
+            /** @description 当前无法使用默认完整访问的原因（给人看） */
+            codex_full_access_reason?: string;
+            /** @description 该设备的后台服务与 Codex CLI 是否支持默认完整访问 */
+            codex_full_access_supported: boolean;
             installed: boolean;
             /** @enum {string} */
             launch_mode: "rex" | "exec" | "acp";
@@ -11611,6 +11639,8 @@ export interface components {
             /** Format: date-time */
             ended_at?: string;
             first_prompt?: string;
+            /** @description 会话启动时是否启用了 Codex 默认完整访问权限 */
+            full_access?: boolean;
             /** Format: date-time */
             idle_at?: string;
             /** Format: date-time */
@@ -12864,6 +12894,9 @@ export interface components {
         ToolUserConfig: {
             auto_compact_enabled?: boolean;
             auto_enabled?: boolean;
+            /** Format: int64 */
+            codex_auto_compact_token_limit?: number;
+            codex_full_access?: boolean;
             /** @enum {string} */
             launch_mode?: "" | "rex" | "exec";
             /** @enum {string} */

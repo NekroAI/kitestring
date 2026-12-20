@@ -13,6 +13,65 @@ export const HARNESS_TOOL_ORDER: readonly AutoTool[] = ['claude', 'codex', 'agy'
 export const DEFAULT_MAX_CONCURRENT = 3
 export const MIN_MAX_CONCURRENT = 1
 export const MAX_MAX_CONCURRENT = 32
+export const MIN_CODEX_AUTO_COMPACT_LIMIT = 1000
+export const MAX_CODEX_AUTO_COMPACT_LIMIT = 10_000_000
+
+export type CodexAutoCompactParseResult =
+  | { ok: true; value: number }
+  | { ok: false; code: 'format' | 'fraction' | 'range' }
+
+// 与后端 protocol.ParseCodexAutoCompactTokenLimit 保持一致：
+// 留空返回 0（沿用本机默认）；支持 250k、250K、250000、250,000、0.25m 等格式；非法或超范围明确报错。
+export function parseCodexAutoCompactLimit(raw: string): CodexAutoCompactParseResult {
+  const trimmed = raw.trim()
+  if (trimmed === '') return { ok: true, value: 0 }
+  const cleaned = trimmed.replace(/[,_]/g, '').trim()
+  if (!cleaned) return { ok: false, code: 'format' }
+
+  let mult = 1
+  let body = cleaned
+  const last = cleaned[cleaned.length - 1]
+  if (last === 'k' || last === 'K') {
+    mult = 1000
+    body = cleaned.slice(0, -1).trim()
+  } else if (last === 'm' || last === 'M') {
+    mult = 1_000_000
+    body = cleaned.slice(0, -1).trim()
+  }
+  if (!body || body.startsWith('+') || body.startsWith('-')) return { ok: false, code: 'format' }
+
+  let total: number
+  if (body.includes('.')) {
+    if (mult === 1) return { ok: false, code: 'format' }
+    const parts = body.split('.')
+    if (parts.length !== 2 || !/^\d+$/.test(parts[0]) || !/^\d+$/.test(parts[1])) return { ok: false, code: 'format' }
+    const fracTrim = parts[1].replace(/0+$/, '')
+    let scale = 1
+    for (let i = 0; i < fracTrim.length; i++) {
+      scale *= 10
+      if (scale > mult) return { ok: false, code: 'fraction' }
+    }
+    if (mult % scale !== 0) return { ok: false, code: 'fraction' }
+    const iv = Number(parts[0])
+    const fv = fracTrim ? Number(fracTrim) : 0
+    if (!Number.isSafeInteger(iv) || !Number.isSafeInteger(fv)) return { ok: false, code: 'range' }
+    total = iv * mult + fv * (mult / scale)
+  } else {
+    if (!/^\d+$/.test(body)) return { ok: false, code: 'format' }
+    const iv = Number(body)
+    if (!Number.isSafeInteger(iv)) return { ok: false, code: 'range' }
+    total = iv * mult
+  }
+
+  if (!Number.isSafeInteger(total) || total < MIN_CODEX_AUTO_COMPACT_LIMIT || total > MAX_CODEX_AUTO_COMPACT_LIMIT) {
+    return { ok: false, code: 'range' }
+  }
+  return { ok: true, value: total }
+}
+
+export function formatCodexTokenLimit(n: number): string {
+  return n.toLocaleString('en-US')
+}
 
 export function toolLabel(tool: string): string {
   switch (tool.trim().toLowerCase()) {
@@ -69,6 +128,9 @@ function missingHarness(d: Device, tool: AutoTool): HarnessStatus {
     auto_is_default: true,
     auto_compact_enabled: false,
     auto_compact_supported: false,
+    codex_full_access: false,
+    codex_full_access_supported: false,
+    codex_auto_compact_supported: false,
     launch_mode: tool === 'agy' ? 'acp' : tool === 'codex' ? 'exec' : 'rex',
     launch_modes: [],
     launch_mode_set: false,
@@ -100,7 +162,15 @@ export function checkDeviceToolReady(d: Device, tool: string): DeviceToolReadine
 
 // 「设置 → Harness」默认只列装了这个工具、或为它单独设置过的设备
 export function toolShownByDefault(h: HarnessStatus): boolean {
-  return h.installed || !h.auto_is_default || !!h.auto_compact_enabled || !!h.manual_auth_state || h.launch_mode_set
+  return (
+    h.installed ||
+    !h.auto_is_default ||
+    !!h.auto_compact_enabled ||
+    !!h.codex_full_access ||
+    (h.codex_auto_compact_token_limit ?? 0) > 0 ||
+    !!h.manual_auth_state ||
+    h.launch_mode_set
+  )
 }
 
 // 登录标记可用的操作：「标为已登录」只在自动检测结果未知时有意义；「标为未登录」随时可收紧；有标记时可恢复自动检测。

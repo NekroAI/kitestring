@@ -372,3 +372,133 @@ func TestRexConcurrentReplay(t *testing.T) {
 		t.Fatal("duplicated launch")
 	}
 }
+
+func TestRexLaunch_CodexFullAccessAutoCompactAndResumeRedeliver(t *testing.T) {
+	d, f, ws := setupRexDaemon(t)
+	var mu sync.Mutex
+	var spawned [][]string
+	sidFull := "01a28738-1636-7892-ac81-000000000101"
+	sidRO := "01a28738-1636-7892-ac81-000000000102"
+	sidOff := "01a28738-1636-7892-ac81-000000000103"
+
+	f.onSpawn = func(argv []string, lid string) {
+		mu.Lock()
+		spawned = append(spawned, append([]string(nil), argv...))
+		mu.Unlock()
+		switch lid {
+		case "req-full":
+			postHook(t, d, protocol.ToolCodex, "SessionStart", sidFull, ws, lid)
+		case "req-ro":
+			postHook(t, d, protocol.ToolCodex, "SessionStart", sidRO, ws, lid)
+		case "req-off":
+			postHook(t, d, protocol.ToolCodex, "SessionStart", sidOff, ws, lid)
+		}
+	}
+
+	// 1. 可写 + 默认完整访问 + 自动压缩阈值 250000
+	resFull := d.handleStartSession(protocol.StartSessionReq{
+		ReqID:                      "req-full",
+		Tool:                       protocol.ToolCodex,
+		Launch:                     protocol.LaunchRex,
+		Role:                       "aide",
+		ProjectID:                  "p1",
+		Cwd:                        ws,
+		CodexFullAccess:            true,
+		CodexAutoCompactTokenLimit: 250000,
+		Prompt:                     "aide task",
+	})
+	if !resFull.OK || !resFull.FullAccess || resFull.Stage != protocol.StageOnline {
+		t.Fatalf("expected full access online result, got %+v", resFull)
+	}
+
+	// 2. 只读评审即使误传 CodexFullAccess=true 也必须强制 -s read-only，且不记录 FullAccess
+	resRO := d.handleStartSession(protocol.StartSessionReq{
+		ReqID:                      "req-ro",
+		Tool:                       protocol.ToolCodex,
+		Launch:                     protocol.LaunchRex,
+		Role:                       "reviewer",
+		ProjectID:                  "p-ro",
+		Cwd:                        ws,
+		ReadOnly:                   true,
+		CodexFullAccess:            true,
+		CodexAutoCompactTokenLimit: 250000,
+		Prompt:                     "review task",
+	})
+	if !resRO.OK || resRO.FullAccess {
+		t.Fatalf("readonly result must have FullAccess=false: %+v", resRO)
+	}
+
+	// 3. 开关关闭且未设阈值：沿用本机默认，无 -a / -s / -c
+	ws2 := t.TempDir()
+	f.onSpawn = func(argv []string, lid string) {
+		mu.Lock()
+		spawned = append(spawned, append([]string(nil), argv...))
+		mu.Unlock()
+		postHook(t, d, protocol.ToolCodex, "SessionStart", sidOff, ws2, lid)
+	}
+	resOff := d.handleStartSession(protocol.StartSessionReq{
+		ReqID:     "req-off",
+		Tool:      protocol.ToolCodex,
+		Launch:    protocol.LaunchRex,
+		Role:      "dev",
+		ProjectID: "p2",
+		Cwd:       ws2,
+		Prompt:    "off task",
+	})
+	if !resOff.OK || resOff.FullAccess {
+		t.Fatalf("off result unexpected: %+v", resOff)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(spawned) != 3 {
+		t.Fatalf("expected 3 spawns, got %d", len(spawned))
+	}
+	// 检查 1: 可写完整访问 + 250000
+	fullPre := spawned[0][:slices.Index(spawned[0], "--")]
+	for _, want := range []string{"--no-daemon", "-c", "model_auto_compact_token_limit=250000", "-a", "never", "-s", "danger-full-access"} {
+		if !slices.Contains(fullPre, want) {
+			t.Fatalf("full access argv missing %q: %q", want, spawned[0])
+		}
+	}
+	// 检查 2: 只读会话强制 -s read-only，不含 never / danger-full-access
+	roPre := spawned[1][:slices.Index(spawned[1], "--")]
+	if !slices.Contains(roPre, "read-only") || !slices.Contains(roPre, "model_auto_compact_token_limit=250000") {
+		t.Fatalf("readonly argv missing expected flags: %q", spawned[1])
+	}
+	if slices.Contains(roPre, "never") || slices.Contains(roPre, "danger-full-access") || slices.Contains(roPre, "-a") {
+		t.Fatalf("readonly argv leaked full access flags: %q", spawned[1])
+	}
+	// 检查 3: 关闭态无额外参数
+	offPre := spawned[2][:slices.Index(spawned[2], "--")]
+	for _, bad := range []string{"-a", "never", "-s", "danger-full-access", "-c"} {
+		if slices.Contains(offPre, bad) {
+			t.Fatalf("off argv leaked %q: %q", bad, spawned[2])
+		}
+	}
+
+	// 验证压缩/恢复时 rolePrompt 补发危险操作约束（完整访问会话带，普通会话与只读会话不带）
+	d.mu.Lock()
+	if d.roles == nil {
+		d.roles = map[string]string{}
+	}
+	d.roles[protocol.SessionKey(protocol.ToolCodex, sidFull)] = "aide"
+	d.roles[protocol.SessionKey(protocol.ToolCodex, sidRO)] = "reviewer"
+	d.roles[protocol.SessionKey(protocol.ToolCodex, sidOff)] = "dev"
+	d.mu.Unlock()
+
+	for _, src := range []string{"compact", "resume"} {
+		pFull := d.rolePrompt(protocol.Event{Tool: protocol.ToolCodex, Name: "SessionStart", SessionID: sidFull, Source: src})
+		if !strings.Contains(pFull, "危险操作约束（Codex 完整访问）") {
+			t.Fatalf("%s redeliver missing CodexSafetyRules for full-access session: %q", src, pFull)
+		}
+		pRO := d.rolePrompt(protocol.Event{Tool: protocol.ToolCodex, Name: "SessionStart", SessionID: sidRO, Source: src})
+		if strings.Contains(pRO, "危险操作约束（Codex 完整访问）") {
+			t.Fatalf("%s redeliver must not include CodexSafetyRules for readonly session", src)
+		}
+		pOff := d.rolePrompt(protocol.Event{Tool: protocol.ToolCodex, Name: "SessionStart", SessionID: sidOff, Source: src})
+		if strings.Contains(pOff, "危险操作约束（Codex 完整访问）") {
+			t.Fatalf("%s redeliver must not include CodexSafetyRules for off session", src)
+		}
+	}
+}

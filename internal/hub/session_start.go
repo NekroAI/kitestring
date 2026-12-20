@@ -441,7 +441,7 @@ func (h *Hub) resolveTargetDevice(ctx context.Context, projectID, projectName, d
 }
 
 // buildAutoStartPrompt 组装自动开启新会话的首轮提示词（身份接任 / 交接认领 / 初始任务）。
-func buildAutoStartPrompt(tool, role, projectName, handoffCode, task string, readOnly bool) string {
+func buildAutoStartPrompt(tool, role, projectName, handoffCode, task string, readOnly, codexFullAccess bool) string {
 	var parts []string
 	if hc := strings.TrimSpace(handoffCode); hc != "" {
 		parts = append(parts, fmt.Sprintf("请立即运行 `ks takeover --handoff %s` 接棒并读取完整交接上下文。", hc))
@@ -459,6 +459,8 @@ func buildAutoStartPrompt(tool, role, projectName, handoffCode, task string, rea
 		parts = append(parts, "当前为只读模式，仅阅读代码与审查，不要修改仓库文件。读代码优先用 "+tool+" 自带的读文件和搜索工具。"+
 			"ks 命令（如 ks role、ks req）可以照常运行；也可以运行 grep、rg、cat、head、tail、ls、wc、find 和 git log、show、diff、status、blame 这些只读命令，"+
 			"命令之间只能用 | 相连，不要用 ;、&&、重定向、$( ) 等和别的命令连在一起，find 不要带 -exec、-delete；搜索内容里有 | 时用双引号括起来。")
+	} else if tool == protocol.ToolCodex && codexFullAccess {
+		parts = append(parts, strings.TrimSpace(protocol.CodexSafetyRules))
 	}
 	if t := strings.TrimSpace(task); t != "" {
 		parts = append(parts, "初始任务：\n"+t)
@@ -636,6 +638,29 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 		h.launchMu.Unlock()
 		return StartSessionResp{}, huma.Error400BadRequest(fmt.Sprintf("设备「%s」上的纸鸢版本较旧，不支持在 Rex 终端里开启，请更新", dev.Name))
 	}
+	codexFullAccess := launch == protocol.LaunchRex && tool == protocol.ToolCodex && !readOnly && protocol.EffectiveCodexFullAccess(dev.ToolConfig)
+	codexCompactLimit := 0
+	if launch == protocol.LaunchRex && tool == protocol.ToolCodex {
+		codexCompactLimit = protocol.EffectiveCodexAutoCompactTokenLimit(dev.ToolConfig)
+	}
+	if codexFullAccess || codexCompactLimit > 0 {
+		if !c.supportsCodexRexLaunchOpts() {
+			h.mu.Unlock()
+			h.launchMu.Unlock()
+			return StartSessionResp{}, huma.Error400BadRequest(fmt.Sprintf("设备「%s」上的后台服务版本较旧，不支持 Codex 默认完整访问或自动压缩阈值配置，请更新后再开启，或在「设置 → 设备」关闭对应配置", dev.Name))
+		}
+		info := findToolInfo(dev, protocol.ToolCodex)
+		if codexFullAccess && (info == nil || !info.CodexFullAccess) {
+			h.mu.Unlock()
+			h.launchMu.Unlock()
+			return StartSessionResp{}, huma.Error400BadRequest(fmt.Sprintf("设备「%s」上的 Codex 版本不支持完整访问参数，请更新 Codex 后重新检测，或在「设置 → 设备」关闭默认完整访问", dev.Name))
+		}
+		if codexCompactLimit > 0 && (info == nil || !info.CodexAutoCompact) {
+			h.mu.Unlock()
+			h.launchMu.Unlock()
+			return StartSessionResp{}, huma.Error400BadRequest(fmt.Sprintf("设备「%s」上的 Codex 版本不支持传入自动压缩阈值，请更新 Codex 后重新检测，或在「设置 → 设备」清空该项", dev.Name))
+		}
+	}
 
 	if t, ok := h.startDedupe[dk]; ok && time.Since(t) < startRPCWait {
 		h.mu.Unlock()
@@ -651,7 +676,7 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 	h.starts[reqID] = resCh
 	h.mu.Unlock()
 	if launch == protocol.LaunchRex {
-		h.pendingLaunches[reqID] = &pendingLaunch{DeviceID: dev.ID, Until: time.Now().Add(rexPendingTTL), Digest: hash, Tool: tool, ProjectID: proj.ID, Role: role}
+		h.pendingLaunches[reqID] = &pendingLaunch{DeviceID: dev.ID, Until: time.Now().Add(rexPendingTTL), Digest: hash, Tool: tool, ProjectID: proj.ID, Role: role, FullAccess: codexFullAccess}
 		if err := h.saveRexStarts(ctx); err != nil {
 			delete(h.pendingLaunches, reqID)
 			h.launchMu.Unlock()
@@ -679,25 +704,27 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 	if tool == protocol.ToolAgy {
 		mode = protocol.NormalizeAgyACPMode(mode, readOnly)
 	}
-	prompt := buildAutoStartPrompt(tool, role, proj.Name, in.HandoffCode, in.Task, readOnly)
+	prompt := buildAutoStartPrompt(tool, role, proj.Name, in.HandoffCode, in.Task, readOnly, codexFullAccess)
 	c.send(protocol.Envelope{
 		Type: protocol.MsgStartSession,
 		StartSession: &protocol.StartSessionReq{
-			ReqID:       reqID,
-			Tool:        tool,
-			Role:        role,
-			ProjectID:   proj.ID,
-			ProjectName: proj.Name,
-			Cwd:         cwd,
-			Worktree:    useWorktree,
-			Model:       strings.TrimSpace(in.Model),
-			Mode:        mode,
-			Prompt:      prompt,
-			HandoffCode: strings.TrimSpace(in.HandoffCode),
-			Task:        strings.TrimSpace(in.Task),
-			ReadOnly:    readOnly,
-			Launch:      wireLaunch(tool, launch),
-			ManualLogin: dev.ToolConfig != nil && dev.ToolConfig.Tools[tool].ManualAuthState == protocol.AuthLoggedIn,
+			ReqID:                      reqID,
+			Tool:                       tool,
+			Role:                       role,
+			ProjectID:                  proj.ID,
+			ProjectName:                proj.Name,
+			Cwd:                        cwd,
+			Worktree:                   useWorktree,
+			Model:                      strings.TrimSpace(in.Model),
+			Mode:                       mode,
+			Prompt:                     prompt,
+			HandoffCode:                strings.TrimSpace(in.HandoffCode),
+			Task:                       strings.TrimSpace(in.Task),
+			ReadOnly:                   readOnly,
+			Launch:                     wireLaunch(tool, launch),
+			CodexFullAccess:            codexFullAccess,
+			CodexAutoCompactTokenLimit: codexCompactLimit,
+			ManualLogin:                dev.ToolConfig != nil && dev.ToolConfig.Tools[tool].ManualAuthState == protocol.AuthLoggedIn,
 		},
 	})
 
@@ -745,7 +772,7 @@ func (h *Hub) startSession(ctx context.Context, in startSessionIn) (StartSession
 			return StartSessionResp{}, huma.Error502BadGateway("设备返回的 Rex 开启结果与请求不符")
 		}
 		if stage == protocol.StageOnline {
-			b := protocol.LaunchBound{LaunchID: reqID, ReqID: reqID, Tool: tool, OK: true, Stage: stage, SessionKey: sessionKey, ConversationID: res.ConversationID, ProjectID: proj.ID, Cwd: actualCwd, Role: role, Terminal: res.Terminal}
+			b := protocol.LaunchBound{LaunchID: reqID, ReqID: reqID, Tool: tool, OK: true, Stage: stage, SessionKey: sessionKey, ConversationID: res.ConversationID, ProjectID: proj.ID, Cwd: actualCwd, Role: role, Terminal: res.Terminal, FullAccess: codexFullAccess || res.FullAccess}
 			if !h.handleLaunchBound(ctx, dev, b) {
 				return StartSessionResp{}, huma.Error502BadGateway("登记 Rex 会话失败")
 			}
@@ -1194,6 +1221,17 @@ func (h *Hub) registerAutoSessionWeb(api huma.API) {
 		for toolName, tc := range in.Body.Tools {
 			if tc.AutoCompactEnabled != nil && *tc.AutoCompactEnabled && toolName != protocol.ToolAgy {
 				return nil, huma.Error400BadRequest("第一期仅 Antigravity 支持按申请压缩上下文")
+			}
+			if tc.CodexFullAccess != nil && *tc.CodexFullAccess && toolName != protocol.ToolCodex {
+				return nil, huma.Error400BadRequest("只有 Codex 可以设置默认完整访问")
+			}
+			if tc.CodexAutoCompactTokenLimit != 0 {
+				if toolName != protocol.ToolCodex {
+					return nil, huma.Error400BadRequest("只有 Codex 可以设置自动压缩阈值")
+				}
+				if verr := protocol.ValidateCodexAutoCompactTokenLimit(tc.CodexAutoCompactTokenLimit); verr != nil {
+					return nil, huma.Error400BadRequest(verr.Error())
+				}
 			}
 		}
 		if err := h.store.SetDeviceToolConfig(ctx, d.ID, in.Body); err != nil {

@@ -400,6 +400,8 @@ var addedColumns = []struct{ table, column, ddl string }{
 	{"sessions", "auto_started", "INTEGER NOT NULL DEFAULT 0"},
 	// 会话实际运行方式（terminal / rex / exec / acp）；空串为旧记录，按 tool 推断旧路径
 	{"sessions", "launch_mode", "TEXT NOT NULL DEFAULT ''"},
+	// 会话是否由纸鸢以完整访问权限启动（仅 Codex Rex 可写会话开启默认完整访问时置 1，不改变已有会话）
+	{"sessions", "full_access", "INTEGER NOT NULL DEFAULT 0"},
 	// 设备上报的 Rex 准备情况快照（JSON）
 	{"devices", "rex_info", "TEXT NOT NULL DEFAULT ''"},
 	// R-627：推荐开会话 / 超限并发审批的结构化元数据（JSON）

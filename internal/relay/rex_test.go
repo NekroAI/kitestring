@@ -333,3 +333,142 @@ func TestCodexNoDaemonOnlyForRex(t *testing.T) {
 		t.Fatal("exec must keep its own launch options")
 	}
 }
+
+func TestBuildInteractiveArgv_CodexFullAccessAndAutoCompact(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("类 Unix 路径用例")
+	}
+	// 1. 开关关闭且未设阈值：完全沿用原有行为，不传审批/沙箱/配置覆盖参数
+	a, err := BuildInteractiveArgv(InteractiveLaunch{
+		Tool:   protocol.ToolCodex,
+		Bin:    "/x/codex",
+		Cwd:    "/repo",
+		Prompt: "hi",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOff := []string{"/x/codex", "--no-daemon", "-C", "/repo", "--", "hi"}
+	if !slices.Equal(a, wantOff) {
+		t.Fatalf("default off argv = %q, want %q", a, wantOff)
+	}
+
+	// 2. 开关开启 + 可写会话 + 自动压缩阈值 250000：传入 -c model_auto_compact_token_limit=250000 与 -a never -s danger-full-access
+	a, err = BuildInteractiveArgv(InteractiveLaunch{
+		Tool:                       protocol.ToolCodex,
+		Bin:                        "/x/codex",
+		Cwd:                        "/repo",
+		Model:                      "gpt-5.4",
+		CodexFullAccess:            true,
+		CodexAutoCompactTokenLimit: 250000,
+		Prompt:                     "do work",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOn := []string{
+		"/x/codex", "--no-daemon", "-C", "/repo", "-m", "gpt-5.4",
+		"-c", "model_auto_compact_token_limit=250000",
+		"-a", "never", "-s", "danger-full-access",
+		"--", "do work",
+	}
+	if !slices.Equal(a, wantOn) {
+		t.Fatalf("full access + compact argv = %q, want %q", a, wantOn)
+	}
+
+	// 3. 开关开启但为只读会话（ReadOnly=true 或 Mode=plan）：强制只读 -s read-only，绝不传 never / danger-full-access
+	for _, tc := range []InteractiveLaunch{
+		{Tool: protocol.ToolCodex, Bin: "/x/codex", Cwd: "/repo", ReadOnly: true, CodexFullAccess: true, CodexAutoCompactTokenLimit: 250000, Prompt: "review"},
+		{Tool: protocol.ToolCodex, Bin: "/x/codex", Cwd: "/repo", Mode: protocol.SessionModePlan, CodexFullAccess: true, CodexAutoCompactTokenLimit: 250000, Prompt: "plan"},
+	} {
+		a, err := BuildInteractiveArgv(tc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRO := []string{
+			"/x/codex", "--no-daemon", "-C", "/repo",
+			"-c", "model_auto_compact_token_limit=250000",
+			"-s", "read-only",
+			"--", tc.Prompt,
+		}
+		if !slices.Equal(a, wantRO) {
+			t.Fatalf("readonly argv = %q, want %q", a, wantRO)
+		}
+		pre := a[:slices.Index(a, "--")]
+		if slices.Contains(pre, "never") || slices.Contains(pre, "danger-full-access") || slices.Contains(pre, "-a") {
+			t.Fatalf("readonly session leaked full access flags: %q", a)
+		}
+	}
+
+	// 4. 仅设置自动压缩阈值、开关关闭：只传 -c，不改权限
+	a, err = BuildInteractiveArgv(InteractiveLaunch{
+		Tool:                       protocol.ToolCodex,
+		Bin:                        "/x/codex",
+		Cwd:                        "/repo",
+		CodexAutoCompactTokenLimit: 250000,
+		Prompt:                     "compact only",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCompactOnly := []string{
+		"/x/codex", "--no-daemon", "-C", "/repo",
+		"-c", "model_auto_compact_token_limit=250000",
+		"--", "compact only",
+	}
+	if !slices.Equal(a, wantCompactOnly) {
+		t.Fatalf("compact only argv = %q, want %q", a, wantCompactOnly)
+	}
+
+	// 5. Claude 绝不受 Codex 配置影响
+	a, err = BuildInteractiveArgv(InteractiveLaunch{
+		Tool:                       protocol.ToolClaude,
+		Bin:                        "/x/claude",
+		SessionID:                  "u-1",
+		CodexFullAccess:            true,
+		CodexAutoCompactTokenLimit: 250000,
+		Prompt:                     "claude",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(a, "danger-full-access") || slices.Contains(a, "model_auto_compact_token_limit=250000") {
+		t.Fatalf("claude leaked codex flags: %q", a)
+	}
+
+	// 6. 非法自动压缩阈值直接报错
+	if _, err := BuildInteractiveArgv(InteractiveLaunch{
+		Tool:                       protocol.ToolCodex,
+		Bin:                        "/x/codex",
+		CodexAutoCompactTokenLimit: 500,
+		Prompt:                     "bad",
+	}); err == nil {
+		t.Fatal("expected invalid compact token limit to fail")
+	}
+}
+
+func TestParseCodexHelpCaps(t *testing.T) {
+	fullHelp := `Usage: codex [OPTIONS] [PROMPT]
+Options:
+  -c, --config <key=value>
+  -s, --sandbox <SANDBOX_MODE>
+      [possible values: read-only, workspace-write, danger-full-access]
+  -a, --ask-for-approval <APPROVAL_POLICY>
+      - on-request: ask
+      - never: never ask
+      --no-daemon
+`
+	caps := parseCodexHelpCaps(fullHelp)
+	if !caps.noDaemon || !caps.fullAccess || !caps.autoCompact {
+		t.Fatalf("expected all caps true, got %+v", caps)
+	}
+
+	minimalHelp := `Usage: codex [OPTIONS]
+Options:
+      --no-daemon
+`
+	caps2 := parseCodexHelpCaps(minimalHelp)
+	if !caps2.noDaemon || caps2.fullAccess || caps2.autoCompact {
+		t.Fatalf("unexpected caps for minimal help: %+v", caps2)
+	}
+}

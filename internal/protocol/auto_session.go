@@ -22,6 +22,8 @@ const (
 	CapCodexQueueStatusAck = "codex_queue_ack_status"
 	// CapMessageClaim 表示 daemon 在投递网页消息前会向 Hub 原子领取，支持安全修改与撤回（R-905）。
 	CapMessageClaim = "message_claim"
+	// CapCodexRexLaunchOpts 表示 daemon 在 Rex 终端开启 Codex 会话时支持默认完整访问与自动压缩阈值启动参数。
+	CapCodexRexLaunchOpts = "codex_rex_launch_opts"
 
 	// 会话实际运行方式（随会话持久化；设备偏好只影响以后开启的会话）。
 	LaunchTerminal = "terminal" // 用户自己在终端里开的会话（只观察）
@@ -58,6 +60,10 @@ const (
 	MinDeviceMaxConcurrent     = 1
 	MaxDeviceMaxConcurrent     = 32
 
+	// Codex 自动压缩阈值允许范围（token 数）；0 表示留空沿用本机默认。
+	MinCodexAutoCompactTokenLimit = 1000
+	MaxCodexAutoCompactTokenLimit = 10_000_000
+
 	// 会话执行权限模式（D-11072 #5）。
 	SessionModeAuto        = "auto"
 	SessionModeAcceptEdits = "accept_edits"
@@ -91,9 +97,11 @@ const CodexRexUnavailable = "无法确认 Codex 支持 --no-daemon，请更新�
 // DeviceToolInfo 是设备后台服务上报的单个 CLI 工具安装与登录态快照（R-627）。
 // 仅包含版本号、安装状态、登录状态与安全摘要，绝不包含账号邮箱、Token 或凭据原文。
 type DeviceToolInfo struct {
-	CodexNoDaemon bool      `json:"codex_no_daemon,omitempty" doc:"Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动"`
-	CodexQueue    bool      `json:"codex_queue,omitempty" doc:"Codex CLI 支持 queue --thread --message 原生队列唤醒"`
-	WrapperOnly   bool      `json:"wrapper_only,omitempty"` // Windows 未找到可直接启动的原生程序
+	CodexNoDaemon    bool      `json:"codex_no_daemon,omitempty" doc:"Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动"`
+	CodexQueue       bool      `json:"codex_queue,omitempty" doc:"Codex CLI 支持 queue --thread --message 原生队列唤醒"`
+	CodexFullAccess  bool      `json:"codex_full_access,omitempty" doc:"Codex CLI 支持 -a never 与 -s danger-full-access 完整访问参数"`
+	CodexAutoCompact bool      `json:"codex_auto_compact,omitempty" doc:"Codex CLI 支持通过 -c 传入 model_auto_compact_token_limit"`
+	WrapperOnly      bool      `json:"wrapper_only,omitempty"` // Windows 未找到可直接启动的原生程序
 	Tool          string    `json:"tool" enum:"agy,codex,claude"`
 	Installed     bool      `json:"installed"`
 	Version       string    `json:"version,omitempty"`
@@ -116,6 +124,12 @@ type ToolUserConfig struct {
 	// AutoCompactEnabled：是否允许纸鸢在该设备上对已验证的托管 agy ACP 会话按申请压缩上下文（R-904）。
 	// 默认关闭（nil / false）；必须由设备所有者明确开启，不能沿用 AutoEnabled。
 	AutoCompactEnabled *bool `json:"auto_compact_enabled,omitempty"`
+	// CodexFullAccess：是否允许纸鸢在该设备上经 Rex 新开的可写 Codex 会话默认使用完整访问权限（never + danger-full-access）。
+	// 默认关闭（nil / false）；必须由设备所有者主动开启，只读会话始终强制只读。
+	CodexFullAccess *bool `json:"codex_full_access,omitempty"`
+	// CodexAutoCompactTokenLimit：纸鸢经 Rex 新开 Codex 会话时通过原生 model_auto_compact_token_limit 传入的自动压缩阈值（token 数）；
+	// 0 表示留空，沿用本机默认值。
+	CodexAutoCompactTokenLimit int `json:"codex_auto_compact_token_limit,omitempty"`
 }
 
 // DeviceToolConfig 是用户在「设置 → 设备」中为单台设备保存的工具开关与并发配置（R-627）。
@@ -148,6 +162,27 @@ func EffectiveToolAutoCompactEnabled(tool string, cfg *DeviceToolConfig) bool {
 	}
 	tc, ok := cfg.Tools[ToolAgy]
 	return ok && tc.AutoCompactEnabled != nil && *tc.AutoCompactEnabled
+}
+
+// EffectiveCodexFullAccess 返回该设备上 Codex Rex 可写会话是否已由所有者开启「默认完整访问」（默认关闭）。
+func EffectiveCodexFullAccess(cfg *DeviceToolConfig) bool {
+	if cfg == nil || cfg.Tools == nil {
+		return false
+	}
+	tc, ok := cfg.Tools[ToolCodex]
+	return ok && tc.CodexFullAccess != nil && *tc.CodexFullAccess
+}
+
+// EffectiveCodexAutoCompactTokenLimit 返回该设备上为 Codex Rex 会话配置的自动压缩阈值（token 数）；未配置或非法返回 0。
+func EffectiveCodexAutoCompactTokenLimit(cfg *DeviceToolConfig) int {
+	if cfg == nil || cfg.Tools == nil {
+		return 0
+	}
+	tc, ok := cfg.Tools[ToolCodex]
+	if !ok || tc.CodexAutoCompactTokenLimit < MinCodexAutoCompactTokenLimit || tc.CodexAutoCompactTokenLimit > MaxCodexAutoCompactTokenLimit {
+		return 0
+	}
+	return tc.CodexAutoCompactTokenLimit
 }
 
 // LaunchModes 返回工具可选的启动方式；第一项为新配置推荐值。
@@ -260,6 +295,11 @@ type StartSessionReq struct {
 	// Launch 是要求的运行方式（rex / exec / acp）；留空按旧版行为（agy ACP、codex exec）。
 	// 只有声明了 CapRexLaunch 的 daemon 才会收到 rex，旧 daemon 不会把它当成 exec。
 	Launch string `json:"launch,omitempty"`
+	// CodexFullAccess 仅由 Hub 按设备所有者开关与是否只读计算，严禁由调用方透传；
+	// 仅对声明了 CapCodexRexLaunchOpts 的 daemon 且经 Rex 新开的可写 Codex 会话生效。
+	CodexFullAccess bool `json:"codex_full_access,omitempty"`
+	// CodexAutoCompactTokenLimit 仅由 Hub 按设备配置读取；>0 时启动 Codex Rex 会话通过原生 model_auto_compact_token_limit 传入。
+	CodexAutoCompactTokenLimit int `json:"codex_auto_compact_token_limit,omitempty"`
 }
 
 // StartSessionResult 是目标设备后台服务执行 StartSessionReq 后回传的结果（R-627）。
@@ -277,7 +317,8 @@ type StartSessionResult struct {
 	Stage    string `json:"stage,omitempty"`
 	LaunchID string `json:"launch_id,omitempty"`
 	// Terminal 是 Rex 里的显示名（会话 / 标签页名），不含本机地址或 Rex 内部编号。
-	Terminal string `json:"terminal,omitempty"`
+	Terminal   string `json:"terminal,omitempty"`
+	FullAccess bool   `json:"full_access,omitempty"`
 }
 
 // LaunchBound 是 daemon 在 Rex 终端里的会话回报（或确认失败、超时）后发给 Hub 的关联结果。
@@ -294,6 +335,7 @@ type LaunchBound struct {
 	Role           string `json:"role,omitempty"`
 	Cwd            string `json:"cwd,omitempty"`
 	Terminal       string `json:"terminal,omitempty"`
+	FullAccess     bool   `json:"full_access,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 
@@ -516,7 +558,13 @@ type HarnessStatus struct {
 	Ready                bool   `json:"ready" doc:"现在能否由纸鸢在这台设备上开启此工具"`
 	Block                string `json:"block,omitempty" doc:"不能开启的原因代码"`
 	Reason               string `json:"reason,omitempty" doc:"不能开启的原因（给人看）"`
-	AutoCompactEnabled   bool   `json:"auto_compact_enabled" doc:"是否允许该设备上的托管 agy 会话按申请压缩上下文（默认关，R-904）"`
-	AutoCompactSupported bool   `json:"auto_compact_supported" doc:"该设备的工具版本与后台服务是否满足按申请压缩条件（R-904）"`
-	AutoCompactReason    string `json:"auto_compact_reason,omitempty" doc:"当前无法按申请压缩的原因（给人看，R-904）"`
+	AutoCompactEnabled          bool   `json:"auto_compact_enabled" doc:"是否允许该设备上的托管 agy 会话按申请压缩上下文（默认关，R-904）"`
+	AutoCompactSupported        bool   `json:"auto_compact_supported" doc:"该设备的工具版本与后台服务是否满足按申请压缩条件（R-904）"`
+	AutoCompactReason           string `json:"auto_compact_reason,omitempty" doc:"当前无法按申请压缩的原因（给人看，R-904）"`
+	CodexFullAccess             bool   `json:"codex_full_access" doc:"该设备上经 Rex 新开的可写 Codex 会话是否默认使用完整访问权限（默认关）"`
+	CodexFullAccessSupported    bool   `json:"codex_full_access_supported" doc:"该设备的后台服务与 Codex CLI 是否支持默认完整访问"`
+	CodexFullAccessReason       string `json:"codex_full_access_reason,omitempty" doc:"当前无法使用默认完整访问的原因（给人看）"`
+	CodexAutoCompactTokenLimit  int    `json:"codex_auto_compact_token_limit,omitempty" doc:"该设备上经 Rex 新开的 Codex 会话自动压缩阈值（token 数；0 表示沿用本机默认）"`
+	CodexAutoCompactSupported   bool   `json:"codex_auto_compact_supported" doc:"该设备的后台服务与 Codex CLI 是否支持传入自动压缩阈值"`
+	CodexAutoCompactReason      string `json:"codex_auto_compact_reason,omitempty" doc:"当前无法传入自动压缩阈值的原因（给人看）"`
 }

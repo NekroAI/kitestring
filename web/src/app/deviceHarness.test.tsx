@@ -26,6 +26,9 @@ function mkH(tool: 'agy' | 'codex' | 'claude', patch: Partial<HarnessStatus> = {
     auto_is_default: false,
     auto_compact_enabled: false,
     auto_compact_supported: tool === 'agy',
+    codex_full_access: false,
+    codex_full_access_supported: tool === 'codex',
+    codex_auto_compact_supported: tool === 'codex',
     launch_mode: tool === 'agy' ? 'acp' : tool === 'codex' ? 'exec' : 'rex',
     launch_modes: tool === 'codex' ? ['rex', 'exec'] : tool === 'agy' ? ['acp'] : ['rex'],
     launch_mode_set: false,
@@ -50,6 +53,7 @@ function mkDevice(patch: Partial<Device> = {}): Device {
     supports_auto_session: true,
     supports_rex_install: true,
     supports_rex_launch: true,
+    supports_codex_rex_opts: true,
     harness: [mkH('agy', { installed: false, ready: false, block: 'not_installed', auto_is_default: true }), mkH('codex'), mkH('claude')],
     rex: { state: 'ready', version: '1.2.0', checked_at: '2026-12-06T00:00:00Z', in_path: true, installable: true },
     ...patch,
@@ -116,7 +120,7 @@ describe('两个设置入口共用同一份设备状态', () => {
     expect((qc.getQueryData(qk.sessions) as { devices: Device[] }).devices[0]).toEqual(after)
     v.rerender(<Both />)
     const devRow = screen.getByTestId('device-page')
-    expect(within(devRow).getByRole('switch').getAttribute('aria-checked')).toBe('false')
+    expect(within(devRow).getByRole('switch', { name: `nexus-b Codex ${t.settings.devices.tools.autoLabel}` }).getAttribute('aria-checked')).toBe('false')
     expect(within(devRow).getByText(t.settings.devices.tools.block.disabled)).toBeTruthy()
     expect(within(screen.getByTestId('harness-page')).getByRole('switch').getAttribute('aria-checked')).toBe('false')
   })
@@ -378,5 +382,194 @@ describe('按申请压缩上下文授权开关（R-904）', () => {
     expect(document.querySelector('[data-auto-compact-reason]')?.textContent).toContain('需要 Antigravity 1.6.0 及以上')
     expect(within(screen.getByTestId('harness-agy')).getAllByRole('switch').length).toBe(2)
     expect(within(screen.getByTestId('harness-codex')).getAllByRole('switch').length).toBe(1)
+  })
+})
+
+describe('Codex 默认完整访问与自动压缩阈值配置', () => {
+  it('仅 Codex 显示这两项配置；开启完整访问前弹风险范围确认框，取消不发请求，确认才发 PATCH；关闭直接发 PATCH', async () => {
+    const dev = mkDevice({
+      harness: [
+        mkH('agy'),
+        mkH('codex', {
+          launch_mode: 'rex',
+          launch_mode_set: true,
+          needs_rex: true,
+          codex_full_access: false,
+          codex_full_access_supported: true,
+          codex_auto_compact_supported: true,
+        }),
+        mkH('claude'),
+      ],
+    })
+    const afterOn = mkDevice({
+      harness: [
+        mkH('agy'),
+        mkH('codex', {
+          launch_mode: 'rex',
+          launch_mode_set: true,
+          needs_rex: true,
+          codex_full_access: true,
+          codex_full_access_supported: true,
+          codex_auto_compact_supported: true,
+        }),
+        mkH('claude'),
+      ],
+    })
+    const afterOff = dev
+    const { Wrapper } = setup([dev])
+    const patchSpy = vi.spyOn(api, 'PATCH').mockResolvedValueOnce(ok(afterOn)).mockResolvedValueOnce(ok(afterOff))
+
+    const view = render(
+      <>
+        <DeviceToolRow d={dev} tool="agy" />
+        <DeviceToolRow d={dev} tool="codex" />
+        <DeviceToolRow d={dev} tool="claude" />
+      </>,
+      { wrapper: Wrapper },
+    )
+
+    expect(document.querySelector('[data-device-tool-row="agy"] [data-device-codex-options]')).toBeNull()
+    expect(document.querySelector('[data-device-tool-row="claude"] [data-device-codex-options]')).toBeNull()
+
+    const fullRow = document.querySelector('[data-tool-codex-full-access]') as HTMLElement
+    const sw = within(fullRow).getByRole('switch')
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+
+    // 点开启先弹确认框，不直接发 PATCH
+    fireEvent.click(sw)
+    expect(patchSpy).not.toHaveBeenCalled()
+    const dialog = document.querySelector('[data-codex-full-access-dialog]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    expect(dialog.textContent).toContain('never + danger-full-access')
+    expect(dialog.textContent).toContain('提示词不替代你的授权')
+
+    // 取消不发请求
+    fireEvent.click(screen.getByText(t.common.cancel))
+    expect(patchSpy).not.toHaveBeenCalled()
+
+    // 再次点击并确认
+    fireEvent.click(sw)
+    await act(async () => {
+      fireEvent.click(document.querySelector('[data-codex-full-access-confirm]')!)
+    })
+    expect(patchSpy).toHaveBeenCalledTimes(1)
+    expect((patchSpy.mock.calls[0] as unknown as [string, { body: unknown }])[1].body).toEqual({
+      tool: 'codex',
+      codex_full_access: 'on',
+    })
+
+    // 渲染开启态，再点关闭直接发 off，不再弹窗
+    view.rerender(
+      <>
+        <DeviceToolRow d={afterOn} tool="agy" />
+        <DeviceToolRow d={afterOn} tool="codex" />
+        <DeviceToolRow d={afterOn} tool="claude" />
+      </>,
+    )
+    expect(document.querySelector('[data-codex-full-access-active]')).toBeTruthy()
+    const swOn = within(document.querySelector('[data-tool-codex-full-access]') as HTMLElement).getByRole('switch')
+    expect(swOn.getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      fireEvent.click(swOn)
+    })
+    expect(patchSpy).toHaveBeenCalledTimes(2)
+    expect((patchSpy.mock.calls[1] as unknown as [string, { body: unknown }])[1].body).toEqual({
+      tool: 'codex',
+      codex_full_access: 'off',
+    })
+  })
+
+  it('自动压缩阈值支持 250k、250000 实时预览与保存，支持清空恢复默认，非法输入拦截并报错', async () => {
+    const dev = mkDevice({
+      harness: [
+        mkH('agy'),
+        mkH('codex', {
+          launch_mode: 'rex',
+          launch_mode_set: true,
+          needs_rex: true,
+          codex_full_access: false,
+          codex_full_access_supported: true,
+          codex_auto_compact_supported: true,
+        }),
+        mkH('claude'),
+      ],
+    })
+    const saved = mkDevice({
+      harness: [
+        mkH('agy'),
+        mkH('codex', {
+          launch_mode: 'rex',
+          launch_mode_set: true,
+          needs_rex: true,
+          codex_full_access: false,
+          codex_full_access_supported: true,
+          codex_auto_compact_token_limit: 250000,
+          codex_auto_compact_supported: true,
+        }),
+        mkH('claude'),
+      ],
+    })
+    const { Wrapper } = setup([dev])
+    const patchSpy = vi.spyOn(api, 'PATCH').mockResolvedValueOnce(ok(saved)).mockResolvedValueOnce(ok(dev))
+
+    const view = render(<DeviceToolRow d={dev} tool="codex" />, { wrapper: Wrapper })
+    const input = document.querySelector('[data-codex-compact-input]') as HTMLInputElement
+    const saveBtn = document.querySelector('[data-codex-compact-save]') as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+
+    // 非法输入：禁保存并显示错误
+    fireEvent.change(input, { target: { value: 'abc' } })
+    expect(saveBtn.disabled).toBe(true)
+    expect(document.querySelector('[data-codex-compact-error]')).toBeTruthy()
+
+    // 输入 250k：预览显示 250,000 token 并可保存
+    fireEvent.change(input, { target: { value: '250k' } })
+    expect(saveBtn.disabled).toBe(false)
+    expect(document.querySelector('[data-codex-compact-preview]')?.textContent).toContain('250,000 token')
+
+    await act(async () => {
+      fireEvent.click(saveBtn)
+    })
+    expect(patchSpy).toHaveBeenCalledTimes(1)
+    expect((patchSpy.mock.calls[0] as unknown as [string, { body: unknown }])[1].body).toEqual({
+      tool: 'codex',
+      codex_auto_compact_token_limit: '250k',
+    })
+
+    // 已保存 250000 后清空并保存恢复默认
+    view.rerender(<DeviceToolRow d={saved} tool="codex" />)
+    expect(document.querySelector('[data-codex-compact-badge]')?.textContent).toContain('250,000 token')
+    fireEvent.change(input, { target: { value: '' } })
+    expect(saveBtn.disabled).toBe(false)
+    await act(async () => {
+      fireEvent.click(saveBtn)
+    })
+    expect(patchSpy).toHaveBeenCalledTimes(2)
+    expect((patchSpy.mock.calls[1] as unknown as [string, { body: unknown }])[1].body).toEqual({
+      tool: 'codex',
+      codex_auto_compact_token_limit: '',
+    })
+  })
+
+  it('不支持对应能力或非 Rex 模式时显式给出原因提示', () => {
+    const dev = mkDevice({
+      harness: [
+        mkH('agy'),
+        mkH('codex', {
+          launch_mode: 'exec',
+          codex_full_access: false,
+          codex_full_access_supported: false,
+          codex_full_access_reason: '设备上的后台服务版本较旧，更新后可用',
+          codex_auto_compact_supported: false,
+          codex_auto_compact_reason: '设备上的 Codex 版本不支持传入自动压缩阈值，请更新后重新检测',
+        }),
+        mkH('claude'),
+      ],
+    })
+    const { Wrapper } = setup([dev])
+    render(<DeviceToolRow d={dev} tool="codex" />, { wrapper: Wrapper })
+    expect(document.querySelector('[data-codex-rex-only-hint]')).toBeTruthy()
+    expect(document.querySelector('[data-codex-full-access-reason]')?.textContent).toContain('后台服务版本较旧')
+    expect(document.querySelector('[data-codex-compact-reason]')?.textContent).toContain('不支持传入自动压缩阈值')
   })
 })

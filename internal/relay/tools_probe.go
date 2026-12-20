@@ -157,20 +157,61 @@ func ProbeInteractiveTool(ctx context.Context, tool, bin string) protocol.Device
 	return probeClaude(ctx, r, r.now())
 }
 
-// 以本机 CLI 公布的顶层选项为准，不凭版本号假定发行渠道支持该参数。
-func supportsCodexNoDaemon(ctx context.Context, r *ToolProbeRunner, bin string) bool {
+type codexHelpCaps struct {
+	noDaemon    bool
+	fullAccess  bool
+	autoCompact bool
+}
+
+func hasOptionFlag(fields []string, longFlag string) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	if fields[0] == longFlag {
+		return true
+	}
+	return len(fields) >= 2 && strings.HasPrefix(fields[0], "-") && strings.HasSuffix(fields[0], ",") && fields[1] == longFlag
+}
+
+func parseCodexHelpCaps(help string) codexHelpCaps {
+	var caps codexHelpCaps
+	var hasApproval, hasSandbox, hasConfig bool
+	for _, line := range strings.Split(help, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if fields[0] == codexNoDaemonFlag {
+			caps.noDaemon = true
+		}
+		if hasOptionFlag(fields, "--ask-for-approval") {
+			hasApproval = true
+		}
+		if hasOptionFlag(fields, "--sandbox") {
+			hasSandbox = true
+		}
+		if hasOptionFlag(fields, "--config") {
+			hasConfig = true
+		}
+	}
+	caps.fullAccess = hasApproval && hasSandbox && strings.Contains(help, "danger-full-access") && strings.Contains(help, "never")
+	caps.autoCompact = hasConfig
+	return caps
+}
+
+// 以本机 CLI 公布的顶层选项为准，不凭版本号假定发行渠道支持这些参数。
+func probeCodexHelpCaps(ctx context.Context, r *ToolProbeRunner, bin string) codexHelpCaps {
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	out, _, err := r.run(cctx, bin, "--help")
 	if err != nil {
-		return false
+		return codexHelpCaps{}
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == codexNoDaemonFlag {
-			return true
-		}
-	}
-	return false
+	return parseCodexHelpCaps(string(out))
+}
+
+func supportsCodexNoDaemon(ctx context.Context, r *ToolProbeRunner, bin string) bool {
+	return probeCodexHelpCaps(ctx, r, bin).noDaemon
 }
 
 // supportsCodexQueue 只读检查本机 codex CLI 是否提供 `codex queue --thread --message` 子命令（R-902）。
@@ -214,7 +255,10 @@ func probeCodex(ctx context.Context, r *ToolProbeRunner, now time.Time) protocol
 	} else {
 		r.logf("读不到 codex 版本：%v", verr)
 	}
-	info.CodexNoDaemon = supportsCodexNoDaemon(ctx, r, bin)
+	helpCaps := probeCodexHelpCaps(ctx, r, bin)
+	info.CodexNoDaemon = helpCaps.noDaemon
+	info.CodexFullAccess = helpCaps.fullAccess
+	info.CodexAutoCompact = helpCaps.autoCompact
 	info.CodexQueue = supportsCodexQueue(ctx, r, bin)
 	out, stderr, lerr := r.run(ctx, bin, "login", "status")
 	text := strings.TrimSpace(string(out))

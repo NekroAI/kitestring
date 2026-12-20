@@ -119,6 +119,8 @@ type Session struct {
 	AutoStarted bool `json:"auto_started,omitempty"`
 	// LaunchMode：会话实际运行方式（rex / exec / acp；手开或旧记录为空）。以创建时记录为准，设备偏好以后改了也不变。
 	LaunchMode string `json:"launch_mode,omitempty" enum:",terminal,rex,exec,acp" doc:"会话实际运行方式：rex 纸鸢在 Rex 终端里开启（原生终端会话，不托管进程）；exec / acp 纸鸢托管的后台进程；空为手开或旧记录"`
+	// FullAccess：是否由纸鸢以完整访问权限启动（Codex Rex 可写会话在开启「默认完整访问」时记录；设备开关变更不影响已有会话）。
+	FullAccess bool `json:"full_access,omitempty" doc:"会话启动时是否启用了 Codex 默认完整访问权限"`
 	// StuckKind / StuckAt：会话卡住的提醒记录（R-665）：idle 长时间空闲（空闲且未待命超过项目设置的时长），context 上下文超限
 	// （上下文超过所用模型的上限）。纸鸢提醒时记下，会话恢复后清空；同一次卡住只提醒一次。
 	StuckKind string     `json:"stuck_kind,omitempty" enum:",idle,context,stalled,silent" doc:"会话卡住的类型（R-665、R-679、R-714）：idle 主调度 / 主助理无进展（既没在运行也没待命），context 上下文超限，stalled 进行中需求的处理会话无进展，silent 运行中却连续 20 分钟没有任何事件；未卡住为空"`
@@ -236,7 +238,7 @@ const sessionSelect = `SELECT s.key, s.tool, s.session_id, s.device_id, d.name, 
 	s.client, s.terminal, s.profile, s.profile_dir, s.launcher, s.model, s.cwd, s.branch, s.dirty, s.state, s.state_detail, s.wait_kind, s.approval_inferred, s.last_prompt, s.first_prompt, s.summary,
 	s.state_since, s.turns, s.turn_tools, s.last_tool, s.last_tool_at, s.subagents, s.perm_mode, s.compactions, s.worktree,
 	s.title, s.name, s.name_custom, s.note, s.digest_done, s.reply_ask, s.instance, s.prev_instance, s.done_at, s.parked, s.parked_until, s.tools_stale, s.context_tokens, s.context_max, s.role, s.tasks, s.background, s.retired_at, s.idle_at, s.idle_wait_since, s.offline_at, s.stopped_at,
-	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started, s.launch_mode, s.stuck_kind, s.stuck_at
+	s.started_at, s.last_active_at, s.ended_at, s.keep_online_until, s.relay_exempt_until, COALESCE(s.relay_exempt_reason, ''), COALESCE(s.relay_exempt_by, ''), s.last_user_input_at, s.kill_after_stop, s.kill_close_terminal, s.kill_bg_tasks, s.auto_started, s.launch_mode, s.full_access, s.stuck_kind, s.stuck_at
 	FROM sessions s JOIN devices d ON d.id = s.device_id LEFT JOIN projects p ON p.id = s.project_id`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
@@ -247,7 +249,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 		&x.Client, &x.Terminal, &x.Profile, &x.ProfileDir, &x.Launcher, &x.Model, &x.Cwd, &x.Branch, &x.Dirty, &x.State, &x.StateDetail, &x.WaitKind, &x.ApprovalInferred, &x.LastPrompt, &x.FirstPrompt, &x.Summary,
 		&since, &x.Turns, &x.TurnTools, &x.LastTool, &toolAt, &x.Subagents, &x.PermMode, &x.Compactions, &x.Worktree,
 		&x.Title, &x.Name, &x.NameCustom, &x.Note, &x.DigestDone, &x.ReplyAsk, &x.Instance, &x.PrevInstance, &doneAt, &x.Parked, &parkedUntil, &x.ToolsStale, &x.ContextTokens, &x.ContextMax, &x.Role, &tasks, &x.Background, &retired, &idle, &idleWait, &offline, &stopped,
-		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted, &x.LaunchMode, &x.StuckKind, &stuckAt)
+		&started, &active, &ended, &keepOnlineUntil, &relayExemptUntil, &x.RelayExemptReason, &x.RelayExemptBy, &lastUserInputAt, &x.KillAfterStop, &x.KillCloseTerminal, &x.KillBgTasks, &x.AutoStarted, &x.LaunchMode, &x.FullAccess, &x.StuckKind, &stuckAt)
 	x.Tasks = []BgTask{}
 	if tasks != "" && tasks != "[]" {
 		_ = json.Unmarshal([]byte(tasks), &x.Tasks)
@@ -1657,6 +1659,16 @@ func (s *Store) MarkSessionLaunched(ctx context.Context, key, tool, sessionID, d
 		return errors.New("会话已属于其他设备、项目或启动方式")
 	}
 	return nil
+}
+
+// SetSessionFullAccess 记录会话在开启时是否启用了 Codex 默认完整访问（只增不减已有开启标记）。
+func (s *Store) SetSessionFullAccess(ctx context.Context, key string, fullAccess bool) error {
+	v := 0
+	if fullAccess {
+		v = 1
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET full_access = ? WHERE key = ?`, v, key)
+	return err
 }
 
 // CountDeviceAutoSessions 返回指定设备上当前活跃的由纸鸢自动开启的会话数（R-627 / R-687）。

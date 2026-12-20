@@ -8289,6 +8289,10 @@
             "description": "设备版本是否支持工具检测与跨设备自动开会话（R-627）",
             "type": "boolean"
           },
+          "supports_codex_rex_opts": {
+            "description": "设备版本是否支持 Codex Rex 默认完整访问与自动压缩阈值配置",
+            "type": "boolean"
+          },
           "supports_rex_install": {
             "description": "设备版本是否支持从网页一键安装 Rex",
             "type": "boolean"
@@ -8332,6 +8336,7 @@
           "active_auto_sessions",
           "supports_rex_launch",
           "supports_rex_install",
+          "supports_codex_rex_opts",
           "created_at"
         ],
         "type": "object"
@@ -8483,6 +8488,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "codex_auto_compact": {
+            "description": "Codex CLI 支持通过 -c 传入 model_auto_compact_token_limit",
+            "type": "boolean"
+          },
+          "codex_full_access": {
+            "description": "Codex CLI 支持 -a never 与 -s danger-full-access 完整访问参数",
+            "type": "boolean"
+          },
           "codex_no_daemon": {
             "description": "Codex 交互式 CLI 支持 --no-daemon，允许在 Rex 中单独启动",
             "type": "boolean"
@@ -8537,6 +8550,19 @@
           },
           "auto_compact": {
             "description": "允许按申请压缩上下文（仅 agy 可选，默认关，与自动开启独立）：on / off；不传不改",
+            "enum": [
+              "",
+              "on",
+              "off"
+            ],
+            "type": "string"
+          },
+          "codex_auto_compact_token_limit": {
+            "description": "Codex 自动压缩上下文阈值（仅 Codex 可选，支持 250k、250000 等；传空字符串清空并沿用本机默认；不传不改）",
+            "type": "string"
+          },
+          "codex_full_access": {
+            "description": "Codex Rex 可写会话默认完整访问（仅 Codex 可选，默认关）：on / off；不传不改",
             "enum": [
               "",
               "on",
@@ -11735,6 +11761,31 @@
             "format": "date-time",
             "type": "string"
           },
+          "codex_auto_compact_reason": {
+            "description": "当前无法传入自动压缩阈值的原因（给人看）",
+            "type": "string"
+          },
+          "codex_auto_compact_supported": {
+            "description": "该设备的后台服务与 Codex CLI 是否支持传入自动压缩阈值",
+            "type": "boolean"
+          },
+          "codex_auto_compact_token_limit": {
+            "description": "该设备上经 Rex 新开的 Codex 会话自动压缩阈值（token 数；0 表示沿用本机默认）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "codex_full_access": {
+            "description": "该设备上经 Rex 新开的可写 Codex 会话是否默认使用完整访问权限（默认关）",
+            "type": "boolean"
+          },
+          "codex_full_access_reason": {
+            "description": "当前无法使用默认完整访问的原因（给人看）",
+            "type": "string"
+          },
+          "codex_full_access_supported": {
+            "description": "该设备的后台服务与 Codex CLI 是否支持默认完整访问",
+            "type": "boolean"
+          },
           "installed": {
             "type": "boolean"
           },
@@ -11819,7 +11870,10 @@
           "needs_rex",
           "ready",
           "auto_compact_enabled",
-          "auto_compact_supported"
+          "auto_compact_supported",
+          "codex_full_access",
+          "codex_full_access_supported",
+          "codex_auto_compact_supported"
         ],
         "type": "object"
       },
@@ -19639,6 +19693,10 @@
           "first_prompt": {
             "type": "string"
           },
+          "full_access": {
+            "description": "会话启动时是否启用了 Codex 默认完整访问权限",
+            "type": "boolean"
+          },
           "idle_at": {
             "format": "date-time",
             "type": "string"
@@ -23206,6 +23264,13 @@
             "type": "boolean"
           },
           "auto_enabled": {
+            "type": "boolean"
+          },
+          "codex_auto_compact_token_limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "codex_full_access": {
             "type": "boolean"
           },
           "launch_mode": {

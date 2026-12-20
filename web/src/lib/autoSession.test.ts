@@ -10,6 +10,7 @@ import {
   manualStartCommand,
   nextStep,
   onDeviceSwitch,
+  parseCodexAutoCompactLimit,
   pickQuickReviewerTarget,
   replaceDevice,
   resolvePmDevice,
@@ -31,6 +32,11 @@ function mkH(tool: 'agy' | 'codex' | 'claude', patch: Partial<HarnessStatus> = {
     auth_source: 'auto',
     auto_enabled: true,
     auto_is_default: tool === 'agy',
+    auto_compact_enabled: false,
+    auto_compact_supported: tool === 'agy',
+    codex_full_access: false,
+    codex_full_access_supported: tool === 'codex',
+    codex_auto_compact_supported: tool === 'codex',
     launch_mode: tool === 'agy' ? 'acp' : tool === 'codex' ? 'exec' : 'rex',
     launch_modes: tool === 'codex' ? ['rex', 'exec'] : tool === 'agy' ? ['acp'] : ['rex'],
     launch_mode_set: false,
@@ -55,6 +61,7 @@ function mkDevice(patch: Partial<Device> = {}): Device {
     supports_auto_session: true,
     supports_rex_install: true,
     supports_rex_launch: true,
+    supports_codex_rex_opts: true,
     harness: [mkH('agy'), mkH('codex'), mkH('claude')],
     tools: [
       {
@@ -262,4 +269,22 @@ test('manualStartCommand 按工具生成手动开启命令', () => {
   assert.ok(manualStartCommand('claude', 'dev', 'kitestring').startsWith('claude '))
   assert.ok(manualStartCommand('codex', 'reviewer', 'kitestring').startsWith('codex '))
   assert.ok(manualStartCommand('agy', 'pm', 'kitestring').startsWith('agy -i '))
+})
+
+test('parseCodexAutoCompactLimit 支持留空、250k、250000、250,000、0.25m 并拒绝非法或越界输入', () => {
+  assert.deepEqual(parseCodexAutoCompactLimit(''), { ok: true, value: 0 })
+  assert.deepEqual(parseCodexAutoCompactLimit('   '), { ok: true, value: 0 })
+  assert.deepEqual(parseCodexAutoCompactLimit('250k'), { ok: true, value: 250_000 })
+  assert.deepEqual(parseCodexAutoCompactLimit('250K'), { ok: true, value: 250_000 })
+  assert.deepEqual(parseCodexAutoCompactLimit('250 k'), { ok: true, value: 250_000 })
+  assert.deepEqual(parseCodexAutoCompactLimit('250000'), { ok: true, value: 250_000 })
+  assert.deepEqual(parseCodexAutoCompactLimit('250,000'), { ok: true, value: 250_000 })
+  assert.deepEqual(parseCodexAutoCompactLimit('0.25m'), { ok: true, value: 250_000 })
+  assert.deepEqual(parseCodexAutoCompactLimit('250.5k'), { ok: true, value: 250_500 })
+  assert.equal(parseCodexAutoCompactLimit('250.1234k').ok, false)
+  assert.equal(parseCodexAutoCompactLimit('0').ok, false)
+  assert.equal(parseCodexAutoCompactLimit('999').ok, false)
+  assert.equal(parseCodexAutoCompactLimit('20m').ok, false)
+  assert.equal(parseCodexAutoCompactLimit('-250k').ok, false)
+  assert.equal(parseCodexAutoCompactLimit('abc').ok, false)
 })

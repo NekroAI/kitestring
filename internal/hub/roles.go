@@ -98,8 +98,11 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 			// 轻接入（R-359）只拿几行短说明：没有接手概览、子任务模型策略、验证说明这些流程内容
 			prompt := h.rolePromptFor(ctx, role) + notes + ov + handoff + offlineBacklogNote(backlog) + named
 			if role != "" {
-				if cur, gerr := h.store.GetSession(ctx, in.Body.SessionKey); gerr == nil && h.codexQueueSessionEligible(ctx, cur) {
-					prompt += codexQueueRolePrompt
+				if cur, gerr := h.store.GetSession(ctx, in.Body.SessionKey); gerr == nil {
+					if h.codexQueueSessionEligible(ctx, cur) {
+						prompt += codexQueueRolePrompt
+					}
+					prompt += codexFullAccessRolePrompt(cur, role)
 				}
 			}
 			if role == "" {
@@ -117,6 +120,17 @@ func (h *Hub) registerAgentRoles(api huma.API) {
 }
 
 const roleUsage = "身份只能是 aide（主助理）、advisor（顾问）、reviewer（评审）、pm（主调度）、dev（开发）之一，也认中文名和别称；轻接入用 lite，清除身份用 none"
+
+// codexFullAccessRolePrompt 为以完整访问权限启动的可写 Rex Codex 会话附上危险操作约束（与 AgySafetyRules 思路一致）。
+func codexFullAccessRolePrompt(sess store.Session, role string) string {
+	if sess.Tool != protocol.ToolCodex || !sess.FullAccess {
+		return ""
+	}
+	if role == roles.Reviewer || role == roles.Advisor {
+		return ""
+	}
+	return "\n" + protocol.CodexSafetyRules
+}
 
 // setRole 设置会话身份；接任主调度 / 主助理时通知被降级的旧会话，并把身份下发给相关设备。
 // 同项目唯一身份（主调度 / 主助理）有上一任写好的交接时一并接任（R-224）：返回要注入的交接内容，上一任交出身份。

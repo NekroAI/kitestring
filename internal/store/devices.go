@@ -30,8 +30,9 @@ type Device struct {
 	Tools               []protocol.DeviceToolInfo   `json:"tools,omitempty" doc:"设备最近一次上报的 CLI 工具安装与登录态快照（R-627）"`
 	ToolConfig          *protocol.DeviceToolConfig  `json:"tool_config,omitempty" doc:"单设备的工具自动开启开关、手动登录标记与同时运行上限（R-627）"`
 	ActiveAutoSessions  int                         `json:"active_auto_sessions" doc:"当前在该设备上由纸鸢开启且未结束的活跃会话数（R-627，Hub 动态填充）"`
-	SupportsRexLaunch   bool                        `json:"supports_rex_launch" doc:"设备版本是否支持在 Rex 终端里开启 Claude Code / Codex"`
-	SupportsRexInstall  bool                        `json:"supports_rex_install" doc:"设备版本是否支持从网页一键安装 Rex"`
+	SupportsRexLaunch    bool                        `json:"supports_rex_launch" doc:"设备版本是否支持在 Rex 终端里开启 Claude Code / Codex"`
+	SupportsRexInstall   bool                        `json:"supports_rex_install" doc:"设备版本是否支持从网页一键安装 Rex"`
+	SupportsCodexRexOpts bool                        `json:"supports_codex_rex_opts" doc:"设备版本是否支持 Codex Rex 默认完整访问与自动压缩阈值配置"`
 	Rex                 *protocol.RexInfo           `json:"rex,omitempty" doc:"设备最近一次上报的 Rex 准备情况；旧版设备或尚未上报时省略"`
 	Harness             []protocol.HarnessStatus    `json:"harness,omitempty" doc:"按工具汇总的安装、登录、授权、启动方式与当前能否开启（Hub 动态计算，两个设置入口共用）"`
 	AgyQuota            *protocol.AgyQuota          `json:"agy_quota,omitempty" doc:"设备最近一次上报的 Antigravity 剩余额度（R-626，Hub 内存中，不落库）；未上报时省略"`
@@ -76,6 +77,7 @@ func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 			d.SupportsAutoSession = slices.Contains(caps, protocol.CapAutoSession)
 			d.SupportsRexLaunch = slices.Contains(caps, protocol.CapRexLaunch)
 			d.SupportsRexInstall = slices.Contains(caps, protocol.CapRexInstall)
+			d.SupportsCodexRexOpts = slices.Contains(caps, protocol.CapCodexRexLaunchOpts)
 		}
 	}
 	if toolsInfoRaw != "" {
@@ -400,6 +402,13 @@ func cleanToolUserConfig(tool string, tc protocol.ToolUserConfig) protocol.ToolU
 		case protocol.LaunchRex, protocol.LaunchExec:
 			u.LaunchMode = tc.LaunchMode
 		}
+		if tc.CodexFullAccess != nil {
+			v := *tc.CodexFullAccess
+			u.CodexFullAccess = &v
+		}
+		if protocol.ValidateCodexAutoCompactTokenLimit(tc.CodexAutoCompactTokenLimit) == nil && tc.CodexAutoCompactTokenLimit > 0 {
+			u.CodexAutoCompactTokenLimit = tc.CodexAutoCompactTokenLimit
+		}
 	}
 	if tool == protocol.ToolAgy && tc.AutoCompactEnabled != nil {
 		v := *tc.AutoCompactEnabled
@@ -410,12 +419,14 @@ func cleanToolUserConfig(tool string, tc protocol.ToolUserConfig) protocol.ToolU
 
 // ToolConfigPatch 是对单台设备单个工具（或设备并发上限）的按项修改；空字段表示不改。
 type ToolConfigPatch struct {
-	Tool          string
-	Auto          string // on | off | default（恢复该工具默认）
-	ManualAuth    string // logged_in | logged_out | auto（恢复自动检测）
-	LaunchMode    string // rex | exec
-	AutoCompact   string // on | off（仅 agy，默认关，R-904）
-	MaxConcurrent int    // >0 时修改
+	Tool                       string
+	Auto                       string  // on | off | default（恢复该工具默认）
+	ManualAuth                 string  // logged_in | logged_out | auto（恢复自动检测）
+	LaunchMode                 string  // rex | exec
+	AutoCompact                string  // on | off（仅 agy，默认关，R-904）
+	CodexFullAccess            string  // on | off（仅 codex，默认关）
+	CodexAutoCompactTokenLimit *string // nil 不改；"" 清空沿用本机默认；"250k" / "250000" 等由服务端解析（仅 codex）
+	MaxConcurrent              int     // >0 时修改
 }
 
 // ErrBadToolPatch 表示按项修改里有不认识的取值。
@@ -449,7 +460,7 @@ func (s *Store) PatchDeviceToolConfig(ctx context.Context, id string, p ToolConf
 		cur.MaxConcurrent = p.MaxConcurrent
 	}
 	tool := strings.ToLower(strings.TrimSpace(p.Tool))
-	if p.Auto != "" || p.ManualAuth != "" || p.LaunchMode != "" || p.AutoCompact != "" {
+	if p.Auto != "" || p.ManualAuth != "" || p.LaunchMode != "" || p.AutoCompact != "" || p.CodexFullAccess != "" || p.CodexAutoCompactTokenLimit != nil {
 		if tool != protocol.ToolAgy && tool != protocol.ToolCodex && tool != protocol.ToolClaude {
 			return protocol.DeviceToolConfig{}, ErrBadToolPatch
 		}
@@ -498,6 +509,31 @@ func (s *Store) PatchDeviceToolConfig(ctx context.Context, id string, p ToolConf
 			default:
 				return protocol.DeviceToolConfig{}, ErrBadToolPatch
 			}
+		}
+		if p.CodexFullAccess != "" {
+			if tool != protocol.ToolCodex {
+				return protocol.DeviceToolConfig{}, ErrBadToolPatch
+			}
+			switch p.CodexFullAccess {
+			case "on":
+				v := true
+				tc.CodexFullAccess = &v
+			case "off":
+				v := false
+				tc.CodexFullAccess = &v
+			default:
+				return protocol.DeviceToolConfig{}, ErrBadToolPatch
+			}
+		}
+		if p.CodexAutoCompactTokenLimit != nil {
+			if tool != protocol.ToolCodex {
+				return protocol.DeviceToolConfig{}, ErrBadToolPatch
+			}
+			limit, perr := protocol.ParseCodexAutoCompactTokenLimit(*p.CodexAutoCompactTokenLimit)
+			if perr != nil {
+				return protocol.DeviceToolConfig{}, perr
+			}
+			tc.CodexAutoCompactTokenLimit = limit
 		}
 		cur.Tools[tool] = tc
 	}

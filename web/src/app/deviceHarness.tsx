@@ -2,7 +2,7 @@
 // 能否开启、原因、启动方式一律读 Hub 算好的 device.harness / device.rex，这里只负责显示和发 PATCH。
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { CheckCircle2, ChevronDown, Copy, ExternalLink, Loader2, Monitor, RefreshCw, TerminalSquare, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, Copy, ExternalLink, Loader2, Monitor, RefreshCw, ShieldAlert, TerminalSquare, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Device } from '../api/client'
 import { useDevices } from '../api/queries'
@@ -10,7 +10,9 @@ import { t } from '../i18n'
 import {
   authActions,
   deviceHarness,
+  formatCodexTokenLimit,
   nextStep,
+  parseCodexAutoCompactLimit,
   rexView,
   toolLabel,
   toolShownByDefault,
@@ -20,7 +22,7 @@ import {
   type RexAction,
 } from '../lib/autoSession'
 import { copyText, cx, relTime, useNow } from '../lib/util'
-import { Badge, Button, Checkbox, Switch } from '../ui/base'
+import { Badge, Button, Checkbox, Input, Switch } from '../ui/base'
 import { Modal } from '../ui/overlay'
 import { useActions, useBusy } from './actions'
 
@@ -303,6 +305,199 @@ function NextStepLine({ d, h, onGoRex }: { d: Device; h: HarnessStatus; onGoRex?
   )
 }
 
+function CodexFullAccessConfirm({ d, busy, onConfirm, onClose }: { d: Device; busy: boolean; onConfirm: () => void; onClose: () => void }) {
+  const L = T()
+  const rows: [string, string][] = [
+    [L.codexFullAccessConfirmDevice, d.name],
+    [L.codexFullAccessConfirmScope, L.codexFullAccessConfirmScopeVal],
+    [L.codexFullAccessConfirmApply, L.codexFullAccessConfirmApplyVal],
+    [L.codexFullAccessConfirmExclude, L.codexFullAccessConfirmExcludeVal],
+  ]
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={L.codexFullAccessConfirmTitle}
+      footer={
+        <>
+          <Button onClick={onClose}>{t.common.cancel}</Button>
+          <Button variant="danger" loading={busy} onClick={onConfirm} data-codex-full-access-confirm="">
+            {L.codexFullAccessConfirmOk}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3" data-codex-full-access-dialog="">
+        <dl className="divide-y divide-line rounded-xl border border-line text-sm">
+          {rows.map(([k, val]) => (
+            <div key={k} className="flex flex-wrap gap-x-3 gap-y-0.5 px-3 py-2">
+              <dt className="w-20 shrink-0 text-fg-3">{k}</dt>
+              <dd className="min-w-0 flex-1 leading-relaxed font-medium text-fg">{val}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="flex items-start gap-2 rounded-xl border border-wait/30 bg-wait-soft/65 px-3 py-2.5 text-xs leading-relaxed text-fg-2">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-wait" />
+          <span>{L.codexFullAccessConfirmRisk}</span>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function CodexRexOptionsSection({ d, h }: { d: Device; h: HarnessStatus }) {
+  const L = T()
+  const [busy, patch] = usePatchTool(d)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const serverLimit = h.codex_auto_compact_token_limit ?? 0
+  const [limitInput, setLimitInput] = useState(serverLimit > 0 ? String(serverLimit) : '')
+
+  useEffect(() => {
+    setLimitInput(serverLimit > 0 ? String(serverLimit) : '')
+  }, [serverLimit])
+
+  const disabled = busy || d.revoked || deviceOldAuto(d)
+  const parsed = parseCodexAutoCompactLimit(limitInput)
+  const dirty = parsed.ok && parsed.value !== serverLimit
+  const rexMode = h.launch_mode === 'rex'
+
+  const toggleFullAccess = (next: boolean) => {
+    if (next) {
+      setConfirmOpen(true)
+      return
+    }
+    void patch({ tool: 'codex', codex_full_access: 'off' })
+  }
+
+  const confirmFullAccess = () => {
+    void patch({ tool: 'codex', codex_full_access: 'on' }).then((dev) => {
+      if (dev) setConfirmOpen(false)
+    })
+  }
+
+  const saveLimit = () => {
+    if (!parsed.ok || !dirty || disabled) return
+    void patch({ tool: 'codex', codex_auto_compact_token_limit: limitInput.trim() })
+  }
+
+  const limitErr = !parsed.ok
+    ? parsed.code === 'fraction'
+      ? L.codexAutoCompactErrFraction
+      : parsed.code === 'range'
+        ? L.codexAutoCompactErrRange
+        : L.codexAutoCompactErrFormat
+    : ''
+
+  return (
+    <div className="space-y-2.5 border-t border-line/70 pt-2.5" data-device-codex-options={d.id}>
+      {/* 默认完整访问 */}
+      <div className="space-y-1.5" data-tool-codex-full-access="">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="text-xs font-medium text-fg-2">{L.codexFullAccessLabel}</span>
+            {h.codex_full_access && (
+              <Badge tone="wait">
+                <span className="inline-flex items-center gap-1">
+                  <ShieldAlert className="size-3 shrink-0" />
+                  <span>{L.codexFullAccessOnTag}</span>
+                </span>
+              </Badge>
+            )}
+          </div>
+          <Switch
+            checked={!!h.codex_full_access}
+            disabled={disabled}
+            aria-label={`${d.name} ${toolLabel('codex')} ${L.codexFullAccessLabel}`}
+            onChange={toggleFullAccess}
+          />
+        </div>
+        {h.codex_full_access ? (
+          <p className="rounded-lg border border-wait/25 bg-wait-soft/55 px-2.5 py-1.5 text-xs leading-relaxed text-fg-2" data-codex-full-access-active="">
+            {L.codexFullAccessActiveNote}
+          </p>
+        ) : (
+          <p className="text-xs leading-relaxed text-fg-3">{L.codexFullAccessHint}</p>
+        )}
+        {!rexMode && (
+          <p className="text-xs leading-relaxed text-fg-3" data-codex-rex-only-hint="">
+            {L.codexFullAccessRexOnlyHint}
+          </p>
+        )}
+        {!h.codex_full_access_supported && h.codex_full_access_reason && (
+          <p className="text-xs leading-relaxed text-wait" data-codex-full-access-reason="">
+            {L.codexFullAccessUnsupported(h.codex_full_access_reason)}
+          </p>
+        )}
+      </div>
+
+      {/* 自动压缩阈值 */}
+      <div className="space-y-1.5 border-t border-line/60 pt-2.5" data-tool-codex-auto-compact="">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="text-xs font-medium text-fg-2">{L.codexAutoCompactLabel}</span>
+            {serverLimit > 0 && (
+              <Badge tone="neutral" mono>
+                <span data-codex-compact-badge="">{formatCodexTokenLimit(serverLimit)} token</span>
+              </Badge>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-36 sm:w-40">
+              <Input
+                value={limitInput}
+                disabled={disabled}
+                placeholder={L.codexAutoCompactPlaceholder}
+                aria-label={`${d.name} ${toolLabel('codex')} ${L.codexAutoCompactLabel}`}
+                onChange={(e) => setLimitInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    saveLimit()
+                  }
+                }}
+                className="h-8 font-mono text-xs tabular"
+                data-codex-compact-input=""
+              />
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={busy}
+              disabled={!dirty || !parsed.ok || disabled}
+              onClick={saveLimit}
+              data-codex-compact-save=""
+            >
+              {t.common.save}
+            </Button>
+          </div>
+        </div>
+        {limitErr ? (
+          <p className="text-xs leading-relaxed text-danger" data-codex-compact-error="">
+            {limitErr}
+          </p>
+        ) : parsed.ok && parsed.value > 0 ? (
+          <p className="text-xs leading-relaxed text-fg-2" data-codex-compact-preview="">
+            {parsed.value === serverLimit
+              ? L.codexAutoCompactCurrent(formatCodexTokenLimit(parsed.value))
+              : L.codexAutoCompactPreview(formatCodexTokenLimit(parsed.value))}
+          </p>
+        ) : (
+          <p className="text-xs leading-relaxed text-fg-3">{L.codexAutoCompactHint}</p>
+        )}
+        {!h.codex_auto_compact_supported && h.codex_auto_compact_reason && (
+          <p className="text-xs leading-relaxed text-wait" data-codex-compact-reason="">
+            {L.codexAutoCompactUnsupported(h.codex_auto_compact_reason)}
+          </p>
+        )}
+      </div>
+
+      {confirmOpen && (
+        <CodexFullAccessConfirm d={d} busy={busy} onConfirm={confirmFullAccess} onClose={() => setConfirmOpen(false)} />
+      )}
+    </div>
+  )
+}
+
 export function DeviceToolRow({ d, tool, onGoRex }: { d: Device; tool: AutoTool; onGoRex?: () => void }) {
   const h = deviceHarness(d, tool)
   const installedKnown = h.probed
@@ -327,6 +522,7 @@ export function DeviceToolRow({ d, tool, onGoRex }: { d: Device; tool: AutoTool;
       </div>
       {(!installedKnown || h.installed) && <AuthLine d={d} h={h} />}
       <LaunchModePicker d={d} h={h} />
+      {tool === 'codex' && <CodexRexOptionsSection d={d} h={h} />}
       {tool === 'agy' && (
         <div className="space-y-1 border-t border-line/70 pt-2" data-device-auto-compact={d.id}>
           <div className="flex flex-wrap items-center justify-between gap-2">

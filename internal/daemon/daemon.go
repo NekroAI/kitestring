@@ -411,7 +411,7 @@ func (d *Daemon) session(ctx context.Context) error {
 	host, _ := os.Hostname()
 	acc := d.accel.report()
 	rt := d.routeReport()
-	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue, protocol.CapAgyCompact, protocol.CapMessageClaim, protocol.CapCodexQueueStatusAck}, Accel: &acc, Route: &rt}}); err != nil {
+	if err := wsjson.Write(cctx, ws, protocol.Envelope{Type: protocol.MsgHello, Hello: &protocol.Hello{Version: version.Version, Hostname: host, Platform: runtime.GOOS + "/" + runtime.GOARCH, Capabilities: []string{protocol.CapWakeSession, protocol.CapDeviceRoute, protocol.CapKillSession, protocol.CapAutoSession, protocol.CapManagedACP, protocol.CapManagedEnd, protocol.CapRexLaunch, protocol.CapRexInstall, protocol.CapCodexQueue, protocol.CapAgyCompact, protocol.CapMessageClaim, protocol.CapCodexQueueStatusAck, protocol.CapCodexRexLaunchOpts}, Accel: &acc, Route: &rt}}); err != nil {
 		d.rollbackMainSwitch(err)
 		return err
 	}
@@ -2005,7 +2005,11 @@ func (d *Daemon) rolePrompt(ev protocol.Event) string {
 	if ev.Tool == protocol.ToolAgy && ev.Source == "compact" {
 		compactFocus = d.takeCompactRecoveryNote(key)
 	}
+	codexFullAccess := ev.Tool == protocol.ToolCodex && role != roles.Reviewer && role != roles.Advisor && d.isRexCodexFullAccess(key)
 	if role == roles.Lite {
+		if codexFullAccess {
+			p += "\n" + protocol.CodexSafetyRules
+		}
 		if compactFocus != "" {
 			return p + "\n" + compactFocus
 		}
@@ -2016,8 +2020,13 @@ func (d *Daemon) rolePrompt(ev protocol.Event) string {
 			p = dshRoleNote + p
 		} else if ev.Tool == protocol.ToolAgy {
 			p = agyRoleNote + "\n" + p
-		} else if ev.Tool == protocol.ToolCodex && d.isCodexQueueEligible(key) {
-			p = codexQueueRoleNote + p
+		} else if ev.Tool == protocol.ToolCodex {
+			if codexFullAccess {
+				p = protocol.CodexSafetyRules + "\n" + p
+			}
+			if d.isCodexQueueEligible(key) {
+				p = codexQueueRoleNote + p
+			}
 		}
 		// 压缩后另附会话在纸鸢里的关键状态（R-224）：关联的需求、待答决策、在跑的子任务，补摘要漏掉的；
 		// 恢复和压缩都附项目的子任务模型策略（R-228），改了策略后新开的、恢复的会话拿到的是最新的
@@ -2027,6 +2036,9 @@ func (d *Daemon) rolePrompt(ev protocol.Event) string {
 		}
 	} else if compactFocus != "" {
 		p = d.stateNote(key, ev.Source) + "\n" + compactFocus
+	} else if codexFullAccess {
+		// 无身份但以完整访问启动的 Rex Codex 会话在压缩/恢复后仍重申危险操作约束
+		p = protocol.CodexSafetyRules
 	}
 	return p
 }

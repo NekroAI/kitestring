@@ -755,6 +755,10 @@ func (h *Hub) buildRelayTakeoverOutput(ctx context.Context, hd store.RelayHandof
 			}
 			b.WriteString(h.overviewWithInherited(ctx, newSess, newSess.Role, overviewHead, gitWaitQuick, inherited))
 		}
+		if h.codexQueueSessionEligible(ctx, newSess) {
+			b.WriteString(codexQueueRolePrompt)
+		}
+		b.WriteString(codexFullAccessRolePrompt(newSess, newSess.Role))
 	}
 
 	fmt.Fprintf(&b, "\n## 交接单 %s（来自 %s）\n\n", hd.Code, hd.FromSession)

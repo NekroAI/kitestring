@@ -480,3 +480,305 @@ sleep 300
 		return turnsResp.Turns[2].Source == "web" && len(turnsResp.Turns[2].Inbox) == 1 && turnsResp.Turns[2].Inbox[0].ID == replyRes.ID
 	})
 }
+
+// TestRexCodexFullAccessAndAutoCompactIsolated 用真实隔离 Rex 服务端 + 真实 Hub/Daemon/ks 二进制验证：
+// 1. 开关关闭时：新开可写 Codex 会话保持原有参数（无 -a / -s / -c）；
+// 2. 开启默认完整访问 + 设置 250k 后：
+//    - 可写会话（含主调度自动派发入口）收到 -a never -s danger-full-access -c model_auto_compact_token_limit=250000，
+//      首轮提示词、ks role 与恢复/压缩重投均带危险操作约束，且 R-902 原生队列唤醒和消息投递正常；
+//    - 只读评审会话仍强制 -s read-only 且绝不传 never / danger-full-access；
+// 3. 启动真实项目根目录，不修改用户 ~/.codex/config.toml。
+func TestRexCodexFullAccessAndAutoCompactIsolated(t *testing.T) {
+	endpoint := os.Getenv("KS_E2E_REX_SERVER")
+	if endpoint == "" {
+		t.Skip("未设置 KS_E2E_REX_SERVER（隔离的 Rex 服务端地址），跳过真实 Rex 完整访问与自动压缩验证")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("假 Codex 是 sh 脚本")
+	}
+	loc, ok := ksrelay.FindRex()
+	if !ok {
+		t.Skip("本机没有 rex 命令")
+	}
+	cli := &ksrelay.RexCLI{Bin: loc.Path, Server: endpoint}
+	if st, note := cli.ServerStatus(context.Background()); st != protocol.RexReady {
+		t.Fatalf("隔离 Rex 服务端不可用：%s %s", st, note)
+	}
+
+	e := setup(t)
+	home := os.Getenv("KS_HOME")
+	bin := filepath.Join(home, "ks-e2e")
+	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/ks").CombinedOutput(); err != nil {
+		t.Fatalf("编译测试 ks 失败：%v\n%s", err, out)
+	}
+	outDir := filepath.Join(home, "out")
+	_ = os.MkdirAll(outDir, 0o755)
+	fakeCodex := filepath.Join(home, "fake-codex")
+	script := fmt.Sprintf(`#!/bin/sh
+export KS_HOME=%q
+for v in $(env | awk -F= '/^(ANTIGRAVITY|AGY|CLAUDE|GEMINI)_/{print $1}'); do unset "$v"; done
+KS=%q
+OUT=%q
+
+if [ "$1" = "queue" ]; then
+  shift
+  if [ "$1" = "--help" ]; then
+    echo "Usage: codex queue [OPTIONS] --thread <THREAD> --message <TEXT>"
+    exit 0
+  fi
+  THREAD=""
+  MSG=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --thread) THREAD="$2"; shift 2;;
+      --message) MSG="$2"; shift 2;;
+      *) shift;;
+    esac
+  done
+  printf '%%s' "$MSG" > "$OUT/queue-$THREAD.txt"
+  echo "Queued message 01a28738-1b81-7b62-bbb6-839e6b04b199 for thread $THREAD."
+  exit 0
+fi
+
+if [ "$1" = "--help" ]; then
+  cat <<'EOF'
+Options:
+  -c, --config <key=value>
+  -s, --sandbox <SANDBOX_MODE> [possible values: read-only, workspace-write, danger-full-access]
+  -a, --ask-for-approval <APPROVAL_POLICY>
+      - on-request: ask
+      - never: never ask
+      --no-daemon
+EOF
+  exit 0
+fi
+
+# 记下完整启动参数，用于逐条验收
+RAW_ARGS=""
+for a in "$@"; do
+  if [ "$a" = "--" ]; then
+    break
+  fi
+  RAW_ARGS="$RAW_ARGS|$a"
+done
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) shift; break;;
+    *) shift;;
+  esac
+done
+PROMPT="$1"
+# 按启动顺序生成合法 UUID（最后一段用序号）
+SEQ=$(ls "$OUT"/argv-*.txt 2>/dev/null | wc -l | tr -d ' ')
+SEQ=$((SEQ + 1))
+SID=$(printf '01a28738-1636-7892-ac81-0000000002%%02d' "$SEQ")
+export CODEX_THREAD_ID="$SID"
+printf '%%s' "$RAW_ARGS" > "$OUT/argv-$SID.txt"
+printf '%%s' "$(pwd)" > "$OUT/cwd-$SID.txt"
+printf '%%s' "$PROMPT" > "$OUT/prompt-$SID.txt"
+printf '{"hook_event_name":"SessionStart","session_id":"%%s","cwd":"%%s","source":"startup"}' "$SID" "$(pwd)" | "$KS" hook codex SessionStart >/dev/null 2>&1
+
+# 若为第 2 个会话（开启完整访问 + 250k 的可写会话），演示一次 Stop → 原生队列唤醒 → resume 重投
+if [ "$SEQ" = "2" ]; then
+  r=0
+  while [ $r -lt 100 ] && [ ! -f "$OUT/role-ready-$SID.txt" ]; do
+    sleep 0.1
+    r=$((r+1))
+  done
+  printf '{"hook_event_name":"UserPromptSubmit","session_id":"%%s","cwd":"%%s","turn_id":"t1","prompt":"init"}' "$SID" "$(pwd)" | "$KS" hook codex UserPromptSubmit >/dev/null 2>&1
+  printf '{"hook_event_name":"Stop","session_id":"%%s","cwd":"%%s","turn_id":"t1","last_assistant_message":"ok"}' "$SID" "$(pwd)" | "$KS" hook codex Stop > "$OUT/stop-$SID.json" 2>&1
+  echo ready > "$OUT/stop-done-$SID.txt"
+
+  i=0
+  while [ $i -lt 200 ]; do
+    if [ -f "$OUT/queue-$SID.txt" ]; then
+      QMSG=$(cat "$OUT/queue-$SID.txt")
+      rm -f "$OUT/queue-$SID.txt"
+      printf '{"hook_event_name":"UserPromptSubmit","session_id":"%%s","cwd":"%%s","turn_id":"t2","prompt":%%s}' "$SID" "$(pwd)" "$(printf '%%s' "$QMSG" | sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$/"/')" | "$KS" hook codex UserPromptSubmit > "$OUT/wake-$SID.json" 2>&1
+      printf '{"hook_event_name":"Stop","session_id":"%%s","cwd":"%%s","turn_id":"t2","last_assistant_message":"done"}' "$SID" "$(pwd)" | "$KS" hook codex Stop >/dev/null 2>&1
+      printf '{"hook_event_name":"SessionStart","session_id":"%%s","cwd":"%%s","source":"resume"}' "$SID" "$(pwd)" | "$KS" hook codex SessionStart > "$OUT/resume-$SID.json" 2>&1
+      echo done > "$OUT/flow-done-$SID.txt"
+      break
+    fi
+    sleep 0.1
+    i=$((i+1))
+  done
+fi
+sleep 300
+`, home, bin, outDir)
+	if err := os.WriteFile(fakeCodex, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	d := e.daemon
+	d.SetStartSessionHandler(nil)
+	now := time.Now().UTC()
+	d.SetProbeToolsForTest(func(ctx context.Context) ([]protocol.DeviceToolInfo, *protocol.AgyQuota) {
+		return []protocol.DeviceToolInfo{
+			{
+				Tool:             protocol.ToolCodex,
+				Installed:        true,
+				CodexNoDaemon:    true,
+				CodexQueue:       true,
+				CodexFullAccess:  true,
+				CodexAutoCompact: true,
+				Version:          "0.177.3",
+				MinVersionOK:     true,
+				AuthState:        protocol.AuthLoggedIn,
+				CheckedAt:        now,
+			},
+		}, nil
+	})
+	d.SetRexForTest(
+		func() (*ksrelay.RexCLI, error) { return &ksrelay.RexCLI{Bin: loc.Path, Server: endpoint}, nil },
+		func(tool string) (string, error) { return fakeCodex, nil },
+		func(ctx context.Context) protocol.RexInfo {
+			return ksrelay.ProbeRex(ctx, &ksrelay.RexCLI{Bin: loc.Path, Server: endpoint})
+		},
+		nil,
+	)
+
+	var devs struct {
+		Devices []store.Device `json:"devices"`
+	}
+	e.call("GET", "/api/devices", nil, &devs)
+	dev := devs.Devices[0]
+	e.call("POST", "/api/devices/"+dev.ID+"/probe-tools", map[string]any{}, nil)
+	e.waitFor("设备上报 Rex 就绪与完整访问/自动压缩能力", func() bool {
+		var x struct {
+			Devices []store.Device `json:"devices"`
+		}
+		e.call("GET", "/api/devices", nil, &x)
+		if x.Devices[0].Rex == nil || x.Devices[0].Rex.State != protocol.RexReady {
+			return false
+		}
+		for _, h := range x.Devices[0].Harness {
+			if h.Tool == protocol.ToolCodex && h.CodexFullAccessSupported && h.CodexAutoCompactSupported {
+				return true
+			}
+		}
+		return false
+	})
+	e.call("PATCH", "/api/devices/"+dev.ID+"/tool-settings", map[string]any{"tool": "codex", "auto": "on", "launch_mode": "rex", "max_concurrent": 8}, nil)
+
+	ws1 := t.TempDir()
+	ws2 := t.TempDir()
+
+	// 1. 开关关闭 + 阈值留空：保持原有参数
+	var r1 struct {
+		Status     string `json:"status"`
+		Online     bool   `json:"online"`
+		SessionKey string `json:"session_key"`
+	}
+	e.call("POST", "/api/sessions/start", map[string]any{"tool": "codex", "role": "dev", "device": dev.Name, "cwd": ws1, "task": "baseline", "wait": true, "timeout_sec": 20}, &r1)
+	if r1.Status != "started" || !r1.Online {
+		t.Fatalf("baseline start failed: %+v", r1)
+	}
+	sid1 := strings.TrimPrefix(r1.SessionKey, "codex:")
+	argv1, _ := os.ReadFile(filepath.Join(outDir, "argv-"+sid1+".txt"))
+	for _, bad := range []string{"|-a|", "|never|", "|-s|", "|danger-full-access|", "|-c|"} {
+		if strings.Contains(string(argv1), bad) {
+			t.Fatalf("off mode leaked %q: %s", bad, argv1)
+		}
+	}
+
+	// 2. 开启默认完整访问 + 设置 250k：主助理可写会话应带 never + danger-full-access + model_auto_compact_token_limit=250000
+	e.call("PATCH", "/api/devices/"+dev.ID+"/tool-settings", map[string]any{
+		"tool":                           "codex",
+		"codex_full_access":              "on",
+		"codex_auto_compact_token_limit": "250k",
+	}, nil)
+
+	var r2 struct {
+		Status     string `json:"status"`
+		Online     bool   `json:"online"`
+		SessionKey string `json:"session_key"`
+	}
+	e.call("POST", "/api/sessions/start", map[string]any{"tool": "codex", "role": "aide", "device": dev.Name, "cwd": ws2, "task": "full access work", "wait": true, "timeout_sec": 20}, &r2)
+	if r2.Status != "started" || !r2.Online {
+		t.Fatalf("full access start failed: %+v", r2)
+	}
+	sid2 := strings.TrimPrefix(r2.SessionKey, "codex:")
+	argv2, _ := os.ReadFile(filepath.Join(outDir, "argv-"+sid2+".txt"))
+	for _, want := range []string{"|--no-daemon|", "|-c|model_auto_compact_token_limit=250000", "|-a|never", "|-s|danger-full-access"} {
+		if !strings.Contains(string(argv2), want) {
+			t.Fatalf("full access argv missing %q: %s", want, argv2)
+		}
+	}
+	cwd2, _ := os.ReadFile(filepath.Join(outDir, "cwd-"+sid2+".txt"))
+	realWS2, _ := filepath.EvalSymlinks(ws2)
+	realCwd2, _ := filepath.EvalSymlinks(strings.TrimSpace(string(cwd2)))
+	if realCwd2 != realWS2 {
+		t.Fatalf("expected real project root %q, got %q", realWS2, realCwd2)
+	}
+	prompt2, _ := os.ReadFile(filepath.Join(outDir, "prompt-"+sid2+".txt"))
+	if !strings.Contains(string(prompt2), "危险操作约束（Codex 完整访问）") {
+		t.Fatalf("full access prompt missing safety rules: %s", prompt2)
+	}
+
+	// 验证角色声明、原生队列唤醒与恢复重投全通
+	sockClient := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", ksdaemon.SocketPath())
+			},
+		},
+	}
+	roleReqBody, _ := json.Marshal(map[string]any{"session_key": r2.SessionKey, "role": "aide"})
+	roleHTTP, err := sockClient.Post("http://daemon/agent/sessions/role", "application/json", bytes.NewReader(roleReqBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roleResp struct {
+		Prompt string `json:"prompt"`
+	}
+	_ = json.NewDecoder(roleHTTP.Body).Decode(&roleResp)
+	roleHTTP.Body.Close()
+	if !strings.Contains(roleResp.Prompt, "危险操作约束（Codex 完整访问）") || !strings.Contains(roleResp.Prompt, "无需为了常驻而在前台反复运行 ks wait") {
+		t.Fatalf("role prompt missing safety or queue note: %s", roleResp.Prompt)
+	}
+	time.Sleep(150 * time.Millisecond)
+	_ = os.WriteFile(filepath.Join(outDir, "role-ready-"+sid2+".txt"), []byte("ok"), 0o644)
+	e.waitFor("会话 2 首轮结束", func() bool {
+		_, err := os.Stat(filepath.Join(outDir, "stop-done-"+sid2+".txt"))
+		return err == nil
+	})
+	e.waitFor("会话 2 进入空闲 idle", func() bool {
+		return e.session(r2.SessionKey).State == store.StateIdle
+	})
+
+	// 发网页消息触发 R-902 原生队列唤醒
+	e.call("POST", "/api/sessions/"+url.PathEscape(r2.SessionKey)+"/reply", map[string]any{"comment": "验证完整访问会话的队列投递"}, nil)
+	e.waitFor("会话 2 完成队列唤醒与恢复重投", func() bool {
+		_, err := os.Stat(filepath.Join(outDir, "flow-done-"+sid2+".txt"))
+		return err == nil
+	})
+	wakeJSON, _ := os.ReadFile(filepath.Join(outDir, "wake-"+sid2+".json"))
+	if !strings.Contains(string(wakeJSON), "验证完整访问会话的队列投递") {
+		t.Fatalf("queue wake delivery missing message: %s", wakeJSON)
+	}
+	resumeJSON, _ := os.ReadFile(filepath.Join(outDir, "resume-"+sid2+".json"))
+	if !strings.Contains(string(resumeJSON), "危险操作约束（Codex 完整访问）") {
+		t.Fatalf("resume hook missing CodexSafetyRules: %s", resumeJSON)
+	}
+
+	// 3. 开启完整访问后，只读评审会话必须仍强制 -s read-only，绝不传 never / danger-full-access
+	var r3 struct {
+		Status     string `json:"status"`
+		Online     bool   `json:"online"`
+		SessionKey string `json:"session_key"`
+	}
+	e.call("POST", "/api/sessions/start", map[string]any{"tool": "codex", "role": "reviewer", "device": dev.Name, "cwd": ws2, "task": "review only", "wait": true, "timeout_sec": 20}, &r3)
+	if r3.Status != "started" || !r3.Online {
+		t.Fatalf("readonly start failed: %+v", r3)
+	}
+	sid3 := strings.TrimPrefix(r3.SessionKey, "codex:")
+	argv3, _ := os.ReadFile(filepath.Join(outDir, "argv-"+sid3+".txt"))
+	if !strings.Contains(string(argv3), "|-s|read-only") || !strings.Contains(string(argv3), "|-c|model_auto_compact_token_limit=250000") {
+		t.Fatalf("readonly argv missing read-only or compact limit: %s", argv3)
+	}
+	if strings.Contains(string(argv3), "never") || strings.Contains(string(argv3), "danger-full-access") {
+		t.Fatalf("readonly argv leaked full access flags: %s", argv3)
+	}
+}
