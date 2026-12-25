@@ -92,6 +92,20 @@ export function useActions() {
       run(() => unwrap(api.POST('/api/requirements/{ref}/release/withdraw', { params: { path: { ref } }, body: { reason } })), ['requirements', 'sessions', 'decisions', 'plans', 'morning'], fail.withdraw(ref)),
     // 已放行的会话草稿标为已读（R-668、R-673）
     ackDraftNotice: (ref: string) => run(() => unwrap(api.POST('/api/requirements/{ref}/notice/ack', { params: { path: { ref } } })), ['requirements'], fail.ackNote(ref)),
+    // 忽略工作台推进受阻告警：立即从当前列表移除并在本次受阻恢复前不再重复弹出
+    dismissAlert: (id: string) =>
+      run(
+        async () => {
+          const r = await unwrap(api.POST('/api/alerts/{id}/dismiss', { params: { path: { id } } }))
+          qc.setQueryData<{ alerts?: { id: string }[] | null }>(qk.alerts, (old) =>
+            old ? { ...old, alerts: (old.alerts ?? []).filter((x) => x.id !== id) } : old,
+          )
+          void dismissNotifications([`alert:${id}`])
+          return r
+        },
+        ['alerts'],
+        fail.dismissAlert,
+      ),
     // 撤回按依据改的修改（R-593）：恢复改前的内容，通知改的会话
     withdrawEdit: (ref: string, code: string) =>
       run(() => unwrap(api.POST('/api/requirements/{ref}/edits/{code}/withdraw', { params: { path: { ref, code } } })), ['requirements', 'sessions', 'decisions', 'plans'], fail.withdrawEdit(code)),

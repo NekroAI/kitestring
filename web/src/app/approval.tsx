@@ -15,6 +15,7 @@ import { RoleBadge } from '../ui/marks'
 import { Md } from '../ui/markdown'
 import { Linkify, RefChip } from '../ui/refmark'
 import { askKindLabel, askTitle, buildAsks, decisionKind, offeredName, pendingKeyOf, roughDuration, type Ask } from './asks'
+import { useActions } from './actions'
 import { useCommand, useKsEvent } from './command'
 import { DecisionComposer, OrphanCard } from './DecisionCard'
 import { ProxyNote, OverrideBox } from './grant'
@@ -538,11 +539,23 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
   const openReq = useOpenReq()
   const { openNewSession } = useCommand()
   const openSession = useOpenSession()
+  const { dismissAlert } = useActions()
   const [checking, setChecking] = useState(false)
+  const [dismissing, setDismissing] = useState(false)
   const codes = al.req_codes ?? []
   // 会话长时间空闲 / 上下文超限（R-665）：副行写卡住的情况，详情写为什么转给你和能做什么，两句都显示
   const stuck = al.kind === 'stuck'
   const reqMap = useMemo(() => new Map((reqs.data ?? []).map((r) => [r.code, r])), [reqs.data])
+
+  const dismiss = async () => {
+    setDismissing(true)
+    try {
+      const ok = await dismissAlert(al.id)
+      if (ok) toast.success(t.ask.alert.dismissed)
+    } finally {
+      setDismissing(false)
+    }
+  }
 
   const recheckStorage = async () => {
     setChecking(true)
@@ -605,32 +618,39 @@ function AlertBody({ al, top }: { al: StallAlert; top: ReactNode }) {
         )}
         <p className="text-xs leading-relaxed text-fg-3">{t.ask.alert.autoResolve}</p>
       </Scroll>
-      {(al.kind === 'storage' || ((al.kind === 'no_pm' || al.kind === 'no_aide') && al.project_id) || (stuck && al.session_key)) && (
-        <Foot>
-          <div className="flex flex-wrap items-center gap-2">
-            {al.kind === 'storage' && (
-              <Button variant="primary" disabled={checking} icon={<RefreshCw className={cx('size-3.5', checking && 'animate-spin')} />} onClick={() => void recheckStorage()}>
-                {checking ? t.ask.alert.rechecking : t.ask.alert.recheck}
-              </Button>
-            )}
-            {al.kind === 'no_pm' && al.project_id && (
-              <Button variant="primary" icon={<UserPlus className="size-3.5" />} onClick={() => openNewSession({ projectId: al.project_id, role: 'pm' })}>
-                {t.ask.alert.startPM}
-              </Button>
-            )}
-            {stuck && al.session_key && (
-              <Button variant="primary" icon={<PanelRight className="size-3.5" />} onClick={() => openSession(al.session_key!)}>
-                {t.ask.openSession}
-              </Button>
-            )}
-            {al.kind === 'no_aide' && al.project_id && (
-              <Button variant="primary" icon={<UserPlus className="size-3.5" />} onClick={() => openNewSession({ projectId: al.project_id, role: 'aide' })}>
-                {t.ask.alert.startAide}
-              </Button>
-            )}
-          </div>
-        </Foot>
-      )}
+      <Foot>
+        <div className="flex flex-wrap items-center gap-2">
+          {al.kind === 'storage' && (
+            <Button variant="primary" disabled={checking || dismissing} icon={<RefreshCw className={cx('size-3.5', checking && 'animate-spin')} />} onClick={() => void recheckStorage()}>
+              {checking ? t.ask.alert.rechecking : t.ask.alert.recheck}
+            </Button>
+          )}
+          {al.kind === 'no_pm' && al.project_id && (
+            <Button variant="primary" disabled={dismissing} icon={<UserPlus className="size-3.5" />} onClick={() => openNewSession({ projectId: al.project_id, role: 'pm' })}>
+              {t.ask.alert.startPM}
+            </Button>
+          )}
+          {stuck && al.session_key && (
+            <Button variant="primary" disabled={dismissing} icon={<PanelRight className="size-3.5" />} onClick={() => openSession(al.session_key!)}>
+              {t.ask.openSession}
+            </Button>
+          )}
+          {al.kind === 'no_aide' && al.project_id && (
+            <Button variant="primary" disabled={dismissing} icon={<UserPlus className="size-3.5" />} onClick={() => openNewSession({ projectId: al.project_id, role: 'aide' })}>
+              {t.ask.alert.startAide}
+            </Button>
+          )}
+          <Button
+            data-dismiss-alert-drawer={al.id}
+            loading={dismissing}
+            disabled={checking}
+            className="ml-auto"
+            onClick={() => void dismiss()}
+          >
+            {t.ask.alert.dismiss}
+          </Button>
+        </div>
+      </Foot>
     </div>
   )
 }

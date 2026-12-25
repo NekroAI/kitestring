@@ -651,8 +651,11 @@ function AskCard({
   const sr = a.kind === 'request' && isStatusReq(a.d) ? a.d : undefined
   // 只告知的条目（已放行的草稿，R-673）：通知卡，虚线描边、底色压低，卡上直接标为已读；点卡本身仍展开详情
   const notice = a.kind === 'released'
-  const { ackDraftNotice } = useActions()
+  // 推进受阻告警：支持在卡片右下角一键忽略，避免无关告警长期占着工作台
+  const alertId = a.kind === 'alert' ? a.alert?.id : undefined
+  const { ackDraftNotice, dismissAlert } = useActions()
   const [acking, setAcking] = useState(false)
+  const [dismissing, setDismissing] = useState(false)
   const card = (
     <button
       type="button"
@@ -696,7 +699,7 @@ function AskCard({
       {sr ? (
         <StatusReqLines d={sr} />
       ) : (
-        <span className="flex min-w-0 items-center gap-2 text-[12.5px] leading-5 text-fg-2">
+        <span className={cx('flex min-w-0 items-center gap-2 text-[12.5px] leading-5 text-fg-2', alertId && 'pr-[62px]')}>
           {a.kind !== 'waited' && !!a.waitedBy?.length && (
             <span data-waited-by={a.waitedBy.join(',')} className="shrink-0 rounded bg-wait-soft px-1 text-[11px] leading-4 font-medium text-wait">
               {t.ask.waitedBy(a.waitedBy)}
@@ -712,23 +715,39 @@ function AskCard({
       )}
     </button>
   )
-  if (!notice) return card
+  if (!notice && !alertId) return card
   return (
     <div className={cx('relative shrink-0', !flat && 'rounded-[14px]')}>
       {card}
-      {flat && <span aria-hidden className="pointer-events-none absolute inset-1 rounded-[10px] border border-dashed border-fg-3/50" />}
-      <button
-        type="button"
-        data-ack-notice={a.code}
-        disabled={acking}
-        onClick={() => {
-          setAcking(true)
-          void ackDraftNotice(a.code!).finally(() => setAcking(false))
-        }}
-        className={cx('press absolute right-3 inline-flex h-6 items-center rounded-md border border-line bg-surface px-2 text-xs text-fg-2 hover:border-line-strong hover:text-fg disabled:opacity-60', flat ? 'bottom-[8px]' : 'bottom-[11px]')}
-      >
-        {t.ask.noted.ack}
-      </button>
+      {notice && flat && <span aria-hidden className="pointer-events-none absolute inset-1 rounded-[10px] border border-dashed border-fg-3/50" />}
+      {notice ? (
+        <button
+          type="button"
+          data-ack-notice={a.code}
+          disabled={acking}
+          onClick={() => {
+            setAcking(true)
+            void ackDraftNotice(a.code!).finally(() => setAcking(false))
+          }}
+          className={cx('press absolute right-3 inline-flex h-6 items-center rounded-md border border-line bg-surface px-2 text-xs text-fg-2 hover:border-line-strong hover:text-fg disabled:opacity-60', flat ? 'bottom-[8px]' : 'bottom-[11px]')}
+        >
+          {t.ask.noted.ack}
+        </button>
+      ) : (
+        <button
+          type="button"
+          data-dismiss-alert={alertId}
+          disabled={dismissing}
+          onClick={() => {
+            if (!alertId) return
+            setDismissing(true)
+            void dismissAlert(alertId).finally(() => setDismissing(false))
+          }}
+          className={cx('press absolute right-3 inline-flex h-6 items-center rounded-md border border-line bg-surface/95 px-2.5 text-xs text-fg-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-fg disabled:opacity-60', flat ? 'bottom-[8px]' : 'bottom-[10px]')}
+        >
+          {t.ask.alert.dismiss}
+        </button>
+      )}
     </div>
   )
 }

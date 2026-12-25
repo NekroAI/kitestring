@@ -41,6 +41,16 @@ type alertsListOut struct {
 	}
 }
 
+type alertDismissIn struct {
+	ID string `path:"id" doc:"告警 ID"`
+}
+
+type alertDismissOut struct {
+	Body struct {
+		OK bool `json:"ok"`
+	}
+}
+
 func (h *Hub) registerAlertsWeb(api huma.API) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-alerts",
@@ -55,6 +65,35 @@ func (h *Hub) registerAlertsWeb(api huma.API) {
 		}
 		out := &alertsListOut{}
 		out.Body.Alerts = list
+		return out, nil
+	})
+	huma.Register(api, huma.Operation{
+		OperationID: "dismiss-alert",
+		Method:      http.MethodPost,
+		Path:        "/api/alerts/{id}/dismiss",
+		Tags:        []string{"workbench"},
+		Summary:     "忽略一条推进受阻告警（同一次受阻期间不再重复弹出，恢复后再发生才会重新提醒）",
+	}, func(ctx context.Context, in *alertDismissIn) (*alertDismissOut, error) {
+		al, dismissed, err := h.store.DismissAlert(ctx, strings.TrimSpace(in.ID), time.Now())
+		if err != nil {
+			return nil, apiErr(err)
+		}
+		if dismissed {
+			h.clearStallSince(al.DedupKey)
+			if al.Kind == store.AlertNoAide && al.ProjectID != "" {
+				h.clearAideEnded(al.ProjectID)
+			}
+			if al.NotifiedAt != nil {
+				h.dismissPush(al.ProjectID, notify.EventProgressBlocked, pushTagAlert(al.ID))
+			}
+			if al.Kind == store.AlertStorage {
+				h.broker.publish("alerts", "settings")
+			} else {
+				h.broker.publish("alerts")
+			}
+		}
+		out := &alertDismissOut{}
+		out.Body.OK = true
 		return out, nil
 	})
 }
@@ -151,7 +190,7 @@ func (h *Hub) syncStorageAlert(ok bool, reason, hint string, macAuth bool, waite
 	if changed {
 		h.broker.publish("alerts", "settings")
 	}
-	if alert.NotifiedAt == nil {
+	if alert.Status == store.AlertActive && alert.NotifiedAt == nil {
 		if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 			h.sendNotify("", notify.Message{
 				Event: notify.EventProgressBlocked,
@@ -256,10 +295,18 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 		h.log.Warn("查生效告警失败", "err", err)
 		return
 	}
+	dismissedAlerts, _ := h.store.ListDismissedAlerts(ctx)
 	activeByKey := map[string]store.StallAlert{}
+	dismissedByKey := map[string]store.StallAlert{}
 	projSet := map[string]bool{}
 	for _, a := range activeAlerts {
 		activeByKey[a.DedupKey] = a
+		if (a.Kind == store.AlertNoPM || a.Kind == store.AlertIdlePM || a.Kind == store.AlertNoAide) && a.ProjectID != "" {
+			projSet[a.ProjectID] = true
+		}
+	}
+	for _, a := range dismissedAlerts {
+		dismissedByKey[a.DedupKey] = a
 		if (a.Kind == store.AlertNoPM || a.Kind == store.AlertIdlePM || a.Kind == store.AlertNoAide) && a.ProjectID != "" {
 			projSet[a.ProjectID] = true
 		}
@@ -315,6 +362,8 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 				}
 				changed = true
 			}
+		} else if _, dismissed := dismissedByKey[dedupKey]; dismissed {
+			_, _ = h.store.ResolveAlertByKey(ctx, dedupKey, now)
 		}
 	}
 
@@ -373,8 +422,9 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 		}
 
 		// 巡查主助理（R-643 / D-11462）：
-		// - 异常变更/清除身份已立即建告警，此处保持生效直到主助理重新上线；
+		// - 异常变更/清除身份在项目仍有待推进或进行中需求时保留，无需求或主助理重新上线后自动消除；
 		// - 会话正常结束/换班/重启按 R-642 规则宽限 3 分钟，有待推进需求时才出提醒并推送。
+		hasWork := len(waitingReady) > 0 || len(inProgAll) > 0
 		aideKey := h.onlineRole(ctx, pid, roles.Aide)
 		noAideKey := noAideAlertKey(pid)
 		if aideKey != "" {
@@ -382,40 +432,37 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 			resolveKey(noAideKey)
 		} else {
 			curAide, aideActive := activeByKey[noAideKey]
-			if aideActive && isRoleChangeAlert(curAide) {
-				// 异常变更/清除主助理身份产生的提醒持续保留，直到主助理重新上线
+			if !hasWork {
+				h.clearAideEnded(pid)
+				resolveKey(noAideKey)
+			} else if aideActive && isRoleChangeAlert(curAide) {
+				// 项目仍有待推进或进行中需求时，保留异常变更/清除主助理身份告警直到主助理上线或手动忽略
 			} else if h.hasAideEnded(pid) || aideActive {
-				hasWork := len(waitingReady) > 0 || len(inProgAll) > 0
-				if !hasWork {
-					h.clearAideEnded(pid)
-					resolveKey(noAideKey)
-				} else {
-					since := h.stallSinceOrSet(noAideKey, now)
-					if aideActive || now.Sub(since) >= noPMGrace {
-						alert, _, upChanged, err := h.store.UpsertActiveAlert(ctx, store.StallAlert{
-							Kind:      store.AlertNoAide,
-							DedupKey:  noAideKey,
-							ProjectID: pid,
-							Title:     alertNoAideTitle,
-							Summary:   alertNoAideSummary,
-							Detail:    alertNoAideDetail,
-						}, now)
-						if err != nil {
-							h.log.Warn("写入无主助理告警失败", "err", err, "project", pid)
-						} else {
-							if upChanged {
-								changed = true
-							}
-							if alert.NotifiedAt == nil {
-								if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
-									h.sendNotify(pid, notify.Message{
-										Event: notify.EventProgressBlocked,
-										Tag:   pushTagAlert(alert.ID),
-										Title: pushBlockedProjectTitle(pname),
-										Body:  pushBlockedNoAideBody,
-										Group: "kitestring",
-									}, projPath(pid, "?a=al:"+alert.ID))
-								}
+				since := h.stallSinceOrSet(noAideKey, now)
+				if aideActive || now.Sub(since) >= noPMGrace {
+					alert, _, upChanged, err := h.store.UpsertActiveAlert(ctx, store.StallAlert{
+						Kind:      store.AlertNoAide,
+						DedupKey:  noAideKey,
+						ProjectID: pid,
+						Title:     alertNoAideTitle,
+						Summary:   alertNoAideSummary,
+						Detail:    alertNoAideDetail,
+					}, now)
+					if err != nil {
+						h.log.Warn("写入无主助理告警失败", "err", err, "project", pid)
+					} else {
+						if upChanged {
+							changed = true
+						}
+						if alert.Status == store.AlertActive && alert.NotifiedAt == nil {
+							if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
+								h.sendNotify(pid, notify.Message{
+									Event: notify.EventProgressBlocked,
+									Tag:   pushTagAlert(alert.ID),
+									Title: pushBlockedProjectTitle(pname),
+									Body:  pushBlockedNoAideBody,
+									Group: "kitestring",
+								}, projPath(pid, "?a=al:"+alert.ID))
 							}
 						}
 					}
@@ -435,8 +482,12 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 			}
 			curNoPM, alreadyActive := activeByKey[noPMKey]
 			if alreadyActive && isRoleChangeAlert(curNoPM) {
-				// 异常变更/清除主调度身份产生的提醒：即使当前无等待需求也不自动消掉，直到主调度重新上线（R-643 / D-11462）；
-				// 若出现等待推进的需求，顺带同步到同一条告警的 req_codes，不另起第二条。
+				// 异常变更/清除主调度身份产生的提醒：项目无待推进/进行中需求时自动消除；
+				// 仍有活跃需求时保持生效，并顺带把等待推进的需求同步到同一条告警的 req_codes，不另起第二条。
+				if !hasWork {
+					resolveKey(noPMKey)
+					continue
+				}
 				if _, _, upChanged, err := h.store.UpsertActiveAlert(ctx, store.StallAlert{
 					Kind:      store.AlertNoPM,
 					DedupKey:  noPMKey,
@@ -474,7 +525,7 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 			if upChanged {
 				changed = true
 			}
-			if alert.NotifiedAt == nil {
+			if alert.Status == store.AlertActive && alert.NotifiedAt == nil {
 				if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 					h.sendNotify(pid, notify.Message{
 						Event: notify.EventProgressBlocked,
@@ -534,7 +585,7 @@ func (h *Hub) stallSweep(ctx context.Context, now time.Time) {
 		if upChanged {
 			changed = true
 		}
-		if alert.NotifiedAt == nil {
+		if alert.Status == store.AlertActive && alert.NotifiedAt == nil {
 			if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 				h.sendNotify(pid, notify.Message{
 					Event: notify.EventProgressBlocked,

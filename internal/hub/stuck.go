@@ -197,12 +197,11 @@ func (h *Hub) stuckRecover(ctx context.Context, x store.Session) bool {
 		h.log.Warn("清除会话卡住记录失败", "err", err, "session", x.Key)
 	}
 	key := stuckAlertKey(x.Key)
-	if prev, err := h.store.GetActiveAlertByKey(ctx, key); err == nil {
-		if ok, _ := h.store.ResolveAlertByKey(ctx, key, time.Now()); ok {
-			cleared = true
-			if prev.NotifiedAt != nil {
-				h.dismissPush(prev.ProjectID, notify.EventProgressBlocked, pushTagAlert(prev.ID))
-			}
+	prev, prevErr := h.store.GetActiveAlertByKey(ctx, key)
+	if ok, _ := h.store.ResolveAlertByKey(ctx, key, time.Now()); ok {
+		cleared = true
+		if prevErr == nil && prev.NotifiedAt != nil {
+			h.dismissPush(prev.ProjectID, notify.EventProgressBlocked, pushTagAlert(prev.ID))
 		}
 	}
 	if list, err := h.store.ListDecisionsKind(ctx, []string{store.DecAnswered}, 1000, store.KindTell); err == nil {

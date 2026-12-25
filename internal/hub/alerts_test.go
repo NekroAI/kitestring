@@ -421,3 +421,98 @@ func TestAwayHoldStillPushesProgressBlocked(t *testing.T) {
 		t.Fatal("默认通知配置应订阅 EventProgressBlocked")
 	}
 }
+
+func TestDismissAlertSuppressesUntilRecovered(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	h := New(st, slog.Default())
+	srv := httptest.NewServer(h.Handler(nil))
+	t.Cleanup(srv.Close)
+
+	// 初始化登录 cookie
+	setupBody, _ := json.Marshal(map[string]any{"password": "password123"})
+	setupResp, err := http.Post(srv.URL+"/api/auth/setup", "application/json", bytes.NewReader(setupBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupResp.Body.Close()
+	cookie := setupResp.Cookies()[0]
+
+	ctx := context.Background()
+	dev, err := st.CreateDevice(ctx, "mac-mini", HashToken(NewDeviceToken()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := st.ResolveProject(ctx, dev.ID, "/tmp/proj-dismiss", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := st.CreateRequirement(ctx, store.Requirement{ProjectID: pid, Title: "等待推进需求", Priority: "P1", Status: store.ReqReady})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	h.StallSweep(ctx, t0)
+	h.StallSweep(ctx, t0.Add(3*time.Minute))
+	alerts, err := st.ListActiveAlerts(ctx)
+	if err != nil || len(alerts) != 1 {
+		t.Fatalf("应生成 1 条 no_pm 告警，得到 %d (%v)", len(alerts), err)
+	}
+	alertID := alerts[0].ID
+
+	postDismiss := func(id string) int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/alerts/"+id+"/dismiss", nil)
+		req.AddCookie(cookie)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	// 不存在的 ID 返回 404
+	if code := postDismiss("non-existent-id"); code != http.StatusNotFound {
+		t.Fatalf("不存在的告警 ID 应返回 404，得到 %d", code)
+	}
+
+	// 手动忽略后立即从 active 列表消失，且重复忽略幂等返回 200
+	if code := postDismiss(alertID); code != http.StatusOK {
+		t.Fatalf("忽略告警应返回 200，得到 %d", code)
+	}
+	if code := postDismiss(alertID); code != http.StatusOK {
+		t.Fatalf("重复忽略告警应幂等返回 200，得到 %d", code)
+	}
+	if list, _ := st.ListActiveAlerts(ctx); len(list) != 0 {
+		t.Fatalf("忽略后生效告警应为空，得到 %+v", list)
+	}
+
+	// 同一轮受阻未恢复前，巡查多次也不应重新弹出
+	h.StallSweep(ctx, t0.Add(6*time.Minute))
+	h.StallSweep(ctx, t0.Add(12*time.Minute))
+	if list, _ := st.ListActiveAlerts(ctx); len(list) != 0 {
+		t.Fatalf("同一次受阻被忽略后不应在巡查时重复弹出，得到 %+v", list)
+	}
+
+	// 条件恢复（需求完成）后清理已忽略标记；后续出现新待推进需求且仍无主调度时应能再次正常提醒
+	if _, err := st.SetRequirementStatus(ctx, r.ID, store.ReqDone); err != nil {
+		t.Fatal(err)
+	}
+	h.StallSweep(ctx, t0.Add(15*time.Minute))
+	if dismissed, _ := st.ListDismissedAlerts(ctx); len(dismissed) != 0 {
+		t.Fatalf("条件恢复后已忽略标记应转为 resolved，残留 %+v", dismissed)
+	}
+
+	if _, err := st.CreateRequirement(ctx, store.Requirement{ProjectID: pid, Title: "新一轮待推进需求", Priority: "P1", Status: store.ReqReady}); err != nil {
+		t.Fatal(err)
+	}
+	h.StallSweep(ctx, t0.Add(20*time.Minute))
+	h.StallSweep(ctx, t0.Add(23*time.Minute))
+	if list, _ := st.ListActiveAlerts(ctx); len(list) != 1 {
+		t.Fatalf("恢复后再次受阻应重新出 1 条告警，得到 %+v", list)
+	}
+}

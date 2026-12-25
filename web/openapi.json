@@ -2601,6 +2601,18 @@
         ],
         "type": "object"
       },
+      "AlertDismissOutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "AlertsListOutBody": {
         "additionalProperties": false,
         "properties": {
@@ -22092,7 +22104,8 @@
             "description": "告警状态",
             "enum": [
               "active",
-              "resolved"
+              "resolved",
+              "dismissed"
             ],
             "type": "string"
           },
@@ -30664,6 +30677,49 @@
           }
         },
         "summary": "当前生效中的推进受阻告警（附件目录不可用、无在线主调度等，R-642）",
+        "tags": [
+          "workbench"
+        ]
+      }
+    },
+    "/api/alerts/{id}/dismiss": {
+      "post": {
+        "operationId": "dismiss-alert",
+        "parameters": [
+          {
+            "description": "告警 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "告警 ID",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertDismissOutBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "忽略一条推进受阻告警（同一次受阻期间不再重复弹出，恢复后再发生才会重新提醒）",
         "tags": [
           "workbench"
         ]

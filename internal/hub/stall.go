@@ -488,13 +488,10 @@ func (h *Hub) stallAlert(ctx context.Context, key, projectID string, x store.Ses
 	}
 }
 
-// resolveStallAlert 消掉告警和推送。
+// resolveStallAlert 消掉告警和推送（也会把已忽略的同键告警清为已恢复）。
 func (h *Hub) resolveStallAlert(ctx context.Context, key string) {
-	prev, err := h.store.GetActiveAlertByKey(ctx, key)
-	if err != nil {
-		return
-	}
-	if ok, _ := h.store.ResolveAlertByKey(ctx, key, time.Now()); ok && prev.NotifiedAt != nil {
+	prev, prevErr := h.store.GetActiveAlertByKey(ctx, key)
+	if ok, _ := h.store.ResolveAlertByKey(ctx, key, time.Now()); ok && prevErr == nil && prev.NotifiedAt != nil {
 		h.dismissPush(prev.ProjectID, notify.EventProgressBlocked, pushTagAlert(prev.ID))
 	}
 }

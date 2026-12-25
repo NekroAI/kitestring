@@ -57,14 +57,14 @@ func residentRoleAlertMeta(projectID, role string) (kind, dedupKey string, ok bo
 }
 
 // isRoleChangeAlert 区分「在线常驻身份被异常改掉/清除」产生的告警与定时巡查告警。
-// 异常身份变动告警即使当下没有等待需求也会保留，直到常驻身份重新上线才自动消失（R-643 / D-11462）。
+// 异常身份变动告警在项目仍有待推进或进行中需求时保留，直到常驻身份重新上线、无待推进/进行中需求或被手动忽略。
 func isRoleChangeAlert(a store.StallAlert) bool {
 	return strings.Contains(a.Title, "已变更为") || strings.Contains(a.Title, "身份已清除")
 }
 
 // alertResidentRoleChanged 在在线常驻身份（主调度 / 主助理）被改为其他身份或清除身份导致空缺时，
-// 复用 R-642 的 stall_alerts 机制（与 no_pm / no_aide 同去重键）立即进「待处理」并推送，
-// 常驻身份恢复在线后自动消失，不另开单选决策（R-643 / D-11441 / D-11462）。
+// 若项目当前存在待开始（未锁定）或进行中的需求，复用 R-642 的 stall_alerts 机制（与 no_pm / no_aide 同去重键）
+// 立即进「待处理」并推送；若项目无待推进或进行中的需求，不建推进受阻告警（仍保留结构化日志与团队通知）。
 func (h *Hub) alertResidentRoleChanged(ctx context.Context, projectID, role, sessionTitle, newRoleName, projectName string) {
 	if h.store == nil {
 		return
@@ -73,11 +73,15 @@ func (h *Hub) alertResidentRoleChanged(ctx context.Context, projectID, role, ses
 	if !ok {
 		return
 	}
+	waitingCodes, hasWork := h.projectActiveWork(ctx, projectID)
+	if !hasWork {
+		return
+	}
 	now := time.Now()
 	roleName := roles.Name(role)
 	var codes []string
 	if role == roles.PM {
-		codes = h.projectWaitingReqCodes(ctx, projectID)
+		codes = waitingCodes
 	}
 	if role == roles.Aide {
 		h.clearAideEnded(projectID)
@@ -98,7 +102,7 @@ func (h *Hub) alertResidentRoleChanged(ctx context.Context, projectID, role, ses
 	if changed {
 		h.broker.publish("alerts")
 	}
-	if alert.NotifiedAt == nil {
+	if alert.Status == store.AlertActive && alert.NotifiedAt == nil {
 		if sent, err := h.store.MarkAlertNotified(ctx, alert.ID, now); err == nil && sent {
 			h.sendNotify(projectID, notify.Message{
 				Event: notify.EventProgressBlocked,
@@ -185,14 +189,15 @@ func (h *Hub) aideEndedProjects() []string {
 	return out
 }
 
-// projectWaitingReqCodes 查询指定项目当前处于待开始（未锁定且未指派/指派会话离线）或无在线会话处理的进行中需求编号。
-func (h *Hub) projectWaitingReqCodes(ctx context.Context, projectID string) []string {
+// projectActiveWork 查询指定项目是否存在需要推进的活跃需求（未锁定且待指派/指派会话离线的待开始需求，或任一进行中需求），
+// 并返回需要主调度推进的需求编号列表（未锁定待开始需求 + 无在线会话处理的进行中需求），与 stallSweep 口径一致。
+func (h *Hub) projectActiveWork(ctx context.Context, projectID string) ([]string, bool) {
 	if h.store == nil || projectID == "" {
-		return nil
+		return nil, false
 	}
 	reqs, err := h.store.ListRequirements(ctx, projectID, []string{store.ReqReady, store.ReqInProgress})
 	if err != nil || len(reqs) == 0 {
-		return nil
+		return nil, false
 	}
 	keySet := map[string]bool{}
 	var sessKeys []string
@@ -212,10 +217,11 @@ func (h *Hub) projectWaitingReqCodes(ctx context.Context, projectID string) []st
 	if len(sessKeys) > 0 {
 		sessMap, err = h.store.GetSessions(ctx, sessKeys)
 		if err != nil {
-			return nil
+			return nil, false
 		}
 	}
 	var waiting []store.Requirement
+	hasWork := false
 	for _, r := range reqs {
 		switch r.Status {
 		case store.ReqReady:
@@ -223,23 +229,26 @@ func (h *Hub) projectWaitingReqCodes(ctx context.Context, projectID string) []st
 				continue
 			}
 			if r.OfferedTo == "" {
+				hasWork = true
 				waiting = append(waiting, r)
 			} else if s := sessMap[r.OfferedTo]; s == nil || !presenceOnline(*s) {
+				hasWork = true
 				waiting = append(waiting, r)
 			}
 		case store.ReqInProgress:
+			hasWork = true
 			if hasLive, _, _ := noOwnerState(r, sessMap); !hasLive && r.PendingDecisions == 0 {
 				waiting = append(waiting, r)
 			}
 		}
 	}
 	if len(waiting) == 0 {
-		return nil
+		return nil, hasWork
 	}
 	sortQueue(waiting)
 	codes := make([]string, 0, len(waiting))
 	for _, r := range waiting {
 		codes = append(codes, r.Code)
 	}
-	return codes
+	return codes, hasWork
 }

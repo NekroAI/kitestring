@@ -2195,6 +2195,7 @@ export const zh = {
     endAway: '结束暂时离开',
     withdraw: (ref: string) => `撤回 ${ref} 的放行`,
     ackNote: (ref: string) => `把 ${ref} 标为已读`,
+    dismissAlert: '忽略提示',
     withdrawEdit: (ref: string) => `撤回修改 ${ref}`,
     review: (items: { ref: string; verdict: string }[]) =>
       items.length === 1 ? `${items[0].verdict === 'accept' ? '通过' : '退回'} ${items[0].ref}` : `验收 ${items.length} 条需求`,
@@ -2312,7 +2313,9 @@ export const zh = {
       systemWho: '纸鸢',
       howToFix: '处理步骤',
       waitingReqs: '等待推进的需求',
-      autoResolve: '问题恢复后，这条提示会自动消失。',
+      autoResolve: '问题恢复后会自动消失，也可以点击忽略暂时收起。',
+      dismiss: '忽略',
+      dismissed: '已忽略提示',
       recheck: '重新检查',
       rechecking: '检查中…',
       stillUnavailable: '目录仍不可用，完成授权后会自动恢复。',

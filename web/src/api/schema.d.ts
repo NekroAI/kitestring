@@ -1419,6 +1419,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alerts/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 忽略一条推进受阻告警（同一次受阻期间不再重复弹出，恢复后再发生才会重新提醒） */
+        post: operations["dismiss-alert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/arrangements": {
         parameters: {
             query?: never;
@@ -5544,6 +5561,9 @@ export interface components {
             /** @description 本组包含的模型显示名（取自 agy usage 的组说明） */
             models?: string[] | null;
             name: string;
+        };
+        AlertDismissOutBody: {
+            ok: boolean;
         };
         AlertsListOutBody: {
             alerts: components["schemas"]["StallAlert"][] | null;
@@ -12510,7 +12530,7 @@ export interface components {
              * @description 告警状态
              * @enum {string}
              */
-            status: "active" | "resolved";
+            status: "active" | "resolved" | "dismissed";
             /** @description 卡片副行说明 */
             summary: string;
             /** @description 卡片与抽屉标题 */
@@ -16850,6 +16870,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlertsListOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "dismiss-alert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 告警 ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertDismissOutBody"];
                 };
             };
             /** @description Error */

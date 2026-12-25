@@ -212,7 +212,41 @@ func TestR643_RoleAuditLogCallerGuardAndResidentAlerts(t *testing.T) {
 		t.Fatalf("被拒后主调度身份不应变化，得到 %q", s.Role)
 	}
 
-	// 2. 验收 2 + 验收 3（主调度被改成 dev → 日志记录 + 复用 stall_alerts no_pm 立即进待处理并推送，不另开决策）
+	// 1b. 项目没有任何进行中或待开始需求时，主调度/主助理改身份或清身份只记审计日志，不应产生推进受阻告警或推送
+	w = agentPost("/api/agent/sessions/role", map[string]any{
+		"session_key":    "claude:pm-1",
+		"role":           "",
+		"caller_session": "claude:pm-1",
+		"source":         "cli",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("无需求时清主调度身份应成功，得到 %d %s", w.Code, w.Body.String())
+	}
+	if left := listAlerts(); len(left) != 0 {
+		t.Fatalf("项目无进行中/待开始需求时，清除主调度身份不应出推进受阻告警，得到：%+v", left)
+	}
+	assertNoPush()
+	// 恢复 pm-1 身份并建一条进行中需求，验证有活跃需求时的完整告警/自动消除/手动忽略链路
+	w = agentPost("/api/agent/sessions/role", map[string]any{
+		"session_key":    "claude:pm-1",
+		"role":           "pm",
+		"caller_session": "claude:pm-1",
+		"source":         "cli",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("恢复 pm-1 失败：%d %s", w.Code, w.Body.String())
+	}
+	reqActive, err := st.CreateRequirement(ctx, store.Requirement{
+		ProjectID: pid, Title: "进行中的核心需求", Status: store.ReqInProgress,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LinkSession(ctx, reqActive.ID, "agy:dev-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 验收 2 + 验收 3（有进行中需求时，主调度被改成 dev → 日志记录 + 复用 stall_alerts no_pm 立即进待处理并推送，不另开决策）
 	w = agentPost("/api/agent/sessions/role", map[string]any{
 		"session_key":    "claude:pm-1",
 		"role":           "dev",
@@ -238,11 +272,11 @@ func TestR643_RoleAuditLogCallerGuardAndResidentAlerts(t *testing.T) {
 	}
 	waitPush("原为主调度，现已变更为开发")
 
-	// 即使当前没有等待需求，定时巡查也不能消掉异常身份变动告警，且不重复推送
+	// 项目仍有进行中需求时，定时巡查保持异常身份变动告警生效且不重复推送
 	h.StallSweep(ctx, now.Add(5*time.Minute))
 	alerts = listAlerts()
 	if len(alerts) != 1 || alerts[0].DedupKey != noPMAlertKey(pid) {
-		t.Fatalf("异常变动告警在无等待需求时也应保持生效，得到：%+v", alerts)
+		t.Fatalf("仍有进行中需求时异常变动告警应保持生效，得到：%+v", alerts)
 	}
 	assertNoPush()
 
@@ -296,7 +330,7 @@ func TestR643_RoleAuditLogCallerGuardAndResidentAlerts(t *testing.T) {
 	assertNoPendingDecisions()
 	assertNoPush()
 
-	// 5. 主助理异常清除身份 → 立即出 no_aide 告警并推送；主助理乙接任后自动消失
+	// 5. 主助理异常清除身份（项目仍有活跃需求）→ 立即出 no_aide 告警并推送；若活跃需求全部结束，巡查自动消掉
 	w = agentPost("/api/agent/sessions/role", map[string]any{
 		"session_key":    "claude:aide-1",
 		"role":           "",
@@ -312,6 +346,22 @@ func TestR643_RoleAuditLogCallerGuardAndResidentAlerts(t *testing.T) {
 	}
 	waitPush("原为主助理，现已清除身份")
 
+	// 所有待开始/进行中需求完结后，历史残留的异常变动告警应在巡查时自动消除
+	if _, err := st.SetRequirementStatus(ctx, reqActive.ID, store.ReqDone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetRequirementStatus(ctx, reqReady.ID, store.ReqDone); err != nil {
+		t.Fatal(err)
+	}
+	h.StallSweep(ctx, now.Add(11*time.Minute))
+	if left := listAlerts(); len(left) != 0 {
+		t.Fatalf("项目已无进行中/待开始需求后，残留的异常变动告警应自动消除，得到：%+v", left)
+	}
+
+	// 重新建立一条待开始需求并恢复主助理，继续测试主助理正常结束的 3 分钟宽限逻辑
+	if _, err := st.SetRequirementStatus(ctx, reqReady.ID, store.ReqReady); err != nil {
+		t.Fatal(err)
+	}
 	w = agentPost("/api/agent/sessions/role", map[string]any{
 		"session_key":    "claude:aide-2",
 		"role":           "aide",
