@@ -152,24 +152,31 @@ function DeliveryIconGlyph({
           ? 'text-run'
           : 'text-fg-3'
   const animKey = `${icon}:${stageKey}`
+  // 仅在组件已挂载后送达状态真正切换时播放微过渡，初次渲染静态历史消息或父级重渲染时不闪动
+  const prevAnimKeyRef = useRef(animKey)
+  const shouldAnimate = prevAnimKeyRef.current !== animKey
+  useEffect(() => {
+    prevAnimKeyRef.current = animKey
+  }, [animKey])
+  const enterCls = shouldAnimate ? 'ws-state-enter' : undefined
   switch (icon) {
     case 'spinner':
-      return <Loader2 key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-send-spin', toneCls)} />
+      return <Loader2 aria-hidden className={cx('size-3.5 shrink-0 ws-send-spin', toneCls)} />
     case 'clock':
-      return <Clock key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
+      return <Clock aria-hidden className={cx('size-3.5 shrink-0', enterCls, toneCls)} />
     case 'check':
-      return <Check key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
+      return <Check aria-hidden className={cx('size-3.5 shrink-0', enterCls, toneCls)} />
     case 'double_check':
     case 'terminal':
-      return <CheckCheck key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
+      return <CheckCheck aria-hidden className={cx('size-3.5 shrink-0', enterCls, toneCls)} />
     case 'unknown':
-      return <HelpCircle key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
+      return <HelpCircle aria-hidden className={cx('size-3.5 shrink-0', enterCls, toneCls)} />
     case 'failed':
-      return <CircleAlert key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
+      return <CircleAlert aria-hidden className={cx('size-3.5 shrink-0', enterCls, toneCls)} />
     case 'expired':
-      return <TriangleAlert key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
+      return <TriangleAlert aria-hidden className={cx('size-3.5 shrink-0', enterCls, toneCls)} />
     case 'cancelled':
-      return <Ban key={animKey} aria-hidden className={cx('size-3.5 shrink-0 ws-state-enter', toneCls)} />
+      return <Ban aria-hidden className={cx('size-3.5 shrink-0', enterCls, toneCls)} />
   }
 }
 
@@ -392,7 +399,7 @@ function DeliveryStatusPopover({
   )
 }
 
-export function UserMessageBubble({
+export const UserMessageBubble = memo(function UserMessageBubble({
   entryId,
   turnId,
   text,
@@ -409,6 +416,7 @@ export function UserMessageBubble({
   showMeta = true,
   tightTop = false,
   onQuote,
+  onQuoteRef,
   onEdit,
   onWithdraw,
   withdrawing,
@@ -430,6 +438,7 @@ export function UserMessageBubble({
   showMeta?: boolean
   tightTop?: boolean
   onQuote?: () => void
+  onQuoteRef?: (q: QuoteRef) => void
   onEdit?: () => void
   onWithdraw?: () => void
   withdrawing?: boolean
@@ -441,8 +450,9 @@ export function UserMessageBubble({
   const [touchMenuOpen, setTouchMenuOpen] = useState(false)
   const desktop = useDesktop()
 
+  const handleQuote = onQuote ?? (onQuoteRef ? () => onQuoteRef({ id: entryId, role: 'user', preview: text }) : undefined)
   const mutable = !!onEdit || !!onWithdraw
-  const hasDesktopActions = !!text || !!onQuote || mutable || !showMeta
+  const hasDesktopActions = !!text || !!handleQuote || mutable || !showMeta
   const longPressHandlers = useTouchLongPress(() => setTouchMenuOpen(true), !desktop)
 
   const quickActions: PopoverQuickAction[] = []
@@ -453,11 +463,11 @@ export function UserMessageBubble({
       onSelect: () => void doCopy(text),
     })
   }
-  if (onQuote && text) {
+  if (handleQuote && text) {
     quickActions.push({
       label: t.ws.quoteAction,
       icon: <Quote className="size-3.5" />,
-      onSelect: onQuote,
+      onSelect: handleQuote,
     })
   }
   if (onEdit) {
@@ -584,12 +594,12 @@ export function UserMessageBubble({
                   </button>
                 </Tip>
               )}
-              {onQuote && text && (
+              {handleQuote && text && (
                 <Tip content={t.ws.quoteAction}>
                   <button
                     type="button"
                     aria-label={t.ws.quoteAction}
-                    onClick={onQuote}
+                    onClick={handleQuote}
                     className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-wash-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
                   >
                     <Quote className="size-3.5" />
@@ -713,12 +723,12 @@ export function UserMessageBubble({
                   </button>
                 </Tip>
               )}
-              {onQuote && text && (
+              {handleQuote && text && (
                 <Tip content={t.ws.quoteAction}>
                   <button
                     type="button"
                     aria-label={t.ws.quoteAction}
-                    onClick={onQuote}
+                    onClick={handleQuote}
                     className="flex size-6 items-center justify-center rounded-[6px] text-fg-3 transition-colors duration-100 hover:bg-wash-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-(--ring) focus-visible:outline-none"
                   >
                     <Quote className="size-3.5" />
@@ -790,7 +800,7 @@ export function UserMessageBubble({
       </div>
     </div>
   )
-}
+})
 
 // 排队消息编辑/撤回组件：行外草稿存储 + baseVersion/原附件锁定 + 剪贴板失败不丢草稿（#03 / #06 / A1 / A2）
 export function QueuedMessageItem({

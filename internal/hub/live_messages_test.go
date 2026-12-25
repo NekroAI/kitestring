@@ -183,3 +183,120 @@ func TestBackfillDryRunIdempotentAndPreservesExisting(t *testing.T) {
 		t.Fatalf("第二次回补必须零新增，实际：%s", b)
 	}
 }
+
+func TestMidWebSplitTurnAttachesPostSplitLiveMessagesAndPromptWakeDefault(t *testing.T) {
+	e := newR627Env(t)
+	ctx := context.Background()
+	sid := "01a283e1-split-7253-8396-830fce338908"
+	key := protocol.SessionKey(protocol.ToolAgy, sid)
+	t0 := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+
+	sub := &sub{ch: make(chan string, 32)}
+	e.h.broker.mu.Lock()
+	e.h.broker.subs[sub] = struct{}{}
+	e.h.broker.mu.Unlock()
+	defer func() {
+		e.h.broker.mu.Lock()
+		delete(e.h.broker.subs, sub)
+		e.h.broker.mu.Unlock()
+	}()
+
+	// 1. 自动唤醒无显式 wake 字段时，SSE session_msg(prompt) 应兜底 wake="bg"（与 turns.go 一致）
+	if err := e.h.ingest(ctx, e.dev, protocol.Event{
+		ID:        protocol.NewID(),
+		Tool:      protocol.ToolAgy,
+		SessionID: sid,
+		Name:      "UserPromptSubmit",
+		Source:    protocol.SourceAuto,
+		TurnID:    "turn-agy-1",
+		Time:      t0,
+		Cwd:       "/repo/kitestring",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	gotWake := ""
+	for {
+		select {
+		case raw := <-sub.ch:
+			const prefix = "event: session_msg\ndata: "
+			if len(raw) > len(prefix) && raw[:len(prefix)] == prefix {
+				var p SessionMsgPush
+				if json.Unmarshal([]byte(raw[len(prefix):]), &p) == nil && p.Kind == "prompt" && p.Prompt != nil {
+					gotWake = p.Prompt.Wake
+				}
+			}
+		default:
+			goto checkedWake
+		}
+	}
+checkedWake:
+	if gotWake != protocol.WakeBg {
+		t.Fatalf("SSE prompt(wake) 应兜底 %q 以对齐 /turns，实际 %q", protocol.WakeBg, gotWake)
+	}
+
+	// 2. 运行中收到一条经 ACP 插话送达的网页消息（DeliveredTurn=acp-prompt），placeMidWeb 会拆出 web:<act.ID> 半轮
+	if err := e.h.ingest(ctx, e.dev, protocol.Event{
+		ID:        protocol.NewID(),
+		Tool:      protocol.ToolAgy,
+		SessionID: sid,
+		Name:      protocol.EventLiveMessage,
+		TurnID:    "turn-agy-1",
+		Time:      t0.Add(5 * time.Second),
+		MsgID:     "agy:1",
+		MsgPhase:  protocol.MsgPhaseCommentary,
+		MsgSeq:    1,
+		Reply:     "插话前的进展",
+		Cwd:       "/repo/kitestring",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := e.h.store.CreateDecision(ctx, store.Decision{
+		Kind:       store.KindNote,
+		SessionKey: key,
+		Question:   store.WebReplyQuestion,
+		Answer:     "重新开一下 codex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivAt := t0.Add(20 * time.Second)
+	if _, err := e.h.store.MarkDelivered(ctx, d.ID, key, acpPromptTurn, delivAt); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 插话之后、仍携带原 turn_id="turn-agy-1" 的 live 消息应归属到拆出的 web:<d.ID> 半轮（用户气泡下方）
+	if err := e.h.ingest(ctx, e.dev, protocol.Event{
+		ID:        protocol.NewID(),
+		Tool:      protocol.ToolAgy,
+		SessionID: sid,
+		Name:      protocol.EventLiveMessage,
+		TurnID:    "turn-agy-1",
+		Time:      t0.Add(30 * time.Second),
+		MsgID:     "agy:2",
+		MsgPhase:  protocol.MsgPhaseFinal,
+		MsgSeq:    2,
+		Reply:     "已重新拉起 codex",
+		Cwd:       "/repo/kitestring",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := e.h.sessionTurns(ctx, key, time.Time{}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Body.Turns) != 2 {
+		t.Fatalf("期望拆分为 2 段轮次，实际 %d", len(out.Body.Turns))
+	}
+	if len(out.Body.Turns[0].Messages) != 1 || out.Body.Turns[0].Messages[0].SourceID != "agy:1" {
+		t.Fatalf("前半轮只应包含插话前消息 agy:1，实际：%+v", out.Body.Turns[0].Messages)
+	}
+	if out.Body.Turns[1].ID != "web:"+d.ID {
+		t.Fatalf("后半轮 ID 应为 web:%s，实际 %q", d.ID, out.Body.Turns[1].ID)
+	}
+	if len(out.Body.Turns[1].Messages) != 1 || out.Body.Turns[1].Messages[0].SourceID != "agy:2" {
+		t.Fatalf("插话后携带原 turn_id 的消息 agy:2 应归属拆出的后半轮，实际：%+v", out.Body.Turns[1].Messages)
+	}
+}

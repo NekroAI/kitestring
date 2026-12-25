@@ -289,6 +289,7 @@ function finalizeAssistantGroup(
   rawItems: AssistantGroupItem[],
   turnRunning: boolean,
   turnOpen: boolean,
+  stableKey?: string,
 ): Extract<ConversationBlock, { kind: 'assistant_group' }> {
   const items = coalesceAdjacentProcessItems(rawItems)
   const first = items[0]
@@ -369,7 +370,7 @@ function finalizeAssistantGroup(
 
   return {
     kind: 'assistant_group',
-    key: `ag:${first.turnKey}:${first.key}`,
+    key: stableKey ?? `ag:${first.turnKey}:${first.key}`,
     turnId: last.turnId,
     turnKey: last.turnKey,
     at,
@@ -465,7 +466,7 @@ export function projectConversation(
         const m = entry.item
         raw.push({
           kind: 'user',
-          key: `u:${tKey}:${m.id}`,
+          key: m.client_request_id ? `u:req:${m.client_request_id}` : `u:${tKey}:${m.id}`,
           turnId: turn.id,
           turnKey: tKey,
           entryId: m.id,
@@ -639,7 +640,7 @@ export function projectConversation(
     userSegments.push({ kind: 'break' })
     raw.push({
       kind: 'user',
-      key: `pending:${p.id}`,
+      key: p.client_request_id ? `u:req:${p.client_request_id}` : `pending:${p.id}`,
       entryId: p.id,
       source: 'web',
       text: p.text ?? '',
@@ -655,7 +656,7 @@ export function projectConversation(
     userSegments.push({ kind: 'break' })
     raw.push({
       kind: 'user',
-      key: `opt:${o.clientRequestId}`,
+      key: `u:req:${o.clientRequestId}`,
       entryId: o.serverId || `opt:${o.clientRequestId}`,
       source: 'web',
       text: o.text,
@@ -675,10 +676,17 @@ export function projectConversation(
   let pendingAssistant: AssistantGroupItem[] = []
   let pendingAssistantRunning = false
   let pendingAssistantOpen = false
+  const groupOrdByTurn = new Map<string, number>()
 
   const flushAssistant = () => {
     if (!pendingAssistant.length) return
-    blocks.push(finalizeAssistantGroup(pendingAssistant, pendingAssistantRunning, pendingAssistantOpen))
+    // 按 (turnKey, 轮内组序) 生成稳定 React key，避免前段延迟补入 internalInbox/process 导致 first.key 突变而整组重挂
+    const ownerTurnKey = pendingAssistant[0].turnKey
+    const ord = groupOrdByTurn.get(ownerTurnKey) ?? 0
+    groupOrdByTurn.set(ownerTurnKey, ord + 1)
+    blocks.push(
+      finalizeAssistantGroup(pendingAssistant, pendingAssistantRunning, pendingAssistantOpen, `ag:${ownerTurnKey}:${ord}`),
+    )
     pendingAssistant = []
     pendingAssistantRunning = false
     pendingAssistantOpen = false
@@ -817,6 +825,7 @@ export function projectConversation(
         [...prev.items, ...blk.items],
         prev.isRunning || blk.isRunning,
         prev.isOpenTurn || blk.isOpenTurn,
+        prev.key,
       )
       mergedBlocks[mergedBlocks.length - 1] = nextGroup
       continue

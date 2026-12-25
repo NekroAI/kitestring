@@ -170,10 +170,7 @@ function SessionRowItem({
                     </span>
                   )}
                   <span className="min-w-0 flex-1 overflow-hidden">
-                    <span
-                      key={liveTool ? liveTool.text : 'working'}
-                      className="ws-ticker-in block truncate font-medium"
-                    >
+                    <span className="block truncate font-medium">
                       {liveTool ? liveTool.text : t.turns.running}
                     </span>
                   </span>

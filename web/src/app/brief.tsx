@@ -8,7 +8,7 @@ import { t } from '../i18n'
 import type { Zoom } from '../lib/lanedata'
 import { previewTip } from '../lib/arrange'
 import { BRIEF_TTL, buildTopTicker, type BriefItem } from '../lib/brief'
-import { cx, duration, relTime, useMedia, usePref } from '../lib/util'
+import { cx, duration, relTime, useMedia, useNow, usePref } from '../lib/util'
 import { Button, Checkbox, Segmented, Tip } from '../ui/base'
 import { presence, RoleTag } from '../ui/marks'
 import { AsideStackedContext, Modal } from '../ui/overlay'
@@ -115,8 +115,9 @@ function useEndAway() {
 }
 
 // AwayBar：非工作台页面顶部的离开状态条（工作台上由简报条自己变成它）。
-export function AwayBar({ now }: { now: number }) {
-  const v = useAwayView(now)
+export function AwayBar({ now }: { now?: number }) {
+  const liveNow = useNow()
+  const v = useAwayView(now ?? liveNow)
   const e = useEndAway()
   if (!v.active) return null
   return (

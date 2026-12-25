@@ -358,7 +358,6 @@ export function Shell() {
 function ShellBody() {
   const sc = useScope()
   const { pathname, search } = useLocation()
-  const now = useNow()
   const connected = useLiveUpdates(true)
   const version = useAuthStatus().data?.version ?? ''
   useDraftSweep() // 对象关闭后自动清掉它的输入草稿（R-202）
@@ -469,7 +468,6 @@ function ShellBody() {
             commsSearch={commsSearch}
             outside={outside}
             connected={connected}
-            now={now}
             home={home}
             missing={sc.missing}
             missingNode={<ScopeMissing />}
@@ -483,7 +481,7 @@ function ShellBody() {
               <Sidebar counts={counts} commsSearch={commsSearch} outside={outside} connected={connected} collapsed={collapsed} sideContext={sideContext} animate={sidebarAnimate} onToggle={() => setCollapsed(!collapsed)} />
               <main className={cx(sidebarAnimate && 'transition-[padding] duration-200 ease-out', isWorkspaceRoute ? 'h-dvh overflow-hidden' : cx('pb-chrome', full ? 'pc:pb-5' : 'pc:pb-10'), collapsed ? 'pc:pl-[68px]' : 'pc:pl-[248px]')}>
                 <div className={cx(isWorkspaceRoute ? 'h-full w-full' : cx('mx-auto px-4 pt-5 sm:px-6 lg:px-10', full ? 'pc:pt-6' : 'pc:pt-9', full ? '' : sc.section === 'requirements' ? 'max-w-[3600px]' : 'max-w-[1360px]'))}>
-                  {!home && !isWorkspaceRoute && <AwayBar now={now} />}
+                  {!home && !isWorkspaceRoute && <AwayBar />}
                   <Crash resetKey={pathname}>{sc.missing && sc.section !== null ? <ScopeMissing /> : <Outlet />}</Crash>
                 </div>
               </main>

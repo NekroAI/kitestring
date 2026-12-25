@@ -1219,4 +1219,194 @@ describe('会话工作区 Bug #04-#28 纯逻辑全量回归', () => {
     assert.equal(liveNotes[0].note.to, 'q1')
     assert.equal(liveNotes[0].note.text, '好')
   })
+
+  it('防闪烁稳定性：前插内部动态不换组 key/后段过程 key；stop_blocked 补写 source_id 不换消息 key；并发工具保序；拆轮归属与 pending 回显去重；用户气泡全周期同 key', () => {
+    // 1. AssistantGroupBlock key 与后段过程块 key 在前段补入 internalInbox 后保持完全稳定
+    const beforeRefetch: Turn = {
+      id: 't-stable',
+      start: '2026-12-21T12:00:00Z',
+      source: 'wake',
+      wake: 'bg',
+      inbox: [],
+      items: [],
+      tools: {
+        n: 1,
+        sub: 0,
+        names: [{ name: 'Bash', n: 1 }],
+        list: [{ name: 'Bash', brief: 'ks wait', at: '2026-12-21T12:00:20Z' }],
+      },
+      messages: [
+        { id: 'ev-msg-1', source_id: '', phase: 'commentary', seq: 1, text: '先同步状态', at: '2026-12-21T12:00:10Z' },
+      ],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+    const afterRefetch: Turn = {
+      ...beforeRefetch,
+      // 全量拉取在 commentary 前补入了一条团队消息 internalInbox，且给 ev-msg-1 补写了 source_id
+      inbox: [
+        { id: 'act-tell-1', kind: 'inbox', web: false, text: '开发汇报完成', at: '2026-12-21T12:00:02Z', delivered_at: '2026-12-21T12:00:02Z', refs: [] },
+      ],
+      messages: [
+        { id: 'ev-msg-1', source_id: 'agy:42', phase: 'commentary', seq: 1, text: '先同步状态', at: '2026-12-21T12:00:10Z' },
+      ],
+    }
+    const projBefore = projectConversation([beforeRefetch], [], [], { isActivelyRunning: true })
+    const projAfter = projectConversation([afterRefetch], [], [], { isActivelyRunning: true })
+    const agBefore = projBefore.blocks.find((b) => b.kind === 'assistant_group')
+    const agAfter = projAfter.blocks.find((b) => b.kind === 'assistant_group')
+    assert.ok(agBefore && agBefore.kind === 'assistant_group' && agAfter && agAfter.kind === 'assistant_group')
+    assert.equal(agBefore.key, agAfter.key, '前段补入 internalInbox 不得改变 AssistantGroupBlock key')
+
+    const msgBefore = agBefore.items.find((it) => it.kind === 'commentary')
+    const msgAfter = agAfter.items.find((it) => it.kind === 'commentary')
+    assert.ok(msgBefore && msgAfter)
+    assert.equal(msgBefore.key, msgAfter.key, '补写 source_id 不得改变同条消息的 React key')
+
+    const procBefore = agBefore.items.find((it) => it.kind === 'process')
+    const procAfterTail = agAfter.items.filter((it) => it.kind === 'process').at(-1)
+    assert.ok(procBefore && procBefore.kind === 'process' && procAfterTail && procAfterTail.kind === 'process')
+    assert.equal(procBefore.key, procAfterTail.key, '前段新增过程块不得导致后段过程块 key 顺移重挂')
+    assert.equal(procBefore.anchorKey, procAfterTail.anchorKey)
+
+    // 2. addToolCall 乱序到达时按时间戳排序，tools[last] 与服务端 ORDER BY time 一致
+    let liveData = mkBasePage([
+      {
+        id: 't-order',
+        start: '2026-12-21T12:00:00Z',
+        source: 'terminal',
+        prompt: '并发检查',
+        inbox: [],
+        items: [],
+        tools: { n: 0, sub: 0, names: [], list: [] },
+        messages: [],
+        reply_kind: 'none',
+        after: [],
+        after_tools: { n: 0, sub: 0, names: [], list: [] },
+        notes: [],
+      },
+    ])
+    liveData = applyLiveSessionMsg(liveData, {
+      rev: 1,
+      session_key: 'agy:s1',
+      kind: 'tool',
+      turn_id: 't-order',
+      tool: { name: 'Bash', brief: 'later-cmd', at: '2026-12-21T12:00:15Z' },
+    }).data!
+    liveData = applyLiveSessionMsg(liveData, {
+      rev: 2,
+      session_key: 'agy:s1',
+      kind: 'tool',
+      turn_id: 't-order',
+      tool: { name: 'Read', brief: 'earlier-sub.ts', at: '2026-12-21T12:00:10Z', sub: true },
+    }).data!
+    const orderedTools = liveData.pages[0].turns![0].tools.list
+    assert.deepEqual(
+      orderedTools.map((x) => x.brief),
+      ['earlier-sub.ts', 'later-cmd'],
+    )
+
+    // 3. placeMidWeb 拆出 web:<id> 半轮后，SSE 携带原 turn_id 的工具和消息仍归属拆出半轮（用户气泡下方）
+    const splitBase = mkBasePage([
+      {
+        id: 'turn-agy-1',
+        start: '2026-12-21T12:00:00Z',
+        source: 'wake',
+        wake: 'bg',
+        inbox: [],
+        items: [],
+        tools: { n: 0, sub: 0, names: [], list: [] },
+        messages: [],
+        reply_kind: 'none',
+        after: [],
+        after_tools: { n: 0, sub: 0, names: [], list: [] },
+        notes: [],
+      },
+      {
+        id: 'web:act-99',
+        start: '2026-12-21T12:01:00Z',
+        source: 'web',
+        inbox: [{ id: 'act-99', kind: 'inbox', web: true, text: '重开 codex', at: '2026-12-21T12:01:00Z', delivered_at: '2026-12-21T12:01:00Z', client_request_id: 'req-99', refs: [] }],
+        items: [],
+        tools: { n: 0, sub: 0, names: [], list: [] },
+        messages: [],
+        reply_kind: 'none',
+        after: [],
+        after_tools: { n: 0, sub: 0, names: [], list: [] },
+        notes: [],
+      },
+    ])
+    const afterSplitTool = applyLiveSessionMsg(splitBase, {
+      rev: 3,
+      session_key: 'agy:s1',
+      kind: 'tool',
+      turn_id: 'turn-agy-1',
+      tool: { name: 'Bash', brief: 'ks session stop codex:1', at: '2026-12-21T12:01:05Z' },
+    })
+    assert.equal(afterSplitTool.data!.pages[0].turns![0].tools.n, 0, '插话后的工具不得跳到前半轮用户气泡上方')
+    assert.equal(afterSplitTool.data!.pages[0].turns![1].tools.n, 1, '插话后的工具必须落在 web:<id> 拆出半轮')
+
+    // 4. SSE prompt(wake) 缺省 wake 时自动补齐 'bg'，且托管回显命中 page0.pending 时原地迁移不闪双气泡
+    const pendingPage: InfiniteData<TurnsPage> = {
+      pageParams: [''],
+      pages: [
+        {
+          turns: [],
+          more: false,
+          objects: [],
+          pending: [
+            {
+              id: 'act-web-echo',
+              kind: 'inbox',
+              web: true,
+              text: 'codex那个开发重新开一下',
+              at: '2026-12-21T12:02:00Z',
+              client_request_id: 'req-echo-1',
+              delivery: { status: 'queued', stage: 'dispatched', reason: '已送入会话', version: 1 },
+              refs: [],
+            },
+          ],
+          agent_models: {},
+          running: [],
+        },
+      ],
+    }
+    const afterWake = applyLiveSessionMsg(pendingPage, {
+      rev: 4,
+      session_key: 'agy:s1',
+      kind: 'prompt',
+      prompt: { id: 'ev-wake-1', source: 'wake', at: '2026-12-21T12:01:50Z' },
+    })
+    assert.equal(afterWake.data!.pages[0].turns![0].wake, 'bg')
+
+    const afterEcho = applyLiveSessionMsg(afterWake.data, {
+      rev: 5,
+      session_key: 'agy:s1',
+      kind: 'prompt',
+      prompt: { id: 'ev-echo-1', source: 'terminal', text: 'codex那个开发重新开一下', at: '2026-12-21T12:02:02Z' },
+    })
+    assert.equal(afterEcho.data!.pages[0].pending.length, 0, '回显命中 pending 应即时移出 pending 消除双气泡')
+    const echoedTurn = afterEcho.data!.pages[0].turns![1]
+    assert.equal(echoedTurn.source, 'web')
+    assert.equal(echoedTurn.inbox.length, 1)
+    assert.equal(echoedTurn.inbox[0].id, 'act-web-echo')
+
+    // 5. 同一网页消息从 optimistic -> pending -> turn.inbox 保持一致的 React key
+    const opt: OptimisticSend = {
+      clientRequestId: 'req-echo-1',
+      sessionKey: 'agy:s1',
+      text: 'codex那个开发重新开一下',
+      files: [],
+      at: '2026-12-21T12:02:00Z',
+      state: 'sending',
+    }
+    const kOpt = projectConversation([], [], [opt], { isActivelyRunning: false }).blocks.find((b) => b.kind === 'user_msg')?.key
+    const kPending = projectConversation([], pendingPage.pages[0].pending, [], { isActivelyRunning: false }).blocks.find((b) => b.kind === 'user_msg')?.key
+    const kInbox = projectConversation([echoedTurn], [], [], { isActivelyRunning: true }).blocks.find((b) => b.kind === 'user_msg')?.key
+    assert.equal(kOpt, 'u:req:req-echo-1')
+    assert.equal(kPending, kOpt)
+    assert.equal(kInbox, kOpt)
+  })
 })

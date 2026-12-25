@@ -25,7 +25,6 @@ export function MobileShell({
   commsSearch,
   outside,
   connected,
-  now,
   home,
   missing,
   missingNode,
@@ -36,7 +35,6 @@ export function MobileShell({
   commsSearch: string
   outside: number
   connected: boolean
-  now: number
   home: boolean
   missing: boolean
   missingNode: ReactNode
@@ -108,7 +106,6 @@ export function MobileShell({
           commsSearch={commsSearch}
           outside={outside}
           connected={connected}
-          now={now}
           home={home}
           missing={missing}
           missingNode={missingNode}
@@ -131,7 +128,6 @@ function MobileShellFrame({
   commsSearch,
   outside,
   connected,
-  now,
   home,
   missing,
   missingNode,
@@ -147,7 +143,6 @@ function MobileShellFrame({
   commsSearch: string
   outside: number
   connected: boolean
-  now: number
   home: boolean
   missing: boolean
   missingNode: ReactNode
@@ -276,7 +271,7 @@ function MobileShellFrame({
             className="min-h-0 min-w-0 overflow-x-clip overflow-y-auto overscroll-y-contain pr-[var(--mv-safe-r)] pl-[var(--mv-safe-l)]"
           >
             <div ref={routeSwapRef} className="mx-auto min-w-0 px-4 pt-3 pb-[calc(88px+var(--mv-safe-b))]">
-              {!home && <AwayBar now={now} />}
+              {!home && <AwayBar />}
               <Crash resetKey={loc.pathname}>{missing && sc.section !== null ? missingNode : children}</Crash>
             </div>
           </main>

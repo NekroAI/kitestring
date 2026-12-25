@@ -880,13 +880,33 @@ func attachTurnMessages(turns []*Turn, msgs []store.TurnMessage, slack time.Dura
 	}
 	for _, m := range msgs {
 		var host *Turn
+		hostIdx := -1
 		if m.TurnID != "" {
-			for _, t := range turns {
+			for i, t := range turns {
 				if t.Start.After(m.At.Add(slack)) {
 					break
 				}
 				if t.ID == m.TurnID {
 					host = t
+					hostIdx = i
+				}
+			}
+			// placeMidWeb 会把进行中轮次在网页插话送达时刻切出 id="web:<act.ID>" 的后续半轮：
+			// 若该消息晚于后续半轮起点且中间未跨越新的非拆出轮，则归属到最新拆出半轮，避免消息错挂到用户气泡上方。
+			if host != nil && hostIdx >= 0 {
+				for j := hostIdx + 1; j < len(turns); j++ {
+					cand := turns[j]
+					if cand.Start.After(m.At.Add(slack)) {
+						break
+					}
+					if cand.Standalone {
+						continue
+					}
+					if cand.Source == "web" && strings.HasPrefix(cand.ID, "web:") {
+						host = cand
+						continue
+					}
+					break
 				}
 			}
 		}

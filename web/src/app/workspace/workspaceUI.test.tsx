@@ -1437,4 +1437,98 @@ describe('会话工作区 Bug #01–#32 组件级回归', () => {
     fireEvent.keyDown(document.querySelector('[data-ws-inthread-search-input]') as HTMLInputElement, { key: 'Enter' })
     expect(codeBlock().getAttribute('data-expanded')).toBe('1')
   })
+
+  it('防闪烁 UI 回归：工具胶囊原地更新不挂 ws-ticker-in；右侧速览按 hover 挂载；静态送达图标不闪 ws-state-enter；悬浮状态条位于 dock-body 之外不抖动高度', async () => {
+    const sess = mkSession({
+      key: 'agy:no-flicker',
+      tool: 'agy',
+      state: 'running',
+      last_tool: 'run_command · ks wait',
+      last_tool_at: '2026-12-21T12:00:05Z',
+    })
+    const turn1: Turn = {
+      id: 't-nf',
+      start: '2026-12-21T12:00:00Z',
+      source: 'web',
+      inbox: [
+        {
+          id: 'w-nf',
+          kind: 'inbox',
+          web: true,
+          text: '排查闪烁',
+          at: '2026-12-21T12:00:00Z',
+          delivered_at: '2026-12-21T12:00:01Z',
+          delivery: { status: 'woke', stage: 'processing', reason: '已送达，处理中', version: 1 },
+          refs: [],
+        },
+      ],
+      items: [],
+      tools: {
+        n: 1,
+        sub: 0,
+        names: [{ name: 'run_command', n: 1 }],
+        list: [{ name: 'run_command', brief: 'ks wait', at: '2026-12-21T12:00:05Z' }],
+      },
+      messages: [],
+      reply_kind: 'none',
+      after: [],
+      after_tools: { n: 0, sub: 0, names: [], list: [] },
+      notes: [],
+    }
+
+    const { qc, Wrapper } = setupApp({ session: sess, turns: [turn1] })
+    render(
+      <ConversationPane
+        sessionKey={sess.key}
+        listSession={sess}
+        explicitOpen
+        detailOpen={false}
+        onToggleDetail={() => {}}
+        optimisticList={[]}
+        onOptimisticSend={() => {}}
+        onSendConfirmed={() => {}}
+        onSendUnknown={() => {}}
+        onSendFailed={() => {}}
+        onDiscardOptimistic={() => {}}
+      />,
+      { wrapper: Wrapper },
+    )
+
+    // 1. 聊天流与底部实时条不再挂 ws-ticker-in 透明淡入闪动；静态送达图标初次渲染不挂 ws-state-enter
+    expect(document.querySelectorAll('.ws-ticker-in').length).toBe(0)
+    expect(document.querySelectorAll('.ws-state-enter').length).toBe(0)
+
+    // 2. 桌面悬浮模式下，瞬态状态条位于 data-ws-dock-body 之外，避免显隐引起 dockHeight 38px 上下跳动
+    const dockBody = document.querySelector('[data-ws-dock-body]') as HTMLElement
+    const statusBar = document.querySelector('[data-ws-status-bar]') as HTMLElement
+    expect(dockBody).toBeTruthy()
+    expect(statusBar).toBeTruthy()
+    expect(dockBody.contains(statusBar)).toBe(false)
+
+    // 3. 工具胶囊更新新步骤时原地更新文字、保留同一 DOM 节点（不销毁重建 span）
+    const capsuleTextSpan = document.querySelector('[data-ws-capsule-face] .truncate') as HTMLElement
+    expect(capsuleTextSpan?.textContent).toContain('ks wait')
+    const turn2: Turn = {
+      ...turn1,
+      tools: {
+        n: 2,
+        sub: 0,
+        names: [{ name: 'run_command', n: 2 }],
+        list: [
+          ...(turn1.tools.list ?? []),
+          { name: 'run_command', brief: 'ks session stop codex:1', at: '2026-12-21T12:00:10Z' },
+        ],
+      },
+    }
+    qc.setQueryData(qk.turns(sess.key), {
+      pageParams: [''],
+      pages: [{ turns: [turn2], more: false, objects: [], pending: [], agent_models: {}, running: [] }],
+    })
+    await waitFor(() => {
+      const capsuleTextSpanAfter = document.querySelector('[data-ws-capsule-face] .truncate') as HTMLElement
+      expect(capsuleTextSpanAfter).toBe(capsuleTextSpan)
+      expect(capsuleTextSpanAfter?.textContent).toContain('ks session stop')
+    })
+    expect(document.querySelector('[data-ws-right-peek]')).toBeNull()
+  })
 })

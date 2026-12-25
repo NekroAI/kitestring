@@ -55,6 +55,7 @@ export function useAuthStatus() {
 // 列表请求在途期间收到的、序号更大的推送，在列表回来后重新叠加上去，旧列表不会盖掉新推送。
 type RawSessions = Awaited<ReturnType<typeof fetchSessions>>
 type RawSession = RawSessions['sessions'] extends (infer T)[] | null | undefined ? T : never
+type RawSessionDetail = Awaited<ReturnType<typeof fetchSessionDetail>>
 const fetchSessions = () => unwrap(api.GET('/api/sessions'))
 const patches = new Map<string, { rev: number; session: RawSession }>()
 const lastLivePatchAt = new Map<string, number>()
@@ -85,11 +86,28 @@ function applySessionPatch(qc: QueryClient, rev: number, s: RawSession) {
   const prev = cur?.session
   patches.set(s.key, { rev, session: s })
   qc.setQueryData<RawSessions>(qk.sessions, (old) => (old ? { ...old, sessions: upsert(old.sessions ?? [], s) } : old))
-  void qc.invalidateQueries({ queryKey: qk.session(s.key), exact: true, refetchType: 'active' }) // 打开着的会话详情补拉元数据
-  // R-909：若刚通过 session_msg 0ms 原地合入且会话状态/轮数/待命未变，跳过重复整页 turns 补拉，避免高频全量反复刷新
-  const liveAt = lastLivePatchAt.get(s.key) ?? 0
+  // 同步原地更新单会话详情缓存中的 session 字段，避免 ConversationPane 的 detailQ 与 listSession/turnsQ 错拍闪烁
+  qc.setQueryData<RawSessionDetail>(qk.session(s.key), (old) => (old ? { ...old, session: s } : old))
   const structurallySame = !!prev && prev.state === s.state && prev.parked === s.parked && prev.turns === s.turns && (prev.unread_count ?? 0) === (s.unread_count ?? 0)
-  if (!(liveAt > 0 && performance.now() - liveAt < 1500 && structurallySame)) {
+  const detailMetaChanged =
+    !prev ||
+    !structurallySame ||
+    prev.retired_at !== s.retired_at ||
+    prev.done_at !== s.done_at ||
+    prev.last_interaction_at !== s.last_interaction_at ||
+    prev.last_preview !== s.last_preview ||
+    prev.compact?.status !== s.compact?.status
+  if (detailMetaChanged) {
+    void qc.invalidateQueries({ queryKey: qk.session(s.key), exact: true, refetchType: 'active' })
+  }
+  // R-909：若刚通过 session_msg 0ms 原地合入且会话状态/轮数/待命未变，或仅上下文/心跳字段变动，跳过重复整页 turns 补拉，避免高频全量反复刷新
+  const liveAt = lastLivePatchAt.get(s.key) ?? 0
+  const turnsRelevantChanged =
+    detailMetaChanged ||
+    prev.last_tool !== s.last_tool ||
+    prev.last_tool_at !== s.last_tool_at ||
+    prev.state_detail !== s.state_detail
+  if (turnsRelevantChanged && !(liveAt > 0 && performance.now() - liveAt < 1500 && structurallySame)) {
     void qc.invalidateQueries({ queryKey: qk.turns(s.key), refetchType: 'active' })
   }
 }
@@ -797,14 +815,28 @@ function getReqSync(qc: QueryClient): DeltaSyncController {
           if (res.status === 'reset') return 'reset'
           if (res.status === 'applied') {
             qc.setQueryData<RawRequirements>(qk.requirements, { ...old, rev: res.rev, requirements: res.list })
+            const affectedSessions = new Set<string>()
+            const noteReqSessions = (r?: { sessions?: string[] | null; offered_to?: string; created_by?: string }) => {
+              if (!r) return
+              for (const k of r.sessions ?? []) if (k) affectedSessions.add(k)
+              if (r.offered_to) affectedSessions.add(r.offered_to)
+              if (r.created_by && r.created_by.includes(':')) affectedSessions.add(r.created_by)
+            }
             for (const r of delta.items ?? []) {
+              noteReqSessions(r)
+              noteReqSessions(prevList.find((x) => x.id === r.id))
               void qc.invalidateQueries({ queryKey: qk.requirement(r.code), exact: true })
               void qc.invalidateQueries({ queryKey: qk.requirement(r.id), exact: true })
             }
             for (const id of delta.deleted ?? []) {
               const prev = prevList.find((x) => x.id === id)
+              noteReqSessions(prev)
               if (prev) qc.removeQueries({ queryKey: qk.requirement(prev.code), exact: true })
               qc.removeQueries({ queryKey: qk.requirement(id), exact: true })
+            }
+            // 仅精准失效与本次需求变更相关的会话 turns，避免多项目并行时无关需求触发当前聊天流频繁重拉
+            for (const key of affectedSessions) {
+              void qc.invalidateQueries({ queryKey: qk.turns(key), refetchType: 'active' })
             }
           }
           return 'applied'
@@ -813,6 +845,7 @@ function getReqSync(qc: QueryClient): DeltaSyncController {
         trackDelta(async () => {
           await qc.invalidateQueries({ queryKey: qk.requirements, exact: true })
           void qc.invalidateQueries({ queryKey: ['requirements', 'detail'] })
+          void qc.invalidateQueries({ queryKey: ['session-turns'], refetchType: 'active' })
         }),
     })
     reqSyncMap.set(qc, ctrl)
@@ -841,15 +874,29 @@ function getDecSync(qc: QueryClient): DeltaSyncController {
           if (res.status === 'reset') return 'reset'
           if (res.status === 'applied') {
             qc.setQueryData<RawDecisions>(qk.decisions, { ...old, rev: res.rev, decisions: res.list })
+            const affectedSessions = new Set<string>()
+            const noteDecSessions = (d?: { session_key?: string; origin_session?: string; assigned_by?: string }) => {
+              if (!d) return
+              if (d.session_key) affectedSessions.add(d.session_key)
+              if (d.origin_session) affectedSessions.add(d.origin_session)
+              if (d.assigned_by) affectedSessions.add(d.assigned_by)
+            }
             for (const d of delta.items ?? []) {
+              noteDecSessions(d)
+              noteDecSessions(prevList.find((x) => x.id === d.id))
               // 单条详情结构与列表项完全一致，若已打开则原地更新，省去二次请求
               if (qc.getQueryData(qk.decision(d.code)) !== undefined) qc.setQueryData(qk.decision(d.code), d)
               if (qc.getQueryData(qk.decision(d.id)) !== undefined) qc.setQueryData(qk.decision(d.id), d)
             }
             for (const id of delta.deleted ?? []) {
               const prev = prevList.find((x) => x.id === id)
+              noteDecSessions(prev)
               if (prev) qc.removeQueries({ queryKey: qk.decision(prev.code), exact: true })
               qc.removeQueries({ queryKey: qk.decision(id), exact: true })
+            }
+            // 仅精准失效与本次决策/团队消息变更相关的会话 turns，避免其他项目消息惊动当前聊天页
+            for (const key of affectedSessions) {
+              void qc.invalidateQueries({ queryKey: qk.turns(key), refetchType: 'active' })
             }
           }
           return 'applied'
@@ -858,6 +905,7 @@ function getDecSync(qc: QueryClient): DeltaSyncController {
         trackDelta(async () => {
           await qc.invalidateQueries({ queryKey: qk.decisions, exact: true })
           void qc.invalidateQueries({ queryKey: ['decisions', 'detail'] })
+          void qc.invalidateQueries({ queryKey: ['session-turns'], refetchType: 'active' })
         }),
     })
     decSyncMap.set(qc, ctrl)
@@ -879,22 +927,22 @@ const commsOnlyKeys: readonly (readonly string[])[] = [
 ]
 const decDerivedKeys: readonly (readonly string[])[] = [...commsOnlyKeys, ['decisions', 'chain']]
 
-// 主题 → 需要失效的查询前缀（全量需求 / 决策列表由增量同步器处理，避免整份重拉）。
+// 主题 → 需要失效的查询前缀（全量需求 / 决策列表由增量同步器处理，受影响会话的 session-turns 由增量同步精准定向失效，避免跨项目广播引发当前聊天区频繁重拉）。
 const topicKeys: Record<string, readonly (readonly string[])[]> = {
   sessions: [['sessions'], ['scopes'], ['discussions']],
-  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['session-turns'], ['activity'], ['secrets'], ['scopes'], ['hooks'], ['discussions']],
+  decisions: [...decDerivedKeys, ['grants'], ['morning'], ['activity'], ['secrets'], ['scopes'], ['hooks'], ['discussions']],
   comms: [...commsOnlyKeys, ['scopes']],
   grants: [['grants'], ['morning']],
   morning: [['morning']],
   away: [['away'], ['morning'], ['grants']],
-  requirements: [...reqDerivedKeys, ['plans'], ['morning'], ['session-turns'], ['shares'], ['activity'], ['scopes']],
+  requirements: [...reqDerivedKeys, ['plans'], ['morning'], ['shares'], ['activity'], ['scopes']],
   plans: [['plans'], ['shares'], ['activity']],
   shares: [['shares'], ['discussions']],
   // 访客讨论（R-556）：有人发言、参与者变化、暂停 / 恢复
   discussions: [['discussions']],
   secrets: [['secrets']],
   devices: [['devices'], ['sessions']],
-  projects: [['projects'], ['sessions'], ...reqDerivedKeys, ['plans'], ['morning'], ['session-turns'], ['activity'], ['scopes']],
+  projects: [['projects'], ['sessions'], ...reqDerivedKeys, ['plans'], ['morning'], ['activity'], ['scopes']],
   // 工作空间（R-510）
   spaces: [['spaces'], ['scopes']],
   settings: [['settings'], ['usage']],

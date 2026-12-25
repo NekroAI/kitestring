@@ -78,7 +78,7 @@ export const WsContextRing = memo(function WsContextRing({ s }: { s: Session }) 
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Tip content={open ? '' : tooltipText}>
+      <Tip content={tooltipText} disabled={open}>
         <Popover.Trigger asChild>
           <WsIconButton
             alwaysTouchHit

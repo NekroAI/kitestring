@@ -881,8 +881,13 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 	case ev.Name == "UserPromptSubmit" && ev.AgentID == "":
 		src := "terminal"
 		pText := ev.Prompt
+		wake := ev.Wake
 		if ev.Source == protocol.SourceAuto {
 			src, pText = "wake", ""
+			if wake == "" {
+				// 与 turns.go 中 wakeTrack.kind 兜底一致，避免 SSE 无 wake 先与上轮纯工具合并、随后 /turns 带 wake="bg" 又拆开引起闪烁
+				wake = protocol.WakeBg
+			}
 		}
 		tid := ev.TurnID
 		if tid == "" {
@@ -897,7 +902,7 @@ func (h *Hub) ingest(ctx context.Context, dev store.Device, ev protocol.Event) e
 				TurnID:   tid,
 				Source:   src,
 				Text:     pText,
-				Wake:     ev.Wake,
+				Wake:     wake,
 				WakeNote: ev.WakeNote,
 				At:       ev.Time,
 			},

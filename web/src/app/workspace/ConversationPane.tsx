@@ -464,14 +464,13 @@ function ConversationPaneReady({
   }, [restoreAnchor, syncBottomDistance])
 
   // #30 / A3 / P0-02：严格已读守门——必须满足：显式打开 + 正文加载成功且非错误/加载态 + 已覆盖可见内容 + 无详情遮挡 + 页面可见 + 真实尾项露出在真实未遮挡视口内
+  const turnsLoaded = turnsQ.isSuccess && !turnsQ.isPending && !turnsQ.isError
   const turnsReadyForRead =
-    turnsQ.isSuccess &&
-    !turnsQ.isPending &&
-    !turnsQ.isError &&
+    turnsLoaded &&
     !turnsQ.isFetching &&
     (projection.blocks.length > 0 || (s.unread_count ?? 0) === 0)
 
-  // P0-02：直接读取真实 DOM 布局矩形计算悬浮底栏/草稿恢复卡的遮挡边界，绝不依赖可能滞后一帧的 dockHeight 状态
+  // P0-02：直接读取真实 DOM 布局矩形计算悬浮底栏/状态条/草稿恢复卡的遮挡边界，绝不依赖可能滞后一帧的 dockHeight 状态
   const computeVisibleViewportBounds = useCallback((): { top: number; bottom: number; hasLayout: boolean } | null => {
     const el = scrollRef.current
     if (!el) return null
@@ -482,7 +481,7 @@ function ConversationPaneReady({
     let visibleBottom = er.bottom
     if (useFloatingDock) {
       const scope = scrollWrapRef.current
-      const occluders = scope?.querySelectorAll<HTMLElement>('[data-ws-dock-body], [data-ws-dock-above]')
+      const occluders = scope?.querySelectorAll<HTMLElement>('[data-ws-dock-body], [data-ws-dock-above], [data-ws-status-bar]')
       let foundDockRect = false
       if (occluders) {
         for (const occ of occluders) {
@@ -1039,6 +1038,18 @@ function ConversationPaneReady({
     })
   }, [])
 
+  const handleQuote = useCallback((q: QuoteRef) => {
+    setQuote(sanitizeClientQuote(q))
+  }, [])
+
+  const handleMoveToComposer = useCallback((txt: string) => {
+    fillComposerRef.current?.(txt)
+  }, [])
+
+  const handleAfterMutate = useCallback(() => {
+    void turnsQ.refetch()
+  }, [turnsQ])
+
   const scrollToBottom = () => {
     const el = scrollRef.current
     if (!el) return
@@ -1170,9 +1181,8 @@ function ConversationPaneReady({
           <span className="shrink-0 text-[11px] text-fg-3">最近</span>
           <span className="min-w-0 overflow-hidden">
             <span
-              key={liveToolParsed.text}
               title={liveToolParsed.fullBrief || liveToolParsed.text}
-              className="ws-ticker-in block truncate text-[12px] font-medium text-fg"
+              className="block truncate text-[12px] font-medium text-fg"
             >
               {liveToolParsed.text}
             </span>
@@ -1690,7 +1700,7 @@ function ConversationPaneReady({
           >
             <div
               ref={listInnerRef}
-              style={{ paddingBottom: useFloatingDock ? (dockHeight > 0 ? dockHeight + 36 : 148) : 20 }}
+              style={{ paddingBottom: useFloatingDock ? (dockHeight > 0 ? dockHeight + 68 : 176) : 20 }}
               className="mx-auto w-full max-w-[780px] px-4 pt-5 sm:px-6 xl:max-w-[840px] 2xl:max-w-[920px]"
             >
               <div ref={topSentinelRef} className="pb-4 text-center text-[12px] text-fg-3">
@@ -1735,9 +1745,9 @@ function ConversationPaneReady({
                             sessionKey={s.key}
                             item={block.pendingItem}
                             highlight={highlightId === block.entryId}
-                            onQuote={(q) => setQuote(sanitizeClientQuote(q))}
-                            onMoveToComposer={(txt) => fillComposerRef.current?.(txt)}
-                            onAfterMutate={() => void turnsQ.refetch()}
+                            onQuote={handleQuote}
+                            onMoveToComposer={handleMoveToComposer}
+                            onAfterMutate={handleAfterMutate}
                           />
                         )
                       }
@@ -1768,7 +1778,7 @@ function ConversationPaneReady({
                           groupPos={block.groupPos}
                           showMeta={block.showMeta}
                           tightTop={block.tightTop}
-                          onQuote={() => setQuote(sanitizeClientQuote({ id: block.entryId, role: 'user', preview: block.text }))}
+                          onQuoteRef={handleQuote}
                         />
                       )
                     }
@@ -1788,7 +1798,7 @@ function ConversationPaneReady({
                           tempExpandEarly={tempExpandedEarly.has(block.key)}
                           allowRightPeek={!detailOpen && rightPeekFits}
                           onClearTempProcess={handleClearTempProcess}
-                          onQuote={(q) => setQuote(sanitizeClientQuote(q))}
+                          onQuote={handleQuote}
                           onLockAnchor={lockAnchor}
                         />
                       )
@@ -1835,8 +1845,8 @@ function ConversationPaneReady({
                 </div>
               )}
 
-              {/* A3 / #30：仅在 turns 正文加载成功且非错误/骨架态时挂载末尾哨兵，杜绝冷加载提前推进已读 */}
-              {turnsReadyForRead && (
+              {/* A3 / #30：冷加载完成前不挂载末尾哨兵；加载成功后常驻 DOM 避免后台 refetch 闪烁增删，已读判定仍由 turnsReadyForRead 严格守门 */}
+              {turnsLoaded && (
                 <div ref={bottomSentinelRef} data-ws-bottom-sentinel="" className="h-px w-full" aria-hidden />
               )}
             </div>

@@ -733,6 +733,7 @@ func (h *Hub) registerWorkspaceWeb(api huma.API) {
 			}
 			h.decisionsChanged(ctx, updated)
 			h.sessionChanged(x.Key)
+			h.broker.publishSessionMsg(SessionMsgPush{SessionKey: x.Key, Kind: "sync"})
 			dl := h.webDeliveryFor(ctx, decisionToAct(updated), x, false, false)
 			out := &queuedMsgOut{}
 			out.Body.ID = updated.ID
@@ -778,6 +779,7 @@ func (h *Hub) registerWorkspaceWeb(api huma.API) {
 			}
 			h.decisionsChanged(ctx, withdrawn)
 			h.sessionChanged(x.Key)
+			h.broker.publishSessionMsg(SessionMsgPush{SessionKey: x.Key, Kind: "sync"})
 			dl := h.webDeliveryFor(ctx, decisionToAct(withdrawn), x, false, false)
 			out := &queuedMsgOut{}
 			out.Body.ID = withdrawn.ID
@@ -863,6 +865,7 @@ func (h *Hub) registerWorkspaceAgent(api huma.API) {
 			if res.Claimed {
 				h.broker.publish("decisions", "sessions")
 				h.sessionChanged(in.Body.SessionKey)
+				h.broker.publishSessionMsg(SessionMsgPush{SessionKey: in.Body.SessionKey, Kind: "sync"})
 				ansText := proxyText(res.Message)
 				if res.Message.Kind == store.KindNote && res.Message.Quote != nil {
 					ansText = formatQuotedPrompt(ansText, res.Message.Quote)

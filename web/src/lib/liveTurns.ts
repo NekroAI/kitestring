@@ -94,7 +94,8 @@ export function resolveTurnMessages(x: Turn): ResolvedTurnMessage[] {
     if (!txt) continue
     const phase: 'commentary' | 'final' = m.phase === 'commentary' ? 'commentary' : 'final'
     const entry: ResolvedTurnMessage = {
-      key: m.source_id ? `src:${m.source_id}` : `id:${m.id}`,
+      // 同条消息在 DB 内 id 恒定（包括 stop_blocked 后续补写 source_id 认领与渐进更新），优先用 id 作为稳定 React key 避免整段 Markdown 重挂
+      key: m.id ? `id:${m.id}` : `src:${m.source_id}`,
       entryId: `m:${m.id}`,
       phase,
       text: txt,
@@ -445,10 +446,13 @@ export function buildTurnTimeline(
     return insertProcessIntoMain(mainEntries, proc)
   }
 
-  // 完整记录：就地合并相邻过程事件为独立的过程胶囊（#14）
+  // 完整记录：就地合并相邻过程事件为独立的过程胶囊（#14），并按前一条主条目锚点命名 key/anchorKey，
+  // 防止前段延迟补入 internalInbox 时导致后续所有过程块序号顺移重挂载或误判新消息增量。
   const out: TurnTimelineEntry[] = []
   let run: TurnProcessEntry[] = []
   let segIndex = 0
+  let prevMainAnchor = 'start'
+  const anchorUsed = new Map<string, number>()
 
   const flushRun = () => {
     if (!run.length) return
@@ -459,10 +463,13 @@ export function buildTurnTimeline(
       else segInternal++
     }
     const curSeg = segIndex++
+    const seen = anchorUsed.get(prevMainAnchor) ?? 0
+    anchorUsed.set(prevMainAnchor, seen + 1)
+    const stableSlot = seen === 0 ? prevMainAnchor : `${prevMainAnchor}:${seen}`
     out.push({
       kind: 'process',
-      key: `process:${tKey}:${curSeg}`,
-      anchorKey: `${tKey}:${curSeg}`,
+      key: `process:${tKey}:p:${stableSlot}`,
+      anchorKey: `${tKey}:p:${stableSlot}`,
       segmentIndex: curSeg,
       toolCount: segTools,
       internalTotal: segInternal,
@@ -482,6 +489,7 @@ export function buildTurnTimeline(
     } else {
       flushRun()
       out.push(r.item.entry)
+      prevMainAnchor = r.item.entry.entryId || r.item.entry.key || prevMainAnchor
     }
   }
   flushRun()
@@ -654,7 +662,22 @@ function findHostTurnIndex(turns: Turn[], atIso: string, turnId?: string): numbe
       if (parseMs(turns[i].start) > atMs + SLACK_MS) break
       if (turns[i].id === turnId) best = i
     }
-    if (best >= 0) return best
+    if (best >= 0) {
+      // 对齐服务端 placeMidWeb/splitTurn：若进行中轮次在网页插话处切出了 id="web:<act.id>" 的后续半轮，
+      // 晚于拆出起点的工具/消息应归属到该拆出半轮，避免先闪到用户气泡上方再被 /turns 搬回下方。
+      let resolved = best
+      for (let j = best + 1; j < turns.length; j++) {
+        const cand = turns[j]
+        if (parseMs(cand.start) > atMs + SLACK_MS) break
+        if (cand.standalone) continue
+        if (cand.source === 'web' && cand.id.startsWith('web:')) {
+          resolved = j
+          continue
+        }
+        break
+      }
+      return resolved
+    }
   }
   let best = -1
   for (let i = 0; i < turns.length; i++) {
@@ -689,7 +712,11 @@ function addToolCall(sum: Schemas['ToolSum'] | undefined, call: ToolCall): Schem
   ) {
     return base
   }
-  if (list.length < 200) list.push(call)
+  if (list.length < 200) {
+    list.push(call)
+    // 与服务端 EventsBetween ORDER BY time 保持同序，防止并发子代理工具时间戳交错导致胶囊 headline 来回切换闪烁
+    list.sort((a, b) => parseMs(a.at) - parseMs(b.at))
+  }
   const counts = new Map<string, number>()
   const order: string[] = []
   for (const c of list) {
@@ -729,8 +756,9 @@ export function applyLiveSessionMsg(
   const page0 = old.pages[0]
   const turns: Turn[] = [...(page0.turns ?? [])]
 
-  const commit = (nextTurns: Turn[], needsRefetch = false) => {
-    const nextPages = [{ ...page0, turns: nextTurns }, ...old.pages.slice(1)]
+  const commit = (nextTurns: Turn[], needsRefetch = false, nextPending?: TurnItem[]) => {
+    const nextPage0 = nextPending !== undefined ? { ...page0, turns: nextTurns, pending: nextPending } : { ...page0, turns: nextTurns }
+    const nextPages = [nextPage0, ...old.pages.slice(1)]
     return { data: { ...old, pages: nextPages }, patched: true, needsRefetch }
   }
 
@@ -741,15 +769,52 @@ export function applyLiveSessionMsg(
       if (turns.some((t) => t.prompt_id && t.prompt_id === p.id)) {
         return { data: old, patched: true, needsRefetch: false }
       }
+      // 对齐服务端 turns.go echoTurn：若托管会话回显的 terminal prompt 正是 page0.pending 里的待送网页消息，
+      // 直接将其从 pending 迁入新轮 inbox（source='web'），避免短暂闪出两个相同用户气泡。
+      const pendingList = page0.pending ?? []
+      let matchedPendingIdx = -1
+      const pNorm = normText(p.text)
+      if (p.source === 'terminal' && pNorm && pendingList.length > 0) {
+        const pMs = parseMs(p.at)
+        matchedPendingIdx = pendingList.findIndex((item) => {
+          if (!item.web) return false
+          const wNorm = normText(item.text)
+          if (!wNorm) return false
+          if (pMs > 0 && parseMs(item.at) > pMs + SLACK_MS) return false
+          return pNorm.startsWith(wNorm) || wNorm.startsWith(pNorm)
+        })
+      }
+      let nextPending: TurnItem[] | undefined
+      const initialInbox: TurnItem[] = []
+      let turnSource = p.source
+      let turnPrompt = p.text
+      if (matchedPendingIdx >= 0) {
+        const matched = pendingList[matchedPendingIdx]
+        nextPending = pendingList.filter((_, i) => i !== matchedPendingIdx)
+        turnSource = 'web'
+        turnPrompt = undefined
+        initialInbox.push({
+          ...matched,
+          delivered_at: matched.delivered_at || p.at,
+          delivery: {
+            ...(matched.delivery ?? { status: 'woke', reason: '已送达，处理中' }),
+            status: 'woke',
+            stage: 'processing',
+            mutable: false,
+            reason: '已送达，处理中',
+          },
+        })
+      }
+      const resolvedWake = turnSource === 'wake' ? (p.wake || 'bg') : (p.wake || undefined)
       const nextTurn: Turn = {
         id: p.turn_id || p.id,
         start: p.at,
-        source: p.source,
-        prompt: p.text,
+        source: turnSource,
+        prompt: turnPrompt,
         prompt_id: p.id,
-        wake: p.wake || undefined,
+        wake: resolvedWake,
         wake_note: p.wake_note || undefined,
-        inbox: [],
+        inbox: initialInbox,
         items: [],
         tools: emptyToolSum(),
         reply_kind: 'none',
@@ -759,7 +824,7 @@ export function applyLiveSessionMsg(
       }
       turns.push(nextTurn)
       turns.sort((a, b) => parseMs(a.start) - parseMs(b.start))
-      return commit(turns)
+      return commit(turns, false, nextPending)
     }
 
     case 'message': {

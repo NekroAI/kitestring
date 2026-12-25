@@ -82,6 +82,7 @@ func (h *Hub) registerAgentBrief(api huma.API) {
 				return nil, apiErr(err)
 			}
 			h.broker.publish("projects")
+			h.broker.publishSessionMsg(SessionMsgPush{SessionKey: me.Key, Kind: "sync"})
 			out := &briefOut{}
 			out.Body.OK = true
 			out.Body.Hint = shapeHints(headline, look, text, briefTextAdv)

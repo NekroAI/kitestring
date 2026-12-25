@@ -431,6 +431,35 @@ export function WorkspaceComposer({
 
   const hasStatusStrip = Boolean(liveStatusSlot) || showCapNotice
 
+  const statusStripNode = hasStatusStrip ? (
+    <div
+      data-ws-status-bar=""
+      data-ws-live-strip={liveStatusSlot ? '' : undefined}
+      aria-live="off"
+      className="mb-2 flex min-h-[30px] items-center justify-between gap-2 text-[12px] leading-[18px]"
+    >
+      {liveStatusSlot && (
+        <div className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden text-fg-2">
+          {liveStatusSlot}
+        </div>
+      )}
+      {showCapNotice && capLabel && (
+        <Tip content={capTip || capLabel}>
+          <div
+            data-ws-cap-notice=""
+            className={cx(
+              'inline-flex min-w-0 items-center gap-1.5 rounded-full border border-wait/30 bg-[var(--ws-raised,var(--surface))]/96 px-2.5 py-1 font-medium text-wait shadow-xs backdrop-blur-md',
+              liveStatusSlot && 'ml-auto',
+            )}
+          >
+            {isOfflineDev && <WifiOff aria-hidden className="size-3.5 shrink-0 text-wait" />}
+            <span className="truncate">{capLabel}</span>
+          </div>
+        </Tip>
+      )}
+    </div>
+  ) : null
+
   return (
     <div
       data-composer=""
@@ -442,13 +471,20 @@ export function WorkspaceComposer({
     >
       {floatingAbove && <div className={floatingAboveCls}>{floatingAbove}</div>}
 
+      {/* 桌面悬浮模式下，瞬态状态条置于 dockRef 外正上方（不牵动 dockHeight 变化），配合正文恒定底部留白彻底消除运行↔待命切换时的 38px 整体上下跳动 */}
+      {floating && statusStripNode && (
+        <div className={cx('pointer-events-auto relative z-10', colWrapCls)}>
+          {statusStripNode}
+        </div>
+      )}
+
       <div ref={dockRef} data-ws-dock-body="" className="relative w-full">
-        {/* 悬浮式输入舱渐隐衬底：底部一直延伸过安全区（--mv-safe-b），绝不在底部横条上方提前截断露出异色带 */}
+        {/* 悬浮式输入舱渐隐衬底：底部一直延伸过安全区（--mv-safe-b），顶部盖过状态条区域平滑柔化，绝不硬切 */}
         {floating && (
           <div
             aria-hidden
             data-ws-bottom-scrim=""
-            className="ws-bottom-scrim pointer-events-none absolute inset-x-0 -top-16 bottom-[calc(-1*max(1rem,var(--mv-safe-b)))]"
+            className="ws-bottom-scrim pointer-events-none absolute inset-x-0 -top-24 bottom-[calc(-1*max(1rem,var(--mv-safe-b)))]"
           />
         )}
 
@@ -462,34 +498,7 @@ export function WorkspaceComposer({
             </div>
           )}
           <AttachZone value={files} onChange={onFilesChange} compact tight={tight} hideTrigger stripAbove triggerRef={attachTriggerRef}>
-            {hasStatusStrip && (
-              <div
-                data-ws-status-bar=""
-                data-ws-live-strip={liveStatusSlot ? '' : undefined}
-                aria-live="off"
-                className="mb-2 flex min-h-[30px] items-center justify-between gap-2 text-[12px] leading-[18px]"
-              >
-                {liveStatusSlot && (
-                  <div className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden text-fg-2">
-                    {liveStatusSlot}
-                  </div>
-                )}
-                {showCapNotice && capLabel && (
-                  <Tip content={capTip || capLabel}>
-                    <div
-                      data-ws-cap-notice=""
-                      className={cx(
-                        'inline-flex min-w-0 items-center gap-1.5 rounded-full border border-wait/30 bg-[var(--ws-raised,var(--surface))]/96 px-2.5 py-1 font-medium text-wait shadow-xs backdrop-blur-md',
-                        liveStatusSlot && 'ml-auto',
-                      )}
-                    >
-                      {isOfflineDev && <WifiOff aria-hidden className="size-3.5 shrink-0 text-wait" />}
-                      <span className="truncate">{capLabel}</span>
-                    </div>
-                  </Tip>
-                )}
-              </div>
-            )}
+            {!floating && statusStripNode}
 
             {/* 悬浮圆角输入舱：编辑区 + 底部单行无重叠工具栏 */}
             <div data-ws-composer-box="" className="ws-composer-shell rounded-[18px]">

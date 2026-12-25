@@ -545,6 +545,7 @@ export const ToolCapsuleBlock = memo(function ToolCapsuleBlock({
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const [userOpen, setUserOpen] = useState(false)
+  const [peekActive, setPeekActive] = useState(false)
   const [timelineLimit, setTimelineLimit] = useState(TIMELINE_INITIAL)
   const isOpen = userOpen || tempExpanded
 
@@ -630,20 +631,27 @@ export const ToolCapsuleBlock = memo(function ToolCapsuleBlock({
   }
 
   const peekTools = useMemo(() => (tools.length > 0 ? tools.slice(-5).map((call) => ({ call, p: presentToolCall(call) })) : []), [tools])
-  const showRightPeek = Boolean(allowRightPeek && !isOpen && peekTools.length > 0)
+  const canRightPeek = Boolean(allowRightPeek && !isOpen && peekTools.length > 0)
+  const showRightPeek = canRightPeek && peekActive
 
   return (
     <div
       ref={rootRef}
       data-ws-process={block.anchorKey}
       data-ws-after-tools={block.isAfter ? '1' : undefined}
+      onMouseEnter={canRightPeek ? () => setPeekActive(true) : undefined}
+      onMouseLeave={peekActive ? () => setPeekActive(false) : undefined}
+      onFocus={canRightPeek ? () => setPeekActive(true) : undefined}
+      onBlur={peekActive ? (e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setPeekActive(false)
+      } : undefined}
       className={cx(
         'group/proc relative min-w-0',
         highlighted && '-mx-1.5 rounded-[12px] bg-lit/35 p-1.5 ring-1 ring-accent/45',
       )}
     >
-      {/* B12：外层保 44px 移动触控热区，内层压轻为 28–30px 四列网格底板（真实语义图标 / 平滑切换主文 / 步数 / 居中箭头），箭头永不落单换行 */}
-      <Tip content={capsule.breakdown || undefined} disabled={!capsule.breakdown || isOpen || showRightPeek}>
+      {/* B12：外层保 44px 移动触控热区，内层压轻为 28–30px 四列网格底板（真实语义图标 / 稳定原地更新主文 / 步数 / 居中箭头），箭头永不落单换行 */}
+      <Tip content={capsule.breakdown || capsule.headline || ' '} disabled={!capsule.breakdown || isOpen || canRightPeek}>
         <button
           type="button"
           data-ws-process-bar=""
@@ -664,7 +672,7 @@ export const ToolCapsuleBlock = memo(function ToolCapsuleBlock({
               className={cx(isRunning ? 'text-run' : 'text-fg-3')}
             />
             <span className="min-w-0 overflow-hidden">
-              <span key={capsule.headline} className="ws-ticker-in block truncate font-medium text-fg-2">
+              <span className="block truncate font-medium text-fg-2">
                 {capsule.headline}
               </span>
             </span>
@@ -696,12 +704,12 @@ export const ToolCapsuleBlock = memo(function ToolCapsuleBlock({
         </button>
       </Tip>
 
-      {/* V3 #12：仅当实测右侧留白充足（allowRightPeek 由容器实际留白宽度决定，绝不在 1680px 含侧栏时右边缘裁切）才渲染悬停步骤速览 */}
+      {/* V3 #12：仅当实测右侧留白充足且当前胶囊处于悬停/聚焦态时按需挂载速览，避免长对话流常驻几十个 backdrop-blur-md 合成层 */}
       {showRightPeek && (
         <aside
           aria-hidden
           data-ws-right-peek=""
-          className="pointer-events-none absolute top-0 left-[calc(100%+20px)] z-20 block w-[300px] translate-x-1 rounded-[12px] border border-line/85 bg-[var(--ws-raised,var(--surface))]/96 p-3 text-[12px] leading-[17px] opacity-0 shadow-sh2 backdrop-blur-md transition-[opacity,transform] duration-150 group-hover/proc:translate-x-0 group-hover/proc:opacity-100 group-focus-within/proc:translate-x-0 group-focus-within/proc:opacity-100 dark:border-line-strong/60"
+          className="pointer-events-none absolute top-0 left-[calc(100%+20px)] z-20 block w-[300px] rounded-[12px] border border-line/85 bg-[var(--ws-raised,var(--surface))]/96 p-3 text-[12px] leading-[17px] shadow-sh2 backdrop-blur-md dark:border-line-strong/60"
         >
           <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px] text-fg-3">
             <span className="truncate font-medium text-fg-2">{capsule.breakdown || capsule.headline}</span>
