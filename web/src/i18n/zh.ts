@@ -4117,11 +4117,12 @@ export const zh = {
       docs: '安装与升级文档',
       update: '更新',
       check: '检查更新',
+      updOtherMajor: (v: string) => `发现新版本 ${v}，请单独安装。0.x 不支持跨主版本更新。`,
       updNewer: (latest: string, cur: string) => `有新版本 ${latest}，当前 ${cur}。`,
       updLatest: (v: string) => `已是最新版本 ${v}。`,
       updAhead: (latest: string) => `当前版本比最新发布版 ${latest} 新。`,
       updDev: (latest: string) => `当前是源码构建，最新发布版是 ${latest}。`,
-      updateHint: '在 Hub 所在设备的终端执行，更新到最新发布版并重启 Hub 和后台服务。',
+      updateHint: '在 Hub 所在设备的终端执行，仅更新到 0.x 正式版并重启 Hub 和后台服务。',
       copied: '已复制',
     },
 

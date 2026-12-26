@@ -18,7 +18,7 @@ import (
 func runUpdate(args []string) error {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	check := fs.Bool("check", false, "只查有没有新版本，不安装")
-	force := fs.Bool("force", false, "开发构建也换成最新发布版")
+	force := fs.Bool("force", false, "开发构建也换成 0.x 正式版")
 	if err := parseAnywhere(fs, args); err != nil {
 		return err
 	}

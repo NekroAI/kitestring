@@ -1,13 +1,15 @@
 # Install Kitestring
 
-English · [中文](https://github.com/NekroAI/kitestring/blob/main/docs/install.zh-CN.md)
+> **0.x maintenance notice.** v0.10.5 is the final routine maintenance release for this series. Existing installations can keep running. On each machine, check the target with `ks update --check` before running `ks update`. Version 1.0 will require a separate installation. To pin this release, set `KS_VERSION` to `v0.10.5` for the installer. Back up the data directory, keys and external attachments before switching installations.
+
+English · [中文](https://github.com/NekroAI/kitestring/blob/v0.10.5/docs/install.zh-CN.md)
 
 Kitestring is a single binary, `ks`, for macOS, Linux and Windows (arm64 and x64; for Windows see [Windows](#windows)). One always-on machine runs the **Hub**; every machine where you run Claude Code, Codex or Antigravity runs the **daemon**.
 
 ## 1. Install `ks`
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 The script picks the right build for your system, verifies it against `SHA256SUMS.txt`, installs it to `~/.local/bin/ks`, and adds the install directory to your shell profile (`~/.zshrc`, `~/.bash_profile` / `~/.bashrc`, `~/.config/fish/config.fish` or `~/.profile`) if it is not already on `PATH`. Set `KS_VERSION=v0.1.0` to pin a version, `KS_INSTALL_DIR` to change the directory, or `KS_NO_MODIFY_PATH=1` to skip editing shell profiles. To update later, use `ks update` (see [Updating](#updating)).
@@ -85,7 +87,7 @@ In the web UI, open **Settings → Devices** and click **Add device**. The setup
 **1. Install `ks`** (installs to `~/.local/bin` and adds it to your shell profile automatically; the trailing `export` makes `ks` available in the current terminal right away):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Minimal Linux installs may lack curl; install it first (e.g. `sudo apt update && sudo apt install -y curl`).
@@ -141,7 +143,7 @@ Windows 10 1809 or later and Windows 11 (x64 / arm64) are supported. Both the Hu
 **1. Install `ks`**:
 
 ```powershell
-irm https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.ps1 | iex
 ```
 
 It installs `~\.local\bin\ks.exe` and adds that folder to your user PATH (new terminals pick it up). `$env:KS_VERSION` and `$env:KS_INSTALL_DIR` work as on macOS / Linux. To install by hand, download `kitestring-<version>-windows-<amd64|arm64>.zip` and put `ks.exe` somewhere permanent.
@@ -215,7 +217,7 @@ When compacting or switching sessions, hand off: click "Hand off" on a session i
 
 ## Updating
 
-Run `ks update`: it downloads the latest release, verifies it against `SHA256SUMS.txt`, replaces `ks` and restarts the Hub and daemon services (launchd / systemd / Task Scheduler) that run this `ks`. `ks update --check` only reports whether a newer version exists. Development builds from source are left alone unless you pass `--force`.
+Run `ks update`: it downloads the latest stable 0.x release, verifies it against `SHA256SUMS.txt`, replaces `ks` and restarts the Hub and daemon services (launchd / systemd / Task Scheduler) that run this `ks`. `ks update --check` only reports whether a newer version exists. Development builds from source are left alone unless you pass `--force`.
 
 Versions 0.2.0 and earlier have no `ks update`: re-run the install script, then restart the services: on macOS run `ks install` again; on Linux run `systemctl --user restart kitestring-daemon` (and `kitestring-hub` on the Hub machine).
 

@@ -46,6 +46,15 @@ func TestAboutAndCheckUpdate(t *testing.T) {
 	if err != nil || out.Body.Status != "newer" || out.Body.Latest != "0.6.0" || out.Body.Current != "0.5.6" {
 		t.Fatalf("检查更新 = %+v %v", out, err)
 	}
+	next := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/NekroAI/kitestring/releases/tag/v1.0.0", http.StatusFound)
+	}))
+	defer next.Close()
+	h.updateBase = next.URL
+	out, err = h.checkUpdate(context.Background())
+	if err != nil || out.Body.Status != "other_major" || out.Body.Latest != "1.0.0" {
+		t.Fatalf("跨代检查 = %+v %v", out, err)
+	}
 	h.updateBase = "http://127.0.0.1:1"
 	if _, err := h.checkUpdate(context.Background()); err == nil {
 		t.Fatal("连不上时应报错")

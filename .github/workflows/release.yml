@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v0.*"]
   workflow_dispatch:
 
 permissions:
@@ -13,9 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: tag 与 VERSION 一致
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: test "$GITHUB_REF_NAME" = "v$(tr -d '[:space:]' < VERSION)"
+      - name: 仅允许 0.x 正式版本，标签必须与 VERSION 一致
+        shell: bash
+        run: |
+          version=$(cat VERSION)
+          [[ "$version" =~ ^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
       - uses: pnpm/action-setup@v4
         with:
           version: 11.10.0
@@ -58,8 +63,9 @@ jobs:
             cp LICENSE README.md README.zh-CN.md "$out/"
             (cd "$out" && zip -q -r "$OLDPWD/dist/kitestring-$v-windows-$arch.zip" .)
           done
-          test "$(ls dist | wc -l)" -eq 6
-          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS.txt)
+          packages=(dist/*.tar.gz dist/*.zip)
+          test "${#packages[@]}" -eq 6
+          (cd dist && sha256sum -- *.tar.gz *.zip > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -67,12 +73,12 @@ jobs:
           path: dist/*
           if-no-files-found: error
       - name: 发布
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v0.')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # 不标记为预发布：install.sh 依赖 releases/latest，它不包含预发布版本
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt \
+          gh release create "$GITHUB_REF_NAME" --verify-tag dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --title "Kitestring $GITHUB_REF_NAME" \
             --notes-file docs/install.md \

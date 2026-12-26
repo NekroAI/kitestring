@@ -386,3 +386,70 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("连不上时 = %v", err)
 	}
 }
+
+func TestOtherMajorNeverReplaces(t *testing.T) {
+	s := serve(t, release{tag: "v1.0.0", script: "#!/bin/sh\necho 'ks 1.0.0 (fake)'\n"})
+	exe := setup(t)
+	var out bytes.Buffer
+	var restarted string
+	o := opts(s, exe, "0.10.4", &out, &restarted)
+	r, err := Check(context.Background(), o)
+	if err != nil || r.Status != "other_major" || r.Latest != "1.0.0" {
+		t.Errorf("检查跨代 = %+v %v", r, err)
+	}
+	if err := Run(context.Background(), o); err != nil || !strings.Contains(out.String(), "单独安装") || restarted != "" {
+		t.Errorf("跨代更新 = %v，重启 = %t", err, restarted != "")
+	}
+	assertUnchanged(t, exe)
+}
+
+// 即使 --force、开发构建或错误的 latest 也不能下载、清理 Windows 旧文件或重启。
+func TestUpdateRejectsUnsafeLatest(t *testing.T) {
+	const prefix = "/NekroAI/kitestring/releases/tag/"
+	for _, tc := range []struct {
+		loc    string
+		notice bool
+	}{
+		{prefix + "v1.0.0", true},
+		{prefix + "v2.0.1", true},
+		{prefix + "v1.0.0-rc.1", true},
+		{prefix + "v0.12.0-beta.1", false},
+		{prefix + "v0.12.0+meta", false},
+		{prefix + "v0.012.0", false},
+		{prefix + "vv0.12.0", false},
+		{prefix + "v0.12", false},
+		{prefix + "v0.999999999999999999999.0", false},
+		{prefix + "v1.0.0/v0.12.0", false},
+		{prefix + "v1.0.0?next=/v0.12.0", false},
+		{"/other/repo/releases/tag/v0.12.0", false},
+	} {
+		t.Run(tc.loc, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodHead || r.URL.Path != "/NekroAI/kitestring/releases/latest" {
+					t.Errorf("意外下载 %s", r.URL.Path)
+				}
+				w.Header().Set("Location", tc.loc)
+				w.WriteHeader(http.StatusFound)
+			}))
+			defer s.Close()
+			exe := filepath.Join(t.TempDir(), "ks.exe")
+			for _, file := range []string{exe, exe + ".old-1"} {
+				if err := os.WriteFile(file, []byte(oldScript), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, check := range []bool{true, false} {
+				var out bytes.Buffer
+				var restarted string
+				o := opts(s, exe, "dev", &out, &restarted)
+				o.GOOS, o.Force, o.Check = "windows", true, check
+				err := Run(context.Background(), o)
+				if (err == nil) != tc.notice || strings.Contains(out.String(), "单独安装") != tc.notice || strings.Contains(out.String(), "ks update 安装") || restarted != "" {
+					t.Fatalf("check=%v, err=%v, out=%s", check, err, out.String())
+				}
+				assertUnchanged(t, exe)
+				assertUnchanged(t, exe+".old-1")
+			}
+		})
+	}
+}

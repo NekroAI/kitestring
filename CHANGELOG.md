@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.10.5] — 2026-12-26
+
+这是 0.x 系列最后一个常规维护版本。已有安装可以继续使用。建议在每台设备上运行 `ks update --check`，确认目标版本后运行 `ks update`。未来的 1.0 需要单独安装。
+
+- `ks update`、`--check`、`--force` 和网页「关于」共用版本选择逻辑。发现其他主版本时只显示提示，不下载、替换或重启。
+- macOS、Linux 和 Windows 安装脚本仅接受规范的 0.x 正式版标签。替换前核对下载包的校验值和可执行文件报告的版本。发布工作流也限制为 0.x 正式标签。
+- 修正可写托管 AGY 会话的权限说明，实际执行策略未改变。详见[更新边界](docs/upgrade-major-boundary.md)。
+
 ## [0.10.4] — 2026-12-25
 
 0.10.3 之后的版本，支持手动忽略推进受阻告警并收敛空载项目提醒，消除会话工作区实时消息闪烁与悬浮底栏跳动，并修复设备 DSH 探测状态覆盖问题。

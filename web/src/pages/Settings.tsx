@@ -1790,6 +1790,7 @@ type UpdateCheck = Schemas['UpdateCheck']
 
 function updateText(r: UpdateCheck) {
   const A = t.settings.about
+  if (r.status === 'other_major') return A.updOtherMajor(r.latest)
   if (r.status === 'newer') return A.updNewer(r.latest, r.current)
   if (r.status === 'latest') return A.updLatest(r.latest)
   if (r.status === 'ahead') return A.updAhead(r.latest)
@@ -1810,6 +1811,7 @@ function About({ version }: { version: string }) {
   const hub = q.data?.public_url || window.location.origin
   const [checking, setChecking] = useState(false)
   const [res, setRes] = useState<{ ok: true; r: UpdateCheck } | { ok: false; msg: string } | null>(null)
+  const otherMajor = res?.ok && res.r.status === 'other_major'
   const check = async () => {
     setChecking(true)
     try {
@@ -1875,12 +1877,14 @@ function About({ version }: { version: string }) {
       <Card className="space-y-3 p-4 sm:p-5" data-about-update="">
         <div className="text-sm font-semibold text-fg">{A.update}</div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-w-0 flex-1 basis-56 items-center gap-2 rounded-lg border border-line bg-sunken/60 py-1.5 pr-1.5 pl-3">
-            <code className="min-w-0 flex-1 truncate font-mono text-[13px] text-fg">{UPDATE_CMD}</code>
-            <Button size="sm" variant="ghost" onClick={async () => (await copyText(UPDATE_CMD)) && toast.success(A.copied)}>
-              {t.common.copy}
-            </Button>
-          </div>
+          {!otherMajor && (
+            <div className="flex min-w-0 flex-1 basis-56 items-center gap-2 rounded-lg border border-line bg-sunken/60 py-1.5 pr-1.5 pl-3">
+              <code className="min-w-0 flex-1 truncate font-mono text-[13px] text-fg">{UPDATE_CMD}</code>
+              <Button size="sm" variant="ghost" onClick={async () => (await copyText(UPDATE_CMD)) && toast.success(A.copied)}>
+                {t.common.copy}
+              </Button>
+            </div>
+          )}
           <Button loading={checking} icon={<RefreshCw className="size-4" />} onClick={() => void check()}>
             {A.check}
           </Button>
@@ -1891,7 +1895,7 @@ function About({ version }: { version: string }) {
             <span>{res.ok ? updateText(res.r) : res.msg}</span>
           </p>
         )}
-        <p className="text-xs leading-relaxed text-fg-3">{A.updateHint}</p>
+        {!otherMajor && <p className="text-xs leading-relaxed text-fg-3">{A.updateHint}</p>}
       </Card>
 
       <div className="grid gap-2.5 sm:grid-cols-3">

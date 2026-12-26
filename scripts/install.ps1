@@ -1,6 +1,6 @@
 # 从 GitHub Release 安装 ks（Windows）：判断架构、下载、校验 SHA256、装到固定目录并加入 PATH。
 # 用法（PowerShell）：irm https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.ps1 | iex
-# 环境变量：KS_VERSION（如 v0.1.0，默认最新版）、KS_INSTALL_DIR（默认 ~\.local\bin）、
+# 环境变量：KS_VERSION（如 v0.1.0，仅限 0.x 正式版）、KS_INSTALL_DIR（默认 ~\.local\bin）、
 # KS_RELEASE_BASE（下载源，默认 https://github.com，试跑 / 镜像用）。
 # 重跑即升级；ks install 写入的配置引用的是安装目录里的绝对路径，升级后重启常驻服务即可。
 # 与 scripts/install.sh 行为一致；Windows PowerShell 5.1 起可用。
@@ -33,12 +33,17 @@
     try { $resp = $req.GetResponse() } catch [Net.WebException] { $resp = $_.Exception.Response }
     if (-not $resp) { Fail '查询最新版本失败' }
     $loc = $resp.Headers['Location']
+    $status = [int]$resp.StatusCode
     $resp.Close()
-    if (-not $loc) { Fail '查询最新版本失败' }
-    $tag = $loc.TrimEnd('/').Split('/')[-1]
-    if (-not $tag.StartsWith('v')) { Fail "还没有发布版本（$loc）" }
+    if (-not $loc -or $status -notin 301,302,303,307,308) { Fail '查询最新版本失败' }
+    $prefix = "$base/$repo/releases/tag/"
+    if ($loc.StartsWith('/')) { $prefix = ([Uri]$prefix).AbsolutePath }
+    if (-not $loc.StartsWith($prefix, [StringComparison]::Ordinal)) { Fail '还没有发布版本或标签跳转无效' }
+    $tag = $loc.Substring($prefix.Length)
   }
-  $v = $tag.TrimStart('v')
+  if ($tag -cmatch '^v[1-9]') { Fail '其他主版本需单独安装。请用 KS_VERSION 指定 v0.x.y 正式版' }
+  if ($tag -cnotmatch '^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') { Fail '仅支持 v0.x.y 正式版' }
+  $v = $tag.Substring(1)
 
   $name = "kitestring-$v-windows-$arch.zip"
   $dl = "$base/$repo/releases/download/$tag"
@@ -52,7 +57,7 @@
     $want = $null
     foreach ($line in Get-Content (Join-Path $tmp 'SHA256SUMS.txt')) {
       $f = -split $line
-      if ($f.Count -eq 2 -and $f[1].TrimStart('*') -eq $name) { $want = $f[0].ToLower() }
+      if ($f.Count -eq 2 -and $f[1] -cin $name,"*$name") { $want = $f[0].ToLower() }
     }
     if (-not $want) { Fail "SHA256SUMS.txt 里没有 $name" }
     $got = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $name)).Hash.ToLower()
@@ -61,6 +66,10 @@
     Expand-Archive -Path (Join-Path $tmp $name) -DestinationPath (Join-Path $tmp 'x')
     $src = Join-Path $tmp 'x\ks.exe'
     if (-not (Test-Path $src)) { Fail "包里没有 ks.exe" }
+    $version = & $src version
+    if ($LASTEXITCODE -ne 0 -or $version -isnot [string] -or -not $version.StartsWith("ks $v ", [StringComparison]::Ordinal)) {
+      Fail "下载的 ks 无法运行或与 $tag 版本不符，未安装"
+    }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $dst = Join-Path $dir 'ks.exe'
     # 正在运行的 ks（常驻服务）不能覆盖，但可以改名：先挪开旧的再放新的，旧文件下次 ks update 时清掉。
@@ -77,7 +86,7 @@
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
 
-  Write-Host "✓ 已安装 $(& $dst version) → $dst"
+  Write-Host "✓ 已安装 $version → $dst"
   # 加入用户的 PATH（新开的终端生效），当前窗口也立即可用
   $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
   if (-not (($userPath -split ';') -contains $dir)) {

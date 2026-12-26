@@ -4,6 +4,8 @@
 
 <h1 align="center">Kitestring</h1>
 
+> **0.x maintenance notice.** v0.10.5 is the final routine maintenance release for this series. Existing installations can keep running. On each machine, check the target with `ks update --check` before running `ks update`. Version 1.0 will require a separate installation.
+
 <p align="center">
   <strong>One board for every Claude Code, Codex and Antigravity session on every machine you own.</strong><br>
   See what each agent is doing, answer what it's waiting on, and hand it the next task — from your desk or your phone.
@@ -76,7 +78,7 @@ Circle, box, point and write right on the agent's screenshots. The pen follows p
 - **Secret vault with scoped grants.** Sessions request third-party credentials (`ks secret request` / `secret_request`); you fill the value and set allowed projects, commands, expiry and disk-write rules in the web UI. `ks secret run` injects values only within the grant and scrubs known secrets from logs, pushes and shares.
 - **Share with people you trust.** Pick plans, requirements and sessions, and hand out a named visitor link with an optional password and expiry. Visitors get a live, read-only view; what they write is held in a queue until you put it into the requirement (as it is or reworded) — nothing reaches the agents without you.
 - **Prototypes you can open right here.** An agent can attach an interactive prototype (an HTML page with its assets) to a requirement or to each option of a decision. It opens full screen in Kitestring, in a sandbox that cannot touch your login or the API, with width presets for phone, tablet and desktop. `ks proto check` self-checks a package before it is handed in.
-- **Update with one command.** `ks update` pulls the latest release, verifies it, replaces `ks` and restarts the Hub and background services.
+- **Update with one command.** `ks update` pulls the latest stable 0.x release, verifies it, replaces `ks` and restarts the Hub and background services.
 - **Hand off the next task.** Give a requirement to a session; to-dos queue up and arrive together when it goes idle. A session waiting in `ks wait` picks it up within seconds.
 - **Blocked doesn't linger.** A requirement marked blocked is released automatically once the thing it waited on is done, and linking a session to it starts the work.
 - **Plans with gates.** Split a big goal into stages; each stage unlocks only after you accept the previous one.
@@ -109,10 +111,10 @@ A small daemon on each machine listens to your agents through their official hoo
 **1. Install `ks`** on every machine — the Hub and each machine you code on (macOS or Linux):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
-On Windows, run `irm https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.ps1 | iex` in PowerShell; with a single Windows computer, run the Hub and the daemon on it together — see [Install · Windows](docs/install.md#windows).
+On Windows, run `irm https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.ps1 | iex` in PowerShell; with a single Windows computer, run the Hub and the daemon on it together — see [Install · Windows](docs/install.md#windows).
 
 **2. Start the Hub** on one always-on machine, then open `http://<hub>:7310`:
 
@@ -128,14 +130,14 @@ ks login --hub http://<hub>:7310 --token kst_xxx && ks install
 
 When `ks status` shows `"connected": true`, open Claude Code, Codex or Antigravity and your session appears on the workbench. Step by step, Linux services, DSH and building from source: [Install guide](docs/install.md#3-every-development-machine).
 
-**Updating.** Run `ks update` on each machine: it downloads the latest release, verifies it against `SHA256SUMS.txt`, replaces `ks` and restarts the Hub and daemon services that run it (`ks update --check` only looks). Versions 0.2.0 and earlier don't have it yet — re-run the install script once; see [Updating](docs/install.md#updating).
+**Updating.** Run `ks update` on each machine: it downloads the latest stable 0.x release, verifies it against `SHA256SUMS.txt`, replaces `ks` and restarts the Hub and daemon services that run it (`ks update --check` only looks). Versions 0.2.0 and earlier don't have it yet — re-run the install script once; see [Updating](docs/install.md#updating).
 
 ## Subscription and account safety
 
 The boundary follows each provider's own policy. For all three, Kitestring never touches your login credentials and never proxies model traffic.
 
 - **Claude Code**: only officially documented extension points (hooks, MCP, etc.). Auto-starting sessions is **off by default** per device; once you enable it on a device, Kitestring starts sessions only in a Rex interactive terminal on that device using the official startup syntax, which consumes that device's account quota. Follow-up messages still go through hooks and `ks wait`; Kitestring never types into the terminal.
-- **Antigravity**: integrated only in ways section 6 of Google's terms permits (hooks, MCP, plugins, ACP, and headless CLI). Auto-starting sessions is enabled by default per device (configurable in **Settings → Devices**); out-of-scope operations go to your **Inbox** for your approval, and sessions run under your own subscription.
+- **Antigravity** uses the local subscription. Auto-start is enabled by default and can be turned off in **Settings → Devices**. **Writable managed sessions skip permission prompts. The daemon automatically approves incoming permission requests for those sessions.** Use them only in trusted environments and projects.
 - **Codex**: auto-starting sessions is **off by default** per device (observe-only until you enable it). Once enabled, you choose per device between a Rex interactive terminal and the existing `codex exec` (documented automation, though not explicitly stated in provider terms); both consume your own quota. Guests, shares, and discussions can never trigger session creation. A provider documenting a CLI usage does not endorse every third-party orchestration, so decide based on your own account.
 
 [Read more](docs/how-it-works.md#account-safety).

@@ -1,5 +1,7 @@
 # 安装 Kitestring
 
+> **0.x 维护公告**　v0.10.5 是本系列最后一个常规维护版本。已有安装可以继续使用。建议在每台设备上运行 `ks update --check`，确认目标版本后运行 `ks update`。1.0 需要单独安装，不会通过此命令接管现有环境。 安装特定版本时可把 `KS_VERSION` 设为 `v0.10.5`。切换前请备份数据目录、密钥和外置附件。
+
 [English](install.md) · 中文
 
 Kitestring 是一个二进制 `ks`，支持 macOS、Linux 与 Windows（arm64 / x64；Windows 见 [Windows](#windows)）。一台常开的机器运行 **Hub**；每台跑 Claude Code、Codex 或 Antigravity 的机器运行 **daemon**。
@@ -7,7 +9,7 @@ Kitestring 是一个二进制 `ks`，支持 macOS、Linux 与 Windows（arm64 / 
 ## 1. 安装 `ks`
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 脚本按系统和架构下载对应版本，用 `SHA256SUMS.txt` 校验后装到 `~/.local/bin/ks`，并在安装目录不在 `PATH` 中时自动写入当前 shell 配置文件（`~/.zshrc`、`~/.bash_profile` / `~/.bashrc`、`~/.config/fish/config.fish` 或 `~/.profile`）。`KS_VERSION=v0.1.0` 可固定版本，`KS_INSTALL_DIR` 可改安装目录，`KS_NO_MODIFY_PATH=1` 可跳过修改配置文件。之后升级用 `ks update`（见[升级](#升级)）。
@@ -85,7 +87,7 @@ scripts/migrate-storage.sh delete-old ~/.kitestring/backups /Volumes/DataSSD/kit
 **1. 安装 `ks`**（安装到 `~/.local/bin` 并自动写入 shell 配置，末尾的 `export` 让当前终端立即可用）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 最小化的 Linux 可能没有 curl，先装上（如 `sudo apt update && sudo apt install -y curl`）。
@@ -141,7 +143,7 @@ ks status
 **1. 安装 `ks`**：
 
 ```powershell
-irm https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.ps1 | iex
 ```
 
 装到 `~\.local\bin\ks.exe`，并加入用户的 PATH（之后打开的终端都能用）。`$env:KS_VERSION`、`$env:KS_INSTALL_DIR` 的用法同 macOS / Linux。手动安装时下载 `kitestring-<版本>-windows-<amd64|arm64>.zip`，把 `ks.exe` 放到固定位置。
@@ -215,7 +217,7 @@ ks uninstall dsh                       # 移除本机 DSH 插件与配置项
 
 ## 升级
 
-运行 `ks update`：下载最新发布版、用 `SHA256SUMS.txt` 校验、替换 `ks`，再重启用这个 `ks` 的 Hub 和后台服务（launchd / systemd / 任务计划程序）。`ks update --check` 只查有没有新版本。从源码构建的开发版默认不更新，加 `--force` 才换成发布版。
+运行 `ks update`：下载最新的 0.x 正式版、用 `SHA256SUMS.txt` 校验、替换 `ks`，再重启用这个 `ks` 的 Hub 和后台服务（launchd / systemd / 任务计划程序）。`ks update --check` 只查有没有新版本。从源码构建的开发版默认不更新，加 `--force` 才换成发布版。
 
 0.2.0 及更早的版本还没有 `ks update`：重跑安装脚本，再重启常驻服务：macOS 再运行一次 `ks install`；Linux 运行 `systemctl --user restart kitestring-daemon`（Hub 所在机器再重启 `kitestring-hub`）。
 

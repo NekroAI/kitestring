@@ -4,6 +4,8 @@
 
 <h1 align="center">纸鸢 · Kitestring</h1>
 
+> **0.x 维护公告**　v0.10.5 是本系列最后一个常规维护版本。已有安装可以继续使用。建议在每台设备上运行 `ks update --check`，确认目标版本后运行 `ks update`。1.0 需要单独安装，不会通过此命令接管现有环境。
+
 <p align="center">
   <strong>风筝飞得再远，线在你手里。</strong><br>
   一个工作台管住你所有设备上的 Claude Code、Codex 与 Antigravity 会话：看清每个 agent 在做什么，回答它在等的事，交给它下一件事——在电脑前或手机上都行。
@@ -76,7 +78,7 @@
 - **凭据库**：会话用 `ks secret request` / `secret_request` 申请第三方凭据，你在网页填值并限定项目、允许的命令、有效期与是否可写入磁盘；`ks secret run` 只在授权范围内注入环境变量，已知敏感值在记录、推送和分享页里自动脱敏。
 - **分享给你信任的人**：勾选计划、需求、会话，生成带名字的访客链接，可设访问密码和有效期。访客看到的是实时、只读的页面；他们写的留言先进待收队列，由你原样或改写后放进需求——没有你点头，什么都到不了 agent 那里。
 - **原型直接在纸鸢里看**：agent 可以给需求、或给决策的每个选项附一个可交互的原型（HTML 页面加资源）。在纸鸢里全屏打开，跑在隔离的沙箱里，碰不到你的登录和接口，可切手机、平板、电脑的宽度预览。交之前用 `ks proto check` 自检。
-- **一条命令升级**：`ks update` 拉取最新发布版、校验、替换 `ks`，并重启 Hub 和后台服务。
+- **一条命令升级**：`ks update` 拉取最新的 0.x 正式版、校验、替换 `ks`，并重启 Hub 和后台服务。
 - **交出下一件事**：把需求交给会话；待办会在它空闲时整批送达，挂着 `ks wait` 的会话几秒内就开工。
 - **受阻不挂着不放**：需求被设为受阻后，等的事一完成就自动解除；会话关联它开工，也会转为进行中。
 - **分阶段的计划**：大目标拆成阶段，上一阶段你验收通过后，下一阶段才解锁。
@@ -109,10 +111,10 @@
 **1. 安装 `ks`**：Hub 和每台写代码的设备都装（macOS 或 Linux）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Windows 在 PowerShell 里运行 `irm https://raw.githubusercontent.com/NekroAI/kitestring/main/scripts/install.ps1 | iex`，只有一台 Windows 电脑时 Hub 和 daemon 装在一起，见[安装说明 · Windows](docs/install.zh-CN.md#windows)。
+Windows 在 PowerShell 里运行 `irm https://raw.githubusercontent.com/NekroAI/kitestring/v0.10.5/scripts/install.ps1 | iex`，只有一台 Windows 电脑时 Hub 和 daemon 装在一起，见[安装说明 · Windows](docs/install.zh-CN.md#windows)。
 
 **2. 启动 Hub**：在一台常开的机器上运行，然后打开 `http://<hub>:7310`：
 
@@ -128,14 +130,14 @@ ks login --hub http://<hub>:7310 --token kst_xxx && ks install
 
 `ks status` 显示 `"connected": true` 就连上了，打开 Claude Code、Codex 或 Antigravity，会话就会出现在工作台上。逐步说明、Linux 后台服务、DSH 与从源码构建见[安装说明](docs/install.zh-CN.md#3-每台开发设备)。
 
-**升级**：在每台机器上运行 `ks update`：下载最新发布版、用 `SHA256SUMS.txt` 校验、替换 `ks`，再重启用这个 `ks` 的 Hub 和后台服务（`ks update --check` 只查不换）。0.2.0 及更早的版本还没有这个命令，重跑一次安装脚本即可，见[升级](docs/install.zh-CN.md#升级)。
+**升级**：在每台机器上运行 `ks update`：下载最新的 0.x 正式版、用 `SHA256SUMS.txt` 校验、替换 `ks`，再重启用这个 `ks` 的 Hub 和后台服务（`ks update --check` 只查不换）。0.2.0 及更早的版本还没有这个命令，重跑一次安装脚本即可，见[升级](docs/install.zh-CN.md#升级)。
 
 ## 订阅与账号安全
 
 边界按各服务商的政策分别定，三家都不碰登录凭证、不代理模型流量。
 
 - **Claude Code**：只使用官方文档化的扩展点（hooks、MCP 等）。每台设备**默认关闭**自动开会话；你在某台设备上打开后，纸鸢只在那台设备本机的 Rex 交互终端里用官方启动语法开会话，会消耗那台设备上你自己账号的额度；后续消息照旧经 hooks 和 `ks wait`，从不往终端里送键。
-- **Antigravity**：按 Google 条款第 6 条允许的方式接入（hooks、MCP、插件、ACP 与 headless CLI）。每台设备默认开启自动开新会话（可在「设置 → 设备」关闭），托管会话在你自己的订阅下运行，越界操作会进入你的「待处理」由你本人批准。
+- **Antigravity**：每台设备默认允许自动开新会话，可在「设置 → 设备」关闭。托管会话使用本机订阅。**可写托管会话会跳过权限确认，后台服务也会自动批准收到的权限请求**。只在可信环境和项目中启用。
 - **Codex**：每台设备**默认关闭**（关着时只观察、不驱动，需由你手动开启）。打开后可选在 Rex 交互终端里开会话，或沿用原有的 `codex exec`（官方文档支持的自动化接口，条款没有明文约定），都消耗你自己的额度。访客、分享与讨论一律不能触发开新会话。服务商文档支持某种用法，不等于认可所有第三方调度方式，请按自己的账号情况决定是否打开。
 
 [详细说明](docs/how-it-works.zh-CN.md#账号安全边界)。

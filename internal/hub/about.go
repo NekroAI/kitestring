@@ -26,7 +26,7 @@ type aboutOut struct{ Body AboutInfo }
 type UpdateCheck struct {
 	Current string `json:"current" doc:"当前版本"`
 	Latest  string `json:"latest" doc:"最新发布版（不带前导 v）"`
-	Status  string `json:"status" enum:"latest,newer,ahead,dev" doc:"latest 已是最新；newer 有新版本；ahead 比最新发布版还新；dev 源码构建，不和发布版比"`
+	Status  string `json:"status" enum:"latest,newer,ahead,dev,other_major" doc:"latest 已是最新；newer 有新版本；ahead 比最新发布版还新；dev 源码构建，不和发布版比；other_major 其他主版本，仅提示"`
 }
 
 type updateCheckOut struct{ Body UpdateCheck }

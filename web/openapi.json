@@ -23942,12 +23942,13 @@
             "type": "string"
           },
           "status": {
-            "description": "latest 已是最新；newer 有新版本；ahead 比最新发布版还新；dev 源码构建，不和发布版比",
+            "description": "latest 已是最新；newer 有新版本；ahead 比最新发布版还新；dev 源码构建，不和发布版比；other_major 其他主版本，仅提示",
             "enum": [
               "latest",
               "newer",
               "ahead",
-              "dev"
+              "dev",
+              "other_major"
             ],
             "type": "string"
           }

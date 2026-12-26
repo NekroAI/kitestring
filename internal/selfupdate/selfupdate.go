@@ -68,17 +68,18 @@ func (o *Options) defaults(timeout time.Duration) {
 
 // 检查结果的状态（R-544，网页「关于」里的检查更新用）。
 const (
-	StatusLatest = "latest" // 已是最新版
-	StatusNewer  = "newer"  // 有新版本
-	StatusAhead  = "ahead"  // 当前比最新发布版还新
-	StatusDev    = "dev"    // 开发构建，不和发布版比
+	StatusOtherMajor = "other_major" // 其他主版本只能单独安装
+	StatusLatest     = "latest"      // 已是最新版
+	StatusNewer      = "newer"       // 有新版本
+	StatusAhead      = "ahead"       // 当前比最新发布版还新
+	StatusDev        = "dev"         // 开发构建，不和发布版比
 )
 
 // CheckResult 是一次检查更新的结果。
 type CheckResult struct {
 	Current string
 	Latest  string // 最新发布版，不带前导 v
-	Status  string // StatusLatest / StatusNewer / StatusAhead / StatusDev
+	Status  string
 }
 
 // Check 只查最新发布版并和当前版本比较，不下载、不安装（网页「关于」的检查更新用，R-544）。
@@ -92,11 +93,12 @@ func Check(ctx context.Context, o Options) (CheckResult, error) {
 	latest := strings.TrimPrefix(tag, "v")
 	r := CheckResult{Current: o.Current, Latest: latest}
 	cur, curOK := parseVersion(o.Current)
-	lat, latOK := parseVersion(latest)
-	if !latOK {
-		return CheckResult{}, fmt.Errorf("最新发布版的版本号 %s 无法识别", tag)
-	}
+	lat, latOK := parseVersion(tag)
 	switch {
+	case lat[0] != 0 || otherMajorPreview.MatchString(tag):
+		r.Status = StatusOtherMajor
+	case !latOK:
+		return CheckResult{}, errors.New("无法识别发布标签，仅支持 v0.x.y 正式版")
 	case !curOK:
 		r.Status = StatusDev
 	case compare(cur, lat) == 0:
@@ -118,38 +120,43 @@ func Run(ctx context.Context, o Options) error {
 	if o.GOOS != "darwin" && o.GOOS != "linux" && o.GOOS != "windows" {
 		return fmt.Errorf("暂不支持 %s，发布版只有 macOS、Linux 与 Windows", o.GOOS)
 	}
-	if o.GOOS == "windows" {
-		RemoveStale(o.Exe)
-	}
 	if o.GOARCH != "arm64" && o.GOARCH != "amd64" {
 		return fmt.Errorf("暂不支持 %s 架构，发布版只有 arm64 与 amd64", o.GOARCH)
 	}
 
-	tag, err := latestTag(ctx, o)
+	// 与网页检查共用选版逻辑。--force 只放开开发构建，不能越过主版本边界。
+	r, err := Check(ctx, o)
 	if err != nil {
 		return err
 	}
-	latest := strings.TrimPrefix(tag, "v")
-	cur, curOK := parseVersion(o.Current)
-	lat, latOK := parseVersion(latest)
-	if !latOK {
-		return fmt.Errorf("最新发布版的版本号 %s 无法识别", tag)
-	}
-	switch {
-	case !curOK && !o.Force:
-		return fmt.Errorf("当前是开发构建（%s），不自动更新。要换成发布版 %s，运行 ks update --force；之后再用 scripts/deploy.sh 部署会换回源码构建的版本", o.Current, latest)
-	case curOK && compare(cur, lat) == 0:
+	latest := r.Latest
+	switch r.Status {
+	case StatusOtherMajor:
+		fmt.Fprintf(o.Out, "发现 v%s，需单独安装。ks 仅支持 0.x 更新，当前版本未改动。\n", latest)
+		return nil
+	case StatusDev:
+		if !o.Force {
+			return fmt.Errorf("当前是开发构建（%s），不自动更新。要换成发布版 %s，运行 ks update --force；之后再用 scripts/deploy.sh 部署会换回源码构建的版本", o.Current, latest)
+		}
+	case StatusLatest:
 		fmt.Fprintf(o.Out, "已是最新版本 %s，无需更新\n", latest)
 		return nil
-	case curOK && compare(cur, lat) > 0:
+	case StatusAhead:
 		fmt.Fprintf(o.Out, "当前版本 %s 比最新发布版 %s 新，无需更新\n", o.Current, latest)
 		return nil
+	case StatusNewer:
+		// 可安装的 0.x 正式版。
+	default:
+		return errors.New("未知版本状态，已取消更新")
 	}
 	if o.Check {
 		fmt.Fprintf(o.Out, "有新版本 %s（当前 %s），运行 ks update 安装\n", latest, o.Current)
 		return nil
 	}
 
+	if o.GOOS == "windows" {
+		RemoveStale(o.Exe)
+	}
 	// 先在 ks 所在目录建临时文件：没有写权限时下载前就报错；同目录才能原子改名。
 	dir := filepath.Dir(o.Exe)
 	pattern := ".ks.update-*"
@@ -176,7 +183,7 @@ func Run(ctx context.Context, o Options) error {
 	if o.GOOS == "windows" {
 		name = fmt.Sprintf("kitestring-%s-%s-%s.zip", latest, o.GOOS, o.GOARCH)
 	}
-	dl := fmt.Sprintf("%s/%s/releases/download/%s/", o.Base, o.Repo, tag)
+	dl := fmt.Sprintf("%s/%s/releases/download/v%s/", o.Base, o.Repo, latest)
 	fmt.Fprintf(o.Out, "下载 ks %s（%s-%s）…\n", latest, o.GOOS, o.GOARCH)
 	sums, err := fetch(ctx, o, dl+sumsName)
 	if err != nil {
@@ -219,7 +226,7 @@ func Run(ctx context.Context, o Options) error {
 	fmt.Fprintf(o.Out, "✓ 已更新到 ks %s（原 %s）→ %s\n", latest, o.Current, o.Exe)
 	if o.Restart != nil {
 		if err := o.Restart(o.Exe); err != nil {
-			return fmt.Errorf("%v。ks 已是新版本，请手动重启常驻服务（macOS：launchctl kickstart -k gui/$(id -u)/ai.nekro.kitestring.daemon；Linux：systemctl --user restart kitestring-daemon；Windows：schtasks /end /tn Kitestring\\daemon 后 schtasks /run /tn Kitestring\\daemon；Hub 所在设备把 daemon 换成 hub 再执行一次）", err)
+			return fmt.Errorf("%v。ks 已是新版本，请手动重启常驻服务（macOS：launchctl kickstart -k gui/$(id -u)/ai.nekro.kitestring.daemon；Linux：systemctl --user restart kitestring-daemon；Windows：schtasks /end /tn \"Kitestring daemon\" 后 schtasks /run /tn \"Kitestring daemon\"；Hub 所在设备把 daemon 换成 hub 再执行一次）", err)
 		}
 	}
 	return nil
@@ -240,12 +247,19 @@ func latestTag(ctx context.Context, o Options) (string, error) {
 	}
 	resp.Body.Close()
 	loc := resp.Header.Get("Location")
-	if resp.StatusCode < 300 || resp.StatusCode >= 400 || loc == "" {
+	switch resp.StatusCode {
+	case 301, 302, 303, 307, 308:
+	default:
 		return "", fmt.Errorf("查询最新版本失败：%s 返回 HTTP %d", u, resp.StatusCode)
 	}
-	tag := path.Base(strings.TrimRight(loc, "/"))
-	if !strings.HasPrefix(tag, "v") || !strings.Contains(loc, "/releases/tag/") {
-		return "", fmt.Errorf("还没有发布版本（%s）", loc)
+	// 只认本仓库的标签跳转，不能从其他路径或查询串的末尾猜版本。
+	prefix := strings.TrimSuffix(u, "latest") + "tag/"
+	tag, ok := strings.CutPrefix(loc, prefix)
+	if !ok {
+		tag, ok = strings.CutPrefix(loc, strings.TrimSuffix(req.URL.EscapedPath(), "latest")+"tag/")
+	}
+	if !ok || !strings.HasPrefix(tag, "v") {
+		return "", fmt.Errorf("还没有发布版本或标签跳转无效")
 	}
 	return tag, nil
 }
@@ -304,7 +318,7 @@ func replaceExe(tmpPath, exe, goos string) error {
 }
 
 // RemoveStale 清掉以前更新留下的 ks.exe.old-*（那时还有进程在用，删不掉）。
-// ks update 开始时清一次；Windows 的常驻服务启动时也清（此时换下来的旧进程已经退出）。
+// ks update 准备安装时清一次；Windows 的常驻服务启动时也清（此时换下来的旧进程已经退出）。
 func RemoveStale(exe string) {
 	olds, _ := filepath.Glob(exe + ".old-*")
 	for _, f := range olds {
@@ -350,17 +364,24 @@ func extractKS(pkg []byte, goos string) ([]byte, error) {
 	}
 }
 
-var verRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)$`)
+// 其他主版本的预发布即便误被标成 latest，也只提示单独安装。
+var otherMajorPreview = regexp.MustCompile(`^v[1-9][0-9]*\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$`)
+
+var verRe = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 // parseVersion 只认正式版本号 X.Y.Z；git describe 生成的 0.2.0-3-gabc、dev、提交号都算开发构建。
 func parseVersion(s string) ([3]int, bool) {
-	m := verRe.FindStringSubmatch(strings.TrimSpace(s))
+	m := verRe.FindStringSubmatch(s)
 	if m == nil {
 		return [3]int{}, false
 	}
 	var v [3]int
 	for i := range v {
-		v[i], _ = strconv.Atoi(m[i+1])
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return [3]int{}, false
+		}
+		v[i] = n
 	}
 	return v, true
 }

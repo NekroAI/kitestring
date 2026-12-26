@@ -3,6 +3,7 @@ package scripts
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -923,12 +924,12 @@ exit 0
 }
 
 // buildFakeRelease 造一个内存假发布源，供 install.sh 完整走通版本查询、下载、校验、安装与 PATH 配置。
-func buildFakeRelease(t *testing.T, tag string) *httptest.Server {
+func buildFakeRelease(t *testing.T, tag, reported string) http.Handler {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	ksScript := []byte("#!/bin/sh\necho \"ks " + tag + "\"\n")
+	ksScript := []byte("#!/bin/sh\necho \"ks " + reported + " (fake)\"\n")
 	if err := tw.WriteHeader(&tar.Header{Name: "ks", Mode: 0o755, Size: int64(len(ksScript))}); err != nil {
 		t.Fatal(err)
 	}
@@ -956,6 +957,25 @@ func buildFakeRelease(t *testing.T, tag string) *httptest.Server {
 		}
 	}
 
+	// Unix 上用同一合成脚本模拟 ks.exe，只验证 PowerShell 脚本逻辑。
+	var win bytes.Buffer
+	zw := zip.NewWriter(&win)
+	header := &zip.FileHeader{Name: "ks.exe"}
+	header.SetMode(0o755)
+	entry, err := zw.CreateHeader(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write(ksScript); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	name := "kitestring-" + v + "-windows-amd64.zip"
+	archives[name] = win.Bytes()
+	fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(win.Bytes()), name)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/NekroAI/kitestring/releases/latest", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/NekroAI/kitestring/releases/tag/"+tag, http.StatusFound)
@@ -975,9 +995,7 @@ func buildFakeRelease(t *testing.T, tag string) *httptest.Server {
 		}
 		http.NotFound(w, r)
 	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
+	return mux
 }
 
 func runInstallSh(t *testing.T, extraEnv ...string) (string, int) {
@@ -986,7 +1004,7 @@ func runInstallSh(t *testing.T, extraEnv ...string) (string, int) {
 		t.Skip("install.sh 只在 macOS / Linux 上跑")
 	}
 	cmd := exec.Command("sh", "install.sh")
-	cmd.Env = append(os.Environ(), extraEnv...)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "TMPDIR=" + t.TempDir()}, extraEnv...)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -1013,7 +1031,8 @@ func makeFakeUnameDir(t *testing.T, sysname string) string {
 
 // R-551：install.sh 自动把安装目录写入对应 shell 配置文件，去重、支持自定义目录、KS_NO_MODIFY_PATH=1 跳过。
 func TestInstallShModifyPath(t *testing.T) {
-	srv := buildFakeRelease(t, "v0.9.9")
+	srv := httptest.NewServer(buildFakeRelease(t, "v0.9.9", "0.9.9"))
+	defer srv.Close()
 	baseEnv := func(home, shell string, extra ...string) []string {
 		env := []string{
 			"HOME=" + home,
@@ -1179,6 +1198,97 @@ esac
 				if (code == 0) != (rc == "0") {
 					t.Errorf("find-identity 返回 %s，脚本退出码 %d：%s", rc, code, out)
 				}
+			}
+		})
+	}
+}
+
+// runInstallPS 在 Unix 用合成 zip 运行到安装完成，截掉修改用户 PATH 的尾段。
+func runInstallPS(t *testing.T, env ...string) (string, int) {
+	t.Helper()
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("未安装 pwsh")
+	}
+	src, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _, ok := strings.Cut(string(src), "  # 加入用户的 PATH")
+	if !ok || strings.Contains(body, "SetEnvironmentVariable") {
+		t.Fatal("无法隔离用户 PATH")
+	}
+	file := filepath.Join(t.TempDir(), "install.ps1")
+	if err := os.WriteFile(file, []byte(body+"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", file)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "PROCESSOR_ARCHITECTURE=AMD64", "TMPDIR=" + t.TempDir(),
+		"POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off"}, env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil && cmd.ProcessState == nil {
+		t.Fatal(err)
+	}
+	return string(out), cmd.ProcessState.ExitCode()
+}
+
+func TestInstallMajorBoundary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("模拟包使用 sh 脚本")
+	}
+	for _, tc := range []struct {
+		name, latest, pin, reported, want string
+	}{
+		{"latest-v1", "v1.0.0", "", "1.0.0", "单独安装"},
+		{"explicit-v1", "v0.9.9", "v1.0.0", "1.0.0", "单独安装"},
+		{"prerelease", "v0.9.9-rc.1", "", "0.9.9-rc.1", "正式版"},
+		{"pin-prerelease", "v0.9.9", "v0.9.9-rc.1", "0.9.9", "正式版"},
+		{"bad-redirect", "v1.0.0/v0.9.9", "", "0.9.9", "单独安装"},
+		{"bad-pin", "v0.9.9", "v0.9.9/../v1.0.0", "0.9.9", "正式版"},
+		{"wrong-binary", "v0.9.9", "", "1.0.0", "版本不符"},
+		{"pinned-v0", "v1.0.0", "v0.9.9", "0.9.9", ""},
+		{"latest-v0", "v0.9.9", "", "0.9.9", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tag := tc.latest
+			if tc.pin != "" && tc.want == "" {
+				tag = tc.pin
+			}
+			release := buildFakeRelease(t, tag, tc.reported)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/NekroAI/kitestring/releases/latest" {
+					if tc.pin != "" || r.Method != http.MethodHead {
+						t.Errorf("意外查询 latest")
+					}
+					http.Redirect(w, r, "/NekroAI/kitestring/releases/tag/"+tc.latest, http.StatusFound)
+					return
+				}
+				if tc.want != "" && tc.want != "版本不符" {
+					t.Errorf("拒绝选版前访问了 %s", r.URL.Path)
+				}
+				release.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			for _, script := range []struct {
+				name, bin string
+				run       func(*testing.T, ...string) (string, int)
+			}{{"sh", "ks", runInstallSh}, {"ps1", "ks.exe", runInstallPS}} {
+				t.Run(script.name, func(t *testing.T) {
+					home := t.TempDir()
+					exe := filepath.Join(home, script.bin)
+					if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					out, code := script.run(t, "HOME="+home, "KS_RELEASE_BASE="+srv.URL, "KS_INSTALL_DIR="+home, "KS_VERSION="+tc.pin, "KS_NO_MODIFY_PATH=1")
+					b, err := os.ReadFile(exe)
+					if tc.want == "" {
+						if err != nil || code != 0 || !strings.Contains(string(b), "ks 0.9.9 ") {
+							t.Fatalf("未安装指定 0.x，退出码 %d，输出 %s", code, out)
+						}
+					} else if err != nil || string(b) != "old" || code == 0 || !strings.Contains(out, tc.want) {
+						t.Fatalf("应拒绝并保留旧文件，退出码 %d，输出 %s", code, out)
+					}
+				})
 			}
 		})
 	}

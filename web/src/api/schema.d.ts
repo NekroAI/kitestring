@@ -13131,10 +13131,10 @@ export interface components {
             /** @description 最新发布版（不带前导 v） */
             latest: string;
             /**
-             * @description latest 已是最新；newer 有新版本；ahead 比最新发布版还新；dev 源码构建，不和发布版比
+             * @description latest 已是最新；newer 有新版本；ahead 比最新发布版还新；dev 源码构建，不和发布版比；other_major 其他主版本，仅提示
              * @enum {string}
              */
-            status: "latest" | "newer" | "ahead" | "dev";
+            status: "latest" | "newer" | "ahead" | "dev" | "other_major";
         };
         UsageColdCauseStat: {
             cause: string;
