@@ -1,6 +1,6 @@
 'use strict'
 
-const { app, BrowserWindow, Menu, dialog, session, screen, nativeTheme } = require('electron')
+const { app, BrowserWindow, Menu, dialog, session, shell, screen, nativeTheme } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -59,6 +59,8 @@ function start(origin) {
     bounds.x + bounds.width > a.x + 120 && bounds.x < a.x + a.width - 120)
   workspace = createShell({ BrowserWindow, session }, [origin], false, '/', {
     confirming: () => confirmations.has(origin),
+    external: url => shell.openExternal(url).catch(() =>
+      dialog.showErrorBox('无法打开链接', '请检查默认浏览器设置。')),
     title: '纸鸢', bounds: visible ? bounds : undefined,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#17191d' : '#f8faff',
     onClose(win) {

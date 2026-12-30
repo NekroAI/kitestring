@@ -109,7 +109,7 @@ test('INV-67 sandbox preload exposes only static metadata in an authorized main 
     const exposed = {}
     const ipcRenderer = { sendSync(channel) { assert.equal(channel, 'kite:desktop'); return grant } }
     const contextBridge = { exposeInMainWorld(key, value) { exposed[key] = JSON.parse(JSON.stringify(value)) } }
-    vm.runInNewContext(code, { process: { isMainFrame }, location: { protocol },
+    vm.runInNewContext(code, { window: { addEventListener() {} }, process: { isMainFrame }, location: { protocol },
       require(name) { assert.equal(name, 'electron'); return { ipcRenderer, contextBridge } } })
     return exposed
   }

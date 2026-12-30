@@ -81,7 +81,14 @@ function secureHeaders(origin, headers = {}, entry) {
   // Preserve stricter Hub policies. Multiple CSP headers are intersected.
   const key = Object.keys(headers).find(name => name.toLowerCase() === 'content-security-policy') ??
     'Content-Security-Policy'
+  // The Hub hashes its tiny theme bootstrap at build time. Mirror only
+  // SHA-256 script hashes, never unsafe-inline or a second script origin.
+  const hashes = (headers[key] ?? []).flatMap(value => {
+    const scripts = value.split(';').find(part => /^\s*script-src\s/i.test(part))
+    return scripts?.match(/'sha256-[A-Za-z0-9+/]{43}='/g) ?? []
+  })
   const policy = [
+    ["script-src 'self'", ...hashes].join(' '),
     "default-src 'self'", "base-uri 'none'", "object-src 'none'", entry ? 'frame-src ' + origin + '/resource-frame.html' : "frame-src 'none'",
     "frame-ancestors 'none'", "form-action 'self'", entry ? 'worker-src ' + origin + '/kite-play.js' : "worker-src 'none'",
     "media-src 'self' blob:",

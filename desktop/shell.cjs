@@ -90,6 +90,14 @@ function createShell({ BrowserWindow, session }, hubs, development, entry, optio
       event.returnValue = current === win && !offline && allowBridge(origin, contents, event, entry)
     })
 
+    contents.ipc.on('kite:external', (event, raw) => {
+      if (!options.external || current !== win || offline || !allowBridge(origin, contents, event, entry)) return
+      const url = typeof raw === 'string' && raw.length <= 8192 && URL.parse(raw)
+      if (!url || !['https:', 'http:'].includes(url.protocol) || url.origin === origin ||
+          url.username || url.password) return
+      options.external(url.href)
+    })
+
     function fail() {
       if (closing || current !== win || offline || contents.isDestroyed?.()) return
       offline = true
