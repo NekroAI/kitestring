@@ -96,15 +96,24 @@ function createShell({ BrowserWindow, session }, hubs, development, entry, optio
       clearTimeout(timer)
       contents.stop()
       contents.loadURL(page.url).catch(() => {
-        if (current === win && offline) win.destroy()
+        // A failed HTTP navigation can reject after Electron has already
+        // committed the fallback. Keep the live retry page in that case.
+        if (!closing && current === win && offline && !contents.isDestroyed?.() &&
+            contents.getURL() !== page.url) win.destroy()
       })
+    }
+
+    function timeout() {
+      // Reading a fingerprint on the other device is not network latency.
+      if (options.confirming?.()) timer = setTimeout(timeout, 1000)
+      else fail()
     }
 
     function connect() {
       offline = false
       const id = ++attempt
       clearTimeout(timer)
-      timer = setTimeout(fail, 15000)
+      timer = setTimeout(timeout, 15000)
       // A rejected promise can belong to the previous attempt or to a window
       // already replaced by the user. Neither may overwrite the new page.
       contents.loadURL(origin + (entry ?? '/')).catch(() => {

@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false

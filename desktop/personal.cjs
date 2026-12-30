@@ -26,7 +26,14 @@ function save(next) {
   config = next
 }
 
+const confirmations = new Set()
 async function confirm(origin, code, hash) {
+  confirmations.add(origin)
+  try { await checkFingerprint(origin, code, hash) }
+  finally { confirmations.delete(origin) }
+}
+
+async function checkFingerprint(origin, code, hash) {
   const { response } = await dialog.showMessageBox({
     type: 'question', title: '局域网直连', message: '核对电脑显示的五组指纹',
     detail: origin + '\n\n' + code + '\n\n只有全部一致才连接。纸鸢会记住这台电脑的证书。',
@@ -51,6 +58,7 @@ function start(origin) {
     bounds.y >= a.y && bounds.y < a.y + a.height - 60 &&
     bounds.x + bounds.width > a.x + 120 && bounds.x < a.x + a.width - 120)
   workspace = createShell({ BrowserWindow, session }, [origin], false, '/', {
+    confirming: () => confirmations.has(origin),
     title: '纸鸢', bounds: visible ? bounds : undefined,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#17191d' : '#f8faff',
     onClose(win) {
