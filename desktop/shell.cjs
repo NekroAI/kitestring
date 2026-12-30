@@ -1,0 +1,158 @@
+'use strict'
+
+const path = require('node:path')
+const { allowBridge, allowDocument, allowRequest, matches, validEntry, profile, secureHeaders } = require('./policy.cjs')
+const { offlinePage } = require('./offline.cjs')
+
+// A user can switch away and back to the same persistent Electron session.
+const secured = new WeakSet()
+function secureSession(storage, origin, page, entry) {
+  if (secured.has(storage)) return
+  secured.add(storage)
+  storage.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
+  storage.setPermissionCheckHandler(() => false)
+  storage.setDevicePermissionHandler(() => false)
+  storage.on('will-download', (event, item, contents) => {
+    if (!entry || !item || !contents || !allowDocument(origin, contents.getURL(), entry)) {
+      return event.preventDefault()
+    }
+    const url = item.getURL()
+    if (!matches(origin, url) && !url.startsWith('blob:' + origin + '/')) return event.preventDefault()
+    // Keep the native Save dialog. Never accept a destination from page code.
+    item.setSaveDialogOptions({ title: '保存纸鸢文件', nameFieldLabel: '另存为' })
+  })
+  storage.webRequest.onBeforeRequest((request, respond) => {
+    const local = request.resourceType === 'mainFrame' && request.url === page.url
+    respond({ cancel: !local && !allowRequest(origin, request, entry) })
+  })
+  storage.webRequest.onHeadersReceived((request, respond) => {
+    if (request.resourceType !== 'mainFrame' || !matches(origin, request.url)) return respond({})
+    respond({ responseHeaders: secureHeaders(origin, request.responseHeaders, entry) })
+  })
+}
+
+function createShell({ BrowserWindow, session }, hubs, development, entry, options = {}) {
+  if (!validEntry(entry)) throw Error('Invalid desktop entry')
+  const sessions = new Map()
+  let current
+  let selected = 0
+  let reload
+
+  function open() {
+    if (current) {
+      if (current.isMinimized()) current.restore()
+      current.focus()
+      return
+    }
+    create(selected, options.bounds)
+  }
+
+  function create(index, bounds) {
+    const origin = hubs[index]
+    const page = offlinePage(hubs, index)
+    const { name, partition } = profile(development, origin)
+    if (!sessions.has(partition)) {
+      const storage = session.fromPartition(partition)
+      secureSession(storage, origin, page, entry)
+      sessions.set(partition, storage)
+    }
+    const win = new BrowserWindow({
+      width: 1200, height: 800, minWidth: 680, minHeight: 480, ...bounds,
+      title: options.title ?? name, show: false, backgroundColor: options.backgroundColor,
+      webPreferences: {
+        session: sessions.get(partition), preload: path.join(__dirname, 'preload.cjs'),
+        sandbox: true, contextIsolation: true, nodeIntegration: false,
+        nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false, webviewTag: false,
+        webSecurity: true, allowRunningInsecureContent: false, devTools: false,
+        navigateOnDragDrop: false, disableDialogs: true, experimentalFeatures: false,
+      },
+    })
+    selected = index
+    current = win
+    const contents = win.webContents
+    let offline = false
+    let timer
+    let attempt = 0
+    let closing = false
+    win.on('close', () => {
+      closing = true
+      options.bounds = win.getNormalBounds?.()
+      options.onClose?.(win)
+    })
+    win.on('closed', () => {
+      clearTimeout(timer)
+      if (current === win) current = undefined
+    })
+    win.on('page-title-updated', event => event.preventDefault())
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    contents.on('will-attach-webview', event => event.preventDefault())
+    contents.ipc.on('kite:desktop', event => {
+      event.returnValue = current === win && !offline && allowBridge(origin, contents, event, entry)
+    })
+
+    function fail() {
+      if (closing || current !== win || offline || contents.isDestroyed?.()) return
+      offline = true
+      clearTimeout(timer)
+      contents.stop()
+      contents.loadURL(page.url).catch(() => {
+        if (current === win && offline) win.destroy()
+      })
+    }
+
+    function connect() {
+      offline = false
+      const id = ++attempt
+      clearTimeout(timer)
+      timer = setTimeout(fail, 15000)
+      // A rejected promise can belong to the previous attempt or to a window
+      // already replaced by the user. Neither may overwrite the new page.
+      contents.loadURL(origin + (entry ?? '/')).catch(() => {
+        if (id === attempt) fail()
+      })
+    }
+
+    reload = () => offline ? connect() : contents.reload()
+    function guard(event) {
+      if (entry && !offline && !event.isMainFrame && event.initiator === contents.mainFrame &&
+          event.url === origin + '/resource-frame.html') return
+      if (!offline && event.isMainFrame && (!event.initiator || event.initiator === contents.mainFrame) &&
+          allowDocument(origin, event.url, entry)) return
+      event.preventDefault()
+    }
+    contents.on('will-redirect', guard)
+    contents.on('will-navigate', guard)
+    contents.on('will-frame-navigate', event => {
+      guard(event)
+      if (!offline || current !== win || !event.isMainFrame || contents.getURL() !== page.url ||
+          event.initiator !== contents.mainFrame || !page.actions.has(event.url)) return
+      const next = page.actions.get(event.url)
+      queueMicrotask(() => {
+        if (current !== win || !offline || contents.getURL() !== page.url) return
+        if (next === index) return connect()
+        // New WebContents prevents carrying history, cookies or an old bridge
+        // across Hub changes. Create it before closing the last window.
+        create(next, win.getBounds())
+        win.destroy()
+      })
+    })
+    contents.on('did-navigate', (_event, url, status) => {
+      if (!offline && (!allowDocument(origin, url, entry) || status >= (entry ? 400 : 500))) fail()
+    })
+    contents.on('did-fail-load', (_event, code, _message, url, main) => {
+      if (main && code !== -3 && matches(origin, url)) fail()
+    })
+    contents.on('render-process-gone', fail)
+    contents.on('did-finish-load', () => {
+      if (current !== win) return
+      if (offline ? contents.getURL() !== page.url : !allowDocument(origin, contents.getURL(), entry)) return
+      clearTimeout(timer)
+      contents.navigationHistory.clear()
+      if (!win.isVisible()) win.show()
+    })
+    connect()
+  }
+  return { open, window: () => current, reload: () => current && reload() }
+}
+
+module.exports = { createShell }

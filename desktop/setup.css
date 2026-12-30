@@ -1,0 +1,19 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: light-dark(#1c2b40,#edf2fc);
+  background: radial-gradient(ellipse at top left,light-dark(#e8f2ff,#172c48),transparent 70%),
+              light-dark(#fbfcff,#191b20);
+}
+body { margin: 0; min-height: 100vh; display: grid; place-items: center }
+main { width: min(360px,85vw); }
+header { display:flex; align-items:center; gap:9px; font-size:18px; font-weight:600 }
+h1 { margin:30px 0 6px; font-size:26px; letter-spacing:.02em }
+p { margin:0 0 24px; color:light-dark(#51637a,#b5c2d4) }
+label { font-size:13px; font-weight:550 }
+input, button { box-sizing:border-box; width:100%; border-radius:10px; font:inherit; padding:10px 12px }
+input { margin-top:7px; border:1px solid #8897ae80; background:light-dark(white,#111924); outline-color:#387de5 }
+[role=alert] { min-height:27px; padding-top:4px; color:light-dark(#af3323,#ffafa1); font-size:13px }
+button { background:#235cc6; border:none; color:white; font-weight:600; cursor:pointer }
+button:hover { background:#174eb6 }
+button:active,button:disabled { opacity:.7 }

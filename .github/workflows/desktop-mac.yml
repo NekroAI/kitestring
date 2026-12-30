@@ -1,0 +1,50 @@
+name: macOS desktop
+on:
+  push:
+    branches: [desktop/mac-personal, next]
+    paths:
+      - '.github/workflows/desktop-mac.yml'
+      - 'desktop/**'
+      - 'web/public/kite.svg'
+      - 'web/src/tokens.css'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+      - name: Check application sources
+        run: |
+          for src in desktop/*.cjs desktop/setup.js; do node --check "$src"; done
+          node --test desktop/test/{policy,shell,personal}.test.cjs
+      - name: Build, verify architecture, signature and disk image
+        run: bash desktop/package-mac.sh "${{ matrix.arch }}"
+      - name: Compute checksum
+        working-directory: desktop/dist
+        run: shasum -a 256 ./*.dmg > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kitestring-mac-${{ matrix.arch }}
+          path: desktop/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <style>@media(prefers-color-scheme:dark){.sails{fill:#90caff}.wings{fill:#408aff}}</style>
+  <g fill="#2458c9" class="sails">
+    <path d="M7 34Q34 27 58 5Q49 20 44 40Q29 41 7 34M47 44Q65 36 92 41Q66 55 36 77Q43 66 47 44"/>
+    <path fill="#59bafa" class="wings" d="M62 5Q72 26 94 37Q67 32 48 39Q53 20 62 5M7 38Q30 45 43 44Q40 63 32 75Q24 53 7 38"/>
+    <path d="M35 73C33 94 11 78 6 97Q5 85 17 83Q30 82 31 73Z"/>
+  </g>
+</svg>
