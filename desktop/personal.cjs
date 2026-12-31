@@ -6,6 +6,7 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { parseHubs, profile, siteOrigin } = require('./policy.cjs')
 const { createShell } = require('./shell.cjs')
+const { browserLogin } = require('./browser-login.cjs')
 const { verifyLan } = require('./lan.cjs')
 
 app.enableSandbox()
@@ -58,6 +59,8 @@ function start(origin) {
     bounds.y >= a.y && bounds.y < a.y + a.height - 60 &&
     bounds.x + bounds.width > a.x + 120 && bounds.x < a.x + a.width - 120)
   workspace = createShell({ BrowserWindow, session }, [origin], false, '/', {
+    mac: process.platform === 'darwin',
+    login: (challenge, signal) => browserLogin(origin, challenge, url => shell.openExternal(url), signal),
     confirming: () => confirmations.has(origin),
     external: url => shell.openExternal(url).catch(() =>
       dialog.showErrorBox('无法打开链接', '请检查默认浏览器设置。')),
@@ -73,6 +76,7 @@ function start(origin) {
 function configure() {
   if (setup) return setup.focus()
   const win = setup = new BrowserWindow({
+    titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 18 },
     width: 520, height: 500, resizable: false, maximizable: false, fullscreenable: false,
     title: '纸鸢', show: false, autoHideMenuBar: true,
     webPreferences: {

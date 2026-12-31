@@ -2,9 +2,10 @@
 
 const { contextBridge, ipcRenderer } = require('electron')
 
-// No callable IPC surface. The main process independently verifies this frame.
-if (process.isMainFrame && ['https:', 'http:'].includes(location.protocol) &&
-    ipcRenderer.sendSync('kite:desktop') === true) {
+// Expose only the operations of the authorized top-level document.
+const mode = process.isMainFrame && ['https:', 'http:'].includes(location.protocol) &&
+  ipcRenderer.sendSync('kite:desktop')
+if (mode === true || mode === 'mac') {
   // Only a real click in the authorized main document may leave the app.
   // Do not give page scripts a general-purpose native open() API.
   window.addEventListener('click', event => {
@@ -14,5 +15,9 @@ if (process.isMainFrame && ['https:', 'http:'].includes(location.protocol) &&
     event.preventDefault()
     ipcRenderer.send('kite:external', link.href)
   })
-  contextBridge.exposeInMainWorld('desktop', { version: 1, capabilities: [] })
+  contextBridge.exposeInMainWorld('desktop', mode === 'mac' ? {
+    version: 2, capabilities: ['browser-login', 'mac-titlebar'],
+    login: challenge => ipcRenderer.invoke('kite:login', challenge),
+    cancelLogin: () => ipcRenderer.send('kite:cancel'),
+  } : { version: 1, capabilities: [] })
 }

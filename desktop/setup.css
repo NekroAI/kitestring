@@ -17,3 +17,5 @@ input { margin-top:7px; border:1px solid #8897ae80; background:light-dark(white,
 button { background:#235cc6; border:none; color:white; font-weight:600; cursor:pointer }
 button:hover { background:#174eb6 }
 button:active,button:disabled { opacity:.7 }
+body { -webkit-app-region: drag }
+form, input, button { -webkit-app-region: no-drag }

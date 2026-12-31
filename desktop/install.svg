@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="414" viewBox="0 0 660 414">
+  <defs>
+    <linearGradient id="air" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#c7e4ff"/><stop offset=".56" stop-color="#f7fbff"/><stop offset=".9" stop-color="#ffecd6"/>
+    </linearGradient>
+    <linearGradient id="ridge"><stop stop-color="#82afde"/><stop offset="1" stop-color="#aecfe7"/></linearGradient>
+    <linearGradient id="wave"><stop stop-color="#285bb2"/><stop offset="1" stop-color="#5398d3"/></linearGradient>
+  </defs>
+  <path fill="url(#air)" d="M0 0h660v414H0z"/>
+  <circle cx="568" cy="342" r="39" fill="#ffd29a"/>
+  <g fill="none" stroke-width="1.2" stroke-linecap="round">
+    <path stroke="#fff" d="M285 97Q368 38 442 66T653 32M352 36Q389 34 445 54T656 21"/>
+    <path stroke="#5799d8" d="M331 110C418 116 420 59 465 82S403 108 495 89Q520 85 533 65"/>
+  </g>
+  <g transform="translate(515 14) scale(.72)">
+    <path fill="#2458c9" d="M7 34Q34 27 58 5Q49 20 44 40Q29 41 7 34M47 44Q65 36 92 41Q66 55 36 77Q43 66 47 44M35 73C33 94 11 78 6 97Q5 85 17 83Q30 82 31 73Z"/>
+    <path fill="#52b7fa" d="M62 5Q72 26 94 37Q67 32 48 39Q53 20 62 5M7 38Q30 45 43 44Q40 63 32 75Q24 53 7 38"/>
+  </g>
+  <g font-family="PingFang SC, sans-serif">
+    <text x="48" y="64" fill="#153567" font-size="28" font-weight="600">安装纸鸢</text>
+    <text x="49" y="96" fill="#395983" font-size="15">将纸鸢拖到右侧的「应用程序」文件夹</text>
+  </g>
+  <path d="M275 218h110m-14-14 14 14-14 14" fill="none" stroke="#4787d3" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path fill="#c7daea" d="M0 299Q50 283 137 330T310 352Q411 293 463 324T660 310V414H0"/>
+  <path fill="url(#ridge)" d="M0 316Q60 302 132 347T309 369Q428 321 527 354Q606 309 660 299V414H0"/>
+  <path fill="#6098d4" d="M0 339Q73 361 118 380T331 385Q433 340 510 373T660 321V414H0"/>
+  <path fill="url(#wave)" d="M0 369Q117 350 218 391T486 390Q579 352 660 357V414H0"/>
+</svg>

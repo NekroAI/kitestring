@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>登录纸鸢 Mac 版</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.65 -apple-system,system-ui;background:light-dark(#f6f9fd,#15181d);color:light-dark(#192e4d,#edf4ff)}
+body{min-height:95vh;display:grid;place-items:center;text-align:center}
+main{max-width:420px;padding:28px}h1{font-size:26px}p{opacity:.8;overflow-wrap:anywhere}
+button{font:inherit;cursor:pointer;border:0;background:#265fce;color:white;border-radius:24px;padding:10px 25px}
+button+button{background:none;color:inherit}
+</style>
+<main>
+<svg width="64" height="64" viewBox="0 0 100 100" aria-hidden="true"><path fill="#3375e5" d="M7 34Q34 27 58 5Q49 20 44 40Q29 41 7 34M47 44Q65 36 92 41Q66 55 36 77Q43 66 47 44M35 73C33 94 11 78 6 97Q5 85 17 83Q30 82 31 73Z"/><path fill="#62bdff" d="M62 5Q72 26 94 37Q67 32 48 39Q53 20 62 5M7 38Q30 45 43 44Q40 63 32 75Q24 53 7 38"/></svg>
+<h1>登录这台 Mac 上的纸鸢</h1>
+<p id="status" role="status"></p>
+<button id="go">继续验证</button><button id="cancel">取消</button>
+</main>
+<script nonce="__NONCE__">
+const site = '__SITE__', challenge = '__CHALLENGE__'
+const statusLine = document.querySelector('#status')
+const go = document.querySelector('#go'), cancel = document.querySelector('#cancel')
+statusLine.textContent = '请确认是你刚刚发起的登录。将前往 ' + site + ' 使用通行密钥。'
+let child, done = false, monitor
+function stop(text) {
+  clearInterval(monitor)
+  go.hidden = cancel.hidden = true
+  statusLine.textContent = text
+  done = true
+  clearTimeout(expiry)
+}
+async function send(data) {
+  if (done) return
+  stop('正在返回纸鸢…')
+  try {
+    const res = await fetch(location.pathname, {method:'POST',credentials:'omit',redirect:'error',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+    if (res.status !== 204) throw Error()
+    stop(data.cancel ? '已取消。可以关闭此页。' : '验证已提交，请回到纸鸢查看登录结果。可以关闭此页。')
+  } catch { stop('请求已结束，请回到纸鸢重试。') }
+}
+go.onclick = () => {
+  if (child && !child.closed) return child.focus()
+  child = window.open(site + '/#mac-passkey/' + location.port, '_blank')
+  if (!child) { statusLine.textContent = '请允许本站打开验证窗口后重试。'; return }
+  statusLine.textContent = '请在新窗口使用通行密钥。'
+  go.textContent = '返回验证窗口'
+  clearInterval(monitor)
+  monitor = setInterval(() => { if (child.closed) send({cancel:true}) }, 700)
+}
+cancel.onclick = () => { child?.close(); send({cancel:true}) }
+window.addEventListener('message', event => {
+  if (done || !child || event.source !== child || event.origin !== site) return
+  if (event.data === 'ready') child.postMessage({challenge}, site)
+  else if (event.data?.type === 'public-key' || event.data?.cancel) {
+    child.close()
+    send(event.data)
+  }
+})
+const expiry = setTimeout(() => stop('请求已超时，请回到纸鸢重试。'),115000)
+</script></html>

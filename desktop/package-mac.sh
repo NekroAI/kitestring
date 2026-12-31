@@ -2,7 +2,7 @@
 # Personal, ad-hoc signed builds only. No workspace, profiles or site configuration.
 set -euo pipefail
 cd "$(dirname "$0")"
-version=1.0.0
+version=1.0.1
 runtime=44.7.0
 mkdir -p .local dist
 work=$(mktemp -d "$PWD/.local/build.XXXXXX")
@@ -28,6 +28,12 @@ for n in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$icon" -o "$work/Kite.icns"
+if [[ ! -x .local/dmg-env/bin/dmgbuild ]]; then
+  python3 -m venv .local/dmg-env
+  .local/dmg-env/bin/python -m pip install --disable-pip-version-check dmgbuild==1.6.5 ds-store==1.3.1 mac-alias==2.2.2
+fi
+sips -s format png -z 414 660 install.svg --out "$work/install.png" >/dev/null
+sips -s format png -z 828 1320 install.svg --out "$work/install@2x.png" >/dev/null
 if [[ $# == 0 ]]; then set -- arm64 x64; fi
 for arch in "$@"; do
   case "$arch" in
@@ -66,14 +72,23 @@ for arch in "$@"; do
   mkdir -p "$res/app/desktop" "$res/app/web/src" "$res/app/web/public"
   cp ../web/src/tokens.css "$res/app/web/src/"
   cp ../web/public/kite.svg "$res/app/web/public/"
-  cp personal.cjs setup.{cjs,css,html,js} lan.cjs shell.cjs policy.cjs preload.cjs offline.{css,cjs} "$res/app/desktop/"
+  cp personal.cjs browser-login.{cjs,html} setup.{cjs,css,html,js} lan.cjs shell.cjs policy.cjs preload.cjs offline.{css,cjs} "$res/app/desktop/"
   printf '{"name":"kitestring","productName":"纸鸢","version":"%s","main":"desktop/personal.cjs"}\n' "$version" > "$res/app/package.json"
   codesign --force --deep --sign - "$app"
   codesign --verify --deep --strict "$app"
-  ln -s /Applications "$stage/Applications"
   target="Kitestring-$version-mac-$arch.dmg"
-  hdiutil create -quiet -volname "纸鸢 $version ($arch)" -srcfolder "$stage" -format UDZO "$work/$target"
+  .local/dmg-env/bin/dmgbuild -s dmg-settings.py -D "app=$app" -D "assets=$work" "纸鸢 $version ($arch)" "$work/$target"
   hdiutil verify -quiet "$work/$target"
+  # Finder metadata is written after signing. Validate the mounted copy too.
+  mount="$src/mounted"
+  mkdir "$mount"
+  hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$work/$target" >/dev/null
+  if ! (codesign --verify --deep --strict "$mount/纸鸢.app" &&
+        [[ -f "$mount/.DS_Store" && -e "$mount/.background.tiff" && -L "$mount/Applications" ]]); then
+    hdiutil detach "$mount" >/dev/null
+    exit 1
+  fi
+  hdiutil detach "$mount" >/dev/null
   mv "$work/$target" dist/
   shasum -a 256 "dist/$target"
 done

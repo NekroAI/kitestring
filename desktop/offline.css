@@ -36,3 +36,5 @@ a:focus-visible { outline: var(--size-2) solid var(--accent-default); outline-of
 section { margin-top: var(--size-24); border-top: var(--size-1) solid var(--border-subtle); padding-top: var(--size-20); }
 ul { list-style: none; margin: 0; padding: 0; }
 li { margin-top: var(--size-12); }
+body { -webkit-app-region: drag }
+main { -webkit-app-region: no-drag }

@@ -57,6 +57,7 @@ function createShell({ BrowserWindow, session }, hubs, development, entry, optio
       sessions.set(partition, storage)
     }
     const win = new BrowserWindow({
+      ...(options.mac ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 22 } } : {}),
       width: 1200, height: 800, minWidth: 680, minHeight: 480, ...bounds,
       title: options.title ?? name, show: false, backgroundColor: options.backgroundColor,
       webPreferences: {
@@ -87,8 +88,34 @@ function createShell({ BrowserWindow, session }, hubs, development, entry, optio
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-attach-webview', event => event.preventDefault())
     contents.ipc.on('kite:desktop', event => {
-      event.returnValue = current === win && !offline && allowBridge(origin, contents, event, entry)
+      const trusted = current === win && !offline && allowBridge(origin, contents, event, entry)
+      event.returnValue = trusted && options.mac ? 'mac' : trusted
     })
+
+    if (options.login) {
+      let login
+      const cancel = () => login?.abort()
+      contents.on('did-start-navigation', event => {
+        if (event.isMainFrame && !event.isSameDocument) cancel()
+      })
+      win.on('closed', cancel)
+      contents.on('render-process-gone', cancel)
+      contents.ipc.on('kite:cancel', event => {
+        if (allowBridge(origin, contents, event, entry)) cancel()
+      })
+      contents.ipc.handle('kite:login', async (event, challenge) => {
+        if (current !== win || offline || closing || !allowBridge(origin, contents, event, entry)) return null
+        cancel()
+        const request = login = new AbortController()
+        try {
+          const result = await options.login(challenge, request.signal)
+          if (request.signal.aborted || closing || current !== win || offline) return null
+          win.show()
+          win.focus()
+          return result
+        } finally { if (login === request) login = undefined }
+      })
+    }
 
     contents.ipc.on('kite:external', (event, raw) => {
       if (!options.external || current !== win || offline || !allowBridge(origin, contents, event, entry)) return
