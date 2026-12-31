@@ -1,6 +1,6 @@
 :root {
   color-scheme: light dark;
-  font: 14px/1.55 -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
   color: light-dark(#1c2b40,#edf2fc);
   background: radial-gradient(ellipse at top left,light-dark(#e8f2ff,#172c48),transparent 70%),
               light-dark(#fbfcff,#191b20);

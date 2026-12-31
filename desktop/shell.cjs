@@ -4,6 +4,20 @@ const path = require('node:path')
 const { allowBridge, allowDocument, allowRequest, matches, validEntry, profile, secureHeaders } = require('./policy.cjs')
 const { offlinePage } = require('./offline.cjs')
 
+function overlay(dark) {
+  return { height: 36, color: '#00000000', symbolColor: dark ? '#e4e9f2' : '#253247' }
+}
+
+function windowChrome(platform, dark, setup = false) {
+  if (platform === 'darwin') {
+    return { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: setup ? 18 : 22 } }
+  }
+  if (platform === 'win32') {
+    return { titleBarStyle: 'hidden', titleBarOverlay: overlay(dark), autoHideMenuBar: true }
+  }
+  return {}
+}
+
 // A user can switch away and back to the same persistent Electron session.
 const secured = new WeakSet()
 function secureSession(storage, origin, page, entry) {
@@ -57,7 +71,7 @@ function createShell({ BrowserWindow, session }, hubs, development, entry, optio
       sessions.set(partition, storage)
     }
     const win = new BrowserWindow({
-      ...(options.mac ? { titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 22 } } : {}),
+      ...windowChrome(options.platform, options.dark),
       width: 1200, height: 800, minWidth: 680, minHeight: 480, ...bounds,
       title: options.title ?? name, show: false, backgroundColor: options.backgroundColor,
       webPreferences: {
@@ -89,8 +103,16 @@ function createShell({ BrowserWindow, session }, hubs, development, entry, optio
     contents.on('will-attach-webview', event => event.preventDefault())
     contents.ipc.on('kite:desktop', event => {
       const trusted = current === win && !offline && allowBridge(origin, contents, event, entry)
-      event.returnValue = trusted && options.mac ? 'mac' : trusted
+      const mode = { darwin: 'mac', win32: 'windows' }[options.platform]
+      event.returnValue = trusted ? mode ?? true : false
     })
+
+    if (options.platform === 'win32') {
+      contents.ipc.on('kite:appearance', (event, dark) => {
+        if (current === win && !offline && typeof dark === 'boolean' && allowBridge(origin, contents, event, entry))
+          win.setTitleBarOverlay(overlay(dark))
+      })
+    }
 
     if (options.login) {
       let login
@@ -199,4 +221,4 @@ function createShell({ BrowserWindow, session }, hubs, development, entry, optio
   return { open, window: () => current, reload: () => current && reload() }
 }
 
-module.exports = { createShell }
+module.exports = { createShell, windowChrome }

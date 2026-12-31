@@ -1,0 +1,65 @@
+name: Windows desktop
+on:
+  push:
+    branches: [desktop/mac-personal, next]
+    paths:
+      - '.github/workflows/desktop-windows.yml'
+      - 'desktop/*.cjs'
+      - 'desktop/*.css'
+      - 'desktop/*.js'
+      - 'desktop/*.html'
+      - 'desktop/windows/**'
+      - 'web/public/kite.svg'
+      - 'web/src/tokens.css'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.2'
+      - run: npm ci --ignore-scripts --prefix desktop/windows
+      - name: Package the x64 installer
+        run: ./desktop/windows/build.ps1
+      - name: Install and open the connection window
+        run: |
+          $setup = Get-Item desktop/dist/*-Setup.exe
+          $result = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw 'Installation failed' }
+          $exe = "$env:LOCALAPPDATA\Programs\KitestringPersonal\app\Kitestring.exe"
+          $app = Start-Process $exe -PassThru
+          try {
+            for ($i=0; $i -lt 60; $i++) {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw 'App exited before showing setup' }
+              if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq '纸鸢') { break }
+            }
+            if ($app.MainWindowTitle -ne '纸鸢') { throw 'Connection window missing' }
+          } finally {
+            if (!$app.HasExited) { $app.CloseMainWindow() | Out-Null }
+          }
+      - name: Compute checksum
+        working-directory: desktop/dist
+        shell: bash
+        run: sha256sum ./*.exe > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kitestring-win-x64
+          path: desktop/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

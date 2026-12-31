@@ -2,7 +2,7 @@
 # Personal, ad-hoc signed builds only. No workspace, profiles or site configuration.
 set -euo pipefail
 cd "$(dirname "$0")"
-version=1.0.1
+version=1.0.2
 runtime=44.7.0
 mkdir -p .local dist
 work=$(mktemp -d "$PWD/.local/build.XXXXXX")

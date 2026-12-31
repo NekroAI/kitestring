@@ -5,10 +5,12 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { parseHubs, profile, siteOrigin } = require('./policy.cjs')
-const { createShell } = require('./shell.cjs')
+const { createShell, windowChrome } = require('./shell.cjs')
 const { browserLogin } = require('./browser-login.cjs')
 const { verifyLan } = require('./lan.cjs')
 
+const platform = process.platform
+if (platform === 'win32') app.setAppUserModelId('app.kitestring.desktop.personal')
 app.enableSandbox()
 app.setName('纸鸢')
 const root = path.join(app.getPath('appData'), 'Kite-1-personal')
@@ -59,7 +61,7 @@ function start(origin) {
     bounds.y >= a.y && bounds.y < a.y + a.height - 60 &&
     bounds.x + bounds.width > a.x + 120 && bounds.x < a.x + a.width - 120)
   workspace = createShell({ BrowserWindow, session }, [origin], false, '/', {
-    mac: process.platform === 'darwin',
+    platform, dark: nativeTheme.shouldUseDarkColors,
     login: (challenge, signal) => browserLogin(origin, challenge, url => shell.openExternal(url), signal),
     confirming: () => confirmations.has(origin),
     external: url => shell.openExternal(url).catch(() =>
@@ -76,7 +78,7 @@ function start(origin) {
 function configure() {
   if (setup) return setup.focus()
   const win = setup = new BrowserWindow({
-    titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 18 },
+    ...windowChrome(platform, nativeTheme.shouldUseDarkColors, true),
     width: 520, height: 500, resizable: false, maximizable: false, fullscreenable: false,
     title: '纸鸢', show: false, autoHideMenuBar: true,
     webPreferences: {
@@ -134,8 +136,8 @@ app.whenReady().then(() => {
     { label: '纸鸢', submenu: [
       { role: 'about', label: '关于纸鸢' },
       { label: '连接地址…', accelerator: 'CmdOrCtrl+,', click: configure },
-      { type: 'separator' }, { role: 'hide', label: '隐藏纸鸢' },
-      { role: 'hideOthers', label: '隐藏其他应用' }, { role: 'unhide', label: '全部显示' },
+      ...(platform === 'darwin' ? [{ type: 'separator' }, { role: 'hide', label: '隐藏纸鸢' },
+      { role: 'hideOthers', label: '隐藏其他应用' }, { role: 'unhide', label: '全部显示' }] : []),
       { type: 'separator' }, { role: 'quit', label: '退出纸鸢' },
     ] },
     { label: '编辑', submenu: ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'].map(role => ({ role })) },
@@ -150,7 +152,7 @@ app.whenReady().then(() => {
     ] },
     { label: '窗口', submenu: [
       { label: '打开纸鸢', accelerator: 'CmdOrCtrl+1', click: open },
-      { role: 'minimize' }, { role: 'zoom' }, { role: 'close' },
+      { role: 'minimize' }, ...(platform === 'darwin' ? [{ role: 'zoom' }] : []), { role: 'close' },
     ] },
   ]))
   app.on('activate', open)
